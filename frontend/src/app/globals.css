@@ -1235,13 +1235,13 @@ html[data-primary-nav-hidden][data-bot-rail-hidden] {
   }
 }
 
-/* TASK-3752: the ops strip takes one row under the menus, and only while it
-   shows (data-ops-row-shown): pages move down by that row and back. Chat must
+/* TASK-3752: the ops strip takes room under the menus only while it shows
+   (data-ops-row-shown): pages move down by the folded strip and back. Chat must
    not move, so the strip lies over the transcript, which always keeps
    --ops-chat-top-room above its oldest message to scroll it clear of the strip.
-   data-ops-row-off is the "Show running ops jobs" switch or More room. Page
-   overlays that stack under the strip read --ops-strip-offset, which only
-   grows past the row while a freeze or restart row shows. */
+   data-ops-row-off is the "Show running ops jobs" switch or More room. Pages
+   and the overlays under the strip read --ops-strip-offset: the jobs row plus
+   any freeze or restart rows, never the open list. */
 html {
   --ops-row-size: 44px;
   --ops-row-height: 0px;

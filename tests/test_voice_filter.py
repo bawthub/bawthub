@@ -272,3 +272,83 @@ def test_call_voiceprint_resets_with_forget() -> None:
         assert vf.call_print is None
 
     asyncio.run(run())
+
+
+def _mix_embedder(samples: np.ndarray) -> np.ndarray:
+    # The "voice" is the signal's mean: 0.1 is the caller, -0.1 the bot, and
+    # anything between is a mix of the two.
+    share = float(np.clip((samples.mean() + 0.1) / 0.2, 0.0, 1.0))
+    vec = np.array([share, 1.0 - share, 0.0], np.float32)
+    return vec / np.linalg.norm(vec)
+
+
+def _heard(caller_share: float) -> np.ndarray:
+    return np.full(SAMPLE_RATE * 2, 0.2 * caller_share - 0.1, np.float32)
+
+
+async def _over_playback(
+    caller_share: float, *, bot: float | None, profile: np.ndarray = OWNER
+) -> float | None:
+    vf = VoiceFilter(
+        embedder=_mix_embedder,
+        store=MemoryStore(VoiceProfile(profile.copy(), ENROLL_SEC)),
+        threshold=0.35,
+    )
+    vf.set_user("user-a")
+    await vf.wait_loaded()
+    if bot is not None:
+        vf.add_reply_audio("a", np.full(SAMPLE_RATE, 0.2 * bot - 0.1, np.float32))
+        await vf.wait_bot_learned()
+        assert vf.bot_print is not None
+    vf.add_audio(2.0, _heard(caller_share))
+    return await vf.score_over_playback(0.0, 2.0)
+
+
+def test_echo_of_the_bot_never_counts_as_the_caller() -> None:
+    # TASK-3836: loud echo scored 0.36-0.39 as the caller and cut the reply.
+    async def run() -> None:
+        before = await _over_playback(0.29, bot=None)
+        assert before is not None and before >= 0.35
+        assert await _over_playback(0.29, bot=0.0) == 0.0
+        # Live near misses were closer to the bot by just under 0.25.
+        assert await _over_playback(0.42, bot=0.0) == 0.0
+
+    asyncio.run(run())
+
+
+def test_the_caller_talking_over_echo_still_counts() -> None:
+    async def run() -> None:
+        alone = await _over_playback(0.45, bot=None)
+        assert alone is not None and alone >= 0.35
+        assert await _over_playback(0.45, bot=0.0) == alone
+
+    asyncio.run(run())
+
+
+def test_a_bot_that_sounds_like_the_caller_blocks_nobody() -> None:
+    async def run() -> None:
+        assert await _over_playback(1.0, bot=0.9) == pytest.approx(1.0)
+
+    asyncio.run(run())
+
+
+def test_a_new_reply_voice_replaces_the_bots_print() -> None:
+    async def run() -> None:
+        vf, _ = await make(enrolled())
+        vf.add_reply_audio("a", np.full(SAMPLE_RATE, -0.1, np.float32))
+        await vf.wait_bot_learned()
+        assert vf.bot_print is not None
+        vf.add_reply_audio("b", np.full(SAMPLE_RATE // 10, -0.1, np.float32))
+        assert vf.bot_print is None
+
+    asyncio.run(run())
+
+
+def test_silence_is_not_learned_as_the_bots_voice() -> None:
+    async def run() -> None:
+        vf, _ = await make(enrolled())
+        vf.add_reply_audio("a", np.zeros(SAMPLE_RATE * 2, np.float32))
+        await vf.wait_bot_learned()
+        assert vf.bot_print is None
+
+    asyncio.run(run())

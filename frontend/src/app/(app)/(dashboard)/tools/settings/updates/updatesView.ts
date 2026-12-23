@@ -94,6 +94,8 @@ export function upgradePanel(view: Pick<UpdatesView, "status" | "latest" | "upgr
 export type AddressPanel = {
   /** The address to show and copy, or null when the server doesn't know it. */
   origin: string | null;
+  /** The address works only on the BawtHub computer itself (localhost). */
+  thisComputerOnly: boolean;
   canRename: boolean;
   /** A rename the runner is doing or about to do. */
   renaming: boolean;
@@ -101,8 +103,24 @@ export type AddressPanel = {
   result: { text: string; tone: Headline["tone"]; next: string | null } | null;
 };
 
-/** What the Address card shows (TASK-3040). */
-export function addressPanel(view: Pick<UpdatesView, "address" | "upgrade">): AddressPanel {
+/** Turns on the free HTTPS name, which phones and other computers can open. */
+export const PHONE_ACCESS_COMMAND = "bash ~/bawthub/deploy/install.sh configure --managed-https";
+
+function isThisComputer(origin: string | null | undefined): boolean {
+  try {
+    const host = new URL(origin ?? "").hostname;
+    return host === "localhost" || host.endsWith(".localhost") || host === "[::1]" || host === "0.0.0.0" || /^127\./.test(host);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * What the Address card shows (TASK-3040). `pageOrigin` is the address this
+ * page was opened at: when the install only knows itself as localhost, a page
+ * open at a network address proves that one works from other devices.
+ */
+export function addressPanel(view: Pick<UpdatesView, "address" | "upgrade">, pageOrigin?: string): AddressPanel {
   const address = view.address;
   const runner = view.upgrade;
   const last = runner?.last?.action === "rename" ? runner.last : null;
@@ -121,7 +139,9 @@ export function addressPanel(view: Pick<UpdatesView, "address" | "upgrade">): Ad
       ? { text: last.message ?? `This computer's address is now ${next ?? "changed"}.`, tone: "ok", next: moved ? next : null }
       : { text: last.message ?? "The address couldn't be changed.", tone: "warn", next: null };
   }
-  return { origin: address?.origin ?? null, canRename: !!address?.canRename && !renaming, renaming, result };
+  const local = isThisComputer(address?.origin);
+  const origin = local && pageOrigin && !isThisComputer(pageOrigin) ? pageOrigin : address?.origin ?? null;
+  return { origin, thisComputerOnly: isThisComputer(origin), canRename: !!address?.canRename && !renaming, renaming, result };
 }
 
 /** Client-side label check matching the name service's rule, for instant feedback. */

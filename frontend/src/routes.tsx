@@ -138,9 +138,10 @@ function DashboardLayout() {
   return (
     <div
       className="relative z-0"
+      data-ops-page
       style={{
         minHeight: "100dvh",
-        paddingTop: "calc(var(--app-nav-height, 56px) + var(--app-secondary-nav-height, 0px) + var(--ops-row-height, 0px) + var(--event-row-offset, 0px))",
+        paddingTop: "calc(var(--app-nav-height, 56px) + var(--app-secondary-nav-height, 0px) + var(--ops-strip-offset, 0px) + var(--event-row-offset, 0px))",
         paddingRight: "var(--app-bot-rail-width, 0px)",
       }}
     >

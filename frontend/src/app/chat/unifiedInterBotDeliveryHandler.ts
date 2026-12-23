@@ -4,6 +4,7 @@ import { BOT_RELAY_PULSE_MS, useBotRelayPulses } from "../notifications/useBotRe
 import { useOrdinaryQueuedDeliveries } from "./turns/ordinaryQueuedDeliveries";
 import { applyStartingLifecycle, useStartingOrdinaryTurns } from "./turns/startingQueuedTurns";
 import { parseWaitReason } from "./turns/queuedWaitReason";
+import { isModelFailureReason } from "./modelFailure";
 import type { RelayPhase } from "../notifications/useNotificationStore";
 import type { InterBotDeliveryEvent } from "./unifiedEventTypes";
 
@@ -230,7 +231,7 @@ function renderDeliveryLifecycle(event: InterBotDeliveryEvent,
     const notifications = useNotificationStore.getState();
     const receipt = notifications.notifications.find((item) => item.dedupeKey === `inter-bot-delivery:${event.delivery_id}`);
     if (event.status === "FAILED") {
-      notify.error(`Message delivery to ${event.target_bot_id} failed; automatic retries have stopped.${event.last_error ? ` Reason: ${event.last_error}` : ""}`, {
+      notify.error(isModelFailureReason(event.last_error) ? event.last_error! : `Message delivery to ${event.target_bot_id} failed; automatic retries have stopped.${event.last_error ? ` Reason: ${event.last_error}` : ""}`, {
         dedupeKey: `inter-bot-delivery:${event.delivery_id}`, replace: true,
         source: "Chat", title: `${event.target_bot_id} · Failed`, durationMs: null,
       });
@@ -343,7 +344,7 @@ function renderDeliveryLifecycle(event: InterBotDeliveryEvent,
     // later target-turn outcome in the event log without replaying the pill.
     if (asyncTurnFinished) useNotificationStore.getState().dismiss(id);
   } else if (event.status === "FAILED") {
-    notify.error(`Message delivery to ${target} failed; automatic retries have stopped.${attempt}${detail}`, {
+    notify.error(isModelFailureReason(event.last_error) ? event.last_error! : `Message delivery to ${target} failed; automatic retries have stopped.${attempt}${detail}`, {
       ...options, title: `${route} · Failed`, durationMs: null,
     });
   } else if (event.status === "CANCELLED") {

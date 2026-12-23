@@ -12,7 +12,8 @@
 import type { Context } from "hono";
 
 export type ServiceCaller =
-  | { kind: "bot"; botId: string; verified: boolean }
+  // actingUser: llm-bawt admitted this bot to an admin route for this user (TASK-3840).
+  | { kind: "bot"; botId: string; verified: boolean; actingUser?: string }
   | { kind: "cron"; job: string; verified: boolean }
   | { kind: "service"; verified: true };
 

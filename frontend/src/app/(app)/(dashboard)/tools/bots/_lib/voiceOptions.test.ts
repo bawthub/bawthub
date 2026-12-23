@@ -32,7 +32,7 @@ test("(none) comes first and every catalog voice follows, provider in the label"
 
 test("a stored id missing from the catalog stays selectable, right after (none)", () => {
   const opts = buildVoiceSelectOptions(CATALOG, "vctk-p239");
-  assert.deepEqual(opts[1], { value: "vctk-p239", label: "vctk-p239 (current, unavailable)" });
+  assert.deepEqual(opts[1], { value: "vctk-p239", label: "Saved voice · vctk-p239 (not listed)" });
   assert.equal(opts.length, CATALOG.length + 2);
 });
 
@@ -45,6 +45,8 @@ test("a stored id the catalog lists is not duplicated", () => {
 test("an empty or failed catalog keeps (none) plus the current value", () => {
   assert.deepEqual(buildVoiceSelectOptions([], null), [{ value: "", label: "(none)" }]);
   assert.deepEqual(buildVoiceSelectOptions([], "pocket:melina").map((o) => o.value), ["", "pocket:melina"]);
+  // Nothing loaded, so nothing to say about whether the voice is listed.
+  assert.equal(buildVoiceSelectOptions([], "pocket:melina")[1].label, "Saved voice · pocket:melina");
 });
 
 test("ordering does not depend on catalog order", () => {

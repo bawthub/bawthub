@@ -88,7 +88,10 @@ import {
 // First-paint estimate only (viewport less the app nav and the Tasks section
 // bar); useFillToShellBottom replaces it with the measured height.
 const BOARD_HEIGHT_ESTIMATE =
-  "calc(100dvh - var(--app-nav-height, 56px) - var(--app-secondary-nav-height, 0px) - var(--ops-row-height, 0px) - var(--event-row-offset, 0px) - 2.5rem)";
+  "calc(100dvh - var(--app-nav-height, 56px) - var(--app-secondary-nav-height, 0px) - var(--ops-strip-offset, 0px) - var(--event-row-offset, 0px) - 2.5rem)";
+
+/** Notices above the page: they come and go while the board is open. */
+const NOTICE_VARS = ["--ops-strip-offset", "--event-row-offset"];
 
 /** Side-by-side columns from the task-cards breakpoint (globals.css). */
 const SIDE_BY_SIDE_QUERY = "(min-width: 768px)";
@@ -99,11 +102,12 @@ const isPager = () => !window.matchMedia(SIDE_BY_SIDE_QUERY).matches;
  * Height that makes the board end exactly at its PageShell's bottom padding,
  * so the page never scrolls. Measured, not computed: PageShell's padding
  * changes by breakpoint (it clears the fixed mobile nav on phones) and owns
- * those values, so the board reads them instead of copying them.
+ * those values, so the board reads them instead of copying them. The notices'
+ * height is left to CSS, so the board follows as they appear and clear.
  */
 function useFillToShellBottom(enabled: boolean) {
   const ref = useRef<HTMLDivElement>(null);
-  const [height, setHeight] = useState<number | null>(null);
+  const [height, setHeight] = useState<string | null>(null);
   useLayoutEffect(() => {
     const el = ref.current;
     const shell = el?.parentElement;
@@ -112,7 +116,10 @@ function useFillToShellBottom(enabled: boolean) {
     const measure = () => {
       const top = el.getBoundingClientRect().top + (scroller?.scrollTop ?? 0);
       const shellBottom = parseFloat(getComputedStyle(shell).paddingBottom) || 0;
-      setHeight(Math.max(240, Math.floor(window.innerHeight - top - shellBottom)));
+      const root = getComputedStyle(document.documentElement);
+      const notices = NOTICE_VARS.reduce((sum, name) => sum + (parseFloat(root.getPropertyValue(name)) || 0), 0);
+      const room = Math.floor(window.innerHeight - top - shellBottom + notices);
+      setHeight(`max(240px, calc(${room}px${NOTICE_VARS.map((name) => ` - var(${name}, 0px)`).join("")}))`);
     };
     measure();
     // The Tasks toolbar can change height (the filter row opens, controls wrap).

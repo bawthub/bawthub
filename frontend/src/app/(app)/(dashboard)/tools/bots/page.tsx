@@ -122,7 +122,8 @@ function ToolsBotsPageInner() {
   const [deleting, setDeleting] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [newBotOpen, setNewBotOpen] = useState(false);
-  const [newBotSlug, setNewBotSlug] = useState("");
+  // Only an ID the user typed; null follows the name.
+  const [newBotSlug, setNewBotSlug] = useState<string | null>(null);
   // Keep the new-bot draft separate from the selected bot and across close/reopen.
   const [newBotDraft, setNewBotDraft] = useState<BotEditorForm | null>(blankBotDraft);
   const [draftOwner, setDraftOwner] = useState("");
@@ -494,7 +495,7 @@ function ToolsBotsPageInner() {
       { slug: latestDraftRef.current.slug, form: latestDraftRef.current.form },
       { slug: submittedSlug, form: submittedDraft },
     )) {
-      setNewBotSlug("");
+      setNewBotSlug(null);
       setNewBotDraft(blankBotDraft());
       setNewBotOpen(false);
     }
@@ -756,9 +757,9 @@ function ToolsBotsPageInner() {
 
       {newBotOpen && newBotDraft && draftReady && draftOwner === (selectedUser || "") && (
         <NewBotEditor
-          slug={newBotSlug} setSlug={setNewBotSlug} draft={newBotDraft} setDraft={setNewBotDraft}
+          typedSlug={newBotSlug} setTypedSlug={setNewBotSlug} draft={newBotDraft} setDraft={setNewBotDraft}
           onClose={() => setNewBotOpen(false)}
-          onDiscard={() => { setNewBotSlug(""); setNewBotDraft(blankBotDraft()); setNewBotOpen(false); }}
+          onDiscard={() => { setNewBotSlug(null); setNewBotDraft(blankBotDraft()); setNewBotOpen(false); }}
           colorMap={colorMap} botColorOptions={botColorOptions} voices={voices}
           routeEndpoints={routeEndpoints} onVisibleEndpointsChange={setRouteEndpoints}
           subagentModels={subagentModels} globalPromptCacheTtl={globalPromptCacheTtl}

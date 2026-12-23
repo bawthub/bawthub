@@ -9,16 +9,20 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { ArrowLeft, ChevronDown, Loader2, MoreHorizontal, Play, Plus, Square, X } from "lucide-react";
+import { ArrowLeft, ChevronDown, Loader2, Play, Plus, Square, X } from "lucide-react";
 
 import { useBackendServerUrl } from "@/app/useBackendServerUrl";
 import { PopupShell } from "@/lib/ui";
+import { useVoiceCatalog } from "@/app/chat/useChatVoiceControls";
 import VoicePickerPanel from "@/app/chat/voice/VoicePickerPanel";
+import VoiceRow, { useVoicePanels } from "@/app/chat/voice/VoiceRow";
+import { useVoiceManagement, type VoiceManagement } from "@/app/chat/voice/useRenameVoice";
+import { catalogVoiceOf, favoritesFirst, savedFavoriteKey, useVoiceFavorites } from "@/app/chat/voice/voiceTags";
 import type { MultiProviderVoice } from "@/app/BawtHubConfigurator";
 import ToolsPageShell from "../_components/ToolsPageShell";
 import { createTtsSettingsApi, type MoshiVoiceConfig, type TtsVoice } from "./ttsSettingsApi";
 import {
-  draftFromVoice, evenShares, mixId, mixWeights, rebalance, sameDraft, type MixDraft,
+  draftFromVoice, evenShares, mixId, mixWeights, rebalance, sameDraft, TWO_VOICE_SHARES, withoutVoice, type MixDraft,
 } from "./mixHelpers";
 import { useMixPreview, type MixClip } from "./useMixPreview";
 import VoicePageGate from "./VoicePageGate";
@@ -35,8 +39,21 @@ const primary = `${btn} bg-emerald-700 text-white hover:bg-emerald-600`;
 type Dialog =
   | { kind: "pick"; slot: number }
   | { kind: "confirm"; title: string; message: string; label: string; run: () => void }
-  | { kind: "options"; voice: Voice }
   | { kind: "saveAs" };
+
+/** A saved voice as the shared lists take it: the catalog's details under the saved ID and name. */
+function listVoice(voice: Voice, catalog: MultiProviderVoice[]): MultiProviderVoice {
+  const path = voice.config.path_on_server;
+  const known = catalogVoiceOf(catalog, { provider: "moshi", id: voice.id, path });
+  return {
+    ...(known ?? { provider: "moshi", description: voice.config.description ?? null }), id: voice.id, name: voice.name,
+    extras: { ...known?.extras, path_on_server: path } as MultiProviderVoice["extras"],
+  };
+}
+const favoriteKeyIn = (catalog: MultiProviderVoice[]) => (voice: MultiProviderVoice) =>
+  savedFavoriteKey(catalog, { provider: voice.provider, id: voice.id, path: voice.extras?.path_on_server as string | undefined });
+/** Auditions from the picker or My mixes show their state on their own row, not in the main player. */
+const ownRow = (key: string | null | undefined) => !!key && /^(pick|lib):/.test(key);
 
 export default function VoiceMixerPage() {
   return <VoicePageGate title="Voice mixer"><VoiceMixer /></VoicePageGate>;
@@ -50,7 +67,7 @@ function VoiceMixer() {
   // Read once: later ?mix= changes come from this page's own loads.
   const [initialMix] = useState(() => params.get("mix"));
   const [voices, setVoices] = useState<Voice[] | null>(null);
-  const [catalog, setCatalog] = useState<MultiProviderVoice[]>([]);
+  const { voices: catalog, reloadVoices } = useVoiceCatalog(backendServerUrl || null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [base, setBase] = useState<MixDraft | null>(null);
   const [draft, setDraft] = useState<MixDraft | null>(null);
@@ -65,7 +82,18 @@ function VoiceMixer() {
   // Originals only: a mix or hand-placed file can't be an ingredient.
   const sources = useMemo(() => (voices ?? []).filter((v) => !v.config.mix && !v.config.local && !v.unavailable_reason), [voices]);
   const mixes = useMemo(() => (voices ?? []).filter((v) => v.config.mix?.length), [voices]);
+  const listed = useMemo(() => (voices ?? []).map((v) => listVoice(v, catalog)), [voices, catalog]);
+  // Refreshes the lists only; the open draft keeps its edits.
+  const reload = useCallback(async () => {
+    const [cfg] = await Promise.all([api.getConfig(), reloadVoices().catch(() => null)]);
+    setVoices(cfg.providers.moshi.voices as Voice[]);
+  }, [api, reloadVoices]);
+  const saved = useVoiceManagement(backendServerUrl || null, listed, reload);
+  const favorites = useVoiceFavorites();
+  const panels = useVoicePanels();
   const nameOf = (id: string) => sources.find((v) => v.id === id)?.name ?? "Pick a voice";
+  // Sent with every clip: a new speed must not replay the kept one, and an unsaved mix has no other.
+  const speedOf = (id: string) => (voices ?? []).find((v) => v.id === id)?.config.speed;
   const pathOf = (id: string) => sources.find((v) => v.id === id)?.config.path_on_server;
 
   const fresh = useCallback((): MixDraft => ({
@@ -93,17 +121,15 @@ function VoiceMixer() {
       } catch (err) {
         if (live) setLoadError(err instanceof Error ? err.message : "Couldn't load voices");
       }
-      try {
-        const res = await fetch(`${backendServerUrl}/v1/tts/voices?provider=moshi`, { cache: "no-store" });
-        const body = (await res.json()) as { voices?: MultiProviderVoice[] };
-        if (live) setCatalog(body.voices ?? []);
-      } catch { /* picker falls back to admin rows */ }
     })();
     return () => { live = false; };
   }, [api, backendServerUrl, initialMix]);
 
   const dirty = !!draft && !!base && !sameDraft(draft, base);
   const renamed = !!draft?.id && !!base && draft.name.trim().toLowerCase() !== base.name.trim().toLowerCase();
+  // What's open once a delete finishes, not when it was tapped.
+  const latest = useRef({ draft, dirty });
+  useEffect(() => { latest.current = { draft, dirty }; });
   const load = (next: MixDraft) => {
     player.stop();
     // A picker belongs to the draft it was opened on: close it when another loads.
@@ -129,9 +155,9 @@ function VoiceMixer() {
   const words = text.trim();
   const mixClip = (): MixClip => ({
     key: "mix",
-    body: { voice: draft!.parts[0].voiceId, text: words, mix: draft!.parts.map((p) => ({ voice: p.voiceId, weight: p.share / 100 })) },
+    body: { voice: draft!.parts[0].voiceId, text: words, mix: draft!.parts.map((p) => ({ voice: p.voiceId, weight: p.share / 100 })), speed: speedOf(draft!.id) },
   });
-  const soloClip = (voiceId: string): MixClip => ({ key: `solo:${voiceId}`, body: { voice: voiceId, text: words } });
+  const soloClip = (voiceId: string): MixClip => ({ key: `solo:${voiceId}`, body: { voice: voiceId, text: words, speed: speedOf(voiceId) } });
 
   const save = async (copyName?: string) => {
     if (!draft) return;
@@ -146,10 +172,12 @@ function VoiceMixer() {
     try {
       const saved = await api.putVoice<MoshiVoiceConfig>("moshi", id, {
         name, enabled: old?.enabled ?? true,
-        config: { ...(old?.config ?? {}), path_on_server: old?.config.path_on_server ?? `bawthub-mix/${id.slice(4)}.wav`, local: true, mix: mixWeights(draft.parts, pathOf) },
+        config: { ...(old?.config ?? { speed: speedOf(draft.id) }), path_on_server: old?.config.path_on_server ?? `bawthub-mix/${id.slice(4)}.wav`, local: true, mix: mixWeights(draft.parts, pathOf) },
       });
       setVoices((list) => (list ?? []).some((v) => v.id === saved.id) ? list!.map((v) => (v.id === saved.id ? saved as Voice : v)) : [saved as Voice, ...(list ?? [])]);
       load({ ...draft, id: saved.id, name });
+      // Every other voice list picks up the new or changed mix.
+      void reloadVoices().catch(() => {});
       setNote("Saved. It's in your voice pickers now.");
       return true;
     } catch (err) {
@@ -158,20 +186,46 @@ function VoiceMixer() {
     } finally { setBusy(false); }
   };
 
-  const remove = async (voice: Voice) => {
-    setBusy(true);
-    try {
-      await api.deleteVoice("moshi", voice.id);
-      const rest = (voices ?? []).filter((v) => v.id !== voice.id);
-      setVoices(rest);
-      if (voice.id === draft?.id) {
-        const next = rest.find((v) => v.config.mix?.length);
-        load(next ? draftFromVoice(next, sources) : fresh());
+  // Rename and Delete for My mixes and the picker: the shared rules, plus
+  // keeping the open mix in step.
+  const manage: VoiceManagement = {
+    ...saved,
+    rename: async (voice, label, savedId) => {
+      const name = label.trim();
+      const isMix = mixes.some((m) => m.id === voice.id);
+      if (isMix && mixes.some((m) => m.id !== voice.id && m.name.toLowerCase() === name.toLowerCase())) {
+        throw new Error("That name is taken. Choose another.");
       }
-    } catch (err) {
-      setNote(err instanceof Error ? err.message : "Couldn't delete the mix");
-    } finally { setBusy(false); }
+      await saved.rename(voice, name, savedId);
+      if (!isMix || base?.id !== voice.id) return;
+      const was = base.name;
+      setBase((b) => b && { ...b, name });
+      setDraft((d) => (d && d.name === was ? { ...d, name } : d));
+    },
+    remove: async (voice, savedId) => {
+      player.stop();
+      await saved.remove(voice, savedId);
+      const rest = (voices ?? []).filter((v) => v.id !== voice.id);
+      const left = sources.filter((v) => v.id !== voice.id);
+      const open = latest.current;
+      if (voice.id === open.draft?.id && open.dirty) {
+        // Unsaved edits outlive the mix they started from, as a new mix.
+        setBase(fresh());
+        setDraft({ ...open.draft, id: "" });
+        setParams({}, { replace: true });
+        setNote("Mix deleted. Your edits are still here; save to keep them.");
+      } else if (voice.id === open.draft?.id) {
+        const next = rest.find((v) => v.config.mix?.length);
+        load(next ? draftFromVoice(next, left) : fresh());
+      } else {
+        // Discard must not bring back a voice that's gone.
+        const path = pathOf(voice.id);
+        const twin = left.find((v) => v.config.path_on_server === path)?.id;
+        setBase((b) => b && withoutVoice(b, voice.id, [...(twin ? [twin] : []), ...left.map((v) => v.id)]));
+      }
+    },
   };
+  const favoriteKey = favoriteKeyIn(catalog);
 
   const pick = (slot: number, voiceId: string) => {
     if (!draft) return;
@@ -205,6 +259,10 @@ function VoiceMixer() {
   }
 
   const triple = draft.parts.length === 3;
+  const mainKey = ownRow(player.playingKey) ? null : player.playingKey;
+  const mainLoading = ownRow(player.loadingKey) ? null : player.loadingKey;
+  const mainError = player.error && !ownRow(player.error.key) ? player.error.message : null;
+  const shownMixes = favoritesFirst(mixes.map((mix) => ({ mix, voice: listVoice(mix, catalog) })), ({ voice }) => favorites.wasStarred(favoriteKey(voice)));
   const mixState = player.loadingKey === "mix" ? "loading" : player.playingKey === "mix" ? "playing" : "idle";
   const soloVoice = player.playingKey?.startsWith("solo:") ? player.playingKey.slice(5) : null;
   const waveColor = soloVoice ? COLORS[draft.parts.findIndex((p) => p.voiceId === soloVoice)] ?? "#6ee7b7" : "#6ee7b7";
@@ -229,25 +287,35 @@ function VoiceMixer() {
               <button type="button" className={primary} onClick={() => leave(() => load(fresh()))}><Plus className="h-4 w-4" /> New</button>
             </div>
             {mixes.length === 0 && <p className="p-3 text-caption text-white/55">Save a mix to see it here.</p>}
-            {mixes.map((m) => {
-              const d = draftFromVoice(m, sources);
-              const on = m.id === draft.id;
-              return (
-                <div key={m.id} className={`mt-1 flex items-center rounded-xl ${on ? "bg-white/5" : ""}`}>
-                  <button type="button" aria-pressed={on} className="min-w-0 flex-1 rounded-xl px-2 py-3 text-left hover:bg-white/5"
-                    onClick={() => (on ? setLibraryOpen(false) : leave(() => load(d)))}>
-                    <strong className="block break-words text-body text-white">{m.name}</strong>
-                    <small className="mt-1 block text-caption text-white/55">{d.parts.map((p) => `${nameOf(p.voiceId)} ${p.share}%`).join(" · ")}</small>
-                    <span className="mt-2 flex h-1.5 gap-0.5 overflow-hidden rounded">
-                      {d.parts.map((p, i) => <i key={i} style={{ flex: p.share, background: COLORS[i] }} className="rounded-sm" />)}
-                    </span>
-                  </button>
-                  <button type="button" className={`${flat} w-11 px-0`} aria-label={`Actions for ${m.name}`} onClick={() => setDialog({ kind: "options", voice: m })}>
-                    <MoreHorizontal className="h-5 w-5" />
-                  </button>
-                </div>
-              );
-            })}
+            <div data-voice-list="" tabIndex={-1} className="space-y-1 outline-none">
+              {shownMixes.map(({ mix, voice }) => {
+                const d = draftFromVoice(mix, sources);
+                const on = mix.id === draft.id;
+                const key = `lib:${mix.id}`;
+                const star = favoriteKey(voice);
+                return (
+                  <VoiceRow as="div" compact key={mix.id} {...panels.of(mix.id)} name={mix.name} provider="moshi" selected={on}
+                    subline={[...d.parts.map((p) => `${nameOf(p.voiceId)} ${p.share}%`), ...(saved.isDefault(voice) ? ["Default"] : [])].join(" · ")}
+                    detail={
+                      <span className="mt-2 flex h-1.5 gap-0.5 overflow-hidden rounded">
+                        {d.parts.map((p, i) => <i key={i} style={{ flex: p.share, background: COLORS[i] }} className="rounded-sm" />)}
+                      </span>
+                    }
+                    onSelect={() => (on ? setLibraryOpen(false) : leave(() => load(d)))}
+                    play={{
+                      state: player.loadingKey === key ? "loading" : player.playingKey === key ? "playing" : "idle",
+                      onToggle: () => void player.toggle({ key, body: { voice: mix.id, text: words || SAMPLE_TEXT, speed: mix.config.speed } }),
+                      error: player.error?.key === key ? player.error.message : null,
+                    }}
+                    favorite={{ on: favorites.has(star), onToggle: () => favorites.toggle(star) }}
+                    managed={{
+                      savedId: mix.id, onRename: (name, id) => manage.rename(voice, name, id), onDelete: (id) => manage.remove(voice, id),
+                      speed: mix.config.speed, onSpeed: (speed, id) => manage.setSpeed(voice, speed, id),
+                    }}
+                    deleteBlocked={saved.deleteBlocked(voice)} />
+                );
+              })}
+            </div>
           </aside>
 
           <section className="relative min-w-0 rounded-2xl border border-white/10 bg-slate-900/70 px-4 pt-4 @min-[790px]/mixer:px-6 @min-[790px]/mixer:pt-5">
@@ -279,19 +347,19 @@ function VoiceMixer() {
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center justify-between">
                     <strong className="text-body text-white">
-                      {mixState === "loading" || player.loadingKey ? "Mixing…" : mixState === "playing" ? "Playing mix" : soloVoice ? `${nameOf(soloVoice)} solo` : "Play mix"}
+                      {mainLoading ? "Mixing…" : mixState === "playing" ? "Playing mix" : soloVoice ? `${nameOf(soloVoice)} solo` : "Play mix"}
                     </strong>
-                    <small className="text-caption text-white/55">{player.playingKey && player.seconds ? `${player.seconds.toFixed(1)} s` : ""}</small>
+                    <small className="text-caption text-white/55">{mainKey && player.seconds ? `${player.seconds.toFixed(1)} s` : ""}</small>
                   </div>
                   <div aria-hidden="true" className="mt-1 flex h-8 items-center gap-px overflow-hidden @min-[520px]/mixer:h-10 @min-[520px]/mixer:gap-0.5">
-                    {player.playingKey && player.wave.map((h, i) => (
+                    {mainKey && player.wave.map((h, i) => (
                       <i key={i} className="min-w-0 flex-1 rounded"
                         style={{ height: `${Math.max(10, h)}%`, background: i < player.wave.length * player.progress ? "white" : waveColor, opacity: i < player.wave.length * player.progress ? 1 : 0.64 }} />
                     ))}
                   </div>
                 </div>
               </div>
-              {((player.error && !player.error.key.startsWith("pick:")) || !words) && <p role="status" className="mt-2 text-caption text-amber-200">{(player.error && !player.error.key.startsWith("pick:") ? player.error.message : null) ?? "Type something to hear, or choose Use sample."}</p>}
+              {(mainError || !words) && <p role="status" className="mt-2 text-caption text-amber-200">{mainError ?? "Type something to hear, or choose Use sample."}</p>}
             </div>
 
             <div className="flex items-center justify-between pb-1 pt-3">
@@ -329,7 +397,7 @@ function VoiceMixer() {
             <div className="mb-3 mt-1 flex flex-wrap items-center justify-between gap-1.5">
               {!triple && (
                 <div className="flex flex-1 gap-1 @min-[520px]/mixer:flex-none">
-                  {[70, 50, 30].map((n) => (
+                  {TWO_VOICE_SHARES.map((n) => (
                     <button key={n} type="button" aria-pressed={draft.parts[0].share === n} onClick={() => setShares([n, 100 - n])}
                       className={`${btn} flex-auto px-2.5 text-caption ${draft.parts[0].share === n ? "bg-slate-600 text-white" : "bg-white/5 text-white/80 hover:bg-white/10"}`}>{n}/{100 - n}</button>
                   ))}
@@ -352,7 +420,7 @@ function VoiceMixer() {
             </div>
             </div>
             {dialog?.kind === "pick" && (
-              <MixPicker slot={dialog.slot} draft={draft} sources={sources} catalog={catalog} text={words || SAMPLE_TEXT}
+              <MixPicker slot={dialog.slot} draft={draft} sources={sources} catalog={catalog} manage={manage} text={words || SAMPLE_TEXT}
                 player={player} onPick={pick} onClose={() => { player.stop(); setDialog(null); }} />
             )}
           </section>
@@ -366,18 +434,6 @@ function VoiceMixer() {
             <button type="button" className={soft} onClick={() => setDialog(null)}>Cancel</button>
             <button type="button" className={`${btn} bg-rose-800 text-rose-100 hover:bg-rose-700`} onClick={() => { setDialog(null); dialog.run(); }}>{dialog.label}</button>
           </div>
-        </SmallDialog>
-      )}
-      {dialog?.kind === "options" && (
-        <SmallDialog title="Mix options" onClose={() => setDialog(null)}>
-          <button type="button" className={`${soft} my-1 w-full justify-start`} onClick={() => {
-            const v = dialog.voice; setDialog(null);
-            if (v.id !== draft.id) leave(() => load(draftFromVoice(v, sources)));
-          }}>Edit mix</button>
-          <button type="button" className={`${btn} my-1 w-full justify-start bg-rose-900/70 text-rose-100 hover:bg-rose-800`} onClick={() => {
-            const v = dialog.voice;
-            setDialog({ kind: "confirm", title: "Delete mix?", message: `Remove “${v.name}” from your voices?`, label: "Delete mix", run: () => void remove(v) });
-          }}>Delete mix</button>
         </SmallDialog>
       )}
       {dialog?.kind === "saveAs" && (
@@ -418,20 +474,20 @@ function SaveAsDialog({ initial, error, onClose, onSave }: { initial: string; er
 }
 
 /** The app's shared voice picker, narrowed to Moshi originals; auditions read the Preview text. */
-function MixPicker({ slot, draft, sources, catalog, text, player, onPick, onClose }: {
-  slot: number; draft: MixDraft; sources: Voice[]; catalog: MultiProviderVoice[]; text: string;
+function MixPicker({ slot, draft, sources, catalog, manage, text, player, onPick, onClose }: {
+  slot: number; draft: MixDraft; sources: Voice[]; catalog: MultiProviderVoice[]; manage: VoiceManagement; text: string;
   player: ReturnType<typeof useMixPreview>; onPick: (slot: number, voiceId: string) => void; onClose: () => void;
 }) {
   const adding = slot === draft.parts.length;
   const inMix = new Set(draft.parts.map((p) => p.voiceId));
   const list: MultiProviderVoice[] = sources
     .filter((s) => !adding || !inMix.has(s.id))
-    .map((s) => catalog.find((c) => c.id === s.id) ?? { id: s.id, name: s.name, provider: "moshi", description: s.config.description ?? null, extras: {} as MultiProviderVoice["extras"] });
+    .map((s) => listVoice(s, catalog));
   const key = (id: string) => `pick:${id}`;
   const preview = {
     stateOf: (id: string) => (player.loadingKey === key(id) ? "loading" as const : player.playingKey === key(id) ? "playing" as const : "idle" as const),
     errorOf: (id: string) => (player.error?.key === key(id) ? player.error.message : null),
-    toggle: (id: string) => void player.toggle({ key: key(id), body: { voice: id, text } }),
+    toggle: (id: string) => void player.toggle({ key: key(id), body: { voice: id, text, speed: sources.find((s) => s.id === id)?.config.speed } }),
     stop: player.stop,
     available: true,
   };
@@ -445,6 +501,8 @@ function MixPicker({ slot, draft, sources, catalog, text, player, onPick, onClos
       <VoicePickerPanel listOnly ttsUp voices={list} voicesLoading={false} enabled onToggleEnabled={() => {}} volume={1}
         onVolumeChange={() => {}} speaking={false} onStop={() => {}} effectiveVoiceId={adding ? null : draft.parts[slot]?.voiceId ?? null}
         botDefaultVoice={null} defaultLabel="" hasOverride={false} onSelect={(id) => onPick(slot, id)} onUseDefault={() => {}}
+        manage={manage} markDefaults favoriteKey={favoriteKeyIn(catalog)}
+        inUse={(v) => (inMix.has(v.id) ? `Choose a different voice for this mix before deleting ${v.name}.` : null)}
         preview={preview} onClose={onClose} pickerTitle={adding ? "Third voice" : "Choose a voice"} />
     </PaneSheet>
   );

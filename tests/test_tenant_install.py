@@ -362,6 +362,7 @@ esac
             [BASH, str(self.src / "deploy/install.sh"), *args],
             env=self.install_env(**extra),
             capture_output=True,
+            start_new_session=True,  # no terminal, so no questions
             text=True,
             timeout=60,
         )
@@ -776,6 +777,7 @@ esac
         *,
         piped: bool = False,
         script: Path | None = None,
+        args: tuple[str, ...] = (),
         **extra: str,
     ):
         """Real controlling TTY, even when the launcher's stdin is a pipe."""
@@ -784,8 +786,9 @@ esac
             env = self.install_env(**extra)
             path = str(script or self.src / "deploy/install.sh")
             if piped:
-                os.execvpe(BASH, [BASH, "-c", 'cat "$1" | "$2"', "sh", path, BASH], env)
-            os.execvpe(BASH, [BASH, path], env)
+                pipe = 'path=$1; shell=$2; shift 2; cat "$path" | "$shell" -s -- "$@"'
+                os.execvpe(BASH, [BASH, "-c", pipe, "sh", path, BASH, *args], env)
+            os.execvpe(BASH, [BASH, path, *args], env)
         output = bytearray()
         pending = list(answers)
         deadline = time.monotonic() + 20
@@ -1666,6 +1669,56 @@ esac
         self.assertEqual(status, 0, output)
         self.assertEqual(self.broker_calls(), "")
         self.assertNotIn("dns_bawthub", self.env_file.read_text())
+
+    @unittest.skipUnless(
+        sys.platform.startswith("linux"), "Linux host route and timer fixtures"
+    )
+    def test_explicit_install_in_a_terminal_asks_for_the_address(self):
+        # What install.ps1 runs: "install" given, piped, in a terminal.
+        self.stub_broker(friendly=True)
+        broker = "https://broker.example.test"
+        status, output = self.run_terminal(
+            [
+                ("free BawtHub HTTPS name", ""),
+                ("Name [", "a--b"),
+                ("Use 3 to 30", "Hub"),
+            ],
+            piped=True,
+            args=("install", "--core-only"),
+            BAWTHUB_LAN_NAME_API=broker,
+        )
+        self.assertEqual(status, 0, output)
+        self.assertNotIn("Choose [1]:", output)
+        self.assertRegex(
+            output, r"Press Enter for https://[a-z0-9-]+\.names\.example\.test"
+        )
+        self.assertIn("Your address: https://hub.names.example.test", output)
+        self.assertIn("Settings > Updates, under Address", output)
+        self.assertIn(
+            "\nHTTPS_DOMAIN=hub.names.example.test\n", self.env_file.read_text()
+        )
+        # Running it again on this installation is a repair: nothing to ask.
+        status, output = self.run_terminal(
+            [], args=("install",), BAWTHUB_LAN_NAME_API=broker
+        )
+        self.assertEqual(status, 0, output)
+        self.assertNotIn("Name [", output)
+
+    @unittest.skipUnless(
+        sys.platform.startswith("linux"), "Linux host route and timer fixtures"
+    )
+    def test_explicit_install_asks_nothing_when_told_not_to(self):
+        self.stub_broker(friendly=True)
+        status, output = self.run_terminal(
+            [],
+            args=("install", "--core-only"),
+            BAWTHUB_NONINTERACTIVE="1",
+            BAWTHUB_LAN_NAME_API="https://broker.example.test",
+        )
+        self.assertEqual(status, 0, output)
+        self.assertNotIn("free BawtHub HTTPS name", output)
+        self.assertNotIn("Name [", output)
+        self.assertIn("HTTPS_DNS_PROVIDER=dns_bawthub", self.env_file.read_text())
 
     def test_first_terminal_install_hands_off_bot_selection_to_browser(self):
         status, output = self.run_terminal(
@@ -3086,6 +3139,7 @@ esac
             [BASH, str(bundle / "install.sh"), *args],
             env=self.install_env(**extra),
             capture_output=True,
+            start_new_session=True,
             text=True,
             timeout=60,
         )
@@ -4225,6 +4279,114 @@ class WindowsInstallerQuotingTests(unittest.TestCase):
         )
         self.assertEqual(result.stdout, "from stdin\n== a b\n")
         self.assertEqual(result.returncode, 7)
+
+
+class WindowsStartupTaskTests(unittest.TestCase):
+    """TASK-3820: BawtHub comes back after a Windows sign-out ends WSL."""
+
+    PS1 = (DEPLOY / "install.ps1").read_text()
+    INSTALL = (DEPLOY / "install.sh").read_text()
+
+    def refresh(
+        self,
+        *,
+        wsl: bool = True,
+        exit_code: int = 0,
+        bundle: str = "",
+        listed: bool = True,
+    ):
+        """Run install.sh's refresh_windows_side against a stand-in PowerShell."""
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        (root / "deploy").mkdir()
+        (root / "deploy/install.ps1").write_text(self.PS1)
+        if bundle:
+            (root / "bundle").mkdir()
+            (root / "bundle/install.ps1").write_text(bundle)
+            (root / "bundle/SHA256SUMS").write_text(
+                f"{'0' * 64}  {'' if listed else 'old '}install.ps1\n"
+            )
+        if wsl:
+            (root / "marker").touch()
+        shell = root / "powershell.exe"
+        shell.write_text(
+            f'#!/bin/sh\nprintf "%s\\n" "$WSL_INTEROP" "$@" > "{root}/call"\ncat > "{root}/stdin"\nexit {exit_code}\n'
+        )
+        shell.chmod(0o755)
+        found = re.search(r"(?ms)^refresh_windows_side\(\) \{\n.*?^\}\n", self.INSTALL)
+        assert found
+        function = found[0].replace("/etc/bawthub-wsl", str(root / "marker"))
+        function = re.sub(r"/mnt/c/\S+powershell\.exe", str(shell), function)
+        result = subprocess.run(
+            [
+                BASH,
+                "-c",
+                f'set -Eeuo pipefail\nlog() {{ echo "$*"; }}\n{function}\nrefresh_windows_side',
+            ],
+            env={
+                **os.environ,
+                "DIR": str(root),
+                "BUNDLE": str(root / "bundle") if bundle else "",
+                "TEMP_DIR": str(root),
+                "LOG_FILE": str(root / "log"),
+            },
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        call = root / "call"
+        if call.exists():
+            self.sent = base64.b64decode((root / "stdin").read_bytes()).decode()
+        return result.stdout, call.read_text().splitlines() if call.exists() else None
+
+    def test_the_task_starts_again_every_minute_and_never_twice(self):
+        self.assertIn("-RepetitionInterval (New-TimeSpan -Minutes 1)", self.PS1)
+        self.assertIn("-MultipleInstances IgnoreNew", self.PS1)
+        # One definition, used by the install and by updates.
+        self.assertEqual(self.PS1.count(" Register-ScheduledTask "), 1)
+
+    def test_an_update_upgrades_the_task_as_the_account_that_started_wsl(self):
+        output, call = self.refresh()
+        self.assertEqual(output, "")
+        assert call
+        self.assertEqual(call[0], "/run/WSL/1_interop")
+        script = base64.b64decode(call[-1]).decode("utf-16-le")
+        block = re.search(r"(?ms)^# >>> startup-task.*?^# <<< startup-task", self.PS1)
+        assert block
+        self.assertIn(block[0], script)
+        self.assertLess(
+            script.index("Test-StartupTask $task"), script.rindex("Set-StartupTask")
+        )
+        self.assertIn("'Disabled'", script)
+        self.assertLess(len(call[-1]), 30000)  # Windows caps a command line at 32,767
+
+    def test_an_update_replaces_the_saved_uninstaller_before_the_task(self):
+        """Its older copy would erase BawtHub but leave the repeating task."""
+        _, call = self.refresh()
+        self.assertEqual(self.sent, self.PS1)
+        assert call
+        script = base64.b64decode(call[-1]).decode("utf-16-le")
+        self.assertIn(f"-ne {len(self.PS1.encode())})", script)
+        self.assertIn('Move-Item "$saved.new" $saved -Force', script)
+        self.assertLess(
+            script.index("Move-Item"), script.index("$task = Get-ScheduledTask")
+        )
+        # The verified release folder's stamped copy wins over the source's.
+        stamped = self.PS1.replace("$ReleaseTag = ''", "$ReleaseTag = 'v1.2.3'")
+        self.refresh(bundle=stamped)
+        self.assertEqual(self.sent, stamped)
+        # Unless the checksums never covered it: then nothing verified it.
+        self.refresh(bundle=stamped, listed=False)
+        self.assertEqual(self.sent, self.PS1)
+
+    def test_a_failed_upgrade_says_what_to_do_and_does_not_fail_the_update(self):
+        output, _ = self.refresh(exit_code=1)
+        self.assertIn("run the Windows install line again", output)
+
+    def test_nothing_runs_outside_the_windows_install(self):
+        self.assertEqual(self.refresh(wsl=False), ("", None))
 
 
 if __name__ == "__main__":

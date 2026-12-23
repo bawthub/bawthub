@@ -5,7 +5,7 @@ import { commitServerOriginatedTurn } from "../commitServerOriginatedTurn";
 import type { TurnCompleteEvent } from "../unifiedEventTypes";
 import { useChatStore, type Message } from "../useChatStore";
 import { applyTurnCompleteMetadata } from "./graftTurnCompleteMetadata";
-import { buildTurnFallbackMessage, findTurnAssistantCopy, isStoppedTurn, type TurnFallbackInput } from "./turnFallbackCommit";
+import { adoptSavedReply, buildTurnFallbackMessage, findTurnAssistantCopy, isStoppedTurn, type TurnFallbackInput } from "./turnFallbackCommit";
 
 const SERVER_ID = "aad4b004-0559-454a-8e1b-3722e929b300";
 const REASONING = "Thinking about the request before any answer text.";
@@ -140,4 +140,13 @@ test("TASK-1267 regression: one stopped reasoning-only delivery turn renders ONE
   assert.equal(assistants[0].reasoning, REASONING);
   assert.equal(assistants[0].stopped, true);
   assert.equal(minted, 0, "no commit path may mint a random id when the server UUID is known");
+});
+
+test("a recovered failure shows the reply history saved, not the generic note", () => {
+  const generic = { id: "a1", role: "assistant" as const, content: "⚠️ Turn failed. Resend.", reasoning: "thinking" };
+  const other = { id: "a0", role: "assistant" as const, content: "earlier" };
+  const saved = [{ id: "a1", role: "assistant" as const, content: "⚠️ **Model not answering** — start it." }];
+  assert.deepEqual(adoptSavedReply([other, generic], saved, "a1"), [other, { ...generic, content: saved[0].content }]);
+  assert.deepEqual(adoptSavedReply([generic], [], "a1"), [generic], "nothing saved yet keeps the note");
+  assert.deepEqual(adoptSavedReply([generic], saved, null), [generic]);
 });

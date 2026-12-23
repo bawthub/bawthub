@@ -47,7 +47,7 @@ export interface PendingSubmit {
 }
 
 export const REVIEW_SECONDS_KEY = "bawthub.voice.reviewSeconds";
-export const REVIEW_SECONDS_CHOICES = [0, 2, 3, 5, 8] as const;
+export const REVIEW_SECONDS_CHOICES = [0, 1, 2, 3, 5, 8] as const;
 export const DEFAULT_REVIEW_SECONDS = 3;
 
 /** TASK-2863: seconds of caller silence before the bot checks in; 0 = off. */

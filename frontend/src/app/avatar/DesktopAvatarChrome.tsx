@@ -62,7 +62,7 @@ function BarPicker({ label, width, value, options, onChange }: {
  * space beside it drags the window, ⋯ has options, ✕ quits.
  */
 export default function DesktopAvatarChrome<P extends { id: string; name: string }>({
-  botName, activeBot, bots, presets, activePresetId, onPreset, models, modelPath, onModel, settingsOpen, onToggleSettings, chatOpen, onToggleChat, posing, onTogglePose, clipBarOn, onToggleClipBar, framings,
+  botName, activeBot, bots, presets, activePresetId, onPreset, models, modelPath, onModel, settingsOpen, onToggleSettings, chatOpen, onToggleChat, posing, onTogglePose, clipBarOn, onToggleClipBar, framings, app,
 }: {
   /** Avatar models this bot can wear; picking one switches it, as in the full client. */
   models: ReadonlyArray<{ name: string; path: string }>;
@@ -89,6 +89,8 @@ export default function DesktopAvatarChrome<P extends { id: string; name: string
   onToggleClipBar: () => void;
   /** Close / Body / Full: the camera framings; empty while posing. */
   framings: ReadonlyArray<{ label: string; on: boolean; select?: () => void }>;
+  /** TASK-3803: the desktop app's version and update check; absent in older apps. */
+  app?: { version: string; auto: boolean; onAuto: (on: boolean) => void; /** Absent while a check or an install runs. */ onCheck?: () => void };
 }) {
   const [hover, setHover] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -359,6 +361,12 @@ export default function DesktopAvatarChrome<P extends { id: string; name: string
                 );
               })}
             </div>
+          </>)}
+          {app && (<>
+            {divider}
+            <div style={{ padding: "6px 10px 2px", opacity: 0.55 }}>Version {app.version}</div>
+            <div role="menuitemcheckbox" aria-checked={app.auto} style={item} onClick={() => app.onAuto(!app.auto)}>{app.auto ? "✓ " : "\u00a0\u00a0\u00a0"}Check for updates when it opens</div>
+            <div role="menuitem" aria-disabled={!app.onCheck} style={{ ...item, opacity: app.onCheck ? 1 : 0.4, cursor: app.onCheck ? "pointer" : "default" }} onClick={app.onCheck}>{"\u00a0\u00a0\u00a0"}Check now</div>
           </>)}
           <div style={{ height: 1, margin: "4px 0", background: "rgba(138,124,255,.25)" }} />
           <div style={{ padding: "6px 10px", opacity: 0.45 }}>Mute voice (coming)</div>

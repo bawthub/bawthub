@@ -11,27 +11,6 @@ export const DEFAULT_IDLE_ANIMATION = "Idle";
 
 const FALLBACK_MODELS = [{ name: "BawtHubMale", path: DEFAULT_AVATAR_MODEL, hasPhoto: false }];
 
-// Kept as fallback if the API is unreachable. Breathing Idle is first so it
-// auto-plays as the procedural idle.
-const FALLBACK_ANIMATIONS: AnimationClipConfig[] = [
-  { name: "Breathing Idle",       path: "/models/animations/Breathing Idle.fbx" },
-  { name: "Acknowledging",        path: "/models/animations/acknowledging.fbx" },
-  { name: "Angry Gesture",        path: "/models/animations/angry gesture.fbx" },
-  { name: "Annoyed Head Shake",   path: "/models/animations/annoyed head shake.fbx" },
-  { name: "Being Cocky",          path: "/models/animations/being cocky.fbx" },
-  { name: "Dismissing Gesture",   path: "/models/animations/dismissing gesture.fbx" },
-  { name: "Happy Hand Gesture",   path: "/models/animations/happy hand gesture.fbx" },
-  { name: "Hard Head Nod",        path: "/models/animations/hard head nod.fbx" },
-  { name: "Head Nod Yes",         path: "/models/animations/head nod yes.fbx" },
-  { name: "Lengthy Head Nod",     path: "/models/animations/lengthy head nod.fbx" },
-  { name: "Look Away Gesture",    path: "/models/animations/look away gesture.fbx" },
-  { name: "Relieved Sigh",        path: "/models/animations/relieved sigh.fbx" },
-  { name: "Sarcastic Head Nod",   path: "/models/animations/sarcastic head nod.fbx" },
-  { name: "Shaking Head No",      path: "/models/animations/shaking head no.fbx" },
-  { name: "Thoughtful Head Shake",path: "/models/animations/thoughtful head shake.fbx" },
-  { name: "Weight Shift",         path: "/models/animations/weight shift.fbx" },
-];
-
 // ─── Store ───────────────────────────────────────────────────────────────────
 
 interface AvatarStore {
@@ -58,7 +37,8 @@ interface AvatarStore {
 
 export const useAvatarStore = create<AvatarStore>()((set, get) => ({
   availableModels: FALLBACK_MODELS,
-  animationClips: FALLBACK_ANIMATIONS,
+  // Only clips the server says exist: a guessed list is a 404 per clip (TASK-3817).
+  animationClips: [],
   modelsLoaded: false,
   animationsLoaded: false,
   photoVersions: {},
@@ -86,7 +66,7 @@ export const useAvatarStore = create<AvatarStore>()((set, get) => ({
       const r = await fetch("/api/avatar/animations");
       if (!r.ok) return;
       const data: AnimationClipConfig[] = await r.json();
-      if (Array.isArray(data) && data.length > 0) {
+      if (Array.isArray(data)) {
         // Sort alphabetically, then promote DEFAULT_IDLE_ANIMATION to front
         const sorted = [...data].sort((a, b) => a.name.localeCompare(b.name));
         const idleIdx = sorted.findIndex((c) => c.name === DEFAULT_IDLE_ANIMATION);

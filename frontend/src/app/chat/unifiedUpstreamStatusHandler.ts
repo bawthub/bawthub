@@ -53,6 +53,7 @@ export function handleUpstreamStatus(event: UpstreamStatusEvent): void {
     phase: phase as Exclude<UpstreamPhase, "streaming">,
     since,
     model: event.model,
+    selfHosted: event.self_hosted ?? false,
     transport: event.transport,
     fallbackTransport: event.fallback_transport,
     updatedAt: Number.isFinite(event.ts) ? event.ts * 1000 : Date.now(),

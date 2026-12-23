@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { TtsConfig } from "@/app/(app)/(dashboard)/tools/tts/ttsSettingsApi";
 import type { MultiProviderVoice } from "../../BawtHubConfigurator";
-import { canRenameVoice, defaultVoiceIds, deleteTarget, protectedVoiceIds, removeBlockReason, renameTarget, savedVoiceAliases, savedVoiceRow } from "./useRenameVoice";
+import { canRenameVoice, defaultVoiceIds, deleteTarget, mixUsing, protectedVoiceIds, removeBlockReason, renameTarget, savedVoiceAliases, savedVoiceRow } from "./useRenameVoice";
 
 const config = { providers: {
   moshi: { voices: [{ id: "curated", name: "Old", enabled: true, config: { path_on_server: "vctk/file.wav" } }] },
@@ -95,4 +95,29 @@ test("TASK-3711: with two saved voices on one recording, the exact one is edited
   const twin = { id: "second", name: "Twin", enabled: true, config: { path_on_server: "vctk/file.wav" } };
   const two = { providers: { ...config.providers, moshi: { voices: [...config.providers.moshi.voices, twin] } } } as unknown as TtsConfig;
   assert.equal(savedVoiceRow(voice("moshi", "second", { path_on_server: "vctk/file.wav" }), two)?.id, "second");
+});
+
+test("TASK-3829: a saved mix's ingredient stays until the mix lets go of it, unless a twin covers the recording", () => {
+  const mix = { id: "mix-warm", name: "Warm mix", enabled: true, config: { path_on_server: "mix/warm.wav", mix: [{ path: "vctk/file.wav", weight: 1 }] } };
+  const twin = { id: "second", name: "Twin", enabled: true, config: { path_on_server: "vctk/file.wav" } };
+  const withRows = (...rows: object[]) => ({ providers: { ...config.providers, moshi: { voices: [...config.providers.moshi.voices, ...rows] } } }) as unknown as TtsConfig;
+  const seed = voice("moshi", "seed", { path_on_server: "vctk/file.wav" });
+  assert.match(removeBlockReason(seed, withRows(mix), new Set()) ?? "", /Your mix “Warm mix” uses this voice/);
+  assert.throws(() => deleteTarget(seed, withRows(mix), new Set()), /Warm mix/);
+  assert.equal(removeBlockReason(seed, withRows(mix, twin), new Set()), null);
+  assert.equal(mixUsing({ provider: "moshi", id: "mix-warm" }, withRows(mix)), null);
+});
+
+test("TASK-3829: a confirmation acts only on the saved voice it opened on, never its twin", () => {
+  const seed = voice("moshi", "seed", { path_on_server: "vctk/file.wav" });
+  const twin = { id: "second", name: "Twin", enabled: true, config: { path_on_server: "vctk/file.wav" } };
+  const rows = (...voices: object[]) => ({ providers: { ...config.providers, moshi: { voices } } }) as unknown as TtsConfig;
+  const both = rows(...config.providers.moshi.voices, twin);
+  assert.equal(deleteTarget(seed, both, new Set(), "second").id, "second");
+  // Another window deleted "curated"; only its twin is left.
+  for (const row of [seed, voice("moshi", "curated", { path_on_server: "vctk/file.wav" })]) {
+    assert.throws(() => deleteTarget(row, rows(twin), new Set(), "curated"), /already deleted/);
+    assert.throws(() => renameTarget(row, rows(twin), "curated"), /already deleted/);
+  }
+  assert.throws(() => deleteTarget(seed, both, new Set(["second"]), "second"), /default voice/);
 });

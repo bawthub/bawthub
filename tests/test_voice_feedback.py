@@ -575,6 +575,21 @@ def test_cache_key_changes_with_settings_and_voice_style(memory_tts_store: Any) 
     assert key("One moment.") != after_rate
 
 
+def test_cache_key_changes_with_a_moshi_voice_speed(memory_tts_store: Any) -> None:
+    from bawthub.tts.settings.models import VoiceUpsert
+
+    template = SimpleNamespace(provider_name="moshi")
+    # Calls speak a Moshi voice by its file path, not its saved ID.
+    key = handler_mod._feedback_cache_key(template, "a/deep.wav")  # pyright: ignore[reportPrivateUsage, reportArgumentType]
+    config = {"path_on_server": "a/deep.wav"}
+    memory_tts_store.put_voice("moshi", "deep", VoiceUpsert(config=config))
+    before = key("One moment.")
+    memory_tts_store.put_voice(
+        "moshi", "deep", VoiceUpsert(config={**config, "speed": 1.25})
+    )
+    assert key("One moment.") != before
+
+
 def test_same_name_template_swap_misses_cache(memory_tts_store: Any) -> None:
     old = SimpleNamespace(provider_name="azure")
     new = SimpleNamespace(provider_name="azure")

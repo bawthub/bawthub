@@ -46,6 +46,20 @@ services:
     # caps screenshot size. --allowed-hosts: callers use the service name.
     command: ["--headless", "--no-sandbox", "--isolated", "--port", "8931", "--host", "0.0.0.0",
               "--allowed-hosts", "*", "--snapshot-mode", "none", "--viewport-size", "1280x720"]
+    # A default install opens at http://localhost:<port>, which inside this
+    # container is the container itself. The preload forwards that one port to
+    # the frontend, so bots can open the UI at its real address (TASK-3813).
+    environment:
+      - NODE_OPTIONS=--require=/opt/playwright-ui-forward.cjs
+      - UI_FORWARD_PORT=${FRONTEND_PORT:-3000}
+      - UI_FORWARD_DEV=${DEV_FRONTEND_SOURCE_DIR:+1}
+    volumes:
+      - type: bind
+        source: ./playwright-ui-forward.cjs
+        target: /opt/playwright-ui-forward.cjs
+        read_only: true
+        bind:
+          create_host_path: false
     healthcheck:
       test: ["CMD", "node", "-e", "require('net').connect(8931,'127.0.0.1').on('connect',()=>process.exit(0)).on('error',()=>process.exit(1))"]
       interval: 15s

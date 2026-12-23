@@ -1,5 +1,6 @@
 "use client";
 
+import { handleMessagesRemoved } from "./history/messagesRemoved";
 import { useEffect } from "react"; import { noteLiveTurnEvent } from "../avatar/emotes/livePhase";
 import { resumeGapMs } from "./history/longGapRecovery"; import { applyResponseAudioEvent, noteTurnPrompt } from "./responseAudio/responseAudioStore";
 import { createSseResumeLifecycle, firstConnectReplayPending, firstConnectSinceQuery } from "./stream/sseResumeLifecycle";
@@ -461,7 +462,7 @@ export function dispatchUnifiedEvent(rawData: string, userId?: string, opts: { f
       if (data.bot_id && data.session && typeof data.session.id === "string") {
         useThreadStore.getState().applySessionUpdate(data.bot_id, evUser, data.session);
       }
-    } else if (data?._type === "session_resumed") _liveHandlers.sessionResumed(data); else if (data?._type === "response_audio") applyResponseAudioEvent(data);
+    } else if (data?._type === "messages_removed") handleMessagesRemoved(data); else if (data?._type === "session_resumed") _liveHandlers.sessionResumed(data); else if (data?._type === "response_audio") applyResponseAudioEvent(data);
     else if (data?._type === "session_reset") {
       chatDebug("sse", data.bot_id ?? "global", { event: "session_reset", sessionKey: data.session_key, hadSession: data.had_session, provider: data.provider });
       _liveHandlers.sessionReset(data as SessionResetEvent);

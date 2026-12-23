@@ -1,8 +1,14 @@
 import path from "node:path";
 
+/**
+ * Where the agent bridge and house images mount the repos volume, as bots name
+ * it in their edits. The product's own path, so every install knows it.
+ */
+const BOT_WORKSPACE_ROOTS = ["/home/bridge/dev", "~/dev"];
+
 /** Deployment mount aliases shared by workspace identity and commit evidence. */
 export function workspaceCaptureRoots(env: NodeJS.ProcessEnv = process.env): string[] {
-  const roots = [env.REPOS_ROOT?.trim() || "/repos", env.REPOS_HOST_ROOT,
+  const roots = [env.REPOS_ROOT?.trim() || "/repos", env.REPOS_HOST_ROOT, ...BOT_WORKSPACE_ROOTS,
     ...(env.CHANGED_FILES_CAPTURE_ROOTS?.split(":") ?? [])];
   return [...new Set(roots
     .map((root) => root?.trim() ?? "")

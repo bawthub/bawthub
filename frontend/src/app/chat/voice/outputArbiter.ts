@@ -4,9 +4,9 @@
  * bots' replies play one after another instead of over each other.
  *
  * Rules (design v3 on TASK-3491):
- *  - FIFO by turn_start. The head plays; the next turn buffers its raw Ogg
- *    pages. At most two auto turns are live at once; a third is stopped on
- *    the server at turn_start and shown as skipped.
+ *  - FIFO by turn_start. The head plays; every other turn buffers its raw Ogg
+ *    pages until its turn comes, however many wait and however long
+ *    (TASK-3855). MAX_TURN_BYTES only bounds the page's memory.
  *  - One decoder per socket, fed strictly in arrival order. A dropped turn's
  *    pages are still decoded, into a null sink, so the next turn on that
  *    socket keeps its Ogg continuity.
@@ -27,7 +27,7 @@
  */
 import type { PlaybackToken } from "../../nativeShell/playbackLock";
 
-export type SkipReason = "queue_full" | "too_long" | "waited_too_long" | "stalled" | "read_aloud" | "in_call" | "refused" | "elsewhere" | "skipped" | "cleared" | "muted" | "already_played";
+export type SkipReason = "too_long" | "stalled" | "read_aloud" | "in_call" | "refused" | "elsewhere" | "skipped" | "cleared" | "muted" | "already_played";
 
 export interface ArbiterDeps {
   acquire: (turnId: string | null, opts: { inCall: boolean }) => Promise<PlaybackToken | null>;
@@ -77,9 +77,6 @@ interface Turn extends ArbiterTurnView {
   /** Pages fed under the playing tag that the decoder has not acknowledged yet. */
   unacked: number;
   bytes: number;
-  audioSeconds: number;
-  /** audioSeconds when it was last parked: that much no longer waits. */
-  heardSeconds: number;
   complete: boolean;
   startedAt: number;
   lastArrival: number;
@@ -96,10 +93,8 @@ interface Turn extends ArbiterTurnView {
   token: PlaybackToken | null;
 }
 
-export const MAX_LIVE_AUTO_TURNS = 2;
-export const MAX_TURN_BYTES = 4 * 1024 * 1024;
-export const MAX_TURN_AUDIO_S = 180;
-export const MAX_WAIT_MS = 120_000;
+/** Over half an hour of waiting speech at any bitrate the server sends. */
+export const MAX_TURN_BYTES = 32 * 1024 * 1024;
 /** TASK-3788: quiet this long, an unfinished turn gives the output up until it speaks again. */
 export const ARRIVAL_GAP_MS = 20_000;
 /** TASK-3561: the head may never hold the output forever. */
@@ -150,7 +145,7 @@ export class OutputArbiter {
     for (const t of this.turns) if (t.socketId === socketId) t.complete = true;
     const now = this.deps.now();
     const turn: Turn = {
-      key, socketId, botId, turnId, inCall: this.inCallBot === botId, pages: [], fed: 0, unacked: 0, bytes: 0, audioSeconds: 0, heardSeconds: 0,
+      key, socketId, botId, turnId, inCall: this.inCallBot === botId, pages: [], fed: 0, unacked: 0, bytes: 0,
       complete: false, startedAt: now, lastArrival: now, grantAt: 0, firstFrameAt: null, played: 0, drainAt: null, phase: "waiting", tag: null, token: null,
     };
     this.turns.push(turn);
@@ -195,7 +190,7 @@ export class OutputArbiter {
     }
   }
 
-  audio(socketId: string, turnId: string, page: Uint8Array, audioSeconds?: number): void {
+  audio(socketId: string, turnId: string, page: Uint8Array): void {
     const turn = this.find(`${socketId}|${turnId}`);
     if (!turn) {
       // A turn this queue no longer tracks (joined mid-stream, or already
@@ -207,10 +202,7 @@ export class OutputArbiter {
     turn.pages.push(page);
     turn.bytes += page.byteLength;
     turn.lastArrival = this.deps.now();
-    if (typeof audioSeconds === "number") turn.audioSeconds = Math.max(turn.audioSeconds, audioSeconds);
-    if (turn.phase === "waiting" && (turn.bytes > MAX_TURN_BYTES || turn.audioSeconds - turn.heardSeconds > MAX_TURN_AUDIO_S)) {
-      this.drop(turn, "too_long", true);
-    }
+    if (turn.phase === "waiting" && turn.bytes > MAX_TURN_BYTES) this.drop(turn, "too_long", true);
     this.feed(turn);
     this.pump();
   }
@@ -374,9 +366,7 @@ export class OutputArbiter {
       // TASK-3547/3788: no speech yet means it is queued at the speech server or
       // its bot is still working. It steps aside until its first page. One that
       // did speak keeps its place, however long its bot has been quiet since.
-      if (turn.bytes === 0) {
-        if (now - turn.startedAt > ARRIVAL_GAP_MS) this.park(turn);
-      } else if (now - turn.startedAt > MAX_WAIT_MS) this.drop(turn, "waited_too_long", true);
+      if (turn.bytes === 0 && now - turn.startedAt > ARRIVAL_GAP_MS) this.park(turn);
     }
     // TASK-3561: the head holds everyone else, so it gets the same bounds plus
     // two of its own: a grant that never lands, and a sink that never reports
@@ -459,8 +449,7 @@ export class OutputArbiter {
   private admission(turn: Turn): SkipReason | null {
     if (this.manual) return "read_aloud";
     if (this.inCallBot && this.inCallBot !== turn.botId) return "in_call";
-    const live = this.turns.filter((t) => t.phase !== "dropped" && t.phase !== "parked" && !t.complete);
-    return live.length > MAX_LIVE_AUTO_TURNS ? "queue_full" : null;
+    return null;
   }
 
   private audibleEnd(turn: Turn): number {
@@ -480,7 +469,7 @@ export class OutputArbiter {
   /** It speaks again: back in line behind whoever is there, as a fresh wait. */
   private unpark(turn: Turn): void {
     const now = this.deps.now();
-    Object.assign(turn, { phase: "waiting", startedAt: now, bytes: 0, heardSeconds: turn.audioSeconds, grantAt: 0, firstFrameAt: null, played: 0, drainAt: null });
+    Object.assign(turn, { phase: "waiting", startedAt: now, bytes: 0, grantAt: 0, firstFrameAt: null, played: 0, drainAt: null });
     // Nothing on its own socket can be behind it: a newer turn there ends it.
     this.turns = [...this.turns.filter((t) => t !== turn), turn];
   }

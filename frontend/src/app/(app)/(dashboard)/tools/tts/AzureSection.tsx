@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Loader2, Play, Save, SlidersHorizontal } from "lucide-react";
 
+import { voiceIconButton } from "@/app/chat/voice/VoiceRow";
 import { AddVoiceButton, SaveControls, SectionCard, SubHeading } from "./SectionCard";
 import type { AzureSettings, AzureVoiceConfig, ProviderSection, TtsSettingsApi, TtsVoice } from "./ttsSettingsApi";
 import { useSettingsDraft, type SettingsDraft } from "./useSettingsDraft";
@@ -8,7 +9,7 @@ import type { VoicePreview } from "./useVoicePreview";
 import type { AzureCatalogVoice } from "@/lib/voiceCatalog/azureCatalog";
 import type { AddProvider } from "@/lib/voiceCatalog/addableVoices";
 import {
-  EnabledToggle, VoiceActions, VoiceListError, fieldInput, useVoiceMutations, type VoicesChange,
+  SavedVoiceList, SavedVoiceRow, VoiceListError, fieldInput, useSavedVoiceList, useVoiceMutations, type SavedVoiceItem, type VoicesChange,
 } from "./voiceRows";
 
 type Preset = { value: string | null; label: string };
@@ -39,15 +40,19 @@ type Props = {
   section: ProviderSection<AzureSettings, AzureVoiceConfig>;
   catalog: AzureCatalogVoice[] | null;
   api: TtsSettingsApi;
+  backendServerUrl: string;
+  /** Re-reads the saved voices after a rename or delete. */
+  onReloadVoices: () => Promise<unknown>;
   onVoicesChange: VoicesChange;
   preview: VoicePreview;
   onStudio: (voiceId: string) => void;
   onBrowseVoices: (provider: AddProvider) => void;
 };
 
-export default function AzureSection({ section, catalog, api, onVoicesChange, preview, onStudio, onBrowseVoices }: Props) {
+export default function AzureSection({ section, catalog, api, backendServerUrl, onReloadVoices, onVoicesChange, preview, onStudio, onBrowseVoices }: Props) {
   const settings = useSettingsDraft<AzureSettings>(section.settings, (delta) => api.patchSettings<AzureSettings>("azure", delta));
   const mutations = useVoiceMutations<AzureVoiceConfig>(api, "azure", onVoicesChange);
+  const items = useSavedVoiceList(backendServerUrl, "azure", section.voices, onReloadVoices);
   return (
     <SectionCard
       title="Azure"
@@ -62,13 +67,13 @@ export default function AzureSection({ section, catalog, api, onVoicesChange, pr
       <div className="space-y-2">
         <SubHeading title="Voices" hint="Checked voices appear in voice pickers. With none curated, pickers show every Azure voice." />
         <VoiceListError message={mutations.error} />
-        <div className="grid grid-cols-1 gap-2">
-          {section.voices.map((voice) => (
-            <AzureVoiceRow key={voice.id} voice={voice} meta={catalog?.find((c) => c.id === voice.id)}
-              busy={mutations.busyId === voice.id} onSave={mutations.upsert} onRemove={() => void mutations.remove(voice.id)}
+        <SavedVoiceList>
+          {items.map((item) => (
+            <AzureVoiceRow key={item.voice.id} item={item} meta={catalog?.find((c) => c.id === item.voice.id)}
+              busy={mutations.busyId === item.voice.id} onSave={mutations.upsert}
               prosody={settings.draft} preview={preview} onStudio={onStudio} />
           ))}
-        </div>
+        </SavedVoiceList>
       </div>
     </SectionCard>
   );
@@ -139,16 +144,16 @@ function AzureSettingsGrid({ draft }: { draft: SettingsDraft<AzureSettings> }) {
 const list = (csv?: string) => (csv ?? "").split(",").map((s) => s.trim()).filter(Boolean);
 const tuningOf = (c: AzureVoiceConfig) => ({ style: c.style ?? null, style_degree: c.style_degree ?? null, role: c.role ?? null });
 
-function AzureVoiceRow({ voice, meta, busy, onSave, onRemove, prosody, preview, onStudio }: {
-  voice: TtsVoice<AzureVoiceConfig>;
+function AzureVoiceRow({ item, meta, busy, onSave, prosody, preview, onStudio }: {
+  item: SavedVoiceItem<AzureVoiceConfig>;
   meta: AzureCatalogVoice | undefined;
   busy: boolean;
   onSave: (voice: TtsVoice<AzureVoiceConfig>) => Promise<boolean>;
-  onRemove: () => void;
   prosody: AzureSettings;
   preview: VoicePreview;
   onStudio: (voiceId: string) => void;
 }) {
+  const { voice } = item;
   const saved = tuningOf(voice.config);
   const [tuning, setTuning] = useState(saved);
   const [open, setOpen] = useState(false);
@@ -160,7 +165,6 @@ function AzureVoiceRow({ voice, meta, busy, onSave, onRemove, prosody, preview, 
   const locale = meta?.extras.locale ?? "";
   const stem = (locale ? voice.id.replace(`${locale}-`, "") : voice.id).split(":")[0].replace(/(Multilingual)?Neural$/, "");
   const tier = meta?.extras.voice_type === "NeuralHD" ? "Neural HD" : meta?.extras.voice_type || "Neural";
-  const label = meta?.name || voice.id;
 
   const persistTuning = async () => {
     const config = Object.fromEntries(Object.entries(tuning).filter(([, v]) => v !== null && v !== "")) as AzureVoiceConfig;
@@ -175,25 +179,18 @@ function AzureVoiceRow({ voice, meta, busy, onSave, onRemove, prosody, preview, 
   };
 
   return (
-    <div className={`rounded-lg border bg-white/5 px-3 py-2 ${dirty ? "border-amber-300/40" : hasOverride ? "border-cyan-300/40" : "border-white/10"}`}>
-      <div className="flex items-center gap-2">
-        <EnabledToggle checked={voice.enabled} disabled={busy} label={label} onChange={(enabled) => void onSave({ ...voice, enabled })} />
-        <div className="grid min-w-0 flex-1 grid-cols-1 gap-x-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,0.6fr)_minmax(0,1.6fr)_minmax(0,0.8fr)]">
-          <span className="truncate text-caption text-white/85" title={voice.id}>{stem}</span>
-          <span className="truncate text-caption text-white/50">{locale}</span>
-          <span className="truncate text-caption text-white/80" title={label}>{label}</span>
-          <span className="truncate text-caption text-white/50">{tier}</span>
-        </div>
-        <VoiceActions voiceId={voice.id} label={label} preview={preview} onStudio={onStudio} onRemove={onRemove} busy={busy}>
-          <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open} aria-label={`Tune ${label}`}
-            title={styles.length === 0 && !supportsRole ? "No style/role overrides for this voice" : "Per-voice tuning"}
-            className={`inline-flex min-h-11 min-w-11 items-center justify-center rounded-md border p-1.5 sm:min-h-0 sm:min-w-0 ${hasOverride ? "border-cyan-300/55 bg-cyan-500/15 text-cyan-100" : "border-amber-300/35 bg-amber-500/12 text-amber-100 hover:bg-amber-500/20"}`}>
-            <SlidersHorizontal className="h-3.5 w-3.5" />
-          </button>
-        </VoiceActions>
-      </div>
+    <SavedVoiceRow item={item} provider="azure" preview={preview} onStudio={onStudio} busy={busy}
+      onEnabled={(enabled) => void onSave({ ...voice, enabled })}
+      subline={[stem === voice.name ? null : stem, locale, tier, dirty ? "Unsaved tuning" : null]}
+      extra={
+        <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open} aria-label={`Tune ${voice.name || voice.id}`}
+          title={styles.length === 0 && !supportsRole ? "No style/role overrides for this voice" : "Per-voice tuning"}
+          className={`${voiceIconButton()} hover:text-cyan-200 ${hasOverride ? "text-cyan-300" : "text-white/70"}`}>
+          <SlidersHorizontal aria-hidden="true" className="h-4 w-4" />
+        </button>
+      }>
       {open && (
-        <div className="mt-2 grid grid-cols-1 gap-2 rounded-md border border-white/10 bg-slate-950/40 p-2 sm:grid-cols-3">
+        <div className="mx-2.5 mb-2 grid grid-cols-1 gap-2 rounded-md border border-white/10 bg-slate-950/40 p-2 sm:grid-cols-3">
           <label className="flex flex-col text-caption text-white/55">
             Style
             {styles.length === 0 ? <span className="mt-1 px-2 py-1 text-white/35">No styles for this voice</span> : (
@@ -233,6 +230,6 @@ function AzureVoiceRow({ voice, meta, busy, onSave, onRemove, prosody, preview, 
           </div>
         </div>
       )}
-    </div>
+    </SavedVoiceRow>
   );
 }

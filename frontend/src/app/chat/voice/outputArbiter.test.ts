@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { ARRIVAL_GAP_MS, DRAIN_GRACE_MS, GRANT_TIMEOUT_MS, MAX_WAIT_MS, NULL_TAG, OutputArbiter, type ArbiterDeps } from "./outputArbiter";
+import { ARRIVAL_GAP_MS, DRAIN_GRACE_MS, GRANT_TIMEOUT_MS, NULL_TAG, OutputArbiter, type ArbiterDeps } from "./outputArbiter";
 
 function rig({ grant = true, ack = "auto" }: { grant?: boolean | "manual"; ack?: "auto" | "manual" } = {}) {
   let clock = 0;
@@ -81,13 +81,19 @@ test("PCM tagged for anything but the playing head is dropped", async () => {
   assert.deepEqual(r.log.played, [0.5]);
 });
 
-test("a third live reply is stopped on the server and shown as skipped", () => {
+test("TASK-3855: replies in every split-screen pane are heard in order, none skipped", async () => {
   const r = rig();
-  r.arbiter.turnStart("A", "al", "t1");
-  r.arbiter.turnStart("B", "byte", "t2");
-  r.arbiter.turnStart("C", "caid", "t3");
-  assert.deepEqual(r.log.stops, ["C:t3"]);
-  assert.equal(r.arbiter.getState().skipped[0].reason, "queue_full");
+  const panes = [["A", "al", "t1"], ["B", "byte", "t2"], ["C", "caid", "t3"], ["D", "dot", "t4"]] as const;
+  panes.forEach(([socket, bot, turn], i) => { r.arbiter.turnStart(socket, bot, turn); r.arbiter.audio(socket, turn, r.page(i + 1)); });
+  const heard: (string | undefined)[] = [];
+  for (const [socket, , turn] of panes) {
+    await r.settle();
+    heard.push(r.arbiter.getState().speaking?.botId);
+    r.arbiter.done(socket, turn);
+  }
+  assert.deepEqual(heard, ["al", "byte", "caid", "dot"]);
+  assert.deepEqual(r.log.stops, []);
+  assert.deepEqual(r.arbiter.getState().skipped, []);
 });
 
 test("a dropped turn's pages still go through its socket's decoder, so the next turn decodes", async () => {
@@ -202,15 +208,24 @@ test("during a call, other bots' replies are skipped; the call bot's still play"
   assert.equal(r.arbiter.getState().speaking?.botId, "al");
 });
 
-test("a reply that waits too long is dropped whole", async () => {
+test("TASK-3855: a reply waits out a ten-minute one and is then heard whole", async () => {
   const r = rig();
   r.arbiter.turnStart("A", "al", "t1");
   r.arbiter.turnStart("B", "byte", "t2");
   await r.settle();
-  for (let i = 0; i < 7; i++) { r.advance(MAX_WAIT_MS / 6); r.arbiter.audio("A", "t1", r.page(30 + i)); r.arbiter.audio("B", "t2", r.page(10 + i)); }
-  r.arbiter.tick();
-  assert.equal(r.arbiter.getState().skipped[0].reason, "waited_too_long");
-  assert.deepEqual(r.log.stops, ["B:t2"]);
+  for (let i = 0; i < 60; i++) {
+    r.advance(10_000);
+    r.arbiter.audio("A", "t1", r.page(100 + i));
+    r.arbiter.audio("B", "t2", r.page(1 + i));
+    r.arbiter.tick();
+  }
+  r.arbiter.done("A", "t1");
+  r.arbiter.done("B", "t2");
+  await r.settle();
+  assert.deepEqual(r.arbiter.getState().skipped, []);
+  assert.deepEqual(r.log.stops, []);
+  const played = r.log.decoded.filter((d) => d.tag.startsWith("B|t2#")).map((d) => d.page);
+  assert.deepEqual(played, Array.from({ length: 60 }, (_, i) => i + 1));
 });
 
 test("muting a bot drops its turns", async () => {

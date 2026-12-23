@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Button, Input } from "@/lib/ui";
+import AnnouncementSpeakers, { useAnnouncementSpeakers } from "./AnnouncementSpeakers";
 import { integrationsApi, integrationTests, type CredentialField, type IntegrationDescriptor } from "./api";
 
 const fieldClass = "grid gap-1 text-caption uppercase tracking-[0.12em] text-[var(--text-muted)]";
@@ -27,7 +28,13 @@ export default function CredentialIntegrationCard({ item, onChanged }: { item: I
   const oneOf = item.requires_one_of ?? [];
   const check = integrationTests[item.id];
   // Test reads the saved connection, so unsaved edits are saved first.
-  const dirty = JSON.stringify(values) !== JSON.stringify(initialValues(fields));
+  const credentialsDirty = JSON.stringify(values) !== JSON.stringify(initialValues(fields));
+  const savedUrl = initialValues(fields).url;
+  const readdressed = values.url !== savedUrl;
+  const homeAssistant = item.id === "home-assistant";
+  const speakers = useAnnouncementSpeakers(
+    homeAssistant && item.configured && !item.managed_elsewhere ? savedUrl : null);
+  const dirty = credentialsDirty || speakers.dirty;
 
   if (item.managed_elsewhere) {
     return <p role="status" className="rounded-xl border border-amber-300/20 bg-amber-400/5 p-3 text-caption leading-relaxed text-amber-100">
@@ -42,24 +49,41 @@ export default function CredentialIntegrationCard({ item, onChanged }: { item: I
     finally { setBusy(null); }
   };
 
-  const save = (event: React.FormEvent) => {
-    event.preventDefault();
-    void perform("save", async () => {
+  /** Saves what changed; false when only the speakers failed, which their field explains. */
+  const saveChanges = async (): Promise<boolean> => {
+    if (credentialsDirty || !speakers.dirty) {
       const saved = await integrationsApi.configureCredentials(item.id, values);
       setValues(initialValues(saved.fields ?? fields));
-    }, "Saved encrypted.");
+      setNotice("Saved encrypted.");
+    }
+    // Speakers picked for one home are never saved for another; its own list loads next.
+    if (readdressed) return true;
+    if (speakers.dirty) return speakers.save();
+    if (credentialsDirty) await speakers.load();
+    return true;
+  };
+
+  const save = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setBusy("save"); setError(null); setNotice(null); setTested(null);
+    try { await saveChanges(); await onChanged(); }
+    catch (e) { setError(e instanceof Error ? e.message : "Integration request failed."); }
+    finally { setBusy(null); }
   };
 
   const runTest = async () => {
-    if (!check) return;
     setBusy("test"); setError(null); setNotice(null); setTested(null);
     try {
       if (dirty) {
-        const saved = await integrationsApi.configureCredentials(item.id, values);
-        setValues(initialValues(saved.fields ?? fields));
+        const saved = await saveChanges();
         await onChanged();
+        if (!saved) return;
       }
-      setTested(await check());
+      if (homeAssistant) {
+        // One lookup fills the speaker list and answers the test; a failure shows there.
+        const answered = await speakers.load(!readdressed && !!speakers.list);
+        if (answered) setTested({ ok: true, message: "Working: Home Assistant answered." });
+      } else if (check) setTested(await check());
     }
     catch (e) { setTested({ ok: false, message: e instanceof Error ? e.message : "Test failed." }); }
     finally { setBusy(null); }
@@ -68,7 +92,7 @@ export default function CredentialIntegrationCard({ item, onChanged }: { item: I
   return <div className="space-y-6">
     {(notice || error) && <p role={error ? "alert" : "status"} className={error ? "rounded-xl border border-red-300/20 bg-red-400/5 p-3 text-caption leading-relaxed text-red-200" : "text-caption text-emerald-200"}>{error || notice}</p>}
 
-    <form onSubmit={save} className="space-y-3">
+    <form onSubmit={(event) => void save(event)} className="space-y-3">
       <h3 className={section}>Credentials</h3>
       {fields.map((f) => {
         const stored = f.kind === "secret" && f.set;
@@ -91,9 +115,10 @@ export default function CredentialIntegrationCard({ item, onChanged }: { item: I
       })}
       {oneOf.length > 1 && <p className="text-caption text-white/45">Fill in at least one of: {oneOf.map((n) => fields.find((f) => f.name === n)?.label ?? n).join(" or ")}.</p>}
       <p className="text-caption leading-relaxed text-white/45">Keys are encrypted in the database and never shown again.</p>
+      {homeAssistant && item.configured && <AnnouncementSpeakers state={speakers} disabled={!!busy} readdressed={readdressed} />}
       <div className="flex flex-wrap gap-2">
         <Button type="submit" variant="primary" size="lg" loading={busy === "save"} disabled={!!busy}>{item.configured ? "Save changes" : "Save"}</Button>
-        {check && <Button type="button" variant="secondary" size="lg" loading={busy === "test"} disabled={!!busy} onClick={() => void runTest()}>{dirty ? "Save and test" : "Test"}</Button>}
+        {(check || homeAssistant) && <Button type="button" variant="secondary" size="lg" loading={busy === "test"} disabled={!!busy} onClick={() => void runTest()}>{`${dirty ? "Save and test" : "Test"}${homeAssistant ? " connection" : ""}`}</Button>}
       </div>
       {tested && <p role="status" className={tested.ok
         ? "rounded-xl border border-emerald-300/20 bg-emerald-400/5 p-3 text-caption leading-relaxed text-emerald-100"

@@ -17,7 +17,7 @@ import type { Context } from "hono";
 export const USER_REQUIRED_HEADER = "X-BawtHub-User-Required";
 
 /** How the request's user was established. */
-export type UserVia = "session" | "proxy" | "picker";
+export type UserVia = "session" | "proxy" | "picker" | "bot";
 
 export interface RequestUserInfo {
   id: string;
@@ -99,7 +99,8 @@ export function requestUser(c: Context): string | null {
 }
 
 /**
- * Operator authority for this request (TASK-2264). Sessions off keeps today's
+ * Operator authority for this request (TASK-2264). A bot admitted to an admin
+ * route by llm-bawt (via "bot", TASK-3840) has it. Sessions off keeps today's
  * single-operator trust: every resolved user is the operator. Sessions on
  * requires a signed-in account with the admin role. Service callers are
  * checked by the caller, not here.
@@ -109,7 +110,7 @@ export function requestUserIsAdmin(c: Context): boolean {
   const status = signInStatus(c);
   if (status === "off" || status === "enroll") return true;
   const user = userInfo(c);
-  return user?.via === "session" && user.role === "admin";
+  return user?.via === "bot" || (user?.via === "session" && user.role === "admin");
 }
 
 /** The request user only when an identity proved it (not a picker selection). */

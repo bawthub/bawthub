@@ -53,7 +53,7 @@ export function savedOnlyRows(
     .filter((v) => !have.has(v.provider === "moshi" && v.path ? `moshi:path:${v.path}` : `${v.provider}:${v.id}`))
     .map((v) => ({
       key: `saved:${v.provider}:${v.id}`, provider: v.provider, label: v.name || v.id,
-      detail: "Saved · not in the current catalog", saved: { id: v.id, path: v.path },
+      detail: "", saved: { id: v.id, path: v.path },
       audition: { kind: "listed", voice: v.id }, added: true,
     }));
 }

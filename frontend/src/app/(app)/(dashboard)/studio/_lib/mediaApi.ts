@@ -72,7 +72,7 @@ export interface MediaProviderCapabilities {
   default_durations?: Partial<Record<"image" | "video", number>>;
   /** Accepts a negative prompt (things to avoid). */
   negative_prompt?: boolean;
-  /** False until the provider's API key is connected (TASK-3682). */
+  /** False without the provider's API key (TASK-3682) or, for local video, its GPU service. */
   configured?: boolean;
   /** Why the provider is off, in plain words; null when it can run. */
   unavailable_reason?: string | null;

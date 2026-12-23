@@ -42,6 +42,16 @@ test("a silent model is amber and says for how long", () => {
   assert.equal(status(idle, phase("reconnecting")).tone, "attention");
 });
 
+test("TASK-3843: a silent model on the user's own server reads as slow, not stuck", () => {
+  const slow = composerTurnStatus({ activity: idle, phase: { ...phase("stalled", 90), selfHosted: true }, writing: false, now: NOW });
+  assert.deepEqual(slow, {
+    key: "stalled",
+    label: "No reply after 1:30. This model may be too slow for its computer",
+    shortLabel: "Model may be too slow",
+    tone: "attention",
+  });
+});
+
 test("TASK-3781: a compaction wins over an open tool, but not over a wait on the user", () => {
   const running = { ...idle, calls: [call("Bash", { description: "Run the tests" })] };
   assert.deepEqual(status(running, phase("compacting")), { label: "Compacting", tone: "busy" });

@@ -10,9 +10,9 @@
  *  - Reply in chat puts the reference in that bot's chat draft and goes there.
  *  - Approve (TASK-3801) sends "Approved: …" at once, with nothing to fill in.
  */
-import { useState, type MouseEvent } from "react";
+import { useState, type CSSProperties, type MouseEvent } from "react";
 import { createPortal } from "react-dom";
-import { MessageSquareShare, Reply, ThumbsUp } from "lucide-react";
+import { Check, MessageSquareShare, Reply, ThumbsUp } from "lucide-react";
 import { QuickBotChat } from "@/app/(app)/FloatingBotList";
 import { useAppStore } from "@/app/useAppStore";
 import { useBotColors } from "@/app/chat/useBotColors";
@@ -37,8 +37,13 @@ type Anchor = { left: number; top: number; width: number; height: number };
 type Artifact = Pick<PlaygroundArtifact, "id" | "title" | "revision" | "sender_bot_id" | "task_id" | "approved_revisions">;
 
 /** Thumbs up: one tap tells the bot this revision is approved, then stays "Approved". */
-function ApproveButton({ artifact, bot, variant, className, iconClassName = "h-3.5 w-3.5" }: {
-  artifact: Artifact; bot: BotRecord; variant: "icons" | "links"; className: string; iconClassName?: string;
+export function ApproveButton({ artifact, bot, variant, className, style }: {
+  artifact: Artifact;
+  bot: BotRecord;
+  /** `icons`: list row. `links`: under a chat card. `tool`: the viewer's toolbar, word under the icon. */
+  variant: "icons" | "links" | "tool";
+  className: string;
+  style?: CSSProperties;
 }) {
   const userId = useAppStore((s) => s.selectedUser);
   const viewerAuthor = useViewerAuthor(userId);
@@ -66,31 +71,28 @@ function ApproveButton({ artifact, bot, variant, className, iconClassName = "h-3
 
   const version = `version ${revisionOf(artifact)} of ${artifact.title}`;
   const word = approved ? "Approved" : step === "busy" ? "Sending…" : "Approve";
+  const iconSize = variant === "tool" ? "h-5 w-5" : variant === "icons" ? "h-4 w-4" : "h-3.5 w-3.5";
   return (
     // aria-disabled, not disabled: focus stays put and the tap never falls through to the row.
-    <button type="button" onClick={(event) => void approve(event)} aria-disabled={inert}
+    <button type="button" onClick={(event) => void approve(event)} aria-disabled={inert} style={style}
       className={`${className} ${approved ? "!text-emerald-300 cursor-default" : step === "busy" ? "opacity-60" : ""}`}
       aria-label={approved ? `Approved ${version}` : `Approve ${version} and tell ${bot.name || bot.slug}`}
       title={word} data-testid="playground-approve" data-approval={step}>
-      <ThumbsUp className={iconClassName} aria-hidden />
-      {variant === "links" && word}
+      {/* The icon changes once approved, so the state never rests on color alone. */}
+      {approved && variant === "tool"
+        ? <Check className={iconSize} aria-hidden />
+        : <ThumbsUp className={`${iconSize} ${approved ? "fill-current" : ""}`} aria-hidden />}
+      {variant === "links" ? word
+        : variant === "tool" && <span className="text-caption leading-none whitespace-nowrap" aria-hidden>{word}</span>}
     </button>
   );
 }
 
-export function ArtifactReplyButtons({ artifact, variant, className = "", buttonClassName, iconClassName = "h-4 w-4", labelClassName, onNavigate }: {
-  artifact: Artifact;
-  /** `icons`: inbox row buttons. `links`: small labelled actions under a chat card. */
-  variant: "icons" | "links";
-  className?: string;
-  /** `icons` only: replaces the button class (the viewer header's bordered tools). */
-  buttonClassName?: string;
-  iconClassName?: string;
-  /** `icons` only: when set, a short word label shows under each icon (the viewer header). */
-  labelClassName?: string;
-  /** Called before Reply in chat or open-full-chat navigates away (the viewer closes itself). */
-  onNavigate?: () => void;
-}) {
+/**
+ * Both reply actions for one artifact, for any control that offers them.
+ * Null when its bot no longer exists. Render `popover` beside the controls.
+ */
+export function useArtifactReply(artifact: Artifact, onNavigate?: () => void) {
   const { bots } = useBots();
   const colors = useBotColors();
   const router = useRouter();
@@ -99,42 +101,74 @@ export function ArtifactReplyButtons({ artifact, variant, className = "", button
   const bot = bots.find((b) => b.slug === artifact.sender_bot_id);
   if (!bot) return null;
   const name = bot.name || bot.slug;
+  return {
+    bot,
+    /** The quick chat is open. */
+    replying: !!anchor,
+    quickReplyLabel: `Quick reply to ${name} about ${artifact.title}`,
+    inChatLabel: `Reply in ${name}'s chat about ${artifact.title}`,
+    /** Open (or close) the quick chat beside `beside`. */
+    quickReply: (beside: HTMLElement) => {
+      if (anchor) { setAnchor(null); return; }
+      const { left, top, width, height } = beside.getBoundingClientRect();
+      setAnchor({ left, top, width, height });
+    },
+    replyInChat: () => {
+      const store = useChatUiStore.getState();
+      store.setDraft(bot.slug, draftWithReference(store.byBot[bot.slug]?.draft ?? "", artifact));
+      onNavigate?.();
+      router.push(`/chat/${encodeURIComponent(bot.slug)}`);
+    },
+    popover: anchor && typeof document !== "undefined" ? createPortal(
+      <QuickBotChat
+        bot={bot}
+        palette={getPalette(colors, bot.color)}
+        anchor={anchor}
+        selectedUser={selectedUser}
+        initialDraft={artifactReference(artifact)}
+        onClose={() => setAnchor(null)}
+        onOpenFullChat={() => { setAnchor(null); onNavigate?.(); router.push(`/chat/${encodeURIComponent(bot.slug)}`); }}
+        onOpenBotEditor={() => { setAnchor(null); router.push(`/bots?bot=${encodeURIComponent(bot.slug)}`); }}
+      />,
+      document.body,
+    ) : null,
+  };
+}
 
+export function ArtifactReplyButtons({ artifact, variant, className = "" }: {
+  artifact: Artifact;
+  /** `icons`: inbox row buttons. `links`: small labelled actions under a chat card. */
+  variant: "icons" | "links";
+  className?: string;
+}) {
+  const reply = useArtifactReply(artifact);
+  if (!reply) return null;
+  const { bot, replying } = reply;
   const quickReply = (event: MouseEvent<HTMLButtonElement>) => {
     event.stopPropagation();
-    if (anchor) { setAnchor(null); return; }
-    const { left, top, width, height } = event.currentTarget.getBoundingClientRect();
-    setAnchor({ left, top, width, height });
+    reply.quickReply(event.currentTarget);
   };
   const replyInChat = (event: MouseEvent<HTMLButtonElement>) => {
     event.stopPropagation();
-    const store = useChatUiStore.getState();
-    store.setDraft(bot.slug, draftWithReference(store.byBot[bot.slug]?.draft ?? "", artifact));
-    onNavigate?.();
-    router.push(`/chat/${encodeURIComponent(bot.slug)}`);
+    reply.replyInChat();
   };
-  const iconButton = buttonClassName
-    ?? "touch-hit flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-white/55 hover:bg-white/10 hover:text-white";
+  const iconButton = "touch-hit flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-white/55 hover:bg-white/10 hover:text-white";
 
   const buttons = variant === "icons" ? (
     <>
-      <button type="button" onClick={quickReply} aria-expanded={!!anchor} data-bot-slug={bot.slug}
-        className={iconButton}
-        aria-label={`Quick reply to ${name} about ${artifact.title}`} title="Quick reply">
-        <Reply className={iconClassName} aria-hidden />
-        {labelClassName && <span className={labelClassName} aria-hidden>Reply</span>}
+      <button type="button" onClick={quickReply} aria-expanded={replying} data-bot-slug={bot.slug}
+        className={iconButton} aria-label={reply.quickReplyLabel} title="Quick reply">
+        <Reply className="h-4 w-4" aria-hidden />
       </button>
       <button type="button" onClick={replyInChat}
-        className={iconButton}
-        aria-label={`Reply in ${name}'s chat about ${artifact.title}`} title="Reply in chat">
-        <MessageSquareShare className={iconClassName} aria-hidden />
-        {labelClassName && <span className={labelClassName} aria-hidden>In chat</span>}
+        className={iconButton} aria-label={reply.inChatLabel} title="Reply in chat">
+        <MessageSquareShare className="h-4 w-4" aria-hidden />
       </button>
-      <ApproveButton artifact={artifact} bot={bot} variant="icons" className={iconButton} iconClassName={iconClassName} />
+      <ApproveButton artifact={artifact} bot={bot} variant="icons" className={iconButton} />
     </>
   ) : (
     <span className={`flex items-center gap-3 ${className}`}>
-      <button type="button" onClick={quickReply} aria-expanded={!!anchor} data-bot-slug={bot.slug}
+      <button type="button" onClick={quickReply} aria-expanded={replying} data-bot-slug={bot.slug}
         className="inline-flex min-h-8 items-center gap-1 text-caption text-pink-200/85 underline-offset-2 hover:underline">
         <Reply className="h-3.5 w-3.5" aria-hidden />Quick reply
       </button>
@@ -150,19 +184,7 @@ export function ArtifactReplyButtons({ artifact, variant, className = "", button
   return (
     <>
       {buttons}
-      {anchor && typeof document !== "undefined" && createPortal(
-        <QuickBotChat
-          bot={bot}
-          palette={getPalette(colors, bot.color)}
-          anchor={anchor}
-          selectedUser={selectedUser}
-          initialDraft={artifactReference(artifact)}
-          onClose={() => setAnchor(null)}
-          onOpenFullChat={() => { setAnchor(null); onNavigate?.(); router.push(`/chat/${encodeURIComponent(bot.slug)}`); }}
-          onOpenBotEditor={() => { setAnchor(null); router.push(`/bots?bot=${encodeURIComponent(bot.slug)}`); }}
-        />,
-        document.body,
-      )}
+      {reply.popover}
     </>
   );
 }

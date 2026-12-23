@@ -14,13 +14,18 @@ const isolated: WorkspaceRecord = {
 const roots = ["/mount/bridge", "/mount/host"];
 
 test("capture roots have a portable default and retain configured mount aliases", () => {
-  assert.deepEqual(workspaceCaptureRoots({}), ["/repos"]);
+  assert.deepEqual(workspaceCaptureRoots({}), ["/repos", "/home/bridge/dev", "~/dev"]);
   assert.deepEqual(workspaceCaptureRoots({
     REPOS_ROOT: " /mount/repos/ ", REPOS_HOST_ROOT: "/mount/host/",
     CHANGED_FILES_CAPTURE_ROOTS: " /mount/bridge/:~/dev:/mount/repos//: :/",
-  }), ["/mount/repos", "/mount/host", "/mount/bridge", "~/dev", "/"]);
+  }), ["/mount/repos", "/mount/host", "/home/bridge/dev", "~/dev", "/mount/bridge", "/"]);
   assert.deepEqual(workspaceCaptureRoots({ REPOS_ROOT: " ", CHANGED_FILES_CAPTURE_ROOTS: "/capture" }),
-    ["/repos", "/capture"]);
+    ["/repos", "/home/bridge/dev", "~/dev", "/capture"]);
+});
+
+test("a bot's edit in its own workspace resolves with no deployment settings", () => {
+  assert.equal(resolveWorkspaceIdentity("/home/bridge/dev/service/src/app.py",
+    repos, [], workspaceCaptureRoots({}))?.relativePath, "src/app.py");
 });
 
 test("canonical identity is virtual and independent of any isolated reservation", () => {

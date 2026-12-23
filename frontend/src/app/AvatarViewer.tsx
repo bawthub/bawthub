@@ -29,6 +29,8 @@ import { botVoice } from "./chat/voice/botVoice";
 import { useBots } from "@/lib/useBots";
 import StandaloneComposer from "./chat/StandaloneComposer";
 import DesktopAvatarChrome from "./avatar/DesktopAvatarChrome";
+import DesktopUpdateNotice from "./avatar/DesktopUpdateNotice";
+import { useDesktopUpdate } from "./avatar/desktopUpdate";
 import { DESKTOP_AVATAR, getDesktopAvatarBot, startDesktopShellReporter, subscribeDesktopAvatarBot } from "./avatar/desktopMode";
 import { useSplitView } from "./chat/useSplitView";
 import { avatarChatRemembered, rememberAvatarChat, STUDIO_SIDE_SHIFT, useAvatarPane, useAvatarSplitWide, useStudioSide } from "./avatar/avatarPane";
@@ -60,6 +62,7 @@ import { keepLocked, loadLocks, lockedDiffers, saveLocks, type LookState } from 
 import { TEMP_PRESET_PREFIX, persistablePresetId, shouldAdoptCreatedPreset } from "./avatar/presetIds";
 import AvatarModel, { clearAvatarModelCache } from "./avatar/AvatarModel";
 import CameraRig from "./avatar/CameraRig";
+import { getActiveMotion, subscribeActiveMotion } from "./avatar/clipReview/activeMotion";
 import PoseLayer from "./avatar/pose/PoseLayer";
 import PoseBar from "./avatar/pose/PoseBar";
 import { usePoseMode } from "./avatar/pose/usePoseMode";
@@ -163,6 +166,7 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
   const activeBot = desktopBot ?? owner.activeBot;
   // TASK-3500: the desktop window runs in lite mode, so its bot must be on
   // the stream's focus list to keep full transcript frames (voice, lip-sync).
+  const desktopUpdate = useDesktopUpdate();
   useFocusSurface(DESKTOP_AVATAR ? activeBot : null);
   // TASK-3300: the desktop chat bar stays shown while a call runs.
   const inCall = useVoiceCallControls((s) => !!s.controls?.inCall);
@@ -599,11 +603,14 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
     setPrevConfiguredClips(configuredClips);
     setAvailableClips(configuredClips.map((c) => c.name));
   }
-  // Saved pose animations (TASK-3511) join the list on VRM models.
+  // With no clip files installed, list the gestures the model's own motion has
+  // (TASK-3817). Saved pose animations (TASK-3511) join the list on VRM models.
+  const activeMotion = useSyncExternalStore(subscribeActiveMotion, getActiveMotion, () => null);
   const clipChoices = useMemo(() => {
-    const extra = pose.saved.map((a) => a.name).filter((n) => !availableClips.includes(n));
-    return extra.length ? [...availableClips, ...extra] : availableClips;
-  }, [availableClips, pose.saved]);
+    const clips = availableClips.length ? availableClips : activeMotion?.motion.gestureNames() ?? [];
+    const extra = pose.saved.map((a) => a.name).filter((n) => !clips.includes(n));
+    return extra.length ? [...clips, ...extra] : clips;
+  }, [availableClips, activeMotion, pose.saved]);
   const { setPosing } = pose;
   const togglePose = useCallback(() => {
     const on = !pose.posing;
@@ -1378,6 +1385,7 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
             const preset = findFraming(effectivePresets, f);
             return { label: f.label, on: !!preset && preset.id === activePreset.id, select: preset ? () => setActivePreset(preset) : undefined };
           })}
+          app={desktopUpdate.status ? { ...desktopUpdate.status, onAuto: desktopUpdate.setAuto, onCheck: desktopUpdate.busy ? undefined : () => void desktopUpdate.checkNow() } : undefined}
         />
         {/* The chat bar (mic, call, voice) shows with the hover frame; it
             stays mounted so its voice engine keeps speaking replies. */}
@@ -1400,17 +1408,27 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
             />
           </div>
         )}
-        {activeBot ? (
-          <div data-desktop-composer="" data-in-call={inCall ? "" : undefined} style={{ position: "fixed", left: 0, right: 1, bottom: 1, zIndex: 50, visibility: pose.posing ? "hidden" : undefined }}>
-            <StandaloneComposer
-              selectedBot={activeBot}
-              selectedUser={selectedUser}
-              showCallControls
-              showBotPicker={false}
-              fullWidth
+        <div style={{ position: "fixed", left: 0, right: 1, bottom: 1, zIndex: 50, pointerEvents: "none" }}>
+          {desktopUpdate.status && desktopUpdate.notice ? (
+            <DesktopUpdateNotice
+              notice={desktopUpdate.notice}
+              installed={desktopUpdate.status.version}
+              onInstall={desktopUpdate.install}
+              onDismiss={desktopUpdate.dismiss}
             />
-          </div>
-        ) : null}
+          ) : null}
+          {activeBot ? (
+            <div data-desktop-composer="" data-in-call={inCall ? "" : undefined} style={{ visibility: pose.posing ? "hidden" : undefined }}>
+              <StandaloneComposer
+                selectedBot={activeBot}
+                selectedUser={selectedUser}
+                showCallControls
+                showBotPicker={false}
+                fullWidth
+              />
+            </div>
+          ) : null}
+        </div>
       </>) : (<>
       {/* Pose mode stops her idle clips, so their review bar has nothing to act on. */}
       {clipBarOn && !pose.posing && <ClipReview botSlug={activeBot} onEdit={pose.editClip} />}

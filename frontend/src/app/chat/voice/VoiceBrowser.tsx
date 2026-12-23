@@ -17,14 +17,16 @@ import { ArrowDown, ArrowLeft, Loader2, Radio, Search, Square } from "lucide-rea
 import { facetOptions, filterAddableVoices, pocketCloneRow, visibleAddableVoices, type AddableVoice, type AddProvider, type VoiceFacetFilter } from "@/lib/voiceCatalog/addableVoices";
 import LocalFolderNav from "@/lib/voiceCatalog/LocalFolderNav";
 import { useLocalVoiceLibrary } from "@/lib/voiceCatalog/useLocalVoiceLibrary";
-import { DEFAULT_AUDITION_TEXT, MAX_AUDITION_CHARS } from "@/lib/voiceCatalog/audition";
+import { auditionKey, DEFAULT_AUDITION_TEXT, MAX_AUDITION_CHARS } from "@/lib/voiceCatalog/audition";
 import { useVoiceAudition } from "@/lib/voiceCatalog/useVoiceAudition";
 import { useVoiceScan } from "@/lib/voiceCatalog/useVoiceScan";
 import AddVoiceRow, { type AddMode, type ManageVoice } from "./AddVoiceRow";
 import PocketUploadCard from "./PocketUploadCard";
 import { VOICE_CLONING_SETTINGS_PATH } from "@/lib/voiceCloning/cloningApi";
 import { useAddVoice, type AddedVoice, type SharedTtsConfig } from "./useAddVoice";
-import { useDeleteVoice, useRemovableVoices, useRenameVoice } from "./useRenameVoice";
+import { voiceActions, useVoiceManagement } from "./useRenameVoice";
+import { useVoicePanels } from "./VoiceRow";
+import { favoritesFirst, savedFavoriteKey, useVoiceFavorites } from "./voiceTags";
 import { useVoiceCatalog } from "../useChatVoiceControls";
 import type { MultiProviderVoice } from "../../BawtHubConfigurator";
 
@@ -65,12 +67,12 @@ export default function VoiceBrowser({ backendServerUrl, onAdded, onUse, onBack,
   /** Scroll to this provider's voices on open. */
   focusProvider?: AddProvider | null;
 }) {
-  const { rows, pocketIds, loadingBy, azureLoading, errors, moshiOn, azureOn, grokOn, pocketOn, pocketNeedsCloning, unavailable, sourcesKnown, add, registerPocket, savedOf, refresh, addedCount } = useAddVoice(backendServerUrl, shared);
+  const { rows, pocketIds, loadingBy, azureLoading, errors, moshiOn, azureOn, grokOn, pocketOn, pocketNeedsCloning, unavailable, needs, sourcesKnown, add, registerPocket, savedOf, refresh, addedCount } = useAddVoice(backendServerUrl, shared);
   const { voices: catalog, reloadVoices } = useVoiceCatalog(backendServerUrl);
-  const reload = useCallback(async () => (await Promise.all([reloadVoices(), refresh()]))[0], [reloadVoices, refresh]);
-  const renameVoice = useRenameVoice(backendServerUrl, reload);
-  const deleteVoice = useDeleteVoice(backendServerUrl, reload, catalog);
-  const removeBlock = useRemovableVoices(backendServerUrl, catalog);
+  const reload = useCallback(() => Promise.all([reloadVoices(), refresh()]), [reloadVoices, refresh]);
+  const manage = useVoiceManagement(backendServerUrl, catalog, reload);
+  const favorites = useVoiceFavorites();
+  const panels = useVoicePanels();
   // TASK-2658: offer only sources this install can run; `unavailable` says why
   // the rest are missing. Nothing until the install's status has loaded.
   const pocketShown = pocketOn || pocketNeedsCloning;
@@ -105,11 +107,22 @@ export default function VoiceBrowser({ backendServerUrl, onAdded, onUse, onBack,
   const accents = useMemo(() => facetOptions(offered, "accent"), [offered]);
   const styles = useMemo(() => facetOptions(offered, "style"), [offered]);
   const hasGender = offered.some((row) => row.gender);
-  const byProvider = useMemo(() => Object.fromEntries(providers.map((p) => [p, filterAddableVoices(sourceRows, { provider: p, query, ...facets })])) as Partial<Record<AddProvider, AddableVoice[]>>,
-    [sourceRows, providers, query, facets]);
+  const favoriteKeyOf = useCallback((row: AddableVoice) => {
+    const saved = savedOf(row);
+    return saved && savedFavoriteKey(catalog, { provider: row.provider, id: saved.id, path: (saved.config as { path_on_server?: string }).path_on_server });
+  }, [savedOf, catalog]);
+  const { wasStarred } = favorites;
+  // Starred voices lead each provider's list; the rest keep their order.
+  const byProvider = useMemo(() => Object.fromEntries(providers.map((p) => [p, favoritesFirst(
+    filterAddableVoices(sourceRows, { provider: p, query, ...facets }),
+    (row) => { const key = favoriteKeyOf(row); return !!key && wasStarred(key); },
+  )])) as Partial<Record<AddProvider, AddableVoice[]>>,
+    [sourceRows, providers, query, facets, favoriteKeyOf, wasStarred]);
   const filtered = useMemo(() => providers.flatMap((p) => byProvider[p] ?? []), [providers, byProvider]);
   const line = text.trim() || DEFAULT_AUDITION_TEXT;
-  const scan = useVoiceScan(audition, filtered, line);
+  // A saved voice whose source is off stays listed, but nothing tries to play it.
+  const playable = useMemo(() => filtered.filter((row) => !needs[row.provider]), [filtered, needs]);
+  const scan = useVoiceScan(audition, playable, line);
   const resetBrowse = () => { scan.stopScan(); setVisible({}); };
   const setFacet = (next: VoiceFacetFilter) => { resetBrowse(); setFacets((prev) => ({ ...prev, ...next })); };
 
@@ -156,12 +169,13 @@ export default function VoiceBrowser({ backendServerUrl, onAdded, onUse, onBack,
     if (!saved) return undefined;
     const config = saved.config as { path_on_server?: string; mix?: unknown[] };
     const voice: MultiProviderVoice = { id: saved.id, name: saved.name, provider: row.provider, description: null, extras: { path_on_server: config.path_on_server } };
+    const star = favoriteKeyOf(row)!;
     return {
-      removeBlock: removeBlock(voice) ?? null,
+      deleteBlocked: manage.deleteBlocked(voice),
+      favorite: { on: favorites.has(star), onToggle: () => favorites.toggle(star) },
       mixHref: config.mix?.length ? `/voice/voices/mixer?mix=${encodeURIComponent(saved.id)}` : undefined,
       onLeave,
-      onRename: (name) => renameVoice(voice, name),
-      onRemove: () => deleteVoice(voice),
+      managed: voiceActions(manage, voice, saved.id),
     };
   };
 
@@ -208,15 +222,16 @@ export default function VoiceBrowser({ backendServerUrl, onAdded, onUse, onBack,
       ) : (
         <>
           {/* TASK-3017: columns follow the browser's own width, so each row keeps room for its name. */}
-          <ul className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,20rem),1fr))] gap-x-2 gap-y-0.5">
+          <ul data-voice-list="" tabIndex={-1} className="grid items-start outline-none grid-cols-[repeat(auto-fill,minmax(min(100%,20rem),1fr))] gap-x-2 gap-y-0.5">
             {shown.map((row) => (
               <AddVoiceRow
                 key={row.key}
                 row={row}
+                unavailable={needs[row.provider]}
                 selected={scan.selectedKey === row.key}
-                playing={audition.playingKey === row.key}
-                loading={audition.loadingKey === row.key}
-                auditionError={audition.error?.key === row.key ? audition.error.message : null}
+                playing={audition.playingKey === auditionKey(row.audition)}
+                loading={audition.loadingKey === auditionKey(row.audition)}
+                auditionError={audition.error?.key === auditionKey(row.audition) ? audition.error.message : null}
                 busy={busyKey === row.key}
                 onPlay={() => {
                   if (scan.scanning) scan.stopScan();
@@ -226,6 +241,7 @@ export default function VoiceBrowser({ backendServerUrl, onAdded, onUse, onBack,
                 onEngage={() => { if (scan.scanning) scan.stopScan(); }}
                 onAdd={(mode) => onAdd(row, mode)}
                 manage={manageOf(row)}
+                {...panels.of(row.key)}
                 onUse={onUse ? () => void run(row, () => onUse(row)) : undefined}
               />
             ))}
@@ -279,7 +295,7 @@ export default function VoiceBrowser({ backendServerUrl, onAdded, onUse, onBack,
           {useWith}
           <button
             type="button"
-            disabled={!scan.scanning && filtered.length === 0}
+            disabled={!scan.scanning && playable.length === 0}
             onClick={() => (scan.scanning ? scan.stopScan() : void scan.startScan())}
             aria-pressed={scan.scanning}
             className={`inline-flex ${VOICE_CTRL} items-center gap-1.5 rounded-md border px-2.5 text-caption ${FOCUS} disabled:opacity-40 ${

@@ -63,13 +63,16 @@ export function motionPathFor(modelPath: string): string | null {
 /**
  * The shared motion files any humanoid VRM without its own can use, in order:
  * the creature motion (TASK-3344), then a folder's older humanoid.json, so a
- * model pack that only ships that one keeps playing.
+ * model pack that only ships that one keeps playing. A model in a subfolder
+ * without either uses the one every install ships next to the starter avatars
+ * (TASK-3817).
  */
 export function sharedMotionPathsFor(modelPath: string): string[] {
   const m = /^(.*\/)?[^/]+\.vrm$/i.exec(modelPath);
   if (!m) return [];
   const dir = `${m[1] ?? "/"}motion/`;
-  return [`${dir}creature-humanoid.json`, `${dir}humanoid.json`];
+  const shipped = "/models/motion/creature-humanoid.json";
+  return [...new Set([`${dir}creature-humanoid.json`, `${dir}humanoid.json`, shipped])];
 }
 
 /** VRM 0.x models face -Z in their own space; VRM 1.0 models face +Z. */

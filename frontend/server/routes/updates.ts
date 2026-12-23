@@ -76,7 +76,7 @@ type Ctx = Parameters<typeof requestUserIsAdmin>[0];
  */
 export function signedInOwner(c: Ctx): boolean {
   const user = verifiedUser(c);
-  return user?.via === "session" && user.role === "admin";
+  return user?.via === "bot" || (user?.via === "session" && user.role === "admin");
 }
 
 async function view(c: Ctx, check: UpdateCheck) {

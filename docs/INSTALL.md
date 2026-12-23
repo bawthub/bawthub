@@ -16,7 +16,7 @@ Run `docker info` and `docker compose version` to check Docker. Give Docker at l
 2. Downloads the rest of that same release: the source snapshot, image pins, checksums and `release.sigstore.json`.
 3. Checks with [cosign](https://github.com/sigstore/cosign) that every file was signed by this repository's release workflow on `main`. If anything doesn't match, it stops before changing anything.
 4. Runs the verified installer, which unpacks BawtHub into `~/bawthub`, pulls each image from GHCR by the digest the signed release pins, starts it and prints the address.
-5. Sets up a free HTTPS name for your install, such as `https://hub.bawthub.net`, so phones and computers on your network can use the microphone and passkeys. In a terminal it asks first. The name points at this computer's address on your network; your chats don't pass through it. On a Mac this asks for your password once, to forward port 443. If the name can't be set up, the install still finishes without it.
+5. Sets up a free HTTPS name for your install, such as `https://hub.bawthub.net`, so phones and computers on your network can use the microphone and passkeys. In a terminal it asks first and lets you pick the name; you can change it later in **Settings > Updates**, under **Address**. The name points at this computer's address on your network; your chats don't pass through it. On a Mac this asks for your password once, to forward port 443. If the name can't be set up, the install still finishes without it.
 6. Adds the `bh` command, for example `bh status`, `bh logs` and `bh update`.
 
 On Windows, `install.ps1` first prints what it will do on this PC (only steps not already done) and asks once, then:
@@ -25,9 +25,11 @@ On Windows, `install.ps1` first prints what it will do on this PC (only steps no
 - adds a Linux system named `BawtHub` (Ubuntu 24.04, checked against Ubuntu's published checksums), separate from any Linux you already have;
 - installs Docker Engine in it, and the NVIDIA Container Toolkit when the PC has an NVIDIA card (no Docker Desktop: it only runs while someone is signed in);
 - keeps WSL from sleeping when idle, lets it give unused memory back to Windows, and turns on mirrored networking, so other devices can reach BawtHub;
-- adds a startup task, `BawtHub (<your user>)`, that keeps it running from boot with nobody signed in, and a firewall rule for ports 80, 443, 3000 and 8443;
+- adds a startup task, `BawtHub (<your user>)`, that starts it at boot with nobody signed in and brings it back within about a minute if it stops (Windows can shut WSL down when you sign out), and a firewall rule for ports 80, 443, 3000 and 8443;
 - then runs the steps above inside that Linux system;
 - adds a `bh` command to your Windows PATH that runs `bh` inside that Linux system, so `bh status`, `bh chat` and `bh update` work from PowerShell or Command Prompt, including the window you installed from.
+
+To stop BawtHub, run `bh stop`; it stays stopped until `bh start`. `wsl --shutdown` alone doesn't last, because the startup task starts it again. To keep its Linux system off too, disable that task in Task Scheduler and then run `wsl --shutdown`.
 
 Re-running it is safe. Unattended: ``& ([scriptblock]::Create((irm https://github.com/bawthub/bawthub/releases/latest/download/install.ps1))) -Yes``.
 
@@ -37,7 +39,7 @@ To install a specific release instead of the latest, use its tag in the address,
 
 ## Install options
 
-Pass options after `bash -s --`, for example chat and bots only on a fresh install:
+Pass options after `bash -s --`. In a terminal, a first install still asks what your options leave open; set `BAWTHUB_NONINTERACTIVE=1` on the `bash` command to take the defaults. For example, chat and bots only on a fresh install:
 
 ```bash
 curl -fsSL https://github.com/bawthub/bawthub/releases/latest/download/install.sh | bash -s -- install --core-only

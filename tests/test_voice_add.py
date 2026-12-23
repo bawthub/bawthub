@@ -284,6 +284,23 @@ async def test_preview_plays_the_fixed_line_once_per_engine_voice(
 
 
 @pytest.mark.anyio
+async def test_preview_speaks_the_line_it_is_given(
+    api: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
+):
+    calls = preview_voices(monkeypatch, {"alba": ("pocket", "alba")})
+    for text in ("My own line.", "My own line.", "Another.", "  "):
+        response = await api.post(
+            "/v1/tts/voice-sample", json={"voice": "alba", "text": text}
+        )
+        assert response.status_code == 200, response.text
+    assert calls == [
+        ("alba", "My own line."),
+        ("alba", "Another."),
+        ("alba", voice_add_route.PREVIEW_TEXT),
+    ]
+
+
+@pytest.mark.anyio
 async def test_preview_never_substitutes_an_unavailable_voice(
     api: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
 ):

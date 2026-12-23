@@ -1,5 +1,6 @@
 "use client";
 
+import { MESSAGES_REMOVED_WINDOW_EVENT, type MessagesRemovedEvent } from "@/app/chat/history/messagesRemoved";
 import { useState, useCallback, useRef, useEffect, useMemo } from "react";
 import { useAppStore } from "@/app/useAppStore";
 import { useChatStream } from "@/app/chat/stream/ChatStreamContext";
@@ -361,6 +362,17 @@ export function useProjectChat(
       chatStream.clearStream(botId);
     })();
   }, [botId, selectedUser, stream, loadHistory, chatStream]);
+
+  useEffect(() => {
+    const handleRemoved = (event: Event) => {
+      const detail = (event as CustomEvent<MessagesRemovedEvent>).detail;
+      if (detail.bot_id !== botId) return;
+      const gone = new Set(detail.message_ids);
+      setHistoryMessages((prev) => prev.filter((m) => !m.id || !gone.has(m.id)));
+    };
+    window.addEventListener(MESSAGES_REMOVED_WINDOW_EVENT, handleRemoved);
+    return () => window.removeEventListener(MESSAGES_REMOVED_WINDOW_EVENT, handleRemoved);
+  }, [botId]);
 
   useEffect(() => {
     if (!botId || !selectedUser) return;

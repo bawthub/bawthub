@@ -65,14 +65,27 @@ if (DESKTOP_AVATAR && typeof document !== "undefined") {
   document.documentElement.setAttribute("data-desktop-avatar", "");
 }
 
+/** Marks something that must take clicks even where the avatar isn't drawn. */
+export const DESKTOP_HIT = "data-desktop-hit";
+
+/** Set the mask cells an on-screen box covers. */
+export function markBox(bits: number[], cols: number, rows: number, box: { left: number; top: number; right: number; bottom: number }, width: number, height: number): void {
+  if (!(width > 0 && height > 0)) return;
+  const c1 = Math.min(cols, Math.ceil((box.right / width) * cols));
+  const r1 = Math.min(rows, Math.ceil((box.bottom / height) * rows));
+  for (let r = Math.max(0, Math.floor((box.top / height) * rows)); r < r1; r++) {
+    for (let c = Math.max(0, Math.floor((box.left / width) * cols)); c < c1; c++) bits[r * cols + c] = 1;
+  }
+}
+
 const MASK_COLS = 48;
 const MASK_ROWS = 72;
 const MASK_EVERY_MS = 100;
 
-type TauriInvoke = (cmd: string, args?: Record<string, unknown>) => Promise<unknown>;
+export type TauriInvoke = (cmd: string, args?: Record<string, unknown>) => Promise<unknown>;
 
 /** The desktop app's command bridge, present only inside its window. */
-function desktopInvoke(): TauriInvoke | null {
+export function desktopInvoke(): TauriInvoke | null {
   if (!DESKTOP_AVATAR) return null;
   const w = window as unknown as { __TAURI__?: { core?: { invoke?: TauriInvoke } } };
   return w.__TAURI__?.core?.invoke ?? null;
@@ -173,6 +186,9 @@ export function startDesktopShellReporter(canvas: HTMLCanvasElement): () => void
     const data = ctx.getImageData(0, 0, MASK_COLS, MASK_ROWS).data;
     const bits = new Array<number>(MASK_COLS * MASK_ROWS);
     for (let i = 0; i < bits.length; i++) bits[i] = data[i * 4 + 3] > 24 ? 1 : 0;
+    for (const el of document.querySelectorAll(`[${DESKTOP_HIT}]`)) {
+      markBox(bits, MASK_COLS, MASK_ROWS, el.getBoundingClientRect(), window.innerWidth, window.innerHeight);
+    }
     // TASK-3635: send only a changed mask. Ten 3,456-cell IPC calls a second
     // can queue ahead of a title-bar press, so its drag arrives after the
     // button is up and the window doesn't move.

@@ -9,15 +9,15 @@ import { modelEndpointsQueryKey } from "@/lib/ui/useModelEndpoints";
 import { blankBotDraft } from "../_lib/createDraft";
 import { NewBotEditor } from "./NewBotEditor";
 
-function render(options: { valid?: boolean; creating?: boolean; error?: string } = {}) {
+function render(options: { blank?: boolean; typedSlug?: string | null; valid?: boolean; creating?: boolean; error?: string } = {}) {
   const query = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   query.setQueryData(modelEndpointsQueryKey({ kind: "chat" }), [
     { id: 17, model_key: "catalog-model", harness: "chat", eligibility: { eligible: true } } as ModelEndpoint,
   ]);
-  const draft = { ...blankBotDraft(), name: "Draft", system_prompt: options.valid ? "Deliberate prompt" : "", endpoint_id: 17, default_model: "catalog-model" };
+  const draft = options.blank ? blankBotDraft() : { ...blankBotDraft(), name: "Draft", system_prompt: options.valid ? "Deliberate prompt" : "", endpoint_id: 17, default_model: "catalog-model" };
   try {
     return renderToStaticMarkup(createElement(MemoryRouter, {}, createElement(QueryClientProvider, { client: query }, createElement(NewBotEditor, {
-    slug: "new-bot", setSlug: () => {}, draft, setDraft: () => {}, onClose: () => {}, onDiscard: () => {},
+    typedSlug: options.typedSlug !== undefined ? options.typedSlug : options.blank ? null : "new-bot", setTypedSlug: () => {}, draft, setDraft: () => {}, onClose: () => {}, onDiscard: () => {},
     colorMap: {}, botColorOptions: [], voices: [], routeEndpoints: [], onVisibleEndpointsChange: () => {}, subagentModels: [],
     globalPromptCacheTtl: null, settingApplies: () => true,
     onCreate: () => {}, creating: options.creating ?? false, createError: options.error ?? null,
@@ -55,4 +55,25 @@ test("TASK-1889: rejected draft remains rendered with an accessible error", () =
   assert.match(html, /role="alert"[^>]*>Duplicate slug. Your draft is kept./);
   assert.match(html, /value="new-bot"/);
   assert.match(html, /Deliberate prompt/);
+});
+
+test("TASK-3849: a fresh draft marks every required field and says what is still needed", () => {
+  const html = render({ blank: true });
+  assert.match(html, /Still needed: name, model\./);
+  for (const label of ["Name", "Bot ID", "Model", "System Prompt"]) {
+    assert.match(html, new RegExp(`${label}\\s*<span aria-hidden="true">\\s*\\*</span>`));
+  }
+  assert.match(html, /Enter a name\./);
+  assert.match(html, /Filled in from the name/);
+  assert.doesNotMatch(html, /Enter an ID/);
+  assert.match(html, /You are a friendly, helpful assistant/);
+});
+
+test("TASK-3849: the form says where the bot ID comes from", () => {
+  const following = render({ valid: true, typedSlug: null });
+  assert.match(following, /value="draft"/);
+  assert.match(following, /Filled in from the name/);
+  const typed = render({ valid: true, typedSlug: "garden" });
+  assert.match(typed, /value="garden"/);
+  assert.doesNotMatch(typed, /Filled in from the name/);
 });

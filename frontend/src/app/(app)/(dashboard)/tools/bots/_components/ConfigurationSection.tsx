@@ -57,6 +57,8 @@ export function ConfigurationSection({
   voiceSelectOptions,
   globalPromptCacheTtl,
   allowCatalogMutation = true,
+  modelRequired = false,
+  modelIssue,
 }: {
   form: BotEditorForm;
   setForm: Dispatch<SetStateAction<BotEditorForm | null>>;
@@ -69,6 +71,10 @@ export function ConfigurationSection({
   globalPromptCacheTtl: StoredSettingRow;
   /** A new-bot draft must not mutate the model catalog outside its eventual create. */
   allowCatalogMutation?: boolean;
+  /** Mark Model as required, for a new-bot draft. */
+  modelRequired?: boolean;
+  /** Why the draft's model can't be used, when nothing more specific is shown. */
+  modelIssue?: string;
 }) {
   const queryClient = useQueryClient();
   // TASK-2616: hear a voice before picking it, in the list and for the pick.
@@ -206,7 +212,7 @@ export function ConfigurationSection({
         </label>
         <div className="block">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-caption text-white/50">Model</span>
+            <span className="text-caption text-white/50">Model{modelRequired && <span aria-hidden="true"> *</span>}</span>
             <button
               type="button"
               onClick={() => {
@@ -240,7 +246,7 @@ export function ConfigurationSection({
             targetLabel="this bot"
             onAdded={onModelAdded}
           />}
-          {refusal || needsModel || notice ? (
+          {refusal || needsModel || notice || modelIssue ? (
             <p
               role={refusal ? "alert" : "status"}
               className={clsx(
@@ -252,7 +258,7 @@ export function ConfigurationSection({
             >
               {refusal
                 ? `This bot's route can't be used: ${refusal}`
-                : notice ?? `${runtimeLabel(runtime)} bots need a model.`}
+                : notice ?? (needsModel ? `${runtimeLabel(runtime)} bots need a model.` : modelIssue)}
             </p>
           ) : null}
         </div>

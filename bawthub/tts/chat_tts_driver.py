@@ -68,7 +68,11 @@ import sphn
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect, status
 
 from bawthub.constants import LLM_SERVER, SAMPLE_RATE, SAMPLES_PER_FRAME
-from bawthub.exceptions import MissingServiceAtCapacity, iter_leaf_exceptions
+from bawthub.exceptions import (
+    MissingServiceAtCapacity,
+    MissingServiceUnavailable,
+    iter_leaf_exceptions,
+)
 from bawthub.page_place import Place, place_of
 from bawthub.tts.base_provider import (
     BaseTTSProvider,
@@ -86,6 +90,7 @@ from bawthub.tts.question_speech import QUESTION_TOOL, spoken_question
 from bawthub.tts.response_audio import ResponseRecorder
 from bawthub.tts.settings import PlaybackSettings, get_store
 from bawthub.tts.standin import reply_voice
+from bawthub.tts.stream_line import open_stream
 from bawthub.tts.utterance import (
     VoiceUnavailableError,
     select_voice_template,
@@ -102,10 +107,9 @@ SSE_CONNECT_TIMEOUT_S = 10.0
 # A turn's speech starts only once this much text arrived (or the turn ended),
 # so a one-word opening delta isn't spoken alone and then starved (TASK-2949).
 OPENING_HOLD_CHARS = 40
-# TASK-3274: how long a reply waits for a free Moshi stream before it is
-# reported as not spoken, and how often it retries meanwhile.
-SLOT_WAIT_S = 20.0
-SLOT_RETRY_S = 0.5
+# TASK-3855: a reply waits for a free speech stream as long as it takes (see
+# stream_line). A speech server that can't be used at all is reported after this.
+SERVER_DOWN_S = 20.0
 # TASK-3339: Moshi speaks a word only once it has seen the words after it (or
 # EOS), so text that stops arriving mid-turn (an agent's short bubble before
 # its tool calls) played about one word and then waited for the next bubble.
@@ -117,6 +121,11 @@ SEGMENT_IDLE_S = 1.2
 def _speech_error_message(exc: Exception) -> str:
     """Only explicitly sanitized provider messages may cross the socket."""
     for leaf in iter_leaf_exceptions(exc):
+        if isinstance(leaf, MissingServiceUnavailable):
+            return (
+                "The speech server can't be reached right now, so this reply "
+                "wasn't read aloud."
+            )
         if isinstance(leaf, MissingServiceAtCapacity):
             return "Voice is busy with other replies, so this one wasn't read aloud."
         if isinstance(leaf, TTSProviderError):
@@ -133,6 +142,8 @@ class _Sink:
     opus: sphn.OpusStreamWriter
     seq_box: list[int]
     on_done: Callable[[Any], None] | None = None
+    # Called when the turn starts waiting for a speech stream (TASK-3855).
+    on_wait: Callable[[], None] | None = None
 
 
 # TASK-3274: the turn being spoken, by user/bot/turn, so a second connection
@@ -502,6 +513,8 @@ class _TurnSynth:
         self._segment_has_text = False
         self._idle_task: asyncio.Task | None = None
         self._open_lock = asyncio.Lock()
+        # Set while this reply waits for a speech stream (TASK-3855).
+        self._opening_task: asyncio.Task[tuple[Any, BaseTTSProvider]] | None = None
         # When true, text_delta stays visual-only; TTS receives the separate
         # scrubbed tts_delta stream and optional terminal scrubbed recovery.
         self.defer_tts = False
@@ -550,29 +563,57 @@ class _TurnSynth:
             self._drain(), name=f"tts_turn.drain.{self.turn_id}"
         )
 
+    @property
+    def waiting_for_stream(self) -> bool:
+        return self._opening_task is not None
+
+    async def _win_stream(self) -> tuple[Any, BaseTTSProvider]:
+        """Open a speech session, waiting in line while the server is full."""
+        return await open_stream(
+            self._template,
+            lambda: self._template.new_session(voice=self._engine_voice, paced=True),
+            server_down_s=SERVER_DOWN_S,
+            on_wait=lambda: logger.info(
+                "tts_turns: %s waits for a speech stream", self.turn_id
+            ),
+        )
+
     async def _open_segment(self) -> None:
-        # __aenter__ opens the moshi websocket and waits for Ready (~2-30ms).
-        # TASK-3274: Moshi serves a fixed number of streams. A full server
-        # makes this reply wait briefly for a slot instead of dropping it.
-        deadline = time.monotonic() + SLOT_WAIT_S
-        while True:
-            session = self._template.new_session(voice=self._engine_voice, paced=True)
-            try:
-                tts = await session.__aenter__()
-                break
-            except MissingServiceAtCapacity:
-                if time.monotonic() >= deadline:
-                    raise
-                logger.info("tts_turns: server full, %s waits for a slot", self.turn_id)
-                await asyncio.sleep(SLOT_RETRY_S)
-                if self._session_closed:
-                    return
+        # Its own task, so a stop (_close_session) ends the wait at once.
+        began = time.monotonic()
+        task = self._opening_task = asyncio.create_task(
+            self._win_stream(), name=f"tts_turn.open.{self.turn_id}"
+        )
+        for sink in list(self.sinks):
+            if sink.on_wait is not None:
+                sink.on_wait()
+        try:
+            await asyncio.wait({task})
+        except asyncio.CancelledError:
+            if not task.cancelling():  # a second cancel would cut its cleanup
+                task.cancel()
+            await asyncio.wait({task})
+            if not task.cancelled() and task.exception() is None:
+                with contextlib.suppress(Exception):
+                    await task.result()[0].__aexit__(None, None, None)
+            raise
+        finally:
+            self._opening_task = None
+        if task.cancelled():
+            return  # stopped while it waited
+        session, tts = task.result()
         if self._session_closed:
-            # Stopped while this segment waited for Ready or a slot: the
-            # turn's cleanup already ran, so close this session here.
+            # Stopped just as the stream opened: the turn's cleanup already
+            # ran, so close this session here.
             with contextlib.suppress(Exception):
                 await session.__aexit__(None, None, None)
             return
+        waited = time.monotonic() - began
+        if waited >= 1:
+            logger.info("tts_turns: %s got a stream after %.1fs", self.turn_id, waited)
+        if not self._text_closed:
+            # The idle timer may have run out during the wait (TASK-3339).
+            self._arm_idle()
         if self._recorder is not None:
             # Only once a slot is won, so a reply that never got one keeps its
             # Read aloud button. Later segments' calls do nothing.
@@ -771,6 +812,8 @@ class _TurnSynth:
             return
         self._session_closed = True
         self._disarm_idle()
+        if self._opening_task is not None and not self._opening_task.cancelling():
+            self._opening_task.cancel()
         if self._recorder is not None:
             # Stop/cancel/failure keep what was spoken as a labelled partial.
             with contextlib.suppress(Exception):
@@ -989,6 +1032,10 @@ class _TurnView:
     @property
     def text_closed(self) -> bool:
         return self.synth.text_closed
+
+    @property
+    def waiting_for_stream(self) -> bool:
+        return self.synth.waiting_for_stream
 
     async def feed(self, text: str) -> None:
         if self.synth.owns_input(self.sink):
@@ -1314,9 +1361,27 @@ async def _sse_loop(
     # ends up not spoken here is withdrawn ("turn_pending_end").
     inbox: asyncio.Queue[dict | None] = asyncio.Queue()
     announced: set[str] = set()
+    # TASK-3855: read but not handled yet. One of these may already end the
+    # reply that starts waiting for a speech stream.
+    unhandled: collections.deque[dict] = collections.deque()
+    checks: set[asyncio.Task] = set()
+
+    async def _check_unhandled() -> None:
+        for event in list(unhandled):
+            await _end_wait(event, websocket, send_lock, current, cancel_current)
+
+    def _on_wait() -> None:
+        if unhandled:
+            task = asyncio.create_task(_check_unhandled())
+            checks.add(task)
+            task.add_done_callback(checks.discard)
+
+    current["on_wait"] = _on_wait
 
     async def _work() -> None:
         while (event := await inbox.get()) is not None:
+            if unhandled and unhandled[0] is event:
+                unhandled.popleft()
             await _handle_event(
                 event,
                 websocket=websocket,
@@ -1388,6 +1453,10 @@ async def _sse_loop(
                                     send_lock,
                                     {"type": "turn_pending", "turn_id": turn_id},
                                 )
+                            await _end_wait(
+                                event, websocket, send_lock, current, cancel_current
+                            )
+                            unhandled.append(event)
                             inbox.put_nowait(event)
                         elif event_name == "hello" and not ready_sent:
                             # Subscription is now attached (llm-bawt creates the
@@ -1463,6 +1532,39 @@ def _interrupts(event: dict, prior: _TurnSynth) -> bool:
 
 def _interrupts_here(event: dict, prior: Any) -> bool:
     return prior is not None and _interrupts(event, prior)
+
+
+async def _end_wait(
+    event: dict,
+    websocket: WebSocket,
+    send_lock: asyncio.Lock,
+    current: dict[str, Any],
+    cancel_current: Callable[[], Coroutine[Any, Any, None]],
+) -> None:
+    """Drop a reply still waiting for a speech stream once it is cancelled or
+    the user sends something newer (TASK-3855).
+
+    Events are handled one at a time and that wait holds them up, so the event
+    that ends it has to be noticed as it is read.
+    """
+    synth = current["synth"]
+    if synth is None or not synth.waiting_for_stream or event.get("replayed"):
+        return
+    etype, turn_id = event.get("_type"), event.get("turn_id")
+    cancelled = (
+        etype == "turn_complete"
+        and turn_id == synth.turn_id
+        and event.get("status") in ("cancelled", "aborted")
+    )
+    if not cancelled and not (
+        etype == "turn_start" and turn_id != synth.turn_id and _interrupts(event, synth)
+    ):
+        return
+    ended = synth.turn_id
+    await cancel_current()
+    await _send_json(
+        websocket, send_lock, {"type": "done", "turn_id": ended, "cancelled": True}
+    )
 
 
 def _hold_for_call(user_id: str, bot_id: str, event: dict, began: float) -> None:
@@ -1781,7 +1883,14 @@ async def _handle_event(
         key = _shared_key(user_id, bot_id, turn_id, engine_voice)
         shared = _SHARED.get(key) if bot_id and user_id else None
         if shared is not None:
-            sink = _Sink(websocket, send_lock, opus_writer, seq_box, _clear_if_current)
+            sink = _Sink(
+                websocket,
+                send_lock,
+                opus_writer,
+                seq_box,
+                _clear_if_current,
+                current.get("on_wait"),
+            )
             shared.attach(sink)
             current["synth"] = _TurnView(shared, sink)
             await _send_json(
@@ -1816,6 +1925,7 @@ async def _handle_event(
             on_done=_clear_if_current,
             recorder=recorder,
         )
+        synth.sinks[0].on_wait = current.get("on_wait")
         view = _TurnView(synth, synth.sinks[0])
         if bot_id and user_id:
             synth.registry_key = key

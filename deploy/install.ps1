@@ -37,7 +37,6 @@ else { $Base = "https://github.com/$ReleaseRepo/releases/latest/download" }
 $Url = "$Base/install.sh"
 $SelfUrl = "$Base/install.ps1"
 
-$Distro = 'BawtHub'
 $LinuxUser = 'bawthub'
 $Home_ = Join-Path $env:LOCALAPPDATA 'BawtHub'
 $DistroDir = Join-Path $Home_ 'wsl'
@@ -45,8 +44,31 @@ $BinDir = Join-Path $Home_ 'bin'
 $WslAddedFile = Join-Path $Home_ 'wslconfig-added.txt'
 $RootfsBase = 'https://cloud-images.ubuntu.com/wsl/releases/24.04/current'
 $RootfsName = 'ubuntu-noble-wsl-amd64-wsl.rootfs.tar.gz'
+# >>> startup-task (install.sh also runs this block, to update an existing task)
+$Distro = 'BawtHub'
 $Me = [Security.Principal.WindowsIdentity]::GetCurrent().Name
 $TaskName = "BawtHub ($env:USERNAME)"
+# Windows shuts WSL down when the sign-in that first used it signs out, and that
+# ends the task's command too. Task Scheduler does not count that as a failure to
+# retry, so the task also starts every minute; while its command runs, that does
+# nothing. Started by the task, WSL belongs to no sign-in and later sign-outs
+# leave it alone. S4U needs nobody signed in and stores no password.
+function Set-StartupTask {
+  $action = New-ScheduledTaskAction -Execute "$env:WINDIR\System32\wsl.exe" -Argument "-d $Distro -u root -e sh -c `"exec sleep infinity`""
+  $triggers = @((New-ScheduledTaskTrigger -AtStartup), (New-ScheduledTaskTrigger -AtLogOn -User $Me),
+    (New-ScheduledTaskTrigger -Once -At (Get-Date).Date -RepetitionInterval (New-TimeSpan -Minutes 1)))
+  $principal = New-ScheduledTaskPrincipal -UserId $Me -LogonType S4U -RunLevel Highest
+  $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -AllowStartIfOnBatteries `
+    -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew -StartWhenAvailable `
+    -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1)
+  Register-ScheduledTask -TaskName $TaskName -Description 'Keeps BawtHub running (its WSL Linux system and containers).' `
+    -Action $action -Trigger $triggers -Principal $principal -Settings $settings -Force | Out-Null
+}
+# Whether a task (or none) already starts again by itself.
+function Test-StartupTask($Task) {
+  [bool]($Task.Triggers | Where-Object { $_.Repetition.Interval })
+}
+# <<< startup-task
 $WslCreator = '{40E0AC32-46A5-438A-A0B2-2B479E8F2E90}'
 $Ports = @(80, 443, 3000, 8443)
 $env:WSL_UTF8 = '1'
@@ -296,12 +318,16 @@ if ($Uninstall) {
     }
   }
   if ($Elevated -and $Owner -ne $Me) { Stop-Install "Windows gave permission as $Me, not $Owner. Run bh uninstall from an administrator account." }
+  function Remove-StartupTask {
+    if (-not (Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue)) { return }
+    Say "removing the startup task ""$TaskName""..."
+    # Off first, so it can't start again between the stop and the removal.
+    Disable-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue | Out-Null
+    Stop-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
+    Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false
+  }
   if ($RemoveTask) {
-    if ($taskThere) {
-      Say "removing the startup task ""$TaskName""..."
-      Stop-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
-      Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false
-    }
+    Remove-StartupTask
     if ($ruleThere) { Say 'removing the firewall rule...'; Remove-NetFirewallHyperVRule -Name 'BawtHub-Inbound' }
   }
   if ($EraseDistro -and (Test-Distro)) {
@@ -320,13 +346,17 @@ if ($Uninstall) {
     }
     Say "erasing the Linux system ""$Distro""..."
     if ((Invoke-Wsl @('--unregister', $Distro)) -ne 0) { Stop-Install "wsl --unregister $Distro failed." }
+    # Nothing is left for it to start, even if you chose to keep it.
+    Remove-StartupTask
     Undo-WslConfig
     # The BawtHub Avatar app (install-avatar.ps1) only talks to this BawtHub.
     $avatarUninstall = Join-Path $env:LOCALAPPDATA 'BawtHub Avatar\uninstall.exe'
     if (Test-Path $avatarUninstall) {
       Say 'removing the BawtHub Avatar app...'
       Start-Process $avatarUninstall -ArgumentList '/S' -Wait
-      Remove-Item (Join-Path $env:LOCALAPPDATA 'com.bawthub.avatar-overlay') -Recurse -Force -ErrorAction SilentlyContinue
+      foreach ($d in $env:LOCALAPPDATA, $env:APPDATA) {
+        Remove-Item (Join-Path $d 'com.bawthub.avatar-overlay') -Recurse -Force -ErrorAction SilentlyContinue
+      }
     }
     Remove-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\RunOnce' -Name 'BawtHubInstall' -ErrorAction SilentlyContinue
     Remove-Item (Join-Path $env:TEMP 'bawthub-install.ps1') -Force -ErrorAction SilentlyContinue
@@ -363,7 +393,7 @@ if ($haveDistro -and (In-Distro 'test -e /etc/bawthub-wsl') -ne 0) {
 $haveEngine = $haveDistro -and ((In-Distro 'docker info' $LinuxUser) -eq 0)
 $hasGpu = [bool](Get-Command nvidia-smi.exe -ErrorAction SilentlyContinue)
 $haveGpu = (-not $hasGpu) -or ($haveDistro -and ((In-Distro 'test -s /etc/cdi/nvidia.yaml') -eq 0))
-$haveTask = [bool](Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue)
+$haveTask = Test-StartupTask (Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue)
 $cfg = Get-WslConfigText
 $netMode = if ($cfg -match '(?im)^\s*networkingMode\s*=\s*(\w+)') { $Matches[1] } else { '' }
 $haveNet = $netMode -ne '' -and $cfg -match '(?im)^\s*vmIdleTimeout\s*='
@@ -385,9 +415,9 @@ if (-not $haveGpu) { $plan += 'Let those containers use your NVIDIA graphics car
 if (-not $haveNet) { $plan += 'Keep WSL running instead of letting it sleep when idle, and share this PC''s network address with it so phones and computers on your Wi-Fi can reach BawtHub' }
 if (-not $haveReclaim) { $plan += 'Let WSL give unused memory back to Windows instead of holding it' }
 if (-not $haveLoopback) { $plan += 'Let this PC open BawtHub at its own network address too, not only phones and other computers' }
-if (-not $haveTask) { $plan += "Add a Windows startup task (""$TaskName"") so BawtHub starts when the PC turns on, even with nobody signed in" }
+if (-not $haveTask) { $plan += "Set up a Windows startup task (""$TaskName"") so BawtHub starts when the PC turns on and comes back if it stops, even with nobody signed in" }
 if (-not $haveRule) { $plan += "Open ports $($Ports -join ', ') to your network for BawtHub" }
-$plan += 'Download and install BawtHub itself (about 12 GB; it asks a few questions as it goes)'
+$plan += 'Download and install BawtHub itself (about 12 GB; before that download it asks a few questions, such as the name for its address)'
 
 if (-not $Elevated) {
   Write-Host ''
@@ -521,16 +551,8 @@ printf '[boot]\nsystemd=true\n\n[user]\ndefault=$LinuxUser\n\n[interop]\nappendW
 if ((In-Distro ($setup -replace "`r", '')) -ne 0) { Stop-Install 'Could not set up the Linux user.' }
 
 # ── 7. Startup task: keeps BawtHub running from boot ────────────────────────
-# S4U runs it at startup without anyone signed in and without storing a password.
 Say 'adding the startup task...'
-$action = New-ScheduledTaskAction -Execute "$env:WINDIR\System32\wsl.exe" -Argument "-d $Distro -u root -e sh -c `"exec sleep infinity`""
-$triggers = @((New-ScheduledTaskTrigger -AtStartup), (New-ScheduledTaskTrigger -AtLogOn -User $Me))
-$principal = New-ScheduledTaskPrincipal -UserId $Me -LogonType S4U -RunLevel Highest
-$settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -AllowStartIfOnBatteries `
-  -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew -StartWhenAvailable `
-  -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1)
-Register-ScheduledTask -TaskName $TaskName -Description 'Keeps BawtHub running (its WSL Linux system and containers).' `
-  -Action $action -Trigger $triggers -Principal $principal -Settings $settings -Force | Out-Null
+Set-StartupTask
 
 # Restart the Linux system under the task, so systemd (and Docker) come up.
 Invoke-Wsl @('--terminate', $Distro) | Out-Null

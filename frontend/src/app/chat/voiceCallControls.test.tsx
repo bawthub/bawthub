@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { SpeechSpeedChoices } from "./callSettings";
+import { CallSettingRows, SpeechSpeedChoices } from "./callSettings";
 import { ComposerCallButtonView } from "./ComposerCallButton";
 import { callStallNotice, CALL_STALL_SECONDS, consumeStartRequest, restoreTypedTextOnRefusal, routeTypedTextToCall, settleStartRequestInCall, settleTypedTextAdmitted, callStatusLabel, formatCallTime, useVoiceCallControls, type VoiceCallControls } from "../voiceCallControls";
 
@@ -49,6 +49,12 @@ test("TASK-2785: review seconds are saved per browser and the server event is he
   assert.equal(useVoiceCallControls.getState().pendingSubmit?.text, "hi");
   s.setPendingSubmit(null);
   s.setReviewSeconds(3);
+});
+
+test("TASK-3859: review before sending offers 1 second", () => {
+  const html = renderToStaticMarkup(createElement(CallSettingRows, { controls: base }));
+  const options = [...html.matchAll(/<option value="[^"]*"[^>]*>([^<]*)</g)].map((m) => m[1]);
+  assert.deepEqual(options.slice(0, 6), ["Off", "1 second", "2 seconds", "3 seconds", "5 seconds", "8 seconds"]);
 });
 
 test("TASK-2957: Only my voice is on by default and saved per browser", () => {

@@ -73,12 +73,11 @@ const urlOf = (input: RequestInfo | URL): string => {
 };
 
 /**
- * A human message from an error body clone, falling back to the status; null
+ * A human message from an error body, falling back to the status; null
  * for a system freeze refusal (TASK-1233), which chat shows as a plain state.
  */
-const messageFromClone = async (clone: Response): Promise<string | null> => {
-  const text = await clone.text().catch(() => "");
-  if (refusalFromHttp(clone.status, text)) return null;
+const messageFromBody = (status: number, text: string): string | null => {
+  if (refusalFromHttp(status, text)) return null;
   try {
     const body = JSON.parse(text) as {
       detail?: unknown;
@@ -91,7 +90,7 @@ const messageFromClone = async (clone: Response): Promise<string | null> => {
   } catch {
     /* not JSON — fall through */
   }
-  return `Request failed (${clone.status})`;
+  return `Request failed (${status})`;
 };
 
 export function installGlobalFetchNotifier(): void {
@@ -156,17 +155,20 @@ export function installGlobalFetchNotifier(): void {
     if (path && shouldCheckSso(res.status)) {
       // Do not delay or consume the caller's response; inspect a clone before
       // any caller can lock the body, and suppress generic 5xx on SSO expiry.
-      const clone = res.status >= 500 ? res.clone() : null;
+      // null: unreadable, because a caller that aborts takes this copy with it.
+      const body = res.status >= 500 ? res.clone().text().catch(() => null) : null;
       const check = handleSso().then(async (expired) => {
-        if (expired || !clone) return;
-        const text = await clone.clone().text().catch(() => "");
+        if (expired || !body) return;
+        const text = await body;
         // TASK-3250: errors while a restart was announced are expected.
         if (background || announcedRestart()) return;
-        if (isOutageStatus(res.status, text)) {
+        // Without its body a 503 can't be told from one feature's own refusal.
+        if (text === null && res.status === 503) return;
+        if (isOutageStatus(res.status, text ?? "")) {
           enterServerOutage();
           return;
         }
-        const message = await messageFromClone(clone);
+        const message = messageFromBody(res.status, text ?? "");
         if (message === null) return;
         notify.error(message, {
           title: `Server error (${res.status})`,

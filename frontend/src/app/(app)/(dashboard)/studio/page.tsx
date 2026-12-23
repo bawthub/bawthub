@@ -19,7 +19,7 @@ import {
 import {
   alternateProvider,
   buildAlternateProviderRequest,
-  withoutSettingsPath,
+  providerOffReason,
 } from "./_lib/providerSettings";
 import { studioScope, supportedChoice, supportedDuration, useStudioPreferences } from "./_lib/useStudioPreferences";
 import PromptBar from "./_components/PromptBar";
@@ -40,6 +40,7 @@ export default function StudioPage() {
   const queryClient = useQueryClient();
   const selectedUser = useAppStore((state) => state.selectedUser);
   const localFlow = useRef(new LocalVideoFlow(mediaApi));
+  const rechecking = useRef(false);
   const [handoff, setHandoff] = useState<PendingHandoff | null>(null);
   const [handoffBusy, setHandoffBusy] = useState(false);
 
@@ -72,6 +73,8 @@ export default function StudioPage() {
     const timer = setTimeout(() => setSubmissionNotice(null), 6000);
     return () => clearTimeout(timer);
   }, [submissionNotice, handoffBusy]);
+  // The scope and provider Generate last re-checked and found still off.
+  const [stillOff, setStillOff] = useState<string | null>(null);
   const [rerunningId, setRerunningId] = useState<string | null>(null);
 
   const { data: providerData, refetch: refetchProviders } = useQuery({
@@ -96,10 +99,14 @@ export default function StudioPage() {
   )?.provider ?? "grok";
   const providerSettings = saved?.byProvider?.[provider];
   const selectedProvider = providers.find((item) => item.provider === provider);
-  // TASK-3682: a provider without its API key is off; say why instead of failing.
-  const providerOff = selectedProvider?.configured === false
-    ? withoutSettingsPath(selectedProvider.unavailable_reason) || `${selectedProvider.label} needs an API key. Add one in Settings → Models.`
-    : null;
+  // TASK-3682: a provider that can't run here is off; say why instead of failing.
+  const providerOff = providerOffReason(selectedProvider, providers, mode);
+  // One tap out, right in the notice: on touch a draft hides the provider picker.
+  const switchTo = providerOff
+    ? providers.find((item) => item.provider !== provider && item.media_types.includes(mode) && ready(item))
+    : undefined;
+  const checkedOff = !!providerOff && stillOff === `${scope}:${provider}`;
+  const localVideoOn = mode === "video" && provider === "local-video" && !providerOff;
   const aspectRatio = supportedChoice(providerSettings?.aspectRatio, selectedProvider?.aspect_ratios[mode],
     selectedProvider?.default_aspect_ratios[mode] ?? MODE_DEFAULTS[mode].aspectRatio);
   const resolution = supportedChoice(providerSettings?.resolution, selectedProvider?.resolutions[mode],
@@ -110,7 +117,7 @@ export default function StudioPage() {
   const { data: localModel, error: localModelError } = useQuery({
     queryKey: ["local-video-model"],
     queryFn: () => mediaApi.localVideoModel(),
-    enabled: mode === "video" && provider === "local-video",
+    enabled: localVideoOn,
     // No timer (TASK-1184): re-read with the `gpu` topic below and on
     // app:resync. Download progress has no server event yet (follow-up).
     retry: false,
@@ -118,7 +125,7 @@ export default function StudioPage() {
   const { data: gpuStatus, error: gpuStatusError } = useQuery({
     queryKey: ["local-video-gpu"],
     queryFn: () => mediaApi.localVideoGpu(),
-    enabled: mode === "video" && provider === "local-video",
+    enabled: localVideoOn,
     // No timer (TASK-1184): phase, ownership and job changes arrive as
     // state_changed `gpu` (TASK-2109) and re-read the readings with them;
     // app:resync repairs gaps. VRAM/temperature are as of that read.
@@ -129,7 +136,7 @@ export default function StudioPage() {
     void queryClient.invalidateQueries({ queryKey: ["local-video-model"] });
   }, {
     stateTopics: ["gpu"],
-    enabled: mode === "video" && provider === "local-video",
+    enabled: localVideoOn,
   });
   const installModel = useMutation({
     mutationFn: () => mediaApi.installLocalVideoModel(),
@@ -316,10 +323,6 @@ export default function StudioPage() {
 
   const submit = useCallback(
     (prompt: string, sourceImage?: string, originalPrompt?: string): Promise<boolean> | boolean => {
-      if (provider === "local-video" && !localModel?.installed) {
-        setSubmissionError("Install the local Wan 2.2 weights before generating video.");
-        return false;
-      }
       const request: MediaGenerationRequest = {
         prompt,
         ...(originalPrompt ? { original_prompt: originalPrompt } : {}),
@@ -351,35 +354,56 @@ export default function StudioPage() {
       mode,
       provider,
       selectedProvider,
-      localModel?.installed,
       aspectRatio,
       resolution,
       duration,
       negativePrompt,
-      setSubmissionError,
     ],
   );
 
   const handleSubmit = useCallback(
     (prompt: string, sourceImage?: string, originalPrompt?: string): Promise<boolean> | boolean => {
       setSubmissionNotice(null);
-      if (!providerOff) return submit(prompt, sourceImage, originalPrompt);
-      // The key may have been added since Studio last looked (even while it
+      setSubmissionError(null);
+      if (!providerOff && (provider !== "local-video" || localModel?.installed)) {
+        return submit(prompt, sourceImage, originalPrompt);
+      }
+      if (rechecking.current) return false;
+      rechecking.current = true;
+      setStillOff(null);
+      // What was missing may have been added since Studio last looked (even while it
       // stayed open): Generate is an explicit action, so check again and
-      // refuse only if the key is still missing.
-      return refetchProviders().then(({ data }) => {
-        const fresh = data?.providers.find((item) => item.provider === provider);
-        if (!fresh || fresh.configured === false) {
-          setSubmissionError(withoutSettingsPath(fresh?.unavailable_reason) || providerOff);
-          return false;
+      // refuse only if it is still missing.
+      const check = async (): Promise<boolean> => {
+        if (providerOff) {
+          const { data, isError } = await refetchProviders();
+          const fresh = data?.providers.find((item) => item.provider === provider);
+          if (isError || !fresh || fresh.configured === false) {
+            // The notice stays, with its way forward.
+            setStillOff(`${scope}:${provider}`);
+            return false;
+          }
+        }
+        if (provider === "local-video") {
+          // While the service was off its model was never read; ask before calling it missing.
+          try {
+            const model = await queryClient.fetchQuery({
+              queryKey: ["local-video-model"], queryFn: () => mediaApi.localVideoModel(), staleTime: 0,
+            });
+            if (!model.installed) {
+              setSubmissionError("Install the local Wan 2.2 weights before generating video.");
+              return false;
+            }
+          } catch {
+            setSubmissionError("Couldn't check whether the local video model is installed. Try again.");
+            return false;
+          }
         }
         return submit(prompt, sourceImage, originalPrompt);
-      }, () => {
-        setSubmissionError(providerOff);
-        return false;
-      });
+      };
+      return check().finally(() => { rechecking.current = false; });
     },
-    [submit, providerOff, provider, refetchProviders, setSubmissionNotice, setSubmissionError],
+    [submit, providerOff, provider, scope, localModel?.installed, queryClient, refetchProviders, setSubmissionNotice, setSubmissionError],
   );
 
   const handleAlternateRerun = useCallback(
@@ -424,21 +448,24 @@ export default function StudioPage() {
   }, [setPromptSeed]);
 
   const isEmpty = !isLoading && sortedGenerations.length === 0;
-  const showLocalVideo = mode === "video" && provider === "local-video";
 
   // Everything transient lives in the composer's fixed dock, never in the
   // page flow, so status changes don't shove the gallery around.
-  const dock = (providerOff || showLocalVideo || handoff || submissionNotice || submissionError) ? (
+  const dock = (providerOff || localVideoOn || handoff || submissionNotice || submissionError) ? (
     <>
-      {providerOff && !submissionError && (
-        <div role="status" className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border border-amber-300/25 bg-slate-900/90 px-3 py-2 text-body text-amber-100">
-          <span className="min-w-0 flex-1 break-words py-1">{providerOff}</span>
-          <Link to="/settings/models" className="inline-flex min-h-11 items-center text-cyan-200 underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-cyan-300">
+      {providerOff && (
+        <div role={checkedOff ? "alert" : "status"} className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border border-amber-300/25 bg-slate-900/90 px-3 py-2 text-body text-amber-100">
+          <span className="min-w-0 flex-[1_1_16rem] break-words py-1">{checkedOff ? `Checked again: ${providerOff.text}` : providerOff.text}</span>
+          {switchTo && <button type="button" onClick={() => handleProviderChange(switchTo.provider)}
+            className="inline-flex min-h-11 items-center text-cyan-200 underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-cyan-300">
+            Switch to {switchTo.label}
+          </button>}
+          {providerOff.needsKey && <Link to="/settings/models" className="inline-flex min-h-11 items-center text-cyan-200 underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-cyan-300">
             Open Settings → Models
-          </Link>
+          </Link>}
         </div>
       )}
-      {showLocalVideo && (
+      {localVideoOn && (
         <LocalVideoPanel
           model={localModel} modelError={localModelError}
           gpu={gpuStatus} gpuError={gpuStatusError}

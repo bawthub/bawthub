@@ -74,7 +74,7 @@ function measureBoardChrome(board: HTMLElement | null, strip: HTMLElement | null
   const navBottom = (portal
     ? portal.getBoundingClientRect().top
     : parseFloat(rootStyle.getPropertyValue("--app-nav-height")) || 0)
-    + (parseFloat(rootStyle.getPropertyValue("--ops-row-height")) || 0);
+    + (parseFloat(rootStyle.getPropertyValue("--ops-strip-offset")) || 0);
   // The strip's pull-up margin and the tabs' transform are this hook's own
   // doing; measure from where both would sit without them.
   const stripTop = strip.getBoundingClientRect().top - (parseFloat(getComputedStyle(strip).marginTop) || 0);

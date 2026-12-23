@@ -7,6 +7,10 @@ services:
       # Same reader group as house previews; frontend retains UID 1001 access.
       # Export atomically as 0640 even when HOUSES=0.
       - BAWTHUB_SERVICE_TOKEN_EXPORT_GID=1000
+      # Speech for home speaker announcements (TASK-3818). The bundled backend
+      # needs the proxy credential, which only goes to origins listed here.
+      - LLM_BAWT_VOICE_URL=http://voice-backend:80
+      - LLM_BAWT_VOICE_BACKEND_ORIGINS=http://voice-backend:80
 
   pocket-tts:
     image: ${POCKET_IMAGE_REF:?set published ghcr.io/bawthub/pocket-tts@sha256 digest}

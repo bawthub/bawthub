@@ -165,3 +165,32 @@ for (const state of ["started", "completed", "cancelled"]) {
     store.remove(id);
   });
 }
+
+test("a spoken message gets the typed row and controls from its queued event (TASK-3806)", () => {
+  const store = useQueuedSteers.getState();
+  const spoken = { ...event("queued"), turn_id: "turn-call", origin: "bot", user_authored: true, can_escalate: true, can_cancel: true };
+  store.lifecycle(spoken);
+  assert.deepEqual(useQueuedSteers.getState().messages[id], {
+    botId: "caid", userId: "operator", turnId: "turn-call", state: "queued", canEscalate: true, canCancel: true,
+  });
+  store.interrupting(id);
+  store.lifecycle({ ...event("started"), origin: "bot" });
+  store.lifecycle(spoken);
+  assert.equal(useQueuedSteers.getState().messages[id].state, "started");
+  store.remove(id);
+});
+
+test("another bot's queued message never gets a row, and a withdrawn spoken one drops it", () => {
+  const store = useQueuedSteers.getState();
+  store.lifecycle({ ...event("queued"), turn_id: "turn-call", origin: "bot" });
+  assert.equal(useQueuedSteers.getState().messages[id], undefined);
+  store.lifecycle({ ...event("queued"), turn_id: "turn-call", origin: "bot", user_authored: true, can_escalate: true, can_cancel: true });
+  store.lifecycle({ ...event("cancelled"), origin: "bot", proof: "user_cancel" });
+  assert.equal(useQueuedSteers.getState().messages[id], undefined);
+  const again = { ...event("queued"), origin: "bot", user_authored: true, can_escalate: true, can_cancel: true };
+  store.lifecycle({ ...again, turn_id: "turn-call" });
+  assert.equal(useQueuedSteers.getState().messages[id], undefined, "a repeated queued event must not revive it");
+  store.lifecycle({ ...again, turn_id: "turn-next" });
+  assert.equal(useQueuedSteers.getState().messages[id].turnId, "turn-next");
+  store.remove(id);
+});

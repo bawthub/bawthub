@@ -92,6 +92,6 @@ test("the source model itself gets the same motion with or without the rest in t
 
 test("the shared motion files sit next to the models, creature motion first", () => {
   assert.deepEqual(sharedMotionPathsFor("/models/BawtHubWoman.vrm"), ["/models/motion/creature-humanoid.json", "/models/motion/humanoid.json"]);
-  assert.deepEqual(sharedMotionPathsFor("/models/pack/Saylie.vrm"), ["/models/pack/motion/creature-humanoid.json", "/models/pack/motion/humanoid.json"]);
+  assert.deepEqual(sharedMotionPathsFor("/models/pack/Saylie.vrm"), ["/models/pack/motion/creature-humanoid.json", "/models/pack/motion/humanoid.json", "/models/motion/creature-humanoid.json"]);
   assert.deepEqual(sharedMotionPathsFor("/models/thing.glb"), []);
 });

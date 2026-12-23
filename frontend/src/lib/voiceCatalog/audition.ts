@@ -4,6 +4,7 @@
  * never a substitute voice. Backend: bawthub/tts/voice_add_route.py.
  */
 
+import { backgroundRequest } from "@/lib/backgroundRequest";
 import { fetchReference, type VoiceEntry } from "./moshiVoiceLibrary";
 
 /** Editable default line; the UI lets the user change it before playing. */
@@ -17,7 +18,7 @@ export type AuditionSource =
   | { kind: "pocket"; entry: VoiceEntry }
   /** A personal WAV auditioned in memory before registration. */
   | { kind: "pocket-file"; file: File }
-  /** TASK-2616: a listed voice (picker id) speaking the server's fixed preview line. */
+  /** TASK-2616: a listed voice (picker id); blank text means the server's fixed preview line. */
   | { kind: "listed"; voice: string };
 
 const fileKeys = new WeakMap<File, string>();
@@ -47,26 +48,20 @@ export async function fetchAudition(
   signal?: AbortSignal,
   fetchFn: typeof fetch = fetch,
 ): Promise<Blob> {
+  // The voice's own row says why it couldn't play, so the app-wide notice stays quiet.
+  const post = (path: string, init: RequestInit) =>
+    fetchFn(`${backendServerUrl}${path}`, backgroundRequest({ method: "POST", signal, ...init }));
+  const json = (body: object): RequestInit => ({ headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
   let response: Response;
   if (source.kind === "listed") {
-    response = await fetchFn(`${backendServerUrl}/v1/tts/voice-sample`, {
-      method: "POST",
-      signal,
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ voice: source.voice }),
-    });
+    response = await post("/v1/tts/voice-sample", json({ voice: source.voice, ...(text.trim() ? { text } : {}) }));
   } else if (source.kind === "pocket" || source.kind === "pocket-file") {
     const form = new FormData();
     form.set("text", text);
     form.set("reference", source.kind === "pocket" ? await fetchReference(source.entry, fetchFn) : source.file);
-    response = await fetchFn(`${backendServerUrl}/v1/tts/audition/pocket`, { method: "POST", body: form, signal });
+    response = await post("/v1/tts/audition/pocket", { body: form });
   } else {
-    response = await fetchFn(`${backendServerUrl}/v1/tts/audition`, {
-      method: "POST",
-      signal,
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ provider: source.provider, voice: source.voice, text }),
-    });
+    response = await post("/v1/tts/audition", json({ provider: source.provider, voice: source.voice, text }));
   }
   if (!response.ok) throw new Error(await detailOf(response));
   return response.blob();

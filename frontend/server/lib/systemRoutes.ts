@@ -22,10 +22,11 @@ export function refuse(c: Context<AppEnv>, status: RefusalStatus, code: string, 
   return c.json({ error, code, ...extra }, status);
 }
 
-/** The verified person acting, or null: never a picked user, bot or cron job. */
+/** The verified person acting, or null: never a picked user or cron job, and a bot only on a route llm-bawt opened to it. */
 export function verifiedPerson(c: Context<AppEnv>): string | null {
-  if (serviceCaller(c)) return null;
-  return verifiedUser(c)?.id ?? null;
+  const user = verifiedUser(c);
+  if (serviceCaller(c) && user?.via !== "bot") return null;
+  return user?.id ?? null;
 }
 
 /** The parsed JSON body, or undefined when there is none or it isn't JSON. */

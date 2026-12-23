@@ -5,6 +5,8 @@
 // scrolling fall through to the app behind.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod updates;
+
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tauri::{Manager, State};
@@ -65,6 +67,7 @@ struct Servers {
 }
 
 const MAX_SERVERS: usize = 6;
+const BAD_ADDRESS: &str = "Enter an https address, like bawthub.example.com";
 
 fn servers_path(app: &tauri::AppHandle) -> Option<std::path::PathBuf> {
     app.path().app_config_dir().ok().map(|d| d.join("servers.json"))
@@ -93,10 +96,29 @@ fn get_servers(app: tauri::AppHandle) -> Vec<String> {
     load_servers(&app).recent
 }
 
+/// Whether anything answers at this address, for the first-run page: a typo
+/// is caught there instead of leaving the window on a browser error.
+#[tauri::command]
+async fn server_answers(url: String) -> Result<bool, String> {
+    use std::net::{TcpStream, ToSocketAddrs};
+    let origin = clean_origin(&url).ok_or(BAD_ADDRESS)?;
+    let url = tauri::Url::parse(&origin).map_err(|e| e.to_string())?;
+    let host = url.host_str().unwrap_or_default().trim_matches(['[', ']']).to_string();
+    let port = url.port_or_known_default().unwrap_or(443);
+    tauri::async_runtime::spawn_blocking(move || {
+        (host.as_str(), port)
+            .to_socket_addrs()
+            .map(|mut all| all.any(|a| TcpStream::connect_timeout(&a, Duration::from_secs(4)).is_ok()))
+            .unwrap_or(false)
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
 /// Switch the window to another BawtHub server and remember it.
 #[tauri::command]
 fn set_server(url: String, app: tauri::AppHandle, window: tauri::WebviewWindow) -> Result<(), String> {
-    let origin = clean_origin(&url).ok_or("Enter an https address, like bawthub.example.com")?;
+    let origin = clean_origin(&url).ok_or(BAD_ADDRESS)?;
     let mut s = load_servers(&app);
     s.recent.retain(|u| u != &origin);
     s.recent.insert(0, origin.clone());
@@ -160,8 +182,24 @@ fn cursor_pos() -> Option<(i32, i32)> {
 fn main() {
     let mask: Shared = Arc::new(Mutex::new(Mask::default()));
     tauri::Builder::default()
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(mask.clone())
-        .invoke_handler(tauri::generate_handler![set_mask, diag, start_drag, quit, get_servers, set_server, open_chat])
+        .manage(updates::Updates::default())
+        .invoke_handler(tauri::generate_handler![
+            set_mask,
+            diag,
+            start_drag,
+            quit,
+            get_servers,
+            server_answers,
+            set_server,
+            open_chat,
+            updates::update_status,
+            updates::check_update,
+            updates::set_update_check,
+            updates::skip_update,
+            updates::install_update
+        ])
         .on_page_load({
             let mask = mask.clone();
             move |_webview, _payload| {
@@ -179,6 +217,7 @@ fn main() {
                 let _ = LOG_PATH.set(dir.join("avatar.log"));
             }
             diag_line(&format!("start v{}", app.package_info().version));
+            updates::start(app.handle());
             let win = app.get_webview_window("avatar").expect("avatar window");
             let mask = mask.clone();
             std::thread::spawn(move || {

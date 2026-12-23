@@ -211,10 +211,10 @@ export function useChatStreamSync({
     let anyTerminal = false;
     let latestActiveUserMsgId: string | null = null;
     let anyHasContent = false;
-    // An agent stream that errored (e.g. proxy 502) whose error we deferred —
+    // A stream whose error we deferred (an agent's proxy 502, a failed turn) —
     // the completion path decides whether to surface it (turn truly gone) or
     // swallow it (turn still running → reconnect). See the error block below.
-    let agentStreamDropped: DroppedAgentStream | null = null;
+    let droppedStream: DroppedAgentStream | null = null;
 
     // Project all streams' messages and activity into the store
     for (const stream of botStreams) {
@@ -461,7 +461,7 @@ export function useChatStreamSync({
           // premature ❌ would sit next to the real response that arrives
           // moments later. If the turn is genuinely gone (no pending turn),
           // the completion path surfaces this deferred error instead.
-          agentStreamDropped = {
+          droppedStream = {
             userMessageId: stream.userMessageId,
             assistantMessageId: stream.assistantMessageId,
             error: stream.error,
@@ -483,18 +483,15 @@ export function useChatStreamSync({
         }
       } else if (isTerminal && !stream.content && stream.warnings.length > 0) {
         // Upstream backend failures arrive as service.warning events
-        // (stream_interrupted) followed by a clean finish_reason=stop, so
-        // stream.status never becomes "error". Without this, a turn that
-        // died before producing any content vanishes silently — the user
-        // sends a message and "nothing happens". Surface the warning as an
-        // error bubble so the failure is visible and retryable.
-        useChatStore.getState().upsertMessage(selectedBot, {
-          id: `error-${stream.userMessageId}`,
-          role: "assistant" as const,
-          content: `❌ ${stream.warnings.join("\n")}`,
-          timestamp: new Date().toISOString(),
-        });
-        void recordProviderQuotaNotice(selectedBot, stream.warnings.join("\n"));
+        // (stream_interrupted) followed by a clean finish_reason=stop. The
+        // server saves its own explanation as this turn's reply, so hold the
+        // raw warning and show it only if no reply was saved (TASK-3843).
+        droppedStream = {
+          userMessageId: stream.userMessageId,
+          assistantMessageId: stream.assistantMessageId,
+          error: stream.warnings.join("\n"),
+        };
+        void recordProviderQuotaNotice(selectedBot, droppedStream.error);
       }
     }
 
@@ -531,9 +528,9 @@ export function useChatStreamSync({
             // No pending turn is knowable, or none is running: drop the
             // spinner and surface any held-back stream error.
             const settleNoPending = async () => {
-              const recoveredDroppedReply = agentStreamDropped
+              const recoveredDroppedReply = droppedStream
                 ? await recoverDroppedAgentReply({
-                    assistantMessageId: agentStreamDropped.assistantMessageId,
+                    assistantMessageId: droppedStream.assistantMessageId,
                     loadRecentHistory,
                     getMessages: () => useChatStore.getState().getBotState(selectedBot).messages,
                   })
@@ -546,14 +543,14 @@ export function useChatStreamSync({
               // agent turn we deferred above is genuinely gone (not a
               // recoverable proxy drop). Surface the error we held back so
               // the failure is visible instead of vanishing silently.
-              if (agentStreamDropped && !recoveredDroppedReply) {
+              if (droppedStream && !recoveredDroppedReply) {
                 useChatStore.getState().upsertMessage(selectedBot, {
-                  id: `error-${agentStreamDropped.userMessageId}`,
+                  id: `error-${droppedStream.userMessageId}`,
                   role: "assistant" as const,
-                  content: `❌ ${agentStreamDropped.error}`,
+                  content: `❌ ${droppedStream.error}`,
                   timestamp: new Date().toISOString(),
                 });
-                void recordProviderQuotaNotice(selectedBot, agentStreamDropped.error);
+                void recordProviderQuotaNotice(selectedBot, droppedStream.error);
               }
               // No pending turns — flush stale pending activity.
               // For agent bots, skip: turn_complete merges activity properly.

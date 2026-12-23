@@ -79,7 +79,7 @@ test("folding the menu lets the avatar toolbar move up, clear of the reopen tabs
   assert.match(toolbar, /paddingRight: "calc\(0\.75rem \+ var\(--app-nav-tab-right, 0px\)\)"/);
 });
 
-test("every page sized from the menus also counts the ops row, which has height only while the strip shows (TASK-3752)", () => {
+test("every page sized from the menus also counts the folded ops strip, which has height only while it shows (TASK-3752)", () => {
   assert.match(css, /html \{\s*--ops-row-size: 44px;\s*--ops-row-height: 0px;\s*--ops-strip-offset: var\(--ops-row-height\);\s*--ops-chat-top-room: var\(--ops-row-size\);/);
   assert.match(css, /html\[data-ops-row-shown\] \{\s*--ops-row-height: var\(--ops-row-size\);/);
   assert.match(css, /html\[data-ops-row-off\],\s*html\[data-desktop-avatar\] \{\s*--ops-row-height: 0px;\s*--ops-chat-top-room: 0px;/);
@@ -93,9 +93,9 @@ test("every page sized from the menus also counts the ops row, which has height 
     "./(app)/(dashboard)/tasks/page.tsx", "./(app)/(dashboard)/tools/turn-logs/page.tsx", "./(app)/(dashboard)/tools/chat/page.tsx",
   ]) {
     const source = readFileSync(new URL(path, import.meta.url), "utf8");
-    // Every line that subtracts or adds the menu bar's height counts the row too.
+    // Every line that subtracts or adds the menu bar's height counts the strip too, with its restart and freeze rows.
     for (const line of source.split("\n").filter((l) => /calc\(.*--app-nav-height/.test(l))) {
-      assert.match(line, /--ops-row-height/, `${path}: ${line.trim()}`);
+      assert.match(line, /--ops-strip-offset/, `${path}: ${line.trim()}`);
     }
   }
 });

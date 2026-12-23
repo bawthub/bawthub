@@ -3,18 +3,20 @@ import type { BotEditorForm } from "./types";
 
 const KEY_PREFIX = "bawthub:bot-draft:v1:";
 
-export interface SavedBotDraft { slug: string; form: BotEditorForm }
+/** `slug` is only an ID the user typed; `null` means it follows the name. */
+export interface SavedBotDraft { slug: string | null; form: BotEditorForm }
 
 /** Drafts are browser-session-local; never inherit another user's selected bot. */
 export function loadBotDraft(storage: Pick<Storage, "getItem">, user: string): SavedBotDraft {
   try {
     const raw = storage.getItem(KEY_PREFIX + user);
-    if (!raw) return { slug: "", form: blankBotDraft() };
+    if (!raw) return { slug: null, form: blankBotDraft() };
     const parsed: unknown = JSON.parse(raw);
     if (!parsed || typeof parsed !== "object") throw new Error("Invalid draft");
     const row = parsed as Record<string, unknown>;
     const form = row.form;
-    if (typeof row.slug !== "string" || row.slug.length > 128 || !form || typeof form !== "object") throw new Error("Invalid draft");
+    const slug = row.slug ?? "";
+    if (typeof slug !== "string" || slug.length > 128 || !form || typeof form !== "object") throw new Error("Invalid draft");
     const fields = form as Record<string, unknown>;
     const defaults = blankBotDraft();
     const safe: Record<string, unknown> = { ...defaults };
@@ -34,9 +36,9 @@ export function loadBotDraft(storage: Pick<Storage, "getItem">, user: string): S
       safe[key] = value;
     }
     // Only whitelisted editor fields are restored; never copy a selected profile.
-    return { slug: row.slug, form: safe as unknown as BotEditorForm };
+    return { slug: slug || null, form: safe as unknown as BotEditorForm };
   } catch {
-    return { slug: "", form: blankBotDraft() };
+    return { slug: null, form: blankBotDraft() };
   }
 }
 

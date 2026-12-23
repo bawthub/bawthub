@@ -9,7 +9,7 @@
 #
 #   $env:BAWTHUB_URL = 'https://bawthub.example.com'
 #
-# Otherwise choose the server from the avatar's ... menu.
+# Otherwise the avatar asks for it when it first opens.
 # The release workflow stamps the two values below; an unstamped copy uses the
 # latest bawthub/bawthub release.
 $ReleaseRepo = ''
@@ -48,7 +48,7 @@ if (-not $want) { Stop-Install 'the release has no checksum for the avatar insta
 $got = (Get-FileHash -Algorithm SHA256 -Path $exe).Hash.ToLower()
 if ($got -ne $want) { Stop-Install 'the downloaded installer does not match the release checksum. Run the line again.' }
 
-# First run opens the server in servers.json; seed it only when none is saved.
+# The app opens the server in servers.json, or asks; seed it only when none is saved.
 if ($env:BAWTHUB_URL) {
   $url = $env:BAWTHUB_URL.Trim().TrimEnd('/')
   if ($url -notmatch '^[a-z]+://') { $url = "https://$url" }

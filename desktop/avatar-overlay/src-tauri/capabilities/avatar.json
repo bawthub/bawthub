@@ -1,13 +1,13 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "avatar",
-  "description": "The avatar window shows the BawtHub server's /avatar page, which calls the app's own commands (set_mask, diag, start_drag, quit, get_servers, set_server, open_chat). Any https server, since each install has its own address; the commands only move, hit-test or close this window, or open its server's chat in the browser.",
+  "description": "The avatar window shows the BawtHub server's /avatar page, which calls the app's own commands. Any https server on any port (without ':*' only port 443 matches), since each install has its own address; the commands only move, hit-test or close this window, remember a server address, open its server's chat in the browser, or check for and install a BawtHub Avatar release signed with the release key.",
   "windows": [
     "avatar"
   ],
   "remote": {
     "urls": [
-      "https://*"
+      "https://*:*"
     ]
   },
   "permissions": [
@@ -20,6 +20,11 @@
     "allow-quit",
     "allow-get-servers",
     "allow-set-server",
-    "allow-open-chat"
+    "allow-open-chat",
+    "allow-update-status",
+    "allow-check-update",
+    "allow-set-update-check",
+    "allow-skip-update",
+    "allow-install-update"
   ]
 }

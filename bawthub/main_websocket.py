@@ -51,6 +51,7 @@ from bawthub.constants import (
 from bawthub.exceptions import (
     MissingServiceAtCapacity,
     MissingServiceTimeout,
+    MissingServiceUnavailable,
     WebSocketClosedError,
     iter_leaf_exceptions,
     make_ora_error,
@@ -72,6 +73,7 @@ from bawthub.tts.idle_sleep import get_tts_power
 from bawthub.tts.moshi_server import check_moshi_server, moshi_server
 from bawthub.tts.settings import AzureSettings, AzureVoiceConfig, get_store, moshi_toml
 from bawthub.tts.settings.admin_routes import router as tts_settings_router
+from bawthub.tts.settings.models import MAX_SPEED, MIN_SPEED
 from bawthub.tts.utterance import (
     VoiceUnavailableError,
     select_voice_template,
@@ -904,6 +906,8 @@ class TtsPreviewRequest(BaseModel):
     # TASK-3472: hear an unsaved Moshi mix. Source voice ids and weights;
     # `voice` should be one of them (it picks the Moshi provider).
     mix: list[TtsMixSource] | None = Field(default=None, min_length=2, max_length=3)
+    # TASK-3838: hear a Moshi voice at this speed instead of its saved one.
+    speed: float | None = Field(default=None, ge=MIN_SPEED, le=MAX_SPEED)
 
 
 @app.post("/v1/tts/preview")
@@ -966,6 +970,9 @@ async def tts_preview(body: TtsPreviewRequest):
                 "Failed to assemble Azure preview overrides; "
                 "falling back to persisted config"
             )
+
+    if body.speed is not None and template.provider_name == "moshi":
+        session_kwargs["speed"] = body.speed
 
     if body.mix:
         if template.provider_name != "moshi":
@@ -1291,7 +1298,12 @@ async def _report_websocket_exception(websocket: WebSocket, exc: Exception):
     tts_error_message = None
 
     for leaf in iter_leaf_exceptions(exc):
-        if isinstance(leaf, MissingServiceAtCapacity):
+        if isinstance(leaf, MissingServiceUnavailable):
+            error_message = (
+                f"Service '{leaf.service}' can't be reached right now. "
+                "Please try again later."
+            )
+        elif isinstance(leaf, MissingServiceAtCapacity):
             error_message = (
                 f"Too many people are connected to service '{leaf.service}'. "
                 "Please try again later."

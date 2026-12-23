@@ -1531,6 +1531,17 @@ class BootstrapTests(unittest.TestCase):
         )
         self.assertIn("app-media", doc["volumes"])
 
+    def test_app_and_bots_can_reach_a_model_server_on_this_computer(self):
+        import yaml
+
+        services = yaml.safe_load(
+            (DEPLOY / "compose" / "docker-compose.base.yml").read_text()
+        )["services"]
+        for name in ("app", "agent-bridge"):
+            self.assertIn(
+                "host.docker.internal:host-gateway", services[name]["extra_hosts"]
+            )
+
     def test_app_task_tools_call_this_installs_frontend(self):
         # The app's default task API host is another deployment's service
         # name; on a tenant every task tool failed with a DNS error.
@@ -2749,6 +2760,10 @@ class BootstrapTests(unittest.TestCase):
             "if url.endswith('/v1/setup/agent-runtime'):\n"
             "  if '@-' in a: sys.stdin.read()\n"
             '  print(\'{"ready": true, "backend": "claude-code"}\', end=\'\'); sys.exit(0)\n'
+            "unreachable = os.environ.get('FAKE_UNREACHABLE_ADDRESS')\n"
+            "if unreachable and f'//{unreachable}:' in url:\n"
+            "  if '-w' in a: print('000', end='')\n"
+            "  sys.exit(int(os.environ.get('FAKE_UNREACHABLE_EXIT', '56')))  # 56: reset\n"
             "if url.endswith('/health'): sys.exit(0)\n"
             "host = next((x[6:] for x in a if x.startswith('Host: ')), '')\n"
             "upgrade = 'Upgrade: websocket' in a\n"
@@ -2829,6 +2844,68 @@ class BootstrapTests(unittest.TestCase):
             "exposure : FAIL (https-edge :443 /api/bots (Host 192.0.2.10:443) answered 200",
             result.stderr,
         )
+
+    def test_exposure_probe_uses_loopback_when_wsl_resets_its_own_address(self):
+        # TASK-3821: WSL reset connections to its own LAN address, so a secured
+        # install failed verify as if it were open to everyone.
+        log = self.write_probe_curl()
+        self.env["FAKE_DOCKER_PUBLISHERS"] = (
+            self.PUBLISHED + "https-edge 0.0.0.0|443|443\n"
+        )
+        self.env["FAKE_UNREACHABLE_ADDRESS"] = "192.0.2.10"
+        self.write_uname("6.6.87.2-microsoft-standard-WSL2")
+        result = self.signin_verify()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        probes = log.read_text().splitlines()
+        edge = [p for p in probes if p.startswith("https://127.0.0.1:443/")]
+        self.assertEqual(len(edge), 12)
+        self.assertTrue(any(p.split()[1] == "192.0.2.10:443" for p in edge))
+        # Still strict on loopback.
+        self.env["FAKE_OPEN_PORTS"] = "443"
+        result = self.signin_verify()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("exposure : FAIL (https-edge :443 /api/bots", result.stderr)
+        self.env["FAKE_OPEN_PORTS"] = ""
+
+        def assert_no_fallback() -> None:
+            log.unlink(missing_ok=True)
+            result = self.signin_verify()
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("answered 000", result.stderr)
+            self.assertFalse(log.exists() and "//127.0.0.1:" in log.read_text())
+
+        # One address or IPv6 only: 127.0.0.1 may be some other listener.
+        for bind in ("192.0.2.10", "::"):
+            self.env["FAKE_DOCKER_PUBLISHERS"] = f"frontend {bind}|3000|3000\n"
+            assert_no_fallback()
+        # A timeout is not a reset, and other systems have no such quirk.
+        self.env["FAKE_DOCKER_PUBLISHERS"] = self.PUBLISHED
+        self.env["FAKE_UNREACHABLE_EXIT"] = "28"
+        assert_no_fallback()
+        self.env["FAKE_UNREACHABLE_EXIT"] = "56"
+        self.write_uname("6.8.0-generic")
+        assert_no_fallback()
+
+    def test_exposure_probe_on_wsl_still_reports_an_open_lan_port(self):
+        log = self.write_probe_curl()
+        self.write_uname("6.6.87.2-microsoft-standard-WSL2")
+        self.env["FAKE_DOCKER_PUBLISHERS"] = self.PUBLISHED
+        self.env["FAKE_OPEN_PORTS"] = "3000"
+        result = self.signin_verify()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(
+            "frontend :3000 /api/bots (Host 192.0.2.10:3000) answered 200",
+            result.stderr,
+        )
+        self.assertNotIn("//127.0.0.1:", log.read_text())
+
+    def write_uname(self, release: str) -> None:
+        uname = self.bin / "uname"
+        uname.write_text(
+            f'#!/bin/sh\n[ "$1" = "-r" ] && {{ echo "{release}"; exit 0; }}\n'
+            'exec /usr/bin/uname "$@"\n'
+        )
+        uname.chmod(0o755)
 
     def macos_network_tools(self, ipconfig_address: str | None) -> None:
         """macOS: `hostname -I` is an illegal option; ipconfig/route exist."""

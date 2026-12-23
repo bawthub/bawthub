@@ -38,6 +38,18 @@ function listFiles(root: string, rel = ""): string[] {
   });
 }
 
+function readMarker(target: string): Set<string> {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(path.join(target, STARTER_MARKER), "utf8"));
+    if (Array.isArray(parsed?.seeded)) return new Set(parsed.seeded.filter((s: unknown) => typeof s === "string"));
+  } catch { /* no marker yet */ }
+  return new Set();
+}
+
+function writeMarker(target: string, seeded: Set<string>): void {
+  fs.writeFileSync(path.join(target, STARTER_MARKER), `${JSON.stringify({ seeded: [...seeded].sort() }, null, 2)}\n`);
+}
+
 export function seedStarterAvatars(
   source = starterAvatarsDir(),
   target = avatarAssetsDir(),
@@ -46,12 +58,7 @@ export function seedStarterAvatars(
   const skipped: string[] = [];
   const files = listFiles(source).sort();
   if (!files.length) return { copied, skipped };
-  const markerFile = path.join(target, STARTER_MARKER);
-  let seeded = new Set<string>();
-  try {
-    const parsed = JSON.parse(fs.readFileSync(markerFile, "utf8"));
-    if (Array.isArray(parsed?.seeded)) seeded = new Set(parsed.seeded.filter((s: unknown) => typeof s === "string"));
-  } catch { /* no marker yet */ }
+  const seeded = readMarker(target);
   const before = seeded.size;
   for (const rel of files) {
     const dest = path.join(target, rel);
@@ -85,10 +92,46 @@ export function seedStarterAvatars(
     seeded.add(rel);
     (published ? copied : skipped).push(rel);
   }
-  if (seeded.size !== before || copied.length) {
-    fs.writeFileSync(markerFile, `${JSON.stringify({ seeded: [...seeded].sort() }, null, 2)}\n`);
-  }
+  if (seeded.size !== before || copied.length) writeMarker(target, seeded);
   return { copied, skipped };
+}
+
+/**
+ * TASK-3817: the gestures a bot may pick for a reply. They name clips in the
+ * shipped motion files, so they work on every VRM without extra animation files.
+ */
+export const STARTER_GESTURES = [
+  { name: "Wave One Hand", description: "Use when greeting someone or saying goodbye" },
+  { name: "Agree Gesture", description: "Use when agreeing, confirming, or saying yes" },
+  { name: "Finger Wag No", description: "Use when disagreeing, correcting, or saying no" },
+  { name: "Shrug", description: "Use when uncertain, hedging, or saying it depends" },
+  { name: "Hand on Hip Gesture", description: "Use when confident, or emphasizing a point" },
+] as const;
+const GESTURES_SEEDED = "db:avatar-gestures";
+
+interface GestureTable {
+  count(): Promise<number>;
+  createMany(args: {
+    data: { name: string; description: string; sortOrder: number }[];
+    skipDuplicates: boolean;
+  }): Promise<{ count: number }>;
+}
+
+/**
+ * Give an install with no gesture catalog the starter one, once: rows already
+ * there are left alone, and gestures the operator deletes stay deleted. This
+ * runs at start, not in a migration, so migrated databases stay empty for a
+ * move from an older install.
+ */
+export async function seedStarterGestures(table: GestureTable, target = avatarAssetsDir()): Promise<number> {
+  if (readMarker(target).has(GESTURES_SEEDED)) return 0;
+  const added = (await table.count()) > 0 ? 0 : (await table.createMany({
+    data: STARTER_GESTURES.map((g, i) => ({ ...g, sortOrder: i + 1 })),
+    skipDuplicates: true,
+  })).count;
+  fs.mkdirSync(target, { recursive: true });
+  writeMarker(target, readMarker(target).add(GESTURES_SEEDED));
+  return added;
 }
 
 /** URL prefixes served from the assets folder rather than the built client. */

@@ -32,6 +32,32 @@ test("rich adds GFM tables and highlighted copyable code", () => {
   assert.match(html, /aria-label="Copy code"/);
 });
 
+test("a code block without a language is one block, not inline code per line", () => {
+  for (const render of [renderCore, renderRich]) {
+    for (const content of ["```\none\n\ntwo\n```", "    one\n    two", "- item\n\n  ```\n  one\n  ```"]) {
+      const html = render(content);
+      assert.match(html, /<pre class="md-pre"><code>one/);
+      assert.doesNotMatch(html, /md-inline-code/);
+    }
+    assert.match(render("use `one`"), /<code class="md-inline-code">one<\/code>/);
+  }
+});
+
+test("a link to an uploaded sound plays in place; other upload links stay links", () => {
+  for (const render of [renderCore, renderRich]) {
+    for (const base of ["/api/chat/uploads", "/v1/uploads"]) {
+      const html = render(`- [Voice A](${base}/ma_1#speech.wav)`);
+      assert.match(html, /<span id="([^"]+)"[^>]*>Voice A<\/span><audio[^>]*aria-labelledby="\1"[^>]*src="\/api\/chat\/uploads\/ma_1"/);
+      assert.doesNotMatch(html, /<a /);
+    }
+    for (const href of ["/api/chat/uploads/ma_1", "/api/chat/uploads/ma_1#page=2", "https://example.com/a#speech.wav"]) {
+      const html = render(`[file](${href})`);
+      assert.match(html, /target="_blank"/);
+      assert.doesNotMatch(html, /<audio/);
+    }
+  }
+});
+
 test("rich autolinks email addresses without linking inside words or paths", () => {
   const html = renderRich("user@example.com (other@example.com) ✨third@example.com path/user@example.com");
 

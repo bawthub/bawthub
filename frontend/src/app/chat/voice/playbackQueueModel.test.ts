@@ -34,7 +34,7 @@ test("queue view: playing then waiting in order, and nothing when idle", async (
   assert.equal(v.stuck, false);
 });
 
-test("a quiet head still generating is not stuck; a long wait is", async () => {
+test("a quiet head still generating is not stuck, nor is a long wait behind it", async () => {
   const r = rig();
   r.arbiter.turnStart("s1", "vex", "t1");
   r.arbiter.turnStart("s2", "nova", "t2");
@@ -46,7 +46,16 @@ test("a quiet head still generating is not stuck; a long wait is", async () => {
   assert.equal(r.view().stuck, false);
   r.arbiter.audio("s1", "t1", new Uint8Array([2]));
   r.advance(STUCK_WAIT_MS - 14_000);
-  assert.match(r.view().waiting[0].stuck ?? "", /waiting 6\d s/);
+  assert.equal(r.view().playing?.botId, "vex");
+  assert.equal(r.view().waiting[0].stuck, null);
+  assert.equal(r.view().stuck, false);
+});
+
+test("a long wait with nothing playing ahead is stuck", () => {
+  const r = rig();
+  r.arbiter.turnPending("s1", "vex", "t1");
+  r.advance(STUCK_WAIT_MS + 1_000);
+  assert.match(r.view().waiting[0].stuck ?? "", /waiting 61 s/);
   assert.equal(r.view().stuck, true);
 });
 

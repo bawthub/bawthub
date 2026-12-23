@@ -36,7 +36,11 @@ interface PickerState {
  * the chat and bot-editor pickers; a refused save leaves the bot where it was
  * and reports the server's reason.
  */
-export function useBotModelMove(onNotice: (notice: MoveNotice) => void) {
+export function useBotModelMove(
+  onNotice: (notice: MoveNotice) => void,
+  /** Something the move leaves behind, added to its success notice. */
+  leftBehind?: (bot: MovableBot, to: ModelEndpoint) => string | undefined,
+) {
   const qc = useQueryClient();
   const [picker, setPicker] = useState<PickerState | null>(null);
   const [movingSlug, setMovingSlug] = useState<string | null>(null);
@@ -47,13 +51,14 @@ export function useBotModelMove(onNotice: (notice: MoveNotice) => void) {
   /** `label` names the destination as the page shows it; defaults to the route's own name. */
   const save = async (bot: MovableBot, scope: EndpointScope, endpoint: ModelEndpoint, label?: string, note?: string) => {
     setMovingSlug(bot.slug);
+    const left = leftBehind?.(bot, endpoint);
     try {
       await toolsApi.patchBotProfile(bot.slug, endpointAssignment(endpoint, scope));
       await Promise.all([
         qc.invalidateQueries({ queryKey: ["bot-profiles"] }),
         qc.invalidateQueries({ queryKey: ["bots"] }),
       ]);
-      onNotice({ tone: "success", text: `${bot.name} now runs ${label ?? `${endpointName(endpoint)} · ${routeDescriptor(endpoint).label}`}.${note ? ` ${note}` : ""}` });
+      onNotice({ tone: "success", text: `${bot.name} now runs ${label ?? `${endpointName(endpoint)} · ${routeDescriptor(endpoint).label}`}.${note ? ` ${note}` : ""}${left ? ` ${left}` : ""}` });
     } catch (reason) {
       if (!serverErrorAlreadyShown(reason)) onNotice({ tone: "error", text: `${bot.name} wasn't moved. ${reason instanceof Error ? reason.message : "The save was refused."}` });
     } finally {

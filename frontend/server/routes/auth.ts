@@ -57,6 +57,9 @@ import {
   type OwnerProfiles,
 } from "../lib/auth/bootstrap";
 
+/** llm-bawt's global setting naming the install's owner (llm_bawt/default_user.py). */
+const INSTALL_OWNER_SETTING = "install_owner_user_id";
+
 export const SIGN_IN_SECURITY_PATH = "/api/auth/sign-in-security";
 
 function unavailable() {
@@ -74,6 +77,16 @@ export const llmBawtProfiles: OwnerProfiles = {
       signal: AbortSignal.timeout(10_000),
     });
     if (!res.ok) throw new Error(`profile upsert failed: HTTP ${res.status}`);
+  },
+  async recordOwner(entityId) {
+    const res = await fetch(`${await resolveLlmUrl()}/v1/settings`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ scope_type: "global", key: INSTALL_OWNER_SETTING, value: entityId }),
+      cache: "no-store",
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!res.ok) throw new Error(`recording the owner failed: HTTP ${res.status}`);
   },
 };
 

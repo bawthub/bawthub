@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 import NotificationFeed from "../notifications/NotificationFeed";
 import { useNotificationStore } from "../notifications/useNotificationStore";
@@ -10,8 +11,15 @@ import { recordOpsJobEvents, type ObservedOpsJob } from "./opsJobNotifications";
 import OpsJobsStrip from "./OpsJobsStrip";
 import { opsStripRows } from "./opsStrip";
 
-const stripHtml = (jobs: OpsJob[], outcome: OpsJob | null = null) => renderToStaticMarkup(createElement(MemoryRouter, null,
-  createElement(OpsJobsStrip, { rows: opsStripRows(jobs, outcome), now: Date.parse("2026-10-29T20:55:52Z") })));
+const stripHtml = (jobs: OpsJob[], outcome: OpsJob | null = null) => {
+  const client = new QueryClient();
+  const html = renderToStaticMarkup(createElement(QueryClientProvider, { client },
+    createElement(MemoryRouter, null,
+      createElement(OpsJobsStrip, { rows: opsStripRows(jobs, outcome), now: Date.parse("2026-10-29T20:55:52Z") }))));
+  client.clear(); // Its cache timers would keep the test process alive.
+  return html;
+};
+const text = (html: string) => html.replace(/<[^>]*>/g, "");
 
 const store = () => useNotificationStore.getState();
 const base: OpsJob = {
@@ -111,7 +119,7 @@ test("strip: several jobs collapse to one summary row; nothing running renders n
     { ...base, id: "c", operation: "bawthub.release-prod", release: { id: "r", state: "awaiting_deploy_approval", terminal: false } },
   ];
   const html = stripHtml(jobs);
-  assert.match(html, /2 running · 1 waiting/);
+  assert.match(text(html), /2 running · 1 waiting/);
   assert.match(html, /3 jobs/);
   assert.match(html, /title="run tests, release prod, bridge restart"/);
   assert.equal(stripHtml([]), "");
@@ -128,7 +136,7 @@ test("strip: a job queued for a slot counts as waiting, not running (TASK-2862)"
   assert.deepEqual(rows.map((row) => row.tone), ["running", "running", "running", "running", "waiting", "waiting"]);
   assert.deepEqual(rows.slice(4).map((row) => [row.waitingFor, row.phase, row.action]), [["slot", "waiting for a slot", "Details"], ["slot", "waiting for a slot", "Details"]]);
   const html = stripHtml(jobs);
-  assert.match(html, /4 running · 2 waiting/);
+  assert.match(text(html), /4 running · 2 waiting/);
   assert.doesNotMatch(html, /6 running/);
   // Only queued jobs: no "0 running".
   assert.match(stripHtml(jobs.slice(4)), /2 waiting/);

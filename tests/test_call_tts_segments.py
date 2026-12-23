@@ -6,13 +6,16 @@ already sent play out, and continue in a new segment afterwards.
 """
 
 import asyncio
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
 import bawthub.handler as handler_mod
+from bawthub.exceptions import MissingServiceAtCapacity
 from bawthub.handler import BawtHubHandler
 from bawthub.llm.llm_utils import RECHUNK_IDLE_FLUSH_S
+from bawthub.tts import stream_line
 from bawthub.tts.base_provider import TTSAudioChunk, TTSWordTiming
 from bawthub.tts.segmented import SEGMENT_IDLE_S, SegmentedTTS
 
@@ -222,3 +225,146 @@ async def test_segment_that_cannot_open_is_skipped():
     await tts.send_eos()
     assert [m.text async for m in tts if isinstance(m, TTSWordTiming)] == ["Hi."]
     assert attempts == [1]
+
+
+class OneStream:
+    """A speech server template with a single stream, which starts taken."""
+
+    provider_name = "one-stream"
+
+    def __init__(self) -> None:
+        self.free = False
+        self.tries = 0
+        self.opened: list[FakeSession] = []
+
+    def new_session(self, **_: Any) -> Any:
+        server = self
+
+        class Opening(FakeSession):
+            async def __aenter__(self) -> "Opening":
+                server.tries += 1
+                if not server.free:
+                    raise MissingServiceAtCapacity("tts")
+                server.free = False
+                server.opened.append(self)
+                return self
+
+        return Opening()
+
+
+async def _call_speech(
+    monkeypatch: pytest.MonkeyPatch, server: OneStream
+) -> tuple[BawtHubHandler, Any]:
+    """The call's own quest for one reply, with nothing consuming its audio."""
+    monkeypatch.setattr(stream_line, "SLOT_RETRY_S", 0.01)
+    handler = BawtHubHandler()
+    handler.tts_voice = None
+
+    async def select_template(_voice: Any) -> OneStream:
+        return server
+
+    monkeypatch.setattr(
+        handler_mod,
+        "get_registry",
+        lambda: SimpleNamespace(
+            select_template=select_template, realtime_voice_id=lambda voice: voice
+        ),
+    )
+
+    async def no_playback(*_: Any) -> None:
+        return None
+
+    monkeypatch.setattr(handler, "_tts_loop", no_playback)
+    await handler.quest_manager.__aenter__()
+    return handler, await handler.start_up_tts(0)
+
+
+@pytest.mark.asyncio
+async def test_call_reply_waits_for_a_stream_on_every_segment(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    server = OneStream()
+    handler, quest = await _call_speech(monkeypatch, server)
+    # Well past the five quick tries a call used to make.
+    await asyncio.sleep(0.2)
+    assert server.tries > 5 and not server.opened
+    server.free = True
+    tts = await asyncio.wait_for(quest.get(), timeout=1)
+
+    await tts.send("One.")
+    await tts.end_segment()
+    later = asyncio.create_task(tts.send(" Two."))
+    await asyncio.sleep(0.2)
+    assert not later.done()
+    server.free = True
+    await asyncio.wait_for(later, timeout=1)
+    assert [s.sent for s in server.opened] == [["One."], [" Two."]]
+    assert handler.output_queue.empty()  # a short wait shows no warning
+    await handler.quest_manager.__aexit__(None, None, None)
+
+
+@pytest.mark.asyncio
+async def test_interrupting_ends_the_wait_for_a_stream(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    server = OneStream()
+    server.free = True
+    handler, quest = await _call_speech(monkeypatch, server)
+    tts = await asyncio.wait_for(quest.get(), timeout=1)
+    await tts.send("One.")
+    await tts.end_segment()
+    # The sender itself is not cancelled: the idle flush runs on its own.
+    waiting = asyncio.create_task(tts.send(" Two."))
+    await asyncio.sleep(0.05)
+    await handler.quest_manager.remove("tts")
+    await asyncio.wait_for(waiting, timeout=1)
+    server.free = True
+    tries = server.tries
+    await asyncio.sleep(0.05)
+    assert server.tries == tries and len(server.opened) == 1
+    await handler.quest_manager.__aexit__(None, None, None)
+
+
+@pytest.mark.asyncio
+async def test_long_wait_says_so_once_in_plain_words(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    monkeypatch.setattr(handler_mod, "SPEECH_WAIT_NOTICE_S", 0.02)
+    server = OneStream()
+    handler, quest = await _call_speech(monkeypatch, server)
+    await asyncio.sleep(0.2)
+    server.free = True
+    await asyncio.wait_for(quest.get(), timeout=1)
+    assert handler.output_queue.qsize() == 1
+    notice: Any = handler.output_queue.get_nowait()
+    assert "waiting its turn" in notice.error.message
+    await handler.quest_manager.__aexit__(None, None, None)
+
+
+@pytest.mark.asyncio
+async def test_interrupt_lets_a_half_open_stream_finish_closing():
+    """Interrupting closes the speech first, then cancels the sender: the
+    stream that was opening is cancelled once, so its close completes."""
+    dialing = asyncio.Event()
+    closing = asyncio.Event()
+    closed = asyncio.Event()
+
+    async def open_next() -> Any:
+        dialing.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            closing.set()
+            await asyncio.sleep(0.05)  # the websocket's own close
+            closed.set()
+
+    tts = SegmentedTTS(FakeSession(), open_next)  # type: ignore[arg-type]
+    await tts.send("One.")
+    await tts.end_segment()
+    sender = asyncio.create_task(tts.send(" Two."))
+    await dialing.wait()
+    await tts.__aexit__(None, None, None)
+    await closing.wait()
+    sender.cancel()
+    await asyncio.wait({sender})
+    assert closed.is_set()

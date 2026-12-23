@@ -4,12 +4,15 @@ import pytest
 
 from bawthub.tts import registry as registry_mod
 from bawthub.tts import utterance
+from bawthub.tts.base_provider import ProviderStatus
 
 
 class _Owner:
     provider_name = "fakeowner"
     exact_voice_required = False
     available_voices: list = []
+    connection_needed: str | None = None
+    configured = True
 
     def __init__(self, results: list[bool]):
         self._results = list(results)
@@ -18,6 +21,14 @@ class _Owner:
 
     def owns_voice(self, voice_id: str) -> bool:
         return voice_id == "blend-x"
+
+    def describe_status(self) -> ProviderStatus:
+        return ProviderStatus(
+            name=self.provider_name,
+            configured=self.configured,
+            healthy=self.is_available,
+            voice_count=1,
+        )
 
     async def probe_availability(self) -> bool:
         self.probes += 1
@@ -60,3 +71,16 @@ async def test_strict_unknown_voice_not_retryable(monkeypatch: pytest.MonkeyPatc
     with pytest.raises(utterance.VoiceUnavailableError) as exc:
         await utterance.select_voice_template("nope", registry=reg)
     assert exc.value.retryable is False
+
+
+def test_unavailable_reason_says_what_the_voice_needs(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    owner = _Owner([])
+    reg = _registry(owner, monkeypatch)
+    assert reg.unavailable_reason("blend-x") == "Fakeowner isn't reachable right now"
+    owner.configured = False
+    assert reg.unavailable_reason("blend-x") == "This voice needs Fakeowner connected"
+    owner.connection_needed = "a Moshi voice server"
+    assert reg.unavailable_reason("blend-x") == "This voice needs a Moshi voice server"
+    assert reg.unavailable_reason("nope") == "This voice isn't available here"

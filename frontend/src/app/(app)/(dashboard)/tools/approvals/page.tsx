@@ -16,6 +16,7 @@ import ToolsPageShell from "@/app/(app)/(dashboard)/tools/_components/ToolsPageS
 
 import type { GatePolicy } from "../_lib/gatePolicy";
 import { buildAuditTimeline } from "./_lib/audit";
+import BotAdminAccess from "./_components/BotAdminAccess";
 import AuditPanel from "./_components/AuditPanel";
 import PageControls from "./_components/PageControls";
 import PolicyStatus from "./_components/PolicyStatus";
@@ -91,6 +92,9 @@ function GovernancePage() {
 
   const [tab, setTab] = useUrlView<TabKey>("tab", TAB_KEYS, "pending", { clear: OPERATIONS_LINK_PARAMS });
   const [releasesToolbar, setReleasesToolbar] = useState<PageToolbarAction[]>([]);
+
+  // Counts presses of Refresh, for panels that live events must not reload.
+  const [refreshPresses, setRefreshPresses] = useState(0);
 
   // Events (and app:resync) keep this page current while the stream is up, so
   // its data is only stale while the stream is down (TASK-1184).
@@ -353,7 +357,7 @@ function GovernancePage() {
     releases: null, audit: timeline.length,
   };
   const toolbarActions: PageToolbarAction[] = tab === "releases" ? releasesToolbar : [{
-    label: "Refresh", Icon: RefreshCw, onClick: () => void reload(), disabled: loading, busy: loading,
+    label: "Refresh", Icon: RefreshCw, onClick: () => { setRefreshPresses((n) => n + 1); void reload(); }, disabled: loading, busy: loading,
   }];
   // Views and actions sit in the page header row under the section bar (TASK-2168).
   useToolsPageControls("/ops/approvals", {
@@ -375,6 +379,7 @@ function GovernancePage() {
       }
       sidebar={
         <Sidebar
+          refreshPresses={refreshPresses}
           pending={pending.length}
         />
       }
@@ -516,7 +521,7 @@ function GovernancePage() {
 }
 
 /** How the two halves fit together, plus anything currently unowned. */
-function Sidebar({ pending }: { pending: number }) {
+function Sidebar({ pending, refreshPresses }: { pending: number; refreshPresses: number }) {
   return (
     <div className="space-y-3">
       <div className="rounded-2xl border border-white/10 bg-black/20 p-3">
@@ -542,6 +547,7 @@ function Sidebar({ pending }: { pending: number }) {
         </div>
       </div>
 
+      <BotAdminAccess refreshPresses={refreshPresses} />
       <PolicyStatus />
       {pending > 0 && (
         <div className="rounded-2xl border border-amber-400/30 bg-amber-500/[0.06] p-3 text-caption text-amber-300">

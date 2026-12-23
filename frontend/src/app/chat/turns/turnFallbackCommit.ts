@@ -98,3 +98,9 @@ export function buildTurnFallbackMessage(
     ...(stopped ? { stopped: true } : {}),
   };
 }
+
+/** Give this turn's local row the text history saved under the same id. */
+export function adoptSavedReply(messages: Message[], saved: readonly Message[], serverId?: string | null): Message[] {
+  const text = serverId ? saved.find((m) => m.id === serverId)?.content : undefined;
+  return text ? messages.map((m) => (m.id === serverId ? { ...m, content: text } : m)) : messages;
+}

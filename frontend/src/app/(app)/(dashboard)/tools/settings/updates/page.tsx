@@ -5,11 +5,12 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import clsx from "clsx";
 import SectionHeader from "../_components/SectionHeader";
+import { copyText } from "@/app/chat/clipboard";
 import { CoreMarkdown } from "@/lib/MarkdownRenderer";
 import { useLiveRefresh } from "@/app/notifications/liveRefresh";
 import { requestApi } from "../../approvals/_lib/types";
 import {
-  addressPanel, labelProblem, updateCommands, updateHeadline, upgradePanel, type UpdatesView, type UpdateChannel,
+  addressPanel, labelProblem, PHONE_ACCESS_COMMAND, updateCommands, updateHeadline, upgradePanel, type UpdatesView, type UpdateChannel,
 } from "./updatesView";
 
 /**
@@ -34,13 +35,14 @@ function CopyLine({ command, label = "Copy command", large = false }: { command:
   const [copied, setCopied] = useState(false);
   return (
     <div className="flex items-center gap-2 rounded-lg border border-white/10 bg-black/30 p-2">
-      <code className={clsx("min-w-0 flex-1 break-all font-mono", large ? "text-body font-semibold text-white" : "text-caption text-white/80")}>{command}</code>
+      <code className={clsx("min-w-0 flex-1 font-mono [overflow-wrap:anywhere]", large ? "text-body font-semibold text-white" : "text-caption text-white/80")}>{command}</code>
       <button
         type="button"
         aria-label={label}
-        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-white/60 hover:bg-white/10 hover:text-white"
+        className="flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-white/60 hover:bg-white/10 hover:text-white"
         onClick={() => {
-          void navigator.clipboard?.writeText(command).then(() => {
+          void copyText(command).then((ok) => {
+            if (!ok) return;
             setCopied(true);
             setTimeout(() => setCopied(false), 1500);
           });
@@ -78,7 +80,7 @@ const REASON_TEXT: Record<string, string> = {
  * address keeps redirecting to the new one.
  */
 function AddressCard({ view, busy, onRename }: { view: UpdatesView; busy: boolean; onRename: (label: string) => void }) {
-  const panel = addressPanel(view);
+  const panel = addressPanel(view, window.location.origin);
   const suffix = view.address?.suffix ?? "";
   const [editing, setEditing] = useState(false);
   const [label, setLabel] = useState("");
@@ -112,8 +114,22 @@ function AddressCard({ view, busy, onRename }: { view: UpdatesView; busy: boolea
 
   return (
     <Card title="Address">
-      <p className="mb-1 text-caption text-white/60">Open BawtHub at this address on any device on your network.</p>
+      <p className="mb-1 text-caption text-white/60">
+        {panel.thisComputerOnly
+          ? "This address works only on the computer BawtHub is installed on."
+          : "Open BawtHub at this address on any device on your network."}
+      </p>
       <CopyLine command={panel.origin} label="Copy address" large />
+      {panel.thisComputerOnly ? (
+        <div className="mt-3">
+          <p className="mb-1 text-caption text-white/60">
+            For phone access on the same network, run this in a terminal on the BawtHub computer. On Windows, open
+            BawtHub&apos;s Linux terminal first (<code className="whitespace-nowrap font-mono">wsl -d BawtHub</code>). Once
+            setup succeeds, the new address appears here.
+          </p>
+          <CopyLine command={PHONE_ACCESS_COMMAND} />
+        </div>
+      ) : null}
       {panel.renaming ? (
         <p role="status" className="mt-2 flex items-start gap-2 text-body text-sky-200">
           <Loader2 className="mt-0.5 h-4 w-4 shrink-0 animate-spin" />

@@ -147,6 +147,15 @@ function TtsAdminPage() {
     });
   }, []);
 
+  // After a rename or delete: fresh voices only, so unsaved settings stay put.
+  const onReloadVoices = useCallback(async () => {
+    const fresh = await api.getConfig();
+    for (const provider of ["moshi", "pocket", "azure", "grok"] as const) {
+      const voices = fresh.providers[provider]?.voices;
+      if (voices) onVoicesChange(provider, () => voices as never);
+    }
+  }, [api, onVoicesChange]);
+
   // Keep the page snapshot current so the playground follows the saved gain.
   const onPlaybackSaved = useCallback((settings: PlaybackSettings) => {
     setConfig((prev) => prev && {
@@ -190,7 +199,7 @@ function TtsAdminPage() {
   const pocketCloning = providersRead && sources.pocketCloneOn;
   // A section's own "Add voice" now means: close its dialog, show its voices.
   const browseTo = (provider: AddProvider) => { setTool(null); setFocusProvider(provider); };
-  const sectionProps = { api, onVoicesChange, preview, onStudio: openInStudio, onBrowseVoices: browseTo };
+  const sectionProps = { api, backendServerUrl, onReloadVoices, onVoicesChange, preview, onStudio: openInStudio, onBrowseVoices: browseTo };
   const addedTotal = (["moshi", "pocket", "azure", "grok"] as const)
     .reduce((n, p) => n + (config.providers[p]?.voices.filter((v) => v.enabled).length ?? 0), 0);
   const tool$ = (key: VoiceTool, label: string, icon = true) => (
@@ -220,11 +229,10 @@ function TtsAdminPage() {
   return (
     <ToolsPageShell header={header}>
       {restart.message && <p role="alert" className={`text-caption ${restart.uncertain ? "text-amber-200" : "text-rose-300"}`}>{restart.message}</p>}
-      {preview.error && <p role="alert" className="text-body text-rose-300">Voice preview failed: {preview.error}</p>}
 
       {useWithSlug && <PageBotUse slug={useWithSlug} onReady={onBotUseReady} />}
       <VoiceBrowser backendServerUrl={backendServerUrl} extras={extras} focusProvider={focusProvider} onOpenCloning={() => setTool("pocket")}
-        shared={{ config, setConfig }}
+        shared={{ config, setConfig, providers, providersRead }}
         onAdded={async (added, use) => {
           await reloadVoices(); // chat's voice list picks it up too
           if (use && switchBot) await switchBot(added);

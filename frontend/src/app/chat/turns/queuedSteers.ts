@@ -21,11 +21,34 @@ export interface QueuedSteer {
 /** States still waiting on their target turn's run; "sending" is owned by its HTTP request. */
 const AWAITING_RUN: ReadonlySet<State> = new Set(["submitted", "queued", "interrupting", "cancelling"]);
 export const TURN_ENDED_UNSETTLED = "the turn ended before it was confirmed delivered";
+
+/** The app stream's `steer_lifecycle` event. */
+export interface SteerLifecycleEvent {
+  message_id: string;
+  bot_id: string;
+  user_id: string;
+  state: string;
+  proof?: string | null;
+  turn_id?: string;
+  /** "bot" = a durable delivery owns it (speech on a call, a queued send). */
+  origin?: string | null;
+  /** Sent with "queued" for the user's own words, however they were sent. */
+  user_authored?: boolean;
+  can_escalate?: boolean;
+  can_cancel?: boolean;
+}
+
+/** States that end a durable delivery's wait without this turn reading it. */
+const NOT_READ: ReadonlySet<string> = new Set(["cancelled", "discarded", "refused", "uncertain"]);
+
 interface QueuedSteersState {
   messages: Record<string, QueuedSteer>;
+  /** Message id → the turn it left unread, so a repeated "queued" for that turn
+   *  can't bring its row back. A new turn may still queue it. */
+  left: Record<string, string>;
   begin: (messageId: string, entry: Omit<QueuedSteer, "state" | "canEscalate" | "canCancel">) => void;
   accepted: (messageId: string, canEscalate: boolean, canCancel?: boolean, separateTurn?: boolean) => void;
-  lifecycle: (event: { message_id: string; bot_id: string; user_id: string; state: string; proof?: string }) => void;
+  lifecycle: (event: SteerLifecycleEvent) => void;
   /** Settle a finished turn's still-held steers as uncertain: the same rule the
    *  bridge applies at teardown, for when the bridge or its relay died first. */
   turnEnded: (botId: string, turnId: string) => void;
@@ -39,6 +62,7 @@ interface QueuedSteersState {
 
 export const useQueuedSteers = create<QueuedSteersState>((set) => ({
   messages: {},
+  left: {},
   begin: (id, entry) => set((store) => ({ messages: { ...store.messages, [id]: { ...entry, state: "sending", canEscalate: false, canCancel: false } } })),
   accepted: (id, canEscalate, canCancel = false, separateTurn = false) => set((store) => {
     const prior = store.messages[id];
@@ -53,15 +77,26 @@ export const useQueuedSteers = create<QueuedSteersState>((set) => ({
     for (const [id, entry] of settled) messages[id] = { ...entry, state: "uncertain", error: TURN_ENDED_UNSETTLED };
     return { messages };
   }),
-  lifecycle: ({ message_id: id, bot_id, user_id, state, proof }) => set((store) => {
+  lifecycle: ({ message_id: id, bot_id, user_id, state, proof, turn_id, origin, user_authored, can_escalate, can_cancel }) => set((store) => {
     const prior = store.messages[id];
+    // TASK-3806: a message this window didn't send itself (speech on a call,
+    // another window) waits here with the same row and controls as a typed one.
+    if (!prior && state === "queued" && user_authored && turn_id) {
+      if (store.left[id] === turn_id) return store;
+      return { messages: { ...store.messages, [id]: {
+        botId: bot_id, userId: user_id, turnId: turn_id, state: "queued",
+        canEscalate: can_escalate === true, canCancel: can_cancel === true,
+      } } };
+    }
     if (!prior || prior.botId !== bot_id || prior.userId !== user_id) return store;
-    // TASK-3406: Stop proved this steer never started; llm-bawt runs it as the
-    // next turn, so it is an ordinary message now, not a cancelled one.
-    if (state === "cancelled" && proof === "stop_sweep") {
+    // A durable delivery's own status says what happens next (cancelled, sent as
+    // the next turn, or failed), so this row steps aside.
+    // TASK-3406: likewise a steer Stop proved never started; llm-bawt runs it as
+    // the next turn, so it is an ordinary message now, not a cancelled one.
+    if ((origin === "bot" && NOT_READ.has(state)) || (state === "cancelled" && proof === "stop_sweep")) {
       const messages = { ...store.messages };
       delete messages[id];
-      return { messages };
+      return { messages, left: { ...store.left, [id]: prior.turnId } };
     }
     const next: State | null = state === "queued" ? "queued"
       : state === "started" ? "started"

@@ -14,7 +14,6 @@ import type OpusRecorder from "opus-recorder";
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { createMicOpusRecorder, releaseMicOpusRecorder } from "../micOpusRecorder";
 import { notify } from "../notifications";
-import { isLikelyMobile } from "../likelyMobile";
 import { useBackendServerUrl } from "../useBackendServerUrl";
 import { dictationSocketUrl, type DictationChat } from "./dictationSocket";
 import { joinWord } from "./dictationText";
@@ -215,9 +214,11 @@ export function useDictation(targetRef: RefObject<DictationField | null>, chat?:
     if (!field || field.disabled || field.readOnly) return;
     const caret = field.selectionEnd ?? field.value.length;
 
-    // The page AudioContext rate only sizes the recorder's buffers.
+    // The page AudioContext rate only sizes the recorder's buffers. The phone
+    // settings are used everywhere: desktop quality was no more accurate from a
+    // laptop mic and worse in noise (TASK-3800).
     const probe = new AudioContext();
-    const recorder = createMicOpusRecorder(probe.sampleRate, isLikelyMobile());
+    const recorder = createMicOpusRecorder(probe.sampleRate, true);
     void probe.close();
 
     const ws = new WebSocket(dictationSocketUrl(backendUrl, chat));

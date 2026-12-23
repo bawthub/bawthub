@@ -9,6 +9,7 @@
 import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Select, type SelectOption } from "@/lib/ui";
+import { engineLabel, savedVoiceLabel } from "@/lib/ttsProviders";
 import { BOTS_QUERY_KEY } from "@/lib/useBots";
 import type { RuntimeSettingsResponse } from "@/app/tools/api";
 import type { MultiProviderVoice } from "@/app/BawtHubConfigurator";
@@ -22,6 +23,16 @@ async function fetchJson<T>(url: string): Promise<T> {
   const res = await fetch(url, { cache: "no-store" });
   if (!res.ok) throw new Error((await res.text().catch(() => "")) || `${url} failed (${res.status})`);
   return (await res.json()) as T;
+}
+
+/** Every listed voice, plus the saved one when the list doesn't have it, so it stays selected. */
+export function defaultVoiceOptions(voices: readonly MultiProviderVoice[], current: string): SelectOption[] {
+  const opts: SelectOption[] = [{ value: "", label: "(none: bots without a voice stay silent)" }];
+  if (current && !voices.some((v) => v.id === current)) {
+    opts.push({ value: current, label: savedVoiceLabel(current, voices) });
+  }
+  for (const v of voices) opts.push({ value: v.id, label: `${v.name || v.id} · ${engineLabel(v.provider)}` });
+  return opts;
 }
 
 export default function DefaultVoiceSection({ backendServerUrl }: { backendServerUrl: string }) {
@@ -47,15 +58,7 @@ export default function DefaultVoiceSection({ backendServerUrl }: { backendServe
   const stored = settings.data?.settings.find((s) => s.key === KEY)?.value;
   const current = typeof stored === "string" ? stored : "";
 
-  const options = useMemo<SelectOption[]>(() => {
-    const opts: SelectOption[] = [{ value: "", label: "(none: bots without a voice stay silent)" }];
-    const list = voices.data ?? [];
-    if (current && !list.some((v) => v.id === current)) {
-      opts.push({ value: current, label: `${current} (current, unavailable)` });
-    }
-    for (const v of list) opts.push({ value: v.id, label: `${v.name || v.id} (${v.provider})` });
-    return opts;
-  }, [voices.data, current]);
+  const options = useMemo(() => defaultVoiceOptions(voices.data ?? [], current), [voices.data, current]);
 
   const save = useMutation({
     mutationFn: async (value: string) => {

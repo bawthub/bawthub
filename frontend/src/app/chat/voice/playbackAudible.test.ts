@@ -62,7 +62,7 @@ test("TASK-3547: a turn the output queue holds or skipped is not reported as pla
   assert.equal(playbackState({ ...ok, queue: "playing" }), "playing");
   assert.equal(playbackState({ ...ok, queue: "waiting:caid" }), "queued");
   assert.equal(playbackState({ ...ok, queue: "granting" }), "queued");
-  assert.equal(playbackState({ ...ok, queue: "skipped:queue_full" }), "skipped");
+  assert.equal(playbackState({ ...ok, queue: "skipped:stalled" }), "skipped");
   assert.equal(playbackState({ ...ok, queue: "untracked" }), "playing", "no queue entry: judged on the output alone");
 });
 

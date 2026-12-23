@@ -1,6 +1,12 @@
 # External voice API must implement /v1/tts/* and WebSocket endpoints.
 # Hono proxies same-origin /api/v1/* without baking an external host into JS.
 services:
+  app:
+    environment:
+      # Speech for home speaker announcements (TASK-3818). Never listed as a
+      # credential origin: an external backend gets no proxy token.
+      - LLM_BAWT_VOICE_URL=${EXTERNAL_VOICE_URL:?set EXTERNAL_VOICE_URL for VOICE=external}
+
   frontend:
     environment:
       - BAWTHUB_VOICE_BACKEND_URL=${EXTERNAL_VOICE_URL:?set EXTERNAL_VOICE_URL for VOICE=external}

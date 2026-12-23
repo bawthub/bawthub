@@ -99,7 +99,9 @@ def test_turns_behind_the_spoken_reply_are_announced_then_withdrawn(
         current = kw["current"]
         if event["_type"] == "turn_start":
             if event["turn_id"] == "t1":
-                current["synth"] = SimpleNamespace(turn_id="t1")
+                current["synth"] = SimpleNamespace(
+                    turn_id="t1", waiting_for_stream=False
+                )
                 await asyncio.sleep(0.05)  # speaking: later events queue up
             elif event["turn_id"] == "t2":
                 current["synth"] = SimpleNamespace(turn_id="t2")

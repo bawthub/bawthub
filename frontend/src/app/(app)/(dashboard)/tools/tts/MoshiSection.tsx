@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Save } from "lucide-react";
 
+import { voiceIconButton } from "@/app/chat/voice/VoiceRow";
 import { AddVoiceButton, SaveControls, SectionCard, SubHeading } from "./SectionCard";
 import type {
   MoshiFieldMeta, MoshiSettings, MoshiVoiceConfig, ProviderSection, TtsSettingsApi, TtsVoice,
@@ -11,13 +12,16 @@ import { Link } from "react-router-dom";
 import { Blend } from "lucide-react";
 import type { AddProvider } from "@/lib/voiceCatalog/addableVoices";
 import {
-  EnabledToggle, VoiceActions, VoiceListError, fieldInput, useVoiceMutations, type VoicesChange,
+  SavedVoiceList, SavedVoiceRow, VoiceListError, fieldInput, useSavedVoiceList, useVoiceMutations, type SavedVoiceItem, type VoicesChange,
 } from "./voiceRows";
 
 type Props = {
   section: ProviderSection<MoshiSettings, MoshiVoiceConfig>;
   fields: MoshiFieldMeta[];
   api: TtsSettingsApi;
+  backendServerUrl: string;
+  /** Re-reads the saved voices after a rename or delete. */
+  onReloadVoices: () => Promise<unknown>;
   onVoicesChange: VoicesChange;
   preview: VoicePreview;
   onStudio: (voiceId: string) => void;
@@ -27,7 +31,7 @@ type Props = {
   available?: boolean | null;
 };
 
-export default function MoshiSection({ section, fields, api, onVoicesChange, preview, onStudio, onBrowseVoices, available = true }: Props) {
+export default function MoshiSection({ section, fields, api, backendServerUrl, onReloadVoices, onVoicesChange, preview, onStudio, onBrowseVoices, available = true }: Props) {
   const settings = useSettingsDraft<MoshiSettings>(
     section.settings,
     (delta) => api.patchSettings<MoshiSettings>("moshi", delta),
@@ -47,7 +51,7 @@ export default function MoshiSection({ section, fields, api, onVoicesChange, pre
         <p className="mb-3 text-body text-white/60">Moshi voices need the Moshi voice server, which isn&apos;t running on this install.</p>
       )}
       <MoshiSettingsGrid draft={settings} defaults={section.defaults} fields={fields} />
-      <MoshiVoices voices={section.voices} api={api} onVoicesChange={onVoicesChange} preview={preview} onStudio={onStudio} />
+      <MoshiVoices voices={section.voices} api={api} backendServerUrl={backendServerUrl} onReloadVoices={onReloadVoices} onVoicesChange={onVoicesChange} preview={preview} onStudio={onStudio} />
     </SectionCard>
   );
 }
@@ -145,10 +149,11 @@ function MoshiSettingsGrid({ draft, defaults, fields }: {
   );
 }
 
-function MoshiVoices({ voices, api, onVoicesChange, preview, onStudio }: {
+function MoshiVoices({ voices, api, backendServerUrl, onReloadVoices, onVoicesChange, preview, onStudio }: {
   voices: TtsVoice<MoshiVoiceConfig>[];
-} & Pick<Props, "api" | "onVoicesChange" | "preview" | "onStudio">) {
+} & Pick<Props, "api" | "backendServerUrl" | "onReloadVoices" | "onVoicesChange" | "preview" | "onStudio">) {
   const mutations = useVoiceMutations<MoshiVoiceConfig>(api, "moshi", onVoicesChange);
+  const items = useSavedVoiceList(backendServerUrl, "moshi", voices, onReloadVoices);
   return (
     <div className="space-y-2">
       <SubHeading title="Voices" hint="Checked voices appear in voice pickers. Changes save immediately." />
@@ -162,65 +167,59 @@ function MoshiVoices({ voices, api, onVoicesChange, preview, onStudio }: {
           No Moshi voices curated — pickers show the full seed catalog. Add voices to curate the list.
         </p>
       ) : (
-        <div className="grid grid-cols-1 gap-2">
-          {voices.map((voice) => (
-            <MoshiVoiceRow key={voice.id} voice={voice} busy={mutations.busyId === voice.id}
-              onSave={mutations.upsert} onRemove={() => void mutations.remove(voice.id)}
-              preview={preview} onStudio={onStudio} />
+        <SavedVoiceList>
+          {items.map((item) => (
+            <MoshiVoiceRow key={item.voice.id} item={item} busy={mutations.busyId === item.voice.id}
+              onSave={mutations.upsert} preview={preview} onStudio={onStudio} />
           ))}
-        </div>
+        </SavedVoiceList>
       )}
     </div>
   );
 }
 
-function MoshiVoiceRow({ voice, busy, onSave, onRemove, preview, onStudio }: {
-  voice: TtsVoice<MoshiVoiceConfig>;
+function MoshiVoiceRow({ item, busy, onSave, preview, onStudio }: {
+  item: SavedVoiceItem<MoshiVoiceConfig>;
   busy: boolean;
   onSave: (voice: TtsVoice<MoshiVoiceConfig>) => Promise<boolean>;
-  onRemove: () => void;
   preview: VoicePreview;
   onStudio: (voiceId: string) => void;
 }) {
-  const saved = { name: voice.name, path: voice.config.path_on_server, description: voice.config.description ?? "" };
+  const { voice } = item;
+  const saved = { path: voice.config.path_on_server, description: voice.config.description ?? "" };
   const [draft, setDraft] = useState(saved);
-  const dirty = draft.name !== saved.name || draft.path !== saved.path || draft.description !== saved.description;
+  const dirty = draft.path !== saved.path || draft.description !== saved.description;
   const save = async () => {
-    const next = { name: draft.name.trim() || voice.id, path: draft.path.trim(), description: draft.description.trim() };
+    const next = { path: draft.path.trim(), description: draft.description.trim() };
     const ok = await onSave({
       ...voice,
-      name: next.name,
       config: { ...voice.config, path_on_server: next.path, description: next.description || undefined },
     });
     if (ok) setDraft(next);
   };
   return (
-    <div className={`rounded-lg border bg-white/5 px-3 py-2 ${dirty ? "border-amber-300/40" : "border-white/10"}`}>
-      <div className="flex items-center gap-2">
-        <EnabledToggle checked={voice.enabled} disabled={busy} label={voice.name} onChange={(enabled) => void onSave({ ...voice, enabled })} />
-        <div className="grid min-w-0 flex-1 grid-cols-1 gap-x-2 gap-y-1 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1.6fr)_minmax(0,1.2fr)]">
-          <span className="truncate px-1 py-1 font-mono text-caption text-white/55" title="Voice ID (referenced by bots)">{voice.id}</span>
-          <input value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} placeholder="Name" aria-label="Voice name" className={fieldInput} />
-          <input value={draft.path} onChange={(e) => setDraft({ ...draft, path: e.target.value })} placeholder="Path on server" aria-label="Path on server" className={fieldInput} />
-          <input value={draft.description} onChange={(e) => setDraft({ ...draft, description: e.target.value })} placeholder="Description" aria-label="Description" className={fieldInput} />
-        </div>
-        <VoiceActions voiceId={voice.id} label={voice.name} preview={preview} onStudio={onStudio} onRemove={onRemove} busy={busy}>
-          {voice.config.mix?.length ? (
-            <Link to={`/voice/voices/mixer?mix=${encodeURIComponent(voice.id)}`} title="Edit mix" aria-label={`Edit mix ${voice.name}`}
-              className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-md p-1.5 text-white/60 hover:bg-white/10 hover:text-white sm:min-h-0 sm:min-w-0">
-              <Blend className="h-3.5 w-3.5" />
-            </Link>
-          ) : null}
-          {dirty && (
-            <button type="button" onClick={() => void save()} disabled={busy || !draft.path.trim()} title="Save voice" aria-label={`Save ${voice.name}`}
-              className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-md border border-emerald-300/60 bg-emerald-500/20 p-1.5 text-emerald-100 hover:bg-emerald-500/30 disabled:opacity-40 sm:min-h-0 sm:min-w-0">
-              <Save className="h-3.5 w-3.5" />
-            </button>
-          )}
-        </VoiceActions>
+    <SavedVoiceRow item={item} provider="moshi" preview={preview} onStudio={onStudio} busy={busy}
+      onEnabled={(enabled) => void onSave({ ...voice, enabled })} subline={[voice.id]}
+      extra={<>
+        {voice.config.mix?.length ? (
+          <Link to={`/voice/voices/mixer?mix=${encodeURIComponent(voice.id)}`} title="Edit mix" aria-label={`Edit mix ${voice.name}`}
+            className={`${voiceIconButton()} text-white/70 hover:text-cyan-200`}>
+            <Blend aria-hidden="true" className="h-4 w-4" />
+          </Link>
+        ) : null}
+        {dirty && (
+          <button type="button" onClick={() => void save()} disabled={busy || !draft.path.trim()} title="Save voice" aria-label={`Save ${voice.name}`}
+            className={`${voiceIconButton()} text-emerald-300 hover:text-emerald-100`}>
+            <Save aria-hidden="true" className="h-4 w-4" />
+          </button>
+        )}
+      </>}>
+      <div className="grid grid-cols-1 gap-2 px-2.5 pb-2 sm:grid-cols-2">
+        <input value={draft.path} onChange={(e) => setDraft({ ...draft, path: e.target.value })} placeholder="Path on server" aria-label={`Path on server for ${voice.name}`} className={fieldInput} />
+        <input value={draft.description} onChange={(e) => setDraft({ ...draft, description: e.target.value })} placeholder="Description" aria-label={`Description of ${voice.name}`} className={fieldInput} />
       </div>
       {voice.unavailable_reason && (
-        <p role="status" className="mt-1.5 flex flex-wrap items-center gap-1.5 text-caption text-amber-200">
+        <p role="status" className="flex flex-wrap items-center gap-1.5 px-2.5 pb-2 text-caption text-amber-200">
           <span className="rounded border border-amber-300/40 bg-amber-500/15 px-1.5 py-0.5 font-medium">Unavailable</span>
           <span>{voice.unavailable_reason}</span>
           {/_enhanced\.wav$/i.test(voice.config.path_on_server) && (
@@ -228,6 +227,6 @@ function MoshiVoiceRow({ voice, busy, onSave, onRemove, preview, onStudio }: {
           )}
         </p>
       )}
-    </div>
+    </SavedVoiceRow>
   );
 }

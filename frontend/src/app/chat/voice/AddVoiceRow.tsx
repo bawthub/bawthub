@@ -1,26 +1,26 @@
 "use client";
 
 import { useState } from "react";
-import { Loader2, Play, Square } from "lucide-react";
+import { Blend, Loader2 } from "lucide-react";
+import { Link } from "react-router-dom";
 import type { AddableVoice } from "@/lib/voiceCatalog/addableVoices";
 import { referenceSource } from "@/lib/voiceCatalog/moshiVoiceLibrary";
 import { PocketConsent } from "@/lib/voiceCatalog/PocketConsent";
 import { providerLabel } from "@/lib/ttsProviders";
-import { VoiceRowActions } from "./VoiceRowActions";
-import { RemoveVoicePanel, RenameVoiceForm } from "./VoiceRowForms";
+import VoiceRow, { voiceIconButton, type ManagedVoice, type VoicePanel } from "./VoiceRow";
 
 export type AddMode = "add" | "use";
 
 /** What an added row can do to its saved voice. */
 export type ManageVoice = {
-  /** Why it can't be removed; null when it can. */
-  removeBlock: string | null;
+  /** Why it can't be deleted; null when it can. */
+  deleteBlocked: string | null;
   /** A saved mix's page in the voice mixer. */
   mixHref?: string;
   /** Before following `mixHref`: the chat menu closes itself. */
   onLeave?: () => void;
-  onRename: (name: string) => Promise<void>;
-  onRemove: () => Promise<void>;
+  managed: ManagedVoice;
+  favorite: { on: boolean; onToggle: () => void };
 };
 
 /**
@@ -44,8 +44,10 @@ export function startAdd(mode: AddMode, { isClone, consenting, engage, openConse
  * One addable voice: hear it (rendered by its own provider), then Add or
  * Add & use. A Pocket clone asks for consent inline before either.
  */
-export default function AddVoiceRow({ row, selected, playing, loading, auditionError, busy, onPlay, onEngage, onAdd, onUse, manage }: {
+export default function AddVoiceRow({ row, unavailable, selected, playing, loading, auditionError, busy, onPlay, onEngage, onAdd, onUse, manage, panel, onPanel }: {
   row: AddableVoice;
+  /** Why this voice can't play right now; its source is off. */
+  unavailable?: string;
   /** The Scan cursor / last-heard row. */
   selected: boolean;
   playing: boolean;
@@ -58,10 +60,11 @@ export default function AddVoiceRow({ row, selected, playing, loading, auditionE
   onAdd: (mode: AddMode) => void;
   /** Already added: switch this bot to it. Absent: no bot to switch (Add only). */
   onUse?: () => void;
-  /** Rename, Remove and Edit mix; set on added rows. */
+  /** Star, Rename, Delete and Edit mix; set on added rows. */
   manage?: ManageVoice;
+  panel: VoicePanel;
+  onPanel: (panel: VoicePanel) => void;
 }) {
-  const [panel, setPanel] = useState<"rename" | "remove" | null>(null);
   const [consenting, setConsenting] = useState(false);
   const [consent, setConsent] = useState(false);
   const isClone = row.provider === "pocket";
@@ -69,76 +72,44 @@ export default function AddVoiceRow({ row, selected, playing, loading, auditionE
     isClone, consenting, engage: onEngage, openConsent: () => setConsenting(true), add: onAdd,
   });
   // TASK-3017: actions keep one line; the name column gives way (truncates) first.
-  const button = "min-h-8 shrink-0 whitespace-nowrap rounded-md border px-2 text-caption transition-colors disabled:opacity-40";
+  const button = "min-h-8 pointer-coarse:min-h-11 shrink-0 whitespace-nowrap rounded-md border px-2 text-caption transition-colors disabled:opacity-40";
+
+  const own = row.added ? manage : undefined;
+  const actions = row.added ? onUse && !unavailable && (
+    <button type="button" disabled={busy} onClick={onUse}
+      className={`${button} ml-1 border-emerald-300/30 text-emerald-200 hover:bg-emerald-500/15`}>
+      Use
+    </button>
+  ) : !consenting && (
+    <span className="ml-1 flex gap-1.5">
+      <button type="button" disabled={busy} onClick={() => start("add")}
+        className={`${button} border-white/15 text-white/75 hover:bg-white/10`}>
+        {busy && !onUse ? <Loader2 className="h-3 w-3 animate-spin" /> : "Add"}
+      </button>
+      {onUse && (
+        <button type="button" disabled={busy} onClick={() => start("use")}
+          className={`${button} border-cyan-300/35 bg-cyan-500/10 text-cyan-100 hover:bg-cyan-500/20`}>
+          {busy ? <Loader2 className="h-3 w-3 animate-spin" /> : "Add & use"}
+        </button>
+      )}
+    </span>
+  );
 
   return (
-    <li
-      data-voice-key={row.key}
-      aria-current={selected || undefined}
-      className={`rounded-lg border px-2 py-1.5 ${selected ? "border-cyan-300/40 bg-cyan-500/10" : "border-transparent hover:bg-white/5"}`}
-    >
-      <div className="flex items-center gap-2">
-        <button
-          type="button"
-          onClick={onPlay}
-          aria-label={playing ? `Stop ${row.label}` : `Hear ${row.label}`}
-          className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border ${
-            playing ? "border-cyan-300/40 bg-cyan-500/20 text-cyan-100" : "border-white/15 text-white/70 hover:bg-white/10"
-          }`}
-        >
-          {loading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : playing ? <Square className="h-3 w-3" /> : <Play className="h-3.5 w-3.5" />}
-        </button>
-        <div className="min-w-0 flex-1">
-          <div className="truncate text-label text-white/90" title={row.key}>{row.label}</div>
-          <div className="truncate text-caption text-white/45">
-            {row.added && <span className="text-emerald-200/80">Added · </span>}{isClone ? "Pocket clone" : providerLabel(row.provider)}{row.detail ? ` · ${row.detail}` : ""}
-          </div>
-        </div>
-        {row.added ? (
-          <>
-            {manage && (
-              <span className="flex shrink-0 items-center">
-                <VoiceRowActions compact voiceName={row.label} actions={[
-                  ...(manage.mixHref ? [{
-                    key: "mix", icon: "mix" as const, title: "Edit mix", label: `Edit mix ${row.label}`,
-                    to: manage.mixHref, onSelect: () => manage.onLeave?.(),
-                  }] : []),
-                  { key: "rename", icon: "rename", title: "Rename", label: `Rename ${row.label}`, onSelect: () => { onEngage(); setPanel("rename"); } },
-                  { key: "remove", icon: "remove", title: "Remove", label: `Remove ${row.label}`, onSelect: () => { onEngage(); setPanel("remove"); } },
-                ]} />
-              </span>
-            )}
-            {onUse && (
-              <button type="button" disabled={busy} onClick={onUse}
-                className={`${button} border-emerald-300/30 text-emerald-200 hover:bg-emerald-500/15`}>
-                Use
-              </button>
-            )}
-          </>
-        ) : !consenting && (
-          <>
-            <button type="button" disabled={busy} onClick={() => start("add")}
-              className={`${button} border-white/15 text-white/75 hover:bg-white/10`}>
-              {busy && !onUse ? <Loader2 className="h-3 w-3 animate-spin" /> : "Add"}
-            </button>
-            {onUse && (
-              <button type="button" disabled={busy} onClick={() => start("use")}
-                className={`${button} border-cyan-300/35 bg-cyan-500/10 text-cyan-100 hover:bg-cyan-500/20`}>
-                {busy ? <Loader2 className="h-3 w-3 animate-spin" /> : "Add & use"}
-              </button>
-            )}
-          </>
-        )}
-      </div>
-      {auditionError && <p role="alert" className="mt-1 pl-10 text-caption text-rose-200">{auditionError}</p>}
-      {row.added && manage && panel === "rename" && (
-        <RenameVoiceForm name={row.label} onSave={manage.onRename} onClose={() => setPanel(null)} />
+    <VoiceRow compact data-voice-key={row.key} name={row.label} hint={row.key} provider={row.provider} selected={selected}
+      panel={panel} onPanel={(next) => { if (next) onEngage(); onPanel(next); }}
+      subline={<>{row.added && <span className="text-emerald-200/80">Added · </span>}{unavailable ? <span className="text-amber-200/85">{unavailable}</span> : <>{isClone ? "Pocket clone" : providerLabel(row.provider)}{row.detail ? ` · ${row.detail}` : ""}</>}</>}
+      play={{ state: loading ? "loading" : playing ? "playing" : "idle", onToggle: onPlay, available: !unavailable, error: auditionError }}
+      favorite={own?.favorite}
+      extra={own?.mixHref && (
+        <Link to={own.mixHref} onClick={own.onLeave} title="Edit mix" aria-label={`Edit mix ${row.label}`}
+          className={`${voiceIconButton(true)} text-white/70 hover:text-cyan-200`}>
+          <Blend aria-hidden="true" className="h-4 w-4" />
+        </Link>
       )}
-      {row.added && manage && panel === "remove" && (
-        <RemoveVoicePanel name={row.label} provider={row.provider} blocked={manage.removeBlock} onRemove={manage.onRemove} onClose={() => setPanel(null)} />
-      )}
+      managed={own?.managed} deleteBlocked={own?.deleteBlocked} trailing={actions}>
       {consenting && !row.added && isClone && "entry" in row && (
-        <div className="mt-1.5 space-y-1.5 pl-10">
+        <div className="space-y-1.5 px-2.5 pb-2">
           <PocketConsent checked={consent} onChange={setConsent} source={referenceSource(row.entry)} />
           <div className="flex flex-wrap gap-1.5">
             <button type="button" disabled={!consent || busy} onClick={() => onAdd("add")}
@@ -154,6 +125,6 @@ export default function AddVoiceRow({ row, selected, playing, loading, auditionE
           </div>
         </div>
       )}
-    </li>
+    </VoiceRow>
   );
 }

@@ -249,6 +249,23 @@ class TTSProviderRegistry:
             p.owns_voice(voice_id) for p in self._providers.values()
         )
 
+    def unavailable_reason(self, voice_id: str | None) -> str:
+        """Why `voice_id` can't be spoken right now, in words for the person who picked it."""
+        owner = next(
+            (
+                p
+                for p in self._providers.values()
+                if voice_id is not None and p.owns_voice(voice_id)
+            ),
+            None,
+        )
+        if owner is None:
+            return "This voice isn't available here"
+        label = owner.provider_name.capitalize()
+        if owner.describe_status().configured:
+            return f"{label} isn't reachable right now"
+        return f"This voice needs {owner.connection_needed or f'{label} connected'}"
+
     def _provider_for_voice(self, voice_id: str | None) -> BaseTTSProvider | None:
         """Static (non-health-checked) lookup of which provider owns a voice.
 

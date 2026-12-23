@@ -175,7 +175,8 @@ def test_tenant_voice_compose_modes(
     assert all("build" not in service for service in services.values())
     # The app always mounts the canonical house pool directory read-only,
     # including HOUSES=0 (an explicitly configured empty pool, TASK-2396).
-    # The only other host bind is the ops runner's Docker socket (TASK-2128).
+    # The other host binds are the ops runner's Docker socket (TASK-2128) and
+    # the browser's read-only UI forwarding script (TASK-3813).
     # TASK-2842: secret files are bound under /run/secrets and must refuse a
     # missing source instead of creating a directory.
     all_binds = [
@@ -195,6 +196,8 @@ def test_tenant_voice_compose_modes(
     expected_binds: list[tuple[str, str, bool | None]] = [
         ("app", "/run/llm-bawt-house-pool", True),
         ("ops-reconciler", "/var/run/docker.sock", None),
+        # TASK-3813: the script that lets the bots' browser reach the UI.
+        ("playwright-mcp", "/opt/playwright-ui-forward.cjs", True),
         # TASK-2902: the installer's source checkouts, writable by the bots.
         ("agent-bridge", "/home/bridge/dev/bawthub", None),
         ("agent-bridge", "/home/bridge/dev/llm-bawt", None),
@@ -396,5 +399,15 @@ def test_voice_proxy_credential_only_for_bundled_backend() -> None:
     )
     assert "BAWTHUB_SERVICE_TOKEN_EXPORT_GID=1000" in bundled["app"]["environment"]
     assert bundled["voice-backend"]["group_add"] == ["1000"]
+    # TASK-3818: announcements render on the same backend, with the credential.
+    assert "LLM_BAWT_VOICE_URL=http://voice-backend:80" in bundled["app"]["environment"]
+    assert (
+        "LLM_BAWT_VOICE_BACKEND_ORIGINS=http://voice-backend:80"
+        in bundled["app"]["environment"]
+    )
     external = (DEPLOY / "compose" / "docker-compose.external-voice.yml").read_text()
     assert "BAWTHUB_VOICE_PROXY_TOKEN_FILE" not in external
+    assert (
+        "LLM_BAWT_VOICE_URL=" in external
+        and "LLM_BAWT_VOICE_BACKEND_ORIGINS" not in external
+    )

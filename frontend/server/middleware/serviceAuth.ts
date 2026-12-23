@@ -19,12 +19,22 @@ import { setServiceCaller, type ServiceCaller } from "../lib/identity/serviceCal
 
 const BOT_HEADER = "x-agent-bot-id";
 const CRON_HEADER = "x-agent-cron";
+/**
+ * The user of the bot's signed turn. llm-bawt's relay sends it only for a
+ * route on its bot admin list (service/bot_admin_access.py, TASK-3840), and it
+ * counts only beside the service token, which no bot holds.
+ */
+const TURN_USER_HEADER = "x-agent-turn-user";
 /** Same shape as a bot slug / job name; anything else is not an attribution. */
 const CALLER_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 
 function attributed(c: Context, verified: boolean): ServiceCaller | "malformed" | null {
   const botId = c.req.header(BOT_HEADER)?.trim();
-  if (botId) return !verified || CALLER_ID_RE.test(botId) ? { kind: "bot", botId, verified } : "malformed";
+  if (botId) {
+    if (verified && !CALLER_ID_RE.test(botId)) return "malformed";
+    const actingUser = verified ? c.req.header(TURN_USER_HEADER)?.trim() : undefined;
+    return { kind: "bot", botId, verified, ...(actingUser ? { actingUser } : {}) };
+  }
   const job = c.req.header(CRON_HEADER)?.trim();
   if (job) return !verified || CALLER_ID_RE.test(job) ? { kind: "cron", job, verified } : "malformed";
   return null;

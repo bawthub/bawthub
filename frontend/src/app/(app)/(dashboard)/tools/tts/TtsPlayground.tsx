@@ -422,7 +422,7 @@ export default function TtsPlayground({
           >
             {!selectedVoiceId ? <option value="">Select a voice…</option> : null}
             {selectedVoiceId && !selectedVoice ? (
-              <option value={selectedVoiceId}>{selectedVoiceId} — currently unavailable</option>
+              <option value={selectedVoiceId}>{selectedVoiceId}{voices.length > 0 && " (not listed)"}</option>
             ) : null}
             {selectedVoice && !filteredVoices.some((voice) => voice.id === selectedVoice.id) ? (
               <option value={selectedVoice.id}>{voiceLabel(selectedVoice)} — current selection</option>

@@ -60,6 +60,17 @@ BUFFER_SEC = 30.0
 # part brings many back; echo alone stayed under 0.27 that way, median 0.05.
 LOUD_SHARE = 0.4
 LOUD_FRAME = SAMPLE_RATE // 50
+# TASK-3836: loud echo of the bot can score just over the threshold against the
+# caller, but it matches the bot's own voice far better: usually by 0.25 or
+# more on live calls, with a few just under that cutting the reply off. The
+# caller talking over echo 5-15 dB quieter is this much closer to the bot in
+# only 1-4% of windows, and a bot that sounds like the caller never is.
+BOT_VOICE_MARGIN = 0.15
+# The bot's print starts from its first second and grows to this much speech.
+BOT_PRINT_FIRST_SEC = 1.0
+BOT_PRINT_CHUNK_SEC = 4.0
+BOT_PRINT_MAX_SEC = 20.0
+BOT_PRINT_MIN_LEVEL = 0.005
 
 
 def threshold_from_env() -> float:
@@ -211,6 +222,12 @@ class VoiceFilter:
         # TASK-3074: sum of this call's clearly-the-caller word embeddings.
         self._call_sum: np.ndarray | None = None
         self._call_words = 0
+        # TASK-3836: what the voice speaking the replies sounds like.
+        self._bot_voice: str | None = None
+        self._bot_sum: np.ndarray | None = None
+        self._bot_sec = 0.0
+        self._bot_pending: list[np.ndarray] = []
+        self._bot_task: asyncio.Task[None] | None = None
         self._load_task: asyncio.Task[None] | None = None
         self._forget_task: asyncio.Task[None] | None = None
         # Bumped by forget(); work started before a reset is dropped. The lock
@@ -307,6 +324,51 @@ class VoiceFilter:
         self._call_sum = vec.copy() if self._call_sum is None else self._call_sum + vec
         self._call_words += 1
 
+    @property
+    def bot_print(self) -> np.ndarray | None:
+        if self._bot_sum is None:
+            return None
+        return self._bot_sum / (np.linalg.norm(self._bot_sum) or 1.0)
+
+    def add_reply_audio(self, voice: str, samples: np.ndarray) -> None:
+        """Learn the bot's own voice from the reply audio it is sending."""
+        if voice != self._bot_voice:
+            self._bot_voice = voice
+            self._bot_sum = None
+            self._bot_sec = 0.0
+            self._bot_pending = []
+        if self._embedder is None or not self.enabled:
+            return
+        if self._bot_sec >= BOT_PRINT_MAX_SEC or samples.size == 0:
+            return
+        if float(np.sqrt(np.mean(np.square(samples)))) >= BOT_PRINT_MIN_LEVEL:
+            self._bot_pending.append(samples)
+        if self._bot_task is not None and not self._bot_task.done():
+            return
+        need = BOT_PRINT_CHUNK_SEC if self._bot_sum is not None else BOT_PRINT_FIRST_SEC
+        if sum(c.size for c in self._bot_pending) < need * SAMPLE_RATE:
+            return
+        audio = np.concatenate(self._bot_pending)
+        self._bot_pending = []
+        self._bot_task = asyncio.create_task(self._learn_bot(voice, audio))
+
+    async def wait_bot_learned(self) -> None:
+        if self._bot_task is not None:
+            await self._bot_task
+
+    async def _learn_bot(self, voice: str, audio: np.ndarray) -> None:
+        try:
+            vec = await self._embed(audio)
+        except Exception as exc:  # fail open: no print, no comparison
+            logger.warning("Learning the bot's voice failed: %s", exc)
+            return
+        if voice != self._bot_voice:
+            return
+        seconds = audio.size / SAMPLE_RATE
+        weighted = vec * seconds
+        self._bot_sum = weighted if self._bot_sum is None else self._bot_sum + weighted
+        self._bot_sec += seconds
+
     async def score_word(self, word_sec: float) -> float | None:
         """The word's best match: the stored profile or this call's voiceprint."""
         scored = await self._score_word(word_sec)
@@ -346,8 +408,8 @@ class VoiceFilter:
     ) -> float | None:
         """How much audio mixed with the bot's own echo sounds like the caller.
 
-        Learns nothing: this audio may hold the bot's voice. None when there is
-        nothing to judge with.
+        0.0 when it sounds much more like the bot. Learns nothing: this audio
+        may hold the bot's voice. None when there is nothing to judge with.
         """
         profile = self.profile
         if not self.active or profile is None:
@@ -367,7 +429,20 @@ class VoiceFilter:
         if self.profile is not profile or not self.active:
             return None
         prints = [profile.embedding] + ([call] if call is not None else [])
-        return max(float(v @ p) for v in vecs for p in prints)
+        score = max(float(v @ p) for v in vecs for p in prints)
+        bot = self.bot_print
+        if bot is None:
+            return score
+        bot_score = max(float(v @ bot) for v in vecs)
+        if bot_score - score < BOT_VOICE_MARGIN:
+            return score
+        if score >= self.threshold:
+            logger.info(
+                "The bot's own voice, heard back: score %.2f, caller %.2f",
+                bot_score,
+                score,
+            )
+        return min(score, 0.0)
 
     async def accept_word(self, word_sec: float) -> bool:
         score = await self.score_word(word_sec)

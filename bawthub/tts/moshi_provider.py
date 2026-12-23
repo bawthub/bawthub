@@ -9,6 +9,8 @@ external surface has changed.
 from __future__ import annotations
 
 import asyncio
+import collections
+import re
 import urllib.parse
 from logging import getLogger
 from typing import Annotated, Any, AsyncIterator, Callable, Literal, Union, cast
@@ -23,7 +25,7 @@ from bawthub.constants import (
     SAMPLE_RATE,
     TEXT_TO_SPEECH_PATH,
 )
-from bawthub.exceptions import MissingServiceAtCapacity
+from bawthub.exceptions import MissingServiceAtCapacity, MissingServiceUnavailable
 from bawthub.recorder import Recorder
 from bawthub.timer import Stopwatch
 from bawthub.tts.base_provider import (
@@ -42,6 +44,7 @@ from bawthub.tts.moshi_server import (
     current_moshi_server,
 )
 from bawthub.tts.realtime_queue import RealtimeQueue
+from bawthub.tts.voice_speed import SpeedStretcher, saved_speed
 from bawthub.websocket_utils import WebsocketState
 
 logger = getLogger(__name__)
@@ -114,6 +117,51 @@ def _url_escape(value: object) -> str:
 # too high → text/audio sync drifts because WebRTC adds its own buffering.
 AUDIO_BUFFER_SEC = FRAME_TIME_SEC * 4
 
+# TASK-3834: in one long session the model drifts, with any voice, into a
+# 6-13 Hz hum that can grow until the server clips everything into loud noise.
+# A fresh session starts clean, so long text is spoken as several sessions:
+# the next sentence starts a new one once this many characters (about 8 s of
+# speech) were sent, and text without sentence ends breaks between words.
+SESSION_MIN_CHARS = 120
+SESSION_MAX_CHARS = 300
+_SENTENCE_END = re.compile(r"[.!?…][\"')\]”’*_`]*\s+|\n+")
+# The next session waits for a free stream as long as it takes (another reply
+# may hold the one just released), so a reply is never cut off midway; only a
+# server that can't be used ends it, after this long. It retries often: its
+# listener is hearing a pause.
+_NEXT_SESSION_WAIT_S = 20.0
+# Moshi answers a new stream in milliseconds (Ready, or an error when full). One
+# that answers nothing must not hold up the replies in line behind it.
+_READY_TIMEOUT_S = 5.0
+_CLOSE_TIMEOUT_S = 2.0
+_NEXT_SESSION_RETRY_S = 0.1
+
+
+def session_break(tail: str, used: int, text: str) -> int | None:
+    """Where in ``text`` a new session starts, or None to keep this one.
+
+    ``used`` counts the characters already in the session and ``tail`` is the
+    end of them, so a sentence end split across two sends is still found.
+    """
+    joined = tail + text
+    for match in _SENTENCE_END.finditer(joined):
+        at = match.end() - len(tail)
+        if used + at > SESSION_MAX_CHARS:
+            break
+        if 0 <= at < len(text) and used + at >= SESSION_MIN_CHARS:
+            return at
+    if used + len(text) <= SESSION_MAX_CHARS:
+        return None
+    spaces = [
+        m.end() - len(tail)
+        for m in re.finditer(r"\s+", joined)
+        if 0 <= m.end() - len(tail) < len(text) and used + m.end() - len(tail) > 0
+    ]
+    within = [at for at in spaces if used + at <= SESSION_MAX_CHARS]
+    if within:
+        return within[-1]
+    return spaces[0] if spaces else None
+
 
 class MoshiStreamingQuery(BaseModel):
     """Query parameters for the moshi-server `/api/tts_streaming` endpoint."""
@@ -161,10 +209,15 @@ class MoshiTTSProvider(BaseTTSProvider):
         voice_catalog: list[VoiceInfo] | None = None,
         paced: bool = True,
         voice_embedding: Any = None,
+        speed: float | None = None,
     ):
         # TASK-3472: a blended embedding sent before the first Text (an
         # unsaved mix preview); saved mixes resolve theirs in start_up.
         self._voice_embedding = voice_embedding
+        # TASK-3838: playback speed. None takes the voice's saved one in
+        # start_up; an unsaved mix has none, so it plays at normal speed.
+        self._speed = 1.0 if speed is None and voice_embedding is not None else speed
+        self._stretcher: SpeedStretcher | None = None
         # None follows the configured server (TASK-3023: local or remote).
         self._tts_instance = tts_instance
         self._last_server = LOCAL
@@ -173,7 +226,7 @@ class MoshiTTSProvider(BaseTTSProvider):
 
         self.time_since_first_text_sent = Stopwatch(autostart=False)
         self.waiting_first_audio: bool = True
-        # Number of samples received from the TTS server
+        # Samples received from the TTS server, counted at playback speed
         self.received_samples = 0
         # Number of samples that we passed on after waiting for the correct time
         self.received_samples_yielded = 0
@@ -188,6 +241,15 @@ class MoshiTTSProvider(BaseTTSProvider):
         # (~3.7x realtime) so the consumer can buffer ahead — what chat
         # streaming voice and previews need.
         self.paced = paced
+
+        # TASK-3834: characters sent in the session taking text now and their
+        # last few; sessions still waiting for the one before them to finish.
+        self._session_chars = 0
+        self._session_tail = ""
+        self._next_sessions: collections.deque[list[bytes]] = collections.deque()
+        self._send_lock = asyncio.Lock()
+        # Audio time at which the session now being received started.
+        self._session_start_s = 0.0
 
         self.shutdown_lock = asyncio.Lock()
         self.shutdown_complete = asyncio.Event()
@@ -212,6 +274,8 @@ class MoshiTTSProvider(BaseTTSProvider):
             return MoshiServer(self._tts_instance, DEFAULT_API_KEY, remote=False)
         self._last_server = await current_moshi_server()
         return self._last_server
+
+    connection_needed = "a Moshi voice server"
 
     def owns_voice(self, voice_id: str) -> bool:
         """A catalog id, or a curated id whose file the seed already lists.
@@ -383,6 +447,7 @@ class MoshiTTSProvider(BaseTTSProvider):
         get_time: Callable[[], float] | None = None,
         paced: bool = True,
         voice_embedding: Any = None,
+        speed: float | None = None,
         **_unused: Any,
     ) -> "MoshiTTSProvider":
         """Mint a fresh, unconnected MoshiTTSProvider session.
@@ -401,6 +466,7 @@ class MoshiTTSProvider(BaseTTSProvider):
             voice_catalog=self._voice_catalog,
             paced=paced,
             voice_embedding=voice_embedding,
+            speed=speed,
         )
 
     # ------------------------------------------------------------------
@@ -528,7 +594,7 @@ class MoshiTTSProvider(BaseTTSProvider):
             )
         except Exception as exc:
             logger.warning("Mixed voice %r unavailable: %r", self.voice, exc)
-            raise MissingServiceAtCapacity("tts") from exc
+            raise MissingServiceUnavailable("tts") from exc
 
     async def start_up(self) -> None:
         """Open the streaming websocket and wait for `Ready`.
@@ -550,43 +616,11 @@ class MoshiTTSProvider(BaseTTSProvider):
                 await get_tts_power().ensure_awake()
             except TtsAsleep as exc:
                 logger.warning("Moshi TTS unavailable: %s", exc)
-                raise MissingServiceAtCapacity("tts") from exc
-            server = await self._server()
-            if server.error:
-                logger.warning("Moshi server unavailable: %s", server.error)
-                raise MissingServiceAtCapacity("tts")
-            embedding = await self._mix_embedding()
-            if embedding is not None:
-                self.query.voice = embedding.carrier_path
-            url = server.url + TEXT_TO_SPEECH_PATH + self.query.to_url_params()
-            logger.info(f"Connecting to TTS: {url}")
-            self.websocket = await websockets.connect(
-                url, additional_headers=server.headers
-            )
-            logger.debug("Connected to TTS")
-
-            for _ in range(10):
-                # Race condition in moshi-server: occasionally we get packets
-                # from a previous TTS client. Skim past until we see Ready.
-                message_bytes = await self.websocket.recv(decode=False)
-                message_dict = msgpack.unpackb(message_bytes)
-                message = _MoshiWireMessageAdapter.validate_python(message_dict)
-                if isinstance(message, _MoshiWireReady):
-                    self._last_known_available = True
-                    if embedding is not None:
-                        await self.websocket.send(
-                            msgpack.packb(embedding.wire_message())
-                        )
-                    return
-                elif isinstance(message, _MoshiWireError):
-                    raise MissingServiceAtCapacity("tts")
-                else:
-                    logger.warning(
-                        "Received unexpected message type from %s, %s",
-                        self.tts_instance,
-                        message.type,
-                    )
-            raise AssertionError("moshi-server did not emit Ready within 10 frames.")
+                raise MissingServiceUnavailable("tts") from exc
+            if self._speed is None:
+                self._speed = await asyncio.to_thread(saved_speed, self.voice)
+            self._voice_embedding = await self._mix_embedding()
+            self.websocket = await self._dial()
         except BaseException:
             try:
                 if self.websocket is not None:
@@ -596,6 +630,88 @@ class MoshiTTSProvider(BaseTTSProvider):
                 voice_sessions.end_gpu_work(self._gpu_work_id)
                 self._gpu_work_id = None
             raise
+
+    async def _dial(self) -> websockets.ClientConnection:
+        """Open one streaming session and wait for its `Ready`."""
+        server = await self._server()
+        if server.error:
+            logger.warning("Moshi server unavailable: %s", server.error)
+            raise MissingServiceUnavailable("tts")
+        embedding = self._voice_embedding
+        if embedding is not None:
+            self.query.voice = embedding.carrier_path
+        url = server.url + TEXT_TO_SPEECH_PATH + self.query.to_url_params()
+        logger.info(f"Connecting to TTS: {url}")
+        try:
+            websocket = await websockets.connect(
+                url,
+                additional_headers=server.headers,
+                close_timeout=_CLOSE_TIMEOUT_S,
+            )
+        except (OSError, websockets.WebSocketException) as exc:
+            logger.warning("Moshi server did not accept a stream: %r", exc)
+            raise MissingServiceUnavailable("tts") from exc
+        deadline = asyncio.get_running_loop().time() + _READY_TIMEOUT_S
+        try:
+            logger.debug("Connected to TTS")
+            for _ in range(10):
+                # Race condition in moshi-server: occasionally we get packets
+                # from a previous TTS client. Skim past until we see Ready.
+                try:
+                    async with asyncio.timeout_at(deadline):
+                        message_bytes = await websocket.recv(decode=False)
+                except (TimeoutError, websockets.ConnectionClosed) as exc:
+                    logger.warning("Moshi server gave no Ready: %r", exc)
+                    raise MissingServiceUnavailable("tts") from exc
+                message_dict = msgpack.unpackb(message_bytes)
+                message = _MoshiWireMessageAdapter.validate_python(message_dict)
+                if isinstance(message, _MoshiWireReady):
+                    self._last_known_available = True
+                    if embedding is not None:
+                        await websocket.send(msgpack.packb(embedding.wire_message()))
+                    return websocket
+                elif isinstance(message, _MoshiWireError):
+                    if "no free channels" in message.message.lower():
+                        raise MissingServiceAtCapacity("tts")
+                    logger.warning("Moshi refused a stream: %s", message.message)
+                    raise MissingServiceUnavailable("tts")
+                else:
+                    logger.warning(
+                        "Received unexpected message type from %s, %s",
+                        self.tts_instance,
+                        message.type,
+                    )
+            raise AssertionError("moshi-server did not emit Ready within 10 frames.")
+        except BaseException:
+            await websocket.close()
+            raise
+
+    async def _start_next_session(self) -> None:
+        """Dial the next session of this text and send what waits for it."""
+        loop = asyncio.get_running_loop()
+        down_since: float | None = None
+        while True:
+            try:
+                websocket = await self._dial()
+                break
+            except MissingServiceAtCapacity as exc:
+                if not isinstance(exc, MissingServiceUnavailable):
+                    down_since = None
+                elif down_since is None:
+                    down_since = loop.time()
+                elif loop.time() - down_since >= _NEXT_SESSION_WAIT_S:
+                    raise
+                await asyncio.sleep(_NEXT_SESSION_RETRY_S)
+                if self.shutdown_complete.is_set():
+                    return
+        async with self._send_lock:
+            if self.shutdown_complete.is_set():
+                await websocket.close()
+                return
+            self.websocket = websocket
+            self._session_start_s = self.received_samples / SAMPLE_RATE
+            for payload in self._next_sessions.popleft():
+                await websocket.send(payload)
 
     async def shutdown(self) -> None:
         async with self.shutdown_lock:
@@ -624,11 +740,30 @@ class MoshiTTSProvider(BaseTTSProvider):
     # ------------------------------------------------------------------
 
     async def send(self, text: str) -> None:
-        """Send a text fragment for synthesis. Empty/whitespace is a no-op."""
-        await self._send_message(text)
+        """Send a text fragment for synthesis. Empty/whitespace is a no-op.
+
+        Long text continues in a new session (TASK-3834).
+        """
+        async with self._send_lock:
+            while text:
+                at = session_break(self._session_tail, self._session_chars, text)
+                part = text if at is None else text[:at]
+                await self._send_message(part)
+                self._session_chars += len(part)
+                self._session_tail = (self._session_tail + part)[-16:]
+                if at is None:
+                    return
+                text = text[at:]
+                if not text.strip():
+                    return  # nothing to say in a new session yet
+                await self._send_message(TTSClientEosMessage())
+                self._next_sessions.append([])
+                self._session_chars = 0
+                self._session_tail = ""
 
     async def send_eos(self) -> None:
-        await self._send_message(TTSClientEosMessage())
+        async with self._send_lock:
+            await self._send_message(TTSClientEosMessage())
 
     async def _send_message(self, message: str | TTSClientMessage) -> None:
         if isinstance(message, str):
@@ -646,7 +781,11 @@ class MoshiTTSProvider(BaseTTSProvider):
                 return  # Don't send empty text frames
             self.time_since_first_text_sent.start_if_not_started()
 
-        await self.websocket.send(msgpack.packb(message.model_dump()))
+        payload = msgpack.packb(message.model_dump())
+        if self._next_sessions:
+            self._next_sessions[-1].append(payload)
+        else:
+            await self.websocket.send(payload)
 
     # ------------------------------------------------------------------
     # Output
@@ -678,6 +817,28 @@ class MoshiTTSProvider(BaseTTSProvider):
                     for _, queued in output_queue.get_nowait():
                         yield self._translate(queued)
                     continue
+                except websockets.ConnectionClosedOK:
+                    tail = await self._finish_stretch(output_queue)
+                    if tail is not None:
+                        yield self._translate(tail)
+                    if not self._next_sessions or self.shutdown_complete.is_set():
+                        break
+                    # TASK-3834: the text goes on in a new session; keep
+                    # releasing this one's audio while it opens.
+                    opening = asyncio.create_task(self._start_next_session())
+                    try:
+                        while not opening.done():
+                            await asyncio.wait(
+                                {opening}, timeout=output_queue.seconds_until_next()
+                            )
+                            for _, queued in output_queue.get_nowait():
+                                yield self._translate(queued)
+                        await opening
+                    finally:
+                        opening.cancel()
+                    if self.shutdown_complete.is_set():
+                        break
+                    continue
                 message_dict = msgpack.unpackb(cast(Any, message_bytes))
                 message = _MoshiWireMessageAdapter.validate_python(message_dict)
 
@@ -689,24 +850,15 @@ class MoshiTTSProvider(BaseTTSProvider):
                         self.waiting_first_audio = False
                         ttft = self.time_since_first_text_sent.time()
                         logger.info("Time to first token is %.1f ms", ttft * 1000)
-                    if self.paced:
-                        output_queue.start_if_not_started()
-                        output_queue.put(
-                            message,
-                            self.received_samples / SAMPLE_RATE - AUDIO_BUFFER_SEC,
-                        )
-                    self.received_samples += len(message.pcm)
-
-                    if self.recorder is not None:
-                        await self.recorder.add_event(
-                            "server",
-                            ora.BawtHubResponseAudioDeltaReady(
-                                number_of_samples=len(message.pcm)
-                            ),
-                        )
-
+                    pcm = message.pcm
+                    if self.speed != 1.0:
+                        if self._stretcher is None:
+                            self._stretcher = SpeedStretcher(self.speed, SAMPLE_RATE)
+                        pcm = self._stretcher.push(pcm)
+                    ready = await self._take_audio(pcm, output_queue)
+                    if ready is not None:
+                        yield self._translate(ready)
                     if not self.paced:
-                        yield self._translate(message)
                         continue
 
                 elif isinstance(message, _MoshiWireText):
@@ -715,6 +867,12 @@ class MoshiTTSProvider(BaseTTSProvider):
                     ):
                         # moshi-server always emits this sentinel; ignore.
                         continue
+                    # Times count from the session's start, at Moshi's own
+                    # speed; the listener's clock runs across sessions.
+                    message.start_s = (
+                        self._session_start_s + message.start_s / self.speed
+                    )
+                    message.stop_s = self._session_start_s + message.stop_s / self.speed
 
                     if not self.paced:
                         # Unpaced: word timings flow immediately too — the
@@ -753,6 +911,38 @@ class MoshiTTSProvider(BaseTTSProvider):
 
         logger.debug("MoshiTTSProvider __aiter__() finished")
         await self.shutdown()
+
+    @property
+    def speed(self) -> float:
+        return self._speed or 1.0
+
+    async def _take_audio(
+        self, pcm: list[float], queue: RealtimeQueue[_MoshiWireMessage]
+    ) -> _MoshiWireAudio | None:
+        """Count audio at its playback speed (TASK-3838), then queue it for its
+        time (paced) or return it to be yielded now."""
+        if not pcm:
+            return None
+        message = _MoshiWireAudio(type="Audio", pcm=pcm)
+        if self.paced:
+            queue.start_if_not_started()
+            queue.put(message, self.received_samples / SAMPLE_RATE - AUDIO_BUFFER_SEC)
+        self.received_samples += len(pcm)
+        if self.recorder is not None:
+            await self.recorder.add_event(
+                "server",
+                ora.BawtHubResponseAudioDeltaReady(number_of_samples=len(pcm)),
+            )
+        return None if self.paced else message
+
+    async def _finish_stretch(
+        self, queue: RealtimeQueue[_MoshiWireMessage]
+    ) -> _MoshiWireAudio | None:
+        """The end of a session's audio, still held by the stretcher."""
+        stretcher, self._stretcher = self._stretcher, None
+        if stretcher is None or self.shutdown_complete.is_set():
+            return None
+        return await self._take_audio(stretcher.finish(), queue)
 
     def _translate(self, wire: _MoshiWireMessage) -> TTSMessage:
         """Convert a Moshi wire message into a provider-agnostic TTSMessage,

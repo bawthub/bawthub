@@ -12,6 +12,8 @@ export interface LiveUpstreamStatus {
   phase: Exclude<UpstreamPhase, "streaming">;
   since: number;
   model?: string | null;
+  /** The model runs on the user's own server. */
+  selfHosted?: boolean;
   transport?: string | null;
   fallbackTransport?: string | null;
   updatedAt: number;

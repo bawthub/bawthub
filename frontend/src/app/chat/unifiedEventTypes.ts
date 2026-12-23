@@ -528,6 +528,8 @@ export interface UpstreamStatusEvent {
   since?: number;
   model?: string | null;
   context_tokens?: number | null;
+  /** The model runs on the user's own server. */
+  self_hosted?: boolean | null;
   state: "reconnecting" | "recovered" | string;
   attempt?: number | null;
   next_attempt?: number | null;

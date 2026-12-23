@@ -506,7 +506,7 @@ function TurnLogsForBot({ selectedBot, onBotChange }: {
   // Height = viewport minus the top bar, section bar, event row and the tools surface's 1.75rem vertical padding.
   return (
     <ToolsPageShell
-      className="gap-3 lg:h-[calc(100dvh-var(--app-nav-height,56px)-var(--app-secondary-nav-height,0px)-var(--ops-row-height,0px)-var(--event-row-offset,0px)-1.75rem)] lg:pb-0"
+      className="gap-3 lg:h-[calc(100dvh-var(--app-nav-height,56px)-var(--app-secondary-nav-height,0px)-var(--ops-strip-offset,0px)-var(--event-row-offset,0px)-1.75rem)] lg:pb-0"
       contentClassName="lg:flex-1 lg:min-h-0"
       mainClassName="lg:flex lg:flex-col lg:gap-3"
       header={<PageHeader title="Turn Logs" className="px-4 py-3" />}

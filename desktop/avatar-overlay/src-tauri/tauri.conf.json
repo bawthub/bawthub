@@ -39,6 +39,35 @@
       "icons/128x128@2x.png",
       "icons/icon.png",
       "icons/icon.ico"
-    ]
+    ],
+    "publisher": "BawtHub",
+    "homepage": "https://bawthub.com",
+    "copyright": "BawtHub",
+    "shortDescription": "BawtHub Avatar",
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser",
+        "installerIcon": "icons/icon.ico",
+        "installerHooks": "windows/hooks.nsh",
+        "languages": [
+          "English"
+        ],
+        "customLanguageFiles": {
+          "English": "windows/English.nsh"
+        }
+      }
+    }
+  },
+  "plugins": {
+    "updater": {
+      "endpoints": [
+        "https://github.com/bawthub/bawthub/releases/latest/download/avatar-update.json"
+      ],
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDUzQjQ4NjJCRkYyQUIyREUKUldUZXNpci9LNGEwVTd3SkpWTVVlVEZkay9ldEd6c2hINEFoVi9NVndTTU5FRTJiUldHNm1xWjcK",
+      "requireSignedVersion": true,
+      "windows": {
+        "installMode": "passive"
+      }
+    }
   }
 }

@@ -101,6 +101,18 @@ test("the address card follows the rename and links the new address until you're
   assert.equal(addressPanel({ address: undefined, upgrade: undefined }).origin, null);
 });
 
+test("a localhost address is only for this computer, unless the page is open at a network address", () => {
+  const at = (origin: string, page?: string) => {
+    const { origin: shown, thisComputerOnly } = addressPanel({ address: { ...addr, origin, managed: false }, upgrade: undefined }, page);
+    return [shown, thisComputerOnly];
+  };
+  for (const local of ["http://localhost:3000", "http://127.0.0.1:3000", "http://[::1]:3000"]) {
+    assert.deepEqual(at(local, "http://localhost:3000"), [local, true]);
+  }
+  assert.deepEqual(at("http://localhost:3000", "http://192.0.2.10:3000"), ["http://192.0.2.10:3000", false]);
+  assert.deepEqual(at("https://hub.names.example.test:8443", "http://localhost:3000"), ["https://hub.names.example.test:8443", false]);
+});
+
 test("label problems match the name service's rule", () => {
   for (const ok of ["hub", "studio", "den-2", "a1b"]) assert.equal(labelProblem(ok), null, ok);
   for (const bad of ["Hub", "1hub", "ab", "hub-", "a--b", "i-hub", "xn-hub", "hub.x", "a".repeat(31)]) assert.notEqual(labelProblem(bad), null, bad);

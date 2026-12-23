@@ -88,9 +88,31 @@ def _unavailable(reason: str) -> MoshiServer:
     return MoshiServer(url="", api_key="", remote=True, error=reason)
 
 
-def moshi_server(client: ConnectionSource | None = None) -> MoshiServer:
+# TASK-3855: the last server llm-bawt named (saved remote, or this install's
+# own). Kept while llm-bawt gives no answer, so a slow or restarting app never
+# silences speech; any real answer (removed, unauthorized) replaces it.
+_last_read: MoshiServer | None = None
+_NO_ANSWER = frozenset({"unreachable", "store_unavailable"})
+# How long speech waits for a fresh read when it has an earlier one to use.
+READ_WAIT_S = 1.0
+_reads: set[asyncio.Task] = set()
+
+
+def moshi_server(
+    client: ConnectionSource | None = None, *, keep_last: bool = True
+) -> MoshiServer:
     """The saved remote server, else this install's own. Blocking on a cold
     cache (60 s TTL): async callers use :func:`current_moshi_server`."""
+    global _last_read
+    server = _read_server(client)
+    if server.error not in _NO_ANSWER:
+        _last_read = None if server.error else server
+    elif keep_last and _last_read is not None:
+        return _last_read
+    return server
+
+
+def _read_server(client: ConnectionSource | None) -> MoshiServer:
     try:
         found = resolve(
             KEY, from_connection=_from_connection, from_env=lambda: None, client=client
@@ -104,16 +126,24 @@ def moshi_server(client: ConnectionSource | None = None) -> MoshiServer:
 
 async def current_moshi_server(*, fresh: bool = False) -> MoshiServer:
     """:func:`moshi_server` off the event loop. ``fresh`` drops the cached
-    read first, so a just-saved connection is used immediately."""
+    read first, so a just-saved connection is used immediately, and reports
+    a failed read instead of using the previous one."""
 
     def read() -> MoshiServer:
         # forget() takes the client lock, which a cold read holds across its
         # HTTP fetch: both stay in the worker, never on the event loop.
         if fresh:
             connections.forget(KEY)
-        return moshi_server()
+        return moshi_server(keep_last=not fresh)
 
-    return await asyncio.to_thread(read)
+    last = _last_read
+    task = asyncio.create_task(asyncio.to_thread(read))
+    if fresh or last is None:
+        return await task
+    _reads.add(task)  # keeps a slow read alive; its answer serves later calls
+    task.add_done_callback(_reads.discard)
+    done, _ = await asyncio.wait({task}, timeout=READ_WAIT_S)
+    return task.result() if done else last
 
 
 async def check_moshi_server() -> dict:

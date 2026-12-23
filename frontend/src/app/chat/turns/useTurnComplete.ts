@@ -32,7 +32,7 @@ import type { ToolActivityCall } from "../activity/agentActivity";
 import { eventTargetsDisplayedThread, getCurrentDisplayedThread } from "../threads/currentDisplayedThread";
 import { streamMatchesTerminal } from "../stream/terminalStreamCleanup";
 import { matchesProjectedTurn } from "./matchesProjectedTurn";
-import { buildTurnFallbackMessage, type TurnFallbackInput } from "./turnFallbackCommit";
+import { adoptSavedReply, buildTurnFallbackMessage, type TurnFallbackInput } from "./turnFallbackCommit";
 import { chatTrace } from "../chatDebug";
 import { awaitStreamDelivered, turnEndNeedsHistory } from "../stream/deliveredStreams";
 import { turnWasShed } from "../stream/unifiedEventAdmission";
@@ -303,7 +303,12 @@ export function useTurnComplete({
             const hist = normalizeHistoryPayload(histPayload);
             const scope = parseHistoryScope(histPayload);
             const current = useChatStore.getState().getBotState(bot).messages;
-            const merged = deduplicateMessages([...(current || []), ...hist.messages]);
+            // Recovered completions carry no reply text, so a failure commits a
+            // generic note first. The saved reply says what really happened.
+            const local = turnFailed && !event.response_text
+              ? adoptSavedReply(current || [], hist.messages, event.assistant_message_id)
+              : current || [];
+            const merged = deduplicateMessages([...local, ...hist.messages]);
             useChatStore.getState().setMessages(bot, merged);
             useChatStore.getState().setPagination(bot, hist.hasMore, hist.oldestTimestamp);
             useChatStore.getState().setHistoryUsesUserFilter(

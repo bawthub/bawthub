@@ -81,7 +81,7 @@ export function AccessPanel({ posture, voice }: AccessPanelProps) {
       <div className="space-y-2">
         <h3 className="text-title font-semibold text-white/85">How people reach this install</h3>
         <p className="max-w-2xl text-reading leading-7 text-white/60">
-          These are the settings in effect now. To change the sign-in mode or the address other computers use, run the installer again and choose Change settings.
+          These are the settings in effect now. You can rename a free BawtHub address later in Settings &gt; Updates, under Address. To change the sign-in mode or use your own domain, run the installer again and choose Change settings.
         </p>
       </div>
       <dl className="grid gap-3 text-body sm:grid-cols-2" aria-live="polite">

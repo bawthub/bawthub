@@ -5,7 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
  * picker audition) speaks the current Preview text via POST /v1/tts/preview.
  * Clips are cached per request body; one plays at a time.
  */
-export type MixClip = { key: string; body: { voice: string; text: string; mix?: { voice: string; weight: number }[] } };
+export type MixClip = { key: string; body: { voice: string; text: string; mix?: { voice: string; weight: number }[]; speed?: number } };
 
 const BARS = 96;
 

@@ -22,11 +22,53 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - name: Test
+        working-directory: desktop/avatar-overlay/src-tauri
+        run: cargo test --release
       - name: Build
-        run: npx --yes @tauri-apps/cli@2 build
+        run: npx --yes @tauri-apps/cli@2.13.1 build
       - uses: actions/upload-artifact@v4
         with:
           name: bawthub-avatar-overlay-windows
           path: |
             desktop/avatar-overlay/src-tauri/target/release/bawthub-avatar-overlay.exe
             desktop/avatar-overlay/src-tauri/target/release/bundle/nsis/*.exe
+      # TASK-3803: two more builds that look for updates on this machine, with
+      # a signing key made here and thrown away, then test/setup.ps1 installs,
+      # updates and removes them for real.
+      - name: Build the versions to test setup with
+        shell: bash
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/setup-test"; mkdir -p "$dir"
+          npx --yes @tauri-apps/cli@2.13.1 signer generate --ci -w "$dir/k" -p test
+          export TAURI_SIGNING_PRIVATE_KEY="$(cat "$dir/k")" TAURI_SIGNING_PRIVATE_KEY_PASSWORD=test
+          for n in 1 2; do
+            N=$n PUB="$(cat "$dir/k.pub")" node -e '
+              const c = JSON.parse(require("fs").readFileSync("src-tauri/tauri.conf.json", "utf8"));
+              const w = c.app.windows[0];
+              w.additionalBrowserArgs += " --ignore-certificate-errors --remote-debugging-port=9222 --remote-allow-origins=*";
+              console.log(JSON.stringify({
+                version: `99.0.${process.env.N}`,
+                app: { windows: [w] },
+                bundle: { createUpdaterArtifacts: true },
+                plugins: { updater: { pubkey: process.env.PUB, endpoints: ["http://localhost:8377/avatar-update.json"], dangerousInsecureTransportProtocol: true } },
+              }));' > "$dir/config.json"
+            rm -rf src-tauri/target/release/bundle
+            npx --yes @tauri-apps/cli@2.13.1 build --config "$dir/config.json"
+            mkdir -p "$dir/v$n"
+            cp src-tauri/target/release/bundle/nsis/*-setup.exe "$dir/v$n/setup.exe"
+            cp src-tauri/target/release/bundle/nsis/*-setup.exe.sig "$dir/v$n/setup.exe.sig"
+          done
+          MSYS_NO_PATHCONV=1 openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=localhost -keyout "$dir/key.pem" -out "$dir/cert.pem"
+          curl -fsSL -o "$dir/released.exe" https://github.com/bawthub/bawthub/releases/latest/download/BawtHub-Avatar-Setup.exe
+      - name: Install, update and uninstall
+        shell: pwsh
+        timeout-minutes: 15
+        run: ./test/setup.ps1 -Dir "$env:RUNNER_TEMP\setup-test" -Shots "$env:RUNNER_TEMP\shots"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: setup-screenshots
+          path: ${{ runner.temp }}/shots
+          if-no-files-found: ignore

@@ -242,6 +242,8 @@ export default defineConfig({
         xfwd: true,
         configure: propagateUpstreamAbort,
       },
+      // Signed announcement audio, fetched by home speakers (TASK-3818).
+      "/v1/uploads/": { target: "http://localhost:3001", changeOrigin: false, xfwd: true },
     },
     // Allow all hosts — Traefik forwards various hostnames and Docker
     // internal IPs. Listing them all is fragile; true disables the check

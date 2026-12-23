@@ -56,6 +56,17 @@ export function rebalance(shares: number[], i: number, n: number, anchor?: numbe
 
 export const evenShares = (count: number) => (count === 3 ? [34, 33, 33] : [50, 50]);
 
+/** The two-voice shortcuts: the first voice's share. */
+export const TWO_VOICE_SHARES = [60, 50, 40];
+
+/** The draft with a deleted voice's slots given to the first of `standIns` not already in it. */
+export function withoutVoice(draft: MixDraft, voiceId: string, standIns: string[]): MixDraft {
+  if (!draft.parts.some((p) => p.voiceId === voiceId)) return draft;
+  const used = new Set(draft.parts.map((p) => p.voiceId));
+  const next = standIns.find((id) => id !== voiceId && !used.has(id)) ?? "";
+  return { ...draft, parts: draft.parts.map((p) => (p.voiceId === voiceId ? { ...p, voiceId: next } : p)) };
+}
+
 /** A saved mix row → an editable draft; sources are matched back to voice ids by path. */
 export function draftFromVoice(voice: TtsVoice<MoshiVoiceConfig>, sources: TtsVoice<MoshiVoiceConfig>[]): MixDraft {
   const mix = voice.config.mix ?? [];

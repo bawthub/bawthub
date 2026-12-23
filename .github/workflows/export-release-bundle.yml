@@ -38,6 +38,7 @@ jobs:
   # part of the BawtHub install.
   avatar-overlay:
     if: github.ref == 'refs/heads/main' && github.event.repository.visibility == 'public'
+    needs: release-commit
     runs-on: windows-latest
     permissions:
       contents: read
@@ -59,19 +60,56 @@ jobs:
         shell: bash
         env:
           TAG: ${{ inputs.tag }}
+          # Installed avatars only accept an update signed with this key.
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.AVATAR_UPDATER_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.AVATAR_UPDATER_KEY_PASSWORD }}
         run: |
           set -euo pipefail
           [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::a public release needs tag vMAJOR.MINOR.PATCH"; exit 1; }
-          npx --yes @tauri-apps/cli@2 build --config "{\"version\":\"${TAG#v}\"}"
+          [ -n "$TAURI_SIGNING_PRIVATE_KEY" ] || { echo "::error::the AVATAR_UPDATER_KEY secret is missing"; exit 1; }
+          npx --yes @tauri-apps/cli@2.13.1 build --config "{\"version\":\"${TAG#v}\",\"bundle\":{\"createUpdaterArtifacts\":true}}"
           set -- src-tauri/target/release/bundle/nsis/*.exe
           [ "$#" -eq 1 ] || { echo "::error::expected one NSIS installer, found $#"; exit 1; }
           mkdir -p ../../avatar-out && cp "$1" ../../avatar-out/BawtHub-Avatar-Setup.exe
+          cp "$1.sig" ../../avatar-out/BawtHub-Avatar-Setup.exe.sig
       - uses: actions/upload-artifact@v6
         with:
           name: avatar-overlay-${{ inputs.tag }}-${{ github.run_attempt }}
-          path: avatar-out/BawtHub-Avatar-Setup.exe
+          path: avatar-out/
           if-no-files-found: error
           retention-days: 7
+
+  # Checked before any other public job: the avatar build runs the SHA's own
+  # code with the update signing key, so that code must already be the release.
+  release-commit:
+    if: github.ref == 'refs/heads/main' && github.event.repository.visibility == 'public'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    env:
+      SHA: ${{ inputs.sha }}
+      TAG: ${{ inputs.tag }}
+      PUBLISH: ${{ inputs.publish }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: The SHA is the tag's tenant-pin commit on main
+        run: |
+          set -euo pipefail
+          [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::sha must be a full 40-character commit SHA"; exit 1; }
+          [ "$(git cat-file -t "$SHA" 2>/dev/null)" = commit ] || { echo "::error::$SHA is not a commit in this repository"; exit 1; }
+          git merge-base --is-ancestor "$SHA" HEAD || { echo "::error::$SHA is not on main"; exit 1; }
+          [[ "$TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || { echo "::error::a public release needs tag vMAJOR.MINOR.PATCH"; exit 1; }
+          tagged="$(git rev-parse -q --verify "refs/tags/$TAG^{commit}")" || { echo "::error::$TAG is not a tag in this repository"; exit 1; }
+          read -r -a line <<< "$(git rev-list --parents -n 1 "$SHA")"
+          [ "${#line[@]}" -eq 2 ] && [ "${line[1]}" = "$tagged" ] \
+            || { echo "::error::$SHA is not the direct single-parent child of $TAG ($tagged)"; exit 1; }
+          [ "$(git diff --name-only "$tagged" "$SHA")" = deploy/tenant.env.example ] \
+            || { echo "::error::$SHA changes more than deploy/tenant.env.example since $TAG"; exit 1; }
+          case "$PUBLISH" in none|prerelease|release) ;; *) echo "::error::publish must be none, prerelease or release"; exit 1 ;; esac
 
   # TASK-2589: a public repository publishes a signed release folder without
   # images (make-release-bundle.sh --no-images): install.sh, release.txt,
@@ -83,7 +121,7 @@ jobs:
   # commit.
   publish:
     if: github.ref == 'refs/heads/main' && github.event.repository.visibility == 'public'
-    needs: avatar-overlay
+    needs: [release-commit, avatar-overlay]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -103,20 +141,6 @@ jobs:
           path: export-src
           fetch-depth: 0
           persist-credentials: false
-      - name: The SHA is the tag's tenant-pin commit on main
-        run: |
-          set -euo pipefail
-          [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::sha must be a full 40-character commit SHA"; exit 1; }
-          [ "$(git cat-file -t "$SHA" 2>/dev/null)" = commit ] || { echo "::error::$SHA is not a commit in this repository"; exit 1; }
-          git merge-base --is-ancestor "$SHA" HEAD || { echo "::error::$SHA is not on main"; exit 1; }
-          [[ "$TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || { echo "::error::a public release needs tag vMAJOR.MINOR.PATCH"; exit 1; }
-          tagged="$(git rev-parse -q --verify "refs/tags/$TAG^{commit}")" || { echo "::error::$TAG is not a tag in this repository"; exit 1; }
-          read -r -a line <<< "$(git rev-list --parents -n 1 "$SHA")"
-          [ "${#line[@]}" -eq 2 ] && [ "${line[1]}" = "$tagged" ] \
-            || { echo "::error::$SHA is not the direct single-parent child of $TAG ($tagged)"; exit 1; }
-          [ "$(git diff --name-only "$tagged" "$SHA")" = deploy/tenant.env.example ] \
-            || { echo "::error::$SHA changes more than deploy/tenant.env.example since $TAG"; exit 1; }
-          case "$PUBLISH" in none|prerelease|release) ;; *) echo "::error::publish must be none, prerelease or release"; exit 1 ;; esac
       # Private packages are never made public, so a public release may pin
       # only public-* images, and every active image pin must be set.
       - name: The release pins only public images
@@ -155,7 +179,11 @@ jobs:
           sed -e "s|^\$ReleaseRepo = ''\$|\$ReleaseRepo = '$GITHUB_REPOSITORY'|" -e "s|^\$ReleaseTag = ''\$|\$ReleaseTag = '$TAG'|" \
             deploy/install-avatar.ps1 > "$DIR/install-avatar.ps1"
           grep -qxF "\$ReleaseTag = '$TAG'" "$DIR/install-avatar.ps1" || { echo "::error::could not stamp install-avatar.ps1"; exit 1; }
-          (cd "$DIR" && sha256sum BawtHub-Avatar-Setup.exe install-avatar.ps1 > avatar-overlay.SHA256SUMS)
+          # What installed avatars read to learn of a newer version (TASK-3803).
+          jq -n --arg v "${TAG#v}" --rawfile sig "$DIR/BawtHub-Avatar-Setup.exe.sig" \
+            --arg url "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/BawtHub-Avatar-Setup.exe" \
+            '{version: $v, platforms: {"windows-x86_64": {url: $url, signature: ($sig | rtrimstr("\n"))}}}' > "$DIR/avatar-update.json"
+          (cd "$DIR" && sha256sum BawtHub-Avatar-Setup.exe avatar-update.json install-avatar.ps1 > avatar-overlay.SHA256SUMS)
           echo "dir=$DIR" >> "$GITHUB_OUTPUT"
       - name: Sign the desktop avatar
         uses: ./export-src/.github/actions/attest-release
@@ -203,5 +231,5 @@ jobs:
             --notes-file "$notes" --generate-notes \
             "$DIR/install.sh" "$DIR/install.ps1" "$DIR/release.txt" "$DIR/source.tar" "$DIR/published-pins" \
             "$DIR/SHA256SUMS" "$DIR/release.sigstore.json" \
-            "$AVATAR/BawtHub-Avatar-Setup.exe" "$AVATAR/install-avatar.ps1" \
+            "$AVATAR/BawtHub-Avatar-Setup.exe" "$AVATAR/avatar-update.json" "$AVATAR/install-avatar.ps1" \
             "$AVATAR/avatar-overlay.SHA256SUMS" "$AVATAR/avatar-overlay.sigstore.json"

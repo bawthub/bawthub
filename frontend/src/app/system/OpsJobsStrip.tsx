@@ -1,82 +1,161 @@
 "use client";
 
-import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { CheckCircle2, ChevronDown, CircleAlert, Clock3, ExternalLink } from "lucide-react";
 import Link from "@/lib/AppLink";
 import type { SystemFreezeStatus } from "@/lib/systemGate";
 import { freezeIsLive, SystemFreezeRow } from "./SystemFreezeRow";
 import { SystemRestartRows } from "./SystemRestartRow";
-import { OPS_STRIP_OFFSET_VAR, opsRowElapsed, opsStripHeadline, type OpsStripRow, type OpsStripTone, type RestartBannerRow } from "./opsStrip";
+import { OPS_STRIP_OFFSET_VAR, opsJobFacts, opsRowElapsed, opsStripCounts, sentence, type OpsStripRow, type OpsStripTone, type RestartBannerRow } from "./opsStrip";
+import { keepReadingPosition } from "./keepReadingPosition";
+import { OpsJobsOverview } from "./OpsJobsOverview";
+import { useOpsRequester } from "./useOpsRequester";
 import { TaskLink } from "@/app/tasks/TaskLink";
 
 function ToneMark({ tone }: { tone: OpsStripTone }) {
   if (tone === "waiting") return <Clock3 aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-amber-300" />;
   if (tone === "passed") return <CheckCircle2 aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-emerald-300" />;
   if (tone === "failed") return <CircleAlert aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-red-300" />;
-  return (
-    <span aria-hidden="true" className="flex h-3.5 w-3.5 shrink-0 items-center justify-center">
-      <span className="h-[7px] w-[7px] rounded-full bg-amber-300 shadow-[0_0_6px_rgba(252,211,77,0.8)] motion-safe:animate-status-pulse" />
-    </span>
-  );
+  return <span aria-hidden="true" className="h-[7px] w-[7px] shrink-0 rounded-full bg-emerald-300 motion-safe:animate-status-pulse" />;
 }
 
-const phaseTone: Record<OpsStripTone, string> = {
-  running: "text-white/60",
-  waiting: "text-amber-300",
+const toneText: Record<OpsStripTone, string> = {
+  running: "text-[#80e4be]",
+  waiting: "text-[#fcd780]",
   passed: "text-emerald-300",
   failed: "text-red-300",
 };
 
 const headerTone: Record<OpsStripTone, string> = {
-  running: "text-[#ebf2ff] hover:bg-[#172b46]",
-  waiting: "text-[#ebf2ff] hover:bg-[#172b46]",
-  passed: "text-[#9ce7ce] hover:bg-[#172b46]",
+  running: "text-[#f5f9ff] hover:bg-[#182c47]",
+  waiting: "text-[#f5f9ff] hover:bg-[#182c47]",
+  passed: "text-[#9ce7ce] hover:bg-[#182c47]",
   failed: "bg-[#301b2b] text-[#ffbabb] hover:bg-[#3b2235]",
 };
 
-/** One fact in a job row: moves to the next line whole, and only breaks inside when wider than the row. */
-const FACT = "inline-block max-w-full";
+const FOCUS = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sky-400/70";
 
-const sentence =(text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+/** One word for the state column; a more exact phase goes in the job's facts. */
+function stateWord(row: OpsStripRow): string {
+  if (row.tone === "waiting") return "Waiting";
+  if (row.tone === "failed") return "Failed";
+  if (row.tone === "passed") return "Done";
+  return row.phase === "running" ? "Running" : "Active";
+}
 
-function JobsHeader({ rows, now, expanded, onToggle }: {
+const PLAIN_PHASES = new Set(["running", "succeeded", "failed"]);
+
+function JobsHeader({ rows, now, expanded, listId, onToggle }: {
   rows: readonly OpsStripRow[];
   now: number;
   expanded: boolean;
+  listId: string;
   onToggle: () => void;
 }) {
-  const { count, running, waiting } = opsStripHeadline(rows);
+  const counts = opsStripCounts(rows);
   const single = rows.length === 1 ? rows[0] : null;
-  const tone: OpsStripTone = single ? single.tone : running ? "running" : waiting ? "waiting" : rows[0].tone;
-  const title = single ? sentence(single.label) : `${rows.length} jobs`;
-  const subline = single ? [single.phase, ...single.detail, single.card, single.requester].filter(Boolean).join(" · ") : count;
+  const tone: OpsStripTone = single ? single.tone : counts.running ? "running" : counts.waiting ? "waiting" : counts.failed ? "failed" : "passed";
+  // A lone job says its exact phase ("building", "waiting for a slot").
+  const parts: [OpsStripTone, string][] = single
+    ? [[single.tone, single.phase === "running" ? "1 running" : single.phase]]
+    : ([
+        ["running", counts.running, "running"], ["waiting", counts.waiting, "waiting"],
+        ["failed", counts.failed, "failed"], ["passed", counts.passed, "done"],
+      ] as const).filter(([, count]) => count > 0).map(([part, count, word]) => [part, `${count} ${word}`]);
+  const total = `${rows.length} job${single ? "" : "s"}`;
+  const summary = parts.map(([, text]) => text).join(" · ");
+  const names = rows.map((row) => row.label).join(", ");
   return (
-    <button
-      type="button"
-      onClick={onToggle}
-      aria-expanded={expanded}
-      aria-label={`${expanded ? "Hide" : "Show"} ops jobs: ${title}, ${subline}`}
-      title={single ? `${title} · ${subline}` : rows.map((row) => row.label).join(", ")}
-      className={`flex w-full min-w-0 shrink-0 items-center gap-2 border-b border-[#304461] px-4 text-left text-body font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sky-400/70 motion-reduce:transition-none ${headerTone[tone]}`}
-      style={{ height: "var(--ops-row-height, 36px)" }}
+    <div className="flex shrink-0 border-b border-[#304461]" style={{ height: "var(--ops-row-height, 36px)" }}>
+      <button
+        type="button"
+        onClick={onToggle}
+        aria-expanded={expanded}
+        aria-controls={expanded ? listId : undefined}
+        aria-label={`${expanded ? "Hide" : "Show"} ops jobs: ${single ? `${sentence(single.label)}, ` : `${total}, `}${summary}`}
+        title={names}
+        className={`flex min-w-0 flex-1 items-center gap-2 overflow-hidden whitespace-nowrap px-2.5 text-left text-label font-normal transition-colors @min-[600px]:px-4 @min-[600px]:text-body motion-reduce:transition-none ${FOCUS} ${headerTone[tone]}`}
+      >
+        <ToneMark tone={tone} />
+        <strong className="hidden shrink-0 font-medium @min-[600px]:inline">{total}</strong>
+        <span className="shrink-0">
+          {parts.map(([part, text], index) => (
+            <Fragment key={part}>{index > 0 && " · "}<span className={part === "running" ? "text-[#b8dacf]" : toneText[part]}>{text}</span></Fragment>
+          ))}
+        </span>
+        {!expanded && <OpsJobsOverview rows={rows} now={now} />}
+        <ChevronDown aria-hidden="true" className={`ml-auto h-4 w-4 shrink-0 transition-transform motion-reduce:transition-none ${expanded ? "rotate-180" : ""}`} />
+      </button>
+      {expanded && (
+        <Link href="/ops/approvals?tab=operations" className={`flex shrink-0 items-center gap-1.5 border-l border-[#304461] px-2.5 text-label font-medium text-[#8ddaff] hover:bg-white/5 @min-[600px]:px-3.5 @min-[600px]:text-body ${FOCUS}`}>
+          Open Ops <ExternalLink aria-hidden="true" className="h-3.5 w-3.5" />
+        </Link>
+      )}
+    </div>
+  );
+}
+
+/** Each row lays itself out by its own width, so one job per line and two per
+ * line use the same markup. */
+function JobsList({ id, rows, now }: { id: string; rows: readonly OpsStripRow[]; now: number }) {
+  const requester = useOpsRequester();
+  const columns = rows.length > 1 ? "@min-[1200px]:grid-cols-2 @min-[2400px]:grid-cols-4" : "";
+  return (
+    <ul
+      id={id}
+      aria-label="Running ops jobs"
+      className={`grid max-h-[min(52dvh,310px)] grid-cols-1 overflow-y-auto overscroll-contain bg-[#0c192e] tabular-nums scrollbar-thin @min-[600px]:max-h-[min(52dvh,260px)] ${columns}`}
     >
-      <ToneMark tone={tone} />
-      <span className="max-w-[60%] shrink-0 truncate">{title}</span>
-      <span className={`min-w-0 truncate font-normal ${tone === "failed" ? "" : "text-[#bbcade]"}`}>{subline}</span>
-      {/* Several jobs have no one clock; each row in the list carries its own. */}
-      {single && <span className="ml-auto shrink-0 pl-2 tabular-nums">{opsRowElapsed(single, now)}</span>}
-      <ChevronDown aria-hidden="true" className={`h-4 w-4 shrink-0 transition-transform motion-reduce:transition-none ${single ? "" : "ml-auto"} ${expanded ? "rotate-180" : ""}`} />
-    </button>
+      {rows.map((row) => {
+        const { repo, what, suite, meta } = opsJobFacts(row);
+        const phase = PLAIN_PHASES.has(row.phase) ? null : sentence(row.phase);
+        const started = row.job.submitted_at && `${row.waitingFor === "slot" ? "Queued" : "Started"} ${new Date(row.job.submitted_at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`;
+        const facts = [phase ?? suite, ...meta, started].filter((fact): fact is string => !!fact);
+        return (
+          <li
+            key={row.job.id}
+            data-ops-job={row.job.id}
+            className={`@container min-w-0 border-b border-[#23324a] shadow-[inset_-1px_0_#32435d] focus-within:bg-[#13243c] hover:bg-[#13243c] ${row.tone === "waiting" ? "bg-amber-500/[0.03]" : ""}`}
+          >
+            <div className="grid h-full grid-cols-[minmax(0,1fr)_82px_64px] items-center gap-x-1.5 px-3 pb-0.5 pt-1.5 [grid-template-areas:'info_timing_action'_'who_task_action'] @min-[600px]:min-h-[54px] @min-[600px]:grid-cols-[minmax(0,1fr)_96px_90px_62px_70px] @min-[600px]:gap-x-2 @min-[600px]:py-1 @min-[600px]:pl-4 @min-[600px]:pr-2.5 @min-[600px]:[grid-template-areas:'info_who_task_timing_action'] @min-[790px]:grid-cols-[minmax(0,1fr)_118px_98px_100px_74px] @min-[790px]:gap-x-3.5 @min-[790px]:px-4 @min-[960px]:min-h-12 @min-[960px]:py-0.5">
+              <div className="min-w-0 [grid-area:info] [overflow-wrap:anywhere] @min-[960px]:flex @min-[960px]:flex-wrap @min-[960px]:items-center @min-[960px]:gap-x-4">
+                <div className="text-body font-medium text-[#eaf1fc]">
+                  {repo}<span className={`font-normal ${row.tone === "waiting" ? "text-[#fde3a8]" : "text-[#cfdbef]"}`}>{repo && " · "}{what}</span>
+                </div>
+                <div className="text-caption text-[#aebfd7]">
+                  {facts.map((fact, index) => <Fragment key={index}><span className="inline-block max-w-full">{fact}{index < facts.length - 1 && " ·"}</span>{" "}</Fragment>)}
+                  {row.error && <span className="text-red-300">{row.error}</span>}
+                </div>
+              </div>
+              <span className="flex min-w-0 text-label text-[#eaf1fc] [grid-area:who]">{requester(row.requester)}</span>
+              {row.card && <TaskLink taskRef={row.card} className={`inline-flex min-h-11 items-center justify-center rounded-md [grid-area:task] hover:bg-white/5 ${FOCUS}`} />}
+              <div className="text-right [grid-area:timing]">
+                <div className={`flex items-center justify-end gap-1.5 text-caption ${toneText[row.tone]}`}><ToneMark tone={row.tone} />{stateWord(row)}</div>
+                <div className="text-body font-medium text-[#f1f5f9]">{opsRowElapsed(row, now)}</div>
+              </div>
+              <Link
+                href={row.href}
+                aria-label={`${row.action} for ${[repo, what, row.card].filter(Boolean).join(", ")}`}
+                className={`inline-flex min-h-11 items-center justify-center rounded-md text-body font-medium text-[#8ddaff] [grid-area:action] hover:bg-white/5 ${FOCUS}`}
+              >
+                {row.action}
+              </Link>
+            </div>
+          </li>
+        );
+      })}
+    </ul>
   );
 }
 
 /**
- * Running ops jobs in one row under the menus (TASK-3752). The row
- * expands into a list of every job, over the page. A live freeze or restart is
- * a persistent row at the bottom, shown collapsed or open, with or without
- * jobs (TASK-2854); while one shows, the strip publishes its full collapsed
- * height so floating overlays (event row, reasoning drawer, timeline) stack
- * below it. Jobs alone fit the row and publish nothing.
+ * Running ops jobs in one row under the menus (TASK-3752). The row sums the
+ * jobs up as fully as its width allows and expands into a list of every job, over the
+ * page. A live freeze or restart is a persistent row at the bottom, shown
+ * collapsed or open, with or without jobs (TASK-2854); while one shows, the
+ * strip publishes its full collapsed height so pages and floating overlays
+ * (event row, reasoning drawer, timeline) start below it. Jobs alone fit the
+ * row and publish nothing.
  */
 export default function OpsJobsStrip({ rows, now, freeze, restarts = [] }: {
   rows: readonly OpsStripRow[];
@@ -85,6 +164,7 @@ export default function OpsJobsStrip({ rows, now, freeze, restarts = [] }: {
   restarts?: readonly RestartBannerRow[];
 }) {
   const [expanded, setExpanded] = useState(false);
+  const listId = useId();
   const dockRef = useRef<HTMLDivElement | null>(null);
   const freezeRef = useRef<HTMLDivElement | null>(null);
   const restartRef = useRef<HTMLDivElement | null>(null);
@@ -94,29 +174,29 @@ export default function OpsJobsStrip({ rows, now, freeze, restarts = [] }: {
   const shown = hasJobs || frozen || restarting;
   const open = expanded && hasJobs;
 
-  // Before paint, and before the offset below reads the row: the page makes room
-  // for the strip in the frame it appears (--ops-row-height in globals.css).
+  // Before paint: the page makes room for the folded strip in the frame it
+  // appears, grows or goes (globals.css). Freeze and restart rows have no fixed
+  // height, so they are measured; the jobs row alone needs no measuring.
   useLayoutEffect(() => {
-    if (!shown) return;
-    const root = document.documentElement;
-    root.setAttribute("data-ops-row-shown", "");
-    return () => root.removeAttribute("data-ops-row-shown");
-  }, [shown]);
-
-  useLayoutEffect(() => {
-    const root = document.documentElement;
     const parts = [restartRef.current, freezeRef.current].filter((el): el is HTMLDivElement => !!el);
-    if (parts.length === 0) return;
-    const update = () => {
+    const update = () => keepReadingPosition(() => {
+      const root = document.documentElement;
+      root.toggleAttribute("data-ops-row-shown", shown);
+      if (!parts.length) { root.style.removeProperty(OPS_STRIP_OFFSET_VAR); return; }
       const row = Number.parseFloat(getComputedStyle(root).getPropertyValue("--ops-row-height")) || 0;
       const extra = parts.reduce((sum, el) => sum + el.getBoundingClientRect().height, 0);
       root.style.setProperty(OPS_STRIP_OFFSET_VAR, `${Math.ceil(hasJobs ? row + extra : Math.max(row, extra))}px`);
-    };
+    });
     update();
+    if (!parts.length) return;
     const observer = new ResizeObserver(update);
     for (const el of parts) observer.observe(el);
-    return () => { observer.disconnect(); root.style.removeProperty(OPS_STRIP_OFFSET_VAR); };
-  }, [hasJobs, frozen, restarting]);
+    return () => observer.disconnect();
+  }, [shown, hasJobs, frozen, restarting]);
+  useLayoutEffect(() => () => {
+    document.documentElement.removeAttribute("data-ops-row-shown");
+    document.documentElement.style.removeProperty(OPS_STRIP_OFFSET_VAR);
+  }, []);
 
   // The strip stays mounted while idle, so the next job must not inherit an open list.
   if (expanded && !hasJobs) setExpanded(false);
@@ -147,51 +227,12 @@ export default function OpsJobsStrip({ rows, now, freeze, restarts = [] }: {
       data-frozen={frozen ? "" : undefined}
       role="status"
       aria-live="polite"
-      className="pointer-events-auto flex min-w-0 flex-col overflow-hidden bg-[#101e34]"
+      className="@container pointer-events-auto flex min-w-0 flex-col overflow-hidden bg-[#101e34]"
       // A lone freeze or restart row fills the row.
       style={{ minHeight: "var(--ops-row-height, 0px)" }}
     >
-      {hasJobs && <JobsHeader rows={rows} now={now} expanded={open} onToggle={() => setExpanded(!expanded)} />}
-      {open && (
-        <ul aria-label="Running ops jobs" className="max-h-[min(52dvh,260px)] overflow-y-auto border-b border-[#304461] bg-[#0c192e] text-body shadow-[0_16px_32px_rgba(0,0,0,0.45)] scrollbar-thin">
-          {rows.map((row) => (
-            <li key={row.job.id} data-ops-job={row.job.id} className="flex min-w-0 gap-2 border-b border-white/5 px-4 py-2 last:border-b-0">
-              <span className="flex h-5 shrink-0 items-center"><ToneMark tone={row.tone} /></span>
-              {/* The clock ends the first line and the action the last, so neither
-                  takes a column from the text. Lines break between facts. */}
-              <div className="min-w-0 flex-1 [overflow-wrap:anywhere]">
-                <div className="flex min-w-0 gap-3">
-                  <span className="min-w-0 flex-1">
-                    <strong className={FACT + " font-medium text-white/85"}>{sentence(row.label)} ·</strong>{" "}
-                    {row.detail.map((fact, index) => <Fragment key={index}><span className={FACT + " text-white/70"}>{fact} ·</span>{" "}</Fragment>)}
-                    <span className={`${FACT} ${phaseTone[row.tone]}`}>{row.phase}</span>
-                  </span>
-                  <span className="shrink-0 tabular-nums text-white/60">{opsRowElapsed(row, now)}</span>
-                </div>
-                <div className="flex min-w-0 items-end gap-3 text-caption text-white/60">
-                  <span className="min-w-0 flex-1">
-                    <span className={FACT}>by {row.requester}{(row.card || row.job.submitted_at) && " ·"}</span>{" "}
-                    {row.card && <><span className={FACT}><TaskLink taskRef={row.card} className="text-white/75 hover:text-white hover:underline">{row.card}</TaskLink>{row.job.submitted_at && " ·"}</span>{" "}</>}
-                    {row.job.submitted_at && <span className={FACT}>{row.waitingFor === "slot" ? "queued" : "started"} {new Date(row.job.submitted_at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</span>}
-                  </span>
-                  {/* 44px target; the negative margin keeps it from growing the line. */}
-                  <Link
-                    href={row.href}
-                    className="-my-3 -mr-2 inline-flex min-h-11 shrink-0 items-center rounded-md px-2 text-body font-medium text-sky-300 underline-offset-2 hover:text-sky-200 hover:underline focus-visible:outline-2 focus-visible:outline-sky-300"
-                  >
-                    {row.action}
-                  </Link>
-                </div>
-              </div>
-            </li>
-          ))}
-          <li>
-            <Link href="/ops/approvals?tab=operations" className="flex min-h-11 items-center gap-1.5 px-4 font-medium text-sky-300 hover:bg-white/[0.04] hover:text-sky-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sky-400/70">
-              Open Ops <ExternalLink aria-hidden="true" className="h-3.5 w-3.5" />
-            </Link>
-          </li>
-        </ul>
-      )}
+      {hasJobs && <JobsHeader rows={rows} now={now} expanded={open} listId={listId} onToggle={() => setExpanded(!expanded)} />}
+      {open && <JobsList id={listId} rows={rows} now={now} />}
       {restarting && <SystemRestartRows ref={restartRef} rows={restarts} now={now} />}
       {frozen && <SystemFreezeRow ref={freezeRef} status={freeze} />}
     </div>

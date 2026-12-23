@@ -10,7 +10,8 @@
  *             only if the swap landed. The old code stops working.
  *   claimed   nothing rotates: the stored hash is the claim's credential, so
  *             a retry with the same code resumes.
- *   done      nothing.
+ *   done      nothing here; publishOwner repeats the owner to llm-bawt, which
+ *             covers installs claimed before it was told.
  *
  * Claim (POST /api/setup/owner {code, name, email, password})
  *   pending + H(code) → claimed with a fresh entityId (the fence). If no row
@@ -18,8 +19,9 @@
  *
  * Provision (winner or resumer; each step idempotent, keyed on entityId)
  *   1. upsert the llm-bawt user profile
- *   2. create the AuthUser (role admin) unless one exists for entityId
- *   3. claimed → done, codeHash cleared
+ *   2. tell llm-bawt who owns this install (it can't read this table)
+ *   3. create the AuthUser (role admin) unless one exists for entityId
+ *   4. claimed → done, codeHash cleared
  *   llm-bawt down → 503 and the row stays claimed for a retry.
  *
  * The code is shown only in the server log: the server shell is the trust
@@ -109,6 +111,8 @@ export function hashSetupCode(code: string): string {
 export interface OwnerProfiles {
   /** Get-or-create the user profile and set its name/email. Throw when llm-bawt is unreachable. */
   upsert(entityId: string, name: string, email: string): Promise<void>;
+  /** Record who owns this install, for work that arrives with no user. Throw when llm-bawt is unreachable. */
+  recordOwner(entityId: string): Promise<void>;
 }
 
 export interface BootstrapDeps {
@@ -269,6 +273,7 @@ async function provision(deps: BootstrapDeps, entityId: string, claim: OwnerClai
     // A bound owner profile already exists and keeps its own details;
     // only a freshly minted id gets its profile created from the claim.
     if (entityId !== deps.ownerEntityId) await deps.profiles.upsert(entityId, claim.name, claim.email);
+    await deps.profiles.recordOwner(entityId);
   } catch (err) {
     throw new SetupError(503, "profiles_unavailable", `The user directory is unavailable; retry with the same code (${(err as Error).message})`);
   }
@@ -287,6 +292,34 @@ async function provision(deps: BootstrapDeps, entityId: string, claim: OwnerClai
     data: { state: "done", codeHash: null },
   });
   deps.directory.invalidate();
+}
+
+const PUBLISH_FIRST_RETRY_MS = 2_000;
+const PUBLISH_MAX_RETRY_MS = 60_000;
+
+const pause = (ms: number) => new Promise<void>((resolve) => { setTimeout(resolve, ms).unref(); });
+
+/**
+ * Boot step: repeat the finished owner to llm-bawt, retrying until it takes it,
+ * because the two services start together and llm-bawt is often still down.
+ * Returns the id recorded, or null while setup isn't done.
+ */
+export async function publishOwner(
+  deps: Pick<BootstrapDeps, "log"> & { db: Pick<PrismaClient, "authBootstrap">; profiles: Pick<OwnerProfiles, "recordOwner"> },
+  wait: (ms: number) => Promise<void> = pause,
+): Promise<string | null> {
+  const log = deps.log ?? ((m: string) => console.log(m));
+  const row = await deps.db.authBootstrap.findUnique({ where: { id: OWNER_ROW } });
+  if (row?.state !== "done" || !row.entityId) return null;
+  for (let delay = PUBLISH_FIRST_RETRY_MS, attempt = 1; ; delay = Math.min(delay * 2, PUBLISH_MAX_RETRY_MS), attempt++) {
+    try {
+      await deps.profiles.recordOwner(row.entityId);
+      return row.entityId;
+    } catch (err) {
+      if (attempt === 1) log(`[auth] could not tell llm-bawt who owns this install; retrying (${(err as Error).message})`);
+      await wait(delay);
+    }
+  }
 }
 
 /** POST /api/setup/owner. Returns the owner's entityId, or throws SetupError. */
@@ -367,6 +400,9 @@ export async function resetOwnerSetup(deps: Pick<BootstrapDeps, "db" | "newCode"
   return { state: "pending", printed: code };
 }
 
-const unusedProfiles: OwnerProfiles = { upsert: async () => { throw new Error("unused"); } };
+const unusedProfiles: OwnerProfiles = {
+  upsert: async () => { throw new Error("unused"); },
+  recordOwner: async () => { throw new Error("unused"); },
+};
 const unusedDirectory: BootstrapDeps["directory"] = { has: async () => false, exists: async () => false, invalidate: () => {} };
 const unusedCreate = async () => { throw new Error("unused"); };

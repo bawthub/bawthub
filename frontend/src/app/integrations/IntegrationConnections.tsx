@@ -30,7 +30,7 @@ const META: Record<string, { name: string; blurb: string; icon: React.ReactNode 
   email: { name: "Email", blurb: "Bots read, draft and send mail", icon: <Mail className="h-4 w-4 text-rose-200" /> },
   gmail: { name: "Gmail", blurb: "Bots read and send mail · Sign in with Google", icon: <Mail className="h-4 w-4 text-red-200" /> },
   youtube: { name: "YouTube", blurb: "Private uploads, metadata and analytics", icon: <TvMinimalPlay className="h-4 w-4 text-red-300" /> },
-  "home-assistant": { name: "Home Assistant", blurb: "Weather and home state", icon: <House className="h-4 w-4 text-emerald-200" /> },
+  "home-assistant": { name: "Home Assistant", blurb: "Weather, home and speakers", icon: <House className="h-4 w-4 text-emerald-200" /> },
 };
 
 export function integrationMeta(item: IntegrationDescriptor) {
@@ -40,6 +40,8 @@ export function integrationMeta(item: IntegrationDescriptor) {
 export function integrationStatus(item: IntegrationDescriptor): { label: string; dot: string } {
   if (item.id === "nextcloud-talk" && item.connection.connected) return { label: "Account authorized; messaging not verified", dot: "bg-sky-300" };
   if (item.managed_elsewhere) return { label: "Set up elsewhere", dot: "bg-amber-300" };
+  // Saved, not checked: the page itself says whether Home Assistant answers.
+  if (item.id === "home-assistant" && item.connection.connected) return { label: "Configured", dot: "bg-sky-300" };
   if (item.connection.connected) return { label: "Connected", dot: "bg-emerald-400" };
   if (item.configured || item.has_unverified_credentials) return { label: "Needs verification", dot: "bg-amber-300" };
   return { label: "Not set up", dot: "bg-white/20" };

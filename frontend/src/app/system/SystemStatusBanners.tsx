@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useInsertionEffect, useMemo, useRef, useState } from "react";
 import { usePathname } from "@/lib/routing";
 import { currentFreezeStatus, useSystemFreeze } from "@/lib/systemFreezeApi";
 import { freezesShownAt } from "@/lib/systemGate";
@@ -25,7 +25,7 @@ const ROW_TOP = `calc(var(--app-nav-cover, var(--app-nav-height, env(safe-area-i
 /**
  * Top-of-app system status: one full-width row under the menus, in the same
  * place on every page (TASK-3752). It shows running ops jobs, and takes its
- * space (--ops-row-height in globals.css) only while it shows. A live freeze or
+ * space (--ops-strip-offset in globals.css) only while it shows. A live freeze or
  * server restart adds its own rows (TASK-2854, TASK-3250).
  */
 export default function SystemStatusBanners() {
@@ -58,8 +58,8 @@ export default function SystemStatusBanners() {
   const showJobs = opsJobRowsShown(savedShowJobs !== false, moreRoom);
   const rows = useMemo(() => showJobs ? opsStripRows(jobs, outcome) : [], [jobs, outcome, showJobs]);
   const restarts = useMemo(() => restartBannerRows(jobs, heldMessages), [jobs, heldMessages]);
-  // Before paint, so a page never lays out with the row and then without it.
-  useLayoutEffect(() => {
+  // Before the strip measures its room in a layout effect, which reads the row.
+  useInsertionEffect(() => {
     const root = document.documentElement;
     root.toggleAttribute("data-ops-row-off", !showJobs);
     return () => { root.removeAttribute("data-ops-row-off"); };

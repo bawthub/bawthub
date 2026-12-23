@@ -38,6 +38,7 @@ test("actual Models component resumes saved-closed provider once; unrelated togg
   t.mock.method(toolsApi, "getModelAccessPaths", async () => ({ access_paths: access.map(item => ({ ...item })) }));
   t.mock.method(toolsApi, "getModelEndpoints", async () => ({ endpoints: [] }));
   t.mock.method(toolsApi, "getAllBotProfiles", async () => ({ profiles: [] }));
+  t.mock.method(toolsApi, "getRuntimeSettings", async () => ({ settings: [] }));
   t.mock.method(providersApi, "list", async () => accounts.map(a => ({ ...a })));
   const start = t.mock.method(providersApi, "startBrowserLogin", async () => {
     throw new Error("resumption must not start login");

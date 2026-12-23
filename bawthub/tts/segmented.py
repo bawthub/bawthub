@@ -47,6 +47,7 @@ class SegmentedTTS:
         self._has_text = False
         self._closed = False
         self._lock = asyncio.Lock()
+        self._opening: asyncio.Task[BaseTTSProvider] | None = None
         self._opened: list[BaseTTSProvider] = [first]
         # Sessions closed after a failure; playback skips them.
         self._dead: set[int] = set()
@@ -67,12 +68,14 @@ class SegmentedTTS:
                 return
             if self._current is None:
                 try:
-                    session = await self._open_next()
+                    session = await self._open()
                 except Exception:  # noqa: BLE001 - the call goes on without it
                     # This text goes unspoken (it is still in the chat); the
                     # next text tries a fresh session.
                     logger.warning("Opening a TTS segment failed", exc_info=True)
                     return
+                if session is None:
+                    return  # the reply was stopped meanwhile
                 self._opened.append(session)
                 self._current = self._last = session
                 self._has_text = False
@@ -88,6 +91,36 @@ class SegmentedTTS:
                 await self._close(session)
                 return
             self._has_text = True
+
+    async def _open(self) -> BaseTTSProvider | None:
+        """Open the next session; None if the reply was stopped meanwhile.
+
+        TASK-3855: this can wait for a free speech stream, so it is a task of
+        its own that ``__aexit__`` cancels, whoever is sending.
+        """
+
+        async def open_next() -> BaseTTSProvider:
+            return await self._open_next()
+
+        task = self._opening = asyncio.create_task(open_next())
+        try:
+            await asyncio.wait({task})
+        except asyncio.CancelledError:
+            if not task.cancelling():  # a second cancel would cut its cleanup
+                task.cancel()
+            await asyncio.wait({task})
+            if not task.cancelled() and task.exception() is None:
+                await self._close(task.result())
+            raise
+        finally:
+            self._opening = None
+        if task.cancelled():
+            return None
+        session = task.result()
+        if self._closed:
+            await self._close(session)
+            return None
+        return session
 
     async def end_segment(self) -> bool:
         """End the current session so its words play now; True if it did."""
@@ -155,5 +188,7 @@ class SegmentedTTS:
 
     async def __aexit__(self, *exc: Any) -> None:
         self._closed = True
+        if self._opening is not None and not self._opening.cancelling():
+            self._opening.cancel()
         for session in self._opened:
             await self._close(session)

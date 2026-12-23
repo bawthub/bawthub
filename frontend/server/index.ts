@@ -14,7 +14,7 @@ import { createOriginUpgradeHandler, createProxyTrustReader } from "./lib/origin
 import { socketPeer } from "./lib/auth/clientIp";
 import { createSettingsReader } from "./lib/auth/settings";
 import { serve } from "@hono/node-server";
-import { seedStarterAvatars, serveAvatarAsset } from "./lib/avatarAssets";
+import { seedStarterAvatars, seedStarterGestures, serveAvatarAsset } from "./lib/avatarAssets";
 import { privateIdleRoutes } from "./routes/avatar-private-idles";
 import { avatarMotionRoutes } from "./routes/avatar-motion";
 import { avatarClipVoteRoutes } from "./routes/avatar-clip-votes";
@@ -33,7 +33,7 @@ import { prismaClientDriftMessage } from "./lib/prismaClientDrift";
 import { driftGate, liveRoutes } from "./lib/driftGate";
 import { createProcessAuthRuntime } from "./lib/auth/runtime";
 import { manageSignInAt, sessionsEnforced } from "./lib/auth/deployment";
-import { bootOwnerSetup } from "./lib/auth/bootstrap";
+import { bootOwnerSetup, publishOwner } from "./lib/auth/bootstrap";
 import { readInspectionAttestationKey } from "./lib/auth/inspectionAttestation";
 import { createInspectionChatAdmission } from "./lib/auth/inspectionChatAdmission";
 import { observeInspectionTasks } from "./lib/auth/inspectionObservation";
@@ -77,6 +77,7 @@ import { internalInitiativeRoutes } from "./routes/task-initiatives";
 import { internalPushNotificationRoutes } from "./routes/internal-push-notifications";
 import { grafanaAlertHookRoutes, internalNotificationHistoryRoutes } from "./routes/notification-history";
 import { monitorHookRoutes } from "./routes/monitor-hooks";
+import { speakerAudioRoutes } from "./routes/speaker-audio";
 import { githubHookRoutes } from "./routes/github-hooks";
 import { internalMediaReferenceRoutes } from "./routes/internal-media-references";
 import { remainingRoutes } from "./routes/remaining";
@@ -85,6 +86,7 @@ import { internalAvatarBotPresetRoutes } from "./routes/avatar-bot-preset";
 import { internalWebPushRoutes, webPushRoutes } from "./routes/web-push";
 import { slashCommandRoutes } from "./routes/slash-commands";
 import { navigationRoutes } from "./routes/navigation";
+import { preferenceUserGuard } from "./middleware/preferenceUser";
 import { updatesRoutes } from "./routes/updates";
 import { nameServiceRoutes } from "./routes/name-service";
 import { dockerUnraidRoutes } from "./routes/docker-unraid";
@@ -169,6 +171,8 @@ app.use("/api/*", driftGate(prismaDrift));
 app.route("/", grafanaAlertHookRoutes);
 // Heartbeat pings (TASK-1712): per-check token, same placement.
 app.route("/", monitorHookRoutes);
+// Signed announcement audio for home speakers, which can't sign in (TASK-3818).
+app.route("/", speakerAudioRoutes);
 // Failed GitHub Actions jobs wake a coordinator (TASK-2927): HMAC-signed.
 app.route("/", githubHookRoutes());
 
@@ -286,6 +290,7 @@ app.route("/", taskRoutes);
 
 // Runtime-editable features under the frontend-owned /api/preferences prefix.
 // Register specific sub-paths before remainingRoutes' exact /api/preferences route.
+app.use("/api/preferences/*", preferenceUserGuard);
 app.route("/", slashCommandRoutes);
 app.route("/", navigationRoutes);
 // TASK-3335: the homepage "Look at" list.
@@ -387,6 +392,12 @@ try {
 } catch (err) {
   console.error("[avatars] starter avatar seeding failed:", err);
 }
+void seedStarterGestures({
+  count: () => prisma.avatarAnimation.count(),
+  createMany: (args) => prisma.avatarAnimation.createMany(args),
+})
+  .then((added) => { if (added) console.log(`[avatars] added ${added} starter gestures`); })
+  .catch((err) => console.error("[avatars] starter gesture seeding failed:", err));
 
 const publicServer = serve(
   {
@@ -468,7 +479,8 @@ serve(
 );
 
 if (sessionsOn) {
-  bootOwnerSetup(bootstrapDeps(authRuntime, prisma)).catch((err) => {
+  const deps = bootstrapDeps(authRuntime, prisma);
+  bootOwnerSetup(deps).then(() => publishOwner(deps)).catch((err) => {
     console.error("[auth] owner setup check failed:", err);
   });
 }

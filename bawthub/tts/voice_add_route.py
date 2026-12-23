@@ -25,6 +25,7 @@ from bawthub.tts.utterance import (
     select_voice_template,
     stream_engine_voice,
 )
+from bawthub.tts.voice_speed import saved_voice_config
 
 router = APIRouter()
 MAX_AUDITION_CHARS = 400
@@ -58,6 +59,8 @@ async def audition(body: AuditionRequest) -> Response:
 class PreviewRequest(BaseModel):
     # A voice as the pickers list it (the same id a bot's voice setting holds).
     voice: str = Field(min_length=1, max_length=512)
+    # The Voices page's preview line; omitted, the fixed line below.
+    text: str | None = Field(default=None, max_length=MAX_AUDITION_CHARS)
 
 
 # TASK-2616: every voice picker can play this fixed line in a listed voice.
@@ -68,7 +71,7 @@ preview_cache: OrderedDict[str, bytes] = OrderedDict()
 
 @router.post("/v1/tts/voice-sample")
 async def voice_sample(body: PreviewRequest) -> Response:
-    """The fixed sample in a listed voice, rendered by that voice's own provider.
+    """A listed voice speaking the given line, or the fixed one, rendered by that voice's own provider.
 
     No stand-in and no fallback: a voice whose provider is down fails rather
     than previewing another voice. Rendered clips are kept (bounded) so
@@ -81,13 +84,17 @@ async def voice_sample(body: PreviewRequest) -> Response:
         template, engine_voice = await select_voice_template(voice, strict=True)
     except VoiceUnavailableError as exc:
         raise HTTPException(503, exc.detail) from exc
+    text = (body.text or "").strip() or PREVIEW_TEXT
     # Keyed by what actually speaks, so a voice re-pointed elsewhere re-renders.
-    key = f"{template.provider_name}\n{engine_voice}"
+    # A Moshi voice's saved speed or mix changes how the same path sounds.
+    key = f"{template.provider_name}\n{engine_voice}\n{text}"
+    if template.provider_name == "moshi":
+        key += f"\n{saved_voice_config(engine_voice)}"
     cached = preview_cache.get(key)
     if cached is not None:
         preview_cache.move_to_end(key)
         return Response(cached, media_type="audio/wav")
-    wav = await buffered_wav(stream_engine_voice(template, engine_voice, PREVIEW_TEXT))
+    wav = await buffered_wav(stream_engine_voice(template, engine_voice, text))
     preview_cache[key] = wav
     while len(preview_cache) > PREVIEW_CACHE_SIZE:
         preview_cache.popitem(last=False)

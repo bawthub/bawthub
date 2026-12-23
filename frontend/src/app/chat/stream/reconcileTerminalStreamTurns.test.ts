@@ -58,3 +58,20 @@ test("recovery respects the originating stream's session when another thread is 
   assert.equal(state.turnCompletions[`${bot}:offscreen`]?.status, "completed");
   __resetCurrentDisplayedThreadForTests();
 });
+
+test("a recovered failure carries its saved explanation, unless the log cut it short", () => {
+  const texts: unknown[] = [];
+  const listen = (event: Event) => texts.push((event as CustomEvent).detail.response_text);
+  window.addEventListener("app:turn-complete", listen);
+  const failed = (id: string, truncated: boolean) => {
+    useChatStore.setState({ bots: {}, activeTurnsByBot: {}, turnCompletions: {} });
+    reconcileTerminalStreamTurns(bot, "operator", new Map([["user", null]]), [
+      { id, status: "error", ended_at: "2026-09-28T23:08:25Z", trigger_message_id: "user",
+        response_preview: "Model not answering", response_preview_truncated: truncated },
+    ]);
+  };
+  failed("whole", false);
+  failed("cut", true);
+  window.removeEventListener("app:turn-complete", listen);
+  assert.deepEqual(texts, ["Model not answering", undefined]);
+});

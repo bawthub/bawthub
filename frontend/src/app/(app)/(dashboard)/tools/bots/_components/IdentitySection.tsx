@@ -1,4 +1,4 @@
-import { type Dispatch, type SetStateAction, useEffect, useState } from "react";
+import { type Dispatch, type SetStateAction, useEffect, useId, useState } from "react";
 import dynamic from "@/lib/lazyImport";
 import { BotAvatar } from "@/app/chat/BotAvatar";
 import { getPalette } from "@/lib/botColorUtils";
@@ -18,12 +18,15 @@ export function IdentitySection({
   setForm,
   colorMap,
   colorSelectOptions,
+  nameIssue,
 }: {
   form: BotEditorForm;
   setForm: Dispatch<SetStateAction<BotEditorForm | null>>;
   colorMap: ReturnType<typeof useBotColors>;
   colorSelectOptions: SelectOption[];
+  nameIssue?: string;
 }) {
+  const nameId = useId();
   const [showEmojiPicker, setShowEmojiPicker] = useState(false);
   // Lazy-load the Twitter emoji-mart data only when the picker first opens.
   // Eager static import inflated dev-mode memory by ~150 MB and slowed every
@@ -44,6 +47,9 @@ export function IdentitySection({
     <div className="rounded-lg border border-white/10 bg-black/20 p-2 space-y-1.5">
       <p className="text-caption uppercase tracking-[0.14em] text-white/35">Identity</p>
       {/* Avatar + Name + Color all in one row */}
+      <label htmlFor={nameId} className="block text-caption text-white/70">
+        Name <span aria-hidden="true">*</span>
+      </label>
       <div className="flex items-center gap-1.5">
         <BotAvatar
           size="sm"
@@ -57,9 +63,13 @@ export function IdentitySection({
           className="selection-focus-yellow w-14 shrink-0 px-1.5 py-1 rounded-md bg-white/5 border border-white/10 text-caption text-white placeholder:text-white/30 focus:outline-none"
         />
         <input
+          id={nameId}
+          autoFocus
+          required
+          aria-describedby={nameIssue ? `${nameId}-issue` : undefined}
           value={form.name}
           onChange={(event) => setForm({ ...form, name: event.target.value })}
-          placeholder="Name"
+          placeholder="Garden Helper"
           className="selection-focus-yellow flex-1 min-w-0 px-2 py-1 rounded-md bg-white/5 border border-white/10 text-caption text-white placeholder:text-white/35 focus:outline-none"
         />
         <Select
@@ -81,6 +91,7 @@ export function IdentitySection({
           🙂
         </button>
       </div>
+      {nameIssue && <p id={`${nameId}-issue`} className="text-caption text-amber-200">{nameIssue}</p>}
       {showEmojiPicker && (
         <div>
           {emojiData?.set === "twitter" ? (

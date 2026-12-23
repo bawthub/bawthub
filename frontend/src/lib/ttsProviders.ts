@@ -21,6 +21,22 @@ export function providerLabel(provider: string): string {
   return PROVIDER_LABELS.get(provider) ?? provider.charAt(0).toUpperCase() + provider.slice(1);
 }
 
+/** Where a default voice is spoken, in plain words (TASK-3564). */
+export function engineLabel(provider: string): string {
+  if (provider === "moshi") return "Moshi, on your graphics card";
+  if (provider === "pocket") return "Pocket, on your processor";
+  return providerLabel(provider);
+}
+
+/**
+ * A saved voice id the voice list doesn't have (TASK-3827). It may still speak
+ * (older ids do), so it isn't called unavailable and no engine is guessed.
+ * An empty list means it hasn't loaded or couldn't be read: nothing to claim.
+ */
+export function savedVoiceLabel(id: string, voices: readonly unknown[]): string {
+  return `Saved voice · ${id}${voices.length ? " (not listed)" : ""}`;
+}
+
 /** The one provider order: playground chips, its optgroups and the bot editor agree. */
 export function compareProviders(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;

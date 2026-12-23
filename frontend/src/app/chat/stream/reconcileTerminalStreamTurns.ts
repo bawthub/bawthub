@@ -11,6 +11,8 @@ interface StreamTurnRecord {
   assistant_message_id?: string | null;
   session_id?: string | null;
   model?: string | null;
+  response_preview?: string | null;
+  response_preview_truncated?: boolean;
   token_usage?: TokenUsage | null;
   changed_files?: ChangedFilesSummary | null;
 }
@@ -38,6 +40,10 @@ export function reconcileTerminalStreamTurns(
       session_id: streamSessions.get(turn.trigger_message_id) ?? turn.session_id,
       status,
       ts: turn.ended_at ? Date.parse(turn.ended_at) / 1000 : Date.now() / 1000,
+      // A failed turn's saved text explains the failure; without it the page
+      // falls back to a generic note.
+      ...(status !== "completed" && turn.response_preview && !turn.response_preview_truncated
+        ? { response_text: turn.response_preview } : {}),
       ...(turn.model ? { model: turn.model } : {}),
       ...(turn.token_usage ? { token_usage: turn.token_usage } : {}),
       ...(turn.changed_files ? { changed_files: turn.changed_files } : {}),

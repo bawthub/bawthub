@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { isBackgroundRequest } from "@/lib/backgroundRequest";
 import { auditionKey, fetchAudition } from "./audition";
 
 test("personal WAV audition sends the selected bytes to Pocket preview, not registration", async () => {
@@ -21,15 +22,20 @@ test("personal WAV audition sends the selected bytes to Pocket preview, not regi
   assert.notEqual(auditionKey(source), auditionKey({ kind: "pocket-file", file: new File(["different"], "owned.wav") }));
 });
 
-test("a listed voice previews through the fixed-line endpoint by its picker id", async () => {
+test("a listed voice previews by its picker id, speaking the line when there is one", async () => {
   const source = { kind: "listed" as const, voice: "azure:en-US-AndrewNeural" };
+  const sent: unknown[] = [];
   const fakeFetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     assert.equal(String(input), "https://backend/v1/tts/voice-sample");
+    assert.equal(isBackgroundRequest(input, init), true, "the row shows a failure, not the app-wide notice");
+    assert.equal(new Headers(init?.headers).get("Content-Type"), "application/json");
     assert.equal(init?.method, "POST");
-    assert.deepEqual(JSON.parse(String(init?.body)), { voice: "azure:en-US-AndrewNeural" });
+    sent.push(JSON.parse(String(init?.body)));
     return new Response(new Blob(["WAV"]), { status: 200 });
   };
-  const audio = await fetchAudition("https://backend", source, "ignored", undefined, fakeFetch as typeof fetch);
+  const audio = await fetchAudition("https://backend", source, "My line.", undefined, fakeFetch as typeof fetch);
+  await fetchAudition("https://backend", source, "", undefined, fakeFetch as typeof fetch);
+  assert.deepEqual(sent, [{ voice: source.voice, text: "My line." }, { voice: source.voice }]);
   assert.equal(await audio.text(), "WAV");
   assert.equal(auditionKey(source), "listed:azure:en-US-AndrewNeural");
 });

@@ -2973,6 +2973,7 @@ print("LLM_BAWT_HOST_GUARD", GuardPolicy.from_env().mode)
     # doesn't know, unless PROBE_ALLOW_PORTS lists it. Under a manifest
     # opt-out the matching finding only warns.
     exposure_failures=0
+    probe_lan="" probe_loopback=""  # set per port by exposure_probe
     probe_body="$HOUSES_SCRATCH/exposure-probe-body"  # removed with the scratch dir on exit
     probe_finding() { # $1=opted-out(0|1) $2=message
       if [[ "$1" == "1" ]]; then
@@ -2985,9 +2986,15 @@ print("LLM_BAWT_HOST_GUARD", GuardPolicy.from_env().mode)
     # $1=opt-out $2=label $3=expected status regex $4=body marker (ERE, may be
     # empty) $5=URL, then extra curl arguments.
     probe_refusal() {
-      local optout="$1" label="$2" want="$3" marker="$4" url="$5" code
+      local optout="$1" label="$2" want="$3" marker="$4" url="$5" code rc=0
       shift 5
-      code="$(curl -s --max-time 5 -o "$probe_body" -w '%{http_code}' "$@" "$url" 2>/dev/null)" || true
+      code="$(curl -s --max-time 5 -o "$probe_body" -w '%{http_code}' "$@" "$url" 2>/dev/null)" || rc=$?
+      # Refused or reset before any reply (7, 35, 56), never a timeout: repeat
+      # this same request on loopback where exposure_probe allows it.
+      if [[ -n "$probe_loopback" && "$code" == "000" && "$rc" =~ ^(7|35|56)$ ]]; then
+        label+=" on 127.0.0.1"
+        code="$(curl -s --max-time 5 -o "$probe_body" -w '%{http_code}' "$@" "${url/"$probe_lan"/"$probe_loopback"}" 2>/dev/null)" || true
+      fi
       [[ "$code" =~ ^($want)$ ]] && { [[ -z "$marker" ]] || grep -Eq "$marker" "$probe_body"; } && return 0
       probe_finding "$optout" "$label answered ${code:-nothing} without credentials"
     }
@@ -3038,6 +3045,13 @@ print("LLM_BAWT_HOST_GUARD", GuardPolicy.from_env().mode)
           # The built-in HTTPS proxy forwards every host to the frontend: same
           # refusals over TLS (-k: the probe addresses are not the cert name).
           if [[ "$svc" == https-edge ]]; then base="https://$addr:$port"; tls=(-k); else tls=(); fi
+          # WSL can reset a computer's connections to its own LAN address while
+          # other computers get through. A port published on every IPv4 address
+          # is the same listener on 127.0.0.1, so a reset check may repeat there.
+          probe_lan="$base" probe_loopback=""
+          if [[ "$bind" == "0.0.0.0" && "$addr" != \[* ]] && uname -r | grep -qi microsoft; then
+            probe_loopback="${base%%:*}://127.0.0.1:$port"
+          fi
           hosts=("$addr:$port" "localhost:$port" "$svc")
           [[ -z "${BAWTHUB_AUTH_URL:-}" ]] || \
             hosts+=("$(sed -E 's#^https?://(\[[^]]*\]|[^:/]*).*$#\1#' <<<"$BAWTHUB_AUTH_URL")")

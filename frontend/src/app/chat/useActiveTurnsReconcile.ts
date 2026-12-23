@@ -121,6 +121,7 @@ interface UpstreamTurnLog {
     text: string;
     model?: string | null;
     context_tokens?: number | null;
+    self_hosted?: boolean | null;
     compactions?: TurnCompaction[] | null;
   } | null;
 }
@@ -277,6 +278,7 @@ export async function hydrateActiveTurnsForDisplayedThreads(): Promise<void> {
         since: phase.since,
         text: phase.text,
         model: phase.model,
+        self_hosted: phase.self_hosted,
         ts: phase.since,
       });
     }

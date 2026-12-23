@@ -17,7 +17,7 @@ test("TASK-1889: saved draft survives navigation without crossing users", () => 
   assert.equal(loadBotDraft(storage, "user-one").form.history_scope, "none");
   assert.equal(loadBotDraft(storage, "user-two").form.name, "");
   clearBotDraft(storage, "user-one");
-  assert.equal(loadBotDraft(storage, "user-one").slug, "");
+  assert.equal(loadBotDraft(storage, "user-one").slug, null);
 });
 
 test("TASK-1889: corrupt stored draft cannot crash editor or import unexpected profile fields", () => {
@@ -49,7 +49,7 @@ test("TASK-1889: a committed create clears the submitting user's matching draft 
   saveBotDraft(storage, "user-b", other);
   // Success settles while B is selected: use captured owner A, not current B.
   assert.equal(clearSubmittedBotDraft(storage, "user-a", submitted), true);
-  assert.equal(loadBotDraft(storage, "user-a").slug, "");
+  assert.equal(loadBotDraft(storage, "user-a").slug, null);
   assert.deepEqual(loadBotDraft(storage, "user-b"), other);
 });
 
@@ -73,4 +73,16 @@ test("TASK-1889: matching draft cleanup ignores field ordering and tolerates una
   saveBotDraft(storage, "user-a", reordered);
   assert.equal(clearSubmittedBotDraft(storage, "user-a", submitted), true);
   assert.equal(clearSubmittedBotDraft({ getItem: () => { throw new Error("Denied"); }, removeItem: () => { assert.fail("must not clear unreadable storage"); } }, "user-a", submitted), false);
+});
+
+test("TASK-3849: a resumed draft remembers whether its ID was typed or follows the name", () => {
+  const storage = memoryStorage();
+  const form = { ...blankBotDraft(), name: "Garden" };
+  for (const slug of ["garden", null]) {
+    saveBotDraft(storage, "user-a", { slug, form });
+    assert.deepEqual(loadBotDraft(storage, "user-a"), { slug, form });
+  }
+  // Drafts saved before the ID could follow the name used "" for an untouched one.
+  saveBotDraft(storage, "user-a", { slug: "", form });
+  assert.equal(loadBotDraft(storage, "user-a").slug, null);
 });

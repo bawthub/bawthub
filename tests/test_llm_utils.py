@@ -1,9 +1,11 @@
 import asyncio
+import gc
 import json
 from typing import Any
 
 import httpx
 import pytest
+import pytest_asyncio
 from openai import AsyncOpenAI
 
 from bawthub.llm import llm_utils
@@ -995,6 +997,97 @@ async def _collect(llm: StatelessLLMStream) -> list[str]:
     ]
 
 
+class _FailsWhenClosed(httpx.AsyncByteStream):
+    """One line, then a quiet connection whose open read fails on close."""
+
+    def __init__(self):
+        self.reading = asyncio.Event()
+        self.closed = asyncio.Event()
+
+    async def __aiter__(self):
+        yield b"first\n"
+        self.reading.set()
+        await self.closed.wait()
+        raise httpx.ReadError("")
+
+    async def aclose(self):
+        self.closed.set()
+
+
+@pytest_asyncio.fixture
+async def loop_errors():
+    """What asyncio would log, such as "Task exception was never retrieved"."""
+    errors: list[dict] = []
+    loop = asyncio.get_running_loop()
+    loop.set_exception_handler(lambda _loop, context: errors.append(context))
+    yield errors
+    loop.set_exception_handler(None)
+
+
+async def _settle() -> None:
+    for _ in range(5):
+        await asyncio.sleep(0)
+    gc.collect()
+    await asyncio.sleep(0)
+
+
+@pytest.mark.asyncio
+async def test_interrupting_a_queued_reply_collects_its_open_read(
+    loop_errors: list[dict],
+):
+    """TASK-3822: the caller talks over a queued turn while its stream is quiet."""
+    stream = _FailsWhenClosed()
+    llm = StatelessLLMStream(AsyncOpenAI(api_key="test", base_url="http://test/v1"))
+    asker = asyncio.create_task(asyncio.Event().wait())
+    lines: list = []
+
+    async def consume():
+        async with httpx.AsyncClient(
+            transport=httpx.MockTransport(lambda _: httpx.Response(200, stream=stream))
+        ) as http:
+            async with http.stream("GET", "http://test/") as resp:
+                watched = llm._watched_lines(  # pyright: ignore[reportPrivateUsage]
+                    resp, {"task": asker}
+                )
+                async for line in watched:
+                    lines.append(line)
+
+    task = asyncio.create_task(consume())
+    await stream.reading.wait()
+    await asyncio.sleep(0)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    asker.cancel()
+    del task
+    await _settle()
+    assert lines == ["first"]
+    assert loop_errors == []
+
+
+@pytest.mark.asyncio
+async def test_rechunk_collects_a_read_that_failed_as_it_was_stopped(
+    loop_errors: list[dict],
+):
+    async def stream():
+        yield "Done. "
+        raise httpx.ReadError("")
+
+    marked = llm_utils._idle_marked(  # pyright: ignore[reportPrivateUsage]
+        stream(), 0.05
+    )
+    assert await anext(marked) == "Done. "
+    waiting = asyncio.ensure_future(anext(marked))
+    await asyncio.sleep(0)
+    await asyncio.sleep(0)  # the read has failed; the reader hasn't seen it yet
+    waiting.cancel()
+    with pytest.raises((asyncio.CancelledError, httpx.ReadError)):
+        await waiting
+    del waiting
+    await _settle()
+    assert loop_errors == []
+
+
 @pytest.mark.asyncio
 async def test_rechunk_releases_finished_sentence_when_stream_stalls():
     """TASK-3528: a tool-call pause must not strand the sentence's last word."""
@@ -1040,3 +1133,23 @@ async def test_rechunk_holds_unfinished_word_when_stream_stalls():
     release.set()
     await task
     assert out == ["half", " a", " word", " done"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("size", [1, 3, 1000])
+async def test_list_items_are_spoken_as_separate_sentences(size: int):
+    """TASK-3833: no bullet is read out, and each item ends with a pause."""
+    text = (
+        "Voices:\n\n- Al\n- Is it Vex?\n  * Nova  \n1. first\n2) second\n\n"
+        "10 people - not a list\nend\n- last one"
+    )
+
+    async def deltas():
+        for i in range(0, len(text), size):
+            yield text[i : i + size]
+
+    spoken = "".join([w async for w in rechunk_to_words(deltas())])
+    assert spoken == (
+        "Voices: Al. Is it Vex? Nova. first. second. "
+        "10 people - not a list end last one"
+    )

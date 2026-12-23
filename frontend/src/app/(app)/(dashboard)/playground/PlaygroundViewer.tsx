@@ -3,7 +3,8 @@
 /**
  * Full-screen viewer (TASK-2190; mailbox model TASK-2195). The click that
  * mounted this opened the artifact and marked it read. Closing keeps it.
- * The header offers Mark unread, Archive and Delete (to Trash, with Undo).
+ * A one-row toolbar (ViewerToolbar) holds the actions; the title, description
+ * and sender sit below it (design TASK-3802).
  * Each kind gets its own viewer; HTML runs in a sandboxed frame with no
  * same-origin access to the app.
  *
@@ -14,21 +15,24 @@
  * "Updated".
  */
 import { createPortal } from "react-dom";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Archive, Check, ChevronDown, Download, History, Inbox, Loader2, MailOpen, Maximize2, Minimize2, Trash2, X, ZoomOut } from "lucide-react";
+import { Check, ChevronDown, Download, History, Loader2, ThumbsUp } from "lucide-react";
 import { RichMarkdown } from "@/lib/MarkdownRenderer";
 import { useBots } from "@/lib/useBots";
+import { useBotIcon } from "@/app/chat/useBotIcon";
 import { fillsViewer, usePinchZoom } from "./usePinchZoom";
 import {
   MEDIA_MESSAGE, MEDIA_REQUEST, SCROLL_MESSAGE, fetchArtifactText, fetchUploadBlob, folderOf, formatSize, formatWhen, getArtifact,
   isTextKind, kindLabel, listVersions, modifiedAgo, revisionOf, revisionSrc, versionChoices, versionSrc, withMediaBridge,
   withScrollBridge, type FrameScroll, type OpenedArtifact, type PlaygroundArtifact, type VersionChoice,
 } from "./api";
+import { approvalOf, useApprovals } from "./approveArtifact";
+import { useFocusTrap } from "@/app/diffs/useFocusTrap";
 import { useMailbox } from "./mailbox";
 import { usePlaygroundLive } from "./usePlaygroundLive";
 import { useAppStyledHtml } from "./useAppStyledHtml";
-import { ArtifactReplyButtons } from "./ArtifactReplyButtons";
+import { TOOL_SHAPE, ViewerToolbar } from "./ViewerToolbar";
 import { TaskLink } from "@/app/tasks/TaskLink";
 
 type Props = {
@@ -81,10 +85,15 @@ export function PlaygroundViewer({ opened, senderName, onClosed, anchor = routeP
     void act(artifact, action);
     onClosed();
   };
-  // Every header action shows a word under its icon (TASK-3610): hover alone doesn't explain it.
-  // On a phone each is as wide as its word plus an even share of what's left, so all of them fit at 390.
-  const tool = "flex h-12 min-w-11 max-sm:min-w-6 max-sm:grow shrink-0 flex-col items-center justify-center gap-0.5 rounded-lg border border-white/10 px-1.5 max-sm:px-0 text-white/80 hover:bg-white/10";
-  const label = "text-caption leading-none whitespace-nowrap";
+  // One overlay of the viewer's own at a time; Escape closes it before the viewer.
+  const [overlay, setOverlay] = useState<"more" | "note" | null>(null);
+  const setMoreOpen = useCallback((open: boolean) => setOverlay(open ? "more" : null), []);
+  const readAll = useRef<HTMLButtonElement>(null);
+  const closeNote = useCallback(() => {
+    setOverlay(null);
+    readAll.current?.focus({ preventScroll: true });
+  }, []);
+  const botIcon = useBotIcon();
   // Pinch zoom (TASK-3106): documents, text and images zoom inside the viewer;
   // web pages, PDFs and media keep their own handling.
   const zoomable = artifact.kind === "markdown" || artifact.kind === "text" || artifact.kind === "image";
@@ -96,7 +105,9 @@ export function PlaygroundViewer({ opened, senderName, onClosed, anchor = routeP
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         event.preventDefault();
-        if (full) setFull(false);
+        if (overlay === "note") closeNote();
+        else if (overlay) setOverlay(null);
+        else if (full) setFull(false);
         else onClosed();
       }
     };
@@ -107,7 +118,7 @@ export function PlaygroundViewer({ opened, senderName, onClosed, anchor = routeP
       window.removeEventListener("keydown", onKey);
       document.body.style.overflow = overflow;
     };
-  }, [onClosed, full]);
+  }, [onClosed, full, overlay, closeNote]);
 
   return createPortal(
     <div
@@ -125,66 +136,45 @@ export function PlaygroundViewer({ opened, senderName, onClosed, anchor = routeP
         paddingBottom: "env(safe-area-inset-bottom)",
       }}
     >
-      <header className="@container flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-white/10 px-3 py-2">
-        {/* Phone width: the tools wrap onto their own line so the title stays readable. */}
-        <div className="min-w-[min(100%,14rem)] flex-1">
-          <div className="flex min-w-0 items-center gap-2">
-            {artifact.task_id && (
-              <TaskLink taskRef={artifact.task_id} aria-label={`Open card ${artifact.task_id}`} title={`Open card ${artifact.task_id}`} className="shrink-0" />
-            )}
-            <span className="truncate text-body font-semibold text-white">{artifact.title}</span>
-            {updated && (
-              <span key={revision} role="status" data-testid="playground-updated"
-                className="playground-updated shrink-0 rounded-full border border-emerald-300/40 bg-emerald-400/15 px-2 text-caption text-emerald-100">
-                Updated
-              </span>
-            )}
-          </div>
-          <div className="truncate text-caption text-white/55">
-            {senderName} · {kindLabel(artifact.kind)} · {formatSize(artifact.size_bytes)}
-            {revision > 1 && !older ? ` · v${revision}` : ""}
-            {artifact.updated_at ? ` · ${modifiedAgo(artifact)}` : ""}
-          </div>
-          {older && (
-            <div data-testid="playground-older" className="truncate text-caption text-amber-200/90">
-              Showing v{older.revision} of {revision} (an earlier version)
-            </div>
-          )}
-          {artifact.note && <ViewerNote note={artifact.note} />}
-        </div>
-        <div className="flex min-w-0 flex-wrap items-center gap-2 max-sm:grow max-sm:justify-between max-sm:gap-0.5">
-        {revision > 1 && (
-          <VersionPicker artifact={artifact} viewing={older?.revision ?? revision}
+      <ViewerToolbar
+        // Replies and approvals name the version on screen, which may be an earlier one.
+        artifact={older ? { ...artifact, revision: older.revision } : artifact}
+        version={revision > 1 ? (width) => (
+          <VersionPicker artifact={artifact} viewing={older?.revision ?? revision} width={width}
             onPick={(choice) => setPicked(choice.latest ? null : choice)} />
-        )}
-        {zoom > 1 && (
-          <button type="button" onClick={resetZoom} aria-label="Fit to screen" title="Fit to screen" className={tool}>
-            <ZoomOut className="h-5 w-5" aria-hidden /><span className={label} aria-hidden>Fit</span>
-          </button>
-        )}
-        {/* Replies and approvals name the version on screen, which may be an earlier one. */}
-        <ArtifactReplyButtons artifact={older ? { ...artifact, revision: older.revision } : artifact} variant="icons" buttonClassName={tool} iconClassName="h-5 w-5" labelClassName={label} onNavigate={onClosed} />
-        <button type="button" onClick={() => setFull((on) => !on)} aria-pressed={full}
-          data-testid="playground-fullscreen"
-          aria-label={full ? "Exit full screen" : "Full screen"} title={full ? "Exit full screen (Esc)" : "Full screen"} className={tool}>
-          {full ? <Minimize2 className="h-5 w-5" aria-hidden /> : <Maximize2 className="h-5 w-5" aria-hidden />}
-          <span className={label} aria-hidden>{full ? "Exit" : "Full"}</span>
-        </button>
-        <button type="button" onClick={() => run("unread")} aria-label="Mark unread" title="Mark unread" className={tool}>
-          <MailOpen className="h-5 w-5" aria-hidden /><span className={label} aria-hidden>Unread</span>
-        </button>
-        <button type="button" onClick={() => run(archived ? "unarchive" : "archive")}
-          aria-label={archived ? "Move to Inbox" : "Archive"} title={archived ? "Move to Inbox" : "Archive"} className={tool}>
-          {archived ? <Inbox className="h-5 w-5" aria-hidden /> : <Archive className="h-5 w-5" aria-hidden />}
-          <span className={label} aria-hidden>{archived ? "Inbox" : "Archive"}</span>
-        </button>
-        <button type="button" onClick={() => run("trash")} aria-label="Delete" title="Delete (moves to Trash)" className={tool}>
-          <Trash2 className="h-5 w-5" aria-hidden /><span className={label} aria-hidden>Delete</span>
-        </button>
-        <button type="button" onClick={onClosed} aria-label="Close" title="Close" className={tool}>
-          <X className="h-5 w-5" aria-hidden /><span className={label} aria-hidden>Close</span>
-        </button>
+        ) : null}
+        zoomed={zoom > 1} full={full} archived={archived}
+        moreOpen={overlay === "more"} setMoreOpen={setMoreOpen}
+        onFit={resetZoom} onFull={() => setFull((on) => !on)} onAct={run} onClose={onClosed}
+      />
+      <header className="@container max-h-[42%] shrink-0 overflow-y-auto border-b border-white/10 px-3 py-2">
+        <div className="flex min-w-0 items-start gap-2">
+          {artifact.task_id && (
+            <TaskLink taskRef={artifact.task_id} aria-label={`Open card ${artifact.task_id}`} title={`Open card ${artifact.task_id}`} className="mt-0.5 shrink-0" />
+          )}
+          <h2 className="min-w-0 text-reading font-semibold leading-snug text-white [overflow-wrap:anywhere] @md:text-title">{artifact.title}</h2>
+          {updated && !older && (
+            <span key={revision} role="status" data-testid="playground-updated"
+              className="playground-updated mt-0.5 shrink-0 rounded-full border border-emerald-300/40 bg-emerald-400/15 px-2 text-caption text-emerald-100">
+              Updated
+            </span>
+          )}
         </div>
+        {artifact.note && <ViewerNote note={artifact.note} readAll={readAll} onReadAll={() => setOverlay("note")} />}
+        <div className="mt-1 flex flex-wrap items-center gap-x-1.5 text-caption text-white/60">
+          {botIcon(artifact.sender_bot_id)}
+          <span className="font-medium text-white/80">{senderName}</span>
+          <span>
+            · {older ? formatWhen(older.at) : modifiedAgo(artifact)}
+            {revision > 1 ? ` · v${older?.revision ?? revision}` : ""} · {kindLabel(older?.kind ?? artifact.kind)}
+            {older ? "" : ` · ${formatSize(artifact.size_bytes)}`}
+          </span>
+        </div>
+        {older && (
+          <div data-testid="playground-older" className="mt-1 text-label text-amber-200">
+            Showing v{older.revision} of {revision} (an earlier version)
+          </div>
+        )}
       </header>
       <div ref={scroller} data-testid="playground-scroller" className="relative min-h-0 flex-1 overflow-auto"
         style={zoomable ? { touchAction: "pan-x pan-y" } : undefined}>
@@ -195,6 +185,7 @@ export function PlaygroundViewer({ opened, senderName, onClosed, anchor = routeP
             : <ArtifactBody kind={artifact.kind} src={src} revision={revision} title={artifact.title} filename={artifact.filename} />}
         </div>
       </div>
+      {overlay === "note" && artifact.note && <NoteSheet note={artifact.note} onClose={closeNote} />}
     </div>,
     document.body,
   );
@@ -205,9 +196,10 @@ export function PlaygroundViewer({ opened, senderName, onClosed, anchor = routeP
  * then each earlier one with when and by whom. Read-only: picking one shows
  * it in the viewer. The list loads when the reader opens the menu.
  */
-function VersionPicker({ artifact, viewing, onPick }: {
+function VersionPicker({ artifact, viewing, width, onPick }: {
   artifact: PlaygroundArtifact;
   viewing: number;
+  width: number;
   onPick: (choice: VersionChoice) => void;
 }) {
   const revision = revisionOf(artifact);
@@ -218,16 +210,7 @@ function VersionPicker({ artifact, viewing, onPick }: {
   const setOpen = (next: boolean | ((was: boolean) => boolean)) =>
     setOpenAt((at) => ((typeof next === "function" ? next(at === revision) : next) ? revision : null));
   const box = useRef<HTMLDivElement>(null);
-  const menu = useRef<HTMLDivElement>(null);
-  // The menu hangs right-aligned under the button; on a narrow screen the
-  // button sits mid-bar, so nudge the menu right until it fits on screen.
-  const [nudge, setNudge] = useState(0);
-  useLayoutEffect(() => {
-    if (!open || !menu.current || !box.current) return;
-    const right = box.current.getBoundingClientRect().right;
-    const overflow = 12 - (right - menu.current.offsetWidth);
-    setNudge(overflow > 0 ? overflow : 0);
-  }, [open]);
+  const approvals = useApprovals((s) => s.steps);
   const { bots } = useBots();
   const nameOf = (slug: string) => bots.find((bot) => bot.slug === slug)?.name ?? slug;
   const versions = useQuery({
@@ -256,17 +239,17 @@ function VersionPicker({ artifact, viewing, onPick }: {
       <button type="button" onClick={() => setOpen((v) => !v)} aria-haspopup="menu" aria-expanded={open}
         aria-label={`Version history, showing v${viewing} of ${revision}`} title="Version history"
         data-testid="playground-versions"
-        className={`flex h-12 shrink-0 flex-col items-center justify-center gap-0.5 rounded-lg border px-2 max-sm:px-1 hover:bg-white/10 ${
+        style={{ width }}
+        className={`${TOOL_SHAPE} hover:bg-white/10 ${
           behind ? "border-amber-300/40 text-amber-100" : "border-white/10 text-white/80"}`}>
-        <span className="flex items-center gap-1 text-caption leading-none">
-          <History className="h-4 w-4 @max-[616px]:hidden" aria-hidden />v{viewing}<ChevronDown className="h-3.5 w-3.5" aria-hidden />
+        <span className="flex h-5 items-center gap-0.5 text-caption leading-none tabular-nums">
+          <History className="h-[15px] w-[15px]" aria-hidden />v{viewing}<ChevronDown className="h-3 w-3" aria-hidden />
         </span>
         <span className="text-caption leading-none" aria-hidden>Version</span>
       </button>
       {open && (
-        <div ref={menu} role="menu" aria-label="Versions" data-testid="playground-version-menu"
-          style={nudge ? { right: -nudge } : undefined}
-          className="absolute right-0 top-full z-10 mt-1 max-h-[60vh] w-64 max-w-[calc(100vw-1.5rem)] overflow-auto rounded-lg border border-white/10 bg-slate-900 py-1 shadow-xl">
+        <div role="menu" aria-label="Versions" data-testid="playground-version-menu"
+          className="absolute left-0 top-full z-10 mt-1 max-h-[60vh] w-64 max-w-[calc(100vw-1.5rem)] overflow-auto rounded-lg border border-white/10 bg-slate-900 py-1 shadow-xl">
           {choices.map((choice) => (
             <button key={choice.revision} type="button" role="menuitemradio" aria-checked={choice.revision === viewing}
               onClick={() => { onPick(choice); setOpen(false); }}
@@ -281,6 +264,9 @@ function VersionPicker({ artifact, viewing, onPick }: {
                 </span>
                 <span className="block truncate text-caption text-white/55">{formatWhen(choice.at)} · {nameOf(choice.bot)}</span>
               </span>
+              {approvalOf({ ...artifact, revision: choice.revision }, approvals) === "approved" && (
+                <ThumbsUp role="img" aria-label="Approved" aria-hidden={false} className="h-4 w-4 shrink-0 fill-current text-emerald-300" />
+              )}
             </button>
           ))}
           {versions.isLoading && (
@@ -501,10 +487,9 @@ function HtmlFrame({ html, title }: { html: string; title: string }) {
   return <iframe ref={frame} srcDoc={framed.doc} sandbox="allow-scripts" title={title} className="h-full w-full border-0 bg-white" />;
 }
 
-/** The item's description in full: clamped to three lines with a toggle when longer, never cut off. */
-function ViewerNote({ note }: { note: string }) {
-  const text = useRef<HTMLDivElement>(null);
-  const [open, setOpen] = useState(false);
+/** The description: up to three lines, then Read all opens the rest over the viewer. */
+function ViewerNote({ note, readAll, onReadAll }: { note: string; readAll: RefObject<HTMLButtonElement | null>; onReadAll: () => void }) {
+  const text = useRef<HTMLParagraphElement>(null);
   const [overflows, setOverflows] = useState(false);
   useLayoutEffect(() => {
     const el = text.current;
@@ -516,17 +501,36 @@ function ViewerNote({ note }: { note: string }) {
     return () => ro.disconnect();
   }, [note]);
   return (
-    <div data-testid="playground-note" className="mt-0.5 text-caption text-white/75">
-      <div ref={text} className={open ? "max-h-[40vh] overflow-auto whitespace-pre-wrap break-words"
-        : "line-clamp-3 whitespace-pre-wrap break-words"}>
+    <div data-testid="playground-note" className="mt-1 flex items-end gap-2">
+      <p ref={text} className="line-clamp-3 min-w-0 max-w-[110ch] whitespace-pre-line text-reading leading-normal text-slate-200 [overflow-wrap:anywhere]">
         {note}
-      </div>
-      {(overflows || open) && (
-        <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open}
-          className="text-caption font-medium text-sky-300 hover:text-sky-200">
-          {open ? "Less" : "More"}
+      </p>
+      {overflows && (
+        <button ref={readAll} type="button" onClick={onReadAll} aria-haspopup="dialog" data-testid="playground-read-all"
+          className="flex min-h-11 shrink-0 items-center rounded-md px-1 text-body text-sky-300 hover:text-sky-200">
+          Read all
         </button>
       )}
+    </div>
+  );
+}
+
+/** The whole description over the viewer, so a long one never pushes the artifact down. */
+function NoteSheet({ note, onClose }: { note: string; onClose: () => void }) {
+  const sheet = useRef<HTMLElement>(null);
+  useFocusTrap(sheet);
+  return (
+    <div className="absolute inset-0 z-20 grid place-items-center bg-slate-950/70 p-3" onClick={onClose}>
+      {/* Focusable, so a click on the text keeps focus (and the trap) inside. */}
+      <section ref={sheet} tabIndex={-1} role="dialog" aria-modal="true" aria-label="Description" data-testid="playground-note-sheet"
+        onClick={(event) => event.stopPropagation()}
+        className="flex max-h-[80%] w-full max-w-[600px] flex-col overflow-hidden rounded-xl border border-white/15 bg-slate-900 shadow-2xl outline-none">
+        <div className="flex shrink-0 items-center justify-between border-b border-white/10 py-1.5 pl-4 pr-2">
+          <h3 className="text-reading font-semibold text-white">Description</h3>
+          <button type="button" autoFocus onClick={onClose} className="min-h-11 rounded-lg px-3 text-body text-sky-200 hover:bg-white/10">Done</button>
+        </div>
+        <p tabIndex={0} className="min-h-0 overflow-auto overscroll-contain whitespace-pre-line p-4 text-reading text-slate-200 [overflow-wrap:anywhere]">{note}</p>
+      </section>
     </div>
   );
 }

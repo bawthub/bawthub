@@ -51,7 +51,10 @@ beforeEach(async () => {
 interface Harness {
   deps: Bootstrap.BootstrapDeps;
   profiles: Map<string, { name: string; email: string }>;
+  /** Owner ids llm-bawt was told, in order. */
+  owners: string[];
   logs: string[];
+  failOwner: { next: number };
   failProfiles: { next: number };
   failCreate: { next: number };
 }
@@ -59,7 +62,9 @@ interface Harness {
 let codeSeq = 0;
 function harness(): Harness {
   const profiles = new Map<string, { name: string; email: string }>();
+  const owners: string[] = [];
   const logs: string[] = [];
+  const failOwner = { next: 0 };
   const failProfiles = { next: 0 };
   const failCreate = { next: 0 };
   const deps: Bootstrap.BootstrapDeps = {
@@ -68,6 +73,10 @@ function harness(): Harness {
       async upsert(id, name, email) {
         if (failProfiles.next > 0) { failProfiles.next--; throw new Error("llm-bawt down"); }
         profiles.set(id, { name, email });
+      },
+      async recordOwner(id) {
+        if (failOwner.next > 0) { failOwner.next--; throw new Error("llm-bawt down"); }
+        owners.push(id);
       },
     },
     directory: {
@@ -83,7 +92,7 @@ function harness(): Harness {
     newCode: () => `CODE-${String(++codeSeq).padStart(4, "0")}`,
     log: (m) => logs.push(m),
   };
-  return { deps, profiles, logs, failProfiles, failCreate };
+  return { deps, profiles, owners, logs, failOwner, failProfiles, failCreate };
 }
 
 async function bootRow() {
@@ -194,6 +203,36 @@ test("llm-bawt down: 503, the row stays claimed with its hash across a reboot, t
   assert.equal((await B.claimOwner(h.deps, { ...CLAIM, code })).entityId, claimed?.entityId);
   assert.equal((await bootRow())?.state, "done");
   assert.equal(await count("AuthUser"), 1);
+});
+
+test("llm-bawt is told who owns the install, for a new and a bound owner, before setup finishes", { skip }, async () => {
+  const h = harness();
+  const code = (await B.bootOwnerSetup(h.deps)).printed!;
+  assert.equal(await B.publishOwner(h.deps), null, "nobody owns it yet");
+  h.failOwner.next = 1;
+  await assert.rejects(B.claimOwner(h.deps, { ...CLAIM, code }), (e: Bootstrap.SetupError) => e.status === 503);
+  assert.equal((await bootRow())?.state, "claimed", "retryable with the same code");
+  await B.claimOwner(h.deps, { ...CLAIM, code });
+  assert.deepEqual(h.owners, ["ada-owner"]);
+
+  await db!.raw.query(`TRUNCATE "AuthBootstrap", "AuthUser" CASCADE`);
+  const bound = harness();
+  const deps = { ...bound.deps, ownerEntityId: "existing" };
+  await B.claimOwner(deps, { ...CLAIM, code: (await B.bootOwnerSetup(deps)).printed! });
+  assert.deepEqual(bound.owners, ["existing"]);
+});
+
+test("an install claimed earlier tells llm-bawt at boot, retrying while it is down", { skip }, async () => {
+  const h = harness();
+  await B.claimOwner(h.deps, { ...CLAIM, code: (await B.bootOwnerSetup(h.deps)).printed! });
+  h.owners.length = 0;
+  h.logs.length = 0;
+  h.failOwner.next = 7;
+  const waits: number[] = [];
+  assert.equal(await B.publishOwner(h.deps, async (ms) => { waits.push(ms); }), "ada-owner");
+  assert.deepEqual(h.owners, ["ada-owner"]);
+  assert.deepEqual(waits, [2_000, 4_000, 8_000, 16_000, 32_000, 60_000, 60_000]);
+  assert.equal(h.logs.length, 1, "one line, not one per attempt");
 });
 
 test("a crash creating the AuthUser, or after it, resumes to one owner", { skip }, async () => {

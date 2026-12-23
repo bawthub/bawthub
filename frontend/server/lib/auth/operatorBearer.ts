@@ -60,6 +60,9 @@ const ADMIN_ROUTES: readonly Route[] = [
   ["PATCH", path(`/v1/tool-approval-policies/${SEG}`)],
   ["DELETE", path(`/v1/tool-approval-policies/${SEG}`)],
   ["POST", path("/v1/admin/reload-tool-approval-policies")],
+  // TASK-3840: whether bots may use admin routes, and what they did there.
+  ["GET", path("/v1/admin/bot-admin-access")],
+  ["PUT", path("/v1/admin/bot-admin-access")],
   ["POST", path("/v1/ops/operations")],
   ["PATCH", path(`/v1/ops/operations/${SEG}`)],
   ["POST", path(`/v1/ops/operations/${SEG}/(?:soft-delete|enable)`)],
@@ -86,6 +89,8 @@ const ADMIN_ROUTES: readonly Route[] = [
   ["POST", path(`/v1/integrations/${SEG}/workspace/verify`)],
   // TASK-3038: the email Test button logs in with the saved mailbox credentials.
   ["POST", path("/v1/integrations/email/test")],
+  // TASK-3818: which speakers bots may announce on.
+  ["PUT", path("/v1/integrations/home-assistant/speakers")],
   ["DELETE", path(`/v1/integrations/${SEG}`)],
   // Remote MCP servers (TASK-2610): add, edit, sign in, grant and test.
   ["POST", path("/v1/integrations/mcp-servers")],

@@ -34,6 +34,20 @@ export type CredentialField =
   | { name: string; label: string; kind: "secret"; required: boolean; placeholder: string; set: boolean }
   | { name: string; label: string; kind: "url" | "text"; required: boolean; placeholder: string; value: string };
 
+/** A media player bots could announce on. */
+export type Speaker = { entity_id: string; name: string; available: boolean };
+export interface SpeakerList {
+  /** The Home Assistant these belong to; sent back when saving. */
+  home: string;
+  speakers: Speaker[];
+  /** Entity IDs saved as allowed; empty means announcements are off. */
+  allowed: string[];
+  /** Why Home Assistant couldn't be asked, as an INTEGRATION_ERRORS code. */
+  error: string | null;
+  /** Why announcements can't play on this install, in words. */
+  problem: string | null;
+}
+
 const BASE = "/api/chat/proxy/v1/integrations";
 export const CALLBACK_BASE = BASE;
 export const CALLBACK_PATH = `${BASE}/google-keep/callback`;
@@ -110,6 +124,11 @@ export const INTEGRATION_ERRORS: Record<string, string> = {
   operator_required: "Integration changes must be made by a person in BawtHub. Nothing was saved.",
   service_token_unconfigured: "BawtHub has no service token configured, so integrations can't be changed. Nothing was saved.",
   service_token_invalid: "BawtHub's service token is unusable, so integrations can't be changed. Nothing was saved.",
+  ha_not_connected: "Home Assistant isn't connected. Save its URL and token first.",
+  ha_token_rejected: "Home Assistant refused the saved token. Enter a new long-lived access token and save.",
+  ha_unreachable: "Home Assistant didn't answer at the saved URL. Check that it's running and the URL is right.",
+  ha_changed: "The Home Assistant connection changed since these speakers were listed. Reload the page and choose again. Nothing was saved.",
+  unknown_speaker: "One of those speakers is no longer in Home Assistant or can't play announcements. Reload the page and choose again. Nothing was saved.",
   invalid_field: "That field isn't part of this integration. Nothing was saved.",
   field_too_long: "One of the values is too long. Nothing was saved.",
   storage_unavailable: "The settings database is unavailable. Nothing was saved; try again shortly.",
@@ -177,6 +196,8 @@ export const integrationsApi = {
   verifyWorkspace: (id: string) => request(`/${encodeURIComponent(id)}/workspace/verify`, "POST"),
   configureCredentials: (id: string, values: Record<string, string>): Promise<IntegrationDescriptor> =>
     request(`/${encodeURIComponent(id)}/credentials`, "PUT", { values }),
+  speakers: (): Promise<SpeakerList> => request("/home-assistant/speakers"),
+  saveSpeakers: (targets: string[], home: string): Promise<SpeakerList> => request("/home-assistant/speakers", "PUT", { targets, home }),
   disconnect: (id: string) => request(`/${encodeURIComponent(id)}`, "DELETE"),
 };
 

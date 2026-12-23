@@ -52,6 +52,14 @@ function rig(retargeted: boolean, arms = false, withHead = false) {
   return { motion, chest, leftUpperArm, nodes, hips };
 }
 
+test("a clip picked by its listed name plays that clip (TASK-3817)", () => {
+  const { motion } = rig(true);
+  assert.equal(motion.request("Stand and Chat", "user"), true);
+  assert.equal(motion.nowPlaying()?.clipId, "Stand_and_Chat");
+  assert.deepEqual(motion.gestureNames(), [], "only clips made as gestures are listed");
+  motion.dispose();
+});
+
 test("shared speech keeps the breathing pose through syllables and reply gestures", () => {
   const { motion, chest, leftUpperArm } = rig(true);
   const camera = new THREE.PerspectiveCamera();

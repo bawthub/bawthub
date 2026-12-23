@@ -131,9 +131,9 @@ const STEPS: WizardStep[] = [
     icon: Network,
   },
   {
-    title: "Voice cloning",
-    shortTitle: "Cloning",
-    description: "Turn on the BawtHub voices, pick the one your bots speak with, and copy new voices from a short recording. It needs a free Hugging Face token; skip it to keep Pocket's built-in voices only.",
+    title: "Default voice and cloning",
+    shortTitle: "Voices",
+    description: "Pick the voice your bots speak with. You can also turn on voice cloning to copy a voice from a short recording; that part is optional and needs a free Hugging Face token.",
     icon: AudioLines,
   },
   {

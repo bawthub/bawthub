@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { APP_RESYNC_EVENT } from "../stream/appResync";
+import { MESSAGES_REMOVED_WINDOW_EVENT } from "../history/messagesRemoved";
 import type { TimelineIndex } from "./timelineApi";
 import { localDateKey } from "./timelineDates";
 
@@ -42,6 +43,11 @@ export function useTimelineWriteInvalidation(userId: string, botId: string): voi
       const detail = (event as CustomEvent<WriteDetail>).detail;
       if (detail?.bot_id && detail.bot_id !== botId || detail?.botId && detail.botId !== botId) return;
       if (detail?.userId && detail.userId !== userId || detail?.user_id && detail.user_id !== userId) return;
+      // TASK-3832: removed messages only lower counts; the next open reads them.
+      if (event.type === MESSAGES_REMOVED_WINDOW_EVENT) {
+        invalidateTimeline(client, userId, botId, false);
+        return;
+      }
       if (event.type === "app:turn-complete") {
         const cached = client.getQueriesData<TimelineIndex>({ queryKey: ["chat-timeline", userId, botId] }).map(([, data]) => data);
         if (!turnCompleteNeedsTimelineRefetch(cached, detail)) {
@@ -55,7 +61,7 @@ export function useTimelineWriteInvalidation(userId: string, botId: string): voi
     // A second client may change links without a task event on this browser's
     // bot SSE. app:resync (wake, reconnect; TASK-1184) revalidates once on
     // return; nothing polls while the tab stays open.
-    const events = ["app:turn-complete", "app:session-reset", "app:timeline-write", "app:sse-long-gap", APP_RESYNC_EVENT];
+    const events = ["app:turn-complete", "app:session-reset", "app:timeline-write", "app:sse-long-gap", APP_RESYNC_EVENT, MESSAGES_REMOVED_WINDOW_EVENT];
     for (const name of events) window.addEventListener(name, schedule);
     return () => {
       window.clearTimeout(timer);

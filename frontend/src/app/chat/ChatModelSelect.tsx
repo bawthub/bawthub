@@ -117,17 +117,24 @@ function ModelError({ error }: { error: string | null }) {
  * The chat-menu model control — a compact settings row (matching Tool cards /
  * Bubbles) whose value chip opens the shared glass picker in endpoint mode.
  */
-export function ChatModelSelect({ botSlug }: { botSlug: string }) {
+export function ChatModelSelect({ botSlug, label = "Model", className = "border-t border-white/5", rowClassName = "min-h-9" }: {
+  botSlug: string;
+  label?: string;
+  className?: string;
+  /** Sizes the clickable row. Its padding is part of the click target. */
+  rowClassName?: string;
+}) {
   const choice = useChatModelChoice(botSlug);
   const { bot, saving, error } = choice;
   if (!bot) return null;
 
   return (
-    <div className="border-t border-white/5 px-3 py-1">
-      <div className="flex min-h-9 items-center gap-2 whitespace-nowrap">
+    <div className={className}>
+      {choice.addDialog}
+      {/* A label with the padding inside, so clicking anywhere in the row opens the picker. */}
+      <label className={`flex cursor-pointer items-center gap-2 px-3 py-1 whitespace-nowrap ${rowClassName}`}>
         <Cpu className="h-3.5 w-3.5 flex-shrink-0 text-white/75" />
-        <span className="text-caption text-white/80">Model</span>
-        {choice.addDialog}
+        <span className="text-caption text-white/80">{label}</span>
         <ModelSelect
           mode="endpoint"
           className="ml-auto min-w-0"
@@ -157,8 +164,8 @@ export function ChatModelSelect({ botSlug }: { botSlug: string }) {
             </span>
           )}
         />
-      </div>
-      <ModelError error={error} />
+      </label>
+      {error && <div className="px-3"><ModelError error={error} /></div>}
     </div>
   );
 }

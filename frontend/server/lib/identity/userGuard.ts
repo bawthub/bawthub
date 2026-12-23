@@ -127,6 +127,14 @@ export function createUserGuard(
       if (isProfileWrite(method, path) && c.res.status >= 200 && c.res.status < 300) directory.invalidate();
     };
 
+    // A bot llm-bawt admitted to an admin route acts for its turn's user (TASK-3840).
+    const caller = verifiedServiceCaller(c);
+    if (caller?.kind === "bot" && caller.actingUser) {
+      if (sessions) setSignInStatus(c, "none");
+      setRequestUser(c, { id: caller.actingUser, email: null, via: "bot" });
+      return run();
+    }
+
     if (sessions) {
       // A caller that proved the service token is a bot or job, never a
       // person, so it is admitted before Better Auth is touched: a sign-in

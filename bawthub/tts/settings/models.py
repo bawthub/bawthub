@@ -356,6 +356,10 @@ class _VoiceConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+MIN_SPEED = 0.8
+MAX_SPEED = 1.5
+
+
 class MoshiMixSource(BaseModel):
     path: str = Field(min_length=1, max_length=512)
     weight: float = Field(gt=0, le=1)
@@ -371,6 +375,8 @@ class MoshiVoiceConfig(_VoiceConfig):
     # TASK-3472: a mixed voice. Its embedding is blended from these source
     # voices on each request (moshi_mix), so path_on_server is only an id.
     mix: list[MoshiMixSource] | None = None
+    # TASK-3838: playback speed at the same pitch; None is normal speed.
+    speed: float | None = Field(default=None, ge=MIN_SPEED, le=MAX_SPEED)
 
     @model_validator(mode="after")
     def _strip(self) -> "MoshiVoiceConfig":

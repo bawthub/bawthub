@@ -191,7 +191,9 @@ export function useChatVoiceControls(
   const { loading: preferencesLoading } = usePreferences();
   const [overrides, setOverrides] = usePreference<Record<string, string>>(
     VOICE_OVERRIDE_PREF_KEY,
-    {},
+    // Shared, not `{}`: a new object each render would change setOverrideVoiceId
+    // each render, and the Voices page keeps that function in state.
+    NO_OVERRIDES,
   );
   const queryClient = useQueryClient();
   const { voices, voicesLoading, reloadVoices } = useVoiceCatalog(backendServerUrl);

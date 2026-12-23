@@ -11,13 +11,12 @@
  */
 
 import React, { useMemo, useState } from "react";
-import { Check, ChevronRight, Plus, Search, Square, Star, Users, Volume2, X } from "lucide-react";
-import { VoiceRowActions } from "./VoiceRowActions";
-import { RemoveVoicePanel, RenameVoiceForm } from "./VoiceRowForms";
-import { canRenameVoice } from "./useRenameVoice";
-import { useVoiceFavorites, voiceGender, voiceSpeakerSize, voiceTagLine, type VoiceGender } from "./voiceTags";
+import { Check, ChevronRight, Plus, Search, Square, Star, Volume2, X } from "lucide-react";
+import VoiceRow, { previewPlay, useVoicePanels } from "./VoiceRow";
+import { voiceActions, type VoiceManagement } from "./useRenameVoice";
+import { favoritesFirst, useVoiceFavorites, voiceFavoriteKey, voiceGender, voiceTagLine, type VoiceGender } from "./voiceTags";
 export { voiceGender } from "./voiceTags";
-import { VoicePreviewButton, type VoicePreview } from "@/lib/voiceCatalog/VoicePreviewButton";
+import type { VoicePreview } from "@/lib/voiceCatalog/VoicePreviewButton";
 import type { MultiProviderVoice } from "../../BawtHubConfigurator";
 import { compareProviders, providerLabel } from "@/lib/ttsProviders";
 import { MENU_GROUP_HEADING } from "../ComposerMenuSections";
@@ -56,12 +55,14 @@ interface VoicePickerPanelProps {
   hasOverride: boolean;
   onSelect: (voiceId: string) => void;
   onUseDefault: () => void;
-  onRename?: (voice: MultiProviderVoice, name: string) => Promise<void>;
-  /** Removes an added voice (after an inline confirm). Rejects with a reason to show. */
-  onDelete?: (voice: MultiProviderVoice) => Promise<void>;
-  /** Null: removable. A string: why not, shown when Remove is tapped.
-   *  Undefined: not an added voice, so no Remove. */
-  removeBlock?: (voice: MultiProviderVoice) => string | null | undefined;
+  /** Rename and Delete on saved voices. Omitted: neither. */
+  manage?: VoiceManagement;
+  /** The caller's own reason a voice can't go yet (it's in the open mix). */
+  inUse?: (voice: MultiProviderVoice) => string | null;
+  /** Marks every default voice, where no single bot's default applies. */
+  markDefaults?: boolean;
+  /** The voice's star, when the list doesn't use the catalog's own IDs. */
+  favoriteKey?: (voice: MultiProviderVoice) => string;
   /** TASK-2616: a play button on every row (the voice's fixed sample). */
   preview?: VoicePreview;
   /** Shows Add voice in place of the list. Omitted: no Add entry. */
@@ -101,9 +102,10 @@ export default function VoicePickerPanel({
   hasOverride,
   onSelect,
   onUseDefault,
-  onRename,
-  onDelete,
-  removeBlock,
+  manage,
+  inUse,
+  markDefaults = false,
+  favoriteKey = voiceFavoriteKey,
   onAddVoice,
   preview,
   onClose,
@@ -116,19 +118,15 @@ export default function VoicePickerPanel({
   const listShown = !collapsible || listOpen;
   const pick = (voiceId: string) => { onSelect(voiceId); if (collapsible) setListOpen(false); };
   const embedded = !onClose;
-  const [deletingKey, setDeletingKey] = useState<string | null>(null);
-  const [editingId, setEditingId] = useState<string | null>(null);
+  const panels = useVoicePanels();
   const [query, setQuery] = useState("");
   const [providerFilter, setProviderFilter] = useState<string | null>(null);
   // TASK-2988: narrow a long catalog by the offline scan's tags and by the
   // voices this person starred.
   const [genderFilter, setGenderFilter] = useState<VoiceGender | null>(null);
-  const [speakerFilter, setSpeakerFilter] = useState<string | null>(null);
   const [favoritesOnly, setFavoritesOnly] = useState(false);
-  const [favorites, toggleFavorite] = useVoiceFavorites();
-  // Same person shows every recording of that speaker, so it drops the search
-  // text and Favorites that could hide some of them.
-  const showSamePerson = (speaker: string) => { setQuery(""); setFavoritesOnly(false); setSpeakerFilter(speaker); };
+  const favorites = useVoiceFavorites();
+  const favoriteCount = voices.filter((v) => favorites.has(favoriteKey(v))).length;
   const statusDot =
     ttsUp === null ? "bg-white/30" : ttsUp ? "bg-cyan-400" : "bg-amber-400";
   const statusText = voiceUnavailableReason
@@ -142,13 +140,11 @@ export default function VoicePickerPanel({
   const allGroups = useMemo(() => groupVoicesByProvider(voices), [voices]);
   // A filter for a provider that has since vanished falls back to All.
   const activeProvider = providerFilter && allGroups.some((g) => g.provider === providerFilter) ? providerFilter : null;
-  const groups = useMemo(
-    () => groupVoicesByProvider(filterPickerVoices(voices, {
-      query, provider: activeProvider, gender: genderFilter, speaker: speakerFilter,
-      favorites: favoritesOnly ? favorites : null,
-    })),
-    [voices, query, activeProvider, genderFilter, speakerFilter, favoritesOnly, favorites],
-  );
+  // Starred voices lead each engine's list; the rest keep the catalog's order.
+  const groups = groupVoicesByProvider(filterPickerVoices(voices, {
+    query, provider: activeProvider, gender: genderFilter,
+    isFavorite: favoritesOnly ? (v) => favorites.has(favoriteKey(v)) : null,
+  })).map((g) => ({ ...g, voices: favoritesFirst(g.voices, (v) => favorites.wasStarred(favoriteKey(v))) }));
   const matchCount = groups.reduce((n, g) => n + g.voices.length, 0);
 
   // Only show provider headers and chips when more than one provider is present.
@@ -158,7 +154,7 @@ export default function VoicePickerPanel({
   // or a single-provider chip opens every shown group.
   const [toggled, setToggled] = useState<Record<string, boolean>>({});
   const selectedVoice = voices.find((v) => v.id === effectiveVoiceId) ?? null;
-  const narrowed = genderFilter !== null || speakerFilter !== null || favoritesOnly;
+  const narrowed = genderFilter !== null || favoritesOnly;
   const forceOpen = !multiProvider || query.trim() !== "" || activeProvider !== null || narrowed;
   const tagged = voices.some((v) => voiceGender(v) !== null);
   const isOpen = (provider: string) => forceOpen || (toggled[provider] ?? false);
@@ -203,27 +199,22 @@ export default function VoicePickerPanel({
               </button>
             ))}
             <button type="button" aria-pressed={favoritesOnly} onClick={() => setFavoritesOnly(!favoritesOnly)} className={chip(favoritesOnly)}>
-              <Star aria-hidden="true" className="mr-1 inline h-3.5 w-3.5 align-[-2px]" />Favorites · {favorites.size}
+              <Star aria-hidden="true" className="mr-1 inline h-3.5 w-3.5 align-[-2px]" />Favorites · {favoriteCount}
             </button>
-            {speakerFilter && (
-              <button type="button" aria-pressed onClick={() => setSpeakerFilter(null)} className={chip(true)} title="Show every speaker again">
-                <Users aria-hidden="true" className="mr-1 inline h-3.5 w-3.5 align-[-2px]" />Same person<X aria-hidden="true" className="ml-1 inline h-3.5 w-3.5 align-[-2px]" />
-              </button>
-            )}
           </div>
   );
   const voiceGrid = (
     <>
       {/* Voice grid — the popup body is the one scroller. No top padding:
           rows would scroll through that gap above the sticky group header. */}
-      <div className={`min-h-0 flex-1 overflow-y-auto px-2 pb-2${dense ? "" : " max-sm:overflow-visible"}`} style={dense ? { maxHeight: "clamp(10rem, calc(var(--chat-menu-h) - 24rem), 30rem)" } : undefined}>
+      <div data-voice-list="" tabIndex={-1} className={`min-h-0 flex-1 overflow-y-auto px-2 outline-none pb-2${dense ? "" : " max-sm:overflow-visible"}`} style={dense ? { maxHeight: "clamp(10rem, calc(var(--chat-menu-h) - 24rem), 30rem)" } : undefined}>
         {voicesLoading && voices.length === 0 ? (
           <p className="py-10 text-center text-label text-white/50">Loading voices…</p>
         ) : voices.length === 0 ? (
           <p className="py-10 text-center text-label text-white/45">No voices available.</p>
         ) : matchCount === 0 ? (
           <p className="py-10 text-center text-label text-white/45">
-            {favoritesOnly && favorites.size === 0 ? "No favorites yet. Tap the star on a voice to keep it here." : "No voices match."}
+            {favoritesOnly && favoriteCount === 0 ? "No favorites yet. Tap the star on a voice to keep it here." : "No voices match."}
           </p>
         ) : (
           groups.map((group) => { const open = isOpen(group.provider); return (
@@ -252,62 +243,25 @@ export default function VoicePickerPanel({
                   </span>
                 </button>
               )}
-              {/* Auto-fill alone contributes one track to an intrinsic-width
-                  panel. Let the rows request their space, then wrap at the frame. */}
+              {/* Columns, so an open Rename or Delete leaves no gap beside it. The list
+                  asks for its rows' width, then wraps at the frame. */}
               {open && (
-              <ul className="grid max-w-full grid-cols-[repeat(auto-fill,minmax(min(100%,18rem),1fr))] gap-x-2 gap-y-1"
-                style={{ width: `calc(${group.voices.length} * 18.5rem - 0.5rem)` }}>
+              <ul className="max-w-full columns-[340px] gap-x-2.5"
+                style={{ width: `calc(${group.voices.length} * 350px - 10px)` }}>
                 {group.voices.map((voice) => {
                   const key = `${voice.provider}:${voice.id}`;
-                  const selected = voice.id === effectiveVoiceId;
-                  const isDefault = voice.id === botDefaultVoice;
+                  const star = favoriteKey(voice);
+                  const isDefault = voice.id === botDefaultVoice ? defaultLabel : markDefaults && manage?.isDefault(voice) ? "Default" : "";
+                  const saved = manage?.savedId(voice);
                   return (
-                    <li key={key} data-voice-id={voice.id} aria-current={selected || undefined}
-                      className={`rounded-lg border ${selected ? "border-cyan-300/40 bg-cyan-500/15" : "border-transparent hover:bg-white/5"}`}>
-                      <div className="flex items-center">
-                        <button type="button" onClick={() => pick(voice.id)} title={voice.id} aria-pressed={selected}
-                          className={`flex min-h-11 min-w-0 flex-1 items-center gap-2 rounded-lg px-2 py-1.5 text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-300 ${selected ? "text-cyan-100" : "text-white/85"}`}>
-                          <Check aria-hidden="true" className={`h-4 w-4 flex-shrink-0 ${selected ? "text-cyan-300" : "opacity-0"}`} />
-                          <span className="min-w-0 flex-1">
-                            <span className="block truncate text-label">{voiceLabel(voice)}</span>
-                            {(voice.description || voiceTagLine(voice)) && <span className="block truncate text-caption text-white/65">{[voiceTagLine(voice), voice.description].filter(Boolean).join(" · ")}</span>}
-                          </span>
-                          {isDefault && <span className="flex-shrink-0 rounded-full border border-white/15 px-1.5 text-caption uppercase tracking-wide text-white/55">{defaultLabel}</span>}
-                        </button>
-                        {preview && <VoicePreviewButton preview={preview} voiceId={voice.id} label={voiceLabel(voice)} />}
-                        <button type="button" aria-pressed={favorites.has(key)}
-                          aria-label={`${favorites.has(key) ? "Unstar" : "Star"} ${voiceLabel(voice)}`} title={favorites.has(key) ? "Starred" : "Star"}
-                          onClick={() => toggleFavorite(key)}
-                          className={`flex min-h-11 min-w-11 items-center justify-center rounded-lg hover:text-amber-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-300 ${favorites.has(key) ? "text-amber-300" : "text-white/40"}`}>
-                          <Star aria-hidden="true" className="h-4 w-4" fill={favorites.has(key) ? "currentColor" : "none"} />
-                        </button>
-                        <VoiceRowActions voiceName={voiceLabel(voice)} actions={[
-                          ...(voiceSpeakerSize(voice) > 1 && !speakerFilter ? [{
-                            key: "people", icon: "people" as const, count: voiceSpeakerSize(voice), title: "Same person",
-                            label: `Show the ${voiceSpeakerSize(voice)} recordings of the same person as ${voiceLabel(voice)}`,
-                            onSelect: () => showSamePerson(String(voice.extras?.speaker)),
-                          }] : []),
-                          ...(onRename && canRenameVoice(voice) ? [{
-                            key: "rename", icon: "rename" as const, title: "Rename", label: `Rename ${voiceLabel(voice)}`,
-                            onSelect: () => { setDeletingKey(null); setEditingId(key); },
-                          }] : []),
-                          ...(onDelete && removeBlock && removeBlock(voice) !== undefined ? [{
-                            key: "remove", icon: "remove" as const, title: "Remove", label: `Remove ${voiceLabel(voice)}`,
-                            onSelect: () => { setEditingId(null); setDeletingKey(key); },
-                          }] : []),
-                        ]} />
-                      </div>
-                      {preview?.errorOf(voice.id) && (
-                        <p role="alert" className="px-2 pb-1.5 text-caption text-rose-200">{preview.errorOf(voice.id)}</p>
-                      )}
-                      {deletingKey === key && onDelete && (
-                        <RemoveVoicePanel name={voiceLabel(voice)} provider={voice.provider} blocked={removeBlock?.(voice) ?? null}
-                          onRemove={() => onDelete(voice)} onClose={() => setDeletingKey(null)} />
-                      )}
-                      {editingId === key && onRename && (
-                        <RenameVoiceForm name={voiceLabel(voice)} onSave={(name) => onRename(voice, name)} onClose={() => setEditingId(null)} />
-                      )}
-                    </li>
+                    <VoiceRow key={key} data-voice-id={voice.id} {...panels.of(key)} className="mb-1 break-inside-avoid"
+                      name={voiceLabel(voice)} hint={voice.id} provider={voice.provider}
+                      subline={[voiceTagLine(voice), isDefault, voice.description].filter(Boolean).join(" · ")}
+                      selected={voice.id === effectiveVoiceId} onSelect={() => pick(voice.id)}
+                      play={preview && previewPlay(preview, voice.id)}
+                      favorite={{ on: favorites.has(star), onToggle: () => favorites.toggle(star) }}
+                      managed={manage && saved ? voiceActions(manage, voice, saved) : undefined}
+                      deleteBlocked={inUse?.(voice) ?? manage?.deleteBlocked(voice) ?? null} />
                   );
                 })}
               </ul>
@@ -467,17 +421,16 @@ export default function VoicePickerPanel({
  */
 export function filterPickerVoices(
   voices: readonly MultiProviderVoice[],
-  { query, provider, gender = null, speaker = null, favorites = null }: {
+  { query, provider, gender = null, isFavorite = null }: {
     query: string; provider: string | null;
-    gender?: VoiceGender | null; speaker?: string | null; favorites?: ReadonlySet<string> | null;
+    gender?: VoiceGender | null; isFavorite?: ((voice: MultiProviderVoice) => boolean) | null;
   },
 ): MultiProviderVoice[] {
   const q = query.trim().toLowerCase();
   return voices.filter((v) =>
     (!provider || (v.provider || "other") === provider)
     && (!gender || voiceGender(v) === gender)
-    && (!speaker || v.extras?.speaker === speaker)
-    && (!favorites || favorites.has(`${v.provider}:${v.id}`))
+    && (!isFavorite || isFavorite(v))
     && (!q || [v.name, v.id, v.description].some((s) => s?.toLowerCase().includes(q))));
 }
 

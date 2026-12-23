@@ -57,7 +57,7 @@ export type PlaybackSettings = {
 };
 
 export type MoshiMixSource = { path: string; weight: number };
-export type MoshiVoiceConfig = { path_on_server: string; description?: string; local?: boolean; mix?: MoshiMixSource[] };
+export type MoshiVoiceConfig = { path_on_server: string; description?: string; local?: boolean; mix?: MoshiMixSource[]; /** Playback speed at the same pitch; absent is 1. */ speed?: number };
 export type AzureVoiceConfig = { style?: string | null; style_degree?: number | null; role?: string | null };
 
 export type TtsVoice<C = Record<string, unknown>> = {

@@ -1,6 +1,11 @@
-import { useCallback, useState, type ReactNode } from "react";
-import { Loader2, Play, Square, Trash2, Type } from "lucide-react";
+import { useCallback, useMemo, useState, type ReactNode } from "react";
+import { Type } from "lucide-react";
 
+import type { MultiProviderVoice } from "@/app/BawtHubConfigurator";
+import { useVoiceCatalog } from "@/app/chat/useChatVoiceControls";
+import VoiceRow, { useVoicePanels, voiceIconButton } from "@/app/chat/voice/VoiceRow";
+import { voiceActions, useVoiceManagement } from "@/app/chat/voice/useRenameVoice";
+import { catalogVoiceOf, favoritesFirst, savedFavoriteKey, useVoiceFavorites } from "@/app/chat/voice/voiceTags";
 import type { TtsSettingsApi, TtsVoice, VoiceProvider } from "./ttsSettingsApi";
 import type { VoicePreview } from "./useVoicePreview";
 
@@ -8,7 +13,7 @@ export type VoicesChange = <C>(provider: VoiceProvider, update: (voices: TtsVoic
 
 /**
  * Immediate per-voice persistence (TASK-946): every voice is its own row, so
- * toggling, editing or removing one never touches another.
+ * toggling or editing one never touches another.
  */
 export function useVoiceMutations<C>(api: TtsSettingsApi, provider: VoiceProvider, onChange: VoicesChange) {
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -41,65 +46,98 @@ export function useVoiceMutations<C>(api: TtsSettingsApi, provider: VoiceProvide
     [api, onChange, provider, run],
   );
 
-  const remove = useCallback(
-    (id: string) =>
-      run(id, async () => {
-        await api.deleteVoice(provider, id);
-        onChange<C>(provider, (list) => list.filter((v) => v.id !== id));
-      }),
-    [api, onChange, provider, run],
-  );
-
-  return { upsert, remove, busyId, error };
+  return { upsert, busyId, error };
 }
 
-const iconButton =
-  "inline-flex min-h-11 min-w-11 items-center justify-center rounded-md border p-1.5 disabled:cursor-not-allowed disabled:opacity-40 sm:min-h-0 sm:min-w-0";
+/** A saved voice as the shared voice lists take it. */
+function listVoice<C>(provider: VoiceProvider, voice: TtsVoice<C>, catalog: readonly MultiProviderVoice[]) {
+  const path = (voice.config as { path_on_server?: string } | null)?.path_on_server;
+  const saved = { provider, id: voice.id, path };
+  const known = catalogVoiceOf(catalog, saved);
+  return {
+    star: savedFavoriteKey(catalog, saved),
+    row: {
+      ...(known ?? { description: null }), provider, id: voice.id, name: voice.name,
+      extras: { ...known?.extras, path_on_server: path } as MultiProviderVoice["extras"],
+    } as MultiProviderVoice,
+  };
+}
 
-export function VoiceActions({
-  voiceId, label, preview, onStudio, onRemove, busy, children,
-}: {
-  voiceId: string;
-  label: string;
+/**
+ * TASK-3829: a provider's saved voices with the shared row's actions, starred
+ * ones first. `reload` re-reads the page's saved voices, never its drafts.
+ */
+export function useSavedVoiceList<C>(backendServerUrl: string, provider: VoiceProvider, voices: TtsVoice<C>[], reload: () => Promise<unknown>) {
+  const { voices: catalog, reloadVoices } = useVoiceCatalog(backendServerUrl || null);
+  const listed = useMemo(() => voices.map((voice) => ({ voice, ...listVoice(provider, voice, catalog) })), [voices, provider, catalog]);
+  const rows = useMemo(() => listed.map((item) => item.row), [listed]);
+  const reloadAll = useCallback(() => Promise.all([reload(), reloadVoices().catch(() => null)]), [reload, reloadVoices]);
+  const manage = useVoiceManagement(backendServerUrl || null, rows, reloadAll);
+  const favorites = useVoiceFavorites();
+  const panels = useVoicePanels();
+  return favoritesFirst(listed, ({ star }) => favorites.wasStarred(star)).map(({ voice, row, star }) => ({
+    voice,
+    isDefault: manage.isDefault(row),
+    actions: {
+      ...panels.of(voice.id),
+      favorite: { on: favorites.has(star), onToggle: () => favorites.toggle(star) },
+      managed: voiceActions(manage, row, voice.id),
+      deleteBlocked: manage.deleteBlocked(row),
+    },
+  }));
+}
+export type SavedVoiceItem<C> = ReturnType<typeof useSavedVoiceList<C>>[number];
+
+export function SavedVoiceRow<C>({ item, provider, preview, onStudio, busy, onEnabled, subline, extra, children }: {
+  item: SavedVoiceItem<C>;
+  provider: VoiceProvider;
   preview: VoicePreview;
   onStudio: (voiceId: string) => void;
-  onRemove: () => void;
-  busy?: boolean;
+  busy: boolean;
+  onEnabled: (enabled: boolean) => void;
+  subline: (string | null | undefined)[];
+  extra?: ReactNode;
   children?: ReactNode;
 }) {
-  const loading = preview.loadingId === voiceId;
-  const playing = preview.playingId === voiceId;
+  const { voice, isDefault, actions } = item;
+  const loading = preview.loadingId === voice.id;
+  const playing = preview.playingId === voice.id;
   return (
-    <div className="flex shrink-0 items-center gap-1">
-      <button type="button" onClick={() => void preview.play(voiceId)} disabled={loading}
-        className={`${iconButton} border-cyan-300/35 bg-cyan-500/12 text-cyan-100 hover:bg-cyan-500/20`}
-        title={playing ? "Stop preview" : "Quick preview"} aria-label={`Preview ${label}`}>
-        {loading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : playing ? <Square className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
-      </button>
-      <button type="button" onClick={() => onStudio(voiceId)}
-        className={`${iconButton} border-violet-300/35 bg-violet-500/12 text-violet-100 hover:bg-violet-500/20`}
-        title="Preview with custom text" aria-label={`Open ${label} in speech studio`}>
-        <Type className="h-3.5 w-3.5" />
-      </button>
+    <VoiceRow {...actions} name={voice.name || voice.id} hint={voice.id} provider={provider}
+      subline={[...subline, isDefault ? "Default" : ""].filter(Boolean).join(" · ")}
+      leading={<EnabledToggle checked={voice.enabled} disabled={busy} label={voice.name || voice.id} onChange={onEnabled} />}
+      play={{
+        state: loading ? "loading" : playing ? "playing" : "idle",
+        onToggle: () => (loading || playing ? preview.stop() : void preview.play(voice.id)),
+        error: preview.errorId === voice.id ? preview.error : null,
+      }}
+      extra={<>
+        <button type="button" onClick={() => onStudio(voice.id)} title="Preview with custom text"
+          aria-label={`Open ${voice.name || voice.id} in speech studio`} className={`${voiceIconButton()} text-white/70 hover:text-cyan-200`}>
+          <Type aria-hidden="true" className="h-4 w-4" />
+        </button>
+        {extra}
+      </>}>
       {children}
-      <button type="button" disabled={busy}
-        onClick={() => { if (window.confirm(`Remove "${label}" from the voice list?`)) onRemove(); }}
-        className={`${iconButton} border-rose-300/35 bg-rose-500/12 text-rose-100 hover:bg-rose-500/20`}
-        title="Remove voice" aria-label={`Remove ${label}`}>
-        {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Trash2 className="h-3.5 w-3.5" />}
-      </button>
-    </div>
+    </VoiceRow>
   );
+}
+
+/** The list around SavedVoiceRow. */
+export function SavedVoiceList({ children }: { children: ReactNode }) {
+  return <ul data-voice-list="" tabIndex={-1} className="space-y-2 outline-none">{children}</ul>;
 }
 
 export function EnabledToggle({ checked, disabled, onChange, label }: {
   checked: boolean; disabled?: boolean; onChange: (next: boolean) => void; label: string;
 }) {
   return (
-    <input type="checkbox" checked={checked} disabled={disabled}
-      onChange={(e) => onChange(e.target.checked)}
-      className="h-4 w-4 shrink-0 accent-cyan-400 disabled:opacity-50"
-      title="Shown in voice pickers" aria-label={`Show ${label} in voice pickers`} />
+    <label title="Shown in voice pickers" className="flex min-h-11 min-w-11 shrink-0 cursor-pointer items-center justify-center">
+      <input type="checkbox" checked={checked} disabled={disabled}
+        onChange={(e) => onChange(e.target.checked)}
+        className="h-4 w-4 accent-cyan-400 disabled:opacity-50"
+        aria-label={`Show ${label} in voice pickers`} />
+    </label>
   );
 }
 

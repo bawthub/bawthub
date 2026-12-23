@@ -10,11 +10,16 @@ export type AuditionOutcome = "ended" | "stopped" | "error";
 let activeStop: (() => void) | null = null;
 
 /**
- * TASK-2616: listed-voice previews are the same fixed line every time, so
+ * TASK-2616: listed-voice previews are mostly the same line every time, so
  * their clips outlive the picker that played them (bounded, oldest out).
  */
 const LISTED_CACHE_SIZE = 32;
 const listedCache = new Map<string, string>();
+/** A voice's settings changed, so its kept clips no longer match (TASK-3838). */
+export function forgetListedClips() {
+  for (const url of listedCache.values()) URL.revokeObjectURL(url);
+  listedCache.clear();
+}
 function cacheListed(key: string, url: string) {
   listedCache.set(key, url);
   while (listedCache.size > LISTED_CACHE_SIZE) {
@@ -77,7 +82,7 @@ export function useVoiceAudition(backendServerUrl: string) {
       const done = new Promise<AuditionOutcome>((resolve) => { settleRef.current = resolve; });
       const current = () => requestRef.current === controller;
       void (async () => {
-        const cacheKey = listed ? key : `${key}\n${text}`;
+        const cacheKey = `${key}\n${text}`;
         try {
           let url = listed ? listedCache.get(cacheKey) : cacheRef.current.get(cacheKey);
           if (!url) {

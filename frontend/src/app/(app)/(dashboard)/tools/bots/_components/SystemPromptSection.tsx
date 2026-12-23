@@ -55,6 +55,7 @@ export function SystemPromptSection({
   revisionsOpen,
   setRevisionsOpen,
   draftMode = false,
+  promptIssue,
   footer,
 }: {
   form: BotEditorForm;
@@ -70,6 +71,7 @@ export function SystemPromptSection({
   revisionsOpen: boolean;
   setRevisionsOpen: Dispatch<SetStateAction<boolean>>;
   draftMode?: boolean;
+  promptIssue?: string;
   /** Extra one-line rows inside the prompt card, e.g. prompt overrides. */
   footer?: ReactNode;
 }) {
@@ -106,7 +108,7 @@ export function SystemPromptSection({
       <div className="rounded-lg border border-white/10 bg-black/20 p-3 flex flex-col min-h-0">
         <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-2">
-            <p className="text-caption uppercase tracking-[0.14em] text-white/35">System Prompt</p>
+            <p className="text-caption uppercase tracking-[0.14em] text-white/35">System Prompt{draftMode && <span aria-hidden="true"> *</span>}</p>
             <div className="flex items-center rounded-md border border-white/10 overflow-hidden">
               <button
                 type="button"
@@ -145,6 +147,9 @@ export function SystemPromptSection({
             </button>
           </div>
         </div>
+        {draftMode && <p id={`${descriptionId}-prompt-hint`} className="mb-2 text-caption leading-relaxed text-white/60">
+          What the bot does and how it talks.{!promptIssue && " The starter text works as is; change it to suit your bot."}
+        </p>}
         {promptPreview ? (
           <div className="w-full min-h-28 max-h-[70vh] px-3 py-3 rounded-lg bg-black/50 border border-white/10 overflow-y-auto">
             <CoreMarkdown content={form.system_prompt} className="markdown-body chat-markdown text-label leading-relaxed text-cyan-50" />
@@ -152,11 +157,15 @@ export function SystemPromptSection({
         ) : (
           <textarea
             ref={promptRef}
+            aria-label="System prompt"
+            aria-describedby={draftMode ? `${descriptionId}-prompt-${promptIssue ? "issue" : "hint"}` : undefined}
             value={form.system_prompt}
             onChange={(event) => setForm({ ...form, system_prompt: event.target.value })}
             className="w-full min-h-28 px-3 py-3 rounded-lg bg-black/50 border border-cyan-400/30 text-label leading-relaxed text-cyan-50 placeholder:text-white/30 focus:outline-none focus:border-cyan-300/60 resize-none"
           />
         )}
+
+        {promptIssue && <p id={`${descriptionId}-prompt-issue`} className="mt-1 text-caption text-amber-200">{promptIssue}</p>}
 
         {/* Revisions belong to persisted bots, not an unsaved draft. */}
         {!draftMode && <div className="mt-2 border-t border-white/10 pt-1">

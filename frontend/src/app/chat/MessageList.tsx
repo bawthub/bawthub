@@ -29,6 +29,8 @@ import { turnScrollKeys, type TurnScrollKey } from "./viewport/turnScrollKeys";
 import { Bot, RefreshCw } from "lucide-react";
 import { AssistantTurn } from "./AssistantTurn";
 import CredentialErrorCard, { detectCredentialError, credentialErrorProvider } from "./CredentialErrorCard";
+import ModelFailureCard from "./ModelFailureCard";
+import { detectModelFailure } from "./modelFailure";
 import { AssistantFooter } from "./AssistantFooter";
 import { ResponseAudioPlayer } from "./responseAudio/ResponseAudioPlayer";
 import { useLatestSpokenId } from "./responseAudio/latestSpoken";
@@ -171,6 +173,7 @@ const MessageItem = React.memo(({
         footer={
           <>
             {credentialError && <CredentialErrorCard provider={credentialErrorProvider(message.content)} />}
+            {detectModelFailure(message.content) && <ModelFailureCard botSlug={selectedBot} />}
             <AssistantFooter
               message={message}
               streamState={streamState}

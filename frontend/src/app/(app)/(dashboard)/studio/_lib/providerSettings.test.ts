@@ -58,3 +58,19 @@ test("withoutSettingsPath drops the path a bot needs but a linked page doesn't",
   );
   assert.equal(withoutSettingsPath(null), "");
 });
+
+test("with no way to make video, the reason names both ways to get one", async () => {
+  const { providerOffReason } = await import("./providerSettings");
+  const grok: MediaProviderCapabilities = { ...openai, provider: "grok", label: "Grok", media_types: ["image", "video"],
+    configured: false, unavailable_reason: "Needs an xAI key. Add one in Settings → Models (/settings/models)." };
+  const local: MediaProviderCapabilities = { ...openai, provider: "local-video", label: "Local (Wan 2.2)", media_types: ["video"],
+    configured: false, unavailable_reason: "Needs a computer with a supported GPU." };
+  const both = { text: "Video needs an xAI key or a computer with a supported GPU.", needsKey: true };
+  assert.deepEqual(providerOffReason(grok, [grok, local, openai], "video"), both);
+  assert.deepEqual(providerOffReason(local, [grok, local, openai], "video"), both);
+  assert.equal(providerOffReason(grok, [grok, openai], "image")?.text, "Needs an xAI key. Add one in Settings → Models.");
+  const keyed = { ...grok, configured: true };
+  assert.equal(providerOffReason(keyed, [keyed, local], "video"), null);
+  assert.deepEqual(providerOffReason(local, [keyed, local], "video"),
+    { text: "Can't reach the local video service.", needsKey: false }, "a key wouldn't turn local video on");
+});

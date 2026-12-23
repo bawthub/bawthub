@@ -346,7 +346,7 @@ export function EndpointFlow({
         </button>
       </div>
       <div className="text-caption text-white/30">The server is checked before anything is saved; a key is stored encrypted.</div>
-      {error && <div role="alert" className="text-caption text-red-400/80">{error}</div>}
+      {error && <div role="alert" className="select-text whitespace-pre-line text-caption text-red-400/80 [overflow-wrap:anywhere]">{error}</div>}
       {onCancel && (
         <button type="button" onClick={onCancel} disabled={saving} className="min-h-9 text-caption text-white/40 transition-colors hover:text-white/70 disabled:opacity-40">
           cancel

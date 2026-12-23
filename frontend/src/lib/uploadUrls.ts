@@ -18,6 +18,17 @@ const UPSTREAM_PREFIX = "/v1/uploads/";
 const PROXY_PREFIX = "/api/chat/uploads/";
 const INTERNAL_LLM_HOSTS = new Set(["app:8642", "localhost:8642", "127.0.0.1:8642"]);
 
+const AUDIO_NAME_RE = /^#[^/]*\.(?:wav|mp3|m4a|aac|ogg|opus|flac)$/i;
+
+/** App path of a link to an uploaded sound, or null. An upload address carries
+ *  no type, so the link names the file in its fragment (`…/<id>#speech.wav`). */
+export function audioUploadPath(href: string): string | null {
+  const path = proxifyUploadUrl(href);
+  const hash = path.indexOf("#");
+  if (!path.startsWith(PROXY_PREFIX) || hash < 0 || !AUDIO_NAME_RE.test(path.slice(hash))) return null;
+  return path.slice(0, hash);
+}
+
 function isFirstPartyHost(hostname: string): boolean {
   return typeof window !== "undefined" && isSiblingHost(hostname, window.location.hostname);
 }

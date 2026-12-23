@@ -4,7 +4,7 @@ import { SaveControls, SectionCard } from "./SectionCard";
 import type { PocketSettings, PocketVoiceConfig, PocketWorkerVoice, ProviderSection, TtsSettingsApi } from "./ttsSettingsApi";
 import { useSettingsDraft } from "./useSettingsDraft";
 import type { VoicePreview } from "./useVoicePreview";
-import { useVoiceMutations, VoiceActions, type VoicesChange } from "./voiceRows";
+import { SavedVoiceList, SavedVoiceRow, useSavedVoiceList, useVoiceMutations, type VoicesChange } from "./voiceRows";
 
 const input = "min-h-11 w-full min-w-0 rounded-lg border border-white/20 bg-slate-950/70 px-3 text-reading text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-300";
 const button = "min-h-11 rounded-lg border border-white/20 px-3 text-body text-white/90 hover:bg-white/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-300 disabled:cursor-not-allowed disabled:opacity-40";
@@ -12,18 +12,22 @@ const button = "min-h-11 rounded-lg border border-white/20 px-3 text-body text-w
 type Props = {
   section: ProviderSection<PocketSettings, PocketVoiceConfig>;
   api: TtsSettingsApi;
+  backendServerUrl: string;
+  /** Re-reads the saved voices after a rename or delete. */
+  onReloadVoices: () => Promise<unknown>;
   preview: VoicePreview;
   onStudio: (id: string) => void;
   onVoicesChange: VoicesChange;
 };
 
-export default function PocketSection({ section, api, preview, onStudio, onVoicesChange, cloning }: Props & {
+export default function PocketSection({ section, api, backendServerUrl, onReloadVoices, preview, onStudio, onVoicesChange, cloning }: Props & {
   /** False when the worker runs preset-only (no cloning model); undefined when
    *  unknown (form offered); null while the first status read is pending (neither). */
   cloning?: boolean | null;
 }) {
   const s = useSettingsDraft<PocketSettings>(section.settings, (delta) => api.patchSettings<PocketSettings>("pocket", delta));
   const voices = useVoiceMutations<PocketVoiceConfig>(api, "pocket", onVoicesChange);
+  const items = useSavedVoiceList(backendServerUrl, "pocket", section.voices, onReloadVoices);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [worker, setWorker] = useState<PocketWorkerVoice[] | null>(null);
@@ -85,28 +89,21 @@ export default function PocketSection({ section, api, preview, onStudio, onVoice
     <p className="text-body text-white/60">Pocket needs complete phrases. Shorter buffers start sooner but may reduce phrasing quality; these controls do not guarantee Moshi-level latency.</p>
     {workerError && <p role="status" className="text-body text-amber-200">{workerError}</p>}
     {voices.error && <p role="alert" className="text-body text-rose-300">{voices.error}</p>}
-    <div className="space-y-3">
-      {section.voices.map((voice) => {
+    <SavedVoiceList>
+      {items.map((item) => {
+        const { voice } = item;
         const runtime = worker?.find((v) => v.voice_id === voice.config.voice_id);
         const ready = runtime?.available && runtime.state_sha256 === voice.config.state_sha256 && runtime.model_revision === voice.config.model_revision;
-        return <article key={voice.id} className="space-y-2 rounded-lg border border-white/10 p-3">
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <label className="flex min-h-11 min-w-0 items-center gap-3 text-reading text-white/90">
-              <input type="checkbox" className="h-5 w-5 shrink-0 accent-cyan-400" checked={voice.enabled} disabled={voices.busyId === voice.id}
-                onChange={(e) => void voices.upsert({ ...voice, enabled: e.target.checked })} />
-              <span className="break-words">{voice.name}</span>
-            </label>
-            <VoiceActions voiceId={voice.id} label={voice.name} preview={preview} onStudio={onStudio}
-              onRemove={() => void voices.remove(voice.id)} busy={voices.busyId === voice.id} />
-          </div>
-          <p className="break-words text-body text-white/70">{voice.config.source_label} · {worker === null ? "Readiness unknown" : ready ? "Voice state ready" : "Missing or incompatible voice state"}</p>
-          <details className="text-body text-white/60"><summary className="min-h-11 cursor-pointer py-3">Reference provenance</summary>
+        return <SavedVoiceRow key={voice.id} item={item} provider="pocket" preview={preview} onStudio={onStudio} busy={voices.busyId === voice.id}
+          onEnabled={(enabled) => void voices.upsert({ ...voice, enabled })}
+          subline={[voice.config.source_label, worker === null ? "Readiness unknown" : ready ? "Voice state ready" : "Missing or incompatible voice state"]}>
+          <details className="px-2.5 text-body text-white/60"><summary className="min-h-11 cursor-pointer py-3">Reference provenance</summary>
             <dl className="space-y-2 break-all"><dt>Source SHA-256</dt><dd>{voice.config.source_sha256}</dd><dt>Model revision</dt><dd>{voice.config.model_revision}</dd><dt>Voice state SHA-256</dt><dd>{voice.config.state_sha256}</dd></dl>
           </details>
-        </article>;
+        </SavedVoiceRow>;
       })}
-      {!section.voices.length && <p className="text-body text-white/60">No cloned voices registered yet.</p>}
-    </div>
+    </SavedVoiceList>
+    {!section.voices.length && <p className="text-body text-white/60">No cloned voices registered yet.</p>}
     {cloning === null ? null : cloning === false ? (
       // TASK-2658: a preset-only worker would refuse the upload; say so instead.
       <p data-pocket-no-cloning="" className="border-t border-white/10 pt-4 text-body text-white/60">

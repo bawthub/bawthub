@@ -1039,7 +1039,8 @@ prepare_manifest() {
     check_fresh_project
     if (( ! MANAGED_HTTPS )) && managed_https_by_default; then
       REPLY=""
-      if (( INTERACTIVE )); then
+      # --name already says yes.
+      if (( INTERACTIVE )) && [[ -z "$LAN_LABEL" ]]; then
         ask 'Set up a free BawtHub HTTPS name so phones and computers on your Wi-Fi get the microphone and passkeys? [Y/n]: '
       fi
       case "$REPLY" in ''|y|Y|yes) try_managed_https ;; esac
@@ -1811,6 +1812,13 @@ main() {
     INTERACTIVE=1
     ACTION=install
   fi
+  # An explicit "install" (install.ps1 runs one) skips only the menu: a first
+  # install in a terminal still asks the first-install questions. Installs with
+  # no terminal, or with BAWTHUB_NONINTERACTIVE=1, ask nothing.
+  if (( explicit && TTY_AVAILABLE && ! CLI_ONLY )) && [[ "$ACTION" == install && "${BAWTHUB_NONINTERACTIVE:-0}" != 1 ]] &&
+    [[ ! -f "${TENANT_ENV:-${DIR%/}/deploy/tenant.env}" ]]; then
+    INTERACTIVE=1
+  fi
   [[ -n "$handoff" ]] || header
   if (( ! explicit && TTY_AVAILABLE && ! INTERACTIVE )) && [[ "${BAWTHUB_NONINTERACTIVE:-0}" != 1 ]]; then
     INTERACTIVE=1
@@ -1919,6 +1927,7 @@ main() {
       rm -f "$DIR/deploy/.first-install-pending"
       refresh_managed_https
       import_bot_pack
+      refresh_windows_side
       finish ;;
     configure) configure ;;
     uninstall) uninstall ;;
@@ -2073,27 +2082,30 @@ random_lan_label() {
 # interactively, suggesting the login name; otherwise two words and a number,
 # so an unattended install never publishes a person's login name in DNS.
 choose_lan_label() {
-  local suggestion="" name tries
+  local suggestion="" name tries port=""
   if (( INTERACTIVE )); then
     suggestion="$(id -un 2>/dev/null | tr 'A-Z_. ' 'a-z---' | tr -cd 'a-z0-9-' | sed 's/--*/-/g; s/^[^a-z]*//; s/-*$//')"
-    lan_label_free "$suggestion" > /dev/null || suggestion=""
+    name="$(lan_label_free "$suggestion")" || suggestion=""
   fi
   for tries in 1 2 3 4 5; do
     [[ -z "$suggestion" ]] || break
     suggestion="$(random_lan_label)"
-    lan_label_free "$suggestion" > /dev/null || suggestion=""
+    name="$(lan_label_free "$suggestion")" || suggestion=""
   done
   # The name service is unreachable or has no friendly names: keep the id name.
   [[ -n "$suggestion" ]] || return 0
   (( INTERACTIVE )) || { printf '%s\n' "$suggestion"; return 0; }
   printf '\n  Choose the address for this computer. Phones and other computers on\n  your Wi-Fi open BawtHub there, so pick something short to type.\n' >&3
+  # The caller (resolve_managed_https) has already settled the port.
+  [[ "${managed_port:-443}" == 443 ]] || port=":$managed_port"
+  printf '  Press Enter for https://%s%s, or type another name.\n' "$name" "$port" >&3
   while :; do
     ask "Name [$suggestion]: "
     REPLY="$(printf '%s' "${REPLY:-$suggestion}" | tr '[:upper:]' '[:lower:]')"; REPLY="${REPLY%%.*}"
     if ! lan_label_valid "$REPLY"; then
       printf '  Use 3 to 30 letters, digits or single hyphens, starting with a letter.\n' >&3
     elif name="$(lan_label_free "$REPLY")"; then
-      printf '  %s is free.\n' "$name" >&3
+      printf '  Your address: https://%s%s\n' "$name" "$port" >&3
       printf '%s\n' "$REPLY"
       return 0
     else
@@ -2195,6 +2207,45 @@ refresh_managed_https() {
     return 0
   fi
   log "Automatic LAN address refresh could not start. The current HTTPS name can still work; see $LOG_FILE before changing networks."
+}
+
+# On Windows, updates run in here and never touch what the installer left on the
+# Windows side: the startup task (an older one lets BawtHub stop at sign-out) and
+# the saved install.ps1 that "bh uninstall" runs. Bring both up to this release,
+# the uninstaller first, so the new task never sits beside one that can leave it
+# behind. The script is too long for a Windows command line, so it goes in as
+# base64 on stdin. Changing the task needs an administrator; WSL's own channel
+# (1_interop) acts as whoever started this Linux system, normally that task,
+# which is one. A task you removed or turned off is left alone.
+refresh_windows_side() {
+  local marker=/etc/bawthub-wsl channel=/run/WSL/1_interop source="$DIR/deploy/install.ps1"
+  local powershell=/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe block script size
+  [[ -e "$marker" ]] || return 0
+  # The release's own copy knows which release it came from. bundle_verify only
+  # checked it if SHA256SUMS lists it; a stray one is ignored.
+  if [[ -n "$BUNDLE" ]] && grep -qE '^[0-9a-f]{64}  \*?install\.ps1$' "$BUNDLE/SHA256SUMS" 2>/dev/null; then
+    source="$BUNDLE/install.ps1"
+  fi
+  block="$(sed -n '/^# >>> startup-task/,/^# <<< startup-task/p' "$source" 2>/dev/null)" || block=""
+  size="$(wc -c < "$source" 2>/dev/null | tr -d ' ')" || size=0
+  script="\$ErrorActionPreference = 'Stop'; \$ProgressPreference = 'SilentlyContinue'
+$block
+\$saved = Join-Path \$env:LOCALAPPDATA 'BawtHub\\bin\\install.ps1'
+if (Test-Path \$saved) {
+  \$bytes = [Convert]::FromBase64String([Console]::In.ReadToEnd())
+  if (\$bytes.Length -ne $size) { throw 'The new uninstaller arrived incomplete.' }
+  [IO.File]::WriteAllBytes(\"\$saved.new\", \$bytes)
+  Move-Item \"\$saved.new\" \$saved -Force }
+\$task = Get-ScheduledTask -TaskName \$TaskName -ErrorAction SilentlyContinue
+if (-not \$task -or \$task.State -eq 'Disabled' -or (Test-StartupTask \$task)) { exit 0 }
+Set-StartupTask
+Start-ScheduledTask -TaskName \$TaskName"
+  if [[ -n "$block" ]] && base64 -w0 "$source" > "$TEMP_DIR/install.ps1.b64" \
+    && WSL_INTEROP="$channel" timeout --kill-after=10 90 "$powershell" -NoProfile -NonInteractive -EncodedCommand \
+    "$(printf '%s' "$script" | iconv -t UTF-16LE | base64 -w0)" < "$TEMP_DIR/install.ps1.b64" >> "$LOG_FILE" 2>&1; then
+    return 0
+  fi
+  log "BawtHub's Windows startup task and uninstaller could not be updated. BawtHub works, but it may stop when you sign out of Windows. To fix that, run the Windows install line again in PowerShell."
 }
 
 check_managed_resolution() {
@@ -2950,6 +3001,7 @@ finish() {
   printf '  Open: %s\n' "$url"
   if [[ "$(manifest_value HTTPS_DNS_PROVIDER)" == dns_bawthub && "$url" == https://* ]]; then
     printf '  Bookmark it on your phone and other computers on this Wi-Fi.\n'
+    printf '  To change this address later: Settings > Updates, under Address.\n'
   fi
   if [[ -n "$code" ]]; then
     if (( TTY_AVAILABLE )); then

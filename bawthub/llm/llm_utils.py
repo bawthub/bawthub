@@ -1,5 +1,4 @@
 import asyncio
-import contextlib
 import json
 import logging
 import re
@@ -135,8 +134,63 @@ async def drop_code_for_speech(iterator: AsyncIterator[str]) -> AsyncIterator[st
         yield text
 
 
+# TASK-3833: a list item is read without its bullet or number and ends as its
+# own sentence; the TTS never sees line breaks, so items would run together.
+_LIST_MARK_RE = re.compile(r"[ \t]*(?:[-*+]|\d{1,3}[.)])[ \t]+(?=\S)")
+_MAYBE_LIST_MARK_RE = re.compile(r"[ \t]*(?:[-*+]|\d{1,3}[.)]?)?[ \t]*")
+_ITEM_ENDED_RE = re.compile(r"[.!?:;,\u2026][\"')\]*_~\u201d\u2019]*$")
+
+
+async def speak_list_items(iterator: AsyncIterator[str]) -> AsyncIterator[str]:
+    """Stream ``iterator`` with each markdown list item as a spoken sentence."""
+    buf = ""
+    line_start = True
+    in_item = False
+    tail = ""  # the end of the current item, to see if it is punctuated
+    async for delta in iterator:
+        buf += delta
+        out: list[str] = []
+        while buf:
+            if line_start:
+                if _MAYBE_LIST_MARK_RE.fullmatch(buf):
+                    break  # may still become a list marker
+                mark = _LIST_MARK_RE.match(buf)
+                in_item = mark is not None
+                buf = buf[mark.end() :] if mark else buf
+                line_start = False
+                tail = ""
+            line, newline, rest = buf.partition("\n")
+            if in_item:
+                text = line.rstrip()
+                out.append(text)
+                tail = (tail + text)[-16:]
+                if not newline:
+                    buf = line[len(text) :]  # spaces that may end the item
+                    break
+                if not _ITEM_ENDED_RE.search(tail):
+                    out.append(".")
+            else:
+                out.append(line)
+            out.append(newline)
+            buf = rest
+            line_start = bool(newline)
+        if text := "".join(out):
+            yield text
+    if buf:
+        yield buf
+
+
 _SENTENCE_END_RE = re.compile(r"[.!?:;][\"')\]]*$")
 RECHUNK_IDLE_FLUSH_S = 0.8
+
+
+async def _stop_read(read: asyncio.Future[Any]) -> None:
+    """End a stream read nobody will use and collect its result. Left running, it
+    fails when the connection closes and asyncio logs an unretrieved exception."""
+    read.cancel()
+    await asyncio.wait({read})
+    if not read.cancelled():
+        read.exception()
 
 
 async def _idle_marked(
@@ -165,10 +219,8 @@ async def _idle_marked(
             pending = None
             yield item
     finally:
-        if pending is not None and not pending.done():
-            pending.cancel()
-            with contextlib.suppress(BaseException):
-                await pending
+        if pending is not None:
+            await _stop_read(pending)
 
 
 async def rechunk_to_words(
@@ -193,10 +245,14 @@ async def rechunk_to_words(
 
     TASK-3700: fenced code blocks are dropped first; inline code loses its
     backticks and is read as text.
+
+    TASK-3833: list items lose their marker and end as their own sentence.
     """
     buffer = ""
     prefix = ""
-    async for delta in _idle_marked(drop_code_for_speech(iterator), idle_flush_s):
+    async for delta in _idle_marked(
+        speak_list_items(drop_code_for_speech(iterator)), idle_flush_s
+    ):
         if delta is None:
             word = buffer.strip()
             if (
@@ -448,17 +504,21 @@ class StatelessLLMStream:
         lines = resp.aiter_lines().__aiter__()
         while True:
             nxt = asyncio.ensure_future(lines.__anext__())
-            asker = watch.get("task")
-            if asker is not None:
-                await asyncio.wait({nxt, asker}, return_when=asyncio.FIRST_COMPLETED)
-                if not nxt.done():
-                    nxt.cancel()
-                    watch["asked"] = asker.result()
-                    yield None
-                    return
             try:
-                line = await nxt
+                asker = watch.get("task")
+                if asker is not None:
+                    await asyncio.wait(
+                        {nxt, asker}, return_when=asyncio.FIRST_COMPLETED
+                    )
+                line = await nxt if asker is None or nxt.done() else None
             except StopAsyncIteration:
+                return
+            finally:
+                # Also when the caller interrupts the reply during the wait.
+                await _stop_read(nxt)
+            if asker is not None and line is None:
+                watch["asked"] = asker.result()
+                yield None
                 return
             yield line
 

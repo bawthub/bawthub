@@ -56,6 +56,8 @@ test("only the bearer-protected llm-bawt routes are operator routes", () => {
   assert.equal(operatorRoute("DELETE", "/v1/integrations/unraid"), "admin");
   assert.equal(operatorRoute("POST", "/v1/integrations/google-keep/workspace/verify"), "admin");
   assert.equal(operatorRoute("POST", "/v1/integrations/email/test"), "admin");
+  assert.equal(operatorRoute("PUT", "/v1/integrations/home-assistant/speakers"), "admin");
+  assert.equal(operatorRoute("GET", "/v1/integrations/home-assistant/speakers"), null);
   // TASK-2610: every remote MCP server write, including the sign-in callback, is admin; the list read is not.
   for (const [method, target] of [
     ["POST", "/v1/integrations/mcp-servers"], ["PATCH", "/v1/integrations/mcp-servers/tools"],

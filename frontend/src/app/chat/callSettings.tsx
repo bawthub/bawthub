@@ -133,7 +133,7 @@ export function CallSettingRows({ controls }: { controls: VoiceCallControls }) {
       <SettingRow label="Review before sending" hint={`Time to cancel or edit what was heard before it goes to ${botLabel}.`}>
         <select aria-label="Review before sending" value={reviewSeconds} onChange={(e) => setReviewSeconds(Number(e.target.value))} className={ROW_SELECT}>
           {REVIEW_SECONDS_CHOICES.map((s) => (
-            <option key={s} value={s}>{s === 0 ? "Off" : `${s} seconds`}</option>
+            <option key={s} value={s}>{s === 0 ? "Off" : `${s} second${s === 1 ? "" : "s"}`}</option>
           ))}
         </select>
       </SettingRow>

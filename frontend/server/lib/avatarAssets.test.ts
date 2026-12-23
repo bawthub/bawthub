@@ -4,7 +4,9 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { Hono } from "hono";
-import { resolveAvatarAssetPath, seedStarterAvatars, serveAvatarAsset, STARTER_MARKER } from "./avatarAssets";
+import {
+  resolveAvatarAssetPath, seedStarterAvatars, seedStarterGestures, serveAvatarAsset, STARTER_GESTURES, STARTER_MARKER,
+} from "./avatarAssets";
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "avatar-assets-"));
 fs.mkdirSync(path.join(root, "models"), { recursive: true });
@@ -153,6 +155,46 @@ test("a starter the operator deleted is not seeded again", () => {
   // A starter added in a later release is still seeded.
   fs.writeFileSync(path.join(src, "models", "Later.vrm"), "later");
   assert.deepEqual(seedStarterAvatars(src, dest).copied, ["models/Later.vrm"]);
+});
+
+function gestureTable(names: string[] = []) {
+  return {
+    names,
+    count: async () => names.length,
+    createMany: async ({ data }: { data: { name: string }[] }) => {
+      names.push(...data.map((d) => d.name));
+      return { count: data.length };
+    },
+  };
+}
+
+test("an empty gesture catalog is filled once, and deleted gestures stay deleted", async () => {
+  const src = starterSource();
+  const dest = fs.mkdtempSync(path.join(os.tmpdir(), "assets-gestures-"));
+  seedStarterAvatars(src, dest);
+  const table = gestureTable();
+  assert.equal(await seedStarterGestures(table, dest), STARTER_GESTURES.length);
+  table.names.length = 0;
+  assert.equal(await seedStarterGestures(table, dest), 0);
+  assert.deepEqual(table.names, []);
+  // Both seeders share the marker without losing each other's entries.
+  assert.deepEqual(seedStarterAvatars(src, dest).copied, []);
+  assert.equal(await seedStarterGestures(table, dest), 0);
+});
+
+test("an existing gesture catalog is left alone", async () => {
+  const table = gestureTable(["My Gesture"]);
+  const dest = fs.mkdtempSync(path.join(os.tmpdir(), "assets-gestures-own-"));
+  assert.equal(await seedStarterGestures(table, dest), 0);
+  assert.deepEqual(table.names, ["My Gesture"]);
+});
+
+test("every starter gesture is a clip in each shipped motion file", () => {
+  const dir = path.join(import.meta.dirname, "../../starter-avatars/models/motion");
+  for (const file of fs.readdirSync(dir)) {
+    const clips = JSON.parse(fs.readFileSync(path.join(dir, file), "utf8")).clips.map((c: { name: string }) => c.name);
+    for (const g of STARTER_GESTURES) assert.ok(clips.includes(g.name.replace(/ /g, "_")), `${file}: ${g.name}`);
+  }
 });
 
 test("seeding is a no-op without a starter folder", () => {

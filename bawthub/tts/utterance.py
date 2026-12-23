@@ -100,7 +100,7 @@ async def select_voice_template(
     if template is None:
         raise VoiceUnavailableError(
             voice_id,
-            "no healthy provider owns this voice"
+            registry.unavailable_reason(voice_id)
             if strict
             else "no healthy TTS provider registered",
             retryable=registry.owns_voice(voice_id),

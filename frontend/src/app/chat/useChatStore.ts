@@ -223,6 +223,9 @@ interface ChatStore {
 
   /** Remove a message by ID */
   removeMessage: (botId: string, messageId: string) => void;
+  /** TASK-3832: messages deleted on the server (a wiped turn, a delete in
+   *  another window): drop them, their tool calls and the turn's tool calls. */
+  dropRemovedMessages: (botId: string, messageIds: string[], turnId?: string) => void;
 
   /** Map a turn_id to a message_id (for SSE tool event routing) */
   setTurnMessageMapping: (botId: string, turnId: string, messageId: string) => void;
@@ -1150,6 +1153,27 @@ const _createStore = () => create<ChatStore>((set, get) => ({
       ...bot,
       messages: bot.messages.filter((m) => m.id !== messageId),
     }))),
+
+  dropRemovedMessages: (botId, messageIds, turnId) =>
+    set((s) => {
+      if (!s.bots[botId]) return s;
+      return updateBot(s, botId, (bot) => {
+        const gone = new Set(messageIds);
+        const messages = bot.messages.filter((m) => !m.id || !gone.has(m.id));
+        let activityChanged = false;
+        const activityByMessageId: Record<string, ToolActivityCall[]> = {};
+        for (const [key, calls] of Object.entries(bot.activityByMessageId)) {
+          const kept = gone.has(key) || key === turnId ? null : turnId ? calls.filter((c) => c.turnId !== turnId) : calls;
+          if (kept?.length === calls.length) activityByMessageId[key] = calls;
+          else {
+            activityChanged = true;
+            if (kept?.length) activityByMessageId[key] = kept;
+          }
+        }
+        if (messages.length === bot.messages.length && !activityChanged) return bot;
+        return { ...bot, messages, ...(activityChanged ? { activityByMessageId } : {}) };
+      });
+    }),
 
   setTurnMessageMapping: (botId, turnId, messageId) =>
     set((s) => updateBot(s, botId, (bot) => ({

@@ -84,3 +84,26 @@ export function alternateProvider(
 export function withoutSettingsPath(reason: string | null | undefined): string {
   return (reason ?? "").replace(/\s*\(\/settings\/[^)]*\)/g, "");
 }
+
+/**
+ * Why the chosen provider can't run, or null when it can. With nothing able to
+ * make video, name every way to get it rather than only the chosen provider's.
+ */
+export function providerOffReason(
+  selected: MediaProviderCapabilities | undefined,
+  providers: MediaProviderCapabilities[],
+  mode: "image" | "video",
+): { text: string; needsKey: boolean } | null {
+  if (selected?.configured !== false) return null;
+  const anyReady = providers.some((item) => item.media_types.includes(mode) && item.configured !== false);
+  if (mode === "video" && !anyReady) {
+    return { text: "Video needs an xAI key or a computer with a supported GPU.", needsKey: true };
+  }
+  if (selected.provider === "local-video") {
+    return { text: "Can't reach the local video service.", needsKey: false };
+  }
+  return {
+    text: withoutSettingsPath(selected.unavailable_reason) || `${selected.label} needs an API key. Add one in Settings → Models.`,
+    needsKey: true,
+  };
+}

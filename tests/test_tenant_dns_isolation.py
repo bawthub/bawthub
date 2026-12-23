@@ -153,6 +153,20 @@ def test_every_tenant_service_clears_the_dns_search_domain(
     assert leaking == {}, (
         f"{label}: services that inherit the host search domain: {leaking}"
     )
+    # TASK-3813: every install records outages from its one frontend (never a
+    # house preview, which shares the database) and can mint bot UI sessions.
+    writers = [
+        name
+        for name, svc in services.items()
+        if svc.get("environment", {}).get("BAWTHUB_MONITORS_WRITER") == "1"
+    ]
+    assert writers == ["frontend"], label
+    app_env = services["app"]["environment"]
+    assert app_env["BAWTHUB_BROWSER_CHECK_INTERNAL_URL"] == "http://frontend:3002"
+    web_env = services["frontend"]["environment"]
+    assert app_env["BAWTHUB_BROWSER_CHECK_ORIGIN"] == (
+        web_env["BAWTHUB_AUTH_URL"] or web_env["AGENT_ORIGIN"]
+    )
     # TASK-2130: agents that read the Crawl4AI bearer write it into their MCP
     # settings once at boot, so they must not start before the app (which
     # exports it during startup) is healthy.

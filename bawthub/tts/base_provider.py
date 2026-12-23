@@ -173,6 +173,10 @@ class BaseTTSProvider(abc.ABC):
     # multiplier, 1.0 = normal). Callers pass it only to providers that do.
     supports_speech_rate: bool = False
 
+    # What someone must add before this provider can speak ("a Moshi voice
+    # server"); None reads as "<Provider> connected".
+    connection_needed: str | None = None
+
     def owns_voice(self, voice_id: str) -> bool:
         return any(v.id == voice_id for v in self.available_voices)
 

@@ -41,7 +41,7 @@ export const PRODUCT_DEFAULTS: {
       }
     },
     "chat-tool-card-density": "auto",
-    "chat-tool-wrap": true
+    "chat-tool-wrap": false
   },
   "favorites": [
     {

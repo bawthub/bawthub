@@ -707,6 +707,10 @@ digest-pinned upstream images (`tenant.env.example` carries tested pins).
   appears in the manifest or `config` output.
 - **Network:** neither service publishes a port; agents reach them by service
   name on the tenant network.
+- **Checking this install's UI:** with sign-in on, bots get a one-hour,
+  non-admin session from `browser_check_session`; nothing to set up. On an
+  install opened at `http://localhost:<port>`, the browser container forwards
+  that port to the frontend, so the same address works there.
 - **Skills:** Bots → Skills → Sources installs and updates skills from Git
   sources onto the `skill-sources` volume, independent of image releases. The
   app writes the effective tree to `/var/lib/bawthub/skill-sources/current`;

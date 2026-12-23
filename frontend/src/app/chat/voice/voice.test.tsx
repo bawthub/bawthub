@@ -13,6 +13,7 @@ import { speakToggleResult } from "./useSpeakToggle";
 import { VoiceCallProvider } from "../../VoiceCallContext";
 import { VoiceStopControl } from "./VoiceStopButton";
 import VoicePickerPanel, { filterPickerVoices, voiceGender, groupVoicesByProvider, overrideResetLabel } from "./VoicePickerPanel";
+import type { VoiceManagement } from "./useRenameVoice";
 import { startAdd, type AddMode } from "./AddVoiceRow";
 import { pocketUploadError } from "./PocketUploadCard";
 
@@ -160,8 +161,7 @@ test("voice drill-in owns service, playback, volume and grouped voices, but not 
   assert.doesNotMatch(html, /Show avatar/);
   // Available width belongs to the voice catalog, not an expanding volume slider.
   assert.match(html, /<label class="[^"]*w-72 max-w-full/);
-  assert.match(html, /grid-cols-\[repeat\(auto-fill,minmax\(min\(100%,18rem\),1fr\)\)\]/);
-  assert.doesNotMatch(html, /sm:grid-cols-\[auto_minmax/);
+  assert.match(html, /columns-\[340px\]/);
 });
 
 test("a saved override can always be cleared, even when it is the only voice", () => {
@@ -202,7 +202,11 @@ test("picker find filters by provider and by name, id or description, keeping ca
   assert.deepEqual(ids("dwarf", "azure"), []);
 });
 
-test("voice popup offers Add voice, close, find, provider chips, and Remove only on removable rows", () => {
+const savedOnly = (id: string): VoiceManagement => ({
+  savedId: (voice) => (voice.id === id ? id : null), isDefault: () => false, deleteBlocked: () => null, rename: async () => {}, remove: async () => {}, speed: () => 1, setSpeed: async () => {},
+});
+
+test("voice popup offers Add voice, close, find, provider chips, and Rename and Delete only on saved voices", () => {
   const v = (id: string, provider: string) => ({ id, name: `Voice ${id}`, provider, description: null, extras: {} });
   const html = renderToStaticMarkup(
     <VoicePickerPanel
@@ -210,7 +214,7 @@ test("voice popup offers Add voice, close, find, provider chips, and Remove only
       volume={1} onVolumeChange={() => {}} speaking={false} onStop={() => {}}
       effectiveVoiceId="p1" botDefaultVoice="m1" defaultLabel="default" hasOverride
       onSelect={() => {}} onUseDefault={() => {}}
-      onDelete={async () => {}} removeBlock={(voice) => voice.id === "p2" ? null : undefined}
+      manage={savedOnly("p2")}
       onAddVoice={() => {}} onClose={() => {}}
     />,
   );
@@ -227,12 +231,15 @@ test("voice popup offers Add voice, close, find, provider chips, and Remove only
       volume={1} onVolumeChange={() => {}} speaking={false} onStop={() => {}}
       effectiveVoiceId="p1" botDefaultVoice="p2" defaultLabel="default" hasOverride
       onSelect={() => {}} onUseDefault={() => {}}
-      onDelete={async () => {}} removeBlock={(voice) => voice.id === "p2" ? null : undefined}
+      manage={savedOnly("p2")}
       onAddVoice={() => {}} onClose={() => {}}
     />,
   );
-  assert.match(rows, /aria-label="Remove Voice p2"/);
-  assert.doesNotMatch(rows, /aria-label="Remove Voice p1"/);
+  for (const action of ["Rename", "Delete"]) {
+    assert.match(rows, new RegExp(`aria-label="${action} Voice p2"`));
+    assert.doesNotMatch(rows, new RegExp(`aria-label="${action} Voice p1"`));
+  }
+  for (const id of ["p1", "p2"]) assert.match(rows, new RegExp(`aria-label="Star Voice ${id}"`));
   assert.match(rows, /aria-current="true"[^>]*data-voice-id="p1"|data-voice-id="p1"[^>]*aria-current="true"/);
 });
 
@@ -278,18 +285,17 @@ test("TASK-2959: the call popup's voice list is one row showing the selected voi
   assert.doesNotMatch(html, /Use default voice/);
 });
 
-test("picker narrows by scanned gender, same person and favorites (TASK-2988)", () => {
+test("picker narrows by scanned gender and favorites (TASK-2988)", () => {
   const v = (id: string, extras: Record<string, string | number>) => ({ id, name: id, provider: "moshi", description: null, extras });
   const voices = [
-    v("a1", { gender: "female", speaker: "a", speaker_size: 2 }),
-    v("a2", { gender: "female", speaker: "a", speaker_size: 2 }),
-    v("b1", { gender: "male", speaker: "b", speaker_size: 1 }),
-    v("c1", { gender: "unsure", speaker: "c", speaker_size: 1 }),
+    v("a1", { gender: "female" }),
+    v("a2", { gender: "female" }),
+    v("b1", { gender: "male" }),
+    v("c1", { gender: "unsure" }),
   ];
   const ids = (o: Parameters<typeof filterPickerVoices>[1]) => filterPickerVoices(voices, o).map((x) => x.id);
   assert.deepEqual(ids({ query: "", provider: null, gender: "female" }), ["a1", "a2"]);
-  assert.deepEqual(ids({ query: "", provider: null, speaker: "a" }), ["a1", "a2"]);
-  assert.deepEqual(ids({ query: "", provider: null, favorites: new Set(["moshi:b1"]) }), ["b1"]);
+  assert.deepEqual(ids({ query: "", provider: null, isFavorite: (x) => x.id === "b1" }), ["b1"]);
   assert.equal(voiceGender(voices[3]!), null);
   assert.equal(voiceGender({ ...voices[0]!, extras: { gender: "Male" } }), "male");
 });

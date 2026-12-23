@@ -66,6 +66,7 @@ from bawthub.stt.speech_to_text import (
     STTPartialMessage,
     connect_stt,
 )
+from bawthub.talk_over import Missed, TalkOverWatch
 from bawthub.timer import Stopwatch
 from bawthub.transcript_cleanup import clean_transcript
 from bawthub.tts import (
@@ -81,7 +82,14 @@ from bawthub.tts.call_turns import (
 from bawthub.tts.feedback import FeedbackKind, TurnFeedback
 from bawthub.tts.feedback import prewarm as feedback_prewarm
 from bawthub.tts.segmented import SEGMENT_IDLE_S, SegmentedTTS
-from bawthub.voice_filter import WORD_AFTER_SEC, WORD_BEFORE_SEC, VoiceFilter
+from bawthub.tts.stream_line import open_stream
+from bawthub.tts.voice_speed import saved_voice_config
+from bawthub.voice_filter import (
+    LEARN_THRESHOLD,
+    WORD_AFTER_SEC,
+    WORD_BEFORE_SEC,
+    VoiceFilter,
+)
 
 # TTS_DEBUGGING_TEXT: str | None = "What's 'Hello world'?"
 # TTS_DEBUGGING_TEXT: str | None = "What's the difference between a bagel and a donut?"
@@ -129,6 +137,9 @@ _ALLOWED_PHASE_TRANSITIONS: dict[str, set[str]] = {
 }
 
 logger = getLogger(__name__)
+
+# TASK-3855: tell the caller about a wait for a speech stream only past this.
+SPEECH_WAIT_NOTICE_S = 3.0
 
 HandlerOutput = (
     tuple[int, np.ndarray] | AdditionalOutputs | ora.ServerEvent | CloseStream
@@ -184,6 +195,10 @@ VAD_VOICE_WINDOW_SEC = 1.5
 # sound was (its words land about 0.3 s after the pause score moves).
 VAD_WORD_WAIT_SEC = 0.6
 VAD_RECHECK_SEC = 0.25
+# TASK-3811: a waiting reply starts only after this much quiet from the caller,
+# but steady noise can't hold it longer than the maximum.
+DELIVERY_QUIET_SEC = 0.8
+DELIVERY_HOLD_MAX_SEC = 4.0
 # A word the bot isn't saying needs less voice evidence over the bot's own
 # speech, which drags every score down.
 OVER_PLAYBACK_THRESHOLD = 0.2
@@ -263,10 +278,13 @@ def _synthesis_fingerprint(provider: str, engine_voice: str) -> Hashable:
             (v for v in snapshot.voices_for(provider) if v.voice_id == engine_voice),
             None,
         )
+        # A Moshi engine voice is a file path, not the saved voice's ID.
+        config = saved_voice_config(engine_voice) if provider == "moshi" else None
         return json.dumps(
             [
                 settings.model_dump(mode="json") if settings is not None else None,
                 voice.model_dump(mode="json") if voice is not None else None,
+                config,
             ],
             sort_keys=True,
             default=str,
@@ -370,6 +388,14 @@ class BawtHubHandler(AsyncStreamHandler):
         self._vad_cut_task: asyncio.Task[None] | None = None
         self._vad_cutting = False
         self._vad_next_check = float("-inf")
+        # TASK-3811: what the last sound check decided, and talking it missed.
+        self._vad_verdict = "still checking the sound"
+        self._talk_over = TalkOverWatch()
+        self._missed_tasks: set[asyncio.Task[None]] = set()
+        self._last_loud_sec = float("-inf")
+        self._delivery_held_since: float | None = None
+        # Input-clock time the audible reply segment began.
+        self._reply_audio_input_sec = 0.0
         self._misheard = 0
         self._learn_tasks: set[asyncio.Task[None]] = set()
         self._pending_learn: tuple[float, float] | None = None
@@ -463,7 +489,8 @@ class BawtHubHandler(AsyncStreamHandler):
 
     async def _speak_delivered_loop(self) -> None:
         while self._delivered:
-            if self._free_to_speak():
+            if self._free_to_speak() and not self._hold_for_caller():
+                self._delivery_held_since = None
                 text, started_at, turn_id = self._delivered.popleft()
                 if is_out_of_order(self.user_id, self.bot_id, started_at):
                     logger.info(
@@ -501,6 +528,8 @@ class BawtHubHandler(AsyncStreamHandler):
         self._stop_review_timer()
         if self._vad_cut_task is not None:
             self._vad_cut_task.cancel()
+        for task in self._missed_tasks:
+            task.cancel()
         await self._join_stt_reconnect()
         heard_sec = self.n_samples_received / self.input_sample_rate
         if self.words_heard == 0 and heard_sec >= 5:
@@ -1114,8 +1143,13 @@ class BawtHubHandler(AsyncStreamHandler):
                 await self._set_phase("captured")
 
                 await self._flush_stt(stt)
-            elif self._sound_over_reply(stt):
-                self._start_vad_cut(stt)
+            else:
+                blocker = self._sound_blocker(stt)
+                if blocker is None:
+                    self._start_vad_cut(stt)
+                self._watch_talk_over(
+                    stt, amplitude, array.shape[0], blocker or self._vad_verdict
+                )
         else:
             # We do not try to detect interruption here, the STT would be processing
             # a chunk full of 0, so there is little chance the pause score would indicate an interruption.
@@ -1138,28 +1172,100 @@ class BawtHubHandler(AsyncStreamHandler):
                 else:
                     self._submit_task = asyncio.create_task(self._submit_or_review())
 
-    def _sound_over_reply(self, stt: SpeechToText) -> bool:
-        """Voice activity on the mic while the reply is audible."""
+    def _reply_audible(self) -> bool:
+        # TASK-2612 — VAD alone may only cut off audible speech. While the
+        # reply is still pending (agent turns take many seconds), noise would
+        # cancel it unheard; a real word still interrupts. Also silent gaps
+        # mid-reply (tool calls) are not interruptible.
         return (
             self.chatbot.conversation_state() == "bot_speaking"
-            and stt.pause_prediction.value < 0.4
-            # TASK-298 — per-turn VAD grace. Previously this compared against
-            # session-start time, so the guard only protected the very first
-            # turn. Anchoring to the current response's start re-arms it for
-            # every turn, suppressing the bot's own TTS echoing into the mic
-            # at the top of each response. A real ASR *word* can still
-            # interrupt via the _stt_loop path.
-            # TASK-2612 — VAD alone may only cut off audible speech. While
-            # the reply is still pending (agent turns take many seconds),
-            # noise would cancel it unheard; a real word still interrupts.
-            # Also silent gaps mid-reply (tool calls) are not interruptible.
             and self.bot_audio_start_time is not None
             and self.bot_audio_end_time is not None
-            and (self.playback_clock() - self.bot_audio_start_time)
-            > UNINTERRUPTIBLE_BY_VAD_TIME_SEC
             and self.playback_clock() <= self.bot_audio_end_time
-            and self.speaker_gate.allows_barge_in(self.audio_received_sec())
         )
+
+    def _in_echo_grace(self) -> bool:
+        """TASK-298 — the start of each reply, before echo cancellation settles."""
+        return (
+            self.bot_audio_start_time is not None
+            and self.playback_clock() - self.bot_audio_start_time
+            <= UNINTERRUPTIBLE_BY_VAD_TIME_SEC
+        )
+
+    def _sound_blocker(self, stt: SpeechToText) -> str | None:
+        """Why a sound on the mic can't cut the reply now; None when it may."""
+        if not self._reply_audible():
+            return "no reply playing"
+        if stt.pause_prediction.value >= SPEECH_RESUMED_PREDICTION:
+            return "the recognizer heard no speech"
+        can_score = self.voice_filter.active and self.voice_filter.confirmed
+        # TASK-3811: with a voice to compare, the caller can cut in from the
+        # start; without one, only a word can.
+        if self._in_echo_grace() and not can_score:
+            return "the reply had just started"
+        # The pause score trails the sound by about a second, so a short "hey"
+        # is already quiet when it moves. The voice check covers that stretch.
+        window = VAD_VOICE_WINDOW_SEC if can_score else 0.3
+        if not self.speaker_gate.allows_barge_in(self.audio_received_sec(), window):
+            return "quieter than the caller's usual level"
+        return None
+
+    def _sound_over_reply(self, stt: SpeechToText) -> bool:
+        """Voice activity on the mic while the reply is audible."""
+        return self._sound_blocker(stt) is None
+
+    def _watch_talk_over(
+        self, stt: SpeechToText, amplitude: float, n_samples: int, blocker: str
+    ) -> None:
+        """TASK-3811: log why talking over a reply didn't cut it."""
+        now_sec = self.audio_received_sec()
+        loud = amplitude >= STT_DEAF_LEVEL
+        if loud:
+            self._last_loud_sec = now_sec
+        if self._reply_audible():
+            missed = self._talk_over.frame(
+                now_sec, n_samples / self.input_sample_rate, amplitude, loud, blocker
+            )
+        else:
+            missed = self._talk_over.reply_ended(now_sec)
+        if missed is not None:
+            task = asyncio.create_task(
+                self._log_missed(missed, stt.pause_prediction.value)
+            )
+            self._missed_tasks.add(task)
+            task.add_done_callback(self._missed_tasks.discard)
+
+    async def _log_missed(self, missed: Missed, pause: float) -> None:
+        score = await self._playback_score(missed.start_sec, missed.end_sec)
+        logger.info(
+            "Talking over the reply was not acted on (bot=%s): %s; "
+            "mic level %.3f, voice score %s, pause score %.2f",
+            self.bot_id,
+            missed.blocker,
+            missed.peak,
+            "none" if score is None else f"{score:.2f}",
+            pause,
+        )
+
+    def _hold_for_caller(self) -> bool:
+        """TASK-3811: whether to keep a waiting reply back, as someone is talking.
+
+        Their first words can take a second to be recognized; a reply starting
+        in that gap talks over them. Noise can only hold it so long.
+        """
+        now_sec = self.audio_received_sec()
+        talking = (
+            now_sec - self._last_loud_sec < DELIVERY_QUIET_SEC
+            and self.speaker_gate.allows_barge_in(now_sec, DELIVERY_QUIET_SEC)
+        )
+        if not talking:
+            self._delivery_held_since = None
+            return False
+        clock = self.playback_clock()
+        if self._delivery_held_since is None:
+            self._delivery_held_since = clock
+            logger.info("Holding a delivered reply: someone is talking")
+        return clock - self._delivery_held_since < DELIVERY_HOLD_MAX_SEC
 
     def _start_vad_cut(self, stt: SpeechToText) -> None:
         """TASK-3782: check a sound off the receive loop, one check at a time."""
@@ -1183,30 +1289,43 @@ class BawtHubHandler(AsyncStreamHandler):
         wait = 0.0 if self.stt_provider == "whisper" else VAD_WORD_WAIT_SEC
         started = time.monotonic()
         verdict = ""
+        self._vad_verdict = "still checking the sound"
         while not verdict:
             now_sec = self.audio_received_sec()
-            score = await self._playback_score(now_sec - VAD_VOICE_WINDOW_SEC, now_sec)
+            early = self._in_echo_grace()
+            start_sec = now_sec - VAD_VOICE_WINDOW_SEC
+            if early:
+                # What the caller said before this reply isn't talking over it.
+                start_sec = max(start_sec, self._reply_audio_input_sec)
+            score = await self._playback_score(start_sec, now_sec)
             # Interrupted, ended or gone quiet meanwhile.
             if self.output_queue is not reply or not self._sound_over_reply(stt):
                 return
-            if score is not None and score >= self.voice_filter.threshold:
+            # Echo is at its worst early on, and the bot's own voice can score
+            # just over the usual limit. Until its voice is known to compare
+            # with (TASK-3836), only a clear match cuts there.
+            needed = self.voice_filter.threshold
+            if early and self.voice_filter.bot_print is None:
+                needed = max(needed, LEARN_THRESHOLD)
+            if score is not None and score >= needed:
                 verdict = f"caller's voice, score {score:.2f}"
+            elif early:
+                self._vad_verdict = "the reply had just started, no clear voice match"
+                self._vad_next_check = self.playback_clock() + VAD_RECHECK_SEC
+                return
             elif self._over_echo(now_sec - VAD_VOICE_WINDOW_SEC, now_sec) and (
                 score is None or score >= OVER_ECHO_THRESHOLD
             ):
                 shown = "none" if score is None else f"{score:.2f}"
                 verdict = f"well above the echo's level, score {shown}"
             elif score is not None and self.voice_filter.confirmed:
-                logger.info(
-                    "Sound during the reply ignored: not the caller's voice, "
-                    "score %.2f < %.2f",
-                    score,
-                    self.voice_filter.threshold,
+                self._vad_verdict = (
+                    f"not the caller's voice (needs {self.voice_filter.threshold:.2f})"
                 )
                 self._vad_next_check = self.playback_clock() + VAD_RECHECK_SEC
                 return
             elif self._echo.echo_recently(self.playback_clock()):
-                logger.info("Sound during the reply ignored: matched its words")
+                self._vad_verdict = "the reply's own words, heard back"
                 self._vad_next_check = self.playback_clock() + VAD_RECHECK_SEC
                 return
             elif time.monotonic() - started >= wait:
@@ -1744,16 +1863,27 @@ class BawtHubHandler(AsyncStreamHandler):
             return cast(BaseTTSProvider, SegmentedTTS(await _connect(), _connect))
 
         async def _connect() -> BaseTTSProvider:
-            # Retry with backoff: the template said the engine is healthy at
-            # the registry-cache TTL grain, but a websocket can still race
-            # with a pod restart in between. Mirrors the legacy retry loop.
-            sleep_time = 0.05
-            sleep_growth = 1.5
-            max_sleep = 1.0
-            trials = 5
-            last_exc: Exception | None = None
-            for trial in range(trials):
-                session = template.new_session(
+            # TASK-3855: a full speech server means waiting in line with the
+            # chats' replies. Interrupting or hanging up cancels the wait.
+            waiting: asyncio.Task[None] | None = None
+
+            async def say_waiting() -> None:
+                await asyncio.sleep(SPEECH_WAIT_NOTICE_S)
+                await self.output_queue.put(
+                    make_ora_error(
+                        type="warning",
+                        message="Other replies are being spoken. This one is "
+                        "waiting its turn.",
+                    )
+                )
+
+            def on_wait() -> None:
+                nonlocal waiting
+                if waiting is None:
+                    waiting = asyncio.create_task(say_waiting())
+
+            def new_session() -> BaseTTSProvider:
+                return template.new_session(
                     voice=session_voice,
                     recorder=self.recorder,
                     # Pace reply audio by wall clock, not mic samples: the
@@ -1763,26 +1893,36 @@ class BawtHubHandler(AsyncStreamHandler):
                     get_time=lambda: self.playback_clock(),
                     **rate_kwargs,
                 )
-                try:
-                    await session.__aenter__()
-                except Exception as exc:
-                    last_exc = exc
-                    if trial == trials - 1:
-                        raise
-                    logger.warning(
-                        "TTS connect failed (%r); retrying in %.3f sec",
-                        exc,
-                        sleep_time,
-                    )
-                    await asyncio.sleep(sleep_time)
-                    sleep_time = min(max_sleep, sleep_time * sleep_growth)
-                    error = make_ora_error(
-                        type="warning",
-                        message="Looking for the resources, expect some latency.",
-                    )
-                    await self.output_queue.put(error)
-                else:
-                    return session
+
+            # Retry other failures with backoff: the template said the engine
+            # is healthy at the registry-cache TTL grain, but a websocket can
+            # still race with a restart in between.
+            sleep_time = 0.05
+            sleep_growth = 1.5
+            max_sleep = 1.0
+            trials = 5
+            last_exc: Exception | None = None
+            try:
+                for trial in range(trials):
+                    try:
+                        session, _ = await open_stream(
+                            template, new_session, server_down_s=0, on_wait=on_wait
+                        )
+                        return session
+                    except Exception as exc:
+                        last_exc = exc
+                        if trial == trials - 1:
+                            raise
+                        logger.warning(
+                            "TTS connect failed (%r); retrying in %.3f sec",
+                            exc,
+                            sleep_time,
+                        )
+                        await asyncio.sleep(sleep_time)
+                        sleep_time = min(max_sleep, sleep_time * sleep_growth)
+            finally:
+                if waiting is not None:
+                    waiting.cancel()
             # Unreachable, but keep type-checkers happy.
             raise last_exc or AssertionError("TTS connect retries exhausted")
 
@@ -1831,6 +1971,7 @@ class BawtHubHandler(AsyncStreamHandler):
         # worker can never accidentally push to the new queue if it's
         # interrupted mid-frame.
         output_queue = self.output_queue
+        voice_key = f"{type(tts).__name__}:{getattr(tts, 'voice', self.tts_voice)}"
         audio_s = 0.0
         try:
             audio_started = None
@@ -1875,6 +2016,7 @@ class BawtHubHandler(AsyncStreamHandler):
                     )
 
                     await output_queue.put((SAMPLE_RATE, audio))
+                    self.voice_filter.add_reply_audio(voice_key, audio)
 
                     # Estimate when queued reply audio finishes playing. A
                     # chunk after that point (e.g. resuming after a tool
@@ -1885,6 +2027,7 @@ class BawtHubHandler(AsyncStreamHandler):
                     end = self.bot_audio_end_time
                     if end is None or now > end:
                         self.bot_audio_start_time = now
+                        self._reply_audio_input_sec = self.audio_received_sec()
                         end = now
                     self.bot_audio_end_time = end + audio.shape[-1] / SAMPLE_RATE
                     audio_s += audio.shape[-1] / SAMPLE_RATE
@@ -1965,6 +2108,7 @@ class BawtHubHandler(AsyncStreamHandler):
             self._cut_to_heard()
             self._reply_ref = None
             self._echo.cut(self.playback_clock())
+            self._talk_over.reset()
 
             # Our own websocket transport drains output_queue directly; there is
             # no FastRTC-side emit queue to clear any more.

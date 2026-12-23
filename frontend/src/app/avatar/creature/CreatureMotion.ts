@@ -855,7 +855,8 @@ export class CreatureMotion {
    */
   request(name: string, source: ClipRequestSource, onDone?: () => void): boolean {
     if (source === "user") {
-      if (this.upper.has(name)) return this.playGesture(name, onDone);
+      const clip = name.replace(/ /g, "_"); // gestureNames() lists clips with spaces
+      if (this.upper.has(clip)) return this.playGesture(clip, onDone);
       const tag = legacyTag(name);
       return tag ? this.playGesture(tag, onDone) : false;
     }
@@ -880,6 +881,10 @@ export class CreatureMotion {
   }
 
   private gestureIds: string[] = [];
+  /** The gestures this body can play, as names request() takes (TASK-3817). */
+  gestureNames(): string[] {
+    return this.gestureIds.map((id) => id.replace(/_/g, " ")).sort((a, b) => a.localeCompare(b));
+  }
   private mixinIds: string[] = [];
 
   /** Register the library clips, gestures and mix-ins with the selector. */

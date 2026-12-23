@@ -50,6 +50,9 @@ import { type BotDropTarget, BotModelDragProvider } from "@/app/tools/botModelDr
 import { type MovableBot, useBotModelMove } from "@/app/tools/useBotModelMove";
 import { type AccessLane, ModelRouteOptions, ProviderAccessLanes, UnusedAccessShortcuts, accessLaneLabels, buildAccessLanes, laneInUse } from "./ProviderAccessLanes";
 import { BotRouteMap } from "./BotRouteMap";
+import { jobsLeftBehindNote, useJobModel } from "./jobModel";
+import { serverErrorAlreadyShown } from "@/lib/requestError";
+import { endpointName } from "@/lib/ui/endpointOptions";
 
 type AdminLane = "models" | "access" | "endpoints";
 type CatalogAction = { action: () => Promise<unknown>; successMessage?: string };
@@ -174,7 +177,6 @@ export default function ModelCatalogAdmin() {
   const [combinedForm, setCombinedForm] = useState(EMPTY_COMBINED);
   const [combinedRoutes, setCombinedRoutes] = useState<ModelEndpoint[]>([]);
   const [combinedInitial, setCombinedInitial] = useState(EMPTY_COMBINED);
-  const move = useBotModelMove(({ tone, text }) => notify[tone](text));
 
   const modelsQuery = useQuery({
     queryKey: ["model-catalog", "models"],
@@ -201,6 +203,17 @@ export default function ModelCatalogAdmin() {
   // An outside-agent identity with no model never runs, so it isn't listed (TASK-3185).
   const bots = useMemo(() => (botsQuery.data?.profiles ?? []).filter((bot) =>
     bot.endpoint_id != null || !modelOptional({ tags: bot.tags ?? [] })), [botsQuery.data]);
+  const jobs = useJobModel();
+  const move = useBotModelMove(({ tone, text }) => notify[tone](text),
+    (bot, to) => jobsLeftBehindNote({ jobs, bot, to, bots, endpoints }));
+  const moveJobs = async (endpoint: ModelEndpoint) => {
+    try {
+      await jobs.save(endpoint);
+      notify.success(`Default for background jobs is now ${endpointName(endpoint)}.`);
+    } catch (reason) {
+      if (!serverErrorAlreadyShown(reason)) notify.error(`Default for background jobs wasn't changed. ${reason instanceof Error ? reason.message : "The save was refused."}`);
+    }
+  };
   const pending = modelsQuery.isLoading || accessQuery.isLoading || endpointsQuery.isLoading || botsQuery.isLoading;
 
   const friendlyAccess = (key: string) => {
@@ -507,10 +520,10 @@ export default function ModelCatalogAdmin() {
       ) : (<BotModelDragProvider bots={bots} onDrop={requestDrop}>
         <section aria-labelledby="bot-map-heading">
           <div className="mb-2 flex items-end justify-between gap-3 px-1">
-            <div className="min-w-0"><h2 id="bot-map-heading" className="text-caption font-medium uppercase tracking-[0.14em] text-white/35">Who runs what</h2><p className="mt-1 text-caption text-white/45">Each bot, its model and how it connects. <span className="pointer-coarse:hidden">Drag a bot onto a model below, or click it to pick one.</span><span className="hidden pointer-coarse:inline">Tap a bot to change its model, or hold and drag it onto a model below.</span></p></div>
+            <div className="min-w-0"><h2 id="bot-map-heading" className="text-caption font-medium uppercase tracking-[0.14em] text-white/35">Who runs what</h2><p className="mt-1 text-caption text-white/45">Each bot, its model and how it connects, then what background jobs use. <span className="pointer-coarse:hidden">Drag a bot onto a model below, or click it to pick one.</span><span className="hidden pointer-coarse:inline">Tap a bot to change its model, or hold and drag it onto a model below.</span></p></div>
             <span className="shrink-0 whitespace-nowrap text-caption text-white/30">{bots.length} bots</span>
           </div>
-          <BotRouteMap bots={bots} endpoints={endpoints} accessPaths={accessPaths} models={models} accounts={accountConnections ?? undefined} movingSlug={move.movingSlug} onMoveBot={move.openMoveMenu} />
+          <BotRouteMap bots={bots} endpoints={endpoints} accessPaths={accessPaths} models={models} accounts={accountConnections ?? undefined} movingSlug={move.movingSlug} onMoveBot={move.openMoveMenu} jobs={jobs} onMoveJobs={(endpoint) => void moveJobs(endpoint)} />
         </section>
         <section aria-labelledby="providers-heading">
           <div className="mb-2 flex items-end justify-between gap-3 px-1">

@@ -8,6 +8,7 @@ export function useVoicePreview(backendServerUrl: string) {
   const urlRef = useRef<string | null>(null);
   const requestRef = useRef<AbortController | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [errorId, setErrorId] = useState<string | null>(null);
 
   const stop = useCallback(() => {
     requestRef.current?.abort();
@@ -56,13 +57,14 @@ export function useVoicePreview(backendServerUrl: string) {
       } catch (error) {
         if (controller.signal.aborted || requestRef.current !== controller) return;
         stop();
+        setErrorId(voiceId);
         setError(error instanceof Error ? error.message : "TTS preview failed");
       }
     },
     [backendServerUrl, playingId, stop],
   );
 
-  return { play, stop, playingId, loadingId, error };
+  return { play, stop, playingId, loadingId, error, errorId };
 }
 
 export type VoicePreview = ReturnType<typeof useVoicePreview>;

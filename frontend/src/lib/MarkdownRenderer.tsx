@@ -1,9 +1,10 @@
 "use client";
 
-import React, { createContext, useContext, useMemo, useState } from "react";
+import React, { createContext, useContext, useId, useMemo, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import { reasoningPlainText } from "./reasoningPlainText";
 import { copyToClipboard } from "./clipboard";
+import { audioUploadPath } from "./uploadUrls";
 import remarkGfm from "remark-gfm";
 import { Check, Copy } from "lucide-react";
 import { rehypeHighlightCurated } from "./highlightConfig";
@@ -183,15 +184,27 @@ function HtmlCardBlock({ node, children }: { node?: HastNode; children: React.Re
 function PlainCodeBlock({ children }: { children: React.ReactNode }) {
   return (
     <div className="relative group my-2">
-      <pre className="md-pre">{children}</pre>
+      <CodeBlockPre>{children}</CodeBlockPre>
       <CopyButton text={extractTextFromCode(children)} />
     </div>
   );
 }
 
+/** A fence with no language has no class either, so only its `pre` tells it
+ *  apart from inline code. */
+const InCodeBlock = createContext(false);
+
+function CodeBlockPre({ children }: { children?: React.ReactNode }) {
+  return <pre className="md-pre"><InCodeBlock.Provider value={true}>{children}</InCodeBlock.Provider></pre>;
+}
+
+function MarkdownCode({ className, children }: { className?: string; children?: React.ReactNode }) {
+  const inBlock = useContext(InCodeBlock);
+  return <code className={className || (inBlock ? undefined : "md-inline-code")}>{children}</code>;
+}
+
 const baseComponents: MarkdownComponents = {
-  code: ({ className, children }) =>
-    className ? <code className={className}>{children}</code> : <code className="md-inline-code">{children}</code>,
+  code: ({ className, children }) => <MarkdownCode className={className}>{children}</MarkdownCode>,
   p: ({ children }) => <p className="my-2 first:mt-0 last:mb-0">{children}</p>,
   blockquote: ({ children }) => <blockquote className="md-blockquote">{children}</blockquote>,
   h1: ({ children }) => <h1 className="md-h1">{children}</h1>,
@@ -205,7 +218,7 @@ const baseComponents: MarkdownComponents = {
 
 const coreComponents: MarkdownComponents = {
   ...baseComponents,
-  pre: ({ children }) => <pre className="md-pre">{children}</pre>,
+  pre: ({ children }) => <CodeBlockPre>{children}</CodeBlockPre>,
   img: ({ alt }) => <span className="text-white/45">{alt ? `[Image: ${alt}]` : "[Image]"}</span>,
 };
 
@@ -258,6 +271,18 @@ function RoutedPlaygroundLink({ path, children }: { path: string; children?: Rea
   );
 }
 
+/** An uploaded sound plays where it is linked: a new tab may have no session
+ *  (the phone app hands it to a browser), so it could only show an error. */
+function AudioLink({ src, children }: { src: string; children?: React.ReactNode }) {
+  const labelId = useId();
+  return (
+    <span className="my-1 block min-w-0" onClick={(event) => event.stopPropagation()}>
+      <span id={labelId} className="block">{children}</span>
+      <audio controls aria-labelledby={labelId} preload="none" src={src} className="h-9 w-[28rem] max-w-full" />
+    </span>
+  );
+}
+
 function taskAwareComponents(
   components: MarkdownComponents,
   onTaskReference?: (shortId: string) => void,
@@ -287,6 +312,8 @@ function taskAwareComponents(
       const taskHref = href?.startsWith(TASK_REFERENCE_PROTOCOL)
         ? `/tasks/tasks/${encodeURIComponent(href.slice(TASK_REFERENCE_PROTOCOL.length))}`
         : href;
+      const audioSrc = href ? audioUploadPath(href) : null;
+      if (audioSrc) return <AudioLink src={audioSrc}>{children}</AudioLink>;
       const playgroundPath = taskHref ? playgroundArtifactLinkPath(taskHref) : null;
       if (playgroundPath) return <PlaygroundArtifactLink path={playgroundPath}>{children}</PlaygroundArtifactLink>;
       const taskRef = taskHref && taskRefFromLink(

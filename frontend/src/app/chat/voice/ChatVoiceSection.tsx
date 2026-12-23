@@ -32,7 +32,7 @@ import { useSpeakToggle } from "./useSpeakToggle";
 import { useVoicePlaybackStore } from "./voicePlaybackStore";
 import VoicePickerPanel from "./VoicePickerPanel";
 import { useVoicePreview } from "@/lib/voiceCatalog/VoicePreviewButton";
-import { useDeleteVoice, useRemovableVoices, useRenameVoice } from "./useRenameVoice";
+import { useVoiceManagement } from "./useRenameVoice";
 
 export const NO_VOICE_REASON =
   "No voice: this bot has none and no global default voice is set.";
@@ -76,9 +76,7 @@ function ChatVoiceControls({ selectedBot, onClose, dense = false, listOnly = fal
   const { ttsUp, voiceUnavailableReason, voices, voicesLoading, voiceLoading, overrideVoiceId, effectiveVoiceId, setOverrideVoiceId, reloadVoices } =
     useChatVoiceControls(selectedBot, baseVoice, botLoading);
   const backendServerUrl = useBackendServerUrl();
-  const renameVoice = useRenameVoice(backendServerUrl, reloadVoices);
-  const deleteVoice = useDeleteVoice(backendServerUrl, reloadVoices, voices);
-  const removeBlock = useRemovableVoices(backendServerUrl, voices);
+  const manage = useVoiceManagement(backendServerUrl, voices, reloadVoices);
   const preview = useVoicePreview(backendServerUrl);
   const [adding, setAdding] = useState(false);
   // Inline in the wide menu: a resize must not swap the layout out from under the sheet.
@@ -147,13 +145,11 @@ function ChatVoiceControls({ selectedBot, onClose, dense = false, listOnly = fal
           onStop={() => player?.stop()}
           effectiveVoiceId={effectiveVoiceId}
           botDefaultVoice={baseVoice}
-          defaultLabel={source === "global" ? "global default" : "default"}
+          defaultLabel={source === "global" ? "Global default" : "Default"}
           hasOverride={overrideVoiceId !== null}
           onSelect={onSelectVoice}
           onUseDefault={onUseDefault}
-          onRename={renameVoice}
-          onDelete={deleteVoice}
-          removeBlock={removeBlock}
+          manage={manage}
           onAddVoice={onAddVoice}
           preview={preview}
           onClose={onClose}

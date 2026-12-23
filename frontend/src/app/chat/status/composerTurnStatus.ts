@@ -85,6 +85,14 @@ function statusFor({ activity, phase, writing, now }: {
   switch (phase?.phase) {
     case "stalled": {
       const silent = formatPhaseDuration(phase.since, now);
+      // TASK-3843: on the user's own server a long silence is usually a slow model.
+      if (phase.selfHosted) {
+        return {
+          label: `No reply${silent ? ` after ${silent}` : ""}. This model may be too slow for its computer`,
+          shortLabel: "Model may be too slow",
+          tone: "attention",
+        };
+      }
       return { label: silent ? `No reply from the model for ${silent}` : "No reply from the model", tone: "attention" };
     }
     case "retrying": return { label: "No reply from the model · retrying", tone: "attention" };

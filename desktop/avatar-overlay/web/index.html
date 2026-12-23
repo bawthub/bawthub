@@ -1,21 +1,96 @@
 <!doctype html>
-<html>
+<html lang="en">
 <head>
 <meta charset="utf-8" />
-<style>html, body { margin: 0; background: transparent; }</style>
+<title>BawtHub Avatar</title>
+<style>
+  html, body { margin: 0; height: 100%; background: transparent; }
+  body { display: grid; place-items: center; font: 14px/1.5 "Segoe UI", system-ui, sans-serif; color: #dfe3ff; }
+  [hidden] { display: none !important; }
+  main { box-sizing: border-box; width: min(360px, calc(100vw - 24px)); padding: 0 20px 20px; border-radius: 14px;
+    background: #101430; border: 1px solid rgba(138,124,255,.55); user-select: none; }
+  header { display: flex; align-items: center; margin: 0 -14px 6px -20px; padding: 6px 0 0 20px; cursor: move; }
+  header span { flex: 1; opacity: .7; font-size: 12px; pointer-events: none; }
+  h1 { font-size: 18px; font-weight: 600; margin: 4px 0; color: #fff; }
+  p { margin: 0 0 14px; }
+  label { display: block; margin-bottom: 4px; font-size: 12px; opacity: .85; }
+  input { box-sizing: border-box; width: 100%; height: 38px; padding: 0 10px; border-radius: 8px; font: inherit;
+    color: #fff; background: #1a1f45; border: 1px solid rgba(160,152,234,.5); }
+  #error { min-height: 21px; margin: 6px 0; color: #ffb3b3; }
+  button { font: inherit; color: inherit; border: 0; border-radius: 8px; cursor: pointer; background: transparent; }
+  #close { width: 30px; height: 28px; }
+  #close:hover { background: rgba(255,255,255,.1); }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; }
+  .row button { flex: 1 1 auto; height: 38px; padding: 0 14px; }
+  #connect { background: #6d5cff; color: #fff; font-weight: 600; }
+  #connect:disabled { opacity: .6; cursor: default; }
+  #anyway { background: rgba(138,124,255,.2); }
+  input:focus-visible, button:focus-visible { outline: 2px solid #b3aaff; outline-offset: 2px; }
+</style>
 </head>
 <body>
+<main hidden>
+  <header><span>BawtHub Avatar</span><button id="close" type="button" aria-label="Close" title="Close">✕</button></header>
+  <h1>Connect to your BawtHub</h1>
+  <p>Your bot appears here once the app knows where your BawtHub is.</p>
+  <form>
+    <label for="address">BawtHub address</label>
+    <input id="address" placeholder="bawthub.example.com" autocomplete="off" autocapitalize="off" spellcheck="false" />
+    <div id="error" role="alert"></div>
+    <div class="row">
+      <button id="connect" type="submit">Connect</button>
+      <button id="anyway" type="button" hidden>Open it anyway</button>
+    </div>
+  </form>
+</main>
 <script>
   // The avatar is BawtHub's own /avatar page in desktop mode (just the model
   // on a transparent page, with its own hover frame), opened directly so it
-  // keeps the window's sign-in. The server is the last one chosen from the
-  // avatar's ⋯ menu, or this default on first run.
-  const DEFAULT_SERVER = "https://localhost";
-  const go = (servers) => {
-    const app = ((servers && servers[0]) || DEFAULT_SERVER).replace(/\/$/, "");
-    location.replace(app + "/avatar?desktop=1");
+  // keeps the window's sign-in. The server is the last one used; with none
+  // saved, or when it doesn't answer, this page asks for the address.
+  const invoke = window.__TAURI__.core.invoke;
+  const $ = (id) => document.getElementById(id);
+  const main = document.querySelector("main");
+  const shown = (url) => url.replace(/^https:\/\//, "");
+
+  const show = (url, message) => {
+    main.hidden = false;
+    if (url) $("address").value = shown(url);
+    $("error").textContent = message || "";
+    $("anyway").hidden = !(url && message);
+    $("connect").textContent = url && message ? "Try again" : "Connect";
+    $("connect").disabled = false;
+    $("address").focus();
   };
-  window.__TAURI__.core.invoke("get_servers").then(go, () => go(null));
+  const open = (url) => invoke("set_server", { url }).catch((e) => show("", String(e)));
+  const connect = async (url) => {
+    try {
+      if (await invoke("server_answers", { url })) return open(url);
+      show(url, `${shown(url)} isn't answering. Check the address, and that BawtHub is running.`);
+    } catch (e) {
+      show("", String(e));
+    }
+  };
+
+  document.querySelector("form").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const url = $("address").value.trim();
+    if (!url) return show("", "Enter your BawtHub address, like bawthub.example.com");
+    $("connect").disabled = true;
+    $("connect").textContent = "Connecting…";
+    void connect(url);
+  });
+  $("address").addEventListener("input", () => {
+    $("anyway").hidden = true;
+    $("connect").textContent = "Connect";
+  });
+  $("anyway").addEventListener("click", () => void open($("address").value.trim()));
+  $("close").addEventListener("click", () => void invoke("quit"));
+  document.querySelector("header").addEventListener("mousedown", (e) => {
+    if (e.button === 0 && e.target.id !== "close") void invoke("start_drag");
+  });
+
+  invoke("get_servers").then((servers) => (servers[0] ? connect(servers[0]) : show()), () => show());
 </script>
 </body>
 </html>

@@ -34,7 +34,7 @@ mock.module("./useAddVoice", { namedExports: { useAddVoice: () => ({
   // Like the real hook, rows come back whatever the source's health; the browser filters.
   rows: [moshiRow, azureRow],
   pocketIds: new Set<string>(), loadingBy: notLoading, addedCount: { moshi: 0, pocket: 0, azure: 0, grok: 0 }, azureLoading: false, errors: [],
-  azureOn: false, grokOn: false, pocketOn: false, ...sources,
+  azureOn: false, grokOn: false, pocketOn: false, needs: {}, ...sources,
   add: async () => ({ provider: "moshi", id: "p225" }), registerPocket: async () => ({ id: "x" }), savedOf: () => null, refresh: async () => {},
 }) } });
 mock.module("@/lib/voiceCatalog/useVoiceAudition", { namedExports: { useVoiceAudition: () => ({

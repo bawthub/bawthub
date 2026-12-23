@@ -41,6 +41,9 @@ services:
     image: ${APP_IMAGE_REF:?set published ghcr.io/bawthub/app@sha256 digest}
     container_name: ${TENANT_NAME:-bawthub}-app
     dns_search: ["."]
+    # Reaches model servers on this computer (e.g. Ollama); Linux has no
+    # built-in name for it.
+    extra_hosts: ["host.docker.internal:host-gateway"]
     env_file:
       - ${TENANT_ENV:-../tenant.env}
     environment:
@@ -59,6 +62,11 @@ services:
       - BAWTHUB_TASK_ASSOCIATION_INTERNAL_URL=http://frontend:3002
       - BAWTHUB_COMMIT_EVIDENCE_URL=http://frontend:3002
       - BAWTHUB_UPLOADS_INTERNAL_URL=http://frontend:3000
+      # browser_check_session (TASK-3813): bots' UI checks get a one-hour,
+      # non-admin session at the address people sign in at. With sign-in off
+      # the frontend mints nothing and the tool says no session is needed.
+      - BAWTHUB_BROWSER_CHECK_INTERNAL_URL=http://frontend:3002
+      - BAWTHUB_BROWSER_CHECK_ORIGIN=${BAWTHUB_AUTH_URL:-${AGENT_ORIGIN}}
       # MCP OAuth token checks (TASK-2426) go to the frontend's internal port.
       # Only used when the manifest turns on LLM_BAWT_MCP_OAUTH_*.
       - LLM_BAWT_MCP_OAUTH_INTROSPECT_URL=http://frontend:3002
@@ -176,6 +184,10 @@ services:
     dns_search: ["."]
     environment:
       - BAWTHUB_LLM_URL=http://app:8642
+      # A tenant's one frontend records outages and wakes bots (TASK-3813).
+      # Not a code default: house previews run the same server on the same
+      # database, and only one server may write.
+      - BAWTHUB_MONITORS_WRITER=1
       # The Compose project is the tenant's first-party service identity.
       - TENANT_NAME=${TENANT_NAME:-bawthub}
       # A separate database in the same PostgreSQL container. External mode

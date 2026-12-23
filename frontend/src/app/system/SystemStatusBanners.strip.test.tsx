@@ -84,7 +84,7 @@ test("mounted strip: docks with the freeze row, expands to every job, publishes 
     const strip = host.querySelector<HTMLElement>("[data-ops-jobs-strip]");
     assert.ok(strip);
     // TASK-3250: the restart is its own banner row, not an ops-strip item.
-    assert.match(host.querySelector(`[data-system-restart-row="${job.id}"]`)?.textContent ?? "", /Server restarting:app/);
+    assert.match(host.querySelector(`[data-system-restart-row="${job.id}"]`)?.textContent ?? "", /Server restarting: app/);
     assert.ok(strip.querySelector("button[aria-expanded]:not([data-freeze-summary])") === null, "no jobs header for a lone restart");
     assert.match(host.textContent ?? "", /System frozen/);
     assert.ok(host.querySelector('button[aria-label^="Dismiss "]') === null);
@@ -99,7 +99,7 @@ test("mounted strip: docks with the freeze row, expands to every job, publishes 
     assert.ok(toggle);
     await act(async () => toggle.click());
     assert.equal(toggle.getAttribute("aria-expanded"), "true");
-    assert.match(host.querySelector(`[data-ops-job="${testJob.id}"]`)?.textContent ?? "", /by vex.*TASK-12/);
+    assert.match(host.querySelector(`[data-ops-job="${testJob.id}"]`)?.textContent ?? "", /vex.*TASK-12/);
     assert.ok(host.querySelector(`[data-ops-job="${job.id}"]`) === null, "the restart is shown once");
     assert.ok(host.querySelector('[data-ops-job="other"]'));
     // A tap outside the strip closes the drawer, like the changed-files dock.
@@ -268,6 +268,36 @@ test("idle: nothing shows and no row is taken; a job takes the row and gives it 
     await act(async () => client.setQueryData(["ops-live-jobs"], { jobs: [{ ...testJob, id: "next" }] }));
     assert.equal(toggle()?.getAttribute("aria-expanded"), "false");
   } finally {
+    await act(async () => root.unmount());
+    host.remove(); client.clear();
+  }
+});
+
+test("folded: a summary that doesn't fit gives way before the first paint, with no clock tick (TASK-3752)", async t => {
+  t.mock.method(globalThis, "fetch", async () => { throw new Error("Fixture must never call the backend"); });
+  const { default: OpsJobsStrip } = await import("./OpsJobsStrip");
+  const { opsStripRow } = await import("./opsStrip");
+  // happy-dom has no layout: only the shortest summary "fits".
+  const proto = window.HTMLElement.prototype;
+  const original = Object.getOwnPropertyDescriptor(proto, "scrollWidth");
+  Object.defineProperty(proto, "scrollWidth", {
+    configurable: true,
+    get(this: HTMLElement) { return (this.textContent ?? "").includes("Started") ? 900 : 0; },
+  });
+  const client = new QueryClient({ defaultOptions: { queries: { enabled: false, retry: false } } });
+  const { createRoot } = await import("react-dom/client");
+  const host = document.createElement("div"); document.body.append(host);
+  const root = createRoot(host);
+  const failed = opsStripRow({ ...testJob, state: "failed", terminal: true, finished_at: "2026-11-06T02:01:00Z", error_text: "exit 1" });
+  try {
+    await act(async () => root.render(
+      <QueryClientProvider client={client}><MemoryRouter><OpsJobsStrip rows={[failed]} now={0} /></MemoryRouter></QueryClientProvider>,
+    ));
+    assert.equal(host.querySelector("[data-ops-overview]")?.getAttribute("data-ops-overview"), "1");
+    assert.match(host.textContent ?? "", /failed.*exit 1.*1:00/);
+  } finally {
+    if (original) Object.defineProperty(proto, "scrollWidth", original);
+    else Reflect.deleteProperty(proto, "scrollWidth");
     await act(async () => root.unmount());
     host.remove(); client.clear();
   }

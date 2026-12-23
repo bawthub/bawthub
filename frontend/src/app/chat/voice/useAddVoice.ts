@@ -45,18 +45,29 @@ export function addSources(providers: ProviderStatus[] | null, pocketOn: boolean
   const grok = status("grok");
   const grokOn = !!grok?.configured && !!grok.healthy;
   const unavailable: string[] = [];
+  /** Per source that's off: what a saved voice of it needs before it can play. */
+  const needs: Partial<Record<AddProvider, string>> = {};
   if (providers !== null) {
     if (!moshiOn) unavailable.push("Moshi voices need a Moshi voice server. To use one on another machine, add it in Settings › Integrations › Moshi server.");
     // TASK-2664: Pocket without cloning keeps its chip; the sheet links to turning cloning on.
     if (!azureOn) unavailable.push("Azure voices need Azure Speech connected first.");
+    if (!moshiOn) needs.moshi = moshi?.configured ? "Moshi isn't reachable right now" : "Needs a Moshi voice server";
+    if (!pocketOn) needs.pocket = "Pocket is turned off";
+    if (!azureOn) needs.azure = "Needs Azure Speech connected";
+    if (!grokOn) needs.grok = grok?.configured ? "Grok isn't reachable right now" : "Needs xAI connected";
     if (!grokOn) unavailable.push(grok?.configured ? "Grok voices aren't reachable right now." : "Grok voices need xAI connected first.");
   }
-  return { moshiOn, pocketCloneOn, azureOn, grokOn, unavailable };
+  return { moshiOn, pocketCloneOn, azureOn, grokOn, unavailable, needs };
 }
 
-/** The Voices page's own config: rows, counts and its settings windows then
- *  all read and write one copy. */
-export type SharedTtsConfig = { config: TtsConfig; setConfig: (config: TtsConfig) => void };
+/** The Voices page's own config and provider status: rows, counts and its
+ *  settings windows then all read and write one copy, and Refresh TTS
+ *  reaches the rows too (TASK-3845). */
+export type SharedTtsConfig = {
+  config: TtsConfig; setConfig: (config: TtsConfig) => void;
+  /** Null while unread (`providersRead` false) or when the read gave no usable answer. */
+  providers: ProviderStatus[] | null; providersRead: boolean;
+};
 
 /** TASK-3711: every source this install can run loads at once; the browser
  *  shows them grouped by provider. */
@@ -66,24 +77,26 @@ export function useAddVoice(backendServerUrl: string, shared?: SharedTtsConfig) 
   const config = shared?.config ?? ownConfig;
   const setShared = shared?.setConfig;
   const isShared = !!shared;
-  const [providersRead, setProvidersRead] = useState(false);
+  const [ownProvidersRead, setProvidersRead] = useState(false);
   const refresh = useCallback(async () => { (setShared ?? setOwnConfig)(await api.getConfig()); }, [api, setShared]);
-  const [providers, setProviders] = useState<ProviderStatus[] | null>(null);
+  const [ownProviders, setProviders] = useState<ProviderStatus[] | null>(null);
+  const providers = shared ? shared.providers : ownProviders;
+  const providersRead = shared ? shared.providersRead : ownProvidersRead;
   const [grokVoices, setGrokVoices] = useState<GrokCatalogVoice[] | null>(null);
   const [grokError, setGrokError] = useState<string | null>(null);
   const [configError, setConfigError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!backendServerUrl) return;
+    if (!backendServerUrl || isShared) return;
     let cancelled = false;
     void Promise.all([
-      isShared ? null : api.getConfig(),
+      api.getConfig(),
       fetch(`${backendServerUrl}/v1/tts/providers`, { cache: "no-store" })
         .then((r) => (r.ok ? r.json() : null) as Promise<{ providers?: ProviderStatus[] } | null>)
         .catch(() => null),
     ]).then(([cfg, status]) => {
       if (cancelled) return;
-      if (cfg) setOwnConfig(cfg);
+      setOwnConfig(cfg);
       setProvidersRead(true);
       setProviders(Array.isArray(status?.providers) ? status.providers : null);
     }).catch((err: unknown) => {
@@ -93,7 +106,7 @@ export function useAddVoice(backendServerUrl: string, shared?: SharedTtsConfig) 
   }, [api, backendServerUrl, isShared]);
 
   const pocketEnabled = config?.providers.pocket?.settings.enabled === true;
-  const { moshiOn, pocketCloneOn: pocketOn, azureOn, grokOn, unavailable } = useMemo(
+  const { moshiOn, pocketCloneOn: pocketOn, azureOn, grokOn, unavailable, needs } = useMemo(
     () => addSources(providers, pocketEnabled), [providers, pocketEnabled]);
 
   useEffect(() => {
@@ -184,7 +197,7 @@ export function useAddVoice(backendServerUrl: string, shared?: SharedTtsConfig) 
   };
   const errors = [configError, library.azureError, grokError, ...Object.values(library.libraryErrors)].filter(Boolean) as string[];
   // `pocketOn` here means Pocket can copy a voice: every Pocket row in this sheet is a clone.
-  return { rows, pocketIds, loadingBy, azureLoading: library.azureLoading, errors, moshiOn, azureOn, grokOn, pocketOn, unavailable, sourcesKnown: !!config && providersRead, add, registerPocket, savedOf, refresh, pocketNeedsCloning: pocketEnabled && !pocketOn && providers !== null,
+  return { rows, pocketIds, loadingBy, azureLoading: library.azureLoading, errors, moshiOn, azureOn, grokOn, pocketOn, unavailable, needs, sourcesKnown: !!config && providersRead, add, registerPocket, savedOf, refresh, pocketNeedsCloning: pocketEnabled && !pocketOn && providers !== null,
     /** Curated voices per provider (enabled), for the page's "N added". */
     addedCount: { moshi: existing?.moshiPaths.size ?? 0, pocket: existing?.pocketIds.size ?? 0, azure: existing?.azureIds.size ?? 0, grok: existing?.grokIds.size ?? 0 } as Record<AddProvider, number> };
 }

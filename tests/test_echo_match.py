@@ -361,3 +361,127 @@ async def test_reply_words_are_timed_from_their_audio() -> None:
     await h._tts_loop(cast(Any, chunks()), 1)
     got = [(s.word, round(s.play_at, 2)) for s in h._echo._spoken]
     assert got == [("first", 50.5), ("second", 60.4)]
+
+
+# --- TASK-3811: talking over a reply that used to be ignored ----------------
+
+
+def reply_just_started(call: Call, seconds: float) -> None:
+    h = call.handler
+    h.bot_audio_start_time = call.now - seconds
+    h._reply_audio_input_sec = h.audio_received_sec() - seconds
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("score", "cut"), [(0.6, True), (0.39, False), (0.2, False), (0.08, False)]
+)
+async def test_only_a_clear_voice_cuts_a_reply_that_just_started(
+    monkeypatch: pytest.MonkeyPatch, score: float, cut: bool
+) -> None:
+    call = Call(monkeypatch, score)
+    echo_level(call, -39.0, -20.0)  # loud enough to cut later in the reply
+    reply_just_started(call, 1.0)
+    await call.sound()
+    await call.settle()
+    assert call.cut is cut
+
+
+@pytest.mark.asyncio
+async def test_talking_before_the_reply_does_not_cut_its_start(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    call = Call(monkeypatch, 0.6)
+    call.score = 0.03
+    for _ in range(int(1 / 0.08)):
+        call._audio()
+    reply_just_started(call, 0.9)
+    await call.sound()
+    await call.settle()
+    assert not call.cut
+
+
+@pytest.mark.asyncio
+async def test_no_voice_profile_keeps_the_start_of_reply_grace(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    call = Call(monkeypatch, 0.6, profile=False)
+    reply_just_started(call, 1.0)
+    await call.sound()
+    await call.settle()
+    assert not call.cut
+
+
+@pytest.mark.asyncio
+async def test_short_word_already_over_when_the_pause_score_moves_still_cuts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    call = Call(monkeypatch, 0.6)
+    h = call.handler
+    h.speaker_gate._word_levels.extend([-10.0] * 5)
+    h.speaker_gate._last_accept_sec = h.audio_received_sec()
+    call.stt.pause_prediction.value = 1.0
+    for _ in range(8):
+        await call.sound()
+    call.score = 0.0
+    for _ in range(9):  # 0.7 s of quiet before the score catches up
+        await call.sound()
+    assert not call.cut
+    call.stt.pause_prediction.value = 0.2
+    await call.sound()
+    await call.settle()
+    assert call.cut
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("ends", [False, True])
+async def test_ignored_talking_logs_one_reason(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, ends: bool
+) -> None:
+    caplog.set_level("INFO")
+    call = Call(monkeypatch, 0.6)
+    call.stt.pause_prediction.value = 1.0
+    for _ in range(8 if ends else 40):
+        await call.sound()
+    if ends:
+        call.now = at("error") + 1.0
+        await call.sound()
+    await asyncio.gather(*call.handler._missed_tasks)
+    lines = [r.getMessage() for r in caplog.records if "not acted on" in r.getMessage()]
+    assert len(lines) == 1
+    assert "the recognizer heard no speech" in lines[0]
+    assert ("ended first" in lines[0]) is ends
+    assert "mic level 0.600, voice score 0.60" in lines[0]
+
+
+@pytest.mark.asyncio
+async def test_talking_that_cuts_logs_no_miss(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level("INFO")
+    call = Call(monkeypatch, 0.6)
+    for _ in range(3):
+        await call.sound()
+        await call.settle()
+    for _ in range(40):
+        await call.sound()
+    assert call.cut
+    assert "not acted on" not in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_waiting_reply_holds_while_the_caller_talks(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    call = Call(monkeypatch, 0.6)
+    h = call.handler
+    await call.sound()
+    assert h._hold_for_caller()
+    call.now += 4.1  # steady noise can't hold it forever
+    await call.sound()
+    assert not h._hold_for_caller()
+    call.score = 0.0
+    for _ in range(11):
+        await call.sound()
+    assert not h._hold_for_caller()
+    assert h._delivery_held_since is None

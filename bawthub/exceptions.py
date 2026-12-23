@@ -9,6 +9,10 @@ class MissingServiceAtCapacity(Exception):
         super().__init__(f"{service} is not available.")
 
 
+class MissingServiceUnavailable(MissingServiceAtCapacity):
+    """A service can't be reached or used right now; it is not merely full."""
+
+
 class MissingServiceTimeout(Exception):
     """A service timed out."""
 

@@ -16,6 +16,8 @@ export type OpsStripRow = {
   job: OpsJob;
   label: string;
   phase: string;
+  /** What went wrong, on a finished job that failed. */
+  error: string | null;
   tone: OpsStripTone;
   /** Why a "waiting" row isn't running: a release awaiting its deploy
    * approval, or a job queued for a free slot (never dispatched yet). */
@@ -71,7 +73,8 @@ export function opsStripRow(job: OpsJob): OpsStripRow {
   return {
     job,
     label: restarting ? `Server restarting: ${restartTarget(job)}` : operationLabel(job.operation),
-    phase: terminal && error ? `${phase} · ${error}` : phase,
+    phase,
+    error: terminal && error ? error : null,
     tone: waitingFor ? "waiting" : !terminal ? "running" : operationSucceeded(job) ? "passed" : "failed",
     waitingFor,
     requester: requesterOf(job),
@@ -147,10 +150,54 @@ export function opsRowElapsed(row: OpsStripRow, now: number): string {
   return opsElapsed(row.job.submitted_at, Number.isFinite(end) ? end : now);
 }
 
-/** "4 running · 2 waiting": a job queued for a slot or an approval is not running. */
-export function opsStripHeadline(rows: readonly OpsStripRow[]): { count: string | null; running: number; waiting: number } {
-  const running = rows.filter((row) => row.tone === "running").length;
-  const waiting = rows.filter((row) => row.tone === "waiting").length;
-  const parts = [running || !waiting ? `${running} running` : "", waiting ? `${waiting} waiting` : ""].filter(Boolean);
-  return { count: rows.length > 1 ? parts.join(" · ") : null, running, waiting };
+export type OpsStripCounts = { running: number; waiting: number; failed: number; passed: number };
+
+/** A job queued for a slot or an approval is waiting, not running. */
+export function opsStripCounts(rows: readonly OpsStripRow[]): OpsStripCounts {
+  const of = (tone: OpsStripTone) => rows.filter((row) => row.tone === tone).length;
+  return { running: of("running"), waiting: of("waiting"), failed: of("failed"), passed: of("passed") };
+}
+
+export const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+
+export type OpsJobFacts = {
+  /** The project the job works on; null for an operation that names none. */
+  repo: string | null;
+  /** "12 tests", "test_ops.py", "Release prod". */
+  what: string;
+  /** "Focused tests" on a test run that also names its tests. */
+  suite: string | null;
+  /** The remaining facts: commit, target, version. */
+  meta: string[];
+};
+
+/** A job's facts by role, so test runs lead with what they test and every
+ * other operation leads with its name. */
+export function opsJobFacts(row: OpsStripRow): OpsJobFacts {
+  const { job, detail } = row;
+  const repo = job.operation.includes(".") ? detail[0] : null;
+  const rest = repo ? detail.slice(1) : detail;
+  if (!isTestRun(row)) return { repo, what: sentence(row.label), suite: null, meta: rest };
+  const suite = typeof job.args?.suite === "string" && job.args.suite ? `${job.args.suite} tests` : null;
+  const listed = Array.isArray(job.args?.tests) ? opsJobDetail({ ...job, operation: "", args: { tests: job.args.tests } })[0] : undefined;
+  return {
+    repo,
+    what: listed ?? sentence(suite ?? row.label),
+    suite: listed && suite ? sentence(suite) : null,
+    meta: rest.filter((fact) => fact !== suite && fact !== listed),
+  };
+}
+
+export function isTestRun(row: OpsStripRow): boolean {
+  return row.job.operation.split(".").pop() === "test-run";
+}
+
+/** Rows by project, in the order each project first appears. */
+export function groupByRepo(rows: readonly OpsStripRow[]): { repo: string | null; rows: OpsStripRow[] }[] {
+  const groups = new Map<string | null, OpsStripRow[]>();
+  for (const row of rows) {
+    const { repo } = opsJobFacts(row);
+    groups.set(repo, [...(groups.get(repo) ?? []), row]);
+  }
+  return [...groups].map(([repo, members]) => ({ repo, rows: members }));
 }

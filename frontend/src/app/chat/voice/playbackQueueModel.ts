@@ -2,8 +2,9 @@
  * TASK-3562: what the playback queue view shows, from the arbiter's state and
  * each live turn's timing. Pure, so the stuck rules are unit tested.
  *
- * "Stuck" warns before the arbiter's own limits drop a turn (ARRIVAL_GAP_MS,
- * GRANT_TIMEOUT_MS, MAX_WAIT_MS), so the user can see it and skip it first.
+ * "Stuck" marks a turn that is taking long: before the arbiter's own limits
+ * end a playing one (ARRIVAL_GAP_MS, GRANT_TIMEOUT_MS), or once one has waited
+ * a while with nothing playing ahead of it. The user can skip either.
  */
 import type { ArbiterState, ArbiterTurnDetail, SkipReason } from "./outputArbiter";
 
@@ -40,7 +41,8 @@ export function queueView(state: ArbiterState, detail: (key: string) => ArbiterT
       // A playing reply whose turn is still generating (tools, thinking) is
       // just quiet between sentences, not stuck; the arbiter's own gap limit
       // handles a real stall.
-    } else if (d && now - d.startedAt > STUCK_WAIT_MS) {
+      // TASK-3855: waiting behind a reply that is being read is the queue working.
+    } else if (d && !state.speaking && now - d.startedAt > STUCK_WAIT_MS) {
       stuck = `waiting ${secs(now - d.startedAt)} s`;
     }
     return { ...t, playing, seconds: d ? secs(now - d.startedAt) : 0, stuck };
@@ -56,9 +58,7 @@ export function queueView(state: ArbiterState, detail: (key: string) => ArbiterT
 }
 
 const REASONS: Record<SkipReason, string> = {
-  queue_full: "too many waiting",
   too_long: "reply too long",
-  waited_too_long: "waited over 2 min",
   stalled: "audio stopped",
   read_aloud: "read-aloud took over",
   in_call: "call in progress",
