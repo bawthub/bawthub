@@ -1,10 +1,12 @@
 "use client";
 
-import { handleMessagesRemoved } from "./history/messagesRemoved";
+import { applyReplyHeardEvent } from "./heard/heardReply"; import { handleMessagesRemoved } from "./history/messagesRemoved";
 import { useEffect } from "react"; import { noteLiveTurnEvent } from "../avatar/emotes/livePhase";
 import { resumeGapMs } from "./history/longGapRecovery"; import { applyResponseAudioEvent, noteTurnPrompt } from "./responseAudio/responseAudioStore";
 import { createSseResumeLifecycle, firstConnectReplayPending, firstConnectSinceQuery } from "./stream/sseResumeLifecycle";
-import { threadScopeKey, useThreadStore } from "./threads/useThreadStore";
+import { handleSideChatEvent } from "./sideChat/sideChatStore";
+import { useThreadStore } from "./threads/useThreadStore";
+import { handleThreadSwitched } from "./threads/threadSwitchedEvent";
 import { useChatStore } from "./useChatStore";
 import { releaseStopSweptSteer } from "./turns/steerReplyOrder";
 import { useQueuedSteers } from "./turns/queuedSteers";
@@ -26,9 +28,8 @@ import { completeLiveTurnUsage, publishLiveTurnUsage } from "./usage/liveTurnUsa
 import { clearLiveUpstreamStatus } from "./status/liveUpstreamStatus";
 import { parseTurnUsageEvent } from "./usage/turnUsageEvent";
 import { publishBalanceUpdate } from "./usage/balanceEvents";
-import { eventTargetsDisplayedThread } from "./threads/currentDisplayedThread";
 import { handleSessionResumed } from "./threads/sessionResumptionEvents";
-import { useExternalTurnRegistry } from "./threads/externalTurnRegistry";
+import { liveTurns } from "./turns/liveTurns";
 import { handleToolEnd, handleToolExecuting, handleToolStart, handleToolAwaitResult, handleLlmResponse } from "./unifiedToolEventHandlers";
 import { handleInterBotDelivery } from "./unifiedInterBotDeliveryHandler";
 import { handleSteerMessage, type SteerMessageEvent } from "./unifiedSteerMessageHandler";
@@ -192,10 +193,16 @@ export function handleQuestionAnswered(event: QuestionAnsweredEvent): void {
   });
 }
 
-export function handleTurnComplete(event: TurnCompleteEvent): void {
+export function handleTurnComplete(received: TurnCompleteEvent): void {
   const store = useChatStore.getState();
-  if (store.turnCompletions[`${event.bot_id}:${event.turn_id}`]) return;
-  const mappedUserMessageId = store.getBotState(event.bot_id).turnToMessageId[event.turn_id];
+  if (store.turnCompletions[`${received.bot_id}:${received.turn_id}`]) return;
+  const running = liveTurns(received.bot_id).find((turn) => turn.turnId === received.turn_id);
+  const shown = running?.userMessageId;
+  // A turn the server cleared as stuck ends without naming its reply; the
+  // running turn still knows it. Every writer below goes by that id.
+  const event = { ...received, assistant_message_id: received.assistant_message_id || running?.assistantMessageId };
+  // Clearing the transcript drops the mapping; the running turn still knows it.
+  const mappedUserMessageId = store.getBotState(event.bot_id).turnToMessageId[event.turn_id] ?? shown ?? undefined;
   completeLiveTurnUsage({
     botId: event.bot_id, turnId: event.turn_id, userMessageId: mappedUserMessageId,
     model: event.model, usage: event.token_usage, completedAt: event.ts * 1000,
@@ -207,22 +214,6 @@ export function handleTurnComplete(event: TurnCompleteEvent): void {
   useQueuedSteers.getState().turnEnded(event.bot_id, event.turn_id);
   clearLiveReasoning(event.bot_id, event.turn_id);
   clearLiveUpstreamStatus(event.turn_id);
-
-  // TASK-709: retire the external-turn registry entry for this thread. When
-  // the finalizing turn targets a session NOT currently on screen, bump the
-  // thread's unread counter so the thread switcher / bot rail can show a
-  // "new activity" badge until the user opens that thread. Skip both when
-  // session_id is null (backward-compat / reap path — nothing was
-  // registered under a thread key in the first place).
-  if (typeof event.session_id === "string" && event.session_id.length > 0) {
-    const targetsDisplayed = eventTargetsDisplayedThread(event.bot_id, event.session_id);
-    useExternalTurnRegistry.getState().completeExternalTurn(
-      event.bot_id, event.session_id, event.turn_id,
-      // TASK-790: failed turns bump unread too — a background thread dying
-      // is at least as notable as one finishing.
-      { bumpUnread: !targetsDisplayed && (event.status === "completed" || event.status === "error") },
-    );
-  }
 
   // TASK-269: a turn that ended by ASKING (end_reason="question") leaves its
   // question intentionally awaiting — the user answers it later (deferred
@@ -243,10 +234,11 @@ export function handleTurnComplete(event: TurnCompleteEvent): void {
   // into that row and clears the transient copy immediately afterward.
   if (metadataGrafted) store.clearLiveChangedFiles(event.bot_id, event.turn_id);
   // Mounted finalizers may now safely capture and retire the resume cache.
-  window.dispatchEvent(new CustomEvent("app:turn-complete", { detail: event }));
+  window.dispatchEvent(new CustomEvent("app:turn-complete", {
+    detail: { ...event, was_shown_running: !!shown } satisfies TurnCompleteEvent,
+  }));
   forgetTurnAssistantAuthor(event.bot_id, event.turn_id);
 
-  // Retire any resume projection that a component-local pending map missed.
   cleanupCompletedTurnProjection(event.bot_id, event.turn_id, mappedUserMessageId);
   // Trigger avatar animation if one was chosen for this turn
   if (event.animation) {
@@ -437,24 +429,10 @@ export function dispatchUnifiedEvent(rawData: string, userId?: string, opts: { f
       chatDebug("sse", data.bot_id ?? "global", { event: "turn_complete", turnId: data.turn_id, status: data.status, animation: data.animation });
       _liveHandlers.turnComplete(data as TurnCompleteEvent);
     } else if (data?._type === "thread_switched") {
-      // TASK-257: a /new (or explicit session reset) rotated this
-      // bot's durable thread server-side. Deterministic signal — no
-      // text-matching "/new", no turn_complete ordering dependence.
-      // Continuous views need nothing (the new thread IS the tail);
-      // refresh the conversation list only if it's already loaded so
-      // the switcher shows the fresh thread without a reopen.
-      chatDebug("sse", data.bot_id ?? "global", {
-        event: "thread_switched",
-        newSessionId: data.new_session_id,
-        source: data.source,
-      });
-      const evUser = (typeof data.user_id === "string" && data.user_id) || userId || null;
-      if (
-        data.bot_id &&
-        useThreadStore.getState().loadedBots[threadScopeKey(data.bot_id, evUser)]
-      ) {
-        void useThreadStore.getState().hydrateThreads(data.bot_id, evUser, { force: true });
-      }
+      handleThreadSwitched(data, userId || null);
+    } else if (data?._type === "side_chat") {
+      chatDebug("sse", data.bot_id ?? "global", { event: "side_chat", status: data.side?.status, running: data.side?.running });
+      handleSideChatEvent(data, userId || null);
     } else if (data?._type === "session_updated") {
       // TASK-3174: a thread row changed elsewhere (generated title, or a
       // rename/archive/delete in another window). Patch the cached list.
@@ -462,7 +440,7 @@ export function dispatchUnifiedEvent(rawData: string, userId?: string, opts: { f
       if (data.bot_id && data.session && typeof data.session.id === "string") {
         useThreadStore.getState().applySessionUpdate(data.bot_id, evUser, data.session);
       }
-    } else if (data?._type === "messages_removed") handleMessagesRemoved(data); else if (data?._type === "session_resumed") _liveHandlers.sessionResumed(data); else if (data?._type === "response_audio") applyResponseAudioEvent(data);
+    } else if (data?._type === "messages_removed") handleMessagesRemoved(data); else if (data?._type === "session_resumed") _liveHandlers.sessionResumed(data); else if (data?._type === "response_audio") applyResponseAudioEvent(data); else if (data?._type === "reply_heard") applyReplyHeardEvent(data);
     else if (data?._type === "session_reset") {
       chatDebug("sse", data.bot_id ?? "global", { event: "session_reset", sessionKey: data.session_key, hadSession: data.had_session, provider: data.provider });
       _liveHandlers.sessionReset(data as SessionResetEvent);

@@ -13,6 +13,8 @@ import { OPS_OUTCOME_LINGER_MS, opsStripRows, restartBannerRows } from "./opsStr
 import { useOrdinaryQueuedDeliveries } from "../chat/turns/ordinaryQueuedDeliveries";
 import { heldMessageCount } from "./heldMessages";
 import OpsJobsStrip from "./OpsJobsStrip";
+import { freezeIsLive } from "./SystemFreezeRow";
+import { useBesideBotStrip } from "@/app/(app)/botStrip";
 import { useLiveOpsJobs } from "./useLiveOpsJobs";
 import { usePreference } from "@/lib/preferences";
 import { DEFAULT_SHOW_OPS_STRIP, SHOW_OPS_STRIP_KEY, opsJobRowsShown, useMoreRoom } from "./opsStripVisibility";
@@ -58,6 +60,7 @@ export default function SystemStatusBanners() {
   const showJobs = opsJobRowsShown(savedShowJobs !== false, moreRoom);
   const rows = useMemo(() => showJobs ? opsStripRows(jobs, outcome) : [], [jobs, outcome, showJobs]);
   const restarts = useMemo(() => restartBannerRows(jobs, heldMessages), [jobs, heldMessages]);
+  useBesideBotStrip("jobs", rows.length > 0 || restarts.length > 0 || freezeIsLive(freeze));
   // Before the strip measures its room in a layout effect, which reads the row.
   useInsertionEffect(() => {
     const root = document.documentElement;
@@ -91,7 +94,7 @@ export default function SystemStatusBanners() {
       style={{
         // TASK-3580: a folded menu leaves reopen tabs in the top corners.
         left: "calc(var(--workspace-route-pane-left, 0px) + var(--app-nav-tab-left, 0px))",
-        right: "calc(var(--app-bot-rail-width, 0px) + var(--app-nav-tab-right, 0px))",
+        right: "calc(var(--app-bot-row-clear, 0px) + var(--app-nav-tab-right, 0px))",
         top: ROW_TOP,
       }}
     >

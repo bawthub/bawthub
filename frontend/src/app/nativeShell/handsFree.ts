@@ -7,29 +7,29 @@
  * while the bot speaks (half-duplex); tapping Stop talking interrupts.
  *
  * Chosen per device in the call settings ("Microphone": phone mic vs headset
- * mic). The default stays the headset mic, today's call mode: a Bluetooth car
- * or headset mic only works as a phone call.
+ * mic). On Android the default is the headset mic, today's call mode: a
+ * Bluetooth car or headset mic only works as a phone call. On iPhone it is the
+ * phone mic: in the simulator iOS ends the web mic off screen (TASK-3966).
  */
-import { hasCapability, onShellEvent, shellCall, shellInfo } from "./nativeShell";
+import { hasCapability, onShellEvent, shellCall, type ShellInfo, shellInfo } from "./nativeShell";
 
 export const PHONE_MIC_KEY = "bawthub.shell.phoneMic";
 
-export function loadPhoneMic(): boolean {
-  try {
-    return globalThis.localStorage?.getItem(PHONE_MIC_KEY) === "on";
-  } catch {
-    return false;
-  }
+/** What was picked on this device, or this phone's default. */
+export function phoneMicOn(info: Pick<ShellInfo, "platform"> | null): boolean {
+  let picked: string | null = null;
+  try { picked = globalThis.localStorage?.getItem(PHONE_MIC_KEY) ?? null; } catch { /* private mode */ }
+  return picked === null ? info?.platform === "ios" : picked === "on";
 }
 
 export function savePhoneMic(on: boolean): void {
   try { globalThis.localStorage?.setItem(PHONE_MIC_KEY, on ? "on" : "off"); } catch { /* private mode */ }
 }
 
-/** Whether the call starting now is hands-free: the setting is on and this app build supports it. */
+/** Whether the call starting now is hands-free: the phone mic is on and this app build supports it. */
 export async function handsFreeForThisCall(): Promise<boolean> {
-  if (!loadPhoneMic()) return false;
-  return hasCapability(await shellInfo(), "handsFree");
+  const info = await shellInfo();
+  return hasCapability(info, "handsFree") && phoneMicOn(info);
 }
 
 /** After the bot's audio stops, the mic stays gated this long (speaker and A2DP delay). */

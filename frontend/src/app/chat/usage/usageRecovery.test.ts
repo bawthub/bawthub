@@ -32,8 +32,8 @@ for (const mode of ["missing", "live-race", "completion-race"] as const) {
         usage: { ...measured, cache_read_tokens: 150000 }, updatedAt: Date.now() });
       if (mode === "completion-race") handleTurnComplete({ _type: "turn_complete", bot_id: bot, turn_id: bot, user_id: "fixture", status: "completed", ts: Date.now() / 1000 });
       release(Response.json({ turns: [
-        { id: bot, trigger_message_id: bot, user_id: "fixture", created_at: new Date(100000).toISOString(), ended_at: null, token_usage: measured },
-        { id: `${bot}-offscreen`, trigger_message_id: "other-thread-user", ended_at: null, token_usage: { ...measured, cache_read_tokens: 999999 } },
+        { id: bot, bot_id: bot, trigger_message_id: bot, user_id: "fixture", created_at: new Date(100000).toISOString(), ended_at: null, token_usage: measured },
+        { id: `${bot}-offscreen`, bot_id: bot, trigger_message_id: "other-thread-user", ended_at: null, token_usage: { ...measured, cache_read_tokens: 999999 } },
       ] }));
       await hydration;
       assert.match(shown(bot), mode === "missing" ? /125000/ : mode === "live-race" ? /150000/ : /unknown/);

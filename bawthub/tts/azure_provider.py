@@ -408,8 +408,7 @@ class AzureTTSProvider(BaseTTSProvider):
         # keyed by audio time. `__aiter__` drains it at real-time pace so
         # the consumer never outruns playback. Audio chunks release
         # `_AUDIO_BUFFER_SEC` ahead of "now" for jitter margin; word
-        # boundaries release at their exact audio time so subtitles sync to
-        # the played audio.
+        # boundaries release with their audio.
         self._get_time = get_time
         self.paced = paced
         self._paced_queue: RealtimeQueue[TTSMessage] = RealtimeQueue(get_time=get_time)
@@ -1182,10 +1181,12 @@ class AzureTTSProvider(BaseTTSProvider):
         timing = TTSWordTiming(text=text, start_s=start_s, stop_s=stop_s)
         loop = self._loop
         if loop is not None:
-            # Release word timings at their natural audio time so the
-            # transcript syncs to playback (no jitter offset — text doesn't
-            # need a head-start the way audio does).
-            loop.call_soon_threadsafe(self._enqueue_paced, timing, start_s)
+            # Release each word with its own audio, equally far ahead of real
+            # time, so a network stall can't part them (TASK-3870); the page
+            # shows it when that audio plays.
+            loop.call_soon_threadsafe(
+                self._enqueue_paced, timing, start_s - _AUDIO_BUFFER_SEC
+            )
 
     def _enqueue_paced(self, item: TTSMessage, release_time_s: float) -> None:
         """Push an item into the heap and wake `__aiter__`.

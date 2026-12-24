@@ -82,7 +82,7 @@ test("active-turn reconnect replay preserves a loaded fleet sender's name and av
   setCurrentDisplayedThread(botId, null);
   t.after(__resetCurrentDisplayedThreadForTests);
   t.mock.method(globalThis, "fetch", async () => Response.json({ turns: [{
-    id: turnId, trigger_message_id: trigger, user_prompt: loaded.content,
+    id: turnId, bot_id: botId, trigger_message_id: trigger, user_prompt: loaded.content,
     user_id: "operator", created_at: new Date(100_000).toISOString(), ended_at: null,
   }] }));
   const replay = t.mock.fn();
@@ -134,7 +134,7 @@ function unseenTriggerFixture(t: test.TestContext, turnExtra: Record<string, unk
       return Response.json({ messages: [{ id: trigger, role: "user", content: "Fleet delivery", timestamp: 100, author: fleetAuthor }] });
     }
     return Response.json({ turns: [{
-      id: turnId, trigger_message_id: trigger, user_prompt: "Fleet delivery",
+      id: turnId, bot_id: botId, trigger_message_id: trigger, user_prompt: "Fleet delivery",
       user_id: "operator", created_at: new Date(100_000).toISOString(), ended_at: null, ...turnExtra,
     }] });
   });

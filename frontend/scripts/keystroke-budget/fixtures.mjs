@@ -51,7 +51,6 @@ const routes = {
   "GET /api/preferences": () => ({}),
   "GET /api/notifications": list("notifications"),
   "GET /api/chat/sessions": list("sessions"),
-  "GET /api/chat/active-bots": list("bots"),
   "GET /api/chat/turn-logs": list("logs"),
   "GET /api/chat/pending-questions": list("questions"),
   "GET /api/chat/approvals": list("approvals"),
@@ -79,6 +78,12 @@ const routes = {
   "GET /api/tasks/agent-origin": () => ({ origin: "http://127.0.0.1" }),
   "GET /api/preferences/navigation": (_q, server) => navigation(server),
 };
+
+/** A stored tool result. Answered `{}`, its card would fail to load it and ask again on every mount. */
+function toolResult(id) {
+  const content = "A stored line of output.\n".repeat(100);
+  return { record_id: id, content, content_type: "text/plain", offset: 0, total_chars: content.length, total_bytes: content.length, sha256: "0".repeat(64), complete: true, next_offset: null };
+}
 
 /** The navigation payload a fresh install serves, built from the app's own defaults. */
 let navigationPayload;
@@ -122,7 +127,8 @@ export function createFixtureBackend(overrides = {}) {
           return;
         }
         const key = `${req.method} ${url.pathname}`.replace(/\/bots\/[^/]+\/queue-hold$/, "/bots/*/queue-hold");
-        const handler = overrides[key] ?? routes[key];
+        const stored = /^GET \/api\/chat\/tool-calls\/(\d+)\/result$/.exec(key);
+        const handler = overrides[key] ?? routes[key] ?? (stored && (() => toolResult(Number(stored[1]))));
         res.setHeader("content-type", "application/json");
         if (handler) {
           return Promise.resolve(handler(url.searchParams, server))

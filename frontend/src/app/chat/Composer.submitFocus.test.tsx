@@ -30,6 +30,7 @@ let voicePlaying = false, voiceConfigured = false, voiceStops = 0;
 mock.module("./voice/voicePlaybackStore", { namedExports: {
   useVoicePlaying: () => voicePlaying, useVoicePlaybackStore: { getState: () => ({}) }, stopVoice: () => { voiceStops++; },
 } });
+mock.module("@/lib/navigation/useActionShortcutLabel", { namedExports: { useActionShortcutLabel: () => null } });
 mock.module("../VoiceCapability", { namedExports: { useVoiceConfigured: () => voiceConfigured } });
 mock.module("./useScheduleShortcut", { namedExports: { useScheduleShortcut: () => () => {} } });
 mock.module("@/lib/chatUtils", { namedExports: { emojiizeText: (s: string) => s } });
@@ -65,8 +66,8 @@ async function fixture(touch = true, send: () => void | Promise<void> = noop, ha
   win.addEventListener("bawthub:touch-message-submit", notify);
   const props: ComposerProps = {
     selectedBot: "fixture", selectedUser: "fixture-user", botColor: null, isTouchDevice: touch,
-    compactComposer: false, showStreamingVoiceButton: false, isLoading: false, isStreaming: false,
-    isLoadingHistory: false, pendingToolCalls: 0, sseStatus: "connected", messages: [], isAgentBot: true,
+    compactComposer: false, showStreamingVoiceButton: false, isLoading: false,
+    isLoadingHistory: false, sseStatus: "connected", messages: [], isAgentBot: true,
     injectUserPrefix: false, setInjectUserPrefix: noop,
     chatDebugOn: false, setChatDebugOn: noop, setIsComposerFocused: noop, onComposerFocus: noop, onUserTyping: noop,
     textareaRef: { current: null }, fileInputRef: { current: null }, composerActionsRef: { current: null }, statusPopupRef: { current: null },
@@ -175,7 +176,7 @@ test("TASK-3213: Send ends the text line; the other controls are in the row belo
     const controls = f.host.querySelector("[data-composer-controls]")!;
     assert.ok(textRow.contains(f.input));
     assert.ok(textRow.compareDocumentPosition(controls) & 4, "controls follow the text");
-    assert.ok(controls.querySelector('[aria-label="New chat"]'), "New chat is in the row while typing");
+    assert.equal(controls.querySelector("button")?.getAttribute("aria-label"), "New chat", "New chat is first in the row, away from Call");
     assert.ok(controls.querySelector("[data-quick-continuity]"), "continuity stays while typing");
     assert.ok(textRow.querySelector("[data-composer-submit-slot], [aria-label='Send message']"), "Send is on the text line");
     assert.ok(!controls.querySelector("[aria-label='Send message']"), "Send is not in the controls row");

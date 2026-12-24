@@ -483,6 +483,11 @@ async def test_legacy_queued_voice_receipt_resolves_exact_delivery_scope(
 async def test_accepted_voice_reply_lookup_failure_keeps_honest_pending_status(
     monkeypatch: pytest.MonkeyPatch,
 ):
+    notices: list[str] = []
+
+    async def notice(text: str) -> None:
+        notices.append(text)
+
     def respond(request: httpx.Request) -> httpx.Response:
         if request.method == "POST":
             body = json.loads(request.content)
@@ -509,12 +514,16 @@ async def test_accepted_voice_reply_lookup_failure_keeps_honest_pending_status(
         llm_utils.httpx, "AsyncClient", lambda **kwargs: _same_transport(client)
     )
     llm = StatelessLLMStream(
-        AsyncOpenAI(api_key="test", base_url="http://test/v1"), bot=None, user_id=None
+        AsyncOpenAI(api_key="test", base_url="http://test/v1"),
+        bot=None,
+        user_id=None,
+        on_notice=notice,
     )
     output = [
         text async for text in llm.chat_completion([{"role": "user", "content": "Hi"}])
     ]
-    assert output == [
+    assert output == [] and llm.settled
+    assert notices == [
         "Your request was accepted, but I can't verify its reply yet. Check chat for the answer."
     ]
 
@@ -632,8 +641,8 @@ async def test_busy_voice_waits_for_reply_only_on_admission_wire(
     else:
         # No own-turn promise without the admission wire: never poll /reply,
         # whose answer may be a steered target's whole turn.
-        assert output == notices and len(output) == 1
-        assert "reply will appear in chat" in output[0] or "Check chat" in output[0]
+        assert output == [] and len(notices) == 1
+        assert "reply will appear in chat" in notices[0] or "Check chat" in notices[0]
         assert all(r.method == "POST" for r in calls)
     # One submission; observation never cancels or resubmits the delivery.
     assert [r.method for r in calls].count("POST") == 1
@@ -685,7 +694,7 @@ async def test_idle_or_steerable_voice_observes_answer_not_busy_fallback(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("prefix", ["data: ", ": llm-bawt-event "])
-async def test_next_step_unavailable_is_local_spoken_notice_without_repoll(
+async def test_next_step_unavailable_is_on_screen_only_spoken_notice_without_repoll(
     monkeypatch: pytest.MonkeyPatch, prefix: str
 ):
     calls: list = []
@@ -706,10 +715,28 @@ async def test_next_step_unavailable_is_local_spoken_notice_without_repoll(
     output = [
         text async for text in llm.chat_completion([{"role": "user", "content": "Hi"}])
     ]
-    assert output == notices
-    assert len(output) == len(calls) == 1
-    assert "next step" in output[0] and "Check chat" in output[0]
-    assert "Must never" not in output[0]
+    assert output == [] and llm.settled
+    assert len(notices) == len(calls) == 1
+    assert "next step" in notices[0] and "Check chat" in notices[0]
+
+
+@pytest.mark.asyncio
+async def test_cancelled_or_merged_message_ends_with_no_words_and_no_notice(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    notices: list[str] = []
+
+    async def notice(text: str) -> None:
+        notices.append(text)
+
+    warning = {"object": "service.warning", "warnings": ["voice_step_steered"]}
+    wire = ": llm-bawt-event " + json.dumps(warning) + "\n\ndata: [DONE]\n\n"
+    llm = _stream_llm(monkeypatch, wire, [], on_notice=notice)
+    output = [
+        text async for text in llm.chat_completion([{"role": "user", "content": "Hi"}])
+    ]
+    assert output == notices == []
+    assert llm.settled
 
 
 def _stream_llm(
@@ -772,7 +799,7 @@ async def test_voice_reads_animation_from_negotiated_extension_comment(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "code,spoken",
+    "code,shown",
     [
         (
             504,
@@ -781,21 +808,26 @@ async def test_voice_reads_animation_from_negotiated_extension_comment(
         (502, "I couldn't get a reply to that request."),
     ],
 )
-async def test_voice_speaks_an_honest_status_for_a_stream_error(
+async def test_voice_shows_an_honest_status_for_a_stream_error(
     monkeypatch: pytest.MonkeyPatch,
     code: int,
-    spoken: str,
+    shown: str,
 ):
+    notices: list[str] = []
+
+    async def notice(text: str) -> None:
+        notices.append(text)
+
     wire = (
         "data: "
         + json.dumps({"error": {"message": "x", "type": "server_error", "code": code}})
         + "\n\n"
     )
-    llm = _stream_llm(monkeypatch, wire, [])
+    llm = _stream_llm(monkeypatch, wire, [], on_notice=notice)
     result = [
         text async for text in llm.chat_completion([{"role": "user", "content": "Hi"}])
     ]
-    assert result == [spoken]
+    assert result == [] and notices == [shown]
 
 
 @pytest.mark.asyncio
@@ -805,6 +837,10 @@ async def test_steered_voice_step_unavailable_never_speaks_reply_fallback(
     # TASK-3212: a steered delivery's /reply may be the target turn's whole
     # answer, so an unavailable step keeps the notice and never polls it.
     calls: list[httpx.Request] = []
+    notices: list[str] = []
+
+    async def notice(text: str) -> None:
+        notices.append(text)
 
     def respond(request: httpx.Request) -> httpx.Response:
         if request.url.path == "/v1/chat/pending-questions":
@@ -836,12 +872,14 @@ async def test_steered_voice_step_unavailable_never_speaks_reply_fallback(
         AsyncOpenAI(api_key="test", base_url="http://test/v1"),
         bot="nova",
         user_id="operator",
+        on_notice=notice,
     )
     output = [
         text async for text in llm.chat_completion([{"role": "user", "content": "Hi"}])
     ]
     assert len(calls) == 1
-    assert len(output) == 1 and "couldn't get a spoken reply" in output[0]
+    assert output == []
+    assert len(notices) == 1 and "couldn't get a spoken reply" in notices[0]
 
 
 @pytest.mark.asyncio

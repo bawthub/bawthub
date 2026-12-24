@@ -63,15 +63,40 @@ async function loadMotionFor(modelPath: string): Promise<{ file: CreatureMotionF
   return null;
 }
 
-/** Loads the motion that drives this model's body, if any (see loadMotionFor). */
+/** Starts fetching the motion while the model itself is still loading, so the
+ *  hidden model isn't left waiting for it. Repeat calls share one request. */
+export function preloadMotion(modelPath: string): void {
+  if (motionPathFor(modelPath)) void loadMotionFor(modelPath);
+}
+
+/** Longest a model stays hidden waiting for its motion file: 20 checks, about
+ *  5 s. A missing file is known at once; this is for a stalled one. Counted in
+ *  checks because a heavy model blocks the page for seconds while it loads, and
+ *  that time must not use up the wait. */
+const MOTION_CHECK_MS = 250;
+const MOTION_CHECKS = 20;
+
+/** Loads the motion that drives this model's body, if any (see loadMotionFor).
+ *  `settled` turns true once it drives the body, there is none, or it is slow:
+ *  until then the model stands in its arms-out bind pose. */
 export function useCreatureMotion(vrm: VRM | undefined, modelPath: string): {
   motionRef: React.MutableRefObject<CreatureMotion | null>;
   ready: boolean;
+  settled: boolean;
 } {
   const ref = useRef<CreatureMotion | null>(null);
   const [ready, setReady] = useState(false);
+  const [settled, setSettled] = useState(false);
   useEffect(() => {
-    if (!vrm || !motionPathFor(modelPath)) return undefined;
+    if (!vrm || !motionPathFor(modelPath)) {
+      queueMicrotask(() => setSettled(true));
+      return undefined;
+    }
+    let waited = 0;
+    const wait = (checksLeft: number) => {
+      waited = window.setTimeout(() => (checksLeft > 1 ? wait(checksLeft - 1) : setSettled(true)), MOTION_CHECK_MS);
+    };
+    wait(MOTION_CHECKS);
     const controller = new AbortController();
     let cancelled = false;
     let created: CreatureMotion | null = null;
@@ -87,22 +112,23 @@ export function useCreatureMotion(vrm: VRM | undefined, modelPath: string): {
     // TASK-3655: the person's edited clips play instead of the originals.
     void loadClipOverrides(modelPath, controller.signal);
     loadMotionFor(modelPath).then(async (motion) => {
-      if (cancelled || !motion) return;
+      if (cancelled) return;
+      if (!motion) { clearTimeout(waited); setSettled(true); return; }
       for (const row of await tuning) selector.setTuning(row.clipId, row);
       if (cancelled) return;
       created = new CreatureMotion(vrm, motion.file, { retargeted: motion.retargeted, selector });
       ref.current = created;
       setActiveMotion({ modelPath, motion: created });
       setReady(true);
-      if (motion.retargeted) {
-        const origin = vrm.humanoid.getNormalizedBoneNode("hips")?.position.clone();
-        void loadPrivateIdles(modelPath, controller.signal).then(pack => {
-          if (cancelled || !created || !pack || !origin) return;
-          try {
-            created.privateIdles = new PrivateIdles(vrm, pack, selector, origin);
-          } catch { /* A different rig keeps its normal motion. */ }
-        });
-      }
+      clearTimeout(waited);
+      setSettled(true);
+      const origin = vrm.humanoid.getNormalizedBoneNode("hips")?.position.clone();
+      void loadPrivateIdles(modelPath, controller.signal).then(pack => {
+        if (cancelled || !created || !pack || !origin) return;
+        try {
+          created.privateIdles = new PrivateIdles(vrm, pack, selector, origin);
+        } catch { /* A different rig keeps its normal motion. */ }
+      });
     });
     // TASK-3589: a vote or undo in any window retunes this model's clips live;
     // after a reconnect or wake, reload every clip's tuning.
@@ -121,15 +147,17 @@ export function useCreatureMotion(vrm: VRM | undefined, modelPath: string): {
       window.removeEventListener(AVATAR_CLIP_TUNING_CHANGED_WINDOW_EVENT, onTuning);
       offResync();
       controller.abort();
+      clearTimeout(waited);
       cancelled = true;
       log.flush();
       clearActiveMotion(created);
       created?.dispose();
       if (ref.current === created) ref.current = null;
       setReady(false);
+      setSettled(false);
     };
   }, [vrm, modelPath]);
-  return { motionRef: ref, ready };
+  return { motionRef: ref, ready, settled };
 }
 
 /** Typing counts as "listening" for this long after the last keystroke. */

@@ -25,12 +25,8 @@ export interface UseToolActivityCatchUpArgs {
   selectedBot: string;
   /** Whether the selected bot is an agent (only agents need catch-up). */
   isAgentBot: boolean;
-  /** True while the HTTP stream is delivering tokens. */
-  isStreaming: boolean;
-  /** True while an HTTP send is in flight (pre-first-token). */
-  isLoading: boolean;
-  /** Number of multi-turn agent turns still pending for this bot. */
-  pendingTurnsCount: number;
+  /** The bot is busy or a send is in progress (useTurnActive). */
+  active: boolean;
   /**
    * Imperative catch-up callback supplied by ChatUI.  Stashed in a ref
    * inside the hook so identity changes never re-key the effect.
@@ -41,9 +37,7 @@ export interface UseToolActivityCatchUpArgs {
 export function useToolActivityCatchUp({
   selectedBot,
   isAgentBot,
-  isStreaming,
-  isLoading,
-  pendingTurnsCount,
+  active,
   catchUp,
 }: UseToolActivityCatchUpArgs): void {
   const catchUpRef = useRef(catchUp);
@@ -51,10 +45,7 @@ export function useToolActivityCatchUp({
     catchUpRef.current = catchUp;
   }, [catchUp]);
 
-  const isActive =
-    !!selectedBot &&
-    isAgentBot &&
-    (isStreaming || isLoading || pendingTurnsCount > 0);
+  const isActive = !!selectedBot && isAgentBot && active;
 
   useEffect(() => {
     if (!isActive) return;

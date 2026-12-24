@@ -6,7 +6,6 @@ import { useChatHistory, type UseChatHistoryArgs, type ChatHistoryApi } from "./
 import { useChatStore } from "../useChatStore";
 import { canonicalMessageAuthor } from "../messageAuthor";
 import type { ChatStreamContextValue } from "../stream/ChatStreamContext";
-import type { ResumeController } from "../stream/useResumeController";
 
 const window = new Window({ url: "http://localhost/chat/feedback-fixture" });
 Object.defineProperties(globalThis, {
@@ -46,12 +45,10 @@ test("mounted reload before/after admission uses canonical history, not optimist
   });
   const args: UseChatHistoryArgs = {
     selectedBot: botId, selectedUser: viewer, sessionId: null, anchorMessageId: null, anyBotStreamActive: false,
-    getPendingTurns: () => new Map(), bumpPendingTurns: noop, clearPendingTurns: noop,
-    resumeController: { getResumeTurnId: () => null, setResumeTurnId: noop, stopIfPollingForBot: noop } as unknown as ResumeController,
     fetchToolActivity: async () => {}, suppressResumeRef: { current: true }, isAgentBotRef: { current: true },
     chatStreamRef: { current: { getStreamsForBot: () => [] } as unknown as ChatStreamContextValue },
-    bufferedTurnCompleteRef: { current: [] }, lastBackgroundSyncRef: { current: {} },
-    setPendingActivityByMessageId: noop, setIsStreaming: noop, setIsLoading: noop,
+    lastBackgroundSyncRef: { current: {} },
+    setPendingActivityByMessageId: noop, setIsLoading: noop,
     scrollContainerRef: { current: null }, unlockAndFollow: noop, followBottom: noop,
     lockScroll: noop, updateScrollGeometry: noop, setScrollSuspended: noop,
   };
@@ -105,12 +102,10 @@ test("selected historical session cannot import a persisted feedback prompt from
   });
   const args: UseChatHistoryArgs = {
     selectedBot: botId, selectedUser: viewer, sessionId: "old-viewed-session", anchorMessageId: null, anyBotStreamActive: false,
-    getPendingTurns: () => new Map(), bumpPendingTurns: noop, clearPendingTurns: noop,
-    resumeController: { getResumeTurnId: () => null, setResumeTurnId: noop, stopIfPollingForBot: noop } as unknown as ResumeController,
     fetchToolActivity: async () => {}, suppressResumeRef: { current: true }, isAgentBotRef: { current: true },
     chatStreamRef: { current: { getStreamsForBot: () => [] } as unknown as ChatStreamContextValue },
-    bufferedTurnCompleteRef: { current: [] }, lastBackgroundSyncRef: { current: {} },
-    setPendingActivityByMessageId: noop, setIsStreaming: noop, setIsLoading: noop,
+    lastBackgroundSyncRef: { current: {} },
+    setPendingActivityByMessageId: noop, setIsLoading: noop,
     scrollContainerRef: { current: null }, unlockAndFollow: noop, followBottom: noop,
     lockScroll: noop, updateScrollGeometry: noop, setScrollSuspended: noop,
   };

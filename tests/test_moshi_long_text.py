@@ -184,6 +184,44 @@ def test_break_points():
     assert at is not None and at <= SESSION_MAX_CHARS and text[at - 1] == " "
 
 
+@pytest.mark.parametrize("speed", [1.0, 1.5, 0.8])
+@pytest.mark.parametrize("frame", [100, SAMPLE_RATE // 10])
+def test_sessions_join_without_a_click(
+    monkeypatch: pytest.MonkeyPatch, speed: float, frame: int
+):
+    # Moshi starts each session with a jump, and may stop off zero as well.
+    class Stepping(_Session):
+        async def send(self, payload: bytes) -> None:
+            msg = msgpack.unpackb(payload)
+            if msg["type"] == "Eos":
+                self._out.put_nowait(None)
+                return
+            self.texts.append(msg["text"])
+            for level in (0.0115, -0.005):
+                for _ in range(SAMPLE_RATE // 5 // frame):
+                    pcm = {"type": "Audio", "pcm": [level] * frame}
+                    self._out.put_nowait(msgpack.packb(pcm))
+
+    sessions: list[_Session] = []
+
+    async def dial(self: MoshiTTSProvider) -> _Session:
+        sessions.append(Stepping())
+        return sessions[-1]
+
+    monkeypatch.setattr(MoshiTTSProvider, "_dial", dial)
+    provider = MoshiTTSProvider(paced=False, speed=speed)
+    out = asyncio.run(_speak(provider, [SENTENCE * 9]))
+    pcm = [s for m in out if isinstance(m, TTSAudioChunk) for s in m.pcm]
+    assert len(sessions) > 2
+    assert abs(pcm[0]) < 1e-3
+    # The level falls inside each session and rises only where one starts,
+    # which must be a glide.
+    assert max(b - a for a, b in zip(pcm, pcm[1:], strict=False)) < 1e-3
+    assert max(pcm) == pytest.approx(0.0115, abs=1e-3)
+    seconds = 0.4 * len(sessions) / speed
+    assert len(pcm) / SAMPLE_RATE == pytest.approx(seconds, rel=0.05)
+
+
 def test_stop_while_the_next_session_waits_for_a_stream(
     monkeypatch: pytest.MonkeyPatch,
 ):

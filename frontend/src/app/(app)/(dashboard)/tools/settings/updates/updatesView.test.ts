@@ -117,3 +117,8 @@ test("label problems match the name service's rule", () => {
   for (const ok of ["hub", "studio", "den-2", "a1b"]) assert.equal(labelProblem(ok), null, ok);
   for (const bad of ["Hub", "1hub", "ab", "hub-", "a--b", "i-hub", "xn-hub", "hub.x", "a".repeat(31)]) assert.notEqual(labelProblem(bad), null, bad);
 });
+
+test("an install that never checked doesn't read as a failure or as up to date", () => {
+  const h = updateHeadline({ ...base, status: "not_checked" });
+  assert.equal(h.text, "Not checked for updates yet.");
+});

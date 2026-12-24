@@ -124,7 +124,7 @@ function Pair({ label, value }: { label: string; value: React.ReactNode }) {
   );
 }
 
-function ShowMore({ label, onClick }: { label: string; onClick: () => void }) {
+export function ShowMore({ label, onClick }: { label: string; onClick: () => void }) {
   return (
     <button
       type="button"

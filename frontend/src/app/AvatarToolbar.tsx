@@ -23,6 +23,7 @@ import {
 import FeedbackList, { type FeedbackClip } from "./feedback/FeedbackList";
 import { getActiveMotion, requestClipHold, shownClips } from "./avatar/clipReview/activeMotion";
 import { useAvatarStore } from "./useAvatarStore";
+import { useBesideBotStrip } from "@/app/(app)/botStrip";
 import { useMoreRoom } from "./system/opsStripVisibility";
 import { useBotBySlug } from "@/lib/useBots";
 import { botVoice } from "./chat/voice/botVoice";
@@ -441,8 +442,12 @@ export default function AvatarToolbar({
   const rowRef = useRef<HTMLDivElement>(null);
   const pickerWrapRef = useRef<HTMLDivElement>(null);
   const [foldCount, setFoldCount] = useState(0);
+  // In state so a narrower row is measured again even when nothing was folded,
+  // as when the chat opens beside the avatar (TASK-3932).
+  const [rowWidth, setRowWidth] = useState(0);
   // Leaving the avatar view ends More room (here, not in the button, which unmounts when it folds).
   const setMoreRoom = useMoreRoom((s) => s.setActive);
+  useBesideBotStrip("menu");
   useEffect(() => () => setMoreRoom(false), [setMoreRoom]);
   const [overflowOpen, setOverflowOpen] = useState(false);
   const overflowRef = useRef<HTMLDivElement>(null);
@@ -451,7 +456,10 @@ export default function AvatarToolbar({
     if (!row) return undefined;
     let lastW = row.clientWidth;
     const ro = new ResizeObserver(() => {
-      if (row.clientWidth !== lastW) { lastW = row.clientWidth; setFoldCount(0); }
+      if (row.clientWidth === lastW) return;
+      lastW = row.clientWidth;
+      setRowWidth(lastW);
+      setFoldCount(0);
     });
     ro.observe(row);
     return () => ro.disconnect();
@@ -469,7 +477,7 @@ export default function AvatarToolbar({
     const label = wrap?.querySelector<HTMLElement>("span.truncate");
     const squeezed = !!label && label.clientWidth + 1 < Math.min(label.scrollWidth, 80);
     if (row.scrollWidth > row.clientWidth + 1 || squeezed) setFoldCount((c) => c + 1);
-  }, [foldCount, fitKey]);
+  }, [foldCount, fitKey, rowWidth]);
   const folded = new Set<FoldKey>(FOLD_ORDER.slice(0, foldCount));
   const anyFolded = FOLD_ORDER.some((k) => folded.has(k) && (
     k === "openChat" || k === "speak" ? !!speakBot : k === "clipBar" ? !!onToggleClipBar : k === "conversation" ? !!onToggleConversation : k === "feedback" ? !!currentModelPath : true));
@@ -513,7 +521,7 @@ export default function AvatarToolbar({
   return (
     <div
       className={`absolute top-0 left-0 right-0 ${modelPickerOpen || feedbackOpen || overflowOpen ? "z-50" : "z-40"} pointer-events-none`}
-      style={{ top: "calc(var(--app-nav-cover, var(--app-nav-height, 56px)) + var(--event-row-offset, 0px) + var(--ops-strip-offset, 0px))", right: "var(--app-bot-rail-width, 0px)" }}
+      style={{ top: "calc(var(--app-nav-cover, var(--app-nav-height, 56px)) + var(--event-row-offset, 0px) + var(--ops-strip-offset, 0px))", right: "var(--app-bot-row-clear, 0px)" }}
     >
       <div
         ref={rowRef}

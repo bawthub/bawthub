@@ -271,6 +271,8 @@ export function EndpointFlow({
   initialUrl = "",
   credentialLabel = "API key (optional)",
   credentialHelp,
+  takesKey = true,
+  endpointHelp,
   onDone,
   onCancel,
 }: {
@@ -279,6 +281,8 @@ export function EndpointFlow({
   initialUrl?: string;
   credentialLabel?: string;
   credentialHelp?: string;
+  takesKey?: boolean;
+  endpointHelp?: string;
   onDone?: () => void;
   onCancel?: () => void;
 }): React.ReactElement {
@@ -315,16 +319,17 @@ export function EndpointFlow({
         value={url}
         onChange={(e) => setUrl(e.target.value)}
         onKeyDown={(e) => { if (e.key === "Enter") void submit(); }}
-        placeholder="http://host:11434"
+        placeholder={initialUrl || "http://host:11434"}
         autoComplete="off"
         spellCheck={false}
         disabled={saving}
         className={field}
       />
-      <label htmlFor={`provider-key-${providerId}`} className="block pt-1 text-body text-white/75">{credentialLabel}</label>
-      {credentialHelp && <p className="text-body leading-6 text-white/60">{credentialHelp}</p>}
+      {endpointHelp && <p className="text-body leading-6 text-white/60">{endpointHelp}</p>}
+      {takesKey && <label htmlFor={`provider-key-${providerId}`} className="block pt-1 text-body text-white/75">{credentialLabel}</label>}
+      {takesKey && credentialHelp && <p className="text-body leading-6 text-white/60">{credentialHelp}</p>}
       <div className="flex items-center gap-2">
-        <input
+        {takesKey && <input
           id={`provider-key-${providerId}`}
           type="password"
           value={key}
@@ -335,7 +340,7 @@ export function EndpointFlow({
           spellCheck={false}
           disabled={saving}
           className={field}
-        />
+        />}
         <button
           type="button"
           onClick={() => void submit()}
@@ -345,7 +350,7 @@ export function EndpointFlow({
           {saving ? "Checking…" : "Save"}
         </button>
       </div>
-      <div className="text-caption text-white/30">The server is checked before anything is saved; a key is stored encrypted.</div>
+      <div className="text-caption text-white/30">{takesKey ? "The server is checked before anything is saved; a key is stored encrypted." : "The server is checked before anything is saved."}</div>
       {error && <div role="alert" className="select-text whitespace-pre-line text-caption text-red-400/80 [overflow-wrap:anywhere]">{error}</div>}
       {onCancel && (
         <button type="button" onClick={onCancel} disabled={saving} className="min-h-9 text-caption text-white/40 transition-colors hover:text-white/70 disabled:opacity-40">
@@ -687,7 +692,7 @@ export function ProviderAccountCard({
           ) : method === "api_key" ? (
             <ApiKeyFlow providerId={descriptor.id} credentialLabel={descriptor.credential_label} credentialHelp={descriptor.credential_help} setupUrl={descriptor.setup_url} onDone={finished} onCancel={() => setConnecting(false)} />
           ) : method === "endpoint" ? (
-            <EndpointFlow providerId={descriptor.id} urlLabel={descriptor.endpoint_label} initialUrl={descriptor.connection.connected ? String(descriptor.connection.meta?.base_url ?? descriptor.endpoint_default ?? "") : descriptor.endpoint_default ?? ""} credentialLabel={descriptor.credential_label} credentialHelp={descriptor.credential_help} onDone={finished} onCancel={() => setConnecting(false)} />
+            <EndpointFlow providerId={descriptor.id} urlLabel={descriptor.endpoint_label} initialUrl={descriptor.connection.connected ? String(descriptor.connection.meta?.base_url ?? descriptor.endpoint_default ?? "") : descriptor.endpoint_default ?? ""} credentialLabel={descriptor.credential_label} credentialHelp={descriptor.credential_help} takesKey={descriptor.endpoint_key !== false} endpointHelp={descriptor.endpoint_help} onDone={finished} onCancel={() => setConnecting(false)} />
           ) : (
             <div className="text-caption text-white/40">
               This provider is configured via backend environment/config.

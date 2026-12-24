@@ -7,7 +7,7 @@
  */
 
 import React from "react";
-import type { ToolResultBodyProps } from "./registry";
+import type { ToolResultBodyProps } from "./bodyProps";
 import { BAD, BotSlug, GOOD, LABEL, ParsedResultBody, PILL, TaskIdentity, TEXT, WAIT, When } from "./ResultBodyParts";
 import { humanize, plural } from "./parse";
 import {

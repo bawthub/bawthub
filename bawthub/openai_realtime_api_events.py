@@ -111,6 +111,22 @@ class InputAudioBufferAppend(BaseEvent[Literal["input_audio_buffer.append"]]):
 
 class BawtHubTextPrompt(BaseEvent[Literal["bawthub.text_prompt"]]):
     text: str
+    # TASK-3867: False for text typed without attachments, so it leaves the
+    # caller's box alone.
+    attachments: bool = True
+
+
+class BawtHubAttachment(BaseEvent[Literal["bawthub.attachment"]]):
+    """TASK-3867: one attachment in the caller's message box.
+
+    ``ready`` carries the stored asset's id, or for a private bot the inline
+    content part (never stored). ``failed`` stays in the box and is not sent.
+    """
+
+    key: str
+    status: Literal["uploading", "ready", "failed", "removed"]
+    attachment_id: str | None = None
+    part: dict[str, Any] | None = None
 
 
 class BawtHubForceResponse(BaseEvent[Literal["bawthub.force_response"]]):
@@ -131,6 +147,10 @@ class BawtHubForceResponse(BaseEvent[Literal["bawthub.force_response"]]):
 
 class BawtHubCancelPending(BaseEvent[Literal["bawthub.cancel_pending"]]):
     """TASK-2785: discard the utterance waiting in review; nothing is sent."""
+
+
+class BawtHubStartOver(BaseEvent[Literal["bawthub.start_over"]]):
+    """TASK-3883: drop everything heard so far, mid-speech; keep listening."""
 
 
 class BawtHubInterrupt(BaseEvent[Literal["bawthub.interrupt"]]):
@@ -181,6 +201,10 @@ class ResponseCreated(BaseEvent[Literal["response.created"]]):
 
 class ResponseTextDelta(BaseEvent[Literal["response.text.delta"]]):
     delta: str
+    # BawtHub extension (TASK-3870): when a spoken word starts, in seconds of
+    # the call's audio stream. The handler sets it relative to the audio it has
+    # queued so far; emit_loop makes it count from the start of the call.
+    at: float | None = None
 
 
 class ResponseTextDone(BaseEvent[Literal["response.text.done"]]):
@@ -290,6 +314,28 @@ class BawtHubPendingSubmit(BaseEvent[Literal["bawthub.pending_submit"]]):
     seconds: float
 
 
+class BawtHubAttachmentsClaimed(BaseEvent[Literal["bawthub.attachments_claimed"]]):
+    """TASK-3867: a spoken message is going out with these, so a typed one must
+    leave them. Empty: it didn't go, and they are free again."""
+
+    keys: list[str]
+
+
+class BawtHubAttachmentsSent(BaseEvent[Literal["bawthub.attachments_sent"]]):
+    """TASK-3867: llm-bawt has the caller's message, with these attachments.
+
+    ``unsent`` were in the box but not ready; they stay there. ``rejected``
+    went out with a message llm-bawt turned down; they stay too, but only go
+    again if the caller attaches them again or types a message.
+    """
+
+    keys: list[str]
+    unsent: list[str]
+    rejected: list[str] = []
+    user_message_id: str
+    text: str
+
+
 class BawtHubTranscriptionPartial(BaseEvent[Literal["bawthub.transcription_partial"]]):
     """TASK-3527: the live guess after the heard words; "" clears it."""
 
@@ -337,6 +383,8 @@ ServerEvent = Union[
     BawtHubUtteranceDropped,
     BawtHubTranscriptionPartial,
     BawtHubVoiceNotice,
+    BawtHubAttachmentsClaimed,
+    BawtHubAttachmentsSent,
 ]
 
 # Client events (from client to OpenAI)
@@ -344,8 +392,10 @@ ClientEvent = Union[
     SessionUpdate,
     InputAudioBufferAppend,
     BawtHubTextPrompt,
+    BawtHubAttachment,
     BawtHubForceResponse,
     BawtHubCancelPending,
+    BawtHubStartOver,
     BawtHubInterrupt,
     # Used internally for recording, we're not expecting the user to send this
     BawtHubInputAudioBufferAppendAnonymized,

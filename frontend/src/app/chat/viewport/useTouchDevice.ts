@@ -5,9 +5,10 @@
  * Extracted verbatim from ChatUI.tsx (TASK-193 phase 2).
  */
 import { useEffect, useState } from "react";
+import { isDrawnAsPhone } from "@/lib/drawAsPhone";
 
 export function useTouchDevice(query = "(pointer: coarse)"): boolean {
-  const [isTouchDevice, setIsTouchDevice] = useState(false);
+  const [isTouchDevice, setIsTouchDevice] = useState(isDrawnAsPhone);
 
   useEffect(() => {
     if (typeof window === "undefined") return;

@@ -4,27 +4,18 @@ import { useFrame, useThree } from "@react-three/fiber";
 import { OrbitControls } from "@react-three/drei";
 // @ts-expect-error — three-stdlib types not published separately
 import type { OrbitControls as OrbitControlsImpl } from "three-stdlib";
+import { readView, rememberView } from "./rememberedView";
 import type { Preset } from "./types";
 
-/** TASK-3504: a remembered view, kept per window and avatar model in localStorage. */
-function readView(key: string | undefined): Pick<Preset, "pos" | "tgt"> | null {
-  if (!key) return null;
-  try {
-    const v = JSON.parse(window.localStorage.getItem(key) ?? "null") as { pos?: number[]; tgt?: number[] } | null;
-    if (v?.pos?.length === 3 && v.tgt?.length === 3) return { pos: v.pos as Preset["pos"], tgt: v.tgt as Preset["tgt"] };
-  } catch {
-    // No saved view.
-  }
-  return null;
-}
-
-export default function CameraRig({ preset, snap, onMove, rememberKey }: {
+export default function CameraRig({ preset, snap, onMove, onPlaced, rememberKey }: {
   preset: Preset;
   /** Save the user's zoom/pan/orbit here and start from it after a reload. */
   rememberKey?: string;
   /** When this value changes (or on first mount), snap to the preset instantly instead of lerping. */
   snap?: number;
   onMove?: (pos: THREE.Vector3, tgt: THREE.Vector3) => void;
+  /** True once the camera is at its starting view, false when the rig goes away. */
+  onPlaced?: (placed: boolean) => void;
 }) {
   const { camera } = useThree();
   const ctrlRef = useRef<OrbitControlsImpl>(null);
@@ -35,14 +26,14 @@ export default function CameraRig({ preset, snap, onMove, rememberKey }: {
   const prevSnap = useRef(snap);
 
   useEffect(() => {
-    // A remembered view wins over every preset change (the model's settings
-    // load a preset just after mount, which used to throw the view away).
-    const saved = readView(rememberKey);
-    const goal = saved ?? preset;
+    // A remembered view wins over a preset the page sets by itself (the model's
+    // settings load one just after mount, which used to throw the view away).
+    // A preset the user picks is remembered first, so it wins too.
+    const goal = readView(rememberKey) ?? preset;
     goalPos.current.set(...goal.pos);
     goalTgt.current.set(...goal.tgt);
 
-    const shouldSnap = saved != null || firstMount.current || (snap !== undefined && snap !== prevSnap.current);
+    const shouldSnap = firstMount.current || (snap !== undefined && snap !== prevSnap.current);
     prevSnap.current = snap;
 
     if (shouldSnap) {
@@ -59,12 +50,21 @@ export default function CameraRig({ preset, snap, onMove, rememberKey }: {
     }
   }, [preset, snap, camera, rememberKey]);
 
-  useFrame(() => {
+  // After the effect above, so the camera is already at its starting view.
+  useEffect(() => {
+    onPlaced?.(true);
+    return () => onPlaced?.(false);
+  }, [onPlaced]);
+
+  useFrame((_, delta) => {
     if (!animating.current || !ctrlRef.current) return;
-    camera.position.lerp(goalPos.current, 0.1);
-    ctrlRef.current.target.lerp(goalTgt.current, 0.1);
+    // A tenth of the way per 1/60 s, so the glide takes as long at any frame rate.
+    const ease = 1 - Math.pow(0.9, Math.min(delta, 0.1) * 60);
+    camera.position.lerp(goalPos.current, ease);
+    ctrlRef.current.target.lerp(goalTgt.current, ease);
     ctrlRef.current.update();
-    if (camera.position.distanceTo(goalPos.current) < 0.005) animating.current = false;
+    if (camera.position.distanceTo(goalPos.current) < 0.005
+      && ctrlRef.current.target.distanceTo(goalTgt.current) < 0.005) animating.current = false;
   });
 
   return (
@@ -80,14 +80,7 @@ export default function CameraRig({ preset, snap, onMove, rememberKey }: {
       onStart={() => { animating.current = false; }}
       onEnd={() => {
         const c = ctrlRef.current;
-        if (!rememberKey || !c) return;
-        try {
-          window.localStorage.setItem(rememberKey, JSON.stringify({
-            pos: camera.position.toArray(), tgt: c.target.toArray(),
-          }));
-        } catch {
-          // Not remembered.
-        }
+        if (c) rememberView(rememberKey, { pos: camera.position.toArray(), tgt: c.target.toArray() });
       }}
       onChange={() => { if (ctrlRef.current) onMove?.(camera.position, ctrlRef.current.target); }}
       mouseButtons={{

@@ -444,6 +444,33 @@ class VoiceFilter:
             )
         return min(score, 0.0)
 
+    async def score_loud_part(self, start_sec: float, end_sec: float) -> float | None:
+        """How much only the loudest part sounds like the caller (TASK-3914).
+
+        For a short word far louder than the bot's echo around it. 0.0 when
+        that part sounds like the bot; None when there is too little to judge.
+        """
+        profile = self.profile
+        if not self.active or profile is None:
+            return None
+        loud = loudest_part(self.audio_between(start_sec, end_sec))
+        if loud.size < SAMPLE_RATE // 5:
+            return None
+        call = self.call_print
+        try:
+            vec = await self._embed(loud)
+        except Exception as exc:
+            logger.warning("Voice filter scoring failed: %s", exc)
+            return None
+        if self.profile is not profile or not self.active:
+            return None
+        prints = [profile.embedding] + ([call] if call is not None else [])
+        score = max(float(vec @ p) for p in prints)
+        bot = self.bot_print
+        if bot is not None and float(vec @ bot) - score >= BOT_VOICE_MARGIN:
+            return 0.0
+        return score
+
     async def accept_word(self, word_sec: float) -> bool:
         score = await self.score_word(word_sec)
         if score is None:

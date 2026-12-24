@@ -20,7 +20,7 @@ if [[ -n "$manifest" ]]; then
   [[ -n "$name" ]] && grep -qx 'HTTPS_DNS_PROVIDER=dns_bawthub' "$manifest" && \
     grep -qxF "HTTPS_DOMAIN=$name" "$manifest" || exit 0
 fi
-fail() { printf 'managed HTTPS: %s\n' "$*" >&2; exit 1; }
+fail() { printf 'managed HTTPS: %s\n' "$*" >&2; exit "${fail_status:-1}"; }
 valid_api() { [[ "$1" =~ ^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?$ ]]; }
 # A friendly label: 3-30 of a-z, 0-9 and single hyphens, starting with a letter.
 valid_label() { [[ "$1" =~ ^[a-z][a-z0-9-]{1,28}[a-z0-9]$ && "$1" != *--* && "$1" != i-* && "$1" != xn-* ]]; }
@@ -94,6 +94,7 @@ else
   reply="$(call POST /v1/installs "{\"ip\":\"$ip\"}")" || reply=
 fi
 if [[ "${reply##*$'\n'}" == 429 ]]; then
+  fail_status=75  # Temporary: the installer must not ask again right away.
   # Retry-After is seconds; say it in the largest whole unit that fits.
   wait_s="$(header retry-after:)"; [[ "$wait_s" =~ ^[0-9]+$ ]] || wait_s=60
   if (( wait_s >= 5400 )); then wait_text="about $(( (wait_s + 1800) / 3600 )) hours"

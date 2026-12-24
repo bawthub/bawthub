@@ -2,6 +2,7 @@ import { useRef } from "react";
 import { animatedShapes } from "./animatedShapes";
 import { applyFootLevel } from "./footLevel";
 import { tuneEyeRange } from "./eyeRange";
+import { updateVrm } from "./frameRate";
 import * as THREE from "three";
 import { useFrame } from "@react-three/fiber";
 import { VRM, VRMExpressionPresetName, VRMHumanBoneName } from "@pixiv/three-vrm";
@@ -64,7 +65,8 @@ interface UseLipSyncArgs {
   modelType: ModelType;
   vrm?: VRM;
   isSpeaking: boolean;
-  audioAmplitude: number;
+  /** Read per frame, so a change in loudness never re-renders the viewer. */
+  audioAmplitudeRef: React.RefObject<number>;
   analyserRef: React.MutableRefObject<AnalyserNode | null>;
   mixerRef: React.MutableRefObject<THREE.AnimationMixer | null>;
   actionsRef: React.MutableRefObject<Map<string, THREE.AnimationAction>>;
@@ -116,7 +118,7 @@ export function useLipSync({
   modelType,
   vrm,
   isSpeaking,
-  audioAmplitude,
+  audioAmplitudeRef,
   analyserRef,
   mixerRef,
   actionsRef,
@@ -309,7 +311,7 @@ export function useLipSync({
         centroidRef.current += (c - centroidRef.current) * fps60(0.08); // ~120ms low-pass
       }
     } else if (isSpeaking) {
-      loudTarget = audioAmplitude;
+      loudTarget = audioAmplitudeRef.current;
       speaking = true;
     }
 
@@ -639,7 +641,7 @@ export function useLipSync({
     if (modelType === "vrm" && vrm) {
       // A hand-made pose or saved pose animation goes on last, over her motion.
       pose?.apply(delta);
-      vrm.update(delta);
+      updateVrm(vrm, delta);
       // TASK-3657: what drove this frame, for the motion recorder.
       frameDrivers.dt = delta;
       frameDrivers.speaking = speaking;

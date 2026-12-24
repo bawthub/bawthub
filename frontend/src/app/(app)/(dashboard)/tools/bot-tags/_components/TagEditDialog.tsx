@@ -200,7 +200,7 @@ function DialogBody({ base: opened, ready, focus, usedBy, loadError, onRetry, se
   </>);
 
   return (
-    <EditorDialog label={creating ? "New tag" : `Edit ${base.tag?.name} tag`} size="form" zClassName="z-[9999]"
+    <EditorDialog label={creating ? "New tag" : `Edit ${base.tag?.name} tag`} size="editor" zClassName="z-[9999]"
       onClose={confirmDiscard ? () => setConfirmDiscard(false) : requestClose} closeDisabled={saving}
       header={header} footer={footer} bodyClassName="space-y-6 px-4 py-5 sm:px-6">
       {failure && (
@@ -229,7 +229,7 @@ function DialogBody({ base: opened, ready, focus, usedBy, loadError, onRetry, se
               This tag points at a prompt that no longer exists, so bots see only its description. Saving writes it again.
             </p>
           )}
-          <Textarea autoGrow minRows={8} maxRows={24} value={fields.instructions} disabled={saving} ref={instructionsRef}
+          <Textarea autoGrow minRows={8} maxRows={24} style={{ maxHeight: "max(36rem, 62dvh)" }} value={fields.instructions} disabled={saving} ref={instructionsRef}
             className={`resize-none font-mono text-label leading-relaxed ${failure?.section === "instructions" ? "border-red-400/50" : ""}`}
             aria-label={`Instructions for bots tagged ${fields.name || "this tag"}`}
             placeholder="What should every bot with this tag be told? Leave empty for none."

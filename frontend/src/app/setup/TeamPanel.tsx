@@ -1,6 +1,6 @@
 import type { BotPreset, BotPresetRow, BotPresetsState, PresetEndpoints } from "./api";
 import { PresetIdentityEditor, presetRowNote } from "./BotPresetsPanel";
-import { cleanEndpoints, type PresetIdentity } from "./presetLineup";
+import { cleanEndpoints, type PresetIdentity, type TeamModelOption } from "./presetLineup";
 import {
   PURPOSES,
   ROLE_COPY,
@@ -39,9 +39,6 @@ export function readTeamEndpoints(storage: Pick<Storage, "getItem">): PresetEndp
     return {};
   }
 }
-
-/** A model the team's bots can run on. */
-export interface TeamModelOption { id: number; label: string; vendor: string }
 
 /** Every offered preset, by ref. */
 export function presetsByRef(state: BotPresetsState): Map<string, BotPreset> {
@@ -149,10 +146,10 @@ export function TeamPanel(props: TeamPanelProps) {
           </div>
         )}
         {on && props.models.length === 1 && (
-          <p className="border-t border-white/10 px-4 pt-3 text-caption text-white/60">Model: {props.models[0].label}</p>
+          <p className="border-t border-white/10 px-4 py-3 text-caption text-white/60">Model: {props.models[0].label}</p>
         )}
         {on && props.models.length > 1 && (
-          <label className="flex flex-col gap-1 border-t border-white/10 px-4 pt-3 text-caption text-white/60 sm:flex-row sm:items-center sm:gap-3">
+          <label className="flex flex-col gap-1 border-t border-white/10 px-4 py-3 text-caption text-white/60 sm:flex-row sm:items-center sm:gap-3">
             <span className="shrink-0">{m.role === "lead" ? "Model (give the lead your strongest)" : m.role === "reviewer" ? "Model (another provider catches more)" : "Model"}</span>
             <select value={props.endpoints[m.ref] ?? ""} disabled={disabled}
               onChange={(event) => props.onEndpoint(m.ref, event.target.value ? Number(event.target.value) : null)}

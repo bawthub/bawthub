@@ -98,12 +98,15 @@ export function stepProgress(step: FootStep, u: number, mix: number): number {
 /**
  * Where a foot stands at crossfade progress `u`: on its outgoing spot before
  * its step, swinging along a raised arc during it, on the incoming spot after.
+ * `soft` leaves and meets the floor from standstill: lifting a nearly straight
+ * leg at full speed pops its knee within a frame (TASK-3942).
  */
-export function stepTarget(step: FootStep, u: number, mix: number, from: THREE.Vector3, to: THREE.Vector3, out: THREE.Vector3): THREE.Vector3 {
+export function stepTarget(step: FootStep, u: number, mix: number, from: THREE.Vector3, to: THREE.Vector3, out: THREE.Vector3, soft = false): THREE.Vector3 {
   out.lerpVectors(from, to, stepProgress(step, u, mix));
   if (step.window) {
     const [a, b] = step.window;
-    out.y += Math.sin(Math.PI * THREE.MathUtils.clamp((u - a) / (b - a), 0, 1)) * step.lift;
+    const arc = Math.sin(Math.PI * THREE.MathUtils.clamp((u - a) / (b - a), 0, 1));
+    out.y += (soft ? arc * arc : arc) * step.lift;
   }
   return out;
 }
@@ -131,6 +134,8 @@ export class StanceStepper {
   private readonly lastTurn = [new THREE.Quaternion(), new THREE.Quaternion()];
   private handoff = 0;
   private readonly legLength: number;
+  /** Lift and land each foot from standstill (see stepTarget). */
+  soft = false;
   /** Largest IK miss of the last `place` (frame units), for checks. */
   lastMiss = 0;
 
@@ -185,7 +190,7 @@ export class StanceStepper {
     let miss = 0;
     this.legs.forEach((leg, i) => {
       const step = this.plan![i];
-      stepTarget(step, u, mix, from.feet[i], to.feet[i], _p);
+      stepTarget(step, u, mix, from.feet[i], to.feet[i], _p, this.soft);
       if (this.handoff > 0) _p.lerp(this.last[i], smooth(this.handoff));
       this.last[i].copy(_p);
       this.frame.localToWorld(_p);

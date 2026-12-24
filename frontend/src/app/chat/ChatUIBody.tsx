@@ -21,7 +21,6 @@ import { useAppStore } from "../useAppStore";
 import { useInjectUserPrefix, useShowChatTimeline } from "./chatPreferences";
 import { useChatVoicePrefs } from "./voice/useChatVoicePrefs";
 import { useToolActivityCatchUp } from "./useToolActivityCatchUp";
-import { useResumeController } from "./stream/useResumeController";
 import { useMirrorRef } from "./useMirrorRef";
 import { useDismissComposerActions } from "./useDismissComposerActions";
 import Composer from "./Composer";
@@ -43,8 +42,10 @@ import HistoryPrimingSpinner from "./history/HistoryPrimingSpinner";
 import TimelineRail from "./timeline/TimelineRail";
 import { useTouchDevice } from "./viewport/useTouchDevice";
 import { useKeyboardInset } from "./viewport/useKeyboardInset";
-import { usePendingAgentTurns } from "./turns/usePendingAgentTurns";
 import { useAbortTurns } from "./turns/useAbortTurns";
+import { useStreamingBottomPin } from "./useStreamingBottomPin";
+import { useSideComposer } from "./sideChat/useSideComposer";
+import { useLiveTurnMessages } from "./turns/liveTurns";
 import { useTurnComplete } from "./turns/useTurnComplete";
 // TASK-705: task-binding concern lives in its own dir; ChatUI only mounts.
 import { TaskBindingChip } from "./taskBinding/TaskBindingChip";
@@ -86,7 +87,6 @@ export interface ChatUIProps {
 // History page-size constants moved to history/useChatHistory.ts (TASK-193 phase 5).
 // Per-bot store selectors moved to useChatBotState.ts (TASK-193 phase 7).
 // MessageItem moved to MessageList.tsx (TASK-232).
-// fetchTurnLogsWithFallback moved to ./turnLogs.ts (TASK-233).
 // History normalization + turn-log mapping + optimistic-ID reconciliation
 // moved to ./history/ (TASK-193 phase 1).
 
@@ -126,7 +126,7 @@ export const ChatUIBody: React.FC<ChatUIProps> = ({ botId }) => {
   // (messagesRef mirror moved into stream/useChatStreamSync.ts, phase 6.)
   const {
     messages, activityByMessageId, hasMore, oldestTimestamp,
-    hasMoreNewer, activeStreamingMessageId, sseStatus, pendingToolCalls,
+    hasMoreNewer, activeStreamingMessageId, sseStatus,
   } = useChatBotState(selectedBot);
   // (An activityByMessageIdRef mirror existed here pre-decomposition; its
   // consumers all moved out in phases 4-6, leaving it dead — removed.)
@@ -163,7 +163,7 @@ export const ChatUIBody: React.FC<ChatUIProps> = ({ botId }) => {
   // ChatUI only ever clears it (setter, no subscription) and reads it
   // point-in-time inside handleSend via getChatDraft().
   const setInputValue = useChatDraftSetter(selectedBot);
-  const [isStreaming, setIsStreaming] = useState(false);
+  // A send in progress that no stream or turn shows yet; useTurnActive adds the rest.
   const [isLoading, setIsLoading] = useState(false);
   // isLoadingHistory / isLoadingOlder / historyPrimed moved into
   // history/useChatHistory.ts (TASK-193 phase 5).
@@ -204,7 +204,7 @@ export const ChatUIBody: React.FC<ChatUIProps> = ({ botId }) => {
   const bottomStackRef = useRef<HTMLDivElement>(null);
   const [bottomStackHeight, setBottomStackHeight] = useState(0);
   // TASK-1101: a live turn lets collapsing tool cards leave follow room.
-  const turnActive = useTurnActive(selectedBot, { isLoading, isStreaming, pendingToolCalls });
+  const turnActive = useTurnActive(selectedBot, isLoading);
   const scrollLock = useChatScrollLock({ scrollContainerRef, botId: selectedBot, liveTurn: turnActive });
   const {
     isLocked: isScrollLocked,
@@ -227,8 +227,6 @@ export const ChatUIBody: React.FC<ChatUIProps> = ({ botId }) => {
     // still exactly one scrollTop-writing path.
     restoreLockedAnchor,
   } = scrollLock;
-  const isStreamingRef = useMirrorRef(isStreaming);
-  const isLoadingRef = useMirrorRef(isLoading);
 
   // Track bottom-stack height so scroll controls dock above the input bar
   useEffect(() => {
@@ -241,25 +239,9 @@ export const ChatUIBody: React.FC<ChatUIProps> = ({ botId }) => {
     return () => ro.disconnect();
   }, []);
 
-  // Resume-poll FSM (interval handle, bot-being-polled, tracked turn IDs)
-  // PLUS the single-turn resume marker (resumeTurnIdRef in the original)
-  // are consolidated inside useResumeController.  The controller is set
-  // up after getPendingTurns and isAgentBotRef are declared, below.
   // When true, suppress the resume check in loadRecentHistory so abort cleanup doesn't re-enter streaming.
   const suppressResumeRef = useRef(false);
-  // Buffer turn_complete events that arrive via SSE before resume refs are set.
-  // loadRecentHistory drains this buffer after setting refs so no events are lost.
-  const bufferedTurnCompleteRef = useRef<import("./useUnifiedEventStream").TurnCompleteEvent[]>([]);
-  // Agent multi-message: per-bot pending turn tracking moved to
-  // turns/usePendingAgentTurns.ts (TASK-193 phase 3). Rule stands: call
-  // bumpPendingTurns() after EVERY mutation of a pending-turns map.
-  const {
-    getPendingTurns,
-    bumpPendingTurns,
-    deletePendingTurn,
-    clearPendingTurns,
-    selectedBotPendingTurns,
-  } = usePendingAgentTurns(selectedBot);
+  const selectedBotPendingTurns = useLiveTurnMessages(selectedBot, selectedThread);
   // Refs for selectedBot/isAgentBot so SSE callbacks can filter without
   // going stale (mirror semantics — see useMirrorRef.ts).
   const selectedBotRef = useMirrorRef(selectedBot);
@@ -272,8 +254,6 @@ export const ChatUIBody: React.FC<ChatUIProps> = ({ botId }) => {
   // Activity) was DELETED in EPIC TASK-217 / P3: message ids are now canonical
   // UUIDs from birth, so the optimistic→server id swap it healed never happens.
 
-  // (Resume-poll unmount cleanup is handled inside useResumeController.)
-
   // Composer-actions popup click-outside + Escape dismissal moved to
   // useDismissComposerActions.ts (TASK-193 phase 7).
   useDismissComposerActions(composerActionsOpen, composerActionsRef, setComposerActionsOpen);
@@ -281,50 +261,28 @@ export const ChatUIBody: React.FC<ChatUIProps> = ({ botId }) => {
   // Tool-activity fetch + live catch-up moved to
   // activity/useToolActivityFetch.ts (TASK-193 phase 4).
   const { fetchToolActivity, catchUpLiveToolActivity, isLoadingActivity, activityError } =
-    useToolActivityFetch({ selectedBot, selectedUser, isAgentBotRef, getPendingTurns });
-
-  // Resume-poll FSM controller — replaces the four refs and 11 scattered
-  // cleanup sites in the original ChatUI.  See useResumeController.ts.
-  const resumeController = useResumeController({
-    getIsAgentBot: () => isAgentBotRef.current,
-    getPendingTurnsForBot: getPendingTurns,
-    fetchToolActivity,
-  });
+    useToolActivityFetch({ selectedBot, selectedUser, isAgentBotRef });
 
   // Durability safety net: SSE is best-effort over browser/proxy transports.
   // While an agent turn is active, reconcile from persisted tool-call records
   // so UI state survives EventSource HTTP/2 errors, Fast Refresh
-  // interruptions, or proxy drops.  Extracted to useToolActivityCatchUp so
-  // the effect's dep array shrinks from 7 → 3 values (the original tore
-  // down + rebuilt its setInterval on every isStreaming/isLoading flip).
+  // interruptions, or proxy drops.
   useToolActivityCatchUp({
     selectedBot,
     isAgentBot,
-    isStreaming,
-    isLoading,
-    pendingTurnsCount: selectedBotPendingTurns.size,
+    active: turnActive,
     catchUp: catchUpLiveToolActivity,
   });
 
-  // SSE turn_complete handling (single-turn resume + multi-turn agent flows)
-  // moved to turns/useTurnComplete.ts (TASK-193 phase 6).
+  // SSE turn_complete handling moved to turns/useTurnComplete.ts (TASK-193 phase 6).
   useTurnComplete({
     selectedUser,
     pendingActivityByMessageId,
     selectedBotRef,
     isAgentBotRef,
-    isStreamingRef,
-    isLoadingRef,
-    bufferedTurnCompleteRef,
     lastBackgroundSyncRef,
     chatStreamRef,
-    resumeController,
-    getPendingTurns,
-    deletePendingTurn,
-    clearPendingTurns,
-    bumpPendingTurns,
     fetchToolActivity,
-    setIsStreaming,
     setIsLoading,
     setPendingActivityByMessageId,
     followBottom,
@@ -362,18 +320,12 @@ export const ChatUIBody: React.FC<ChatUIProps> = ({ botId }) => {
     sessionId: selectedThread,
     anchorMessageId,
     anyBotStreamActive,
-    getPendingTurns,
-    bumpPendingTurns,
-    clearPendingTurns,
-    resumeController,
     fetchToolActivity,
     suppressResumeRef,
     isAgentBotRef,
     chatStreamRef,
-    bufferedTurnCompleteRef,
     lastBackgroundSyncRef,
     setPendingActivityByMessageId,
-    setIsStreaming,
     setIsLoading,
     scrollContainerRef,
     unlockAndFollow,
@@ -439,27 +391,7 @@ export const ChatUIBody: React.FC<ChatUIProps> = ({ botId }) => {
   // The separate useAutoFollow hook (a second scrollTop writer that fought the
   // controller at the bottom) and viewport/lockedScrollCompensation are gone.
 
-  // Active-stream bottom pin. While a turn is streaming, the in-flight bubble
-  // grows inside an absolutely-positioned virtual row; the row overflows the
-  // same frame (scrollHeight jumps) but the virtualizer's measureElement RO —
-  // and therefore getTotalSize(), the scroll-lock RO, and MessageList's
-  // getTotalSize-keyed layout effect — all lag one frame. That gap is the
-  // per-chunk "stall then jump" while following (measured via a per-frame
-  // scrollTop capture). A single rAF loop that pins straight to scrollHeight
-  // closes it: scrollHeight is current at the overflow frame, so following stays
-  // glued to the bottom with no lag. pinIfFollowing no-ops when locked or during
-  // a user gesture, so it never blocks scrolling up to read. Runs ONLY while
-  // streaming, so there's no idle rAF churn.
-  useEffect(() => {
-    if (!isStreaming) return;
-    let raf = 0;
-    const loop = () => {
-      pinIfFollowing();
-      raf = requestAnimationFrame(loop);
-    };
-    raf = requestAnimationFrame(loop);
-    return () => cancelAnimationFrame(raf);
-  }, [isStreaming, pinIfFollowing]);
+  useStreamingBottomPin(turnActive, pinIfFollowing);
 
   // On-screen-keyboard tracking + nav-gap reclaim moved to
   // viewport/useKeyboardInset.ts (TASK-193 phase 2). The inset value is
@@ -500,11 +432,7 @@ export const ChatUIBody: React.FC<ChatUIProps> = ({ botId }) => {
     chatStream,
     messages,
     loadRecentHistory,
-    getPendingTurns,
-    bumpPendingTurns,
     isAgentBotRef,
-    resumeController,
-    setIsStreaming,
     setIsLoading,
     setPendingActivityByMessageId,
     followBottom,
@@ -514,15 +442,17 @@ export const ChatUIBody: React.FC<ChatUIProps> = ({ botId }) => {
   // history/useDeleteMessage.ts (TASK-193 phase 7).
   const handleDeleteMessage = useDeleteMessage(selectedBot);
 
+  // TASK-3888: Main and its side chat. An opened past conversation has neither.
+  const sideChat = useSideComposer({ botId: selectedBot, userId: selectedUser, enabled: !selectedThread, imageAttach, textareaRef });
+
   // Turn abort handlers moved to turns/useAbortTurns.ts (TASK-193 phase 3).
   const { handleAbortTurn, handleAbortAgent } =
     useAbortTurns({
       selectedBot,
       selectedUser,
       sessionId: selectedThread,
+      lane: sideChat.view.lane,
       chatStream: chatStreamActions,
-      getPendingTurns,
-      resumeController,
       setComposerActionsOpen,
     });
 
@@ -530,11 +460,12 @@ export const ChatUIBody: React.FC<ChatUIProps> = ({ botId }) => {
   const { viewerAuthor, viewerPending, viewerFailed, retryViewer } = useViewerAuthorState(selectedUser);
   const authorLookups = useMemo(() => ({ paletteReady, paletteFailed, viewerAuthor, viewerPending, viewerFailed, botPending, botFailed }), [paletteReady, paletteFailed, viewerAuthor, viewerPending, viewerFailed, botPending, botFailed]);
 
-  const { send: handleSend, sendContinuous: handleSendContinuous, executeCommitChangedFiles, acknowledgeChangedFiles, submitMode, resumeTurn: handleResumeTurn } = useChatSenders({
+  const { send: handleSend, sendContinuous: handleSendContinuous, sendSide: handleSendSide, executeCommitChangedFiles, acknowledgeChangedFiles, submitMode, resumeTurn: handleResumeTurn } = useChatSenders({
     selectedBot, selectedUser, sessionId: selectedThread, agentBackend: selectedBotData?.agent_backend,
     steerCapabilities: selectedBotData?.steer_capabilities,
     isAgentBot, injectUserPrefix, ttsMode, isTouchDevice, viewerAuthor, botAuthor: selectedBotAuthor,
-    imageAttach, chatStream, resumeController, setInputValue, setIsLoading, unlockAndFollow, textareaRef,
+    imageAttach, chatStream, setInputValue, setIsLoading, unlockAndFollow, textareaRef,
+    side: sideChat.sender,
   });
   const commitPreview = useCommitPreview({ execute: executeCommitChangedFiles, acknowledge: acknowledgeChangedFiles });
   // Stable handlers: Composer is memoized and must not re-render per streamed token (TASK-1339).
@@ -548,10 +479,10 @@ export const ChatUIBody: React.FC<ChatUIProps> = ({ botId }) => {
     <div
       className="chat-history-pane relative flex h-full min-h-0 flex-col overflow-hidden"
       style={{ height: "100%", "--chat-bottom-stack-height": `${bottomStackHeight}px` } as React.CSSProperties}
-      onDragEnter={imageAttach.handleDragEnter}
-      onDragLeave={imageAttach.handleDragLeave}
-      onDragOver={imageAttach.handleDragOver}
-      onDrop={imageAttach.handleDrop}
+      onDragEnter={sideChat.imageAttach.handleDragEnter}
+      onDragLeave={sideChat.imageAttach.handleDragLeave}
+      onDragOver={sideChat.imageAttach.handleDragOver}
+      onDrop={sideChat.imageAttach.handleDrop}
     >
       <ChatDialogs
         lightbox={lightbox} closeLightbox={closeLightbox}
@@ -562,7 +493,7 @@ export const ChatUIBody: React.FC<ChatUIProps> = ({ botId }) => {
         onBotsChanged={() => { invalidateBots(); window.dispatchEvent(new CustomEvent("app:bots-updated")); }}
         onPersonaSwitched={() => { void loadRecentHistory(false); }} />
 
-      <ImageDropOverlay visible={imageAttach.isDragging} />
+      <ImageDropOverlay visible={sideChat.imageAttach.isDragging} />
 
       {/* Loading indicator while history loads — extracted to
           history/HistoryPrimingSpinner.tsx (TASK-193 phase 7). */}
@@ -581,8 +512,7 @@ export const ChatUIBody: React.FC<ChatUIProps> = ({ botId }) => {
         selectedBotPendingTurns={selectedBotPendingTurns}
         hasMore={hasMore}
         oldestTimestamp={oldestTimestamp}
-        isStreaming={isStreaming}
-        isLoading={isLoading}
+        isLoading={isLoading || anyBotStreamActive}
         isLoadingHistory={isLoadingHistory}
         isLoadingOlder={isLoadingOlder}
         isLoadingActivity={isLoadingActivity}
@@ -612,7 +542,6 @@ export const ChatUIBody: React.FC<ChatUIProps> = ({ botId }) => {
         handleDeleteMessage={handleDeleteMessage}
         handleAbortTurn={handleAbortTurn}
         handleAbortAgent={handleAbortAgent}
-        setIsStreaming={setIsStreaming}
         setIsLoading={setIsLoading}
         openLightbox={openLightbox} sessionId={selectedThread}
       />
@@ -679,9 +608,7 @@ export const ChatUIBody: React.FC<ChatUIProps> = ({ botId }) => {
           isTouchDevice={isTouchDevice}
           compactComposer={compactComposer}
           isLoading={isLoading}
-          isStreaming={isStreaming}
           isLoadingHistory={isLoadingHistory}
-          pendingToolCalls={pendingToolCalls}
           sseStatus={sseStatus}
           messages={messages}
           injectUserPrefix={injectUserPrefix}
@@ -696,11 +623,12 @@ export const ChatUIBody: React.FC<ChatUIProps> = ({ botId }) => {
           fileInputRef={fileInputRef}
           composerActionsRef={composerActionsRef}
           statusPopupRef={statusPopupRef}
-          imageAttach={imageAttach}
+          side={sideChat.view} onStartSide={sideChat.start} sideStrip={sideChat.strip}
+          imageAttach={sideChat.imageAttach}
           composerActionsOpen={composerActionsOpen}
           setComposerActionsOpen={setComposerActionsOpen}
-          handleSend={handleSend}
-          submitMode={submitMode}
+          handleSend={sideChat.onSide ? handleSendSide : handleSend}
+          submitMode={sideChat.onSide ? "send" : submitMode}
           onNewThread={handleNewThread}
           handleAbortAgent={handleAbortAgent}
           loadRecentHistory={loadRecentHistory}

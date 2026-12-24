@@ -13,7 +13,6 @@ test("stale tool-activity response does not write the store after scope switch",
       selectedBot: "bot-stale",
       selectedUser: "",
       isAgentBotRef: { current: false },
-      getPendingTurns: () => new Map(),
     });
     return null;
   }

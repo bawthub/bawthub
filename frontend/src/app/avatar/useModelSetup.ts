@@ -111,9 +111,16 @@ interface UseModelSetupArgs {
   boneMappingOverride?: Map<string, string> | null;
   morphTargetOverride?: { mouthOpen?: string; blink?: string } | null;
   onModelDiscovered: (info: ModelDiscovery) => void;
+  /** The model's look and idle pose are applied, with no crossfade to wait for:
+   *  ground and frame it now, while it is still hidden (see `grounded`). */
+  poseReady?: boolean;
+  /** The starting view is a saved angle, not one framed from the model. */
+  viewSaved?: boolean;
 }
 
 export interface ModelSetupResult {
+  /** With `poseReady`: it stands on its drawn soles and is framed there. */
+  grounded: boolean;
   meshMapRef: React.MutableRefObject<Map<string, THREE.Mesh>>;
   meshMapVersion: number;
   mixerRef: React.MutableRefObject<THREE.AnimationMixer | null>;
@@ -143,6 +150,8 @@ export function useModelSetup({
   boneMappingOverride,
   morphTargetOverride,
   onModelDiscovered,
+  poseReady = false,
+  viewSaved = false,
 }: UseModelSetupArgs): ModelSetupResult {
   // Store onModelDiscovered in a ref so the setup effect doesn't re-run when
   // the callback reference changes (e.g. when configuredClips updates). The
@@ -178,7 +187,9 @@ export function useModelSetup({
   const mouthMorphFallbackRef = useRef<{ meshBaseName: string; morphName: string } | null>(null);
   const [setupDone, setSetupDone] = useState(false);
   const pendingRecomputeRef = useRef(false);
-  const recomputeFrameCount = useRef(0);
+  const settledForRef = useRef(0);
+  const [grounded, setGrounded] = useState(false);
+  const groundingRef = useRef({ frames: 0, framed: 0, low: new Map<THREE.Mesh, number[]>() });
 
   // Pull the r3f camera up here so the main setup effect can read its FOV
   // without hitting a temporal-dead-zone error (r3fCamera is also used in the
@@ -732,7 +743,7 @@ export function useModelSetup({
   // (100k+), so polling it every frame tanks the framerate and burns the GPU.
   const lastFovRef = useRef((r3fCamera as THREE.PerspectiveCamera).fov || DEFAULT_FOV);
   const lastAspectRef = useRef((r3fCamera as THREE.PerspectiveCamera).aspect || 1);
-  const SETTLE_FRAMES = 40; // ~0.7s — longer than the idle crossfade (0.3–0.5s)
+  const SETTLE_S = 0.7; // longer than the idle crossfade (0.3–0.5s)
   // Frames until the drawn soles are re-measured (0 = none pending). Set on
   // load and whenever the look's pieces or shapes change.
   const regroundFramesRef = useRef(0);
@@ -747,7 +758,7 @@ export function useModelSetup({
     invalidateFootLevel(modelType === "vrm" ? vrm : undefined);
   }, [setupDone, meshVisibility, morphOverrides, modelControls, materialVisibility, meshMapVersion, vrm, modelType]);
 
-  useFrame(() => {
+  useFrame((_, delta) => {
     // A foot that was lifted through the last measurement has landed: measure it.
     if (regroundFramesRef.current === 0 && modelType === "vrm" && footLevelPending(vrm)) {
       regroundFramesRef.current = 1;
@@ -767,9 +778,12 @@ export function useModelSetup({
         // measure again (bounded).
         const drawn = measureDrawnFeet(scene, modelType === "vrm" ? vrm : undefined);
         const bones = footBonesMinY(footBonesRef.current);
-        if (drawn.minY !== Infinity && bones !== Infinity) baselineFootYRef.current = bones - drawn.minY;
+        // Soles measured before their levelling took hold would lift the model
+        // and drop it again a few frames later, so wait for the levelled ones.
+        const measureAgain = drawn.changed && regroundPassesRef.current < 4;
+        if (!measureAgain && drawn.minY !== Infinity && bones !== Infinity) baselineFootYRef.current = bones - drawn.minY;
         if (import.meta.env.DEV && typeof window !== "undefined") (window as unknown as { __feet?: unknown }).__feet = drawn;
-        if (drawn.changed && regroundPassesRef.current < 4) {
+        if (measureAgain) {
           regroundPassesRef.current++;
           regroundFramesRef.current = 3;
         }
@@ -783,7 +797,10 @@ export function useModelSetup({
     // vertices) is cheap enough for every frame. Ease the offset so it tracks
     // the animation without a visible pop, and cap it so a wild frame can't
     // launch the model.
-    if (setupDone && scene && baselineFootYRef.current !== null && footBonesRef.current.length) {
+    // Not while the feet are being levelled: that moves the foot bones, not the
+    // floor, and chasing them would sink the model until the next measurement.
+    const levelling = regroundPassesRef.current > 0 && regroundFramesRef.current > 0;
+    if (!levelling && setupDone && scene && baselineFootYRef.current !== null && footBonesRef.current.length) {
       let minY = Infinity;
       for (const b of footBonesRef.current) {
         b.getWorldPosition(_footScratch);
@@ -809,14 +826,38 @@ export function useModelSetup({
       lastFovRef.current = currentFov;
       lastAspectRef.current = currentAspect;
       pendingRecomputeRef.current = true;
-      recomputeFrameCount.current = 0;
+      settledForRef.current = 0;
+    }
+
+    // First grounding, before the model is shown: stand it on its drawn soles
+    // once the pose is on and the feet are level. The setup above grounds the
+    // whole box, hidden shoes included, so a model could drop seconds later.
+    const grounding = groundingRef.current;
+    if (poseReady && setupDone && scene && !grounded) {
+      // Framed: give the camera a few frames to take the new view, then show.
+      if (grounding.framed) { if (++grounding.framed > 3) setGrounded(true); return; }
+      if (++grounding.frames === 1) return; // the pose goes on later this frame
+      if (baselineFootYRef.current === null && footBonesRef.current.length) {
+        const drawn = measureDrawnFeet(scene, modelType === "vrm" ? vrm : undefined, grounding.low);
+        if (drawn.changed && grounding.frames < 6) return; // levels them this frame
+        if (drawn.minY !== Infinity) {
+          recenterScene(scene, 0, drawn.minY, 0);
+          baselineFootYRef.current = footBonesMinY(footBonesRef.current);
+          regroundFramesRef.current = 0;
+        }
+      }
+      grounding.framed = 1;
+      grounding.low.clear();
+      // Nothing to settle, so frame it now. A saved view doesn't depend on
+      // that walk: show the model first and let it run at its usual time.
+      if (!viewSaved) settledForRef.current = SETTLE_S;
     }
 
     if (!pendingRecomputeRef.current || !scene) return;
-    recomputeFrameCount.current++;
-    if (recomputeFrameCount.current < SETTLE_FRAMES) return; // let the idle settle
+    settledForRef.current += Math.min(delta, 0.1);
+    if (settledForRef.current < SETTLE_S) return; // let the idle settle
     pendingRecomputeRef.current = false;
-    recomputeFrameCount.current = 0;
+    settledForRef.current = 0;
 
     // Re-ground the settled pose (single measurement). Some idle animations lift
     // the model off the floor — feet can end up ~1m up. The initial ground pass
@@ -825,9 +866,12 @@ export function useModelSetup({
     // Only until the foot clamp owns grounding: the box counts hidden meshes
     // (e.g. removed heels ~15 cm below the flattened foot), so re-grounding
     // after a resize would lift the model for a frame and jolt the physics.
-    const settledBox = computeRenderedBox(scene);
-    if (baselineFootYRef.current === null && !settledBox.isEmpty() && Math.abs(settledBox.min.y) > 0.02) {
-      recenterScene(scene, 0, settledBox.min.y, 0);
+    // Where the feet are known only a float is corrected here: a box below the
+    // floor is hidden meshes or feet not yet level, which the sole check above
+    // settles; doing both was a visible hop just after loading (TASK-3924).
+    if (baselineFootYRef.current === null) {
+      const floorY = computeRenderedBox(scene).min.y;
+      if (floorY !== Infinity && (floorY > 0.02 || (floorY < -0.02 && !footBonesRef.current.length))) recenterScene(scene, 0, floorY, 0);
     }
 
     // Capture the planted foot height ONCE, now that the model is grounded and
@@ -859,6 +903,7 @@ export function useModelSetup({
   });
 
   return {
+    grounded,
     meshMapRef,
     meshMapVersion,
     mixerRef,

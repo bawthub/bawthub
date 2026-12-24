@@ -91,7 +91,10 @@ def test_normal_speed_passes_audio_through_untouched(monkeypatch: pytest.MonkeyP
     monkeypatch.setattr(moshi_provider, "SpeedStretcher", refuse)
     sent = [x for f in _Tone(1).frames for x in msgpack.unpackb(f).get("pcm", [])]
     pcm, _ = asyncio.run(_speak(MoshiTTSProvider(paced=False), 1))
-    assert pcm.tolist() == sent
+    # Only the first 20 ms differ: a session eases in (TASK-3834).
+    eased = SAMPLE_RATE // 50
+    assert len(pcm) == len(sent)
+    assert pcm[eased:].tolist() == sent[eased:]
 
 
 def test_paced_audio_plays_in_the_shorter_time():

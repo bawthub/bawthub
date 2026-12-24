@@ -5,17 +5,14 @@
  * old inline approach: user upsert on stream start, assistant commit once
  * at terminal status, per-stream error bubbles, pending-activity sync, and
  * the all-streams-finished completion path (clearStream + turn-log check
- * that either enters resume mode for still-running turns or fully clears
- * the streaming flags).
+ * that either keeps still-running turns live or fully clears the streaming
+ * flags).
  *
  * The messages ref mirror moved here with its only consumers (the
  * completion path reads messagesRef.current inside an async closure that
  * outlives the effect run).
  *
- * Extracted verbatim from ChatUI.tsx (TASK-193 phase 6).  The only deltas
- * are exhaustive-deps completions with identity-stable values (the
- * isAgentBotRef ref, the useMemo([])-stable resume controller, and the
- * useState setters), which cannot change effect re-run behavior.
+ * Extracted from ChatUI.tsx (TASK-193 phase 6).
  */
 import { useEffect, useRef, type Dispatch, type RefObject, type SetStateAction } from "react";
 import {
@@ -25,23 +22,22 @@ import {
   type TokenUsage,
 } from "../useChatStore";
 import type { ChangedFilesSummary } from "../changedFiles/types";
-import { fetchTurnLogsWithFallback, isPendingTurn } from "../turnLogs";
+import { fetchTurnLogs, isPendingTurn } from "../turnLogs";
 import type { ActiveStream, ChatStreamContextValue } from "./ChatStreamContext";
-import type { ResumeController } from "./useResumeController";
 import type { ToolActivityCall } from "../activity/agentActivity";
 import { buildAssistantCommitPatch } from "./buildAssistantCommitPatch";
+import { findTurnReply, replyText } from "../turns/settleTurn";
 import { reorderCommittedReplyAfterSteer } from "../turns/steerReplyOrder";
 import {
   recoverDroppedAgentReply,
   type DroppedAgentStream,
 } from "./recoverDroppedAgentReply";
+import { liveTurnMessages, trackRunningTurn } from "../turns/liveTurns";
+import { settleStreamTurns } from "../turns/recoverMissedTurnCompletions";
 import { fetchRecoveredTurnMetadata } from "./recoverTurnUsage";
-import { startPendingTurnRecovery } from "./startPendingTurnRecovery";
-import { reconcileTerminalStreamTurns } from "./reconcileTerminalStreamTurns";
 import { streamGateRefusal, upsertGateNotice } from "./gateNotice";
 import { SELECTED_SESSION_UNAVAILABLE } from "./streamFailure";
 import { recordProviderQuotaNotice } from "./providerQuotaNotice";
-import { chatTrace } from "../chatDebug";
 
 export interface UseChatStreamSyncArgs {
   selectedBot: string;
@@ -52,13 +48,8 @@ export interface UseChatStreamSyncArgs {
   /** Store-derived messages for the selected bot — mirrored into a ref here. */
   messages: Message[];
   loadRecentHistory: (showLoading?: boolean) => Promise<void>;
-  // Pending-turn tracking (turns/usePendingAgentTurns).
-  getPendingTurns: (botId: string) => Map<string, string>;
-  bumpPendingTurns: () => void;
   isAgentBotRef: RefObject<boolean>;
-  resumeController: ResumeController;
   // ChatUI-owned state setters.
-  setIsStreaming: (value: boolean) => void;
   setIsLoading: (value: boolean) => void;
   setPendingActivityByMessageId: Dispatch<SetStateAction<Record<string, ToolActivityCall[]>>>;
   followBottom: (options?: { force?: boolean; settle?: boolean }) => void;
@@ -131,26 +122,6 @@ export function awaitStreamTurnsComplete(
   });
 }
 
-/**
- * Fetch the turn logs for the post-stream resume check. When the fetch fails
- * or returns non-OK, nothing can show a turn is still running, so run the
- * no-pending cleanup instead of leaving the spinner on and the error hidden.
- */
-export async function fetchResumeTurnsOrSettle(
-  fetchTurns: () => Promise<Response | null | undefined>,
-  settle: () => Promise<void> | void,
-): Promise<Response | null> {
-  let res: Response | null | undefined;
-  try {
-    res = await fetchTurns();
-  } catch {
-    res = null;
-  }
-  if (res?.ok) return res;
-  await settle();
-  return null;
-}
-
 export function useChatStreamSync({
   selectedBot,
   selectedUser,
@@ -158,11 +129,7 @@ export function useChatStreamSync({
   chatStream,
   messages,
   loadRecentHistory,
-  getPendingTurns,
-  bumpPendingTurns,
   isAgentBotRef,
-  resumeController,
-  setIsStreaming,
   setIsLoading,
   setPendingActivityByMessageId,
   followBottom,
@@ -174,18 +141,12 @@ export function useChatStreamSync({
     const onQueued = (event: Event) => {
       const detail = (event as CustomEvent<{ botId: string; userMessageId: string }>).detail;
       if (detail?.botId !== selectedBot) return;
-      // An HTTP queued receipt is not a live local turn. Keep the spinner
-      // only if another transport or a server-confirmed turn owns this bot.
+      // The send is over; a queued receipt is not a live turn.
       setIsLoading(false);
-      const otherLocal = chatStream.getStreamsForBot(selectedBot).some(
-        (stream) => stream.status === "streaming" && stream.userMessageId !== detail.userMessageId,
-      );
-      const serverActive = (useChatStore.getState().activeTurnsByBot[selectedBot] ?? []).length > 0;
-      setIsStreaming(otherLocal || serverActive);
     };
     window.addEventListener("app:chat-queued", onQueued);
     return () => window.removeEventListener("app:chat-queued", onQueued);
-  }, [selectedBot, chatStream, setIsLoading, setIsStreaming]);
+  }, [selectedBot, setIsLoading]);
 
   // ---- Sync local state from the persistent ChatStreamContext ----
   // When ChatUI mounts (or the context's activeStream changes), project the
@@ -210,7 +171,6 @@ export function useChatStreamSync({
     let anyAdmitting = false;
     let anyTerminal = false;
     let latestActiveUserMsgId: string | null = null;
-    let anyHasContent = false;
     // A stream whose error we deferred (an agent's proxy 502, a failed turn) —
     // the completion path decides whether to surface it (turn truly gone) or
     // swallow it (turn still running → reconnect). See the error block below.
@@ -227,7 +187,6 @@ export function useChatStreamSync({
       if (isActive) anyActive = true;
       if (stream.status === "admitting") anyAdmitting = true;
       if (isTerminal) anyTerminal = true;
-      if (isActive || stream.content) anyHasContent = true;
 
       // Project stream messages into the store for this bot.
       //
@@ -308,6 +267,7 @@ export function useChatStreamSync({
         // finds the rendered user row. The old content-fingerprint fallback
         // (for optimistic local-user-* ids replaced mid-stream) was removed in
         // P3 along with the rest of the reconciliation layer.
+        const committedReply = findTurnReply(botMessages, { assistantId: stream.assistantMessage.id });
         const storeUserMsg = botMessages.find((m) => m.id === stream.userMessage.id);
         const userTsSource = storeUserMsg?.timestamp ?? stream.userMessage.timestamp;
         if (userTsSource != null) {
@@ -352,7 +312,8 @@ export function useChatStreamSync({
           selectedBot,
           buildAssistantCommitPatch({
             id: stream.assistantMessage.id,
-            content: stream.content,
+            // A copy already here may carry on past a stream that broke off.
+            content: replyText({ committed: stream.content, partial: committedReply?.content }),
             timestamp: assistantTs,
             replyToMessageId: stream.userMessageId,
             completedAt: matchedTurnId
@@ -387,8 +348,8 @@ export function useChatStreamSync({
           )
             .then((recovered) => {
               if (!recovered) return;
-              const latest = useChatStore.getState().getBotState(selectedBot).messages
-                .find((message) => message.id === stream.assistantMessage.id);
+              const latest = findTurnReply(useChatStore.getState().getBotState(selectedBot).messages,
+                { assistantId: stream.assistantMessage.id });
               if (!latest) return;
               const needsUsage = !latest.tokenUsage && recovered.tokenUsage;
               const needsChangedFiles = !latest.changedFiles && recovered.changedFiles;
@@ -432,9 +393,6 @@ export function useChatStreamSync({
 
       if (isNew && isActive) {
         // New stream — set up tracking
-        if (!isAgentBotRef.current) {
-          resumeController.setResumeTurnId(null);
-        }
         useChatStore.getState().setLastStreamUserMsgId(selectedBot, stream.userMessageId);
 
         // Note: no longer call reKeyOrphanedActivity here. Late tool events
@@ -497,15 +455,10 @@ export function useChatStreamSync({
 
     prevStreamKeysRef.current = currentKeys;
 
-    // Sync streaming flags based on aggregate state. queueMicrotask wraps the
-    // setState calls in a callback to satisfy react-hooks/set-state-in-effect.
+    // The stream itself shows the bot as busy from here. queueMicrotask wraps the
+    // setState call in a callback to satisfy react-hooks/set-state-in-effect.
     if (anyActive) {
-      queueMicrotask(() => {
-        setIsStreaming(true);
-        if (anyHasContent) {
-          setIsLoading(false);
-        }
-      });
+      queueMicrotask(() => setIsLoading(false));
       if (latestActiveUserMsgId) {
         useChatStore.getState().setActiveStreamMessageId(selectedBot, latestActiveUserMsgId);
       }
@@ -518,6 +471,7 @@ export function useChatStreamSync({
         // optimistic message IDs before turn_complete reconciliation runs,
         // which makes streamed tool activity appear to vanish.
         void (async () => {
+          setIsLoading(false);
           chatStream.clearStream(selectedBot);
 
           try {
@@ -525,8 +479,8 @@ export function useChatStreamSync({
             const turnLimit = isAgent ? "10" : "1";
             const turnParams = new URLSearchParams({ bot_id: selectedBot, limit: turnLimit });
             if (selectedUser) turnParams.set("user_id", selectedUser);
-            // No pending turn is knowable, or none is running: drop the
-            // spinner and surface any held-back stream error.
+            // No pending turn is knowable, or none is running: surface any
+            // held-back stream error.
             const settleNoPending = async () => {
               const recoveredDroppedReply = droppedStream
                 ? await recoverDroppedAgentReply({
@@ -537,8 +491,6 @@ export function useChatStreamSync({
                 : false;
               useChatStore.getState().setActiveStreamMessageId(selectedBot, null);
               useChatStore.getState().setLastStreamUserMsgId(selectedBot, null);
-              setIsStreaming(false);
-              setIsLoading(false);
               // The HTTP stream errored AND no turn is still running, so an
               // agent turn we deferred above is genuinely gone (not a
               // recoverable proxy drop). Surface the error we held back so
@@ -569,69 +521,42 @@ export function useChatStreamSync({
               await settleNoPending();
               return;
             }
-            const turnRes = await fetchResumeTurnsOrSettle(
-              () => fetchTurnLogsWithFallback(turnParams),
-              settleNoPending,
-            );
-            if (turnRes) {
-              const turnData = (await turnRes.json()) as {
-                turns?: Array<{
-                  id?: string; status?: string; ended_at?: string | null;
-                  trigger_message_id?: string; assistant_message_id?: string;
-                  session_id?: string | null; model?: string | null;
-                  token_usage?: TokenUsage | null; changed_files?: ChangedFilesSummary | null;
-                }>;
-              };
+            // A failed read can't show a turn is still running, so it settles
+            // too: no stuck spinner, and the held error is shown.
+            const turns = await fetchTurnLogs(turnParams);
+            if (!turns) {
+              await settleNoPending();
+            } else {
               const streamUserMessageIds = new Set(botStreams.map((s) => s.userMessageId));
-              reconcileTerminalStreamTurns(selectedBot, selectedUser,
+              settleStreamTurns(selectedBot, selectedUser,
                 new Map(botStreams.map((stream) => [stream.userMessageId, stream.sessionId])),
-                turnData.turns || []);
-              const pendingTurns = (turnData.turns || []).filter(
+                turns);
+              const running = turns.filter(
                 (t) => t.id &&
                   !useChatStore.getState().turnCompletions[`${selectedBot}:${t.id}`] &&
                   isPendingTurn(t) &&
                   (!isAgent || (t.trigger_message_id != null && streamUserMessageIds.has(t.trigger_message_id)))
               );
 
-              if (pendingTurns.length > 0) {
-                if (isAgent) {
-                  const store = useChatStore.getState();
-                  const { latestMessageId, reKeyMap } = startPendingTurnRecovery({
-                    resumeController,
-                    bot: selectedBot,
-                    user: selectedUser || null,
-                    pendingTurns,
-                    botPending: getPendingTurns(selectedBot),
-                    setTurnMessageMapping: store.setTurnMessageMapping,
-                    bumpPendingTurns,
-                  });
-                  if (latestMessageId) {
-                    store.setLastStreamUserMsgId(selectedBot, latestMessageId);
-                  }
-                  if (Object.keys(reKeyMap).length > 0) {
-                    store.reKeyActivityByMapping(selectedBot, reKeyMap);
-                  }
-                  if (latestMessageId) {
-                    const knownIds = new Set(messagesRef.current.map((m) => m.id));
-                    store.reKeyOrphanedActivity(selectedBot, knownIds, latestMessageId);
-                  }
-                } else {
-                  const lastTurn = pendingTurns[0];
-                  const lastUserMsg = [...messagesRef.current]
-                    .reverse()
-                    .find((m) => m.role === "user");
-                  if (lastUserMsg?.id && lastTurn.id) {
-                    chatTrace("[ChatUI] Turn still running, entering resume mode:", lastTurn.id);
-                    resumeController.setResumeTurnId(lastTurn.id);
-                    useChatStore.getState().setLastStreamUserMsgId(selectedBot, lastUserMsg.id);
-                    useChatStore.getState().setActiveStreamMessageId(selectedBot, lastUserMsg.id);
-                  }
+              if (running.length > 0) {
+                // Turns that outlived their HTTP response: turn_complete, or the
+                // next reconnect's read of the turn's row, ends them.
+                const store = useChatStore.getState();
+                const shown = liveTurnMessages(selectedBot, null);
+                const reKeyMap: Record<string, string> = {};
+                let latestMessageId: string | null = null;
+                for (const turn of running) {
+                  if (!turn.id) continue;
+                  const known = shown.get(turn.id);
+                  latestMessageId = known || turn.trigger_message_id
+                    || messagesRef.current.findLast((m) => m.role === "user")?.id || turn.id;
+                  if (known) continue;
+                  trackRunningTurn(selectedBot, { ...turn, id: turn.id }, latestMessageId);
+                  reKeyMap[turn.id] = latestMessageId;
                 }
-                setIsStreaming(true);
-                const anyStreamHasContent = botStreams.some((s) => s.content);
-                if (!anyStreamHasContent) {
-                  setIsLoading(true);
-                }
+                store.setLastStreamUserMsgId(selectedBot, latestMessageId);
+                if (!isAgent) store.setActiveStreamMessageId(selectedBot, latestMessageId);
+                store.reKeyActivityByMapping(selectedBot, reKeyMap);
               } else {
                 await settleNoPending();
               }
@@ -650,5 +575,5 @@ export function useChatStreamSync({
         // (prevents orphaned messages and ordering issues from partial cleanup).
       }
     }
-  }, [selectedBotStreams, selectedBot, selectedUser, loadRecentHistory, chatStream, followBottom, bumpPendingTurns, getPendingTurns, isAgentBotRef, resumeController, setIsStreaming, setIsLoading, setPendingActivityByMessageId]);
+  }, [selectedBotStreams, selectedBot, selectedUser, loadRecentHistory, chatStream, followBottom, isAgentBotRef, setIsLoading, setPendingActivityByMessageId]);
 }

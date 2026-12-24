@@ -83,3 +83,24 @@ test("a refused speaker grant keeps read-aloud silent", async () => {
   grant = true;
   act(() => root.unmount());
 });
+
+test("TASK-3892: read-aloud during a call opens no stream and leaves the audio alone", async () => {
+  const { setCallActive } = await import("./responseAudio/responseAudioStore");
+  let resets = 0;
+  audioOutput.outputRef.current.outputWorklet.port.postMessage = () => { resets++; };
+  let ctl!: ReturnType<typeof mod.useManualSpeakContext>;
+  function Probe() { ctl = mod.useManualSpeakContext(); return null; }
+  const root = createRoot(document.createElement("div") as unknown as Element);
+  await act(async () => { root.render(<mod.ManualSpeakProvider selectedBot="snark"><Probe /></mod.ManualSpeakProvider>); });
+  FakeWS.last = null;
+  resets = 0;
+  setCallActive(true);
+  await act(async () => { ctl.speak("m3", "hello"); });
+  assert.equal(FakeWS.last, null);
+  assert.equal(resets, 0);
+  assert.equal(ctl.loadingId, null);
+  setCallActive(false);
+  await act(async () => { ctl.speak("m3", "hello"); });
+  assert.ok(FakeWS.last, "works again after the call");
+  act(() => root.unmount());
+});

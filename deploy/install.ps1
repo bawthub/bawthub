@@ -22,8 +22,10 @@
 # The release workflow stamps the two values below; an unstamped copy
 # (a source checkout) uses the latest bawthub/bawthub release.
 #
-# Remove (also `bh uninstall` in PowerShell or Command Prompt):
-#   & "$env:LOCALAPPDATA\BawtHub\bin\install.ps1" -Uninstall
+# Remove, in PowerShell or Command Prompt:
+#   bh uninstall
+# If bh is missing (Windows refuses to run the .ps1 without -ExecutionPolicy):
+#   powershell -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\BawtHub\bin\install.ps1" -Uninstall
 param([switch]$Yes, [switch]$Elevated, [switch]$Unattended, [switch]$Resume, [string]$Owner = '',
   [switch]$Uninstall, [switch]$RemoveTask, [switch]$EraseDistro, [switch]$RemoveWslSettings)
 $ReleaseRepo = ''
@@ -77,6 +79,12 @@ $env:WSL_UTF8 = '1'
 $Quiet = $Unattended -or ($Yes -and -not $Elevated -and -not $Resume)
 
 function Say([string]$Text) { Write-Host "BawtHub: $Text" }
+# For uninstall questions: drop anything typed before the question was shown, so
+# a stray key pressed during a slow step never answers it. No console: nothing to drop.
+function Read-Fresh([string]$Prompt) {
+  try { while ([Console]::KeyAvailable) { [Console]::ReadKey($true) | Out-Null } } catch { }
+  Read-Host $Prompt
+}
 function Stop-Install([string]$Message) {
   Write-Host ''
   Write-Host "Could not finish: $Message" -ForegroundColor Red
@@ -285,18 +293,18 @@ if ($Uninstall) {
       $ErrorActionPreference = 'Stop'
     }
     if ($taskThere -or $ruleThere) {
-      $RemoveTask = $Yes -or ((Read-Host "Remove the startup task ""$TaskName"" and BawtHub's firewall rule? [Y/n]") -notmatch '^(n|no)$')
+      $RemoveTask = $Yes -or ((Read-Fresh "Remove the startup task ""$TaskName"" and BawtHub's firewall rule? [Y/n]") -notmatch '^(n|no)$')
     }
     if ($distroThere -and -not $Yes) {
       Write-Host ''
       Write-Host "Erase BawtHub's Linux system ""$Distro"" too? That deletes everything BawtHub kept on this PC" -ForegroundColor Yellow
       Write-Host '(chats, bots, settings, databases and its Docker images). It cannot be undone.' -ForegroundColor Yellow
-      $EraseDistro = (Read-Host 'Type ERASE to erase it, or press Enter to keep it') -ceq 'ERASE'
+      $EraseDistro = (Read-Fresh 'Type ERASE to erase it, or press Enter to keep it') -ceq 'ERASE'
       $unrecorded = Get-UnrecordedWslLines
       if ($EraseDistro -and $unrecorded) {
         Write-Host "These WSL settings in .wslconfig may have come from BawtHub or from you: $($unrecorded -join ', ')"
         Write-Host '(They apply to every Linux system on this PC.)'
-        $RemoveWslSettings = (Read-Host 'Remove them? [y/N]') -match '^(y|yes)$'
+        $RemoveWslSettings = (Read-Fresh 'Remove them? [y/N]') -match '^(y|yes)$'
       }
     }
     if (-not $RemoveTask -and -not $EraseDistro) {
@@ -341,7 +349,7 @@ if ($Uninstall) {
     $notBack = @(Invoke-RetireNames)
     if ($notBack) {
       Write-Host "  Could not give back the free HTTPS name: $($notBack -join ', ') (the name service did not answer or refused)." -ForegroundColor Yellow
-      $go = (-not $Unattended) -and ((Read-Host 'Erase anyway? The name then stays taken for good. Type ERASE, or press Enter to stop and try later') -ceq 'ERASE')
+      $go = (-not $Unattended) -and ((Read-Fresh 'Erase anyway? The name then stays taken for good. Type ERASE, or press Enter to stop and try later') -ceq 'ERASE')
       if (-not $go) { Stop-Install 'Nothing was erased. Run bh uninstall again later to give the name back and erase.' }
     }
     Say "erasing the Linux system ""$Distro""..."

@@ -10,12 +10,18 @@ export interface QueuedDelivery {
   lastError?: string | null;
   /** TASK-1676: why it waits; null = unknown (keeps the turn wording). */
   waitReason: WaitReason | null;
+  /** TASK-4004: from a bot or the system, not the user: label only, no controls. */
+  fromOther?: boolean;
+  /** TASK-4004: going into the running turn at its next step, not after the turn. */
+  steering?: boolean;
 }
 
 interface QueuedDeliveriesState {
   messages: Record<string, QueuedDelivery>;
   /** `waitReason` undefined = this source has no reason; a known one stands. */
   queued: (messageId: string, botId: string, deliveryId: string, waitReason?: WaitReason | null) => void;
+  /** TASK-4004: a message from a bot or the system that is still waiting. */
+  held: (messageId: string, botId: string, deliveryId: string, steering: boolean, waitReason?: WaitReason | null) => void;
   cancelling: (messageId: string, deliveryId: string) => void;
   retryCancel: (messageId: string, deliveryId: string) => void;
   retire: (messageId: string, deliveryId: string) => void;
@@ -44,6 +50,13 @@ export const useOrdinaryQueuedDeliveries = create<QueuedDeliveriesState>((set) =
       return { messages: { ...store.messages, [messageId]: { ...prior, waitReason } } };
     }
     return { messages: { ...store.messages, [messageId]: { botId, deliveryId, state: "queued", waitReason: waitReason ?? null } } };
+  }),
+  held: (messageId, botId, deliveryId, steering, waitReason) => set((store) => {
+    const prior = store.messages[messageId]?.deliveryId === deliveryId ? store.messages[messageId] : undefined;
+    const reason = waitReason === undefined ? prior?.waitReason ?? null : waitReason;
+    if (prior?.fromOther && prior.steering === steering && sameWaitReason(prior.waitReason, reason)) return store;
+    return { messages: { ...store.messages,
+      [messageId]: { botId, deliveryId, state: "queued", fromOther: true, steering, waitReason: reason } } };
   }),
   cancelling: (messageId, deliveryId) => set((store) => {
     const prior = store.messages[messageId];

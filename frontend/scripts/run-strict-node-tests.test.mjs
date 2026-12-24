@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { effectiveCgroupMemoryMax, parseArgs, strictFailure } from "./run-strict-node-tests.mjs";
+import { effectiveCgroupMemoryMax, parseArgs, strictFailure, testConcurrency } from "./run-strict-node-tests.mjs";
 
 const RUNNER = fileURLToPath(new URL("./run-strict-node-tests.mjs", import.meta.url));
 
@@ -15,6 +15,15 @@ test("strictFailure rejects skips, failures and empty runs", () => {
   assert.match(strictFailure({ tests: 3, pass: 2, fail: 0, skipped: 1 }), /skipped/);
   assert.match(strictFailure({ tests: 0, pass: 0, fail: 0, skipped: 0 }), /no tests/);
   assert.match(strictFailure({ tests: NaN, pass: NaN, fail: NaN, skipped: NaN }), /no tests/);
+});
+
+test("a small container runs fewer test files at once; a large one keeps Node's default", () => {
+  const GiB = 1024 ** 3;
+  assert.equal(testConcurrency(4 * GiB, 16), 8);
+  assert.equal(testConcurrency(8 * GiB, 16), 15);
+  assert.equal(testConcurrency(256 * 1024 ** 2, 16), 1);
+  assert.equal(testConcurrency(null, 16), 15);
+  assert.equal(testConcurrency(Infinity, 1), 1);
 });
 
 test("parseArgs separates node flags, per-file budget and files", () => {

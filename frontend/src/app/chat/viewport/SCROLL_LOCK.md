@@ -41,7 +41,10 @@ unfinished scope setup on a live-stream remount.
   (>2px off the true bottom, stable viewport, no current downward gesture) locks
   even inside it. Leaving the bottom needs reader input (wheel, key, touch or a
   press in the scrollbar gutter); a move with none is layout and never detaches
-  a following reader (TASK-2687: turn completion did). A tool
+  a following reader (TASK-2687: turn completion did). The one exception is the
+  browser's own jump, such as Find on Page (TASK-3903): up by a third of the pane
+  or more, with content and pane the same size, and not found while correcting
+  for changed content. A tool
   shrink can clamp the scroll position to the new bottom, but not away from it.
 - iOS momentum can outlast any intent window. Controller writes are tracked by
   value, and automatic pins check for pending reader movement before writing
@@ -93,6 +96,14 @@ unfinished scope setup on a live-stream remount.
   follows; explicit deep-link suspension remains authoritative. `contentFloor.ts`
   is the single transcript min-height writer for both modes — do not add another
   floor or timing/scroll owner.
+- Size changes above the view (TASK-3962): a live reply is one tall row, so the row
+  anchor alone cannot tell a fold far above the screen from one in it. Each hold
+  records which cards and thoughts were fully above the viewport; their later size
+  change comes off `scrollTop` and never creates, fills or restarts room.
+  `releaseHeightAbove` first drops the streaming wrapper's height floor by the same
+  amount, or the gap shows at the bottom until that floor settles. In Auto a read
+  thought waits for `whenAboveView`: fully above the viewport, and no scroll gesture
+  running (corrections stand down during one). In view it stays open, with no timer.
 - Follow-room settlement (TASK-1211): after **1.5s of tool quiet**, reserved room
   gently drains even when the turn has ended and nothing else renders. New tool
   identities, tool height/expansion changes, or newly reserved room restart that

@@ -261,6 +261,9 @@ export default defineConfig({
   // Without this, Vite pre-bundles them into browser-served JS and
   // they crash on missing Buffer/events/fs.
   optimizeDeps: {
+    // Only the lazy mockup tags use it (TASK-3876). Found late, it would make
+    // dev reload the page the first time someone opens a tagged mockup.
+    include: ["react-dom/server"],
     exclude: [
       "@prisma/client",
       "@prisma/adapter-pg",

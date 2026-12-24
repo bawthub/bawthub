@@ -34,7 +34,7 @@ function composeScope(history: boolean, summaries: boolean): HistoryScope {
   return "none";
 }
 
-function settingsKey(slug: string | null | undefined) {
+export function settingsKey(slug: string | null | undefined) {
   return ["runtime-settings", "bot", slug] as const;
 }
 

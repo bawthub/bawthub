@@ -1,8 +1,10 @@
 import React from "react";
 import assert from "node:assert/strict";
 import test from "node:test";
-import ActiveToolPreview, { ToolDraftPreview } from "./ActiveToolPreview";
+import ActiveToolPreview, { ToolDraftPane, ToolDraftPreview } from "./ActiveToolPreview";
 import ClaudeToolCallCard from "./ClaudeToolCallCard";
+import { ToolResultWrapContext } from "./toolResultWrapContext";
+import { BashBody } from "./toolBodies/BashBody";
 import type { ToolActivityCall } from "./activity/agentActivity";
 import { staticMarkup as renderToStaticMarkup } from "./toolResults/testRender";
 
@@ -127,6 +129,23 @@ test("while a command is written, Med follows its newest line; Full shows the ta
   assert.match(full, /data-tool-draft-pane[\s\S]*verify-archive/);
   assert.doesNotMatch(full, /data-tool-draft-preview/);
 });
+
+// TASK-3965: every view of a command follows the wrap value on phones, and wraps from md up.
+for (const [view, element] of Object.entries({
+  "draft preview": <ToolDraftPreview call={call} />,
+  "draft pane": <ToolDraftPane call={call} />,
+  "running preview": <ActiveToolPreview call={call} />,
+  "running full": <ActiveToolPreview call={call} expanded />,
+  finished: <BashBody call={{ ...call, status: "completed", result: "ok" }} />,
+})) {
+  test(`${view}: a command follows the wrap value on phones only`, () => {
+    const render = (wrap: boolean) => renderToStaticMarkup(
+      <ToolResultWrapContext.Provider value={wrap}>{element}</ToolResultWrapContext.Provider>);
+    assert.match(render(false), /[" ]whitespace-pre md:whitespace-pre-wrap md:\[overflow-wrap:anywhere\]/);
+    assert.match(render(true), /[" ]whitespace-pre-wrap \[overflow-wrap:anywhere\]/);
+    assert.doesNotMatch(render(true), /[" ]whitespace-pre[ "]/);
+  });
+}
 
 test("the draft view shows any tool's text as it is written", () => {
   const html = renderToStaticMarkup(<ToolDraftPreview call={{ ...call, name: "Write", argsSeq: 3, arguments: { file_path: "/tmp/a.txt", content: "one\ntwo" } }} />);

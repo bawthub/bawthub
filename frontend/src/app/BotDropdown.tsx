@@ -51,7 +51,6 @@ function BotDropdown({
 
   const [open, setOpen] = useState(false);
   const [pos, setPos] = useState<{ top?: number; bottom?: number; left: number } | null>(null);
-  const [mounted, setMounted] = useState(false);
   const [showHidden, setShowHidden] = useState(false);
   const [hoveredSlug, setHoveredSlug] = useState<string | null>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
@@ -95,12 +94,6 @@ function BotDropdown({
     }
     prefs.set(BOT_ORDER_KEY, fullOrder);
   }, [bots, botOrder, prefs]);
-
-  useEffect(() => {
-    // Use queueMicrotask so the setState happens in a callback (not the
-    // effect body), satisfying react-hooks/set-state-in-effect.
-    queueMicrotask(() => setMounted(true));
-  }, []);
 
   const selectedBotData = bots.find((b) => b.slug === selectedBot) ?? null;
   const selectedBotName = selectedBotData?.name || selectedBot || "Select bot";
@@ -186,7 +179,7 @@ function BotDropdown({
         aria-label={`Selected bot: ${selectedBotName}`}
         className={triggerClassName ?? defaultTriggerClass}
       >
-        {mounted && <BotAvatar size={avatarSize} avatar={selectedBotData?.avatar} palette={null} opsApprover={isOpsApprover(selectedBotData)} />}
+        <BotAvatar size={avatarSize} avatar={selectedBotData?.avatar} palette={null} opsApprover={isOpsApprover(selectedBotData)} />
         {showLabel && (
           <span className="min-w-0 flex-col items-start leading-none flex">
             <span className="text-caption font-semibold uppercase tracking-[0.1em] text-white/42">Bot</span>

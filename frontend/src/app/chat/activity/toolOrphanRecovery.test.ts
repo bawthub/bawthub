@@ -5,7 +5,6 @@ import { handleTurnStart } from "../commitServerOriginatedTurn";
 import { handleToolStart } from "../unifiedToolEventHandlers";
 import type { ToolStartEvent, TurnStartEvent } from "../unifiedEventTypes";
 import { __resetCurrentDisplayedThreadForTests, setCurrentDisplayedThread } from "../threads/currentDisplayedThread";
-import { __resetExternalTurnRegistryForTests } from "../threads/externalTurnRegistry";
 import { useChatStore } from "../useChatStore";
 import { mapToolEventsByHistoryMessages } from "./agentActivity";
 import { toolActivityMessageRefs } from "./useToolActivityFetch";
@@ -21,7 +20,6 @@ const TS = "2026-10-26T20:00:00.000Z";
 function reset() {
   useChatStore.setState({ bots: {}, turnCompletions: {}, activeTurnsByBot: {} });
   __resetCurrentDisplayedThreadForTests();
-  __resetExternalTurnRegistryForTests();
   useChatStore.getState().upsertMessage(BOT, { id: VISIBLE, role: "user", content: "other turn", timestamp: TS });
 }
 

@@ -19,6 +19,7 @@ import {
   SCROLL_CONTROLS_SELECTOR,
   botRailFillHeight,
   botRailLimitBottom,
+  notifyBotRailBounds,
   untransformedRect,
 } from "./botRailFill";
 import { ArrowUpRight, ChevronDown, ChevronUp, Cpu, EyeOff, Eye, ListTodo, Loader2, MessageCircle, MessagesSquare, MessageSquarePlus, MessageSquareText, PanelLeft, Pencil, Pin, Plus, PinOff, Send, Square, X } from "lucide-react";
@@ -48,6 +49,7 @@ import { useDirectReplies } from "../chat/directMessage/directReplies";
 import { directReplyRim } from "../chat/directMessage/directReplyRim";
 import { useLongPress } from "./longPress";
 import { useRailHover } from "./railHover";
+import { botStripFaces, useBotStrip, useBotStripRoom } from "./botStrip";
 import { isActionCardKey, isKeyboardClick } from "./railAvatarKeys";
 import { makeMessageId } from "../chat/makeMessageId";
 import { normalizeHistoryPayload } from "../chat/history/normalize";
@@ -60,7 +62,7 @@ import ThreadSwitcher from "../chat/ThreadSwitcher";
 import { useIsWide, useSplitLayout, useSplitView } from "../chat/useSplitView";
 import { assignMain } from "../chat/splitPanes";
 import { useAvatarChatSide } from "../chat/workspaceChatPane";
-import { isAvatarRoute } from "../avatar/avatarPane";
+import { isAvatarRoute, useAvatarPane } from "../avatar/avatarPane";
 import { usePreferences } from "@/lib/preferences";
 import { BOT_ORDER_KEY, sortBySavedOrder, useBotOrder } from "@/lib/botOrder";
 import { runAppAction } from "../appActions/appActionStore";
@@ -90,6 +92,8 @@ const EMPTY_MESSAGES: Message[] = [];
 const POPUP_ASSISTANT_BUBBLE_DARKEN = 0.36;
 const BOT_BAR_CONTROL_CLASS =
   "flex h-9 w-full min-w-0 items-center justify-center text-white/70 transition-colors hover:bg-white/[0.055] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-cyan-300/55 disabled:pointer-events-none disabled:opacity-35";
+const BOT_STRIP_CLASS =
+  "relative flex h-7 min-w-11 items-center justify-center text-white/70 transition-colors hover:bg-white/[0.055] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-cyan-300/55";
 
 interface AnchorRect {
   left: number;
@@ -279,6 +283,12 @@ export default function FloatingBotList({ actionsOnly: headless = false, visible
     };
   }, [expanded, railRendered, actionsOnly, visible]);
 
+  // AppMainNav writes the keyboard cap on the strip itself, so a strip that
+  // mounts later has to ask for it.
+  useLayoutEffect(() => {
+    if (railRendered && listRef.current) notifyBotRailBounds();
+  }, [railRendered, actionsOnly, visible]);
+
   // Preferences: hidden bots + bot order
   const hiddenBotsRaw = prefs.get<string[]>(HIDDEN_BOTS_KEY, []);
   const hiddenBots = useMemo(() => new Set(Array.isArray(hiddenBotsRaw) ? hiddenBotsRaw : []), [hiddenBotsRaw]);
@@ -358,6 +368,13 @@ export default function FloatingBotList({ actionsOnly: headless = false, visible
     () => orderedBots.filter((b) => streamingBotIds.has(b.slug)),
     [orderedBots, streamingBotIds],
   );
+  const strip = botStripFaces(streamingBots.length, useBotStripRoom());
+  const minimized = railRendered && !actionsOnly && !expanded;
+  useLayoutEffect(() => {
+    if (!minimized) return;
+    useBotStrip.setState({ minimized: true });
+    return () => useBotStrip.setState({ minimized: false });
+  }, [minimized]);
   const viewedBotSlug = quickChat?.botSlug ?? routeBotSlug;
 
   useEffect(() => {
@@ -413,7 +430,8 @@ export default function FloatingBotList({ actionsOnly: headless = false, visible
       if (!keepSplit) clearExtraPanes();
       // TASK-3272: beside the avatar the pinned chat is the conversation, so a
       // bot click switches the pin; the avatar follows it via the URL.
-      if (desktopWide && pinnedBot && pathname?.startsWith("/avatar")) setPinnedBot(slug);
+      // A pin that stepped aside there (TASK-3927) is left alone.
+      if (desktopWide && pinnedBot && pathname?.startsWith("/avatar") && !useAvatarPane.getState().aside) setPinnedBot(slug);
       navigate(slug as BotSlug);
     },
     [markBotRead, navigate, setSelectedBot, clearExtraPanes, desktopWide, pinnedBot, pathname, setPinnedBot],
@@ -591,7 +609,7 @@ export default function FloatingBotList({ actionsOnly: headless = false, visible
   });
 
   return (
-    <div ref={railRootRef} className={actionsOnly ? "hidden" : "flex w-11 flex-col items-end"}>
+    <div ref={railRootRef} className={actionsOnly ? "hidden" : `flex ${expanded ? "w-11" : "min-w-11"} flex-col items-end`}>
       {/* Reads env(safe-area-inset-bottom) as a pixel height for the fill measure. */}
       <span
         ref={safeBottomProbeRef}
@@ -781,7 +799,46 @@ export default function FloatingBotList({ actionsOnly: headless = false, visible
         </div>
       )}
 
-      {/* One connected action bar in both states; only the disclosure icon changes. */}
+      {/* Minimized: one low strip, all of it the open button. The arrow stays
+          put at the end; faces join and leave to its left (TASK-3882). */}
+      {!expanded ? (
+        <button
+          type="button"
+          onClick={() => { setExpanded(true); saveExpanded(true); }}
+          // A full-height tap area on phones: rows beside the strip leave its
+          // width free, and pages and chat start below it.
+          className={`${BOT_STRIP_CLASS} ${streamingBots.length > 0 ? "gap-2 pl-2.5 pr-3.5" : ""} max-sm:after:absolute max-sm:after:inset-x-0 max-sm:after:top-0 max-sm:after:h-11`}
+          aria-label={streamingBots.length > 0 ? `Expand bot list, ${streamingBots.length} running` : "Expand bot list"}
+          title={streamingBots.length > 0 ? `Running: ${streamingBots.map((bot) => bot.name || bot.slug).join(", ")}` : "Expand bot list"}
+        >
+          {streamingBots.length > 0 && (
+            <span className="flex items-center gap-1">
+              {streamingBots.slice(0, strip.faces).map((bot) => {
+                const palette = getPalette(colorMap, bot.color);
+                return (
+                  <span
+                    key={bot.slug}
+                    className="relative inline-flex rounded-full ring-1 ring-slate-900/80 animate-aura-breathe"
+                    style={{ boxShadow: `0 0 6px 0px ${hexAlpha(palette.hex, 0.85)}` }}
+                  >
+                    <BotAvatar
+                      avatar={bot.avatar}
+                      palette={palette}
+                      size="sm"
+                      bg="rgba(2, 6, 23, 0.55)"
+                      bubbleShadow="inset 0 0 0 1px rgba(255,255,255,0.05)"
+                    />
+                  </span>
+                );
+              })}
+              {strip.more > 0 && (
+                <span className="text-caption font-semibold leading-none text-cyan-300">+{strip.more}</span>
+              )}
+            </span>
+          )}
+          <ChevronDown className="h-4 w-4 shrink-0 text-sky-200/80" strokeWidth={1.8} />
+        </button>
+      ) : (
       <div className="w-full overflow-hidden border-t border-cyan-200/20">
         <button
           type="button"
@@ -804,48 +861,15 @@ export default function FloatingBotList({ actionsOnly: headless = false, visible
         </button>
         <button
           type="button"
-          onClick={() => {
-            const next = !expanded;
-            setExpanded(next);
-            saveExpanded(next);
-          }}
+          onClick={() => { setExpanded(false); saveExpanded(false); }}
           className={`${BOT_BAR_CONTROL_CLASS} border-t border-cyan-200/15`}
-          aria-label={expanded ? "Collapse bot list" : "Expand bot list"}
-          title={expanded ? "Collapse bot list" : "Expand bot list"}
+          aria-label="Collapse bot list"
+          title="Collapse bot list"
         >
-          {expanded ? (
-            <ChevronUp className="h-4 w-4 text-sky-200/80" strokeWidth={1.8} />
-          ) : streamingCount > 0 ? (
-            <span className="flex items-center -space-x-1.5">
-              {streamingBots.slice(0, 3).map((bot) => {
-                const palette = getPalette(colorMap, bot.color);
-                return (
-                  <span
-                    key={bot.slug}
-                    className="relative inline-flex rounded-full ring-1 ring-slate-900/80 animate-aura-breathe"
-                    style={{ boxShadow: `0 0 6px 0px ${hexAlpha(palette.hex, 0.85)}` }}
-                  >
-                    <BotAvatar
-                      avatar={bot.avatar}
-                      palette={palette}
-                      size="xs"
-                      bg="rgba(2, 6, 23, 0.55)"
-                      bubbleShadow="inset 0 0 0 1px rgba(255,255,255,0.05)"
-                    />
-                  </span>
-                );
-              })}
-              {streamingCount > 3 ? (
-                <span className="pl-1.5 text-caption font-semibold leading-none text-cyan-300">
-                  +{streamingCount - 3}
-                </span>
-              ) : null}
-            </span>
-          ) : (
-            <ChevronDown className="h-4 w-4 text-sky-200/80" strokeWidth={1.8} />
-          )}
+          <ChevronUp className="h-4 w-4 text-sky-200/80" strokeWidth={1.8} />
         </button>
       </div>
+      )}
       {quickChat &&
         quickChatBot &&
         typeof document !== "undefined" &&

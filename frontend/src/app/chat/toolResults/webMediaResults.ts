@@ -3,12 +3,12 @@
  * attachments, generated speech and images, parsed into view models plus a header summary each. React-free.
  */
 
-import { asRecord, clip, finishedResult, list, num, plural, records, str, toolArgs, unwrapToolResult, type Json } from "./parse";
+import { asRecord, clip, closeTruncatedJson, finishedResult, list, num, plural, records, str, toolArgs, unwrapToolResult, type Json } from "./parse";
 
 /* ─── Web search ────────────────────────────────────────── */
 
 export interface SearchHit { title: string; url: string; snippet?: string }
-export interface SearchView { query?: string; providers: string[]; hits: SearchHit[] }
+export interface SearchView { query?: string; providers: string[]; hits: SearchHit[]; answer?: string }
 
 const ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " " };
 
@@ -71,21 +71,43 @@ function searchOf(value: unknown): SearchView | null {
   };
 }
 
-/** Claude's built-in WebSearch: `Web search results for query: "q"` then `Links: [json]`. */
-function nativeSearchOf(value: unknown): SearchView | null {
-  if (typeof value !== "string" || !value.startsWith("Web search results for query:")) return null;
-  const query = /^Web search results for query: "(.*)"/.exec(value)?.[1];
-  const start = value.indexOf("Links: [");
-  if (start < 0) return { query, providers: [], hits: [] };
-  const open = start + "Links: ".length;
-  const close = value.indexOf("}]", open);
-  if (close < 0) return null;
-  try {
-    const links = records(JSON.parse(value.slice(open, close + 2)));
-    return { query, providers: [], hits: links.map(hitOf).filter((hit): hit is SearchHit => hit !== null) };
-  } catch {
-    return null;
+/** The harness's closing instruction to the bot, not part of the answer. */
+const SEARCH_REMINDER = /\n*REMINDER: You MUST include the sources[^\n]*\s*$/;
+
+/** Text stored only up to a size limit: drop a half-written link and mark the cut. */
+export function endCutText(text: string): string {
+  const kept = text.trimEnd().replace(/!?\[[^\]\n]*(?:\](?:\([^)\n]*)?)?$/, "").trimEnd();
+  return kept && `${kept}…`;
+}
+
+/**
+ * Claude's built-in WebSearch: `Web search results for query: "q"`, one or
+ * more `Links: [json]` lines, and the written answer around them. `cut` reads
+ * a stored beginning, whose last Links line may stop mid-value.
+ */
+function nativeSearchOf(value: unknown, cut = false): SearchView | null {
+  if (typeof value !== "string") return null;
+  const head = /^Web search results for query: "([\s\S]*?)"[ \t]*(?:\n|$)/.exec(value);
+  if (!head) return null;
+  const hits: SearchHit[] = [];
+  const prose: string[] = [];
+  for (const line of value.slice(head[0].length).replace(SEARCH_REMINDER, "").split("\n")) {
+    if (!line.startsWith("Links: [")) {
+      if (line.trim() !== "No links found.") prose.push(line);
+      continue;
+    }
+    const json = line.slice("Links: ".length);
+    let links: unknown;
+    try {
+      links = JSON.parse(json);
+    } catch {
+      links = cut ? closeTruncatedJson(json) : null;
+    }
+    if (!Array.isArray(links)) return null;
+    hits.push(...records(links).map(hitOf).filter((hit): hit is SearchHit => hit !== null));
   }
+  const answer = prose.join("\n").trim();
+  return { query: head[1], providers: [], hits, answer: (cut ? endCutText(answer) : answer) || undefined };
 }
 
 /**
@@ -114,12 +136,50 @@ export function parseWebSearch(raw: unknown): SearchView | null {
   return unwrapToolResult(raw, (value) => searchOf(value) ?? nativeSearchOf(value) ?? textSearchOf(value));
 }
 
+/** The stored beginning of a search whose complete result is gone. */
+export function parseCutWebSearch(raw: unknown): SearchView | null {
+  return nativeSearchOf(raw, true);
+}
+
 export function webSearchSummary(call: { arguments: unknown; result: unknown; status?: string; error?: boolean }): string | null {
   const view = finishedResult(call, parseWebSearch);
   if (!view) return null;
   const query = view.query ?? str(toolArgs(call.arguments).query);
   const count = view.hits.length ? plural(view.hits.length, "result") : "No results";
   return query ? `${count} for “${clip(query, 60)}”` : count;
+}
+
+/* ─── Claude's WebFetch ─────────────────────────────────── */
+
+/** `answer`: written from the page. `page`: the page's own text. `notice`: a refusal or redirect. */
+export interface FetchView { kind: "answer" | "page" | "notice"; text: string }
+
+const FETCH_NOTICE = /^(?:REDIRECT DETECTED:|The server returned HTTP \d)/;
+/** The page's text inside its envelope; a stored beginning has no closing tag. */
+const FETCHED_CONTENT = /^Fetched [^\n]*\n(?:[^\n]*\n)*?<fetched-web-content>\n?([\s\S]*?)(?:<\/fetched-web-content>\s*)?$/;
+
+/** Text of a string result or of its text blocks; null for any other JSON. */
+function resultProse(raw: unknown): string | null {
+  let value = raw;
+  if (typeof raw === "string") {
+    if (!/^\s*[[{]/.test(raw)) return raw;
+    try {
+      value = JSON.parse(raw);
+    } catch {
+      return raw; // Prose that opens with a link or a bracket.
+    }
+  }
+  if (!Array.isArray(value) || value.length === 0) return null;
+  const texts = value.map((item) => asRecord(item)).map((block) => (block?.type === "text" && typeof block.text === "string" ? block.text : null));
+  return texts.some((text) => text === null) ? null : texts.join("\n\n");
+}
+
+export function parseWebFetch(raw: unknown): FetchView | null {
+  const text = resultProse(raw)?.trim();
+  if (!text) return null;
+  if (FETCH_NOTICE.test(text)) return { kind: "notice", text };
+  const page = FETCHED_CONTENT.exec(text)?.[1];
+  return page === undefined ? { kind: "answer", text } : { kind: "page", text: page.trim() };
 }
 
 /* ─── crawl4ai pages ────────────────────────────────────── */

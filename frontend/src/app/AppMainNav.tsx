@@ -23,12 +23,14 @@ import {
   LogOut,
   Maximize2,
   Feather,
+  MessagesSquare,
   Settings2,
   UserCircle2,
 } from "lucide-react";
 import { usePreferences } from "@/lib/preferences";
 import { useDeviceFullscreen, useFullscreenSupported } from "@/lib/deviceFullscreen";
 import { useLiteMode } from "@/app/chat/stream/liteMode";
+import { useBotMessages } from "@/app/notifications/botMessages";
 import { resolveNavigationFavorites } from "@/lib/navigation/favorites";
 import { navigationTargetIdentity, navigationTargetMatchesHref, normalizeSiteHref, resolveNavigationTarget, targetFromHref, toggleNavigationFavorite } from "@/lib/navigation/targets";
 import type { NavigationFavorite } from "@/lib/navigation/types";
@@ -44,6 +46,8 @@ import { useBlockedTaskCount } from "./tasks/useBlockedTaskCount";
 import { chatNavBusyState, chatNavJumpTarget } from "./chatNavBusy";
 import { sortBySavedOrder, useBotOrder } from "@/lib/botOrder";
 import { useSetSelectedBot } from "@/app/useSetSelectedBot";
+import { useNavigateToBot } from "@/app/useNavigateToBot";
+import type { BotSlug } from "@/lib/botSlug";
 import { useAppStore } from "./useAppStore";
 import {
   clearSelection,
@@ -78,9 +82,10 @@ import NavSectionMenu, { type NavSubmenu } from "./_components/NavSectionMenu";
 import ChatModesPanel from "./_components/ChatModesPanel";
 import { chatModeOf } from "./_components/chatModes";
 import { BotAvatar } from "./chat/BotAvatar";
-import { useWorkspaceChatPane } from "./chat/workspaceChatPane";
+import { useAvatarChatSide, useWorkspaceChatPane } from "./chat/workspaceChatPane";
 import { useSplitView } from "./chat/useSplitView";
-import { useAvatarPane } from "./avatar/avatarPane";
+import { chatLayoutOf, planLayout, type ChatLayout } from "./_components/chatLayouts";
+import { arrangeAvatarPage, isAvatarRoute, useAvatarPane, useAvatarSplitWide } from "./avatar/avatarPane";
 import { CallTopBarPill, CallTopBarWords } from "./chat/CallTopBarPill";
 import { attachCallPillCompaction } from "./chat/callPillNavCompaction";
 import { chatBotSubmenu, chatSlugFromPath } from "./_components/chatBotSubmenu";
@@ -89,6 +94,8 @@ import { navigationIconFor, type NavigationIconComponent } from "./navigationIco
 import { LAST_BOT_PREF_KEY } from "./prefKeys";
 import PhoneNavMore, { type PhoneNavMoreLink } from "./_components/PhoneNavMore";
 import { DevSurfaceBadge } from "./devSurface";
+import { isDrawnAsPhone } from "@/lib/drawAsPhone";
+import { botStripNeighbour, useBotStrip, useBotStripRoom } from "./(app)/botStrip";
 
 type NavItem = ResolvedMainMenuItem;
 
@@ -102,7 +109,6 @@ function subscribePhoneNav(onChange: () => void) {
   return () => query.removeEventListener("change", onChange);
 }
 const isPhoneNav = () => window.matchMedia(PHONE_NAV_QUERY).matches;
-const isPhoneNavOnServer = () => false;
 /** A phone slot cell: a fixed 56 px, so the row scrolls rather than squeezing labels. */
 const PHONE_SLOT_CELL = "flex w-14 shrink-0";
 const NO_PHONE_MORE_LINKS: PhoneNavMoreLink[] = [];
@@ -234,7 +240,7 @@ export default function AppMainNav() {
   );
   // One section is lit: the one whose rows own this page (TASK-2174).
   const activeSectionId = activeMainSection(pathname, mainNavItems)?.id;
-  const phoneNav = useSyncExternalStore(subscribePhoneNav, isPhoneNav, isPhoneNavOnServer);
+  const phoneNav = useSyncExternalStore(subscribePhoneNav, isPhoneNav, isDrawnAsPhone);
   const favoriteLinks = useMemo(
     () => resolveNavigationFavorites(navigation.data.favorites, navigation.data),
     [navigation.data],
@@ -255,6 +261,7 @@ export default function AppMainNav() {
   const { bots, invalidateBots } = useBots();
   const botOrder = useBotOrder();
   const setSelectedBot = useSetSelectedBot();
+  const navigateToBot = useNavigateToBot();
   // Bot slugs in bot-rail order, so the Chat click's busy-bot cycle visits
   // bots in the same order the rail shows them (see chatNavJumpTarget).
   const railOrderedSlugs = useMemo(
@@ -271,34 +278,27 @@ export default function AppMainNav() {
     (bot) => <BotAvatar avatar={bot.avatar} avatarRender={bot.avatar_render} palette={null} size="sm" />,
     setSelectedBot,
   ), [railOrderedBots, currentChatSlug, setSelectedBot]);
-  // TASK-3485: Chat's dropdown is the three ways to chat plus review views.
+  // TASK-3485: Chat's dropdown is the layout picker, Voice call and the review views.
   const storeSelectedBot = useAppStore((s) => s.selectedBot);
   const activeCallBot = isInCall ? callBot : null;
-  // TASK-3595: a chat pane beside the route is a second view on screen.
+  // TASK-3927: the layout on screen is read from the page: any chat beside or
+  // over the avatar (its own conversation, a pin, an extra pane) makes it Both.
   const workspacePane = useWorkspaceChatPane(pathname);
-  const setPinnedBot = useSplitView((s) => s.setPinnedBot);
-  const requestAvatarPaneClose = useAvatarPane((s) => s.requestClose);
-  const requestAvatarPaneOpen = useAvatarPane((s) => s.requestOpen);
-  // TASK-3615: on a phone the avatar's conversation is a sheet, not a split,
-  // but it is still Text on screen beside Avatar.
+  const avatarSidePanes = useAvatarChatSide(pathname).panes.length;
   const avatarSheetBot = useAvatarPane((s) => s.bot);
-  const onAvatarRoute = chatModeOf(pathname, null) === "avatar";
-  const chatPane = useMemo(() => (
-    workspacePane.split && workspacePane.pinnedBot
-      ? {
-          bot: workspacePane.pinnedBot,
-          close: workspacePane.avatarOnly ? requestAvatarPaneClose : () => setPinnedBot(null),
-        }
-      : onAvatarRoute && avatarSheetBot
-        ? { bot: avatarSheetBot, close: requestAvatarPaneClose }
-        : null
-  ), [workspacePane.split, workspacePane.pinnedBot, workspacePane.avatarOnly, onAvatarRoute, avatarSheetBot, requestAvatarPaneClose, setPinnedBot]);
+  const avatarWide = useAvatarSplitWide();
+  const splitPin = useSplitView((s) => s.pinnedBot);
+  const pinnedBot = splitPin && bots.some((b) => b.slug === splitPin) ? splitPin : null;
+  const chatLayout = chatLayoutOf(pathname, workspacePane.split || avatarSidePanes > 0 || !!avatarSheetBot);
+  // The avatar page shows the call's bot, else a leading pinned chat's.
+  const pinLeadsAvatar = isAvatarRoute(pathname) && workspacePane.split && !workspacePane.avatarOnly;
+  const avatarPageBot = !isAvatarRoute(pathname) ? null : activeCallBot ?? (pinLeadsAvatar ? workspacePane.pinnedBot : null);
   const chatPanelFor = useCallback((page: ResolvedMainMenuItem, close: () => void) => {
     if (page.destinationKey !== "chat") return null;
     return (
       <ChatModesPanel
         bots={railOrderedBots}
-        botSlug={currentChatSlug ?? (storeSelectedBot || null)}
+        botSlug={currentChatSlug ?? avatarPageBot ?? (storeSelectedBot || null)}
         pathname={pathname}
         search={location.search}
         callBot={activeCallBot}
@@ -306,19 +306,34 @@ export default function AppMainNav() {
         avatarFor={(bot) => <BotAvatar avatar={bot.avatar} avatarRender={bot.avatar_render} palette={null} size="sm" />}
         onSelectBot={(slug) => {
           setSelectedBot(slug);
-          // In a text chat, switching opens that bot's chat; elsewhere (Home, Avatar,
-          // review views) it only selects the bot the modes open with.
+          // In a text chat or on the avatar page, switching goes to that bot's address,
+          // as the bot bar does; elsewhere (Home, review views) it only selects the
+          // bot the modes open with.
           const mode = chatModeOf(pathname, activeCallBot, location.search);
-          if (mode === "text") { close(); router.push(`/chat/${encodeURIComponent(slug)}`); }
+          if (mode === "text") { close(); navigateToBot(slug as BotSlug); }
           // In a pre-call view (no call yet), switching readies the new bot's call.
           else if (mode === "call" && !activeCallBot) { close(); router.push(`/chat/${encodeURIComponent(slug)}?call=ready`); }
+          else if (mode === "avatar") {
+            // Beside a chat pinned to another bot, that chat steps aside for the new one.
+            if (pinLeadsAvatar && !activeCallBot && slug !== pinnedBot) arrangeAvatarPage({ conversation: true, aside: true });
+            navigateToBot(slug as BotSlug);
+          }
         }}
         close={close}
-        chatPane={chatPane}
-        onOpenText={requestAvatarPaneOpen}
+        layout={chatLayout}
+        wide={avatarWide}
+        onLayout={(to: ChatLayout, bot: string | null) => {
+          const move = planLayout(to, { current: chatLayout, bot, callBot: activeCallBot, pinnedBot, wide: avatarWide });
+          if (!move) return;
+          if (move.avatar) {
+            if (!activeCallBot && move.avatar.bot && move.avatar.bot !== storeSelectedBot) setSelectedBot(move.avatar.bot);
+            arrangeAvatarPage(move.avatar);
+          }
+          if (move.href) router.push(move.href);
+        }}
       />
     );
-  }, [chatPane, requestAvatarPaneOpen, railOrderedBots, currentChatSlug, storeSelectedBot, pathname, location.search, activeCallBot, setSelectedBot, router]);
+  }, [chatLayout, avatarWide, avatarPageBot, pinLeadsAvatar, pinnedBot, railOrderedBots, currentChatSlug, storeSelectedBot, pathname, location.search, activeCallBot, setSelectedBot, navigateToBot, router]);
   const setSelectedBotStore = useAppStore((s) => s.setSelectedBot);
   const selectedUser = useAppStore((s) => s.selectedUser);
   const setBotBarHidden = useAppStore((s) => s.setBotBarHidden);
@@ -337,7 +352,7 @@ export default function AppMainNav() {
   const [hoveredNavKey, setHoveredNavKey] = useState<string | null>(null);
   const [leftHidden, setLeftHidden] = useState(false);
   const RIGHT_HIDDEN_KEY = "bawthub-right-panel-hidden";
-  const [rightHidden, setRightHidden] = useState(false);
+  const [rightHidden, setRightHidden] = useState(isDrawnAsPhone);
   const hiddenApprovalCount = usePendingApprovalCount();
   // TASK-1368: tasks only the user can unblock, counted across all rows.
   const blockedTaskCount = useBlockedTaskCount();
@@ -356,7 +371,6 @@ export default function AppMainNav() {
   const leftPanelRef = useRef<HTMLDivElement>(null);
   const primaryNavRef = useRef<HTMLDivElement>(null);
   const topBarRef = useRef<HTMLDivElement>(null);
-  const callRowRef = useRef<HTMLDivElement>(null);
   // Phone: keep the current section's slot in view when the section changes;
   // --phone-nav-trailing (measured below) keeps it clear of the right controls.
   useLayoutEffect(() => {
@@ -497,8 +511,10 @@ export default function AppMainNav() {
   useEffect(() => {
     if (!userMenuOpen) return;
 
-    const updatePosition = () => {
+    const updatePosition = (event?: Event) => {
       if (!userButtonRef.current) return;
+      // Scrolling the menu itself doesn't move the button it hangs from.
+      if (event?.target instanceof Node && userMenuRef.current?.contains(event.target)) return;
       const rect = userButtonRef.current.getBoundingClientRect();
       const menuWidth = 220;
       // Anchor the menu's right edge to the avatar: its content is wider than
@@ -712,30 +728,34 @@ export default function AppMainNav() {
 
   // TASK-3151: publish the rail's width app-wide so page overlays pinned to the
   // top-right (avatar toolbar) can keep their controls clear of it.
+  // --app-bot-rail-width is the open rail, which runs down the page's side.
+  // --app-bot-row-clear is what a row right under the top bar (second menu,
+  // jobs, call, avatar toolbar) leaves free: the open rail or, minimized, the
+  // strip. Beside a menu the strip's share is fixed, so no button moves as
+  // bots start and stop (TASK-3882).
+  const stripMinimized = useBotStrip((s) => s.minimized);
+  const stripBesideMenu = useBotStrip((s) => botStripNeighbour(s) === "menu");
+  const stripRoom = useBotStripRoom();
   useLayoutEffect(() => {
-    const root = document.documentElement.style;
+    const root = document.documentElement;
     const rail = rightHidden ? null : rightPanelRef.current?.querySelector<HTMLElement>("[data-app-bot-rail]");
-    if (!rail) { root.removeProperty("--app-bot-rail-width"); return; }
-    const measure = () => root.setProperty("--app-bot-rail-width", `${Math.ceil(rail.getBoundingClientRect().width)}px`);
+    root.toggleAttribute("data-bot-strip", !!rail && stripMinimized);
+    const clear = () => {
+      root.removeAttribute("data-bot-strip");
+      root.style.removeProperty("--app-bot-rail-width");
+      root.style.removeProperty("--app-bot-row-clear");
+    };
+    if (!rail) { clear(); return; }
+    const measure = () => {
+      const width = `${Math.ceil(rail.getBoundingClientRect().width)}px`;
+      root.style.setProperty("--app-bot-rail-width", stripMinimized ? "0px" : width);
+      root.style.setProperty("--app-bot-row-clear", stripMinimized && stripBesideMenu ? `${stripRoom}px` : width);
+    };
     measure();
     const ro = new ResizeObserver(measure);
     ro.observe(rail);
-    return () => { ro.disconnect(); root.removeProperty("--app-bot-rail-width"); };
-  }, [rightHidden, showBotUserControls, navRendered]);
-
-  // TASK-3047: the bot rail overlays the top of the page under the header, so
-  // the in-flow call row keeps its controls clear of it (End stays reachable).
-  useLayoutEffect(() => {
-    const row = callRowRef.current;
-    const rail = rightHidden ? null : rightPanelRef.current?.querySelector<HTMLElement>("[data-app-bot-rail]");
-    if (!row) return;
-    if (!rail) { row.style.removeProperty("--call-row-rail"); return; }
-    const measure = () => row.style.setProperty("--call-row-rail", `${Math.ceil(rail.getBoundingClientRect().width)}px`);
-    measure();
-    const ro = new ResizeObserver(measure);
-    ro.observe(rail);
-    return () => ro.disconnect();
-  }, [rightHidden, showBotUserControls, navRendered]);
+    return () => { ro.disconnect(); clear(); };
+  }, [rightHidden, showBotUserControls, navRendered, stripMinimized, stripBesideMenu, stripRoom]);
 
   // Keep enough room for the dominant right-hand rail. Measuring avoids a
   // hard-coded max-width adjustment as the controls change width.
@@ -772,7 +792,6 @@ export default function AppMainNav() {
     // Header capsule (search / bell / user) sits above the rail inside this panel.
     const RIGHT_PANEL_HEADER_PX = 50;
     const BOT_RAIL_CLEARANCE_PX = 16;
-    const root = document.documentElement;
     const update = () => {
       const visibleHeight = Math.round(vv.height);
       // Chat composer (bottom stack) — present only on /chat; 0 elsewhere.
@@ -791,7 +810,12 @@ export default function AppMainNav() {
         96,
         visibleHeight - bottomStackHeight - RIGHT_PANEL_HEADER_PX - BOT_RAIL_CLEARANCE_PX,
       );
-      root.style.setProperty("--app-bot-rail-max", `${railMax}px`);
+      // On the strip, not <html>: a root variable restyles the whole page, and
+      // this runs whenever a bot starts or the composer grows (TASK-3863).
+      const value = `${railMax}px`;
+      for (const strip of document.querySelectorAll<HTMLElement>(".bot-rail-scroll")) {
+        if (strip.style.getPropertyValue("--app-bot-rail-max") !== value) strip.style.setProperty("--app-bot-rail-max", value);
+      }
 
       // Secondary: ride the fixed panel down with the viewport and hard-clip it
       // only when the keyboard is clearly open. Gated so overflow:hidden doesn't
@@ -819,7 +843,6 @@ export default function AppMainNav() {
       vv.removeEventListener("scroll", update);
       window.removeEventListener("resize", update);
       window.removeEventListener(BOT_RAIL_BOUNDS_EVENT, update);
-      root.style.removeProperty("--app-bot-rail-max");
     };
   }, []);
 
@@ -880,6 +903,7 @@ export default function AppMainNav() {
   const [isFullscreen, toggleFullscreen] = useDeviceFullscreen();
   const canFullscreen = useFullscreenSupported();
   const [liteMode, setLiteMode] = useLiteMode();
+  const [botMessages, setBotMessages] = useBotMessages();
 
   const openDebugPanel = useDebugLogStore((s) => s.setPanelOpen);
   const handleOpenDebug = useCallback(() => {
@@ -1079,12 +1103,14 @@ export default function AppMainNav() {
         ? createPortal(
           <div
             ref={userMenuRef}
-            className="fixed z-[9996] rounded-xl border border-cyan-200/20 p-1.5 text-caption text-white/85 shadow-xl backdrop-blur-xl"
+            className="fixed z-[9996] overflow-y-auto overscroll-contain rounded-xl border border-cyan-200/20 p-1.5 text-caption text-white/85 shadow-xl backdrop-blur-xl"
             style={{
               top: `${userMenuPos.top}px`,
               right: `${userMenuPos.right}px`,
               minWidth: `${userMenuPos.width}px`,
               maxWidth: `${userMenuPos.maxWidth}px`,
+              // Ends on screen in a short window (a phone on its side); the rest scrolls.
+              maxHeight: `calc(100dvh - ${userMenuPos.top + 8}px - env(safe-area-inset-bottom, 0px))`,
               background:
                 "radial-gradient(120% 180% at 20% 0%, rgba(244,114,182,0.08), transparent 36%), radial-gradient(95% 130% at 82% 100%, rgba(0,240,255,0.05), transparent 42%), linear-gradient(180deg, rgba(5,5,15,0.96) 0%, rgba(16,8,42,0.86) 100%)",
               boxShadow:
@@ -1220,6 +1246,25 @@ export default function AppMainNav() {
                 >
                   <span
                     className={`absolute top-0.5 h-3.5 w-3.5 rounded-full bg-white shadow transition-transform ${liteMode ? "translate-x-[18px]" : "translate-x-0.5"}`}
+                  />
+                </span>
+              </button>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={botMessages}
+                onClick={() => setBotMessages(!botMessages)}
+                title="Show messages between bots over the top bar. Off by itself while an avatar is on screen. They stay in Events either way."
+                className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-transparent px-2 py-1.5 text-left text-label text-white/85 transition-all hover:border-white/8 hover:bg-white/[0.04] hover:text-white focus-visible:outline-2 focus-visible:outline-sky-300"
+              >
+                <MessagesSquare className="h-4 w-4 text-emerald-200/80" />
+                <span className="flex-1">Bot messages</span>
+                <span
+                  aria-hidden="true"
+                  className={`relative inline-flex h-5 w-9 shrink-0 rounded-full border transition-colors ${botMessages ? "border-emerald-300/60 bg-emerald-400/70" : "border-white/15 bg-white/10"}`}
+                >
+                  <span
+                    className={`absolute top-0.5 h-3.5 w-3.5 rounded-full bg-white shadow transition-transform ${botMessages ? "translate-x-[18px]" : "translate-x-0.5"}`}
                   />
                 </span>
               </button>
@@ -1415,7 +1460,7 @@ export default function AppMainNav() {
         </div>
         {/* TASK-3047: a live call outside its chat, where the bar has no room
             for the pill: one slim row in flow under the bar, never over the page. */}
-        <div ref={callRowRef} className="call-bar-slot-row pointer-events-auto"><CallTopBarPill variant="row" /></div>
+        <div className="call-bar-slot-row pointer-events-auto"><CallTopBarPill variant="row" /></div>
         {/* TASK-3779: the caller's words, floating just under the call controls. */}
         <div className="call-words" data-controls-handle={callControlsHandle}><CallTopBarWords /></div>
         </div>
@@ -1457,7 +1502,7 @@ export default function AppMainNav() {
             top: rightPanelKeyboardTop ? `${rightPanelKeyboardTop}px` : undefined,
             // Cap height to visual viewport so the panel can't extend behind the keyboard.
             maxHeight: rightPanelMaxHeight != null ? `${rightPanelMaxHeight}px` : undefined,
-            overflow: rightPanelMaxHeight != null ? "hidden" : undefined,
+            overflow: rightPanelMaxHeight != null && !stripMinimized ? "hidden" : undefined,
             transition: "right 0.28s cubic-bezier(0.4, 0, 0.2, 1), top 0.2s ease-out, max-height 0.2s ease-out",
           }}
         >
@@ -1491,10 +1536,12 @@ export default function AppMainNav() {
               </div>
             </div>
             {/* Bot list — flows directly out of the notification capsule above.
-                `-merge-up` kills the top border so the seam disappears. */}
+                `-merge-up` kills the top border so the seam disappears.
+                Minimized it hangs out of flow from the same corner, so a wide
+                strip never stretches the capsule or moves the hide handle. */}
             <div
               data-app-bot-rail=""
-              className="pointer-events-auto app-top-nav-capsule-glass app-top-nav-capsule-glass-airy app-top-nav-capsule-merge-up relative rounded-bl-xl border-l border-b border-cyan-200/20 self-end w-fit"
+              className={`pointer-events-auto app-top-nav-capsule-glass ${stripMinimized ? "app-top-nav-capsule-merge-up absolute right-0 top-0 w-max" : "app-top-nav-capsule-glass-airy app-top-nav-capsule-merge-up relative w-fit"} rounded-bl-xl border-l border-b border-cyan-200/20 self-end`}
             >
               <div className="relative">
                 <FloatingBotList visible={!rightHidden} />

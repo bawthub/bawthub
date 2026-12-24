@@ -14,6 +14,7 @@ const AppLayoutClient = lazy(
 );
 const SetupPage = lazy(() => import("@/app/setup/page"));
 const OAuthConsentPage = lazy(() => import("@/app/oauth/consent/page"));
+const DesktopSignInPage = lazy(() => import("@/app/auth/DesktopSignInPage"));
 const OAuthLoginPage = lazy(() => import("@/app/oauth/login/page"));
 // TASK-2951: the phone app's assistant sheet; no nav or app shell around it.
 const AssistPage = lazy(() => import("@/app/nativeShell/assist/AssistPage"));
@@ -94,7 +95,6 @@ const ToolsSettingsLayout = lazy(() => import("@/app/(app)/(dashboard)/tools/set
 const StudioLayout = lazy(() => import("@/app/(app)/(dashboard)/studio/layout"));
 
 // Fullscreen pages
-const AvatarPage = lazy(() => import("@/app/(app)/(fullscreen)/avatar/page"));
 const AvatarBotPage = lazy(() => import("@/app/(app)/(fullscreen)/avatar/[bot]/page"));
 
 // Standalone
@@ -133,7 +133,8 @@ function AppLayout() {
   );
 }
 
-/** Dashboard layout — nav-height top padding + right-panel offset. */
+/** Dashboard layout — nav-height top padding + right-panel offset. A page with
+ * no second menu or jobs row starts below the minimized bot strip (TASK-3882). */
 function DashboardLayout() {
   return (
     <div
@@ -141,7 +142,7 @@ function DashboardLayout() {
       data-ops-page
       style={{
         minHeight: "100dvh",
-        paddingTop: "calc(var(--app-nav-height, 56px) + var(--app-secondary-nav-height, 0px) + var(--ops-strip-offset, 0px) + var(--event-row-offset, 0px))",
+        paddingTop: "calc(var(--app-nav-height, 56px) + max(var(--app-secondary-nav-height, 0px) + var(--ops-strip-offset, 0px), var(--bot-strip-clear, 0px)) + var(--event-row-offset, 0px))",
         paddingRight: "var(--app-bot-rail-width, 0px)",
       }}
     >
@@ -225,6 +226,8 @@ export const routes: RouteObject[] = [
       // runs without a session, so /login gets one and resumes authorize.
       { path: "oauth/consent", element: <S startup><OAuthConsentPage /></S> },
       { path: "login", element: <S startup><OAuthLoginPage /></S> },
+      // TASK-3949: SignInGate signs the browser in here for the desktop app.
+      { path: "desktop-sign-in", element: <S startup><DesktopSignInPage /></S> },
       { path: "assist", element: <FirstRunGate><S startup><AssistPage /></S></FirstRunGate> },
       {
         element: <AppLayout />,
@@ -362,9 +365,9 @@ export const routes: RouteObject[] = [
           {
             element: <FullscreenLayout />,
             children: [
-              // Avatar
-              { path: "avatar", element: <S><AvatarPage /></S> },
-              { path: "avatar/:bot", element: <S><AvatarBotPage /></S> },
+              // Avatar: one route, so going from /avatar to a bot's address
+              // keeps the page and its loaded model (TASK-3943).
+              { path: "avatar/:bot?", element: <S><AvatarBotPage /></S> },
 
               // Chat
               {

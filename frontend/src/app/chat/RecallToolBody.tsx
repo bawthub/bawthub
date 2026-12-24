@@ -6,8 +6,8 @@ import type { ToolActivityCall } from "./activity/agentActivity";
 import RecallFindingCard from "./RecallFindingCard";
 import { CoverageChips, TONE, useRecallSpeakers } from "./RecallEvidence";
 import { evidenceKey } from "./recallEvidenceApi";
-import { ToolBodyFooter, ToolNotes, ToolResultFrame, useParsedToolResult } from "./toolResults/ToolResultParts";
-import type { ToolResultBodyProps } from "./toolResults/registry";
+import { RESULT_FRAME, ToolBodyFooter, ToolNotes, ToolResultFrame, useParsedToolResult } from "./toolResults/ToolResultParts";
+import type { ToolResultBodyProps } from "./toolResults/bodyProps";
 import { ToolResponse } from "./toolResults/ToolRequestResponse";
 import {
   parseRecallRequest,
@@ -16,6 +16,9 @@ import {
   type RecallPacket,
   type RecallRequest,
 } from "./recallResult";
+
+/** Two lines of question, then one per detail; opening the card shows it all. */
+const SHORT_REQUEST = "[&_[data-tool-readable-request]]:space-y-0 [&_[data-tool-readable-request]_dl]:gap-y-0 [&_[data-tool-readable-request]_dd]:line-clamp-1 [&_[data-tool-readable-request]_dl>:first-child_dd]:line-clamp-2";
 
 /** Statuses whose detail line is the answer itself, not a disclaimer. */
 const DETAIL_INLINE: ReadonlySet<RecallPacket["status"]> = new Set(["error", "unknown"]);
@@ -31,6 +34,9 @@ function StatusBlock({ packet }: { packet: RecallPacket }) {
           <span className={`min-w-0 text-caption leading-[1.4] ${tone.text}`}>{summary.detail}</span>
         )}
       </div>
+      {packet.missing.length > 0 && (
+        <p className={`min-w-0 break-words text-caption leading-[1.4] ${tone.text}`}>Not found: {packet.missing.join("; ")}</p>
+      )}
       <CoverageChips coverage={packet.coverage} handle={packet.handle} />
     </div>
   );
@@ -60,7 +66,9 @@ export function RecallResultView({ call, packet, expanded, raw = call.result }: 
 }) {
   const speakers = useRecallSpeakers(packet.handle, packet.findings.length > 0);
   return (
-    <ToolResultFrame requestCall={call} data-recall-status={packet.rawStatus}>
+    // Folded with nothing found, the long question gives way to the outcome and coverage.
+    <ToolResultFrame requestCall={call} data-recall-status={packet.rawStatus}
+      className={!expanded && packet.findings.length === 0 ? `${RESULT_FRAME} ${SHORT_REQUEST}` : RESULT_FRAME}>
       <ToolResponse call={call}>
       {packet.findings.length > 0 && (
         <div className="min-w-0 space-y-2.5 overflow-y-auto scrollbar-hide" style={expanded ? undefined : { maxHeight: "30vh" }}>

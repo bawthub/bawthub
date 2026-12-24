@@ -13,6 +13,7 @@ import {
 import { useAppStore } from "@/app/useAppStore";
 import { randomUuid } from "@/lib/randomUuid";
 import { onAppResync } from "@/app/chat/stream/appResync";
+import { AVATAR_MODEL_CHANGED_WINDOW_EVENT, AVATAR_MODEL_PREF_KEY, parseAvatarModelChanged } from "@/lib/avatarModelLive";
 import { claimLegacyPreferenceOwner } from "./legacyPreferenceOwner";
 
 // ---------------------------------------------------------------------------
@@ -41,7 +42,7 @@ interface PreferencesContextValue {
   loading: boolean;
 }
 
-const PreferencesContext = createContext<PreferencesContextValue | null>(null);
+export const PreferencesContext = createContext<PreferencesContextValue | null>(null);
 
 // ---------------------------------------------------------------------------
 // Provider
@@ -317,6 +318,19 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
       if (syncChannelRef.current === channel) syncChannelRef.current = null;
     };
   }, [markChanged, syncSourceId, updateStore]);
+
+  // TASK-3889: an avatar picked on another device. The server sends the frame
+  // only to this user's windows; an unsaved pick made here wins over it.
+  useEffect(() => {
+    const onChanged = (event: Event) => {
+      const modelPath = parseAvatarModelChanged((event as CustomEvent).detail);
+      if (!modelPath || !shouldApplyRemote(scopedKey(selectedUser, AVATAR_MODEL_PREF_KEY), outstandingRef.current)) return;
+      markChanged(selectedUser, AVATAR_MODEL_PREF_KEY);
+      updateStore(selectedUser, (prev) => ({ ...prev, [AVATAR_MODEL_PREF_KEY]: modelPath }));
+    };
+    window.addEventListener(AVATAR_MODEL_CHANGED_WINDOW_EVENT, onChanged);
+    return () => window.removeEventListener(AVATAR_MODEL_CHANGED_WINDOW_EVENT, onChanged);
+  }, [selectedUser, markChanged, updateStore]);
 
   const broadcastPreference = useCallback((message: PreferenceMutation) => {
     syncChannelRef.current?.postMessage({ ...message, sourceId: syncSourceId });

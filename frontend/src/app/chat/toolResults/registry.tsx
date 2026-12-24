@@ -9,8 +9,8 @@
  */
 
 import type React from "react";
-import type { ToolActivityCall } from "../activity/agentActivity";
 import RecallToolBody from "../RecallToolBody";
+import SecretShowBody from "../SecretShowBody";
 import { MessageByIdBody, MessageListBody, MessagesContextBody, MessagesFindBody } from "./MessageBodies";
 import { BotsAvailableBody } from "./BotsBodies";
 import { DeliveryBody, OpsJobBody } from "./OpsBodies";
@@ -20,6 +20,7 @@ import { ActivityBody, InitiativeBody, ToolCallsBody } from "./TraceBodies";
 import { MonitorsBody, NotificationsBody, NotifyBody } from "./AlertBodies";
 import { CompactBody, ForwardBody, RouteBody } from "./RelayBodies";
 import { ToolSearchBody } from "./ToolSearchBody";
+import type { ToolResultBodyProps } from "./bodyProps";
 import { TaskBoardBody, TaskListBody, TaskReadBody } from "./TaskBodies";
 import { WorkingMemoryBody, WorkingMemoryWriteBody } from "./WorkingMemoryBody";
 import { findToolResultEntry, type ToolResultRendererId } from "./summaries";
@@ -33,17 +34,11 @@ import {
   AttachmentBody, CrawlPageBody, GeneratedImageBody, SpeechBody, WebSearchResultBody,
 } from "./WebMediaBodies";
 
-export interface ToolResultBodyProps {
-  call: ToolActivityCall;
-  expanded: boolean;
-  /** Generic body to render when the result is not in the expected shape. */
-  fallback: React.ReactNode;
-}
-
 /** Body per renderer id. Look up with `TOOL_RESULT_BODIES[toolResultRendererId(name)]`
  * so the component reference comes from this static map, not a call. */
 export const TOOL_RESULT_BODIES: Readonly<Record<ToolResultRendererId, React.ComponentType<ToolResultBodyProps>>> = {
   context_recall: RecallToolBody,
+  secret_show: SecretShowBody,
   tasks_board: TaskBoardBody,
   working_memory_list: WorkingMemoryBody,
   working_memory_write: WorkingMemoryWriteBody,

@@ -71,11 +71,13 @@ export function ApproveButton({ artifact, bot, variant, className, style }: {
 
   const version = `version ${revisionOf(artifact)} of ${artifact.title}`;
   const word = approved ? "Approved" : step === "busy" ? "Sending…" : "Approve";
+  // Green means approved, never "press me" (TASK-3916).
+  const approvedLook = `!text-emerald-300 cursor-default ${variant === "tool" ? "!border-emerald-400/40 !bg-emerald-800/40" : ""}`;
   const iconSize = variant === "tool" ? "h-5 w-5" : variant === "icons" ? "h-4 w-4" : "h-3.5 w-3.5";
   return (
     // aria-disabled, not disabled: focus stays put and the tap never falls through to the row.
     <button type="button" onClick={(event) => void approve(event)} aria-disabled={inert} style={style}
-      className={`${className} ${approved ? "!text-emerald-300 cursor-default" : step === "busy" ? "opacity-60" : ""}`}
+      className={`${className} ${approved ? approvedLook : step === "busy" ? "opacity-60" : ""}`}
       aria-label={approved ? `Approved ${version}` : `Approve ${version} and tell ${bot.name || bot.slug}`}
       title={word} data-testid="playground-approve" data-approval={step}>
       {/* The icon changes once approved, so the state never rests on color alone. */}

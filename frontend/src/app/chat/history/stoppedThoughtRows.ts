@@ -11,8 +11,8 @@
  * it never imports a turn whose prompt is not already on screen.
  */
 import type { Message } from "../messageTypes";
-import { isStoppedTurn } from "../turns/turnFallbackCommit";
-import type { TurnLogRecord } from "./turnLogMessages";
+import { isStoppedTurn } from "../turns/settleTurn";
+import { fetchTurnLog, type TurnLogRecord } from "../turnLogs";
 import { normalizePersistedUsage } from "./normalize";
 
 /** Reasoning text, or the stopped turn's detail: reasoning plus whether it ran tools. */
@@ -20,18 +20,11 @@ export type StoppedTurnDetail = { reasoning: string | null; hasTools: boolean };
 export type FetchTurnReasoning = (turnId: string) => Promise<string | StoppedTurnDetail | null>;
 
 export async function fetchTurnLogReasoning(turnId: string): Promise<StoppedTurnDetail | null> {
-  try {
-    const response = await fetch(`/api/chat/turn-logs/${encodeURIComponent(turnId)}`, { cache: "no-store" });
-    if (!response.ok) return null;
-    const detail = (await response.json()) as { reasoning?: unknown; tool_calls?: unknown };
-    const reasoning = typeof detail.reasoning === "string" && detail.reasoning.trim() ? detail.reasoning.trim() : null;
-    // TASK-3436: a stopped turn that only ran tools has no reasoning either;
-    // its row is still the host its tool cards and Stopped footer draw on.
-    const hasTools = Array.isArray(detail.tool_calls) && detail.tool_calls.length > 0;
-    return { reasoning, hasTools };
-  } catch {
-    return null;
-  }
+  const detail = await fetchTurnLog(turnId);
+  if (!detail) return null;
+  // TASK-3436: a stopped turn that only ran tools has no reasoning either;
+  // its row is still the host its tool cards and Stopped footer draw on.
+  return { reasoning: detail.reasoning?.trim() || null, hasTools: (detail.tool_calls?.length ?? 0) > 0 };
 }
 
 /** Ended, stopped, answer-less turns whose trigger is visible and whose

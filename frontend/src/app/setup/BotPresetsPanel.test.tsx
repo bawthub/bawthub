@@ -45,6 +45,16 @@ test("a checked preset shows why it won't be created", () => {
   assert.equal(presetRowNote(undefined), null);
 });
 
+test("a planned bot's model is shown once, by its library name (TASK-3851)", () => {
+  const row = { ...state.plan[0], ref: "stock/helper", action: "create" as const, reason: undefined, endpoint: "vendor/raw-id", endpoint_id: 7 };
+  const html = renderToStaticMarkup(createElement(BotPresetsPanel, {
+    state: { ...state, plan: [row] }, selection: ["stock/helper"], onToggle: () => undefined, models: [{ id: 7, label: "Nice Name", vendor: "openai" }],
+  }));
+  assert.equal(presetRowNote(row), null);
+  assert.equal(html.split("Nice Name").length, 2);
+  assert.ok(!html.includes("raw-id"));
+});
+
 test("a bot with no chat model asks for a model, not a provider that may already be connected", () => {
   const reason = "No model in your library can run this agent yet. Connect a provider (any provider), then add one of its models in Setup.";
   assert.equal(presetRowNote({ ref: "stock/a", slug: "a", name: "A", action: "blocked", code: "no_chat_model", reason }),

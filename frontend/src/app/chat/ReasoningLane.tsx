@@ -231,6 +231,8 @@ export function ReasoningLane({
   streaming,
   pane,
   botId,
+  turnKey,
+  index,
 }: {
   reasoning: string;
   hasContent: boolean;
@@ -239,6 +241,8 @@ export function ReasoningLane({
    *  open at one height until the turn ends; `runStreaming` follows its tail. */
   pane?: { turnStreaming: boolean; runStreaming: boolean };
   botId?: string | null;
+  turnKey?: string;
+  index?: number;
 }) {
   const [mode] = useReasoningWindowMode();
   const [keepOpen] = useReasoningKeepOpen();
@@ -251,10 +255,10 @@ export function ReasoningLane({
     const live = pane.runStreaming;
     // Pop shows the thought being written in its window (or drawer); Hide shows none.
     if (live && (mode === "popout" || mode === "hidden")) return null;
-    // Auto and Min tuck a thought away once it has been read.
+    // Auto and Min tuck a thought away once it has been read; Auto leaves a line to reopen it.
     const tuckAway = !shown && (mode === "auto" || mode === "min");
     if (!live && !shown && !tuckAway) return null;
-    return <ReasoningPane reasoning={reasoning} botId={botId} {...pane} minimized={mode === "min"} tuckAway={tuckAway} keepOpen={keepOpen} />;
+    return <ReasoningPane reasoning={reasoning} botId={botId} turnKey={turnKey} index={index} {...pane} minimized={mode === "min"} tuckAway={tuckAway} marker={mode === "auto"} keepOpen={keepOpen} />;
   }
   return <ReasoningLaneRow reasoning={reasoning} hasContent={hasContent} streaming={streaming} />;
 }

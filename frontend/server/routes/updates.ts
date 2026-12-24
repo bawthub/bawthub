@@ -12,7 +12,8 @@ import { requestUserIsAdmin, verifiedUser } from "../lib/identity/requestUser";
 import { createLlmServiceCall, defaultLlmServiceDeps } from "../lib/auth/llmServiceClient";
 import { isUpdateChannel } from "../lib/updates/releaseFeed";
 import {
-  announceToClients, checkForUpdates, lastUpdateCheck, writeUpdateChannel, type UpdateCheck,
+  announceToClients, applyUpdateCheck, checkForUpdates, currentUpdateCheck, rescheduleUpdateCheck,
+  writeAutoCheck, writeUpdateChannel, type UpdateCheck,
 } from "../lib/updates/updateDiscovery";
 import {
   checkName, readNameService, readUpdateRunner, requestRename, requestUpgrade, UpgradeRefused,
@@ -97,9 +98,8 @@ async function view(c: Ctx, check: UpdateCheck) {
 
 updatesRoutes.get("/api/system/updates", async (c) => {
   try {
-    // The first visit after a restart may arrive before the startup check ran.
-    const check = lastUpdateCheck() ?? await checkForUpdates();
-    return c.json(await view(c, check));
+    // Opening the page shows the stored result; it never asks GitHub.
+    return c.json(await view(c, await currentUpdateCheck()));
   } catch (err) {
     console.error("GET /api/system/updates error:", err instanceof Error ? err.name : "unknown");
     return c.json({ error: "Failed to load update status" }, 500);
@@ -109,7 +109,7 @@ updatesRoutes.get("/api/system/updates", async (c) => {
 updatesRoutes.post("/api/system/updates/check", async (c) => {
   if (!requestUserIsAdmin(c)) return c.json({ error: "Only the owner can check for updates" }, 403);
   try {
-    return c.json(await view(c, await checkForUpdates(undefined, { fresh: true })));
+    return c.json(await view(c, await checkForUpdates()));
   } catch (err) {
     console.error("POST /api/system/updates/check error:", err instanceof Error ? err.name : "unknown");
     return c.json({ error: "Failed to check for updates" }, 500);
@@ -121,7 +121,7 @@ updatesRoutes.post("/api/system/updates/check", async (c) => {
 updatesRoutes.post("/api/system/updates/upgrade", async (c) => {
   if (!requestUserIsAdmin(c)) return c.json({ error: "Only the owner can update BawtHub" }, 403);
   try {
-    const check = await checkForUpdates(undefined, { fresh: true });
+    const check = await checkForUpdates();
     if (check.status !== "update_available" || !check.latest) {
       return c.json({ error: "There is no newer release to install." }, 409);
     }
@@ -160,7 +160,7 @@ updatesRoutes.post("/api/system/address/rename", async (c) => {
   try {
     await requestRename(label);
     void announceToClients();
-    return c.json(await view(c, lastUpdateCheck() ?? await checkForUpdates()));
+    return c.json(await view(c, await currentUpdateCheck()));
   } catch (err) {
     if (err instanceof UpgradeRefused) return c.json({ error: err.message }, err.status);
     console.error("POST /api/system/address/rename error:", err instanceof Error ? err.name : "unknown");
@@ -174,9 +174,26 @@ updatesRoutes.put("/api/system/updates/channel", async (c) => {
   if (!isUpdateChannel(body?.channel)) return c.json({ error: "channel must be stable or preview" }, 400);
   try {
     await writeUpdateChannel(body.channel);
-    return c.json(await view(c, await checkForUpdates(undefined, { fresh: true })));
+    // The stored check covers both channels, so switching doesn't ask GitHub.
+    return c.json(await view(c, await applyUpdateCheck()));
   } catch (err) {
     console.error("PUT /api/system/updates/channel error:", err instanceof Error ? err.name : "unknown");
     return c.json({ error: "Failed to save the update channel" }, 500);
+  }
+});
+
+// TASK-3945: whether the server asks GitHub once a day by itself.
+updatesRoutes.put("/api/system/updates/auto-check", async (c) => {
+  if (!requestUserIsAdmin(c)) return c.json({ error: "Only the owner can change the automatic check" }, 403);
+  const body = await c.req.json().catch(() => null) as { enabled?: unknown } | null;
+  if (typeof body?.enabled !== "boolean") return c.json({ error: "enabled must be true or false" }, 400);
+  try {
+    await writeAutoCheck(body.enabled);
+    // Turned on: check now if the last one is over a day old.
+    if (body.enabled) rescheduleUpdateCheck();
+    return c.json(await view(c, await applyUpdateCheck()));
+  } catch (err) {
+    console.error("PUT /api/system/updates/auto-check error:", err instanceof Error ? err.name : "unknown");
+    return c.json({ error: "Failed to save the automatic check" }, 500);
   }
 });

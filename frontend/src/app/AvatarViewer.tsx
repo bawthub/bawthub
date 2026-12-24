@@ -5,6 +5,7 @@ import { openAvatarView } from "./chat/voice/speakerClaims";
 import { withControlsBase } from "./avatar/modelControls";
 import { Canvas } from "@react-three/fiber";
 import { AutomationFrameTicker, isAutomatedBrowser } from "./avatar/automationFrameloop";
+import { FrameRateTicker, isTouchDevice, TOUCH_FPS } from "./avatar/frameRate";
 import React, { Suspense, useEffect, useRef, useState, useCallback, useMemo, useSyncExternalStore } from "react";
 import * as THREE from "three";
 import { type ModelSettingsPreset } from "./AvatarSettingsPanel";
@@ -62,11 +63,17 @@ import { keepLocked, loadLocks, lockedDiffers, saveLocks, type LookState } from 
 import { TEMP_PRESET_PREFIX, persistablePresetId, shouldAdoptCreatedPreset } from "./avatar/presetIds";
 import AvatarModel, { clearAvatarModelCache } from "./avatar/AvatarModel";
 import CameraRig from "./avatar/CameraRig";
+import { rememberView } from "./avatar/rememberedView";
+import RendererCleanup from "./avatar/RendererCleanup";
 import { getActiveMotion, subscribeActiveMotion } from "./avatar/clipReview/activeMotion";
 import PoseLayer from "./avatar/pose/PoseLayer";
 import PoseBar from "./avatar/pose/PoseBar";
 import { usePoseMode } from "./avatar/pose/usePoseMode";
 import FullScreenLoader from "./avatar/FullScreenLoader";
+import { beginLoad, diedLoading, LOAD_SETTLE_MS } from "./avatar/loadGuard";
+import { wantModel } from "./avatar/openModels";
+import { dropUploadedShapeKeys, freeDrawing } from "./avatar/modelMemory";
+import { AVATAR_MODEL_PREF_KEY, avatarToFollow } from "@/lib/avatarModelLive";
 import BoneTestEffect from "./avatar/BoneTestEffect";
 import type { CreatureConversation } from "./avatar/creature/useCreatureMotion";
 import { randomUuid } from "@/lib/randomUuid";
@@ -155,9 +162,12 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
   const { bots: voiceBots, isLoading: voiceBotsLoading } = useBots();
   // The Fold's inner screen splits too (avatarPane.ts), pinned or not.
   const wide = useAvatarSplitWide();
-  const studioSide = useStudioSide();
+  const rootRef = useRef<HTMLDivElement>(null);
+  const studioSide = useStudioSide(rootRef);
   const pinnedBot = useSplitView((s) => s.pinnedBot);
-  const pinnedChat = wide && !!pinnedBot && voiceBots.some((b) => b.slug === pinnedBot);
+  // TASK-3927: a pin that stepped aside doesn't lead this page.
+  const pinAside = useAvatarPane((s) => s.aside);
+  const pinnedChat = wide && !pinAside && !!pinnedBot && voiceBots.some((b) => b.slug === pinnedBot);
   // TASK-3273: the pane owns the voice only when it is the active bot's chat;
   // a call with A while B is pinned keeps this page's engine for A.
   const owner = avatarVoiceOwner({ callBot, pinnedBot, pinnedChat, selectedBot });
@@ -173,37 +183,40 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
   // With no pin, the conversation button opens the active bot's real chat:
   // its own pane beside the avatar when wide, else a bottom sheet. Either way
   // that ChatUI owns the composer and voice engine, as a pinned pane does.
-  // TASK-3615: it reopens the way it was last left for this bot on this device.
-  const [conversationOpen, setConversationOpen] = useState(() => avatarChatRemembered(activeBot));
-  const [rememberedBot, setRememberedBot] = useState(activeBot);
-  if (rememberedBot !== activeBot) {
-    setRememberedBot(activeBot);
-    setConversationOpen(avatarChatRemembered(activeBot));
-  }
-  // Studio (TASK-3135): closed by default; one of it and the conversation at a time.
+  // It reopens the way it was last left on this device and stays as it is when
+  // the active bot changes (TASK-3941). The desktop window always starts closed.
+  const [conversationOpen, setConversationOpen] = useState(() => !DESKTOP_AVATAR && avatarChatRemembered());
+  // Studio (TASK-3135): closed by default. Wide, it opens on the avatar's side
+  // and leaves the chat alone; narrow, it covers the conversation sheet until
+  // it closes (TASK-3932). It never changes conversationOpen, which is remembered.
   const [panelOpen, setPanelOpen] = useState(false);
   const chatOpen = conversationOpen && !pinnedChat;
   const sheetOpen = chatOpen && !wide;
+  const sheetCovered = sheetOpen && panelOpen;
   const paneOwnsVoice = !DESKTOP_AVATAR && (owner.paneOwnsVoice || chatOpen);
   // TASK-3573: an open avatar view always reads its bot's replies, even when
   // a chat tab or the phone is also listening (the desktop window says so
   // with its socket's stage flag).
   useEffect(() => (DESKTOP_AVATAR || !activeBot ? undefined : openAvatarView(activeBot)), [activeBot]);
   const setAvatarPaneBot = useAvatarPane((s) => s.setBot);
-  // Published at every width (TASK-3615): the Chat menu checks Text beside
-  // Avatar for the sheet too; the workspace split still needs the wide query.
+  // Published at every width (TASK-3615): the Chat menu's Both layout
+  // covers the sheet too; the workspace split still needs the wide query.
   useEffect(() => {
-    setAvatarPaneBot(chatOpen ? activeBot : null);
-  }, [activeBot, chatOpen, setAvatarPaneBot]);
+    setAvatarPaneBot(chatOpen && !sheetCovered ? activeBot : null);
+  }, [activeBot, chatOpen, sheetCovered, setAvatarPaneBot]);
   useEffect(() => () => setAvatarPaneBot(null), [setAvatarPaneBot]);
   useEffect(() => {
-    if (!DESKTOP_AVATAR) rememberAvatarChat(activeBot, conversationOpen);
-  }, [activeBot, conversationOpen]);
+    if (!DESKTOP_AVATAR) rememberAvatarChat(conversationOpen);
+  }, [conversationOpen]);
+  const openConversation = useCallback(() => {
+    setConversationOpen(true);
+    if (!wide) setPanelOpen(false);
+  }, [wide]);
   // TASK-3595/3615: the Chat menu closes or opens this conversation from outside.
   useEffect(() => useAvatarPane.subscribe((state, prev) => {
     if (state.closeSeq !== prev.closeSeq) setConversationOpen(false);
-    if (state.openSeq !== prev.openSeq) { setConversationOpen(true); setPanelOpen(false); }
-  }), []);
+    if (state.openSeq !== prev.openSeq) openConversation();
+  }), [openConversation]);
   const callHeard = isInCall && callBot === activeBot ? callHeardAll : "";
   const selectedUser = useAppStore((s) => s.selectedUser);
   // TASK-3306: the server's open questions, on load and on resync; a pinned
@@ -218,9 +231,22 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
   const storedAvatarModel = useAppStore((s) => s.selectedAvatarModel);
   const setSelectedAvatarModel = useAppStore((s) => s.setSelectedAvatarModel);
   const { availableModels, modelsLoaded, animationClips: storeAnimationClips, fetchModels, fetchAnimations, bumpPhotoVersion, pendingAnimation, clearPendingAnimation } = useAvatarStore();
+  // The user's saved avatar. This browser's own copy stands in until the
+  // server's arrives, and may be out of date (picked on another device).
+  const savedModel = prefs.get<string>(AVATAR_MODEL_PREF_KEY, "") || storedAvatarModel;
   const [modelPath, setModelPath] = useState(
-    initialModelPath ?? (storedAvatarModel || DEFAULT_AVATAR_MODEL),
+    initialModelPath ?? (savedModel || DEFAULT_AVATAR_MODEL),
   );
+  // TASK-3889: the saved choice this viewer last acted on; a newer one is followed below.
+  const [followedModel, setFollowedModel] = useState(savedModel);
+  const modelToFollow = initialModelPath ? null : avatarToFollow(savedModel, followedModel, availableModels, modelsLoaded);
+  // Don't start a big download for an avatar the saved choice may replace, even
+  // when the choice is slow or fails to arrive: the store retries until it lands.
+  const waitingForSavedModel = modelToFollow !== null || (!initialModelPath && prefs.loading);
+  // A model whose last load got this page killed waits for the user.
+  const [heldModel, setHeldModel] = useState(() => diedLoading());
+  const loadHeld = heldModel === modelPath;
+  const modelDisplayName = availableModels.find((m) => m.path === modelPath)?.name ?? modelPath.split("/").pop() ?? modelPath;
 
   // If the stored model doesn't exist in the available models list, reset to default.
   // This handles cases where a model file was deleted but the selection persists in localStorage.
@@ -237,7 +263,6 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
       queueMicrotask(() => setModelPath(fallback));
     }
   }, [availableModels, modelsLoaded, modelPath]);
-  const [amplitude, setAmplitude] = useState(0);
   const [presets, setPresets] = useState<Preset[]>(FALLBACK_PRESETS);
   const [activePreset, setActivePreset] = useState<Preset>(FALLBACK_PRESETS[0]);
   const [camInfo, setCamInfo] = useState("");
@@ -262,28 +287,38 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
   // Incremented when the camera should snap (not lerp) to the active preset
   const [cameraSnapKey, setCameraSnapKey] = useState(0);
   const [canvasKey, setCanvasKey] = useState(0);
+  // Hidden until the camera is at its starting view, so the first picture is
+  // the saved angle and not the canvas's default one (TASK-3924).
+  const modelGroupRef = useRef<THREE.Group>(null);
+  const handleCameraPlaced = useCallback((placed: boolean) => {
+    if (modelGroupRef.current) modelGroupRef.current.visible = placed;
+  }, []);
   const glRef = useRef<THREE.WebGLRenderer | null>(null);
+  const sceneRef = useRef<THREE.Scene | null>(null);
+  const canvasListeners = useRef<AbortController | null>(null);
   const desktopReporterStop = useRef<(() => void) | null>(null);
   useEffect(() => () => desktopReporterStop.current?.(), []);
   const contextLossRetries = useRef(0);
-  // Set while WE deliberately drop the context (remount/unmount) so the
-  // webglcontextlost handler ignores the resulting event instead of treating
-  // it as a crash and remounting again.
-  const intentionalRelease = useRef(false);
 
   // Explicitly free the WebGL context before a remount or on unmount. Chrome
   // caps live contexts (~16); R3F disposes the renderer but does NOT release
   // the GPU context, so without this each remount/navigation leaks a context
   // until the browser force-loses one — the on-load flash loop.
+  // Our listeners come off first: the loss event can arrive much later (WebKit)
+  // and isn't a crash, and WebKit never frees a canvas that still has a
+  // webglcontextlost/restored listener, nor the model it drew (TASK-3889).
   const releaseGl = useCallback(() => {
     const gl = glRef.current;
     glRef.current = null;
+    canvasListeners.current?.abort();
+    canvasListeners.current = null;
     if (!gl) return;
-    intentionalRelease.current = true;
+    // While the context still works: once it is lost, deleting does nothing.
+    const scene = sceneRef.current;
+    sceneRef.current = null;
+    if (scene) freeDrawing(gl, scene);
     try { gl.forceContextLoss(); } catch { /* already lost */ }
     try { gl.dispose(); } catch { /* noop */ }
-    // Clear the flag after the synchronous contextlost event has fired.
-    setTimeout(() => { intentionalRelease.current = false; }, 0);
   }, []);
 
   // Release the context when the viewer unmounts (navigating away).
@@ -317,6 +352,7 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
       if (!gl) return;
       if (gl.getContext().isContextLost()) {
         console.log("[AvatarViewer] Tab visible + context lost — remounting canvas");
+        setLoadError(null);
         setModelLoaded(false);
         releaseGl();
         setCanvasKey(k => k + 1);
@@ -325,6 +361,26 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
     document.addEventListener("visibilitychange", onVisible);
     return () => document.removeEventListener("visibilitychange", onVisible);
   }, [releaseGl]);
+
+  // TASK-3889: mark the load while it runs; see loadGuard.
+  const drawing = settingsLoaded && !loadHeld && !waitingForSavedModel;
+  // The canvas closes with it, and the renderer drops that context a moment
+  // later; let go now so the drop isn't taken for a crash.
+  useEffect(() => { if (!drawing) releaseGl(); }, [drawing, releaseGl]);
+  useEffect(() => (drawing ? wantModel(modelPath) : undefined), [drawing, modelPath]);
+  const endLoadRef = useRef<(() => void) | null>(null);
+  useEffect(() => {
+    if (!drawing || modelLoaded || loadError) return;
+    endLoadRef.current?.(); // a load the user switched away from
+    endLoadRef.current = beginLoad(modelPath);
+  }, [drawing, modelLoaded, loadError, modelPath]);
+  useEffect(() => {
+    if (loadError) { endLoadRef.current?.(); return; }
+    if (!modelLoaded) return;
+    const settled = setTimeout(() => endLoadRef.current?.(), LOAD_SETTLE_MS);
+    return () => clearTimeout(settled);
+  }, [modelLoaded, loadError]);
+  useEffect(() => () => endLoadRef.current?.(), []);
 
   const voiceListWanted = useVoiceListWanted();
   useEffect(() => {
@@ -397,6 +453,7 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
   const [activeClipSource, setActiveClipSource] = useState<"classifier" | "user">("user");
   const activeClipNameLiveRef = useRef<string | null>(null);
   useEffect(() => { activeClipNameLiveRef.current = activeClipName; }, [activeClipName]);
+  const audioAmplitudeRef = useRef(0);   // the voice's loudness this frame, for the mouth
   const speechEnvRef = useRef(0);        // fast-attack/slow-release amplitude envelope
   const onsetArmedRef = useRef(true);    // true = ready to fire the next talking gesture
   const gestureEndAtRef = useRef(0);     // ms a talking clip finished (0 = not in loose-wait)
@@ -433,9 +490,9 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
           sum += (frequencyData[index] / 255) ** 2;
         }
         const nextAmplitude = Math.sqrt(sum / Math.max(1, end - start));
-        // Quantized so near-identical frames bail out of React's re-render
-        // instead of re-rendering the whole viewer on every animation frame.
-        setAmplitude(Math.round(nextAmplitude * 64) / 64);
+        // A ref, not state: as state this re-rendered the whole viewer ~46 times
+        // a second while the bot spoke (TASK-3904).
+        audioAmplitudeRef.current = nextAmplitude;
 
         // Talking-gesture cadence (audio-keyed, never LLM-text-keyed). The TTS
         // audio is effectively continuous — there's no reliable inter-sentence
@@ -482,7 +539,7 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
           fireSentenceGestureRef.current();
         }
       } else {
-        setAmplitude((current) => (current > 0.012 ? Math.floor(current * 0.82 * 64) / 64 : 0));
+        audioAmplitudeRef.current = audioAmplitudeRef.current > 0.012 ? audioAmplitudeRef.current * 0.82 : 0;
         // No analyser (idle): decay the envelope and re-arm so the next utterance's
         // first sentence fires cleanly.
         speechEnvRef.current *= 0.9;
@@ -691,7 +748,10 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
   }, []);
 
   // Model switching — reset all state when model changes
-  const handleModelSwitch = useCallback((newPath: string) => {
+  // `picked` is false when following a choice already saved elsewhere.
+  const handleModelSwitch = useCallback((newPath: string, picked = true) => {
+    setFollowedModel(newPath);
+    if (picked) setHeldModel(null);
     if (newPath === modelPath) return;
     // Flush current model's settings immediately before switching
     flushPendingSave();
@@ -716,9 +776,28 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
     setSettingsLoaded(false);
     setAvailableClips(storeAnimationClips.map((c) => c.name));
     setModelPath(newPath);
+    // A canvas that ran out of graphics memory can't draw the next model either.
+    contextLossRetries.current = 0;
+    if (glRef.current?.getContext().isContextLost()) {
+      releaseGl();
+      setCanvasKey(k => k + 1);
+    }
+    if (!picked) return;
     setSelectedAvatarModel(newPath);
-    prefs.set("avatar-model-path", newPath);
-  }, [modelPath, storeAnimationClips, setSelectedAvatarModel, prefs, flushPendingSave]);
+    prefs.set(AVATAR_MODEL_PREF_KEY, newPath);
+  }, [modelPath, storeAnimationClips, setSelectedAvatarModel, prefs, flushPendingSave, releaseGl]);
+
+  // An open page takes on an avatar picked on another device or tab.
+  useEffect(() => {
+    if (modelToFollow) queueMicrotask(() => handleModelSwitch(modelToFollow, false));
+  }, [modelToFollow, handleModelSwitch]);
+  // One added since this page listed them: look once more.
+  const relistedFor = useRef("");
+  useEffect(() => {
+    if (initialModelPath || !modelsLoaded || !savedModel || savedModel === followedModel || modelToFollow || relistedFor.current === savedModel) return;
+    relistedFor.current = savedModel;
+    void fetchModels();
+  }, [initialModelPath, modelsLoaded, savedModel, followedModel, modelToFollow, fetchModels]);
 
   const handleModelDeleted = useCallback((deletedPath: string) => {
     if (deletedPath !== modelPath) return;
@@ -730,20 +809,12 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
     }
   }, [availableModels, handleModelSwitch, modelPath]);
 
-  // Studio (TASK-3135): closed by default; one of Studio and the
-  // conversation is open at a time (panelOpen is declared with the conversation).
-  const toggleStudio = useCallback(() => {
-    setPanelOpen((open) => !open);
-    setConversationOpen(false);
-  }, []);
+  const toggleStudio = useCallback(() => setPanelOpen((open) => !open), []);
+  // A conversation Studio covers isn't on screen, so its button shows it.
   const toggleConversation = useCallback(() => {
-    setConversationOpen((open) => !open);
-    setPanelOpen(false);
-  }, []);
-  const openConversation = useCallback(() => {
-    setConversationOpen(true);
-    setPanelOpen(false);
-  }, []);
+    if (conversationOpen && !sheetCovered) setConversationOpen(false);
+    else openConversation();
+  }, [conversationOpen, sheetCovered, openConversation]);
   // Ctrl/Cmd+Shift+D opens Studio on its Debug tab (the readout lives there).
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -752,7 +823,6 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
         event.preventDefault();
         localStorage.setItem("avatar-panel-tab", "bones");
         window.dispatchEvent(new Event("bawthub:avatar-studio-debug"));
-        setConversationOpen(false);
         setPanelOpen(true);
       }
     };
@@ -1190,6 +1260,14 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
   );
   useEffect(() => { cameraPresetsRef.current = cameraPresets; }, [cameraPresets]);
 
+  // The desktop avatar window reopens at the view it was left at.
+  const viewKey = DESKTOP_AVATAR ? `bawthub.desktopAvatar.view.${modelPath}` : undefined;
+  /** The user chose a camera angle. A new object, so picking the same one again returns to it. */
+  const pickCamera = useCallback((preset: Preset) => {
+    rememberView(viewKey, preset);
+    setActivePreset({ ...preset });
+  }, [viewKey]);
+
   const handleSaveCameraPreset = useCallback((name: string) => {
     const cur = camVecRef.current;
     if (!cur) return;
@@ -1210,8 +1288,8 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
         preset,
       ],
     }));
-    setActivePreset(preset);
-  }, []);
+    pickCamera(preset);
+  }, [pickCamera]);
 
   const handleDeleteCameraPreset = useCallback((id: string) => {
     userEditedRef.current = true;
@@ -1226,22 +1304,33 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
     // the page, invisible) doesn't stretch the page's scroll area and show a
     // scrollbar over the avatar. clip, not hidden: it can't become a scroller.
     <div
+      ref={rootRef}
       data-avatar-root=""
       className="relative w-full h-full overflow-clip"
       style={{ ["--avatar-composer-h" as string]: `${composerBarHeight}px` }}
     >
       <FullScreenLoader
         modelLoaded={modelLoaded}
-        error={loadError}
+        error={loadHeld
+          ? `The page closed last time while ${modelDisplayName} was loading. This device may not have enough free memory for it.`
+          : loadError}
+        otherModels={availableModels.filter((m) => m.path !== modelPath)}
+        onPickModel={handleModelSwitch}
         onRetry={() => {
+          setHeldModel(null);
           setLoadError(null);
+          contextLossRetries.current = 0;
+          if (glRef.current?.getContext().isContextLost()) {
+            releaseGl();
+            setCanvasKey(k => k + 1);
+          }
           clearAvatarModelCache(modelPath);
           void fetchModels();
           setRetryKey(k => k + 1);
         }}
       />
 
-      {settingsLoaded && (
+      {drawing && (
         <Canvas
           key={canvasKey}
           data-avatar-canvas=""
@@ -1250,9 +1339,13 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
           gl={{ antialias: true, alpha: true, preserveDrawingBuffer: true, powerPreference: "high-performance" }}
           // TASK-3645: with Studio beside the model, centre her in what's left.
           style={{ background: "transparent", transform: panelOpen && studioSide ? `translateX(-${STUDIO_SIDE_SHIFT}px)` : undefined, transition: "transform 200ms ease-out" }}
-          frameloop={isAutomatedBrowser() ? "demand" : "always"}
-          onCreated={({ gl }) => {
+          frameloop={isAutomatedBrowser() || isTouchDevice() ? "demand" : "always"}
+          onCreated={({ gl, scene }) => {
             glRef.current = gl;
+            sceneRef.current = scene;
+            dropUploadedShapeKeys(gl);
+            canvasListeners.current?.abort();
+            const listeners = canvasListeners.current = new AbortController();
             // TASK-3300: tell the desktop app where the model is drawn.
             desktopReporterStop.current?.();
             desktopReporterStop.current = startDesktopShellReporter(gl.domElement);
@@ -1260,12 +1353,11 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
             // for a while. Resetting it unconditionally here let every recovery
             // remount reset the guard, so "give up after 2" never fired and a
             // single context loss became an infinite remount/flash loop.
-            const stableTimer = setTimeout(() => { contextLossRetries.current = 0; }, 10000);
+            const stableTimer = setTimeout(() => { if (glRef.current === gl) contextLossRetries.current = 0; }, 10000);
             gl.domElement.addEventListener("webglcontextlost", (e) => {
               e.preventDefault();
-              // Ignore the event our own releaseGl() produces during a
-              // deliberate remount/unmount — otherwise it self-triggers.
-              if (intentionalRelease.current) return;
+              // A canvas we already released: its event would self-trigger.
+              if (glRef.current !== gl) return;
               clearTimeout(stableTimer);
               setModelLoaded(false);
               if (contextLossRetries.current < 2) {
@@ -1273,23 +1365,31 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
                 // Back off progressively so we don't hammer a dying GPU.
                 const delay = contextLossRetries.current * 1500;
                 console.warn(`[AvatarViewer] WebGL context lost — auto-retry ${contextLossRetries.current}/2 in ${delay}ms`);
-                setTimeout(() => { releaseGl(); setCanvasKey(k => k + 1); }, delay);
+                setTimeout(() => {
+                  if (glRef.current !== gl) return; // replaced meanwhile
+                  releaseGl();
+                  setCanvasKey(k => k + 1);
+                }, delay);
               } else {
                 console.warn("[AvatarViewer] WebGL context lost — retries exhausted, stopping remounts to avoid a flash loop (recovers on tab re-focus)");
+                setLoadError("The 3D view keeps stopping on this device. It may be out of graphics memory.");
               }
-            }, { capture: true });
+            }, { capture: true, signal: listeners.signal });
             gl.domElement.addEventListener("webglcontextrestored", () => {
-              if (intentionalRelease.current) return;
+              if (glRef.current !== gl) return;
               console.log("[AvatarViewer] WebGL context restored — remounting canvas");
+              setLoadError(null);
               setModelLoaded(false);
               releaseGl();
               setCanvasKey(k => k + 1);
-            }, { capture: true });
+            }, { capture: true, signal: listeners.signal });
           }}
         >
-          {isAutomatedBrowser() && <AutomationFrameTicker />}
+          {isAutomatedBrowser() ? <AutomationFrameTicker /> : isTouchDevice() && <FrameRateTicker fps={TOUCH_FPS} />}
+          <RendererCleanup />
           <SceneLighting settings={sceneSettings} />
 
+          <group ref={modelGroupRef} visible={false}>
           <ModelErrorBoundary
             key={`${modelPath}#${retryKey}`}
             fallback={null}
@@ -1313,7 +1413,7 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
               <AvatarModel
                 modelPath={modelPath}
                 isSpeaking={voiceSpeaking}
-                audioAmplitude={amplitude}
+                audioAmplitudeRef={audioAmplitudeRef}
                 analyserRef={avatarAnalyserRef}
                 meshVisibility={meshVisibility}
                 morphOverrides={renderedMorphOverrides}
@@ -1328,9 +1428,11 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
                 morphTargetOverride={morphTargetOverride}
                 conversation={creatureConversation}
                 poseDriver={pose.driver}
+                viewSaved={cameraPresets.some((p) => p.name.trim().toLowerCase() === "upper body")}
               />
             </Suspense>
           </ModelErrorBoundary>
+          </group>
           {pose.posing && (
             <PoseLayer
               driver={pose.driver}
@@ -1351,7 +1453,7 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
             </Suspense>
           )}
           {modelLoaded && (
-            <CameraRig preset={cameraPreset} rememberKey={DESKTOP_AVATAR ? `bawthub.desktopAvatar.view.${modelPath}` : undefined} snap={cameraSnapKey > 0 ? cameraSnapKey : undefined} onMove={(p, t) => {
+            <CameraRig preset={cameraPreset} onPlaced={handleCameraPlaced} rememberKey={pose.framing ? undefined : viewKey} snap={cameraSnapKey > 0 ? cameraSnapKey : undefined} onMove={(p, t) => {
               camVecRef.current = { pos: [p.x, p.y, p.z], tgt: [t.x, t.y, t.z] };
               setCamInfo(`pos [${p.x.toFixed(2)}, ${p.y.toFixed(2)}, ${p.z.toFixed(2)}]  tgt [${t.x.toFixed(2)}, ${t.y.toFixed(2)}, ${t.z.toFixed(2)}]`);
             }} />
@@ -1375,7 +1477,7 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
           onModel={handleModelSwitch}
           settingsOpen={panelOpen}
           onToggleSettings={toggleStudio}
-          chatOpen={chatOpen}
+          chatOpen={chatOpen && !sheetCovered}
           onToggleChat={toggleConversation}
           posing={pose.posing}
           onTogglePose={modelType === "vrm" && modelLoaded ? togglePose : undefined}
@@ -1383,7 +1485,7 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
           onToggleClipBar={toggleClipBar}
           framings={pose.posing ? [] : FRAMINGS.map((f) => {
             const preset = findFraming(effectivePresets, f);
-            return { label: f.label, on: !!preset && preset.id === activePreset.id, select: preset ? () => setActivePreset(preset) : undefined };
+            return { label: f.label, on: !!preset && preset.id === activePreset.id, select: preset ? () => pickCamera(preset) : undefined };
           })}
           app={desktopUpdate.status ? { ...desktopUpdate.status, onAuto: desktopUpdate.setAuto, onCheck: desktopUpdate.busy ? undefined : () => void desktopUpdate.checkNow() } : undefined}
         />
@@ -1461,8 +1563,8 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
         onModelSwitch={handleModelSwitch}
         presets={effectivePresets}
         activePreset={activePreset}
-        onPresetSelect={(p) => setActivePreset(p)}
-        conversationOpen={chatOpen}
+        onPresetSelect={pickCamera}
+        conversationOpen={chatOpen && !sheetCovered}
         onToggleConversation={pinnedChat ? undefined : toggleConversation}
         studioOpen={panelOpen}
         onToggleStudio={toggleStudio}
@@ -1535,15 +1637,17 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
       </>)}
       <AvatarConversation
         open={sheetOpen}
+        covered={sheetCovered}
         botSlug={activeBot}
         onClose={() => setConversationOpen(false)}
       />
       <AvatarControlPanel
         show={panelOpen}
+        side={studioSide}
         onClose={() => setPanelOpen(false)}
         presets={effectivePresets}
         activePreset={activePreset}
-        onPresetSelect={(p) => setActivePreset(p)}
+        onPresetSelect={pickCamera}
         cameraPresets={cameraPresets}
         onSaveCameraPreset={handleSaveCameraPreset}
         onDeleteCameraPreset={handleDeleteCameraPreset}

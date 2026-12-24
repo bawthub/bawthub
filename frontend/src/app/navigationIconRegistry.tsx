@@ -52,6 +52,7 @@ import {
   UserCircle2,
   Users,
   Volume2,
+  VolumeX,
   Wrench,
 } from "lucide-react";
 import {
@@ -124,6 +125,7 @@ const ICONS: Record<string, NavigationIconComponent> = {
   "lucide:UserCircle2": UserCircle2,
   "lucide:Users": Users,
   "lucide:Volume2": Volume2,
+  "lucide:VolumeX": VolumeX,
   "lucide:Wrench": Wrench,
   "nav:NavApprovalIcon": NavApprovalIcon,
   "nav:NavAvatarIcon": NavAvatarIcon,

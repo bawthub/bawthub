@@ -118,7 +118,7 @@ export default function OperationsPanel({
           <div className="grid gap-1.5 sm:grid-cols-2">
             {runningJobs.map((job) => (
               <Link key={job.id} href={jobHref(job.id)} className="flex min-h-11 min-w-0 flex-wrap items-center gap-x-2 break-words [overflow-wrap:anywhere] rounded-lg border border-white/10 bg-white/[0.03] px-2 py-1.5 text-left text-caption transition hover:bg-white/[0.07] focus-visible:outline-2 focus-visible:outline-sky-300">
-                <span className="font-medium text-white/90">{operationLabel(job.operation)}</span>
+                <span className="font-medium text-white/90">{operationLabel(job)}</span>
                 <span className="text-amber-200/80">{operationPhase(job)}</span>
                 <span className="ml-auto inline-flex items-center gap-1 text-white/50">{botIcon(job.caller?.bot_id)}{job.caller?.bot_id || job.caller?.user_id || job.caller?.actor || "system"}</span>
               </Link>

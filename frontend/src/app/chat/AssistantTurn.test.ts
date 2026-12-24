@@ -181,6 +181,16 @@ test("a live reply watched from the event stream splits its reasoning at the cal
   assert.ok(html.includes('data-reasoning-pane="live"'), "the newest thought is the live one");
 });
 
+// TASK-3957: the first call splits the reasoning into runs. The thought must keep
+// its row key, or it remounts closed and the page drops by its height at once.
+test("the first thought keeps its row when the first tool call arrives", () => {
+  const r = "Checking the folder first";
+  const call = { ...toolCall, reasoningOffset: r.length };
+  const thinking = rowKeys({ reasoning: r });
+  const acting = rowKeys({ reasoning: r, calls: [call] });
+  assert.equal(thinking[0], acting[0]);
+});
+
 test("thoughts stamped with tool counts sit between the calls they came between", () => {
   const a = { ...toolCall, key: "tool-a", callId: "a", index: 0, arguments: { command: "echo first" } };
   const b = { ...toolCall, key: "tool-b", callId: "b", index: 1, arguments: { command: "echo second" } };

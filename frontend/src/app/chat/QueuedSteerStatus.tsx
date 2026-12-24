@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { useQueuedSteers, type QueuedSteer } from "./turns/queuedSteers";
+import { STEERING_LABEL } from "./turns/queuedWaitReason";
 import { classifyEscalationFailure, type EscalationFailure } from "./turns/steerRefusal";
 import { reportStopOutcome, requestTurnStop, selectTurnStopping, useStopRequests } from "./turns/stopTurn";
 
@@ -101,7 +102,7 @@ export function QueuedSteerStatus({ messageId, onDelete, placement }: { messageI
 
   const label = entry.state === "sending" ? (entry.priority === "now" ? "Submitting continuation…" : "Queueing…")
     : entry.state === "submitted" ? "Continuation submitted"
-    : entry.state === "queued" ? (entry.refusal ?? "Queued · delivers after current step")
+    : entry.state === "queued" ? (entry.refusal ?? STEERING_LABEL)
     : entry.state === "cancelling" ? "Cancelling…"
     : entry.state === "cancelled" ? "Cancelled"
     : entry.state === "interrupting" ? "Interrupting…"

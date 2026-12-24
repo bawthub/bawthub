@@ -39,8 +39,7 @@ Both audio chunks and word timings ride the same ``RealtimeQueue`` heap
 that `AzureTTSProvider` uses, so the consumer sees them at wall-clock
 playback rate even when xAI bursts a large chunk of PCM at once. Audio is
 buffered ``_AUDIO_BUFFER_SEC`` ahead of "now" for jitter margin; word
-events release at their estimated audio time so the transcript tracks
-playback.
+events release with the audio they are estimated to belong to.
 
 Optional dependencies
 ---------------------
@@ -892,7 +891,8 @@ class GrokTTSProvider(BaseTTSProvider):
             self._pending_words.popleft()
             self._next_word_start_s = est_stop
             timing = TTSWordTiming(text=word, start_s=est_start, stop_s=est_stop)
-            self._enqueue_paced(timing, est_start)
+            # With its own audio, so a network stall can't part them (TASK-3870).
+            self._enqueue_paced(timing, est_start - _AUDIO_BUFFER_SEC)
 
     def _enqueue_paced(self, item: TTSMessage, release_time_s: float) -> None:
         """Push an item into the heap and wake `__aiter__`."""

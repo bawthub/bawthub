@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  heldToolCardOpen as held, resolveToolCardExpansion as resolve,
+  heldToolCardOpen as held, isLongDraft, resolveToolCardExpansion as resolve,
   syncToolCardDensity as sync, toolCardOwnsRow as ownsRowFor, type ToolCardExpansionState,
 } from "./toolCardExpansion";
 import type { ToolCardDensity } from "./toolCardDensity";
@@ -165,4 +165,13 @@ test("without a density only open cards take a row; Full gives every card one", 
   assert.equal(ownsRow({ density: null, override: null }, { failed: true }), true);
   assert.equal(ownsRow({ density: "expanded", override: null }), true);
   assert.equal(ownsRow({ density: "expanded", override: false }), false);
+});
+
+test("a long draft is over 6 lines or 400 characters across its arguments", () => {
+  assert.equal(isLongDraft({ command: "git status" }), false);
+  assert.equal(isLongDraft({ command: "a\nb\nc\nd\ne\nf" }), false);
+  assert.equal(isLongDraft({ command: "a\nb\nc\nd\ne\nf\ng" }), true);
+  assert.equal(isLongDraft({ command: "x".repeat(400) }), false);
+  assert.equal(isLongDraft({ old_string: "x".repeat(200), new_string: "y".repeat(201) }), true);
+  for (const none of [null, undefined, "x".repeat(900)]) assert.equal(isLongDraft(none), false);
 });

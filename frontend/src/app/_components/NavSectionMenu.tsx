@@ -29,6 +29,11 @@ export type NavSubmenu = { label: string; entries: NavSubmenuEntry[] };
 let closeOther: (() => void) | null = null;
 
 
+/** What the arrow keys step through: links, and a custom panel's marked buttons. */
+function menuItems(panel: HTMLElement | null): HTMLElement[] {
+  return Array.from(panel?.querySelectorAll<HTMLElement>("a[href], button[data-menu-item]:not([disabled])") ?? []);
+}
+
 /**
  * Hover dropdown for a top-bar section that has pages (TASK-2178/2174).
  * The section pill stays an ordinary link to the section's shortcut
@@ -179,8 +184,8 @@ export default function NavSectionMenu({
   useEffect(() => {
     if (!open || !position || !focusOnOpen.current) return;
     focusOnOpen.current = false;
-    const links = Array.from(panelRef.current?.querySelectorAll<HTMLAnchorElement>("a[href]") ?? []);
-    (links.find((link) => link.getAttribute("aria-current") === "page") ?? links[0])?.focus();
+    const items = menuItems(panelRef.current);
+    (items.find((el) => el.matches("[aria-current='page'], [aria-pressed='true']")) ?? items[0])?.focus();
   }, [open, position]);
 
   useEffect(() => {
@@ -222,8 +227,8 @@ export default function NavSectionMenu({
   };
 
   const onPanelKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
-    const links = Array.from(panelRef.current?.querySelectorAll<HTMLAnchorElement>("a[href]") ?? []);
-    const index = links.indexOf(document.activeElement as HTMLAnchorElement);
+    const links = menuItems(panelRef.current);
+    const index = links.indexOf(document.activeElement as HTMLElement);
     // The panel is portaled to body, so Tab order is restored by hand: Shift+Tab off the
     // first row returns to the disclosure button; Tab off the last row continues after it.
     if (event.key === "Tab" && (event.shiftKey ? index <= 0 : index === links.length - 1)) {
@@ -231,6 +236,8 @@ export default function NavSectionMenu({
       tabOutOfMenu(event.shiftKey);
       return;
     }
+    // Home and End move the caret in a panel's search box.
+    if (event.target instanceof HTMLInputElement && (event.key === "Home" || event.key === "End")) return;
     if (event.key === "ArrowRight" && index >= 0) {
       const pageId = links[index]?.closest<HTMLElement>("[data-submenu-page]")?.dataset.submenuPage;
       if (pageId) {

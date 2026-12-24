@@ -10,7 +10,12 @@
 //   renders    - React components that rendered outside the allowed regions
 //   mutations  - DOM changes outside the allowed regions
 //   ms         - wall time, with a very loose ceiling only (CI load varies)
-// Counts, not timings, are the budget: they don't move with machine load.
+// Counts, not timings, are the budget. A count summed over a step still moves
+// with machine load once something animates: a slow step holds more frames, and
+// each frame restyles the streaming bot's few animated elements again. So with a
+// live turn on screen, restyles are budgeted by the step's largest single style
+// pass, which load doesn't change; a rule that goes wide makes that pass wide.
+// Forced layouts are budgeted there by the typical step, for the same reason.
 //
 // Every case runs idle and again while a fixture reply streams tokens into a
 // bot. A third pass streams with nobody typing and checks a token only touches
@@ -47,27 +52,34 @@ const BUDGET = {
   // 20 (about 35 while a reply streams). Restyling the whole composer (60+) or
   // the page (900+ on the fixture page) means a :has()/group rule went wide.
   restyled: 50,
-  // The same in the typical (median) step while a reply streams, one token per
-  // keystroke: 29 to 50. Not the worst step: once a second the turn's clock ticks
-  // by Send and lands on some step. Work done for every token shows in every step.
-  restyledWhileStreaming: 60,
-  // The worst step while a reply streams, with or without typing: up to 86 when a
-  // keystroke, a token and the clock meet. Catches one step going page-wide.
-  worstWhileStreaming: 150,
+  // While a reply streams, one token per keystroke: the largest style pass of the
+  // typical (median) step. 27 today; about 35 if key and token share a pass.
+  restyledWhileStreaming: 45,
+  // The largest pass of any step while a reply streams, with or without typing: 34
+  // when the turn's once-a-second clock ticks, about 70 if clock, key and token
+  // share a pass. Catches one step going page-wide.
+  worstWhileStreaming: 100,
   // Forced (synchronous) layouts / style recalcs in one step. One happens today
   // (NotificationHost's inset measure, the keyboard-inset read); a loop reading
   // layout per element shows up as many.
   forced: 2,
-  // While a reply streams: keeping the list at the bottom and the reply's height
-  // read the layout once per commit each, 1 to 4 in a step.
+  // While a reply streams, the typical (median) step: keeping the list at the bottom
+  // and the reply's height read the layout once per commit each, 1 to 4 in a step.
   forcedWhileStreaming: 6,
+  // The worst step while a reply streams. A slow step holds more frames and commits,
+  // so a busy host reaches 8; a loop reading layout per element goes far past this.
+  worstForcedWhileStreaming: 20,
   renders: 0, // React components rendered outside the allowed region
   mutations: 0, // DOM changes outside the allowed region
-  ms: 1500, // wall time for one keystroke: a loose ceiling only (CI load varies)
-  tokenRestyled: 50, // elements restyled for one update of a tool call being written
-  // Elements restyled in the typical (median) step for one token of a reply on
-  // screen, nobody typing: 12 to 18.
-  replyStepRestyled: 35,
+  ms: 1500, // wall time for the typical (median) keystroke: a loose ceiling only (CI load varies)
+  tokenRestyled: 50, // largest style pass for one update of a tool call being written
+  // The largest style pass of the typical (median) step for one token of a reply
+  // on screen, nobody typing: 6 today.
+  replyStepRestyled: 20,
+  // Elements restyled when the composer gains a line or a layout value changes
+  // above the messages: 73 to 188. The rows themselves (680 on the fixture page)
+  // must not be among them.
+  layoutRestyled: 250,
 };
 const KEYS = "quick brown foxes".split("");
 const TRACE_CATEGORIES = ["devtools.timeline", "disabled-by-default-devtools.timeline", "disabled-by-default-devtools.timeline.stack", "blink.user_timing"];
@@ -196,6 +208,8 @@ async function runCase(testCase) {
     }
   }
 
+  if (testCase === CASES[0]) await runLayoutShield(page, testCase.type.alpha.composer);
+
   // Isolation: a token must stay inside its own bot's pane (and that bot's
   // composer, whose turn status follows the reply).
   const isolate = Object.values(testCase.type)[0];
@@ -205,6 +219,27 @@ async function runCase(testCase) {
   check(label, result, true, true);
   if (pageErrors.length) failures.push(`${testCase.name}: page errors: ${pageErrors.slice(0, 3).join(" | ")}`);
   await context.close();
+}
+
+/** The composer gaining a line, and the pane's layout values changing, must not restyle the messages: with a real history that is thousands of elements (TASK-3863). */
+async function runLayoutShield(page, composer) {
+  const textarea = page.locator(`${composer} textarea[data-chat-composer]`);
+  await textarea.click();
+  await page.quiet();
+  const rows = await page.evaluate(() => document.querySelectorAll(".chat-transcript-rows *").length);
+  if (rows < 2 * BUDGET.layoutRestyled) failures.push(`layout shield: only ${rows} elements in the message rows; the counts would mean nothing`);
+  const steps = {
+    "a new composer line": Array.from({ length: 4 }, () => () => page.keyboard.press("Shift+Enter")),
+    "a changed pane height value": Array.from({ length: 4 }, (_, i) => () => page.evaluate((n) => document.querySelector(".chat-history-pane").style.setProperty("--chat-bottom-stack-height", `${100 + n}px`), i)),
+  };
+  for (const [what, run] of Object.entries(steps)) {
+    const { restyled } = await record(page, ["body"], run);
+    const over = restyled > BUDGET.layoutRestyled;
+    report.push(`${over ? "✗" : "✓"} single pane › ${what}: restyled≤${restyled} (${rows} elements in the messages)`);
+    if (over) failures.push(`${what}: restyled ${restyled} elements in one step (budget ${BUDGET.layoutRestyled})`);
+  }
+  await textarea.fill("");
+  await settle(page);
 }
 
 /** A live turn with finished calls, then one whose arguments fill in: only its card may render. */
@@ -249,18 +284,20 @@ async function runDraftIsolation() {
 
 function check(label, result, tokens = false, streaming = false) {
   const over = [];
-  const forcedBudget = streaming ? BUDGET.forcedWhileStreaming : BUDGET.forced;
   const [restyleBudget, unit] = tokens && streaming ? [BUDGET.replyStepRestyled, "the typical token"]
     : streaming ? [BUDGET.restyledWhileStreaming, "the typical keystroke"]
     : tokens ? [BUDGET.tokenRestyled, "one update"] : [BUDGET.restyled, "one keystroke"];
-  const restyled = streaming ? result.typicalRestyled : result.restyled;
+  const restyled = streaming ? result.typicalPass : tokens ? result.worstPass : result.restyled;
+  const worst = tokens || streaming ? result.worstPass : result.restyled;
   if (restyled > restyleBudget) over.push(`restyled ${restyled} elements in ${unit} (budget ${restyleBudget})`);
-  if (streaming && result.restyled > BUDGET.worstWhileStreaming) over.push(`restyled ${result.restyled} elements in one step (budget ${BUDGET.worstWhileStreaming})`);
+  if (streaming && worst > BUDGET.worstWhileStreaming) over.push(`restyled ${worst} elements in one style pass (budget ${BUDGET.worstWhileStreaming})`);
+  const forcedBudget = streaming ? BUDGET.worstForcedWhileStreaming : BUDGET.forced;
+  if (streaming && result.typicalForced > BUDGET.forcedWhileStreaming) over.push(`${result.typicalForced} forced layouts/recalcs in the typical step (budget ${BUDGET.forcedWhileStreaming})`);
   if (result.forced > forcedBudget) over.push(`${result.forced} forced layouts/recalcs in one step (budget ${forcedBudget})`);
   if (result.renders.length > BUDGET.renders) over.push(`${result.renders.length} renders outside the allowed region: ${summarize(result.renders)}`);
   if (result.mutations.length > BUDGET.mutations) over.push(`${result.mutations.length} DOM changes outside the allowed region: ${summarize(result.mutations)}`);
-  if (!tokens && result.ms > BUDGET.ms) over.push(`slowest keystroke ${result.ms} ms (ceiling ${BUDGET.ms})`);
-  report.push(`${over.length ? "✗" : "✓"} ${label}: restyled${streaming ? `~${restyled}` : ""}≤${result.restyled} forced≤${result.forced} renders=${result.renders.length} mutations=${result.mutations.length}${tokens ? "" : ` slowest=${result.ms}ms`}`);
+  if (!tokens && result.ms > BUDGET.ms) over.push(`typical keystroke ${result.ms} ms (ceiling ${BUDGET.ms})`);
+  report.push(`${over.length ? "✗" : "✓"} ${label}: restyled${streaming ? `~${restyled}` : ""}≤${worst} forced${streaming ? `~${result.typicalForced}` : ""}≤${result.forced} renders=${result.renders.length} mutations=${result.mutations.length}${tokens ? "" : ` typical=${result.ms}ms`}`);
   for (const message of over) failures.push(`${label}: ${message}`);
 }
 
@@ -281,6 +318,9 @@ async function waitForApp(page, composers) {
       if (stillThere && fx.streamCount() > 0) return;
     } catch (error) {
       if (attempt === 2) throw error;
+      // A page caught mid-optimize can hold a module Vite has replaced; only a reload recovers it.
+      if (verbose) console.log(`  app not ready, reloading: ${error.message.split("\n")[0]}`);
+      await page.reload();
     }
   }
   throw new Error(`app did not become ready (composers: ${composers.join(", ")})`);
@@ -365,7 +405,7 @@ async function record(page, allowed, steps) {
     window.__ksb.recording = false;
     return { renders: window.__ksb.renders, mutations: window.__ksb.mutations };
   });
-  return { ...traceCounts(trace.traceEvents), renders, mutations, ms: Math.max(...times) };
+  return { ...traceCounts(trace.traceEvents), renders, mutations, ms: median(times) };
 }
 
 function measureTyping(page, allowed, token = () => {}) {
@@ -376,7 +416,16 @@ function measureTokens(page, allowed, token) {
   return record(page, allowed, Array.from({ length: 12 }, () => async () => token()));
 }
 
-/** Per step (between ksb-step marks on the main thread): elements restyled and forced work, worst step (and the median step's restyles). */
+function median(values) {
+  return [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)];
+}
+
+/**
+ * Per step (between ksb-step marks on the main thread): elements restyled and
+ * forced work in the worst step, and each step's largest single style pass
+ * (`worstPass` over all steps, `typicalPass` the median step's; `typicalForced`
+ * is the median step's forced work).
+ */
 function traceCounts(events) {
   const main = new Set(events.filter((e) => e.ph === "M" && e.name === "thread_name" && e.args?.name === "CrRendererMain").map((e) => `${e.pid}:${e.tid}`));
   const onMain = events.filter((e) => main.has(`${e.pid}:${e.tid}`));
@@ -389,7 +438,7 @@ function traceCounts(events) {
     for (let i = 0; i < marks.length - 1; i++) if (ts >= marks[i].ts) index = i;
     return index;
   };
-  const restyled = new Map();
+  const passes = new Map(); // step -> elements in each style pass
   const forced = new Map();
   const forcedBy = new Set();
   for (const e of onMain) {
@@ -397,7 +446,7 @@ function traceCounts(events) {
     const step = stepOf(e.ts);
     if (e.name === "UpdateLayoutTree" && (e.ph === "X" || e.ph === "E")) {
       const count = e.args?.elementCount ?? e.args?.data?.elementCount ?? 0;
-      restyled.set(step, (restyled.get(step) || 0) + count);
+      if (count) passes.set(step, [...(passes.get(step) || []), count]);
     }
     if ((e.name === "Layout" || e.name === "UpdateLayoutTree") && (e.ph === "X" || e.ph === "B") && e.args?.beginData?.stackTrace) {
       forced.set(step, (forced.get(step) || 0) + 1);
@@ -408,7 +457,14 @@ function traceCounts(events) {
     }
   }
   if (verbose && forcedBy.size) console.log(`  forced by: ${[...forcedBy].join(" | ")}`);
-  if (verbose) console.log(`  per-step restyled: ${[...restyled].sort((a, b) => a[0] - b[0]).map(([k, v]) => `${k}:${v}`).join(" ")}`);
-  const perStep = Array.from({ length: marks.length - 1 }, (_, i) => restyled.get(i) || 0).sort((a, b) => a - b);
-  return { restyled: Math.max(0, ...restyled.values()), typicalRestyled: perStep[Math.floor(perStep.length / 2)], forced: Math.max(0, ...forced.values()) };
+  if (verbose) console.log(`  per-step restyled, by style pass: ${[...passes].sort((a, b) => a[0] - b[0]).map(([k, v]) => `${k}:${v.join("+")}`).join(" ")}`);
+  const perStep = Array.from({ length: marks.length - 1 }, (_, i) => passes.get(i) || []);
+  const largest = perStep.map((counts) => Math.max(0, ...counts));
+  return {
+    restyled: Math.max(...perStep.map((counts) => counts.reduce((sum, n) => sum + n, 0))),
+    worstPass: Math.max(...largest),
+    typicalPass: median(largest),
+    forced: Math.max(0, ...forced.values()),
+    typicalForced: median(perStep.map((_, i) => forced.get(i) || 0)),
+  };
 }

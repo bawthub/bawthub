@@ -9,13 +9,14 @@ interface TickerProps {
   notifications: Notification[];
   onOpen: () => void;
   onDismiss: (id: string) => void;
+  onDismissRelays: () => void;
 }
 
 /** Every live notice side by side, oldest → newest left to right, centred as
  * one group. When the lane runs out of width, the oldest fold into a count
  * overlaid on the first visible pill, without moving the group. Fit is measured,
  * never assumed: pill widths, gap and lane width come from layout. */
-export default function NotificationTicker({ notifications, onOpen, onDismiss }: TickerProps) {
+export default function NotificationTicker({ notifications, onOpen, onDismiss, onDismissRelays }: TickerProps) {
   const listRef = useRef<HTMLOListElement>(null);
   // Natural widths by notice id; folded notices keep their last measurement.
   const widths = useRef(new Map<string, number>());
@@ -58,7 +59,7 @@ export default function NotificationTicker({ notifications, onOpen, onDismiss }:
     <ol ref={listRef} className="event-ticker flex w-full items-center justify-center gap-3">
       {shown.map((notice, index) => (
         <NotificationToast key={notice.id} notification={notice} onOpen={onOpen}
-          onDismiss={onDismiss} foldedCount={index === 0 ? hidden : 0} />
+          onDismiss={onDismiss} onDismissRelays={onDismissRelays} foldedCount={index === 0 ? hidden : 0} />
       ))}
     </ol>
   );

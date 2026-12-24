@@ -52,14 +52,6 @@ test("same-id history enriches an already visible SSE message and survives later
   assert.equal(deduplicateMessages([enriched, cleared])[0].scheduler, null);
 });
 
-test("text-fingerprint dedupe never spreads origin onto an unrelated server identity", () => {
-  const messages: Message[] = [
-    { id: "local-1", role: "user", content: "Repeat", timestamp: 1000, scheduler },
-    { id: "other-id", role: "user", content: "Repeat", timestamp: 1001 },
-  ];
-  assert.equal(deduplicateMessages(messages)[0].scheduler, undefined);
-});
-
 test("store history reload, upsert and explicit owner-scope clearing retain correct badges", () => {
   const store = useChatStore.getState();
   const bot = "scheduler-origin-test";

@@ -11,7 +11,7 @@ import { useNavigateToBot } from "@/app/useNavigateToBot";
 import { asBotSlug } from "@/lib/botSlug";
 import { BotAvatar } from "@/app/chat/BotAvatar";
 import { getPalette } from "@/lib/botColorUtils";
-import { useChatStreamSummary } from "@/app/chat/stream/ChatStreamContext";
+import { useStreamingBotIds } from "@/app/chat/stream/useStreamingBotIds";
 import type { AgentProject, AgentTask } from "@/app/tasks/api";
 
 type BotTaskInfo = { active: number; total: number; streaming: boolean; activeTasks: AgentTask[] };
@@ -19,8 +19,7 @@ type BotTaskInfo = { active: number; total: number; streaming: boolean; activeTa
 export default function BotStatusStrip({ projects }: { projects: AgentProject[] }) {
   const { bots } = useBots();
   const colorMap = useBotColors();
-  // Use the stable summary — BotStatusStrip only needs streaming-or-not.
-  const { streamingBotIds } = useChatStreamSummary();
+  const streamingBotIds = useStreamingBotIds();
   const navigateToBot = useNavigateToBot();
 
   const agentBots = useMemo(() => {

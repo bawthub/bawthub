@@ -14,6 +14,7 @@ import {
   type GateRefusal,
 } from "@/lib/systemGate";
 import { notify, useNotificationStore } from "../../notifications";
+import { isSideMessage } from "../sideChat/sideChatStore";
 import { useChatStore } from "../useChatStore";
 import { getChatDraft, useChatUiStore } from "../useChatUiStore";
 import { sendAnywayAction } from "./sendAnyway";
@@ -50,7 +51,10 @@ export function restoreRefusedSteer(botId: string, text: string): boolean {
  * composer for the bot is mounted.
  */
 export function refusedMessageAction(botId: string, messageId: string, refusal: GateRefusal) {
-  const text = useChatStore.getState().getBotState(botId).messages.find((m) => m.id === messageId)?.content ?? "";
+  const message = useChatStore.getState().getBotState(botId).messages.find((m) => m.id === messageId);
+  // TASK-3888: the registered sender is Main's; a side message never goes there.
+  if (message && isSideMessage(message)) return undefined;
+  const text = message?.content ?? "";
   return sendAnywayAction(botId, text, refusal, () => {
     const store = useChatStore.getState();
     store.removeMessage(botId, gateNoticeId(messageId));

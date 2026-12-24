@@ -22,11 +22,11 @@
  * excludes absolutely-positioned elements (every virtual row) from anchor
  * candidacy. Measuring real rects works on every browser.
  *
- * Rows are anchored by `data-msg-key` — the same clientKey-stable identity the
+ * Rows are anchored by `data-msg-key` — the same identity the
  * virtualizer's getItemKey uses — falling back to `data-msg-id`, rather than
  * the array index (which shifts when older history is prepended). TASK-576:
- * `data-msg-id` alone is the RAW message id, which the turn-end history merge
- * swaps local→server; anchoring on it let the anchor die mid-hold and the
+ * `data-msg-id` alone is the message id, which changes when the live bubble
+ * becomes the committed reply; anchoring on it let the anchor die mid-hold and the
  * controller silently re-based at the shifted position.
  */
 
@@ -108,8 +108,8 @@ function readRowTops(container: HTMLElement): RowTop[] {
   const rows: RowTop[] = [];
   const els = container.querySelectorAll<HTMLElement>(ROW_SELECTOR);
   for (const el of els) {
-    // Prefer the clientKey-stable identity (survives the turn-end
-    // local→server id swap); fall back to the raw id.
+    // Prefer the row key (survives the live→committed swap at turn end);
+    // fall back to the message id.
     const msgId = el.dataset.msgKey || el.dataset.msgId;
     if (!msgId) continue;
     rows.push({ msgId, top: el.getBoundingClientRect().top });

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { assertFrontendOwnership } from "./tenant-db-init.mjs";
+import { assertFrontendOwnership, incompatibleChanges, newerMigrations } from "./tenant-db-init.mjs";
 
 test("empty app and frontend databases are safe", () => {
   assert.doesNotThrow(() => assertFrontendOwnership([], []));
@@ -20,4 +20,36 @@ test("an old db-push frontend requires explicit baselining", () => {
 
 test("unmanaged tables in frontend DB are refused even with migration history", () => {
   assert.throws(() => assertFrontendOwnership([], ["_prisma_migrations", "sessions"]), /unmanaged tables/);
+});
+
+test("tables of removed models are accepted, so an old install can update", () => {
+  assert.doesNotThrow(() => assertFrontendOwnership([], ["_prisma_migrations", "AgentTask", "GoogleTaskLink", "KeepImportSource"]));
+});
+
+test("a newer release's tables are accepted only when its migrations are recorded", () => {
+  const newer = newerMigrations(["1_base", "2_future", "2_future"], ["1_base"]);
+  assert.deepEqual(newer, ["2_future"]);
+  assert.doesNotThrow(() => assertFrontendOwnership([], ["_prisma_migrations", "Future"], newer));
+  assert.throws(() => assertFrontendOwnership([], ["_prisma_migrations", "Future"], newerMigrations(["1_base"], ["1_base"])), /unmanaged tables/);
+  assert.throws(() => assertFrontendOwnership(["AgentTask"], ["_prisma_migrations", "Future"], newer), /shared-DB tenants/);
+  assert.throws(() => assertFrontendOwnership([], ["Future"]), /unmanaged tables/);
+});
+
+test("going back is refused for what a newer release removed or tightened, not for what it added", () => {
+  const column = (name, extra = {}) => ({ name, type: "text", notNull: false, default: null, identity: "", generated: "", ...extra });
+  const catalog = (tables, enums = { Color: ["RED"] }) => ({ enums,
+    tables: Object.fromEntries(Object.entries(tables).map(([name, columns]) => [name, { columns }])) });
+  const expected = catalog({ Task: [column("id", { notNull: true }), column("note")], Link: [column("id")] });
+  const same = expected.tables.Task.columns;
+  const Link = [column("id")];
+
+  assert.deepEqual(incompatibleChanges(expected, catalog({
+    Task: [...same, column("extra"), column("count", { notNull: true, default: "0" })], Link, Future: [column("id", { notNull: true })],
+  }, { Color: ["RED", "BLUE"] })), []);
+  assert.deepEqual(incompatibleChanges(expected, catalog({ Task: same })), ["table Link is gone"]);
+  assert.deepEqual(incompatibleChanges(expected, catalog({ Task: [same[0]], Link })), ["column Task.note is gone"]);
+  assert.deepEqual(incompatibleChanges(expected, catalog({ Task: [same[0], column("note", { type: "integer" })], Link })), ["column Task.note changed type"]);
+  assert.deepEqual(incompatibleChanges(expected, catalog({ Task: [same[0], column("note", { notNull: true })], Link })), ["column Task.note is now required"]);
+  assert.deepEqual(incompatibleChanges(expected, catalog({ Task: [...same, column("owner", { notNull: true })], Link })), ["column Task.owner is now required"]);
+  assert.deepEqual(incompatibleChanges(expected, catalog({ Task: same, Link }, {})), ["value Color.RED is gone"]);
 });

@@ -44,7 +44,7 @@ import { getBotInfo, listBots } from "./lib/botInfo";
 import { createServiceAuth } from "./middleware/serviceAuth";
 import { bootstrapDeps, createAuthRoutes } from "./routes/auth";
 import { createOidcRoutes } from "./routes/oidc";
-import { createShellHandoffRoutes } from "./routes/shellHandoff";
+import { createShellHandoffRoutes, sessionHandoff } from "./routes/shellHandoff";
 import { createAssetLinksRoutes, createShellAppRoutes } from "./routes/shellApp";
 import { createHomeNetworkRoutes } from "./routes/home-network";
 import { healthRoutes } from "./routes/health";
@@ -205,8 +205,8 @@ if (inspection) {
   }));
 }
 app.route("/", createAuthRoutes(authRuntime, () => bootstrapDeps(authRuntime, prisma)));
-// TASK-2951: the phone app copies the sign-in proxy's session into its WebView.
-app.route("/", createShellHandoffRoutes());
+// TASK-2951: the phone and desktop apps sign in through the system browser.
+app.route("/", createShellHandoffRoutes(sessionHandoff(authRuntime)));
 app.route("/", createAssetLinksRoutes());
 
 // With sessions on, only a service token or validated session admits callers.

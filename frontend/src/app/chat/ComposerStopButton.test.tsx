@@ -136,9 +136,9 @@ test("TASK-3227: Stop carries the word Stop for wide rows only, and has no voice
   const button = host.querySelector<HTMLButtonElement>("button")!;
   assert.equal(button.getAttribute("aria-label"), "Stop turn");
   assert.equal(button.getAttribute("title"), "Stop turn");
-  const word = [...button.querySelectorAll("span")].find((span) => span.textContent === "Stop");
+  const word = [...button.querySelectorAll("span[aria-hidden]")].find((span) => span.textContent === "Stop");
   assert.ok(word, "the word Stop is in the button");
-  assert.match(word!.className, /^hidden .*@\[44rem\]\/composer:inline/);
+  assert.match(word!.className, /^!hidden .*@\[44rem\]\/composer:!inline-flex/);
   assert.match(button.className, /border-red-400/);
   await act(async () => root.unmount());
   host.remove();

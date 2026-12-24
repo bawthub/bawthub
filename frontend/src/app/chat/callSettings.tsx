@@ -5,9 +5,10 @@ import { useEffect, useState, type ReactNode } from "react";
 import { Bluetooth, Ear, Headphones, Volume2, type LucideIcon } from "lucide-react";
 import { chimesEnabled, setChimesEnabled } from "../nativeShell/earcons";
 import { saveRoutePref, selectCallRoute, speakerToggleTarget, useCallRoute, type RouteType } from "../nativeShell/callRoute";
+import { SavedVoiceSpeedRow } from "./SavedVoiceSpeedRow";
 import { useChatVoicePrefs } from "./voice/useChatVoicePrefs";
 import { hasCapability, inNativeShell, shellInfo } from "../nativeShell/nativeShell";
-import { loadPhoneMic, savePhoneMic } from "../nativeShell/handsFree";
+import { phoneMicOn, savePhoneMic } from "../nativeShell/handsFree";
 import { CALL_VOLUME_KEY, loadCallVolume, QUIET_CHECK_CHOICES, REVIEW_SECONDS_CHOICES, SPEECH_RATE_CHOICES, useVoiceCallControls, type VoiceCallControls } from "../voiceCallControls";
 
 const ROUTE_ICONS: Partial<Record<RouteType, LucideIcon>> = {
@@ -63,10 +64,14 @@ export const ROW_SELECT = "h-9 max-w-[55%] [field-sizing:content] rounded-md bor
  */
 export function MicChoiceRow() {
   const [supported, setSupported] = useState(false);
-  const [phoneMic, setPhoneMic] = useState(loadPhoneMic);
+  const [phoneMic, setPhoneMic] = useState(false);
   useEffect(() => {
     let live = true;
-    void shellInfo().then((info) => { if (live) setSupported(hasCapability(info, "handsFree")); });
+    void shellInfo().then((info) => {
+      if (!live) return;
+      setSupported(hasCapability(info, "handsFree"));
+      setPhoneMic(phoneMicOn(info));
+    });
     return () => { live = false; };
   }, []);
   if (!supported) return null;
@@ -103,9 +108,11 @@ export function SettingRow({ label, hint, children }: { label: string; hint: str
   );
 }
 
-/** TASK-2788: reply speed; hidden for voices that would ignore it. */
+/** TASK-2788: reply speed; hidden for voices that would ignore it. A Moshi voice keeps its own (TASK-3838). */
 export function SpeechSpeedChoices({ controls, speechRate, onPick }: { controls: VoiceCallControls; speechRate: number; onPick: (r: number) => void }) {
-  if (controls.voices.find((v) => v.id === controls.voiceId)?.speed !== true) return null;
+  const voice = controls.voices.find((v) => v.id === controls.voiceId);
+  if (voice?.moshiPath) return <SavedVoiceSpeedRow key={voice.moshiPath} path={voice.moshiPath} botLabel={controls.botLabel} />;
+  if (voice?.speed !== true) return null;
   return (
     <SettingRow label="Speech speed" hint={`Applies from ${controls.botLabel}'s next reply.`}>
       <select aria-label="Speech speed" value={speechRate} onChange={(e) => onPick(Number(e.target.value))} className={ROW_SELECT}>

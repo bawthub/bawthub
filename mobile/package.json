@@ -4,11 +4,13 @@
   "version": "0.1.0",
   "description": "BawtHub native shell (Capacitor). Loads the install's web app; native code only for OS integration.",
   "scripts": {
-    "sync": "cap sync android"
+    "sync": "cap sync android",
+    "sync:ios": "cap sync ios"
   },
   "dependencies": {
     "@capacitor/android": "9.2.0",
-    "@capacitor/core": "9.2.0"
+    "@capacitor/core": "9.2.0",
+    "@capacitor/ios": "9.2.0"
   },
   "devDependencies": {
     "@capacitor/cli": "9.2.0",

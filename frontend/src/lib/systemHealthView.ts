@@ -18,6 +18,9 @@ export function systemHealthView(data: SystemHealthPayload | undefined, failed: 
   return { status, label: HEALTH_STATUS_LABEL[status], problems };
 }
 
+/** Marks an incident id that names a recorded outage, not a derived one. */
+export const MONITOR_INCIDENT_PREFIX = "monitor:";
+
 export type SystemHealthAlert = {
   key: string;
   label: string;
@@ -27,6 +30,10 @@ export type SystemHealthAlert = {
   critical: boolean;
   /** Stable across polls; changes when a check enters a new incident. */
   incidentId?: string;
+  /** When the current status began, as the server reports it. */
+  since?: string | null;
+  /** When the server first saw this unbroken run of failures; before `since` for a recorded outage. */
+  failingSince?: string;
   /** The check's kind; absent for the synthetic "health unavailable" alert. */
   kind?: string;
   /** Provider checks: the credential's purpose and how to replace it (TASK-2728). */
@@ -43,9 +50,11 @@ export function systemHealthAlerts(view: ReturnType<typeof systemHealthView>): S
   const alerts: SystemHealthAlert[] = view.problems.map((check) => ({
     key: check.slug,
     // TASK-1712: a recorded monitor episode is the incident; otherwise derive one.
-    incidentId: check.episode ? `monitor:${check.slug}:${check.episode}` : JSON.stringify([check.since, check.status, check.children
+    incidentId: check.episode ? `${MONITOR_INCIDENT_PREFIX}${check.slug}:${check.episode}` : JSON.stringify([check.since, check.status, check.children
       ?.filter((child) => child.status !== "ok")
       .map((child) => `${child.name}:${child.status}${child.episode ? `:${child.episode}` : ""}`).sort()]),
+    since: check.since,
+    failingSince: check.failingSince,
     label: `${check.name}: ${check.status}`,
     reason: check.reason || check.children?.filter((child) => child.status !== "ok")
       .map((child) => `${child.name}: ${child.reason || child.status}`).join("; ") || "Open System settings for details.",

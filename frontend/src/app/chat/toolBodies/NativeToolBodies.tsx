@@ -7,7 +7,11 @@ import { asRecord, str } from "../toolMeta";
 import { unwrapToolResult } from "../toolResults/parse";
 import HighlightedCode from "../HighlightedCode";
 import { ToolResponse } from "../toolResults/ToolRequestResponse";
-import { RawToggle, ToolBodyFooter } from "../toolResults/ToolResultParts";
+import { RawToggle, ToolBodyFooter, ToolNotes } from "../toolResults/ToolResultParts";
+import { ParsedResultBody } from "../toolResults/ResultBodyParts";
+import { FetchedView, SearchResults, WebProse } from "../toolResults/WebMediaBodies";
+import { endCutText, parseCutWebSearch, parseWebFetch } from "../toolResults/webMediaResults";
+import { toolResultNeedsInspector } from "../activity/toolResultApi";
 import { MONO, BLOCK_BG, FilePath, WrapPre } from "./ToolBodyLayout";
 import { useOpenCardTextFit } from "./useOpenCardTextFit";
 import { TOOL_DISCLOSURE_TARGET } from "../toolCardSpacing";
@@ -58,8 +62,10 @@ function NativeExchange({ call, response, children, expanded = false, hideRespon
 }
 
 /** Render even interrupted/failed partial results. No success inferred from text. */
-function NativeResult({ call, text = str(call.result), filePath, plain = false }: NativeProps & {
+function NativeResult({ call, text = str(call.result), filePath, plain = false, wrap }: NativeProps & {
   text?: string; filePath?: string; plain?: boolean;
+  /** Set for a sentence, which wraps whatever the card's output toggle says. */
+  wrap?: boolean;
 }) {
   if (call.result == null || text === "") return undefined;
   return (
@@ -67,6 +73,7 @@ function NativeResult({ call, text = str(call.result), filePath, plain = false }
       <WrapPre
         className={`px-2 py-0.5 text-tool leading-[1.55] text-white/80 scrollbar-hide ${MONO}`}
         style={{ maxHeight: "30vh" }}
+        wrap={wrap}
       >
         {plain ? text : <HighlightedCode code={text} filePath={filePath} autoDetect={!filePath} />}
       </WrapPre>
@@ -74,7 +81,7 @@ function NativeResult({ call, text = str(call.result), filePath, plain = false }
   );
 }
 
-function resultContent(call: ToolActivityCall, options: { text?: string; filePath?: string; plain?: boolean } = {}) {
+function resultContent(call: ToolActivityCall, options: { text?: string; filePath?: string; plain?: boolean; wrap?: boolean } = {}) {
   // Return undefined (not an empty component) so ToolResponse supplies the
   // explicit no-result/pending/interrupted fallback.
   const text = options.text ?? str(call.result);
@@ -178,7 +185,9 @@ export function WriteBody({ call, expanded = false }: NativeProps) {
   const content = str(args?.content);
   const lineCount = useMemo(() => content ? content.split("\n").length : 0, [content]);
   // TASK-2968: the SDK's success text is for the agent; it stays in Raw only.
-  const quiet = call.status === "completed" && !call.error && str(call.result) !== "";
+  // A running write uses the same layout, so finishing never changes its height
+  // (TASK-3873); the header carries its status.
+  const quiet = call.status === "pending" || (call.status === "completed" && !call.error && str(call.result) !== "");
   return (
     <NativeExchange call={call} expanded={expanded} response={resultContent(call)} hideResponse={quiet}>
       <RequestedChange label={`Requested content (${lineCount} lines)`} defaultOpen={expanded}>
@@ -341,12 +350,46 @@ export function TaskBody({ call, expanded = false }: NativeProps) {
   return <NativeExchange call={call} expanded={expanded} response={resultContent(call, { plain: true })} />;
 }
 
-export function WebFetchBody({ call, expanded = false }: NativeProps) {
-  return <NativeExchange call={call} expanded={expanded} response={resultContent(call)} />;
+/** A finished web result shown from its stored beginning, when the rest is gone. */
+function StoredWebResult({ call, expanded = false, children }: NativeProps & { children: ReactNode }) {
+  return (
+    <NativeExchange call={call} expanded={expanded} response={
+      <div className="min-w-0 space-y-2 overflow-y-auto scrollbar-hide" style={expanded ? undefined : { maxHeight: "30vh" }}>{children}</div>
+    }>
+      {toolResultNeedsInspector(call.resultMeta) && <ToolNotes notes={["Only the beginning of this result could be loaded."]} />}
+    </NativeExchange>
+  );
 }
 
+const finished = (call: ToolActivityCall) => call.status === "completed" && !toolCallFailed(call);
+
+/** TASK-3934: the answer or page reads as formatted text; failures stay plain. */
+export function WebFetchBody({ call, expanded = false }: NativeProps) {
+  const url = str(asRecord(call.arguments)?.url) || undefined;
+  const beginning = finished(call) ? parseWebFetch(call.result) : null;
+  const stored = beginning && toolResultNeedsInspector(call.resultMeta)
+    ? { ...beginning, text: endCutText(beginning.text) } : beginning;
+  return (
+    <ParsedResultBody call={call} expanded={expanded} parse={parseWebFetch}
+      fallback={stored
+        ? <StoredWebResult call={call} expanded={expanded}><FetchedView view={stored} url={url} /></StoredWebResult>
+        // Only a fetched JSON document is code; an error is a sentence.
+        : <NativeExchange call={call} expanded={expanded} response={resultContent(call, finished(call) ? {} : { plain: true, wrap: true })} />}>
+      {(view) => <FetchedView view={view} url={url} />}
+    </ParsedResultBody>
+  );
+}
+
+/** Reached when a search is not in a shape the shared result rows can read. */
 export function WebSearchBody({ call, expanded = false }: NativeProps) {
-  return <NativeExchange call={call} expanded={expanded} response={resultContent(call, { plain: true })} />;
+  const text = finished(call) ? parseWebFetch(call.result)?.text : undefined;
+  if (!text) return <NativeExchange call={call} expanded={expanded} response={resultContent(call, { plain: true, wrap: true })} />;
+  const cut = parseCutWebSearch(text);
+  return (
+    <StoredWebResult call={call} expanded={expanded}>
+      {cut ? <SearchResults view={cut} expanded={expanded} /> : <WebProse text={text} />}
+    </StoredWebResult>
+  );
 }
 
 export function EditBodyFullscreen({ call }: NativeProps) {

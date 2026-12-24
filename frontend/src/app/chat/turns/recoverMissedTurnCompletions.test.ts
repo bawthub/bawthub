@@ -4,7 +4,6 @@ import { useChatStore } from "../useChatStore";
 import { clearBotLiveUpstreamStatus, getLiveUpstreamStatuses, publishLiveUpstreamStatus } from "../status/liveUpstreamStatus";
 import { handleUpstreamStatus } from "../unifiedUpstreamStatusHandler";
 import { getLiveReasoningFeed, publishLiveReasoning } from "../reasoning/liveReasoningFeed";
-import { useExternalTurnRegistry, __resetExternalTurnRegistryForTests } from "../threads/externalTurnRegistry";
 import { getPendingAgentTurns, recoverMissedTurnCompletions } from "./recoverMissedTurnCompletions";
 import { deriveDockState } from "../agentDock/useAgentDock";
 import { useQueuedSteers } from "./queuedSteers";
@@ -92,7 +91,6 @@ test("a detached running agent whose spawning call returned is not retired with 
 
 function reset() {
   useChatStore.setState({ bots: {}, activeTurnsByBot: {}, turnCompletions: {} });
-  __resetExternalTurnRegistryForTests();
   useChatStore.getState().addActiveTurn(bot, "ended");
   useChatStore.getState().addActiveTurn(bot, "running");
   useChatStore.getState().setTurnMessageMapping(bot, "ended", "message-ended");
@@ -109,9 +107,8 @@ function stubFetch(rows: Record<string, object | null>) {
 
 test("missing SSE completion finalizes only the exact terminal turn while its sibling runs", async () => {
   reset();
-  useExternalTurnRegistry.getState().registerExternalTurn({
-    botId: bot, sessionId: "thread-ended", turnId: "ended", triggerMessageId: "message-ended",
-    assistantMessageId: "assistant-ended", startedAt: 1,
+  useChatStore.getState().addActiveTurn(bot, "ended", {
+    sessionId: "thread-ended", userMessageId: "message-ended", assistantMessageId: "assistant-ended",
   });
   stubFetch({
     ended: { id: "ended", bot_id: bot, user_id: "operator", status: "ok" },
@@ -122,7 +119,7 @@ test("missing SSE completion finalizes only the exact terminal turn while its si
     assert.deepEqual(useChatStore.getState().activeTurnsByBot[bot], ["running"]);
     assert.equal(useChatStore.getState().turnCompletions[`${bot}:ended`]?.status, "completed");
     assert.equal(useChatStore.getState().turnCompletions[`${bot}:running`], undefined);
-    assert.equal(useExternalTurnRegistry.getState().hasActiveExternalTurns(bot, "thread-ended"), false);
+    assert.equal(useChatStore.getState().liveTurnInfo.ended, undefined);
   } finally { globalThis.fetch = oldFetch; }
 });
 
@@ -241,4 +238,23 @@ test("TASK-2481: a turn_start replayed after its completion cannot strand the ma
     await recoverMissedTurnCompletions(useChatStore.getState().activeTurnsByBot, {});
     assert.equal(useChatStore.getState().activeTurnsByBot[bot], undefined);
   } finally { globalThis.fetch = oldFetch; }
+});
+
+test("a turn that ends without naming its reply still commits under the id it started with", () => {
+  const id = "test-unnamed-end";
+  const reply = "3f0c1a52-6f0e-4b43-9d53-0a4f0c4f9a11";
+  useChatStore.setState({ bots: {}, activeTurnsByBot: {}, liveTurnInfo: {}, turnCompletions: {} });
+  const store = useChatStore.getState();
+  handleTurnStart({ _type: "turn_start", bot_id: id, user_id: "operator", turn_id: "t-retry", trigger_message_id: "u1",
+    assistant_message_id: reply, content: "go", ts: 100 });
+  store.upsertMessage(id, { id: "a-old", role: "assistant", content: "Let me check.", replyToMessageId: "u1", stopped: true, timestamp: 90 });
+  store.mergePartialResponse(id, "u1", 0, "Let me check.");
+  let announced: string | null | undefined;
+  window.addEventListener("app:turn-complete", (event) => { announced = (event as CustomEvent).detail.assistant_message_id; }, { once: true });
+  handleTurnComplete({ _type: "turn_complete", bot_id: id, user_id: "operator", turn_id: "t-retry",
+    status: "timeout", end_reason: "timeout", ts: 200 });
+  assert.equal(announced, reply);
+  const rows = useChatStore.getState().getBotState(id).messages.filter((m) => m.role === "assistant");
+  assert.deepEqual(rows.map((m) => m.id).sort(), [reply, "a-old"].sort());
+  assert.equal(rows.find((m) => m.id === "a-old")?.content, "Let me check.");
 });

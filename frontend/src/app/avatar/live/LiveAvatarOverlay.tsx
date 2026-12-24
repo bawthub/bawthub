@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { followSpeaker } from "@/app/audioDevices";
 import { notify } from "@/app/notifications";
+import { useAvatarShown } from "@/app/notifications/botMessages";
 import { onAppResync } from "@/app/chat/stream/appResync";
 import { playWithFallback } from "./avatarPlayback";
 import { startLiveAvatar, type LiveAvatarSession, type StartResult } from "./liveAvatarSession";
@@ -69,6 +70,9 @@ export default function LiveAvatarOverlay({ bot }: { bot: string }) {
     };
   }, [bot, enabled, attempt]);
 
+  const shown = visible || gate === "blocked";
+  useAvatarShown(enabled && shown);
+
   // Re-check after wake/reconnect only when nothing is showing.
   const visibleRef = useRef(visible);
   useEffect(() => { visibleRef.current = visible; }, [visible]);
@@ -104,7 +108,7 @@ export default function LiveAvatarOverlay({ bot }: { bot: string }) {
       data-testid="live-avatar"
       role="region"
       aria-label="Live avatar"
-      hidden={!visible && gate !== "blocked"}
+      hidden={!shown}
       onPointerDown={(e) => { if ((e.target as HTMLElement).closest("button")) e.stopPropagation(); }}
       className="pointer-events-auto relative w-full overflow-hidden rounded-t-xl border border-b-0 border-cyan-200/20 bg-black"
     >

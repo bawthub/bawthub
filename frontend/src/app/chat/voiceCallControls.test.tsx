@@ -20,7 +20,7 @@ const base: VoiceCallControls = {
   sendNow: () => true,
   callBot: "sample-bot",
   sendText: () => true,
-  cancelPending: () => true,
+  cancelPending: () => true, startOver: () => true,
   stopTalking: () => true,
   micLevel: () => 0,
   voices: [{ id: "v1", name: "Sample Voice · azure" }],

@@ -14,10 +14,14 @@ import ChatUI from "../chat/ChatUI";
 
 export default function AvatarConversation({
   open,
+  covered = false,
   botSlug,
   onClose,
 }: {
   open: boolean;
+  /** Studio is over it (TASK-3932). It stays mounted, so its call, speech and
+   *  draft carry on, and it is back when Studio closes. */
+  covered?: boolean;
   botSlug: string;
   onClose: () => void;
 }): React.ReactElement | null {
@@ -27,11 +31,11 @@ export default function AvatarConversation({
   return (
     <div
       data-avatar-conversation=""
-      className="absolute inset-x-0 bottom-0 z-30 flex h-[62dvh] flex-col overflow-hidden rounded-t-2xl border border-white/12 bg-slate-950/95 shadow-2xl shadow-black/50 backdrop-blur-xl"
+      className={`absolute inset-x-0 bottom-0 z-30 flex h-[62dvh] flex-col overflow-hidden rounded-t-2xl border border-white/12 bg-slate-950/95 shadow-2xl shadow-black/50 backdrop-blur-xl${covered ? " invisible" : ""}`}
     >
       <div className="flex shrink-0 items-center justify-between border-b border-white/10 px-4 py-2.5">
         <h3 className="text-body font-semibold text-white/85">Conversation{bot?.name ? ` with ${bot.name}` : ""}</h3>
-        <button type="button" onClick={onClose} aria-label="Close conversation" className="flex h-8 w-8 items-center justify-center text-white/40 transition hover:text-white/80">
+        <button type="button" onClick={onClose} aria-label="Hide messages" title="Hide messages" className="-my-1.5 -mr-3 flex h-11 w-11 items-center justify-center rounded-full text-white/70 outline-none transition hover:text-white focus-visible:ring-2 focus-visible:ring-cyan-200/70">
           <X className="h-4 w-4" />
         </button>
       </div>

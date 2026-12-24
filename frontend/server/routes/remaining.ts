@@ -25,10 +25,11 @@ import { ANONYMOUS_ENTITY } from "../lib/identity/subject";
 import { boundUser, requestUser, requestUserIsAdmin } from "../lib/identity/requestUser";
 import { isNotificationSeverity, unreadSeverityTotals, unreadTotal } from "@/lib/notificationSeverity";
 import { notificationItem, publishNotificationRows, readUnreadByBot } from "../lib/notificationEvents";
-import { publishBotColorsChanged } from "../lib/taskWrites/publish";
+import { publishAvatarModelChanged, publishBotColorsChanged } from "../lib/taskWrites/publish";
 import { patchPreferenceEntry, PREFERENCE_ENTRY_PRUNERS } from "../lib/preferenceEntry";
 import { isAutomationSession } from "../lib/automationSession";
 import { kindFromMetadata } from "@/lib/notificationKind";
+import { AVATAR_MODEL_PREF_KEY } from "@/lib/avatarModelLive";
 import { publicErrorText } from "../lib/publicError";
 
 export const remainingRoutes = new Hono<AppEnv>();
@@ -111,6 +112,10 @@ remainingRoutes.put("/api/preferences", async (c) => {
         }),
       ),
     );
+    const avatarModel = (body as Record<string, unknown>)[AVATAR_MODEL_PREF_KEY];
+    if (typeof avatarModel === "string" && avatarModel && entityId !== ANONYMOUS_ENTITY) {
+      void publishAvatarModelChanged(entityId, avatarModel);
+    }
     return c.json({ ok: true });
   } catch (err) {
     console.error("PUT /api/preferences error:", err);

@@ -109,7 +109,7 @@ export default function QuickContinuityControls({
         aria-expanded={open}
         aria-controls={open ? panelId : undefined}
         title={`Continuity: ${label}`}
-        className={`touch-manipulation select-none relative flex ${shapeClassName} shrink-0 items-center justify-center border transition-[background-color,transform] duration-150 active:scale-95 active:brightness-125 motion-reduce:transition-none focus-visible:outline-2 focus-visible:outline-cyan-300 disabled:cursor-wait disabled:opacity-40 ${tone}`}
+        className={`touch-manipulation select-none relative flex ${shapeClassName} min-w-7 shrink-[999] @[40rem]/composer:shrink-0 items-center justify-center border transition-[background-color,transform] duration-150 active:scale-95 active:brightness-125 motion-reduce:transition-none focus-visible:outline-2 focus-visible:outline-cyan-300 disabled:cursor-wait disabled:opacity-40 ${tone}`}
         style={{ WebkitTouchCallout: "none" }}
       >
         <Icon className="h-[18px] w-[18px]" />

@@ -73,7 +73,7 @@ test("chip, popover, usage row, details and summary render the estimate, never '
         createElement(QuotaProviderCard, { provider: report, limits: [] }))));
     assert.doesNotMatch(html, /unavailable/i);
     // Chip: approximate amount only; chip, tooltip and popover carry no uncounted-turn note.
-    assert.match(html, /API <\/span><span[^>]*>≈ \$52\.60<\/span><span> left<\/span>/);
+    assert.match(html, /API <\/span><span[^>]*>≈ \$52\.60<\/span><span[^>]*> left<\/span>/);
     assert.doesNotMatch(html.slice(0, html.indexOf("data-row")), /uncounted/);
     // Only the usage details and the summary keep the caveat sentence.
     assert.equal(html.match(/1 turn since the balance was set had no recorded cost and is not subtracted/g)?.length, 2);

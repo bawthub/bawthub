@@ -56,13 +56,12 @@ test("cycle shortcuts are live on chat routes only, keeping Alt+arrows free on /
 
 test("defaults bind Alt+arrows and yield to a user row on the chord or the action", () => {
   const defaults = withDefaultActionShortcuts([]);
-  assert.deepEqual(defaults.map((shortcut) => shortcut.chord).sort(), ["alt+ArrowDown", "alt+ArrowUp"]);
-  assert.ok(DEFAULT_ACTION_SHORTCUTS.every((shortcut) => shortcut.chord.startsWith("alt+")));
+  assert.deepEqual(defaults.map((shortcut) => shortcut.chord).sort(), ["alt+ArrowDown", "alt+ArrowUp", "mod+Period"]);
 
   const rebound: NavigationShortcut = { id: "u1", chord: "alt+KeyJ", target: { kind: "ACTION", actionId: "next-active-bot" }, enabled: true, source: "USER" };
   const disabled: NavigationShortcut = { ...DEFAULT_ACTION_SHORTCUTS[1], id: "u2", enabled: false, source: "USER" };
   const merged = withDefaultActionShortcuts([rebound, disabled]);
-  assert.deepEqual(merged.map((shortcut) => shortcut.id).sort(), ["u1", "u2"]);
+  assert.deepEqual(merged.map((shortcut) => shortcut.id).sort(), ["default:stop-playback", "u1", "u2"]);
 
   assert.equal(isBuiltInDefault(DEFAULT_ACTION_SHORTCUTS[0]), true);
   assert.equal(isBuiltInDefault(rebound), false);

@@ -4,45 +4,35 @@ import { createElement } from "react";
 import { renderToString } from "react-dom/server";
 import { useAbortTurns, type AbortTurnsApi, type UseAbortTurnsArgs } from "./useAbortTurns";
 import { useChatStore } from "../useChatStore";
-import { useExternalTurnRegistry, __resetExternalTurnRegistryForTests } from "../threads/externalTurnRegistry";
 import { useNotificationStore } from "../../notifications/useNotificationStore";
 import type { ActiveStream } from "../stream/ChatStreamContext";
-import type { ResumeController } from "../stream/useResumeController";
 
 const botId = "abort-tests";
 const noop = () => {};
 function setup(overrides: Partial<UseAbortTurnsArgs> = {}) {
   useChatStore.setState({ bots: {}, activeTurnsByBot: {}, turnCompletions: {} });
-  __resetExternalTurnRegistryForTests();
   useNotificationStore.getState().clear();
-  const pending = new Map([["turn-a", "user-a"], ["turn-b", "user-b"]]);
-  const controller: ResumeController = {
-    start: noop, stop: noop, stopIfPollingForBot: noop, isPollingForOther: () => false,
-    setResumeTurnId: noop, getResumeTurnId: () => null, clearResumeTurnIdIfMatches: noop,
-  };
   let api!: AbortTurnsApi;
   function Capture() {
     api = useAbortTurns({
       selectedBot: botId, selectedUser: "operator", sessionId: "thread-a",
       chatStream: { getStreamsForBot: () => [] },
-      getPendingTurns: () => pending, resumeController: controller,
       setComposerActionsOpen: noop, ...overrides,
     });
     return null;
   }
   renderToString(createElement(Capture));
-  return { api, pending };
+  return { api };
 }
 
 for (const status of [503, 404, 409, 500]) {
   test(`Stop surfaces HTTP ${status} without retiring the live turn`, async (t) => {
-    const { api, pending } = setup();
+    const { api } = setup();
     const store = useChatStore.getState();
-    store.addActiveTurn(botId, "turn-a");
+    store.addActiveTurn(botId, "turn-a", { userMessageId: "user-a" });
     store.setPartialResponse(botId, "user-a", "keep this partial");
     t.mock.method(globalThis, "fetch", async () => Response.json({ detail: "Cancellation unavailable" }, { status }));
     assert.equal(await api.abortTurn("turn-a"), false);
-    assert.equal(pending.get("turn-a"), "user-a");
     assert.deepEqual(useChatStore.getState().activeTurnsByBot[botId], ["turn-a"]);
     assert.equal(useChatStore.getState().getBotState(botId).partialResponseByUserMsgId["user-a"], "keep this partial");
     const error = useNotificationStore.getState().notifications[0];
@@ -66,17 +56,13 @@ test("network and non-JSON failures remain visible and retryable", async (t) => 
   assert.deepEqual(useChatStore.getState().turnCompletions, {}, "acceptance must not fake completion");
 });
 
-test("Stop targets displayed thread even with stale pending entries and bot-wide discovery", async (t) => {
-  const { api, pending } = setup({ resumeController: { getResumeTurnId: () => "turn-b" } as ResumeController });
+test("Stop targets displayed thread even with other live turns and bot-wide discovery", async (t) => {
+  const { api } = setup();
   const store = useChatStore.getState();
   store.setMessages(botId, [{ id: "user-a", role: "user", content: "current" }, { id: "user-b", role: "user", content: "stale other thread" }]);
-  for (const [turnId, userId] of pending) {
-    store.addActiveTurn(botId, turnId);
-    store.setTurnMessageMapping(botId, turnId, userId);
-    useExternalTurnRegistry.getState().registerExternalTurn({
-      botId, turnId, sessionId: turnId === "turn-a" ? "thread-a" : "thread-b",
-      triggerMessageId: userId, assistantMessageId: null, startedAt: 100,
-    });
+  for (const [turnId, userMessageId, sessionId] of [["turn-a", "user-a", "thread-a"], ["turn-b", "user-b", "thread-b"]]) {
+    store.addActiveTurn(botId, turnId, { sessionId, userMessageId });
+    store.setTurnMessageMapping(botId, turnId, userMessageId);
   }
   const aborted: string[] = [];
   t.mock.method(globalThis, "fetch", async (_url: unknown, init?: RequestInit) => {
@@ -92,14 +78,14 @@ test("Stop targets displayed thread even with stale pending entries and bot-wide
   });
   await api.handleAbortAgent();
   assert.deepEqual(aborted, ["turn-a"]);
-  assert.equal(pending.size, 2, "server terminal event, not Stop, owns cleanup");
-  assert.deepEqual(useChatStore.getState().activeTurnsByBot[botId], ["turn-a", "turn-b"]);
+  assert.deepEqual(useChatStore.getState().activeTurnsByBot[botId], ["turn-a", "turn-b"],
+    "server terminal event, not Stop, owns cleanup");
 });
 
 test("plain HTTP Stop discovers exact stream trigger without cancelling another thread", async (t) => {
   const local = { botId, userId: "operator", sessionId: null, userMessageId: "local-user" } as ActiveStream;
   const other = { ...local, sessionId: "another-thread", userMessageId: "other-user" } as ActiveStream;
-  const { api } = setup({ sessionId: null, getPendingTurns: () => new Map(), chatStream: { getStreamsForBot: () => [local, other] } });
+  const { api } = setup({ sessionId: null, chatStream: { getStreamsForBot: () => [local, other] } });
   const aborted: string[] = [];
   t.mock.method(globalThis, "fetch", async (_url: unknown, init?: RequestInit) => {
     if (init?.method === "POST") {
@@ -117,12 +103,13 @@ test("plain HTTP Stop discovers exact stream trigger without cancelling another 
 });
 
 test("continuous history does not make every visible bot turn a Stop target", async (t) => {
-  const { api, pending } = setup({ sessionId: null });
+  const { api } = setup({ sessionId: null });
   const store = useChatStore.getState();
   store.setMessages(botId, [{ id: "user-a", role: "user", content: "current" }, { id: "user-b", role: "user", content: "other conversation" }]);
   store.setActiveStreamMessageId(botId, "user-a");
-  for (const [turnId, messageId] of pending) {
-    store.addActiveTurn(botId, turnId);
+  const running = [["turn-a", "user-a"], ["turn-b", "user-b"]];
+  for (const [turnId, messageId] of running) {
+    store.addActiveTurn(botId, turnId, { userMessageId: messageId });
     store.setTurnMessageMapping(botId, turnId, messageId);
   }
   const aborted: string[] = [];
@@ -131,7 +118,7 @@ test("continuous history does not make every visible bot turn a Stop target", as
       aborted.push(JSON.parse(String(init.body)).turn_id);
       return Response.json({ status: "cancelling" });
     }
-    return Response.json({ turns: [...pending].map(([id, trigger_message_id]) => ({ id, trigger_message_id })) });
+    return Response.json({ turns: running.map(([id, trigger_message_id]) => ({ id, trigger_message_id })) });
   });
   await api.handleAbortAgent();
   assert.deepEqual(aborted, ["turn-a"]);
@@ -139,7 +126,7 @@ test("continuous history does not make every visible bot turn a Stop target", as
 
 for (const anchor of [null, "older-user", "queued-user"]) {
   test(`Stop finds a projected server-owned turn with ${anchor ?? "no"} HTTP anchor`, async (t) => {
-    const { api } = setup({ sessionId: null, getPendingTurns: () => new Map() });
+    const { api } = setup({ sessionId: null });
     const store = useChatStore.getState();
     store.setMessages(botId, [
       { id: "user-a", role: "user", content: "running delivery" },
@@ -150,11 +137,7 @@ for (const anchor of [null, "older-user", "queued-user"]) {
     store.setLastStreamUserMsgId(botId, anchor);
     store.setTurnMessageMapping(botId, "turn-a", "user-a");
     store.setPartialStartedAt(botId, "user-a", 100);
-    store.addActiveTurn(botId, "turn-a");
-    useExternalTurnRegistry.getState().registerExternalTurn({
-      botId, turnId: "turn-a", sessionId: "thread-a", triggerMessageId: "user-a",
-      assistantMessageId: null, startedAt: 100,
-    });
+    store.addActiveTurn(botId, "turn-a", { sessionId: "thread-a", userMessageId: "user-a" });
     const aborted: string[] = [];
     t.mock.method(globalThis, "fetch", async (_url: unknown, init?: RequestInit) => {
       if (init?.method === "POST") {
@@ -173,16 +156,12 @@ for (const anchor of [null, "older-user", "queued-user"]) {
 }
 
 test("a projected turn in a different explicit thread is not stopped", async (t) => {
-  const { api } = setup({ sessionId: "thread-b", getPendingTurns: () => new Map() });
+  const { api } = setup({ sessionId: "thread-b" });
   const store = useChatStore.getState();
   store.setMessages(botId, [{ id: "user-a", role: "user", content: "stale projection" }]);
   store.setPartialStartedAt(botId, "user-a", 100);
   store.setTurnMessageMapping(botId, "turn-a", "user-a");
-  store.addActiveTurn(botId, "turn-a");
-  useExternalTurnRegistry.getState().registerExternalTurn({
-    botId, turnId: "turn-a", sessionId: "thread-a", triggerMessageId: "user-a",
-    assistantMessageId: null, startedAt: 100,
-  });
+  store.addActiveTurn(botId, "turn-a", { sessionId: "thread-a", userMessageId: "user-a" });
   t.mock.method(globalThis, "fetch", async (_url: unknown, init?: RequestInit) => {
     assert.notEqual(init?.method, "POST");
     return Response.json({ turns: [{ id: "turn-a", trigger_message_id: "user-a" }] });

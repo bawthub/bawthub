@@ -4,7 +4,7 @@ import test from "node:test";
 import { buildAssistantCommitPatch } from "./buildAssistantCommitPatch";
 
 // ---------------------------------------------------------------------------
-// Turn-end alteration regression (sibling to the clientKey React-key fix in
+// Turn-end alteration regression (see also
 // useChatStore.dedupe.test.ts).
 //
 // InFlightBubble and the committed MessageItem both delegate assistant content
@@ -24,7 +24,7 @@ import { buildAssistantCommitPatch } from "./buildAssistantCommitPatch";
 
 test("turn-end alteration: terminal stream commit patch sets animate=false (no slide-in re-fire)", () => {
   const patch = buildAssistantCommitPatch({
-    id: "local-assistant-1",
+    id: "assistant-1",
     content: "final answer",
     timestamp: "2026-06-14T12:00:00.001Z",
   });
@@ -41,12 +41,12 @@ test("turn-end alteration: terminal stream commit patch sets animate=false (no s
 
 test("turn-end alteration: terminal stream commit patch carries ordering and completion times separately", () => {
   const patch = buildAssistantCommitPatch({
-    id: "local-assistant-2",
+    id: "assistant-2",
     content: "  whitespace preserved  ",
     timestamp: "2026-06-14T12:00:00.500Z",
     completedAt: "2026-06-14T12:07:00.000Z",
   });
-  assert.equal(patch.id, "local-assistant-2");
+  assert.equal(patch.id, "assistant-2");
   assert.equal(patch.role, "assistant");
   assert.equal(patch.content, "  whitespace preserved  ");
   assert.equal(patch.timestamp, "2026-06-14T12:00:00.500Z");

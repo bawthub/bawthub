@@ -2,7 +2,8 @@
  * TASK-2942: secrets the user gives bots. The value goes from the form
  * straight to llm-bawt's encrypted store (through the proxy, which adds the
  * admin bearer) and never into chat. Bots read it by name with
- * `bawt-secret NAME`; nothing here ever reads a value back.
+ * `bawt-secret NAME`. Only `revealBotSecret` (TASK-3871) reads a value back, for
+ * the signed-in admin who tapped Show or Copy.
  */
 import { api } from "@/app/(app)/(dashboard)/tools/approvals/_lib/types";
 
@@ -57,6 +58,17 @@ export async function saveBotSecret(name: string, value: string, expiry: ExpiryC
 export async function deleteBotSecret(name: string): Promise<void> {
   await api(secretPath(name), { method: "DELETE" });
   changed();
+}
+
+/**
+ * One value, for the person who tapped Show or Copy. The server refuses bots
+ * and records each view. Keep it in component state: never a query cache,
+ * storage or a log.
+ */
+export async function revealBotSecret(name: string, signal?: AbortSignal): Promise<string> {
+  const result = await api<{ value?: unknown }>(`${secretPath(name)}/reveal`, { method: "POST", signal });
+  if (typeof result.value !== "string") throw new Error("The server sent no value.");
+  return result.value;
 }
 
 /** "expires in 3 h", "expires 12 Jan", "never expires". */

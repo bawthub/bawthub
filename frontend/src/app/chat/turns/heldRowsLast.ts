@@ -11,6 +11,9 @@ import type { QueuedDelivery } from "./ordinaryQueuedDeliveries";
  *
  * TASK-3743: a queued send in `inFlight` is starting now, not held, so its row
  * stays put. Moving it out and back made it vanish for a moment on every send.
+ *
+ * TASK-4004: messages from bots and the system wait here too, except one
+ * going into the running turn, which already has its place inside that turn.
  */
 export function splitHeldSends(
   messages: Message[], held: Record<string, QueuedDelivery>, botId: string,
@@ -18,7 +21,7 @@ export function splitHeldSends(
 ): { messages: Message[]; heldTail: Message[] } {
   const isHeld = (message: Message) => {
     const entry = message.id ? held[message.id] : undefined;
-    return !!entry && entry.botId === botId && !inFlight.has(message.id!) && message.role === "user";
+    return !!entry && !entry.steering && entry.botId === botId && !inFlight.has(message.id!) && message.role === "user";
   };
   if (!messages.some(isHeld)) return { messages, heldTail: EMPTY };
   return { messages: messages.filter((m) => !isHeld(m)), heldTail: messages.filter(isHeld) };

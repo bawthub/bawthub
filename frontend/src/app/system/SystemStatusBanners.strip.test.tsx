@@ -84,7 +84,7 @@ test("mounted strip: docks with the freeze row, expands to every job, publishes 
     const strip = host.querySelector<HTMLElement>("[data-ops-jobs-strip]");
     assert.ok(strip);
     // TASK-3250: the restart is its own banner row, not an ops-strip item.
-    assert.match(host.querySelector(`[data-system-restart-row="${job.id}"]`)?.textContent ?? "", /Server restarting: app/);
+    assert.match(host.querySelector(`[data-system-restart-row="${job.id}"]`)?.textContent ?? "", /Restarting the chat server \(llm-bawt\)/);
     assert.ok(strip.querySelector("button[aria-expanded]:not([data-freeze-summary])") === null, "no jobs header for a lone restart");
     assert.match(host.textContent ?? "", /System frozen/);
     assert.ok(host.querySelector('button[aria-label^="Dismiss "]') === null);

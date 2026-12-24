@@ -11,6 +11,7 @@ import { BOT_COLORS_CHANGED_WINDOW_EVENT } from "@/lib/botColorsLive";
 import { PROVIDER_USAGE_EVENT } from "../usage/balanceEvents";
 import { CHANGED_FILES_CHANGED_WINDOW_EVENT } from "../changedFiles/changedFilesLive";
 import { LOOK_AT_CHANGED_WINDOW_EVENT } from "@/lib/lookAtLive";
+import { AVATAR_MODEL_CHANGED_WINDOW_EVENT } from "@/lib/avatarModelLive";
 import { AVATAR_PRESET_CHANGED_WINDOW_EVENT } from "@/lib/avatarPresetLive";
 import { MEDIA_CAPTION_CHANGED_WINDOW_EVENT } from "@/lib/mediaCaptions";
 import { AVATAR_CLIP_TUNING_CHANGED_WINDOW_EVENT } from "@/lib/avatarClipReview";
@@ -57,6 +58,8 @@ const WINDOW_RELAYS: ReadonlyMap<string, string> = new Map([
   ["look_at_changed", LOOK_AT_CHANGED_WINDOW_EVENT],
   // TASK-3460: a bot put a saved preset on the user's avatar (AvatarViewer).
   ["avatar_preset_changed", AVATAR_PRESET_CHANGED_WINDOW_EVENT],
+  // TASK-3889: the user picked another avatar, maybe on another device (preferences store).
+  ["avatar_model_changed", AVATAR_MODEL_CHANGED_WINDOW_EVENT],
   // TASK-3589: a vote changed an animation clip's tuning (motion selector).
   ["avatar_clip_tuning_changed", AVATAR_CLIP_TUNING_CHANGED_WINDOW_EVENT],
   // TASK-3611: an uploaded image's background caption is ready (mediaCaptions).

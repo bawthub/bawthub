@@ -6,7 +6,7 @@
  */
 
 import React from "react";
-import type { ToolResultBodyProps } from "./registry";
+import type { ToolResultBodyProps } from "./bodyProps";
 import { BotSlug, LABEL, ParsedResultBody, TaskIdentity, TaskResultFallback, TaskStatusOf, TEXT, When } from "./ResultBodyParts";
 import {
   pageRange,

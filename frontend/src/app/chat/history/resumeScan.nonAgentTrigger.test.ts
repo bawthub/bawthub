@@ -3,6 +3,7 @@ import test from "node:test";
 
 import { runResumeScan } from "./resumeScan";
 import { useChatStore } from "../useChatStore";
+import { liveTurnMessages } from "../turns/liveTurns";
 
 Object.defineProperty(globalThis, "window", { value: new EventTarget(), configurable: true });
 
@@ -12,6 +13,9 @@ const turn = "turn-nonagent-pending";
 function reply(data: unknown): Response {
   return { ok: true, json: async () => data } as Response;
 }
+
+/** The user message the recovered live turn is paired with. */
+const answers = () => liveTurnMessages(bot, null).get(turn);
 
 async function scanWith(turnRow: Record<string, unknown>) {
   useChatStore.setState({ bots: {}, turnCompletions: {}, activeTurnsByBot: {} });
@@ -27,9 +31,6 @@ async function scanWith(turnRow: Record<string, unknown>) {
   try {
     return await runResumeScan({
       selectedBot: bot, selectedUser: "operator", isAgent: false, mappedMessages: [prior],
-      getPendingTurns: () => new Map(), bumpPendingTurns: () => {},
-      resumeController: { setResumeTurnId: () => {} } as unknown as Parameters<typeof runResumeScan>[0]["resumeController"],
-      setIsLoading: () => {}, setIsStreaming: () => {},
       unlockAndFollow: () => {},
     });
   } finally {
@@ -39,7 +40,8 @@ async function scanWith(turnRow: Record<string, unknown>) {
 
 test("non-agent resume with an unloaded trigger id pairs with a stand-in, not the prior prompt", async () => {
   const scan = await scanWith({ trigger_message_id: "missing-trigger", user_prompt: "new prompt" });
-  assert.equal(scan.resumeUserMsgId, "missing-trigger");
+  assert.equal(scan.isResuming, true);
+  assert.equal(answers(), "missing-trigger");
   const msgs = useChatStore.getState().getBotState(bot).messages;
   const standIn = msgs.find((m) => m.id === "missing-trigger");
   assert.equal(standIn?.role, "user");
@@ -48,5 +50,6 @@ test("non-agent resume with an unloaded trigger id pairs with a stand-in, not th
 
 test("non-agent resume without a trigger id falls back to the latest user message", async () => {
   const scan = await scanWith({ user_prompt: "new prompt" });
-  assert.equal(scan.resumeUserMsgId, "prior-user");
+  assert.equal(scan.isResuming, true);
+  assert.equal(answers(), "prior-user");
 });

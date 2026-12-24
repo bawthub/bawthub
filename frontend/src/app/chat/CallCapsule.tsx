@@ -3,8 +3,8 @@
  * Call options (with time), Mute and Speaker (phone app), then
  * a red End. Labels show from a 560 px wide composer; narrower, icons only.
  * TASK-3130: below 40rem the time text drops (the menu opens from the chevron),
- * buttons match the 30/34 px row, and below 22rem Speaker moves into the call
- * menu's "Sound plays on" picker so the row fits a 344 px phone.
+ * buttons match the 30/34 px row, and below 22rem the pill tightens so Speaker
+ * still fits a 360 px phone (TASK-3614).
  */
 import { useEffect, useRef, useState } from "react";
 import { ChevronDown, Mic, MicOff, Pause, PhoneOff, TriangleAlert } from "lucide-react";
@@ -14,6 +14,7 @@ import { formatCallTime, type VoiceCallControls } from "../voiceCallControls";
 import { inNativeShell } from "../nativeShell/nativeShell";
 import { useRouteToggle } from "./callSettings";
 import { useCallRoute } from "../nativeShell/callRoute";
+import { useEndTapGuard } from "./endTapGuard";
 import { CallMenu } from "./CallMenu";
 import { CallDeviceNotice, useDeviceNotice } from "./CallDeviceNotice";
 import { useCallDeviceView } from "../audioDeviceView";
@@ -71,7 +72,7 @@ function SpeakerRound({ disabled, onPick }: { disabled: boolean; onPick: (anchor
   const label = many ? "Choose where sound plays" : title;
   return (
     <button type="button" onClick={(e) => (many ? onPick(e.currentTarget) : choose())} disabled={disabled || !target} title={label} aria-label={label} aria-haspopup={many ? "dialog" : undefined} data-testid="call-speaker"
-      className={`${ROUND} hidden @[22rem]/composer:grid text-slate-200 hover:bg-white/10 disabled:opacity-50`}>
+      className={`${ROUND} text-slate-200 hover:bg-white/10 disabled:opacity-50`}>
       <Icon aria-hidden="true" className="h-4 w-4" />
     </button>
   );
@@ -80,6 +81,7 @@ function SpeakerRound({ disabled, onPick }: { disabled: boolean; onPick: (anchor
 export function CallCapsule({ controls }: { controls: VoiceCallControls }) {
   const { inCall, isMuted, callDuration, isPaused } = controls;
   const micRef = useRef<HTMLButtonElement>(null);
+  const { ref: endRef, check: checkEndTap } = useEndTapGuard<HTMLButtonElement>(inCall);
   const [menuAnchor, setMenuAnchor] = useState<HTMLElement | null>(null);
   const menuOpen = !!menuAnchor;
   const setMenuOpen = (open: boolean) => { if (!open) setMenuAnchor(null); };
@@ -90,7 +92,7 @@ export function CallCapsule({ controls }: { controls: VoiceCallControls }) {
   const notice = useDeviceNotice(devices, isMuted, menuOpen);
   return (
     <>
-      <span data-testid="call-capsule" style={{ viewTransitionName: "call-capsule" }} className="flex h-[34px] @[40rem]/composer:h-9 shrink-0 items-center gap-0.5 rounded-full bg-[#13233c] px-0.5">
+      <span data-testid="call-capsule" style={{ viewTransitionName: "call-capsule" }} className="flex h-[34px] @[40rem]/composer:h-9 shrink-0 items-center rounded-full bg-[#13233c] px-0.5 @[22rem]/composer:gap-0.5">
         <button
           ref={setTimeButton}
           type="button"
@@ -99,7 +101,7 @@ export function CallCapsule({ controls }: { controls: VoiceCallControls }) {
           aria-expanded={menuOpen}
           title={noSignal ? "Call options (no mic signal)" : isPaused ? "Call options (auto-reply paused)" : "Call options"}
           data-testid="call-time"
-          className="inline-flex h-[30px] @[22rem]/composer:h-8 items-center gap-0.5 rounded-full px-1 @[40rem]/composer:pl-2 @[40rem]/composer:pr-1.5 text-label font-semibold tabular-nums text-slate-200 hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300/70"
+          className="inline-flex h-[30px] @[22rem]/composer:h-8 items-center gap-0.5 rounded-full px-0.5 @[22rem]/composer:px-1 @[40rem]/composer:pl-2 @[40rem]/composer:pr-1.5 text-label font-semibold tabular-nums text-slate-200 hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300/70"
         >
           {noSignal
             ? <TriangleAlert aria-label="No mic signal" className="h-4 w-4 text-amber-200" />
@@ -127,7 +129,15 @@ export function CallCapsule({ controls }: { controls: VoiceCallControls }) {
       <button
         type="button"
         onMouseDown={(e) => e.preventDefault()}
-        onClick={() => { setMenuOpen(false); callStopNote("composer-end"); callComposerKeepOnHangUp(); controls.toggleCall(); }}
+        ref={endRef}
+        onClick={(e) => {
+          const { blocked, note } = checkEndTap(e.detail);
+          if (blocked) return callStopNote("composer-end-ignored", { blocked, ...note });
+          setMenuOpen(false);
+          callStopNote("composer-end", note);
+          callComposerKeepOnHangUp();
+          controls.toggleCall();
+        }}
         disabled={!inCall}
         aria-label="End call"
         title="Hang up"

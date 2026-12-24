@@ -69,7 +69,8 @@ export function applyStartingLifecycle(
  * Which markers render as in-flight. A dispatching send is being handed to
  * the bot now. A queued one counts only while nothing else owns the bot and
  * no system hold keeps it, so a send queued behind a running turn keeps its
- * Queued label without typing dots.
+ * Queued label without typing dots. Only the first one is next: the rest wait
+ * for its turn (TASK-4004).
  */
 export function startingQueuedMessageIds(
   starting: Record<string, StartingTurn>,
@@ -78,11 +79,13 @@ export function startingQueuedMessageIds(
 ): Set<string> {
   const ids = new Set<string>();
   if (!opts.isAgentBot) return ids;
+  let next: string | null = null;
   for (const [messageId, entry] of Object.entries(starting)) {
     if (entry.botId !== botId) continue;
     if (entry.phase === "dispatching") { ids.add(messageId); continue; }
     if (opts.botBusy || entry.waitReason?.kind === "system_hold") continue;
-    ids.add(messageId);
+    next ??= messageId;
   }
+  if (next && ids.size === 0) ids.add(next);
   return ids;
 }

@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback } from "react";
-import type { ToolResultBodyProps } from "./registry";
+import type { ToolResultBodyProps } from "./bodyProps";
 import { BAD, BotSlug, GOOD, LABEL, ParsedResultBody, PILL, TaskIdentity, TaskResultFallback, TEXT, WAIT, When } from "./ResultBodyParts";
 import { ResultPage } from "./ResultPage";
 import { humanize, mcpTool, plural } from "./parse";

@@ -7,6 +7,7 @@ import { useLongPress } from "@/app/(app)/longPress";
 import type { ComposerSubmitMode } from "./stream/steerCaps";
 import { useComposerSubmitPending } from "./stream/useComposerSubmitPending";
 import type { Message } from "./useChatStore";
+import { LANE_NAME, type ChatLane } from "./sideChat/lanes";
 
 /** TASK-3514: Send-menu choices; plain Send steers at the next step. */
 export type ComposerSendChoice = "after" | "now";
@@ -21,6 +22,12 @@ interface ComposerSubmitActionProps {
   submitMode: ComposerSubmitMode;
   submit: (choice?: ComposerSendChoice) => void;
   loadRecentHistory: (showLoading?: boolean) => Promise<void>;
+  /** TASK-3888: the chat Send writes to, while a side chat is open. */
+  lane?: ChatLane;
+  /** That chat's own submit lock; defaults to the bot's. */
+  submitKey?: string;
+  /** Why Send is off for this chat right now. */
+  blocked?: string | null;
 }
 
 // TASK-3130: the row's only filled button, a purple rounded rectangle; desktop adds the word.
@@ -44,15 +51,20 @@ export default function ComposerSubmitAction({
   submitMode,
   submit,
   loadRecentHistory,
+  lane,
+  submitKey = selectedBot,
+  blocked = null,
 }: ComposerSubmitActionProps): React.ReactElement | null {
   // Images stay in the composer while they upload; the button stays visible
   // but locked until that send has consumed them (handleSend owns the gate).
-  const submitPending = useComposerSubmitPending(selectedBot);
+  const submitPending = useComposerSubmitPending(submitKey);
+  const sendTo = lane && `Send to ${LANE_NAME[lane]}`;
+  const modeLabel = sendTo && submitMode === "send" ? { title: sendTo, aria: sendTo } : MODE_LABEL[submitMode];
   // TASK-3514: right-click (hold on touch) offers "Send after this turn" while steering.
   const [menuWanted, setMenuOpen] = useState(false);
   // Portaled via AnchoredPopover so the fixed app rail can't cover it on phones.
   const buttonRef = useRef<HTMLButtonElement>(null);
-  const canDefer = submitMode === "steer" && hasInput && !submitPending && !!selectedBot && !!selectedUser;
+  const canDefer = submitMode === "steer" && !blocked && hasInput && !submitPending && !!selectedBot && !!selectedUser;
   const openMenu = useCallback(() => { if (canDefer) setMenuOpen(true); }, [canDefer]);
   const hold = useLongPress(openMenu);
   const menuOpen = menuWanted && canDefer;
@@ -97,8 +109,8 @@ export default function ComposerSubmitAction({
         type="button"
         disabled
         data-composer-submit-slot
-        aria-label={MODE_LABEL[submitMode].aria}
-        title="Type a message to send"
+        aria-label={modeLabel.aria}
+        title={blocked ?? "Type a message to send"}
         className={`${SEND_SHAPE} bg-[#37336a] text-white/45 cursor-not-allowed`}
       >
         <Send aria-hidden="true" className="h-4 w-4" />
@@ -113,7 +125,7 @@ export default function ComposerSubmitAction({
     ? "Select a bot first"
     : !selectedUser
       ? "Waiting for user auth"
-      : MODE_LABEL[submitMode].title;
+      : blocked ?? modeLabel.title;
 
   return (
     <>
@@ -169,13 +181,13 @@ export default function ComposerSubmitAction({
       onTouchEnd={(event) => {
         event.preventDefault();
         if (hold.consumeClick()) return;
-        if (!submitPending) submit();
+        if (!submitPending && !blocked) submit();
       }}
       onClick={() => { if (!hold.consumeClick()) submit(); }}
-      disabled={submitPending || !hasInput || !selectedBot || !selectedUser}
+      disabled={submitPending || !!blocked || !hasInput || !selectedBot || !selectedUser}
       aria-busy={submitPending}
       title={title}
-      aria-label={submitPending ? "Sending message" : MODE_LABEL[submitMode].aria}
+      aria-label={submitPending ? "Sending message" : modeLabel.aria}
       className={`${SEND_SHAPE} text-white disabled:opacity-30 disabled:cursor-not-allowed hover:opacity-90 ${submitPending ? "disabled:cursor-wait" : ""} ${
         submitMode === "steer"
           ? "bg-gradient-to-br from-amber-500 to-orange-500"

@@ -1,10 +1,13 @@
 /**
  * Release update discovery for an installed BawtHub (TASK-2532).
  *
- * The server reads the official release feed at startup and every few hours
- * (browsers never poll), compares the newest eligible release for the
- * install's channel with the version baked into this frontend image, and puts
- * one bell entry per newer version in each default recipient's notifications.
+ * The server asks the official release feed for new versions at most once a day
+ * (browsers never poll), and not at all on its own when the owner turns the
+ * automatic check off (TASK-3945). What the feed said is stored in the DB, so
+ * restarts, page visits and channel changes reuse it instead of asking again.
+ * The newest eligible release for the install's channel is compared with the
+ * version baked into this frontend image, and one bell entry per newer version
+ * goes in each default recipient's notifications.
  * The dedupe key is the bell's own unique (recipient, turnId), so restarts and
  * repeated checks never add a second entry. Nothing is ever installed from
  * here: Settings → Updates shows the supported update command.
@@ -15,16 +18,20 @@ import { defaultNotificationRecipients } from "../notificationRecipients";
 import { publishNotificationRows } from "../notificationEvents";
 import { resolveLlmUrl } from "../llmUrl";
 import {
-  RELEASE_FEED_URL, isUpdateChannel, selectUpdate, updateNotificationTurnId,
-  type FeedRelease, type UpdateChannel, type UpdateStatus,
+  RELEASE_FEED_URL, compareUpdate, isUpdateChannel, newestPerChannel, updateNotificationTurnId,
+  type FeedRelease, type NewestReleases, type UpdateChannel, type UpdateStatus,
 } from "./releaseFeed";
 
 export const UPDATE_SETTINGS_ENTITY = "_global";
 export const UPDATE_CHANNEL_KEY = "updates.channel";
+export const UPDATE_AUTO_CHECK_KEY = "updates.autoCheck";
+export const UPDATE_LAST_CHECK_KEY = "updates.lastCheck";
 export const UPDATES_PATH = "/settings/updates";
 export const UPDATE_BOT_ID = "updates";
 
-const CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
+export const CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000;
+/** How soon to look again when the DB couldn't be read (no feed request was made). */
+const DB_RETRY_MS = 60 * 60 * 1000;
 const FIRST_CHECK_DELAY_MS = 30 * 1000;
 const FEED_TIMEOUT_MS = 15 * 1000;
 const MAX_FEED_BYTES = 2 * 1024 * 1024;
@@ -34,7 +41,10 @@ export type UpdateCheck = {
   installed: string | null;
   status: UpdateStatus;
   latest: FeedRelease | null;
-  checkedAt: string;
+  /** When the feed was last asked; null when it never was. */
+  checkedAt: string | null;
+  /** The server asks the feed by itself once a day. */
+  autoCheck: boolean;
   /**
    * Why the feed was unavailable, in plain words; null otherwise. Not named
    * `error`: the client treats a response `error` field as a failed request.
@@ -42,10 +52,24 @@ export type UpdateCheck = {
   feedError: string | null;
 };
 
+/** The last feed read, shared by every process on this database. */
+export type StoredCheck = {
+  /** When the feed was asked. Saved before asking, so a crash or restart can't ask twice. */
+  checkedAt: string;
+  /** The newest release per channel; null when the feed couldn't be read. */
+  newest: NewestReleases | null;
+  feedError: string | null;
+};
+
 export type DiscoveryDeps = {
   fetch: typeof fetch;
   installedVersion: () => string | null;
   readChannel: () => Promise<UpdateChannel>;
+  readAutoCheck: () => Promise<boolean>;
+  readStored: () => Promise<StoredCheck | null>;
+  writeStored: (check: StoredCheck) => Promise<void>;
+  /** Save `next` only if the stored check is still `previous`; false when another process got there first. */
+  claim: (previous: StoredCheck | null, next: StoredCheck) => Promise<boolean>;
   recipients: () => Promise<string[]>;
   notify: (entityId: string, release: FeedRelease, channel: UpdateChannel) => Promise<void>;
   /** Tell connected clients (Settings › Updates and the bell) to refetch. */
@@ -53,19 +77,65 @@ export type DiscoveryDeps = {
   now: () => Date;
 };
 
-export async function readUpdateChannel(): Promise<UpdateChannel> {
-  const row = await prisma.userPreference.findUnique({
-    where: { entityId_key: { entityId: UPDATE_SETTINGS_ENTITY, key: UPDATE_CHANNEL_KEY } },
+const settingWhere = (key: string) => ({ entityId_key: { entityId: UPDATE_SETTINGS_ENTITY, key } });
+
+async function readSetting(key: string): Promise<string | null> {
+  return (await prisma.userPreference.findUnique({ where: settingWhere(key) }))?.value ?? null;
+}
+
+async function writeSetting(key: string, value: string): Promise<void> {
+  await prisma.userPreference.upsert({
+    where: settingWhere(key),
+    create: { entityId: UPDATE_SETTINGS_ENTITY, key, value },
+    update: { value },
   });
-  return isUpdateChannel(row?.value) ? row.value : "stable";
+}
+
+export async function readUpdateChannel(): Promise<UpdateChannel> {
+  const value = await readSetting(UPDATE_CHANNEL_KEY);
+  return isUpdateChannel(value) ? value : "stable";
 }
 
 export async function writeUpdateChannel(channel: UpdateChannel): Promise<void> {
-  await prisma.userPreference.upsert({
-    where: { entityId_key: { entityId: UPDATE_SETTINGS_ENTITY, key: UPDATE_CHANNEL_KEY } },
-    create: { entityId: UPDATE_SETTINGS_ENTITY, key: UPDATE_CHANNEL_KEY, value: channel },
-    update: { value: channel },
+  await writeSetting(UPDATE_CHANNEL_KEY, channel);
+}
+
+/** On unless the owner turned it off. */
+export async function readAutoCheck(): Promise<boolean> {
+  return (await readSetting(UPDATE_AUTO_CHECK_KEY)) !== "off";
+}
+
+export async function writeAutoCheck(on: boolean): Promise<void> {
+  await writeSetting(UPDATE_AUTO_CHECK_KEY, on ? "on" : "off");
+}
+
+export function parseStoredCheck(value: string | null): StoredCheck | null {
+  if (!value) return null;
+  try {
+    const stored = JSON.parse(value) as StoredCheck | null;
+    return stored && Number.isFinite(Date.parse(stored.checkedAt)) ? stored : null;
+  } catch {
+    return null;
+  }
+}
+
+async function claimCheck(previous: StoredCheck | null, next: StoredCheck): Promise<boolean> {
+  const value = JSON.stringify(next);
+  if (previous) {
+    const { count } = await prisma.userPreference.updateMany({
+      where: { entityId: UPDATE_SETTINGS_ENTITY, key: UPDATE_LAST_CHECK_KEY, value: JSON.stringify(previous) },
+      data: { value },
+    });
+    return count === 1;
+  }
+  // No usable record: a missing row is created once; an unreadable one is replaced.
+  const { count } = await prisma.userPreference.createMany({
+    data: [{ entityId: UPDATE_SETTINGS_ENTITY, key: UPDATE_LAST_CHECK_KEY, value }], skipDuplicates: true,
   });
+  if (count === 1) return true;
+  if (parseStoredCheck(await readSetting(UPDATE_LAST_CHECK_KEY))) return false;
+  await writeSetting(UPDATE_LAST_CHECK_KEY, value);
+  return true;
 }
 
 async function notifyRecipient(entityId: string, release: FeedRelease, channel: UpdateChannel): Promise<void> {
@@ -88,6 +158,10 @@ export const defaultDiscoveryDeps: DiscoveryDeps = {
   fetch: (...args) => fetch(...args),
   installedVersion: () => releaseInfo()?.version ?? null,
   readChannel: readUpdateChannel,
+  readAutoCheck,
+  readStored: async () => parseStoredCheck(await readSetting(UPDATE_LAST_CHECK_KEY)),
+  writeStored: (check) => writeSetting(UPDATE_LAST_CHECK_KEY, JSON.stringify(check)),
+  claim: claimCheck,
   recipients: () => defaultNotificationRecipients(),
   notify: notifyRecipient,
   announce: announceToClients,
@@ -112,7 +186,7 @@ export async function announceToClients(): Promise<void> {
 
 /** What a client shows; a change in any of it is worth announcing. */
 function shownKey(c: UpdateCheck): string {
-  return [c.channel, c.installed, c.status, c.latest?.version ?? "", c.feedError ?? ""].join("|");
+  return [c.channel, c.installed, c.status, c.latest?.version ?? "", c.feedError ?? "", c.autoCheck].join("|");
 }
 
 async function readFeed(deps: DiscoveryDeps): Promise<{ releases: unknown[] | null; error: string | null }> {
@@ -138,46 +212,31 @@ async function readFeed(deps: DiscoveryDeps): Promise<{ releases: unknown[] | nu
   }
 }
 
-let last: UpdateCheck | null = null;
+let lastShown: string | null = null;
 let running: Promise<UpdateCheck> | null = null;
 
-/** The latest check result, if any has run in this process. */
-export function lastUpdateCheck(): UpdateCheck | null {
-  return last;
-}
-
-/**
- * Run one check and notify about a newer version. Joins a check already in
- * flight, unless `fresh` (after a channel change): then it runs after it.
- */
-export function checkForUpdates(
-  deps: DiscoveryDeps = defaultDiscoveryDeps, { fresh = false }: { fresh?: boolean } = {},
-): Promise<UpdateCheck> {
-  if (running && !fresh) return running;
-  const previous = running?.catch(() => null) ?? Promise.resolve(null);
-  const next: Promise<UpdateCheck> = previous.then(() => runCheck(deps)).finally(() => {
-    if (running === next) running = null;
-  });
-  running = next;
-  return next;
-}
-
-async function runCheck(deps: DiscoveryDeps): Promise<UpdateCheck> {
-  const channel = await deps.readChannel().catch(() => "stable" as const);
+/** What the stored check means for this install now. Never asks the feed. */
+export async function currentUpdateCheck(deps: DiscoveryDeps = defaultDiscoveryDeps): Promise<UpdateCheck> {
+  const [stored, channel, autoCheck] = await Promise.all([deps.readStored(), deps.readChannel(), deps.readAutoCheck()]);
   const installed = deps.installedVersion();
-  const feed = await readFeed(deps);
-  const selection = selectUpdate(feed.releases, installed, channel);
-  const check: UpdateCheck = {
-    channel, installed, status: selection.status, latest: selection.latest,
-    checkedAt: deps.now().toISOString(), feedError: feed.error,
-  };
-  const changed = !last || shownKey(last) !== shownKey(check);
-  last = check;
+  if (!stored) {
+    return { channel, installed, autoCheck, status: "not_checked", latest: null, checkedAt: null, feedError: null };
+  }
+  const { status, latest } = compareUpdate(stored.newest, installed, channel);
+  return { channel, installed, autoCheck, status, latest, checkedAt: stored.checkedAt, feedError: stored.feedError };
+}
+
+/** Put a newer version in the bell and tell open windows when the result moved. */
+export async function applyUpdateCheck(deps: DiscoveryDeps = defaultDiscoveryDeps): Promise<UpdateCheck> {
+  const check = await currentUpdateCheck(deps);
+  const key = shownKey(check);
+  const changed = lastShown !== key;
+  lastShown = key;
   if (check.status === "update_available" && check.latest) {
     try {
-      for (const entityId of await deps.recipients()) await deps.notify(entityId, check.latest, channel);
+      for (const entityId of await deps.recipients()) await deps.notify(entityId, check.latest, check.channel);
     } catch (err) {
-      // The next check retries; the entry is keyed, so a retry adds nothing twice.
+      // The entry is keyed, so the next check or restart retries without repeats.
       console.error("[updates] could not record the update notification:", err instanceof Error ? err.name : "unknown");
     }
   }
@@ -185,22 +244,73 @@ async function runCheck(deps: DiscoveryDeps): Promise<UpdateCheck> {
   return check;
 }
 
-/** Start the startup + every-few-hours check. Returns a stop function. */
-export function startUpdateDiscovery(deps: DiscoveryDeps = defaultDiscoveryDeps): () => void {
-  const run = () => {
-    checkForUpdates(deps).then((c) => {
-      console.log(`[updates] ${c.status} (installed ${c.installed ?? "unknown"}, latest ${c.latest?.version ?? "none"}, ${c.channel})`);
-    }).catch((err) => console.error("[updates] check failed:", err instanceof Error ? err.name : "unknown"));
-  };
-  const first = setTimeout(run, FIRST_CHECK_DELAY_MS);
-  const every = setInterval(run, CHECK_INTERVAL_MS);
-  first.unref?.();
-  every.unref?.();
-  return () => { clearTimeout(first); clearInterval(every); };
+async function askFeed(deps: DiscoveryDeps, checkedAt: string): Promise<UpdateCheck> {
+  const feed = await readFeed(deps);
+  await deps.writeStored({
+    checkedAt, newest: feed.releases ? newestPerChannel(feed.releases) : null, feedError: feed.error,
+  });
+  return applyUpdateCheck(deps);
 }
 
-/** For tests: forget the cached result. */
+/** Ask the feed now because the owner pressed a button. Joins a check already in flight. */
+export function checkForUpdates(deps: DiscoveryDeps = defaultDiscoveryDeps): Promise<UpdateCheck> {
+  running ??= askFeed(deps, deps.now().toISOString()).finally(() => { running = null; });
+  return running;
+}
+
+/**
+ * The automatic check. Asks the feed only when it is turned on and nothing
+ * asked in the last day; otherwise it just applies the stored result. Returns
+ * how long to wait before looking again.
+ */
+export async function runScheduledCheck(deps: DiscoveryDeps = defaultDiscoveryDeps): Promise<number> {
+  if (!await deps.readAutoCheck()) return CHECK_INTERVAL_MS;
+  const stored = await deps.readStored();
+  const now = deps.now();
+  const age = stored ? now.getTime() - Date.parse(stored.checkedAt) : Infinity;
+  // A time in the future means the clock was wrong when it was saved: ask again.
+  const due = age >= CHECK_INTERVAL_MS || age < 0;
+  const next: StoredCheck = {
+    checkedAt: now.toISOString(), newest: stored?.newest ?? null, feedError: stored ? stored.feedError : "The last check didn't finish.",
+  };
+  if (due && await deps.claim(stored, next)) {
+    const c = await askFeed(deps, next.checkedAt);
+    console.log(`[updates] ${c.status} (installed ${c.installed ?? "unknown"}, latest ${c.latest?.version ?? "none"}, ${c.channel})`);
+    return CHECK_INTERVAL_MS;
+  }
+  await applyUpdateCheck(deps);
+  return due ? CHECK_INTERVAL_MS : CHECK_INTERVAL_MS - age;
+}
+
+let reschedule: (() => void) | null = null;
+
+/** Look again now, e.g. after the owner turned the automatic check on. */
+export function rescheduleUpdateCheck(): void {
+  reschedule?.();
+}
+
+/** Start the daily check. Returns a stop function. */
+export function startUpdateDiscovery(deps: DiscoveryDeps = defaultDiscoveryDeps): () => void {
+  let timer: ReturnType<typeof setTimeout>;
+  let stopped = false;
+  const arm = (delay: number) => {
+    clearTimeout(timer);
+    if (stopped) return;
+    timer = setTimeout(() => {
+      runScheduledCheck(deps).catch((err) => {
+        console.error("[updates] check failed:", err instanceof Error ? err.name : "unknown");
+        return DB_RETRY_MS;
+      }).then(arm);
+    }, delay);
+    timer.unref?.();
+  };
+  arm(FIRST_CHECK_DELAY_MS);
+  reschedule = () => arm(0);
+  return () => { stopped = true; clearTimeout(timer); reschedule = null; };
+}
+
+/** For tests: forget what clients were last told. */
 export function resetUpdateDiscoveryForTests(): void {
-  last = null;
+  lastShown = null;
   running = null;
 }

@@ -1,9 +1,9 @@
 "use client";
 
 import { useThree } from "@react-three/fiber";
-import { Environment } from "@react-three/drei";
 import { useEffect } from "react";
 import * as THREE from "three";
+import SafeEnvironment from "./avatar/SafeEnvironment";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -70,19 +70,6 @@ export const DEFAULT_SCENE_SETTINGS: SceneSettings = {
   rimLightColor: "#7fe8ff",
   rimLightDistance: 8,
 };
-
-export const ENVIRONMENT_PRESETS = [
-  "apartment",
-  "city",
-  "dawn",
-  "forest",
-  "lobby",
-  "night",
-  "park",
-  "studio",
-  "sunset",
-  "warehouse",
-] as const;
 
 // ─── FOV controller (must be inside Canvas) ──────────────────────────────────
 
@@ -152,7 +139,7 @@ export default function SceneLighting({ settings }: { settings: SceneSettings })
         color={s.rimLightColor}
         distance={s.rimLightDistance}
       />
-      <Environment preset={s.environmentPreset as "city"} />
+      <SafeEnvironment preset={s.environmentPreset} />
     </>
   );
 }

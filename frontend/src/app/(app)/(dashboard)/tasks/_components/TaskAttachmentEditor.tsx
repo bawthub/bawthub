@@ -51,7 +51,7 @@ export default function TaskAttachmentEditor({ url, label, onEdit, onClose }: {
   return (
     <EditorDialog
       label={confirmRemove ? "Remove attachment" : "Edit attachment"}
-      size="form"
+      size="compact"
       zClassName="z-[1100]"
       onClose={onClose}
       closeDisabled={saving}

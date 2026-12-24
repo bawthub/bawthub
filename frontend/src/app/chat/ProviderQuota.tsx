@@ -8,7 +8,7 @@ import { canSetManualBalance, providerReportedTotal, useUsage, type ProviderUsag
 import type { QuotaSnapshot } from "./messageTypes";
 import { bannerQuotas, quotaWindowWord, formatUsd, uncountedTurnsNote, usageAccessPath } from "./usage/providerQuota";
 import type { TurnProvider } from "./usage/turnProvider";
-import { STATS_GROUP_BUTTON, STATS_GROUP_OPEN, STATS_PROVIDER_NAME_INLINE, STATS_PROVIDER_ROUTE, STATS_PROVIDER_ROW, STATS_WIDE_INLINE, compactStatsRoute } from "./turnStatsLayout";
+import { STATS_GROUP_BUTTON, STATS_GROUP_OPEN, STATS_CONTEXT_PCT_INLINE, STATS_PROVIDER_NAME_INLINE, STATS_PROVIDER_ROUTE, STATS_PROVIDER_ROW, STATS_WIDE_INLINE, STATS_NARROW_CHROME, STATS_PROVIDER_GAP, compactStatsRoute, statsShowFrom, statsTextWidth } from "./turnStatsLayout";
 
 type ProviderQuotaProps = {
   model: string | null;
@@ -23,7 +23,22 @@ type ProviderQuotaProps = {
   /** The turn's triggering user message, to tell a turn that finished in this
    * window from one loaded with the page. */
   userMessageId?: string;
+  /** Width the time and tokens (then also the date) take on a narrow line, and the reader's text scale (TASK-3614). */
+  tokensRoom?: number;
+  metricsRoom?: number;
+  textScale?: number;
 };
+
+/** Which quota windows and whether the model fit on a narrow line: the fuller window stays longest, the model goes first. */
+function narrowFit(quotas: UsageLimit[], quotaText: string | null, model: string | null, tokensRoom: number, metricsRoom: number, textScale: number) {
+  const words = quotas.map((q) => `${quotaWindowWord(q.window)}${Math.round(q.used_pct!)}%`);
+  const main = quotas.reduce((best, q, i) => (q.used_pct! > quotas[best].used_pct! ? i : best), 0);
+  const gap = (text: string) => (text ? statsTextWidth(text) + STATS_PROVIDER_GAP : 0);
+  const from = (room: number) => statsShowFrom(room * textScale + STATS_NARROW_CHROME);
+  const at = (room: number) => from(metricsRoom + room);
+  const all = quotaText != null ? gap(quotaText) : gap(words.join(" · "));
+  return { week: from(tokensRoom + gap(words[main] ?? "")), quota: quotas.map((_, i) => (i === main ? "" : at(all))), model: at(all + gap(model ?? "")) };
+}
 
 /**
  * Right-hand banner group. The newest turn reads live account quota; an older
@@ -36,12 +51,17 @@ export function ProviderQuota({ live = true, snapshot = null, ...props }: Provid
   return live ? <LiveProviderQuota {...props} /> : <StoredProviderQuota {...props} snapshot={snapshot} />;
 }
 
+/** "week ", or "wk " where a narrow line needs the room for the token count. */
+function WindowWord({ window, full }: { window: string | null | undefined; full: string }) {
+  return window === "7d" ? <>w<span className={full}>ee</span>k </> : <>{quotaWindowWord(window)}</>;
+}
+
 function snapshotTime(fetchedAt: number): string {
   return new Date(fetchedAt * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 }
 
 /** An older turn: its stored quota reading labeled with its time, or no quota. */
-function StoredProviderQuota({ modelLabel, provider, snapshot }: ProviderQuotaProps & { snapshot: QuotaSnapshot | null }) {
+function StoredProviderQuota({ modelLabel, provider, snapshot, tokensRoom = 0, metricsRoom = 0, textScale = 1 }: ProviderQuotaProps & { snapshot: QuotaSnapshot | null }) {
   const name = provider ? `${provider.name} · ${provider.route}` : snapshot?.display_name?.split(" · ")[0];
   if (!name && !modelLabel) return null;
   const asUsage = snapshot ? { ...snapshot, available: true } as unknown as ProviderUsage : null;
@@ -57,6 +77,8 @@ function StoredProviderQuota({ modelLabel, provider, snapshot }: ProviderQuotaPr
     : quotas.length
       ? `Account quota at ${at} · ${quotas.map((q) => `${q.label}: ${pctText(q)} used`).join(" · ")}${caveat}`
       : null;
+  const shortModel = modelLabel?.replace(/^claude-/, "") ?? null;
+  const fit = narrowFit(quotas, balance ? `API ${formatUsd(balance.remaining_usd)}` : null, shortModel, tokensRoom, metricsRoom, textScale);
   return (
     <span data-provider-quota data-quota-stored className={`${STATS_GROUP_BUTTON} gap-x-1.5 ${STATS_PROVIDER_ROW}`}>
       {name && (
@@ -66,17 +88,17 @@ function StoredProviderQuota({ modelLabel, provider, snapshot }: ProviderQuotaPr
             : <span className={STATS_WIDE_INLINE}>{name}</span>}
         </span>
       )}
-      {name && modelLabel && <span aria-hidden="true" className="shrink-0 text-white/35" data-stats-separator>·</span>}
+      {name && modelLabel && <span aria-hidden="true" className={`shrink-0 text-white/35 ${fit.model}`} data-stats-separator>·</span>}
       {modelLabel && (
-        <span className="min-w-8 shrink-[999] truncate" title={modelLabel}>{modelLabel.replace(/^claude-/, "")}</span>
+        <span className={`min-w-8 shrink-[999] truncate ${fit.model}`} title={modelLabel}>{shortModel}</span>
       )}
       {title && (name || modelLabel) && <span aria-hidden="true" className="shrink-0 text-white/35" data-stats-separator>·</span>}
       {title && (
         <span className="shrink-0 whitespace-nowrap text-white/65" title={title} aria-label={title}>
           {balance ? <>API {formatUsd(balance.remaining_usd)}</> : quotas.map((q, i) => (
             <React.Fragment key={q.id}>
-              {i > 0 && <span className="text-white/35"> · </span>}
-              {quotaWindowWord(q.window)}{pctText(q)}
+              {i > 0 && <span className={`text-white/35 ${fit.quota.find(Boolean) ?? ""}`}> · </span>}
+              <span className={fit.quota[i]}><WindowWord window={q.window} full={fit.week} />{pctText(q)}</span>
             </React.Fragment>
           ))}
         </span>
@@ -97,7 +119,7 @@ export function turnCompletedInWindow(
     messageId === userMessageId && !!s.turnCompletions[`${botId}:${turnId}`]);
 }
 
-function LiveProviderQuota({ model, modelLabel, selectedBot, provider, boundsRef, running = false, userMessageId }: ProviderQuotaProps) {
+function LiveProviderQuota({ model, modelLabel, selectedBot, provider, boundsRef, running = false, userMessageId, tokensRoom = 0, metricsRoom = 0, textScale = 1 }: ProviderQuotaProps) {
   const accessPath = usageAccessPath(model, provider?.key);
   const { inactive } = useInactiveUsageProviders();
   // TASK-3179: a finishing turn's footer mounts before turn_complete names
@@ -134,6 +156,11 @@ function LiveProviderQuota({ model, modelLabel, selectedBot, provider, boundsRef
     : quotas.length
       ? `Current account quota · ${quotas.map((q) => `${q.label}: ${pctText(q)} used`).join(" · ")}${stale ? " (cached; refresh in details)" : ""}`
       : "Current account usage unavailable";
+  const shortModel = modelLabel?.replace(/^claude-/, "") ?? null;
+  const quotaText = apiNeedsUpdate ? "API balance needs update"
+    : isApiBalance ? balance ? `API ${uncounted ? "≈ " : ""}${formatUsd(balance.remaining_usd)}` : "API: set balance"
+      : quotas.length || hidden ? null : loading ? "Usage …" : "Usage unavailable";
+  const fit = narrowFit(quotas, quotaText, shortModel, tokensRoom, metricsRoom, textScale);
   return (
     <>
     <button
@@ -154,9 +181,9 @@ function LiveProviderQuota({ model, modelLabel, selectedBot, provider, boundsRef
             : <span className={STATS_WIDE_INLINE}>{name}</span>}
         </span>
       )}
-      {name && modelLabel && <span aria-hidden="true" className="shrink-0 text-white/35" data-stats-separator>·</span>}
+      {name && modelLabel && <span aria-hidden="true" className={`shrink-0 text-white/35 ${fit.model}`} data-stats-separator>·</span>}
       {modelLabel && (
-        <span className="min-w-8 shrink-[999] truncate" title={modelLabel}>{modelLabel.replace(/^claude-/, "")}</span>
+        <span className={`min-w-8 shrink-[999] truncate ${fit.model}`} title={modelLabel}>{shortModel}</span>
       )}
       {!hidden && (name || modelLabel) && (isApiBalance || quotas.length > 0 || loading || error || (data && data.status !== "not_implemented" && data.status !== "ok")) && <span aria-hidden="true" className="shrink-0 text-white/35" data-stats-separator>·</span>}
       {!hidden && (isApiBalance || quotas.length > 0 || loading || error || (data && data.status !== "not_implemented" && data.status !== "ok")) && (
@@ -164,13 +191,13 @@ function LiveProviderQuota({ model, modelLabel, selectedBot, provider, boundsRef
           {apiNeedsUpdate ? "API balance needs update" : isApiBalance ? balance ? <>
             <span>API </span>
             <span className={balance.remaining_usd <= 0 ? "text-red-300" : lowBalance ? "text-amber-300" : "text-emerald-300"}>{uncounted ? "≈ " : ""}{formatUsd(balance.remaining_usd)}</span>
-            <span> left</span>
+            <span className={STATS_CONTEXT_PCT_INLINE}> left</span>
           </> : needsAnchor ? "API: set balance" : "API: unavailable" : quotas.length ? <>
             {quotas.map((q, i) => (
               <React.Fragment key={q.id}>
-                {i > 0 && <span className="text-white/35"> · </span>}
-                <span className={stale || q.used_pct! >= 65 ? "text-amber-300/90" : undefined}>
-                  {quotaWindowWord(q.window)}{pctText(q)}
+                {i > 0 && <span className={`text-white/35 ${fit.quota.find(Boolean) ?? ""}`}> · </span>}
+                <span className={`${fit.quota[i]} ${stale || q.used_pct! >= 65 ? "text-amber-300/90" : ""}`}>
+                  <WindowWord window={q.window} full={fit.week} />{pctText(q)}
                 </span>
               </React.Fragment>
             ))}

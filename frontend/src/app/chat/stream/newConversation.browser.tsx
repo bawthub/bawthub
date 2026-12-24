@@ -29,7 +29,7 @@ export async function runNewConversationBrowserTests() {
   let api: { sender: Sender; path: string; go: (path: string | number) => void };
   let finishStream: (() => void) | undefined;
   const chatStream: UseSendMessageArgs["chatStream"] = {
-    streams: {}, activeStream: null, hydratedStreamingBotIds: new Set(),
+    streams: {}, activeStream: null,
     getStreamsForBot: () => [], cancelStream: () => {}, clearStream: () => {},
     startStream: (request) => {
       requests.push(request);
@@ -50,6 +50,7 @@ export async function runNewConversationBrowserTests() {
       selectedBot, selectedUser: user, sessionId: pinned ? null : thread,
       isAgentBot: true, injectUserPrefix: false, ttsMode: false, isTouchDevice: true,
       imageAttach, chatStream, setInputValue: () => {}, setIsLoading: () => {},
+      side: { sessionId: null, imageAttach, setInputValue: () => {} },
     });
     useLayoutEffect(() => {
       api = { sender, path: location.pathname + location.search,

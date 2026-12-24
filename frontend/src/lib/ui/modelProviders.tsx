@@ -82,6 +82,14 @@ export function isOllamaAccess(access: { key?: string | null; engine_kind?: stri
   return access.engine_kind === "ollama" || access.key === OLLAMA_CHAT_ACCESS || access.key === OLLAMA_AGENT_ACCESS;
 }
 
+/** A llama.cpp server the user runs, connected by address. */
+export const LLAMA_SERVER_ACCESS = "llama-server";
+
+/** Models on the user's own hardware: a local engine, Ollama or a llama.cpp server. */
+export function isLocalAccess(access: { key?: string | null; engine_kind?: string | null }): boolean {
+  return Boolean(access.engine_kind) || isOllamaAccess(access) || access.key === LLAMA_SERVER_ACCESS;
+}
+
 /** The same connection, counting one Ollama server's two routes as one. */
 export function isSameConnection(a: string | null | undefined, b: string | null | undefined): boolean {
   return a === b || (isOllamaAccess({ key: a }) && isOllamaAccess({ key: b }));
@@ -93,6 +101,7 @@ const NAMED_ACCESS_PATHS: Record<string, string> = {
   "openai-oauth": "Codex subscription",
   [OLLAMA_CHAT_ACCESS]: "Ollama",
   [OLLAMA_AGENT_ACCESS]: "Ollama",
+  [LLAMA_SERVER_ACCESS]: "llama.cpp server",
 };
 
 export function namedAccessPathLabel(key: string | null | undefined): string | null {

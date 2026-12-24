@@ -90,3 +90,15 @@ export function isUserLeavingBottom(
   if (!hasIntent) return false;
   return isUserPositionChange(previous, next, false, programmatic, 0, true);
 }
+
+/** The browser scrolled a following pane itself: Find on Page, or focus landing
+ * on something far up. These send no wheel, key or touch (TASK-3903). Find
+ * centres its match, so the jump is at least about half the pane; the layout
+ * slips that must stay pinned (TASK-2831, a status strip coming back) are a row
+ * or two. Content that changed size is never a jump. */
+export function isBrowserJumpUp(previous: ChatScrollGeometry | null, next: ChatScrollGeometry, programmatic: boolean): boolean {
+  return !!previous && !programmatic
+    && Math.abs(previous.scrollHeight - next.scrollHeight) <= 1
+    && Math.abs(previous.clientHeight - next.clientHeight) <= 1
+    && previous.scrollTop - next.scrollTop >= next.clientHeight / 3;
+}

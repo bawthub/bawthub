@@ -16,12 +16,17 @@ export interface SizeTrial {
   bytes: number | null;
   /** Ollama itself reports part of the model outside the GPU. */
   spilled: boolean;
+  /** None of the model is on a GPU. null = Ollama's answer doesn't say. */
+  cpu?: boolean | null;
   /** Tokens per second. */
   speed: number | null;
 }
 
-/** "slow" = too big for the GPU, so part of it runs from regular memory. "none" = it doesn't load. */
-export type SizeFit = "gpu" | "slow" | "none";
+/**
+ * "slow" = too big for the GPU, so part of it runs from regular memory. "none" = it doesn't load.
+ * "cpu" = it loads, but the server runs it without a GPU (TASK-3851).
+ */
+export type SizeFit = "gpu" | "slow" | "none" | "cpu";
 
 export interface SizeOption {
   tokens: number;
@@ -32,8 +37,10 @@ export interface SizeOption {
 
 export interface SizeCheck {
   options: SizeOption[];
-  /** The largest size that fits on the GPU, or null when none does. */
+  /** The largest size that fits on the GPU, the smallest offered without a GPU, or null when nothing fits. */
   recommended: number | null;
+  /** False when Ollama didn't say where the model runs, so no GPU verdict may be shown. */
+  gpuKnown: boolean;
 }
 
 export function sizeLabel(tokens: number): string {
@@ -55,6 +62,7 @@ export function withSize(options: SizeOption[], tokens: number | null): SizeOpti
 /**
  * Find the largest size that fits: the smallest size sets the normal speed, then
  * the rest are tried from the top until one keeps up. Loads as few as possible.
+ * Without a GPU no size is "too big for the GPU" and each load is slow, so one load is enough.
  */
 export async function checkSizes(maximum: number, attempt: (tokens: number) => Promise<SizeTrial>): Promise<SizeCheck> {
   const choices = sizeChoices(maximum);
@@ -67,9 +75,20 @@ export async function checkSizes(maximum: number, attempt: (tokens: number) => P
   trials.set(base, first);
   const fitOf = (trial: SizeTrial): SizeFit => {
     if (!trial.loaded) return "none";
+    if (trial.cpu) return "cpu";
     const slowed = trial.speed !== null && first.speed !== null && trial.speed < first.speed * SLOWDOWN;
     return trial.spilled || slowed ? "slow" : "gpu";
   };
+
+  if (fitOf(first) === "cpu") {
+    const smallest = Math.min(base, SMALLER);
+    return {
+      options: [...new Set([smallest, ...choices])].map((tokens): SizeOption => (
+        { tokens, fit: tokens <= base ? "cpu" : null, bytes: tokens === base ? first.bytes : null })),
+      recommended: smallest,
+      gpuKnown: true,
+    };
+  }
 
   let recommended: number | null = null;
   if (fitOf(first) === "gpu") {
@@ -83,7 +102,7 @@ export async function checkSizes(maximum: number, attempt: (tokens: number) => P
     const trial = await attempt(SMALLER);
     trials.set(SMALLER, trial);
     choices.unshift(SMALLER);
-    if (fitOf(trial) === "gpu") recommended = SMALLER;
+    if (fitOf(trial) === "gpu" || fitOf(trial) === "cpu") recommended = SMALLER;
   }
 
   const largest = recommended === null ? null : trials.get(recommended)!;
@@ -98,7 +117,7 @@ export async function checkSizes(maximum: number, attempt: (tokens: number) => P
       : null;
     return { tokens, fit: "gpu", bytes };
   });
-  return { options, recommended };
+  return { options, recommended, gpuKnown: ![...trials.values()].some((trial) => trial.loaded && trial.cpu === null) };
 }
 
 async function post<T>(path: string, body: object, failure: string, signal?: AbortSignal): Promise<T> {

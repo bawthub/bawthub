@@ -23,6 +23,8 @@ import { emojiizeText, sanitizeMessageContent, hasPotentiallyWideMarkdown } from
 import { MessageAuthorHeader } from "./MessageAuthorHeader";
 import { GutterRow } from "./GutterRow";
 import { getBubbleShapeClass, bubbleStyle, typingStyle, type BotColorPalette } from "./botColors";
+import { InterruptedHere } from "./heard/InterruptedHere";
+import { sliceHeard, type HeardSegment } from "./heard/heardReply";
 import type { MessageAuthor } from "./messageAuthor";
 import ClaudeToolCallCard from "./ClaudeToolCallCard";
 import { GroupedToolCards } from "./GroupedToolCards";
@@ -154,6 +156,8 @@ export interface AssistantTurnProps {
   interrupts?: TurnInterrupt[];
   /** Renders one anchored interrupt with the transcript's canonical user bubble. */
   renderInterrupt?: (interrupt: TurnInterrupt) => React.ReactNode;
+  /** A spoken reply the user talked over: pieces that join into `content` (TASK-3893). */
+  heard?: { messageId: string; segments: HeardSegment[] };
   /** Compactions during this turn, each drawn where it happened. */
   compactions?: readonly CompactionMarker[];
 }
@@ -179,6 +183,7 @@ function AssistantTurnImpl({
   interrupts = [],
   renderInterrupt,
   compactions,
+  heard,
 }: AssistantTurnProps) {
   const bubbleSize = useChatBubbleSizeClasses();
   // One shared turn model powers full chat and compact timeline cards. This is
@@ -208,7 +213,8 @@ function AssistantTurnImpl({
   // in the reply) shows as the live block; as soon as answer text follows it,
   // it is the one-line "Thought" row it stays at commit (TASK-3013).
   const thoughtLane = (key: string, t: { text: string; streaming: boolean }, writing = false): React.ReactNode => (
-    <ReasoningLane key={key} reasoning={t.text} hasContent streaming={false} pane={{ turnStreaming: streaming, runStreaming: writing && t.streaming }} botId={botId} />
+    <ReasoningLane key={key} reasoning={t.text} hasContent streaming={false} pane={{ turnStreaming: streaming, runStreaming: writing && t.streaming }} botId={botId}
+      turnKey={scrollAlias ?? scrollKey} index={Number(key.slice("think-".length))} />
   );
 
   // Consecutive same-name tool calls pair into a compact 2-column grid
@@ -228,7 +234,7 @@ function AssistantTurnImpl({
   // A turn with no rendered text bubble keeps the bubble footer in its footer row.
   const placedBubbleFooter = lastTextIndex !== -1 && !blankLiveTurn;
   const fold = replyFold && placedBubbleFooter && content.trim() ? replyFold : null;
-  const renderItem = (item: TurnRenderItem, i: number): React.ReactNode => {
+  const renderItem = (item: TurnRenderItem, i: number, followed = false): React.ReactNode => {
     const isLast = i === renderItems.length - 1;
     if (item.kind === "text") {
       const text = emojiizeText(sanitizeMessageContent(item.text));
@@ -240,7 +246,15 @@ function AssistantTurnImpl({
             <div className={bubbleSize.assistantBody} data-scroll-anchor={scrollKey && `${scrollKey}:reply-preview`} data-scroll-anchor-alias={scrollAlias && `${scrollAlias}:reply-preview`}>
               <ReplyFoldPreview text={emojiizeText(sanitizeMessageContent(content))} expand={fold.toggle} />
             </div>
-          ) : <SegmentBody text={text} sizeClass={bubbleSize.assistantBody} scrollKey={scrollKey ? `${scrollKey}:text:${item.start}` : undefined} scrollAlias={scrollAlias ? `${scrollAlias}:text:${item.start}` : undefined} streaming={Boolean(streaming && isLast)} />}
+          ) : heard ? sliceHeard(heard.segments, item.start, item.text.length).map((piece, p) => (
+            // Unheard text sits on its own dark panel, so it reads on any bubble color.
+            <div key={p} data-unheard={piece.heard ? undefined : ""} className={piece.heard ? undefined : "my-1.5 rounded-lg bg-black/60 px-2.5 py-1.5"}>
+              {piece.cutHere && botId && <InterruptedHere botId={botId} messageId={heard.messageId} />}
+              <div className={piece.heard ? undefined : "opacity-90"}>
+                <SegmentBody text={emojiizeText(sanitizeMessageContent(piece.text))} sizeClass={bubbleSize.assistantBody} scrollKey={scrollKey ? `${scrollKey}:text:${item.start}:${p}` : undefined} />
+              </div>
+            </div>
+          )) : <SegmentBody text={text} sizeClass={bubbleSize.assistantBody} scrollKey={scrollKey ? `${scrollKey}:text:${item.start}` : undefined} scrollAlias={scrollAlias ? `${scrollAlias}:text:${item.start}` : undefined} streaming={Boolean(streaming && isLast)} />}
           {!fold?.collapsed && streaming && isLast && (
             // TASK-3013: overlaid at the text's end corner, not on its own line,
             // so the bubble doesn't shrink by a line when the reply is saved.
@@ -322,10 +336,11 @@ function AssistantTurnImpl({
           getKey={(rc) => rc.key}
           getCall={(rc) => rc.call}
           responseScope={responseScope}
-          minimalDividers={item.calls.every((rc) => densityFor(rc.call.name) === "minimal")}
-          renderCard={({ call }) => {
+          minimalDivider={(rc) => densityFor(rc.call.name) === "minimal"}
+          followed={followed}
+          renderCard={({ call }, cardFollowed) => {
             const density = densityFor(call.name);
-            return <ClaudeToolCallCard call={call} defaultExpanded={density === "expanded"} groupViewLevel={density} />;
+            return <ClaudeToolCallCard call={call} defaultExpanded={density === "expanded"} groupViewLevel={density} followed={cardFollowed} />;
           }}
         />
       </div>
@@ -404,8 +419,9 @@ function AssistantTurnImpl({
       });
     } else if (reasoning && reasoning.trim().length > 0) {
       // Before the first answer text (TASK-3013); none yet: trailing.
+      // Same key as the first run it becomes once a call arrives (TASK-3957).
       const at = renderItems.findIndex((it) => it.kind === "text");
-      place(at === -1 ? null : `${at}:0`, { text: reasoning, streaming, key: "think-settled" });
+      place(at === -1 ? null : `${at}:0`, { text: reasoning, streaming, key: "think-0" });
     }
     // Settled reasoning after all content belongs just before the final answer.
     if (trailing.length && !streaming && lastTextIndex !== -1) {
@@ -438,7 +454,8 @@ function AssistantTurnImpl({
           const between = c < item.calls.length ? thoughtsAt.get(`${i}:${c}`) : undefined;
           if (c < item.calls.length && !between) continue;
           const part = { ...item, calls: item.calls.slice(from, c) };
-          push(renderItem(part, i), { rail: true });
+          const followed = c < item.calls.length || i < renderItems.length - 1 || trailing.length > 0;
+          push(renderItem(part, i, followed), { rail: true });
           pushThoughts(between);
           from = c;
         }

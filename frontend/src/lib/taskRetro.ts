@@ -41,6 +41,12 @@ export type WeeklyRetro = RetroSummary & {
   tasks: Array<{ shortId: string; title: string; status: string; totals: RetroTotals }>;
   unattributed: RetroTotals;
 };
+/** Always true of a retro, whatever was read. Any other warning is about this particular read. */
+export const RETRO_NOTES: readonly string[] = [
+  "API-equivalent USD is not a subscription invoice. Missing usage stays unmeasured; partial sums are lower bounds.",
+  "Attribution coverage is over known candidate turns, not proof all historical task work was captured. Legacy unlinked turns cannot be recovered from prose.",
+  "Roles use structured review delivery kind, otherwise current tags (inferred). Combined tags form one bucket; costs are not counted twice.",
+];
 export type QuotaRead = {
   start: number; end: number; fetched_at: number; utilization_pct: number;
   turns: RetroTurn[]; truncated: boolean;

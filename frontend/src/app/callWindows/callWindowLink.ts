@@ -20,6 +20,7 @@ import {
   type PendingSubmit,
   type VoiceCallControls,
 } from "../voiceCallControls";
+import { emitCallAttachmentEvent, onCallAttachmentEvent, type CallAttachmentEvent, type CallAttachmentReport } from "../callAttachments";
 import { callComposerFinal, startCallComposer } from "../callComposer";
 
 export type Frame = Record<string, unknown>;
@@ -43,17 +44,19 @@ interface SharedCall {
   conversationPhase: VoiceCallControls["conversationPhase"];
   voices: VoiceCallControls["voices"];
   voiceId: string | null;
+  callSession?: string | null;
   liveUserText: string;
   heardUserText: string;
   liveUserPartial: string;
   botSentence: string;
   botReply: string;
+  botHeard: boolean;
   pendingSubmit: PendingSubmit | null;
   droppedUtterance: string | null;
 }
 
 const NO_WORDS = {
-  liveUserText: "", heardUserText: "", liveUserPartial: "", botSentence: "", botReply: "",
+  liveUserText: "", heardUserText: "", liveUserPartial: "", botSentence: "", botReply: "", botHeard: false,
   pendingSubmit: null, droppedUtterance: null,
 };
 
@@ -65,8 +68,9 @@ function sharedCall(s: Store): SharedCall | null {
   return {
     botLabel: c.botLabel, callDuration: c.callDuration, isMuted: c.isMuted, isPaused: c.isPaused,
     conversationPhase: c.conversationPhase, voices: c.voices, voiceId: c.voiceId,
+    callSession: c.callSession ?? null,
     liveUserText: s.liveUserText, heardUserText: s.heardUserText, liveUserPartial: s.liveUserPartial,
-    botSentence: s.botSentence, botReply: s.botReply, pendingSubmit: s.pendingSubmit, droppedUtterance: s.droppedUtterance,
+    botSentence: s.botSentence, botReply: s.botReply, botHeard: s.botHeard, pendingSubmit: s.pendingSubmit, droppedUtterance: s.droppedUtterance,
   };
 }
 
@@ -185,14 +189,26 @@ export function createCallWindowLink({ avatar, send, chooseBot, notice, silence 
         command("send_now");
         return true;
       },
-      sendText: (text) => {
+      sendText: (text, { attachments = true } = {}) => {
         if (!running || !text.trim()) return false;
-        command("send_text", text);
+        send({ type: "command", name: "send_text", value: text, attachments });
+        return true;
+      },
+      callSession: running ? state.callSession ?? null : null,
+      sendAttachment: (report) => {
+        if (!running) return false;
+        command("attachment", report);
         return true;
       },
       cancelPending: () => {
         if (!running || phase !== "review") return false;
         command("cancel_pending");
+        store.setState(NO_WORDS);
+        return true;
+      },
+      startOver: () => {
+        if (!running || (phase !== "listening" && phase !== "captured")) return false;
+        command("start_over");
         store.setState(NO_WORDS);
         return true;
       },
@@ -309,12 +325,14 @@ export function createCallWindowLink({ avatar, send, chooseBot, notice, silence 
       case "pause": c.setPaused(!!msg.value); break;
       case "send_now": c.sendNow(); break;
       case "cancel_pending": c.cancelPending(); break;
+      case "start_over": c.startOver(); break;
       case "stop_talking": c.stopTalking(); break;
       case "set_voice": c.setVoice(typeof msg.value === "string" ? msg.value : null); break;
+      case "attachment": c.sendAttachment?.(msg.value as CallAttachmentReport); break;
       case "send_text": {
         const text = String(msg.value ?? "");
         const refused = () => send({ type: "typed", admitted: false });
-        if (!c.callBot || !c.sendText(text)) { refused(); break; }
+        if (!c.callBot || !c.sendText(text, { attachments: msg.attachments !== false })) { refused(); break; }
         trackTypedText({ botId: c.callBot, text, restore: refused, admitted: () => send({ type: "typed", admitted: true }) });
         break;
       }
@@ -416,6 +434,13 @@ export function createCallWindowLink({ avatar, send, chooseBot, notice, silence 
       case "level":
         level = Number(msg.level) || 0;
         break;
+      case "follow":
+        // The bot on the line stays up while this window runs its call.
+        if (role === "idle" || role === "watching") chooseBot(String(msg.bot_id ?? ""));
+        break;
+      case "attachments":
+        if (role === "watching") emitCallAttachmentEvent(msg.event as CallAttachmentEvent);
+        break;
       case "typed":
         if (msg.admitted) settleTypedTextAdmitted();
         else restoreTypedTextOnRefusal();
@@ -437,6 +462,9 @@ export function createCallWindowLink({ avatar, send, chooseBot, notice, silence 
   };
 
   const unsubscribe = store.subscribe(onStore);
+  const offAttachments = onCallAttachmentEvent((event) => {
+    if (role === "running" || role === "moving") send({ type: "attachments", event });
+  });
   setCallStarter((bot) => {
     // Every start is the server's to give, so no other window starts one meanwhile.
     if (!online || !bot || role !== "idle") return false;
@@ -483,6 +511,7 @@ export function createCallWindowLink({ avatar, send, chooseBot, notice, silence 
     running: () => role === "running" || role === "moving",
     dispose: () => {
       unsubscribe();
+      offAttachments();
       setCallStarter(null);
       clearTimeout(cutOff);
       if (role === "watching") stopWatching();

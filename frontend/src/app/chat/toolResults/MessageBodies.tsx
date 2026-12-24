@@ -6,7 +6,7 @@
  */
 
 import React from "react";
-import type { ToolResultBodyProps } from "./registry";
+import type { ToolResultBodyProps } from "./bodyProps";
 import { BotSlug, LABEL, MessageLine, ParsedResultBody } from "./ResultBodyParts";
 import { parseMessageById, parseMessageList, parseMessagesContext, parseMessagesFind, type FindView, type MessageRow, type ThreadView } from "./messageResults";
 import { persistedOutput, plural, unwrapToolResult } from "./parse";

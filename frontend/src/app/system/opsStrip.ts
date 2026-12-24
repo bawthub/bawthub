@@ -1,7 +1,8 @@
 import type { OpsJob } from "../(app)/(dashboard)/tools/approvals/_lib/types";
-import { cardOf, isAnnouncedRestartJob, restartService, restartTarget } from "./announcedRestart";
+import { cardOf, isAnnouncedRestartJob } from "./announcedRestart";
 import { heldMessagesDetail } from "./heldMessages";
 import { activeOpsJobs, operationLabel, operationPhase, operationSucceeded, operationTerminal } from "./liveOpsJobs";
+import { isRestartOperation, restartPhrase, restartTarget } from "./restartNames";
 
 /** Height of the docked strip, published on <html> so chat, the reasoning
  * drawer and dashboard pages start below it instead of under it. */
@@ -72,7 +73,7 @@ export function opsStripRow(job: OpsJob): OpsStripRow {
   const restarting = isAnnouncedRestartJob(job);
   return {
     job,
-    label: restarting ? `Server restarting: ${restartTarget(job)}` : operationLabel(job.operation),
+    label: restarting ? `Restarting ${restartPhrase(restartTarget(job))}` : operationLabel(job),
     phase,
     error: terminal && error ? error : null,
     tone: waitingFor ? "waiting" : !terminal ? "running" : operationSucceeded(job) ? "passed" : "failed",
@@ -89,7 +90,7 @@ export function opsStripRow(job: OpsJob): OpsStripRow {
  * one item among the ops jobs (TASK-3250). */
 export type RestartBannerRow = {
   job: OpsJob;
-  /** "app", "claude-code-bridge", "crawl4ai". */
+  /** "the chat server (llm-bawt)", "bot house h2" (restartNames.ts). */
   target: string;
   /** The user's waiting messages (TASK-3257); null when none are held. */
   held: string | null;
@@ -110,7 +111,7 @@ export function restartBannerRows(jobs: readonly OpsJob[], heldMessages = 0): Re
     .sort((a, b) => (Date.parse(a.submitted_at ?? "") || 0) - (Date.parse(b.submitted_at ?? "") || 0))
     .map((job, index) => ({
       job,
-      target: restartTarget(job),
+      target: restartPhrase(restartTarget(job)),
       held: index === 0 ? held : null,
       requester: requesterOf(job),
       card: cardOf(job),
@@ -120,13 +121,13 @@ export function restartBannerRows(jobs: readonly OpsJob[], heldMessages = 0): Re
 
 /** Every running job except an announced restart (it has its own row), oldest
  * first, then the one just-finished outcome while it lingers. A finished
- * restart isn't an outcome here: "Server back up" says it. Empty means the
+ * restart isn't an outcome here: the "back up" toast says it. Empty means the
  * strip shows no jobs. */
 export function opsStripRows(jobs: readonly OpsJob[], outcome: OpsJob | null): OpsStripRow[] {
   const active = activeOpsJobs(jobs).filter((job) => !isAnnouncedRestartJob(job))
     .sort((a, b) => (Date.parse(a.submitted_at ?? "") || 0) - (Date.parse(b.submitted_at ?? "") || 0));
   const rows = active.map(opsStripRow);
-  const restartOutcome = outcome && !outcome.release && restartService(outcome.operation) !== null
+  const restartOutcome = outcome && !outcome.release && isRestartOperation(outcome.operation)
     && operationSucceeded(outcome);
   if (outcome && operationTerminal(outcome) && !restartOutcome && !active.some((job) => job.id === outcome.id)) rows.push(opsStripRow(outcome));
   return rows;

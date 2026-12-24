@@ -40,6 +40,7 @@ function controls(over: Partial<VoiceCallControls> = {}): VoiceCallControls {
     sendNow: () => { calls.push("sendNow"); return true; },
     callBot: BOT, sendText: () => true,
     cancelPending: () => { calls.push("cancel"); setPhase("listening", { pendingSubmit: null }); return true; },
+    startOver: () => { calls.push("startOver"); setPhase("listening", { liveUserText: "" }); return true; },
     stopTalking: () => { calls.push("stop"); return true; },
     micLevel: () => 0.5, voices: [], voiceId: null, setVoice() {},
     ...over,
@@ -93,6 +94,35 @@ test("live words show as the last item while speaking, with Send now and the equ
   assert.equal(q(host, "[data-bubble-fill] > .opacity-35").length, 1);
   assert.ok(host.querySelector('[title="Send now"]'));
   assert.equal(q(host, '[title="Cancel"]').length, 0);
+  await unmount();
+});
+
+test("Start over drops the words while speaking and while they settle, and the next words start fresh", async () => {
+  for (const phase of ["listening", "captured"] as const) {
+    reset();
+    const { host, unmount } = await mount({ id: "m1", content: "Earlier" });
+    await act(async () => useVoiceCallControls.setState({ liveUserText: "wrong words" }));
+    // Settling: the live line cleared while the server works on the words.
+    if (phase === "captured") await act(async () => setPhase("captured", { liveUserText: "" }));
+    assert.equal(host.querySelector("[data-testid=call-live-message]")!.getAttribute("data-kind"), phase === "captured" ? "settling" : "speaking");
+    await click(host, "Start over");
+    assert.deepEqual(calls, ["startOver"]);
+    assert.equal(q(host, "[data-testid=call-live-message]").length, 0);
+    await act(async () => useVoiceCallControls.setState({ liveUserText: "right words" }));
+    assert.equal(host.querySelector("[data-testid=call-live-text]")!.textContent, "right words");
+    await unmount();
+  }
+});
+
+test("Start over stays out of the countdown and of speech going to the draft", async () => {
+  reset();
+  const { host, unmount } = await mount(null);
+  await act(async () => setPhase("review", { pendingSubmit: { text: "Ship it.", seconds: 5, deadline: Date.now() + 5000 } }));
+  assert.equal(q(host, '[title="Start over"]').length, 0);
+  await act(async () => { setPhase("listening", { pendingSubmit: null, liveUserText: "more" }); useCallComposerHeld.setState({ bot: BOT }); });
+  assert.equal(q(host, '[title="Start over"]').length, 0);
+  assert.match(host.textContent ?? "", /Adding to your draft/);
+  await act(async () => resetCallComposer());
   await unmount();
 });
 

@@ -1,6 +1,7 @@
 import { normalizeMessageAuthor } from "./messageAuthor";
 import { eventTargetsDisplayedThread } from "./threads/currentDisplayedThread";
 import { reorderCommittedReplyAfterSteer } from "./turns/steerReplyOrder";
+import { removeUnsentMessage } from "./turns/heldBotMessages";
 import { useChatStore } from "./useChatStore";
 
 /** A persisted side-channel message, NOT a new turn or completion. */
@@ -22,6 +23,7 @@ export function handleSteerMessage(event: SteerMessageEvent): void {
   if (!event.bot_id || !event.message_id || typeof event.content !== "string" ||
     !eventTargetsDisplayedThread(event.bot_id, event.session_id)) return;
 
+  removeUnsentMessage(event.bot_id, event.message_id);
   const store = useChatStore.getState();
   const existing = store.getBotState(event.bot_id).messages.find(message => message.id === event.message_id);
   const offset = event.interrupt_content_offset;

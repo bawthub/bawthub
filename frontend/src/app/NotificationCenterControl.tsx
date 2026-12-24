@@ -9,7 +9,6 @@ import { Activity, Bell, CheckCheck, Smartphone, TriangleAlert, Wrench, X } from
 import { useHealthAlertDismissals, visibleHealthAlerts } from "@/lib/healthAlertDismissals";
 import {
   NOTIFICATION_BADGE_CLASS, notificationBadge, unreadSeverityTotals, unreadTotal,
-  type NotificationSeverity, type UnreadByBot,
 } from "@/lib/notificationSeverity";
 import { useSystemHealth } from "@/lib/useSystemHealth";
 import CredentialGuide, { needsCredentialGuide } from "./system/CredentialGuide";
@@ -26,7 +25,7 @@ import { visibleApprovalFeedItems } from "./notifications/visibleFeed";
 import { PLAYGROUND_PATH, UPDATES_PATH, isPlaygroundEntry, isPushEntry, isReleaseUpdateEntry, pushEntryLink } from "./notifications/pushEntry";
 import { alertEntryLink, alertLasted, alertResolved, isAlertEntry } from "./notifications/alertEntry";
 import { isOpsJobEntry, opsJobEntryLink, opsJobFinished } from "./notifications/opsJobEntry";
-import { createFeedLedger, installFeedRefreshTriggers, type FeedLedger } from "./notifications/feedRefreshTriggers";
+import { reloadNotificationFeed, useNotificationFeed } from "./notifications/notificationFeed";
 import { markAllDisabled as isMarkAllDisabled } from "./notifications/markAll";
 import { anyBotRailUnread, useBotRailUnread } from "./(app)/botRailUnread";
 import { computeBotPreviews } from "./(app)/botRailPreviews";
@@ -39,33 +38,7 @@ import { opsBellEntries } from "./notifications/opsBellEntries";
 import { notify } from "./notifications/notify";
 import DevicePushControl from "./notifications/DevicePushControl";
 import ApprovalHistoryContent from "./notifications/ApprovalHistoryContent";
-import { historyMissesApprovals, loadApprovalHistory, onApprovalResolution, patchApprovalHistory, type ApprovalHistoryRow } from "./notifications/approvalHistory";
-
-type FeedItem = {
-  id: string;
-  botId: string;
-  turnId: string;
-  title: string;
-  body: string | null;
-  severity: NotificationSeverity;
-  createdAt: string;
-  readAt: string | null;
-  metadata?: {
-    type?: string;
-    taskId?: string;
-    shortId?: string;
-    status?: string;
-    [key: string]: unknown;
-  } | null;
-};
-
-type FeedPayload = {
-  items: FeedItem[];
-  unreadByBot: UnreadByBot;
-  asOf?: number;
-};
-
-const FEED_LIMIT = 25;
+import { loadApprovalHistory, onApprovalResolution, patchApprovalHistory, type ApprovalHistoryRow } from "./notifications/approvalHistory";
 
 function formatAgo(iso: string): string {
   const ms = Date.now() - new Date(iso).getTime();
@@ -115,35 +88,7 @@ export default function NotificationCenterControl() {
     if (healthLoaded && healthView.status !== "unknown") reconcileHealth(allHealthAlerts, healthUser);
   }, [allHealthAlerts, healthLoaded, healthView.status, healthUser, reconcileHealth]);
 
-  // TASK-3183: one ledger per user feed (read + newer events, in server order).
-  const ledgers = useRef(new Map<string, FeedLedger<FeedItem>>());
-  const ledgerFor = useCallback((user: string) => {
-    let ledger = ledgers.current.get(user);
-    if (!ledger) ledgers.current.set(user, ledger = createFeedLedger<FeedItem>(FEED_LIMIT));
-    return ledger;
-  }, []);
-  const feedUser = selectedUser || "_anonymous";
-  const { data, isLoading } = useQuery<FeedPayload>({
-    queryKey: ["bot-reply-notifications", feedUser],
-    queryFn: async () => {
-      const params = new URLSearchParams({ limit: String(FEED_LIMIT) });
-      if (selectedUser) params.set("user_id", selectedUser);
-      const ledger = ledgerFor(feedUser);
-      // A reload frame that arrived while this read was in flight is newer
-      // than it; invalidation joins this same request, so read again here
-      // (codex r2 blocker 2). Bounded: a later frame starts a new read anyway.
-      for (let attempt = 0; ; attempt++) {
-        const res = await fetch(`/api/notifications?${params.toString()}`, { cache: "no-store" });
-        if (!res.ok) throw new Error("Failed to load notifications");
-        // Events that landed while this read was in flight are reapplied on it.
-        const feed = ledger.read(await res.json() as FeedPayload);
-        if (!ledger.needsReload() || attempt >= 2) return feed;
-      }
-    },
-    // No polling (TASK-1672) and no reload per event (TASK-3183): live
-    // notification_changed frames patch this cache; app:resync reloads it.
-    staleTime: Infinity,
-  });
+  const { data, isLoading } = useNotificationFeed(selectedUser);
 
   const { data: historyRows = [], isError: historyFailed } = useQuery({
     queryKey: ["bell-approval-history", selectedUser || "_anonymous"],
@@ -152,27 +97,6 @@ export default function NotificationCenterControl() {
     staleTime: 0,
   });
   const approvalHistory = historyFailed ? [] : historyRows;
-
-  // TASK-3183: live rows patch the feed; only app:resync reloads it (and the
-  // approval history beside it). See feedRefreshTriggers.
-  useEffect(() => installFeedRefreshTriggers(() => {
-    void queryClient.invalidateQueries({ queryKey: ["bot-reply-notifications"] });
-    void queryClient.invalidateQueries({ queryKey: ["bell-approval-history"] });
-  }, (event) => {
-    const ledger = ledgerFor(event.user_id);
-    const feed = ledger.event(event);
-    if (ledger.needsReload()) {
-      void queryClient.invalidateQueries({ queryKey: ["bot-reply-notifications", event.user_id] });
-    } else if (feed) {
-      queryClient.setQueryData<FeedPayload>(["bot-reply-notifications", event.user_id], feed);
-    }
-    // A new approval entry whose request the loaded history lacks (codex r1
-    // blocker 4): re-read the history so its status isn't "unavailable".
-    const historyKey = ["bell-approval-history", event.user_id];
-    if (historyMissesApprovals(queryClient.getQueryData<ApprovalHistoryRow[]>(historyKey), event.items)) {
-      void queryClient.invalidateQueries({ queryKey: historyKey });
-    }
-  }), [queryClient, ledgerFor]);
 
   // TASK-3183: a resolution (any tab, any bot approver) patches the open
   // history's row instead of re-reading all approvals.
@@ -267,7 +191,7 @@ export default function NotificationCenterControl() {
     if (!res?.ok && !isServerOutage() && !(res && isOutageStatus(res.status))) notify.error("Couldn't mark notifications read", { dedupeKey: "notifications-mark-read" });
     // Success arrives as notification_changed (TASK-3183); only a failure
     // re-reads, to show the true state.
-    if (!res?.ok) await queryClient.invalidateQueries({ queryKey: ["bot-reply-notifications"] });
+    if (!res?.ok) reloadNotificationFeed(queryClient);
   }, [selectedUser, queryClient]);
 
   const suppressCurrentChatBotNotifications = Boolean(

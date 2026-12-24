@@ -21,6 +21,7 @@ test("merge-preserved display fields with unchanged content force a re-render", 
     { quotaSnapshot: {} as Message["quotaSnapshot"] },
     { replyToMessageId: "u1" },
     { uploading: true },
+    { responseAudio: {} as Message["responseAudio"] },
   ];
   for (const change of changes) {
     assert.equal(messageRenderFieldsEqual(base, { ...base, ...change }), false, JSON.stringify(change));

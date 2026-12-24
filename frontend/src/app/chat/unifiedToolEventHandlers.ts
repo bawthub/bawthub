@@ -40,13 +40,10 @@ export function handleToolStart(event: ToolStartEvent): void {
   const { umId, matched, userMsgCount } = resolveAndCacheTurnMessageId(
     event.bot_id, event.turn_id, event.trigger_message_id,
   );
-  const isTaskTurn =
-    umId.startsWith("local-task-") ||
-    (event.trigger_message_id?.startsWith("local-task-") ?? false);
   // Only a raw turn-id bucket lacks an authoritative message identity. A
   // canonical trigger not on this page may be older or in a different thread;
   // it is recoverable by its own scoped history, never by rekeying to this one.
-  if (!matched && userMsgCount > 0 && umId === event.turn_id && !isTaskTurn) {
+  if (!matched && userMsgCount > 0 && umId === event.turn_id) {
     const bs = store.getBotState(event.bot_id);
     console.warn("[tool-orphan] tool_start has no message identity — awaiting turn mapping",
       { bot: event.bot_id, tool: event.tool_name, turn: event.turn_id,

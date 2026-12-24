@@ -77,6 +77,10 @@ def _drain(handler: BawtHubHandler) -> list[Any]:
     return out
 
 
+def _notices(handler: BawtHubHandler) -> list[str]:
+    return [m.text for m in _drain(handler) if isinstance(m, ora.BawtHubVoiceNotice)]
+
+
 @pytest.mark.asyncio
 async def test_zero_word_reply_with_tts_quest_sends_eos(
     monkeypatch: pytest.MonkeyPatch,
@@ -182,23 +186,34 @@ async def test_long_silence_marker_satisfies_min_speech(
 
 
 @pytest.mark.asyncio
-async def test_empty_stream_speaks_recovery_line(monkeypatch: pytest.MonkeyPatch):
-    """TASK-2734: an aborted/empty stream must not leave the caller in silence."""
+@pytest.mark.parametrize("settled", [False, True])
+async def test_empty_stream_speaks_nothing_and_shows_only_a_lost_reply(
+    monkeypatch: pytest.MonkeyPatch, settled: bool
+):
+    """TASK-3865: a cancelled message is silent; a lost reply is on screen only."""
     tts = FakeTTS()
-    handler = _handler(monkeypatch, _fake_llm([]), FakeTTSQuest(tts))
+    llm_cls = _fake_llm([])
+    llm_cls.settled = settled  # pyright: ignore[reportAttributeAccessIssue]
+    handler = _handler(monkeypatch, llm_cls, FakeTTSQuest(tts))
     await handler._generate_response_task()  # pyright: ignore[reportPrivateUsage]
-    assert tts.sent == [handler_mod.VOICE_RECOVERY_LINE]
+    assert tts.sent == []
     assert tts.eos is True
+    assert _notices(handler) == ([] if settled else [handler_mod.LOST_REPLY_NOTICE])
 
 
 @pytest.mark.asyncio
-async def test_failed_request_speaks_recovery_line(monkeypatch: pytest.MonkeyPatch):
+@pytest.mark.parametrize(
+    "exc", [httpx.ReadTimeout("slow"), httpx.RemoteProtocolError("cut off")]
+)
+async def test_failed_request_shows_one_notice_and_speaks_nothing(
+    monkeypatch: pytest.MonkeyPatch, exc: Exception
+):
     tts = FakeTTS()
-    exc = httpx.ReadTimeout("slow")
     handler = _handler(monkeypatch, _fake_llm([], exc), FakeTTSQuest(tts))
     await handler._generate_response_task()  # pyright: ignore[reportPrivateUsage]
-    assert tts.sent == [handler_mod.VOICE_RECOVERY_LINE]
+    assert tts.sent == []
     assert tts.eos is True
+    assert _notices(handler) == [handler_mod.LOST_REPLY_NOTICE]
 
 
 def _flaky_llm(fail_times: int, chunks: list[str]):
@@ -227,12 +242,11 @@ async def test_connect_error_retries_once_then_answers(monkeypatch: pytest.Monke
     handler = _handler(monkeypatch, llm_cls, FakeTTSQuest(tts))
     await handler._generate_response_task()  # pyright: ignore[reportPrivateUsage]
     assert calls["n"] == 2
-    assert handler_mod.VOICE_RECOVERY_LINE not in tts.sent
     assert "".join(tts.sent).strip() == "Hello there."
 
 
 @pytest.mark.asyncio
-async def test_connect_error_twice_speaks_recovery_line(
+async def test_connect_error_twice_shows_one_notice(
     monkeypatch: pytest.MonkeyPatch,
 ):
     tts = FakeTTS()
@@ -240,7 +254,8 @@ async def test_connect_error_twice_speaks_recovery_line(
     handler = _handler(monkeypatch, llm_cls, FakeTTSQuest(tts))
     await handler._generate_response_task()  # pyright: ignore[reportPrivateUsage]
     assert calls["n"] == 2
-    assert tts.sent == [handler_mod.VOICE_RECOVERY_LINE]
+    assert tts.sent == []
+    assert _notices(handler) == [handler_mod.LOST_REPLY_NOTICE]
 
 
 @pytest.mark.asyncio

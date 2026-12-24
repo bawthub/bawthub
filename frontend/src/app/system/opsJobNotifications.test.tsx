@@ -44,7 +44,7 @@ test("queued → running → succeeded creates one banner and ordered Events rec
   assert.equal(new Set(store().history.map((event) => event.id)).size, 1);
   const html = renderToStaticMarkup(createElement(MemoryRouter, null,
     createElement(NotificationFeed, { history: store().history, notifications: store().notifications, onDismiss: () => {} })));
-  assert.match(html, /frontend restart/);
+  assert.match(html, /dev web app restart/);
   assert.match(html, /by vex/);
   assert.match(html, /href="\/ops\/approvals\?tab=operations&amp;job=job-42"/);
   assert.equal((html.match(/data-event-sequence=/g) ?? []).length, 3);
@@ -115,13 +115,13 @@ test("strip: build/deploy/failure phases and the authoritative error, never a ge
 test("strip: several jobs collapse to one summary row; nothing running renders nothing", () => {
   const jobs = [
     { ...base, id: "a", operation: "bawthub.run-tests", state: "running", submitted_at: "2026-10-29T20:53:38Z" },
-    { ...base, id: "b", operation: "llm-bawt.restart-bridge", state: "quiescing", submitted_at: "2026-10-29T20:55:11Z" },
+    { ...base, id: "b", operation: "llm-bawt.restart-bridge", args: { bridge: "claude-code-bridge" }, state: "quiescing", submitted_at: "2026-10-29T20:55:11Z" },
     { ...base, id: "c", operation: "bawthub.release-prod", release: { id: "r", state: "awaiting_deploy_approval", terminal: false } },
   ];
   const html = stripHtml(jobs);
   assert.match(text(html), /2 running · 1 waiting/);
   assert.match(html, /3 jobs/);
-  assert.match(html, /title="run tests, release prod, bridge restart"/);
+  assert.match(html, /title="run tests, release prod, Claude and Codex bots restart"/);
   assert.equal(stripHtml([]), "");
   assert.equal(stripHtml([{ ...base, state: "succeeded", terminal: true }]), "", "a finished job only shows while it lingers");
 });

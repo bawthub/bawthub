@@ -149,6 +149,8 @@ export interface Message {
   /** Server-stored conversation (session) of this row (TASK-2749). Absent until
    *  the server says; never inferred from the current thread pointer. */
   sessionId?: string;
+  /** TASK-3888: "side" on a side chat's rows, live and after it ends. */
+  lane?: "side";
   timestamp?: string | number;
   /** Original server time for paging; display normalization can shift tied timestamps. */
   historyTimestamp?: number;
@@ -173,6 +175,9 @@ export interface Message {
   /** Live-only: the turn a steer message was delivered into. Orders that turn's
    * committed reply after it, as history does (TASK-2146). */
   steerTurnId?: string;
+  /** Client-only (TASK-4004): a bot's or the system's queued message, drawn from
+   * its delivery. Nothing is saved until the bot gets it. */
+  unsent?: boolean;
   /** Saved Speak-responses audio for assistant rows (TASK-1115). */
   responseAudio?: import("./responseAudio/responseAudioStore").ResponseAudioInfo | null;
   animate?: boolean;
@@ -215,30 +220,12 @@ export interface Message {
   reasoningSegments?: ReasoningSegment[];
   /** TASK-661: files this assistant turn changed (paths + kind + ± counts).
    *  Populated live from the turn_complete SSE event and durably from the
-   *  turn-log backfill on history load — identical shape both ways. Rendered
-   *  as a compact link row that opens the shared diff modal. */
+   *  turn-log backfill on history load — identical shape both ways. The
+   *  changed-files dock shows them. */
   changedFiles?: ChangedFilesSummary;
   /** The user stopped this assistant turn (turn status/end_reason "aborted").
    *  Grafted live from turn_complete and on reload from the turn log, never
    *  inferred from content, so the Stopped marker matches in both views. */
   stopped?: boolean;
-  /**
-   * Stable React key for MessageList's virtualizer.
-   *
-   * At turn end, `useChatStreamSync` commits a `local-assistant-${ts}` row;
-   * a moment later, `useTurnComplete` calls `setMessages([...current,
-   * ...hist])` and `deduplicateMessages` drops the local-* in favor of the
-   * server's persisted row.  The server id wins for downstream activity /
-   * DB lookups, but the virtualizer's `getItemKey` reads `clientKey ?? id`
-   * — so by carrying the dropped local-*'s id forward as `clientKey` on
-   * the kept server row, the MessageItem stays mounted across the swap
-   * (no remount → no markdown rebuild → no row-height re-measure → no
-   * visible "flash" at turn end).
-   *
-   * Set by `deduplicateMessages` Phase 3 when fingerprint-folding a local-*
-   * into a server row.  Once set on a stored row, it survives subsequent
-   * history merges because first-occurrence-wins keeps the stored copy.
-   */
-  clientKey?: string;
 }
 

@@ -24,16 +24,18 @@ import { useChatVoicePrefs } from "./useChatVoicePrefs";
  * STOP_SETTLE_MS since it appeared, moved (`layoutKey` changed), the app woke
  * or the window resized.
  */
-export function VoiceStopControl({ playing, onStop, layoutKey, muteBot }: {
+export function VoiceStopControl({ playing, onStop, layoutKey, muteBot, shortcut }: {
   playing: boolean; onStop: () => void; layoutKey?: unknown;
   /** TASK-3490: for a spoken-reply bot the same slot is a mute toggle while idle. */
   muteBot?: string;
+  /** TASK-3917: the Stop playback key, shown in the hover title. */
+  shortcut?: string | null;
 }) {
   // TASK-3562: the speaker is mute only and stays put; play/stop sits beside it.
   return (
     <>
       {muteBot && <SpeakerMuteToggle bot={muteBot} />}
-      {playing && <SettledVoiceStop onStop={onStop} layoutKey={layoutKey} />}
+      {playing && <SettledVoiceStop onStop={onStop} layoutKey={layoutKey} shortcut={shortcut} />}
     </>
   );
 }
@@ -62,7 +64,7 @@ function SpeakerMuteToggle({ bot }: { bot: string }) {
   );
 }
 
-function SettledVoiceStop({ onStop, layoutKey }: { onStop: () => void; layoutKey?: unknown }) {
+function SettledVoiceStop({ onStop, layoutKey, shortcut }: { onStop: () => void; layoutKey?: unknown; shortcut?: string | null }) {
   const settledFromRef = useRef<number | null>(null);
   useEffect(() => {
     settledFromRef.current = performance.now();
@@ -83,7 +85,7 @@ function SettledVoiceStop({ onStop, layoutKey }: { onStop: () => void; layoutKey
         if (isSettledStopPress(settledFromRef.current, performance.now())) onStop();
       }}
       onMouseDown={(e) => e.preventDefault()}
-      title="Stop audio"
+      title={shortcut ? `Stop audio (${shortcut} stops all)` : "Stop audio"}
       aria-label="Stop audio"
       className="group touch-manipulation h-7 w-7 flex-shrink-0 rounded-lg border border-cyan-400/40 bg-cyan-500/15 text-cyan-200 flex items-center justify-center transition-colors hover:bg-cyan-500/25 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300/70"
     >

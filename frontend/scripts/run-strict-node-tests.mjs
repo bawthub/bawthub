@@ -11,6 +11,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { availableParallelism } from "node:os";
 import { posix, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
@@ -24,6 +25,8 @@ const MAX_OUTPUT_BYTES = 64 * 1024 * 1024;
 // Keep last among V8 flags so a user-supplied --node-arg cannot override it.
 const TEST_HEAP_ARG = "--max-old-space-size=2048";
 const MAX_TEST_MEMORY_BYTES = 8 * 1024 ** 3;
+// A mounted UI test worker peaks near 270 MiB; the rest is room for what else the container runs.
+const WORKER_MEMORY_BYTES = 512 * 1024 ** 2;
 
 export function allowedTestMemoryBytes(env = process.env) {
   return env.BAWT_HEAVY_QUEUE === "1" && !heavyCheckGuard.isBridge(env)
@@ -63,6 +66,20 @@ export function effectiveCgroupMemoryMax(cgroup, mountinfo, readLimit) {
   return minimum;
 }
 
+/** Test files run at once: Node's own default, or fewer when memory is the tighter limit (TASK-3901). */
+export function testConcurrency(limit, cpus = availableParallelism()) {
+  const byCpu = Math.max(1, cpus - 1);
+  return Number.isSafeInteger(limit) && limit > 0
+    ? Math.min(byCpu, Math.max(1, Math.floor(limit / WORKER_MEMORY_BYTES))) : byCpu;
+}
+
+function currentMemoryLimit() {
+  try {
+    return effectiveCgroupMemoryMax(readFileSync("/proc/self/cgroup", "utf8"),
+      readFileSync("/proc/self/mountinfo", "utf8"), (path) => readFileSync(path, "utf8"));
+  } catch { return null; /* Missing/unreadable cgroup metadata is not proof of containment. */ }
+}
+
 function relayExit(run) {
   if (run.error) throw run.error;
   if (run.signal) process.kill(process.pid, run.signal);
@@ -75,11 +92,7 @@ async function guardMemory(memoryGuardedReentry) {
     console.warn("run-strict-node-tests: WARNING: non-Linux execution has only a V8 heap ceiling, not a hard memory bound");
     return false;
   }
-  let limit = null;
-  try {
-    limit = effectiveCgroupMemoryMax(readFileSync("/proc/self/cgroup", "utf8"),
-      readFileSync("/proc/self/mountinfo", "utf8"), (path) => readFileSync(path, "utf8"));
-  } catch { /* Missing/unreadable cgroup metadata is not proof of containment. */ }
+  const limit = currentMemoryLimit();
   if (hasVerifiedMemoryBound(limit)) return false;
   const capGiB = allowedTestMemoryBytes() / 1024 ** 3;
   const prerequisite = `Linux tests require a verified cgroup-v2 memory.max <= ${capGiB} GiB, or a working systemd user manager capable of creating an 8 GiB scope`;
@@ -323,6 +336,7 @@ async function main() {
   // imports from tests that do not install their own loader.
   nodeArgs.push("--import", new URL("./node-test-css.mjs", import.meta.url).href);
   if (await guardMemory(memoryGuardedReentry)) return;
+  nodeArgs.push(`--test-concurrency=${testConcurrency(currentMemoryLimit())}`);
   // Parent node:test exports NODE_TEST_CONTEXT, which would suppress TAP totals.
   const { NODE_TEST_CONTEXT: _context, ...env } = process.env;
   if (nativeTest) {

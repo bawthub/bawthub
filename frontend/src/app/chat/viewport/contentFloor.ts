@@ -10,6 +10,7 @@
 
 import { captureRowAnchor, rowAnchorContentTop, type ScrollAnchor } from "./scrollAnchor";
 import { followRoomFloor } from "./scrollGeometry";
+import { releaseStreamingHeight } from "../StreamingHeightLock";
 
 /** Required on `[data-chat-natural-content]`. Rows are spaced by bottom margins
  * and the last child is an empty end sentinel, so the final row's margin
@@ -46,6 +47,8 @@ type ToolGeometry = {
   width: number;
   status: string | undefined;
   element: HTMLElement;
+  /** Fully above the visible area, so its size changes belong to scrollTop. */
+  above: boolean;
 };
 
 type PendingToolCredit = { element: HTMLElement; amount: number };
@@ -62,6 +65,13 @@ function sameAutomaticPolicy(previous: ToolGeometry, current: ToolGeometry): boo
     && (previous.width === current.width || previous.expanded !== current.expanded || previous.status !== current.status);
 }
 
+/** A live row is normal-flow: its stale estimate reserves no room. Once
+ * absolute, the measured-size difference really does inflate totalSize until
+ * TanStack's next measurement commit. */
+function virtualGap(row: HTMLElement): number {
+  return row.style.position === "absolute" ? Math.max(0, Number(row.dataset.virtualSize || 0) - row.offsetHeight) : 0;
+}
+
 /** The streaming wrapper and the virtualizer's measured-size lag can defer a
  * real card shrink. Bound pending credit to those ACTUAL gaps, not a timer or
  * old total height. Parallel grid cards shrink together while a row shrinks
@@ -76,12 +86,7 @@ function boundPendingCredits(credits: Map<string, PendingToolCredit>): void {
     if (!owner) { credits.delete(key); continue; }
     if (!gaps.has(owner)) {
       const wrapperGap = wrapper && child ? Math.max(0, wrapper.offsetHeight - child.offsetHeight) : 0;
-      // A live row is normal-flow: its stale estimate reserves no room. Once
-      // absolute, the measured-size difference really does inflate totalSize
-      // until TanStack's next measurement commit. Never count vanished rows.
-      const virtualGap = row?.style.position === "absolute"
-        ? Math.max(0, Number(row.dataset.virtualSize || 0) - row.offsetHeight) : 0;
-      gaps.set(owner, wrapperGap + virtualGap);
+      gaps.set(owner, wrapperGap + (row ? virtualGap(row) : 0));
     }
     const gap = gaps.get(owner)!;
     credit.amount = Math.min(credit.amount, gap);
@@ -103,6 +108,8 @@ export interface FollowRoomHold {
    * and binds each credit to its measured card node. */
   pendingToolShrink: number;
   pendingToolCredits: Map<string, PendingToolCredit>;
+  /** Shrink above the view (> 0), per row, the virtualizer hasn't measured yet. */
+  pendingAbove: Map<HTMLElement, number>;
 }
 
 interface FollowRoomResolution {
@@ -111,6 +118,7 @@ interface FollowRoomResolution {
   naturalBottom: number;
   pendingToolShrink: number;
   pendingToolCredits: Map<string, PendingToolCredit>;
+  pendingAbove: Map<HTMLElement, number>;
   toolActivity: boolean;
 }
 
@@ -135,9 +143,11 @@ export function hasFollowRoom(hold: FollowRoomHold | null): boolean {
  * Disappeared tools are not collapses: virtualization/eviction removes them too. */
 function toolHeights(container: HTMLElement, anchorTop: number): FollowRoomHold["toolHeights"] {
   const heights: FollowRoomHold["toolHeights"] = new Map();
-  const origin = container.getBoundingClientRect().top - container.scrollTop;
+  const viewTop = container.getBoundingClientRect().top;
+  const origin = viewTop - container.scrollTop;
   for (const tool of container.querySelectorAll<HTMLElement>('[data-scroll-anchor^="tool:"]')) {
-    if (tool.getBoundingClientRect().top - origin < anchorTop - 1) continue;
+    const top = tool.getBoundingClientRect().top;
+    if (top - origin < anchorTop - 1) continue;
     // Agent/Workflow shells contain other cards. Counting both the shell's
     // shrink and its children's shrink would leave duplicate pending credit.
     if (tool.querySelector('[data-scroll-anchor^="tool:"]')) continue;
@@ -149,9 +159,53 @@ function toolHeights(container: HTMLElement, anchorTop: number): FollowRoomHold[
       width: tool.offsetWidth,
       status: tool.dataset.toolStatus,
       element: tool,
+      above: top + tool.offsetHeight <= viewTop + 0.5,
     });
   }
   return heights;
+}
+
+/** A card or thought above the view that changed size since the hold. */
+function changesAbove(hold: FollowRoomHold, tools: FollowRoomHold["toolHeights"]) {
+  return [...tools].flatMap(([key, tool]) => {
+    const previous = hold.toolHeights.get(key);
+    const delta = previous?.above && previous.element === tool.element ? tool.height - previous.height : 0;
+    return delta ? [{ element: tool.element, delta }] : [];
+  });
+}
+
+/** Before resolving: drop the streaming wrapper's floor by what folded above the
+ *  view, so the transcript is already its real height when it is pinned. */
+export function releaseHeightAbove(container: HTMLElement, hold: FollowRoomHold | null): void {
+  const anchorTop = hold && rowAnchorContentTop(container, hold.anchor);
+  if (!hold || anchorTop === null) return;
+  for (const { element, delta } of changesAbove(hold, toolHeights(container, anchorTop))) {
+    if (delta < 0) releaseStreamingHeight(element, -delta);
+  }
+}
+
+/** How far the followed bottom moved because of size changes above the view
+ *  (TASK-3962). That comes off scrollTop: it never becomes room or fills it. An
+ *  absolute row's shrink reaches the transcript only once it is measured, so
+ *  what hasn't arrived yet waits in `pending`. Arrival is read from that row's
+ *  own gap: the transcript's net change also carries folds in view. */
+function shiftAbove(hold: FollowRoomHold, tools: FollowRoomHold["toolHeights"]) {
+  let shift = 0;
+  const late = new Map(hold.pendingAbove);
+  for (const { element, delta } of changesAbove(hold, tools)) {
+    const row = element.closest<HTMLElement>("[data-msg-id]");
+    if (delta < 0 && row?.style.position === "absolute") late.set(row, (late.get(row) ?? 0) - delta);
+    else shift += delta;
+  }
+  const pending: FollowRoomHold["pendingAbove"] = new Map();
+  for (const [row, amount] of late) {
+    // An unmounted row keeps its old size in the total, so nothing arrives.
+    if (!row.isConnected) continue;
+    const waiting = Math.min(amount, virtualGap(row));
+    shift -= amount - waiting;
+    if (waiting) pending.set(row, waiting);
+  }
+  return { shift, pending };
 }
 
 /** Floor that keeps the last followed bottom in place. No hold or a vanished
@@ -161,15 +215,17 @@ function toolHeights(container: HTMLElement, anchorTop: number): FollowRoomHold[
  *  edits never leave blank space. Gated here, at shrink time, not at record.
  *  The one exception is a thought's linger fold (LATE_FOLD_POLICY). */
 export function resolveFollowRoom(container: HTMLElement, hold: FollowRoomHold | null, canGrow: boolean, holdAll = false): FollowRoomResolution {
-  const empty = { floor: 0, room: 0, naturalBottom: 0, pendingToolShrink: 0, pendingToolCredits: new Map<string, PendingToolCredit>(), toolActivity: false };
+  const empty = { floor: 0, room: 0, naturalBottom: 0, pendingToolShrink: 0, pendingToolCredits: new Map<string, PendingToolCredit>(), pendingAbove: new Map<HTMLElement, number>(), toolActivity: false };
   if (!hold?.toolHeights) return empty;
   const natural = naturalContentBottom(container);
   const anchorTop = rowAnchorContentTop(container, hold.anchor);
   if (natural === null || anchorTop === null) return empty;
-  const anchorDelta = anchorTop - hold.anchorTop;
   const tools = toolHeights(container, anchorTop);
+  const above = shiftAbove(hold, tools);
+  const anchorDelta = anchorTop - hold.anchorTop + above.shift;
   const toolActivity = [...tools].some(([key, tool]) => {
     const previous = hold.toolHeights.get(key);
+    if (previous?.above && tool.element === previous.element) return false;
     return !previous || tool.element !== previous.element || tool.expanded !== previous.expanded
       || tool.layoutPolicy !== previous.layoutPolicy || Math.abs(tool.height - previous.height) > 0.5;
   });
@@ -188,7 +244,7 @@ export function resolveFollowRoom(container: HTMLElement, hold: FollowRoomHold |
   }
   for (const [key, tool] of tools) {
     const previous = hold.toolHeights.get(key);
-    if (!previous || !mayCredit(tool) || !sameAutomaticPolicy(previous, tool)) continue;
+    if (!previous || previous.above || !mayCredit(tool) || !sameAutomaticPolicy(previous, tool)) continue;
     const delta = previous.height - tool.height;
     if (delta > 0) {
       credits.set(key, { element: tool.element, amount: (credits.get(key)?.amount ?? 0) + delta });
@@ -227,6 +283,7 @@ export function resolveFollowRoom(container: HTMLElement, hold: FollowRoomHold |
     naturalBottom: natural,
     pendingToolShrink: [...credits.values()].reduce((sum, credit) => sum + credit.amount, 0),
     pendingToolCredits: credits,
+    pendingAbove: above.pending,
     toolActivity,
   };
 }
@@ -246,11 +303,12 @@ export function settleFollowRoom(
 }
 
 /** Record the post-pin promise against the row nearest the viewport top, so
- *  only shrink BELOW it (in view, or inside that row) can become room. */
-export function recordFollowRoomHold(container: HTMLElement, { floor, pendingToolShrink, pendingToolCredits = new Map() }: Pick<FollowRoomResolution, "floor" | "pendingToolShrink"> & Partial<Pick<FollowRoomResolution, "pendingToolCredits">>): FollowRoomHold | null {
+ *  only shrink BELOW it can become room. A live reply is one tall row, so inside
+ *  it each card or thought also records whether it was above the view. */
+export function recordFollowRoomHold(container: HTMLElement, { floor, pendingToolShrink, pendingToolCredits = new Map(), pendingAbove = new Map() }: Pick<FollowRoomResolution, "floor" | "pendingToolShrink"> & Partial<Pick<FollowRoomResolution, "pendingToolCredits" | "pendingAbove">>): FollowRoomHold | null {
   const natural = naturalContentBottom(container);
   const anchor = natural === null ? null : captureRowAnchor(container);
   const anchorTop = anchor ? rowAnchorContentTop(container, anchor) : null;
   if (natural === null || !anchor || anchorTop === null) return null;
-  return { anchor, anchorTop, naturalBottom: natural, floor, toolHeights: toolHeights(container, anchorTop), pendingToolShrink, pendingToolCredits };
+  return { anchor, anchorTop, naturalBottom: natural, floor, toolHeights: toolHeights(container, anchorTop), pendingToolShrink, pendingToolCredits, pendingAbove };
 }

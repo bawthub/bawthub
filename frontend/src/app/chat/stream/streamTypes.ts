@@ -57,7 +57,6 @@ export interface ActiveStream {
 
 export interface ChatStreamContextValue {
   streams: Record<string, ActiveStream>;
-  hydratedStreamingBotIds: Set<string>;
   activeStream: ActiveStream | null;
   getStreamsForBot: (botId: string) => ActiveStream[];
   startStream: (params: {
@@ -75,6 +74,8 @@ export interface ChatStreamContextValue {
     answeredQuestionId?: string;
     taskId?: string;
     sessionId?: string | null;
+    /** TASK-3888: "side" sends to the open side chat in `sessionId`. */
+    lane?: "main" | "side";
     /** TASK-2853: Send anyway, admitted past a freeze for this one message. */
     sendPastFreeze?: boolean;
     /** Exactly one authoritative delivery outcome (see deliveryOutcome.ts). */
@@ -82,6 +83,7 @@ export interface ChatStreamContextValue {
     /** Body completion/failure, even when delivery was already admitted.
      * A queued body ends with `queued`, not with a completed reset. */
     onStreamEnd?: DeliverySettler;
+    onRefused?: (error: Error) => void;
   }) => Promise<void>;
   cancelStream: (botId?: string) => void;
   /** Drop a bot's finished/errored streams; with `userMessageId`, only that send's. */

@@ -3,7 +3,7 @@
  * last item of the call bot's transcript (design: TASK-3029 prototype).
  *
  * While the caller speaks, their words form as their next message where it
- * will land, with Send now under it. During the review countdown the bubble
+ * will land, with Start over and Send now under it. During the review countdown the bubble
  * turns solid, its ring empties over the review time (an animated CSS custom
  * property, no script loop) and Cancel, Edit and Send now sit under it. When
  * the server sends it, the bubble stays as a plain sent message until the
@@ -14,7 +14,7 @@
  * the call store (liveUserText / pendingSubmit) and only the server sends.
  */
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
-import { Pencil, Send, Square, X } from "lucide-react";
+import { Pencil, RotateCcw, Send, Square, X } from "lucide-react";
 import { useVoiceCallControls, type PendingSubmit } from "../voiceCallControls";
 import { callComposerEdit, useCallComposerHeld } from "../callComposer";
 import type { BotColorPalette } from "./botColors";
@@ -242,6 +242,7 @@ export function CallLiveMessage({ botId, lastUser, author, palette, isOutgoing, 
   // Off-chat there is no transcript bubble to light, so the card shows the
   // spoken reply itself (the chat lights the word in MessageList instead).
   const reply = useVoiceCallControls((s) => (follower ? s.botReply : ""));
+  const stillHeard = useVoiceCallControls((s) => follower && s.botHeard);
   const held = useCallComposerHeld((s) => s.bot === botId);
   // TASK-3130: the composer row's Stop interrupts the call reply too, so the
   // reply's own Stop shows only where this bot's composer is not on screen
@@ -278,7 +279,8 @@ export function CallLiveMessage({ botId, lastUser, author, palette, isOutgoing, 
   );
   if (!shown) {
     if (follower?.wordsOnly) return null;
-    if (phase !== "speaking_tts" && phase !== "streaming_text") return null;
+    const talking = phase === "speaking_tts" || phase === "streaming_text";
+    if (!talking && !stillHeard) return null;
     if (!follower && composerShown) return null;
     return (
       <div className="call-live-slot" data-testid="call-live-reply">
@@ -286,7 +288,7 @@ export function CallLiveMessage({ botId, lastUser, author, palette, isOutgoing, 
           {/* Design review (TASK-3044): left edge of the reply bubble, under its receipt
               line, through the same gutter the assistant turn uses. */}
           {follower && <FollowerReply text={reply} />}
-          {follower ? stop : <GutterRow showAvatar={false} author={author} isSelf={false} palette={null}>{stop}</GutterRow>}
+          {follower ? talking && stop : <GutterRow showAvatar={false} author={author} isSelf={false} palette={null}>{stop}</GutterRow>}
         </div>
       </div>
     );
@@ -297,6 +299,7 @@ export function CallLiveMessage({ botId, lastUser, author, palette, isOutgoing, 
     if (controls.sendNow()) setSlot({ kind: "sent", text, after: shown.after });
   };
   const cancel = () => { if (controls.cancelPending()) setSlot(null); };
+  const startOver = () => { if (controls.startOver()) setSlot(null); };
   // TASK-2990: Edit stops the countdown and moves the words into this bot's
   // composer, which is on screen here; later speech joins the same draft.
   const edit = () => {
@@ -341,14 +344,21 @@ export function CallLiveMessage({ botId, lastUser, author, palette, isOutgoing, 
             ? <LiveWords className={bodyClass} text={body}>{words}</LiveWords>
             : <div className={bodyClass} aria-live="polite">{words}</div>}
         </UserBubbleFrame>
-        {shown.kind === "speaking" && (
-          <div className="call-live-acts">
-            {held ? <span className="call-live-note">Adding to your draft</span> : <Chip icon={<Send {...ICON} />} label="Send now" onClick={sendNow} />}
+        {shown.kind === "speaking" && held && (
+          <div className="call-live-acts"><span className="call-live-note">Adding to your draft</span></div>
+        )}
+        {ghost && !held && (
+          <div className="call-live-acts apart">
+            <Chip icon={<RotateCcw {...ICON} />} label="Start over" onClick={startOver} />
+            {/* Settling keeps Send now's space, so Start over never slides under a thumb aimed at it. */}
+            <span className={shown.kind === "settling" ? "invisible" : undefined}>
+              <Chip icon={<Send {...ICON} />} label="Send now" onClick={sendNow} />
+            </span>
           </div>
         )}
         {review && (
           <div className="call-live-acts">
-            {!follower?.wordsOnly && <span className="call-live-cd" data-testid="call-live-countdown">Sending in <span data-s={Math.ceil(review.seconds)} /></span>}
+            {!follower?.wordsOnly && <span className="call-live-cd" data-testid="call-live-countdown"><span className="call-live-cd-words">Sending in </span><span data-s={Math.ceil(review.seconds)} /></span>}
             <Chip icon={<X {...ICON} />} label="Cancel" onClick={cancel} />
             <Chip icon={<Pencil {...ICON} />} label="Edit" onClick={edit} />
             <Chip icon={<Send {...ICON} />} label="Send now" onClick={sendNow} primary />

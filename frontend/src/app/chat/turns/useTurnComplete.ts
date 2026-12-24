@@ -1,38 +1,32 @@
 /**
  * SSE turn_complete handling — listens for `app:turn-complete` events
- * dispatched by the app-level unified SSE connection and resolves them
- * against the single-turn resume marker (non-agent bots) and the multi-turn
- * pending-turns map (agent bots).  Owns the finalization sequence: pending
- * cleanup, streaming-flag clears, history refresh for resumed/non-agent
- * turns, the persistence-race partial-text fallback commit, and the pending
- * tool-activity flush.
+ * dispatched by the app-level unified SSE connection for turns this chat was
+ * showing.  Owns the finalization sequence: streaming-flag clears, history
+ * refresh for resumed turns, the persistence-race partial-text fallback commit,
+ * and the pending tool-activity flush.  The live-turn record itself is retired
+ * by handleTurnComplete before the event is dispatched.
  *
  * The handler logic lives in a useEffectEvent so the listener effect itself
  * has an empty dep array while still reading fresh values for selectedUser /
- * fetchToolActivity.  Unmatched events
- * that arrive while a turn is streaming/loading are buffered on
- * `bufferedTurnCompleteRef`; useChatHistory's loadRecentHistory re-dispatches
- * them as window events after the resume refs are set, so they re-enter this
- * handler with full context.
+ * fetchToolActivity.
  *
- * Extracted verbatim from ChatUI.tsx (TASK-193 phase 6).  The
- * pendingActivityByMessageId ref mirror moved here with its only consumers —
+ * The pendingActivityByMessageId ref mirror lives here with its only consumers:
  * the handler reads `.current` AFTER awaiting the history fetch, so the
  * mirror cannot be replaced by useEffectEvent's render-fresh closure (which
  * snapshots at event-dispatch time, not post-await).
  */
 import { useEffect, useEffectEvent, useRef, type RefObject } from "react";
 import { useChatStore, deduplicateMessages, type Message } from "../useChatStore";
-import { makeMessageId } from "../makeMessageId";
 import { normalizeHistoryPayload, parseHistoryScope } from "../history/normalize";
-import type { SessionResetEvent, TurnCompleteEvent } from "../useUnifiedEventStream";
+import type { TurnCompleteEvent } from "../useUnifiedEventStream";
+import type { SessionResetDetail } from "../unifiedSessionResetHandler";
 import type { ChatStreamContextValue } from "../stream/ChatStreamContext";
-import type { ResumeController } from "../stream/useResumeController";
 import type { ToolActivityCall } from "../activity/agentActivity";
 import { eventTargetsDisplayedThread, getCurrentDisplayedThread } from "../threads/currentDisplayedThread";
 import { streamMatchesTerminal } from "../stream/terminalStreamCleanup";
+import { liveTurns } from "./liveTurns";
 import { matchesProjectedTurn } from "./matchesProjectedTurn";
-import { adoptSavedReply, buildTurnFallbackMessage, type TurnFallbackInput } from "./turnFallbackCommit";
+import { adoptSavedReply, buildFailedTurnMessage, buildTurnFallbackMessage, type TurnFallbackInput } from "./settleTurn";
 import { chatTrace } from "../chatDebug";
 import { awaitStreamDelivered, turnEndNeedsHistory } from "../stream/deliveredStreams";
 import { turnWasShed } from "../stream/unifiedEventAdmission";
@@ -44,17 +38,8 @@ export interface UseTurnCompleteArgs {
   // Ref mirrors owned by ChatUI (shared with the history loaders).
   selectedBotRef: RefObject<string>;
   isAgentBotRef: RefObject<boolean>;
-  isStreamingRef: RefObject<boolean>;
-  isLoadingRef: RefObject<boolean>;
-  bufferedTurnCompleteRef: RefObject<TurnCompleteEvent[]>;
   lastBackgroundSyncRef: RefObject<Record<string, number>>;
   chatStreamRef: RefObject<ChatStreamContextValue>;
-  resumeController: ResumeController;
-  // Pending-turn tracking (turns/usePendingAgentTurns).
-  getPendingTurns: (botId: string) => Map<string, string>;
-  deletePendingTurn: (botId: string, turnId: string) => void;
-  clearPendingTurns: (botId: string) => void;
-  bumpPendingTurns: () => void;
   fetchToolActivity: (
     historyMessages: Message[],
     includeUserFilter?: boolean,
@@ -62,7 +47,6 @@ export interface UseTurnCompleteArgs {
     extraMessageIds?: string[],
   ) => Promise<void>;
   // ChatUI-owned state setters.
-  setIsStreaming: (value: boolean) => void;
   setIsLoading: (value: boolean) => void;
   setPendingActivityByMessageId: (value: Record<string, ToolActivityCall[]>) => void;
   followBottom: (options?: { force?: boolean; settle?: boolean }) => void;
@@ -73,18 +57,9 @@ export function useTurnComplete({
   pendingActivityByMessageId,
   selectedBotRef,
   isAgentBotRef,
-  isStreamingRef,
-  isLoadingRef,
-  bufferedTurnCompleteRef,
   lastBackgroundSyncRef,
   chatStreamRef,
-  resumeController,
-  getPendingTurns,
-  deletePendingTurn,
-  clearPendingTurns,
-  bumpPendingTurns,
   fetchToolActivity,
-  setIsStreaming,
   setIsLoading,
   setPendingActivityByMessageId,
   followBottom,
@@ -100,25 +75,10 @@ export function useTurnComplete({
   const handleTurnCompleteSse = useEffectEvent(async (e: Event) => {
       const event = (e as CustomEvent).detail as TurnCompleteEvent;
       chatTrace("[ChatUI] Turn complete via SSE:", event.turn_id, event.status, "bot:", event.bot_id,
-        "selectedBot:", selectedBotRef.current, "resumeRef:", resumeController.getResumeTurnId(),
-        "pendingTurns:", Array.from(getPendingTurns(event.bot_id).keys()),
-        "isAgent:", isAgentBotRef.current, "isStreaming:", isStreamingRef.current);
-
-      // Match against single-turn resume OR multi-turn agent pending set.
-      // Keep this before the selected-bot guard: the app-level SSE stream
-      // intentionally receives events for every subscribed bot, and a
-      // completion for a background bot must still clean up global per-bot
-      // state instead of being discarded just because another bot is visible.
-      const botPending = getPendingTurns(event.bot_id);
-      const isSingleResume = resumeController.getResumeTurnId() !== null && event.turn_id === resumeController.getResumeTurnId();
-      const isAgentPending = botPending.has(event.turn_id);
-      resumeController.clearResumeTurnIdIfMatches(event.turn_id);
+        "selectedBot:", selectedBotRef.current, "shownRunning:", event.was_shown_running,
+        "isAgent:", isAgentBotRef.current);
 
       if (event.bot_id !== selectedBotRef.current || !eventTargetsDisplayedThread(event.bot_id, event.session_id)) {
-        if (isAgentPending) {
-          deletePendingTurn(event.bot_id, event.turn_id);
-          bumpPendingTurns();
-        }
         // Keep turnToMessageId cached: late tool events that lack
         // trigger_message_id need this mapping to resolve to the correct user message.
         // Store/HTTP cleanup is authoritative and turn-scoped at app level;
@@ -139,41 +99,24 @@ export function useTurnComplete({
       const ownsProjection = matchesProjectedTurn(
         event.turn_id, useChatStore.getState().getBotState(event.bot_id),
       );
-      if (!isSingleResume && !isAgentPending && !ownsHttpStream && !ownsProjection) {
-        // No match yet — the event may have arrived before loadRecentHistory
-        // set the resume refs.  Buffer it so it can be replayed later.
-        if (isStreamingRef.current || isLoadingRef.current) {
-          chatTrace("[ChatUI] Buffering unmatched turn_complete:", event.turn_id);
-          bufferedTurnCompleteRef.current.push(event);
-        }
-        // Keep turnToMessageId cached so post-stream tool events that lack
-        // trigger_message_id still resolve.
+      if (!event.was_shown_running && !ownsHttpStream && !ownsProjection) {
+        // Not a turn this chat showed. A resume scan still in flight sees it in
+        // the completion ledger and leaves it alone.
         return;
       }
 
-      if (isSingleResume) {
-        resumeController.setResumeTurnId(null);
-      }
-      if (isAgentPending) {
-        deletePendingTurn(event.bot_id, event.turn_id);
-        bumpPendingTurns();
-      }
       // Keep turnToMessageId cached for the rest of the session: bridge.py
       // emits tool events without trigger_message_id, so late events for
       // this turn still need the cached mapping to land in the right bucket.
       // The mapping is bounded by total turns in the session and gets reset
       // in clearMessages on bot switch / history clear.
 
-      // A local pending map can lag SSE or contain only this pane's turns.
-      // Neither an empty map nor an old completion permits bot-wide teardown.
-      const hasMorePending = resumeController.getResumeTurnId() !== null || botPending.size > 0 ||
-        (useChatStore.getState().activeTurnsByBot[event.bot_id]?.length ?? 0) > 0 ||
+      const otherLiveTurns = liveTurns(event.bot_id).filter((turn) => turn.turnId !== event.turn_id).length;
+      const hasMorePending = otherLiveTurns > 0 ||
         chatStreamRef.current.getStreamsForBot(event.bot_id).some(
           (stream) => stream.status === "streaming" && !streamMatchesTerminal(stream, event),
         );
       if (!hasMorePending) {
-        resumeController.stopIfPollingForBot(event.bot_id);
-        setIsStreaming(false);
         setIsLoading(false);
       }
 
@@ -223,7 +166,7 @@ export function useTurnComplete({
       // partial to {bot}_messages, and handleAbortTurn reloads history — but to
       // beat that race (and cover the abort-all path) commit the captured
       // partial locally now, for any bot type. The next history merge replaces
-      // it with the server row via fingerprint dedupe.
+      // it with the server row, which has the same id.
       const turnAborted = event.end_reason === "aborted" || event.status === "cancelled";
 
       // TASK-790: a turn that died upstream (bridge watchdog timeout, CLI
@@ -233,49 +176,29 @@ export function useTurnComplete({
       // reason (error_text). Commit it locally here: the live-agent branch
       // below never refetches history, so without this the bubble just stops
       // mid-sentence with no error and no retry hint — the exact silent death
-      // this fixes. The server row merges over this by id/fingerprint later.
+      // this fixes. The server row merges over this by id later.
       const turnFailed = !turnAborted && (
         event.status === "error" ||
         event.status === "timeout" ||
         event.end_reason === "upstream_error"
       );
-      if (turnFailed) {
-        const serverText = (event.response_text || "").trim();
-        const errorNote = `⚠️ Turn failed${event.error_text ? ` — ${event.error_text}` : ""}. Resend or say "continue" to retry.`;
-        const content = serverText || [turnPartialText, errorNote].filter(Boolean).join("\n\n");
-        const fpHead = turnPartialText.slice(0, 128);
-        const msgsNow = useChatStore.getState().getBotState(turnBot).messages;
-        const assistantCopy = fpHead
-          ? msgsNow.find(
-              (m) => m.role === "assistant" && (m.content || "").trim().slice(0, 128) === fpHead,
-            )
-          : undefined;
-        const serverId =
-          typeof event.assistant_message_id === "string" && event.assistant_message_id.length > 0
-            ? event.assistant_message_id
-            : undefined;
-        useChatStore.getState().upsertMessage(turnBot, {
-          id: assistantCopy?.id ?? serverId ?? makeMessageId(),
-          role: "assistant",
-          content,
-          timestamp: assistantCopy?.timestamp ?? new Date().toISOString(),
-          ...(turnPartialReasoning ? { reasoning: turnPartialReasoning } : {}),
-        });
-      }
-
       // TASK-1267: every local commit for this turn resolves to ONE row (server
-      // UUID → existing copy → fresh id). A reasoning-only Stop has no text to
-      // fingerprint, so random ids here used to split one turn into 3 bubbles.
+      // UUID → existing copy → the turn's provisional id).
       const fallbackInput = (): TurnFallbackInput => ({
         messages: useChatStore.getState().getBotState(turnBot).messages,
+        turnId: event.turn_id,
         serverId: event.assistant_message_id,
         replyToMessageId: turnPairedUserMsgId,
         partialText: turnPartialText,
         partialReasoning: turnPartialReasoning,
         stopped: turnAborted,
-        makeId: makeMessageId,
         now: () => new Date().toISOString(),
       });
+      if (turnFailed) {
+        useChatStore.getState().upsertMessage(turnBot, buildFailedTurnMessage(
+          fallbackInput(), { responseText: event.response_text, errorText: event.error_text },
+        ));
+      }
       const abortedCommit = turnAborted ? buildTurnFallbackMessage(fallbackInput()) : null;
       if (abortedCommit) useChatStore.getState().upsertMessage(turnBot, abortedCommit);
 
@@ -286,13 +209,13 @@ export function useTurnComplete({
       if (!stillOnTurnPane()) return;
       const isResumedTurn = isAgentBotRef.current && !streamDelivered;
       const fetchHistory = turnEndNeedsHistory({ delivered: streamDelivered, failed: turnFailed });
-      chatTrace("[ChatUI] Turn complete: matched!", { isSingleResume, isAgentPending, isResumedTurn, streamDelivered, isAgent: isAgentBotRef.current, willFetchHistory: fetchHistory });
+      chatTrace("[ChatUI] Turn complete: matched!", { shownRunning: event.was_shown_running, isResumedTurn, streamDelivered, isAgent: isAgentBotRef.current, willFetchHistory: fetchHistory });
       if (fetchHistory) {
         chatTrace("[ChatUI] Turn complete: fetching history for response...");
         try {
           const bot = turnBot;
           const user = selectedUser;
-          const histParams = new URLSearchParams({ botId: bot, limit: String(Math.max(5, botPending.size * 2 + 3)) });
+          const histParams = new URLSearchParams({ botId: bot, limit: String(Math.max(5, otherLiveTurns * 2 + 3)) });
           if (user) histParams.set("user_id", user);
           if (event.session_id) histParams.set("session_id", event.session_id);
           histParams.set("debug_scope", "1");
@@ -325,10 +248,9 @@ export function useTurnComplete({
 
         // Persistence-race fallback: if the fetch above did NOT surface an
         // assistant reply for this turn (history write not committed yet, or
-        // the fetch failed), re-commit the captured partial text as a
-        // local-assistant message so the response stays visible.  The next
-        // history merge replaces it with the persisted server row via
-        // fingerprint dedupe (same content, newer server timestamp).
+        // the fetch failed), re-commit the captured partial text so
+        // the response stays visible.  The next history merge replaces it with
+        // the persisted server row, which has the same id.
         // Even when history returned the assistant text, its reasoning column
         // may still be racing finalization. Graft the captured lane onto that
         // same row; otherwise create the usual local fallback. A later history
@@ -371,16 +293,11 @@ export function useTurnComplete({
       });
     });
   const handleSessionResetSse = useEffectEvent((e: Event) => {
-    const event = (e as CustomEvent).detail as SessionResetEvent;
-    clearPendingTurns(event.bot_id);
-    bumpPendingTurns();
+    const event = (e as CustomEvent).detail as SessionResetDetail;
+    // TASK-3955: the turn that answers in the new session is still running, so
+    // its typing row, loading state and resume stay.
+    if (event.endedTurnIds) return;
     if (event.bot_id !== selectedBotRef.current) return;
-    resumeController.setResumeTurnId(null);
-    resumeController.stopIfPollingForBot(event.bot_id);
-    bufferedTurnCompleteRef.current = bufferedTurnCompleteRef.current.filter(
-      (buffered) => buffered.bot_id !== event.bot_id,
-    );
-    setIsStreaming(false);
     setIsLoading(false);
     setPendingActivityByMessageId({});
   });

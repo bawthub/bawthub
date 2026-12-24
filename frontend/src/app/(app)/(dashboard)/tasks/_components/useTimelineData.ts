@@ -22,13 +22,14 @@ import { useChatStore } from "@/app/chat/useChatStore";
 import { onAppResync } from "@/app/chat/stream/appResync";
 import { useHomeAttentionHydration } from "../../useHomeAttentionHydration";
 import type { BotTurnRow, TurnLogRow } from "./timelineTurnRows";
+import { promptAuthorFrom, type PromptAuthor } from "./promptAuthor";
 import {
   overlayTurnRows, startTimelineTurnFeed, subscribeTimelineTurnFeed, takeMissingTurnBots, timelineTurnFeedRows, timelineTurnFeedVersion,
 } from "./timelineTurnFeed";
 import { parseQuestions, type AskQuestion } from "@/app/chat/questionSchema";
 import { modelSlug } from "@/app/chat/modelLabel";
 import { formatDuration } from "@/app/chat/chatTimestamps";
-import type { TokenUsage as ChatTokenUsage } from "@/app/chat/messageTypes";
+import type { Message, TokenUsage as ChatTokenUsage } from "@/app/chat/messageTypes";
 
 // ── Constants ──
 
@@ -64,6 +65,8 @@ export interface TimelineEntry {
 
   // ── Turn fields ──
   userPrompt?: string;
+  /** Turn cards: who wrote userPrompt. */
+  promptAuthor?: PromptAuthor | null;
   responsePreview?: string;
   responseTail?: string;
   turnStatus?: string; // "ok" | "error" | "timeout" | "streaming"
@@ -319,6 +322,7 @@ export function useTimelineData(): TimelineData {
         botAvatar: bot?.avatar,
         timestamp: toEpoch(turn.created_at),
         userPrompt: turn.user_prompt,
+        promptAuthor: promptAuthorFrom(turn.trigger_author),
         responsePreview: turn.response_preview,
         responseTail: turn.response_tail,
         turnStatus: streaming ? "streaming" : turn.status,
@@ -693,7 +697,7 @@ export function useLatestBotResponse(botId: string): string | null {
  * started it) so the card's prompt and response stay in sync during streaming.
  * Returns null when nothing is streaming — callers fall back to the turn log.
  */
-export function useLatestUserPrompt(botId: string): string | null {
+export function useLatestUserPrompt(botId: string): Message | null {
   return useChatStore((s) => {
     const bot = s.bots[botId];
     if (!bot) return null;
@@ -708,7 +712,7 @@ export function useLatestUserPrompt(botId: string): string | null {
       if (keys.length > 0) {
         const activeId = keys[keys.length - 1];
         const m = msgs.find((mm) => mm.id === activeId);
-        if (m?.role === "user" && m.content) return m.content;
+        if (m?.role === "user" && m.content) return m;
       }
     }
     return null;

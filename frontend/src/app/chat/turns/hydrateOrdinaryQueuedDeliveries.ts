@@ -5,6 +5,7 @@ import type { MessageAttachment } from "../messageTypes";
 import { eventTargetsDisplayedThread } from "../threads/currentDisplayedThread";
 import { useChatStore } from "../useChatStore";
 import { useOrdinaryQueuedDeliveries } from "./ordinaryQueuedDeliveries";
+import { dropHeldMessage, drawHeldMessage, parseHeldMessage, type HeldMessage } from "./heldBotMessages";
 import { parseWaitReason, type WaitReason } from "./queuedWaitReason";
 import { useStartingOrdinaryTurns, type StartingTurn } from "./startingQueuedTurns";
 
@@ -19,6 +20,7 @@ interface DeliveryRow {
   metadata?: Record<string, unknown> | null;
   wait_reason?: unknown;
   user_text?: unknown;
+  held_message?: unknown;
   user_attachments?: unknown;
   created_at?: unknown;
 }
@@ -32,6 +34,9 @@ interface OpenDelivery {
   attachments: MessageAttachment[];
   createdAt: number | null;
   sessionId: string | null;
+  /** TASK-4004: set on a message from a bot or the system. */
+  held: HeldMessage | null;
+  steering: boolean;
 }
 
 function heldSessionId(metadata: Record<string, unknown>): string | null {
@@ -40,14 +45,18 @@ function heldSessionId(metadata: Record<string, unknown>): string | null {
   return typeof id === "string" && id ? id : null;
 }
 
-/** Exact ordinary-chat rows for this (bot, user): message ID → delivery. */
+/** The user's own QUEUED chat rows, and waiting messages from bots and the
+ * system, for this (bot, user): message ID → delivery. */
 function openOrdinaryDeliveries(rows: unknown[], botId: string, userId: string): Map<string, OpenDelivery> {
   const open = new Map<string, OpenDelivery>();
   for (const value of rows) {
     if (!value || typeof value !== "object") continue;
     const row = value as DeliveryRow;
-    if (row.status !== "QUEUED" || row.target_bot_id !== botId || !row.metadata?.ordinary_chat ||
-        row.author?.entity_type !== "user" || row.author.entity_id !== userId ||
+    const held = parseHeldMessage(row.held_message);
+    const wanted = held ? held.userId === userId
+      : row.status === "QUEUED" && !!row.metadata?.ordinary_chat
+        && row.author?.entity_type === "user" && row.author.entity_id === userId;
+    if (!wanted || row.target_bot_id !== botId ||
         typeof row.delivery_id !== "string" || !row.delivery_id ||
         typeof row.user_message_id !== "string" || !row.user_message_id) continue;
     const createdAt = typeof row.created_at === "string" ? Date.parse(row.created_at) : NaN;
@@ -56,7 +65,8 @@ function openOrdinaryDeliveries(rows: unknown[], botId: string, userId: string):
       text: typeof row.user_text === "string" ? row.user_text : null,
       attachments: normalizeHistoryAttachments(row.user_attachments),
       createdAt: Number.isFinite(createdAt) ? createdAt : null,
-      sessionId: heldSessionId(row.metadata),
+      sessionId: heldSessionId(row.metadata ?? {}),
+      held, steering: row.status === "STEERING",
     });
   }
   return open;
@@ -98,7 +108,7 @@ export async function hydrateOrdinaryQueuedDeliveries(
     .filter(([, entry]) => entry.botId === botId);
   let rows: unknown;
   try {
-    const params = new URLSearchParams({ target_bot_id: botId, status: "QUEUED", limit: String(LIMIT) });
+    const params = new URLSearchParams({ target_bot_id: botId, status: "QUEUED,STEERING", include_held: "true", limit: String(LIMIT) });
     const response = await fetchImpl(`/api/chat/proxy/v1/inter-bot-deliveries?${params}`, { cache: "no-store" });
     if (!response.ok) return;
     rows = ((await response.json()) as { deliveries?: unknown }).deliveries;
@@ -112,13 +122,26 @@ export async function hydrateOrdinaryQueuedDeliveries(
     const { deliveryId, waitReason } = held;
     // Live lifecycle beats a snapshot taken before it, its reason included.
     const lifecycle = deliveryLifecycleStatus(deliveryId);
+    if (held.held) {
+      if (lifecycle && lifecycle !== "QUEUED" && lifecycle !== "STEERING") continue;
+      const steering = lifecycle ? lifecycle === "STEERING" : held.steering;
+      store.held(messageId, botId, deliveryId, steering, lifecycle ? undefined : waitReason);
+      if (!steering) drawHeldMessage(botId, held.held, held.createdAt ?? Date.now());
+      continue;
+    }
     if (!lifecycle) store.queued(messageId, botId, deliveryId, waitReason ?? undefined);
     else if (lifecycle === "QUEUED") store.queued(messageId, botId, deliveryId);
     if (!lifecycle || lifecycle === "QUEUED") restoreHeldRow(botId, userId, messageId, held);
   }
   if (rows.length >= LIMIT) return; // truncated: absence proves nothing
   for (const [messageId, entry] of before) {
-    if (open.get(messageId)?.deliveryId !== entry.deliveryId) store.retire(messageId, entry.deliveryId);
+    if (open.get(messageId)?.deliveryId === entry.deliveryId) continue;
+    if (entry.fromOther) {
+      // Only if nothing newer replaced it meanwhile.
+      if (useOrdinaryQueuedDeliveries.getState().messages[messageId]?.deliveryId === entry.deliveryId) {
+        dropHeldMessage(botId, messageId, entry.deliveryId);
+      }
+    } else store.retire(messageId, entry.deliveryId);
   }
   await reconcileStartingMarkers(startingBefore, open, fetchImpl);
 }

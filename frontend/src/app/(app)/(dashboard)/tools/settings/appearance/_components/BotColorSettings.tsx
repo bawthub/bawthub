@@ -10,7 +10,8 @@ import { BOTS_QUERY_KEY, useBots, type BotRecord } from "@/lib/useBots";
 import { useIdentityColorMap } from "@/lib/useIdentityColors";
 import { createLatestValueSaver } from "@/lib/latestValueSaver";
 import { cliPreviewColor, RICH_COLOR_NAMES, richColorHex } from "@/lib/richColorNames";
-import { ColorControl } from "./ToolChipColorSettings";
+import { useUndoStep } from "@/lib/useUndoStep";
+import { ColorControl, UndoButton } from "./ToolChipColorSettings";
 
 const SAVE_DELAY_MS = 400;
 const CLI_NAMES_LIST_ID = "rich-color-names";
@@ -34,6 +35,7 @@ function CliColorControl({ bot, disabled, onChange }: {
   const text = draft ?? saved;
   const invalid = text.trim() !== "" && richColorHex(text) === null;
   const id = `bot-cli-color-${bot.slug}`;
+  const step = useUndoStep<string>(`bot:${bot.slug}:cli_color`, bot.cli_color || null, onChange);
   const termColor = cliPreviewColor(invalid ? null : text, bot.color);
 
   return (
@@ -60,7 +62,7 @@ function CliColorControl({ bot, disabled, onChange }: {
             const next = (draft ?? saved).trim().toLowerCase();
             setDraft(null);
             if (next === saved || (next && richColorHex(next) === null)) return;
-            onChange(next || null);
+            step.changeOnce(next || null);
           }}
           onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); }}
           className="min-h-11 w-44 rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-2.5 py-1.5 font-mono text-body text-white placeholder:text-[var(--text-muted)] focus:border-[var(--focus-border)] focus:outline-none aria-[invalid=true]:border-rose-400/60"
@@ -68,11 +70,12 @@ function CliColorControl({ bot, disabled, onChange }: {
         <button
           type="button"
           disabled={disabled || !saved}
-          onClick={() => onChange(null)}
+          onClick={() => step.changeOnce(null)}
           className="min-h-11 rounded-lg border border-[var(--border-default)] px-3 text-body text-[var(--text-primary)] hover:bg-white/[0.04] disabled:cursor-not-allowed disabled:opacity-50"
         >
           Clear
         </button>
+        <UndoButton label="CLI color" step={{ ...step, undo: () => { setDraft(null); step.undo(); } }} />
       </div>
       <p id={`${id}-help`} className="mt-0.5 text-caption text-[var(--text-secondary)]">
         {invalid ? "Not a color name the CLI knows" : "A terminal color name, e.g. bright_cyan"}
@@ -121,12 +124,14 @@ function BotColorRow({ bot, shownHex, named, status, onChange }: {
       <div className="grid gap-3 @sm:grid-cols-2">
         <ColorControl
           id={`bot-ui-color-${bot.slug}`}
+          undoId={`bot:${bot.slug}:color`}
+          saved={bot.color?.trim() || null}
           label="UI color"
           shown={shownHex}
           custom={!named}
           defaultNote={named ? `named "${named}"` : undefined}
           disabled={false}
-          onChange={(color) => { if (color) onChange("color", color); }}
+          onChange={(color) => onChange("color", color)}
         />
         <CliColorControl bot={bot} disabled={false} onChange={(value) => onChange("cli_color", value)} />
       </div>

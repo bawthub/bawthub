@@ -3,7 +3,7 @@
 /** Readable body for ToolSearch (TASK-1926): the tools made callable, as compact chips. */
 
 import React from "react";
-import type { ToolResultBodyProps } from "./registry";
+import type { ToolResultBodyProps } from "./bodyProps";
 import { ParsedResultBody } from "./ResultBodyParts";
 import { keywordQuery, missingSelections, parseToolSearch, type ToolSearchResult } from "./toolSearchResults";
 

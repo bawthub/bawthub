@@ -34,6 +34,16 @@ export function isToolQueued(call: Pick<ToolActivityCall, "status" | "execTracke
   return call.status === "pending" && !!call.execTracked && !call.executingAt;
 }
 
+/**
+ * The one call a turn's status names (TASK-3961): the newest top-level call
+ * that is really running, so calls queued behind it never take its place. Only
+ * when nothing is known to be running is it the newest call still waiting.
+ */
+export function currentToolCall(calls: readonly ToolActivityCall[]): ToolActivityCall | undefined {
+  const pending = calls.filter((call) => !call.parentToolUseId && call.status === "pending").reverse();
+  return pending.find((call) => !isToolQueued(call)) ?? pending[0];
+}
+
 /** Run duration for a tool that ended at `endTsSeconds` (epoch seconds). */
 export function toolRunDurationMs(
   call: Pick<ToolActivityCall, "createdAt" | "executingAt">,

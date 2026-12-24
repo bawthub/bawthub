@@ -3,9 +3,8 @@
 /**
  * Footer for an assistant turn — one receipt line: actions (copy, read aloud,
  * fold, abort, delete) on the left, the TurnStats facts on the right. Running turns
- * render it too, from a provisional message with no id: the elapsed time
- * replaces the timestamp and fork/delete wait for the saved message. The stats
- * panel only mounts once streaming has finished.
+ * render it too, from a provisional message with no id: the prompt's time holds
+ * the finish time's place and fork/delete wait for the saved message.
  */
 import React, { useState } from "react";
 import { Check, Copy, Loader2, Square, Trash2, Volume2 } from "lucide-react";
@@ -17,7 +16,7 @@ import { TurnStats } from "./TurnStats";
 import { RECEIPT_BUTTONS } from "./turnStatsLayout";
 import { ReplyFoldButton } from "./ReplyFold";
 import { useStreamElapsed } from "./turns/useStreamElapsed";
-import { useManualSpeakContext } from "./useManualSpeak";
+import { readRefusedForCall, useManualSpeakContext } from "./useManualSpeak";
 import { liveReplyKey } from "./responseAudio/responseAudioInfo";
 import { pauseResponseAudio, playWholeResponseAudio, useResponseAudio } from "./responseAudio/responseAudioStore";
 import type { Message } from "./useChatStore";
@@ -74,14 +73,12 @@ export const AssistantFooter = React.memo(function AssistantFooter({
 
   return (
     // TASK-3062: one receipt line, no box: buttons left (16 px icons in 28 px
-    // targets), the facts right in one muted style. Below 26 rem of pane width
-    // the facts wrap under the buttons (container query, so split panes and
-    // folded phones follow their own width).
-    <div data-turn-receipt className="@container w-full min-w-0">
-      <div className={`flex flex-wrap items-center gap-x-0.5 min-w-0 ${RECEIPT_BUTTONS}`}>
+    // targets), the facts right in one muted style, on one line at every width.
+    <div data-turn-receipt className="w-full min-w-0">
+      <div className={`flex items-center min-w-0 sm:gap-x-0.5 ${RECEIPT_BUTTONS}`}>
         {message.stopped && !streamState.isStreaming && (
           // TASK-1267: one Stopped marker, from turn metadata, live and on reload.
-          <span className="order-last px-1 text-caption text-amber-200/60 whitespace-nowrap @[31rem]:order-none" title="You stopped this turn">
+          <span className="shrink-0 px-1 text-caption text-amber-200/60 whitespace-nowrap" title="You stopped this turn">
             Stopped
           </span>
         )}
@@ -107,7 +104,7 @@ export const AssistantFooter = React.memo(function AssistantFooter({
             type="button"
             onClick={() => {
               if (storedPlaying) pauseResponseAudio();
-              else {
+              else if (!readRefusedForCall()) {
                 manualSpeak.stop();
                 void playWholeResponseAudio(storedId);
               }
@@ -187,17 +184,14 @@ export const AssistantFooter = React.memo(function AssistantFooter({
         )}
         {/* Fills the rest of the row: the stats are a size container, so an
             auto-width box would collapse to zero and overflow. Facts read as
-            one run, right-aligned; below 31 rem they take their own line
-            (TASK-3614: the 13 px compact facts need ~340 px beside the actions).
-            TASK-3127: the facts never wrap; they shorten and drop instead. */}
-        {/* TASK-3013: live and saved share this layout so a narrow pane doesn't
-            rewrap the receipt at turn end; live reserves the facts' wrapped
-            lines (time and model, then quota) that only arrive with the save.
-            TASK-3082: reserve one line, not two; at phone width the facts fit
-            on one, and an empty second line read as a gap above the composer. */}
-        <div className={`basis-full @[31rem]:basis-0 @[31rem]:flex-1 ${streamState.isStreaming ? "min-h-7 @[31rem]:min-h-0" : ""} min-w-0 [&_[data-provider-quota]]:ml-0 [&_[data-turn-stats]]:justify-start @[31rem]:[&_[data-turn-stats]]:justify-end`}>
-          {/* TASK-3013: present while live too (the live elapsed time is its
-              duration), so the receipt doesn't grow at turn end. */}
+            one run, right-aligned. TASK-3127: they never wrap; they shorten
+            and drop instead. TASK-3614: one line at every width, phones too;
+            what doesn't fit is in the panels a tap opens. */}
+        {/* TASK-3013: live reserves the line height, so the receipt doesn't
+            grow at turn end. */}
+        <div className={`min-w-0 flex-1 basis-0 ${streamState.isStreaming ? "min-h-7" : ""} [&_[data-provider-quota]]:ml-0`}>
+          {/* TASK-3013: present while live too, so the receipt doesn't grow at
+              turn end. TASK-3082: it shows what is known so far. */}
             <TurnStats
               model={message.model ?? null}
               durationLabel={durationLabel}

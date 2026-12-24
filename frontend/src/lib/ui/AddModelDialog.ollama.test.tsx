@@ -100,6 +100,39 @@ test("no size is picked when the check fails or nothing loads, and it can be che
   } finally { await act(async () => root.unmount()); host.remove(); }
 });
 
+test("the picker describes the selected size, and only blames the GPU when Ollama says so (TASK-3851)", async t => {
+  const { OllamaContextPicker } = await import("./OllamaContextPicker");
+  const { createRoot } = await import("react-dom/client");
+  let answer: (tokens: number) => object = () => ({});
+  t.mock.method(globalThis, "fetch", async (_url: string, init: RequestInit) =>
+    new Response(JSON.stringify({ loaded: true, spilled: false, ...answer(JSON.parse(String(init.body)).context_length) }), { status: 200 }));
+  function Harness() {
+    const [value, setValue] = React.useState<number | null>(null);
+    return <OllamaContextPicker access="ollama" model="big:30b" maximum={131072} fallback={32768} value={value} saving={false} heading="Context size" onChange={setValue} />;
+  }
+  const shown = async (next: typeof answer, pick?: string) => {
+    answer = next;
+    const host = document.createElement("div"); document.body.append(host); const root = createRoot(host);
+    try {
+      await act(async () => root.render(<Harness />));
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, 700)); });
+      const sizes = () => Array.from(host.querySelectorAll<HTMLButtonElement>('[role="radio"]'));
+      if (pick) await act(async () => sizes().find(b => b.textContent!.startsWith(pick))!.click());
+      return [...sizes().map(b => b.textContent), host.querySelector('[role="status"]')!.textContent!];
+    } finally { await act(async () => root.unmount()); host.remove(); }
+  };
+  const noGpu = await shown(() => ({ cpu: true, spilled: true, bytes: 9e9, speed: 4 }));
+  assert.deepEqual(noGpu.slice(0, 3), ["32K · RecommendedRuns without a GPU", "64KNo GPU · uses about 9 GB", "128KNot checked"]);
+  assert.match(noGpu[3]!, /slow at any size/);
+  const mixed = (tokens: number) => tokens === 65536 ? { cpu: false, bytes: 7e9, speed: 88 } : { cpu: true, spilled: true, bytes: 10e9, speed: 3 };
+  const smaller = await shown(mixed);
+  assert.deepEqual(smaller.slice(0, 2), ["64K · RecommendedUses about 7 GB", "128KNo GPU · uses about 10 GB"]);
+  assert.doesNotMatch(smaller[2]!, /slow|without/);
+  assert.match((await shown(mixed, "128K"))[2]!, /At this size the model runs without your GPU/);
+  const unknown = (tokens: number) => ({ cpu: null, bytes: null, speed: tokens === 65536 ? 9 : 3 });
+  assert.doesNotMatch((await shown(unknown)).join(" ") + (await shown(unknown, "128K")).join(" "), /GPU/);
+});
+
 test("Ollama is one connection with a model list, and an unknown window is a stated safe value (TASK-3734)", async t => {
   t.mock.method(toolsApi, "getModelAccessPaths", async () => ({ access_paths: [path("ollama-anthropic", "anthropic-messages", null), path("ollama", "chat-completions", "ollama")] as never }));
   t.mock.method(toolsApi, "getCatalogModels", async () => ({ models: [] }));

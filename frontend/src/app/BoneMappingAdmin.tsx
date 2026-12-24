@@ -1,11 +1,11 @@
 "use client";
 
 import { Canvas, useFrame, useLoader } from "@react-three/fiber";
-import { OrbitControls, Environment } from "@react-three/drei";
+import { OrbitControls } from "@react-three/drei";
 import * as THREE from "three";
 import { FBXLoader } from "three/examples/jsm/loaders/FBXLoader.js";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
-import { VRMLoaderPlugin } from "@pixiv/three-vrm";
+import { keepModelFiles } from "./avatar/modelFiles";
 import type { VRM } from "@pixiv/three-vrm";
 import {
   Check,
@@ -23,6 +23,9 @@ import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } fr
 import { Select } from "@/lib/ui";
 import type { SelectOption } from "@/lib/ui";
 import { trackResizePointer } from "./chat/resizePointer";
+import { registerVrmPlugin } from "./avatar/loaderSetup";
+import RendererCleanup from "./avatar/RendererCleanup";
+import SafeEnvironment from "./avatar/SafeEnvironment";
 import { useAvatarStore } from "./useAvatarStore";
 import { notify } from "@/app/notifications";
 import { notifyRequestFailure } from "@/app/notifications/notifyRequestFailure";
@@ -396,7 +399,7 @@ function PreviewModel({
 }
 
 function PreviewFbxModel({ modelPath, activeMorphKey }: { modelPath: string; activeMorphKey: string | null }) {
-  const fbx = useLoader(FBXLoader, modelPath);
+  const fbx = useLoader(FBXLoader, modelPath, keepModelFiles);
   const prevKeyRef = useRef<string | null>(null);
 
   useFrame(() => {
@@ -416,9 +419,10 @@ function PreviewFbxModel({ modelPath, activeMorphKey }: { modelPath: string; act
 
 function PreviewGltfModel({ modelPath, activeMorphKey }: { modelPath: string; activeMorphKey: string | null }) {
   const isVrm = modelPath.toLowerCase().endsWith(".vrm");
-  const gltf = useLoader(GLTFLoader, modelPath, isVrm ? (loader) => {
-    loader.register((parser) => new VRMLoaderPlugin(parser));
-  } : undefined);
+  const gltf = useLoader(GLTFLoader, modelPath, (loader) => {
+    keepModelFiles(loader);
+    if (isVrm) registerVrmPlugin(loader);
+  });
   const scene = gltf.scene;
   const vrm = isVrm ? (gltf.userData.vrm as VRM | undefined) : undefined;
   const prevKeyRef = useRef<string | null>(null);
@@ -482,9 +486,10 @@ function ModelPreview({
   return (
     <div className="h-full min-h-[280px] w-full overflow-hidden rounded-xl border border-white/10 bg-black/40">
       <Canvas camera={{ position: [0, 1.4, 2.5], fov: 35 }}>
+        <RendererCleanup />
         <ambientLight intensity={0.6} />
         <directionalLight position={[2, 3, 2]} intensity={1} />
-        <Environment preset="city" />
+        <SafeEnvironment preset="city" />
         <Suspense fallback={null}>
           <PreviewModel modelPath={modelPath} activeMorphKey={activeMorphKey} />
         </Suspense>

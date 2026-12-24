@@ -22,7 +22,7 @@ import {
 import type { Message, MessageAttachment, TokenUsage } from "./messageTypes";
 export type { Message, MessageAttachment, TokenUsage } from "./messageTypes";
 export { imageAttachments } from "./messageTypes";
-import { deduplicateMessages, sortMessages, parseTimestamp, serverTsCouldBePersistedCopy } from "./history/messageMerge";
+import { deduplicateMessages, sortMessages, parseTimestamp } from "./history/messageMerge";
 export { deduplicateMessages, sortMessages } from "./history/messageMerge";
 
 export interface BotChatState {
@@ -112,6 +112,33 @@ const DEFAULT_BOT_STATE: BotChatState = {
 
 export type SseStatus = "connected" | "reconnecting" | "disconnected";
 
+/** One running turn. Unknown values are null, never guessed. */
+export interface LiveTurnInfo {
+  sessionId: string | null;
+  /** The user message this turn answers in the transcript. */
+  userMessageId: string | null;
+  assistantMessageId: string | null;
+}
+
+const UNKNOWN_LIVE_TURN: LiveTurnInfo = { sessionId: null, userMessageId: null, assistantMessageId: null };
+
+/** Known values win over missing ones, whichever arrived first. */
+function mergeLiveTurnInfo(prior: LiveTurnInfo, next: Partial<LiveTurnInfo> = {}): LiveTurnInfo {
+  const merged = {
+    sessionId: next.sessionId || prior.sessionId,
+    userMessageId: next.userMessageId || prior.userMessageId,
+    assistantMessageId: next.assistantMessageId || prior.assistantMessageId,
+  };
+  return merged.sessionId === prior.sessionId && merged.userMessageId === prior.userMessageId
+    && merged.assistantMessageId === prior.assistantMessageId ? prior : merged;
+}
+
+function withoutLiveTurns(info: Record<string, LiveTurnInfo>, turnIds: readonly string[]): Record<string, LiveTurnInfo> {
+  const rest = { ...info };
+  for (const turnId of turnIds) delete rest[turnId];
+  return rest;
+}
+
 interface ChatStore {
   bots: Record<string, BotChatState>;
 
@@ -129,7 +156,11 @@ interface ChatStore {
    *  turns clear independently — the bot stays active until ALL of its
    *  in-flight turns complete. */
   activeTurnsByBot: Record<string, string[]>;
-  addActiveTurn: (botId: string, turnId: string) => void;
+  /** What the window knows about each turn in `activeTurnsByBot`; written and
+   *  dropped with it. Read a turn's session or prompt through turns/liveTurns. */
+  liveTurnInfo: Record<string, LiveTurnInfo>;
+  /** Mark a turn as running. Repeating it adds what was still unknown. */
+  addActiveTurn: (botId: string, turnId: string, info?: Partial<LiveTurnInfo>) => void;
   removeActiveTurn: (botId: string, turnId: string) => void;
   /** Drop ALL in-flight turn markers for a bot (e.g. session reset) */
   clearActiveTurns: (botId: string) => void;
@@ -557,12 +588,17 @@ const _createStore = () => create<ChatStore>((set, get) => ({
     }),
 
   activeTurnsByBot: {},
-  addActiveTurn: (botId, turnId) =>
+  liveTurnInfo: {},
+  addActiveTurn: (botId, turnId, info) =>
     set((s) => {
       const cur = s.activeTurnsByBot[botId] ?? [];
-      if (cur.includes(turnId)) return s; // dedupe — same turn already tracked
+      const tracked = cur.includes(turnId);
+      const prior = (tracked ? s.liveTurnInfo[turnId] : undefined) ?? UNKNOWN_LIVE_TURN;
+      const merged = mergeLiveTurnInfo(prior, info);
+      if (tracked && merged === prior) return s;
       return {
-        activeTurnsByBot: { ...s.activeTurnsByBot, [botId]: [...cur, turnId] },
+        ...(tracked ? {} : { activeTurnsByBot: { ...s.activeTurnsByBot, [botId]: [...cur, turnId] } }),
+        liveTurnInfo: { ...s.liveTurnInfo, [turnId]: merged },
       };
     }),
   removeActiveTurn: (botId, turnId) =>
@@ -577,7 +613,7 @@ const _createStore = () => create<ChatStore>((set, get) => ({
       } else {
         rest[botId] = next;
       }
-      return { activeTurnsByBot: rest };
+      return { activeTurnsByBot: rest, liveTurnInfo: withoutLiveTurns(s.liveTurnInfo, [turnId]) };
     }),
   clearActiveTurns: (botId) =>
     set((s) => {
@@ -586,7 +622,10 @@ const _createStore = () => create<ChatStore>((set, get) => ({
       const liveChangedFilesByBot = { ...s.liveChangedFilesByBot };
       delete activeTurnsByBot[botId];
       delete liveChangedFilesByBot[botId];
-      return { activeTurnsByBot, liveChangedFilesByBot };
+      return {
+        activeTurnsByBot, liveChangedFilesByBot,
+        liveTurnInfo: withoutLiveTurns(s.liveTurnInfo, s.activeTurnsByBot[botId] ?? []),
+      };
     }),
 
   liveChangedFilesByBot: {},
@@ -876,17 +915,6 @@ const _createStore = () => create<ChatStore>((set, get) => ({
         const updated = [...bot.messages];
         updated[idx] = merged;
         return { ...bot, messages: updated };
-      }
-      // Don't reinsert a local projection after its same/newer server copy lands.
-      // The timestamp guard keeps an older identical message from swallowing it.
-      if (message.id?.startsWith("local-")) {
-        const fp = `${message.role}:${(message.content || "").trim().slice(0, 128)}`;
-        const localTs = message.timestamp != null ? parseTimestamp(message.timestamp) : null;
-        if (bot.messages.some((m) => m.id != null && !m.id.startsWith("local-") &&
-            `${m.role}:${(m.content || "").trim().slice(0, 128)}` === fp &&
-            serverTsCouldBePersistedCopy(localTs, m.timestamp != null ? parseTimestamp(m.timestamp) : null))) {
-          return bot;
-        }
       }
       return decayBot({ ...bot, messages: sortMessages([...bot.messages, message]) }, botId);
     })),

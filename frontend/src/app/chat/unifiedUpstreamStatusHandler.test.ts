@@ -203,7 +203,7 @@ test("reload snapshot cannot revive a phase cleared by a live streaming event", 
       user_id: "operator", phase: "streaming", state: "streaming", text: "", since: 110, ts: 110,
     });
     release(Response.json({ turns: [{
-      id: turnId, trigger_message_id: promptId, user_id: "operator", ended_at: null,
+      id: turnId, bot_id: botId, trigger_message_id: promptId, user_id: "operator", ended_at: null,
       live_phase: { phase: "waiting_model", since: 100, text: "Waiting" },
     }] }));
     await hydration;

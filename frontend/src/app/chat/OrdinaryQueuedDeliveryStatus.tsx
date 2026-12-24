@@ -2,24 +2,25 @@ import { useEffect, useState } from "react";
 import { useBotBySlug } from "@/lib/useBots";
 import { cancelQueuedDelivery } from "./cancelQueuedDelivery";
 import { useOrdinaryQueuedDeliveries, type QueuedDelivery } from "./turns/ordinaryQueuedDeliveries";
-import { canSendNow, queuedLabel, sendNowCopy } from "./turns/queuedWaitReason";
+import { canSendNow, queuedLabel, sendNowCopy, STEERING_LABEL } from "./turns/queuedWaitReason";
 import { sendQueuedDeliveryNow } from "./sendQueuedDeliveryNow";
+import { useSideChats } from "./sideChat/sideChatStore";
 import { retrySender } from "./stream/sendAnyway";
 import { useChatStore } from "./useChatStore";
 import { useCachedLiveOpsJobs } from "../system/useLiveOpsJobs";
 import { holdingJobForBot, operationLabel } from "../system/liveOpsJobs";
 
-type Props = { messageId: string; entry: QueuedDelivery };
+type Props = { messageId: string; entry: QueuedDelivery; /** The bubble's side. */ align?: "start" | "end" };
 
 /** Idle sends use ordinary admission, not QueuedSteerStatus. Suppress its whole
  * transient row for the same second, without delaying authoritative state.
  * Unmount/identity changes cancel the timer; no stale Cancel control survives. */
-export function SettledOrdinaryQueuedDeliveryStatus({ messageId, entry, text }: Props & { text?: string }) {
+export function SettledOrdinaryQueuedDeliveryStatus({ messageId, entry, text, align }: Props & { text?: string }) {
   const { bot } = useBotBySlug(entry.botId);
   if (entry.state === "failed") return <FailedDeliveryStatus messageId={messageId} entry={entry} text={text ?? ""} />;
   if (entry.state === "cancelled") return <CancelledDeliveryStatus messageId={messageId} entry={entry} />;
   return <DelayedOrdinaryQueuedDeliveryStatus key={JSON.stringify([messageId, entry.botId, entry.deliveryId])}
-    messageId={messageId} entry={entry} botName={bot?.name} botBackend={bot?.agent_backend} />;
+    messageId={messageId} entry={entry} botName={bot?.name} botBackend={bot?.agent_backend} align={align} />;
 }
 
 const ROW_BUTTON = "min-h-11 rounded-lg px-3 ring-1 transition-colors hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/80";
@@ -27,7 +28,9 @@ const ROW_BUTTON = "min-h-11 rounded-lg px-3 ring-1 transition-colors hover:bg-w
 /** TASK-3484: a FAILED delivery stays on its bubble, never silently lost.
  * Retry is an ordinary send of the same text; this local bubble goes with it. */
 export function FailedDeliveryStatus({ messageId, entry, text }: { messageId: string; entry: QueuedDelivery; text: string }) {
-  const sender = retrySender(entry.botId);
+  // Retry is an ordinary send to Main, so a side chat's message never offers it (TASK-3888).
+  const isSide = useSideChats((state) => !!state.sideMessages[messageId]);
+  const sender = isSide ? null : retrySender(entry.botId);
   function dismiss() {
     useOrdinaryQueuedDeliveries.getState().retire(messageId, entry.deliveryId);
     useChatStore.getState().removeMessage(entry.botId, messageId);
@@ -76,7 +79,7 @@ function DelayedOrdinaryQueuedDeliveryStatus(props: Parameters<typeof OrdinaryQu
  * can't take a steer) or for a system hold (TASK-1676: a restart or freeze,
  * not the bot), so the label says when it goes, not just that it waits. */
 export function OrdinaryQueuedDeliveryStatus(
-  { messageId, entry, botName, botBackend }: { messageId: string; entry: QueuedDelivery; botName?: string; botBackend?: string | null },
+  { messageId, entry, botName, botBackend, align }: Props & { botName?: string; botBackend?: string | null },
 ) {
 
   const jobs = useCachedLiveOpsJobs();
@@ -105,9 +108,15 @@ export function OrdinaryQueuedDeliveryStatus(
   }
   const isSending = sending === entry.deliveryId;
 
+  const label = entry.steering ? STEERING_LABEL
+    : queuedLabel(entry.waitReason, botName || entry.botId, holdingJob ? operationLabel(holdingJob) : undefined, steerRefusal);
+
+  // TASK-4004: a bot's or the system's message says where it is; it isn't the user's to cancel here.
+  if (entry.fromOther) return <div className={`mt-1 px-1 text-caption text-white/80 ${align === "start" ? "text-left" : "text-right"}`} role="status">{label}</div>;
+
   return (
     <div className="mt-1 flex flex-wrap items-center justify-end gap-2 text-caption text-white/80" role="status">
-      <span>{entry.state === "cancelling" ? "Cancelling…" : isSending ? "Sending now…" : queuedLabel(entry.waitReason, botName || entry.botId, holdingJob ? operationLabel(holdingJob.operation) : undefined, steerRefusal)}</span>
+      <span>{entry.state === "cancelling" ? "Cancelling…" : isSending ? "Sending now…" : label}</span>
       {sendNow && (
         <button type="button" onClick={() => void forceSend()} disabled={isSending}
           title={sendNow.cost} aria-label={sendNow.cost}

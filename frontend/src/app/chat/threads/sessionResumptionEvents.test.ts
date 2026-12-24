@@ -18,14 +18,13 @@ const dispatch = (overrides = {}) => dispatchUnifiedEvent(JSON.stringify({ ...ev
 beforeEach(() => {
   useChatStore.setState(useChatStore.getInitialState());
   setCurrentDisplayedThread(bot, null);
-  useChatStore.getState().setMessages(bot, [{ id: "canonical-prompt", role: "user", content: "Continue", timestamp: 100, clientKey: "stable-key" }]);
+  useChatStore.getState().setMessages(bot, [{ id: "canonical-prompt", role: "user", content: "Continue", timestamp: 100 }]);
 });
 
 test("real SSE dispatcher annotates the exact accepted prompt and replay is a no-op", () => {
   const initial = row();
   dispatch();
   assert.equal(row().sessionResumption?.turnId, receipt.turn_id);
-  assert.equal(row().clientKey, "stable-key");
   assert.equal(row().timestamp, initial.timestamp);
   const accepted = row();
   dispatch();

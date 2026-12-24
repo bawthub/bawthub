@@ -1,6 +1,27 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { BARGE_IN_HOLD_MS, bargeInStep, decodeNativeFrame, ECHO_TAIL_MS, micGated, newBargeInState } from "./handsFree";
+import { BARGE_IN_HOLD_MS, bargeInStep, decodeNativeFrame, ECHO_TAIL_MS, micGated, newBargeInState, phoneMicOn, savePhoneMic } from "./handsFree";
+
+describe("which mic a call uses", () => {
+  it("is the phone mic by default on iPhone only, and a pick wins", (t) => {
+    const saved = new Map<string, string>();
+    const before = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+    Object.defineProperty(globalThis, "localStorage", {
+      configurable: true,
+      value: { getItem: (k: string) => saved.get(k) ?? null, setItem: (k: string, v: string) => { saved.set(k, v); } },
+    });
+    t.after(() => {
+      if (before) Object.defineProperty(globalThis, "localStorage", before);
+      else Reflect.deleteProperty(globalThis, "localStorage");
+    });
+    const [ios, android] = [{ platform: "ios" }, { platform: "android" }];
+    assert.deepEqual([phoneMicOn(ios), phoneMicOn(android), phoneMicOn(null)], [true, false, false]);
+    savePhoneMic(false);
+    assert.equal(phoneMicOn(ios), false);
+    savePhoneMic(true);
+    assert.equal(phoneMicOn(android), true);
+  });
+});
 
 describe("hands-free mic gate", () => {
   it("is closed while the bot speaks", () => {

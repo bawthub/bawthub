@@ -3,8 +3,9 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { DEFAULT_TOOL_COLLAPSE_MOTION, useSyncToolCollapseMotion } from "../toolCollapseMotion";
 import { useNativeScrollIntent } from "./useNativeScrollIntent";
-import { isUserLeavingBottom, isUserPositionChange, requiredScrollFloor } from "./scrollGeometry";
+import { isBrowserJumpUp, isUserLeavingBottom, isUserPositionChange, requiredScrollFloor } from "./scrollGeometry";
 import { setLockedReader } from "./lockedReaders";
+import { shareGestureEnd } from "./whenAboveView";
 import { FollowRoomSettlement } from "./followRoomSettlement";
 import { pageScrollTarget } from "./pageNavigation";
 import { useBackgroundScrollKeys } from "./useBackgroundScrollKeys";
@@ -14,6 +15,7 @@ import {
   recordFollowRoomHold,
   hasFollowRoom,
   forgetFollowRoomTool,
+  releaseHeightAbove,
   settleFollowRoom,
   writeContentFloor,
   type FollowRoomHold,
@@ -319,7 +321,9 @@ export function useChatScrollLock({
     }
   }, [clearScheduledFollow, readGeometry, threshold, updateFromGeometry, captureAnchor, releaseFloor]);
 
-  const handleScroll = useCallback(() => {
+  // `afterLayout`: found while correcting for changed content, where swapped
+  // rows can clamp the view far up and grow back to the same height.
+  const readScroll = useCallback((afterLayout: boolean) => {
     const geometry = readGeometry();
     if (!geometry) return;
     if (suspendedRef.current) { lastGeometryRef.current = geometry; return; }
@@ -340,9 +344,9 @@ export function useChatScrollLock({
       previousSnapshot.mode === "locked",
     );
     const movedTowardBottom = geometry.scrollTop > (lastGeometryRef.current?.scrollTop ?? geometry.scrollTop);
-    const userLeftBottom = previousSnapshot.mode === "following" && isUserLeavingBottom(
+    const userLeftBottom = previousSnapshot.mode === "following" && (isUserLeavingBottom(
       lastGeometryRef.current, geometry, hadUserIntent, wasProgrammatic, gestureDirectionRef.current,
-    );
+    ) || (!afterLayout && isBrowserJumpUp(lastGeometryRef.current, geometry, wasProgrammatic)));
     lastGeometryRef.current = geometry;
     const next = resolveChatScrollSnapshot({
       geometry,
@@ -378,6 +382,7 @@ export function useChatScrollLock({
       resizeLockedFloor(scrollContainerRef.current!, geometry.scrollTop);
     }
   }, [readGeometry, setSnapshot, threshold, captureAnchor, releaseFloor, resizeLockedFloor, scrollContainerRef]);
+  const handleScroll = useCallback(() => readScroll(false), [readScroll]);
 
   const writeScrollTop = useCallback((el: HTMLElement, top: number) => {
     const before = el.scrollTop;
@@ -389,10 +394,10 @@ export function useChatScrollLock({
 
   // Native scrolling can already have moved the div when a layout observer or
   // the active-stream frame runs, before React receives the scroll event.
-  const noticePendingScroll = useCallback((el: HTMLElement) => {
+  const noticePendingScroll = useCallback((el: HTMLElement, afterLayout = false) => {
     const previous = lastGeometryRef.current;
-    if (previous && Math.abs(el.scrollTop - previous.scrollTop) > ANCHOR_RESTORE_EPSILON_PX) handleScroll();
-  }, [handleScroll]);
+    if (previous && Math.abs(el.scrollTop - previous.scrollTop) > ANCHOR_RESTORE_EPSILON_PX) readScroll(afterLayout);
+  }, [readScroll]);
 
   // Lightweight per-frame bottom pin for the ACTIVE-STREAM rAF loop (ChatUI).
   //
@@ -430,7 +435,7 @@ export function useChatScrollLock({
     if (suspendedRef.current) return; // external owner drives scroll
     const container = scrollContainerRef.current;
     if (!container) return;
-    noticePendingScroll(container);
+    noticePendingScroll(container, true);
     const mode = snapshotRef.current.mode;
     const gestureActive = Date.now() <= gestureUntilRef.current;
     if (gestureActive) {
@@ -451,6 +456,7 @@ export function useChatScrollLock({
       // slamming back to the bottom. handleScroll will latch the lock.
       if (gestureActive) return;
       // Every settlement frame re-enters this owner's mode/gesture guards.
+      releaseHeightAbove(container, followHoldRef.current);
       const room = settleFollowRoom(container, followHoldRef.current, Date.now() <= followRoomUntilRef.current,
         (retained, activity) => followSettlement.advance(retained, activity, correctScroll, collapseMotionRef.current),
         !collapseMotionRef.current);
@@ -667,6 +673,13 @@ export function useChatScrollLock({
       if (deferredCorrectionRef.current) clearTimeout(deferredCorrectionRef.current);
     };
   }, [clearScheduledFollow, updateFromGeometry, readGeometry]);
+
+  useEffect(() => {
+    const container = scrollContainerRef.current;
+    if (!container) return;
+    return shareGestureEnd(container, () => (touchActiveRef.current || scrollbarDragRef.current
+      ? Math.max(gestureUntilRef.current, Date.now() + USER_GESTURE_WINDOW_MS) : gestureUntilRef.current));
+  }, [scrollContainerRef]);
 
   useNativeScrollIntent(scrollContainerRef, {
     gestureUntilRef, gestureDirectionRef, lastTouchYRef, touchActiveRef, touchMovedRef, scrollbarDragRef,

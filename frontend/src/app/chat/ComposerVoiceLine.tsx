@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useRef } from "react";
+import { cancelCappedFrame, requestCappedFrame } from "@/lib/cappedFrame";
 import { composerLineColors } from "./ComposerTurnLine";
 
 /** Silence between words shrinks the line to this stub instead of hiding it. */
@@ -28,8 +29,8 @@ export function nextVoiceLineLevel(prev: number, loudness: number): number {
 /** TASK-3489: the composer's lit top edge while this pane's reply is being
  * spoken. The bot's own colour, like the working line, but centred and as
  * wide as the voice
- * is loud right now. Width is a transform written each animation frame from
- * the voice output's analyser, so React never re-renders for it. Positioned
+ * is loud right now. Width is a transform written on the shared 30 fps
+ * scheduler from the voice output's analyser, so React never re-renders for it. Positioned
  * against the composer panel, like ComposerTurnLine. */
 export default function ComposerVoiceLine({ getAnalyser, color }: { getAnalyser: () => AnalyserNode | null; color: string }): React.ReactElement {
   const tint = composerLineColors(color);
@@ -52,12 +53,13 @@ export default function ComposerVoiceLine({ getAnalyser, color }: { getAnalyser:
         analyser.getByteTimeDomainData(frame);
         loudness = voiceLoudness(frame);
       }
-      level = nextVoiceLineLevel(level, loudness);
+      // Twice: the smoothing is tuned for 60 steps a second.
+      level = nextVoiceLineLevel(nextVoiceLineLevel(level, loudness), loudness);
       line.style.transform = `scaleX(${level.toFixed(3)})`;
-      raf = requestAnimationFrame(draw);
+      raf = requestCappedFrame(draw);
     };
-    raf = requestAnimationFrame(draw);
-    return () => cancelAnimationFrame(raf);
+    raf = requestCappedFrame(draw);
+    return () => cancelCappedFrame(raf);
   }, [getAnalyser]);
   return (
     <span

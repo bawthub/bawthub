@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { callStartNote } from "./callAudioDiagnostics";
+import type { CallAttachmentReport } from "./callAttachments";
 import type { ConversationPhase } from "./useVoiceCallEngine";
 
 /**
@@ -25,15 +26,22 @@ export interface VoiceCallControls {
   sendNow: () => boolean;
   /** Bot the call is pinned to; typed sends to it go through the call. */
   callBot: string | null;
-  sendText: (text: string) => boolean;
+  /** `attachments: false` leaves the message box's attachments where they are. */
+  sendText: (text: string, options?: { attachments?: boolean }) => boolean;
+  /** TASK-3867: tell the call about an attachment in its bot's message box. */
+  sendAttachment?: (report: CallAttachmentReport) => boolean;
+  /** This call's own id, once it can take attachments. */
+  callSession?: string | null;
   /** TASK-2785: drop the utterance waiting in review; nothing is sent. */
   cancelPending: () => boolean;
+  /** TASK-3883: drop everything heard so far, mid-speech; the call keeps listening. */
+  startOver: () => boolean;
   /** TASK-2785: cut the bot off mid-reply and flush its queued audio. */
   stopTalking: () => boolean;
   /** TASK-2785: caller's mic level, 0–1, read on each animation frame. */
   micLevel: () => number;
   /** TASK-2785: voices the call bot can speak with, and the one in use. */
-  voices: { id: string; name: string; /** TASK-2788: the voice honours a speech speed. */ speed?: boolean }[];
+  voices: { id: string; name: string; /** TASK-2788: the voice honours a speech speed. */ speed?: boolean; /** The Moshi recording it speaks with; its speed is saved on the voice (TASK-3838). */ moshiPath?: string }[];
   voiceId: string | null;
   setVoice: (voiceId: string | null) => void;
 }
@@ -147,6 +155,8 @@ interface VoiceCallControlsState {
   callError: string | null;
   /** This window's call has its realtime socket open (TASK-3794). */
   callConnected: boolean;
+  /** Id of this window's call once its server session is set up. */
+  callSession: string | null;
   startRequested: boolean;
   /** Bot of the pane that asked for the call; the call binds to it, not the primary pane. */
   requestedBot: string | null;
@@ -167,6 +177,10 @@ interface VoiceCallControlsState {
   botSentence: string;
   /** The bot's whole reply so far, shown above the bar; "" between replies. */
   botReply: string;
+  /** TASK-3870: the reply is still coming out of the speakers. The server's
+   *  phase leaves "speaking" once it has sent the audio, before it is heard. */
+  botHeard: boolean;
+  setBotHeard: (botHeard: boolean) => void;
   appendBotSpeech: (delta: string) => void;
   clearBotSpeech: () => void;
   pendingSubmit: PendingSubmit | null;
@@ -230,6 +244,7 @@ export const useVoiceCallControls = create<VoiceCallControlsState>((set, get) =>
   volumeShared: false,
   callError: null,
   callConnected: false,
+  callSession: null,
   startRequested: false,
   requestedBot: null,
   liveUserText: "",
@@ -256,8 +271,10 @@ export const useVoiceCallControls = create<VoiceCallControlsState>((set, get) =>
   clearLiveUserText: () => set({ liveUserText: "", heardUserText: "", liveUserPartial: "" }),
   botSentence: "",
   botReply: "",
+  botHeard: false,
+  setBotHeard: (botHeard) => set({ botHeard }),
   appendBotSpeech: (delta) => set((s) => ({ botSentence: nextSpokenSentence(s.botSentence, delta), botReply: joinTranscript(s.botReply, delta) })),
-  clearBotSpeech: () => set({ botSentence: "", botReply: "" }),
+  clearBotSpeech: () => set({ botSentence: "", botReply: "", botHeard: false }),
   pendingSubmit: null,
   setPendingSubmit: (pendingSubmit) => set({ pendingSubmit }),
   droppedUtterance: null,
@@ -355,7 +372,7 @@ export function routeTypedTextToCall(
   // this pane sends normally so its context is kept.
   if (sessionId) return false;
   if (!c || !c.inCall || !c.callBot || c.callBot !== botId) return false;
-  if (!c.sendText(text)) return false;
+  if (!c.sendText(text, { attachments: false })) return false;
   pendingTypedText = { botId, text, restore };
   return true;
 }

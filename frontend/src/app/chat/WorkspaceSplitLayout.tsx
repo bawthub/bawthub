@@ -24,6 +24,8 @@ export default function WorkspaceSplitLayout({
   pathname: string;
 }) {
   const { pinnedBot, avatarOnly, split } = useWorkspaceChatPane(pathname);
+  // The avatar page's own conversation and the rail's extra panes are not pins.
+  const shownPin = split && !avatarOnly ? pinnedBot : null;
   const setPinnedBot = useSplitView((state) => state.setPinnedBot);
   const removeExtraPane = useSplitView((state) => state.removeExtraPane);
   // TASK-3654: the bot rail's extra panes open on the avatar page's chat side.
@@ -68,6 +70,7 @@ export default function WorkspaceSplitLayout({
       <section
         data-workspace-pane="chat"
         className="workspace-chat-pane relative h-full min-h-0 min-w-0 overflow-hidden"
+        data-lead-pane={!!shownPin || undefined}
         style={{ width: `${leftPct}%` }}
         aria-label={sidePanes.length > 1 ? "Chat panes" : avatarOnly ? `${pinnedBot} chat` : `Pinned ${pinnedBot} chat`}
       >
@@ -77,6 +80,7 @@ export default function WorkspaceSplitLayout({
               <div
                 key={slug}
                 data-chat-pane={slug}
+                data-lead-pane={slug === shownPin || undefined}
                 className={`relative h-full min-h-0 min-w-0 flex-1 overflow-hidden ${i > 0 ? "border-l border-white/10" : ""}`}
               >
                 <ChatUI botId={slug} isPrimary={i === 0} />

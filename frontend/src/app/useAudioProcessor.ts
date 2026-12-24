@@ -3,13 +3,14 @@ import type OpusRecorder from "opus-recorder";
 import { createMicOpusRecorder, releaseMicOpusRecorder } from "./micOpusRecorder";
 import { keepCallAudioRunning, micSnapshot } from "./callAudioKeepAlive";
 import { createOpusStartupBuffer } from "./opusStartupBuffer";
-import { pushAvatarSpeech } from "./avatar/live/liveAvatarSink";
+import { avatarSpeechPending, interruptAvatarSpeech, pushAvatarSpeech } from "./avatar/live/liveAvatarSink";
 import { DECODER_RESAMPLE_QUALITY } from "./useRealtimeAudioOutput";
 import { useVoiceCallControls } from "./voiceCallControls";
 import { captureCallReplyFrame, setCallReplayVolume } from "./chat/callReplay";
 import { startCallAudioDiagnostics, type CallAudioDiagnostics } from "./callAudioDiagnostics";
 import { openCallMic, type CallMic } from "./callMic";
 import { followSpeaker } from "./audioDevices";
+import { CallWordClock } from "./chat/voice/callWordClock";
 import { startNativeMicSource, type NativeMicSource } from "./nativeShell/handsFree";
 
 const getAudioWorkletNode = async (
@@ -46,6 +47,13 @@ export interface AudioProcessor {
   nativeMic?: NativeMicSource;
   /** TASK-3385: the call's mic, owned here and fed to the encoder on audioContext. */
   mic?: CallMic;
+  /** TASK-3870: shows the reply's words as their audio is heard. */
+  words?: CallWordClock;
+  /** TASK-3915: the server cut the reply. Silences what is queued, and what is
+   *  still being decoded, until `replyStarted`. */
+  cutReply?: () => void;
+  /** TASK-3915: a new reply was announced; its audio plays. */
+  replyStarted?: () => void;
   /** TASK-3798: stops following the picked speaker. */
   stopSpeaker?: () => void;
 }
@@ -53,6 +61,7 @@ export interface AudioProcessor {
 async function disposeAudio(processor: Partial<AudioProcessor>) {
   useVoiceCallControls.getState().setHeadsetMic(false);
   processor.stopKeepAlive?.();
+  processor.words?.clear();
   processor.diagnostics?.stop();
   processor.inputBuffer?.stop();
   processor.nativeMic?.stop();
@@ -100,7 +109,7 @@ export const useAudioProcessor = (
         resources.stopSpeaker = followSpeaker(audioContext);
         const outputWorklet = resources.outputWorklet = await getAudioWorkletNode(audioContext, "audio-output-processor", {
           // TASK-2949: 240 ms default still chopped the first word of call replies.
-          processorOptions: { initialBufferMs: 400 },
+          processorOptions: { initialBufferMs: 400, reportPlayed: true },
         });
         // TASK-2863: the call's volume slider drives this gain (meters stay pre-gain).
         const outputGain = resources.outputGain = audioContext.createGain();
@@ -123,20 +132,47 @@ export const useAudioProcessor = (
           }) : null,
           micAnalyser: () => resources.micAnalyser,
         });
-        outputWorklet.port.onmessage = (event: MessageEvent<unknown>) => diagnostics.workletStatus(event.data);
+        const words = resources.words = new CallWordClock({
+          onWord: (text) => useVoiceCallControls.getState().appendBotSpeech(text),
+          onHeard: (hearing) => useVoiceCallControls.getState().setBotHeard(hearing),
+          outputLatency: () => (audioContext.baseLatency || 0) + (audioContext.outputLatency || 0),
+          avatarPending: avatarSpeechPending,
+        });
+        outputWorklet.port.onmessage = (event: MessageEvent<unknown>) => {
+          const played = (event.data as { playedSamples?: unknown } | null)?.playedSamples;
+          if (typeof played === "number") words.played(played / audioContext.sampleRate);
+          else diagnostics.workletStatus(event.data);
+        };
 
         const decoder = resources.decoder = new Worker("/decoderWorker.min.js");
         let micDuration = 0;
+        let replyCut = false;
+        const cutReply = resources.cutReply = () => {
+          replyCut = true;
+          outputWorklet.port.postMessage({ type: "reset" });
+          words.clear();
+          interruptAvatarSpeech();
+        };
+        const replyStarted = resources.replyStarted = () => { replyCut = false; words.clear(); };
         decoder.onmessage = (event: MessageEvent<unknown>) => {
           const payload = event.data;
           if (!payload || !Array.isArray(payload)) return;
+          if (replyCut && payload[0] instanceof Float32Array) {
+            // Never played, but it still counts: the server places later words after it.
+            words.frame(payload[0].length / audioContext.sampleRate, true);
+            return;
+          }
           if (payload[0] instanceof Float32Array) captureCallReplyFrame(payload[0], audioContext.sampleRate);
           // Live avatar (TASK-2825): it plays this speech in sync with the face.
           if (payload[0] instanceof Float32Array && pushAvatarSpeech(payload[0], audioContext.sampleRate)) {
             diagnostics.frameDecoded(payload[0], true);
+            words.frame(payload[0].length / audioContext.sampleRate, true);
             return;
           }
-          if (payload[0] instanceof Float32Array) diagnostics.frameDecoded(payload[0], false);
+          if (payload[0] instanceof Float32Array) {
+            diagnostics.frameDecoded(payload[0], false);
+            words.frame(payload[0].length / audioContext.sampleRate, false);
+          }
           outputWorklet.port.postMessage({ frame: payload[0], type: "audio", micDuration });
         };
         decoder.postMessage({
@@ -170,7 +206,7 @@ export const useAudioProcessor = (
             audioContext, opusRecorder, decoder, outputWorklet,
             inputAnalyser: outputAnalyser, outputAnalyser, micAnalyser, inputBuffer,
             outputGain, stopVolume: resources.stopVolume, diagnostics,
-            stopKeepAlive: resources.stopKeepAlive, nativeMic, stopSpeaker: resources.stopSpeaker,
+            stopKeepAlive: resources.stopKeepAlive, words, cutReply, replyStarted, nativeMic, stopSpeaker: resources.stopSpeaker,
           };
           audioProcessorRef.current = processor;
           return processor;
@@ -212,7 +248,7 @@ export const useAudioProcessor = (
           audioContext, opusRecorder, decoder, outputWorklet,
           inputAnalyser: outputAnalyser, outputAnalyser, micAnalyser, inputBuffer,
           outputGain, stopVolume: resources.stopVolume, diagnostics,
-          stopKeepAlive: resources.stopKeepAlive, mic, stopSpeaker: resources.stopSpeaker,
+          stopKeepAlive: resources.stopKeepAlive, words, cutReply, replyStarted, mic, stopSpeaker: resources.stopSpeaker,
         };
         audioProcessorRef.current = processor;
         return processor;

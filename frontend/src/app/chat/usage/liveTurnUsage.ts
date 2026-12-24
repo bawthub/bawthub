@@ -1,10 +1,10 @@
 "use client";
 
-import { useMemo, useSyncExternalStore } from "react";
+import { createContext, useContext, useMemo, useSyncExternalStore } from "react";
 import type { Message, TokenUsage } from "../messageTypes";
 import { isMeasuredContext } from "./contextUsage";
 import { hasContextEnrichment } from "./contextBreakdown";
-import { selectComposerUsage } from "./composerUsage";
+import { selectComposerUsage, type ComposerUsage } from "./composerUsage";
 
 export interface LiveTurnUsage {
   botId: string;
@@ -164,8 +164,12 @@ export function useLiveTurnUsageForMessage(
   }, [botId, snapshot, userMessageId]);
 }
 
+/** Context size a mockup's composer shows (TASK-3876); real chats never set it. */
+export const SampleUsageContext = createContext<ComposerUsage | null>(null);
+
 export function useComposerUsage(botId: string, messages: readonly Message[]) {
+  const sample = useContext(SampleUsageContext);
   const snapshot = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
-  return useMemo(() => selectComposerUsage(botId, messages, Object.values(snapshot.byTurnId)),
-    [botId, messages, snapshot]);
+  return useMemo(() => sample ?? selectComposerUsage(botId, messages, Object.values(snapshot.byTurnId)),
+    [sample, botId, messages, snapshot]);
 }

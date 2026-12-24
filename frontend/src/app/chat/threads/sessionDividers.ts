@@ -27,6 +27,8 @@ function isResetCommand(message: Message): boolean {
 export function sessionDividers(
   messages: readonly Message[],
   liveSession: (message: Message) => string | undefined = () => undefined,
+  /** Side chat rows mark their own start and end, so they never divide Main (TASK-3888). */
+  isSide: (message: Message, index: number) => boolean = () => false,
 ): (string | null)[] {
   const own = (message: Message) => message.sessionId || liveSession(message) || undefined;
   const byId = new Map<string, Message>();
@@ -39,10 +41,10 @@ export function sessionDividers(
   };
 
   let previous: string | null = null;
-  return messages.map((message) => {
+  return messages.map((message, index) => {
     // A /new prompt is stored in the session it starts, but reads as the last
     // row of the one it ends: it neither divides nor moves the comparison.
-    if (isTransparent(message) || isResetCommand(message)) return null;
+    if (isTransparent(message) || isResetCommand(message) || isSide(message, index)) return null;
     const session = sessionOf(message);
     if (!session) {
       previous = null;

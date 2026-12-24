@@ -1,13 +1,15 @@
 import { useEffect, useMemo, useState } from "react";
 import { getAppStyles } from "@/lib/htmlCard/appStyles";
 import type { CardAppStyles } from "@/lib/htmlCard/document";
-import { rootVariables, wantsAppStyles, withAppStyles } from "./appStyled";
+import { fillAppStyles } from "@/lib/mockupTags/expand";
+import { useMockupTags } from "@/lib/mockupTags/useMockupTags";
+import { appStyleHead, rootVariables, wantsAppStyles, withAppStyles } from "./appStyled";
 
 /**
  * An HTML artifact ready for its frame (TASK-3550): unchanged unless it opts
  * into app styles, else with the app stylesheet inserted. Null only while an
  * opted-in artifact waits for the stylesheet; a failure falls back to the
- * plain document.
+ * plain document. Its `<bh-…>` tags become real app components (TASK-3876).
  */
 export function useAppStyledHtml(html: string | null | undefined): string | null {
   const wanted = !!html && wantsAppStyles(html);
@@ -24,10 +26,13 @@ export function useAppStyledHtml(html: string | null | undefined): string | null
     );
     return () => { live = false; };
   }, [wanted]);
+  const drawn = useMockupTags(wanted ? html : null);
   return useMemo(() => {
     if (html == null) return null;
-    if (!wanted || app === "failed") return html;
-    if (!app) return null;
-    return withAppStyles(html, app, rootVariables());
-  }, [html, wanted, app]);
+    if (!wanted) return html;
+    if (!app || drawn === null) return null;
+    if (app === "failed") return fillAppStyles(drawn, "");
+    const variables = rootVariables();
+    return withAppStyles(fillAppStyles(drawn, appStyleHead(app, variables)), app, variables);
+  }, [html, wanted, app, drawn]);
 }

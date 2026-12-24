@@ -1,7 +1,7 @@
 "use client";
 
 import React from "react";
-import type { ToolResultBodyProps } from "./registry";
+import type { ToolResultBodyProps } from "./bodyProps";
 import { BAD, ParsedResultBody, PILL, TaskIdentity, TaskStatusOf, TEXT, WAIT, GOOD } from "./ResultBodyParts";
 import { clip, humanize, plural } from "./parse";
 import { ResultPage } from "./ResultPage";

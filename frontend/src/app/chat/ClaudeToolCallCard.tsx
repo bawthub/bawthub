@@ -1,6 +1,6 @@
 "use client";
 // Layout rules for tool cards: agent-skills bawthub/references/design-system.md, "Tool call cards".
-import React, { useState, useCallback, useRef } from "react";
+import React, { useState, useCallback, useMemo, useRef } from "react";
 import {
   ChevronDown,
   ChevronRight,
@@ -12,7 +12,9 @@ import ToolCallFullscreenModal from "./ToolCallFullscreenModal";
 import ImageLightbox from "./ImageLightbox";
 import AttachmentChip from "./AttachmentChip";
 import { imageAttachments } from "./useChatStore";
+import { isLongDraft } from "./toolCardExpansion";
 import { useToolCardExpansion } from "./useToolCardExpansion";
+import { findableText, useDeferredToolCard, useRememberedToolCardShape } from "./deferredToolCards";
 import { isAskUserQuestionCall, toolReaderKey } from "./toolIdentity";
 import { AskUserQuestionInline } from "./AskUserQuestionInline";
 import { useChatStore } from "./useChatStore";
@@ -43,6 +45,7 @@ import PlaygroundArtifactCard from "./PlaygroundArtifactCard";
 import { isPlaygroundSendName } from "./playgroundCard";
 import SecretRequestCard from "./SecretRequestCard";
 import { isSecretRequestName } from "./secretRequest";
+import { asSecretShowCall, isSecretShowName } from "./secretShow";
 import UiNavigateChip from "./UiNavigateChip";
 import { isUiNavigateName } from "./uiNavigateCard";
 import ActiveToolPreview, { ToolDraftPane, ToolDraftPreview } from "./ActiveToolPreview";
@@ -52,6 +55,7 @@ import { useToolPaneMask } from "./useToolPaneMask";
 import { ToolRequestState } from "./toolResults/ToolRequestResponse";
 import { TOOL_HEADER_SPACING } from "./toolCardSpacing";
 import ToolTypeChip from "./ToolTypeChip";
+import { isRecallToolName } from "./recallResult";
 import { AgentSubagentBody, useAgentLifecycleCall, useResumedAgentSend } from "./toolBodies/AgentSubagentBody";
 import { DelegatedApprovalFooter, PendingApprovalToolBody, ResolvedApprovalBody } from "./toolBodies/ApprovalToolBody";
 import { TOOL_CARD_GLASS, TOOL_OUTCOME_TONE, toolOutcome, type Outcome } from "./outcomeTone";
@@ -217,22 +221,40 @@ function CompleteWorkingMemoryWriteCard(props: ClaudeToolCallCardProps) {
   return <ClaudeToolCallCardImpl {...props} call={useCompleteWorkingMemoryWrite(props.call)} />;
 }
 
-function ClaudeToolCallCardEntry(props: ClaudeToolCallCardProps) {
+const cardShapeKey = (call: ToolActivityCall, density: ClaudeToolCallCardProps["groupViewLevel"]) => `${toolReaderKey(call)}|${density ?? ""}`;
+
+function ClaudeToolCallCardEntry(given: ClaudeToolCallCardProps) {
+  const call = useMemo(() => asSecretShowCall(given.call), [given.call]);
+  const props = { ...given, call };
+  // TASK-3895: a finished card far from the view is a box holding only its text for now.
+  const box = useDeferredToolCard(cardShapeKey(props.call, props.groupViewLevel), props.call.status === "pending",
+    () => findableText(props.call.name, props.call.arguments, props.call.result));
+  if (box) return box;
   return isWorkingMemoryWriteName(props.call.name)
     ? <CompleteWorkingMemoryWriteCard {...props} />
-    : <ClaudeToolCallCardImpl {...props} />;
+    // A command that turns out to be a password card opens as one.
+    : <ClaudeToolCallCardImpl key={call === given.call ? "own" : "secret"} {...props} />;
+}
+
+const ARRIVING_MS = 5000;
+/** Running, or so fresh that a quick call finished before its card appeared. */
+function justStarted(call: ToolActivityCall): boolean {
+  return call.status === "pending" || Date.now() - Date.parse(call.createdAt) < ARRIVING_MS;
 }
 
 function ClaudeToolCallCardImpl({
   call: rawCall,
   defaultExpanded,
   groupViewLevel = null,
+  followed = false,
   onUserOverride,
 }: {
   call: ToolActivityCall;
   defaultExpanded: boolean;
   /** Bulk density default; manual expansion overrides only this card. */
   groupViewLevel?: "minimal" | "preview" | "expanded" | null;
+  /** Something is drawn after this card in the reply. */
+  followed?: boolean;
   /** Records user interaction without changing sibling density. */
   onUserOverride?: () => void;
 }) {
@@ -262,16 +284,20 @@ function ClaudeToolCallCardImpl({
   const isBotSend = isBotSendCall(call);
   const isPlaygroundSend = isPlaygroundSendName(call.name);
   const isSecretRequest = isSecretRequestName(call.name);
+  // TASK-3871: the password rows are the point of the call, so its card opens
+  // by itself at every density; the reader can still fold it.
+  const isSecretShow = isSecretShowName(call.name);
   const isUiNavigate = isUiNavigateName(call.name);
-  const { expanded: showExpanded, hideBody, autoPreview, draftPreview, ownsRow, layoutPolicy, failed, setExpanded, pinPreview } = useToolCardExpansion({
+  const { expanded: showExpanded, hideBody, autoPreview, draftPreview, liveOpen, fullClamp, ownsRow, layoutPolicy, failed, setExpanded, pinPreview } = useToolCardExpansion({
     call, density: groupViewLevel,
-    defaultExpanded,
+    defaultExpanded: defaultExpanded || isSecretShow,
     mustStayOpen,
-    isContainer: isAgentContainer,
+    isContainer: isAgentContainer || isSecretShow,
     // TASK-2094: a queued delivery has nothing to show but its own status;
     // it stays a header row until the delivery starts.
     holdCollapsed: isBotSendName(call.name) && isToolQueued(call),
     opensWhileWriting: !isBotSendName(call.name),
+    followed,
     onUserOverride,
   });
   // TASK-3396: a bot send always shows its full body, so its body controls
@@ -280,13 +306,14 @@ function ClaudeToolCallCardImpl({
   const handleHeaderClick = useCallback(() => {
     setExpanded(!showExpanded);
   }, [showExpanded, setExpanded]);
+  const keepOpen = useCallback(() => setExpanded(true), [setExpanded]);
   const [fullscreen, setFullscreen] = useState(false);
   // TASK-483: index into call.attachments when the inline screenshot lightbox
   // is open; null = closed. Screenshots are stamped on the card by the
   // tool_end SSE event so they render here the moment the tool finishes.
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
   // Output and diffs share the global wrap default; local overrides win.
-  // Shell command lines always wrap on their own; output follows globalWrap (TASK-2009). file_change has only path/status, no wrap control.
+  // Output follows this value everywhere; shell commands follow it on phones and always wrap on desktop (TASK-3965). file_change has only path/status, no wrap control.
   const [globalWrap] = usePreference<boolean>(TOOL_WRAP_KEY, DEFAULT_TOOL_WRAP);
   const [wrapOverride, setWrapOverride] = useState<boolean | null>(null);
   const wrap = wrapOverride ?? meta.defaultWrap ?? globalWrap;
@@ -313,20 +340,33 @@ function ClaudeToolCallCardImpl({
   // Opened while it is written, any card shows that same text in a taller pane;
   // its formatted body waits for the finished arguments. Surfaces the reader
   // must act on (a question, an approval) keep their own body.
-  const writing = isWritingArgs(call) && !mustStayOpen;
-  const draftPane = writing && showExpanded;
-  const showsDraft = draftPreview || draftPane || (activePreview && writing);
+  // Once something is drawn after an open card its arguments are finished, so it
+  // takes the formatted body's height in that same render (TASK-3873).
+  const writing = isWritingArgs(call) && !mustStayOpen && !(followed && showExpanded);
+  // A card that opened itself keeps that pane until it folds, so its text never
+  // jumps between two layouts; output that arrives meanwhile needs the full body.
+  const draftPane = showExpanded && (writing || (liveOpen && call.result == null));
+  const earlyFold = fullClamp && !autoPreview && call.status === "pending" && call.result == null;
+  const showsDraft = earlyFold || draftPreview || draftPane || (activePreview && writing);
   const outcome = toolOutcome(call.status, failed);
   const tone = TOOL_OUTCOME_TONE[outcome];
   // TASK-2026: Frame fill cut out under panes when panes are see-through.
   const cardRef = useRef<HTMLDivElement>(null);
   // Any rendered body has panes (collapsed cards show Request/Response too).
   useToolPaneMask(cardRef, !hideBody && !isAgentContainer);
+  useRememberedToolCardShape(cardRef, cardShapeKey(rawCall, groupViewLevel));
+  // Only a card that arrives while the reader watches fades in. Fading every
+  // card of an opened chat cost half the switch in Safari (TASK-3895). A body
+  // opened later still fades.
+  const [arriving] = useState(() => justStarted(rawCall));
+  const [bodyFades, setBodyFades] = useState(arriving || hideBody);
+  if (hideBody && !bodyFades) setBodyFades(true);
 
   return (
     <ToolRequestState key={toolReaderKey(call)}>
       <div
         ref={cardRef}
+        data-tool-arriving={arriving || undefined}
         data-tool-expanded={showExpanded && !hideBody} data-tool-owns-row={ownsRow}
         data-tool-layout-policy={layoutPolicy} data-tool-failed={failed} data-tool-status={call.status}
         data-tool-outcome={isAgentContainer ? "container" : call.preapproved ? "preapproved" : outcome}
@@ -396,7 +436,7 @@ function ClaudeToolCallCardImpl({
 
           {/* Primary header text shares one step above effective content, never
               shrinking the enlarged badge. Agent/Workflow keeps its frame border. */}
-          <ToolTypeChip meta={meta} icon={Icon} name={displayName} framed={isAgentContainer} />
+          <ToolTypeChip meta={meta} icon={Icon} name={displayName} narrowName={isRecallToolName(call.name) ? "Recall" : undefined} framed={isAgentContainer} />
 
           {/* TASK-2085: marker, descriptor, one-line detail, then duration /
               timestamp / result size — identical in minimal, collapsed,
@@ -435,7 +475,7 @@ function ClaudeToolCallCardImpl({
             )}
           </ToolCardHeaderMeta>
         </div>
-        {showExpanded && !hideBody && <ToolCardPathLine call={call} className="px-2 pb-1" />}
+        {showExpanded && !hideBody && !draftPane && <ToolCardPathLine call={call} className="px-2 pb-1" />}
 
         {/* ── Body — omitted entirely when `groupViewLevel === "minimal"`
             (single-line / header-only view).  Otherwise the same panels in
@@ -446,14 +486,17 @@ function ClaudeToolCallCardImpl({
               expanded={bodyOpen}
               autoPreview={autoPreview}
               activePreview={activePreview || showsDraft}
-              tail={call.status === "pending" && !autoPreview}
+              fullClamp={fullClamp}
+              fades={bodyFades}
+              // A short call held at the full clamp sits at its top, where its result will too.
+              tail={call.status === "pending" && !autoPreview && !(earlyFold && !isLongDraft(call.arguments))}
               containerStyle={isAgentContainer ? agentFrameSideStyle(outcome) : undefined}
               onExpand={() => setExpanded(true)}
             >
               {draftPane
-                ? <ToolDraftPane call={call} />
+                ? <ToolDraftPane call={call} onKeepOpen={liveOpen ? keepOpen : undefined} />
                 : showsDraft
-                ? <ToolDraftPreview call={call} />
+                ? <ToolDraftPreview call={call} fill={earlyFold} />
                 : activePreview
                   ? <ActiveToolPreview call={call} expanded={showExpanded} />
                   : <ClaudeToolBody call={call} expanded={bodyOpen} />}

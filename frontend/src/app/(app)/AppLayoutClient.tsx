@@ -11,6 +11,7 @@ import { useUsablePage } from "@/lib/RecoverySurface";
 import { VoiceCallProvider, useVoiceCall } from "../VoiceCallContext";
 import { CallFollowerCard } from "../chat/CallFollowerCard";
 import CallWindows from "../callWindows/CallWindows";
+import CallAttachmentReporter from "../CallAttachmentReporter";
 import { VoiceCapabilityProvider } from "../VoiceCapability";
 import { ChatStreamProvider } from "../chat/stream/ChatStreamContext";
 import AppMainNav from "../AppMainNav";
@@ -36,6 +37,7 @@ import NavigationShortcutDispatcher from "../NavigationShortcutDispatcher";
 import AppActionHost from "../appActions/AppActionHost";
 import AutopilotNavigator from "../chat/AutopilotNavigator";
 import WorkspaceSplitLayout from "../chat/WorkspaceSplitLayout";
+import ChatArtifactViewer from "../chat/ChatArtifactViewer";
 import { DESKTOP_AVATAR } from "../avatar/desktopMode";
 import { settleStartRequestInCall, useVoiceCallControls } from "../voiceCallControls";
 import { useFocusSurface } from "../chat/stream/focusRegistry";
@@ -221,6 +223,7 @@ function AppShell({ children }: { children: React.ReactNode }) {
       <AppEventStream />
       <NativeShellBridge />
       <CallWindows />
+      <CallAttachmentReporter />
       <NavigationShortcutDispatcher />
       <AppActionHost />
       <AutopilotNavigator />
@@ -247,6 +250,7 @@ function AppShell({ children }: { children: React.ReactNode }) {
             scroll container. Chat routes keep using ChatSplitLayout. */}
         <WorkspaceSplitLayout pathname={pathname}>{children}</WorkspaceSplitLayout>
       </div>
+      <ChatArtifactViewer />
       {!DESKTOP_AVATAR && <DebugLogPanel />}
     </>
   );

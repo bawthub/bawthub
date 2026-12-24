@@ -22,7 +22,12 @@ const CHECKS = [
   { name: "image-send-stays", module: "/src/app/chat/viewport/imageSendStays.browser.tsx", run: "verifyImageSendStays" },
   { name: "first-message-clears-bar", module: "/src/app/chat/viewport/firstMessageClearsBar.browser.tsx", run: "verifyFirstMessageClearsBar" },
   { name: "nothing-moves", module: "/src/app/chat/viewport/nothingMoves.browser.tsx", run: "verifyAllWidths" },
+  { name: "live-card-folds", module: "/src/app/chat/viewport/liveCardFolds.browser.tsx", run: "verifyLiveCardFolds" },
+  { name: "first-thought-stays", module: "/src/app/chat/viewport/firstThoughtStays.browser.tsx", run: "verifyFirstThoughtStays" },
+  { name: "thought-marker", module: "/src/app/chat/viewport/thoughtMarker.browser.tsx", run: "verifyThoughtMarker" },
+  { name: "offscreen-thoughts", module: "/src/app/chat/viewport/offscreenThoughts.browser.tsx", run: "verifyOffscreenThoughts" },
   { name: "compaction-markers", module: "/src/app/chat/status/inlineCompaction.browser.tsx", run: "verifyCompactionMarkers" },
+  { name: "deferred-tool-cards", module: "/src/app/chat/viewport/deferredToolCards.browser.tsx", run: "verifyDeferredToolCards" },
 ];
 
 const names = process.argv.slice(2);

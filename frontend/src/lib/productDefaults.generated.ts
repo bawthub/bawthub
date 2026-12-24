@@ -82,11 +82,11 @@ export const PRODUCT_DEFAULTS: {
         "text": "#ffffff"
       },
       "pane": {
-        "bg": "#0e1417",
-        "bgOpacity": 60,
-        "frame": "#192950",
+        "bg": "#0d101b",
+        "bgOpacity": 56,
+        "frame": "#0b1836",
         "frameOpacity": 58,
-        "rim": "#000000"
+        "rim": "#0c1e40"
       },
       "read": {
         "bg": "#074c5f"

@@ -17,6 +17,7 @@ test("only an exact explicit enforce mode can enforce the app policy", () => {
 test("app policy leaves image loading open and uses a local report sink", () => {
   const policy = appCspHeaders("report")["Content-Security-Policy-Report-Only"];
   assert.doesNotMatch(policy, /(?:^|; )(?:default-src|img-src)\b/);
+  assert.doesNotMatch(policy, /script-src[^;]*https?:/);
   assert.match(policy, /frame-ancestors 'self'/);
   assert.match(policy, /report-uri \/api\/clog\/csp-reports/);
 });

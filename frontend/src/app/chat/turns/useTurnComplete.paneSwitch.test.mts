@@ -22,7 +22,6 @@ const turn = 'turn-a';
 const assistant = 'assistant-a';
 const prompt = 'prompt-a';
 const fixedTime = '2026-12-03T00:00:00Z';
-const noop = () => {};
 
 async function fixture(t, { fetchHistory = async () => Response.json([]), originalThread = threadA } = {}) {
   const win = new Window();
@@ -37,7 +36,7 @@ async function fixture(t, { fetchHistory = async () => Response.json([]), origin
     restoreGlobals.push(() => previous ? Object.defineProperty(globalThis, key, previous) : Reflect.deleteProperty(globalThis, key));
   }
   const selectedBotRef = { current: botA };
-  const pending = new Map([[turn, prompt]]);
+  let settled = 0;
   const history = [];
   let activityClears = 0;
   let scrolls = 0;
@@ -69,13 +68,9 @@ async function fixture(t, { fetchHistory = async () => Response.json([]), origin
   function Probe() {
     useTurnComplete({
       selectedUser: 'fixture-user', selectedBotRef, pendingActivityByMessageId: {},
-      isAgentBotRef: { current: false }, isStreamingRef: { current: true }, isLoadingRef: { current: false },
-      bufferedTurnCompleteRef: { current: [] }, lastBackgroundSyncRef: { current: {} },
+      isAgentBotRef: { current: false }, lastBackgroundSyncRef: { current: {} },
       chatStreamRef: { current: { getStreamsForBot: () => [] } },
-      resumeController: { getResumeTurnId: () => null, clearResumeTurnIdIfMatches: noop, setResumeTurnId: noop, stopIfPollingForBot: noop },
-      getPendingTurns: bot => bot === botA ? pending : new Map(),
-      deletePendingTurn: (_bot, id) => pending.delete(id), clearPendingTurns: noop, bumpPendingTurns: noop,
-      fetchToolActivity: async () => {}, setIsStreaming: noop, setIsLoading: noop,
+      fetchToolActivity: async () => {}, setIsLoading: () => { settled++; },
       setPendingActivityByMessageId: () => { activityClears++; }, followBottom: () => { scrolls++; },
     });
     return null;
@@ -89,11 +84,11 @@ async function fixture(t, { fetchHistory = async () => Response.json([]), origin
     openStreamDelivery(botA, assistant);
     win.dispatchEvent(new win.CustomEvent('app:turn-complete', {
       detail: {
-        _type: 'turn_complete', bot_id: botA, turn_id: turn, assistant_message_id: assistant,
+        _type: 'turn_complete', bot_id: botA, turn_id: turn, assistant_message_id: assistant, was_shown_running: true,
         session_id: threadA, status: 'completed', ts: 1,
       },
     }));
-    assert.equal(pending.size, 0, 'the mounted completion handler reached its matched turn');
+    assert.equal(settled, 1, 'the mounted completion handler reached its matched turn');
     assert.equal(history.length, 0, 'recovery must wait for the open stream');
   }
   function finish(proven) {

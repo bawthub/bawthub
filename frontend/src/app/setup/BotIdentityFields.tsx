@@ -1,13 +1,10 @@
-import { useEffect, useState } from "react";
-import dynamic from "@/lib/lazyImport";
+import { useState } from "react";
 import { BotAvatar } from "@/app/chat/BotAvatar";
 import { getPalette } from "@/lib/botColorUtils";
 import { useIdentityColorMap, useIdentityColorOptions } from "@/lib/useIdentityColors";
+import { EmojiPicker } from "@/lib/ui/EmojiPicker";
 import { PopupShell } from "@/lib/ui/PopupShell";
 import type { FirstBotDraft } from "./FirstBotPanel";
-
-// The normal bot editor uses this same picker and lazy-loaded Twitter set.
-const EmojiPicker = dynamic(() => import("@emoji-mart/react"), { ssr: false });
 
 export function BotIdentityPreview({ draft }: { draft: Pick<FirstBotDraft, "avatar" | "color" | "name"> }) {
   const colors = useIdentityColorMap();
@@ -20,29 +17,14 @@ export function BotIdentityPreview({ draft }: { draft: Pick<FirstBotDraft, "avat
   </div>;
 }
 
-/** The bot editor's emoji picker in a popup; loads the icon set on open. */
+/** The shared emoji picker in a popup. */
 export function EmojiPickerPopup({ title = "Choose a bot icon", onPick, onClose }: { title?: string; onPick: (emoji: string) => void; onClose: () => void }) {
-  const [data, setData] = useState<unknown>(null);
-  const [failed, setFailed] = useState(false);
-  useEffect(() => {
-    let active = true;
-    import("@emoji-mart/data/sets/14/twitter.json").then(
-      (module) => { if (active) { setData(module.default); setFailed(false); } },
-      () => { if (active) setFailed(true); },
-    );
-    return () => { active = false; };
-  }, []);
   return <PopupShell label={title} onClose={onClose} zClassName="z-[1200]">
     <div className="flex shrink-0 items-center justify-between gap-2 p-3">
       <h3 className="text-body font-semibold text-white">{title}</h3>
       <button type="button" onClick={onClose} className="min-h-11 rounded-lg px-3 text-body text-cyan-100">Done</button>
     </div>
-    <div className="flex min-h-0 flex-1 justify-center overflow-y-auto p-3">
-      {data ? <EmojiPicker data={data} theme="dark" set="twitter" previewPosition="none" skinTonePosition="none"
-        perLine={5} emojiButtonSize={44} emojiSize={28}
-        onEmojiSelect={(emoji: { native: string }) => { onPick(emoji.native); onClose(); }} /> :
-        <p role={failed ? "alert" : "status"} className="text-body text-white/70">{failed ? "Could not load icons. Close and reopen to retry, or type an emoji instead." : "Loading icons…"}</p>}
-    </div>
+    <EmojiPicker className="h-[36rem] min-h-60 w-[36rem] max-w-full shrink" onPick={(emoji) => { onPick(emoji); onClose(); }} />
   </PopupShell>;
 }
 

@@ -27,6 +27,8 @@ async function copyPending(text: Promise<string>): Promise<boolean> {
   if (clip?.write && typeof ClipboardItem !== "undefined" && window.isSecureContext) {
     try {
       const blob = text.then((value) => new Blob([value], { type: "text/plain" }));
+      // A write refused at once never reads the item; `text` below still reports the failure.
+      blob.catch(() => {});
       await clip.write([new ClipboardItem({ "text/plain": blob })]);
       return true;
     } catch {

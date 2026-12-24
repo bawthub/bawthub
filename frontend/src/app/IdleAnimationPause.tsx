@@ -2,15 +2,10 @@ import { useEffect } from "react";
 
 /** Quiet time before looping animations pause, ms. */
 export const IDLE_PAUSE_MS = 30_000;
-const INPUT_EVENTS = ["pointerdown", "keydown", "wheel", "touchstart", "scroll"] as const;
+/** What a person does. Not "scroll": a chat following a live reply scrolls itself (TASK-3863). */
+const INPUT_EVENTS = ["pointerdown", "keydown", "wheel", "touchstart"] as const;
 /** Marks an element running an infinite animation while idle; globals.css pauses it. */
 export const IDLE_LOOP_ATTR = "data-idle-loop";
-/**
- * Opt-out for loops that must keep moving while the user watches without
- * touching anything, e.g. the composer's turn status (TASK-3386). Only for
- * elements that exist just while something is actually happening.
- */
-export const IDLE_KEEP_ATTR = "data-idle-keep";
 
 type AnimationSource = { getAnimations(): Animation[] };
 
@@ -20,7 +15,7 @@ export function markLoopingAnimations(animations: Animation[]): void {
     const effect = a.effect as KeyframeEffect | null;
     if (!effect || effect.getTiming().iterations !== Infinity) continue;
     const target = effect.target;
-    if (!target || target.closest?.(`[${IDLE_KEEP_ATTR}]`)) continue;
+    if (!target) continue;
     if (!target.hasAttribute(IDLE_LOOP_ATTR)) target.setAttribute(IDLE_LOOP_ATTR, "");
   }
 }
@@ -28,14 +23,16 @@ export function markLoopingAnimations(animations: Animation[]): void {
 /**
  * Pauses looping CSS animations (busy dots, nav wiggle, pulses) after
  * IDLE_PAUSE_MS without input, and resumes them on the next touch, key or
- * scroll. Any running animation makes the browser draw every frame at the
+ * wheel. Any running animation makes the browser draw every frame at the
  * screen's full rate, which kept phones at half a core idle in chat (TASK-2980).
  *
  * Only infinite animations pause: they get IDLE_LOOP_ATTR, and the
  * `html[data-idle] [data-idle-loop]` rule in globals.css holds them. One-shot
  * entrances (toasts, relay pills, sheets) always reach their end state, so a
  * notice that arrives while idle is visible (TASK-3310). Loops that start
- * while idle are tagged on animationstart.
+ * while idle are tagged on animationstart. There is no opt-out: something that
+ * must look alive while idle changes on an event or a clock tick instead, as the
+ * composer's turn status does (TASK-3863).
  */
 export function startIdleAnimationPause(
   root: HTMLElement = document.documentElement,

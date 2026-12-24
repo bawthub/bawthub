@@ -45,6 +45,7 @@ const genericFields: Readonly<Record<string, string>> = {
   messages_truncate_to_heard: "Internal acknowledgement.",
   ops_catalog_edit: "Catalog edit acknowledgement.",
   pdf_convert: "Conversion receipt fields.",
+  playground_read: "Artifact rows, and one artifact's text, read as labelled fields.",
   playground_send: "Rendered natively as the Playground chat card.",
   secret_request: "Request acknowledgement; never carries the secret.",
   system_stats: "Diagnostic: exact counters for inspection.",

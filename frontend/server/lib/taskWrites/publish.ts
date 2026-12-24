@@ -13,6 +13,7 @@
  */
 
 import { resolveLlmUrl } from "../llmUrl";
+import { WORKSPACE_SERVER } from "../workspaceServer";
 
 /** The endpoints' cap per call; a larger set is sent as null ("refetch all task views"). */
 export const TASK_CHANGED_MAX_IDS = 100;
@@ -57,9 +58,11 @@ export async function publishProjectChanged(ids: ReadonlySet<string>): Promise<v
 /**
  * TASK-2105 S4: the system health verdict changed. TASK-3210: the event
  * carries the whole verdict (what /api/system/health returns), so open UIs
- * write it into their cache instead of refetching. Never rejects.
+ * write it into their cache instead of refetching. Never rejects. TASK-3922: a
+ * preview server in a workspace sends neither this nor the inventory below.
  */
-export async function publishHealthChanged(health: { status: "ok" | "degraded" | "down" }): Promise<void> {
+export async function publishHealthChanged(health: { status: "ok" | "degraded" | "down" }, workspace = WORKSPACE_SERVER): Promise<void> {
+  if (workspace) return;
   await publishEvent("health-changed", { _type: "health_changed", status: health.status, health });
 }
 
@@ -68,7 +71,8 @@ export async function publishHealthChanged(health: { status: "ok" | "degraded" |
  * what /api/system/ops/services returns; the Services view replaces its rows
  * from it instead of refetching. Never rejects.
  */
-export async function publishServicesChanged(services: object): Promise<void> {
+export async function publishServicesChanged(services: object, workspace = WORKSPACE_SERVER): Promise<void> {
+  if (workspace) return;
   await publishEvent("services-changed", { _type: "services_changed", services });
 }
 
@@ -107,6 +111,14 @@ export async function publishAvatarPresetChanged(body: { _type: "avatar_preset_c
 }
 
 /**
+ * TASK-3889: a user picked another avatar; their open windows on every device
+ * follow it. Never rejects.
+ */
+export async function publishAvatarModelChanged(userId: string, modelPath: string): Promise<void> {
+  await publishEvent("avatar-model-changed", { _type: "avatar_model_changed", user_id: userId, at: Date.now(), modelPath });
+}
+
+/**
  * TASK-3589: a vote changed one animation clip's stored tuning; that user's
  * open viewers of the model apply the row. Never rejects.
  */
@@ -127,7 +139,7 @@ export async function publishFeedbackChanged(userId: string, change: { item: obj
 
 type EventRoute = "task-changed" | "project-changed" | "health-changed" | "auth-settings-changed"
   | "notification-changed" | "bot-colors-changed" | "services-changed" | "look-at-changed"
-  | "avatar-preset-changed" | "avatar-clip-tuning-changed" | "feedback-changed";
+  | "avatar-preset-changed" | "avatar-model-changed" | "avatar-clip-tuning-changed" | "feedback-changed";
 
 /** POST one event body to llm-bawt's /v1/events/<route>; log and drop any failure. */
 async function publishEvent(route: EventRoute, body: { _type: string; [key: string]: unknown } | null): Promise<void> {

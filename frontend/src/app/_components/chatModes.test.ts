@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { chatModeHrefs, chatModeOf, preCallBotOf, visibleChatModes } from "./chatModes";
+import { chatModeHrefs, chatModeOf, preCallBotOf } from "./chatModes";
 
 test("only the view you are on is checked; Home and other pages check none", () => {
   assert.equal(chatModeOf("/", null), null);
@@ -31,12 +31,4 @@ test("the pre-call view belongs to the chat route's bot only", () => {
   assert.equal(preCallBotOf("/chat/ada", "?call=ready"), "ada");
   assert.equal(preCallBotOf("/chat/ada", ""), null);
   assert.equal(preCallBotOf("/avatar", "?call=ready"), null);
-});
-
-test("a split checks both views on screen (TASK-3595)", () => {
-  assert.deepEqual(visibleChatModes("avatar", true), ["avatar", "text"]);
-  assert.deepEqual(visibleChatModes("avatar", false), ["avatar"]);
-  assert.deepEqual(visibleChatModes(null, true), ["text"]);
-  assert.deepEqual(visibleChatModes("text", true), ["text"]);
-  assert.deepEqual(visibleChatModes(null, false), []);
 });

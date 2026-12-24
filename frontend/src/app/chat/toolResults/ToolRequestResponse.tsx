@@ -57,25 +57,31 @@ export function ToolRequest({ args, defaultExpanded = false }: {
 
 /** Always-readable request for an expanded, human-readable result. It is the
  * card's only request view (TASK-2645): the exact arguments live under Raw,
- * and the card header's copy button copies them (TASK-3199). */
+ * and the card header's copy button copies them (TASK-3199). The main field
+ * leads; the card's name already says what ran (TASK-3934). */
 export function ToolReadableRequest({ action, fields }: {
+  /** Shown only when there is no field to read. */
   action: string;
   fields: readonly { label: string; value: string }[];
 }) {
+  const isShort = (value: string) => value.length <= SHORT_FIELD && !value.includes("\n");
+  // A long main field is named on the caption row, so its label takes no line of its own.
+  const leadLabel = fields[0] && !isShort(fields[0].value) ? fields[0].label : null;
   return (
     <section aria-label="Request" data-tool-readable-request="1" className="min-w-0 space-y-1 border-b border-white/[0.06] py-1">
-      <div className="flex min-w-0 items-center justify-between gap-1">
+      <div className="flex min-w-0 items-baseline gap-1.5">
         <span className={LABEL}>Request</span>
+        {leadLabel && <span aria-hidden className="text-caption text-white/65">{leadLabel}</span>}
       </div>
-      <p className={`${TEXT} font-medium`}>{action}</p>
+      {fields.length === 0 && <p className={`${TEXT} font-medium`}>{action}</p>}
       {/* TASK-3605: short fields share one wrapping row; long ones keep their own block. */}
       {fields.length > 0 && <dl className="flex min-w-0 flex-wrap gap-x-3 gap-y-1">
-        {fields.map(({ label, value }) => {
-          const short = value.length <= SHORT_FIELD && !value.includes("\n");
+        {fields.map(({ label, value }, index) => {
+          const short = isShort(value);
           return (
             <div key={label} className={short ? "flex min-w-0 max-w-full items-baseline gap-1" : "min-w-0 basis-full"}>
-              <dt className="shrink-0 text-caption text-white/65">{label}</dt>
-              <dd className={TEXT}>{value}</dd>
+              <dt className={index === 0 && leadLabel ? "sr-only" : "shrink-0 text-caption text-white/65"}>{label}</dt>
+              <dd className={index === 0 ? `${TEXT} font-medium` : TEXT}>{value}</dd>
             </div>
           );
         })}

@@ -1,34 +1,23 @@
 import type { ActiveStream } from "../stream/streamTypes";
-
-/** Composer-local inputs to useTurnActive (Stop button). */
-export interface ComposerBusyInputs {
-  isLoading: boolean;
-  isStreaming: boolean;
-  pendingToolCalls: number;
-}
+import { isBotBusy } from "./liveTurns";
 
 export interface BusyDiagnosticsInput {
   botId: string;
-  composer: ComposerBusyInputs;
-  activeTurnsByBot: Record<string, string[] | undefined>;
+  /** This composer has a send in progress (the only thing Stop adds to busy). */
+  sending: boolean;
+  activeTurnsByBot: Record<string, string[]>;
   turnCompletions: Record<string, unknown>;
   streams: Record<string, ActiveStream>;
-  hydratedBotIds: ReadonlySet<string>;
   now?: Date;
 }
 
 /**
- * TASK-2481: read-only snapshot of every source that can make the composer
- * show Stop or the bot rail show a busy aura, so a stuck indicator can be
- * captured from the device that shows it. Never mutates state; carries ids
- * and phases only, no message text.
+ * TASK-2481: read-only snapshot of why a bot shows as busy, so a stuck
+ * indicator can be captured from the device that shows it. Never mutates
+ * state; carries ids and phases only, no message text.
  */
 export function buildBusyDiagnostics(input: BusyDiagnosticsInput) {
-  const { botId, composer } = input;
-  const markers = (input.activeTurnsByBot[botId] ?? []).map((turnId) => ({
-    turnId,
-    completionRecorded: !!input.turnCompletions[`${botId}:${turnId}`],
-  }));
+  const { botId } = input;
   const localStreams = Object.entries(input.streams)
     .filter(([key, stream]) => stream.botId === botId || key === botId)
     .map(([key, stream]) => ({
@@ -37,21 +26,20 @@ export function buildBusyDiagnostics(input: BusyDiagnosticsInput) {
       userMessageId: stream.userMessageId,
       sessionId: stream.sessionId ?? null,
     }));
-  // Mirrors ChatStreamContext's streamingBotIds: only "streaming" lights the
-  // rail; "admitting" entries stay listed above for investigation.
-  const liveStream = localStreams.some((s) => s.status === "streaming");
-  const hydratedSnapshot = input.hydratedBotIds.has(botId);
-  const serverMarker = markers.length > 0;
+  // As in ChatStreamContext, only a "streaming" stream counts; the others are
+  // listed for investigation.
+  const streaming = new Set(localStreams.some((s) => s.status === "streaming") ? [botId] : []);
   return {
     kind: "bawthub-busy-diagnostics",
-    version: 1,
+    version: 2,
     botId,
     capturedAt: (input.now ?? new Date()).toISOString(),
-    stopShown: composer.isLoading || composer.isStreaming || composer.pendingToolCalls > 0 || serverMarker,
-    railBusy: liveStream || hydratedSnapshot || serverMarker,
-    composer: { ...composer },
-    activeTurnMarkers: markers,
+    busy: isBotBusy(botId, streaming, input.activeTurnsByBot),
+    sending: input.sending,
+    activeTurnMarkers: (input.activeTurnsByBot[botId] ?? []).map((turnId) => ({
+      turnId,
+      completionRecorded: !!input.turnCompletions[`${botId}:${turnId}`],
+    })),
     localStreams,
-    hydratedSnapshot,
   };
 }

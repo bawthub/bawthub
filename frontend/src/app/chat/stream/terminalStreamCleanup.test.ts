@@ -8,7 +8,7 @@ import { dispatchUnifiedEvent, handleTurnComplete, handleFileChanged, handleText
 import { commitServerOriginatedTurn, handleTurnStart } from "../commitServerOriginatedTurn";
 import { handleToolStart } from "../unifiedToolEventHandlers";
 import { __resetCurrentDisplayedThreadForTests, setCurrentDisplayedThread } from "../threads/currentDisplayedThread";
-import { __resetExternalTurnRegistryForTests, useExternalTurnRegistry } from "../threads/externalTurnRegistry";
+import { liveTurns } from "../turns/liveTurns";
 import { mapToolEventsByHistoryMessages, mapToolEventsByMessageId } from "../activity/agentActivity";
 import { watchNewConversationStart } from "./deferredNewConversation";
 
@@ -20,7 +20,6 @@ const event: TurnCompleteEvent = { _type: "turn_complete", bot_id: bot, user_id:
 function reset() {
   useChatStore.setState({ bots: {}, activeTurnsByBot: {}, turnCompletions: {}, liveChangedFilesByBot: {} });
   __resetCurrentDisplayedThreadForTests();
-  __resetExternalTurnRegistryForTests();
 }
 function stream(n = 1): ActiveStream {
   return { botId: bot, userId: "operator", userMessageId: `u${n}`, assistantMessageId: `a${n}`,
@@ -137,7 +136,7 @@ test("off-screen /new start announces exact admission before session gating", ()
     assert.equal(moved, 1);
     assert.equal(useChatStore.getState().getBotState(bot).messages.length, 0,
       "the archived pane must not render a future session's user message");
-    assert.equal(useExternalTurnRegistry.getState().hasActiveExternalTurns(bot, "fresh-session"), true);
+    assert.deepEqual(liveTurns(bot).map((turn) => [turn.turnId, turn.sessionId]), [["new-turn", "fresh-session"]]);
   } finally { stop(); }
 });
 
@@ -172,8 +171,6 @@ test("duplicate completion and out-of-order starts cannot reopen or overwrite a 
   handleTextDelta({ _type: "text_delta", bot_id: bot, user_id: "operator", turn_id: "t1", trigger_message_id: "u1", delta: "late text", text_offset: 0, ts: 101 });
   assert.equal(useChatStore.getState().getBotState(bot).partialResponseByUserMsgId.u1, undefined);
   assert.deepEqual(useChatStore.getState().activeTurnsByBot[bot], ["t2"]);
-  assert.equal(useExternalTurnRegistry.getState().getThreadUnread(bot, "s1"), 1);
-  assert.equal(useExternalTurnRegistry.getState().hasActiveExternalTurns(bot, "s1"), false);
   assert.equal(useChatStore.getState().getBotState(bot).partialStartedAtByUserMsgId.u1, undefined);
   assert.ok(useChatStore.getState().getBotState(bot).activityByMessageId.u1.every((call) => call.status === "interrupted"));
   assert.equal(useChatStore.getState().turnCompletions[`${bot}:t1`].status, "completed");

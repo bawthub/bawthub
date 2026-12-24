@@ -8,6 +8,7 @@ import { REASONING_BODY_BASE_CLASS } from "./reasoningBodyStyle";
 import { useNow } from "../agentDock/FloatingAgentPill";
 import { useTouchDevice } from "../viewport/useTouchDevice";
 import { LATE_FOLD_POLICY } from "../viewport/contentFloor";
+import { transcriptOf, whenAboveView } from "../viewport/whenAboveView";
 
 /**
  * TASK-3102 r5: each thought is its own row in the reply's step block, where
@@ -15,25 +16,39 @@ import { LATE_FOLD_POLICY } from "../viewport/contentFloor";
  *  - While this thought is being written it is open and grows at body size.
  *  - When the bot moves on it folds in place to "Thought · 12 s" plus its
  *    first two lines; tapping opens or folds just this thought.
+ *  - In Auto it folds to one faint line instead, once it is above the visible
+ *    area; while any of it can be seen it stays open (TASK-3962).
  *  - On touch, "Expand" opens a full-height sheet.
  */
 
 const BODY_CLASS = `${REASONING_BODY_BASE_CLASS} text-body leading-[1.55] !text-white/90`;
+// A thought the reader reopened is there to be read: full strength, not dimmed.
+const MARKER_BODY_CLASS = `${REASONING_BODY_BASE_CLASS} text-body !leading-[1.5] !text-[#bcc9dd] !opacity-100 [&_[data-reasoning-segment]]:opacity-100`;
 
-// ---- per-run memory: the pane remounts when a run moves in the reply ----
-// A run is matched by its opening text, which only grows while it streams.
-type RunState = { head: string; startedAt: number; endedAt?: number; lingerUntil?: number };
-const runsByBot = new Map<string, RunState[]>();
-function runFor(botId: string | null | undefined, reasoning: string): RunState {
-  const head = reasoning.slice(0, 40);
-  const list = runsByBot.get(botId ?? "") ?? [];
-  const known = list.find((r) => head.startsWith(r.head) || r.head.startsWith(head));
-  if (known) {
-    if (head.length > known.head.length) known.head = head;
-    return known;
-  }
-  const fresh: RunState = { head, startedAt: Date.now() };
-  runsByBot.set(botId ?? "", [fresh, ...list].slice(0, 20));
+// ---- per-run memory: the pane remounts when a run moves or scrolls away ----
+// A run is its place in its turn; its opening text, which only grows while it
+// streams, tells apart replies that share a turn.
+type RunState = {
+  index: number; head: string; anchor: string; startedAt: number; endedAt?: number;
+  lingerUntil?: number;
+  /** Seen being written, so its time is known. */
+  timed?: boolean;
+  /** TASK-3962: the reader opened or closed this thought's marker. */
+  picked?: boolean;
+};
+const HEAD_LENGTH = 40;
+const TURN_MEMORY_LIMIT = 500;
+const runsByTurn = new Map<string, RunState[]>();
+function runFor(turn: string, index: number, reasoning: string): RunState {
+  const head = reasoning.slice(0, HEAD_LENGTH);
+  const list = runsByTurn.get(turn) ?? [];
+  const known = list.find((r) => r.index === index && head.startsWith(r.head));
+  if (known) return known;
+  const twin = list.filter((r) => r.index === index).length;
+  const fresh: RunState = { index, head, anchor: `tool:thought:${turn}:${index}${twin ? `:${twin}` : ""}`, startedAt: Date.now() };
+  runsByTurn.delete(turn);
+  runsByTurn.set(turn, [...list, fresh]);
+  if (runsByTurn.size > TURN_MEMORY_LIMIT) runsByTurn.delete(runsByTurn.keys().next().value!);
   return fresh;
 }
 
@@ -46,8 +61,14 @@ export function lingerMs(text: string): number {
 
 function rememberLinger(run: RunState, until: number) { run.lingerUntil = until; }
 
-function markRunEnded(run: RunState) {
-  if (run.endedAt === undefined) run.endedAt = Date.now();
+function rememberPick(run: RunState, open: boolean) { run.picked = open; }
+
+/** Keeps the run's opening text current, and its time once it has ended. A
+ *  thought loaded from history was never timed, so it gets no made-up time. */
+function trackRun(run: RunState, reasoning: string, streaming: boolean) {
+  run.head = reasoning.slice(0, HEAD_LENGTH);
+  if (streaming) run.timed = true;
+  else if (run.timed && run.endedAt === undefined) run.endedAt = Date.now();
 }
 
 function clockText(ms: number): string {
@@ -73,13 +94,20 @@ function tailPreview(text: string): string {
 export function ReasoningPane({
   reasoning,
   botId,
+  turnKey,
+  index = 0,
   runStreaming,
   minimized = false,
   tuckAway = false,
+  marker = false,
   keepOpen = false,
 }: {
   reasoning: string;
   botId?: string | null;
+  /** The turn this thought belongs to, the same live and saved. */
+  turnKey?: string;
+  /** Which of the turn's thoughts this is. */
+  index?: number;
   /** The whole turn is still being written (kept for callers; no effect). */
   turnStreaming?: boolean;
   /** This run is still receiving text: follow its newest line. */
@@ -89,12 +117,18 @@ export function ReasoningPane({
   minimized?: boolean;
   /** TASK-3118 Auto/Min: once written and read, the thought goes away. */
   tuckAway?: boolean;
+  /** TASK-3962 Auto: a tucked thought leaves one faint line that reopens it. */
+  marker?: boolean;
   /** TASK-3150: the quick menu's lightbulb; finished thoughts stay expanded
    *  until tapped closed. */
   keepOpen?: boolean;
 }) {
-  const [run] = React.useState(() => runFor(botId, reasoning));
-  const [manualPick, setManualOpen] = React.useState<boolean | null>(null);
+  const [run] = React.useState(() => runFor(`${botId ?? ""}:${turnKey ?? ""}`, index, reasoning));
+  const [manualPick, setManualOpen] = React.useState<boolean | null>(() => (marker ? run.picked ?? null : null));
+  const pick = (next: boolean) => {
+    setManualOpen(next);
+    if (marker) rememberPick(run, next);
+  };
   const manualOpen = manualPick ?? keepOpen;
   const [sheet, setSheet] = React.useState(false);
   const isTouch = useTouchDevice();
@@ -103,30 +137,44 @@ export function ReasoningPane({
   const [hovered, setHovered] = React.useState(false);
   // TASK-3125: a thought watched live stays open for a reading time after it
   // ends. Restored from run memory when the pane remounts mid-linger.
-  const [lingerUntil, setLingerUntil] = React.useState(() => run.lingerUntil ?? 0);
+  // A run last seen being written that mounts finished ended during the
+  // remount, so its reading time starts here.
+  const [lingerUntil, setLingerUntil] = React.useState(() => (
+    !runStreaming && run.timed && run.endedAt === undefined
+      ? Date.now() + lingerMs(reasoning) : run.lingerUntil ?? 0
+  ));
   const [wasStreaming, setWasStreaming] = React.useState(runStreaming);
   if (wasStreaming !== runStreaming) {
     setWasStreaming(runStreaming);
     setLingerUntil(runStreaming ? 0 : now + lingerMs(reasoning));
   }
   React.useEffect(() => {
-    if (!runStreaming) markRunEnded(run);
-  }, [run, runStreaming]);
+    trackRun(run, reasoning, runStreaming);
+  }, [run, reasoning, runStreaming]);
+  const paneRef = React.useRef<HTMLDivElement>(null);
+  const foldsOutOfView = marker && tuckAway;
   React.useEffect(() => {
     rememberLinger(run, lingerUntil);
     // Fold when the time is up, unless the pointer is resting on the thought.
     if (!lingerUntil || hovered) return;
-    const timer = setTimeout(() => setLingerUntil(0), Math.max(0, lingerUntil - Date.now()));
-    return () => clearTimeout(timer);
-  }, [run, lingerUntil, hovered]);
+    let stopWatching: (() => void) | undefined;
+    const timer = setTimeout(() => {
+      const el = paneRef.current;
+      const transcript = foldsOutOfView && el ? transcriptOf(el) : null;
+      if (el && transcript) stopWatching = whenAboveView(el, transcript, () => setLingerUntil(0));
+      else setLingerUntil(0);
+    }, Math.max(0, lingerUntil - Date.now()));
+    return () => { clearTimeout(timer); stopWatching?.(); };
+  }, [run, lingerUntil, hovered, foldsOutOfView]);
   const lingering = !runStreaming && lingerUntil > 0;
   const open = minimized ? manualOpen : runStreaming || manualOpen || lingering;
   const toggle = () => {
     if (runStreaming && !minimized) { return; }
-    if (runStreaming) { setManualOpen(!manualOpen); return; }
-    // Tapping a thought that is still lingering keeps it open.
-    if (lingering && !manualOpen) { setLingerUntil(0); setManualOpen(true); return; }
-    setManualOpen(!manualOpen);
+    if (runStreaming) { pick(!manualOpen); return; }
+    // Tapping a thought that is still lingering keeps it open. Past its reading
+    // time it is only waiting to leave the view, so a tap closes it.
+    if (lingering && !manualOpen) { setLingerUntil(0); pick(Date.now() < lingerUntil); return; }
+    pick(!manualOpen);
   };
   const onPointerEnter = (e: React.PointerEvent) => {
     if (e.pointerType === "mouse" && lingering) setHovered(true);
@@ -151,11 +199,12 @@ export function ReasoningPane({
   // automatic fold's room like a collapsing tool card. A tucked thought keeps
   // a zero-height anchor: a vanished anchor would not count as a collapse.
   const scrollAnchor = {
-    "data-scroll-anchor": `tool:thought:${botId ?? ""}:${run.startedAt}`,
+    "data-scroll-anchor": run.anchor,
     "data-tool-layout-policy": LATE_FOLD_POLICY,
     "data-tool-status": runStreaming ? "running" : "done",
   };
-  if (tuckAway && !runStreaming && !lingering && !manualOpen) {
+  const asMarker = marker && tuckAway && !runStreaming && !lingering;
+  if (tuckAway && !asMarker && !runStreaming && !lingering && !manualOpen) {
     return <div {...scrollAnchor} data-tool-expanded="false" aria-hidden="true" />;
   }
 
@@ -163,8 +212,61 @@ export function ReasoningPane({
     <ReasoningBody reasoning={reasoning} streaming={runStreaming} className={BODY_CLASS} />
   );
 
+  const fullView = sheet && typeof document !== "undefined" && createPortal(
+    <div role="dialog" aria-label="Reasoning" className="fixed inset-0 z-[80] flex flex-col bg-[#0b0f19]">
+      <div className="flex min-h-12 items-center gap-2 border-b border-white/10 px-3 pt-[env(safe-area-inset-top)]">
+        <Lightbulb className="h-4 w-4 text-amber-200/70" aria-hidden="true" />
+        <span className="font-medium text-white/90">{label}</span>
+        {stats && <span className="tabular-nums text-caption text-white/50">· {stats}</span>}
+        <button type="button" onClick={() => setSheet(false)} aria-label="Close" className="touch-hit ml-auto flex h-9 w-9 items-center justify-center rounded-md text-white/80 hover:bg-white/[0.08]">
+          <X className="h-5 w-5" />
+        </button>
+      </div>
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-3 pb-[max(1rem,env(safe-area-inset-bottom))]">{body}</div>
+    </div>,
+    document.body,
+  );
+
+  if (asMarker) {
+    // One 16px line. The -4px margins sit inside the row, not on it, so the
+    // row's own height is all a fold gives back to the follow pin.
+    return (
+      <div {...scrollAnchor} data-tool-expanded={open} data-reasoning-pane={open ? "open" : "closed"} className="relative flow-root w-full min-w-0">
+        <button
+          type="button"
+          onClick={toggle}
+          aria-expanded={open}
+          data-thought-row="marker"
+          className={`relative -my-1 flex h-4 w-full touch-manipulation select-none items-center gap-[5px] whitespace-nowrap text-left text-caption font-[450] leading-4 tabular-nums transition-colors after:absolute after:inset-x-0 after:-inset-y-px hover:text-[#e4eaff] focus-visible:text-[#e4eaff] focus-visible:outline focus-visible:outline-1 focus-visible:outline-[#a5c8ff] active:text-[#e4eaff] motion-reduce:transition-none ${open ? "text-[#e4eaff]" : "text-[#a4b3cb]"}`}
+        >
+          <span aria-hidden="true" className="h-px w-3 shrink-0 bg-current opacity-[0.24]" />
+          <span aria-hidden="true" className={`mr-[3px] h-1.5 w-1.5 shrink-0 border-r-[1.25px] border-t-[1.25px] border-current ${open ? "-translate-y-px rotate-[135deg]" : "rotate-45"}`} />
+          {label}{stats && ` · ${stats}`}
+          <span aria-hidden="true" className="h-px flex-1 bg-gradient-to-r from-current to-transparent opacity-[0.24]" />
+        </button>
+        {open && isTouch && (
+          // Reaches down over the thought, never up over the card above.
+          <button
+            type="button"
+            onClick={() => setSheet(true)}
+            aria-label="Expand reasoning"
+            className="absolute -top-1 right-0 z-10 flex h-9 items-start gap-1 px-2 text-caption leading-4 text-white/70 active:text-white"
+          >
+            <Maximize2 className="mt-0.5 h-3 w-3" aria-hidden="true" />Expand
+          </button>
+        )}
+        {open && (
+          <div aria-label="Reasoning" className="-mb-1 max-w-[82ch] pb-1.5 pl-[31px] pr-2.5 pt-[7px]">
+            <ReasoningBody reasoning={reasoning} streaming={false} className={MARKER_BODY_CLASS} />
+          </div>
+        )}
+        {fullView}
+      </div>
+    );
+  }
+
   return (
-    <div {...scrollAnchor} data-tool-expanded={open} data-reasoning-pane={runStreaming ? "live" : open ? "open" : "closed"} className="w-full min-w-0 rounded-lg" onPointerEnter={onPointerEnter} onPointerLeave={onPointerLeave}>
+    <div ref={paneRef} {...scrollAnchor} data-tool-expanded={open} data-reasoning-pane={runStreaming ? "live" : open ? "open" : "closed"} className="w-full min-w-0 rounded-lg" onPointerEnter={onPointerEnter} onPointerLeave={onPointerLeave}>
       <div className="flex w-full min-w-0 items-start gap-1 pl-2 pr-1">
         <button
           type="button"
@@ -202,20 +304,7 @@ export function ReasoningPane({
           {body}
         </div>
       )}
-      {sheet && typeof document !== "undefined" && createPortal(
-        <div role="dialog" aria-label="Reasoning" className="fixed inset-0 z-[80] flex flex-col bg-[#0b0f19]">
-          <div className="flex min-h-12 items-center gap-2 border-b border-white/10 px-3 pt-[env(safe-area-inset-top)]">
-            <Lightbulb className="h-4 w-4 text-amber-200/70" aria-hidden="true" />
-            <span className="font-medium text-white/90">{label}</span>
-            <span className="tabular-nums text-caption text-white/50">· {stats}</span>
-            <button type="button" onClick={() => setSheet(false)} aria-label="Close" className="touch-hit ml-auto flex h-9 w-9 items-center justify-center rounded-md text-white/80 hover:bg-white/[0.08]">
-              <X className="h-5 w-5" />
-            </button>
-          </div>
-          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-3 pb-[max(1rem,env(safe-area-inset-bottom))]">{body}</div>
-        </div>,
-        document.body,
-      )}
+      {fullView}
     </div>
   );
 }

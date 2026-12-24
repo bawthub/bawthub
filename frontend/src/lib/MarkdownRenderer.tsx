@@ -40,6 +40,14 @@ export interface MarkdownProps {
   streaming?: boolean;
 }
 
+/** Text from an outside website. Nothing in it runs, loads or acts as the app. */
+export interface ExternalMarkdownProps {
+  content: string;
+  className?: string;
+  /** The page the text came from; its relative links resolve against it. */
+  baseUrl?: string;
+}
+
 export type HtmlCardPolicy = "source" | HtmlCardPresentation;
 
 interface HtmlCardHost {
@@ -245,6 +253,33 @@ const richComponents: MarkdownComponents = {
   },
 };
 
+const externalComponents: MarkdownComponents = {
+  ...richComponents,
+  pre: ({ children }) => <PlainCodeBlock>{children}</PlainCodeBlock>,
+  img: coreComponents.img,
+};
+
+/** A page's own relative link means its site, never a path in this app. */
+function externalHref(href: string | undefined, baseUrl: string | undefined): string | undefined {
+  if (!href) return undefined;
+  if (/^(?:https?:|mailto:)/i.test(href)) return href;
+  try {
+    const url = new URL(href, baseUrl);
+    return /^https?:$/.test(url.protocol) ? url.href : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function externalLink(baseUrl: string | undefined): MarkdownComponents["a"] {
+  return function ExternalLink({ href, children }) {
+    const target = externalHref(href, baseUrl);
+    return target
+      ? <a href={target} className="md-link" target="_blank" rel="noopener noreferrer">{children}</a>
+      : <>{children}</>;
+  };
+}
+
 /** TASK-3034: a bot's link to an artifact it sent opens it in this app, in
  * place (no new tab, which in the phone app would leave it for a browser). */
 function PlaygroundArtifactLink({ path, children }: { path: string; children?: React.ReactNode }) {
@@ -342,7 +377,7 @@ function taskAwareComponents(
 
 // Module-level plugin lists: stable identities so a re-render never hands
 // react-markdown "new" plugins.
-type MarkdownVariant = "rich" | "core";
+type MarkdownVariant = "rich" | "core" | "external";
 
 const VARIANTS: Record<MarkdownVariant, {
   remark: MarkdownPlugin[];
@@ -359,6 +394,11 @@ const VARIANTS: Record<MarkdownVariant, {
     rehype: [],
     components: coreComponents,
   },
+  external: {
+    remark: [remarkGfm],
+    rehype: [rehypeHighlightCurated as MarkdownPlugin],
+    components: externalComponents,
+  },
 };
 
 // Memoized (TASK-1238): react-markdown re-parses the whole document on every
@@ -372,15 +412,18 @@ const MarkdownSurface = React.memo(function MarkdownSurface({
   htmlCards = "source",
   streaming = false,
   variant,
-}: MarkdownProps & { variant: MarkdownVariant }) {
+  baseUrl,
+}: MarkdownProps & { variant: MarkdownVariant; baseUrl?: string }) {
   const config = VARIANTS[variant];
   const cardHost = useMemo(
     () => ({ policy: variant === "rich" ? htmlCards : "source" as const, content, streaming }),
     [variant, htmlCards, content, streaming],
   );
   const components = useMemo(
-    () => taskAwareComponents(config.components, onTaskReference),
-    [onTaskReference, config],
+    () => variant === "external"
+      ? { ...config.components, a: externalLink(baseUrl) }
+      : taskAwareComponents(config.components, onTaskReference),
+    [variant, baseUrl, onTaskReference, config],
   );
 
   if (!content) return null;
@@ -404,6 +447,12 @@ const MarkdownSurface = React.memo(function MarkdownSurface({
 /** Full chat-grade Markdown: GFM, highlighting, copy controls, images, tables, and Mermaid. */
 export const RichMarkdown = React.memo(function RichMarkdown(props: MarkdownProps) {
   return <MarkdownSurface {...props} variant="rich" />;
+});
+
+/** Text from an outside website: rich formatting, but images stay as their
+ * names, diagrams and cards stay as source, and links never act inside the app. */
+export const ExternalMarkdown = React.memo(function ExternalMarkdown(props: ExternalMarkdownProps) {
+  return <MarkdownSurface {...props} variant="external" />;
 });
 
 /** Lightweight CommonMark: prose, headings, emphasis, lists, links, blockquotes, and plain code. */

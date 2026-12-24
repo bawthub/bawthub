@@ -1,53 +1,12 @@
 import assert from "node:assert/strict";
 import test, { mock } from "node:test";
 
-import {
-  applyTurnCompleteMetadata,
-  resolveAssistantId,
-} from "./graftTurnCompleteMetadata";
+import { applyTurnCompleteMetadata } from "./graftTurnCompleteMetadata";
 import { useChatStore } from "../useChatStore";
 
 // TASK-661: the changed-file summary (and token usage) must graft onto the
 // assistant bubble that answered THIS turn — resolved by the turn→user-message
 // mapping or canonical assistant identity, never an unrelated latest reply.
-
-test("resolves the assistant message immediately after the mapped user message", () => {
-  const msgs = [
-    { id: "u1", role: "user" },
-    { id: "a1", role: "assistant" },
-    { id: "u2", role: "user" },
-    { id: "a2", role: "assistant" },
-  ];
-  assert.equal(resolveAssistantId(msgs, "u2"), "a2");
-  assert.equal(resolveAssistantId(msgs, "u1"), "a1");
-});
-
-test("does not stamp an unrelated assistant when no mapping exists", () => {
-  const msgs = [
-    { id: "u1", role: "user" },
-    { id: "a1", role: "assistant" },
-    { id: "a2", role: "assistant" },
-  ];
-  assert.equal(resolveAssistantId(msgs, undefined), null);
-  assert.equal(resolveAssistantId(msgs, "missing-user"), null);
-  assert.equal(resolveAssistantId(msgs, undefined, "a1"), "a1");
-});
-
-test("waits when the mapped user message has no following assistant yet", () => {
-  const msgs = [
-    { id: "a-old", role: "assistant" },
-    { id: "u1", role: "user" },
-  ];
-  // Race: turn_complete arrived before the assistant row committed. The
-  // completion ledger carries metadata to the future row; mutating a-old would
-  // decorate the previous turn with this turn's files and token usage.
-  assert.equal(resolveAssistantId(msgs, "u1"), null);
-});
-
-test("returns null when there is no assistant message at all", () => {
-  assert.equal(resolveAssistantId([{ id: "u1", role: "user" }], "u1"), null);
-  assert.equal(resolveAssistantId([], undefined), null);
-});
 
 test("live completion stamps token usage and bubble display with completion time", () => {
   const botId = "test-context-cache-anchor";

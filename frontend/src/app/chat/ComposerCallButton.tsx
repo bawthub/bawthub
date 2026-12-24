@@ -13,15 +13,15 @@ import { callComposerKeepOnHangUp } from "../callComposer";
 import { DESKTOP_AVATAR } from "../avatar/desktopMode";
 import { useAvatarPreCall } from "./preCall";
 
-export function ComposerCallButtonView({ inCall, starting, busy = false, onPress }: { inCall: boolean; starting: boolean; busy?: boolean; onPress: () => void }) {
-  const label = inCall ? "End call" : starting ? "Starting call…" : busy ? "A call is active in another chat" : "Start voice call";
+export function ComposerCallButtonView({ inCall, starting, busy = false, blocked = null, onPress }: { inCall: boolean; starting: boolean; busy?: boolean; blocked?: string | null; onPress: () => void }) {
+  const label = inCall ? "End call" : starting ? "Starting call…" : busy ? "A call is active in another chat" : blocked ?? "Start voice call";
 
   return (
     <button
       type="button"
       onMouseDown={(e) => e.preventDefault()}
       onClick={onPress}
-      disabled={(starting || busy) && !inCall}
+      disabled={(starting || busy || !!blocked) && !inCall}
       aria-label={label}
       aria-pressed={inCall}
       title={label}
@@ -33,7 +33,11 @@ export function ComposerCallButtonView({ inCall, starting, busy = false, onPress
   );
 }
 
-export default function ComposerCallButton({ botId }: { botId?: string | null }) {
+export default function ComposerCallButton({ botId, blocked = null }: {
+  botId?: string | null;
+  /** Why a call can't start in this chat now; a call already running keeps its controls. */
+  blocked?: string | null;
+}) {
   const controls = useVoiceCallControls((s) => s.controls);
   const startRequested = useVoiceCallControls((s) => s.startRequested);
   const requestStart = useVoiceCallControls((s) => s.requestStart);
@@ -54,6 +58,7 @@ export default function ComposerCallButton({ botId }: { botId?: string | null })
       inCall={inCall}
       starting={starting}
       busy={busyElsewhere}
+      blocked={blocked}
       onPress={() => {
         if (inCall) {
           callStopNote("composer-button");

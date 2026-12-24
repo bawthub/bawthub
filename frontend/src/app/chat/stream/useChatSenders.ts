@@ -15,6 +15,7 @@ import type { UseSendMessageArgs } from "./useSendMessage";
 import { useSendMessage } from "./useSendMessage";
 import { useResumeTurn } from "../turns/useResumeTurn";
 import { useLatestCallback } from "../useLatestCallback";
+import { useSideChats } from "../sideChat/sideChatStore";
 import { composerSubmitMode, resolveSteerCaps } from "./steerCaps";
 
 const EMPTY_TURN_IDS: string[] = [];
@@ -27,12 +28,17 @@ interface UseChatSendersArgs extends Omit<
   agentBackend?: string | null;
   /** The bot's `/v1/bots` steer caps hint; absent on older llm-bawt. */
   steerCapabilities?: unknown;
+  /** TASK-3888: the side chat's own session, attachments and draft. */
+  side: Pick<UseSendMessageArgs, "sessionId" | "imageAttach" | "setInputValue">;
 }
+
+const ignoreLoading = () => {};
 
 export function useChatSenders({
   sessionId,
   agentBackend,
   steerCapabilities,
+  side,
   ...common
 }: UseChatSendersArgs) {
   const queryClient = useQueryClient();
@@ -55,9 +61,12 @@ export function useChatSenders({
     const query = params.toString();
     router.push(`/chat/${encodeURIComponent(common.selectedBot)}${query ? `?${query}` : ""}`);
   };
-  const activeTurnIds = useChatStore(
+  const botTurnIds = useChatStore(
     (state) => state.activeTurnsByBot[common.selectedBot] ?? EMPTY_TURN_IDS,
   );
+  // Main only ever steers Main.
+  const sideTurns = useSideChats((state) => state.sideTurns);
+  const activeTurnIds = botTurnIds.filter((id) => !sideTurns[id]);
   // TASK-1243: the bot's caps hint picks the label only. Every agent send
   // looks up the active run and its own caps decide (the profile can change
   // mid-run); the hint applies only to a run that reports no caps.
@@ -82,12 +91,20 @@ export function useChatSenders({
     steerTurnId: null,
     canSteer: false,
   });
+  const sendSide = useSendMessage({
+    ...common,
+    ...side,
+    lane: "side",
+    canSteer: false,
+    setIsLoading: ignoreLoading,
+  });
   // Stable identities: the composer and live-turn overlays are memoized and
   // must not re-render on every streamed token just because these close over
   // stream state (TASK-1339).
   const resumeTurn = useLatestCallback(useResumeTurn(common));
   const stableSend = useLatestCallback(send);
   const stableSendContinuous = useLatestCallback(sendContinuous);
+  const stableSendSide = useLatestCallback(sendSide);
   /** Advance the durable commit boundary and refresh the aggregate. */
   const acknowledgeChangedFiles = useCallback(async (
     summary: ChangedFilesSummary,
@@ -142,6 +159,7 @@ export function useChatSenders({
   return {
     send: stableSend,
     sendContinuous: stableSendContinuous,
+    sendSide: stableSendSide,
     executeCommitChangedFiles,
     acknowledgeChangedFiles,
     submitMode,

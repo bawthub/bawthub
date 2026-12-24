@@ -3,7 +3,7 @@ import test from 'node:test';
 import { completionRows } from './completionRows';
 import type { Message } from '../messageTypes';
 
-const user: Message = { id: 'prompt', clientKey: 'local-prompt', role: 'user', content: 'hello', timestamp: 1 };
+const user: Message = { id: 'prompt', role: 'user', content: 'hello', timestamp: 1 };
 const reply: Message = { id: 'assistant', role: 'assistant', content: 'answer', timestamp: 2, replyToMessageId: user.id };
 
 test('live → terminal → history keeps one prompt-owned reply slot, without store placeholders', () => {
@@ -19,10 +19,9 @@ test('live → terminal → history keeps one prompt-owned reply slot, without s
   assert.deepEqual(messages, [user]);
 });
 
-test('legacy adjacency and optimistic prompt ids use the same reply slot', () => {
+test('legacy adjacency uses the same reply slot', () => {
   const live = completionRows([user], 0);
-  const persistedUser = { ...user, id: 'persisted-prompt' };
-  const legacy = completionRows([persistedUser, { ...reply, replyToMessageId: undefined }], -1);
+  const legacy = completionRows([user, { ...reply, replyToMessageId: undefined }], -1);
   assert.equal(live[1].key, legacy[1].key);
 });
 
@@ -40,7 +39,7 @@ test('inter-bot arrival does not steal the active tail slot', () => {
 });
 
 test('new turn appends only its own live slot and leaves prior reply keys stable', () => {
-  const next = { ...user, id: 'next', clientKey: 'next-client' };
+  const next = { ...user, id: 'next' };
   const old = completionRows([user, reply], -1);
   const rows = completionRows([user, reply, next], 2);
   assert.deepEqual(rows.slice(0, 2).map(row => row.key), old.map(row => row.key));

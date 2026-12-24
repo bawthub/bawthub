@@ -230,8 +230,11 @@ export interface HealthCheckResult {
   /** TASK-2679: not ok, but only an advance warning (e.g. a credential that
    *  still works and expires soon). Visible as degraded; outage alarms skip it. */
   advisory?: boolean;
-  /** TASK-1712: the open monitor episode (only where monitor state is written). */
+  /** TASK-1712: the open monitor episode (only while some server records monitor state). */
   episode?: string;
+  /** TASK-3921: with `episode`, when this server first saw the current unbroken
+   *  run of failures. `since` is then the later moment it was recorded. */
+  failingSince?: string;
   children?: HealthCheckChild[];
   /** Service and legacy-container checks: the containers observed. */
   containers?: HealthContainer[];

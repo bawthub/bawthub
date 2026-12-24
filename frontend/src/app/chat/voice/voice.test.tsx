@@ -143,6 +143,7 @@ test("voice drill-in owns service, playback, volume and grouped voices, but not 
       onToggleEnabled={() => {}}
       volume={1}
       onVolumeChange={() => {}}
+      speedControl={<p>the speed control</p>}
       speaking={false}
       onStop={() => {}}
       effectiveVoiceId="v1"
@@ -155,12 +156,12 @@ test("voice drill-in owns service, playback, volume and grouped voices, but not 
   );
   assert.match(html, /Voice service ready/);
   assert.match(html, /Speak responses/);
-  assert.match(html, /Volume/);
+  assert.match(html, /Volume<[\s\S]*100%<\/span><\/label><p>the speed control<\/p>/, "right under Volume");
   assert.match(html, /Warm voice/);
   assert.match(html, /global default/);
   assert.doesNotMatch(html, /Show avatar/);
   // Available width belongs to the voice catalog, not an expanding volume slider.
-  assert.match(html, /<label class="[^"]*w-72 max-w-full/);
+  assert.match(html, /<div class="w-72 max-w-full[^"]*"><label/);
   assert.match(html, /columns-\[340px\]/);
 });
 
@@ -203,7 +204,7 @@ test("picker find filters by provider and by name, id or description, keeping ca
 });
 
 const savedOnly = (id: string): VoiceManagement => ({
-  savedId: (voice) => (voice.id === id ? id : null), isDefault: () => false, deleteBlocked: () => null, rename: async () => {}, remove: async () => {}, speed: () => 1, setSpeed: async () => {},
+  savedId: (voice) => (voice.id === id ? id : null), isDefault: () => false, deleteBlocked: () => null, rename: async () => {}, remove: async () => {}, speed: () => 1, setSpeed: async () => {}, speaking: () => null,
 });
 
 test("voice popup offers Add voice, close, find, provider chips, and Rename and Delete only on saved voices", () => {

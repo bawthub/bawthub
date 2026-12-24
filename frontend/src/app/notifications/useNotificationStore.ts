@@ -4,6 +4,7 @@ import { create } from "zustand";
 import { compareEventIds, type SystemEventReceipt, type SystemHistoryStatus } from "./systemEvents";
 import type { OpsJob } from "../(app)/(dashboard)/tools/approvals/_lib/types";
 import { persistNotification } from "./persistNotification";
+import { botMessagesOn, subscribeBotMessages } from "./botMessages";
 
 /** Live notices plus a bounded, append-only history for this page visit.
  * Dismiss/expiry affects the live notices, never the history. This is separate
@@ -101,6 +102,8 @@ export const DEFAULT_DURATION_MS: Record<NotificationTone, number> = {
 };
 export const MAX_NOTIFICATION_HISTORY = 200;
 const MAX_STACK = 5;
+/** TASK-3886: how long new bot pills stay off the menu bar after a swipe cleared them. */
+export const RELAY_QUIET_MS = 5000;
 let seq = 0;
 let eventSeq = 0;
 const nextId = (): string => `ntf-${Date.now().toString(36)}-${(seq++).toString(36)}`;
@@ -139,6 +142,12 @@ function upsertEvent(history: NotificationEvent[], notification: Notification): 
   const rest = key ? history.filter((event) => event.dedupeKey !== key) : history;
   return appendEvent(rest, notification);
 }
+
+/** With bot messages switched off no bot pill shows (TASK-3897). Just after a
+ * swipe a problem (failed, stopped, uncertain) still does. */
+const isQuietRelay = (n: Notification, until: number): boolean => (
+  !!n.relay && (!botMessagesOn() || (n.tone !== "warning" && n.tone !== "error" && n.createdAt < until))
+);
 
 const TOAST_TONES = new Set<NotificationTone>(["info", "success", "warning", "error"]);
 
@@ -197,6 +206,10 @@ interface NotificationStore {
   setSystemHistoryStatus: (status: SystemHistoryStatus) => void;
   notify: (message: string, opts?: NotifyOptions) => string;
   dismiss: (id: string) => void;
+  /** Bot pills with an ordinary status stay out of the live row until then. */
+  relayQuietUntil: number;
+  /** Clear every bot pill at once and keep new ones off the bar briefly. */
+  dismissRelays: () => void;
   expire: (now: number) => void;
   update: (id: string, patch: Partial<Omit<Notification, "id">>) => void;
   clear: () => void;
@@ -204,6 +217,7 @@ interface NotificationStore {
 
 export const useNotificationStore = create<NotificationStore>((set, get) => ({
   notifications: [],
+  relayQuietUntil: 0,
   history: [],
   observedOpsJobs: [],
   systemHistory: { status: "idle", userId: null, cursor: null },
@@ -278,7 +292,7 @@ export const useNotificationStore = create<NotificationStore>((set, get) => ({
       count: existing ? existing.count + (opts.replace ? 0 : 1) : 1,
     };
     set((s) => ({
-      notifications: opts.historyOnly ? s.notifications : existing && s.notifications.some((n) => n.id === existing.id)
+      notifications: opts.historyOnly || isQuietRelay(notification, s.relayQuietUntil) ? s.notifications : existing && s.notifications.some((n) => n.id === existing.id)
         ? s.notifications.map((n) => n.id === existing.id ? notification : n)
         : [...s.notifications, notification].slice(-MAX_STACK),
       // A repeat updates its one Events row; a lifecycle transition (replace)
@@ -292,6 +306,11 @@ export const useNotificationStore = create<NotificationStore>((set, get) => ({
 
   dismiss: (id) => set((s) => ({
     notifications: s.notifications.filter((n) => n.id !== id),
+  })),
+
+  dismissRelays: () => set((s) => ({
+    notifications: s.notifications.filter((n) => !n.relay),
+    relayQuietUntil: Date.now() + RELAY_QUIET_MS,
   })),
 
   // Lifetime belongs to state, not a mounted toast's CSS animation. This also
@@ -313,3 +332,9 @@ export const useNotificationStore = create<NotificationStore>((set, get) => ({
 
   clear: () => set((s) => ({ notifications: [], history: [], observedOpsJobs: [], systemHistory: { ...s.systemHistory, cursor: null } })),
 }));
+
+// Switching off clears the bot pills on the bar; switching on ends the quiet at once.
+subscribeBotMessages(() => {
+  if (botMessagesOn()) useNotificationStore.setState({ relayQuietUntil: 0 });
+  else useNotificationStore.getState().dismissRelays();
+});

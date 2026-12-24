@@ -139,20 +139,47 @@ export async function mintShortSession(
 ): Promise<{ sessionId: string; cookies: MintedCookie[] }> {
   const ctx = await auth.$context;
   const session = await ctx.internalAdapter.createSession(userId, true, { expiresAt, userAgent, ipAddress: "" }, true);
+  return {
+    sessionId: session.id,
+    cookies: [
+      await signedCookie(ctx, ctx.authCookies.sessionToken.name, session.token, expiresAt),
+      await signedCookie(ctx, ctx.authCookies.dontRememberToken.name, "true", expiresAt),
+    ],
+  };
+}
+
+async function signedCookie(ctx: Awaited<AuthInstance["$context"]>, name: string, value: string, expiresAt: Date): Promise<MintedCookie> {
   const attrs = ctx.authCookies.sessionToken.attributes;
-  const base = {
+  return {
+    name,
+    value: `${value}.${await makeSignature(value, ctx.secret)}`,
     path: attrs.path || "/",
     httpOnly: attrs.httpOnly ?? true,
     secure: attrs.secure ?? false,
     sameSite: sameSite(attrs.sameSite),
     expires: Math.floor(expiresAt.valueOf() / 1000),
   };
-  const sign = async (v: string) => `${v}.${await makeSignature(v, ctx.secret)}`;
-  return {
-    sessionId: session.id,
-    cookies: [
-      { name: ctx.authCookies.sessionToken.name, value: await sign(session.token), ...base },
-      { name: ctx.authCookies.dontRememberToken.name, value: await sign("true"), ...base },
-    ],
-  };
+}
+
+/** userAgent of the desktop and phone apps' own sessions (shellHandoff.ts). */
+export const DESKTOP_SESSION_AGENT = "BawtHub desktop app";
+export const PHONE_SESSION_AGENT = "BawtHub phone app";
+
+/**
+ * A session of its own for the desktop or phone app, for the person already
+ * signed in by `from` (TASK-3949). A short session hands on only its own end
+ * and cap, so this can't be used to stretch one.
+ */
+export async function mintDesktopSession(
+  auth: AuthInstance,
+  userId: string,
+  from: { expiresAt: Date | string; userAgent?: string | null },
+  agent = DESKTOP_SESSION_AGENT,
+): Promise<MintedCookie[]> {
+  if (isShortSessionAgent(from.userAgent)) {
+    return (await mintShortSession(auth, userId, new Date(from.expiresAt), from.userAgent as string)).cookies;
+  }
+  const ctx = await auth.$context;
+  const session = await ctx.internalAdapter.createSession(userId, false, { userAgent: agent, ipAddress: "" });
+  return [await signedCookie(ctx, ctx.authCookies.sessionToken.name, session.token, new Date(session.expiresAt))];
 }

@@ -391,6 +391,22 @@ baseline. Reruns apply only pending migrations and preserve existing rows.
 The migration includes pgvector HNSW indexes and the partial unique task
 session index that Prisma cannot express in its schema.
 
+Tables of removed models (`HISTORIC_FRONTEND_TABLES`) are accepted, so an old
+install can update. When the database's history lists migrations the image does
+not have, a newer release ran there: its extra tables are kept, and migrations are
+skipped once this image's own are all applied, so a failed migration of the
+newer release does not stop the older one. That failed migration may be half
+applied and stays recorded; updating to it again needs it resolved first. The
+check is the older image's own, so going back works only to a release that
+already has it (v0.1.222 and older refuse a newer database).
+
+Before skipping, the older image compares the database with its own expected
+catalog and refuses to start, changing nothing, if the newer release removed or
+retyped a table, column or enum value it needs, or added a column every new row
+must fill. Constraints and indexes are not compared. So to keep an update
+reversible, ship the release that stops using a table or column first and drop
+it in a later one.
+
 External PostgreSQL requires a **pre-created, dedicated** frontend database
 and `EXTERNAL_FRONTEND_DATABASE_URL` with a user permitted to run the Prisma
 migrations (including `CREATE EXTENSION vector`). The app connection comes

@@ -109,7 +109,7 @@
 .call-bar-pill .call-bar-name, .call-bar-pill .call-bar-state { overflow: visible; flex: none; }
 /* Phone and narrow bars: a full-width card under the top bar, inset so its light shows on every side. */
 .call-bar-row {
-  height: 48px; box-sizing: border-box; margin: 4px calc(6px + var(--call-row-rail, 0px)) 4px 6px;
+  height: 48px; box-sizing: border-box; margin: 4px calc(6px + var(--app-bot-row-clear, 0px)) 4px 6px;
   padding: 0 4px 0 6px; gap: 6px; border-radius: 14px; background: #0d1f37; pointer-events: auto;
   box-shadow: 0 4px 14px #00000066;
 }
@@ -143,7 +143,7 @@
 .call-words:empty { display: none; }
 /* Wide bars: right edges line up with the pill (its offsets plus the menu row's 6px padding and 4px gap). */
 @container topbar (width >= 64rem) {
-  .call-words { --call-words-right: calc(10px + max(var(--app-right-panel-width, 0px), var(--app-bot-rail-width, 0px))); }
+  .call-words { --call-words-right: calc(10px + max(var(--app-right-panel-width, 0px), var(--app-bot-rail-width, 0px))); margin-top: calc(6px + var(--bot-strip-room, 0px)); }
   .call-words[data-controls-handle="slim"] { --call-words-right: 34px; }
   .call-words[data-controls-handle="chip"] { --call-words-right: 82px; }
 }

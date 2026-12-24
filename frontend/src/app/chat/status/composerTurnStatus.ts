@@ -1,4 +1,5 @@
-import { wholeDescription } from "../activity/agentActivity";
+import { wholeDescription, type ToolActivityCall } from "../activity/agentActivity";
+import { currentToolCall, isToolQueued, toolRunStartIso } from "../activity/toolTiming";
 import type { TurnActivity } from "../reasoning/turnActivity";
 import { turnActivityStatus } from "../reasoning/turnActivityStatus";
 import type { LiveUpstreamStatus } from "./liveUpstreamStatus";
@@ -20,14 +21,10 @@ export interface ComposerTurnStatus {
   since?: number;
 }
 
-function pendingTool(activity: TurnActivity) {
-  return [...activity.calls].reverse()
-    .find((call) => !call.parentToolUseId && call.status === "pending");
-}
-
-function pendingToolDetail(activity: TurnActivity): string | null {
-  const call = pendingTool(activity);
-  return (call && wholeDescription(call)) || null;
+/** The clock the tool's own card shows; none while it is still queued. */
+function toolSince(call: ToolActivityCall): number | undefined {
+  const start = isToolQueued(call) ? NaN : Date.parse(toolRunStartIso(call));
+  return Number.isFinite(start) ? start : undefined;
 }
 
 /** Plain names for tool families whose raw names run long. */
@@ -60,7 +57,11 @@ export function composerTurnStatus({ activity, phase, writing, now }: {
   now: number;
 }): ComposerTurnStatus {
   const status = statusFor({ activity, phase, writing, now });
-  if (status.label.startsWith("Running ")) return { ...status, key: `tool:${pendingTool(activity)?.key ?? status.label}` };
+  if (status.label.startsWith("Running ")) {
+    const call = currentToolCall(activity.calls);
+    // A queued call that starts running is a new status, so its clock starts over.
+    return { ...status, key: `tool:${call?.key ?? status.label}${call && isToolQueued(call) ? ":queued" : ""}` };
+  }
   if (status.since) return { ...status, key: `background:${status.since}` };
   return { ...status, key: phase?.phase === "stalled" && !activity.waiting ? "stalled" : status.label };
 }
@@ -75,11 +76,13 @@ function statusFor({ activity, phase, writing, now }: {
   if (activity.waiting) return { label: tool.label, tone: "attention" };
   if (phase?.phase === "compacting") return { label: "Compacting", tone: "busy" };
   if (tool.label.startsWith("Running ")) {
-    const detail = pendingToolDetail(activity);
+    const call = currentToolCall(activity.calls);
+    const detail = (call && wholeDescription(call)) || null;
     return {
       label: detail ? `${tool.label}: ${detail}` : tool.label,
-      shortLabel: detail ?? plainToolName(pendingTool(activity)?.name),
+      shortLabel: detail ?? plainToolName(call?.name),
       tone: "busy",
+      since: call && toolSince(call),
     };
   }
   switch (phase?.phase) {

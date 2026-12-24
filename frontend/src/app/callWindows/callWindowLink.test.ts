@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, it, mock } from "node:test";
 import assert from "node:assert/strict";
 import { routeTypedTextToCall, START_FROM_CALL_WINDOW, useVoiceCallControls, type VoiceCallControls } from "../voiceCallControls";
+import { emitCallAttachmentEvent, onCallAttachmentEvent } from "../callAttachments";
 import { createCallWindowLink, CUT_OFF_MS, type CallWindowLink, type Frame } from "./callWindowLink";
 
 const store = useVoiceCallControls;
@@ -33,7 +34,7 @@ function engine(patch: Partial<VoiceCallControls> = {}) {
     inCall: true, isStarting: false, botLabel: "Bot A", callDuration: 5, isMuted: false, isPaused: false,
     conversationPhase: "listening", callBot: "bot-a", voices: VOICES, voiceId: null,
     toggleCall: press("hang_up"), setMuted: (v) => { pressed.push(`mute ${v}`); }, setPaused: () => {},
-    sendNow: press("send_now"), sendText: press("send_text"), cancelPending: press("cancel"),
+    sendNow: press("send_now"), sendText: press("send_text"), cancelPending: press("cancel"), startOver: press("start_over"),
     stopTalking: press("stop_talking"), micLevel: () => 0, setVoice: () => {},
     ...patch,
   });
@@ -47,6 +48,16 @@ beforeEach(() => {
   store.setState(fresh, true);
 });
 afterEach(() => link.dispose());
+
+it("the avatar moves to the bot in use, except during its own call", () => {
+  open(true);
+  link.receive({ type: "follow", bot_id: "bot-b" });
+  assert.deepEqual(chosen, ["bot-b"]);
+  link.receive({ type: "run", bot_id: "bot-a", state: {} });
+  engine();
+  link.receive({ type: "follow", bot_id: "bot-b" });
+  assert.deepEqual(chosen, ["bot-b", "bot-a"]);
+});
 
 describe("browser window", () => {
   it("asks the server where to start, and starts nothing here meanwhile", () => {
@@ -85,11 +96,12 @@ describe("browser window", () => {
 
   it("shows the avatar's call and sends it the button presses", () => {
     open(false);
-    link.receive({ type: "call", bot_id: "bot-a", running: true, state: { callDuration: 3, conversationPhase: "speaking_tts", botReply: "Hello" } });
+    link.receive({ type: "call", bot_id: "bot-a", running: true, state: { callDuration: 3, conversationPhase: "speaking_tts", botReply: "Hello", botHeard: true } });
     const controls = store.getState().controls!;
     assert.equal(controls.inCall, true);
     assert.equal(controls.callDuration, 3);
     assert.equal(store.getState().botReply, "Hello");
+    assert.equal(store.getState().botHeard, true);
     controls.setMuted(true);
     assert.deepEqual(last(), { type: "command", name: "mute", value: true });
     assert.equal(controls.stopTalking(), true);
@@ -98,6 +110,21 @@ describe("browser window", () => {
     link.receive({ type: "idle" });
     assert.equal(store.getState().controls, null);
     assert.equal(store.getState().botReply, "");
+    assert.equal(store.getState().botHeard, false);
+  });
+
+  it("starts the caller's words over in the window that runs the call", () => {
+    open(false);
+    link.receive({ type: "call", bot_id: "bot-a", running: true, state: { callDuration: 3, conversationPhase: "listening", liveUserText: "wrong words" } });
+    assert.equal(store.getState().controls!.startOver(), true);
+    assert.equal(last().name, "start_over");
+    assert.equal(store.getState().liveUserText, "");
+    link.dispose();
+    store.setState(fresh, true);
+    open(false);
+    engine();
+    link.receive({ type: "command", name: "start_over" });
+    assert.deepEqual(pressed, ["start_over"]);
   });
 
   it("holds a mute pressed while the call is between windows", () => {
@@ -298,5 +325,44 @@ describe("avatar window", () => {
     store.setState({ callError: "Voice call disconnected" });
     store.getState().setControls(null);
     assert.deepEqual(last(), { type: "ended", message: "Voice call disconnected" });
+  });
+});
+
+describe("attachments in the message box (TASK-3867)", () => {
+  const sent = { type: "bawthub.attachments_sent" as const, keys: ["k"], unsent: [], user_message_id: "m", text: "hi" };
+
+  it("a window showing the call reports its box through it and hears what went", () => {
+    open(false);
+    link.receive({ type: "call", bot_id: "bot-a", running: true, state: { callDuration: 1, callSession: "s1" } });
+    const c = store.getState().controls!;
+    assert.equal(c.callSession, "s1");
+    const report = { key: "k", status: "uploading" as const };
+    assert.equal(c.sendAttachment?.(report), true);
+    assert.deepEqual(last(), { type: "command", name: "attachment", value: report });
+    const heard: unknown[] = [];
+    const off = onCallAttachmentEvent((e) => { heard.push(e); });
+    frames = [];
+    link.receive({ type: "attachments", event: sent });
+    off();
+    assert.deepEqual(heard, [sent]);
+    assert.deepEqual(frames, []); // not echoed back
+  });
+
+  it("the window running the call passes both on", () => {
+    open(false);
+    const reports: unknown[] = [];
+    const texts: unknown[] = [];
+    engine({
+      callSession: "s1",
+      sendAttachment: (r) => { reports.push(r); return true; },
+      sendText: (t, o) => { texts.push([t, o]); return true; },
+    });
+    link.receive({ type: "command", name: "attachment", value: { key: "k", status: "removed" } });
+    assert.deepEqual(reports, [{ key: "k", status: "removed" }]);
+    link.receive({ type: "command", name: "send_text", value: "typed", attachments: false });
+    link.receive({ type: "command", name: "send_text", value: "heard" });
+    assert.deepEqual(texts, [["typed", { attachments: false }], ["heard", { attachments: true }]]);
+    emitCallAttachmentEvent(sent);
+    assert.deepEqual(last(), { type: "attachments", event: sent });
   });
 });

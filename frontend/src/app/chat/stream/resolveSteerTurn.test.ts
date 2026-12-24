@@ -24,7 +24,7 @@ test("returns the single authoritative active turn id", async () => {
 
   assert.equal(
     requestedUrl,
-    "/api/chat/turn-logs?bot_id=al+bot&user_id=operator+user&active_only=true&limit=2",
+    "/api/chat/turn-logs?bot_id=al+bot&user_id=operator+user&active_only=true&limit=10",
   );
   assert.deepEqual(result, {
     ok: true,

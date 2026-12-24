@@ -75,11 +75,11 @@ test("live: an HTTP-stream reply committed next to its prompt is reordered after
   const store = startTurn();
   sendSteer();
   // useChatStreamSync's commit: prompt + 1ms, then the reorder for its turn.
-  store.upsertMessage(bot, { id: "local-assistant-1", role: "assistant", content: "Done.",
+  store.upsertMessage(bot, { id: "assistant-1", role: "assistant", content: "Done.",
     timestamp: new Date(1000 * 1000 + 1).toISOString(), replyToMessageId: "trigger" });
   reorderCommittedReplyAfterSteer(bot, "turn-long");
   const messages = useChatStore.getState().getBotState(bot).messages;
-  assert.deepEqual(visible(messages), ["trigger", "bot-steer", "local-assistant-1"]);
+  assert.deepEqual(visible(messages), ["trigger", "bot-steer", "assistant-1"]);
   assert.equal(typeof messages[2].timestamp, "string", "keeps the ISO representation");
 });
 

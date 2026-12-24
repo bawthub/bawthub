@@ -62,7 +62,7 @@ function Fixture({ bot, expose }: { bot: string; expose: (api: Api) => void }) {
     setCompleted(true);
   }, commit: () => {
     const store = useChatStore.getState();
-    store.upsertMessage(bot, { id: 'still-assistant', clientKey: 'still-assistant', role: 'assistant', content, replyToMessageId: prompt.id,
+    store.upsertMessage(bot, { id: 'still-assistant', role: 'assistant', content, replyToMessageId: prompt.id,
       timestamp: '2026-11-01T15:01:00Z', completedAt: '2026-11-01T15:01:00Z', animate: false, author, model: 'fixture-model', changedFiles: files,
       tokenUsage: { input_tokens: 1000, output_tokens: 100, cache_read_tokens: 0, cache_creation_tokens: 0 } });
     store.clearPartialResponse(bot, prompt.id!);
@@ -71,14 +71,14 @@ function Fixture({ bot, expose }: { bot: string; expose: (api: Api) => void }) {
   } }));
   return <div className="chat-history-pane" style={{ height: 700, display: 'flex', flexDirection: 'column', position: 'relative' }}><MessageList
     messages={messages} activityForMessage={{ [prompt.id!]: calls }} selectedBotPendingTurns={completed ? new Map() : new Map([['still-turn', prompt.id!]])}
-    hasMore={false} oldestTimestamp={null} isStreaming={!completed} isLoading={false} isLoadingHistory={false}
+    hasMore={false} oldestTimestamp={null} isLoading={!completed} isLoadingHistory={false}
     isLoadingOlder={false} isLoadingActivity={false} historyPrimed activityError={null}
     activeStreamingMessageId={completed ? null : prompt.id!} selectedBot={bot}
     selectedBotAuthor={author} selectedUser="fixture-user" colorMap={{}} isAgentBot messageBottomInset={0}
     scrollContainerRef={scroll} messagesEndRef={end} chatStream={chatStream}
     handleScroll={controller.handleScroll} restoreLockedAnchor={controller.restoreLockedAnchor}
     handleUserScrollIntent={controller.noteUserScrollIntent} loadOlderMessages={noop} handleDeleteMessage={noop}
-    handleAbortTurn={noop} handleAbortAgent={noop} setIsStreaming={noop} setIsLoading={noop} openLightbox={noop} sessionId={null} />
+    handleAbortTurn={noop} handleAbortAgent={noop} setIsLoading={noop} openLightbox={noop} sessionId={null} />
     {controller.showScrollButton && <AgentHistoryLine botId={bot} bottomOffset={COMPOSER_HEIGHT} />}
     {/* The real nesting: the dock overlaps the transcript only as the stack's first row (globals.css). */}
     <div data-chat-bottom-stack="true" style={{ flexShrink: 0 }}><div><div className="mx-auto max-w-3xl">
@@ -130,6 +130,12 @@ export async function verifyNothingMoves(width = 1440) {
   };
   const before = sample();
   const kidsBefore = kids();
+  // TASK-3082: the running receipt's reserved line holds facts, never a blank band.
+  const liveFacts = [...host.querySelectorAll<HTMLElement>('[data-turn-stats]')].at(-1)?.innerText.trim() ?? '';
+  // Pixels from the receipt's buttons to its facts line, and from that line to the changes bar.
+  const box = (selector: string) => [...host.querySelectorAll<HTMLElement>(selector)].at(-1)?.getBoundingClientRect();
+  const [copy, facts, bar] = [box('[data-turn-receipt] button[title="Copy message"]'), box('[data-turn-stats]'), box('[data-changed-files-dock]')];
+  const spacing = copy && facts && bar ? { buttonsToBar: bar.top - copy.bottom, line: facts.height, lineToBar: bar.top - facts.bottom } : null;
   live = false;
   // Real finishes: the stream ends, ~200 ms later the saved reply mounts.
   flushSync(() => api.end());
@@ -152,6 +158,9 @@ export async function verifyNothingMoves(width = 1440) {
   }
   const growth = samples.at(-1)!.reply - before.reply;
   const checks = {
+    liveLineFilled: liveFacts.length > 0,
+    // 8 px transcript padding + the 12/16 px end marker; more means leftover dock clearance.
+    lineSitsAboveBar: spacing != null && spacing.lineToBar >= 8 && spacing.lineToBar <= 26,
     replyGrowthWithin24: Math.abs(growth) <= 24,
     replyNeverShrinks: shrank === 0 && samples[0].reply >= before.reply,
     // The typing/live row holds its height from stream end until the reply mounts.
@@ -165,7 +174,7 @@ export async function verifyNothingMoves(width = 1440) {
   flushSync(() => root.unmount()); client.clear(); host.remove(); window.fetch = realFetch;
   useChatStore.setState(s => { const bots = { ...s.bots }; delete bots[bot]; return { bots }; });
   useChatStore.getState().clearLiveChangedFiles(bot);
-  return { width, ok: Object.values(checks).every(Boolean), checks, growth, before, after: samples.at(-1), drops: { shrank, scrollDrops }, lateSteps, commitFrame, series: samples.map(s => `${s.reply}/${s.scrollHeight}`).filter((v, i, a) => v !== a[i - 1]).join(" "), kidsBefore, kidsAfter };
+  return { width, ok: Object.values(checks).every(Boolean), checks, spacing, liveFacts, growth, before, after: samples.at(-1), drops: { shrank, scrollDrops }, lateSteps, commitFrame, series: samples.map(s => `${s.reply}/${s.scrollHeight}`).filter((v, i, a) => v !== a[i - 1]).join(" "), kidsBefore, kidsAfter };
 }
 
 // TASK-3085: a background agent starting and ending after the reply puts the

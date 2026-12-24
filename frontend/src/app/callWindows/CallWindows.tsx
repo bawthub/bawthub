@@ -14,6 +14,7 @@ import { toWsUrl, useBackendServerUrl } from "../useBackendServerUrl";
 import { useVoiceConfigured } from "../VoiceCapability";
 import { useVoiceCallControls } from "../voiceCallControls";
 import { cancelCappedFrame, requestCappedFrame } from "@/lib/cappedFrame";
+import { reportBotInUse } from "./botInUse";
 import { PAGE_ID } from "./pageId";
 import { CLIENT_SILENCE_MS, createCallWindowLink, type Frame } from "./callWindowLink";
 
@@ -91,9 +92,13 @@ function connect(url: string): () => void {
     if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: "level", level }));
   };
   if (DESKTOP_AVATAR) frame = requestCappedFrame(reportLevel);
+  const stopReporting = DESKTOP_AVATAR ? null : reportBotInUse((bot) => {
+    if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: "using", bot_id: bot }));
+  });
 
   return () => {
     closed = true;
+    stopReporting?.();
     clearTimeout(retry);
     clearTimeout(silence);
     cancelCappedFrame(frame);

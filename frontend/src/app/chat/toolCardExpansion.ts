@@ -8,6 +8,29 @@ export type ToolCardExpansionState = {
   override: boolean | null;
 };
 
+const LONG_DRAFT_LINES = 6;
+const LONG_DRAFT_CHARS = 400;
+
+/**
+ * More text than Med's four-line draft preview can usefully show: over 6 lines
+ * or 400 characters in all arguments together. Shorter calls stay in the
+ * preview, so a one-line command never opens and shuts. Stops counting at the
+ * limit, because it runs on every draft of a text that may be very long.
+ */
+export function isLongDraft(args: unknown): boolean {
+  if (!args || typeof args !== "object") return false;
+  let chars = 0;
+  let lines = 0;
+  for (const value of Object.values(args)) {
+    const text = typeof value === "string" ? value : JSON.stringify(value) ?? "";
+    chars += text.length;
+    if (chars > LONG_DRAFT_CHARS) return true;
+    lines += text.split("\n").length;
+    if (lines > LONG_DRAFT_LINES) return true;
+  }
+  return false;
+}
+
 /** A new bulk density choice resets overrides; stream updates do not. */
 export function syncToolCardDensity(
   state: ToolCardExpansionState,
@@ -39,17 +62,18 @@ export function resolveToolCardExpansion(
   previewReady = false,
   pending = false,
   failed = false,
+  liveOpen = false,
 ) {
   const held = heldToolCardOpen(state, pending, failed);
   const expanded = mustStayOpen || (state.override ?? (
-    held === "expanded" ||
+    held === "expanded" || liveOpen ||
     (state.density === null ? defaultExpanded : isContainer || state.density === "expanded")
   ));
-  // Only Min promotes while running (to its preview, after a delay). Med stays
-  // inside its preview clamp, tailing the live body, so the card never grows
-  // past the clamp and never shrinks on completion. Completion returns to the
-  // selected density without resetting a manual choice — unless the call
-  // failed, which opens per heldToolCardOpen.
+  // Min promotes a running call to its preview, after a delay. Both open a long
+  // call fully while it is the live end of the reply (`liveOpen`, TASK-3873);
+  // otherwise Med stays inside its preview clamp, tailing the live body.
+  // Completion returns to the selected density without resetting a manual
+  // choice — unless the call failed, which opens per heldToolCardOpen.
   const preview = state.density === "preview" || (state.density === "minimal" && (previewReady || held === "preview"));
   const hideBody = !expanded && (state.override === false || !preview);
   return { expanded, hideBody };

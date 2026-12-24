@@ -33,6 +33,7 @@ import { useVoicePlaybackStore } from "./voicePlaybackStore";
 import VoicePickerPanel from "./VoicePickerPanel";
 import { useVoicePreview } from "@/lib/voiceCatalog/VoicePreviewButton";
 import { useVoiceManagement } from "./useRenameVoice";
+import VoiceSpeedSlider from "./VoiceSpeedSlider";
 
 export const NO_VOICE_REASON =
   "No voice: this bot has none and no global default voice is set.";
@@ -77,6 +78,10 @@ function ChatVoiceControls({ selectedBot, onClose, dense = false, listOnly = fal
     useChatVoiceControls(selectedBot, baseVoice, botLoading);
   const backendServerUrl = useBackendServerUrl();
   const manage = useVoiceManagement(backendServerUrl, voices, reloadVoices);
+  // TASK-3936: the voice in use and the saved row its speed lives on. The call
+  // popup has its own Speech speed row.
+  const spokenVoice = compact ? undefined : voices.find((v) => v.id === effectiveVoiceId);
+  const speaking = spokenVoice && manage.speaking(spokenVoice);
   const preview = useVoicePreview(backendServerUrl);
   const [adding, setAdding] = useState(false);
   // Inline in the wide menu: a resize must not swap the layout out from under the sheet.
@@ -141,6 +146,10 @@ function ChatVoiceControls({ selectedBot, onClose, dense = false, listOnly = fal
           onToggleEnabled={onToggleEnabled}
           volume={volume}
           onVolumeChange={setVolume}
+          speedControl={speaking && spokenVoice && (
+            <VoiceSpeedSlider key={speaking.savedId} name={speaking.name} speed={manage.speed(speaking.savedId)}
+              onSave={(speed) => manage.setSpeed(spokenVoice, speed, speaking.savedId)} />
+          )}
           speaking={!!player?.active}
           onStop={() => player?.stop()}
           effectiveVoiceId={effectiveVoiceId}

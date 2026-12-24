@@ -17,12 +17,15 @@ import { canonicalMessageAuthor, type MessageAuthor } from "./messageAuthor";
 import { aggregateLiveChangedFiles } from "./changedFiles/liveChangedFiles";
 import { useChatStore } from "./useChatStore";
 import { shouldShowInFlightBubble } from "./inFlightGrace";
+import { useBotBySlug } from "@/lib/useBots";
 
 interface InFlightBubbleProps {
   botId: string;
   /** Final props replace the data source, not the mounted AssistantTurn. */
   committed?: AssistantTurnProps;
   userMessageId: string | undefined;
+  /** When that prompt was sent; the running receipt shows it (TASK-3082). */
+  promptTimestamp?: string | number;
   /** The prompt a committed reply answers, and the compactions saved with it. */
   replyToMessageId?: string;
   savedCompactions?: TurnCompaction[];
@@ -81,6 +84,7 @@ interface InFlightBubbleProps {
 export const InFlightBubble = React.memo(function InFlightBubble({
   botId,
   userMessageId,
+  promptTimestamp,
   replyToMessageId,
   savedCompactions,
   scrollKey,
@@ -160,11 +164,15 @@ export const InFlightBubble = React.memo(function InFlightBubble({
 
   // Provisional message for the live action bar: no id yet, so fork and delete
   // stay hidden; copy and read aloud use the text received so far.
+  // TASK-3082: the prompt's time and the bot's configured model fill the
+  // receipt's reserved line until the turn reports its own model and usage.
+  const configuredModel = useBotBySlug(botId).bot?.default_model ?? null;
+  const askedAt = promptTimestamp ?? (state.startedAt != null ? new Date(state.startedAt).toISOString() : undefined);
   const liveMessage = React.useMemo<Message>(() => ({
-    role: "assistant", content: throttledContent, replyToMessageId: userMessageId,
-  }), [throttledContent, userMessageId]);
-  // Always streaming, including the iteration-gap grace: the stats panel and
-  // timestamp belong to the saved reply's bar.
+    role: "assistant", content: throttledContent, replyToMessageId: userMessageId, timestamp: askedAt, model: configuredModel,
+  }), [throttledContent, userMessageId, askedAt, configuredModel]);
+  // Always streaming, including the iteration-gap grace: duration and finish
+  // time belong to the saved reply's bar.
   const liveStreamState = React.useMemo(() => ({ isStreaming: true, startedAt: state.startedAt }), [state.startedAt]);
 
   // Iteration-gap grace period.

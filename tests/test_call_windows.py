@@ -81,6 +81,22 @@ async def test_start_in_the_browser_runs_in_the_open_avatar():
     assert browser.last()["running"] is True
 
 
+async def test_the_avatar_follows_the_bot_in_use():
+    browser, avatar, theirs = (
+        FakePage(),
+        FakePage(avatar=True),
+        FakePage(avatar=True, user="user-b"),
+    )
+    hub = _open(browser, avatar, theirs)
+    hub.receive(browser, {"type": "using", "bot_id": "bot-b"})
+    assert avatar.got("follow") == [{"type": "follow", "bot_id": "bot-b"}]
+    browser.automated = True
+    hub.receive(browser, {"type": "using", "bot_id": "bot-c"})
+    hub.receive(avatar, {"type": "using", "bot_id": "bot-c"})
+    assert len(avatar.got("follow")) == 1
+    assert not theirs.frames and not browser.frames
+
+
 async def test_without_an_avatar_the_page_runs_its_own_call():
     browser = FakePage()
     hub = _open(browser)

@@ -109,15 +109,15 @@ test("a busy bot gets the card when its current one leaves IN_PROGRESS", { skip 
   assert.match(later.message, /assigned to you by coord/);
 });
 
-test("TASK-3136: a bot's assignment reads as that bot; a person's reads as them", { skip }, async () => {
+test("TASK-3136: a bot's assignment reads as that bot; a person's reads as System", { skip }, async () => {
   const byBot = await assign("author-bot");
   await handoff.pumpHandoffs("author-bot", opts(byBot.id));
   assert.equal(sentTo("author-bot")[0].sender, "coord");
   assert.equal(sentTo("author-bot")[0].author, "bot:coord");
   const byPerson = await assign("person-bot", "QUEUED", false, { actorType: "user", actorId: "operator" });
   await handoff.pumpHandoffs("person-bot", opts(byPerson.id));
-  assert.equal(sentTo("person-bot")[0].sender, "person-bot");
-  assert.equal(sentTo("person-bot")[0].author, "user:operator");
+  assert.equal(sentTo("person-bot")[0].sender, "system");
+  assert.equal(sentTo("person-bot")[0].author, "bot:system");
 });
 
 test("held, self-assigned and pre-existing queued cards never start on their own", { skip }, async () => {

@@ -59,6 +59,14 @@ export const APP_ACTIONS = [
     acceptsText: false,
     routePrefixes: ["/chat"],
   },
+  {
+    id: "stop-playback",
+    label: "Stop playback",
+    description: "Stop everything being read aloud, including replies waiting their turn",
+    icon: "lucide:VolumeX",
+    slashIcon: "VolumeX",
+    acceptsText: false,
+  },
 ] as const satisfies readonly AppActionDefinition[];
 
 export type AppActionId = (typeof APP_ACTIONS)[number]["id"];

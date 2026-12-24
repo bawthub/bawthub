@@ -13,8 +13,8 @@
  * are exhaustive-deps completions with identity-stable values (refs, state
  * setters, the useMemo([])-stable resume controller).
  */
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
-import { HistoryRequestOwner } from "./historyRequestOwner";
+import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
+import { useHistoryOwner } from "./useHistoryOwner";
 import { useHistoryPagination } from "./useHistoryPagination";
 import { useRestartHistoryRecovery } from "./useRestartHistoryRecovery";
 import { useLongGapHistoryRebase } from "./useLongGapHistoryRebase";
@@ -27,15 +27,12 @@ import { refreshHistoryAuthorPresentations } from "./refreshAuthorPresentations"
 import { runResumeScan } from "./resumeScan";
 import { backfillFromTurnLogs } from "./turnLogBackfill";
 import { HISTORY_PAGE_SIZE, HISTORY_INITIAL_MAX_MESSAGES } from "./constants";
-import type { ResumeController } from "../stream/useResumeController";
-import type { TurnCompleteEvent } from "../useUnifiedEventStream";
 import type { ChatStreamContextValue } from "../stream/ChatStreamContext";
 import type { ChatScrollMode } from "../viewport/useChatScrollLock";
 import type { HistoryPageOutcome } from "../viewport/promptSeek";
 import type { ToolActivityCall } from "../activity/agentActivity";
 import { hydrateOrdinaryQueuedDeliveries } from "../turns/hydrateOrdinaryQueuedDeliveries";
 import { useOrdinaryQueuedDeliveries } from "../turns/ordinaryQueuedDeliveries";
-import { chatTrace } from "../chatDebug";
 import { repaintHeldSends } from "../stream/appDownHold";
 
 
@@ -51,11 +48,6 @@ export interface UseChatHistoryArgs {
   anchorMessageId: string | null;
   /** True when any HTTP stream for the selected bot is mid-flight. */
   anyBotStreamActive: boolean;
-  // Pending-turn tracking (turns/usePendingAgentTurns).
-  getPendingTurns: (botId: string) => Map<string, string>;
-  bumpPendingTurns: () => void;
-  clearPendingTurns: (botId: string) => void;
-  resumeController: ResumeController;
   fetchToolActivity: (
     historyMessages: Message[],
     includeUserFilter?: boolean,
@@ -67,11 +59,9 @@ export interface UseChatHistoryArgs {
   suppressResumeRef: RefObject<boolean>;
   isAgentBotRef: RefObject<boolean>;
   chatStreamRef: RefObject<ChatStreamContextValue>;
-  bufferedTurnCompleteRef: RefObject<TurnCompleteEvent[]>;
   lastBackgroundSyncRef: RefObject<Record<string, number>>;
   // ChatUI-owned state setters.
   setPendingActivityByMessageId: (value: Record<string, ToolActivityCall[]>) => void;
-  setIsStreaming: (value: boolean) => void;
   setIsLoading: (value: boolean) => void;
   // Scroll plumbing (useChatScrollLock).
   scrollContainerRef: RefObject<HTMLDivElement | null>;
@@ -108,18 +98,12 @@ export function useChatHistory({
   sessionId,
   anchorMessageId,
   anyBotStreamActive,
-  getPendingTurns,
-  bumpPendingTurns,
-  clearPendingTurns,
-  resumeController,
   fetchToolActivity,
   suppressResumeRef,
   isAgentBotRef,
   chatStreamRef,
-  bufferedTurnCompleteRef,
   lastBackgroundSyncRef,
   setPendingActivityByMessageId,
-  setIsStreaming,
   setIsLoading,
   scrollContainerRef,
   unlockAndFollow,
@@ -130,8 +114,7 @@ export function useChatHistory({
 }: UseChatHistoryArgs): ChatHistoryApi {
   const [isLoadingHistory, setIsLoadingHistory] = useState(false);
   const requestScope = JSON.stringify([selectedBot, selectedUser, sessionId, anchorMessageId]);
-  const owner = useMemo(() => new HistoryRequestOwner(requestScope), [requestScope]);
-  useLayoutEffect(() => () => owner.invalidate(), [owner]);
+  const owner = useHistoryOwner(requestScope);
   const { isLoadingOlder, loadOlderMessages, loadNewerMessages } = useHistoryPagination({
     selectedBot, selectedUser, sessionId, fetchToolActivity, owner,
   });
@@ -174,20 +157,6 @@ export function useChatHistory({
       setHistoryPrimed(false);
       useChatStore.getState().clearMessages(selectedBot);
       setPendingActivityByMessageId({});
-      // Preserve resume refs if a resume is already active for this bot.
-      // When the user resolves (selectedUser: "" → an id) the effect re-fires
-      // for the SAME bot and would otherwise wipe resume state set moments
-      // earlier, losing buffered turn_complete events and polling.
-      const hasActiveResume = resumeController.getResumeTurnId() !== null || getPendingTurns(selectedBot).size > 0;
-      if (!hasActiveResume) {
-        resumeController.setResumeTurnId(null);
-        bufferedTurnCompleteRef.current = [];
-        clearPendingTurns(selectedBot);
-        bumpPendingTurns();
-        // Only kill the poll if it's for THIS bot — don't destroy another
-        // bot's active poll when prefs sync switches selectedBot.
-        resumeController.stopIfPollingForBot(selectedBot);
-      }
       setIsLoadingHistory(true);
     }
 
@@ -294,12 +263,9 @@ export function useChatHistory({
       lastBackgroundSyncRef.current[selectedBot] = Date.now();
 
       // Resume check: fetch recent turn logs BEFORE tool activity fetch.
-      // Setting refs early ensures SSE events arriving during the fetch are
-      // keyed by message_id (not turn_id).  The full scan (pending-turn
-      // re-registration, synthetic user messages, partial-response stash)
-      // lives in history/resumeScan.ts.
+      // Recording the live turns early ensures SSE events arriving during the
+      // fetch are keyed by message_id (not turn_id).
       let isResuming = false;
-      let resumeUserMsgId: string | null = null;
       let pendingTurnTriggerMsgIds: string[] = [];
       // Resume scan is turn-log driven (not session-scoped) — skip it in a
       // selected-thread view so it can't inject synthetic rows from other
@@ -310,18 +276,12 @@ export function useChatHistory({
           selectedUser,
           isAgent: isAgentBotRef.current,
           mappedMessages,
-          getPendingTurns,
-          bumpPendingTurns,
-          resumeController,
-          setIsStreaming,
-          setIsLoading,
           unlockAndFollow,
           followOnResume: !authoritativeTail,
           isCurrent: request.isCurrent,
         });
         if (!request.isCurrent()) return;
         isResuming = scan.isResuming;
-        resumeUserMsgId = scan.resumeUserMsgId;
         pendingTurnTriggerMsgIds = scan.pendingTurnTriggerMsgIds;
       }
 
@@ -334,38 +294,6 @@ export function useChatHistory({
       if (!request.isCurrent()) return;
       // Durable queued sends survive reloads/other tabs: rebuild their badge.
       if (isAgentBotRef.current) void hydrateOrdinaryQueuedDeliveries(selectedBot, selectedUser);
-
-      // When resuming, re-key any SSE events that arrived before refs
-      // were set (they'll be stored under turn_id instead of message_id).
-      if (isResuming) {
-        if (resumeUserMsgId) {
-          const knownMessageIds = new Set(mappedMessages.map((m) => m.id));
-          useChatStore.getState().reKeyOrphanedActivity(selectedBot, knownMessageIds, resumeUserMsgId);
-        }
-        chatTrace("[ChatUI] Resume: activating streaming for", resumeUserMsgId || "agent turns");
-
-        // Drain any turn_complete events that arrived via SSE before we
-        // set the resume refs.  Re-dispatch them so onTurnComplete can
-        // match them now.
-        const buffered = bufferedTurnCompleteRef.current.splice(0);
-        if (buffered.length > 0) {
-          chatTrace("[ChatUI] Replaying", buffered.length, "buffered turn_complete events");
-          for (const evt of buffered) {
-            window.dispatchEvent(new CustomEvent("app:turn-complete", { detail: evt }));
-          }
-        }
-
-        // Safety-net polling: if the SSE turn_complete event was lost (ACK'd
-        // server-side but never received by the browser), poll the turn log
-        // periodically and finalize when the backend reports completion.
-        // Same-bot calls restart the poll; cross-bot calls are NO-OPs.
-        // See useResumeController.ts for the full FSM (interval cadence,
-        // tracked turn-id set, synthesized turn_complete events).
-        resumeController.start({
-          bot: selectedBot,
-          user: selectedUser,
-        });
-      }
     } catch (error) {
       if (!request.isCurrent()) return;
       console.error("Failed to fetch history:", error);
@@ -389,7 +317,7 @@ export function useChatHistory({
         setHistoryPrimed(true);
       });
     }
-  }, [owner, selectedBot, selectedUser, sessionId, fetchToolActivity, bumpPendingTurns, clearPendingTurns, getPendingTurns, unlockAndFollow, followBottom, resumeController, suppressResumeRef, isAgentBotRef, bufferedTurnCompleteRef, lastBackgroundSyncRef, setPendingActivityByMessageId, setIsStreaming, setIsLoading]);
+  }, [owner, selectedBot, selectedUser, sessionId, fetchToolActivity, unlockAndFollow, followBottom, suppressResumeRef, isAgentBotRef, lastBackgroundSyncRef, setPendingActivityByMessageId]);
 
   const takeDeferredGapRebase = useLongGapHistoryRebase({
     selectedBot, selectedUser, anchorMessageId, chatStreamRef, loadRecentHistory,
@@ -461,11 +389,6 @@ export function useChatHistory({
     const scopeChanged = lastLoadedScopeKeyRef.current !== requestedScopeKey;
 
     if (scopeChanged) {
-      // Drop any turn_complete events buffered for the *previous* scope —
-      // they belong to a long-since-departed bot and would otherwise sit
-      // in the ref until the next resume drain (or forever).
-      bufferedTurnCompleteRef.current = [];
-
       // Check if the target bot already has messages in the Zustand store.
       // Messages persist per-bot across switches — no need to clear and
       // refetch when we already have them. Show cached instantly, then do a
@@ -486,7 +409,6 @@ export function useChatHistory({
       // react-hooks/set-state-in-effect).
       queueMicrotask(() => {
         if (stale) return; // Component unmounted or effect re-ran — abort.
-        setIsStreaming(false);
         setIsLoading(false);
 
         if (anyBotStreamActive) {
@@ -513,10 +435,7 @@ export function useChatHistory({
 
         if (hasCachedHistory) {
           // Show cached messages immediately — no blank screen.
-          const hasPending = getPendingTurns(selectedBot).size > 0;
           setIsLoadingHistory(false);
-          setIsStreaming(hasPending);
-          setIsLoading(hasPending);
           requestAnimationFrame(() => {
             if (stale) return;
             unlockAndFollow({ settle: true });
@@ -548,11 +467,8 @@ export function useChatHistory({
     const bs = useChatStore.getState().getBotState(selectedBot);
     const cachedIsAnchoredWindow = bs.hasMoreNewer;
     if (bs.historyLoaded && !cachedIsAnchoredWindow) {
-      const hasPending = getPendingTurns(selectedBot).size > 0;
       queueMicrotask(() => {
         setIsLoadingHistory(false);
-        setIsStreaming(hasPending);
-        setIsLoading(hasPending);
       });
       requestAnimationFrame(() => {
         // This branch only runs for SAME-scope effect re-runs (a scope change
@@ -575,7 +491,6 @@ export function useChatHistory({
     // react-hooks/set-state-in-effect.
     queueMicrotask(() => {
       if (stale) return; // Component unmounted or effect re-ran — abort.
-      setIsStreaming(false);
       setIsLoading(false);
 
       if (anyBotStreamActive) {
@@ -591,7 +506,7 @@ export function useChatHistory({
       void loadRecentHistory(cachedIsAnchoredWindow);
     });
     return markStale;
-  }, [anyBotStreamActive, getPendingTurns, loadRecentHistory, selectedBot, selectedUser, sessionId, anchorMessageId, followBottom, unlockAndFollow, chatStreamRef, isAgentBotRef, bufferedTurnCompleteRef, lastBackgroundSyncRef, setIsStreaming, setIsLoading, takeDeferredGapRebase]);
+  }, [anyBotStreamActive, loadRecentHistory, selectedBot, selectedUser, sessionId, anchorMessageId, followBottom, unlockAndFollow, chatStreamRef, isAgentBotRef, lastBackgroundSyncRef, setIsLoading, takeDeferredGapRebase]);
 
   // Deep-link landing — load a window around the anchor message ID.
   //

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useState, type RefObject } from "react";
 import { create } from "zustand";
 
 /**
@@ -24,14 +24,29 @@ interface AvatarPaneState {
    *  AvatarViewer sets it while its conversation is open. */
   bot: string | null;
   setBot: (slug: string | null) => void;
-  /** Bumped to ask AvatarViewer to close its conversation (TASK-3595: the
-   *  Chat menu's checked Text row in an avatar split). */
+  /** Bumped to ask AvatarViewer to close its conversation (the Chat menu's
+   *  Avatar layout). */
   closeSeq: number;
   requestClose: () => void;
-  /** Bumped to ask AvatarViewer to open its conversation (TASK-3615: the
-   *  Chat menu's Text row checked beside Avatar). */
+  /** Bumped to ask AvatarViewer to open its conversation (the Chat menu's
+   *  Both layout). */
   openSeq: number;
   requestOpen: () => void;
+  /** TASK-3927: pinned and extra chats step aside on the avatar page, so it
+   *  shows only its own bot. They stay pinned and show again elsewhere. Kept
+   *  on this device; pinning a bot or adding a pane brings them back. */
+  aside: boolean;
+  setAside: (aside: boolean) => void;
+}
+
+const ASIDE_KEY = "bawthub:avatar-chats-aside";
+
+function readAside(): boolean {
+  try {
+    return localStorage.getItem(ASIDE_KEY) === "1";
+  } catch {
+    return false;
+  }
 }
 
 export const useAvatarPane = create<AvatarPaneState>()((set) => ({
@@ -41,37 +56,57 @@ export const useAvatarPane = create<AvatarPaneState>()((set) => ({
   requestClose: () => set((state) => ({ closeSeq: state.closeSeq + 1 })),
   openSeq: 0,
   requestOpen: () => set((state) => ({ openSeq: state.openSeq + 1 })),
+  aside: readAside(),
+  setAside: (aside) => {
+    try {
+      if (aside) localStorage.setItem(ASIDE_KEY, "1");
+      else localStorage.removeItem(ASIDE_KEY);
+    } catch {
+      // Storage unavailable (private mode): the choice lasts this visit only.
+    }
+    set({ aside });
+  },
 }));
 
 /**
- * TASK-3615: whether Text sits beside Avatar for a bot is remembered per bot
- * on this device, so /avatar reopens the way it was left.
+ * Whether the avatar page shows its conversation (Both) or not (Avatar). One
+ * choice per device, whichever bot is showing (TASK-3941), so /avatar reopens
+ * the way it was left and switching bots never changes it.
  */
-const CHAT_OPEN_KEY = "bawthub:avatar-chat-open:";
+const CHAT_OPEN_KEY = "bawthub:avatar-chat-open";
 
-export function avatarChatRemembered(bot: string | null): boolean {
-  if (!bot) return false;
+export function avatarChatRemembered(): boolean {
   try {
-    return localStorage.getItem(CHAT_OPEN_KEY + bot) === "1";
+    return localStorage.getItem(CHAT_OPEN_KEY) === "1";
   } catch {
     return false;
   }
 }
 
-export function rememberAvatarChat(bot: string | null, open: boolean): void {
-  if (!bot) return;
+export function rememberAvatarChat(open: boolean): void {
   try {
-    if (open) localStorage.setItem(CHAT_OPEN_KEY + bot, "1");
-    else localStorage.removeItem(CHAT_OPEN_KEY + bot);
+    if (open) localStorage.setItem(CHAT_OPEN_KEY, "1");
+    else localStorage.removeItem(CHAT_OPEN_KEY);
   } catch {
     // Storage unavailable (private mode): the choice lasts this visit only.
   }
+}
+
+/** Arrange the avatar page (TASK-3927), whether it is open now or about to be. */
+export function arrangeAvatarPage(to: { conversation: boolean; aside: boolean }): void {
+  rememberAvatarChat(to.conversation);
+  const pane = useAvatarPane.getState();
+  pane.setAside(to.aside);
+  if (to.conversation) pane.requestOpen();
+  else pane.requestClose();
 }
 
 /**
  * TASK-3645: Studio sits beside the model (floating panel at the right) when
  * the model fits next to it, else it's a bottom sheet. The model is tall and
  * narrow, so the width it needs scales with height, not a fixed breakpoint.
+ * Measured on the avatar's own area, which a chat beside it makes narrower
+ * than the window (TASK-3932).
  * STUDIO_SIDE_SHIFT is how far the model moves left so it centres in what the
  * panel leaves (22rem panel + 0.75rem gap, halved).
  */
@@ -84,15 +119,17 @@ export function studioFitsBeside(width: number, height: number): boolean {
   return width - STUDIO_PANEL_PX - 24 >= height * MODEL_WIDTH_PER_HEIGHT;
 }
 
-export function useStudioSide(): boolean {
-  const read = () => typeof window !== "undefined" && studioFitsBeside(window.innerWidth, window.innerHeight);
-  const [side, setSide] = useState<boolean>(read);
-  useEffect(() => {
-    const on = () => setSide(read());
-    on();
-    window.addEventListener("resize", on);
-    return () => window.removeEventListener("resize", on);
-  }, []);
+export function useStudioSide(area: RefObject<HTMLElement | null>): boolean {
+  const [side, setSide] = useState(false);
+  useLayoutEffect(() => {
+    const el = area.current;
+    if (!el) return;
+    const read = () => setSide(studioFitsBeside(el.clientWidth, el.clientHeight));
+    read();
+    const observer = new ResizeObserver(read);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [area]);
   return side;
 }
 

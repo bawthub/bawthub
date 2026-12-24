@@ -1,16 +1,7 @@
 import type { TokenUsage } from "../useChatStore";
 import type { ChangedFilesSummary } from "../changedFiles/types";
-import { fetchTurnLogsWithFallback } from "../turnLogs";
+import { fetchTurnLogs, type TurnLogRecord } from "../turnLogs";
 import { normalizePersistedUsage } from "../history/normalize";
-
-interface TurnMetadataRecord {
-  id?: string;
-  trigger_message_id?: string | null;
-  model?: string | null;
-  ended_at?: string | null;
-  token_usage?: TokenUsage | null;
-  changed_files?: ChangedFilesSummary | null;
-}
 
 export interface RecoveredTurnMetadata {
   tokenUsage?: TokenUsage;
@@ -20,7 +11,7 @@ export interface RecoveredTurnMetadata {
 }
 
 export function recoverTurnMetadataFromRecords(
-  turns: TurnMetadataRecord[],
+  turns: TurnLogRecord[],
   turnId?: string | null,
   triggerMessageId?: string | null,
 ): RecoveredTurnMetadata | null {
@@ -47,12 +38,6 @@ export async function fetchRecoveredTurnMetadata(
 ): Promise<RecoveredTurnMetadata | null> {
   const params = new URLSearchParams({ bot_id: botId, limit: "10" });
   if (userId) params.set("user_id", userId);
-  const response = await fetchTurnLogsWithFallback(params);
-  if (!response?.ok) return null;
-  const payload = (await response.json()) as { turns?: TurnMetadataRecord[] };
-  return recoverTurnMetadataFromRecords(
-    payload.turns ?? [],
-    turnId,
-    triggerMessageId,
-  );
+  const turns = await fetchTurnLogs(params);
+  return turns && recoverTurnMetadataFromRecords(turns, turnId, triggerMessageId);
 }

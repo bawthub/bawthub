@@ -1,4 +1,4 @@
-import { accessPathQualifier, isOllamaAccess, namedAccessPathLabel, OLLAMA_AGENT_ACCESS, OLLAMA_CHAT_ACCESS, providerDisplayName } from "@/lib/ui/modelProviders";
+import { accessPathQualifier, isLocalAccess, isOllamaAccess, LLAMA_SERVER_ACCESS, namedAccessPathLabel, OLLAMA_AGENT_ACCESS, OLLAMA_CHAT_ACCESS, providerDisplayName } from "@/lib/ui/modelProviders";
 
 /** Tells one Ollama server's two routes apart where both are listed. */
 const OLLAMA_ROUTE_LABELS: Record<string, string> = {
@@ -77,7 +77,7 @@ export type AccessLaneKind = "subscription" | "metered" | "local" | "keyless" | 
 
 /** What pays for one access: drives the lane's icon, subline and the billing note on a move. */
 export function accessLaneKind(access: LaneAccess): AccessLaneKind {
-  if (access.engine_kind || isOllamaAccess(access)) return "local";
+  if (isLocalAccess(access)) return "local";
   if (access.auth_mechanism === "oauth" || access.billing_mode === "subscription") return "subscription";
   if (access.auth_mechanism === "none") return "keyless";
   if (access.billing_mode === "metered") return "metered";
@@ -176,6 +176,7 @@ export function botRouteSummary(
   let metered = false;
   if (route.engine_kind) credential = `${LOCAL_ENGINES[route.engine_kind] ?? route.engine_kind} (local)`;
   else if (isOllamaAccess({ key: route.access_path_key })) credential = "Ollama (local)";
+  else if (route.access_path_key === LLAMA_SERVER_ACCESS) credential = "llama.cpp (local)";
   else if (route.access_path_key === "openai-oauth") credential = "Codex subscription";
   else if (route.access_path_key === "openai-chatgpt-app") credential = "ChatGPT app sign-in";
   else if (route.auth_mechanism === "oauth") credential = accountLabel ? `${provider} subscription · ${accountLabel}` : `${provider} subscription`;

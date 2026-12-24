@@ -11,9 +11,9 @@ interface AccessPanelProps {
 export function voiceSummary(voice: VoiceStatus | null): string {
   if (!voice) return "checking";
   if (voice.mode === "off") return "off";
-  if (voice.mode === "unknown") return "couldn't check the voice backend";
-  const pocketLabel = voice.moshi ? "Pocket and Moshi GPU voices" : "Pocket (text in, voice out)";
-  const label = voice.mode === "pocket" ? pocketLabel : "external backend";
+  if (voice.mode === "unknown") return "couldn't check";
+  const pocketLabel = voice.moshi ? "on (Pocket and Moshi GPU voices)" : "on (Pocket voices)";
+  const label = voice.mode === "pocket" ? pocketLabel : "on (your own voice server)";
   return voice.degraded ? `${label}, not healthy yet` : label;
 }
 
@@ -26,10 +26,10 @@ export function signInSummary(posture: SignInPosture | null | undefined): string
 }
 
 const VOICE_DETAIL: Record<VoiceStatus["mode"], string> = {
-  pocket: "Bots can speak their replies on this CPU-only tenant.",
-  external: "Speech runs on the voice backend this tenant was installed against.",
-  unknown: "The voice backend didn't answer just now. It may be restarting; voice setup is left unchanged.",
-  off: "This tenant was installed without voice. Set VOICE=pocket or VOICE=external in tenant.env and rerun bootstrap to add it.",
+  pocket: "Bots can speak their replies. Their voices run on this computer's processor, so no GPU is needed.",
+  external: "Speech runs on the voice server chosen when BawtHub was installed.",
+  unknown: "The voice server didn't answer just now. It may be restarting; voice setup is left unchanged.",
+  off: "BawtHub was installed without voice. To add it, run the install command again and choose Change settings.",
 };
 
 export function voiceDetail(voice: VoiceStatus): string {
@@ -45,8 +45,8 @@ function pocketDetail(voice: VoiceStatus): string {
 }
 
 function microphoneDetail(voice: VoiceStatus): string {
-  if (voice.microphone === true) return " Microphone transcription is on.";
-  if (voice.microphone === false) return " Microphone transcription isn't included.";
+  if (voice.microphone === true) return " You can talk to them too: speech recognition is on.";
+  if (voice.microphone === false) return " Speech recognition isn't included, so you type to them.";
   return "";
 }
 

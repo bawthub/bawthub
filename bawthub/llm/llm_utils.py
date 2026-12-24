@@ -8,6 +8,7 @@ from typing import Any, AsyncIterator, Awaitable, Callable, Protocol
 import httpx
 from openai import AsyncOpenAI
 
+from bawthub.call_attachments import Taken, with_attachments
 from bawthub.constants import LLM_API_KEY, LLM_MODEL, LLM_SERVER
 from bawthub.tts.call_turns import mark_call_turn
 from bawthub.tts.question_speech import QUESTION_TOOL, spoken_question
@@ -340,17 +341,33 @@ class StatelessLLMStream:
         self.animations = animations or []
         self.avatar_visible = avatar_visible
         self.on_notice = on_notice
+        #: TASK-3865: an empty stream is accounted for: the reply was cancelled,
+        #: stopped or merged into another turn, or the caller saw a notice.
+        self.settled = False
         self.session_id = session_id
         #: TASK-3268: the question form this call last read aloud, and the
         #: continuation linkage when a turn carries a spoken answer back.
         self.spoken_question_id: str | None = None
         self.parent_turn_id: str | None = None
         self.answered_question_id: str | None = None
+        #: TASK-3867: attachments this message carries.
+        self.attachments: Taken | None = None
+        #: Whether the whole request went out. Until then it can't be in chat,
+        #: however the attempt ended (refused connect, timeout, cancellation).
+        self.request_sent = False
+        #: Called once llm-bawt has accepted the message.
+        self.on_accepted: Callable[[], None] | None = None
         self.on_tool_start = on_tool_start
         # A stream instance belongs to one voice turn. Make its canonical IDs
         # available before the HTTP request so local feedback can use them too.
         self.user_message_id = str(uuid.uuid4())
         self.assistant_message_id = str(uuid.uuid4())
+
+    async def _tell(self, text: str) -> None:
+        """Show a status on screen. A call never speaks words the bot didn't write."""
+        self.settled = True
+        if self.on_notice:
+            await self.on_notice(text)
 
     @staticmethod
     async def _open_questions(
@@ -542,7 +559,11 @@ class StatelessLLMStream:
             return
 
         last_user_message = user_messages[-1]["content"]
-        minimal_messages = [{"role": "user", "content": last_user_message}]
+        minimal_messages = [
+            with_attachments(
+                {"role": "user", "content": last_user_message}, self.attachments
+            )
+        ]
 
         # Voice-call turns are triggered here (not by the frontend), so unlike a
         # typed turn nobody mints the canonical message ids. Without them llm-bawt
@@ -608,9 +629,19 @@ class StatelessLLMStream:
         legacy_receipt = False
         seen_tool_calls: set[str] = set()
         spoken_questions: set[str] = set()
+
+        async def trace(event: str, _info: dict[str, Any]) -> None:
+            if event.endswith("send_request_body.complete"):
+                self.request_sent = True
+
         async with httpx.AsyncClient(timeout=120) as http:
-            async with http.stream("POST", url, json=body, headers=headers) as resp:
+            async with http.stream(
+                "POST", url, json=body, headers=headers, extensions={"trace": trace}
+            ) as resp:
+                self.request_sent = True
                 resp.raise_for_status()
+                if self.on_accepted:
+                    self.on_accepted()
                 async for line in self._watched_lines(resp, watch):
                     if line is None:
                         # TASK-3268: the queued agent turn opened a question
@@ -642,21 +673,27 @@ class StatelessLLMStream:
                     error = data.get("error")
                     if isinstance(error, dict):
                         if error.get("code") == 504:
-                            yield "Your request is still being processed. Its reply will appear in chat when ready."
+                            await self._tell(
+                                "Your request is still being processed. Its reply will appear in chat when ready."
+                            )
                         else:
-                            yield "I couldn't get a reply to that request."
+                            await self._tell("I couldn't get a reply to that request.")
                         return
 
                     if data.get("object") == "service.warning" and (
                         "voice_step_unavailable" in (data.get("warnings") or [])
                     ):
-                        notice = (
+                        await self._tell(
                             "Your message was accepted, but I couldn't get a spoken reply at the next step. "
                             "Check chat for the response."
                         )
-                        if self.on_notice:
-                            await self.on_notice(notice)
-                        yield notice
+                        return
+
+                    if data.get("object") == "service.warning" and (
+                        "voice_step_steered" in (data.get("warnings") or [])
+                    ):
+                        # Cancelled, stopped or merged into a turn spoken elsewhere.
+                        self.settled = True
                         return
 
                     # Capture animation event — don't yield as text
@@ -702,9 +739,7 @@ class StatelessLLMStream:
                                 if held
                                 else "This bot is busy. Your message is queued; its reply will appear in chat."
                             )
-                            if self.on_notice:
-                                await self.on_notice(notice)
-                            yield notice
+                            await self._tell(notice)
                             return
                         # TASK-3212: on the admission wire a busy or held bot
                         # is not an answer. Keep observing: llm-bawt pins the
@@ -786,7 +821,9 @@ class StatelessLLMStream:
                         detail_response = await http.get(detail_url, headers=headers)
                         detail_response.raise_for_status()
                     except httpx.HTTPError:
-                        yield "Your request was accepted, but I can't verify its reply yet. Check chat for the answer."
+                        await self._tell(
+                            "Your request was accepted, but I can't verify its reply yet. Check chat for the answer."
+                        )
                         return
                     detail = detail_response.json()
                     author = detail.get("author") or {}
@@ -849,7 +886,9 @@ class StatelessLLMStream:
                         )
                         result.raise_for_status()
                     except httpx.HTTPError:
-                        yield "Your request was accepted, but I can't verify its reply yet. Check chat for the answer."
+                        await self._tell(
+                            "Your request was accepted, but I can't verify its reply yet. Check chat for the answer."
+                        )
                         return
                     receipt = result.json()
                     if receipt.get("delivery_id") != queued_delivery_id:
@@ -862,10 +901,12 @@ class StatelessLLMStream:
                             yield receipt["response_text"]
                         return
                     if status in {"FAILED", "CANCELLED", "UNRESOLVED"}:
-                        yield "I couldn't get a reply to that request."
+                        await self._tell("I couldn't get a reply to that request.")
                         return
                     if asyncio.get_running_loop().time() >= deadline:
-                        yield "Your request is still being processed. Its reply will appear in chat when ready."
+                        await self._tell(
+                            "Your request is still being processed. Its reply will appear in chat when ready."
+                        )
                         return
                     if asker is not None:
                         # A question form ends the wait as soon as it opens.

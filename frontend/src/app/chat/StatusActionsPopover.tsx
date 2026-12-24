@@ -6,6 +6,7 @@ import {
   ClipboardCopy,
   FileDiff,
   FilePenLine,
+  GitBranch,
   Image,
   Camera,
   ListChecks,
@@ -89,8 +90,6 @@ export interface StatusActionsPopoverProps {
   // SSE / streaming health
   sseStatus: string;
   isLoading: boolean;
-  isStreaming: boolean;
-  pendingToolCalls: number;
 
   // Popover open state — owned by ChatUI (click-outside lives there)
   composerActionsOpen: boolean;
@@ -133,6 +132,8 @@ export interface StatusActionsPopoverProps {
   hasActivePersona: boolean;
   /** Opens the conversation switcher modal (ThreadSwitcher, TASK-255). */
   openThreadSwitcher: () => void;
+  /** TASK-3888: opens a side chat; `unavailable` says why it can't now. Absent = no tile. */
+  sideChat?: { start: () => void; unavailable: string | null };
   continuity: ReturnType<typeof useContinuitySetting>;
   statusSlot?: React.ReactNode; // phone usage/timer status (TASK-2490)
   onOpenCommands?: () => void; // "Commands" tile = typing "/" (TASK-2490)
@@ -151,8 +152,6 @@ function StatusActionsPopover(props: StatusActionsPopoverProps): React.ReactElem
     showVoiceSection = false,
     sseStatus,
     isLoading,
-    isStreaming,
-    pendingToolCalls,
     composerActionsOpen,
     setComposerActionsOpen,
     selectedBot,
@@ -171,7 +170,7 @@ function StatusActionsPopover(props: StatusActionsPopoverProps): React.ReactElem
     openPersonaSwitcher,
     hasActivePersona,
     openThreadSwitcher,
-    continuity, statusSlot, onOpenCommands, floating = false,
+    sideChat, continuity, statusSlot, onOpenCommands, floating = false,
   } = props;
   // TASK-2804: every open starts on Voice for chat bots, on Chat for agent bots.
   const openingSection: ComposerMenuSectionId = isAgentBot ? "main" : "voice";
@@ -215,17 +214,16 @@ function StatusActionsPopover(props: StatusActionsPopoverProps): React.ReactElem
   const closeWorkingMemory = useCallback(() => setWorkingMemoryOpen(false), []);
   const workingMemoryApplies = useWorkingMemoryApplies(isAgentBot);
 
-  const { streams, hydratedStreamingBotIds } = useChatStream();
+  const { streams } = useChatStream();
   const [busyCopied, setBusyCopied] = useState(false);
   const copyBusyState = () => {
     const chat = useChatStore.getState();
     const snapshot = buildBusyDiagnostics({
       botId: selectedBot,
-      composer: { isLoading, isStreaming, pendingToolCalls },
+      sending: isLoading,
       activeTurnsByBot: chat.activeTurnsByBot,
       turnCompletions: chat.turnCompletions,
       streams,
-      hydratedBotIds: hydratedStreamingBotIds,
     });
     void navigator.clipboard?.writeText(JSON.stringify(snapshot, null, 2))
       .then(() => setBusyCopied(true), () => {});
@@ -268,6 +266,13 @@ function StatusActionsPopover(props: StatusActionsPopoverProps): React.ReactElem
       label: "Conversations", shortLabel: "Chats", title: "Switch, rename, or start conversations",
       disabled: !selectedBot, ariaHasPopup: true,
       onClick: () => { close(); openThreadSwitcher(); },
+    },
+    {
+      key: "side-chat", order: 15, icon: GitBranch, iconColor: "text-violet-300",
+      label: sideChat?.unavailable === "End call first" ? "Side chat unavailable" : sideChat?.unavailable ?? "Start side chat",
+      shortLabel: "Side chat", title: sideChat?.unavailable ?? "Ask something separate. Main keeps working.",
+      show: !!sideChat, disabled: !!sideChat?.unavailable || !selectedUser,
+      onClick: () => { close(); sideChat?.start(); },
     },
     {
       key: "commands", order: 40, icon: Slash, iconColor: "text-cyan-300",

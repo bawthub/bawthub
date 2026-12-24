@@ -93,6 +93,7 @@ export default function ChatSplitLayout() {
             <div
               ref={last ? lastPaneRef : undefined}
               data-chat-pane={slug}
+              data-lead-pane={isPinnedPane || undefined}
               className="relative min-h-0 min-w-0 overflow-hidden"
               style={columns ? { width: `${sizes[i]}%`, height: "100%" } : { height: `${sizes[i]}%`, width: "100%" }}
             >

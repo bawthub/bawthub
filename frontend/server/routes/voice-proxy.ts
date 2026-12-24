@@ -321,3 +321,11 @@ export const forwardVoiceUpgrade = createVoiceUpgradeHandler(null);
 voiceProxy?.on("error", (_error, _request, target) => {
   if ("destroy" in target) target.destroy();
 });
+
+// http-proxy ties the two sockets together only once the backend answers. A
+// caller gone before that would leave the backend connection open (TASK-3967).
+voiceProxy?.on("proxyReqWs", (proxyReq, _request, socket) => {
+  const abandon = () => proxyReq.destroy();
+  socket.once("close", abandon);
+  proxyReq.once("upgrade", () => socket.off("close", abandon));
+});

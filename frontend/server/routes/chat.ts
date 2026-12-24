@@ -405,6 +405,7 @@ chatRoutes.post("/api/chat", async (c) => {
       parent_turn_id,
       answered_question_id,
       session_id,
+      lane,
       send_past_freeze,
       after_turn,
     } = body;
@@ -442,6 +443,8 @@ chatRoutes.post("/api/chat", async (c) => {
       outBody.include_summaries = include_summaries;
     if (inject_user_prefix !== undefined)
       outBody.inject_user_prefix = inject_user_prefix;
+    // TASK-3888: a side chat send; never downgraded to Main.
+    if (lane === "side") outBody.lane = "side";
     // TASK-2984: the phone's side-key assistant sheet.
     if (assistant_mode === true) outBody.assistant_mode = true;
     if (typeof user_message_id === "string" && user_message_id.length > 0) {
@@ -716,45 +719,6 @@ chatRoutes.post("/api/chat/tts-prepare", async (c) => {
   } catch (error) {
     console.error("[tts-prepare] Error:", error);
     return c.json({ error: "Failed to prepare text for TTS" }, 500);
-  }
-});
-
-// ── GET /api/chat/active-bots — sidebar hydration of in-flight turns ──
-
-chatRoutes.get("/api/chat/active-bots", async (c) => {
-  const userId = boundUser(c);
-  if (userId instanceof Response) return userId;
-  try {
-    const llmUrl = await resolveLlmUrl();
-    const url = new URL(`${llmUrl}/v1/turn-logs`);
-    url.searchParams.set("user_id", userId);
-    // An unfinished turn can run for hours; age is not an inactivity signal.
-    url.searchParams.set("active_only", "true");
-    url.searchParams.set("limit", "200");
-
-    const response = await fetch(url.toString(), {
-      cache: "no-store",
-      headers: { "Content-Type": "application/json" },
-    });
-
-    // Unknown is not idle: clients retire local streams for bots reported
-    // idle (TASK-2481), so an upstream failure must not read as an empty set.
-    if (!response.ok) {
-      return c.json({ activeBotIds: [] }, 502);
-    }
-
-    const payload = (await response.json()) as {
-      turns?: Array<{ bot_id?: string | null }>;
-    };
-    const turns = Array.isArray(payload?.turns) ? payload.turns : [];
-    const idSet = new Set<string>();
-    for (const t of turns) {
-      if (t?.bot_id) idSet.add(String(t.bot_id));
-    }
-
-    return c.json({ activeBotIds: Array.from(idSet) });
-  } catch {
-    return c.json({ activeBotIds: [] }, 503);
   }
 });
 

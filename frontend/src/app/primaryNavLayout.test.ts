@@ -71,7 +71,7 @@ test("folding the menu lets the avatar toolbar move up, clear of the reopen tabs
   // In a split the folded menu sits over the chat pane; the strip stays in the route pane.
   assert.match(banners, /left: "calc\(var\(--workspace-route-pane-left, 0px\) \+ var\(--app-nav-tab-left, 0px\)\)"/);
   // The strip and dashboard pages stay left of an open bot rail (TASK-3752).
-  assert.match(banners, /right: "calc\(var\(--app-bot-rail-width, 0px\) \+ var\(--app-nav-tab-right, 0px\)\)"/);
+  assert.match(banners, /right: "calc\(var\(--app-bot-row-clear, 0px\) \+ var\(--app-nav-tab-right, 0px\)\)"/);
   assert.match(readFileSync(new URL("../routes.tsx", import.meta.url), "utf8"), /paddingRight: "var\(--app-bot-rail-width, 0px\)"/);
   const toolbar = readFileSync(new URL("./AvatarToolbar.tsx", import.meta.url), "utf8");
   assert.match(toolbar, /top: "calc\(var\(--app-nav-cover, var\(--app-nav-height, 56px\)\)/);
@@ -80,7 +80,7 @@ test("folding the menu lets the avatar toolbar move up, clear of the reopen tabs
 });
 
 test("every page sized from the menus also counts the folded ops strip, which has height only while it shows (TASK-3752)", () => {
-  assert.match(css, /html \{\s*--ops-row-size: 44px;\s*--ops-row-height: 0px;\s*--ops-strip-offset: var\(--ops-row-height\);\s*--ops-chat-top-room: var\(--ops-row-size\);/);
+  assert.match(css, /html \{\s*--ops-row-size: 36px;\s*--ops-row-height: 0px;\s*--ops-strip-offset: var\(--ops-row-height\);\s*--ops-chat-top-room: var\(--ops-row-size\);/);
   assert.match(css, /html\[data-ops-row-shown\] \{\s*--ops-row-height: var\(--ops-row-size\);/);
   assert.match(css, /html\[data-ops-row-off\],\s*html\[data-desktop-avatar\] \{\s*--ops-row-height: 0px;\s*--ops-chat-top-room: 0px;/);
   // Chat's room is constant: the strip lies over the transcript without moving it.

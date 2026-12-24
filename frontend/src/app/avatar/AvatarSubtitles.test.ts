@@ -45,3 +45,11 @@ test("TASK-3223: the lit word follows word timings against audio played", async 
   assert.equal(spokenText(words, 1.2, 1.2), "Hello");
   assert.equal(spokenText(words, 2, 0), "Hello there friend");
 });
+
+test("TASK-3870: in a call every word that has arrived was heard, so it is lit", () => {
+  const html = renderToStaticMarkup(createElement(AvatarSubtitles, {
+    stream: null, speaking: true, voiceOn: true, botName: "Ada", inCall: true,
+    callReply: "Sure, the weather", onOpenConversation() {}, onStopVoice() {},
+  }));
+  assert.match(html, /<span class="text-white">Sure, the weather<\/span>/);
+});

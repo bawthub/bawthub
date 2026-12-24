@@ -8,9 +8,9 @@ import BotShellLayout from "../../_botShell/BotShellLayout";
 import AvatarPage from "../page";
 
 /**
- * `/avatar/<bot>`: the avatar viewer for one bot. Bot switchers on /avatar
- * navigate here (useNavigateToBot keeps the surface), so this route selects
- * the bot from the URL and renders the same viewer. BotShellLayout validates
+ * `/avatar` and `/avatar/<bot>`: the avatar viewer. Bot switchers go to
+ * `/avatar/<bot>` (useNavigateToBot keeps the surface), which selects the bot
+ * from the URL; plain `/avatar` shows the bot already selected. BotShellLayout validates
  * the slug and shows its not-found panel for unknown bots.
  */
 function SelectBotFromRoute() {

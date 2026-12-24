@@ -1,6 +1,6 @@
 {
   "name": "bawthub",
-  "version": "0.1.221",
+  "version": "0.1.222",
   "license": "PolyForm-Noncommercial-1.0.0",
   "private": true,
   "engines": {
@@ -17,7 +17,7 @@
     "auth:owner": "tsx server/scripts/auth-owner.ts",
     "auth:token": "tsx server/scripts/auth-token.ts",
     "test:dom-assert": "node scripts/run-strict-node-tests.mjs scripts/dom-assert-rule.test.mjs",
-    "test": "node scripts/run-strict-node-tests.mjs --native-test --node-arg=--experimental-test-module-mocks --node-arg=--import=tsx --test-reporter=tap $(find src server -type f \\( -name '*.test.ts' -o -name '*.test.tsx' -o -name '*.test.mts' \\)) scripts/dom-assert-rule.test.mjs scripts/randomuuid-rule.test.mjs scripts/slim-vrm.test.mjs scripts/vrchat-controls.test.mjs scripts/vrchat-particles.test.mjs",
+    "test": "node scripts/run-strict-node-tests.mjs --native-test --node-arg=--experimental-test-module-mocks --node-arg=--import=tsx --test-reporter=tap $(find src server -type f \\( -name '*.test.ts' -o -name '*.test.tsx' -o -name '*.test.mts' \\)) scripts/dom-assert-rule.test.mjs scripts/randomuuid-rule.test.mjs scripts/slim-vrm.test.mjs scripts/compact-vrm.test.mjs scripts/vrchat-controls.test.mjs scripts/vrchat-particles.test.mjs",
     "start": "NODE_ENV=production node dist/server/index.js",
     "lint": "eslint src/",
     "db:generate": "prisma generate",

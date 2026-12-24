@@ -30,7 +30,7 @@ test("all active job phases stay visible; terminal flashes only briefly", () => 
 });
 
 test("quiesce status labels the actual job, not an unrelated bot's turn", () => {
-  const quiesce = job("quiescing", { quiesce: {
+  const quiesce = job("quiescing", { args: { bridge: "claude-code-bridge" }, quiesce: {
     scope: { bots: ["bot-a"] }, gate_id: 7, deadline_at: null, open_deadline_at: null, fence: null, receipt: {}, receipt_callback: null,
     phase: { name: "draining", since: null, drained: 1, total: 3, observed_at: null },
     members: [{ bot_id: "bot-a" } as QuiesceMember],
@@ -44,8 +44,8 @@ test("quiesce status labels the actual job, not an unrelated bot's turn", () => 
   const byBackend = job("quiescing", { id: "by-backend", quiesce: { ...quiesce.quiesce!, scope: { backends: ["claude-code"] }, members: [] } });
   assert.equal(holdingJobForBot([byBackend], "idle-bot", "claude-code")?.id, "by-backend");
   assert.equal(holdingJobForBot([byBackend], "idle-bot", "codex"), null);
-  const label = queuedLabel({ kind: "system_hold", gate: "quiesce" }, "Bot A", operationLabel(quiesce.operation));
-  assert.equal(label, "Queued · bridge restart in progress · sends when it finishes");
+  const label = queuedLabel({ kind: "system_hold", gate: "quiesce" }, "Bot A", operationLabel(quiesce));
+  assert.equal(label, "Queued · Claude and Codex bots restart in progress · sends when it finishes");
   assert.equal(queuedLabel({ kind: "turn_running", gate: null }, "Bot A"), "Queued · sends when Bot A's turn ends");
 });
 

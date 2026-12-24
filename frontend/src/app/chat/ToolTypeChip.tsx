@@ -9,10 +9,12 @@ import type { ToolMeta } from "./toolRegistry";
  * the Agent border follows the text color. Settings →
  * Appearance renders this same component for its live previews.
  */
-export default function ToolTypeChip({ meta, icon: Icon, name, framed }: {
+export default function ToolTypeChip({ meta, icon: Icon, name, narrowName, framed }: {
   meta: ToolMeta;
   icon: LucideIcon;
   name: string;
+  /** Shorter label shown on a narrow card; screen readers keep `name`. */
+  narrowName?: string;
   /** Agent/Workflow container header: the chip keeps its frame border. */
   framed?: boolean;
 }) {
@@ -27,7 +29,8 @@ export default function ToolTypeChip({ meta, icon: Icon, name, framed }: {
       {/* Tool-type chip hue (Bash emerald, Read sky, Edit amber, …) restored
           in TASK-1979 r5; the card rim still carries outcome. */}
       <Icon className="h-2.5 w-2.5 shrink-0 opacity-80" />
-      <span className="truncate" title={name}>{name}</span>
+      <span className={narrowName ? "truncate @max-[28rem]/tool-card:sr-only" : "truncate"} title={name}>{name}</span>
+      {narrowName && <span aria-hidden="true" title={name} className="hidden truncate @max-[28rem]/tool-card:inline">{narrowName}</span>}
     </span>
   );
 }

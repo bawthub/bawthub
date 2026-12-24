@@ -38,17 +38,17 @@ function Fixture({ bot, expose }: { bot: string; expose: (api: Api) => void }) {
   const update = (complete: boolean) => setCalls(prev => prev.map((call, i) => i === 4 ? { ...call, status: complete ? 'completed' : 'pending', result: complete ? 'Done' : calls[4].result } : call));
   useLayoutEffect(() => expose({ controller, container: scroll.current!, update, commit: () => {
     update(true);
-    useChatStore.getState().upsertMessage(bot, { id: 'virtual-settlement-answer', clientKey: 'virtual-settlement-answer', role: 'assistant', content: text,
+    useChatStore.getState().upsertMessage(bot, { id: 'virtual-settlement-answer', role: 'assistant', content: text,
       replyToMessageId: prompt.id, timestamp: '2026-11-01T15:01:00Z', animate: false, author });
     useChatStore.getState().clearPartialResponse(bot, prompt.id!); setCommitted(true);
   } }));
   return <div style={{ height: 700, display: 'flex', flexDirection: 'column' }}><MessageList
     messages={messages} activityForMessage={{ [prompt.id!]: current }} selectedBotPendingTurns={committed ? new Map() : new Map([['virtual-settlement-turn', prompt.id!]])}
-    hasMore={false} oldestTimestamp={null} isStreaming={!committed} isLoading={false} isLoadingHistory={false} isLoadingOlder={false} isLoadingActivity={false}
+    hasMore={false} oldestTimestamp={null} isLoading={!committed} isLoadingHistory={false} isLoadingOlder={false} isLoadingActivity={false}
     historyPrimed activityError={null} activeStreamingMessageId={committed ? null : prompt.id!} selectedBot={bot} selectedBotAuthor={author}
     selectedUser="fixture-user" colorMap={{}} isAgentBot messageBottomInset={0} scrollContainerRef={scroll} messagesEndRef={end} chatStream={chatStream}
     handleScroll={controller.handleScroll} restoreLockedAnchor={controller.restoreLockedAnchor} handleUserScrollIntent={controller.noteUserScrollIntent}
-    loadOlderMessages={noop} handleDeleteMessage={noop} handleAbortTurn={noop} handleAbortAgent={noop} setIsStreaming={noop} setIsLoading={noop}
+    loadOlderMessages={noop} handleDeleteMessage={noop} handleAbortTurn={noop} handleAbortAgent={noop} setIsLoading={noop}
     openLightbox={noop} sessionId={null} /></div>;
 }
 

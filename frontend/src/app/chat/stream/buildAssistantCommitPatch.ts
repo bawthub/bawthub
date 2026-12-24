@@ -21,7 +21,7 @@ import type { ChangedFilesSummary } from "../changedFiles/types";
 import type { MessageAuthor } from "../messageAuthor";
 
 export interface AssistantCommitPatchArgs {
-  /** The assistant message id from ChatStreamContext (typically `local-assistant-${ts}`). */
+  /** The assistant message id from ChatStreamContext. */
   id: string;
   /** Final accumulated stream text. */
   content: string;

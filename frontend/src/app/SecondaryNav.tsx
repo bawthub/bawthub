@@ -5,6 +5,7 @@ import { createPortal } from "react-dom";
 import { usePathname } from "@/lib/routing";
 import { useElementHeightVar } from "@/lib/useElementHeightVar";
 import SecondaryNavRows from "./SecondaryNavRows";
+import { useBesideBotStrip } from "@/app/(app)/botStrip";
 import {
   MOBILE_CHROME_ATTR,
   MOBILE_CHROME_QUERY,
@@ -150,6 +151,7 @@ export default function SecondaryNav({
   const navRef = useRef<HTMLElement | null>(null);
   const wrapperRef = useRef<HTMLDivElement | null>(null);
   const pathname = usePathname();
+  useBesideBotStrip("menu");
   useEffect(() => {
     if (typeof document === "undefined" || portalTarget) return;
     let raf = 0;
@@ -203,8 +205,8 @@ export default function SecondaryNav({
   const content = (
     <div ref={wrapperRef} className="pointer-events-none overflow-hidden">
       <nav ref={navRef} {...{ [MOBILE_CHROME_ATTR]: "slide" }} className="pointer-events-auto app-top-nav-capsule-glass-dense relative w-full border-b border-cyan-200/20" aria-label="Sub-navigation"
-        // The open bot rail overlays the bar's right end; keep its controls clear (TASK-3752).
-        style={{ paddingRight: "var(--app-bot-rail-width, 0px)" }}>
+        // The bot rail or strip overlays the bar's right end; keep its controls clear (TASK-3752).
+        style={{ paddingRight: "var(--app-bot-row-clear, 0px)" }}>
         <SecondaryNavRows left={left} views={views} right={right} rightLabel={rightLabel} />
       </nav>
     </div>

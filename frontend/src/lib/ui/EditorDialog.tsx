@@ -1,9 +1,16 @@
 "use client";
 
 import type { ReactNode } from "react";
-import { PopupShell } from "./PopupShell";
+import { PopupShell, type PopupPresentation } from "./PopupShell";
 
-export type EditorDialogSize = "editor" | "form";
+/**
+ * "editor": a wide, full-height work surface for long text or many fields.
+ * "form": ordinary fields at a comfortable desktop width.
+ * "compact": a few values or a short form that sets its own width.
+ */
+export type EditorDialogSize = "editor" | "form" | "compact";
+
+const PRESENTATION: Record<EditorDialogSize, PopupPresentation> = { editor: "workspace", form: "form", compact: "content" };
 
 /** Record editor chrome: only the body scrolls; PopupShell owns the frame. */
 export function EditorDialog({
@@ -35,9 +42,10 @@ export function EditorDialog({
 }) {
   return (
     <PopupShell label={label} onClose={onClose} closeDisabled={closeDisabled}
-      presentation={size === "editor" ? "workspace" : "content"} zClassName={zClassName}>
+      presentation={PRESENTATION[size]} zClassName={zClassName}>
       <div className="flex shrink-0 items-center gap-2 border-b border-white/[0.08] px-4 py-3 sm:px-6">{header}</div>
-      <div data-popup-prose={size === "form" ? "" : undefined} className={`min-h-0 flex-1 overflow-y-auto overscroll-contain ${bodyClassName}`}>{children}</div>
+      {/* Never data-popup-prose here: that caps paragraphs, and would squeeze every field with them. */}
+      <div className={`min-h-0 flex-1 overflow-y-auto overscroll-contain ${size === "editor" ? "" : "[overflow-wrap:anywhere]"} ${bodyClassName}`}>{children}</div>
       {footer ? (
         <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-white/[0.08] px-4 py-3 sm:px-6">{footer}</div>
       ) : null}

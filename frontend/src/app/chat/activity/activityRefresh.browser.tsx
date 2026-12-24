@@ -4,7 +4,7 @@ import { flushSync } from 'react-dom';
 import { useToolActivityFetch, type ToolActivityFetchApi } from './useToolActivityFetch';
 import { useChatStore } from '../useChatStore';
 function Fixture({ bot, expose }: { bot: string; expose: (api: ToolActivityFetchApi) => void }) {
-  const api = useToolActivityFetch({ selectedBot: bot, selectedUser: 'operator', isAgentBotRef: { current: true }, getPendingTurns: () => new Map() });
+  const api = useToolActivityFetch({ selectedBot: bot, selectedUser: 'operator', isAgentBotRef: { current: true } });
   useLayoutEffect(() => expose(api));
   return null;
 }

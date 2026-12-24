@@ -125,6 +125,8 @@ class BootstrapTests(unittest.TestCase):
             "    and sys.argv[-1].endswith('=' + os.environ['FAKE_DOCKER_PS_FAIL_SERVICE']): sys.exit(1)\n"
             "if sys.argv[1:3] == ['ps', '-aq']: print(os.environ.get('FAKE_DOCKER_OPS_IDS', '')); sys.exit(0)\n"
             "if os.environ.get('FAKE_DOCKER_NO_IMAGE') == '1' and sys.argv[1:3] == ['image', 'inspect']: sys.exit(1)\n"
+            "if sys.argv[-1] == 'scripts/tenant-db-init.mjs':\n"
+            "  print(os.environ.get('FAKE_DOCKER_DB_PREFLIGHT', '')); sys.exit(int(os.environ.get('FAKE_DOCKER_DB_PREFLIGHT_RC', '0')))\n"
             "if 'import llm_bawt.vault_import' in sys.argv:\n"
             "  sys.exit(int(os.environ.get('FAKE_DOCKER_VAULT_PREFLIGHT_RC', '0')))\n"
             "if sys.argv[-2:] == ['-m', 'llm_bawt.vault_import']:\n"
@@ -499,6 +501,29 @@ class BootstrapTests(unittest.TestCase):
             i for i, a in enumerate(calls) if "migrate" in a and "deploy" in a
         )
         self.assertLess(sync, migrate)
+
+    def test_up_skips_migrations_when_a_newer_release_has_them_all(self):
+        """TASK-3971: a newer release's failed migration must not block going back."""
+        source = (DEPLOY.parent / "frontend/scripts/tenant-db-init.mjs").read_text()
+        line = re.findall(r'NOTHING_TO_MIGRATE = "([^"]+)"', source)[0]
+        manifest = "MODE=prod\nLLM_BAWT_POSTGRES_PASSWORD=sample\n"
+        for output, code, migrates, starts in (
+            ("[tenant-db] preflight passed", "0", True, True),
+            ("[tenant-db] preflight passed\n" + line, "0", False, True),
+            ("", "1", False, False),
+        ):
+            with self.subTest(output=output, code=code):
+                self.calls.unlink(missing_ok=True)
+                self.env.update(
+                    FAKE_DOCKER_DB_PREFLIGHT=output, FAKE_DOCKER_DB_PREFLIGHT_RC=code
+                )
+                result = self.run_bootstrap(manifest, "up")
+                calls = [call["args"] for call in self.docker_calls()]
+                self.assertEqual(any("migrate" in a for a in calls), migrates)
+                self.assertEqual(
+                    any("up" in a and "app" in a for a in calls), starts, result.stderr
+                )
+                self.assertIn(output, result.stderr)
 
     def test_dev_frontend_reload_syncs_only_when_inputs_changed_or_stopped(self):
         manifest = self._dev_frontend_manifest()

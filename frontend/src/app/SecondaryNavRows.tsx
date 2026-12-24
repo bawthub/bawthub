@@ -107,7 +107,9 @@ export default function SecondaryNavRows({ left, views, right, rightLabel }: {
           {...dragScroll}
           // Positioned, so controls' absolute sr-only labels scroll inside it;
           // outside, they'd let focus scroll the whole bar, tabs included.
-          className={oneRow ? "relative shrink-0" : "relative overflow-x-auto overflow-y-hidden overscroll-x-contain border-t border-white/[0.07] [scrollbar-color:#547089_transparent]"}
+          // The minimized bot strip only covers the row above, so this row
+          // runs the bar's full width under it (TASK-3882).
+          className={oneRow ? "relative shrink-0" : "relative overflow-x-auto overflow-y-hidden overscroll-x-contain border-t border-white/[0.07] [scrollbar-color:#547089_transparent] [html[data-bot-strip]_&]:mr-[calc(-1*var(--app-bot-row-clear,0px))]"}
           style={mask ? { maskImage: mask, WebkitMaskImage: mask } : undefined}
         >
           <div className={`flex min-h-11 items-center gap-2 ${oneRow ? "" : "w-max min-w-full px-1.5 py-0.5"}`}>

@@ -18,6 +18,7 @@ import {
   OctagonAlert,
 } from "lucide-react";
 import { BotChip } from "@/app/chat/BotChip";
+import { useBotIcon } from "@/app/chat/useBotIcon";
 import { useTurnProvider } from "@/app/chat/usage/turnProvider";
 import { recordedTurnCost } from "@/app/chat/usage/turnCostSemantics";
 import {
@@ -29,7 +30,10 @@ import {
 import { buildResponses } from "@/app/chat/questionSchema";
 import { useTaskModalStore } from "@/app/tasks/useTaskModalStore";
 import { agentsApi, type AgentTask } from "@/app/tasks/api";
+import { useBots } from "@/lib/useBots";
+import { useAppStore } from "@/app/useAppStore";
 import PromptHoverPreview from "./PromptHoverPreview";
+import { promptBot, promptLabel } from "./promptAuthor";
 import { runRelayDispatch, sendRelayDirective, submitRelayAnswer } from "./relayActions";
 import ReviewPanel from "./ReviewPanel";
 import { BlockedReason } from "./BlockedReasonDialog";
@@ -263,6 +267,9 @@ function TimelineEntryContent({
   const palette = entry.botId ? getPalette(colorMap, entry.botColor) : null;
   const liveResponse = useLatestBotResponse(entry.botSlug);
   const livePrompt = useLatestUserPrompt(entry.botSlug);
+  const { bots } = useBots();
+  const botIcon = useBotIcon();
+  const viewerId = useAppStore((s) => s.selectedUser);
   const openTaskModal = useTaskModalStore((s) => s.openTask);
   const openTaskByShortId = useCallback(
     (shortId: string) => openTaskModal(shortId),
@@ -372,7 +379,11 @@ function TimelineEntryContent({
     const hasCardResponse = entry.isStreaming || !!(liveResponse || entry.responseTail || entry.responsePreview);
     // During a live stream the turn log hasn't caught the new prompt yet — prefer
     // the store's in-flight prompt so it stays paired with the streaming response.
-    const cardPrompt = (entry.isStreaming && livePrompt) || entry.userPrompt || "—";
+    const live = entry.isStreaming ? livePrompt : null;
+    const cardPrompt = live?.content || entry.userPrompt || "—";
+    const cardPromptAuthor = live ? live.author : entry.promptAuthor;
+    const cardPromptBot = promptBot(cardPromptAuthor);
+    const cardPromptLabel = promptLabel(cardPromptAuthor, viewerId, (slug) => bots.find((bot) => bot.slug === slug)?.name);
     // Waiting on the user (pending question OR tool approval) → yellow outline;
     // done+quiet stays default.
     const waiting = !!entry.hasQuestion || !!entry.hasApproval;
@@ -472,10 +483,12 @@ function TimelineEntryContent({
 
         {/* Response-first chat surface. Prompt stays one compact context line;
             no second title bar or divider before the answer. */}
-        {(cardPrompt !== "—" || hasCardResponse) && (
+        {((cardPrompt !== "—" && cardPromptLabel) || hasCardResponse) && (
           <div className={fillContainer ? "flex min-h-0 flex-1 flex-col" : undefined}>
-            {cardPrompt !== "—" && (
-              <PromptHoverPreview prompt={cardPrompt} label="You" onTaskReference={openTaskByShortId} />
+            {cardPrompt !== "—" && cardPromptLabel && (
+              <PromptHoverPreview prompt={cardPrompt} label={cardPromptLabel}
+                fullLabel={isReplying && cardPromptBot ? <>{botIcon(cardPromptBot)}<span className="min-w-0 break-words">{cardPromptLabel}</span></> : null}
+                onTaskReference={openTaskByShortId} />
             )}
             {hasCardResponse && (
               <TurnResponseViewport

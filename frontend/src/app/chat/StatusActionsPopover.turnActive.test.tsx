@@ -46,7 +46,7 @@ mock.module("./ComposerMenuCallBar", { namedExports: { ComposerMenuCallBar: Null
 mock.module("./useScheduleShortcut", { namedExports: { useScheduleShortcut: () => () => {} } });
 mock.module("./voice/useSpeakToggle", { namedExports: { useSpeakToggle: () => ({ enabled: false, toggle: () => {} }) } });
 mock.module("@/lib/routing", { namedExports: { useRouter: () => ({ push: () => {} }) } });
-mock.module("./stream/ChatStreamContext", { namedExports: { useChatStream: () => ({ streams: {}, hydratedStreamingBotIds: new Set() }) } });
+mock.module("./stream/ChatStreamContext", { namedExports: { useChatStream: () => ({ streams: {} }) } });
 mock.module("./turns/busyDiagnostics", { namedExports: { buildBusyDiagnostics: () => ({}) } });
 mock.module("./useChatStore", { namedExports: { useChatStore: Object.assign((fn: (s: typeof store) => unknown) => fn(store), { getState: () => store }) } });
 
@@ -63,7 +63,7 @@ after(() => act(() => root.unmount()));
 
 const noop = () => {};
 const props = (local: Partial<StatusActionsPopoverProps>): StatusActionsPopoverProps => ({
-  compact: false, sseStatus: "connected", isLoading: false, isStreaming: false, pendingToolCalls: 0,
+  compact: false, sseStatus: "connected", isLoading: false,
   composerActionsOpen: false, setComposerActionsOpen: noop, selectedBot: "agentbot", selectedUser: "sample-user",
   botColor: null, chatDebugOn: false, setChatDebugOn: noop, isAgentBot: true, injectUserPrefix: false,
   setInjectUserPrefix: noop, isLoadingHistory: false, onAttachImages: noop, handleSend: noop,
@@ -85,10 +85,9 @@ test("a server-tracked turn with no local stream leaves the menu neutral", async
   assert.deepEqual(await render({}, true), { plus: false, menuNeutral: true });
 });
 
-test("between tool calls (local flags off) nothing toggles while the server turn is live", async () => {
-  assert.deepEqual(await render({ isStreaming: true, pendingToolCalls: 1 }, true), { plus: false, menuNeutral: true });
+test("the end of a send toggles nothing while the server turn is live", async () => {
+  assert.deepEqual(await render({ isLoading: true }, true), { plus: false, menuNeutral: true });
   assert.deepEqual(await render({}, true), { plus: false, menuNeutral: true });
-  assert.deepEqual(await render({ isStreaming: true }, true), { plus: false, menuNeutral: true });
 });
 
 test("after the turn ends the menu stays neutral and still hosts no +", async () => {

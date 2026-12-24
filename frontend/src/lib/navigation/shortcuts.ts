@@ -13,6 +13,7 @@ export const MAX_NAV_SHORTCUTS = 100;
 export const DEFAULT_ACTION_SHORTCUTS: readonly NavigationShortcut[] = [
   { id: "default:next-active-bot", chord: "alt+ArrowDown", target: { kind: "ACTION", actionId: "next-active-bot" }, enabled: true, source: "GLOBAL" },
   { id: "default:previous-active-bot", chord: "alt+ArrowUp", target: { kind: "ACTION", actionId: "previous-active-bot" }, enabled: true, source: "GLOBAL" },
+  { id: "default:stop-playback", chord: "mod+Period", target: { kind: "ACTION", actionId: "stop-playback" }, enabled: true, source: "GLOBAL" },
 ];
 
 /** True for a built-in default row (editable: saving makes the user's own row). */
@@ -67,6 +68,7 @@ const CODE_ALIASES: Record<string, string> = {
   space: "Space",
   "[": "BracketLeft",
   "]": "BracketRight",
+  ".": "Period",
   arrowup: "ArrowUp",
   arrowdown: "ArrowDown",
   arrowleft: "ArrowLeft",
@@ -241,6 +243,15 @@ export function shortcutDisplayLabel(rawChord: string, platform: ShortcutPlatfor
   }).join(platform === "mac" ? "" : "+")).join("  then  ");
 }
 
+/** How the enabled shortcut for an app action reads on this platform; null when it has none. */
+export function actionShortcutLabel(
+  shortcuts: readonly NavigationShortcut[], actionId: string, platform: ShortcutPlatform = detectShortcutPlatform(),
+): string | null {
+  const bound = shortcuts.find((shortcut) => shortcut.enabled && shortcut.target.kind === "ACTION"
+    && shortcut.target.actionId === actionId && shortcutRuntimeChord(shortcut.chord, platform) !== "");
+  return bound ? shortcutDisplayLabel(bound.chord, platform) : null;
+}
+
 export function isShortcutHelpTrigger(stroke: string, typingTarget: boolean): boolean {
   return stroke === "shift+Slash" && !typingTarget;
 }
@@ -366,6 +377,7 @@ function displayCode(code: string): string {
     Tab: "Tab",
     BracketLeft: "[",
     BracketRight: "]",
+    Period: ".",
     ArrowUp: "↑",
     ArrowDown: "↓",
     ArrowLeft: "←",

@@ -1,7 +1,7 @@
 "use client";
 import { startCallComposer } from "./callComposer";
 import { useEffect, useMemo, useRef } from "react";
-import { getVoiceDisplayName, realtimeVoiceArgs } from "./BawtHubConfigurator";
+import { engineVoiceArg, getVoiceDisplayName, realtimeVoiceArgs } from "./BawtHubConfigurator";
 import { useVoiceCallEngine } from "./useVoiceCallEngine";
 import { consumeStartRequest, SPEED_PROVIDERS, useVoiceCallControls } from "./voiceCallControls";
 import { useBackendServerUrl } from "./useBackendServerUrl";
@@ -44,8 +44,8 @@ export default function VoiceCallHost() {
   });
   const {
     callDuration, shouldConnect, isStartingCall, isPaused, setIsPaused, isMuted, setIsMuted,
-    conversationPhase, transportReady, onConnectButtonPress: toggleCall, sendNow, sendText,
-    cancelPending, stopTalking, micLevel,
+    conversationPhase, transportReady, onConnectButtonPress: toggleCall, sendNow, sendText, sendAttachment,
+    cancelPending, startOver, stopTalking, micLevel,
   } = engine;
   // TASK-2785: the bar's voice picker; changing it re-voices the live call.
   const voiceChoices = useMemo(
@@ -54,6 +54,7 @@ export default function VoiceCallHost() {
       name: `${getVoiceDisplayName(v)} · ${v.provider}`,
       // TASK-2788: only some engines apply a speech rate; others ignore it.
       speed: SPEED_PROVIDERS.has(v.provider),
+      ...(v.provider === "moshi" && { moshiPath: engineVoiceArg(v) }),
     })),
     [callVoice.voices],
   );
@@ -64,14 +65,19 @@ export default function VoiceCallHost() {
   const toggleCallRef = useRef(toggleCall);
   const sendNowRef = useRef(sendNow);
   const sendTextRef = useRef(sendText);
+  const sendAttachmentRef = useRef(sendAttachment);
+  const callSession = useVoiceCallControls((st) => st.callSession);
   const cancelPendingRef = useRef(cancelPending);
+  const startOverRef = useRef(startOver);
   const stopTalkingRef = useRef(stopTalking);
   const micLevelRef = useRef(micLevel);
   useEffect(() => {
     toggleCallRef.current = toggleCall;
     sendNowRef.current = sendNow;
     sendTextRef.current = sendText;
+    sendAttachmentRef.current = sendAttachment;
     cancelPendingRef.current = cancelPending;
+    startOverRef.current = startOver;
     stopTalkingRef.current = stopTalking;
     micLevelRef.current = micLevel;
     setVoiceRef.current = callVoice.setOverrideVoiceId;
@@ -91,15 +97,18 @@ export default function VoiceCallHost() {
       setPaused: setIsPaused,
       sendNow: () => sendNowRef.current(),
       callBot: shouldConnect ? activeCallBot : null,
-      sendText: (text: string) => sendTextRef.current(text),
+      sendText: (text, options) => sendTextRef.current(text, options),
+      sendAttachment: (report) => sendAttachmentRef.current(report),
+      callSession,
       cancelPending: () => cancelPendingRef.current(),
+      startOver: () => startOverRef.current(),
       stopTalking: () => stopTalkingRef.current(),
       micLevel: () => micLevelRef.current(),
       voices: voiceChoices,
       voiceId: callVoice.effectiveVoiceId,
       setVoice: (voiceId) => setVoiceRef.current(voiceId),
     });
-  }, [setCallControls, activeCallBot, shouldConnect, isStartingCall, callBotLabel, callDuration, isMuted, isPaused, conversationPhase, setIsMuted, setIsPaused, voiceChoices, callVoice.effectiveVoiceId]);
+  }, [setCallControls, callSession, activeCallBot, shouldConnect, isStartingCall, callBotLabel, callDuration, isMuted, isPaused, conversationPhase, setIsMuted, setIsPaused, voiceChoices, callVoice.effectiveVoiceId]);
   useEffect(() => () => setCallControls(null), [setCallControls]);
   // TASK-2990: the caller's words go into the call bot's composer.
   useEffect(() => startCallComposer(), []);

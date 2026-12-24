@@ -1,3 +1,4 @@
+import { rowIsSide } from "../sideChat/sideChatStore";
 import { parseSteerCaps, type SteerCaps } from "./steerCaps";
 
 interface ActiveTurnRecord {
@@ -6,6 +7,8 @@ interface ActiveTurnRecord {
   trigger_message_id?: string | null;
   /** Joined from the owned trigger message, never the bridge session key. */
   session_id?: string | null;
+  /** TASK-3888: "side" turns are never steered. */
+  lane?: string | null;
   /** TASK-1243: the run's pinned steer capabilities; absent on older llm-bawt. */
   steer_caps?: unknown;
 }
@@ -83,7 +86,7 @@ export async function resolveSteerTurn(
       bot_id: botId,
       user_id: userId,
       active_only: "true",
-      limit: "2",
+      limit: "10",
     });
     const response = await fetcher(`/api/chat/turn-logs?${params.toString()}`, {
       cache: "no-store",
@@ -108,7 +111,7 @@ export async function resolveSteerTurn(
     }
     const activeTurns = payload.turns.filter(
           (turn): turn is ActiveTurnRecord & { id: string } =>
-            !!turn && typeof turn.id === "string" && turn.id.trim().length > 0,
+            !!turn && typeof turn.id === "string" && turn.id.trim().length > 0 && !rowIsSide(turn),
         );
     if (activeTurns.length === 0) {
       return { ok: true, turnId: null, triggerMessageId: null, sessionId: null, steerCaps: null };

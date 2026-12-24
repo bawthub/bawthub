@@ -57,10 +57,19 @@ export async function listOidcProviders(): Promise<OidcProviderSummary[]> {
   return body.providers;
 }
 
+/** Where a provider sends someone back: the desktop app's pages must resume, everything else opens Home. */
+export function returnAddress({ pathname, search }: { pathname: string; search: string }): string {
+  const params = new URLSearchParams(search);
+  const app = params.get("app");
+  if (pathname === "/desktop-sign-in" && app) return `${pathname}?app=${encodeURIComponent(app)}`;
+  if (pathname === "/avatar" && params.get("desktop") === "1") return "/avatar?desktop=1";
+  return "/";
+}
+
 /** The first link requires the existing local session. No email-based sign-up. */
 export async function startOidc(provider: string, link: boolean): Promise<string | null> {
-  const callbackURL = link ? "/tools/settings/profile" : "/";
-  const input = { provider, callbackURL, errorCallbackURL: `${callbackURL}?oidc_error=1` };
+  const callbackURL = link ? "/tools/settings/profile" : returnAddress(window.location);
+  const input = { provider, callbackURL, errorCallbackURL: `${callbackURL}${callbackURL.includes("?") ? "&" : "?"}oidc_error=1` };
   return failure(await (link ? authClient.linkSocial(input) : authClient.signIn.social(input)), "Couldn't start provider sign-in");
 }
 

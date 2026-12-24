@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { missingTurnLogs } from "./missingTurnLogs";
 import type { Message } from "../useChatStore";
-import type { TurnLogRecord } from "./turnLogMessages";
+import type { TurnLogRecord } from "../turnLogs";
 
 const user = (id: string, content: string): Message => ({ id, role: "user", content });
 const turn = (id: string, prompt: string, trigger?: string): TurnLogRecord => ({

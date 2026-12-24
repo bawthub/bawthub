@@ -53,7 +53,7 @@ export function useInterruptTimeline({
     if (continuation) {
       return (
         <div key={message.id ?? `interrupt-${interrupt.offset}`} data-msg-id={message.id}
-          data-msg-key={message.clientKey ?? message.id}>
+          data-msg-key={message.id}>
           <ApprovalContinuationCard continuation={continuation}
             timestamp={formatMessageTimestamp(message.timestamp)} animate={message.animate !== false} />
         </div>
@@ -66,7 +66,7 @@ export function useInterruptTimeline({
       <div
         key={message.id ?? `interrupt-${interrupt.offset}`}
         data-msg-id={message.id}
-        data-msg-key={message.clientKey ?? message.id}
+        data-msg-key={message.id}
         className={`rounded-xl transition-shadow duration-500 ${
           message.id === highlightedMessageId
             ? "ring-2 ring-amber-400/70 shadow-[0_0_30px_-4px_rgba(251,191,36,0.55)]"

@@ -11,6 +11,7 @@ import { parseRecallRequest, parseRecallResult } from "./recallResult";
 import type { ToolActivityCall } from "./activity/agentActivity";
 import { TOOL_RESULT_BODIES, toolResultRendererId } from "./toolResults/registry";
 import { toolDetail } from "./toolMeta";
+import { ToolCardHeaderSummary } from "./ToolCardHeaderInfo";
 
 const ARGS = { request: { query: "Which scope did we choose for working memory?", sources: ["messages", "tasks"], task_ids: [], handle: null } };
 
@@ -99,7 +100,7 @@ test("double-encoded ok result renders readable quotes and citations, not escape
 
 test("insufficient evidence, no match and errors render honest headlines with no quotes", () => {
   const cases: [unknown, RegExp][] = [
-    [{ status: "insufficient_evidence", findings: [], coverage: { messages: { status: "partial", records: 6 } } }, /Insufficient evidence[\s\S]*not proof that nothing happened/],
+    [{ status: "insufficient_evidence", findings: [], coverage: { messages: { status: "partial", records: 6 } } }, /No answer found[\s\S]*not proof that nothing happened/],
     [{ status: "no_match", findings: [], coverage: { memories: { status: "no_match", records: 0 } } }, /No match/],
     [{ status: "error", error_code: "source_unavailable", findings: [], coverage: { messages: { status: "source_unavailable", records: 0 } } }, /Recall failed[\s\S]*source unavailable/],
   ];
@@ -123,6 +124,18 @@ test("synthesis timeout keeps readable cited quotes under an explicit partial he
   assert.match(html, /retrieval-ranked quotes, not model-selected answers/);
   assert.doesNotMatch(html, /Recall failed|Unrecognized status/);
   assert.match(toolDetail(call(packet))!, /^Recall partial: synthesis timed out ·/);
+});
+
+test("a partly answered question keeps its quotes and names what was not found", () => {
+  const packet = { status: "partly_answered", missing: ["who built it", "is it still needed"], findings: [
+    { source: "tool_args", id: "7", quote: "make widget", attempted: true },
+  ], coverage: { tool_args: { status: "ok", records: 6 } } };
+  const html = decode(render(packet));
+  assert.match(html, /<blockquote[^>]*>make widget<\/blockquote>/);
+  assert.match(html, /Partly answered: 1 finding</);
+  assert.match(html, /Not found: who built it; is it still needed/);
+  assert.match(html, /Attempted command · ok · 6 records/);
+  assert.doesNotMatch(html, /Unrecognized status/);
 });
 
 test("malformed findings and shortened packets are disclosed", () => {
@@ -187,4 +200,15 @@ test("a truncated preview renders from the complete stored result; unreadable re
   assert.match(renderBody({ result: "Recall failed: timeout" }), /data-generic-fallback/);
   assert.match(renderBody({ result: OK_STORED, error: true }), /data-generic-fallback/);
   assert.doesNotMatch(renderBody({ result: OK_STORED }), /data-generic-fallback/);
+});
+
+test("a narrow header swaps to the outcome alone and keeps the whole line for screen readers", () => {
+  const result = JSON.stringify({ status: "partly_answered", missing: ["the VM name"], findings: [{ source: "messages", id: "m1", quote: "Built on echo." }] });
+  const html = decode(markup(<ToolCardHeaderSummary call={call(result)} />));
+  const narrow = html.match(/<span aria-hidden="true"[^>]*data-recall-narrow-outcome="1"[^>]*>([^<]*)</);
+  assert.equal(narrow?.[1], "Partly answered");
+  assert.match(narrow![0], /class="hidden [^"]*@max-\[28rem\]\/tool-card:block/);
+  assert.match(html, /@max-\[28rem\]\/tool-card:sr-only">Partly answered: 1 finding · Which scope did we choose for working memory\?</);
+  const other = markup(<ToolCardHeaderSummary call={{ ...call("{}"), name: "mcp__bawthub__tasks_board" }} />);
+  assert.doesNotMatch(other, /narrow-outcome|sr-only/);
 });

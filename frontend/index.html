@@ -17,24 +17,6 @@
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
     <meta name="apple-mobile-web-app-title" content="BawtHub" />
-
-    <!-- Non-critical CSS — async load -->
-    <link rel="preload" href="https://cdn.jsdelivr.net/npm/pretty-print-json@3.0/dist/css/pretty-print-json.dark-mode.css" as="style" />
-    <link rel="preload" href="https://cdn.jsdelivr.net/npm/highlight.js@11/styles/github-dark.min.css" as="style" />
-    <script>
-      (function(){
-        var sheets = [
-          'https://cdn.jsdelivr.net/npm/pretty-print-json@3.0/dist/css/pretty-print-json.dark-mode.css',
-          'https://cdn.jsdelivr.net/npm/highlight.js@11/styles/github-dark.min.css'
-        ];
-        sheets.forEach(function(href){
-          var l = document.createElement('link');
-          l.rel = 'stylesheet';
-          l.href = href;
-          document.head.appendChild(l);
-        });
-      })();
-    </script>
   </head>
   <body style="background: #0f172a; font-family: system-ui, sans-serif; margin: 0;">
     <!-- Independent of the module graph and app CSS. Kept until a usable

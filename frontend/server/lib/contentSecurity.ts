@@ -14,7 +14,7 @@ export function cspMode(env: Record<string, string | undefined> = process.env): 
 
 export function appCspHeaders(mode: CspMode): Record<string, string> {
   const policy = [
-    "script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' blob: https://cdn.jsdelivr.net",
+    "script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' blob:",
     "style-src 'self' 'unsafe-inline' https:",
     "font-src 'self' data: https:",
     "connect-src 'self' https: wss:",

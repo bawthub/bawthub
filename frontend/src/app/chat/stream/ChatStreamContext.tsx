@@ -13,11 +13,12 @@ export { useChatStreamActions, type ChatStreamActions } from "./chatStreamAction
 import { useActiveTurnsReconcile } from "../useActiveTurnsReconcile";
 import { makeMessageId } from "../makeMessageId";
 import { buildAssistantCommitPatch } from "./buildAssistantCommitPatch";
-import { describeStreamFailure, responseFailure } from "./streamFailure";
+import { findTurnReply, replyText } from "../turns/settleTurn";
+import { describeStreamFailure, inStreamRefusal, responseFailure } from "./streamFailure";
 import { REASONING_IDLE_MS } from "../reasoning/activeReasoning";
 import { publishLiveTurnUsage } from "../usage/liveTurnUsage";
 import { parseTurnUsageEvent } from "../usage/turnUsageEvent";
-import { orphanedStreamKeys, reconcileHydratedActiveBots } from "./reconcileHydratedActiveBots";
+import { orphanedStreamKeys } from "./orphanedStreams";
 import { retireTerminalStreams } from "./terminalStreamCleanup";
 import { closeStreamDelivery, markStreamDelivered, openStreamDelivery } from "./deliveredStreams";
 import { parseOrdinaryQueueReceipt, releaseQueuedRequestPointers } from "./ordinaryQueueReceipt";
@@ -30,6 +31,7 @@ import { useVoiceCall } from "../../VoiceCallContext";
 import { useAvatarAnimations } from "../../avatar/useAnimationCatalog";
 import { useMirrorRef } from "../useMirrorRef";
 import { noteSentMessage } from "../voice/speakerClaims";
+import { useSideChats, type ChatLane } from "../sideChat/sideChatStore";
 
 /**
  * Commit a stream's accumulated partial content to the store before the stream
@@ -42,11 +44,13 @@ import { noteSentMessage } from "../voice/speakerClaims";
  */
 function commitPartialOnCancel(stream: ActiveStream): void {
   if (!stream.content && !stream.reasoning) return;
+  const { messages } = useChatStore.getState().getBotState(stream.botId);
+  const existing = findTurnReply(messages, { assistantId: stream.assistantMessageId });
   useChatStore.getState().upsertMessage(
     stream.botId,
     buildAssistantCommitPatch({
       id: stream.assistantMessageId,
-      content: stream.content,
+      content: replyText({ committed: stream.content, partial: existing?.content }),
       timestamp: stream.assistantMessage.timestamp,
       replyToMessageId: stream.userMessageId,
       reasoning: stream.reasoning,
@@ -69,7 +73,6 @@ const ChatStreamContext = createContext<ChatStreamContextValue | null>(null);
  *  changes when a bot enters or leaves "streaming" status. */
 interface ChatStreamSummary {
   streamingBotIds: Set<string>;
-  hydratedStreamingBotIds: Set<string>;
 }
 const ChatStreamSummaryContext = createContext<ChatStreamSummary | null>(null);
 
@@ -95,11 +98,6 @@ export function ChatStreamProvider({ children }: { children: React.ReactNode }) 
   const avatarAnimations = useAvatarAnimations(isAvatarVisible);
   const avatarVisibleRef = useMirrorRef(avatarAnimations.visible);
   const animationCatalogRef = useMirrorRef(avatarAnimations.animations);
-  // Bot IDs hydrated from /api/chat/active-bots. See the
-  // ChatStreamContextValue.hydratedStreamingBotIds doc-comment for rationale.
-  const [hydratedStreamingBotIds, setHydratedStreamingBotIds] = useState<Set<string>>(
-    () => new Set(),
-  );
   // Per-stream abort controllers and stream refs (keyed by stream key)
   const abortRefs = useRef<Record<string, AbortController>>({});
   const streamRefs = useRef<Record<string, ActiveStream>>({});
@@ -107,7 +105,7 @@ export function ChatStreamProvider({ children }: { children: React.ReactNode }) 
   const deliveryRefs = useRef<Record<string, DeliverySettler>>({});
   const flushRefs = useRef<Record<string, () => void>>({});
 
-  const syncHydratedActiveBots = useCallback((serverActive: ReadonlySet<string>, requestedAt: number) => {
+  const retireOrphanedStreams = useCallback((serverActive: ReadonlySet<string>, requestedAt: number) => {
     const orphaned = orphanedStreamKeys(streamRefs.current, serverActive, requestedAt);
     for (const key of orphaned) {
       const stream = streamRefs.current[key];
@@ -123,44 +121,18 @@ export function ChatStreamProvider({ children }: { children: React.ReactNode }) 
       for (const key of orphaned) delete next[key];
       return next;
     });
-    setHydratedStreamingBotIds((current) => {
-      const locallyStreaming = new Set(
-        Object.values(streamRefs.current)
-          .filter((stream) => stream.status === "streaming")
-          .map((stream) => stream.botId),
-      );
-      return reconcileHydratedActiveBots(
-        current,
-        serverActive,
-        locallyStreaming,
-        useChatStore.getState().activeTurnsByBot,
-      );
-    });
   }, []);
-  // One authoritative path hydrates server-side turns and prunes both stale
-  // SSE markers and stale provider snapshots after a missed completion.
-  useActiveTurnsReconcile({ onServerActiveBots: syncHydratedActiveBots });
+  useActiveTurnsReconcile({ onServerActiveBots: retireOrphanedStreams });
 
-  // Drop a hydrated bot from "active mode" when its server-side turn finishes.
-  // The SSE pipeline (useUnifiedEventStream) emits `app:turn-complete` for
-  // every turn close — both ones started by this tab and ones that were
-  // already in flight when we landed. We only need to clear the latter here.
+  // A finished turn also ends the local streams that carried it.
   useEffect(() => {
     const onTurnComplete = (e: Event) => {
       const detail = (e as CustomEvent<TurnCompleteEvent>).detail;
-      const botId = detail?.bot_id;
-      if (!botId || !detail.turn_id) return;
+      if (!detail?.bot_id || !detail.turn_id) return;
       const retired = retireTerminalStreams(detail, streamRefs.current, abortRefs.current, flushRefs.current);
       if (retired.length) setStreams((prev) => {
         const next = { ...prev };
         for (const key of retired) if (!streamRefs.current[key]) delete next[key];
-        return next;
-      });
-      if (useChatStore.getState().activeTurnsByBot[botId]?.length) return;
-      setHydratedStreamingBotIds((prev) => {
-        if (!prev.has(botId)) return prev;
-        const next = new Set(prev);
-        next.delete(botId);
         return next;
       });
     };
@@ -183,12 +155,6 @@ export function ChatStreamProvider({ children }: { children: React.ReactNode }) 
         current.status !== "admitting") return;
     deliveryRefs.current[key]?.({ ok: true, kind: "admitted" });
     updateStream(key, (stream) => ({ ...stream, status: "streaming" }));
-    setHydratedStreamingBotIds((prev) => {
-      if (!prev.has(botId)) return prev;
-      const next = new Set(prev);
-      next.delete(botId);
-      return next;
-    });
     useChatStore.getState().setLastStreamUserMsgId(botId, userMessageId);
     useChatStore.getState().setActiveStreamMessageId(botId, userMessageId);
   }, [updateStream]);
@@ -226,10 +192,12 @@ export function ChatStreamProvider({ children }: { children: React.ReactNode }) 
       answeredQuestionId,
       taskId,
       sessionId,
+      lane = "main",
       sendPastFreeze = false,
       afterTurn = false,
       onDelivery,
       onStreamEnd,
+      onRefused,
     }: {
       botId: string;
       userId: string;
@@ -251,11 +219,15 @@ export function ChatStreamProvider({ children }: { children: React.ReactNode }) 
       taskId?: string;
       /** TASK-254: selected-thread turn (explicit session_id path). */
       sessionId?: string | null;
+      /** TASK-3888: "side" sends to the open side chat in `sessionId`. */
+      lane?: ChatLane;
       sendPastFreeze?: boolean;
       /** TASK-3514: "Send after this turn" — llm-bawt must not steer it into a running turn. */
       afterTurn?: boolean;
       onDelivery?: DeliverySettler;
       onStreamEnd?: DeliverySettler;
+      /** TASK-3888: refused inside an accepted stream; nothing was saved or run. */
+      onRefused?: (error: Error) => void;
     }) => {
       // Agent bots support concurrent streams — use userMessageId as key
       // so each message gets its own independent stream slot.
@@ -274,6 +246,7 @@ export function ChatStreamProvider({ children }: { children: React.ReactNode }) 
       }
 
       const assistantMessageId = makeMessageId();
+      if (lane === "side") useSideChats.getState().recordLane(null, [userMessage.id, assistantMessageId]);
       const assistantMessage: StreamMessage = {
         id: assistantMessageId,
         role: "assistant",
@@ -304,15 +277,6 @@ export function ChatStreamProvider({ children }: { children: React.ReactNode }) 
 
       streamRefs.current[streamKey] = initial;
       setStreams((prev) => ({ ...prev, [streamKey]: initial }));
-      // A real stream just took over for this bot — the hydrated placeholder
-      // (if any) is no longer needed and would otherwise stick around until
-      // an unrelated turn_complete cleared it.
-      if (!isAgentBot) setHydratedStreamingBotIds((prev) => {
-        if (!prev.has(botId)) return prev;
-        const next = new Set(prev);
-        next.delete(botId);
-        return next;
-      });
 
       // Prime global per-bot stream routing before the HTTP request starts.
       // Tool events can arrive over the app-level SSE connection before
@@ -415,6 +379,8 @@ export function ChatStreamProvider({ children }: { children: React.ReactNode }) 
             // TASK-254: selected-thread turn — llm-bawt validates ownership
             // and scopes persistence + context to this session (TASK-251).
             ...(sessionId ? { session_id: sessionId } : {}),
+            // TASK-3888: llm-bawt refuses this if the side is no longer open.
+            ...(lane === "side" ? { lane } : {}),
             // TASK-2853: Send anyway on a freeze refusal (this one message).
             ...(sendPastFreeze ? { send_past_freeze: true } : {}),
             ...(afterTurn ? { after_turn: true } : {}),
@@ -596,6 +562,17 @@ export function ChatStreamProvider({ children }: { children: React.ReactNode }) 
                       await reader.cancel().catch(() => {});
                       return;
                     }
+                  }
+
+                  const refused = parsed?.object === "service.warning" && !accumulatedContent && Array.isArray(parsed.warnings)
+                    ? inStreamRefusal(parsed.warnings.map(String), lane === "side") : null;
+                  if (refused) {
+                    settle({ ok: false, error: refused.message });
+                    finish({ ok: false, error: refused.message });
+                    updateCurrentStream((prev) => ({ ...prev, status: "error", error: refused.message }));
+                    onRefused?.(refused);
+                    await reader.cancel().catch(() => {});
+                    return;
                   }
 
                   settle({ ok: true, kind: "admitted" });
@@ -997,14 +974,13 @@ export function ChatStreamProvider({ children }: { children: React.ReactNode }) 
   const value: ChatStreamContextValue = React.useMemo(
     () => ({
       streams,
-      hydratedStreamingBotIds,
       activeStream: null,
       getStreamsForBot,
       startStream,
       cancelStream,
       clearStream,
     }),
-    [streams, hydratedStreamingBotIds, getStreamsForBot, startStream, cancelStream, clearStream],
+    [streams, getStreamsForBot, startStream, cancelStream, clearStream],
   );
 
   // Compute the streaming-bot Set with a stable key. The Set reference only
@@ -1025,8 +1001,8 @@ export function ChatStreamProvider({ children }: { children: React.ReactNode }) 
   );
 
   const summary = React.useMemo<ChatStreamSummary>(
-    () => ({ streamingBotIds, hydratedStreamingBotIds }),
-    [streamingBotIds, hydratedStreamingBotIds],
+    () => ({ streamingBotIds }),
+    [streamingBotIds],
   );
 
   const actions = useStableChatStreamActions(streams, startStream, cancelStream, clearStream);

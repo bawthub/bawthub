@@ -26,12 +26,36 @@ const toneText: Record<OpsStripTone, string> = {
   failed: "text-red-300",
 };
 
-const headerTone: Record<OpsStripTone, string> = {
+/** The folded header is a soft gray row hanging from the menu (TASK-3920): flush
+ * and square on top, so no chat text shows between the two, rounded below.
+ * It is drawn behind the button, which stays the full row for touch, and blurs
+ * what scrolls beneath so the text stays readable. */
+const RAISED = "relative isolate px-[18px] before:absolute before:inset-x-2 before:bottom-0.5 before:top-0 before:-z-10 before:rounded-b-[10px] before:shadow-[inset_0_0_0_1px_rgb(255_255_255/0.07)] before:backdrop-blur-[14px] before:transition-colors before:content-[''] motion-reduce:before:transition-none @min-[600px]:px-6 focus-visible:outline-none focus-visible:before:ring-2 focus-visible:before:ring-inset focus-visible:before:ring-sky-400/70";
+
+const raisedTone: Record<OpsStripTone, string> = {
+  running: "text-[#f5f9ff] before:bg-[#1d2740]/85 hover:before:bg-[#26324e]/90",
+  waiting: "text-[#f5f9ff] before:bg-[#1d2740]/85 hover:before:bg-[#26324e]/90",
+  passed: "text-[#9ce7ce] before:bg-[#1d2740]/85 hover:before:bg-[#26324e]/90",
+  failed: "text-[#ffbabb] before:bg-[#301b2b]/90 hover:before:bg-[#3b2235]/95",
+};
+
+const openTone: Record<OpsStripTone, string> = {
   running: "text-[#f5f9ff] hover:bg-[#182c47]",
   waiting: "text-[#f5f9ff] hover:bg-[#182c47]",
   passed: "text-[#9ce7ce] hover:bg-[#182c47]",
   failed: "bg-[#301b2b] text-[#ffbabb] hover:bg-[#3b2235]",
 };
+
+/** A turning ring says work is happening; other states keep their own icon. */
+function HeaderMark({ tone }: { tone: OpsStripTone }) {
+  if (tone !== "running") return <ToneMark tone={tone} />;
+  return (
+    <svg aria-hidden="true" viewBox="0 0 16 16" fill="none" strokeWidth="2" className="h-[15px] w-[15px] shrink-0 motion-safe:animate-[spin_1.4s_linear_infinite]">
+      <circle cx="8" cy="8" r="6" className="stroke-teal-300/20" />
+      <path d="M8 2a6 6 0 0 1 6 6" strokeLinecap="round" className="stroke-teal-300" />
+    </svg>
+  );
+}
 
 const FOCUS = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sky-400/70";
 
@@ -66,7 +90,10 @@ function JobsHeader({ rows, now, expanded, listId, onToggle }: {
   const summary = parts.map(([, text]) => text).join(" · ");
   const names = rows.map((row) => row.label).join(", ");
   return (
-    <div className="flex shrink-0 border-b border-[#304461]" style={{ height: "var(--ops-row-height, 36px)" }}>
+    <div
+      className={`flex shrink-0 ${expanded ? "border-b border-[#304461]" : ""}`}
+      style={{ height: "var(--ops-row-height, 36px)" }}
+    >
       <button
         type="button"
         onClick={onToggle}
@@ -74,9 +101,9 @@ function JobsHeader({ rows, now, expanded, listId, onToggle }: {
         aria-controls={expanded ? listId : undefined}
         aria-label={`${expanded ? "Hide" : "Show"} ops jobs: ${single ? `${sentence(single.label)}, ` : `${total}, `}${summary}`}
         title={names}
-        className={`flex min-w-0 flex-1 items-center gap-2 overflow-hidden whitespace-nowrap px-2.5 text-left text-label font-normal transition-colors @min-[600px]:px-4 @min-[600px]:text-body motion-reduce:transition-none ${FOCUS} ${headerTone[tone]}`}
+        className={`flex min-w-0 flex-1 items-center gap-2 overflow-hidden whitespace-nowrap text-left text-label font-normal transition-colors @min-[600px]:text-body motion-reduce:transition-none ${expanded ? `pl-[18px] pr-2.5 @min-[600px]:pl-6 @min-[600px]:pr-4 ${FOCUS} ${openTone[tone]}` : `${RAISED} ${raisedTone[tone]}`}`}
       >
-        <ToneMark tone={tone} />
+        <HeaderMark tone={tone} />
         <strong className="hidden shrink-0 font-medium @min-[600px]:inline">{total}</strong>
         <span className="shrink-0">
           {parts.map(([part, text], index) => (
@@ -227,7 +254,8 @@ export default function OpsJobsStrip({ rows, now, freeze, restarts = [] }: {
       data-frozen={frozen ? "" : undefined}
       role="status"
       aria-live="polite"
-      className="@container pointer-events-auto flex min-w-0 flex-col overflow-hidden bg-[#101e34]"
+      // Folded jobs sit on the page itself; the open list and a freeze need a solid ground.
+      className={`@container pointer-events-auto flex min-w-0 flex-col overflow-hidden ${hasJobs && !open && !frozen ? "" : "bg-[#101e34]"}`}
       // A lone freeze or restart row fills the row.
       style={{ minHeight: "var(--ops-row-height, 0px)" }}
     >

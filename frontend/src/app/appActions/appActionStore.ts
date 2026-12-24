@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import type { AppActionId } from "@/lib/appActions";
+import { stopAllPlayback } from "../chat/voice/stopAllPlayback";
 import { cycleActiveBot } from "./botCycle";
 
 export interface AppActionContext {
@@ -44,6 +45,7 @@ const RUNNERS: Record<AppActionId, (context: AppActionContext) => void> = {
   feedback: ({ text }) => useAppActionStore.setState({ feedback: reopen(text) }),
   "next-active-bot": () => cycleActiveBot(1),
   "previous-active-bot": () => cycleActiveBot(-1),
+  "stop-playback": stopAllPlayback,
 };
 
 /** The one entry point for every binding (button, shortcut, slash command). */

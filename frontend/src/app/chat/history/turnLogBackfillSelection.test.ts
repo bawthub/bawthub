@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { backfillFromTurnLogs } from "./turnLogBackfill";
 import { useChatStore, type Message } from "../useChatStore";
-import type { TurnLogRecord } from "./turnLogMessages";
+import type { TurnLogRecord } from "../turnLogs";
 
 const history: Message[] = [
   { id: "known-user", role: "user", content: "known prompt", timestamp: 100 },

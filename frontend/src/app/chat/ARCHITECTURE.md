@@ -39,8 +39,11 @@ wrong file.
 
 - `activity/useActivityForMessage` reuses array identities for unchanged
   buckets — this prevents AgentActivityRow re-mount flash during streaming.
-- Pending agent turns live in a ref-based Map; every `.set/.delete/.clear`
-  must be followed by `bumpPendingTurns()` (ref mutations don't re-render).
+- Running turns have ONE record: `activeTurnsByBot` + `liveTurnInfo` in
+  `useChatStore`, read through `turns/liveTurns.ts`. `turn_start` and turn-log
+  reads add to it; `handleTurnComplete` removes from it, for live events and for
+  completions rebuilt from a saved row (`turns/recoverMissedTurnCompletions.ts`).
+  Never keep a second list of pending turns.
 - `useEffectEvent` wrappers (turn_complete handler, activity re-keying) exist
   to avoid stale closures over messages/activity. Keep them when moving code.
 - `loadOlderMessages` scroll-position preservation and the deep-link anchor
@@ -90,22 +93,17 @@ bot-scoped unified SSE and MUST route to the correct thread.
   change. SSE handlers read it synchronously (they aren't hooks). `null`
   means either "no pane mounted for this bot" or "continuous view", both of
   which collapse to "adopt every event for that bot".
-- **`threads/externalTurnRegistry.ts`** — Zustand store of in-flight external
-  turns keyed by `(bot, session)`, plus per-thread unread counter. Registered
-  on `turn_start` (idempotent on `turn_id`), retired on `turn_complete`.
-  Off-screen completions bump `unreadByThread`; `ChatUI` clears the counter
-  on thread open.
-- **`commitServerOriginatedTurn.handleTurnStart`** always registers thread-
-  bound external turns, then gates the user-bubble injection with
+- **`commitServerOriginatedTurn.handleTurnStart`** always records the running
+  turn with its session, then gates the user-bubble injection with
   `eventTargetsDisplayedThread` — injects only when the pane is on the
   matching session, on continuous view, or on a legacy `session_id: null`
   event. The bot-scoped `activeTurnsByBot` marker is still set regardless
   (the bot rail is per-bot, not per-session).
-- **`useActiveTurnsReconcile`** does two-way SSE-hello reconciliation now:
-  the existing "clean stale actives" pass PLUS a new
-  `hydrateActiveTurnsForDisplayedThreads` that fetches
-  `/v1/turn-logs?bot_id=X&active_only=true` for each mounted pane, filters
-  to turns whose `trigger_message_id` belongs to the on-screen session's
+- **`useActiveTurnsReconcile`** runs on page load and every SSE hello. It ends
+  recorded turns whose own row says they finished, then reads every running
+  turn once (`/v1/turn-logs?active_only=true`) and records them for all bots.
+  For each mounted pane `hydrateActiveTurnsForDisplayedThreads` narrows that
+  same list to turns whose `trigger_message_id` belongs to the on-screen session's
   loaded messages, and replays `handleTurnStart` synthetically. The
   data-model reference forbids adding `session_id` to `turn_logs`, so the
   session-membership join happens client-side against already-loaded
@@ -113,15 +111,6 @@ bot-scoped unified SSE and MUST route to the correct thread.
 
 ### Known limitations (Phase 3 — deferred)
 
-- **Mid-turn thread switch does not project in-flight state.** Nothing
-  currently consumes `externalTurnRegistry.getExternalTurns(bot, session)`
-  on thread open. If the user switches to a thread that has an in-flight
-  external turn, the pane shows nothing until the next `text_delta` or
-  `tool_activity` event arrives. Reconnect / page-reload hydrate is
-  covered (see `useActiveTurnsReconcile` above); live intra-window switch
-  is weaker. Fix requires a ChatUI effect that reads the registry on
-  thread activation and replays a synthetic assistant projection from
-  the recorded `(startedAt, assistantMessageId, triggerMessageId)`.
 - **Split view with the same bot on two threads bypasses reconnect
   hydrate.** `hydrateActiveTurnsForDisplayedThreads` only synthesizes
   when there is exactly one displayed session per bot (F2) — attributing

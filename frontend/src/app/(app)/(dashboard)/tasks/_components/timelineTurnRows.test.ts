@@ -5,9 +5,10 @@ import { mergeTurnRow, turnRowFromEvent, type BotTurnRow } from "./timelineTurnR
 const row = (botId: string, id: string, at: string): BotTurnRow => ({ _botId: botId, id, created_at: at });
 
 test("an event row becomes a timeline row; a missing or partial one is null", () => {
-  const r = turnRowFromEvent("a", { id: "t1", created_at: "2026-01-01T00:00:00Z", status: "ok", tool_call_count: 3, latency_ms: 12 });
+  const r = turnRowFromEvent("a", { id: "t1", created_at: "2026-01-01T00:00:00Z", status: "ok", trigger_author: { entity_type: "bot", entity_id: "b" }, tool_call_count: 3, latency_ms: 12 });
   assert.equal(r?._botId, "a");
   assert.equal(r?.tool_call_count, 3);
+  assert.deepEqual(r?.trigger_author, { entity_type: "bot", entity_id: "b" });
   assert.equal(turnRowFromEvent("a", null), null);
   assert.equal(turnRowFromEvent("a", { id: "t1" }), null);
 });

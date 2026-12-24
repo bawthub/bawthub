@@ -25,11 +25,13 @@
  *   to the top of the scroll viewport but takes zero layout space. Its two
  *   children are absolutely positioned at `left: 0` and `right: 0` of the
  *   content wrapper (the sticky element establishes a containing block like
- *   `position: relative` does), with `height: 100cqh` (the transcript pane's
- *   own content height) so they cover the full visible area regardless of
- *   scroll position. Never size them from the window: anything taller than the
- *   pane adds scroll room, and a short chat then starts behind the top bar
- *   (TASK-3739).
+ *   `position: relative` does), as tall as the transcript pane's own content
+ *   box so they cover the full visible area regardless of scroll position.
+ *   Never size them from the window: anything taller than the pane adds scroll
+ *   room, and a short chat then starts behind the top bar (TASK-3739).
+ *   The height is measured here, not taken from `100cqh`: that needs the pane
+ *   to be a size container, and then every pane height change (the composer
+ *   gaining a line) restyles the whole transcript (TASK-3863).
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -91,6 +93,18 @@ export default function ChatWidthHandle() {
   // Apply persisted width on mount
   useEffect(() => {
     applyStoredWidth();
+  }, []);
+
+  const rootRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const root = rootRef.current;
+    const pane = root?.closest(".chat-transcript");
+    if (!root || !pane) return;
+    const observer = new ResizeObserver(([entry]) => {
+      root.style.setProperty("--strip-height", `${entry.contentRect.height}px`);
+    });
+    observer.observe(pane);
+    return () => observer.disconnect();
   }, []);
 
   // ── Drag machinery ─────────────────────────────────────────────────────
@@ -169,7 +183,7 @@ export default function ChatWidthHandle() {
       top: 0,
       [side]: "-4px", // center the 8px hit target on the wrapper edge
       width: "8px",
-      height: "100cqh",
+      height: "var(--strip-height, 0px)",
       cursor: "col-resize",
       zIndex: 30,
       display: "flex",
@@ -199,6 +213,7 @@ export default function ChatWidthHandle() {
     // Its absolute children are positioned relative to it (sticky establishes
     // a containing block like relative does).
     <div
+      ref={rootRef}
       className="hidden md:block"
       style={{
         position: "sticky",

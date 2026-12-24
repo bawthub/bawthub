@@ -11,7 +11,7 @@
 
 import { isMcpStyleToolName, normalizeToolName } from "./toolPresentation";
 
-export type RecallStatus = "ok" | "partial" | "insufficient_evidence" | "no_match" | "error" | "unknown";
+export type RecallStatus = "ok" | "partly_answered" | "partial" | "insufficient_evidence" | "no_match" | "error" | "unknown";
 
 export interface RecallFinding {
   source: string;
@@ -45,6 +45,8 @@ export interface RecallPacket {
   /** Finding entries that were present but not displayable (wrong shape). */
   malformedFindings: number;
   coverage: RecallCoverage[];
+  /** Parts of the question the findings do not answer. */
+  missing: string[];
   uncertainty?: string;
   scope?: string;
   truncated: boolean;
@@ -65,7 +67,7 @@ export interface RecallRequest {
 
 const MAX_UNWRAP_DEPTH = 6;
 const WRAPPER_KEYS = ["result", "structuredContent", "content", "text", "data"] as const;
-const KNOWN_STATUSES: ReadonlySet<string> = new Set(["ok", "partial", "insufficient_evidence", "no_match", "error"]);
+const KNOWN_STATUSES: ReadonlySet<string> = new Set(["ok", "partly_answered", "partial", "insufficient_evidence", "no_match", "error"]);
 
 export function isRecallToolName(name: string): boolean {
   return isMcpStyleToolName(name) && normalizeToolName(name) === "context_recall";
@@ -192,6 +194,7 @@ export function parseRecallResult(raw: unknown): RecallPacket | null {
     findings,
     malformedFindings: findingsRaw.length - findings.length,
     coverage: parseCoverage(value.coverage),
+    missing: strings(value.missing),
     uncertainty: text(value.uncertainty),
     scope: text(value.scope),
     truncated: value.truncated === true,
@@ -235,6 +238,12 @@ export function recallStatusSummary(packet: RecallPacket): RecallStatusSummary {
       return n > 0
         ? { tone: "success", label: `${n} ${n === 1 ? "finding" : "findings"}`, detail: "Quoted from stored history. Check the date before treating it as current." }
         : { tone: "warning", label: "No displayable findings", detail: "The tool reported ok, but returned nothing that can be shown. Check the raw response." };
+    case "partly_answered":
+      return {
+        tone: "warning",
+        label: n > 0 ? `Partly answered: ${n} ${n === 1 ? "finding" : "findings"}` : "Partly answered",
+        detail: "The findings answer only part of the question. The rest was not found, which is not proof that it never happened.",
+      };
     case "partial":
       return {
         tone: "warning",
@@ -242,7 +251,7 @@ export function recallStatusSummary(packet: RecallPacket): RecallStatusSummary {
         detail: "Degraded result: retrieval-ranked quotes, not model-selected answers. Later corrections may be missing.",
       };
     case "insufficient_evidence":
-      return { tone: "warning", label: "Insufficient evidence", detail: "Recall could not support an answer. This is not proof that nothing happened." };
+      return { tone: "warning", label: "No answer found", detail: "Recall could not support an answer. This is not proof that nothing happened." };
     case "no_match":
       return { tone: "neutral", label: "No match", detail: "Every searched source completed without a matching record." };
     case "error":
@@ -268,11 +277,20 @@ export function recallHeaderSummary(call: { arguments?: unknown; result?: unknow
   return query ? `${label} · ${query}` : label;
 }
 
+/** The outcome alone, for a card too narrow for the count and the question
+ * ("Partly answered", not "Partly answered: 2 findings · …"). */
+export function recallNarrowOutcome(call: Parameters<typeof recallHeaderSummary>[0]): string | null {
+  if (call.status !== "completed" || call.error === true) return null;
+  const packet = parseRecallResult(call.result);
+  return packet && recallStatusSummary(packet).label.split(":")[0];
+}
+
 const SOURCE_LABELS: Record<string, string> = {
   messages: "Message",
   memories: "Memory",
   tasks: "Task",
   tool_evidence: "Tool evidence",
+  tool_args: "Attempted command",
 };
 
 export function recallSourceLabel(source: string): string {

@@ -6,16 +6,10 @@ import {
 import { ingestLlmResponsesFromEvents } from "../activity/llmResponses";
 import { ingestWorkersFromEvents } from "../activity/workerHistory";
 import { extractResponseTextFromTurnDetail } from "./turnLogMessages";
+import { fetchTurnLog, type TurnLogRecord } from "../turnLogs";
 import { buildTurnModel, type TurnModel } from "../turnModel";
 
-interface TurnDetailPayload {
-  id?: string;
-  created_at?: string;
-  model?: string;
-  trigger_message_id?: string;
-  response?: unknown;
-  response_preview?: string;
-  tool_calls?: ToolCallItem[];
+interface TurnDetailPayload extends TurnLogRecord {
   responses?: unknown[];
   workers?: unknown[];
 }
@@ -41,20 +35,17 @@ export function fetchTurnDetailModel(turnId: string, botId: string): Promise<Tur
 
   const pending = remember(turnId, (async () => {
     try {
-      const response = await fetch(`/api/chat/turn-logs/${encodeURIComponent(turnId)}`, {
-        cache: "no-store",
-      });
-      if (!response.ok) return null;
-      const detail = (await response.json()) as TurnDetailPayload;
+      const detail = await fetchTurnLog(turnId) as TurnDetailPayload | null;
+      if (!detail) return null;
       const content = extractResponseTextFromTurnDetail(detail);
       const messageId = detail.trigger_message_id || `${turnId}-user`;
       const event: ToolCallEvent = {
         turn_id: detail.id || turnId,
         created_at: detail.created_at,
-        model: detail.model,
+        model: detail.model ?? undefined,
         bot_id: botId,
         message_id: messageId,
-        tool_calls: detail.tool_calls || [],
+        tool_calls: (detail.tool_calls ?? []) as ToolCallItem[],
         responses: detail.responses,
         workers: detail.workers,
       };

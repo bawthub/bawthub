@@ -3,6 +3,7 @@ import type { TurnCompleteEvent } from "../unifiedEventTypes";
 import { useChatStore } from "../useChatStore";
 import { eventTargetsDisplayedThread } from "../threads/currentDisplayedThread";
 import { buildAssistantCommitPatch } from "./buildAssistantCommitPatch";
+import { findTurnReply, provisionalReplyId, replyText } from "../turns/settleTurn";
 import { markStreamDelivered } from "./deliveredStreams";
 
 /** Match a transport by durable identity, never by bot alone or the selected pane. */
@@ -36,11 +37,9 @@ export function retireTerminalStreams(
     store.setTurnMessageMapping(event.bot_id, event.turn_id, stream.userMessageId);
     const completion = store.turnCompletions[`${event.bot_id}:${event.turn_id}`];
     if (eventTargetsDisplayedThread(event.bot_id, event.session_id)) {
-      const existing = store.getBotState(event.bot_id).messages.find(
-        (m) => m.id === stream.assistantMessageId || m.id === `${event.turn_id}-assistant`,
-      );
-      const content = event.response_text || (stream.content.length >= (existing?.content.length ?? 0)
-        ? stream.content : existing?.content) || "";
+      const messages = store.getBotState(event.bot_id).messages;
+      const existing = findTurnReply(messages, { turnId: event.turn_id, assistantId: stream.assistantMessageId });
+      const content = replyText({ final: event.response_text, committed: stream.content, partial: existing?.content });
       const hasTools = store.getBotState(event.bot_id).activityByMessageId[stream.userMessageId]?.some(call => call.turnId === event.turn_id)
         || Object.values(stream.pendingActivity).some(calls => calls.length > 0);
       if (content || stream.reasoning || completion?.changedFiles || hasTools) {
@@ -59,8 +58,8 @@ export function retireTerminalStreams(
         }));
         // A lean completion may have provisionally committed the SSE partial
         // before this HTTP transport supplied its canonical assistant UUID.
-        if (stream.assistantMessageId !== `${event.turn_id}-assistant`) {
-          store.removeMessage(event.bot_id, `${event.turn_id}-assistant`);
+        if (stream.assistantMessageId !== provisionalReplyId(event.turn_id)) {
+          store.removeMessage(event.bot_id, provisionalReplyId(event.turn_id));
         }
         if (completion?.changedFiles) store.clearLiveChangedFiles(event.bot_id, event.turn_id);
         // TASK-2767: only the event's authoritative final text proves the whole

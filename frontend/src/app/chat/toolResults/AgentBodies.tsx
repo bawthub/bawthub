@@ -7,7 +7,7 @@
 
 import { TextBlock } from "./ReadableFields";
 import React from "react";
-import type { ToolResultBodyProps } from "./registry";
+import type { ToolResultBodyProps } from "./bodyProps";
 import { BotSlug, LABEL, ParsedResultBody, TEXT, When } from "./ResultBodyParts";
 import { Empty, LINE, MUTED, Pairs, ROW, StatusPill } from "./ControlBodies";
 import { humanize, plural } from "./parse";

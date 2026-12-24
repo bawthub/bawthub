@@ -160,8 +160,10 @@ export interface InterBotDeliveryEvent {
   steer_uncertain?: { generation: number; reason: string } | null;
   /** TASK-1300: the row's commit-ordered revision; a lower one is a stale snapshot. */
   revision?: number;
-  /** TASK-1676: why a QUEUED ordinary chat row waits (`parseWaitReason`). */
+  /** TASK-1676: why a QUEUED row waits (`parseWaitReason`). */
   wait_reason?: unknown;
+  /** TASK-4004: a waiting bot or system message's bubble (`parseHeldMessage`). */
+  held_message?: unknown;
   ts: number;
 }
 
@@ -186,6 +188,8 @@ export interface TurnStartEvent {
    *  thread active/unread instead. Null falls back to the pre-TASK-709
    *  behavior (adopt as-is), keeping older event producers compatible. */
   session_id?: string | null;
+  /** TASK-3888: "side" for a side chat's turn; missing means Main. */
+  lane?: string | null;
   /** TASK-358: the user message role/content/attachments, so a SECOND window
    *  with no prior bubble for this turn can render the USER BUBBLE live (not
    *  just the "bot is active" rail). Optional for backward-compat with a
@@ -215,6 +219,9 @@ export interface TurnUsageEvent {
 
 export interface TurnCompleteEvent {
   _type: "turn_complete";
+  /** Set in the page, never on the wire: until this event, the chat showed the
+   *  turn as running under its user message. */
+  was_shown_running?: boolean;
   turn_id: string;
   /** Canonical persisted assistant-row UUID for server-originated turns. */
   assistant_message_id?: string | null;
@@ -227,6 +234,8 @@ export interface TurnCompleteEvent {
    *  pair (bot_id, session_id, turn_id) to finalize the correct thread; null
    *  falls back to per-bot activeTurns cleanup by turn_id (current behavior). */
   session_id?: string | null;
+  /** TASK-3888: "side" for a side chat's turn; missing means Main. */
+  lane?: string | null;
   status: "completed" | "timeout" | "cancelled" | "error";
   /** TASK-269: why the turn ended. "question" means it asked an AskUserQuestion
    *  and ended cleanly — the persisted question stays awaiting, so it must NOT

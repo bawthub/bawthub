@@ -30,6 +30,40 @@ test("TASK-3227: the status key changes with each new tool call, not with tickin
   assert.notEqual(keyOf(idle, phase("reasoning")), keyOf(idle, phase("waiting_model")));
 });
 
+test("TASK-3961: the status names the running tool, not one queued behind it, on its card's clock", () => {
+  const started = "2026-11-01T15:00:05.000Z";
+  const tool = (key: string, name: string, extra: Partial<ToolActivityCall>): ToolActivityCall =>
+    ({ ...call(name, {}), key, createdAt: "2026-11-01T15:00:00.000Z", execTracked: true, ...extra });
+  const shown = (...calls: ToolActivityCall[]) => composerTurnStatus({ activity: { ...idle, calls }, phase: null, writing: false, now: NOW });
+  const bash = tool("a", "Bash", { arguments: { description: "Capture the widths", command: "x" }, executingAt: started });
+  const read = tool("b", "Read", {});
+
+  const first = shown(bash, read, tool("c", "Read", {}));
+  assert.equal(first.label, "Running Bash: Capture the widths");
+  assert.equal(first.shortLabel, "Capture the widths");
+  assert.equal(first.since, Date.parse(started));
+
+  // It finishes and the next one starts, with a third still queued.
+  const next = shown({ ...bash, status: "completed" }, { ...read, executingAt: "2026-11-01T15:06:00.000Z" }, tool("c", "Grep", {}));
+  assert.equal(next.label, "Running Read");
+  assert.equal(next.since, Date.parse("2026-11-01T15:06:00.000Z"));
+  assert.notEqual(next.key, first.key);
+
+  // Really parallel: the newest running one.
+  assert.equal(shown(bash, { ...read, executingAt: started }, tool("c", "Grep", {})).label, "Running Read");
+
+  // Nothing known to be running: the newest queued one, with no start to count
+  // from, and a fresh clock once it runs.
+  const queued = shown(tool("a", "Bash", {}), read);
+  assert.equal(queued.label, "Running Read");
+  assert.equal(queued.since, undefined);
+  assert.notEqual(queued.key, shown({ ...read, executingAt: started }).key);
+
+  // A backend that never reports starts counts from when the call was made.
+  const untracked = shown(tool("a", "Bash", { execTracked: false }));
+  assert.equal(untracked.since, Date.parse("2026-11-01T15:00:00.000Z"));
+});
+
 test("server phases name what the model is doing", () => {
   assert.deepEqual(status(idle, phase("waiting_model")), { label: "Waiting for the model", tone: "busy" });
   assert.deepEqual(status(idle, phase("reasoning")), { label: "Thinking", tone: "busy" });

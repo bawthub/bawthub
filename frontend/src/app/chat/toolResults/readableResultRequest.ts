@@ -5,6 +5,7 @@ import { humanize, toolArgs, type Json } from "./parse";
 
 type Format = (value: unknown) => string | undefined;
 type Field = readonly [key: string, label: string, format?: Format];
+/** `action` captions a request with no field to show; fields run main one first (TASK-3934). */
 type Spec = { action: string; fields: readonly Field[] };
 
 const yesNo: Format = value => typeof value === "boolean" ? (value ? "Yes" : "No") : undefined;
@@ -18,7 +19,7 @@ const lookAtItems: Format = value => Array.isArray(value)
   : undefined;
 const RECALL_SOURCES: Readonly<Record<string, string>> = {
   messages: "Messages", memories: "Memories", tasks: "Tasks", task_details: "Task details",
-  tool_evidence: "Tool activity", tool_args: "Tool argument evidence",
+  tool_evidence: "Tool activity", tool_args: "Attempted commands",
 };
 const recallSources: Format = value => Array.isArray(value)
   ? value.filter((v): v is string => typeof v === "string" && v.trim() !== "")
@@ -72,7 +73,7 @@ const SPECS = {
   messages_get: { action: "Read recent messages", fields: [["bot_id", "Bot"], ["since_seconds", "Within seconds"], ["limit", "Message limit"]] },
   messages_preview_recent: { action: "Preview recent messages", fields: [["bot_id", "Bot"], ["count", "Messages"]] },
   messages_search_all: { action: "Search all messages", fields: [["query", "Search"], ["bot_id", "Bot"], ["since", "From"], ["n_results", "Result limit"]] },
-  messages_add: { action: "Add a message", fields: [["bot_id", "Bot"], ["role", "Role", words], ["content", "Content"]] },
+  messages_add: { action: "Add a message", fields: [["content", "Content"], ["role", "Role", words], ["bot_id", "Bot"]] },
   ops_run: { action: "Run an operation", fields: [["operation", "Operation"]] },
   ops_job_status: { action: "Check an operation job", fields: [["job_id", "Job"]] },
   bots_list_available: { action: "List available bots", fields: [
@@ -91,7 +92,7 @@ const SPECS = {
   browser_snapshot: { action: "Read the page structure", fields: [["depth", "Depth"]] },
   browser_click: { action: "Click", fields: [["element", "Element"], ["target", "Target"], ["button", "Button", words], ["doubleClick", "Double click", yesNo]] },
   browser_hover: { action: "Hover", fields: [["element", "Element"], ["target", "Target"]] },
-  browser_type: { action: "Type text", fields: [["element", "Element"], ["text", "Text"], ["submit", "Submit", yesNo]] },
+  browser_type: { action: "Type text", fields: [["text", "Text"], ["element", "Element"], ["submit", "Submit", yesNo]] },
   browser_press_key: { action: "Press a key", fields: [["key", "Key"]] },
   browser_wait_for: { action: "Wait", fields: [["time", "Seconds"], ["text", "Text to appear"], ["textGone", "Text to disappear"]] },
   browser_tabs: { action: "Manage tabs", fields: [["action", "Action", words], ["index", "Tab"]] },
@@ -116,7 +117,7 @@ const SPECS = {
     ["search_now", "Search now", yesNo], ["monitor", "Monitor", words],
   ] },
   home_audio_devices: { action: "List speakers", fields: [] },
-  home_audio_enqueue: { action: "Announce on a speaker", fields: [["target", "Speaker"], ["text", "Text"], ["voice", "Voice"]] },
+  home_audio_enqueue: { action: "Announce on a speaker", fields: [["text", "Text"], ["target", "Speaker"], ["voice", "Voice"]] },
   home_audio_status: { action: "Check an announcement", fields: [["job_id", "Announcement"]] },
   home_audio_cancel: { action: "Cancel an announcement", fields: [["job_id", "Announcement"]] },
   home_look_at: { action: "Read or set the Look at list", fields: [["items", "Items", lookAtItems]] },
@@ -176,11 +177,12 @@ const SPECS = {
     ["sender_bot_id", "From"], ["target_bot_id", "To"], ["count", "Message count"], ["force", "Force", yesNo],
   ] },
   agent_context_compact: { action: "Compact agent context", fields: [["bot_id", "Bot"]] },
+  playground_read: { action: "Read the Playground", fields: [["query", "Search"], ["id", "Item"]] },
   playground_send: { action: "Send to Playground", fields: [["title", "Title"], ["kind", "Kind", words]] },
   monitors_mute: { action: "Mute a monitor", fields: [["monitor", "Monitor"], ["minutes", "Minutes"]] },
   sessions_close: { action: "Close a session", fields: [["session_id", "Session"], ["bot_id", "Bot"]] },
   sessions_get_or_create_active: { action: "Open the active session", fields: [["bot_id", "Bot"], ["user_id", "User"]] },
-  notify_user: { action: "Notify the user", fields: [["bot_id", "Bot"], ["title", "Title"], ["urgency", "Urgency", words]] },
+  notify_user: { action: "Notify the user", fields: [["title", "Title"], ["bot_id", "Bot"], ["urgency", "Urgency", words]] },
 } satisfies Record<string, Spec>;
 
 function scalar(value: unknown): string | undefined {

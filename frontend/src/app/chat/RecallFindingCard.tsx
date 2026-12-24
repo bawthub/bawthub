@@ -17,6 +17,7 @@ const SOURCE_RULE: Record<string, string> = {
   tasks: "border-pink-300/40",
   task_details: "border-pink-300/40",
   tool_evidence: "border-amber-300/40",
+  tool_args: "border-amber-300/40",
 };
 
 const ACTION =

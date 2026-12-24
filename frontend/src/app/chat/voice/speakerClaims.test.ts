@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   attachSpeakerClaims,
   CHAT_VOICE_CONNECT_TIMEOUT_MS,
+  computerQuery,
   openChatVoiceSocket,
   noteSentMessage,
   noteUserInput,
@@ -22,6 +23,24 @@ const sentIds = (frames: Frame[]) =>
 afterEach(() => {
   resetSpeakerClaimsForTests();
   mock.timers.reset();
+});
+
+it("only a browser that tells the truth reports its processor count", () => {
+  const real = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+  const as = (nav: object) => {
+    Object.defineProperty(globalThis, "navigator", { configurable: true, value: nav });
+    return computerQuery();
+  };
+  try {
+    assert.equal(as({ hardwareConcurrency: 10, vendor: "Google Inc." }), "&cores=10");
+    assert.equal(as({ hardwareConcurrency: 10, vendor: "" }), "&cores=10");
+    // The Mac avatar window: 8 on a 10-core Mac.
+    assert.equal(as({ hardwareConcurrency: 8, vendor: "Apple Computer, Inc." }), "");
+    assert.equal(as({ hardwareConcurrency: 6, vendor: "Google Inc.", brave: {} }), "");
+  } finally {
+    if (real) Object.defineProperty(globalThis, "navigator", real);
+    else delete (globalThis as { navigator?: unknown }).navigator;
+  }
 });
 
 describe("speaker claims (TASK-3276)", () => {

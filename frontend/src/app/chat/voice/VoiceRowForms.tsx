@@ -47,6 +47,8 @@ export function RenameVoiceForm({ name, savedId, onSave, onClose }: {
 }
 
 const SPEEDS = [0.8, 0.9, 1, 1.1, 1.15, 1.2, 1.25, 1.3, 1.4, 1.5];
+/** The speeds a saved voice offers, plus the one it has. */
+export const savedSpeedChoices = (current: number) => [...new Set([...SPEEDS, current])].sort((a, b) => a - b);
 
 /** Saves as soon as a speed is picked; the row's own Play then speaks at it. */
 export function VoiceSpeedPanel({ name, savedId, speed, pending, onPick, onClose }: {
@@ -66,7 +68,7 @@ export function VoiceSpeedPanel({ name, savedId, speed, pending, onPick, onClose
         <label className="flex items-center gap-2 text-label text-white/85">Speed
           <select autoFocus value={value} disabled={pending !== null} onChange={(e) => onPick(Number(e.target.value), opened)}
             className={`min-h-11 rounded-md border border-white/20 bg-slate-900 px-2 text-base ${FOCUS}`}>
-            {[...new Set([...SPEEDS, value])].sort((a, b) => a - b).map((s) => (
+            {savedSpeedChoices(value).map((s) => (
               <option key={s} value={s}>{s === 1 ? "1× (normal)" : `${s}×`}</option>
             ))}
           </select>

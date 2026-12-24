@@ -325,6 +325,34 @@ def test_the_caller_talking_over_echo_still_counts() -> None:
     asyncio.run(run())
 
 
+def test_a_short_loud_word_is_judged_without_the_echo_around_it() -> None:
+    # TASK-3914: the bot's echo outlasts one word, so the whole window is "the bot".
+    def one_word(samples: np.ndarray) -> np.ndarray:
+        if (samples > 0).mean() > 0.9:  # above zero is the caller
+            return np.array([0.2, 0.0, 0.98], np.float32)  # one word: a weak match
+        return np.array([0.1, 0.99, 0.0], np.float32)
+
+    async def run() -> None:
+        vf = VoiceFilter(
+            embedder=one_word,
+            store=MemoryStore(VoiceProfile(OWNER.copy(), ENROLL_SEC)),
+            threshold=0.35,
+        )
+        vf.set_user("user-a")
+        await vf.wait_loaded()
+        vf.add_reply_audio("a", np.full(SAMPLE_RATE, -0.1, np.float32))
+        await vf.wait_bot_learned()
+        audio = np.full(SAMPLE_RATE * 2, -0.01, np.float32)
+        audio[SAMPLE_RATE : SAMPLE_RATE * 3 // 2] = 0.1
+        vf.add_audio(2.0, audio)
+        assert await vf.score_over_playback(0.0, 2.0) == 0.0
+        alone = await vf.score_loud_part(0.0, 2.0)
+        assert alone == pytest.approx(0.2, abs=0.01)
+        assert await vf.score_loud_part(0.0, 0.9) == 0.0  # only the echo
+
+    asyncio.run(run())
+
+
 def test_a_bot_that_sounds_like_the_caller_blocks_nobody() -> None:
     async def run() -> None:
         assert await _over_playback(1.0, bot=0.9) == pytest.approx(1.0)

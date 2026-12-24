@@ -46,6 +46,14 @@ export function serialSaver<T, R>(
   };
 }
 
+/** A model the setup bots can run on. */
+export interface TeamModelOption { id: number; label: string; vendor: string }
+
+/** The model a planned bot gets, by its library name; the raw key only when the library doesn't list it. */
+export function presetModelLabel(row: BotPresetRow | undefined, models: readonly TeamModelOption[]): string | null {
+  return models.find((model) => model.id === row?.endpoint_id)?.label ?? row?.endpoint ?? null;
+}
+
 /** Rows that still need the user: a bot that couldn't be created yet. */
 export function lineupNeedsAttention(rows: BotPresetRow[]): boolean {
   return rows.some((row) => row.action === "blocked" || row.action === "failed");

@@ -2676,18 +2676,25 @@ case "$ACTION" in
     fi
     log "checking database isolation before app startup…"
     # TASK-2842: the service env holds only DATABASE_URL_FILE; pass the URL by name.
-    DATABASE_URL="$FRONTEND_DATABASE_URL" compose run --rm --no-deps --entrypoint node \
+    db_preflight="$(DATABASE_URL="$FRONTEND_DATABASE_URL" compose run --rm --no-deps -T --entrypoint node \
       -e DB_APP_HOST -e DB_APP_PORT -e DB_APP_USER -e DB_APP_PASSWORD \
       -e DB_APP_DATABASE -e DB_INIT_CREATE -e DATABASE_URL \
-      frontend scripts/tenant-db-init.mjs || die "database preflight failed (no app/frontend started)"
+      frontend scripts/tenant-db-init.mjs)" || die "database preflight failed (no app/frontend started)"
+    [[ -z "$db_preflight" ]] || printf '%s\n' "$db_preflight" >&2
     step "Preparing the database"
-    log "deploying frontend migrations…"
-    heartbeat_start "Updating the database"
-    # The service env holds only DATABASE_URL_FILE; the Prisma CLI needs the
-    # URL itself, passed by name to this removed one-shot (TASK-2842).
-    DATABASE_URL="$FRONTEND_DATABASE_URL" compose run --rm --no-deps -e DATABASE_URL \
-      --entrypoint /app/node_modules/.bin/prisma frontend migrate deploy || die "frontend migration failed (no app/frontend started)"
-    heartbeat_stop
+    # Going back after a newer release changed the database (TASK-3971): the
+    # line is NOTHING_TO_MIGRATE in tenant-db-init.mjs. Older images never print it.
+    if grep -q '^\[tenant-db\] nothing to migrate' <<< "$db_preflight"; then
+      log "the database already has this version's migrations; keeping the newer version's changes"
+    else
+      log "deploying frontend migrations…"
+      heartbeat_start "Updating the database"
+      # The service env holds only DATABASE_URL_FILE; the Prisma CLI needs the
+      # URL itself, passed by name to this removed one-shot (TASK-2842).
+      DATABASE_URL="$FRONTEND_DATABASE_URL" compose run --rm --no-deps -e DATABASE_URL \
+        --entrypoint /app/node_modules/.bin/prisma frontend migrate deploy || die "frontend migration failed (no app/frontend started)"
+      heartbeat_stop
+    fi
     # The runtime reconciliation CLI lives in the app. A fresh app must first
     # see an empty advertised pool, never houses that are not healthy yet.
     mkdir -p "$HOUSES_DIR"

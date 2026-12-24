@@ -67,6 +67,7 @@ import numpy as np
 import sphn
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect, status
 
+from bawthub.call_windows import call_windows
 from bawthub.constants import LLM_SERVER, SAMPLE_RATE, SAMPLES_PER_FRAME
 from bawthub.exceptions import (
     MissingServiceAtCapacity,
@@ -175,10 +176,7 @@ class _Listener:
     # TASK-3573: the site's avatar viewer is open on this page; like the
     # desktop window it always speaks its bot's replies.
     avatar: bool = False
-    # TASK-3504: a desktop window is told to switch to the bot the user is
-    # using on another page; ``follow`` sends it that bot's slug.
     bot_id: str = ""
-    follow: Callable[[str], None] | None = None
     # Set once llm-bawt's event stream is attached; until then the page would
     # not receive a turn it was chosen for.
     attached: bool = False
@@ -247,6 +245,7 @@ _FOLLOW_INPUT_S = 15.0
 def _follow_page(user_id: str, page: _Listener, msg: dict) -> None:
     """Move the user's desktop avatar windows to the bot ``page`` is using.
 
+    For phones: a computer's page says so on its call windows connection.
     Only a person's fresh input counts (a message sent, or a touch reported
     within seconds), so a background tab reconnecting never steals the window.
     """
@@ -259,12 +258,7 @@ def _follow_page(user_id: str, page: _Listener, msg: dict) -> None:
             return
     elif kind != "sent":
         return
-    for (uid, bid), listeners in list(_LISTENERS.items()):
-        if uid != user_id or bid == page.bot_id:
-            continue
-        for item in listeners:
-            if item.stage and item.follow is not None:
-                item.follow(page.bot_id)
+    call_windows.follow(user_id, page.bot_id)
 
 
 def _query_flag(websocket: Any, name: str) -> bool:
@@ -1176,22 +1170,6 @@ async def tts_chat_turns_route(websocket: WebSocket):
         stage=_query_flag(websocket, "stage"),
         bot_id=bot_id,
     )
-    if listener.stage:
-        followed: set[str] = set()
-
-        def _follow(slug: str) -> None:
-            # Once per bot: the window reloads onto it and this socket closes.
-            if slug in followed:
-                return
-            followed.add(slug)
-            logger.info(
-                "tts_turns: desktop listener %s follows %s", listener.label, slug
-            )
-            asyncio.get_running_loop().create_task(
-                _send_json(websocket, send_lock, {"type": "follow", "bot_id": slug})
-            )
-
-        listener.follow = _follow
     remove_listener = _add_listener(user_id, bot_id, listener)
     logger.info(
         "tts_turns: listener %s open (bot=%s user=%s ua=%.80s)",

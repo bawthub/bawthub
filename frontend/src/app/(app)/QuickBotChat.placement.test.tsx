@@ -28,7 +28,7 @@ mock.module("../chat/stream/ChatStreamContext", {
   namedExports: {
     useChatStream: () => ({ streams }),
     useChatStreamActions: () => ({ cancelStream() {} }),
-    useChatStreamSummary: () => ({ streamingBotIds: new Set<string>(), hydratedStreamingBotIds: new Set<string>() }),
+    useChatStreamSummary: () => ({ streamingBotIds: new Set<string>() }),
   },
 });
 

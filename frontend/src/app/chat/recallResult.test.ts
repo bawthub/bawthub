@@ -5,6 +5,7 @@ import {
   isRecallToolName,
   parseRecallRequest,
   parseRecallResult,
+  recallNarrowOutcome,
   recallStatusSummary,
 } from "./recallResult";
 
@@ -138,4 +139,14 @@ test("reads the request envelope, flat args and JSON-string args", () => {
   assert.equal(parseRecallRequest(JSON.stringify(envelope))?.query, "Which scope did we choose?");
   assert.equal(parseRecallRequest({ request: { handle: "h" } })?.handle, "h");
   assert.equal(parseRecallRequest({ unrelated: 1 }), null);
+});
+
+test("a narrow card shows the outcome alone, whole, for every status", () => {
+  const outcome = (packet: Record<string, unknown>, status = "completed") =>
+    recallNarrowOutcome({ status, arguments: { request: { query: "Which VM?" } }, result: doubleEncoded(packet) });
+  assert.equal(outcome({ ...OK_PACKET, status: "partly_answered", missing: ["the VM name"] }), "Partly answered");
+  assert.equal(outcome(OK_PACKET), "1 finding");
+  assert.equal(outcome({ status: "partial", error_code: "timeout", findings: [] }), "Recall partial");
+  assert.equal(outcome({ status: "no_match", findings: [] }), "No match");
+  assert.equal(outcome(OK_PACKET, "running"), null);
 });

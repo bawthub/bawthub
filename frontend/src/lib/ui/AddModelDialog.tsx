@@ -5,7 +5,7 @@ import { Check, ChevronRight, Loader2, RefreshCw, Search, X } from "lucide-react
 import { useEffect, useEffectEvent, useMemo, useRef, useState, type ReactNode } from "react";
 
 import ProviderIcon from "@/app/chat/ProviderIcon";
-import { accessPathQualifier, isOllamaAccess, isSameConnection, providerDisplayName } from "./modelProviders";
+import { accessPathQualifier, isLocalAccess, isOllamaAccess, isSameConnection, LLAMA_SERVER_ACCESS, providerDisplayName } from "./modelProviders";
 import { claudeAccountLabel, useProviders } from "@/app/providers/useProviders";
 import { accessUseLabel, connectionLabel } from "./modelAccessLabels";
 import { defaultRoute, initialRouteSelection, isRouteEligible, isRouteReady, oneRoutePerServer } from "./addModelRoutes";
@@ -15,6 +15,7 @@ import { OllamaLibraryResults } from "./OllamaLibraryResults";
 import { OllamaContextPicker } from "./OllamaContextPicker";
 import { OllamaPullRow } from "./OllamaPullRow";
 import { setSize } from "./ollamaContext";
+import { friendlyModelName, suggestedModelName } from "./modelNames";
 import { ollamaPullOffer, sameOllamaModel, upstreamUrl } from "./ollamaPull";
 import { removeOllamaPull, startOllamaPull, useOllamaPulls, type OllamaPull } from "./ollamaPullsLive";
 import {
@@ -272,7 +273,7 @@ export function AddModelDialog({
       // Catalog keys are path segments — sanitize ids that contain slashes
       // (OpenRouter's are "vendor/model"). No-op for plain ids.
       alias: defaultAlias(model.id),
-      display_name: friendlyModelName(model.id),
+      display_name: suggestedModelName(selectedAccess?.vendor, model.id, model.description),
       description: model.description || "",
       context_window: model.context_length
         ? String(model.context_length)
@@ -462,8 +463,8 @@ export function AddModelDialog({
           {chosen && <Check className="h-4 w-4 shrink-0 text-cyan-300" />}
         </span>
         <span className="text-caption text-white/65">{usable ? (chosen ? "Selected · Ready" : "Ready") : "Not ready · Optional unless selected"}</span>
-        <span className="text-caption text-white/50">{requireUsableRoute ? (access.auth_mechanism === "oauth" ? "Subscription sign-in" : access.engine_kind || isOllamaAccess(access) ? "Local model" : "API key") : accessUseLabel(access)}</span>
-        {!requireUsableRoute && <span className="w-full break-words text-caption text-white/50">{isOllamaAccess(access) ? "Ollama" : access.engine_kind || access.key}{access.base_url ? ` · ${access.base_url.replace(/^https?:\/\//, "")}` : ""}</span>}
+        <span className="text-caption text-white/50">{requireUsableRoute ? (access.auth_mechanism === "oauth" ? "Subscription sign-in" : isLocalAccess(access) ? "Local model" : "API key") : accessUseLabel(access)}</span>
+        {!requireUsableRoute && <span className="w-full break-words text-caption text-white/50">{isOllamaAccess(access) ? "Ollama" : access.key === LLAMA_SERVER_ACCESS ? "llama.cpp" : access.engine_kind || access.key}{access.base_url ? ` · ${access.base_url.replace(/^https?:\/\//, "")}` : ""}</span>}
         {chosen && !usable && access.eligibility?.reason && <span className="text-caption leading-snug text-amber-100">{access.eligibility.reason}</span>}
       </button>
     );
@@ -570,6 +571,7 @@ function discoveryFor(access: ModelAccessPath): string | null {
   if (access.vendor === "kimi") return "kimi";
   if (access.vendor === "openrouter") return "openrouter";
   if (isOllamaAccess(access)) return "ollama";
+  if (access.key === LLAMA_SERVER_ACCESS) return "llama-server";
   return null;
 }
 function providerForLegacyType(type?: string): string | undefined {
@@ -580,7 +582,7 @@ function providerForLegacyType(type?: string): string | undefined {
   return undefined;
 }
 function providerSummary(paths: ModelAccessPath[]): string {
-  const engines = paths.filter((access) => access.engine_kind || isOllamaAccess(access));
+  const engines = paths.filter(isLocalAccess);
   if (engines.length) return [...new Set(engines.map(accessPathQualifier))].join(", ");
   const hasApiKey = paths.some((access) => access.auth_mechanism === "api-key");
   const hasSubscription = paths.some((access) => access.auth_mechanism === "oauth");
@@ -590,5 +592,4 @@ function providerSummary(paths: ModelAccessPath[]): string {
 }
 function legacyTypeFor(access: ModelAccessPath): string { if (access.engine_kind) return "gguf"; if (access.vendor === "kimi") return "claude-code"; if (access.vendor === "xai" && access.protocol === "chat-completions") return "grok"; if (access.protocol === "anthropic-messages") return "claude-code"; if (access.protocol === "responses") return "agent_backend"; return "openai"; }
 function defaultAlias(value: string): string { return value.trim().replace(/\.gguf$/i, "").replace(/[^a-zA-Z0-9._-]+/g, "-").replace(/^-+|-+$/g, "").toLowerCase(); }
-function friendlyModelName(value: string): string { return value.replace(/\.gguf$/i, "").replace(/[-_]+/g, " ").replace(/\b\w/g, (letter) => letter.toUpperCase()); }
 function inputClass(mono = false): string { return clsx("mt-1 w-full rounded-lg border border-white/10 bg-white/[0.04] px-2.5 py-2 text-caption text-white/80 placeholder:text-white/20 focus:border-cyan-300/35 focus:outline-none", mono && "font-[family-name:'SF_Mono','Fira_Code','Cascadia_Code','JetBrains_Mono','Consolas',monospace]"); }

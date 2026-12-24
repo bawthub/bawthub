@@ -11,6 +11,8 @@ export interface TurnLogRow {
   status?: string;
   latency_ms?: number;
   user_prompt?: string;
+  /** Who wrote user_prompt: {entity_type, entity_id}; null or absent when unknown. */
+  trigger_author?: unknown;
   response_preview?: string;
   response_tail?: string;
   tool_call_count?: number;
@@ -32,7 +34,7 @@ export function turnRowFromEvent(botId: string, raw: unknown): BotTurnRow | null
   return {
     _botId: botId, id, created_at: createdAt,
     model: str(r.model), status: str(r.status), latency_ms: num(r.latency_ms),
-    user_prompt: str(r.user_prompt), response_preview: str(r.response_preview),
+    user_prompt: str(r.user_prompt), trigger_author: r.trigger_author, response_preview: str(r.response_preview),
     response_tail: str(r.response_tail), tool_call_count: num(r.tool_call_count),
     token_usage: r.token_usage && typeof r.token_usage === "object" ? (r.token_usage as Partial<TokenUsage>) : null,
   };

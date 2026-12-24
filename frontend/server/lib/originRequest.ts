@@ -31,6 +31,9 @@ export function createOriginUpgradeHandler(
   next: (request: IncomingMessage, socket: Duplex, head: Buffer) => void,
 ) {
   return async (request: IncomingMessage, socket: Duplex, head: Buffer) => {
+    // Node removes its own listener before "upgrade", so without this one a
+    // dropped connection ends the process (TASK-3967). Never taken off.
+    socket.on("error", () => {});
     socket.pause();
     try {
       const header = (name: string) => {

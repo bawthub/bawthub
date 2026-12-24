@@ -1,8 +1,8 @@
 import { useChatStore } from "../useChatStore";
 import { clearLiveUpstreamStatus, getLiveUpstreamStatuses, type LiveUpstreamStatus } from "../status/liveUpstreamStatus";
 import { clearLiveReasoning } from "../reasoning/liveReasoningFeed";
-import { useExternalTurnRegistry } from "../threads/externalTurnRegistry";
-import { terminalTurnStatus } from "../turnLogs";
+import { fetchTurnLog, terminalTurnStatus, turnLogToCompletion, type TurnLogRecord } from "../turnLogs";
+import { liveTurns } from "./liveTurns";
 import { handleTurnComplete } from "../useUnifiedEventStream";
 import { AGENT_TOOL_NAMES } from "../agentDock/useAgentDock";
 
@@ -31,20 +31,33 @@ function retirePendingAgentCalls(botId: string, turnId: string): void {
   if (Object.keys(pending).length) store.mergeActivity(botId, pending);
 }
 
-interface RecoveredTurn {
-  id?: string;
-  bot_id?: string;
-  user_id?: string;
-  status?: string;
-  ended_at?: string | null;
-  assistant_message_id?: string | null;
-  session_id?: string | null;
-  error_text?: string | null;
-  end_reason?: string | null;
+/** Finish a turn from its saved row, as if its turn_complete had arrived. Does
+ * nothing unless the row proves the turn ended; a repeat is ignored. */
+function settleFromRow(botId: string, row: TurnLogRecord, known?: Parameters<typeof turnLogToCompletion>[2]): void {
+  const completion = turnLogToCompletion(row, botId, known);
+  if (completion) handleTurnComplete(completion);
 }
 
-/** Recover only proved terminal turns. /active-bots is bot-scoped, so it cannot
- * tell us which of two concurrent turns ended, nor finalize the pane's pending
+/** Finish the turns of HTTP streams that ended here, from rows already read.
+ * Never infer completion from a missing row or from another turn on this bot.
+ * `streamSessions` maps each stream's user message to its session. */
+export function settleStreamTurns(
+  botId: string,
+  userId: string,
+  streamSessions: ReadonlyMap<string, string | null | undefined>,
+  rows: readonly TurnLogRecord[],
+): void {
+  for (const row of rows) {
+    const trigger = row.trigger_message_id;
+    if (!row.id || !trigger || !streamSessions.has(trigger) || !terminalTurnStatus(row)) continue;
+    if (useChatStore.getState().turnCompletions[`${botId}:${row.id}`]) continue;
+    useChatStore.getState().setTurnMessageMapping(botId, row.id, trigger);
+    settleFromRow(botId, row, { userId, sessionId: streamSessions.get(trigger) });
+  }
+}
+
+/** Recover only proved terminal turns. A turn missing from the running list
+ * is not proof that it ended, and the list cannot finalize the pane's pending
  * turn, HTTP transport, tool cards, and partial text by itself. Include phase-only
  * turns: a missed completion or late phase event can leave "Thinking" ticking
  * after the active-turn marker has already been retired. */
@@ -64,12 +77,8 @@ export async function recoverMissedTurnCompletions(
   }
   await Promise.all(Array.from(candidates, async ([turnId, botId]) => {
     try {
-      const response = await fetch(`/api/chat/turn-logs/${encodeURIComponent(turnId)}`, { cache: "no-store" });
-      if (!response.ok) return;
-      const turn = await response.json() as RecoveredTurn;
-      if (turn.id !== turnId || turn.bot_id !== botId) return;
-      const status = terminalTurnStatus(turn);
-      if (!status) return;
+      const turn = await fetchTurnLog(turnId);
+      if (turn?.id !== turnId || turn.bot_id !== botId || !terminalTurnStatus(turn)) return;
       const store = useChatStore.getState();
       const tracked = store.activeTurnsByBot[botId]?.includes(turnId);
       const phase = getLiveUpstreamStatuses()[turnId];
@@ -86,20 +95,7 @@ export async function recoverMissedTurnCompletions(
       const pendingAgent = agentSnapshot[botId]?.includes(turnId) &&
         getPendingAgentTurns()[botId]?.includes(turnId);
       if (!tracked && !pendingAgent && (phase?.botId !== botId || !phaseSnapshot[turnId])) return;
-      const external = Object.values(useExternalTurnRegistry.getState().turnsByThread)
-        .flat().find((entry) => entry.botId === botId && entry.turnId === turnId);
-      handleTurnComplete({
-        _type: "turn_complete",
-        bot_id: botId,
-        turn_id: turnId,
-        user_id: turn.user_id ?? "",
-        status,
-        session_id: external?.sessionId ?? turn.session_id ?? null,
-        assistant_message_id: external?.assistantMessageId ?? turn.assistant_message_id ?? null,
-        error_text: turn.error_text,
-        end_reason: turn.end_reason,
-        ts: turn.ended_at ? Date.parse(turn.ended_at) / 1000 : Date.now() / 1000,
-      });
+      settleFromRow(botId, turn, liveTurns(botId).find((live) => live.turnId === turnId));
       retirePendingAgentCalls(botId, turnId);
     } catch {
       // Preserve the active turn or phase when the exact terminal record is unavailable.

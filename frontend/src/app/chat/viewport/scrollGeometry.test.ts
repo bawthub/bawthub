@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { Virtualizer } from "@tanstack/react-virtual";
 import { configureChatVirtualizer } from "./configureChatVirtualizer";
-import { followRoomFloor, isUserLeavingBottom, isUserPositionChange, requiredScrollFloor } from "./scrollGeometry";
+import { followRoomFloor, isBrowserJumpUp, isUserLeavingBottom, isUserPositionChange, requiredScrollFloor } from "./scrollGeometry";
 import { resolveChatScrollSnapshot } from "./useChatScrollLock";
 
 test("shrink below a reader with sufficient content leaves no artificial floor", () => {
@@ -108,4 +108,17 @@ test("the installed virtualizer reads the disabled INSTANCE compensation callbac
   assert.equal(instance.shouldAdjustScrollPositionOnItemSizeChange?.(
     { index: 0, key: 0, start: 0, end: 100, size: 100, lane: 0 }, 50, instance,
   ), false);
+});
+
+test("the browser's own jump leaves the bottom; layout slips do not (TASK-3903)", () => {
+  const bottom = { scrollTop: 1291, scrollHeight: 2008, clientHeight: 717 };
+  // Measured with Chrome's Find on a match 740 px above the pane.
+  assert.equal(isBrowserJumpUp(bottom, { ...bottom, scrollTop: 235 }, false), true);
+  // TASK-2831: the status strip left and came back within a frame.
+  assert.equal(isBrowserJumpUp(bottom, { ...bottom, scrollTop: 1259 }, false), false);
+  // Our own write, content or pane that changed size, and a move down.
+  assert.equal(isBrowserJumpUp(bottom, { ...bottom, scrollTop: 235 }, true), false);
+  assert.equal(isBrowserJumpUp(bottom, { ...bottom, scrollTop: 235, scrollHeight: 1600 }, false), false);
+  assert.equal(isBrowserJumpUp(bottom, { ...bottom, scrollTop: 900, clientHeight: 500 }, false), false);
+  assert.equal(isBrowserJumpUp({ ...bottom, scrollTop: 235 }, bottom, false), false);
 });

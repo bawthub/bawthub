@@ -189,7 +189,8 @@ export default function AvatarSubtitles({
   // Spoken: paced by playing time. Done (nothing playing, stream over) or no
   // voice: everything that has arrived is lit.
   const finished = !shown.live && !speaking;
-  const lit = !voiceOn || finished
+  // A call's words arrive as they are heard (TASK-3870), so all of them are lit.
+  const lit = !voiceOn || finished || shown.id.startsWith("call-")
     ? words.length
     : heard !== null
       ? alignSpokenWord(heard.split(/\s+/), words) + 1

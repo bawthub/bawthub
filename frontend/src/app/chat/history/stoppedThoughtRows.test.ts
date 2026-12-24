@@ -4,7 +4,7 @@ import test from "node:test";
 import type { Message } from "../useChatStore";
 import { backfillFromTurnLogs } from "./turnLogBackfill";
 import { addStoppedThoughtRows, stoppedThoughtCandidates } from "./stoppedThoughtRows";
-import type { TurnLogRecord } from "./turnLogMessages";
+import type { TurnLogRecord } from "../turnLogs";
 import { sortMessages } from "./messageMerge";
 
 const SERVER_ID = "aad4b004-0559-454a-8e1b-3722e929b300";

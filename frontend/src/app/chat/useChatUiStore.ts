@@ -28,7 +28,7 @@
  *     reloads is not a behaviour we want to encourage anyway.
  */
 
-import { useCallback } from "react";
+import { createContext, useCallback, useContext } from "react";
 import { create } from "zustand";
 import { persist, createJSONStorage, type StateStorage } from "zustand/middleware";
 import type { ImageAttachment } from "./useImageAttachments";
@@ -192,6 +192,9 @@ export const useChatUiStore = create<ChatUiStore>()(
 // Selector hooks — the only API consumers should use.
 // ---------------------------------------------------------------------------
 
+/** Text a mockup's composer shows as its draft (TASK-3876); the store is never touched. */
+export const SampleDraftContext = createContext<string | null>(null);
+
 /**
  * Returns `[draft, setDraft]` for the given bot. Same shape as `useState`.
  *
@@ -201,7 +204,7 @@ export const useChatUiStore = create<ChatUiStore>()(
 export function useChatDraft(bot: Bot): [string, (next: string) => void] {
   const draft = useChatUiStore((s) => s.byBot[bot]?.draft ?? "");
   const setDraft = useChatDraftSetter(bot);
-  return [draft, setDraft];
+  return [useContext(SampleDraftContext) ?? draft, setDraft];
 }
 
 /**

@@ -8,6 +8,9 @@ import { gestureCues, type GestureCue, type GestureTag } from "./gestureRules";
 import { WORDS_PER_SECOND } from "../AvatarSubtitles";
 import { FootPlanter } from "./footPlant";
 import { BodySilhouette } from "./bodySilhouette";
+import { HandClearance } from "./handClearance";
+import { HipRest } from "./hipRest";
+import { HangingHands } from "./hangingHands";
 import { BodyFollow, poseGaze } from "../glance";
 import { tuneEyeRange } from "../eyeRange";
 import { MotionSelector, normalizeMovement, type Candidate } from "./motionSelector";
@@ -75,6 +78,8 @@ const LIBRARY: Record<string, { slots: ClipSlot[]; weight?: Partial<Record<ClipS
   // Played only when the voice is loud for a while (the selector's energy term).
   Talk_Passionately: { slots: ["talking"], tags: ["energetic"] },
 };
+/** Every humanoid joint from the shoulder to the fingertips. */
+const ARM_BONE = /^(left|right)(Shoulder|UpperArm|LowerArm|Hand|Thumb|Index|Middle|Ring|Little)/;
 const BASE_SLOTS = ["idle", "listening", "thinking", "talking"] as const;
 
 /**
@@ -170,8 +175,6 @@ const HANG_PITCH = { forearm: 0.05, max: 0.7, upper: 0.12, upperMax: 0.25, upper
  * forearms are swung back, which used to cancel it and leave the elbows locked.
  */
 const ELBOW_BEND = { left: 0.14, right: 0.1 };
-/** clearRestingHands: how far (hip widths) settled fingertips may curl inside the hip outline. */
-const FINGER_WRAP = 0.35;
 /** clearRestingHands: most shoulder swing it may add (rad), and how fast it may open (rad/s). */
 const CLEAR_MAX = 0.8;
 const CLEAR_RATE = 6;
@@ -459,6 +462,7 @@ export class CreatureMotion {
     };
     const facing = isVrm0(vrm) ? -1 : 1;
     this.forward = new THREE.Vector3(0, 0, facing);
+    this.hipRest = new HipRest(vrm, this.forward);
     this.pitchAxis = new THREE.Vector3(facing, 0, 0);
     this.mixer = new THREE.AnimationMixer(vrm.scene);
     this.base = buildClips(file, vrm);
@@ -506,7 +510,8 @@ export class CreatureMotion {
         if (node) posture.add(`${node.uuid}.quaternion`);
       }
     }
-    for (const name of this.poolIds("talking")) {
+    const above = options.retargeted ? this.poolIds("talking") : BASE_SLOTS.filter((slot) => slot !== "idle").flatMap((slot) => this.poolIds(slot));
+    for (const name of new Set(above)) {
       const built = this.upper.get(name);
       if (!built) continue;
       const clip = built.clip.clone();
@@ -551,6 +556,15 @@ export class CreatureMotion {
     };
     this.relaxed = !!options.retargeted;
     if (this.relaxed) this.buildRelaxedHands(dir);
+    else {
+      for (const bone of VRMHumanBoneList) {
+        const node = ARM_BONE.test(bone) && vrm.humanoid.getNormalizedBoneNode(bone);
+        if (node) this.armPose.push([node, new THREE.Quaternion()]);
+      }
+      this.handRoom = new HandClearance(vrm);
+      this.hanging = new HangingHands(vrm);
+      for (const node of this.hanging.joints) this.boneRest.push([node, node.quaternion.clone()]);
+    }
     this.mixins = new MixinPlayer((slot, cue) => {
       const c = this.selector.choose({ slot, cue, allowNone: !cue }, this.mixinIds, "mixin");
       return c.candidate ? { id: c.candidate.id, speed: c.speed } : null;
@@ -673,7 +687,10 @@ export class CreatureMotion {
   set privateIdles(value: import("./privateIdles").PrivateIdles | undefined) {
     if (value === this.privateIdlesValue) return;
     this.privateIdlesValue = value;
-    if (value) value.overrideOf = (id) => this.packOverrides.get(id);
+    if (value) {
+      value.overrideOf = (id) => this.packOverrides.get(id);
+      value.settles = !this.relaxed;
+    }
     // The pack loads after the body: shared idle clips seen until now can't be stepped
     // back to through it (TASK-3626). A held shared idle stays held, with the pack
     // faded out, so a Loop pressed before the pack arrived keeps its clip (TASK-3642).
@@ -777,7 +794,7 @@ export class CreatureMotion {
    * into it she is, in clip seconds. Null whenever anything else shapes the body.
    */
   idleClock(): { clipId: string; t: number; duration: number } | null {
-    if (this.gesture || this.state === "talking" || this.fading.length) return null;
+    if (this.gesture || this.aboveSlot(this.state) || this.fading.length) return null;
     const pack = this.privateIdlesValue;
     if (pack && !this.heldBase) {
       const c = pack.clock;
@@ -796,22 +813,35 @@ export class CreatureMotion {
       const g = this.gestureInfo;
       return { clipId: g.id, label: label(g.id), slot: "gesture", speed: g.speed, why: g.why, mixins, decisionId: g.decisionId };
     }
-    const talk = this.state === "talking" ? this.talkLayer.actions.find((a) => a.target > 0) : undefined;
-    if (talk) return { clipId: talk.name, label: label(talk.name), slot: "talking", speed: talk.speed, why: talk.why, mixins, decisionId: talk.decisionId };
+    const above = this.aboveSlot(this.state);
+    const talk = above ? this.talkLayer.actions.find((a) => a.target > 0) : undefined;
+    if (above && talk) return { clipId: talk.name, label: label(talk.name), slot: above, speed: talk.speed, why: talk.why, mixins, decisionId: talk.decisionId };
     const own = this.privateIdlesValue?.playing;
     if (own) return { clipId: own.id, label: own.label, slot: "idle", speed: own.speed, why: own.why, mixins, decisionId: own.decisionId };
     const base = this.idleLayer.actions.find((a) => a.target > 0);
     if (!base) return null;
-    const slot: ClipSlot = this.state === "talking" ? "idle" : this.state;
+    const slot: ClipSlot = above ? "idle" : this.state;
     return { clipId: base.name, label: label(base.name), slot, speed: base.speed, why: base.why, mixins, decisionId: base.decisionId };
+  }
+
+  /**
+   * The slot that plays on the upper body over the idle, or null when the state
+   * plays full body. Talking always does (TASK-3254). A creature also listens
+   * and thinks this way (TASK-3942): those clips take their own steps, so a
+   * message sent and answered moved its legs several times in two seconds.
+   */
+  private aboveSlot(state: ConversationState): ClipSlot | null {
+    return state === "talking" || (!this.relaxed && state !== "idle") ? state : null;
   }
 
   setState(next: ConversationState): void {
     if (next === this.state) return;
     const prev = this.state;
     this.state = next;
-    if (next === "talking") {
-      if (!this.talkLayer.actions.some((a) => a.target > 0)) this.startBase(this.talkLayer, "talking");
+    const above = this.aboveSlot(next);
+    if (above) {
+      const live = this.talkLayer.actions.find((a) => a.target > 0);
+      if (!live || !this.allowed(live.name, above)) this.startBase(this.talkLayer, above);
     } else {
       // A new slot for the idle layer: move to it now rather than at the next rotation.
       const current = this.idleLayer.actions.find((a) => a.target > 0)?.name;
@@ -996,7 +1026,8 @@ export class CreatureMotion {
     if (talking && input.speaking) this.loudFor = input.energy > 0.75 ? this.loudFor + dt : Math.max(0, this.loudFor - dt);
     // On shared rigs, follow the phrase state, not the instantaneous voice
     // gate: a quiet consonant must not pull the arms back toward idle.
-    const shareTarget = !talking ? 0 : this.relaxed ? 0.62 : input.speaking ? 0.55 + 0.45 * input.energy : 0.5;
+    const above = this.aboveSlot(this.state);
+    const shareTarget = !above ? 0 : !talking ? 0.9 : this.relaxed ? 0.62 : input.speaking ? 0.55 + 0.45 * input.energy : 0.5;
     const attack = this.relaxed ? 2.5 : 4;
     this.talkShare += (shareTarget - this.talkShare) * (1 - Math.exp(-dt * (shareTarget > this.talkShare ? attack : 1.5)));
     // Talk clips drive the upper body only (TASK-3254): hips and legs stay on
@@ -1006,10 +1037,10 @@ export class CreatureMotion {
     let talkWeight = 0;
     if (this.talkShare > 0.001 || this.talkLayer.actions.length) {
       const s = Math.min(this.talkShare, 0.9);
-      talkWeight = this.tickLayer(this.talkLayer, talking ? "talking" : null, dt, s / (1 - s));
+      talkWeight = this.tickLayer(this.talkLayer, above, dt, s / (1 - s));
     }
     this.upperBase = 1 + talkWeight;
-    this.tickLayer(this.idleLayer, this.state === "talking" ? "idle" : this.state, dt, 1);
+    this.tickLayer(this.idleLayer, above ? "idle" : this.state, dt, 1);
 
     // ── Gestures from the reply ─────────────────────────────────────────
     // Same clock as the subtitles: time the voice is on, pauses between words included.
@@ -1073,7 +1104,16 @@ export class CreatureMotion {
     // the thighs and clear the body, and before the head mix-ins, which it
     // would otherwise erase.
     // A held shared idle (TASK-3642) keeps the pack faded out so that clip shows.
+    const keepHead = !this.relaxed && !asPosed && !!this.privateIdlesValue;
+    if (keepHead) {
+      this.noteHead();
+      for (const [node, own] of this.armPose) own.copy(node.quaternion);
+    }
     this.privateIdlesValue?.update(dt, this.state === "idle" && !input.speaking && !this.gesture && !this.fading.length && !this.heldBase);
+    if (keepHead) {
+      for (const [node, own] of this.armPose) node.quaternion.copy(own);
+      this.measureHeadTurn();
+    }
     // Eased in and out with the pack's fade, and off while talking: an
     // on/off switch here snapped the torso every time speech faded the
     // pack (the talking spasm, TASK-3651).
@@ -1083,6 +1123,7 @@ export class CreatureMotion {
       if (k > 0.001) this.uprightPackTorso(k);
     }
     const reach = this.privateIdlesValue?.playing && !asPosed ? this.notePackReach(dt) : null;
+    this.hipRest.note(this.hipWidth, dt, reach !== null);
 
     const b = this.bones;
     // TASK-3662: an edited clip plays as posed: no body corrections over it.
@@ -1120,7 +1161,12 @@ export class CreatureMotion {
       if (reach) this.restorePackReach();
       if (this.fidget) this.tickFidget(now, input.speaking);
       // After the fidget: its fold behind the hips must still clear them (Idle 27→28).
-      if (this.relaxed && this.silhouette?.measured) this.clearRestingHands(this.silhouette, dt);
+      if (this.relaxed && this.silhouette?.measured) {
+        this.clearRestingHands(this.silhouette, dt);
+        this.hipRest.apply(this.silhouette, this.hipWidth);
+      }
+      this.hanging?.update();
+      this.handRoom?.update(dt);
     }
 
     // Head and gaze mix-ins (look away, glances, a tilt, a small nod), chosen
@@ -1140,6 +1186,8 @@ export class CreatureMotion {
     // Keep the face toward the camera: cap how far neck and head turn sideways.
     capYaw(b.neck, MAX_NECK_YAW);
     capYaw(b.head, MAX_HEAD_YAW);
+    // After the caps, which are about the head's own turn, not the body's under it.
+    if (keepHead) (b.neck ?? b.head)?.quaternion.premultiply(this.headTurn);
 
     this.tickBlink(now);
     this.tickGaze(now, input.camera, dt);
@@ -1148,6 +1196,47 @@ export class CreatureMotion {
   }
 
   // ── internals ──────────────────────────────────────────────────────────
+
+  /**
+   * A creature's look-away and look-back (TASK-3930) come from its own head
+   * motion plus the head mix-ins, and matter more than any idle. So a pack
+   * idle moves only the body: the head keeps the direction it would have had
+   * without the pack, whatever the torso under it does or crossfades to.
+   */
+  private readonly headTurn = new THREE.Quaternion();
+  private readonly headPose = { neck: new THREE.Quaternion(), head: new THREE.Quaternion() };
+
+  /**
+   * Its arms and hands also stay its own (TASK-3942): the pack is made for
+   * human bodies, and on a creature it holds the arms out with the hands flat.
+   * Kept relative to the torso, so they hang at the sides and move with it,
+   * the same before, during and after speech. Every joint from the shoulder down.
+   */
+  private readonly armPose: [THREE.Object3D, THREE.Quaternion][] = [];
+
+  /** Swings those arms clear of a leg that leans or steps under the hand (TASK-3942). Null on human bodies. */
+  private readonly handRoom: HandClearance | null = null;
+  /** Turns a hanging hand's palm to the thigh and relaxes its fingers. Null on human bodies. */
+  private readonly hanging: HangingHands | null = null;
+
+  /** Before the pack writes: the head's own pose and the torso it sits on. */
+  private noteHead(): void {
+    const { neck, head } = this.bones;
+    if (neck) this.headPose.neck.copy(neck.quaternion);
+    if (head) this.headPose.head.copy(head.quaternion);
+    (neck ?? head)?.parent?.getWorldQuaternion(this.headTurn);
+  }
+
+  /** After it: put the head's own pose back, and find the turn that undoes what the torso added. */
+  private measureHeadTurn(): void {
+    const { neck, head } = this.bones;
+    neck?.quaternion.copy(this.headPose.neck);
+    head?.quaternion.copy(this.headPose.head);
+    const torso = (neck ?? head)?.parent;
+    // T⁻¹ · T₀: premultiplied onto the neck, it stands in for the old torso T₀.
+    if (torso) this.headTurn.premultiply(torso.getWorldQuaternion(_hQ).invert());
+    else this.headTurn.identity();
+  }
 
   private startBase(layer: Layer, slot: ClipSlot, instant = false): void {
     const clips = layer === this.talkLayer ? this.talkClips : this.base;
@@ -1616,6 +1705,8 @@ export class CreatureMotion {
     }
   }
 
+  /** Sets a hand the pack holds on the hip onto this body's own hip. */
+  private readonly hipRest: HipRest;
   private readonly handClearance = { left: 0, right: 0 };
   private readonly handHeight = { left: 0, right: 0 };
 
@@ -1644,13 +1735,7 @@ export class CreatureMotion {
       const raised = THREE.MathUtils.smoothstep(this.packRaised[s], 0, 0.3) * (1 - THREE.MathUtils.smoothstep(rise, 2, 4)) * (1 - THREE.MathUtils.smoothstep(height, 1.8, 2.4));
       const hanging = 1 - THREE.MathUtils.smoothstep(height, 0.7, 1.25);
       const rest = Math.max(hanging, raised);
-      // A hand the pack sets on the hip (Idle 33) touches it on purpose: clear
-      // it to just outside the outline, not the full resting gap, so it lands
-      // on the hip instead of floating off it.
-      // Fingers count only while the hand travels (the belt crossing); once it
-      // settles, fingers curled around the hip are the touch itself.
       const onHip = raised > hanging;
-      const settled = onHip && this.packRaised[s] > 0.8 && Math.abs(rise) < 0.5;
       let angle = 0;
       if (rest > 0) {
         const shoulder = arm.getWorldPosition(_v).applyMatrix4(_hInv);
@@ -1662,7 +1747,7 @@ export class CreatureMotion {
           const edge = sil.at(s, p.y, 1, 2, p.z);
           const drop = shoulder.y - p.y;
           if (edge < 0 || drop < width) continue;
-          const gap = settled ? (part === "Hand" ? 0 : -FINGER_WRAP) : onHip ? 0.06 : part === "Hand" ? 0.12 : 0.09;
+          const gap = onHip ? 0.06 : part === "Hand" ? 0.12 : 0.09;
           const shortfall = (edge + gap) * width - out * (p.x - leg.x);
           angle = Math.max(angle, Math.atan2(shortfall, drop));
         }
@@ -1673,7 +1758,8 @@ export class CreatureMotion {
       const prev = this.handClearance[s];
       const turn = Math.min(CLEAR_MAX, prev + CLEAR_RATE * dt, Math.max(angle, prev * Math.exp(-dt * HANG.rate)));
       this.handClearance[s] = turn;
-      this.rollJoint(arm, out * turn * rest);
+      // A hand settling on the hip (HipRest) touches it on purpose.
+      this.rollJoint(arm, out * turn * rest * (1 - this.hipRest.weight[s]));
     }
   }
 

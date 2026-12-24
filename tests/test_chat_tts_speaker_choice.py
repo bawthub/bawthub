@@ -351,27 +351,22 @@ def test_playback_report_is_a_claim_frame(caplog: pytest.LogCaptureFixture) -> N
 # TASK-3504: desktop avatar window follows the bot the user is using.
 
 
-def _follow_setup():
-    driver._LISTENERS.clear()
-    got: list[str] = []
-    stage = driver._Listener(object(), "s", stage=True, bot_id="al", follow=got.append)
-    page = driver._Listener(object(), "p", bot_id="nyx")
-    driver._add_listener("u", "al", stage)
-    driver._add_listener("u", "nyx", page)
-    return page, got
+def _follow_setup(monkeypatch: pytest.MonkeyPatch):
+    got: list[tuple[str, str]] = []
+    monkeypatch.setattr(driver.call_windows, "follow", lambda *who: got.append(who))
+    return driver._Listener(object(), "p", bot_id="nyx"), got
 
 
-def test_fresh_input_moves_window():
-    page, got = _follow_setup()
+def test_fresh_input_moves_window(monkeypatch: pytest.MonkeyPatch):
+    page, got = _follow_setup(monkeypatch)
     driver._follow_page("u", page, {"type": "active", "ago_ms": 200})
     driver._follow_page("u", page, {"type": "sent", "message_id": "m"})
-    assert got == ["nyx", "nyx"]
+    assert got == [("u", "nyx"), ("u", "nyx")]
 
 
-def test_stale_input_and_other_users_ignored():
-    page, got = _follow_setup()
+def test_stale_and_automated_input_ignored(monkeypatch: pytest.MonkeyPatch):
+    page, got = _follow_setup(monkeypatch)
     driver._follow_page("u", page, {"type": "active", "ago_ms": 600_000})
-    driver._follow_page("other", page, {"type": "sent", "message_id": "m"})
     page.automated = True
     driver._follow_page("u", page, {"type": "sent", "message_id": "m"})
     assert got == []

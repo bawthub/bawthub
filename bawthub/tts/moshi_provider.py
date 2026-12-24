@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import collections
+import math
 import re
 import urllib.parse
 from logging import getLogger
@@ -135,6 +136,9 @@ _NEXT_SESSION_WAIT_S = 20.0
 _READY_TIMEOUT_S = 5.0
 _CLOSE_TIMEOUT_S = 2.0
 _NEXT_SESSION_RETRY_S = 0.1
+# Moshi's decoder starts every session with a jump to about 0.01, heard as a
+# click. The first word comes well after this, so easing in loses no speech.
+_SESSION_FADE_SAMPLES = SAMPLE_RATE // 50  # 20 ms
 
 
 def session_break(tail: str, used: int, text: str) -> int | None:
@@ -250,6 +254,11 @@ class MoshiTTSProvider(BaseTTSProvider):
         self._send_lock = asyncio.Lock()
         # Audio time at which the session now being received started.
         self._session_start_s = 0.0
+        # How much of it was eased in, and the level to ease in from: where
+        # the session before it stopped.
+        self._faded_samples = 0
+        self._fade_from = 0.0
+        self._last_sample = 0.0
 
         self.shutdown_lock = asyncio.Lock()
         self.shutdown_complete = asyncio.Event()
@@ -710,6 +719,8 @@ class MoshiTTSProvider(BaseTTSProvider):
                 return
             self.websocket = websocket
             self._session_start_s = self.received_samples / SAMPLE_RATE
+            self._faded_samples = 0
+            self._fade_from = self._last_sample
             for payload in self._next_sessions.popleft():
                 await websocket.send(payload)
 
@@ -881,10 +892,11 @@ class MoshiTTSProvider(BaseTTSProvider):
                         continue
 
                     # Audio is delayed by a couple of seconds, so the text
-                    # timestamps are "from the future". We re-emit them at the
-                    # real wall-time they should appear at, gated by the
-                    # RealtimeQueue.
-                    output_queue.put(message, message.start_s)
+                    # timestamps are "from the future". Release each word with
+                    # its own audio, equally far ahead of real time, so a
+                    # network stall can't part them (TASK-3870); the page
+                    # shows it when that audio plays.
+                    output_queue.put(message, message.start_s - AUDIO_BUFFER_SEC)
 
                 elif isinstance(message, _MoshiWireError):
                     logger.error("Moshi TTS error frame: %s", message.message)
@@ -923,6 +935,7 @@ class MoshiTTSProvider(BaseTTSProvider):
         time (paced) or return it to be yielded now."""
         if not pcm:
             return None
+        pcm = self._ease_in(pcm)
         message = _MoshiWireAudio(type="Audio", pcm=pcm)
         if self.paced:
             queue.start_if_not_started()
@@ -934,6 +947,21 @@ class MoshiTTSProvider(BaseTTSProvider):
                 ora.BawtHubResponseAudioDeltaReady(number_of_samples=len(pcm)),
             )
         return None if self.paced else message
+
+    def _ease_in(self, pcm: list[float]) -> list[float]:
+        """Start a session without a click, from where the last one stopped."""
+        done = self._faded_samples
+        if done < _SESSION_FADE_SAMPLES:
+            pcm = list(pcm)
+            count = min(len(pcm), _SESSION_FADE_SAMPLES - done)
+            for i in range(count):
+                gain = 0.5 - 0.5 * math.cos(
+                    math.pi * (done + i) / _SESSION_FADE_SAMPLES
+                )
+                pcm[i] = pcm[i] * gain + self._fade_from * (1.0 - gain)
+            self._faded_samples += count
+        self._last_sample = pcm[-1]
+        return pcm
 
     async def _finish_stretch(
         self, queue: RealtimeQueue[_MoshiWireMessage]

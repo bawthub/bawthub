@@ -72,6 +72,8 @@ export function parseFeedRelease(raw: unknown): FeedRelease | null {
 }
 
 export type UpdateStatus =
+  /** The feed was never asked. */
+  | "not_checked"
   /** The feed couldn't be read. */
   | "unavailable"
   /** The feed has no eligible release for this channel. */
@@ -83,31 +85,45 @@ export type UpdateStatus =
 
 export type UpdateSelection = { status: UpdateStatus; latest: FeedRelease | null };
 
-/**
- * The newest eligible release for the channel, compared to the installed
- * version. `releases === null` means the feed couldn't be read. An unknown
- * installed version may show the candidate but is never "up to date".
- */
-export function selectUpdate(
-  releases: unknown[] | null, installed: string | null, channel: UpdateChannel,
-): UpdateSelection {
-  if (releases === null) return { status: "unavailable", latest: null };
-  let latest: FeedRelease | null = null;
-  let latestRank: number[] | null = null;
+/** The newest eligible release each channel offers. */
+export type NewestReleases = Record<UpdateChannel, FeedRelease | null>;
+
+export function newestPerChannel(releases: unknown[]): NewestReleases {
+  const newest: NewestReleases = { stable: null, preview: null };
+  const newer = (a: FeedRelease, b: FeedRelease | null) =>
+    !b || compareRanks(versionRank(a.version)!, versionRank(b.version)!) > 0;
   for (const raw of releases) {
     const release = parseFeedRelease(raw);
     if (!release) continue;
-    if (channel === "stable" && release.channel !== "stable") continue;
-    const rank = versionRank(release.version)!;
-    if (!latestRank || compareRanks(rank, latestRank) > 0) {
-      latest = release;
-      latestRank = rank;
-    }
+    if (release.channel === "stable" && newer(release, newest.stable)) newest.stable = release;
+    // The preview channel takes both.
+    if (newer(release, newest.preview)) newest.preview = release;
   }
+  return newest;
+}
+
+/**
+ * The channel's newest release compared to the installed version. `newest ===
+ * null` means the feed couldn't be read. An unknown installed version may show
+ * the candidate but is never "up to date".
+ */
+export function compareUpdate(
+  newest: NewestReleases | null, installed: string | null, channel: UpdateChannel,
+): UpdateSelection {
+  if (newest === null) return { status: "unavailable", latest: null };
+  const latest = newest[channel];
+  const latestRank = latest ? versionRank(latest.version) : null;
   if (!latest || !latestRank) return { status: "no_eligible_release", latest: null };
   const installedRank = installed ? versionRank(installed.replace(/^v/, "")) : null;
   if (!installedRank) return { status: "installed_unknown", latest };
   return { status: compareRanks(latestRank, installedRank) > 0 ? "update_available" : "up_to_date", latest };
+}
+
+/** `newestPerChannel` and `compareUpdate` in one step. */
+export function selectUpdate(
+  releases: unknown[] | null, installed: string | null, channel: UpdateChannel,
+): UpdateSelection {
+  return compareUpdate(releases && newestPerChannel(releases), installed, channel);
 }
 
 /**

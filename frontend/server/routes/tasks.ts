@@ -56,7 +56,7 @@ import { buildDispatchPrompt, dispatchTaskToLlmBawt } from "../lib/taskDispatchS
 import { isAmbiguousCompletionStatus, recordCronAdmissionIntent, recordQueuedTaskDispatch, reconcileTaskDispatchDelivery, recordTaskDispatchChatFallback, submitTaskDispatchDelivery, taskDispatchAdmissionCurrent } from "../lib/taskDispatchDelivery";
 import { resolveTaskDispatchSession } from "../lib/taskDispatchSession";
 import { TaskConversationStoreError, upsertTaskAssociation } from "../lib/taskConversationStore";
-import { boardQueryOf, buildBoardView } from "../lib/taskBoardView";
+import { boardQueryOf, buildBoardView, buildFinishedView, finishedCursorOf } from "../lib/taskBoardView";
 // resolveLlmUrl is used only by the cron auto-dispatch and planner blocks
 // below — the explicit dispatch handler delegates that resolution to
 // `dispatchTaskToLlmBawt`. Keep the import for clarity.
@@ -450,12 +450,19 @@ taskRoutes.get("/api/tasks/grid/search", async (c) => {
 
 // TASK-1460: the board as bots read it. The same query params as the board
 // page's URL (view, updated, q, project, bot, priority), plus limit (rows per
-// lane) and rows (all|active, TASK-1555), laid out by the page's own lane
+// lane) and rows (all|active|finished, TASK-1555), laid out by the page's own lane
 // rules (lib/taskBoard) with every column shown: hidden columns are a browser
 // preference.
 taskRoutes.get("/api/tasks/board", async (c) => {
   const parsed = boardQueryOf((key) => c.req.query(key));
   if ("error" in parsed) return c.json({ error: parsed.error }, 400);
+  if (parsed.rows === "finished") {
+    // TASK-3929: everything finished in the window, grouped by bot, paged by cursor.
+    const cursor = finishedCursorOf(c.req.query("cursor"));
+    if (cursor && "error" in cursor) return c.json(cursor, 400);
+    const finished = buildFinishedView(await taskStore.listGridTasks(false), parsed.scope, Date.now(), parsed.limit, cursor);
+    return "error" in finished ? c.json(finished, 409) : c.json(finished);
+  }
   const tasks = await taskStore.listGridTasks(false);
   return c.json(buildBoardView(tasks, parsed.scope, Date.now(), parsed.limit, parsed.rows));
 });

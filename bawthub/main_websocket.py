@@ -1533,13 +1533,21 @@ async def receive_loop(
                         )
                     )
         elif isinstance(message, ora.BawtHubTextPrompt):
-            await handler.receive_text_prompt(message.text)
+            await handler.receive_text_prompt(message.text, message.attachments)
+
+        elif isinstance(message, ora.BawtHubAttachment):
+            handler.attachments.update(message)
+            # A private bot's attachment is never written anywhere.
+            message_to_record = message.model_copy(update={"part": None})
 
         elif isinstance(message, ora.BawtHubForceResponse):
             await handler.force_response()
 
         elif isinstance(message, ora.BawtHubCancelPending):
             await handler.cancel_pending()
+
+        elif isinstance(message, ora.BawtHubStartOver):
+            await handler.start_over()
 
         elif isinstance(message, ora.BawtHubInterrupt):
             await handler.stop_talking()
@@ -1578,6 +1586,8 @@ async def emit_loop(
     emit_debug_logger = EmitDebugLogger()
 
     opus_writer = sphn.OpusStreamWriter(SAMPLE_RATE)
+    # TASK-3870: reply audio sent so far; places each word on that stream.
+    audio_sent_s = 0.0
 
     while True:
         if (
@@ -1605,9 +1615,17 @@ async def emit_loop(
                 break
             elif isinstance(emitted_by_handler, ora.ServerEvent):
                 to_emit = emitted_by_handler
+                if (
+                    isinstance(to_emit, ora.ResponseTextDelta)
+                    and to_emit.at is not None
+                ):
+                    to_emit = to_emit.model_copy(
+                        update={"at": max(0.0, audio_sent_s + to_emit.at)}
+                    )
             else:
                 _sr, audio = emitted_by_handler
                 audio = audio_to_float32(audio)
+                audio_sent_s += audio.shape[-1] / SAMPLE_RATE
                 opus_bytes = await asyncio.to_thread(opus_writer.append_pcm, audio)
                 # Due to buffering/chunking, Opus doesn't necessarily output something on every PCM added
                 if opus_bytes:

@@ -13,11 +13,11 @@
  * try/catch — mutations applied before a mid-flight throw are kept.
  */
 import { useChatStore, type Message } from "../useChatStore";
-import { fetchTurnLogsWithFallback } from "../turnLogs";
-import { mapTurnLogsToMessages, type TurnLogRecord } from "./turnLogMessages";
+import { fetchTurnLogs, type TurnLogRecord } from "../turnLogs";
+import { mapTurnLogsToMessages } from "./turnLogMessages";
 import { HISTORY_INITIAL_MAX_MESSAGES, TURN_LOG_FALLBACK_LIMIT } from "./constants";
 import { messageTimestampToEpochSeconds } from "../chatTimestamps";
-import { isStoppedTurn } from "../turns/turnFallbackCommit";
+import { isStoppedTurn } from "../turns/settleTurn";
 import { addStoppedThoughtRows, type FetchTurnReasoning } from "./stoppedThoughtRows";
 import { missingTurnLogs } from "./missingTurnLogs";
 
@@ -61,24 +61,17 @@ export async function backfillFromTurnLogs(
       turnLogParams.set("user_id", selectedUser);
     }
 
-    let turnLogsResponse = await fetchTurnLogsWithFallback(turnLogParams);
-    if ((!turnLogsResponse || !turnLogsResponse.ok) && selectedUser) {
+    let turns = await fetchTurnLogs(turnLogParams);
+    if (!turns && selectedUser) {
       const fallbackTurnLogParams = new URLSearchParams({
         bot_id: selectedBot,
         limit: String(TURN_LOG_FALLBACK_LIMIT),
       });
-      const fallbackTurnLogsResponse = await fetchTurnLogsWithFallback(fallbackTurnLogParams);
-      if (fallbackTurnLogsResponse?.ok) {
-        turnLogsResponse = fallbackTurnLogsResponse;
-        usedUserFilter = false;
-      }
+      turns = await fetchTurnLogs(fallbackTurnLogParams);
+      if (turns) usedUserFilter = false;
     }
 
-    if (turnLogsResponse?.ok) {
-      const turnLogsData = (await turnLogsResponse.json()) as {
-        turns?: TurnLogRecord[];
-      };
-      const turns = turnLogsData.turns || [];
+    if (turns) {
       const turnLogMessages = synthesizeMissingMessages
         ? await mapTurnLogsToMessages(
           missingTurnLogs(turns, mappedMessages, useChatStore.getState().getBotState(selectedBot).messages),
@@ -206,9 +199,8 @@ export async function backfillFromTurnLogs(
         // seconds into a live turn, when the optimistic user message
         // exists ONLY in the store because the /v1/history fetch races
         // the server-side persist of the user row.  Without it, this
-        // block synthesized a `turn-<id>-user` duplicate whose
-        // non-local id then won fingerprint dedupe over the optimistic
-        // `local-user-*` row — orphaning the live stream's
+        // block synthesized a `turn-<id>-user` duplicate
+        // beside the optimistic row — orphaning the live stream's
         // InFlightBubble pairing (the streaming bubble vanished a
         // couple seconds into every agent turn) and mis-sorting the
         // final assistant commit ABOVE its own user message, leaving

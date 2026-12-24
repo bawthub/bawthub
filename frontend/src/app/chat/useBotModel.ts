@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { fetchLatestTurnModel } from "./turnLogs";
 
 /**
  * Resolve the model a bot is currently running, for display in the usage
@@ -19,20 +20,8 @@ export function useBotModel(botId: string | null): string | null {
     let cancelled = false;
     const t = setTimeout(async () => {
       setModel(null);
-      try {
-        const res = await fetch(
-          `/api/chat/turn-logs?bot_id=${encodeURIComponent(botId)}&limit=1`,
-          { cache: "no-store" },
-        );
-        if (!res.ok) return;
-        const json = (await res.json()) as {
-          turns?: Array<{ model?: string | null }>;
-        };
-        const m = json.turns?.[0]?.model ?? null;
-        if (!cancelled) setModel(m);
-      } catch {
-        /* non-fatal — header just falls back to no model */
-      }
+      const latest = await fetchLatestTurnModel(botId);
+      if (!cancelled) setModel(latest);
     }, 0);
     return () => {
       cancelled = true;

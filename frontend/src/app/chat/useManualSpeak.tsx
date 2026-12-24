@@ -50,13 +50,20 @@ import { botVoice } from "./voice/botVoice";
 import { useVoicePlaybackStore } from "./voice/voicePlaybackStore";
 import { interruptAvatarSpeech } from "../avatar/live/liveAvatarSink";
 import { reportSpeechPlaying } from "../nativeShell/speechActivity";
-import { cutLiveCapture, endBubbleSpeech, pauseResponseAudio, startBubbleSpeech } from "./responseAudio/responseAudioStore";
+import { cutLiveCapture, endBubbleSpeech, pauseResponseAudio, callActive, startBubbleSpeech } from "./responseAudio/responseAudioStore";
 
 // Poll interval to detect the worklet has drained after the server's `done`, so
 // the speaking icon clears only once audio is actually finished (mirrors the
 // live hook's hangover so it doesn't flicker off then on across the tail).
 const DRAIN_POLL_MS = 150;
 const DRAIN_EMPTY_SECONDS = 0.06;
+
+/** During a call nothing is read aloud over it: says so and returns true. */
+export function readRefusedForCall(): boolean {
+  if (!callActive) return false;
+  notify.info("Read aloud is paused during a call.", { dedupeKey: "read-during-call" });
+  return true;
+}
 
 export interface ManualSpeak {
   /** Play (or, if already active for this id, stop) a message's text aloud. */
@@ -235,6 +242,9 @@ function useManualSpeak(selectedBot: string): ManualSpeak {
         return;
       }
       if (!effectiveVoiceId || !backendServerUrl) return;
+      // TASK-3892: before anything is flushed, or the tap cuts the bot off, and
+      // the read then talks over the call and into its mic.
+      if (readRefusedForCall()) return;
 
       // Supersede any in-flight manual read (flush the shared worklet so the
       // prior tail can't bleed into this one), then start fresh.

@@ -1,6 +1,7 @@
 import type { OpsJob } from "../(app)/(dashboard)/tools/approvals/_lib/types";
 import { notify } from "../notifications/notify";
 import { operationSucceeded, operationTerminal } from "./liveOpsJobs";
+import { backUpMessage, isRestartOperation, restartTarget, type RestartTarget } from "./restartNames";
 
 /**
  * TASK-3250: a service restart the ops job announced itself.
@@ -14,32 +15,13 @@ import { operationSucceeded, operationTerminal } from "./liveOpsJobs";
  * app:resync reload after reconnect brings the finished row and clears it.
  */
 
-export type AnnouncedRestart = { jobId: string; service: string; actor: string; card: string | null };
+export type AnnouncedRestart = { jobId: string; service: RestartTarget; actor: string; card: string | null };
 
 /** Past the approval/slot queue: the worker is about to restart or is restarting. */
 const RESTARTING_STATES = new Set(["dispatching", "accepted", "running"]);
 const TASK_REF = /^TASK-\d+$/i;
 
 let current: AnnouncedRestart | null = null;
-
-/** "app", "claude code bridge", "frontend": the service a restart op targets. */
-export function restartService(operation: string): string | null {
-  const action = operation.split(".").pop() ?? operation;
-  const match = /^restart-(.+)$/.exec(action);
-  if (match) return match[1].replaceAll("-", " ");
-  return action === "restart" ? "service" : null;
-}
-
-/** The restarted service named by the job's args when a generic op
- * ("aux", "service", "house") takes one: "crawl4ai", "house h2". */
-export function restartTarget(job: OpsJob): string {
-  const kind = restartService(job.operation) ?? "service";
-  for (const key of ["service", "container", "bridge", "house", "target"]) {
-    const value = job.args?.[key];
-    if (typeof value === "string" && value) return kind === "house" ? `house ${value}` : value;
-  }
-  return kind;
-}
 
 /** The card a job serves: the submitting turn's card, else a card named in its args. */
 export function cardOf(job: OpsJob): string | null {
@@ -53,7 +35,7 @@ export function cardOf(job: OpsJob): string | null {
 }
 
 export function isAnnouncedRestartJob(job: OpsJob): boolean {
-  return !job.release && !operationTerminal(job) && RESTARTING_STATES.has(job.state) && restartService(job.operation) !== null;
+  return !job.release && !operationTerminal(job) && RESTARTING_STATES.has(job.state) && isRestartOperation(job.operation);
 }
 
 export function announcedRestartOf(jobs: readonly OpsJob[]): AnnouncedRestart | null {
@@ -92,7 +74,7 @@ export function updateAnnouncedRestart(jobs: readonly OpsJob[]): void {
     if (row && isAnnouncedRestartJob(row)) continue;
     announced.delete(jobId);
     if (row && operationTerminal(row) && operationSucceeded(row)) {
-      notify.success(`${restart.service} is back up.`, { title: "Server back up", dedupeKey: `server-restart:${jobId}` });
+      notify.success(backUpMessage(restart.service), { title: "Restart finished", dedupeKey: `server-restart:${jobId}` });
     }
   }
   const next = announcedRestartOf(jobs);

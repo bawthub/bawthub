@@ -12,9 +12,12 @@
  * TASK-1555: `rows=active` keeps every lane and its counts but sends cards
  * only for the active lanes (open columns, not drawers): a bot asking
  * "what's going on" doesn't pay for the backlog, Done and Archived cards.
+ *
+ * TASK-3929: `rows=finished` is the opposite read, for "what got done today":
+ * only the cards the Done column and its Archived drawer show, grouped by bot.
  */
 
-import { archiveAllTargets, boardLayout, boardScopeOf, isClosedLane, updatedWindow, type BoardRow, type BoardScope, type LaneSlice, type UpdatedWindow } from "@/lib/taskBoard";
+import { ARCHIVED_LANE, archiveAllTargets, boardLayout, boardScopeOf, isClosedLane, updatedWindow, type BoardRow, type BoardScope, type LaneSlice, type UpdatedWindow } from "@/lib/taskBoard";
 import type { TaskPriority, TaskStatus } from "@/lib/taskStatuses";
 import { statusSinceOf } from "./taskGridRows";
 
@@ -79,7 +82,8 @@ export interface BoardLaneView {
 
 /** Which lanes carry cards: every lane, or only the active ones. */
 export type BoardRowsScope = "all" | "active";
-const BOARD_ROWS_SCOPES: readonly BoardRowsScope[] = ["all", "active"];
+/** `finished` has its own reply shape (buildFinishedView). */
+const BOARD_ROWS_SCOPES: readonly (BoardRowsScope | "finished")[] = ["all", "active", "finished"];
 
 export interface TaskBoardReply {
   view: BoardScope["view"];
@@ -93,6 +97,43 @@ export interface TaskBoardReply {
   /** When the board was laid out: the time filter's reference point. */
   now: string;
   lanes: BoardLaneView[];
+}
+
+/** One finished card: its bot is the lane it sits in. */
+export interface FinishedTaskRow {
+  shortId: string;
+  title: string;
+  /** Only when it did not complete (FAILED). */
+  status?: TaskStatus;
+  /** When it entered its finished status; later edits don't move it. */
+  finishedAt: string;
+  /** No status change is recorded for it, so finishedAt is its last update. */
+  approximate?: true;
+}
+
+export interface FinishedLaneView {
+  /** The bot's slug, "unassigned" for none. */
+  id: string;
+  label: string;
+  windowed: true;
+  active: false;
+  /** The bot's finished cards in the window, on every page together. */
+  shown: number;
+  rows: FinishedTaskRow[];
+}
+
+/** `rows=finished`: every card finished in the window, one lane per bot, newest first in each. */
+export interface FinishedBoardReply extends Omit<TaskBoardReply, "rows" | "lane" | "lanes"> {
+  rows: "finished";
+  /** Finished cards in the window, on every page together. */
+  total: number;
+  /** How many of `total` are archived; the rest are the Done column's count. */
+  archived: number;
+  /** Cards in this reply. */
+  returned: number;
+  /** Present when more cards follow: pass it as `cursor`. */
+  next?: string;
+  lanes: FinishedLaneView[];
 }
 
 type SourceRow = BoardRow & { source: BoardSourceTask };
@@ -194,16 +235,93 @@ export function buildBoardView(
   };
 }
 
+const UNASSIGNED = "unassigned";
+const botOf = (row: SourceRow) => row.agentBotId || UNASSIGNED;
+const finishedAtOf = (row: SourceRow) => row.statusSince ?? row.updatedAt;
+
+/** A page's place: the clock the first page used and the last card it returned. */
+export interface FinishedCursor {
+  nowMs: number;
+  after: string;
+}
+
+/**
+ * Every card finished in the window (24 hours unless `updated` says
+ * otherwise), by the kanban Done column's own rules plus its Archived drawer,
+ * so archiving a card doesn't drop it from the day. Later pages reuse the
+ * first page's clock, so the window doesn't slide between them.
+ */
+export function buildFinishedView(
+  tasks: readonly BoardSourceTask[],
+  requested: BoardScope,
+  nowMs: number,
+  limit: number | null = null,
+  cursor: FinishedCursor | null = null,
+): FinishedBoardReply | { error: string } {
+  const now = cursor?.nowMs ?? nowMs;
+  const scope: BoardScope = {
+    ...requested, view: "kanban", lane: undefined,
+    updated: requested.updated === "default" ? "24h" : requested.updated,
+  };
+  const { slices } = boardLayout(tasks.map(sourceRow), scope, now);
+  const archived = slices.get(ARCHIVED_LANE.id)?.items ?? [];
+  const finished = [...(slices.get("done")?.items ?? []), ...archived]
+    .filter((row) => Date.parse(finishedAtOf(row)) <= now)
+    .sort((a, b) => botOf(a).localeCompare(botOf(b))
+      || Date.parse(finishedAtOf(b)) - Date.parse(finishedAtOf(a))
+      || a.id.localeCompare(b.id));
+  const start = cursor ? finished.findIndex((row) => row.shortId === cursor.after) + 1 : 0;
+  if (cursor && start === 0) {
+    return { error: `${cursor.after} is no longer a finished card in this list; start again without cursor` };
+  }
+  const end = limit === null ? finished.length : Math.min(start + limit, finished.length);
+  const page = finished.slice(start, end);
+  const lanes = [...new Set(page.map(botOf))].map((bot): FinishedLaneView => ({
+    id: bot,
+    label: bot === UNASSIGNED ? "Unassigned" : bot,
+    windowed: true,
+    active: false,
+    shown: finished.filter((row) => botOf(row) === bot).length,
+    rows: page.filter((row) => botOf(row) === bot).map((row) => ({
+      shortId: row.shortId,
+      title: row.title,
+      ...(row.status !== "COMPLETED" && { status: row.status }),
+      finishedAt: finishedAtOf(row),
+      ...(!row.statusSince && { approximate: true as const }),
+    })),
+  }));
+  return {
+    view: scope.view,
+    updated: updatedWindow(scope.updated).id,
+    q: scope.query,
+    filters: scope.filters,
+    rows: "finished",
+    now: new Date(now).toISOString(),
+    total: finished.length,
+    archived: finished.filter((row) => row.archivedAt).length,
+    returned: page.length,
+    ...(end < finished.length && { next: `${now}:${page[page.length - 1].shortId}` }),
+    lanes,
+  };
+}
+
+/** `cursor` as a reply's `next` wrote it; null when absent. */
+export function finishedCursorOf(raw: string | undefined): FinishedCursor | null | { error: string } {
+  if (raw === undefined || raw === "") return null;
+  const match = /^(\d{1,15}):(TASK-\d+)$/.exec(raw);
+  return match ? { nowMs: Number(match[1]), after: match[2] } : { error: "cursor must be the next value of a rows=finished reply" };
+}
+
 /**
  * The board scope (the board page's URL params: view, updated, q, project,
  * bot, priority), the per-lane row limit and the rows scope from a query
  * string. A limit that is not a positive safe integer is an error; none means
- * every row. `rows` is "all" (the default) or "active"; anything else is an
+ * every row. `rows` is "all" (the default), "active" or "finished"; anything else is an
  * error, never a silent full board.
  */
 export function boardQueryOf(
   get: (key: string) => string | undefined,
-): { scope: BoardScope; limit: number | null; rows: BoardRowsScope } | { error: string } {
+): { scope: BoardScope; limit: number | null; rows: BoardRowsScope | "finished" } | { error: string } {
   const rawRows = get("rows");
   // An empty `rows=` is a value, not an absent param: it gets the error too.
   const rows = rawRows === undefined ? "all" : BOARD_ROWS_SCOPES.find((r) => r === rawRows);

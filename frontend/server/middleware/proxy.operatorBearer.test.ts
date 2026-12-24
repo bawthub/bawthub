@@ -12,6 +12,7 @@ const TOKEN = "s".repeat(40);
 const MUTATIONS = [
   ["DELETE", "/v1/history", "own"],
   ["DELETE", "/v1/history/m1", "own"],
+  ["POST", "/v1/history/m1/keep-full", "own"],
   ["POST", "/v1/memory/forget", "own"],
   ["POST", "/v1/memory/restore", "own"],
   ["POST", "/v1/history/summarize", "admin"],
@@ -34,6 +35,9 @@ const OPENAPI = {
       patch: { parameters: [{ name: "policy_id", in: "path", required: true }], requestBody: json({ $ref: "#/components/schemas/Open" }) },
     },
     "/v1/ops/operations": { get: {} },
+    "/v1/internal/bot-secrets/{short_name}/reveal": {
+      post: { parameters: [{ name: "short_name", in: "path", required: true }, { name: "user_id", in: "query", required: true }] },
+    },
     "/v1/integrations/{integration_id}/credentials": {
       put: { parameters: [{ name: "integration_id", in: "path", required: true }], requestBody: json({ $ref: "#/components/schemas/Open" }) },
     },
@@ -232,4 +236,17 @@ test("an encoded path can't slip an operator write past the check", async (t) =>
   assert.equal(response.status, 403);
   assert.equal((await response.json() as { code: string }).code, "operator_required");
   assert.equal(calls.length, 0);
+});
+
+test("a secret reveal names the signed-in admin and is refused to everyone else", async (t) => {
+  withToken(t);
+  const calls = mockBackend(t);
+  const url = `${origin}/api/chat/proxy/v1/internal/bot-secrets/api-key/reveal`;
+  for (const identity of ["person", "bot", "cron", "nobody", "member"] as const) {
+    assert.equal((await appAs(identity).request(url, { method: "POST", headers })).status, 403, identity);
+  }
+  assert.equal((await appAs("admin").request(`${url}?user_id=bob`, { method: "POST", headers })).status, 403);
+  assert.equal(calls.length, 0);
+  assert.equal((await appAs("admin").request(url, { method: "POST", headers })).status, 200);
+  assert.deepEqual(calls.map((call) => [call.url.searchParams.get("user_id"), call.authorization]), [["alice", `Bearer ${TOKEN}`]]);
 });

@@ -1,5 +1,6 @@
 import { useChatStore } from "../useChatStore";
 import type { Message } from "../messageTypes";
+import { useSideChats } from "../sideChat/sideChatStore";
 import { useQueuedSteers } from "../turns/queuedSteers";
 import { useOrdinaryQueuedDeliveries } from "../turns/ordinaryQueuedDeliveries";
 import type { ChatStreamContextValue } from "./ChatStreamContext";
@@ -54,10 +55,12 @@ export async function queueActiveTurnMessage({
   async function resolveAndDeliver(keep: () => void = () => {}): Promise<boolean> {
   const store = useChatStore.getState();
   const bot = store.getBotState(botId);
+  // TASK-3888: a side reply is never what Main's message interrupts.
+  const isSide = (id: string | null | undefined) => !!id && !!useSideChats.getState().sideMessages[id];
   const activeStream = Object.values(streams).find(
-    (stream) => !targetTurnId && stream.botId === botId && stream.status === "streaming",
+    (stream) => !targetTurnId && stream.botId === botId && stream.status === "streaming" && !isSide(stream.userMessageId),
   );
-  let sourceId = activeStream?.userMessageId ?? (!targetTurnId && steerTurnId ? bot.activeStreamMessageId : null);
+  let sourceId = activeStream?.userMessageId ?? (!targetTurnId && steerTurnId && !isSide(bot.activeStreamMessageId) ? bot.activeStreamMessageId : null);
   let offset = activeStream?.content.length
     ?? (sourceId ? (bot.partialResponseByUserMsgId[sourceId]?.length ?? 0) : null);
   const anchor = () => ({

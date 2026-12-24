@@ -15,12 +15,14 @@ import { formatResultTokens, RESULT_TOKEN_TONE_CLASSES } from "./activity/toolRe
 import { toolDescriptor, toolDetail } from "./toolMeta";
 import { getToolMeta } from "./toolRegistry";
 import { isMcpStyleToolName, normalizeToolName, toolNamespaceDescriptor } from "./toolPresentation";
+import { toolResultSummary } from "./toolResults/summaries";
+import { isRecallToolName, recallNarrowOutcome } from "./recallResult";
 import { isStoredReviewHeader, useStoredReviewHeader } from "./toolResults/useStoredReviewHeader";
 import { PathDetail } from "@/app/_components/PathDetail";
 import { MiddleEllipsis } from "@/app/_components/MiddleEllipsis";
 import { MONO } from "./toolBodies/ToolBodyLayout";
 import { ToolCallElapsed, ToolCallTimestamp } from "./ToolCallHeaderStatus";
-import { appliedFileSummary, DiffStatChips } from "./toolBodies/appliedFileSummary";
+import { appliedFileSummary, changedFilePath, DiffStatChips } from "./toolBodies/appliedFileSummary";
 
 /** `preferResult`: a completed receipt's result summary stays inline (one row,
  * truncated like every card) and takes the namespace descriptor's room on a
@@ -55,13 +57,14 @@ function WritingSummary({ call }: { call: ToolActivityCall }) {
 }
 
 /** TASK-2907: on a narrow card (below 32rem) the header truncates an applied
- * file's path, so an open card shows it in full on its own muted line. Render inside a `@container/tool-card`. */
+ * file's path, so an open card shows it in full on its own muted line. A running
+ * change has the line too, so finishing doesn't add one (TASK-3873). Render inside a `@container/tool-card`. */
 export function ToolCardPathLine({ call, className = "" }: { call: ToolActivityCall; className?: string }) {
-  const fileSummary = React.useMemo(() => appliedFileSummary(call), [call]);
-  if (!fileSummary) return null;
+  const filePath = changedFilePath(call);
+  if (!filePath) return null;
   return (
     <div data-tool-path-line="1" className={`flex min-w-0 @[32rem]/tool-card:hidden ${className}`}>
-      <PathDetail path={fileSummary.filePath} wrap
+      <PathDetail path={filePath} wrap
         className={`min-w-0 text-tool-header text-white/55 ${MONO}`} />
     </div>
   );
@@ -94,6 +97,9 @@ function HeaderSummary({ call, preferResult = false, resultDetail, summaryRef }:
   const descriptorTitle = shellDescribed ? `${descriptor}\n$ ${command}` : descriptor;
   // File paths keep filename priority. Shell commands retain both ends, so a
   // long working directory cannot hide the distinguishing command suffix.
+  // TASK-3877: a phone-width recall card has room for its outcome only; below 28rem,
+  // so two cards side by side on desktop keep the count and question. Screen readers keep the whole line.
+  const narrowOutcome = isRecallToolName(call.name) && toolResultSummary(call) ? recallNarrowOutcome(call) : null;
   const detailIsPath = !!detail && !!meta.pathDetail;
   const detailIsCommand = normalizeToolName(call.name) === "Bash";
   // TASK-2051: applied Edit/MultiEdit/Write name the file and ±counts here.
@@ -145,9 +151,17 @@ function HeaderSummary({ call, preferResult = false, resultDetail, summaryRef }:
             ) : detailIsCommand ? (
               <MiddleEllipsis text={detail} className={`${shellDescribed ? NARROW_HIDDEN : ""} flex-1 text-tool-header text-white/70 ${MONO}`} />
             ) : (
-              <span title={detail} className={`min-w-0 flex-1 truncate text-tool-header text-white/70 ${MONO}`}>
-                {detail}
-              </span>
+              <>
+                <span title={detail} className={`min-w-0 flex-1 truncate text-tool-header text-white/70 ${MONO} ${narrowOutcome ? "@max-[28rem]/tool-card:sr-only" : ""}`}>
+                  {detail}
+                </span>
+                {narrowOutcome && (
+                  <span aria-hidden="true" title={detail} data-recall-narrow-outcome="1"
+                    className={`hidden min-w-0 flex-1 truncate text-tool-header text-white/70 @max-[28rem]/tool-card:block ${MONO}`}>
+                    {narrowOutcome}
+                  </span>
+                )}
+              </>
             )
           )}
         </span>

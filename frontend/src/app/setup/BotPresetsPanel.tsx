@@ -1,11 +1,12 @@
 import { useState } from "react";
 import type { BotPreset, BotPresetRow, BotPresetsState } from "./api";
 import { EmojiPickerPopup } from "./BotIdentityFields";
-import type { PresetIdentity } from "./presetLineup";
+import { presetModelLabel, type PresetIdentity, type TeamModelOption } from "./presetLineup";
 
 interface BotPresetsPanelProps {
   state: BotPresetsState;
   selection: string[];
+  models?: readonly TeamModelOption[];
   onToggle: (ref: string) => void;
   identities?: Record<string, PresetIdentity>;
   onIdentityChange?: (ref: string, fields: PresetIdentity) => void;
@@ -43,11 +44,11 @@ export function presetRowNote(row: BotPresetRow | undefined): string | null {
   // usually is, and what's missing is a chat model (TASK-3540).
   if (row.code === "no_chat_model") return "Add a chat model.";
   if (row.action === "skip" || row.action === "blocked" || row.action === "failed") return row.reason ?? null;
-  return [row.endpoint && `Model: ${row.endpoint}.`, row.note].filter(Boolean).join(" ") || null;
+  return row.note || null;
 }
 
 /** Stock and imported presets, plus a prompt for saved choices that are no longer offered. */
-export function BotPresetsPanel({ state, selection, onToggle, identities, onIdentityChange, disabled }: BotPresetsPanelProps) {
+export function BotPresetsPanel({ state, selection, models = [], onToggle, identities, onIdentityChange, disabled }: BotPresetsPanelProps) {
   const rows = new Map(state.plan.map((row) => [row.ref, row]));
   const offered = new Set(state.packs.flatMap((pack) => pack.presets.map((preset) => preset.ref)));
   const retired = state.plan.filter((row) => !offered.has(row.ref));
@@ -72,6 +73,7 @@ export function BotPresetsPanel({ state, selection, onToggle, identities, onIden
             {pack.presets.map((preset) => {
               const checked = selection.includes(preset.ref);
               const note = checked ? presetRowNote(rows.get(preset.ref)) : null;
+              const model = checked ? presetModelLabel(rows.get(preset.ref), models) : null;
               const id = `preset-${preset.ref.replace(/[^a-z0-9_-]/gi, "-")}`;
               const custom = identities?.[preset.ref];
               return (
@@ -93,6 +95,7 @@ export function BotPresetsPanel({ state, selection, onToggle, identities, onIden
                     <span className="block leading-6 text-white/65">{preset.summary}</span>
                     {preset.pick_if && <span className="block leading-6 text-white/50">Pick it if: {preset.pick_if}</span>}
                     {preset.differs && <span className="block leading-6 text-white/50">How it differs: {preset.differs}</span>}
+                    {model && <span className="block leading-6 text-white/60">Model: {model}</span>}
                     {note && <span className="block leading-6 text-amber-100/80">{note}</span>}
                   </span>
                 </label>

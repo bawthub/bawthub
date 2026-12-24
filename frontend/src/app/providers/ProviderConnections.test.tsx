@@ -25,7 +25,7 @@ test("X card clearly identifies optional search rather than a model connection",
   assert.match(html, /Separate from xAI\/Grok/);
   assert.match(html, /Connect/);
   assert.deepEqual(adaptersForVendor("xai"), ["xai", "xai-management"]);
-  assert.deepEqual(adaptersForVendor("local"), ["ollama"]);
+  assert.deepEqual(adaptersForVendor("local"), ["ollama", "llama-server"]);
   assert.deepEqual(adaptersForVendor("anthropic"), ["claude", "anthropic-api", "anthropic-admin"]);
   assert.deepEqual(adaptersForVendor("x"), []);
   // TASK-1476: the bridge-proxy key vendors show their connect card.

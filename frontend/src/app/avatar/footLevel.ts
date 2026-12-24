@@ -89,8 +89,11 @@ export interface DrawnFeet {
  * One walk over the drawn vertices: the lowest one (for grounding) and, for a
  * VRM, each foot's heel/ball pitch, folded into the stored correction. Returns
  * whether the correction moved enough that the soles should be re-measured.
+ * `low` makes measuring again cheap: the first walk fills it with the vertices
+ * near the floor, and a walk given it filled visits only those. Valid while
+ * the look and the pose stay as they were, give or take the levelling.
  */
-export function measureDrawnFeet(scene: THREE.Object3D, vrm: VRM | undefined): DrawnFeet & { changed: boolean } {
+export function measureDrawnFeet(scene: THREE.Object3D, vrm: VRM | undefined, low?: Map<THREE.Mesh, number[]>): DrawnFeet & { changed: boolean } {
   scene.updateMatrixWorld(true);
   const feet = vrm ? rawFeet(vrm) : null;
   const fr = vrm ? frame(vrm) : null;
@@ -100,15 +103,20 @@ export function measureDrawnFeet(scene: THREE.Object3D, vrm: VRM | undefined): D
   const top = Math.max(anchors.left?.y ?? -Infinity, anchors.right?.y ?? -Infinity);
 
   let minY = Infinity;
+  const repeat = !!low?.size;
   scene.traverseVisible((o) => {
     const m = o as THREE.Mesh;
     if (!m.isMesh || !m.geometry?.attributes.position) return;
     const mats = Array.isArray(m.material) ? m.material : [m.material];
     if (!mats.some((x) => x && x.visible !== false)) return;
     const pos = m.geometry.attributes.position;
-    for (let i = 0; i < pos.count; i++) {
+    const only = repeat ? low!.get(m) ?? [] : null;
+    const near: number[] = [];
+    for (let n = 0, end = only ? only.length : pos.count; n < end; n++) {
+      const i = only ? only[n] : n;
       m.getVertexPosition(i, _v);
       _v.applyMatrix4(m.matrixWorld);
+      if (low && !repeat && _v.y <= top + 0.1) near.push(i);
       if (_v.y < minY) minY = _v.y;
       if (!fr || _v.y > top) continue;
       for (const s of SIDES) {
@@ -120,6 +128,7 @@ export function measureDrawnFeet(scene: THREE.Object3D, vrm: VRM | undefined): D
         if (Math.abs(across) < 0.06 && along > -0.15 && along < 0.3) samples[s].push({ s: along, y: _v.y });
       }
     }
+    if (near.length) low!.set(m, near);
   });
 
   const out: DrawnFeet & { changed: boolean } = { minY, heelBall: {}, changed: false };

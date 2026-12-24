@@ -6,7 +6,7 @@ import { normalizeToolName } from "./toolPresentation";
 import HighlightedCode from "./HighlightedCode";
 import { ToolResponse } from "./toolResults/ToolRequestResponse";
 import { ToolBodyFooter } from "./toolResults/ToolResultParts";
-import { MONO, OPEN_TEXT_MAX_H, PaneLabel, WrapPre, wrapWhitespaceClass } from "./toolBodies/ToolBodyLayout";
+import { MONO, OPEN_TEXT_MAX_H, PaneLabel, WrapPre, commandOverflowClass, commandWhitespaceClass, wrapWhitespaceClass } from "./toolBodies/ToolBodyLayout";
 import { useReasoningTailFollow } from "./reasoning/useReasoningTailFollow";
 
 function activeToolInput(call: ToolActivityCall): string {
@@ -23,14 +23,16 @@ function activeToolInput(call: ToolActivityCall): string {
 /**
  * The newest four lines of a call's arguments while the model writes them, for
  * any tool. Same height as the clamped command below, so a card that goes on
- * running does not change size when it switches to that.
+ * running does not change size when it switches to that. `fill` shows as many
+ * lines as Med's clamp holds, for a card folded at that height.
  */
-export function ToolDraftPreview({ call }: { call: ToolActivityCall }) {
+export function ToolDraftPreview({ call, fill = false }: { call: ToolActivityCall; fill?: boolean }) {
   const shell = normalizeToolName(call.name) === "Bash";
+  const wrap = useContext(ToolResultWrapContext);
   return (
     <div data-tool-draft-preview className="tool-pane min-w-0 bg-slate-950/60 px-1 py-0.5">
-      <div className="flex max-h-[6em] flex-col justify-end overflow-hidden text-tool leading-[1.5]">
-        <pre className={`m-0 shrink-0 [&>code]:!inline [&>code]:!overflow-visible whitespace-pre-wrap [overflow-wrap:anywhere] text-white/75 ${MONO}`}>
+      <div className={`flex ${fill ? "max-h-[155px]" : "max-h-[6em]"} flex-col justify-end overflow-y-hidden ${shell ? `${commandOverflowClass(wrap)} scrollbar-hide` : "overflow-x-hidden"} text-tool leading-[1.5]`}>
+        <pre className={`m-0 shrink-0 [&>code]:!inline [&>code]:!overflow-visible ${shell ? commandWhitespaceClass(wrap) : wrapWhitespaceClass(true)} text-white/75 ${MONO}`}>
           {shell && <span aria-hidden="true" className="select-none text-cyan-400">$ </span>}
           <HighlightedCode code={activeToolInput(call)} drafting />
         </pre>
@@ -42,11 +44,16 @@ export function ToolDraftPreview({ call }: { call: ToolActivityCall }) {
 /**
  * The same text in an opened card: much more of it, in a pane that scrolls. It
  * follows the newest line until the reader scrolls up, and again once they are
- * back at the end. The formatted body takes over when the writing ends.
+ * back at the end. The formatted body takes over when the writing ends, or when
+ * a card that opened itself folds. Clicking the text of such a card keeps it open.
+ * On a phone a vertical drag past its ends moves the chat: containing it would
+ * trap the drag on a pane that only scrolls sideways.
  */
-export function ToolDraftPane({ call, fullscreen = false }: { call: ToolActivityCall; fullscreen?: boolean }) {
+export function ToolDraftPane({ call, fullscreen = false, onKeepOpen }: {
+  call: ToolActivityCall; fullscreen?: boolean; onKeepOpen?: () => void;
+}) {
   const shell = normalizeToolName(call.name) === "Bash";
-  const wrap = useContext(ToolResultWrapContext) || shell; // Commands always wrap.
+  const wrap = useContext(ToolResultWrapContext);
   const text = activeToolInput(call);
   const { scrollRef, contentRef, onScroll } = useReasoningTailFollow(true, text);
   return (
@@ -54,10 +61,11 @@ export function ToolDraftPane({ call, fullscreen = false }: { call: ToolActivity
       <div
         ref={scrollRef}
         onScroll={onScroll}
-        className={`scrollbar-thin overflow-auto overscroll-contain px-1 text-tool leading-[1.5] ${fullscreen ? "max-h-[calc(100dvh-9rem)]" : OPEN_TEXT_MAX_H}`}
+        onClick={onKeepOpen}
+        className={`scrollbar-thin overflow-auto overscroll-x-contain md:overscroll-y-contain px-1 text-tool leading-[1.5] ${fullscreen ? "max-h-[calc(100dvh-9rem)]" : OPEN_TEXT_MAX_H}`}
       >
         <div ref={contentRef}>
-          <pre className={`m-0 [&>code]:!inline [&>code]:!overflow-visible ${wrapWhitespaceClass(wrap)} text-white/75 ${MONO}`}>
+          <pre className={`m-0 [&>code]:!inline [&>code]:!overflow-visible ${shell ? commandWhitespaceClass(wrap) : wrapWhitespaceClass(wrap)} text-white/75 ${MONO}`}>
             {shell && <span aria-hidden="true" className="select-none text-cyan-400">$ </span>}
             <HighlightedCode code={text} drafting />
           </pre>
@@ -72,9 +80,8 @@ export default function ActiveToolPreview({ call, expanded = false }: {
   call: ToolActivityCall;
   expanded?: boolean;
 }) {
-  const outputWrap = useContext(ToolResultWrapContext);
+  const wrap = useContext(ToolResultWrapContext);
   const shell = call.name === "Bash" || call.name === "shell";
-  const wrap = shell || outputWrap; // Commands remain readable regardless of output wrapping.
   const input = shell ? activeToolInput(call) : "";
   // TASK-2094: a running shell card is its command block. The header already
   // carries the status and timer, and Request/Raw only repeat the command, so
@@ -85,7 +92,7 @@ export default function ActiveToolPreview({ call, expanded = false }: {
   return (
     <div data-active-tool-preview className="tool-pane min-w-0 space-y-0.5 bg-slate-950/60 px-1 py-0.5">
       {shell && input ? (
-        <pre className={`m-0 [&>code]:!inline [&>code]:!overflow-visible text-tool leading-[1.5] text-white/75 font-[family-name:'SF_Mono','Fira_Code','Cascadia_Code','JetBrains_Mono','Consolas',monospace] ${wrap ? "whitespace-pre-wrap [overflow-wrap:anywhere]" : "whitespace-pre overflow-x-auto"} ${expanded ? `${OPEN_TEXT_MAX_H} overflow-y-auto scrollbar-thin` : wrap ? "line-clamp-4" : "max-h-[6em] overflow-y-hidden"}`}>
+        <pre className={`m-0 [&>code]:!inline [&>code]:!overflow-visible text-tool leading-[1.5] text-white/75 font-[family-name:'SF_Mono','Fira_Code','Cascadia_Code','JetBrains_Mono','Consolas',monospace] ${commandWhitespaceClass(wrap)} ${expanded ? `${commandOverflowClass(wrap)} ${OPEN_TEXT_MAX_H} overflow-y-auto scrollbar-thin` : wrap ? "line-clamp-4" : "max-h-[6em] overflow-x-auto overflow-y-hidden overscroll-x-contain scrollbar-hide md:line-clamp-4 md:max-h-none"}`}>
           {shell && <span aria-hidden="true" className="select-none text-cyan-400">$ </span>}
           {shell ? <HighlightedCode code={input} language="bash" drafting={isWritingArgs(call)} /> : input}
         </pre>

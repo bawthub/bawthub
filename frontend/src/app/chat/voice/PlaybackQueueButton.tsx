@@ -19,23 +19,13 @@ import { useOptionalVoiceCall } from "../../VoiceCallContext";
 import type { OutputArbiterHandle } from "./useOutputArbiter";
 import { useNow } from "../agentDock/FloatingAgentPill";
 import { useChatStore, type Message } from "../useChatStore";
+import { findTurnReply } from "../turns/settleTurn";
 import { clock, queueView, skipReasonText, type QueueRow } from "./playbackQueueModel";
 
 /** The reply a voice turn speaks, when this page has it loaded. */
-function replyFor(messages: Message[], turnToMessageId: Record<string, string>, turnId: string): Message | null {
-  const direct = messages.find((m) => m.id === `${turnId}-assistant`);
-  if (direct) return direct;
-  const userId = turnToMessageId[turnId];
-  if (!userId) return null;
-  const at = messages.findIndex((m) => m.id === userId);
-  const byReply = messages.find((m) => m.role === "assistant" && m.replyToMessageId === userId);
-  if (byReply) return byReply;
-  return at < 0 ? null : messages.slice(at + 1).find((m) => m.role === "assistant") ?? null;
-}
-
 function useReply(botId: string, turnId: string): Message | null {
   const bot = useChatStore((s) => s.bots[botId]);
-  return bot ? replyFor(bot.messages, bot.turnToMessageId, turnId) : null;
+  return bot ? findTurnReply(bot.messages, { turnId, promptId: bot.turnToMessageId[turnId] }) ?? null : null;
 }
 
 function BotName({ botId }: { botId: string }) {

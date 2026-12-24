@@ -9,8 +9,8 @@
  *   {type:"active", ago_ms}    the user's latest input on this page
  */
 
-import { DESKTOP_AVATAR, desktopChooseBot } from "../../avatar/desktopMode";
-import { useVoiceCallControls } from "../../voiceCallControls";
+import { DESKTOP_AVATAR } from "../../avatar/desktopMode";
+import { noteBotMessaged } from "../../callWindows/botInUse";
 
 type Frame = Record<string, unknown>;
 
@@ -43,6 +43,7 @@ export function noteSentMessage(botId: string, messageId: string): void {
   lastInputAt = now;
   if (socket?.botId === botId) socket.send({ type: "sent", message_id: messageId });
   report(now);
+  noteBotMessaged(botId);
 }
 
 /** Bots whose avatar view is open on this page (TASK-3573). */
@@ -64,10 +65,16 @@ export function openAvatarView(botId: string): () => void {
   };
 }
 
-/** Helps the server tell whether two pages run on one computer. */
+/**
+ * Helps the server tell whether two pages run on one computer. WebKit (Safari,
+ * the Mac avatar window) rounds the processor count down and Brave makes one
+ * up, so those leave it out: a wrong count reads as a second computer and
+ * calls stop moving between the browser and the avatar.
+ */
 export function computerQuery(): string {
-  const cores = globalThis.navigator?.hardwareConcurrency;
-  return cores ? `&cores=${cores}` : "";
+  const nav = globalThis.navigator;
+  if (!nav?.hardwareConcurrency || nav.vendor?.startsWith("Apple") || "brave" in nav) return "";
+  return `&cores=${nav.hardwareConcurrency}`;
 }
 
 /** The user touched or typed on this page. */
@@ -126,23 +133,6 @@ export function openChatVoiceSocket(
     if (ws.readyState === WebSocket.CONNECTING) ws.close();
   }, CHAT_VOICE_CONNECT_TIMEOUT_MS);
   ws.addEventListener("close", () => clearTimeout(connectTimer));
-  // TASK-3504: the server moves the desktop window to the bot the user is
-  // using on another page.
-  if (DESKTOP_AVATAR) {
-    ws.addEventListener("message", (event) => {
-      if (typeof event.data !== "string" || !event.data.includes('"follow"')) return;
-      try {
-        const msg = JSON.parse(event.data) as Frame;
-        // The bot on the line stays up while this window runs its call.
-        if (useVoiceCallControls.getState().localControls?.inCall) return;
-        if (msg.type === "follow" && typeof msg.bot_id === "string" && msg.bot_id && msg.bot_id !== botId) {
-          desktopChooseBot(msg.bot_id);
-        }
-      } catch {
-        // Not a frame for us.
-      }
-    });
-  }
   ws.addEventListener("open", () => {
     clearTimeout(connectTimer);
     detach = attachSpeakerClaims(botId, (frame) => {

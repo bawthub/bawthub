@@ -11,7 +11,7 @@ import { ChildToolCallsContext } from "./toolMeta";
 import type { TurnRenderItem, TurnModel } from "./turnModel";
 import type { ResponseScope } from "./activity/llmResponses";
 
-function CompactTurnItem({ item, streaming = false, responseScope }: { item: TurnRenderItem; streaming?: boolean; responseScope?: ResponseScope }) {
+function CompactTurnItem({ item, streaming = false, followed = false, responseScope }: { item: TurnRenderItem; streaming?: boolean; followed?: boolean; responseScope?: ResponseScope }) {
   if (item.kind === "text") {
     return (
       <RichMarkdown
@@ -31,12 +31,14 @@ function CompactTurnItem({ item, streaming = false, responseScope }: { item: Tur
         getKey={(entry) => entry.key}
         getCall={(entry) => entry.call}
         responseScope={responseScope}
-        minimalDividers
-        renderCard={({ call }) => (
+        minimalDivider={() => true}
+        followed={followed}
+        renderCard={({ call }, cardFollowed) => (
           <ClaudeToolCallCard
             call={call}
             defaultExpanded={false}
             groupViewLevel="minimal"
+            followed={cardFollowed}
           />
         )}
       />
@@ -199,7 +201,7 @@ export default function CompactAssistantTurn({
             className={`space-y-2 ${fillContainer ? "flex min-h-full flex-col justify-end" : ""}`}
           >
             {visibleItems.map((item, index) => (
-              <CompactTurnItem key={`${item.kind}-${item.start}-${index}`} item={item} responseScope={model.responseScope} streaming={streaming && index === visibleItems.length - 1} />
+              <CompactTurnItem key={`${item.kind}-${item.start}-${index}`} item={item} responseScope={model.responseScope} followed={index < visibleItems.length - 1} streaming={streaming && index === visibleItems.length - 1} />
             ))}
           </div>
         </div>

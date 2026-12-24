@@ -1,8 +1,10 @@
 import type { WebGLRenderer } from "three";
-import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { GLTFLoader, type GLTFParser } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { KTX2Loader } from "three/examples/jsm/loaders/KTX2Loader.js";
 import { MeshoptDecoder } from "three/examples/jsm/libs/meshopt_decoder.module.js";
 import { VRMLoaderPlugin } from "@pixiv/three-vrm";
+import { loadForViewer } from "./modelFiles";
+import { modelMemoryPlugin } from "./modelMemory";
 
 // Basis/KTX2 transcoder assets are copied into /public/basis (see scripts/optimize-vrm).
 const BASIS_TRANSCODER_PATH = "/basis/";
@@ -19,6 +21,17 @@ function getKtx2Loader(gl: WebGLRenderer): KTX2Loader {
   return ktx2Loader;
 }
 
+// useLoader keeps one loader per class and configures it again on every load.
+// `register` ignores a callback it already has, so this must be one function:
+// a fresh closure each time stacks another VRM plugin per model opened, and
+// each one builds the whole rig and its materials again (TASK-3889).
+const vrmPlugin = (parser: GLTFParser) => new VRMLoaderPlugin(parser);
+
+/** Teach a loader VRM. Safe to call again on the same loader. */
+export function registerVrmPlugin(loader: GLTFLoader): void {
+  loader.register(vrmPlugin);
+}
+
 /**
  * Configure a GLTFLoader for the optimized-asset pipeline:
  *   - KHR_texture_basisu  (KTX2 / Basis textures)  → KTX2Loader
@@ -31,11 +44,11 @@ function getKtx2Loader(gl: WebGLRenderer): KTX2Loader {
 export function configureAvatarLoader(
   loader: GLTFLoader,
   gl: WebGLRenderer,
-  opts: { vrm?: boolean } = {},
+  opts: { vrm?: boolean; forget: (url: string) => void },
 ): void {
+  loadForViewer(loader, opts.forget);
   loader.setKTX2Loader(getKtx2Loader(gl));
   loader.setMeshoptDecoder(MeshoptDecoder);
-  if (opts.vrm) {
-    loader.register((parser) => new VRMLoaderPlugin(parser));
-  }
+  loader.register(modelMemoryPlugin);
+  if (opts.vrm) registerVrmPlugin(loader);
 }

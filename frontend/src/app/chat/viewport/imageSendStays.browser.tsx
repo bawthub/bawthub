@@ -44,14 +44,14 @@ function Fixture({ bot, expose }: { bot: string; expose: (el: HTMLDivElement) =>
   useLayoutEffect(() => expose(scroll.current!));
   return <div style={{ height: '100%', display: 'flex', flexDirection: 'column', position: 'relative' }}><MessageList
     messages={messages} activityForMessage={{}} selectedBotPendingTurns={new Map()}
-    hasMore={false} oldestTimestamp={null} isStreaming={false} isLoading={false} isLoadingHistory={false}
+    hasMore={false} oldestTimestamp={null} isLoading={false} isLoadingHistory={false}
     isLoadingOlder={false} isLoadingActivity={false} historyPrimed activityError={null}
     activeStreamingMessageId={null} selectedBot={bot}
     selectedBotAuthor={author} selectedUser="fixture-user" colorMap={{}} isAgentBot messageBottomInset={0}
     scrollContainerRef={scroll} messagesEndRef={end} chatStream={chatStream}
     handleScroll={controller.handleScroll} restoreLockedAnchor={controller.restoreLockedAnchor}
     handleUserScrollIntent={controller.noteUserScrollIntent} loadOlderMessages={noop} handleDeleteMessage={noop}
-    handleAbortTurn={noop} handleAbortAgent={noop} setIsStreaming={noop} setIsLoading={noop} openLightbox={noop} sessionId={null} />
+    handleAbortTurn={noop} handleAbortAgent={noop} setIsLoading={noop} openLightbox={noop} sessionId={null} />
     <div data-fixture-composer style={{ flexShrink: 0 }}><StandaloneComposer selectedBot={bot} selectedUser="fixture-user" showStreamingVoiceButton={false} showCallControls={false} /></div></div>;
 }
 

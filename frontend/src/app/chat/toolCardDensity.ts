@@ -14,8 +14,8 @@ import { accountPreferenceDefault } from "@/lib/productDefaults";
  * turn renderer dropped the per-group segmented control, so a single global
  * setting is the one place to choose minimized / medium / full.
  *
- *   "minimal"  → header only; pending tools show a short (~96px) preview after 1 second
- *   "preview"  → clipped (~160px) body when done; full body while running [default, "medium"]
+ *   "minimal"  → header only; a long call opens fully while written and run, others show a short (~96px) preview after 1 second running
+ *   "preview"  → clipped (~160px) body; a long call opens fully while written and run [default, "medium"]
  *   "expanded" → header + full body
  *
  * Maps directly onto ClaudeToolCallCard / AgentActivityRow's `groupViewLevel`.
@@ -95,7 +95,7 @@ export const TOOL_CARD_DENSITY_OPTIONS: ReadonlyArray<{
   title: string;
 }> = [
   { value: "auto", label: "Auto", title: "Auto — each tool type uses its state from Settings → Appearance" },
-  { value: "minimal", label: "Min", title: "Minimized — preview after 1 second running, header only when done" },
+  { value: "minimal", label: "Min", title: "Minimized — long calls open while written, header only when done" },
   { value: "preview", label: "Med", title: "Medium — full while running, preview when done" },
   { value: "expanded", label: "Full", title: "Full — entire output" },
 ];

@@ -35,21 +35,21 @@ function Fixture({ bot, expose }: { bot: string; expose: (api: Api) => void }) {
   const chatStream = useChatStream();
   const controller = useChatScrollLock({ botId: bot, scrollContainerRef: scroll, liveTurn: !completed });
   useLayoutEffect(() => expose({ controller, container: scroll.current!, grow: () => useChatStore.getState().setPartialResponse(bot, prompt.id!, finalContent), commit: () => {
-    useChatStore.getState().upsertMessage(bot, { id: 'handoff-assistant', clientKey: 'handoff-assistant', role: 'assistant', content: finalContent, replyToMessageId: prompt.id, timestamp: '2026-11-01T15:01:00Z', completedAt: '2026-11-01T15:01:00Z', animate: false, author,
+    useChatStore.getState().upsertMessage(bot, { id: 'handoff-assistant', role: 'assistant', content: finalContent, replyToMessageId: prompt.id, timestamp: '2026-11-01T15:01:00Z', completedAt: '2026-11-01T15:01:00Z', animate: false, author,
       tokenUsage: { input_tokens: 1000, output_tokens: 100, cache_read_tokens: 0, cache_creation_tokens: 0 } });
     useChatStore.getState().clearPartialResponse(bot, prompt.id!);
     setCompleted(true);
   }, refresh: () => useChatStore.getState().setMessages(bot, useChatStore.getState().bots[bot].messages.map(m => ({ ...m, id: m.id === 'handoff-assistant' ? 'handoff-server' : m.id }))) }));
   return <div style={{ height: 700, display: 'flex', flexDirection: 'column' }}><MessageList
     messages={messages} activityForMessage={{ [prompt.id!]: calls }} selectedBotPendingTurns={completed ? new Map() : new Map([['handoff-turn', prompt.id!]])}
-    hasMore={false} oldestTimestamp={null} isStreaming={!completed} isLoading={false} isLoadingHistory={false}
+    hasMore={false} oldestTimestamp={null} isLoading={!completed} isLoadingHistory={false}
     isLoadingOlder={false} isLoadingActivity={false} historyPrimed activityError={null}
     activeStreamingMessageId={completed ? null : prompt.id!} selectedBot={bot}
     selectedBotAuthor={author} selectedUser="fixture-user" colorMap={{}} isAgentBot messageBottomInset={0}
     scrollContainerRef={scroll} messagesEndRef={end} chatStream={chatStream}
     handleScroll={controller.handleScroll} restoreLockedAnchor={controller.restoreLockedAnchor}
     handleUserScrollIntent={controller.noteUserScrollIntent} loadOlderMessages={noop} handleDeleteMessage={noop}
-    handleAbortTurn={noop} handleAbortAgent={noop} setIsStreaming={noop} setIsLoading={noop} openLightbox={noop}
+    handleAbortTurn={noop} handleAbortAgent={noop} setIsLoading={noop} openLightbox={noop}
     sessionId={null} /></div>;
 }
 

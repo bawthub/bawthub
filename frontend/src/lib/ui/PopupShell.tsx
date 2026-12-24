@@ -3,13 +3,15 @@
 import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { ViewportOverlay } from "./ViewportOverlay";
 
-export type PopupPresentation = "content" | "sheet" | "workspace" | "fullscreen" | "drawer";
+export type PopupPresentation = "content" | "form" | "sheet" | "workspace" | "fullscreen" | "drawer";
 
 // Portaled content measures against the viewport, never the routed pane.
 // Only intentional workspaces/sheets/drawers opt out of natural geometry.
 const READING_FLOW = "[&_:is(p,[data-popup-prose])]:[max-inline-size:65ch] [&_:is(p,[data-popup-prose])]:[overflow-wrap:anywhere]";
 const GEOMETRY: Record<PopupPresentation, { overlay: string; panel: string }> = {
   content: { overlay: "items-center p-2 sm:p-4", panel: `w-max rounded-2xl border ${READING_FLOW}` },
+  // Fields have no useful natural width, so a form gets a definite one on desktop.
+  form: { overlay: "items-center p-2 sm:p-4", panel: `w-max rounded-2xl border sm:w-[42rem] ${READING_FLOW}` },
   sheet: { overlay: "items-end sm:items-center sm:p-4", panel: `w-full rounded-t-2xl border sm:w-max sm:rounded-2xl ${READING_FLOW}` },
   workspace: { overlay: "items-center p-2 sm:p-4", panel: "h-full w-full rounded-2xl border sm:max-w-5xl" },
   fullscreen: { overlay: "items-center", panel: "h-full w-full" },

@@ -264,7 +264,7 @@ function TtsAdminPage() {
       {tool === "engine" && (
         <VoiceToolDialog title="Engine & GPU" onClose={() => setTool(null)}>
           <section className="flex flex-wrap items-center gap-2 rounded-xl border border-white/10 bg-black/20 p-3 text-body">
-            <span className="flex-1 text-white/80">Speech engine: {engineState}</span>
+            <span className="flex-[1_1_12rem] text-white/80">Speech engine: {engineState}</span>
             <button type="button" className={TOOL_BUTTON} disabled={loading} onClick={() => void load()}><RefreshCw aria-hidden="true" className="h-3.5 w-3.5" />Refresh status</button>
             <button type="button" className={TOOL_BUTTON} disabled={restart.busy || !capabilities.restart_configured} onClick={() => void restart.restart()}><RotateCw aria-hidden="true" className="h-3.5 w-3.5" />Restart speech engine</button>
           </section>

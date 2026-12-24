@@ -111,7 +111,7 @@ test("centered divider: unboxed text and equal edge-to-edge rules, with final ou
   assert.match(html, /class="py-1 @md\/tool-groups:py-2"><div role="separator"/, "adds equal vertical padding only around the divider");
   assert.ok(html.indexOf('role="separator"') < html.indexOf(">a</span>"), "divider precedes the response's first card");
   // Before its record arrives the boundary still shows, without invented metrics.
-  assert.match(text(html), /^Tool activity·5 calls·all successfulCall·4 tools/);
+  assert.match(text(html), /^Call·4 tools/);
 
   const provisional = parseLlmResponse(wire({ response_id: "r1", ordinal: 3 }))!;
   const line = renderToStaticMarkup(<ResponseDividerLine responseId="r1" tools={4} info={provisional} />);
@@ -128,6 +128,18 @@ test("centered divider: unboxed text and equal edge-to-edge rules, with final ou
     "Call 3·4 tools·opus-5-5·↑12.4k ↓620·cache 87%");
   const partial = parseLlmResponse(wire({ response_id: "r1", usage_state: "partial", usage: { output_tokens: 9 } }))!;
   assert.doesNotMatch(text(renderToStaticMarkup(<ResponseDividerLine responseId="r1" tools={1} info={partial} />)), /↓/);
+});
+
+test("a card joining the run never resizes the dividers already above it", () => {
+  const dividers = (calls: ToolActivityCall[]) => renderToStaticMarkup(
+    <GroupedToolCards items={calls} getName={(c) => c.name} getKey={(c) => c.key} getCall={(c) => c}
+      responseScope={buildResponseScope(calls)} minimalDivider={(c) => c.name === "Bash"} renderCard={(c) => <i>{c.key}</i>} />,
+  ).match(/<div(?: class="py-1 @md\/tool-groups:py-2")?><div role="separator"/g);
+  const bash = [mk("a", "r1"), mk("b", "r2")];
+  const thin = '<div><div role="separator"';
+  const full = '<div class="py-1 @md/tool-groups:py-2"><div role="separator"';
+  assert.deepEqual(dividers(bash), [thin, thin]);
+  assert.deepEqual(dividers([...bash, mk("c", "r3", { name: "Edit" })]), [thin, thin, full]);
 });
 
 test("no scope or no identity keeps the existing markup", () => {

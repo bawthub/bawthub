@@ -376,7 +376,7 @@ export async function storeTenantPreferences(
   });
   const payload = await responsePayload(response);
   if (!response.ok) {
-    throw new SetupRequestError(detailOf(payload, `Saving tenant preferences failed (${response.status})`), response.status);
+    throw new SetupRequestError(detailOf(payload, `Saving your preferences failed (${response.status})`), response.status);
   }
 }
 

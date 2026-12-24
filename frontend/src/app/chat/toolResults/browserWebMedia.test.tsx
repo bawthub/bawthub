@@ -155,6 +155,18 @@ test("web searches render linked result rows with plain snippets", () => {
   assert.equal(toolResultSummary(pw("mcp__bawthub__web_search", F.WEB_SEARCH)), "2 results for “console deal in stock”");
   assert.equal(toolResultSummary(pw("mcp__bawthub__web_search", F.WEB_SEARCH_EMPTY)), "No results for “nothing here”");
   assert.equal(toolResultSummary(pw("WebSearch", F.NATIVE_WEB_SEARCH)), "2 results for “streaming stt apple silicon”");
+  // Several Links lines, prose between them, and the harness's reminder to the bot.
+  const many = parseWebSearch('Web search results for query: "a "b" c"\n\nI\'ll look.\n\nLinks: [{"title":"A [x}] y","url":"https://a.example.com/"}]\n\nLinks: [{"title":"B","url":"https://b.example.com/"}]\n\n**Found** it.\n\nREMINDER: You MUST include the sources above in your response to the user using markdown hyperlinks.');
+  assert.equal(many?.query, 'a "b" c');
+  assert.deepEqual(many?.hits.map((hit) => hit.title), ["A [x}] y", "B"]);
+  assert.match(many?.answer ?? "", /^I'll look\.[\s\S]*\*\*Found\*\* it\.$/);
+  const native = render(pw("WebSearch", F.NATIVE_WEB_SEARCH));
+  const answerAt = native.indexOf("Here is a summary");
+  assert.ok(answerAt >= 0, "the written answer is shown");
+  assert.ok(answerAt < native.indexOf("https://blog.example.com/stt"), "the answer leads its sources");
+  const formatted = render(pw("WebSearch", 'Web search results for query: "q"\n\nLinks: [{"title":"A","url":"https://a.example.com/"}]\n\n**Found** it.'));
+  assert.match(formatted, /<strong[^>]*>Found<\/strong>/);
+  assert.doesNotMatch(formatted, /\*\*Found/);
   const html = render(pw("mcp__bawthub__web_search", F.WEB_SEARCH));
   assert.match(html, /href="https:\/\/news\.example\.com\/console-deals"/);
   assert.match(html, /The Digital Edition is back in stock & don't wait\./);

@@ -1,4 +1,6 @@
 import { GateRefusedError, refusalFromHttp } from "@/lib/systemGate";
+import { refusalFromWarnings } from "@/lib/systemGate";
+import { isSideRefusalCode, SIDE_REFUSAL_TEXT, type SideRefusalCode } from "../sideChat/lanes";
 
 export interface StreamFailure {
   aborted: boolean;
@@ -10,6 +12,28 @@ export const SELECTED_SESSION_UNAVAILABLE = "This conversation is no longer avai
 
 export class SelectedSessionUnavailableError extends Error {
   constructor() { super(SELECTED_SESSION_UNAVAILABLE); }
+}
+
+/** TASK-3888: llm-bawt refused before running anything, because of the side chat. */
+export class SideChatRefusedError extends Error {
+  constructor(readonly code: SideRefusalCode) {
+    super(SIDE_REFUSAL_TEXT[code]);
+    this.name = "SideChatRefusedError";
+  }
+}
+
+/**
+ * TASK-3888: a refusal llm-bawt sends inside an accepted (HTTP 200) stream,
+ * before it saves or runs anything. A freeze or hold counts only for a side
+ * send; Main shows its own notice for those.
+ */
+export function inStreamRefusal(warnings: readonly string[], side: boolean): Error | null {
+  for (const warning of warnings) {
+    const code = /^request_failed: (\w+)/.exec(warning)?.[1];
+    if (isSideRefusalCode(code)) return new SideChatRefusedError(code);
+  }
+  const gate = side ? refusalFromWarnings(warnings) : null;
+  return gate ? new GateRefusedError(gate) : null;
 }
 
 export function describeStreamFailure(error: unknown): StreamFailure {
@@ -48,6 +72,10 @@ export async function responseFailure(response: Response): Promise<Error> {
   if (response.status !== 503 && response.status !== 409) return generic;
   const body = await response.text().catch(() => "");
   if (response.status === 503 && isAppUnreachableBody(body)) return new AppUnreachableError();
+  if (response.status === 409) {
+    const detail = refusalDetail(body);
+    if (isSideRefusalCode(detail)) return new SideChatRefusedError(detail);
+  }
   const refusal = refusalFromHttp(response.status, body);
   return refusal ? new GateRefusedError(refusal) : generic;
 }
@@ -58,6 +86,11 @@ export async function responseFailure(response: Response): Promise<Error> {
  */
 export class AppUnreachableError extends Error {
   constructor() { super("The app is restarting"); this.name = "AppUnreachableError"; }
+}
+
+function refusalDetail(body: string): unknown {
+  const prefix = "LLM Error: ";
+  try { return (JSON.parse(body.startsWith(prefix) ? body.slice(prefix.length) : body) as { detail?: unknown })?.detail; } catch { return null; }
 }
 
 function isAppUnreachableBody(body: string): boolean {

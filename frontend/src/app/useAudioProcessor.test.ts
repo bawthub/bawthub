@@ -70,7 +70,8 @@ class Context {
 class Worklet {
   static instances: Worklet[] = [];
   disconnected = false;
-  port = { postMessage() {} };
+  sent: { type: string; frame?: Float32Array }[] = [];
+  port: { postMessage(m: { type: string }): void; onmessage?: (e: { data: object }) => void } = { postMessage: (m) => { this.sent.push(m); } };
   constructor() { if (Context.failWorklet) throw new Error("Missing worklet"); Worklet.instances.push(this); }
   connect() {}
   disconnect() { this.disconnected = true; }
@@ -78,6 +79,7 @@ class Worklet {
 class Decoder {
   static instances: Decoder[] = [];
   terminated = false;
+  onmessage!: (event: { data: unknown }) => void;
   constructor() { Decoder.instances.push(this); }
   postMessage() {}
   terminate() { this.terminated = true; }
@@ -213,3 +215,33 @@ for (const failure of ["failResume", "failWorklet"] as const) {
     assert.equal(api.audioProcessor.current, null);
   });
 }
+
+test("a cut reply goes quiet, its late audio never plays, and the next reply's words keep time", async () => {
+  const api = setup();
+  const processor = await api.setupAudio();
+  const { useVoiceCallControls } = await import("./voiceCallControls");
+  useVoiceCallControls.getState().clearBotSpeech();
+  const spoken = () => useVoiceCallControls.getState().botReply;
+  const worklet = Worklet.instances.at(-1)!;
+  const decoded = () => Decoder.instances.at(-1)!.onmessage({ data: [new Float32Array(48_000)] });
+  const audio = () => worklet.sent.filter((m) => m.type === "audio").length;
+  processor.replyStarted!();
+  decoded();
+  assert.equal(audio(), 1);
+  processor.cutReply!();
+  assert.equal(worklet.sent.at(-1)!.type, "reset");
+  worklet.port.onmessage!({ data: { playedSamples: 48_000 } }); // the emptied player counts it as gone
+  decoded(); // was still in the decoder
+  assert.equal(audio(), 1);
+  processor.replyStarted!();
+  processor.words!.add("next", 2.5); // half a second into the next reply
+  decoded();
+  assert.equal(audio(), 2);
+  assert.equal(spoken(), "");
+  worklet.port.onmessage!({ data: { playedSamples: 48_000 + 12_000 } });
+  assert.equal(spoken(), "");
+  worklet.port.onmessage!({ data: { playedSamples: 48_000 + 24_000 } });
+  assert.equal(spoken(), "next");
+  api.shutdownAudio();
+  await settle();
+});

@@ -2,17 +2,31 @@ import type { Message } from "../messageTypes";
 import { mergeMessageAuthor } from "../messageAuthor";
 
 /** Role priority for tiebreaking: user messages sort before assistant/system
- *  when timestamps are equal. This prevents optimistic local-assistant-*
- *  messages from appearing before their paired user message when clock skew
- *  between browser and server causes overlapping timestamps. */
+ *  when timestamps are equal. This keeps a reply from
+ *  appearing before its prompt when browser and server clocks overlap. */
 const ROLE_ORDER: Record<string, number> = { user: 0, system: 1, assistant: 2 };
 
 export function sortMessages(messages: Message[]): Message[] {
+  const own = (message: Message) => (message.timestamp ? parseTimestamp(message.timestamp) : null);
+  const prompts = new Map<string, number>();
+  for (const message of messages) {
+    const at = message.role === "user" && message.id ? own(message) : null;
+    if (at !== null) prompts.set(message.id!, at);
+  }
+  // A reply stamped by one clock and its prompt by another must not swap: a
+  // reply counts from its prompt at the earliest.
+  const effective = (message: Message) => {
+    const at = own(message);
+    const prompt = message.role === "assistant" && message.replyToMessageId
+      ? prompts.get(message.replyToMessageId)
+      : undefined;
+    return at !== null && prompt !== undefined ? Math.max(at, prompt) : at;
+  };
   return messages
     .map((message, index) => ({
       message,
       index,
-      ts: message.timestamp ? parseTimestamp(message.timestamp) : null,
+      ts: effective(message),
       id: message.id ?? "",
       role: message.role,
     }))
@@ -35,154 +49,33 @@ export function sortMessages(messages: Message[]): Message[] {
 }
 
 /**
- * Deduplicate messages by ID and reconcile local-* optimistic messages
- * with their server equivalents (which arrive with different IDs).
- *
- * Priority: server IDs (UUIDs) > synthetic history:* IDs > local-* IDs.
- * When a local-* message matches a server message by role + content AND
- * the server row is same-or-newer in time (see
- * DEDUPE_FINGERPRINT_BACKWARD_SLACK_S), the local version is dropped in
- * favor of the server version.  The time guard is load-bearing: repeated
- * message content ("/new", the session-reset confirmation, "ok") must NOT
- * collapse a fresh local message into an old server row from a previous
- * occurrence.
- *
- * Attachment hardening: a dropped duplicate's `attachments` /
- * `imageDataUrls` are forwarded onto the kept message when the kept one
- * lacks them.  This protects against a "image disappears post-send,
- * comes back after refresh" race where the freshly-persisted server
- * message round-trips through `/v1/history` before its `attachments`
- * JSONB is fully hydrated — the in-memory optimistic copy had them, the
- * server copy doesn't yet, dedupe used to silently drop the local one
- * and we'd lose the image until the next reload.
+ * One row per message id: the first copy keeps its place, and later copies fill
+ * in the fields it lacks. A message has its final id from birth
+ * (makeMessageId.ts), so nothing is matched by its text. Filling in matters
+ * because history can return a row before its attachments or reasoning are
+ * saved.
  */
-/**
- * How much OLDER (seconds) a server row may be than a local-* message and
- * still count as its persisted copy.  Repeated messages are common ("/new",
- * "Session reset. Ready for a new conversation.", "ok", …) — without this
- * guard, a fresh local message collapses into an OLD server row from a
- * previous occurrence anywhere in the buffer and vanishes from the tail.
- *
- * Deliberately asymmetric: server rows NEWER than the local message always
- * match.  Agent turns commit the local copy at userMsgTs+1ms but the server
- * persists the assistant row at turn END — minutes later for long runs — so
- * a symmetric window would block the legitimate local→server replacement
- * and leave duplicates.
- *
- * The backward slack must cover ONLY browser↔server clock skew: the server
- * persists a row strictly AFTER the client creates the local copy, so in
- * real time the server row is always newer.  Persist latency pushes the
- * server timestamp LATER, never earlier — it needs no slack.  Keep this
- * small: every second of slack is a window in which a *previous identical
- * message* (e.g. running /new twice in a row) wrongly absorbs the fresh
- * local message and the new bubble vanishes from the tail.
- */
-const DEDUPE_FINGERPRINT_BACKWARD_SLACK_S = 8;
-
-/**
- * Shared time guard for local-*→server fingerprint matching.  True when a
- * server row's timestamp is plausibly the persisted copy of a local message
- * (same-or-newer, with small backward slack for clock skew).  Unparseable
- * timestamps match conservatively (preserves the legacy always-drop
- * behavior for malformed data).
- */
-export function serverTsCouldBePersistedCopy(localTs: number | null, serverTs: number | null): boolean {
-  if (localTs === null || serverTs === null) return true;
-  return serverTs >= localTs - DEDUPE_FINGERPRINT_BACKWARD_SLACK_S;
-}
-
 export function deduplicateMessages(messages: Message[]): Message[] {
-  // Phase 1: Build a content fingerprint index of non-local messages
-  // so we can detect when a local-* message has a server equivalent.
-  // Track EVERY server version per fingerprint (not just the first) so a
-  // local message is matched against the temporally-nearest server row,
-  // not whichever identical-content row happens to be oldest.
-  const serverByFingerprint = new Map<string, Message[]>();
-  for (const msg of messages) {
-    if (msg.id && !msg.id.startsWith("local-")) {
-      const fp = `${msg.role}:${(msg.content || "").trim().slice(0, 128)}`;
-      const bucket = serverByFingerprint.get(fp);
-      if (bucket) bucket.push(msg);
-      else serverByFingerprint.set(fp, [msg]);
-    }
-  }
-
-  /** True when a server message with the same fingerprint is plausibly the
-   *  persisted copy of this local message: same-or-newer timestamp (with
-   *  backward slack for clock skew).  A server row substantially OLDER than
-   *  the local message is a previous occurrence of identical content, not
-   *  this message's persisted copy. */
-  const hasNearbyServerEquivalent = (local: Message, fp: string): boolean => {
-    const bucket = serverByFingerprint.get(fp);
-    if (!bucket) return false;
-    const localTs = local.timestamp != null ? parseTimestamp(local.timestamp) : null;
-    // No usable local timestamp — fall back to the old behavior (drop).
-    if (localTs === null) return true;
-    return bucket.some((server) => {
-      const serverTs = server.timestamp != null ? parseTimestamp(server.timestamp) : null;
-      return serverTsCouldBePersistedCopy(localTs, serverTs);
-    });
-  };
-
-  // Phase 2: Deduplicate by ID, dropping local-* messages that have
-  // server equivalents, and keeping the latest version of each ID.
-  // Track every dropped duplicate by ID and by fingerprint so we can
-  // merge attachments forward onto the kept winner.
-  const seen = new Map<string, number>(); // id → index in `result`
-  const droppedByFingerprint = new Map<string, Message[]>();
+  const seen = new Set<string>();
   const droppedById = new Map<string, Message[]>();
   const result: Message[] = [];
 
   for (const msg of messages) {
-    const id = msg.id;
-    if (!id) {
-      // Messages without IDs always pass through (rare edge case)
-      result.push(msg);
+    if (msg.id && seen.has(msg.id)) {
+      const bucket = droppedById.get(msg.id);
+      if (bucket) bucket.push(msg);
+      else droppedById.set(msg.id, [msg]);
       continue;
     }
-
-    // Skip duplicates by ID — but remember the duplicate so we can
-    // forward attachments onto the kept copy.
-    if (seen.has(id)) {
-      const bucket = droppedById.get(id) || [];
-      bucket.push(msg);
-      droppedById.set(id, bucket);
-      continue;
-    }
-    seen.set(id, -1); // placeholder; real index set below if pushed
-
-    // Drop local-* messages that have a server equivalent — but
-    // remember the dropped local so its attachments survive into the
-    // server-id winner.
-    if (id.startsWith("local-")) {
-      const fp = `${msg.role}:${(msg.content || "").trim().slice(0, 128)}`;
-      if (hasNearbyServerEquivalent(msg, fp)) {
-        const bucket = droppedByFingerprint.get(fp) || [];
-        bucket.push(msg);
-        droppedByFingerprint.set(fp, bucket);
-        continue;
-      }
-    }
-
-    seen.set(id, result.length);
+    if (msg.id) seen.add(msg.id);
     result.push(msg);
   }
 
-  // Phase 3: forward fields missing from the kept winner.
-  if (droppedById.size > 0 || droppedByFingerprint.size > 0) {
+  if (droppedById.size > 0) {
     for (let i = 0; i < result.length; i++) {
       const kept = result[i];
-      if (!kept.id) continue;
-
-      const sources: Message[] = [];
-      const fpBucket = droppedByFingerprint.get(
-        `${kept.role}:${(kept.content || "").trim().slice(0, 128)}`,
-      );
-      if (fpBucket) sources.push(...fpBucket);
-      const idBucket = droppedById.get(kept.id);
-      if (idBucket) sources.push(...idBucket);
-
-      if (sources.length === 0) continue;
+      const sources = kept.id ? droppedById.get(kept.id) : undefined;
+      if (!sources) continue;
 
       let attachments = kept.attachments;
       let imageDataUrls = kept.imageDataUrls;
@@ -194,25 +87,13 @@ export function deduplicateMessages(messages: Message[]): Message[] {
       let scheduler = kept.scheduler;
       let approvalNotice = kept.approvalNotice;
       let sessionResumption = kept.sessionResumption;
-      // Stored session is identity-bound (TASK-2749): learn it only from the
-      // same id, and a source without one never erases a known value.
+      // TASK-2749: a copy without a session never erases a known one.
       let sessionId = kept.sessionId;
       // Preserve display-only reasoning across stream/history handoffs.
       let reasoning = kept.reasoning;
       let reasoningSegments = kept.reasoningSegments;
       let stopped = kept.stopped;
-      // Keep the virtualizer key stable across local → server id replacement.
-      let clientKey = kept.clientKey;
-      const keptIsServerId = !kept.id?.startsWith("local-");
       for (const src of sources) {
-        if (
-          clientKey === undefined &&
-          keptIsServerId &&
-          src.id &&
-          src.id.startsWith("local-")
-        ) {
-          clientKey = src.id;
-        }
         if ((!attachments || attachments.length === 0) && src.attachments && src.attachments.length > 0) {
           attachments = src.attachments;
         }
@@ -232,18 +113,17 @@ export function deduplicateMessages(messages: Message[]): Message[] {
           interruptContentOffset = src.interruptContentOffset;
         }
         author = mergeMessageAuthor(author, src.author);
-        // Origin is identity-bound: never copy it via a text fingerprint.
         // A fresh explicit null (different owner / no longer linked) clears it.
-        if (kept.role === "user" && src.id === kept.id && src.scheduler !== undefined) {
+        if (kept.role === "user" && src.scheduler !== undefined) {
           scheduler = sameValue(scheduler, src.scheduler) ? scheduler : src.scheduler;
         }
-        if (kept.role === "user" && src.id === kept.id && src.approvalNotice !== undefined) {
+        if (kept.role === "user" && src.approvalNotice !== undefined) {
           approvalNotice = sameValue(approvalNotice, src.approvalNotice) ? approvalNotice : src.approvalNotice;
         }
-        if (kept.role === "user" && src.id === kept.id && src.sessionResumption !== undefined) {
+        if (kept.role === "user" && src.sessionResumption !== undefined) {
           sessionResumption = sameValue(sessionResumption, src.sessionResumption) ? sessionResumption : src.sessionResumption;
         }
-        if (!sessionId && src.sessionId && src.id === kept.id) {
+        if (!sessionId && src.sessionId) {
           sessionId = src.sessionId;
         }
         if (!reasoning && src.reasoning) {
@@ -259,7 +139,6 @@ export function deduplicateMessages(messages: Message[]): Message[] {
       if (
         attachments !== kept.attachments ||
         imageDataUrls !== kept.imageDataUrls ||
-        clientKey !== kept.clientKey ||
         tokenUsage !== kept.tokenUsage ||
         completedAt !== kept.completedAt ||
         interruptSourceMessageId !== kept.interruptSourceMessageId ||
@@ -277,7 +156,6 @@ export function deduplicateMessages(messages: Message[]): Message[] {
           ...kept,
           attachments,
           imageDataUrls,
-          clientKey,
           tokenUsage,
           completedAt,
           interruptSourceMessageId,

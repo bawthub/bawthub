@@ -23,8 +23,8 @@ import { randomUuid } from "@/lib/randomUuid";
  * resume-scan fingerprint fold) was DELETED in P3 (TASK-359) — it only existed
  * to swap ids that used to change, and ids no longer change. The client now
  * sends its streaming assistant id as `assistant_message_id`, so new turns
- * share one assistant id end to end. The message-array dedup keeps a content
- * phase for legacy `local-*` rows still present in persisted history.
+ * share one assistant id end to end. The last text matching, in the message
+ * merge, went with TASK-3973.
  */
 export function makeMessageId(): string {
   // The secure-context fallback lives in the shared mint (TASK-1287).

@@ -110,7 +110,7 @@ The rules cover the shell of bots running on Claude Code. They do not cover Code
 - Your chats, tasks and files are stored on your computer.
 - An online model gets the messages, files and tool results it needs for a reply. That includes the background model that writes summaries and titles and cleans up what you dictate, unless you pick a local one.
 - Web searches go to a search service, and bots open web pages directly. Cloud voices and picture and video services get your text or images, if you add a key for them.
-- BawtHub checks GitHub for updates every few hours, and its pages load two style sheets from a public content network.
+- BawtHub asks GitHub once a day whether there is a new version. You can turn that off in Settings > Updates.
 - On Mac and Linux the installer offers a free HTTPS address, so other devices on your network can use the microphone. Registering it puts your computer's home network address in public DNS and refreshes it every few minutes. You can say no.
 
 ## More

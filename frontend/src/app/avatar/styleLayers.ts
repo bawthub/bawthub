@@ -304,6 +304,11 @@ export function evalAmount(amount: StyleAmount, values: StyleValues): number {
 interface PatchedLayer {
   spec: StyleLayerSpec;
   uniform: { value: number };
+  /** The layer's picture and the sampler it is bound to. The sampler holds a
+   *  blank until the layer first shows, so a look that never uses a layer never
+   *  puts it on the GPU (up to 21 MB each, TASK-3889). */
+  texture?: THREE.Texture;
+  sampler?: { value: THREE.Texture };
 }
 
 interface MaterialState {
@@ -416,6 +421,10 @@ export async function installStyleLayers(
     return t;
   };
 
+  const blank = new THREE.DataTexture(new Uint8Array(4), 1, 1);
+  blank.needsUpdate = true;
+  owned.push(blank);
+
   const states: MaterialState[] = [];
   const restore = () => {
     for (const st of states) {
@@ -480,11 +489,12 @@ export async function installStyleLayers(
         st.base = texFor(mspec.base, THREE.SRGBColorSpace);
         st.base.wrapS = mat.map!.wrapS; st.base.wrapT = mat.map!.wrapT;
       }
-      const samplers = new Map<number, THREE.Texture>();
       if (canLayer) {
-        layers.forEach((l, i) => {
-          if (l.spec.texture !== undefined) samplers.set(i, texFor(l.spec.texture, THREE.NoColorSpace));
-        });
+        for (const l of layers) {
+          if (l.spec.texture === undefined) continue;
+          l.texture = texFor(l.spec.texture, THREE.NoColorSpace);
+          l.sampler = { value: blank };
+        }
       }
       (mspec?.whenOff ?? []).forEach((w, i) => {
         st.off.set(i, {
@@ -499,8 +509,7 @@ export async function installStyleLayers(
         origCompile.call(mat, shader, renderer);
         if (canLayer) {
           layers.forEach((l, i) => {
-            const t = samplers.get(i);
-            if (t) shader.uniforms[`bhLayer${i}`] = { value: t };
+            if (l.sampler) shader.uniforms[`bhLayer${i}`] = l.sampler;
             shader.uniforms[`bhAmt${i}`] = l.uniform;
           });
         }
@@ -534,7 +543,10 @@ export async function installStyleLayers(
         const { mat, spec: m, orig } = st;
         if (st.addLight) st.addLight.value = addLight;
         if (st.alphaAdd && m?.alphaAdd) st.alphaAdd.value = Math.min(1, Math.max(0, evalAmount(m.alphaAdd, values)));
-        for (const l of st.layers) l.uniform.value = evalAmount(l.spec.amount, values);
+        for (const l of st.layers) {
+          l.uniform.value = evalAmount(l.spec.amount, values);
+          if (l.sampler && l.texture && l.uniform.value !== 0) l.sampler.value = l.texture;
+        }
         const s = m?.scale ?? {};
         mat.emissiveIntensity = orig.emissiveIntensity * (s.emissive ? evalAmount(s.emissive, values) : 1);
         if (st.tint && m?.tint) {

@@ -71,6 +71,10 @@ export interface ProviderDescriptor {
   /** Server-URL providers (auth method "endpoint"): field label and current effective URL. */
   endpoint_label?: string;
   endpoint_default?: string;
+  /** False when the server connection takes no API key. */
+  endpoint_key?: boolean;
+  /** One line shown under the address box. */
+  endpoint_help?: string;
   connection: ProviderConnection;
   health?: ProviderHealth;
 }
@@ -191,7 +195,7 @@ export const VENDOR_ADAPTERS: Record<string, string[]> = {
   // TASK-825: xAI API key powering the Grok clients (DB-first, env retired).
   // xai-management is its read-only balance key.
   xai: ["xai", "xai-management"],
-  local: ["ollama"],
+  local: ["ollama", "llama-server"],
   github: ["github"],
   // TASK-822: API-key connection powering the claude-code bridge proxy.
   openrouter: ["openrouter"],

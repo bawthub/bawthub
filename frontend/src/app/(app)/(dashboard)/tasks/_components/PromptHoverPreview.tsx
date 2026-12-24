@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from "react";
 import AnchoredPopover from "@/app/AnchoredPopover";
 import { CoreMarkdown } from "@/lib/MarkdownRenderer";
 
@@ -13,6 +13,8 @@ const CLOSE_DELAY_MS = 180;
 interface PromptHoverPreviewProps {
   prompt: string;
   label: string;
+  /** Replaces the cut-short label with the whole one on its own line, while the card is open for a reply. */
+  fullLabel?: ReactNode;
   onTaskReference?: (shortId: string) => void;
 }
 
@@ -27,7 +29,7 @@ interface PromptHoverPreviewProps {
  * panel stops click/pointer propagation; selecting or clicking text inside it
  * never toggles the card's reply composer.
  */
-export default function PromptHoverPreview({ prompt, label, onTaskReference }: PromptHoverPreviewProps) {
+export default function PromptHoverPreview({ prompt, label, fullLabel, onTaskReference }: PromptHoverPreviewProps) {
   const rowRef = useRef<HTMLDivElement>(null);
   /** The whole bot card: the panel opens beside it, never over it. */
   const cardRef = useRef<HTMLElement | null>(null);
@@ -99,13 +101,21 @@ export default function PromptHoverPreview({ prompt, label, onTaskReference }: P
     <>
       <div
         ref={rowRef}
-        className="flex items-baseline gap-2 px-3 pb-1 pt-1.5"
+        className={`flex px-3 pb-1 pt-1.5 ${fullLabel ? "flex-col gap-1" : "items-baseline gap-2"}`}
         onPointerEnter={scheduleOpen}
         onPointerLeave={open ? undefined : clearTimer}
       >
-        <span className="shrink-0 text-caption font-bold uppercase tracking-[0.12em] text-white/60">
-          {label}
-        </span>
+        {/* A long bot name is cut short so the prompt keeps most of the row. */}
+        {fullLabel ? (
+          <span className="flex min-w-0 items-center gap-1.5 text-caption font-bold uppercase tracking-[0.12em] text-white/60">{fullLabel}</span>
+        ) : (
+          <span
+            title={label}
+            className="max-w-[30%] shrink-0 truncate text-caption font-bold uppercase tracking-[0.12em] text-white/60"
+          >
+            {label}
+          </span>
+        )}
         <div ref={textRef} className="min-w-0 flex-1">
           <CoreMarkdown
             content={prompt}

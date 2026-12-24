@@ -35,16 +35,6 @@ function isBotAvatarRoute(pathname: string): boolean {
   return !!rest && !AVATAR_TOOL_PAGES.has(rest);
 }
 
-/**
- * Every mode on screen (TASK-3595): the route's mode plus Text when a chat
- * pane sits beside it. A split shows two checks.
- */
-export function visibleChatModes(current: ChatMode | null, chatPaneShown: boolean): ChatMode[] {
-  const modes: ChatMode[] = current ? [current] : [];
-  if (chatPaneShown && current !== "text") modes.push("text");
-  return modes;
-}
-
 const enc = encodeURIComponent;
 
 /**

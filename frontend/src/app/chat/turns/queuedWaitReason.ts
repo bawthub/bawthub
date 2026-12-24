@@ -7,7 +7,7 @@
 
 export type WaitReason =
   | { kind: "turn_running"; gate: null }
-  | { kind: "system_hold"; gate: "quiesce" | "freeze" | null };
+  | { kind: "system_hold"; gate: "quiesce" | "freeze" | "user_stop" | null };
 
 /** Read the wire reason; anything malformed reads as unknown (null). */
 export function parseWaitReason(raw: unknown): WaitReason | null {
@@ -15,7 +15,7 @@ export function parseWaitReason(raw: unknown): WaitReason | null {
   const { kind, gate } = raw as Record<string, unknown>;
   if (kind === "turn_running") return { kind, gate: null };
   if (kind === "system_hold") {
-    return { kind, gate: gate === "quiesce" || gate === "freeze" ? gate : null };
+    return { kind, gate: gate === "quiesce" || gate === "freeze" || gate === "user_stop" ? gate : null };
   }
   return null;
 }
@@ -30,6 +30,9 @@ const STEER_REFUSAL_WHY: Record<string, string> = {
   queued_send_ahead: "behind your earlier queued message",
 };
 
+/** The label of a message going into the running turn, the user's own or not. */
+export const STEERING_LABEL = "Queued · delivers after current step";
+
 /** The inline label. Unknown (an older app) keeps the turn wording. */
 export function queuedLabel(reason: WaitReason | null, botName: string, operation?: string, steerRefusal?: string): string {
   if (reason?.kind === "system_hold") {
@@ -37,6 +40,7 @@ export function queuedLabel(reason: WaitReason | null, botName: string, operatio
       ? `Queued · ${operation} in progress · sends when it finishes`
       : "Held for a system restart · sends when it finishes";
     if (reason.gate === "freeze") return "Held · system is frozen";
+    if (reason.gate === "user_stop") return "Held after Stop · sends when you resume";
     return "Held by the system · sends when it's released";
   }
   // TASK-3406: say why it couldn't go into the running turn.
@@ -47,8 +51,8 @@ export function queuedLabel(reason: WaitReason | null, botName: string, operatio
 
 /** TASK-1749: Send now forces the user's message past a system hold.
  * TASK-3718: behind the bot's own running turn it joins that turn instead, so
- * a queued message is never left with only Cancel. This store only holds the
- * user's own chat rows; bot deliveries, schedules and callbacks never reach it. */
+ * a queued message is never left with only Cancel. Only for the user's
+ * own chat rows: a message from a bot or the system shows its label alone. */
 export function canSendNow(reason: WaitReason | null, state: "queued" | "cancelling" | "cancelled" | "failed"): boolean {
   return state === "queued" && (reason?.kind === "system_hold" || reason?.kind === "turn_running");
 }

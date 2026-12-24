@@ -5,41 +5,9 @@
  *
  * Extracted verbatim from ChatUI.tsx (TASK-193 phase 1).
  */
-import type { Message, TokenUsage } from "../useChatStore";
-import type { ChangedFilesSummary } from "../changedFiles/types";
-import { terminalTurnStatus } from "../turnLogs";
-
-export interface TurnLogRecord {
-  id?: string;
-  created_at?: string;
-  ended_at?: string | null;
-  user_prompt?: string;
-  response_preview?: string;
-  status?: string;
-  /** TASK-269 lifecycle; "aborted" marks a user Stop (TASK-1267). */
-  end_reason?: string | null;
-  trigger_message_id?: string;
-  /** The trigger user message was hidden (ignored); history omits it on purpose. */
-  trigger_hidden?: boolean;
-  assistant_message_id?: string;
-  /** TASK-661: files this turn changed (same shape as the live turn_complete
-   *  event). Grafted onto the assistant bubble on history load. */
-  changed_files?: ChangedFilesSummary | null;
-  /** Catalog alias of the model that ran this turn — grafted onto the
-   *  assistant bubble so the context badge costs it at the right rates. */
-  model?: string | null;
-  /** Per-turn token accounting persisted by llm-bawt. Keyed off
-   *  trigger_message_id so we can graft it onto the assistant bubble that
-   *  followed the user message — survives page reloads/history syncs. */
-  token_usage?: TokenUsage | null;
-}
-
-export interface TurnLogDetailRecord {
-  status?: string;
-  ended_at?: string | null;
-  response?: unknown;
-  response_preview?: string;
-}
+import type { Message } from "../useChatStore";
+import { terminalTurnStatus, type TurnLogRecord } from "../turnLogs";
+import { provisionalReplyId } from "../turns/settleTurn";
 
 export interface TurnLogScope {
   botId: string;
@@ -140,7 +108,7 @@ export function pickBestTextCandidate(candidates: Set<string>): string {
   return pool.sort((a, b) => b.length - a.length)[0] || "";
 }
 
-export function extractResponseTextFromTurnDetail(detail: TurnLogDetailRecord): string {
+export function extractResponseTextFromTurnDetail(detail: TurnLogRecord): string {
   const candidates = new Set<string>();
   collectTextCandidates(detail.response, candidates);
   const preview = typeof detail.response_preview === "string" ? detail.response_preview.trim() : "";
@@ -161,7 +129,7 @@ export async function fetchTurnLogDetailText(turnId: string, scope: TurnLogScope
       cache: "no-store",
     });
     if (response.ok) {
-      const detail = (await response.json()) as TurnLogDetailRecord;
+      const detail = (await response.json()) as TurnLogRecord;
       const text = extractResponseTextFromTurnDetail(detail);
       // Only settled turns are immutable; a running turn's partial text
       // must be re-read on the next call.
@@ -220,7 +188,7 @@ export async function mapTurnLogsToMessages(turns: TurnLogRecord[], scope: TurnL
     if (responsePreview) {
       const fallbackUserId = userId;
       expanded.push({
-        id: turn.assistant_message_id || `${turnId}-assistant`,
+        id: turn.assistant_message_id || provisionalReplyId(turnId),
         role: "assistant",
         content: responsePreview,
         timestamp: createdAt,

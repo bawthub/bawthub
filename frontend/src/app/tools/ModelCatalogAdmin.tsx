@@ -30,7 +30,7 @@ import {
 } from "@/lib/ui";
 import type { SuggestedModel } from "@/lib/ui/AddModelDialog";
 import { useOllamaPulls, type OllamaPull } from "@/lib/ui/ollamaPullsLive";
-import { isOllamaAccess } from "@/lib/ui/modelProviders";
+import { isLocalAccess, isOllamaAccess } from "@/lib/ui/modelProviders";
 import ProviderIcon from "@/app/chat/ProviderIcon";
 import { modelOptional } from "@/app/(app)/(dashboard)/tools/bots/_lib/modelRule";
 import ProviderAccountsPanel, { ProviderAccountCard } from "@/app/providers/ProviderConnections";
@@ -747,7 +747,7 @@ const PRICING_THRESHOLD_ERROR = "Long-context price threshold must be blank (200
 function PricingThresholdField({ value, onChange }: { value: string; onChange: (value: string) => void }) { return <Field label="Long-context price from (tokens)"><Input type="number" value={value} onChange={(event) => onChange(event.target.value)} placeholder="200,000 (0 = off)" /></Field>; }
 function ReadOnlyValue({ label, value }: { label: string; value: string }) { return <div><p className="text-caption uppercase tracking-[0.12em] text-[var(--text-muted)]">{label}</p><code className="mt-1 block truncate rounded-lg border border-white/[0.07] bg-black/15 px-2.5 py-2 text-caption text-white/45">{value}</code></div>; }
 function CombinedModelEditor({ value, onChange, onSave, saving, routes }: { value: typeof EMPTY_COMBINED; onChange: (value: typeof EMPTY_COMBINED) => void; onSave: () => void; saving: boolean; routes: ModelEndpoint[] }) {
-  const isLocal = routes.some((route) => Boolean(route.engine_kind) || isOllamaAccess({ key: route.access_path_key }));
+  const isLocal = routes.some((route) => isLocalAccess({ key: route.access_path_key, engine_kind: route.engine_kind }));
   const supportsDirectTools = routes.some((route) => route.protocol === "chat-completions");
   return <div className="space-y-4">
     {routes.length > 1 ? <p className="rounded-lg border border-white/[0.07] bg-white/[0.025] px-2.5 py-2 text-caption text-white/40">Changes apply to all {routes.length} {providerDisplayName(value.vendor)} runtimes for this model.</p> : null}

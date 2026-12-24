@@ -14,6 +14,7 @@ test("details URL carries explicit ownership and stable session or message ident
 test("reset receipt affordance doesn't match mentions or synthetic continuity acknowledgements", () => {
   assert.ok(isSessionResetReceipt("Session reset. Seeded 58 recent messages. Continuity restored."));
   assert.ok(isSessionResetReceipt("Session reset. Ready for a new conversation."));
+  assert.ok(isSessionResetReceipt("New conversation started. Loaded skills: a."));
   assert.ok(!isSessionResetReceipt("We should change the Session reset. message."));
   assert.ok(!isSessionResetReceipt("Context restored — I've reviewed our prior summaries."));
 });

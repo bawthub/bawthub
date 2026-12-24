@@ -6,7 +6,6 @@ import { MemoryRouter, useLocation, useNavigate } from "react-router-dom";
 import { useChatHistory, type ChatHistoryApi, type UseChatHistoryArgs } from "./useChatHistory";
 import { useFollowLatest } from "./useFollowLatest";
 import { useChatStore } from "../useChatStore";
-import type { ResumeController } from "../stream/useResumeController";
 import type { ChatStreamContextValue } from "../stream/ChatStreamContext";
 
 const noop = () => {};
@@ -44,12 +43,10 @@ async function fixture(thread: string | null = null, initialHandler?: (url: URL)
   let locks = 0;
   const args: UseChatHistoryArgs = {
     selectedBot: bot, selectedUser: "operator", sessionId: thread, anchorMessageId: "anchor", anyBotStreamActive: false,
-    getPendingTurns: () => new Map(), bumpPendingTurns: noop, clearPendingTurns: noop,
-    resumeController: { getResumeTurnId: () => null, setResumeTurnId: noop, stopIfPollingForBot: noop } as unknown as ResumeController,
     fetchToolActivity: async () => {}, suppressResumeRef: { current: true }, isAgentBotRef: { current: false },
     chatStreamRef: { current: { getStreamsForBot: () => [] } as unknown as ChatStreamContextValue },
-    bufferedTurnCompleteRef: { current: [] }, lastBackgroundSyncRef: { current: {} },
-    setPendingActivityByMessageId: noop, setIsStreaming: noop, setIsLoading: noop,
+    lastBackgroundSyncRef: { current: {} },
+    setPendingActivityByMessageId: noop, setIsLoading: noop,
     scrollContainerRef: { current: null }, unlockAndFollow: () => { unlocks++; }, followBottom: noop,
     lockScroll: () => { locks++; }, updateScrollGeometry: noop, setScrollSuspended: noop,
   };

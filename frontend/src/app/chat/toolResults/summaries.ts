@@ -36,6 +36,7 @@ import {
   announcementSummary, mediaAddSummary, mediaHistorySummary, mediaLookupSummary, mediaPipelineSummary, mediaQueueSummary,
   lookAtSummary, mediaStatsSummary, profileSummary, speakersSummary,
 } from "./mediaHomeResults";
+import { isSecretShowName, secretShow } from "../secretShow";
 
 export interface ToolResultSummaryEntry {
   /** Stable id; also the key of the Body in `registry.tsx`. */
@@ -106,6 +107,7 @@ export const TOOL_RESULT_ENTRIES = [
   { id: "bots_route_message", matches: mcpTool("bots_route_message"), summarize: routeSummary },
   { id: "self_fwd", matches: mcpTool("self_fwd"), summarize: forwardSummary },
   { id: "agent_context_compact", matches: mcpTool("agent_context_compact"), summarize: compactSummary },
+  { id: "secret_show", matches: isSecretShowName, summarize: (call) => secretShow(call)?.label ?? null },
 ] as const satisfies readonly ToolResultSummaryEntry[];
 
 export type ToolResultRendererId = (typeof TOOL_RESULT_ENTRIES)[number]["id"];

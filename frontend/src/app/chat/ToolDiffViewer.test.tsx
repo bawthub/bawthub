@@ -25,15 +25,15 @@ for (const fullscreen of [false, true]) {
 const call: ToolActivityCall = {
   key: "wrap", name: "Bash", turnId: "t", messageId: "u", index: 1, iteration: 1,
   createdAt: "2026-10-18T17:00:00Z", status: "pending", result: null,
-  arguments: { command: "a very long command that should always wrap" },
+  arguments: { command: "a very long command that is longer than a phone is wide" },
 };
 for (const name of ["Bash", "shell"]) {
-  test(`${name} command preview keeps wrapping when output wrap is off`, () => {
+  test(`${name} command preview with wrap off scrolls sideways on phones and still wraps from md up`, () => {
     const html = renderToStaticMarkup(<ToolResultWrapContext.Provider value={false}>
       <ActiveToolPreview call={{ ...call, name }} />
     </ToolResultWrapContext.Provider>);
-    assert.match(html, /whitespace-pre-wrap/);
-    assert.match(html, /line-clamp-4/);
+    assert.match(html, /[" ]whitespace-pre md:whitespace-pre-wrap/);
+    assert.match(html, / overflow-x-auto [^"]*md:line-clamp-4/);
   });
 }
 for (const name of ["Edit", "MultiEdit"]) {

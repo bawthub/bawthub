@@ -5,11 +5,10 @@ import { turnScrollKeys } from './turnScrollKeys';
 import { useChatStore, type Message } from '../useChatStore';
 const message = (i: number): Message => ({ id: `reader-${i}`, role: i % 2 ? 'assistant' : 'user', content: `unique reader content ${i}`, timestamp: 1_700_000_000_000 + i * 1000 });
 
-test('turn scroll key survives live→terminal and local→server reconciliation', () => {
-  const live: Message = { ...message(0), id: 'local-user', clientKey: 'stable-user' };
-  const user = { ...live, id: 'canonical-user' };
+test('turn scroll key survives live→terminal', () => {
+  const user = message(0);
   const reply: Message = { ...message(1), replyToMessageId: user.id };
-  assert.equal(turnScrollKeys([live])[0].key, turnScrollKeys([user, reply])[1].liveAlias);
+  assert.equal(turnScrollKeys([user])[0].key, turnScrollKeys([user, reply])[1].liveAlias);
   assert.equal(turnScrollKeys([user, reply])[1].key, reply.id);
 });
 test('explicit reply identity beats concurrent/interruption adjacency', () => {

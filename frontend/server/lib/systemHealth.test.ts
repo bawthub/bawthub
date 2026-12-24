@@ -298,3 +298,16 @@ test("TASK-3177: an ok check's live reason text is not a verdict change; a faili
     reason: state === "offline" ? "Offline" : null, provider: { id: "ollama", label: "Ollama", state } }] }) as unknown as Parameters<typeof verdictSignature>[0];
   assert.notEqual(verdictSignature(provider("offline")), verdictSignature(provider("ok")));
 });
+
+test("TASK-3921: a ticking age in a failing check's reason is not a verdict change; anything else is", () => {
+  const payload = (reason: string, child = "x") => ({ status: "down", checkedAt: "x", checks: [{ slug: "host.job", status: "down", reason,
+    children: [{ name: "queue", status: "degraded", reason: child }] }] }) as unknown as Parameters<typeof verdictSignature>[0];
+  const same = (a: string, b: string) => assert.equal(verdictSignature(payload(a)), verdictSignature(payload(b)));
+  same("no ping for 137594s (expected every 21600s)", "no ping for 137654s (expected every 21600s)");
+  same("never pinged (token set 59s ago, expected every 60s)", "never pinged (token set 119s ago, expected every 60s)");
+  same("stale: updated_at is 901s old (max 900s)", "stale: updated_at is 961s old (max 900s)");
+  assert.equal(verdictSignature(payload("a", "oldest waiting 7m")), verdictSignature(payload("a", "oldest waiting 8m")));
+  assert.notEqual(verdictSignature(payload("HTTP 500")), verdictSignature(payload("HTTP 502")));
+  assert.notEqual(verdictSignature(payload("1/2 instances down")), verdictSignature(payload("2/2 instances down")));
+  assert.notEqual(verdictSignature(payload("no ping for 90s")), verdictSignature(payload("unreachable (timed out)")));
+});

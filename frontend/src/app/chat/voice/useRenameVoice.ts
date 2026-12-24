@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createTtsSettingsApi, type TtsConfig, type VoiceProvider } from "@/app/(app)/(dashboard)/tools/tts/ttsSettingsApi";
-import type { MultiProviderVoice } from "../../BawtHubConfigurator";
+import { engineVoiceArg, type MultiProviderVoice } from "../../BawtHubConfigurator";
 import type { RuntimeSettingsResponse } from "@/app/tools/api";
 import { useClearVoiceOverrides } from "../useChatVoiceControls";
 import { fetchBots, type BotRecord } from "@/lib/useBots";
@@ -143,6 +143,27 @@ export function savedVoiceAliases(target: { provider: string; id: string }, cata
   return new Set([target.id, ...catalog.filter((v) => v.provider === target.provider && savedVoiceRow(v, config)?.id === target.id).map((v) => v.id)]);
 }
 
+type MoshiRows = TtsConfig["providers"]["moshi"]["voices"];
+
+/** The saved voice whose speed a reply uses: as in voice_speed.py, an enabled one on this recording first. */
+export function speakingRow(voices: MoshiRows, path: string) {
+  const rows = voices.filter((v) => v.config.path_on_server === path);
+  return rows.find((v) => v.enabled) ?? rows[0] ?? null;
+}
+
+/** Save one voice's speed over its latest saved row, so a rename made meanwhile is kept. */
+export async function saveMoshiSpeed(backendServerUrl: string, savedId: string, speed: number) {
+  const api = createTtsSettingsApi(backendServerUrl);
+  const rows = (await api.getConfig()).providers.moshi.voices;
+  const row = rows.find((v) => v.id === savedId);
+  if (!row) throw new Error("This voice was already deleted.");
+  const saved = await api.putVoice<typeof row.config>("moshi", row.id, {
+    name: row.name, enabled: row.enabled, config: { ...row.config, speed: speed === 1 ? undefined : speed },
+  });
+  forgetListedClips();
+  return { rows, saved };
+}
+
 export interface VoiceManagement {
   /** The saved row behind a voice: only those can be renamed or deleted. Null until that's known. */
   savedId: (voice: MultiProviderVoice) => string | null;
@@ -156,6 +177,8 @@ export interface VoiceManagement {
   /** The saved playback speed, 1 being normal. */
   speed: (savedId: string) => number;
   setSpeed: (voice: MultiProviderVoice, speed: number, savedId: string) => Promise<void>;
+  /** The saved row whose speed this voice's replies use; null when it has none to set. */
+  speaking: (voice: MultiProviderVoice) => { savedId: string; name: string } | null;
 }
 
 /** What the shared row offers for a saved voice. Only Moshi keeps a speed per voice (TASK-3838). */
@@ -183,7 +206,7 @@ export function useVoiceManagement(
   const [guard, setGuard] = useState<DeleteGuard | null>(null);
   // Speeds don't wait for the guard's slower bot and default checks, and a read
   // that began before a save can't put the old speed back.
-  const [moshi, setMoshi] = useState<TtsConfig["providers"]["moshi"]["voices"] | null>(null);
+  const [moshi, setMoshi] = useState<MoshiRows | null>(null);
   const speedRead = useRef(0);
   useEffect(() => {
     if (!backendServerUrl) return;
@@ -207,17 +230,11 @@ export function useVoiceManagement(
 
   const setSpeed = useCallback(async (voice: MultiProviderVoice, speed: number, savedId: string) => {
     if (!backendServerUrl) throw new Error("Voice settings are unavailable");
-    const api = createTtsSettingsApi(backendServerUrl);
-    const rows = (await api.getConfig()).providers.moshi.voices;
-    const row = rows.find((v) => v.id === savedId);
-    if (voice.provider !== "moshi" || !row) throw new Error("This voice was already deleted.");
-    const saved = await api.putVoice<typeof row.config>("moshi", row.id, {
-      name: row.name, enabled: row.enabled, config: { ...row.config, speed: speed === 1 ? undefined : speed },
-    });
+    if (voice.provider !== "moshi") throw new Error("This voice was already deleted.");
+    const { rows, saved } = await saveMoshiSpeed(backendServerUrl, savedId, speed);
     // Show it now: a list whose voices look the same isn't read again.
     speedRead.current++;
     setMoshi((shown) => (shown ?? rows).map((v) => (v.id === saved.id ? saved : v)));
-    forgetListedClips();
     await reload();
   }, [backendServerUrl, reload]);
 
@@ -237,6 +254,10 @@ export function useVoiceManagement(
       isDefault: (voice) => !!guard && (guard.protectedIds.has(voice.id) || guard.protectedIds.has(savedOf(voice)?.id ?? "")),
       deleteBlocked: (voice) => (guard ? removeBlockReason(voice, guard.config, guard.protectedIds) ?? null : null),
       speed: (savedId) => moshi?.find((row) => row.id === savedId)?.config.speed ?? 1,
+      speaking: (voice) => {
+        const row = voice.provider === "moshi" && moshi ? speakingRow(moshi, engineVoiceArg(voice)) : null;
+        return row && { savedId: row.id, name: row.name };
+      },
       rename, remove, setSpeed,
     };
   }, [guard, moshi, rename, remove, setSpeed]);

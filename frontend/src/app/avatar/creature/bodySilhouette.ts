@@ -19,13 +19,19 @@ interface MeshPrep {
   morphs: number[];
 }
 
-const BINS = 64;
+/** A vertex of a visible mesh. */
+export interface SkinVertex { mesh: THREE.SkinnedMesh; index: number }
+
+/** Heights cover long legs over narrow hips up to the ribs (64 stopped at the belt). */
+const BINS = 96;
 const DEPTH = 40;
 interface Outline {
   left: Float32Array;
   right: Float32Array;
   bin: number;
   slices: { left: Float32Array; right: Float32Array };
+  /** The vertex behind each entry of `slices`. */
+  outer: { left: (SkinVertex | undefined)[]; right: (SkinVertex | undefined)[] };
 }
 /** A morph matters once it moves a body vertex this far (model units, ~m). */
 const MORPH_EPS = 0.003;
@@ -140,6 +146,11 @@ export class BodySilhouette {
   /** A complete outline exists (re-measures keep using it, widened by `at`). */
   get measured(): boolean {
     return !!this.result;
+  }
+
+  /** The vertices that make up the last completed outline on `side`: one per height and depth. */
+  outermost(side: "left" | "right"): SkinVertex[] {
+    return this.result?.outer[side].filter((v) => !!v) ?? [];
   }
 
   /** Advance pending work for at most `budgetMs`. */
@@ -262,7 +273,8 @@ export class BodySilhouette {
     const bin = f.hipWidth * 0.1, mid = (f.lx + f.rx) / 2;
     const left = new Float32Array(BINS).fill(-1), right = new Float32Array(BINS).fill(-1);
     const slices = { left: new Float32Array(BINS * DEPTH).fill(-1), right: new Float32Array(BINS * DEPTH).fill(-1) };
-    this.partial = { left, right, bin, slices };
+    const outer: Outline["outer"] = { left: [], right: [] };
+    this.partial = { left, right, bin, slices, outer };
     const v = new THREE.Vector3();
     // Every vertex once, interleaved: a sparse pass over all meshes first, so
     // the partial outline (see at) is roughly the whole shape within a few frames.
@@ -283,10 +295,13 @@ export class BodySilhouette {
         const d = Math.floor(v.z / bin) + DEPTH / 2;
         if (d >= 0 && d < DEPTH) {
           const a = isLeft ? slices.left : slices.right, index = b * DEPTH + d;
-          a[index] = Math.max(a[index], width);
+          if (width > a[index]) {
+            a[index] = width;
+            (isLeft ? outer.left : outer.right)[index] = { mesh: p.mesh, index: p.verts[j] };
+          }
         }
       }
     }
-    return { left, right, bin, slices };
+    return { left, right, bin, slices, outer };
   }
 }

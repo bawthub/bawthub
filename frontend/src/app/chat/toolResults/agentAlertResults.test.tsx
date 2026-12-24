@@ -167,7 +167,7 @@ test("TASK-2620 request one-liners name the public arguments only", () => {
     action: "List bot deliveries", fields: [{ label: "To", value: "build-bot" }, { label: "Active only", value: "Yes" }],
   });
   assert.deepEqual(readableResultRequest({ name: "mcp__bawthub__notify_user", arguments: { ...NOTIFY_ARGS, link: "https://example.com/x", dedupe_key: "k" } }), {
-    action: "Notify the user", fields: [{ label: "Bot", value: "coord-bot" }, { label: "Title", value: "Service restarted" }, { label: "Urgency", value: "Normal" }],
+    action: "Notify the user", fields: [{ label: "Title", value: "Service restarted" }, { label: "Bot", value: "coord-bot" }, { label: "Urgency", value: "Normal" }],
   });
   assert.deepEqual(readableResultRequest({ name: "mcp__bawthub__schedule_wakeup", arguments: { action: "create", label: "CI result", in_minutes: 10, task_id: "TASK-1" } })?.fields.map((f) => f.label),
     ["Action", "Label", "In minutes", "Task"]);

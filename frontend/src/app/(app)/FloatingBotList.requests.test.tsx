@@ -14,6 +14,7 @@ Object.defineProperties(globalThis, {
   navigator: { configurable: true, value: win.navigator },
   localStorage: { configurable: true, value: win.localStorage },
   HTMLElement: { configurable: true, value: win.HTMLElement },
+  Event: { configurable: true, value: win.Event },
   CustomEvent: { configurable: true, value: win.CustomEvent },
   ResizeObserver: { configurable: true, value: win.ResizeObserver },
   getComputedStyle: { configurable: true, value: win.getComputedStyle.bind(win) },
@@ -34,7 +35,7 @@ mock.module("../chat/stream/ChatStreamContext", {
   namedExports: {
     useChatStream: () => ({ streams: {} }),
     useChatStreamActions: () => ({ cancelStream() {} }),
-    useChatStreamSummary: () => ({ streamingBotIds: emptyIds, hydratedStreamingBotIds: emptyIds }),
+    useChatStreamSummary: () => ({ streamingBotIds: emptyIds }),
   },
 });
 
@@ -314,4 +315,27 @@ test("a pointer tap on a bot releases focus so Enter reaches the composer; keybo
     button.dispatchEvent(new win.MouseEvent("click", { bubbles: true, detail: 0 }) as unknown as Event);
   });
   assert.ok(document.activeElement === button, "Tab+Enter activation keeps focus");
+});
+
+test("minimized, the bar is one strip without Feedback or Conversations; opening brings both back", async () => {
+  await render();
+  assert.ok(document.querySelector('button[aria-label="Feedback"], button[title="Conversations"]') === null);
+  await toggle();
+  assert.ok(document.querySelector('button[aria-label="Feedback"]'));
+  assert.ok(document.querySelector('button[title="Conversations"]'));
+  await toggle();
+  assert.ok(document.querySelector('button[aria-label="Feedback"], button[title="Conversations"]') === null);
+});
+
+test("minimized, the strip shows running bots as faces and counts the rest", async () => {
+  emptyIds.add("bot_a").add("bot_b");
+  try {
+    await render();
+    const strip = document.querySelector<HTMLElement>('button[aria-label="Expand bot list, 2 running"]');
+    assert.ok(strip);
+    assert.equal(strip.querySelectorAll(".animate-aura-breathe").length, 2);
+    assert.doesNotMatch(strip.textContent ?? "", /\+\d/);
+  } finally {
+    emptyIds.clear();
+  }
 });

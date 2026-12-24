@@ -4,6 +4,7 @@ import { refreshSavingEntries } from "./chat/responseAudio/responseAudioStore";
 import { useEffect, useMemo } from "react";
 import { useBots } from "@/lib/useBots";
 import { useChatStore } from "./chat/useChatStore";
+import { fetchRunningTurns } from "./chat/turnLogs";
 import { recoveryBotIds } from "./chat/history/longGapRecovery";
 import { forEachDisplayedThread } from "./chat/threads/currentDisplayedThread";
 import { getPalette } from "@/lib/botColorUtils";
@@ -75,14 +76,8 @@ export default function AppEventStream() {
         // bots have open turns, and also include locally tracked turns that
         // finished during the gap (their last reply still needs a rebase).
         const tracked = Object.keys(useChatStore.getState().activeTurnsByBot);
-        let serverActive: string[] = [];
-        try {
-          const res = await fetch("/api/chat/active-bots", { cache: "no-store" });
-          if (res.ok) {
-            const data = await res.json() as { activeBotIds?: string[] };
-            serverActive = Array.isArray(data.activeBotIds) ? data.activeBotIds : [];
-          }
-        } catch { /* Local turn markers still provide a recovery target. */ }
+        // A failed read still leaves the local markers as recovery targets.
+        const serverActive = (await fetchRunningTurns() ?? []).map((turn) => turn.bot_id);
         if (disposed) return;
         // A turn can have started AND finished while the tab slept, leaving
         // no active marker on either side. Include mounted panes as well.

@@ -3,11 +3,13 @@ import * as THREE from "three";
 import { useLoader, useThree } from "@react-three/fiber";
 import { useGarmentDepthBias } from "./garmentDepthBias";
 import { FBXLoader } from "three/examples/jsm/loaders/FBXLoader.js";
-import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { GLTFLoader, type GLTFParser } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { VRM } from "@pixiv/three-vrm";
 import { useProfilePhysics } from "./profilePhysics";
 import { useMotionRecorder } from "./useMotionRecorder";
 import { configureAvatarLoader } from "./loaderSetup";
+import { loadForViewer } from "./modelFiles";
+import { freeModel } from "./modelMemory";
 
 // ─── GPU resource disposal ──────────────────────────────────────────────────
 // A model mounts as a user-owned <primitive> from useLoader; R3F does NOT
@@ -15,40 +17,41 @@ import { configureAvatarLoader } from "./loaderSetup";
 // Canvas remount (avatar page on→off→on) or a model switch leaves the old
 // model's geometries + textures resident on the GPU. That accumulation is what
 // crashes low-VRAM mobile GPUs — the "white flash then reload" (renderer
-// process killed + Chrome auto-restore). Fix: on unmount, walk the scene and
-// dispose every geometry/material/texture, then evict the loader cache so the
-// next mount reloads a fresh object instead of reusing a disposed one.
+// process killed + Chrome auto-restore). Fix: on unmount, free everything the
+// model holds, on the GPU and in the page (TASK-3889), and evict the loader
+// cache so the next mount reloads a fresh object instead of an emptied one.
 
-function disposeMaterial(material: THREE.Material): void {
-  for (const value of Object.values(material)) {
-    if (value && (value as THREE.Texture).isTexture) (value as THREE.Texture).dispose();
-  }
-  material.dispose();
-}
-
-function disposeObject3D(root: THREE.Object3D): void {
-  root.traverse((obj) => {
-    const mesh = obj as THREE.Mesh;
-    if (mesh.geometry) mesh.geometry.dispose();
-    const material = mesh.material;
-    if (Array.isArray(material)) material.forEach(disposeMaterial);
-    else if (material) disposeMaterial(material as THREE.Material);
-  });
-}
+/** How many mounted views draw each model, and the models already emptied. */
+const users = new WeakMap<THREE.Object3D, number>();
+const freed = new WeakSet<THREE.Object3D>();
 
 function useDisposeOnUnmount(
   object: THREE.Object3D,
   loader: typeof FBXLoader | typeof GLTFLoader,
   modelPath: string,
+  parser?: GLTFParser,
 ): void {
+  const [, reload] = React.useReducer((n: number) => n + 1, 0);
   React.useEffect(() => {
-    return () => {
-      disposeObject3D(object);
-      // Evict the cached parse so the NEXT mount reloads clean — the object we
-      // just disposed must never be reused (its textures/geometry are gone).
+    // A view restarting itself can pick up the old view's model from the cache
+    // just before that view closes: share it, or load afresh if it is gone.
+    if (freed.has(object)) {
       useLoader.clear(loader, modelPath);
+      reload();
+      return;
+    }
+    users.set(object, (users.get(object) ?? 0) + 1);
+    return () => {
+      const left = (users.get(object) ?? 1) - 1;
+      users.set(object, left);
+      if (left > 0) return;
+      // Evict the cached parse so the NEXT mount reloads clean — the object
+      // freed here must never be reused (its textures/geometry are gone).
+      useLoader.clear(loader, modelPath);
+      freed.add(object);
+      freeModel(object, parser);
     };
-  }, [object, loader, modelPath]);
+  }, [object, loader, modelPath, parser]);
 }
 import type {
   ModelDiscovery, MaterialOverrides, AnimationClipConfig,
@@ -57,7 +60,7 @@ import { detectModelType } from "./utils";
 import { useModelSetup } from "./useModelSetup";
 import { useAnimations } from "./useAnimations";
 import { useLipSync } from "./useLipSync";
-import { useCreatureMotion, type CreatureConversation } from "./creature/useCreatureMotion";
+import { preloadMotion, useCreatureMotion, type CreatureConversation } from "./creature/useCreatureMotion";
 import type { ClipRequestSource } from "./creature/CreatureMotion";
 import type { PoseDriver } from "./pose/poseDriver";
 import { useStyleLayers } from "./useStyleLayers";
@@ -158,7 +161,7 @@ export function clearAvatarModelCache(modelPath: string): void {
 export interface AvatarModelProps {
   modelPath: string;
   isSpeaking: boolean;
-  audioAmplitude: number;
+  audioAmplitudeRef: React.RefObject<number>;
   analyserRef: React.MutableRefObject<AnalyserNode | null>;
   meshVisibility: Record<string, boolean>;
   morphOverrides: Record<string, number>;
@@ -176,6 +179,8 @@ export interface AvatarModelProps {
   conversation?: CreatureConversation;
   /** Hand-made poses and saved pose animations (TASK-3511), VRM only. */
   poseDriver?: PoseDriver;
+  /** The starting view is a saved angle, so showing the model needn't wait for framing. */
+  viewSaved?: boolean;
 }
 
 /** Unified R3F model component — dispatches to FBX/GLB/VRM loader internally */
@@ -192,12 +197,12 @@ export default function AvatarModel(props: AvatarModelProps) {
 // ─── FBX Loader Shell ──────────────────────────────────────────────────────
 
 function FbxModel({
-  modelPath, isSpeaking, audioAmplitude, analyserRef,
+  modelPath, isSpeaking, audioAmplitudeRef, analyserRef,
   meshVisibility, morphOverrides, materialOverrides, onModelDiscovered,
   animationClips, activeClipName, onClipComplete, armSpaceOffset = 0,
   boneMappingOverride, morphTargetOverride,
 }: AvatarModelProps) {
-  const fbx = useLoader(FBXLoader, modelPath);
+  const fbx = useLoader(FBXLoader, modelPath, (loader) => loadForViewer(loader, clearAvatarModelCache));
 
   const setup = useModelSetup({
     scene: fbx,
@@ -227,7 +232,7 @@ function FbxModel({
   useLipSync({
     modelType: "fbx",
     isSpeaking,
-    audioAmplitude,
+    audioAmplitudeRef,
     analyserRef,
     mixerRef: setup.mixerRef,
     actionsRef: setup.actionsRef,
@@ -254,31 +259,34 @@ function FbxModel({
  *  hook (visibility, morphs, materials, controls) have run by the time this
  *  one sees the bump, so the first drawn frame is the saved appearance rather
  *  than the whole wardrobe. */
-function useShowWhenApplied(scene: THREE.Object3D, meshMapVersion: number, styleReady: boolean): React.RefObject<THREE.Group | null> {
+function useShowWhenApplied(scene: THREE.Object3D, meshMapVersion: number, partsReady: boolean): React.RefObject<THREE.Group | null> {
   const group = React.useRef<THREE.Group>(null);
   // The setup version this scene arrived with; a later bump means its setup ran.
   const [start, setStart] = React.useState({ scene, version: meshMapVersion });
   if (start.scene !== scene) setStart({ scene, version: meshMapVersion });
-  const ready = styleReady && start.scene === scene && meshMapVersion !== start.version;
+  const ready = partsReady && start.scene === scene && meshMapVersion !== start.version;
   // The group mounts hidden (visible={false} never changes, so R3F never
   // re-applies it); this effect alone flips it.
+  // Once shown it stays shown: motion that arrives late must not blink it.
+  const shown = React.useRef<THREE.Object3D | null>(null);
   React.useEffect(() => {
-    if (group.current) group.current.visible = ready;
-  }, [ready]);
+    if (ready) shown.current = scene;
+    if (group.current) group.current.visible = shown.current === scene;
+  }, [ready, scene]);
   return group;
 }
 
 // ─── GLB/GLTF Loader Shell ─────────────────────────────────────────────────
 
 function GlbModel({
-  modelPath, isSpeaking, audioAmplitude, analyserRef,
+  modelPath, isSpeaking, audioAmplitudeRef, analyserRef,
   meshVisibility, morphOverrides, materialOverrides, onModelDiscovered,
   animationClips, activeClipName, onClipComplete, armSpaceOffset = 0,
   boneMappingOverride, morphTargetOverride,
 }: AvatarModelProps) {
   const gl = useThree((s) => s.gl);
   const gltf = useLoader(GLTFLoader, modelPath, (loader) =>
-    configureAvatarLoader(loader, gl),
+    configureAvatarLoader(loader, gl, { forget: clearAvatarModelCache }),
   );
   // Before useModelControls: it hides the emitters' inactive gates first.
   const legacyLook = legacyLookOf(materialOverrides);
@@ -323,7 +331,7 @@ function GlbModel({
   useLipSync({
     modelType: "glb",
     isSpeaking,
-    audioAmplitude,
+    audioAmplitudeRef,
     analyserRef,
     mixerRef: setup.mixerRef,
     actionsRef: setup.actionsRef,
@@ -341,24 +349,43 @@ function GlbModel({
   });
   useParticleFrame(particles); // after the mixer poses the hands
 
-  useDisposeOnUnmount(gltf.scene, GLTFLoader, modelPath);
+  useDisposeOnUnmount(gltf.scene, GLTFLoader, modelPath, gltf.parser);
   // Declared last so it runs after every effect above has applied the look.
   const shownRef = useShowWhenApplied(gltf.scene, setup.meshMapVersion, styleReady);
 
   return <group ref={shownRef} visible={false}><primitive object={gltf.scene} /></group>;
 }
 
+/** Starts compiling the drawn parts' shaders while the model is still hidden.
+ *  The browser does that off the page's thread, so it overlaps the wait for the
+ *  motion and the floor instead of following it. */
+function useWarmShaders(model: THREE.Object3D, looksReady: boolean): void {
+  const { gl, camera, scene } = useThree();
+  React.useEffect(() => {
+    if (!looksReady) return;
+    const drawn: THREE.Object3D[] = [];
+    model.traverseVisible((o) => { if ((o as THREE.Mesh).isMesh) drawn.push(o); });
+    // compile() walks everything it is given, hidden wardrobe included, so hand
+    // it a stand-in that lists only what will be drawn.
+    const parts = new THREE.Object3D();
+    parts.traverse = (visit) => drawn.forEach(visit);
+    parts.traverseVisible = () => {};
+    gl.compile(parts, camera, scene);
+  }, [gl, camera, scene, model, looksReady]);
+}
+
 // ─── VRM Loader Shell ───────────────────────────────────────────────────────
 
 function VrmModel({
-  modelPath, isSpeaking, audioAmplitude, analyserRef,
+  modelPath, isSpeaking, audioAmplitudeRef, analyserRef,
   meshVisibility, morphOverrides, materialOverrides, onModelDiscovered,
   animationClips, activeClipName, activeClipSource = "user", onClipComplete, armSpaceOffset = 0,
-  morphTargetOverride, conversation, poseDriver,
+  morphTargetOverride, conversation, poseDriver, viewSaved,
 }: AvatarModelProps) {
   const gl = useThree((s) => s.gl);
+  preloadMotion(modelPath); // before the loader suspends; shared, so re-renders cost nothing
   const gltf = useLoader(GLTFLoader, modelPath, (loader) =>
-    configureAvatarLoader(loader, gl, { vrm: true }),
+    configureAvatarLoader(loader, gl, { vrm: true, forget: clearAvatarModelCache }),
   );
   const vrm = gltf.userData.vrm as VRM;
   // Before useModelControls: it hides the emitters' inactive gates first.
@@ -367,11 +394,15 @@ function VrmModel({
   const particles = useModelParticles(gltf.parser, vrm.scene, menuValues);
   const { spec: controlsSpec, reapply: reapplyControls, inherited: controlsInherited } = useModelControls(gltf.parser, vrm.scene, menuValues, legacyLook);
   // TASK-3641: skin a hair beyond worn clothes stays hidden behind them.
-  useGarmentDepthBias(vrm.scene, gltf.parser, controlsSpec);
+  useGarmentDepthBias(vrm.scene, gltf.parser, controlsSpec, vrm);
   const styleValues = useMenuStyleValues(controlsSpec, materialOverrides.styleControls, menuValues, legacyLook);
   const { spec: styleSpec, ready: styleReady } = useStyleLayers(gltf.parser, vrm.scene, styleValues);
   const menuInherited = useMenuInherited(controlsSpec, styleSpec, controlsInherited, materialOverrides.styleControls, menuValues, legacyLook);
   const reportDiscovery = useDiscoveryWithStyle(onModelDiscovered, styleSpec, vrm.scene, controlsSpec, menuInherited);
+
+  // A model's own motion file, or the shared humanoid one retargeted onto it;
+  // when one loads it owns the body and the old clip catalog steps aside.
+  const { motionRef: creatureRef, ready: creatureReady, settled: motionSettled } = useCreatureMotion(vrm, modelPath);
 
   const setup = useModelSetup({
     scene: vrm.scene,
@@ -383,13 +414,12 @@ function VrmModel({
     materialOverrides,
     morphTargetOverride,
     onModelDiscovered: reportDiscovery,
+    poseReady: styleReady && creatureReady,
+    viewSaved,
   });
   // After useModelSetup's visibility/morph effects, so menu-claimed targets keep the menu's state.
   React.useEffect(() => { reapplyControls(); }, [reapplyControls, meshVisibility, morphOverrides, materialOverrides.materialVisibility, setup.meshMapVersion]);
 
-  // A model's own motion file, or the shared humanoid one retargeted onto it;
-  // when one loads it owns the body and the old clip catalog steps aside.
-  const { motionRef: creatureRef, ready: creatureReady } = useCreatureMotion(vrm, modelPath);
   const conversationRef = React.useRef(conversation);
   React.useEffect(() => { conversationRef.current = conversation; });
   // TASK-3574: the emote mark rides beside this bone.
@@ -442,7 +472,7 @@ function VrmModel({
     modelType: "vrm",
     vrm,
     isSpeaking,
-    audioAmplitude,
+    audioAmplitudeRef,
     analyserRef,
     mixerRef: setup.mixerRef,
     actionsRef: setup.actionsRef,
@@ -465,9 +495,12 @@ function VrmModel({
   useParticleFrame(particles); // after vrm.update and physics pose the hands
   useMotionRecorder(vrm, modelPath); // last: records the pose as drawn (TASK-3657)
 
-  useDisposeOnUnmount(vrm.scene, GLTFLoader, modelPath);
+  useDisposeOnUnmount(vrm.scene, GLTFLoader, modelPath, gltf.parser);
+  useWarmShaders(vrm.scene, styleReady && setup.meshMapVersion > 0);
   // Declared last so it runs after every effect above has applied the look.
-  const shownRef = useShowWhenApplied(vrm.scene, setup.meshMapVersion, styleReady);
+  // Waits for the motion and the floor too, so it is first drawn in its pose
+  // and place, not arms out or sinking to the ground.
+  const shownRef = useShowWhenApplied(vrm.scene, setup.meshMapVersion, styleReady && motionSettled && (setup.grounded || !creatureReady));
 
   return <group ref={shownRef} visible={false}><primitive object={vrm.scene} /></group>;
 }

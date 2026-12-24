@@ -9,10 +9,7 @@ import {
   __resetCurrentDisplayedThreadForTests,
   setCurrentDisplayedThread,
 } from "./threads/currentDisplayedThread";
-import {
-  __resetExternalTurnRegistryForTests,
-  useExternalTurnRegistry,
-} from "./threads/externalTurnRegistry";
+import { liveTurns } from "./turns/liveTurns";
 
 Object.defineProperty(globalThis, "window", {
   value: new EventTarget(),
@@ -288,14 +285,17 @@ test("turn_complete preserves a shared projection while another turn remains act
 });
 
 // ---------------------------------------------------------------------------
-// TASK-709: externally initiated turn adoption — session gating + registry
+// TASK-709: externally initiated turn adoption — session gating + live-turn record
 // ---------------------------------------------------------------------------
 
 function resetTask709State() {
   resetStore();
   __resetCurrentDisplayedThreadForTests();
-  __resetExternalTurnRegistryForTests();
 }
+
+/** Ids of the running turns recorded in a session. */
+const liveIn = (bot: string, sessionId: string) =>
+  liveTurns(bot).filter((turn) => turn.sessionId === sessionId).map((turn) => turn.turnId);
 
 function externalStart(overrides: Partial<TurnStartEvent> = {}): TurnStartEvent {
   return {
@@ -323,8 +323,7 @@ test("TASK-709 turn_start on the currently-displayed session injects the user bu
   const bubble = bot.messages.find((m) => m.id === "trigger-external");
   assert.ok(bubble, "matching session must adopt the user bubble");
   assert.equal(bubble?.content, "external delegated prompt");
-  const registry = useExternalTurnRegistry.getState();
-  assert.equal(registry.hasActiveExternalTurns(botId, "sess-target"), true);
+  assert.equal(liveIn(botId, "sess-target").length, 1);
 });
 
 test("TASK-709 turn_start on a DIFFERENT session does not bleed into the on-screen thread", () => {
@@ -342,10 +341,9 @@ test("TASK-709 turn_start on a DIFFERENT session does not bleed into the on-scre
   // The bot rail's per-bot indicator still lights up (it's bot-scoped, not
   // thread-scoped) — a busy bot is still busy from the user's perspective.
   assert.ok(useChatStore.getState().activeTurnsByBot[botId]?.includes("turn-external"));
-  // And the correct thread's badge picks it up:
-  const registry = useExternalTurnRegistry.getState();
-  assert.equal(registry.hasActiveExternalTurns(botId, "sess-other"), true);
-  assert.equal(registry.hasActiveExternalTurns(botId, "sess-on-screen"), false);
+  // And the live record names the thread it runs in:
+  assert.equal(liveIn(botId, "sess-other").length, 1);
+  assert.equal(liveIn(botId, "sess-on-screen").length, 0);
 });
 
 test("TASK-709 continuous view (no thread selected) adopts every event for the bot", () => {
@@ -368,9 +366,7 @@ test("TASK-709 null session_id (pre-contract producer) adopts as before — back
   const bot = useChatStore.getState().getBotState(botId);
   const bubble = bot.messages.find((m) => m.id === "trigger-legacy");
   assert.ok(bubble, "an event with no session_id must not be dropped");
-  // And no registry entry — the registry is keyed by (bot, session).
-  const registry = useExternalTurnRegistry.getState();
-  assert.equal(Object.keys(registry.turnsByThread).length, 0);
+  assert.deepEqual(liveTurns(botId).map((turn) => turn.sessionId), [null]);
 });
 
 test("TASK-709 turn_start is idempotent on turn_id: SSE replay does not double-register", () => {
@@ -381,8 +377,7 @@ test("TASK-709 turn_start is idempotent on turn_id: SSE replay does not double-r
   handleTurnStart(evt); // replay
   handleTurnStart(evt); // and again
 
-  const list = useExternalTurnRegistry.getState().getExternalTurns(botId, "sess-target");
-  assert.equal(list.length, 1, "same turn_id must not duplicate");
+  assert.deepEqual(liveIn(botId, "sess-target"), ["turn-external"], "same turn_id must not duplicate");
 });
 
 test("TASK-709 concurrent turns on the same thread stay independently tracked", () => {
@@ -391,10 +386,7 @@ test("TASK-709 concurrent turns on the same thread stay independently tracked", 
   handleTurnStart(externalStart({ turn_id: "turn-A", trigger_message_id: "trig-A" }));
   handleTurnStart(externalStart({ turn_id: "turn-B", trigger_message_id: "trig-B" }));
 
-  const registry = useExternalTurnRegistry.getState();
-  const list = registry.getExternalTurns(botId, "sess-target");
-  assert.equal(list.length, 2);
-  assert.deepEqual(list.map((t) => t.turnId).sort(), ["turn-A", "turn-B"]);
+  assert.deepEqual(liveIn(botId, "sess-target"), ["turn-A", "turn-B"]);
 
   // Complete one — the other stays.
   handleTurnComplete({
@@ -406,47 +398,14 @@ test("TASK-709 concurrent turns on the same thread stay independently tracked", 
     status: "completed",
     ts: 200,
   });
-  const after = useExternalTurnRegistry.getState().getExternalTurns(botId, "sess-target");
-  assert.equal(after.length, 1);
-  assert.equal(after[0]?.turnId, "turn-B");
+  assert.deepEqual(liveIn(botId, "sess-target"), ["turn-B"]);
 });
 
-test("TASK-709 turn_complete on OFF-screen thread bumps unread; on-screen does not", () => {
-  resetTask709State();
-  setCurrentDisplayedThread(botId, "sess-on-screen");
-  // Register both turns first.
-  handleTurnStart(externalStart({ turn_id: "t-off", trigger_message_id: "trig-off", session_id: "sess-other" }));
-  handleTurnStart(externalStart({ turn_id: "t-on", trigger_message_id: "trig-on", session_id: "sess-on-screen" }));
-
-  handleTurnComplete({
-    _type: "turn_complete",
-    turn_id: "t-off",
-    bot_id: botId,
-    user_id: "operator",
-    session_id: "sess-other",
-    status: "completed",
-    ts: 200,
-  });
-  handleTurnComplete({
-    _type: "turn_complete",
-    turn_id: "t-on",
-    bot_id: botId,
-    user_id: "operator",
-    session_id: "sess-on-screen",
-    status: "completed",
-    ts: 200,
-  });
-
-  const registry = useExternalTurnRegistry.getState();
-  assert.equal(registry.getThreadUnread(botId, "sess-other"), 1, "off-screen completion must mark unread");
-  assert.equal(registry.getThreadUnread(botId, "sess-on-screen"), 0, "on-screen completion must not mark unread");
-});
-
-test("TASK-709 turn_complete drops the completed entry from the registry (no stale state)", () => {
+test("TASK-709 turn_complete drops the completed turn from the live record", () => {
   resetTask709State();
   setCurrentDisplayedThread(botId, "sess-target");
   handleTurnStart(externalStart());
-  assert.equal(useExternalTurnRegistry.getState().hasActiveExternalTurns(botId, "sess-target"), true);
+  assert.equal(liveIn(botId, "sess-target").length, 1);
 
   handleTurnComplete({
     _type: "turn_complete",
@@ -457,19 +416,18 @@ test("TASK-709 turn_complete drops the completed entry from the registry (no sta
     status: "completed",
     ts: 200,
   });
-  assert.equal(useExternalTurnRegistry.getState().hasActiveExternalTurns(botId, "sess-target"), false);
+  assert.equal(liveIn(botId, "sess-target").length, 0);
 });
 
-test("TASK-709 cross-bot isolation: bot-A's external turn does not appear on bot-B's registry", () => {
+test("TASK-709 cross-bot isolation: bot-A's external turn is not recorded on bot-B", () => {
   resetTask709State();
   setCurrentDisplayedThread("bot-A", "sess-A");
   setCurrentDisplayedThread("bot-B", "sess-A"); // deliberately same session id, different bot
 
   handleTurnStart(externalStart({ bot_id: "bot-A", session_id: "sess-A", turn_id: "turn-A" }));
 
-  const registry = useExternalTurnRegistry.getState();
-  assert.equal(registry.hasActiveExternalTurns("bot-A", "sess-A"), true);
-  assert.equal(registry.hasActiveExternalTurns("bot-B", "sess-A"), false);
+  assert.equal(liveIn("bot-A", "sess-A").length, 1);
+  assert.equal(liveIn("bot-B", "sess-A").length, 0);
 });
 
 test("session_reset clears every in-flight projection and suppresses duplicate confirmation", (t) => {
@@ -477,6 +435,7 @@ test("session_reset clears every in-flight projection and suppresses duplicate c
   resetStore();
   seedInFlightProjection();
   const store = useChatStore.getState();
+  store.setMessages(botId, [{ id: userMessageId, role: "user", content: "/new", timestamp: 100 }]);
   store.upsertToolCall(botId, userMessageId, {
     messageId: userMessageId,
     callId: "tool-call",

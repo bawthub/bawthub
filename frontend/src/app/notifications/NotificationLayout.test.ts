@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { eventLaneInsets } from "./notificationPlacement";
+import { eventLaneInset } from "./notificationPlacement";
 
 const host = readFileSync(new URL("./NotificationHost.tsx", import.meta.url), "utf8");
 const css = readFileSync(new URL("../globals.css", import.meta.url), "utf8");
@@ -34,37 +34,24 @@ test("ticker shows every live notice and folds only measured overflow", () => {
 
 test("rail clearance is symmetric so the centred group sits on the true centre", () => {
   assert.match(host, /const edge = Math\.max\(insets\.left, insets\.right\)/);
-  assert.match(host, /"--event-left-inset": `\$\{lane\.left\}px`, "--event-right-inset": `\$\{lane\.right\}px`/);
+  // One inset feeds both sides, so the row cannot be off-centre at any width.
+  assert.match(host, /"--event-inset": `\$\{laneInset\}px`/);
+  assert.match(host, /pl-\[calc\(env\(safe-area-inset-left,0px\)\+var\(--event-inset\)\)\] pr-\[calc\(env\(safe-area-inset-right,0px\)\+var\(--event-inset\)\)\]/);
 });
 
-test("the overlay row gives way to the top-right controls (bell, avatar)", () => {
+test("the overlay row clears the top-right controls only where a centred row still has room", () => {
   const nav = readFileSync(new URL("../AppMainNav.tsx", import.meta.url), "utf8");
   assert.equal(nav.match(/data-app-header-controls=""/g)?.length, 2);
-  assert.match(host, /const lane = eventLaneInsets\(viewportWidth, edge, below \|\| open \? null : headerLeft\)/);
-  // Wide: still centred, clear of a 140px control group.
-  assert.deepEqual(eventLaneInsets(1440, 40, 1300), { left: 148, right: 148, fits: true });
-  // Phone: lane keeps its left edge and stops short of the bell.
-  assert.deepEqual(eventLaneInsets(390, 8, 245), { left: 8, right: 153, fits: true });
+  assert.match(host, /const laneInset = eventLaneInset\(viewportWidth, edge, below \|\| open \? null : headerLeft\)/);
+  // Wide: clear of a 140px control group.
+  assert.equal(eventLaneInset(1440, 40, 1300), 148);
+  // Phones: the full width, over the bell, instead of the space beside it.
+  for (const width of [320, 390, 430]) assert.equal(eventLaneInset(width, 8, width - 145), 8);
   // Collapsed panel: only the 40px handle remains.
-  assert.deepEqual(eventLaneInsets(390, 8, 350), { left: 8, right: 48, fits: true });
+  assert.equal(eventLaneInset(390, 8, 350), 8);
   // Not sharing the bar (below placement, event log, no controls).
-  assert.deepEqual(eventLaneInsets(390, 8, null), { left: 8, right: 8, fits: true });
-  assert.deepEqual(eventLaneInsets(390, 8, 2000), { left: 8, right: 8, fits: true });
-});
-
-test("the overlay row keeps to the bar's free space and never covers a menu link", () => {
-  const nav = readFileSync(new URL("../AppMainNav.tsx", import.meta.url), "utf8");
-  // Both the desktop and the phone link rows are measured.
-  assert.equal(nav.match(/data-app-nav-links=""/g)?.length, 2);
-  // Desktop, short menu: the centred lane already clears the links.
-  assert.deepEqual(eventLaneInsets(1440, 40, 1300, 300), { left: 308, right: 308, fits: true });
-  // Desktop, long menu: the lane runs from the last link to the controls.
-  assert.deepEqual(eventLaneInsets(1440, 40, 1295, 1010), { left: 1018, right: 153, fits: true });
-  // No room for one pill (phone menu runs under the controls): leave the bar.
-  assert.equal(eventLaneInsets(390, 8, 245, 400).fits, false);
-  assert.equal(eventLaneInsets(1440, 40, 1295, 1100).fits, false);
-  // Hidden menu (slid off-screen) is ignored.
-  assert.deepEqual(eventLaneInsets(390, 8, 350, null), { left: 8, right: 48, fits: true });
+  assert.equal(eventLaneInset(390, 8, null), 8);
+  assert.equal(eventLaneInset(390, 8, 2000), 8);
 });
 
 test("overlay pills stay on the bar; hovering the menu drops them below it, still reachable", () => {
@@ -84,8 +71,7 @@ test("overlay pills stay on the bar; hovering the menu drops them below it, stil
 
 test("event log opens below the navigation and retains rail clearance", () => {
   assert.match(host, /pt-\[calc\(var\(--app-nav-height,56px\)\+0\.5rem\)\]/);
-  assert.match(host, /--event-left-inset/);
-  assert.match(host, /--event-right-inset/);
+  assert.match(host, /--event-inset/);
   assert.match(host, /calculateDrawerInsets/);
 });
 

@@ -101,7 +101,7 @@ export function sessionRecordPresentation(
 }
 
 export function isSessionResetReceipt(content: string): boolean {
-  return /^Session reset\.(?:\s|$)/.test(content.trim());
+  return /^(?:New conversation started|Session reset)\.(?:\s|$)/.test(content.trim());
 }
 
 /** A reset action needs recorded sources, not merely a session or receipt text.

@@ -157,10 +157,10 @@ export function AgentSubagentBody({ call, expanded = false, resultFirst = false,
           getKey={toolReaderKey}
           getCall={(child) => child}
           responseScope={childResponseScope}
-          minimalDividers={visibleChildCards.every((c) => densityFor(c.name) === "minimal")}
-          renderCard={(child) => {
+          minimalDivider={(c) => densityFor(c.name) === "minimal"}
+          renderCard={(child, followed) => {
             const density = densityFor(child.name);
-            return <ClaudeToolCallCard call={child} defaultExpanded={density === "expanded"} groupViewLevel={density} />;
+            return <ClaudeToolCallCard call={child} defaultExpanded={density === "expanded"} groupViewLevel={density} followed={followed} />;
           }}
         />
       )}

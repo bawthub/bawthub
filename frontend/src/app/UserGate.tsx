@@ -9,6 +9,7 @@ import {
   type UserProfileSummary,
 } from "@/lib/selectedUser";
 import { GateLoadingScreen } from "./auth/SignInScreens";
+import { useDesktopFrame } from "@/app/avatar/desktopMode";
 import { RecoverySurface, useUsablePage } from "@/lib/RecoverySurface";
 
 /**
@@ -129,6 +130,7 @@ function UserGateDialog({
   onPick: (profile: UserProfileSummary) => void;
 }) {
   useUsablePage();
+  useDesktopFrame();
   const dialogRef = useRef<HTMLDivElement>(null);
   const copy = gateDialogCopy(state);
 

@@ -2,8 +2,10 @@
 
 import type { SendMessageOptions } from "./stream/useSendMessage";
 import React, { useCallback, useEffect, useRef } from "react";
-import { X } from "lucide-react";
 import ComposerStopButton from "./ComposerStopButton";
+import { blurActiveTouchInput, dispatchTouchComposerEvent } from "./composerTouch";
+import ComposerClearButton from "./ComposerClearButton";
+import { useTextareaFallbackResize } from "./useTextareaFallbackResize";
 import ComposerNewChatButton from "./ComposerNewChatButton";
 import { useComposerSubmitPending } from "./stream/useComposerSubmitPending";
 import BotDropdown from "../BotDropdown";
@@ -14,6 +16,7 @@ import StatusActionsPopover from "./StatusActionsPopover";
 import QuickContinuityControls from "./QuickContinuityControls";
 import ComposerSubmitAction, { type ComposerSendChoice } from "./ComposerSubmitAction";
 import ChatVoiceEngine from "./voice/ChatVoiceEngine";
+import { useActionShortcutLabel } from "@/lib/navigation/useActionShortcutLabel";
 import { VoiceStopControl } from "./voice/VoiceStopButton";
 import { stopVoice, useVoicePlaybackStore, useVoicePlaying } from "./voice/voicePlaybackStore";
 import ComposerStatusWidgets from "./ComposerStatusWidgets";
@@ -27,6 +30,7 @@ import { announceComposerSubmit } from "../dictation/useDictation";
 import ComposerCallButton from "./ComposerCallButton";
 import { CallBotColor, useCallLight } from "./callLight";
 import { useComposerPresenceReport } from "./callComposerPresence";
+import { useBotInUse } from "../callWindows/botInUse";
 import { useVoiceConfigured } from "../VoiceCapability";
 import { useComposerSlash } from "./useComposerSlash";
 import { useDirectMessage } from "./directMessage/useDirectMessage";
@@ -43,20 +47,8 @@ import type { useImageAttachments } from "./useImageAttachments";
 import { useThreadSwitcherControl } from "./useThreadSwitcherControl";
 import type { ComposerSubmitMode } from "./stream/steerCaps";
 import { useComposerMediaTiles } from "./useComposerMediaTiles";
-
-function dispatchTouchComposerEvent(name: string) {
-  if (typeof window === "undefined") return;
-  window.dispatchEvent(new CustomEvent(name));
-}
-
-function blurActiveTouchInput(textarea: HTMLTextAreaElement | null) {
-  textarea?.blur();
-  if (typeof document === "undefined") return;
-  const active = document.activeElement;
-  if (active instanceof HTMLElement && active !== textarea) {
-    active.blur();
-  }
-}
+import type { SideChatView } from "./sideChat/useSideChat";
+import { LANE_NAME } from "./sideChat/lanes";
 
 /**
  * The chat composer / input bar.
@@ -110,12 +102,17 @@ export interface ComposerProps {
   sessionContext?: React.ReactNode;
   /** Conversation navigation (routed chat pane only), docked on top of the panel. */
   navigation?: React.ReactNode;
+  /** TASK-3888: Main and its side chat. The host passes the attachments, send
+   *  and Stop of the chat being written to. Absent where there is no side chat. */
+  side?: SideChatView;
+  /** The "To: Main / Side chat" strip, while a side chat is open. */
+  sideStrip?: React.ReactNode;
+  onStartSide?: () => void;
 
   // Streaming / activity state
+  /** A send is in progress that no stream or turn shows yet. */
   isLoading: boolean;
-  isStreaming: boolean;
   isLoadingHistory: boolean;
-  pendingToolCalls: number;
   sseStatus: string;
 
   // Latest-message peek (used by the composer itself, e.g. resume hints).
@@ -177,9 +174,7 @@ function Composer(props: ComposerProps): React.ReactElement {
     showBotPicker = true,
     fullWidth = false,
     isLoading,
-    isStreaming,
     isLoadingHistory,
-    pendingToolCalls,
     sseStatus,
     messages,
     isAgentBot,
@@ -205,11 +200,16 @@ function Composer(props: ComposerProps): React.ReactElement {
     openSystemPromptEditor,
     openPersonaSwitcher,
     hasActivePersona,
+    side,
   } = props;
+  // TASK-3888: set only while both chats are on screen, so every control names
+  // the chat it acts on. Without a side chat nothing here changes.
+  const lane = side?.active ? side.lane : undefined;
+  const onSide = lane === "side";
 
   // Draft subscription — deliberately HERE and not in ChatUI (see header
   // comment). Keystrokes re-render only this memoized subtree.
-  const [inputValue, setInputValue] = useChatDraft(selectedBot);
+  const [inputValue, setInputValue] = useChatDraft(side?.key ?? selectedBot);
   const continuity = useContinuitySetting(selectedBot);
   // `/msg` / `/m` (TASK-1524) takes precedence over custom slash commands.
   const dm = useDirectMessage({
@@ -235,21 +235,7 @@ function Composer(props: ComposerProps): React.ReactElement {
   const slashMenu = useComposerSlash({ inputValue, setInputValue, textareaRef, handleSend, dmActive: dm.active });
   const { slash, visible: slashVisible, activeCmd: slashActiveCmd, runSlashCommand } = slashMenu;
 
-  // Auto-size the textarea to its content (capped at 160px).
-  //
-  // FALLBACK ONLY. Modern browsers grow the textarea via CSS
-  // `field-sizing: content` (set on the element), which costs zero JS and no
-  // layout reads. This manual path reads scrollHeight after writing height —
-  // a forced synchronous reflow on every keystroke, the confirmed typing-lag
-  // source — so we skip it entirely where field-sizing is supported and only
-  // run it on browsers that lack it (Firefox/Safari as of 2024).
-  const resizeTextarea = useCallback(() => {
-    if (typeof CSS !== "undefined" && CSS.supports?.("field-sizing", "content")) return;
-    const el = textareaRef.current;
-    if (!el) return;
-    el.style.height = "auto";
-    el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
-  }, [textareaRef]);
+  const resizeTextarea = useTextareaFallbackResize(textareaRef);
 
   const handleInputChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
     // TASK-2965: never rewrite the draft while typing; a mid-composition value
@@ -278,6 +264,7 @@ function Composer(props: ComposerProps): React.ReactElement {
   // Only a composer that can show the call may claim presence, or the call
   // shows nowhere (TASK-3135: the avatar composer hid the pill and card).
   useComposerPresenceReport(showCallControls ? selectedBot : null, columnRef);
+  useBotInUse(selectedBot);
   useEffect(() => {
     const el = textareaRef.current;
     if (!callActive || !el || document.activeElement === el) return;
@@ -286,9 +273,7 @@ function Composer(props: ComposerProps): React.ReactElement {
   }, [callActive, inputValue, textareaRef]);
 
   // Reset textarea height when the draft is cleared (after send / bot switch).
-  useEffect(() => {
-    if (!inputValue) resizeTextarea();
-  }, [inputValue, resizeTextarea]);
+  useEffect(() => { if (!inputValue) resizeTextarea(); }, [inputValue, resizeTextarea]);
 
   useTouchComposerResizeFollow({ isTouchDevice, textareaRef, onResize: onUserTyping });
 
@@ -296,10 +281,11 @@ function Composer(props: ComposerProps): React.ReactElement {
   // card above is the primary input. De-emphasize this composer and relabel it
   // so the two inputs don't compete. Still usable — dimmed until focused — so a
   // normal reply stays one click away.
-  const hasPendingQuestion = useChatStore(
+  const botHasQuestion = useChatStore(
     (s) => Object.keys(s.pendingQuestionsByBot[selectedBot] ?? {}).length > 0,
   );
-
+  const hasPendingQuestion = botHasQuestion && !onSide;
+  const sendBlocked = side?.blocked ?? null;
 
   // Send, then dismiss the on-screen keyboard on touch devices. Blurring the
   // textarea is what actually closes the soft keyboard; we only do it on touch
@@ -310,6 +296,8 @@ function Composer(props: ComposerProps): React.ReactElement {
   // (expand + submit) — matching Enter. Commands still missing a required arg
   // complete into the bar instead (see runSlashCommand).
   const submit = useCallback((mode?: ComposerSendChoice) => {
+    // TASK-3888: a side chat that can't take a message now keeps the draft.
+    if (sendBlocked && !dm.active) return;
     // A running dictation ends with the send, so late words can't refill the
     // cleared composer and jump the chat (TASK-2961). A plain chat send first
     // lets it hand back a bounded wait for its last words and final re-read,
@@ -338,7 +326,7 @@ function Composer(props: ComposerProps): React.ReactElement {
         blurActiveTouchInput(textareaRef.current);
       });
     }
-  }, [dm, slashActiveCmd, runSlashCommand, handleSend, isTouchDevice, textareaRef]);
+  }, [dm, slashActiveCmd, runSlashCommand, handleSend, isTouchDevice, textareaRef, sendBlocked]);
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (dm.handleKeyDown(e)) return;
@@ -350,10 +338,11 @@ function Composer(props: ComposerProps): React.ReactElement {
   };
 
   const newChatPending = useComposerSubmitPending(selectedBot);
-  // Local-send flags only cover turns this tab started; server-originated turns
-  // (bot deliveries, dispatch, other tabs) live in activeTurnsByBot.
-  const turnActive = useTurnActive(selectedBot, { isLoading, isStreaming, pendingToolCalls });
-  const stopping = useStopRequests(selectBotStopping(selectedBot));
+  const botTurnActive = useTurnActive(selectedBot, isLoading);
+  const botStopping = useStopRequests(selectBotStopping(selectedBot));
+  // TASK-3888: with a side chat open, Stop and the status follow the chat being written to.
+  const turnActive = side?.active ? side.replying : botTurnActive;
+  const stopping = side?.active ? side.stopping : botStopping;
   // When this bot's chat opened here; the Composer is shared across bots.
   const chatOpenedAtRef = useRef<number | null>(null);
   const { attachPhotos, takePhoto, pickPhotos, capturePhoto, mediaElements } = useComposerMediaTiles({
@@ -376,13 +365,14 @@ function Composer(props: ComposerProps): React.ReactElement {
     stopVoice(useVoicePlaybackStore.getState(), selectedBot);
     if (callActive) useVoiceCallControls.getState().controls?.stopTalking();
   }, [selectedBot, callActive]);
+  const stopAudioShortcut = useActionShortcutLabel("stop-playback");
   const compactRing = stopShown || audioStopShown;
 
   const menuNode = (
     <div
       // TASK-3078: the menu trigger sits in the composer row at every width;
       // it never floats over the transcript or against the bot rail.
-      className="relative flex flex-shrink-0 items-center"
+      className="relative flex min-w-7 shrink-[999] @[40rem]/composer:shrink-0 items-center"
       ref={composerActionsRef}
     >
       <StatusActionsPopover
@@ -392,8 +382,6 @@ function Composer(props: ComposerProps): React.ReactElement {
         showVoiceSection={showStreamingVoiceButton}
         sseStatus={sseStatus}
         isLoading={isLoading}
-        isStreaming={isStreaming}
-        pendingToolCalls={pendingToolCalls}
         composerActionsOpen={composerActionsOpen}
         setComposerActionsOpen={setComposerActionsOpen}
         selectedBot={selectedBot}
@@ -414,6 +402,10 @@ function Composer(props: ComposerProps): React.ReactElement {
         openPersonaSwitcher={openPersonaSwitcher}
         hasActivePersona={hasActivePersona}
         openThreadSwitcher={() => threadSwitcher.show()}
+        sideChat={side?.supported && props.onStartSide ? {
+          start: props.onStartSide,
+          unavailable: side.active ? "Side chat already open" : callActive || call ? "End call first" : null,
+        } : undefined}
         continuity={continuity}
         statusSlot={isTouchDevice ? (
           <ComposerStatusWidgets
@@ -453,6 +445,7 @@ function Composer(props: ComposerProps): React.ReactElement {
         {call && <div data-call-glow={call.light} aria-hidden="true" />}
         {call && <CallBotColor bot={selectedBot} target={columnRef} />}
         <DirectMessageBar dm={dm} />
+        {props.sideStrip}
         {/* The bar docked above the panel: changed files and agents at the
             latest message, navigation while reading history, else nothing. Its root must stay the
             panel's previous sibling: the square top edge keys off `+`, not
@@ -514,7 +507,10 @@ function Composer(props: ComposerProps): React.ReactElement {
               }}
               aria-controls={dm.menuVisible ? dm.listId : undefined}
               aria-activedescendant={dm.activeOptionSlug ? recipientOptionId(dm.listId, dm.activeOptionSlug) : undefined}
-              placeholder={hasPendingQuestion ? "Answer the question above to continue…" : call?.placeholder ?? "Message..."}
+              aria-label={lane ? `Message ${LANE_NAME[lane]}` : undefined}
+              readOnly={side?.starting || undefined}
+              placeholder={side?.starting ? "Starting side chat…" : hasPendingQuestion ? "Answer the question above to continue…"
+                : call?.placeholder ?? (lane ? `Message ${LANE_NAME[lane]}…` : "Message...")}
               rows={1}
               // [field-sizing:content] lets the browser auto-grow the textarea to
               // its content natively — no JS scrollHeight read, no forced reflow
@@ -526,22 +522,10 @@ function Composer(props: ComposerProps): React.ReactElement {
               className="block min-h-[calc(1lh+0.625rem)] w-full min-w-0 resize-none overflow-y-auto border-none bg-transparent px-1.5 pt-px pb-[9px] text-white outline-none placeholder:text-white/40 placeholder:whitespace-nowrap placeholder:overflow-hidden placeholder:text-ellipsis scrollbar-none [field-sizing:content]"
               style={{ maxHeight: "160px", paddingRight: isTouchDevice && inputValue ? "2rem" : undefined }}
             />
-            {/* TASK-2490: clears typed text only; attachments keep their own ×. */}
-            {isTouchDevice && inputValue && (
-              <button
-                type="button"
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={() => { setInputValue(""); textareaRef.current?.focus(); }}
-                aria-label="Clear message"
-                title="Clear message"
-                className="absolute right-0 top-0 flex h-7 w-7 items-center justify-center rounded-full text-white/45 hover:bg-white/10 hover:text-white/80"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            )}
+            {isTouchDevice && inputValue && <ComposerClearButton onClear={() => { setInputValue(""); textareaRef.current?.focus(); }} />}
           </div>
             {/* TASK-3227/3237: live turn status chip just left of Send/Stop, plus the lit top edge. */}
-            <ComposerTurnStatus key={selectedBot} botId={selectedBot} draft={inputValue} active={turnActive} />
+            <ComposerTurnStatus key={`${selectedBot}:${lane ?? ""}`} botId={selectedBot} draft={inputValue} active={turnActive} lane={lane} />
           </div>
             {/* TASK-3237: panel pt-1.5 + this pb-1.5 centre the 30px row; textarea pt-px/pb-[9px] matches. */}
             <div className="flex shrink-0 pb-1.5" ref={statusPopupRef}>
@@ -554,6 +538,7 @@ function Composer(props: ComposerProps): React.ReactElement {
                 hasInput={!!inputValue.trim() || imageAttach.hasImages}
                 submitMode={submitMode}
                 submit={submit}
+                lane={lane} submitKey={side?.key} blocked={dm.active ? null : sendBlocked}
                 loadRecentHistory={loadRecentHistory}
               />
             </div>
@@ -564,8 +549,16 @@ function Composer(props: ComposerProps): React.ReactElement {
           />
           <div
             data-composer-controls
-            className="flex w-full min-w-0 items-center gap-px border-t border-white/[0.12] pt-1.5 @[40rem]/composer:gap-0.5"
+            className={`flex min-w-0 items-center border-t border-white/[0.12] pt-1.5 @[22rem]/composer:gap-px @[40rem]/composer:gap-0.5 ${callActive ? "-mx-[3px] @[22rem]/composer:mx-0" : "gap-px"}`}
           >
+            {/* TASK-3864: New chat (/new) is always first, far from Call/End call; chat bots see it disabled. */}
+            {/* TASK-3888: it starts Main over, so it is only here while writing to Main. */}
+            {!onSide && <ComposerNewChatButton
+              pending={newChatPending}
+              disabled={!isAgentBot || !selectedBot || !selectedUser}
+              disabledReason={isAgentBot ? undefined : "New chat is only available for agent bots"}
+              onNewChat={() => { void handleSend("/new", { beforeSend: continuity.flushWrite }); }}
+            />}
             {/* Bot dropdown: always shows who you're talking to, bot bar or not
                 (TASK-3698). TASK-3130: desktop only; the phone row is the spec'd
                 controls alone. */}
@@ -615,13 +608,14 @@ function Composer(props: ComposerProps): React.ReactElement {
                 44rem. Send is icon-only on a narrow row; only a narrow row drops
                 the ring's number while either Stop shows or a call runs. Stop turn only aborts the run; Stop audio (right after
                 it) only silences audio (TASK-3169). No min-w-0: the slot reserves its content width so
-                nothing is painted over mic/call. In a call on a narrow composer the
+                nothing is painted over mic/call. When a call fills a phone row, the left icons
+                narrow to 28 px first, then Stop drops its timer (TASK-3614). In a call on a narrow composer the
                 call controls need the room: below a 390 px screen the ring goes so the
                 row still fits a 344 px phone; from 390 px it returns as the ring alone.
                 Screen width, not composer width: the composer is ~16 px narrower. */}
             <div
               data-composer-middle
-              className="flex flex-1 items-center justify-start gap-0.5 @[40rem]/composer:gap-3.5 @[40rem]/composer:pl-2"
+              className="flex flex-auto items-center justify-start gap-0.5 @[40rem]/composer:gap-3.5 @[40rem]/composer:pl-2"
             >
               {/* In a call: no ring below 390 px, ring without number below 40rem;
                   with both Stops showing in a call, no ring below 40rem. */}
@@ -634,29 +628,25 @@ function Composer(props: ComposerProps): React.ReactElement {
               </span>
               {stopShown && (
                 <ComposerStopButton
-                  key={`turn:${selectedBot}`} selectedBot={selectedBot}
+                  key={`turn:${selectedBot}:${lane ?? ""}`} selectedBot={selectedBot} lane={lane}
                   stopping={stopping} turnActive={turnActive}
                   chatOpenedAtRef={chatOpenedAtRef}
                   onStop={handleAbortAgent}
                 />
               )}
-              <VoiceStopControl key={`audio:${selectedBot}`} playing={audioStopShown} onStop={stopAudio} layoutKey={stopShown} muteBot={showStreamingVoiceButton ? selectedBot : undefined} />{showStreamingVoiceButton && <PlaybackQueueButton />}
+              <VoiceStopControl key={`audio:${selectedBot}`} playing={audioStopShown} onStop={stopAudio} layoutKey={stopShown} shortcut={stopAudioShortcut} muteBot={showStreamingVoiceButton ? selectedBot : undefined} />{showStreamingVoiceButton && <PlaybackQueueButton />}
             </div>
             {/* Streaming voice (TASK-263/1702): the engine renders nothing and
                 stays mounted (it owns the turn-audio WebSocket). Hidden where
                 the host drives its own voice (avatar page, TASK-426). */}
             {showStreamingVoiceButton && <ChatVoiceEngine selectedBot={selectedBot} />}
             {/* Dictation mic (TASK-1003), same gate as the streaming voice. */}
-            {showCallControls && !call && <ComposerDictationButton textareaRef={textareaRef} botId={selectedBot} userId={selectedUser} sessionId={sessionId} />}
+            {showCallControls && !call && (
+              // Keyed by chat: switching ends a running dictation, so late words can't land in the other draft.
+              <ComposerDictationButton key={onSide ? "side" : "main"} textareaRef={textareaRef} botId={selectedBot} userId={selectedUser} sessionId={onSide ? side?.side?.session_id : sessionId} />
+            )}
             {/* TASK-2960: call sits beside the mic at every width, one tap. */}
-            {showCallControls && <ComposerCallButton botId={selectedBot} />}
-            {/* TASK-3130/3227: New chat (/new) is always here, last in the row; chat bots see it disabled. */}
-            <ComposerNewChatButton
-              pending={newChatPending}
-              disabled={!isAgentBot || !selectedBot || !selectedUser}
-              disabledReason={isAgentBot ? undefined : "New chat is only available for agent bots"}
-              onNewChat={() => { void handleSend("/new", { beforeSend: continuity.flushWrite }); }}
-            />
+            {showCallControls && <ComposerCallButton botId={selectedBot} blocked={lane ? "End side chat before starting a call" : null} />}
           </div>
         </div>
 

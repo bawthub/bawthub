@@ -67,7 +67,7 @@ test("a completion without final text proves nothing", () => {
   assert.equal(consumeStreamDelivered(BOT, ASSISTANT), false);
 });
 
-test("an already committed prefix is repaired; other mismatches prove nothing", () => {
+test("an already committed prefix is repaired; other mismatches are repaired but prove nothing", () => {
   seed("");
   useChatStore.getState().upsertMessage(BOT, { id: ASSISTANT, role: "assistant", content: "The whole", timestamp: "2026-12-03T20:00:01.000Z" });
   commitServerOriginatedTurn(completion(), "u1");
@@ -75,7 +75,7 @@ test("an already committed prefix is repaired; other mismatches prove nothing", 
   assert.equal(consumeStreamDelivered(BOT, ASSISTANT), true);
   useChatStore.getState().upsertMessage(BOT, { id: ASSISTANT, role: "assistant", content: "Something else", timestamp: "2026-12-03T20:00:01.000Z" });
   commitServerOriginatedTurn(completion(), "u1");
-  assert.equal(row()?.content, "Something else");
+  assert.equal(row()?.content, "The whole reply.", "the final text is what history would show");
   assert.equal(consumeStreamDelivered(BOT, ASSISTANT), false);
   useChatStore.getState().upsertMessage(BOT, { id: ASSISTANT, role: "assistant", content: "The whole reply.", timestamp: "2026-12-03T20:00:01.000Z" });
   commitServerOriginatedTurn(completion(), "u1");

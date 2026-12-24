@@ -4,7 +4,7 @@ import { listBots } from "./botInfo";
 import { resolveLlmUrl } from "./llmUrl";
 import { taskWhere } from "./taskLookup";
 import {
-  canonicalRef, retroProcess, retroTotals, retroTurnMatcher, summarizeRetro, type RetroFilter,
+  RETRO_NOTES, canonicalRef, retroProcess, retroTotals, retroTurnMatcher, summarizeRetro, type RetroFilter,
   type QuotaRead, type RetroTurn, type TaskRetro, type WeeklyRetro,
 } from "../../src/lib/taskRetro";
 
@@ -126,9 +126,7 @@ function warnings(data: ReadResult): string[] {
   return [
     ...(data.truncated ? ["Usage read reached 20,000 turns in a week. All totals and coverage are partial."] : []),
     ...(data.messages_truncated ? ["Inter-bot message read reached 20,000 deliveries; count unavailable."] : []),
-    "API-equivalent USD is not a subscription invoice. Missing usage stays unmeasured; partial sums are lower bounds.",
-    "Attribution coverage is over known candidate turns, not proof all historical task work was captured. Legacy unlinked turns cannot be recovered from prose.",
-    "Roles use structured review delivery kind, otherwise current tags (inferred). Combined tags form one bucket; costs are not counted twice.",
+    ...RETRO_NOTES,
   ];
 }
 

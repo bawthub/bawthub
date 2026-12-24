@@ -30,6 +30,11 @@ export function avatarSpeechBusy(): boolean {
   return performance.now() < playEndsAt;
 }
 
+/** Seconds of the speech sent that the avatar has yet to play (TASK-3870). */
+export function avatarSpeechPending(): number {
+  return Math.max(0, playEndsAt - performance.now()) / 1000;
+}
+
 /** Attach (or detach with null) the session's speech channel. `isReady` gates muting. */
 export function attachAvatarChannel(next: Channel | null, isReady = false): void {
   channel = next;

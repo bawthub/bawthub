@@ -2,11 +2,12 @@
 
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { usePreferences } from "@/lib/preferences";
-import { EVENT_ROW_OFFSET_VAR, HEADER_CONTROLS_ATTR, NOTIFICATION_PLACEMENT_PREF, eventLaneInsets, normalizePlacement } from "./notificationPlacement";
+import { EVENT_ROW_OFFSET_VAR, HEADER_CONTROLS_ATTR, NOTIFICATION_PLACEMENT_PREF, eventLaneInset, normalizePlacement } from "./notificationPlacement";
 import { calculateDrawerInsets } from "../chat/reasoning/topDrawerWidth";
 import { createPortal } from "react-dom";
 import { List, X } from "lucide-react";
 import { useNotificationStore } from "./useNotificationStore";
+import { useBotMessages } from "./botMessages";
 import NotificationFeed from "./NotificationFeed";
 import NotificationTicker from "./NotificationTicker";
 import { useNotificationExpiry } from "./useNotificationExpiry";
@@ -21,6 +22,8 @@ export default function NotificationHost() {
   const notifications = useNotificationStore((s) => s.notifications);
   const history = useNotificationStore((s) => s.history);
   const dismiss = useNotificationStore((s) => s.dismiss);
+  const dismissRelays = useNotificationStore((s) => s.dismissRelays);
+  const [botMessages] = useBotMessages();
   const [open, setOpen] = useState(false);
   const prefs = usePreferences();
   const placement = normalizePlacement(prefs.get(NOTIFICATION_PLACEMENT_PREF, "overlay"));
@@ -34,12 +37,12 @@ export default function NotificationHost() {
   // a one-sided clearance pushed every pill off-centre on chat pages.
   const edge = Math.max(insets.left, insets.right);
   const viewportWidth = typeof document === "undefined" ? 0 : document.documentElement.clientWidth;
-  // Overlaying the bar, the row sits on the menu links (clear of the top-right
-  // controls, folding pills to fit). Hovering the menu hides the row so every
+  // Overlaying the bar, the row sits on the menu links, clear of the top-right
+  // controls where there's room (never on phones), folding pills to fit. Hovering the menu hides the row so every
   // link is reachable: the menu's dock sits inside the page's fixed stacking
   // context, so no z-index on this portaled host can put the menu in front.
   const below = placement === "below";
-  const lane = eventLaneInsets(viewportWidth, edge, below || open ? null : headerLeft);
+  const laneInset = eventLaneInset(viewportWidth, edge, below || open ? null : headerLeft);
 
   useEffect(() => {
     const showEvents = () => setOpen(true);
@@ -100,7 +103,8 @@ export default function NotificationHost() {
 
   if (typeof document === "undefined") return null;
   if (!open && notifications.length === 0) return null;
-  const latest = history.at(-1);
+  // Hidden bot messages aren't read out either.
+  const latest = history.findLast((event) => botMessages || !event.relay);
   const errors = notifications.filter((notice) => notice.tone === "error").length;
 
   return createPortal(
@@ -123,9 +127,9 @@ export default function NotificationHost() {
       // to the side) where neither is hovered, so the row waits before going
       // back up; reaching a pill in that window cancels the return. Dropping
       // stays immediate (the hover state carries no delay).
-      style={{ "--event-left-inset": `${lane.left}px`, "--event-right-inset": `${lane.right}px`,
+      style={{ "--event-inset": `${laneInset}px`,
         ...(chromeBottom != null ? { "--event-row-top": `${chromeBottom}px` } : {}) } as CSSProperties}
-      className={`pointer-events-none fixed inset-x-0 ${below && !open ? "top-[calc(var(--event-row-top,var(--app-nav-height,56px))+var(--ops-strip-offset,0px))]" : open ? "top-0" : "top-[calc(var(--app-nav-height,var(--ops-strip-offset,0px))-var(--app-nav-height,0px))]"} z-[9995] ${open || below ? "" : "[transition:top_0s_linear_600ms] [html[data-primary-nav-hover]_&]:top-[var(--app-nav-height,56px)] hover:top-[var(--app-nav-height,56px)] [html[data-primary-nav-hover]_&]:[transition-delay:0s] hover:[transition-delay:0s]"} sm:[html[data-popup-shell-open]_&]:z-[900] max-sm:[html[data-popup-shell-open]_&]:top-auto max-sm:[html[data-popup-shell-open]_&]:bottom-[env(safe-area-inset-bottom,0px)] flex justify-center pl-[calc(env(safe-area-inset-left,0px)+var(--event-left-inset))] pr-[calc(env(safe-area-inset-right,0px)+var(--event-right-inset))] ${
+      className={`pointer-events-none fixed inset-x-0 ${below && !open ? "top-[calc(var(--event-row-top,var(--app-nav-height,56px))+var(--ops-strip-offset,0px))]" : open ? "top-0" : "top-[calc(var(--app-nav-height,var(--ops-strip-offset,0px))-var(--app-nav-height,0px))]"} z-[9995] ${open || below ? "" : "[transition:top_0s_linear_600ms] [html[data-primary-nav-hover]_&]:top-[var(--app-nav-height,56px)] hover:top-[var(--app-nav-height,56px)] [html[data-primary-nav-hover]_&]:[transition-delay:0s] hover:[transition-delay:0s]"} sm:[html[data-popup-shell-open]_&]:z-[900] max-sm:[html[data-popup-shell-open]_&]:top-auto max-sm:[html[data-popup-shell-open]_&]:bottom-[env(safe-area-inset-bottom,0px)] flex justify-center pl-[calc(env(safe-area-inset-left,0px)+var(--event-inset))] pr-[calc(env(safe-area-inset-right,0px)+var(--event-inset))] ${
         open ? "items-start pt-[calc(var(--app-nav-height,56px)+0.5rem)]"
           // Experiment: the row sits just under the bar (TASK-2423); the
           // top pad keeps the corner X badge clear of the bar.
@@ -156,7 +160,7 @@ export default function NotificationHost() {
           <NotificationFeed history={history} notifications={notifications} onDismiss={dismiss} />
         </div>
       ) : (
-        <NotificationTicker notifications={notifications} onOpen={() => setOpen(true)} onDismiss={dismiss} />
+        <NotificationTicker notifications={notifications} onOpen={() => setOpen(true)} onDismiss={dismiss} onDismissRelays={dismissRelays} />
       )}
       {latest && <span className="sr-only" role="status" aria-live="polite" aria-atomic="true">
         {latest.title ? `${latest.title}. ` : ""}{latest.message}

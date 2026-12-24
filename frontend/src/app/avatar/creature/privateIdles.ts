@@ -121,6 +121,14 @@ const ease = (t: number) => t * t * (3 - 2 * t);
 /** Crossfade between clips, wall seconds. */
 const FADE = 1.2;
 
+/**
+ * A body that `settles` around speech (TASK-3942): seconds to step between the
+ * idle and its own stance, and how long it must be quiet before a new idle
+ * starts, so a pause inside a reply doesn't start one.
+ */
+const SETTLE = 1.6;
+const SETTLE_QUIET = 1.2;
+
 interface Playing { clip: Clip; speed: number; why: string; decisionId: string }
 
 /** Blend the fitted pose over the ordinary controller only while idle. The
@@ -145,6 +153,21 @@ export class PrivateIdles {
   private weight = 0;
   /** Every clip is vetoed for idle: fade out and leave the ordinary controller showing. */
   private resting = false;
+  /**
+   * TASK-3942: go to the body's own stance in one calm step when speech starts,
+   * and come back with a new idle from its start. Otherwise the pack fades out
+   * quickly, waits on that frame and fades back in to it. Set by the motion.
+   */
+  get settles(): boolean { return this.settling; }
+  set settles(value: boolean) {
+    this.settling = value;
+    if (this.stepper) this.stepper.soft = value;
+  }
+  private settling = false;
+  /** Seconds since something other than idling last had the body. */
+  private quiet = Infinity;
+  /** The way the current settle is going; it always finishes before turning round. */
+  private entering = true;
   /** TASK-3626: a clip picked for review replays instead of the selector's choice. */
   private held?: Clip;
   /** The clip being faded out after a jump to a held clip, and how far the fade is. */
@@ -328,25 +351,37 @@ export class PrivateIdles {
       * (axis === 1 ? 1 : this.sign) / 32767;
   }
 
-  update(dt: number, idle: boolean) {
+  /** Whether a settling body should be in the pack: never turns round mid-step or mid-crossfade. */
+  private settle(dt: number, idle: boolean): boolean {
+    this.quiet = idle ? this.quiet + dt : 0;
+    if (!this.weight) this.entering = this.quiet >= SETTLE_QUIET;
+    else if (this.weight === 1) this.entering = idle || !!this.next || !!this.outgoing;
+    return this.entering;
+  }
+
+  update(dt: number, wantIdle: boolean) {
+    const idle = this.settles ? this.settle(dt, wantIdle) : wantIdle;
     if (this.resting && !this.weight && idle && this.eligible()) {
       const back = this.choose();
       if (back) {
         this.current = back;
         this.elapsed = 0;
         this.next = undefined;
+        this.outgoing = undefined;
         this.resting = false;
       }
     }
     const fadingIn = idle && !this.resting;
-    this.weight = THREE.MathUtils.clamp(this.weight + dt / (fadingIn ? 0.9 : -0.45), 0, 1);
+    this.weight = THREE.MathUtils.clamp(this.weight + dt / (this.settles ? (fadingIn ? SETTLE : -SETTLE) : fadingIn ? 0.9 : -0.45), 0, 1);
     if (!this.weight) {
+      // Resting picks a new clip on the way back in, instead of the frame this one stopped on.
+      if (this.settles) this.resting = true;
       this.stepper?.reset();
       return;
     }
     this.elapsed += dt * this.current.speed;
     const remaining = (this.current.clip.duration - this.elapsed) / this.current.speed;
-    if (remaining <= FADE && !this.resting) {
+    if (remaining <= FADE && !this.resting && (fadingIn || !this.settles || this.next)) {
       if (!this.next) {
         const next = this.eligible() ? this.choose() : null;
         if (next) {

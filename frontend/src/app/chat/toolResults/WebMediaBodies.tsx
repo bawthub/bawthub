@@ -8,14 +8,15 @@
 
 import React, { useState } from "react";
 import ImageLightbox, { type LightboxSlide } from "../ImageLightbox";
-import type { ToolResultBodyProps } from "./registry";
+import type { ToolResultBodyProps } from "./bodyProps";
 import { BAD, GOOD, LABEL, PILL, ParsedResultBody, TEXT } from "./ResultBodyParts";
 import { ExternalUrl } from "./BrowserBodies";
 import { ShieldAlert } from "lucide-react";
 import { clip, isUntrustedResult, plural } from "./parse";
-import { TextBlock } from "./ReadableFields";
+import { ShowMore, TextBlock } from "./ReadableFields";
+import { ExternalMarkdown } from "@/lib/MarkdownRenderer";
 import {
-  parseAttachment, parseCrawlPage, parseGeneratedImage, parseSpeech, parseWebSearch, readablePageText, type PageView,
+  parseAttachment, parseCrawlPage, parseGeneratedImage, parseSpeech, parseWebSearch, readablePageText, type FetchView, type PageView, type SearchView,
 } from "./webMediaResults";
 
 /**
@@ -62,15 +63,44 @@ export function ExternalMarker({ raw }: { raw: unknown }) {
   );
 }
 
-export function WebSearchResultBody({ call, expanded, fallback }: ToolResultBodyProps) {
+/** Longest page text shown before "Show all". */
+const PAGE_PREVIEW = 4000;
+
+/** Written text from the web, formatted. A long page starts as its beginning. */
+export function WebProse({ text, baseUrl, limit = Infinity }: { text: string; baseUrl?: string; limit?: number }) {
+  const [all, setAll] = useState(false);
+  const long = text.length > limit;
+  // Cut at a line end, so no link or emphasis is split.
+  const shown = long && !all ? text.slice(0, Math.max(text.lastIndexOf("\n", limit), limit / 2)) : text;
   return (
-    <ParsedResultBody call={call} expanded={expanded} fallback={fallback} parse={parseWebSearch}
-      labelExtra={(view, raw) => <>
-        {view.hits.length > 0 && <span className="text-caption text-white/60">{plural(view.hits.length, "result")}</span>}
-        <ExternalMarker raw={raw} />
-      </>}
-      notes={(view) => (view.providers.length ? [`Searched with ${view.providers.join(", ")}.`] : [])}>
-      {(view) => view.hits.length === 0 ? <p className="text-caption text-white/50">No results.</p> : (
+    <div className="min-w-0" data-web-prose="1">
+      <ExternalMarkdown content={shown} baseUrl={baseUrl}
+        className="markdown-body chat-markdown chat-compact text-tool leading-[1.5] text-white/85" />
+      {long && <ShowMore label={all ? "Show less" : `Show all (${text.length.toLocaleString()} characters)`} onClick={() => setAll(!all)} />}
+    </div>
+  );
+}
+
+/** What Claude's WebFetch brought back, under the page's address. */
+export function FetchedView({ view, url }: { view: FetchView; url?: string }) {
+  return (
+    <>
+      {url && <ExternalUrl url={url} />}
+      {view.kind === "notice"
+        ? <p className={`${TEXT} whitespace-pre-line`}>{view.text}</p>
+        : view.text
+          ? <WebProse text={view.text} baseUrl={url} limit={view.kind === "page" ? PAGE_PREVIEW : undefined} />
+          : <p className="text-caption text-white/50">The page had no text.</p>}
+    </>
+  );
+}
+
+/** The written answer, then the pages it came from. */
+export function SearchResults({ view, expanded }: { view: SearchView; expanded: boolean }) {
+  return (
+    <>
+      {view.answer && <WebProse text={view.answer} />}
+      {view.hits.length === 0 ? !view.answer && <p className="text-caption text-white/50">No results.</p> : (
         // The 96px live preview fits one whole result; min-h keeps the footer below its cut.
         <ol className="min-w-0 space-y-1.5 [.tool-auto-preview_&]:min-h-24">
           {view.hits.map((hit, index) => (
@@ -82,6 +112,19 @@ export function WebSearchResultBody({ call, expanded, fallback }: ToolResultBody
           ))}
         </ol>
       )}
+    </>
+  );
+}
+
+export function WebSearchResultBody({ call, expanded, fallback }: ToolResultBodyProps) {
+  return (
+    <ParsedResultBody call={call} expanded={expanded} fallback={fallback} parse={parseWebSearch}
+      labelExtra={(view, raw) => <>
+        {view.hits.length > 0 && <span className="text-caption text-white/60">{plural(view.hits.length, "result")}</span>}
+        <ExternalMarker raw={raw} />
+      </>}
+      notes={(view) => (view.providers.length ? [`Searched with ${view.providers.join(", ")}.`] : [])}>
+      {(view) => <SearchResults view={view} expanded={expanded} />}
     </ParsedResultBody>
   );
 }

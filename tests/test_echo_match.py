@@ -271,24 +271,66 @@ def echo_level(call: Call, echo_db: float, mic_db: float) -> None:
     """The echo's words came in at ``echo_db``; the mic is at ``mic_db`` now."""
     h = call.handler
     for _ in range(3):
-        h._echo.heard_echo(call.now, echo_db)
+        h._echo.heard_echo(call.now, echo_db, measured_until=call.now - 5)
     h.speaker_gate.peak_db = lambda start_sec, end_sec: mic_db
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("score", "mic_db", "cut"),
-    [(0.18, -28.0, True), (0.18, -38.0, False), (0.05, -28.0, False)],
+    [
+        (0.18, -19.0, True),  # "Wait" the recognizer never reported
+        (0.18, -38.0, False),  # echo alone
+        (0.05, -19.0, False),  # a bang
+        (0.27, -31.0, False),  # loud echo, a little over its loudest word
+        (0.32, -31.0, True),  # a caller talking over loud echo
+    ],
 )
 async def test_sound_well_above_the_echo_needs_less_voice(
     monkeypatch: pytest.MonkeyPatch, score: float, mic_db: float, cut: bool
 ) -> None:
-    # "Wait" the recognizer never reported; echo alone; a bang.
     call = Call(monkeypatch, score)
     echo_level(call, -39.0, mic_db)
     await call.sound()
     await call.settle()
     assert call.cut is cut
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("loud_part", "mic_db", "cut"),
+    [
+        (0.18, -19.0, True),  # one short word far over the echo
+        (0.05, -19.0, False),  # a bang
+        (None, -19.0, False),  # too short to judge
+        (0.18, -29.0, False),  # not far over the echo
+    ],
+)
+async def test_short_word_outlasted_by_the_echo_is_judged_alone(
+    monkeypatch: pytest.MonkeyPatch, loud_part: float | None, mic_db: float, cut: bool
+) -> None:
+    # The whole window sounds like the bot, which outlasts the word (TASK-3914).
+    call = Call(monkeypatch, 0.0)
+
+    async def score_loud_part(start_sec: float, end_sec: float) -> float | None:
+        return loud_part
+
+    monkeypatch.setattr(call.handler.voice_filter, "score_loud_part", score_loud_part)
+    echo_level(call, -39.0, mic_db)
+    await call.sound()
+    await call.settle()
+    assert call.cut is cut
+
+
+def test_talking_over_echo_words_does_not_raise_the_echo_level() -> None:
+    m = EchoMatcher()
+    for until in (1.0, 2.0, 3.0):
+        m.heard_echo(until, -39.0, measured_until=until)
+    for until in (4.5, 5.0):  # the bot's own words, with a caller on top
+        m.heard_echo(until, -19.0, measured_until=until)
+    assert m.db_over_echo(-19.0, before=4.0) == pytest.approx(20.0)
+    assert m.db_over_echo(-19.0) == pytest.approx(0.0)
+    assert m.db_over_echo(-19.0, before=0.5) is None
 
 
 @pytest.mark.asyncio

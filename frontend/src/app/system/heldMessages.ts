@@ -10,11 +10,12 @@ import type { QueuedDelivery } from "../chat/turns/ordinaryQueuedDeliveries";
  *
  * Only messages the server is holding (a system hold, as during a quiesced
  * restart) count. A message waiting behind a busy bot's turn isn't held by
- * a restart, so a restart that holds nothing shows no count.
+ * a restart, so a restart that holds nothing shows no count. Nor do messages
+ * from bots or the system.
  */
 export function heldMessageCount(messages: Readonly<Record<string, QueuedDelivery>>): number {
   return Object.values(messages)
-    .filter((entry) => entry.state === "queued" && entry.waitReason?.kind === "system_hold").length;
+    .filter((entry) => !entry.fromOther && entry.state === "queued" && entry.waitReason?.kind === "system_hold").length;
 }
 
 /** "1 of your messages waits, sent first when it's back"; null for none. */

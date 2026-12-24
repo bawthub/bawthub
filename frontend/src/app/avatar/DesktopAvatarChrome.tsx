@@ -11,20 +11,19 @@ import { saveMotionRecordingFromUi, SAVE_MOTION_HOTKEY } from "./useMotionRecord
 
 /**
  * How the bar gives up space as the window narrows (it opens at 420px): the
- * Avatar and Preset pickers fold into ⋯ together once they'd cut into the bot's
- * name or DRAG_SPACE. Below TIGHT_BELOW the buttons close up, the name shortens
- * down to icon and arrow, then the drag space shrinks. Only then do the buttons
- * fold into ⋯.
+ * drag space and the Avatar and Preset pickers shrink, then the pickers fold
+ * into ⋯ together once they'd cut into the bot's name or DRAG_SPACE. Below
+ * TIGHT_BELOW the buttons close up, the name shortens down to icon and arrow,
+ * then the drag space shrinks further. Only then do the buttons fold into ⋯.
  */
 const TIGHT_BELOW = 600;
 const PICKER_MIN = 46;
-const DRAG_SPACE = 100;
+const DRAG_SPACE = 60;
 const DRAG_MIN = 36;
 
 /** One of the bar's Avatar / Preset dropdowns: what it is, then the current choice. */
-function BarPicker({ label, width, value, options, onChange }: {
+function BarPicker({ label, value, options, onChange }: {
   label: string;
-  width: number;
   value: string;
   options: SelectOption[];
   onChange: (value: string) => void;
@@ -33,18 +32,17 @@ function BarPicker({ label, width, value, options, onChange }: {
     <Select
       size="sm"
       ariaLabel={`${label}: ${options.find((o) => o.value === value)?.label ?? "none"}`}
-      className="shrink-0"
-      triggerClassName="rounded-[6px] focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+      className="min-w-[116px] shrink grow-0 basis-[184px]"
+      triggerClassName="w-full rounded-[6px]focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
       value={value}
       options={options}
       onChange={onChange}
       renderTrigger={({ open, selectedOption }) => (
         <span
           title={`${label}: ${selectedOption?.label ?? "none"}`}
-          className={`flex h-6 items-center gap-1.5 rounded-[6px] px-[7px] text-caption ring-1 ring-inset transition-colors ${
+          className={`flex h-6 w-full items-center gap-1.5 rounded-[6px] px-[7px] text-caption ring-1 ring-inset transition-colors ${
             open ? "bg-[rgba(138,124,255,.35)] ring-[#b3aaff80]" : "bg-[rgba(138,124,255,.11)] ring-[#a098ea45] hover:bg-[rgba(138,124,255,.23)]"
           }`}
-          style={{ width }}
         >
           <span className="shrink-0 text-[#bcc2eb]">{label}</span>
           <span className="min-w-0 flex-1 truncate text-left font-medium text-white">{selectedOption?.label ?? "Choose…"}</span>
@@ -221,14 +219,14 @@ export default function DesktopAvatarChrome<P extends { id: string; name: string
           onMouseDown={(e) => { if (e.button === 0) desktopCommand("start_drag"); }}
         />
         {pickersInBar && (
-          <div key={`pickers-${hover}`} style={{ display: "flex", gap: 4, flexShrink: 0 }}>
+          <div key={`pickers-${hover}`} style={{ display: "contents" }}>
             {models.length > 0 && (
-              <BarPicker label="Avatar" width={184} value={modelPath}
+              <BarPicker label="Avatar" value={modelPath}
                 options={models.map((m) => ({ value: m.path, label: m.name }))}
                 onChange={(path) => { if (path !== modelPath) onModel(path); }} />
             )}
             {presets.length > 0 && (
-              <BarPicker label="Preset" width={164} value={activePresetId ?? ""}
+              <BarPicker label="Preset" value={activePresetId ?? ""}
                 options={presets.map((p) => ({ value: p.id, label: p.name }))}
                 onChange={(id) => { const p = presets.find((x) => x.id === id); if (p) onPreset(p); }} />
             )}

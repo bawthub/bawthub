@@ -10,6 +10,7 @@
  * the same bot coalesce on one dedupe key and one bell entry.
  */
 import { notify } from "../../notifications";
+import { fetchLatestTurnModel } from "../turnLogs";
 
 const QUOTA_RE = new RegExp([
   String.raw`credit balance`,
@@ -29,22 +30,10 @@ export function isProviderQuotaText(text: string | null | undefined): boolean {
 
 export const providerQuotaDedupeKey = (botId: string) => `provider-quota:${botId}`;
 
-/** Latest model the bot ran (turn-log `model`), naming the endpoint concerned. */
-async function latestModel(botId: string): Promise<string | null> {
-  try {
-    const res = await fetch(`/api/chat/turn-logs?bot_id=${encodeURIComponent(botId)}&limit=1`, { cache: "no-store" });
-    if (!res.ok) return null;
-    const json = (await res.json()) as { turns?: Array<{ model?: string | null }> };
-    return json.turns?.[0]?.model ?? null;
-  } catch {
-    return null;
-  }
-}
-
 /** Records the notice when `text` is a provider credit/quota failure. */
 export async function recordProviderQuotaNotice(
   botId: string, text: string | null | undefined,
-  lookupModel: (botId: string) => Promise<string | null> = latestModel,
+  lookupModel: (botId: string) => Promise<string | null> = fetchLatestTurnModel,
 ): Promise<boolean> {
   if (!botId || !isProviderQuotaText(text)) return false;
   const model = await lookupModel(botId);

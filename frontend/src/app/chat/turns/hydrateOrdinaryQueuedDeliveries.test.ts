@@ -56,7 +56,7 @@ test("reload rebuilds only this user's exact ordinary queued sends for the bot",
     row({ delivery_id: "", user_message_id: "user-7" }),
   ], seen));
   assert.deepEqual(Object.keys(useOrdinaryQueuedDeliveries.getState().messages), ["user-1"]);
-  assert.equal(seen[0], "/api/chat/proxy/v1/inter-bot-deliveries?target_bot_id=snark&status=QUEUED&limit=200");
+  assert.equal(seen[0], "/api/chat/proxy/v1/inter-bot-deliveries?target_bot_id=snark&status=QUEUED%2CSTEERING&include_held=true&limit=200");
 });
 
 test("hydration never resurrects a delivery whose live lifecycle has moved on", async () => {

@@ -32,7 +32,7 @@ export function opsBellEntries(history: readonly NotificationEvent[], observed: 
     const requester = job.caller?.bot_id || job.caller?.user_id || job.caller?.actor || "system";
     entries.set(job.id, {
       id: job.id,
-      summary: `${operationLabel(job.operation)} · ${operationPhase(job)} · by ${requester}`,
+      summary: `${operationLabel(job)} · ${operationPhase(job)} · by ${requester}`,
       tone: !terminal ? "info" : operationSucceeded(job) ? "success" : "error",
       action: waiting ? { label: "Review approval", href: "/ops/approvals?tab=pending" }
         : { label: "Details", href: jobHref(job.id) },

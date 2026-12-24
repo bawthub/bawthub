@@ -1,4 +1,5 @@
 import { createContext, useContext, useLayoutEffect, useRef, type ReactNode } from "react";
+import { useDesktopFrame } from "@/app/avatar/desktopMode";
 import { dismissStartupSplash } from "./dismissStartupSplash";
 
 export type RecoveryPhase = "app" | "signin" | "identity" | "setup" | "route" | "error";
@@ -54,6 +55,7 @@ export function RecoverySurface({ phase, failed, error, retry }: RecoveryOptions
     return () => panel.dispose();
   }, [phase, failed, error, retry, contextual, returnToChat]);
   useUsablePage();
+  useDesktopFrame(Boolean(failed));
   return (
     <div ref={host} style={{ minWidth: 0, width: "100%" }}>
       {/* Last resort if an extension/CSP blocked the inline controller too. */}

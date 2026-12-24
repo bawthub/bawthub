@@ -6,7 +6,7 @@ import { isWritingArgs, toolCallFailed, type ToolActivityCall } from "./activity
 import { isToolQueued } from "./activity/toolTiming";
 import { toolReaderKey } from "./toolIdentity";
 import {
-  resolveToolCardExpansion, syncToolCardDensity, toolCardOwnsRow, type ToolCardExpansionState,
+  isLongDraft, resolveToolCardExpansion, syncToolCardDensity, toolCardOwnsRow, type ToolCardExpansionState,
 } from "./toolCardExpansion";
 
 /** Pane-local memory is bounded independently of message retention. */
@@ -21,6 +21,7 @@ export function useToolCardExpansion({
   isContainer = false,
   holdCollapsed = false,
   opensWhileWriting = true,
+  followed = false,
   onUserOverride,
 }: {
   call: ToolActivityCall;
@@ -30,8 +31,10 @@ export function useToolCardExpansion({
   isContainer?: boolean;
   /** Header-only until the reader opens it or chose Full (a queued delivery). */
   holdCollapsed?: boolean;
-  /** Min: may a long draft open the card? Off for a call that folds once queued. */
+  /** May a long draft open the card? Off for a call that folds once queued. */
   opensWhileWriting?: boolean;
+  /** Something is drawn after this card, so it no longer holds itself open. */
+  followed?: boolean;
   onUserOverride?: () => void;
 }) {
   const identity = toolReaderKey(call);
@@ -59,18 +62,38 @@ export function useToolCardExpansion({
   const running = pending && !writing && !isToolQueued(call);
   const automatic = density === "minimal" && current.override === null && !mustStayOpen && !isContainer && !holdCollapsed;
   const previewIdentity = JSON.stringify([identity, density]);
-  const { ready: runReady } = useDelayedToolPreview(running && automatic, previewIdentity);
+  // A preview already open stays, but none opens once something follows the card:
+  // it would push that down (TASK-3873).
+  const { ready: runReady } = useDelayedToolPreview(running && automatic && !followed, previewIdentity);
   // A long draft opens the card too, so the reader can watch it being written,
   // but that opening ends with the call: only a run over the delay, a failure or
   // the reader's own touch keeps the card open afterwards. It lasts through the
-  // queue and the run's first second, so the card never closes and reopens.
+  // queue and the run's first second, so the card never closes and reopens. It
+  // also ends when anything is drawn after the card (another call of the same
+  // message), in that same render: folding later would move what follows.
   const { ready: draftReady, pinned: draftPinned, pin: pinPreview } = useDelayedToolPreview(
     writing && automatic && opensWhileWriting, previewIdentity,
   );
-  const previewReady = runReady || (draftReady && (pending || draftPinned));
+  const previewReady = runReady || (draftReady && ((pending && !followed) || draftPinned));
+  // TASK-3873: at Min and Med a long call opens fully while it is written and
+  // stays open through its queue and run. It folds when the call ends or anything
+  // is drawn after it, whichever is first, in that same render, so the next card
+  // or text is first painted in its final place. Only a call seen being written opens.
+  const liveEnd = (density === "minimal" || density === "preview") && current.override === null && !mustStayOpen
+    && !isContainer && !holdCollapsed && opensWhileWriting && pending && !followed;
+  const [writtenOpen, setWrittenOpen] = useState<string | null>(null);
+  const opensNow = liveEnd && writing && writtenOpen !== previewIdentity && isLongDraft(call.arguments);
+  if (opensNow) setWrittenOpen(previewIdentity);
+  const liveOpen = liveEnd && (opensNow || writtenOpen === previewIdentity);
+  // Followed before its result is in: it takes the finished clamp height now, so
+  // the result arriving later does not push what was drawn after it. At Med that
+  // goes for every such call, however short; a call nothing follows reserves none.
+  const [foldedEarly, setFoldedEarly] = useState<string | null>(null);
+  const foldsEarly = pending && followed && (density === "preview" || writtenOpen === previewIdentity || runReady);
+  if (foldsEarly && foldedEarly !== previewIdentity) setFoldedEarly(previewIdentity);
   // Reset during render, not an effect: density changes never paint stale bodies.
   if (current !== state) setState(current);
-  const resolved = resolveToolCardExpansion(current, defaultExpanded, mustStayOpen, isContainer, previewReady, pending, failed);
+  const resolved = resolveToolCardExpansion(current, defaultExpanded, mustStayOpen, isContainer, previewReady, pending, failed, liveOpen);
   const held = holdCollapsed && !mustStayOpen && current.override === null && current.density !== "expanded";
   // An Agent card is open without anyone opening it, for the nested tools. While
   // its prompt is written there are none, so it shows the small draft: a tall
@@ -87,6 +110,10 @@ export function useToolCardExpansion({
     // never a source of retained scroll room.
     layoutPolicy: JSON.stringify([density, current.override, defaultExpanded]),
     failed,
+    // Open on its own for a call being written or run: shows the live text.
+    liveOpen,
+    // Folded at the clamp's full height, whether or not the result is in.
+    fullClamp: (foldsEarly || foldedEarly === previewIdentity) && !expansion.expanded && !expansion.hideBody,
     // Styling only: a delayed Min preview is smaller and fades in once.
     // Derive this from the resolved state so manual overrides never animate.
     autoPreview,

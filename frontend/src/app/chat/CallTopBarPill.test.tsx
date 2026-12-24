@@ -23,7 +23,7 @@ const controls = (over: Partial<VoiceCallControls> = {}): VoiceCallControls => (
   inCall: true, isStarting: false, botLabel: "Sample", callDuration: 65, isMuted: false, isPaused: false,
   conversationPhase: "speaking_tts", toggleCall() { calls.push("end"); }, setMuted(m: boolean) { calls.push(`mute:${m}`); }, setPaused() {},
   sendNow: () => true, callBot: BOT, sendText: () => true,
-  cancelPending: () => true, stopTalking: () => true, micLevel: () => 0, voices: [], voiceId: null, setVoice() {},
+  cancelPending: () => true, startOver: () => true, stopTalking: () => true, micLevel: () => 0, voices: [], voiceId: null, setVoice() {},
   ...over,
 });
 

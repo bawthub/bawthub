@@ -5,6 +5,7 @@ import { ClaudeToolBodyFullscreen } from "../ClaudeToolCallCard";
 import { readableResultRequest } from "./readableResultRequest";
 import { LONG_REQUEST, READABLE_REQUEST_EXAMPLES } from "./readableRequestFixtures";
 import { TOOL_RESULT_BODIES, toolResultRendererId } from "./registry";
+import { ToolReadableRequest } from "./ToolRequestResponse";
 import { markup } from "./testRender";
 
 const requestMarker = 'data-tool-readable-request="1"';
@@ -36,6 +37,7 @@ test("each result renderer has a readable request fixture or an explicit request
   const requestExceptions = [
     ["bots_send_message", "bots_send_message"],
     ["projects", "projects_update"],
+    ["secret_show", "secret_show"], // Its card already shows the label and username.
     ["steps_write", "steps_update"],
     ["tasks_reviews", "tasks_reviews_add"],
     ["tasks_write", "tasks_update"],
@@ -54,12 +56,25 @@ test("recall supports flat, wrapped and historical JSON arguments, with no token
   const args = { query: LONG_REQUEST, sources: ["memories", "tool_args"], task_ids: ["TASK-42"],
     output_tokens: 1000, handle: "CONTINUATION-MUST-STAY-RAW", api_key: "MUST-STAY-RAW" };
   for (const input of [args, { request: args }, JSON.stringify({ request: args })]) {
-    assert.deepEqual(readableResultRequest({ name: "context_recall", arguments: input })?.fields, [
-      { label: "Question", value: LONG_REQUEST }, { label: "Sources", value: "Memories, Tool argument evidence" },
+    const request = readableResultRequest({ name: "context_recall", arguments: input });
+    assert.deepEqual(request?.fields, [
+      { label: "Question", value: LONG_REQUEST },
+      { label: "Sources", value: "Memories, Attempted commands" },
       { label: "Tasks", value: "TASK-42" }, { label: "Output token limit", value: "1000" },
       { label: "Page", value: "Expand earlier recall" },
     ]);
   }
+});
+
+test("the action caption shows only when a request has no field to read", () => {
+  const section = (name: string, args: unknown) => markup(
+    <ToolReadableRequest {...readableResultRequest({ name, arguments: args })!} />);
+  assert.doesNotMatch(section("context_recall", { query: LONG_REQUEST }), /Recall earlier context|<p/);
+  assert.doesNotMatch(section("tasks_get_context", { task_id: "TASK-42" }), /Read a task briefing|<p/);
+  assert.match(section("tasks_get_context", { task_id: "TASK-42" }), /<dt class="shrink-0[^>]*>Task</);
+  assert.match(section("home_audio_devices", {}), />List speakers<\/p>/);
+  assert.match(section("browser_close", {}), />Close the browser page<\/p>/);
+  assert.match(section("context_recall", { query: "" }), />Recall earlier context<\/p>/);
 });
 
 test("recorded redaction is preserved and arbitrary operation arguments are not promoted", () => {

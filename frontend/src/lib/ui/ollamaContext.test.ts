@@ -38,6 +38,26 @@ test("when 64K is already too big, 32K is offered and picked", async () => {
   assert.deepEqual(result.options.map(([label, fit]) => [label, fit]), [["32K", "gpu"], ["64K", "slow"], ["128K", "slow"]]);
 });
 
+test("without a GPU one load is enough, and no size is called too big for it", async () => {
+  const result = await run(256 * K, () => ({ cpu: true, bytes: 9e9, speed: 4 }));
+  assert.deepEqual(result, { loads: ["64K"], recommended: "32K",
+    options: [["32K", "cpu", null], ["64K", "cpu", 9e9], ["128K", null, null], ["256K", null, null]] });
+  assert.equal((await run(8 * K, () => ({ cpu: true }))).recommended, "8K");
+  // 64K doesn't fit in memory, 32K does.
+  const smaller = await run(64 * K, (tokens) => tokens === 64 * K ? { loaded: false, speed: null } : { cpu: true });
+  assert.deepEqual([smaller.recommended, smaller.options.map(([, fit]) => fit)], ["32K", ["cpu", "none"]]);
+});
+
+test("a GPU that can't take the largest size keeps the smaller recommendation", async () => {
+  const result = await run(128 * K, (tokens) => tokens === 64 * K ? { cpu: false, bytes: 7e9, speed: 88 } : { cpu: true, spilled: true, bytes: 10e9, speed: 3 });
+  assert.deepEqual([result.recommended, result.options], ["64K", [["64K", "gpu", 7e9], ["128K", "cpu", 10e9]]]);
+});
+
+test("a reading that doesn't say where the model runs gives no GPU verdict", async () => {
+  const known = async (cpu: boolean | null | undefined) => (await checkSizes(128 * K, async () => trial({ cpu }))).gpuKnown;
+  assert.deepEqual([await known(null), await known(false), await known(true), await known(undefined)], [false, true, true, true]);
+});
+
 test("a small model offers only its own maximum", async () => {
   assert.deepEqual(await run(8 * K, () => ({})), { loads: ["8K"], recommended: "8K", options: [["8K", "gpu", null]] });
 });

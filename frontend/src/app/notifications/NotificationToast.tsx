@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
 import { X } from "lucide-react";
 import { isSwipeGesture, isUpwardDrag, releaseVelocity, swipeOffset, swipeOutcome } from "./swipeDismiss";
 import Link from "@/lib/AppLink";
@@ -19,6 +19,8 @@ interface ToastProps {
   notification: Notification;
   onOpen: () => void;
   onDismiss: (id: string) => void;
+  /** Swiping one bot pill up clears them all, folded ones included. */
+  onDismissRelays: () => void;
   foldedCount?: number;
 }
 
@@ -59,11 +61,25 @@ function SenderCountBadge({ count }: { count: number }) {
 /** Touch-only swipe-up dismiss. The pill follows the finger upward via `top`
  * (no transform: the pill's glass fill uses backdrop-filter). Native
  * horizontal panning stays with the page (touch-action: pan-x). */
-function useSwipeDismiss(onDismiss: () => void) {
+function useSwipeDismiss(pillRef: RefObject<HTMLElement | null>, onDismiss: () => void) {
   const [offset, setOffset] = useState(0);
   const [dragging, setDragging] = useState(false);
-  const gesture = useRef<{ id: number; x: number; y: number; lastY: number; lastT: number; velocity: number; swiping: boolean } | null>(null);
+  const gesture = useRef<{ id: number; x: number; y: number; lastY: number; lastT: number; velocity: number; swiping: boolean; upward: boolean } | null>(null);
   const suppressClick = useRef(false);
+
+  // Claim the upward swipe from the browser. Otherwise a fast flick leaves its
+  // scroll momentum running, and for about a second the next tap only stops
+  // that instead of pressing the menu underneath. React's touch listeners are
+  // passive, so this one is attached by hand.
+  useEffect(() => {
+    const pill = pillRef.current;
+    if (!pill) return;
+    const claim = (event: TouchEvent) => {
+      if (event.cancelable && gesture.current?.swiping && gesture.current.upward) event.preventDefault();
+    };
+    pill.addEventListener("touchmove", claim, { passive: false });
+    return () => pill.removeEventListener("touchmove", claim);
+  }, [pillRef]);
 
   const end = (event: ReactPointerEvent, cancelled: boolean) => {
     const g = gesture.current;
@@ -83,7 +99,7 @@ function useSwipeDismiss(onDismiss: () => void) {
         if (event.pointerType !== "touch" || !event.isPrimary) return;
         suppressClick.current = false;
         gesture.current = { id: event.pointerId, x: event.clientX, y: event.clientY,
-          lastY: event.clientY, lastT: event.timeStamp, velocity: 0, swiping: false };
+          lastY: event.clientY, lastT: event.timeStamp, velocity: 0, swiping: false, upward: false };
       },
       onPointerMove(event: ReactPointerEvent) {
         const g = gesture.current;
@@ -98,7 +114,8 @@ function useSwipeDismiss(onDismiss: () => void) {
           (event.currentTarget as Element).setPointerCapture?.(event.pointerId);
         }
         // Sideways-dominant movement still counts as a swipe (no tap), but the pill stays put.
-        if (g.swiping) setOffset(isUpwardDrag(event.clientX - g.x, event.clientY - g.y) ? swipeOffset(event.clientY - g.y) : 0);
+        g.upward = isUpwardDrag(event.clientX - g.x, event.clientY - g.y);
+        if (g.swiping) setOffset(g.upward ? swipeOffset(event.clientY - g.y) : 0);
       },
       onPointerUp(event: ReactPointerEvent) { end(event, false); },
       onPointerCancel(event: ReactPointerEvent) { end(event, true); },
@@ -114,13 +131,14 @@ function useSwipeDismiss(onDismiss: () => void) {
 }
 
 /** One self-contained pill: recipient badges carry state; details live in the log. */
-function RelayToast({ notification, onOpen, onDismiss, foldedCount = 0 }: ToastProps) {
+function RelayToast({ notification, onOpen, onDismiss, onDismissRelays, foldedCount = 0 }: ToastProps) {
   const relay = notification.relay!;
-  const swipe = useSwipeDismiss(() => onDismiss(notification.id));
+  const pillRef = useRef<HTMLLIElement>(null);
+  const swipe = useSwipeDismiss(pillRef, onDismissRelays);
   // Model-switch pills have no sender avatar; they keep the corner count.
   const senderBadge = foldedCount > 0 && relay.kind !== "model-switch";
   return (
-    <li data-phase={relay.phase} {...swipe.handlers}
+    <li ref={pillRef} data-phase={relay.phase} {...swipe.handlers}
       className={`event-toast-enter relay-toast pointer-events-auto relative max-w-full shrink-0 self-center touch-pan-x ${
         swipe.dragging ? "" : "transition-[top,opacity] duration-200 ease-out motion-reduce:transition-none"}`}
       style={swipe.offset ? { top: swipe.offset, opacity: Math.max(0.35, 1 + swipe.offset / 120) } : undefined}>
@@ -152,8 +170,8 @@ function RelayToast({ notification, onOpen, onDismiss, foldedCount = 0 }: ToastP
 /** One ticker item at its natural width; NotificationTicker measures it to
  * fit the row. Tapping opens the persistent event-log receipt;
  * hovering/focus cannot indefinitely pin a live notice on screen. */
-export default function NotificationToast({ notification, onOpen, onDismiss, foldedCount = 0 }: ToastProps) {
-  if (notification.relay) return <RelayToast notification={notification} onOpen={onOpen} onDismiss={onDismiss} foldedCount={foldedCount} />;
+export default function NotificationToast({ notification, onOpen, onDismiss, onDismissRelays, foldedCount = 0 }: ToastProps) {
+  if (notification.relay) return <RelayToast notification={notification} onOpen={onOpen} onDismiss={onDismiss} onDismissRelays={onDismissRelays} foldedCount={foldedCount} />;
   const { Icon, color, label } = TONE[notification.tone];
   const headline = notification.title ?? notification.message;
   const detail = notification.title ? notification.message : undefined;

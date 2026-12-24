@@ -48,6 +48,15 @@ const MAX_GAP_PX = 200;
  *  down. Must exceed the InFlightBubble markdown throttle (150ms). */
 const SETTLE_MS = 300;
 
+const RELEASE_EVENT = "streaming-height-release";
+
+/** Give back height that folded away above the visible area (TASK-3962). The
+ *  floor is for parse flicker: holding a real fold would leave the gap at the
+ *  bottom and throw the visible lines up until it settled. */
+export function releaseStreamingHeight(el: Element, amount: number): void {
+  el.closest("[data-streaming-height-lock]")?.dispatchEvent(new CustomEvent<number>(RELEASE_EVENT, { detail: amount }));
+}
+
 export function StreamingHeightLock({
   active,
   children,
@@ -127,6 +136,13 @@ export function StreamingHeightLock({
       }
     };
 
+    const release = (event: Event) => {
+      const h = child ? child.offsetHeight : el.scrollHeight;
+      maxRef.current = Math.max(h, maxRef.current - (event as CustomEvent<number>).detail);
+      el.style.minHeight = `${maxRef.current}px`;
+    };
+    el.addEventListener(RELEASE_EVENT, release);
+
     apply();
     let resizeFrame: number | null = null;
     const ro = new ResizeObserver(() => {
@@ -150,6 +166,7 @@ export function StreamingHeightLock({
     // producing a ResizeObserver loop warning even though the child is stable.
     return () => {
       ro.disconnect();
+      el.removeEventListener(RELEASE_EVENT, release);
       if (resizeFrame !== null) cancelAnimationFrame(resizeFrame);
       el.style.minHeight = "";
       maxRef.current = 0;

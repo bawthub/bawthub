@@ -32,6 +32,8 @@ export type ContextKey =
   | "agent_compact_threshold"
   | "agent_auto_new"
   | "agent_auto_new_percent"
+  | "agent_auto_new_cache_expired"
+  | "agent_auto_new_cache_min_tokens"
   | "summarization_job";
 
 export interface ContextKeyMeta {
@@ -160,7 +162,7 @@ export const CONTEXT_GROUPS: readonly ContextGroup[] = [
     id: "budget",
     title: "Context budget",
     blurb:
-      "The model's context window minus its reply reserve sets the prompt budget. Individual models can specify their own window and compaction threshold. Of these, only Start fresh before compacting can be changed per bot.",
+      "The model's context window minus its reply reserve sets the prompt budget. Individual models can specify their own window and compaction threshold. Of these, only the two Start fresh switches can be changed per bot.",
     column: "right",
     keys: [
       {
@@ -197,6 +199,19 @@ export const CONTEXT_GROUPS: readonly ContextGroup[] = [
         widget: "int",
         unit: "%",
         max: 100,
+      },
+      {
+        key: "agent_auto_new_cache_expired",
+        fallbackLabel: "Start fresh when the prompt cache expires",
+        botOverridable: true,
+        widget: "bool",
+      },
+      {
+        key: "agent_auto_new_cache_min_tokens",
+        fallbackLabel: "Expired cache: only sessions over",
+        botOverridable: false,
+        widget: "int",
+        unit: "tokens",
       },
     ],
   },

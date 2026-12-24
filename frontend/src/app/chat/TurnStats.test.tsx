@@ -9,8 +9,9 @@ import { TurnStats } from "./TurnStats";
 import { AssistantFooter } from "./AssistantFooter";
 import { ManualSpeakContext, type ManualSpeak } from "./useManualSpeak";
 import { useAppStore } from "../useAppStore";
-import { STATS_GROUP_BUTTON, STATS_METRICS_ROW, STATS_PROVIDER_ROW, STATS_WIDE_INLINE } from "./turnStatsLayout";
+import { STATS_GROUP_BUTTON, STATS_METRICS_ROW, STATS_PROVIDER_ROW, STATS_WIDE_INLINE, statsShowFrom } from "./turnStatsLayout";
 import { usageQueryOptions } from "./useUsage";
+import { publishLiveTurnUsage } from "./usage/liveTurnUsage";
 
 const props = {
   model: "gpt-6-astra@openai-oauth",
@@ -40,6 +41,9 @@ function render(overrides: Partial<React.ComponentProps<typeof TurnStats>> = {})
   );
 }
 
+/** What a reader sees, without the spans that shorten it on narrow rows. */
+const text = (html: string) => html.replace(/<[^>]*>/g, "");
+
 test("summary and both tap targets stay on one row at every container width", () => {
   const html = render();
   assert.doesNotMatch(html, /flex-wrap/);
@@ -52,7 +56,7 @@ test("summary and both tap targets stay on one row at every container width", ()
   assert.doesNotMatch(STATS_METRICS_ROW + STATS_PROVIDER_ROW, /w-full|justify-center|flex-wrap/);
   assert.match(html, /min-h-7 min-w-0 max-w-full/);
   assert.match(html, /ChatGPT/);
-  assert.match(html, /<span>14%<\/span>/);
+  assert.match(text(html), /14%/);
   assert.doesNotMatch(html, /Quota /);
   assert.match(html, /Current account quota · 5-hour limit: 14% used/);
   assert.ok(html.indexOf("Context:") < html.indexOf("data-provider-quota"));
@@ -130,9 +134,9 @@ test("phone-width banner keeps the provider logo and accessible name, but hides 
   assert.doesNotMatch(html, /tool calls|text-cyan/);
   // TASK-3127: one line, never wrapped. The "context" word and the duration
   // drop at narrow widths; the figure and the quota stay.
-  assert.match(html, /<span class="shrink-0 whitespace-nowrap text-white\/65"[^>]*><span class="hidden @min-\[30rem\]\/stats:inline">context <\/span>80\.0k<span class="hidden @min-\[25\.5rem\]\/stats:inline">, 8%<\/span>/);
+  assert.match(html, /<span class="shrink-0 whitespace-nowrap hidden @min-\[[\d.]+rem\]\/stats:inline text-white\/65"[^>]*><span class="hidden @min-\[30rem\]\/stats:inline">context <\/span>80\.0k<span class="hidden @min-\[25\.5rem\]\/stats:inline">, 8%<\/span>/);
   assert.match(html, /<span class="hidden shrink-0 whitespace-nowrap @min-\[28\.5rem\]\/stats:inline"[^>]*aria-label="Duration: 5m 46s"/);
-  assert.match(html, /<span>14%<\/span>/);
+  assert.match(text(html), /14%/);
   // TASK-3062: the cache share lives in the usage panel, not the receipt.
   assert.doesNotMatch(html, /% cached/);
 });
@@ -161,7 +165,7 @@ test("model sits in the right-hand group: provider, then model, then quota", () 
   const at = (s: string) => html.indexOf(s);
   assert.ok(at(">ChatGPT<") > 0);
   assert.ok(at(">ChatGPT<") < at(">gpt-6-astra<"));
-  assert.ok(at(">gpt-6-astra<") < at("week 18%"));
+  assert.ok(at(">gpt-6-astra<") < at("18%</span>"));
 });
 
 test("Anthropic API turn shows spend, never Claude subscription windows", () => {
@@ -304,7 +308,7 @@ test("cached old Claude OAuth report still shows 5h and 7d, while API stays fail
     </QueryClientProvider>,
   );
   assert.match(html, /5 h 2%/);
-  assert.match(html, /week 88%/);
+  assert.match(text(html), /week 88%/);
   assert.match(html, /API balance needs the llm-bawt update/);
   assert.match(html, /API balance needs update/);
   assert.equal((html.match(/5 h 2%/g) ?? []).length, 1);
@@ -344,14 +348,14 @@ test("long Claude model keeps both quota windows and uses a shorter mobile label
   assert.doesNotMatch(html, /flex-wrap/);
   assert.match(html, /w-auto shrink justify-end/);
   // Model label absorbs width pressure first; the route is never capped to a fraction of the button.
-  assert.match(html, /min-w-8 shrink-\[999\] truncate"/);
+  assert.match(html, /min-w-8 shrink-\[999\] truncate hidden @min-/);
   assert.doesNotMatch(html, /max-w-\[50%\]/);
   assert.match(html, /title="claude-opus-5-5"/);
   // TASK-3062: one short model label at every width, then a dot before the quota.
   assert.match(html, /title="claude-opus-5-5">opus-5-5<\/span><span aria-hidden="true"[^>]*data-stats-separator/);
   assert.match(html, /shrink-0 whitespace-nowrap text-white\/65/);
   assert.match(html, />5 h 4%<\/span>/);
-  assert.match(html, />week 7%<\/span>/);
+  assert.match(text(html), /week 7%/);
 });
 
 test("stats row shortens Subscription to Sub and reveals the provider name once the row has room", () => {
@@ -365,7 +369,7 @@ test("stats row shortens Subscription to Sub and reveals the provider name once 
     );
     assert.match(html, new RegExp(`<span class="hidden @min-\\[30rem\\]/stats:inline">Anthropic </span>${short}</span>`));
     // One dim dot separates the route from the model (the user: "Anthropic Sub · opus-5-5").
-    assert.match(html, new RegExp(`${short}</span></span><span aria-hidden="true" class="shrink-0 text-white/35" data-stats-separator="[^"]*">·</span><span class="min-w-8`));
+    assert.match(html, new RegExp(`${short}</span></span><span aria-hidden="true" class="shrink-0 text-white/35[^"]*" data-stats-separator="[^"]*">·</span><span class="min-w-8`));
     // Full route stays available to hover and assistive tech.
     assert.match(html, new RegExp(`title="Anthropic · ${route}"`));
     assert.match(html, new RegExp(`aria-label="Anthropic · ${route} · m`));
@@ -441,4 +445,58 @@ test("TASK-2671: a read started live stays lit and stoppable on the saved reply"
   // Once that read ends, the saved reply reads under its own id.
   assert.match(footer({ ...playing, speakingId: null }), /aria-label="Read message aloud"/);
   assert.match(footer({ ...playing, speakingId: "assistant-1" }), /aria-label="Stop reading message"/);
+});
+
+test("TASK-3082: a running reply's stats line is never blank, and has no timer", () => {
+  const footer = (prompt: string) => {
+    const client = new QueryClient();
+    const html = renderToStaticMarkup(
+      <QueryClientProvider client={client}>
+        <AssistantFooter message={{ role: "assistant", content: "", replyToMessageId: prompt, model: "gpt-6-astra", timestamp: "2026-10-18T00:00:00Z" }}
+          streamState={{ isStreaming: true, startedAt: Date.now() - 60_000 }} selectedBot="caid" />
+      </QueryClientProvider>,
+    );
+    return html.slice(html.indexOf("data-turn-stats"));
+  };
+  // Before the turn reports anything: when it was asked, and the bot's model.
+  const first = footer("prompt-3082-a");
+  assert.match(first, /title="Started [^"]+"><span[^>]*><span[^>]*>\d+\/\d+ <\/span>/);
+  assert.match(first, />gpt-6-astra</);
+  assert.doesNotMatch(first, /Duration:|Context:/);
+  // Then its own model and context, but no cost until it is final.
+  publishLiveTurnUsage({ botId: "caid", turnId: "turn-3082", userMessageId: "prompt-3082-b",
+    model: "gpt-6-nova@openai-oauth", usage: props.usage, updatedAt: 1 });
+  const measured = footer("prompt-3082-b");
+  assert.match(measured, />gpt-6-nova</);
+  assert.match(measured, /Context: 80\.0k tokens/);
+  assert.doesNotMatch(measured, /Duration:|Cost:/);
+});
+
+test("TASK-3944: both date formats are one item, so no separator leads the stats line", () => {
+  const timestamp = { short: "10:15 PM", full: "Saturday, December 19, 10:15 PM", withDay: "Sat, Dec 19, 10:15 PM", day: "12/19", time: "10:15 PM" };
+  for (const live of [false, true]) {
+    const html = render({ timestamp, live });
+    // The dots go before every direct child but the first: the date must be exactly one, and first.
+    assert.match(html, /data-turn-metrics[^>]*><span data-stats-date[^>]*><span class="[^"]*"><span class="[^"]*">12\/19 <\/span>10:15 PM<\/span><span class="[^"]*">Sat, Dec 19, 10:15 PM<\/span><\/span><span[^>]*title="Prompt to reply"/);
+  }
+});
+
+test("TASK-3614: a narrow line leaves the date out today, and drops the model before the date before the tokens", () => {
+  const today = { short: "10:15 PM", full: "10:15 PM", withDay: "Sat, Dec 19, 10:15 PM", day: null, time: "10:15 PM" };
+  assert.match(render({ timestamp: today }), /data-stats-date[^>]*><span class="[^"]*">10:15 PM<\/span>/);
+  const html = render({ timestamp: { ...today, day: "12/19" } });
+  const from = (before: string) => Number(html.slice(0, html.indexOf(before)).match(/.*hidden @min-\[([\d.]+)rem\]\/stats:inline/s)![1]);
+  const [tokens, date, model] = [from('" aria-label="Context'), from('">12/19 '), from('" title="gpt-6-astra"')];
+  assert.ok(tokens < date && date < model, `${tokens} < ${date} < ${model}`);
+});
+
+test("TASK-3614: a fact shows only where it fits whole, and by the wide layout at the latest", () => {
+  assert.match(statsShowFrom(160), /@min-\[10rem\]/);
+  assert.match(statsShowFrom(161), /@min-\[10\.25rem\]/);
+  assert.match(statsShowFrom(9_999), /@min-\[25\.5rem\]/);
+});
+
+test("TASK-3614: a reply with only its time can still be tapped", () => {
+  const timestamp = { short: "10:15 PM", full: "10:15 PM", withDay: "Sat, Dec 19, 10:15 PM", day: null, time: "10:15 PM" };
+  assert.match(render({ usage: null, timestamp }), /<button[^>]*data-turn-metrics[^>]*aria-haspopup="dialog"/);
 });

@@ -2,6 +2,7 @@ import { notify } from "../notifications";
 import { useNotificationStore } from "../notifications/useNotificationStore";
 import { BOT_RELAY_PULSE_MS, useBotRelayPulses } from "../notifications/useBotRelayPulses";
 import { useOrdinaryQueuedDeliveries } from "./turns/ordinaryQueuedDeliveries";
+import { applyHeldLifecycle } from "./turns/heldBotMessages";
 import { applyStartingLifecycle, useStartingOrdinaryTurns } from "./turns/startingQueuedTurns";
 import { parseWaitReason } from "./turns/queuedWaitReason";
 import { isModelFailureReason } from "./modelFailure";
@@ -196,8 +197,12 @@ function showDeliveryLifecycle(event: InterBotDeliveryEvent): boolean {
   const stopped = event.status === "DELIVERED" && event.stopped_after_start === true;
   // TASK-1676: a gate change republishes QUEUED with a new wait reason.
   const waitReason = parseWaitReason(event.wait_reason);
+  const own = isOrdinaryChat(event);
+  // TASK-4004: before the repeat check, since a new wait reason relabels a bot's
+  // message in the chat but isn't news for its pill.
+  if (!own) applyHeldLifecycle(event, waitReason);
   const state = JSON.stringify([event.status, event.attempt_count, event.last_error, event.delivery_mode,
-    uncertain ? event.steer_uncertain?.generation : null, stopped, waitReason]);
+    uncertain ? event.steer_uncertain?.generation : null, stopped, own ? waitReason : null]);
   const previousStatus = deliveryLifecycleStatus(event.delivery_id);
   if (isRepeat(event.delivery_id, state)) return false;
   renderDeliveryLifecycle(event, { uncertain, stopped, waitReason, previousStatus });

@@ -576,6 +576,15 @@ select optgroup {
   padding-block-end: calc(0.5rem + var(--chat-history-overlap, 0px));
 }
 
+/* TASK-3925: a button reached by mouse or touch keeps focus without a ring
+   (lib/quietFocus.ts sets the attribute). The variables clear Tailwind's
+   ring-* and leave the element's own shadow alone. */
+[data-quiet-focus]:focus-visible {
+  outline: none !important;
+  --tw-ring-shadow: 0 0 #0000 !important;
+  --tw-ring-offset-shadow: 0 0 #0000 !important;
+}
+
 /* The transcript stays tabbable for native keyboard scrolling. Indicate
    keyboard focus inside its bounds without drawing a box on tap/click. */
 .chat-transcript:focus:not(:focus-visible) {
@@ -602,6 +611,15 @@ select optgroup {
     0 4px 7px -2px rgba(2, 6, 23, 0.78),
     0 11px 18px -10px rgba(2, 6, 23, 0.92),
     0 14px 24px -18px rgba(56, 189, 248, 0.32);
+}
+
+/* A side chat's tab also carries its badge (TASK-3888): more room so the name
+   survives, and the bubble drops so the tab clears even a one-word message. */
+.chat-author-tab[data-side-chat] {
+  max-width: min(19rem, calc(100vw - 7.5rem));
+}
+.chat-author-tab.absolute[data-side-chat] + * {
+  margin-top: 1.25rem;
 }
 
 /* Chat settings panel: intentionally more opaque than the transcript glass so
@@ -1243,16 +1261,10 @@ html[data-primary-nav-hidden][data-bot-rail-hidden] {
    and the overlays under the strip read --ops-strip-offset: the jobs row plus
    any freeze or restart rows, never the open list. */
 html {
-  --ops-row-size: 44px;
+  --ops-row-size: 36px;
   --ops-row-height: 0px;
   --ops-strip-offset: var(--ops-row-height);
   --ops-chat-top-room: var(--ops-row-size);
-}
-
-@media (min-width: 640px) {
-  html {
-    --ops-row-size: 36px;
-  }
 }
 
 html[data-ops-row-shown] {
@@ -1270,6 +1282,65 @@ html[data-desktop-avatar] {
   --ops-row-height: 0px;
   --ops-strip-offset: 0px;
   --ops-chat-top-room: 0px;
+  --chat-strip-offset: 0px;
+}
+
+/* TASK-3882: the minimized bot bar floats as one low strip under the top bar.
+   --bot-strip-room is the band it needs there (a full touch height on phones),
+   --bot-strip-clear the part of it below the menus, so a call row counts.
+   Chat overlays start under whichever is lower, the strip or the jobs row. */
+html {
+  --bot-strip-room: 0px;
+  --bot-strip-clear: calc(var(--app-top-bar-height, 0px) + var(--bot-strip-room) - var(--app-nav-height, 0px));
+  --chat-strip-offset: max(var(--ops-strip-offset), var(--bot-strip-clear));
+}
+
+/* The oldest message can always scroll clear of the strip, jobs row off too. */
+html[data-bot-strip] {
+  --bot-strip-room: 28px;
+  --ops-chat-top-room: var(--ops-row-size);
+}
+
+@media (max-width: 639.98px) {
+  html[data-bot-strip] {
+    --bot-strip-room: 44px;
+    --ops-chat-top-room: 44px;
+  }
+
+  /* Chat ends below the strip's band, so a tap meant for a message never opens
+     the bar. Clipping drops both paint and taps without moving a message.
+     Stacked panes under the first don't reach the band. */
+  html[data-bot-strip] .chat-history-pane > .chat-transcript {
+    --bot-strip-edge: calc(var(--app-nav-height, 56px) + max(0px, var(--bot-strip-clear)));
+    clip-path: inset(var(--bot-strip-edge) 0 0 0);
+    -webkit-mask-image: linear-gradient(to bottom, transparent var(--bot-strip-edge), #000 calc(var(--bot-strip-edge) + 10px));
+    mask-image: linear-gradient(to bottom, transparent var(--bot-strip-edge), #000 calc(var(--bot-strip-edge) + 10px));
+  }
+
+  html[data-bot-strip] [data-chat-pane] ~ [data-chat-pane] .chat-history-pane > .chat-transcript {
+    clip-path: none;
+    -webkit-mask-image: none;
+    mask-image: none;
+  }
+}
+
+/* TASK-3863: these live layout values change while bots work and while the
+   composer grows. An inherited value restyles everything below it, and the
+   message rows hold thousands of elements that read none of them, so each change
+   stalled typing. Resetting them here stops the change at the rows. Nothing
+   inside a message row may read them; add new ones set on html or the pane. */
+.chat-transcript-rows {
+  --app-bot-rail-max: initial;
+  --app-content-top-inset: initial;
+  --chat-bottom-stack-height: initial;
+  --event-row-offset: initial;
+  --ops-chat-top-room: initial;
+  --ops-row-height: initial;
+  --ops-strip-offset: initial;
+  --bot-strip-room: initial;
+  --bot-strip-clear: initial;
+  --bot-strip-edge: initial;
+  --chat-strip-offset: initial;
 }
 
 html[data-device-fullscreen] .app-primary-nav {
@@ -1281,6 +1352,7 @@ html[data-device-fullscreen] .app-primary-nav {
    column, and the exposed lower edge joins its left border. Grid tracks the
    actual rail width without changing either surface's glass, shadow or fade. */
 .app-nav-joined-outline {
+  position: relative;
   display: grid;
   grid-template-columns: minmax(0, 1fr) max-content;
 }
@@ -1865,11 +1937,13 @@ nextjs-portal {
   to { opacity: 1; }
 }
 
-.tool-card {
+/* TASK-3895: new cards only. On every card of an opened chat this was half of
+   Safari's switch time. */
+.tool-card[data-tool-arriving] {
   animation: tool-card-enter 0.12s ease-out both;
 }
 
-.tool-card-body {
+.tool-card-body[data-body-fades] {
   animation: fade-in 0.1s ease-out;
 }
 
@@ -2606,14 +2680,15 @@ nextjs-portal {
   padding: 0 !important;
 }
 
-/* TASK-3300: the desktop avatar window shows only the model over the desktop. */
-html[data-desktop-avatar],
-html[data-desktop-avatar] body,
-html[data-desktop-avatar] .app-page-background {
+/* TASK-3300: the desktop avatar window shows only the model over the desktop.
+   A sign-in or error page there (useDesktopFrame) keeps its background. */
+html[data-desktop-avatar]:not([data-desktop-solid]),
+html[data-desktop-avatar]:not([data-desktop-solid]) body,
+html[data-desktop-avatar]:not([data-desktop-solid]) .app-page-background {
   background: transparent !important;
 }
-html[data-desktop-avatar] .app-page-background::before,
-html[data-desktop-avatar] .app-page-background::after {
+html[data-desktop-avatar]:not([data-desktop-solid]) .app-page-background::before,
+html[data-desktop-avatar]:not([data-desktop-solid]) .app-page-background::after {
   display: none !important;
 }
 

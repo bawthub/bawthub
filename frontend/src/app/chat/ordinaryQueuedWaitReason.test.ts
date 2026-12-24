@@ -106,7 +106,7 @@ test("TASK-1696: a quiesce hold names the restart holding this bot, from the sha
   const markup = render({
     messageId: "user-1", entry: useOrdinaryQueuedDeliveries.getState().messages["user-1"], botName: "Snark",
   });
-  assert.match(markup, /Queued · app restart in progress · sends when it finishes/);
+  assert.match(markup, /Queued · chat server \(llm-bawt\) restart in progress · sends when it finishes/);
 });
 
 test("TASK-2853: a held mid-turn steer is refused in place; Send when it lifts queues it with Send now", async () => {
@@ -168,9 +168,12 @@ test("TASK-1749/3718: Send now shows on the user's own queued row and states its
   useOrdinaryQueuedDeliveries.getState().cancelling("user-1", "delivery-710");
   assert.doesNotMatch(markup(), /Send now/);
 
-  // A bot delivery (no ordinary_chat) never reaches this row, so it never gets the control.
+  // TASK-4004: a bot's message shows its label, never the user's controls.
   reset();
   handleInterBotDelivery({ ...event("QUEUED"), user_message_id: "user-2",
+    held_message: { message_id: "user-2", user_id: "operator", session_id: null, text: "hi", author: null },
     wait_reason: { kind: "system_hold", gate: "quiesce" } });
-  assert.equal(useOrdinaryQueuedDeliveries.getState().messages["user-2"], undefined);
+  const held = render({ messageId: "user-2", entry: useOrdinaryQueuedDeliveries.getState().messages["user-2"], botName: "Snark" });
+  assert.match(held, /Held for a system restart/);
+  assert.doesNotMatch(held, /<button/);
 });

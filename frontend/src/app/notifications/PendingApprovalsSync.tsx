@@ -6,16 +6,19 @@ import { useAppStore } from "../useAppStore";
 import { useChatStore } from "../chat/useChatStore";
 import { useCatalogProposals, usePendingCatalogBatchCount } from "./catalogProposals";
 import { useLiveRefresh } from "./liveRefresh";
+import { useNotificationFeedSync } from "./notificationFeed";
 import { countPendingApprovals, listPendingApprovals } from "./pendingApprovals";
 import { useCrossBotApprovalsHydration } from "./useCrossBotApprovalsHydration";
 
 /** Layout singleton: keeps every agent bot's approval bucket and the pending
- *  catalog edit batches hydrated. Renders nothing. */
+ *  catalog edit batches hydrated, and the bell's feed current while the bell
+ *  is off the page. Renders nothing. */
 export default function PendingApprovalsSync() {
   const { bots } = useBots();
   const userId = useAppStore((s) => s.selectedUser).trim();
   const botIdsKey = useMemo(() => bots.filter(isAgentBot).map((b) => b.slug).join("\0"), [bots]);
   useCrossBotApprovalsHydration(botIdsKey, userId);
+  useNotificationFeedSync();
   const loadCatalog = useCatalogProposals((s) => s.load);
   useEffect(() => { void loadCatalog(); }, [loadCatalog]);
   // TASK-3183: only a proposal batch moving reloads them (it used to be every

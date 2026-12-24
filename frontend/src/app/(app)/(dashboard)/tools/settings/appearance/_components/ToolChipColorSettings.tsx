@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { Plus, RotateCcw, X } from "lucide-react";
+import { Plus, RotateCcw, Undo2, X } from "lucide-react";
 import { Button } from "@/lib/ui";
 import HsvColorField from "@/app/_components/HsvColorField";
 import { useExclusivePicker } from "@/app/_components/useExclusivePicker";
@@ -32,6 +32,7 @@ import {
   useToolHeaderOutline,
   type ToolChipSaveStatus,
 } from "@/lib/useToolChipColors";
+import { rememberForUndo, useUndoStep } from "@/lib/useUndoStep";
 import { getToolMeta } from "@/app/chat/toolRegistry";
 import { TOOL_CARD_DENSITY_OPTIONS, autoDensityForFamily, toolDensityKey, type ToolCardAutoDensity, type ToolCardDensity } from "@/app/chat/toolCardDensity";
 import { useToolCardAutoDensity, useToolCardDensitySetting } from "@/app/chat/useToolCardDensity";
@@ -71,13 +72,31 @@ type SaveState = "idle" | ToolChipSaveStatus["state"];
 type ChipPart = "text" | "bg" | "frame" | "rim";
 const PANE_PART_DEFAULTS = { ...TOOL_PANE_DEFAULTS, ...TOOL_FRAME_DEFAULTS };
 
+/** TASK-3926: puts back what one control held before its last change. */
+export function UndoButton({ label, step }: {
+  label: string;
+  step: { canUndo: boolean; undo: () => void };
+}) {
+  return (
+    <Button type="button" variant="secondary" size="md" disabled={!step.canUndo} onClick={step.undo} aria-label={`Undo ${label}`} title="Put back the value before your last change">
+      <Undo2 className="h-3.5 w-3.5" /> Undo
+    </Button>
+  );
+}
+
+const undoKey = (key: ToolColorKey, part: ChipPart | OpacityPart) => `tool:${key}:${part}`;
+
 /**
  * One color of a chip (text or background): swatch that opens the in-app
  * picker seeded from the shown color (the native <input type="color"> dialog
  * often ignored its value and started at black), exact hex/RGB entry, reset.
  */
-export function ColorControl({ id, label, shown, custom, resetLabel, resetTitle, defaultNote, disabled, onChange }: {
+export function ColorControl({ id, undoId, saved, label, shown, custom, resetLabel, resetTitle, defaultNote, disabled, onChange }: {
   id: string;
+  /** Names this color's undo entry in the browser. */
+  undoId: string;
+  /** The stored value, null when on its default; Undo restores exactly this. */
+  saved: string | null;
   label: string;
   /** The color the chip shows now, saved or default/derived. */
   shown: string;
@@ -95,6 +114,7 @@ export function ColorControl({ id, label, shown, custom, resetLabel, resetTitle,
   const [pickerOpen, setPickerOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
   useExclusivePicker(pickerOpen, setPickerOpen, [rootRef]);
+  const step = useUndoStep<string>(undoId, saved, onChange);
   const text = draft ?? shown;
   const parsed = parseColorInput(text);
   const invalid = text.trim() !== "" && parsed === null;
@@ -125,11 +145,11 @@ export function ColorControl({ id, label, shown, custom, resetLabel, resetTitle,
             spellCheck={false}
             autoComplete="off"
             onFocus={() => setDraft(shown)}
-            onBlur={() => setDraft(null)}
+            onBlur={() => { setDraft(null); step.endStep("text"); }}
             onChange={(event) => {
               setDraft(event.target.value);
               const next = parseColorInput(event.target.value);
-              if (next && next !== shown) onChange(next);
+              if (next && next !== shown) step.change(next, "text");
             }}
             onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); }}
             aria-invalid={invalid}
@@ -141,22 +161,25 @@ export function ColorControl({ id, label, shown, custom, resetLabel, resetTitle,
             {invalid ? "Use #rrggbb or r, g, b" : `rgb ${hexToRgbText(parsed ?? shown)}`}
           </p>
         </div>
-        {resetLabel && (
-          <Button
-            type="button"
-            variant="secondary"
-            size="md"
-            disabled={disabled || !custom}
-            onClick={() => onChange(null)}
-            title={resetTitle}
-          >
-            <RotateCcw className="h-3.5 w-3.5" /> {resetLabel}
-          </Button>
-        )}
+        <div className="flex flex-wrap gap-2">
+          {resetLabel && (
+            <Button
+              type="button"
+              variant="secondary"
+              size="md"
+              disabled={disabled || !custom}
+              onClick={() => step.changeOnce(null)}
+              title={resetTitle}
+            >
+              <RotateCcw className="h-3.5 w-3.5" /> {resetLabel}
+            </Button>
+          )}
+          <UndoButton label={label} step={{ canUndo: step.canUndo && !disabled, undo: () => { setDraft(null); step.undo(); } }} />
+        </div>
       </div>
       {pickerOpen && !disabled && (
-        <div id={`${id}-picker`} className="mt-2 max-w-xs">
-          <HsvColorField value={shown} onChange={(hex) => onChange(hex)} />
+        <div id={`${id}-picker`} className="mt-2 max-w-xs" {...step.dragProps}>
+          <HsvColorField value={shown} onChange={(hex) => step.change(hex, "drag")} />
         </div>
       )}
     </div>
@@ -166,13 +189,15 @@ export function ColorControl({ id, label, shown, custom, resetLabel, resetTitle,
 type OpacityPart = "bgOpacity" | "frameOpacity";
 
 /** TASK-2026: 0–100% slider; 100 is the default and stores nothing. */
-function OpacitySlider({ id, label, value, disabled, onChange }: {
+function OpacitySlider({ id, undoId, label, value, disabled, onChange }: {
   id: string;
+  undoId: string;
   label: string;
   value: number;
   disabled: boolean;
   onChange: (percent: number) => void;
 }) {
+  const step = useUndoStep<number>(undoId, value === 100 ? null : value, (percent) => onChange(percent ?? 100));
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
       <label htmlFor={id} className="text-caption font-medium text-[var(--text-secondary)]">{label}</label>
@@ -184,13 +209,17 @@ function OpacitySlider({ id, label, value, disabled, onChange }: {
         step={1}
         value={value}
         disabled={disabled}
-        onChange={(event) => onChange(Number(event.target.value))}
+        {...step.dragProps}
+        onChange={(event) => step.change(Number(event.target.value), "drag")}
         className="min-h-11 min-w-32 flex-1 accent-cyan-400"
       />
       <span className="w-10 text-right text-caption tabular-nums text-[var(--text-primary)]">{value}%</span>
-      <Button type="button" variant="secondary" size="md" disabled={disabled || value === 100} title="Reset to 100%" onClick={() => onChange(100)}>
-        Default
-      </Button>
+      <div className="flex flex-wrap gap-2">
+        <Button type="button" variant="secondary" size="md" disabled={disabled || value === 100} title="Reset to 100%" onClick={() => step.changeOnce(null)}>
+          Default
+        </Button>
+        <UndoButton label={label} step={{ ...step, canUndo: step.canUndo && !disabled }} />
+      </div>
     </div>
   );
 }
@@ -213,6 +242,8 @@ function PaneRow({ saved, disabled, onChange, onOpacityChange }: {
       <div className="grid gap-3 sm:grid-cols-2">
         <ColorControl
           id="tool-pane-text"
+          undoId={undoKey(TOOL_PANE_KEY, "text")}
+          saved={saved?.text ?? null}
           label="Pane text"
           shown={saved?.text ?? TOOL_PANE_DEFAULTS.text}
           custom={Boolean(saved?.text)}
@@ -223,6 +254,8 @@ function PaneRow({ saved, disabled, onChange, onOpacityChange }: {
         />
         <ColorControl
           id="tool-pane-bg"
+          undoId={undoKey(TOOL_PANE_KEY, "bg")}
+          saved={saved?.bg ?? null}
           label="Pane background"
           shown={saved?.bg ?? TOOL_PANE_DEFAULTS.bg}
           custom={Boolean(saved?.bg)}
@@ -232,10 +265,12 @@ function PaneRow({ saved, disabled, onChange, onOpacityChange }: {
           onChange={(color) => onChange(TOOL_PANE_KEY, "bg", color)}
         />
       </div>
-      <OpacitySlider id="tool-pane-bg-opacity" label="Pane background opacity" value={saved?.bgOpacity ?? 100} disabled={disabled} onChange={(n) => onOpacityChange("bgOpacity", n)} />
+      <OpacitySlider id="tool-pane-bg-opacity" undoId={undoKey(TOOL_PANE_KEY, "bgOpacity")} label="Pane background opacity" value={saved?.bgOpacity ?? 100} disabled={disabled} onChange={(n) => onOpacityChange("bgOpacity", n)} />
       <div className="grid gap-3 @sm:grid-cols-2">
         <ColorControl
           id="tool-frame"
+          undoId={undoKey(TOOL_PANE_KEY, "frame")}
+          saved={saved?.frame ?? null}
           label="Frame"
           shown={saved?.frame ?? TOOL_FRAME_DEFAULTS.frame}
           custom={Boolean(saved?.frame)}
@@ -246,6 +281,8 @@ function PaneRow({ saved, disabled, onChange, onOpacityChange }: {
         />
         <ColorControl
           id="tool-rim"
+          undoId={undoKey(TOOL_PANE_KEY, "rim")}
+          saved={saved?.rim ?? null}
           label="Rim"
           shown={saved?.rim ?? TOOL_FRAME_DEFAULTS.rim}
           custom={Boolean(saved?.rim)}
@@ -255,7 +292,7 @@ function PaneRow({ saved, disabled, onChange, onOpacityChange }: {
           onChange={(color) => onChange(TOOL_PANE_KEY, "rim", color)}
         />
       </div>
-      <OpacitySlider id="tool-frame-opacity" label="Frame opacity" value={saved?.frameOpacity ?? 100} disabled={disabled} onChange={(n) => onOpacityChange("frameOpacity", n)} />
+      <OpacitySlider id="tool-frame-opacity" undoId={undoKey(TOOL_PANE_KEY, "frameOpacity")} label="Frame opacity" value={saved?.frameOpacity ?? 100} disabled={disabled} onChange={(n) => onOpacityChange("frameOpacity", n)} />
     </li>
   );
 }
@@ -316,6 +353,8 @@ function ColorRow({ family, saved, disabled, onChange, auto, onAutoChange }: {
       <div className="grid gap-3 sm:grid-cols-2">
         <ColorControl
           id={inputId}
+          undoId={undoKey(family, "text")}
+          saved={saved?.text ?? null}
           label="Text"
           shown={textColor}
           custom={Boolean(saved?.text)}
@@ -326,6 +365,8 @@ function ColorRow({ family, saved, disabled, onChange, auto, onAutoChange }: {
         />
         <ColorControl
           id={`${inputId}-bg`}
+          undoId={undoKey(family, "bg")}
+          saved={saved?.bg ?? null}
           label="Background"
           shown={saved?.bg ?? autoToolChipBg(textColor)}
           custom={Boolean(saved?.bg)}
@@ -503,6 +544,9 @@ export default function ToolChipColorSettings() {
           onClick={() => {
             if (!confirmReset) { setConfirmReset(true); return; }
             setConfirmReset(false);
+            // Reset all changes every customized control, so each one can be undone.
+            rememberForUndo(Object.fromEntries(Object.entries(colors).flatMap(([key, entry]) =>
+              Object.entries(entry).map(([part, value]) => [undoKey(key as ToolColorKey, part as ChipPart | OpacityPart), value]))));
             commit({});
           }}
         >

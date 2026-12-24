@@ -1,6 +1,7 @@
 import { useEffect } from "react";
-import type * as THREE from "three";
+import * as THREE from "three";
 import type { GLTFParser } from "three/examples/jsm/loaders/GLTFLoader.js";
+import type { VRM } from "@pixiv/three-vrm";
 import type { ControlsSpec } from "./modelControls";
 
 /**
@@ -10,19 +11,36 @@ import type { ControlsSpec } from "./modelControls";
  * are drawn as if a hair nearer the camera, so skin up to GARMENT_DEPTH_BIAS
  * beyond the cloth still loses the depth test and stays hidden. Only depth is
  * biased: the garment's on-screen position and shading are unchanged.
+ *
+ * Hip and thigh skin also gives way by THIGH_DEPTH_YIELD more: in some poses a
+ * leg pushes up to about 5 cm through a skirt's hem. It is the
+ * skin that yields, not the cloth that comes nearer, so a hand resting on the
+ * skirt stays in front of it. Knees and below don't yield, or the floor would
+ * cover the feet. Much more than this and cloth behind a bare thigh starts to
+ * show at the thigh's outline, most of all along a slit at the outer thigh. The
+ * inner thigh goes deeper, up to about 9 cm when a hip sways out, and has no
+ * slit to spoil, so it yields INNER_THIGH_DEPTH_YIELD. Only skin the leg moves
+ * does: further back, underwear would show along the seat.
  */
 export const GARMENT_DEPTH_BIAS = 0.015; // metres along the view ray
+export const THIGH_DEPTH_YIELD = 0.06; // metres along the view ray
+export const INNER_THIGH_DEPTH_YIELD = 0.1; // metres along the view ray
 
 const MARK = "bawthubGarmentBias";
-const BIAS_GLSL = `
+const YIELD_MARK = "bawthubThighYield";
+const YIELD_ATTRIBUTE = "bawthubYield";
+/** Shift only the depth of a vertex along the view ray; negative is nearer. */
+const depthShift = (metres: string) => `
   #include <project_vertex>
   {
-    vec4 bhBiased = mvPosition;
-    bhBiased.xyz -= normalize(mvPosition.xyz) * ${GARMENT_DEPTH_BIAS.toFixed(4)};
-    vec4 bhClip = projectionMatrix * bhBiased;
+    vec4 bhShifted = mvPosition;
+    bhShifted.xyz += normalize(mvPosition.xyz) * ${metres};
+    vec4 bhClip = projectionMatrix * bhShifted;
     gl_Position.z = bhClip.z / bhClip.w * gl_Position.w;
   }
 `;
+const BIAS_GLSL = depthShift((-GARMENT_DEPTH_BIAS).toFixed(4));
+const YIELD_GLSL = depthShift(YIELD_ATTRIBUTE);
 
 /** The wardrobe pieces: nodes a menu control shows and hides. */
 export function wardrobeNodes(parser: GLTFParser, scene: THREE.Object3D, spec: ControlsSpec): THREE.Object3D[] {
@@ -47,45 +65,158 @@ export function wardrobeNodes(parser: GLTFParser, scene: THREE.Object3D, spec: C
 
 type Biasable = THREE.Material & { userData: Record<string, unknown> };
 
-/** Bias opaque garment materials' depth toward the camera. Returns a cleanup. */
-export function installGarmentDepthBias(garments: THREE.Object3D[]): () => void {
-  const done: { mat: Biasable; compile: THREE.Material["onBeforeCompile"]; key: () => string }[] = [];
-  const seen = new Set<THREE.Material>();
-  for (const g of garments) g.traverse((o) => {
-    const mesh = o as THREE.Mesh;
-    if (!mesh.isMesh) return;
-    for (const m of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) {
-      const mat = m as Biasable;
-      // See-through cloth (lace, fishnet) must show the skin behind it.
-      if (!mat || seen.has(mat) || mat.transparent || mat.userData[MARK]) continue;
-      seen.add(mat);
-      const compile = mat.onBeforeCompile;
-      const key = mat.customProgramCacheKey;
-      mat.onBeforeCompile = function (shader, renderer) {
-        compile.call(this, shader, renderer);
-        shader.vertexShader = shader.vertexShader.replace("#include <project_vertex>", BIAS_GLSL);
-      };
-      mat.customProgramCacheKey = function () { return `${key.call(this)}|${MARK}`; };
-      mat.userData[MARK] = true;
-      mat.needsUpdate = true;
-      done.push({ mat, compile, key });
-    }
-  });
+const materialsOf = (mesh: THREE.Mesh) => (Array.isArray(mesh.material) ? mesh.material : [mesh.material]) as Biasable[];
+
+/** Patch a material's vertex shader once. Returns its undo. */
+function patchVertex(mat: Biasable, mark: string, edit: (vertexShader: string) => string): () => void {
+  const compile = mat.onBeforeCompile;
+  const key = mat.customProgramCacheKey;
+  mat.onBeforeCompile = function (shader, renderer) {
+    compile.call(this, shader, renderer);
+    shader.vertexShader = edit(shader.vertexShader);
+  };
+  mat.customProgramCacheKey = function () { return `${key.call(this)}|${mark}`; };
+  mat.userData[mark] = true;
+  mat.needsUpdate = true;
   return () => {
-    for (const { mat, compile, key } of done) {
-      mat.onBeforeCompile = compile;
-      mat.customProgramCacheKey = key;
-      delete mat.userData[MARK];
-      mat.needsUpdate = true;
-    }
+    mat.onBeforeCompile = compile;
+    mat.customProgramCacheKey = key;
+    delete mat.userData[mark];
+    mat.needsUpdate = true;
   };
 }
 
-export function useGarmentDepthBias(scene: THREE.Object3D, parser: GLTFParser, spec: ControlsSpec | null): void {
+/** Bias opaque garment materials' depth toward the camera. Returns a cleanup. */
+export function installGarmentDepthBias(garments: THREE.Object3D[]): () => void {
+  const undo: (() => void)[] = [];
+  for (const g of garments) g.traverse((o) => {
+    const mesh = o as THREE.Mesh;
+    if (!mesh.isMesh) return;
+    for (const mat of materialsOf(mesh)) {
+      // See-through cloth (lace, fishnet) must show the skin behind it.
+      if (!mat || mat.transparent || mat.userData[MARK]) continue;
+      undo.push(patchVertex(mat, MARK, (v) => v.replace("#include <project_vertex>", BIAS_GLSL)));
+    }
+  });
+  return () => { for (const u of undo) u(); };
+}
+
+export interface ThighBones { hips: THREE.Object3D; spine: THREE.Object3D; upperLegs: THREE.Object3D[]; lowerLegs: THREE.Object3D[]; hands: THREE.Object3D[]; feet: THREE.Object3D[] }
+
+export function thighBones(vrm: VRM): ThighBones | null {
+  const bone = (name: Parameters<VRM["humanoid"]["getRawBoneNode"]>[0]) => vrm.humanoid?.getRawBoneNode(name) ?? null;
+  const hips = bone("hips"), spine = bone("spine");
+  const upperLegs = [bone("leftUpperLeg"), bone("rightUpperLeg")], lowerLegs = [bone("leftLowerLeg"), bone("rightLowerLeg")];
+  const hands = [bone("leftHand"), bone("rightHand")].filter((h) => h !== null);
+  const feet = [bone("leftFoot"), bone("rightFoot")].filter((f) => f !== null);
+  if (!hips || !spine || upperLegs.includes(null) || lowerLegs.includes(null) || !hands.length || !feet.length) return null;
+  return { hips, spine, upperLegs: upperLegs as THREE.Object3D[], lowerLegs: lowerLegs as THREE.Object3D[], hands, feet };
+}
+
+/** Everything under `root` (itself included), stopping at `stops`. */
+function bonesUnder(root: THREE.Object3D, stops: THREE.Object3D[], out = new Set<THREE.Object3D>()): Set<THREE.Object3D> {
+  if (stops.includes(root)) return out;
+  out.add(root);
+  for (const c of root.children) bonesUnder(c, stops, out);
+  return out;
+}
+
+/**
+ * How far between the legs a vertex sits in the rest pose: 1 at the middle, to
+ * halfway out to the hip joints, then falling to 0 at the joints and beyond.
+ */
+function innerThigh(mesh: THREE.SkinnedMesh, bones: ThighBones): (i: number) => number {
+  const joints = bones.upperLegs.map((l) => mesh.skeleton.bones.indexOf(l as THREE.Bone));
+  if (joints.length !== 2 || joints.includes(-1)) return () => 0;
+  const [left, right] = joints.map((j) => new THREE.Vector3().setFromMatrixPosition(mesh.skeleton.boneInverses[j].clone().invert()));
+  const middle = left.clone().add(right).multiplyScalar(0.5);
+  const out = left.sub(right);
+  const half = out.length() / 2;
+  if (!half) return () => 0;
+  out.normalize();
+  const { position } = mesh.geometry.attributes;
+  const v = new THREE.Vector3();
+  return (i) => {
+    const away = Math.abs(v.fromBufferAttribute(position, i).applyMatrix4(mesh.bindMatrix).sub(middle).dot(out)) / half;
+    return THREE.MathUtils.clamp(2 - 2 * away, 0, 1);
+  };
+}
+
+/**
+ * How many metres each vertex of the body yields to cloth, by how much it
+ * follows the hips and thighs, or null for anything but the body. The body is
+ * what reaches both the hands and the feet: a dress or a long sweater follows
+ * the thighs and, at the cuffs, the hands. Clothes can't be told by the
+ * wardrobe alone: a model's menu may leave some out.
+ */
+export function thighYield(mesh: THREE.SkinnedMesh, bones: ThighBones): Float32Array | null {
+  const { skinIndex, skinWeight } = mesh.geometry.attributes;
+  if (!skinIndex || !skinWeight) return null;
+  const hipSet = bonesUnder(bones.hips, [bones.spine, ...bones.lowerLegs]);
+  const handSet = new Set(bones.hands.flatMap((h) => [...bonesUnder(h, [])]));
+  const footSet = new Set(bones.feet.flatMap((f) => [...bonesUnder(f, [])]));
+  const legSet = new Set(bones.upperLegs.flatMap((l) => [...bonesUnder(l, bones.lowerLegs)]));
+  const inHips = mesh.skeleton.bones.map((b) => hipSet.has(b));
+  const inHands = mesh.skeleton.bones.map((b) => handSet.has(b));
+  const inFeet = mesh.skeleton.bones.map((b) => footSet.has(b));
+  const inLegs = mesh.skeleton.bones.map((b) => legSet.has(b));
+  const out = new Float32Array(skinIndex.count);
+  const inner = innerThigh(mesh, bones);
+  let hands = false, feet = false;
+  for (let i = 0; i < out.length; i++) for (let k = 0; k < 4; k++) {
+    const w = skinWeight.getComponent(i, k);
+    if (!(w > 0)) continue;
+    const b = skinIndex.getComponent(i, k);
+    if (inHips[b]) out[i] += w * THIGH_DEPTH_YIELD;
+    if (inLegs[b]) out[i] += w * (INNER_THIGH_DEPTH_YIELD - THIGH_DEPTH_YIELD) * inner(i);
+    if (inHands[b]) hands = true;
+    if (inFeet[b]) feet = true;
+  }
+  return hands && feet ? out : null;
+}
+
+/** Let hip and thigh skin lose the depth test to cloth just behind it. Returns a cleanup. */
+export function installThighYield(scene: THREE.Object3D, garments: THREE.Object3D[], bones: ThighBones): () => void {
+  const undo: (() => void)[] = [];
+  const worn = new Set<THREE.Object3D>();
+  for (const g of garments) g.traverse((o) => { worn.add(o); });
+  const skins: THREE.SkinnedMesh[] = [];
+  const rest: THREE.Mesh[] = [];
+  scene.traverse((o) => {
+    if ((o as THREE.SkinnedMesh).isSkinnedMesh && !worn.has(o)) skins.push(o as THREE.SkinnedMesh);
+    if ((o as THREE.Mesh).isMesh) rest.push(o as THREE.Mesh);
+  });
+  const setYield = (geometry: THREE.BufferGeometry, metres: Float32Array) => {
+    geometry.setAttribute(YIELD_ATTRIBUTE, new THREE.BufferAttribute(metres, 1));
+    undo.push(() => { geometry.deleteAttribute(YIELD_ATTRIBUTE); });
+  };
+  const patched = new Set<THREE.Material>();
+  for (const mesh of skins) {
+    const mats = materialsOf(mesh).filter((m) => m && !m.userData[MARK]);
+    const metres = mats.length && !mesh.geometry.getAttribute(YIELD_ATTRIBUTE) ? thighYield(mesh, bones) : null;
+    if (!metres) continue;
+    setYield(mesh.geometry, metres);
+    for (const mat of mats) {
+      if (patched.has(mat) || mat.userData[YIELD_MARK]) continue;
+      patched.add(mat);
+      undo.push(patchVertex(mat, YIELD_MARK, (v) => `attribute float ${YIELD_ATTRIBUTE};\n${v.replace("#include <project_vertex>", YIELD_GLSL)}`));
+    }
+  }
+  // A mesh that only shares a patched material doesn't yield.
+  for (const mesh of rest) if (!mesh.geometry.getAttribute(YIELD_ATTRIBUTE) && materialsOf(mesh).some((m) => patched.has(m))) {
+    setYield(mesh.geometry, new Float32Array(mesh.geometry.getAttribute("position").count));
+  }
+  return () => { for (const u of undo) u(); };
+}
+
+export function useGarmentDepthBias(scene: THREE.Object3D, parser: GLTFParser, spec: ControlsSpec | null, vrm?: VRM): void {
   useEffect(() => {
     if (!spec) return;
     const garments = wardrobeNodes(parser, scene, spec);
     if (!garments.length) return;
-    return installGarmentDepthBias(garments);
-  }, [scene, parser, spec]);
+    const unbias = installGarmentDepthBias(garments);
+    const bones = vrm ? thighBones(vrm) : null;
+    const unyield = bones ? installThighYield(scene, garments, bones) : null;
+    return () => { unyield?.(); unbias(); };
+  }, [scene, parser, spec, vrm]);
 }

@@ -364,7 +364,7 @@ const AgentActivityRow = React.memo(function AgentActivityRow({
             getName={(call) => call.name}
             getKey={toolReaderKey}
             className="space-y-2"
-            renderCard={(call) => {
+            renderCard={(call, followed) => {
               const expandByDefault =
                 autoExpandTools ||
                 call.name === "Edit" ||
@@ -376,6 +376,7 @@ const AgentActivityRow = React.memo(function AgentActivityRow({
                   call={call}
                   defaultExpanded={expandByDefault}
                   groupViewLevel={groupViewLevel}
+                  followed={followed}
                   onUserOverride={markCardInteraction}
                 />
               );

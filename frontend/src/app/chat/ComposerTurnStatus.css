@@ -19,6 +19,10 @@
 }
 .composer-turn-dot { animation: composer-turn-pulse 1.4s ease-in-out infinite; }
 
+/* TASK-3866: the pressed chip grows up from its own corner. */
+.composer-turn-open { transform-origin: bottom right; animation: composer-turn-grow 150ms ease-out; }
+@keyframes composer-turn-grow { from { opacity: 0.4; transform: scale(0.94); } }
+
 @keyframes composer-turn-sweep {
   0% { transform: translateX(-100%); }
   70%, 100% { transform: translateX(100%); }
@@ -32,8 +36,18 @@
   50% { opacity: 0.55; }
 }
 
+/* TASK-3863: with nobody touching the page for 30 s (IdleAnimationPause) the
+ * chip stays alive on its clock and a dot that beats with it. Any looping
+ * animation here, even a stepped one, makes Safari draw every frame, which kept
+ * a phone busy for a whole long turn. */
+html[data-idle] .composer-turn-status::after,
+html[data-idle] .composer-turn-dot::after { animation: none; display: none; }
+html[data-idle] .composer-turn-dot { animation: none; }
+html[data-idle] .composer-turn-status[data-beat] .composer-turn-dot { opacity: 0.45; }
+
 /* Reduced motion: no sweep or ping, only a slow dot fade. */
 @media (prefers-reduced-motion: reduce) {
   .composer-turn-status::after, .composer-turn-dot::after { animation: none; display: none; }
+  .composer-turn-open { animation: none; }
   .composer-turn-dot { animation: composer-turn-pulse 3s ease-in-out infinite; }
 }

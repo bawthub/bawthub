@@ -17,7 +17,7 @@ function render(notification: Notification, foldedCount = 0) {
   try {
     return renderToStaticMarkup(createElement(MemoryRouter, null,
       createElement(QueryClientProvider, { client },
-        createElement(NotificationToast, { notification, foldedCount, onOpen() {}, onDismiss() {} }))));
+        createElement(NotificationToast, { notification, foldedCount, onOpen() {}, onDismiss() {}, onDismissRelays() {} }))));
   } finally { client.clear(); }
 }
 

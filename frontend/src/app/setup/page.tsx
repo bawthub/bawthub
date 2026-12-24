@@ -63,7 +63,6 @@ import {
   readTeamEndpoints,
   readTeamSize,
   type SetupPurpose,
-  type TeamModelOption,
 } from "./TeamPanel";
 import { proposeTeam, suggestedEndpoints, type TeamSize } from "./teamPlan";
 import {
@@ -71,6 +70,8 @@ import {
   cleanEndpoints,
   cleanIdentities,
   lineupNeedsAttention,
+  presetModelLabel,
+  type TeamModelOption,
   PENDING_LINEUP_STORAGE_KEY,
   PRESET_IDENTITIES_STORAGE_KEY,
   type PresetIdentity,
@@ -195,7 +196,7 @@ function WelcomeState({ users, bots }: { users: number | null; bots: number | nu
   if (kind === "clean") {
     return (
       <div className="space-y-3">
-        <h3 className="text-title font-semibold text-white/85">A clean tenant was detected</h3>
+        <h3 className="text-title font-semibold text-white/85">This is a new install</h3>
         <p className="max-w-2xl text-reading leading-7 text-white/60">
           This wizard remains the only available route until a bot and the first administrator exist. Your current step is saved in this browser so you can resume after a reload.
         </p>
@@ -275,7 +276,6 @@ export default function SetupPage() {
   const [presetEndpoints, setPresetEndpoints] = useState<PresetEndpoints>(() =>
     pendingLineup?.endpoints ?? readTeamEndpoints(window.localStorage));
   const endpointsRef = useRef(presetEndpoints);
-  endpointsRef.current = presetEndpoints;
   // One save at a time, newest choice last; the plan and selection follow the
   // latest confirmed write, sent with the newest model choices.
   const presetSaver = useRef<ReturnType<typeof serialSaver<string[], BotPresetsState>> | null>(null);
@@ -302,6 +302,7 @@ export default function SetupPage() {
     label: (accountCounts.get(withAccount[i]) ?? 0) > 1 ? `${endpoint.display_name} · ${endpoint.access_path_key}` : withAccount[i],
     vendor: endpoint.access_vendor,
   }));
+  const presetName = (row: BotPresetRow) => presetIdentities[row.ref]?.name?.trim() || row.name;
   const modelIssue = selectedModelIssue(draft.endpointId, endpoints.data, routes, providersError ?? endpoints.error?.message ?? null, draft.accessKey);
 
   const step = STEPS[stepIndex];
@@ -771,7 +772,7 @@ export default function SetupPage() {
                   <div className="space-y-2">
                     <h3 className="text-title font-semibold text-white/85">Your account is ready</h3>
                     <p className="max-w-2xl text-reading leading-7 text-white/60">
-                      You're signed in as the administrator, so there's nothing to do here. Press Next to continue.
+                      You're signed in as the administrator, so there's nothing to do here. Press Continue to go on.
                     </p>
                   </div>
                 ) : stepIndex === 1 ? (
@@ -785,7 +786,7 @@ export default function SetupPage() {
                     <div className="space-y-2">
                       <h3 className="text-title font-semibold text-white/85">Create the first administrator</h3>
                       <p className="max-w-2xl text-reading leading-7 text-white/60">
-                        This profile becomes the tenant's initial user identity. Add a password or passkey for it afterwards under Settings › Profile.
+                        This becomes your profile, and you're the administrator. Add a password or passkey for it afterwards under Settings › Profile.
                       </p>
                     </div>
                     <div className="grid gap-4 sm:grid-cols-2">
@@ -848,14 +849,14 @@ export default function SetupPage() {
                     <div className="space-y-2">
                       <h3 className="text-title font-semibold text-white/85">Provider accounts</h3>
                       <p className="max-w-2xl text-reading leading-7 text-white/60">
-                        Connect one provider for your first bot using a subscription or an API key. Credentials stay encrypted.
+                        Connect one provider for your first bot using a subscription, an API key or your own Ollama or llama.cpp server. Credentials stay encrypted.
                       </p>
                     </div>
                     {localModelIntent && (
                       <p role="status" className="max-w-2xl rounded-lg border border-cyan-300/20 bg-cyan-300/5 px-4 py-3 text-body leading-6 text-cyan-50/85">
                         To use a local model for titles, summaries and recall, install Ollama on this computer
                         (<a href="https://ollama.com/download" target="_blank" rel="noopener noreferrer" className="text-cyan-200 underline underline-offset-4">ollama.com/download</a>),
-                        then connect it on the Ollama card below and choose Continue.
+                        then connect it on the Ollama card below and choose Continue. If you already run a llama.cpp server, connect that on the llama.cpp server card instead.
                       </p>
                     )}
                     {(providersError ?? seedError) && <div role="alert" className="rounded-lg border border-amber-300/20 bg-amber-300/5 px-4 py-3 text-body leading-6 text-amber-100/85">{providersError ?? seedError}</div>}
@@ -914,7 +915,7 @@ export default function SetupPage() {
                             onAddModel={() => setModelPromptOpen(true)}
                             disabled={finalizing || lineupPending} />
                         )}
-                        {presets && purpose === "other" && <BotPresetsPanel state={presets} selection={presetSelection} onToggle={togglePreset}
+                        {presets && purpose === "other" && <BotPresetsPanel state={presets} models={teamModels} selection={presetSelection} onToggle={togglePreset}
                           identities={presetIdentities} onIdentityChange={editPresetIdentity}
                           disabled={finalizing || lineupPending} />}
                         {presetError && <div role="alert" className="rounded-lg border border-red-300/20 bg-red-300/5 px-4 py-3 text-body text-red-100/85">{presetError}</div>}
@@ -945,7 +946,7 @@ export default function SetupPage() {
                     {botMode === "presets" && !lineupPending && (
                       <ul className="space-y-2 text-body text-white/80">
                         {presets?.plan.filter((row) => presetSelection.includes(row.ref)).map((row) => (
-                          <li key={row.ref}>{row.name} · {row.endpoint ?? row.reason ?? "Checking model…"}</li>
+                          <li key={row.ref}>{presetName(row)} · {presetModelLabel(row, teamModels) ?? row.reason ?? "Checking model…"}</li>
                         ))}
                       </ul>
                     )}
@@ -961,7 +962,7 @@ export default function SetupPage() {
                         </span>
                       </label>
                     )}
-                    {botMode === "custom" && <p className="text-body text-white/70">Model: {draft.modelKey || "No model selected"}</p>}
+                    {botMode === "custom" && <p className="text-body text-white/70">Model: {(teamModels.find((model) => model.id === draft.endpointId)?.label ?? draft.modelKey) || "No model selected"}</p>}
                     <dl className="flex flex-wrap gap-x-6 gap-y-1 rounded-lg border border-white/10 bg-white/[0.025] p-3 text-body">
                       <div className="flex gap-2"><dt className="text-white/45">Sign-in:</dt> <dd className="font-medium text-white/80">{signInSummary(posture)}</dd></div>
                       <div className="flex gap-2"><dt className="text-white/45">Voice:</dt> <dd className="font-medium text-white/80">{voiceSummary(voice)}</dd></div>
@@ -978,7 +979,7 @@ export default function SetupPage() {
                       <div className="space-y-3 rounded-lg border border-white/10 bg-white/[0.025] px-4 py-3 text-body leading-6 text-white/75">
                         {!presetResults && !presetError && <p>{lineupApplying ? "Creating your selected bots…" : "A saved selection is ready to retry."}</p>}
                         {presetResults?.map((row) => (
-                          <p key={row.ref}>{row.name}: {row.action === "created" ? "created" : row.reason ?? "not created"}</p>
+                          <p key={row.ref}>{presetName(row)}: {row.action === "created" ? "created" : row.reason ?? "not created"}</p>
                         ))}
                         {presetError && <p role="alert" className="text-red-100/85">{presetError}</p>}
                         {presetResults && lineupNeedsAttention(presetResults) && <p>Fix the reported issues, then retry. Existing bots won’t be changed.</p>}

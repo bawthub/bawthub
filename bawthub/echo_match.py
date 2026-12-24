@@ -38,6 +38,8 @@ RECENT_ECHO_SEC = 1.5
 # usually well above it; a sound this far over its loudest word isn't echo alone.
 ECHO_LEVEL_WORDS = 8
 ECHO_LEVEL_MIN_WORDS = 3
+# Kept beyond those, so a sound can be compared with the words before it.
+ECHO_LEVEL_KEEP = 32
 OVER_ECHO_DB = 5.0
 
 # Short words people use to cut in. One of these on its own is never treated as
@@ -92,7 +94,8 @@ class EchoMatcher:
         self._next_index = 0
         self._run = _Run()
         self.last_echo_at = float("-inf")
-        self._levels: deque[float] = deque(maxlen=ECHO_LEVEL_WORDS)
+        # (when the measured audio ended, its level)
+        self._levels: deque[tuple[float, float]] = deque(maxlen=ECHO_LEVEL_KEEP)
 
     def add(self, text: str, play_at: float) -> None:
         """Reply words that finish playing at ``play_at``."""
@@ -171,22 +174,46 @@ class EchoMatcher:
                 return word
         return None
 
-    def heard_echo(self, now: float, level_db: float | None = None) -> None:
+    def heard_echo(
+        self,
+        now: float,
+        level_db: float | None = None,
+        measured_until: float | None = None,
+    ) -> None:
         self.last_echo_at = now
         if level_db is not None:
-            self._levels.append(level_db)
+            until = now if measured_until is None else measured_until
+            self._levels.append((until, level_db))
+
+    def echo_level_db(self, before: float | None = None) -> float | None:
+        """The loudest recent echo word in the mic, once a few were heard.
+
+        ``before`` leaves out words measured after it: talking over the bot
+        also raises the level around the bot's own words (TASK-3914).
+        """
+        levels = [
+            lvl for until, lvl in self._levels if before is None or until <= before
+        ]
+        levels = levels[-ECHO_LEVEL_WORDS:]
+        return max(levels) if len(levels) >= ECHO_LEVEL_MIN_WORDS else None
 
     @property
     def level_db(self) -> float | None:
-        """The loudest recent echo word in the mic, once a few were heard."""
-        if len(self._levels) < ECHO_LEVEL_MIN_WORDS:
-            return None
-        return max(self._levels)
+        return self.echo_level_db()
 
-    def louder_than_echo(self, level_db: float) -> bool | None:
+    def db_over_echo(
+        self, level_db: float, before: float | None = None
+    ) -> float | None:
         """None while the echo's level isn't known."""
-        echo = self.level_db
-        return None if echo is None else level_db >= echo + OVER_ECHO_DB
+        echo = self.echo_level_db(before)
+        return None if echo is None else level_db - echo
+
+    def louder_than_echo(
+        self, level_db: float, before: float | None = None
+    ) -> bool | None:
+        """None while the echo's level isn't known."""
+        over = self.db_over_echo(level_db, before)
+        return None if over is None else over >= OVER_ECHO_DB
 
     def echo_recently(self, now: float) -> bool:
         return now - self.last_echo_at <= RECENT_ECHO_SEC

@@ -32,6 +32,8 @@
 @keyframes call-live-eq { from { transform: scaleY(.3); } to { transform: scaleY(1); } }
 
 .call-live-acts { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; justify-content: flex-end; }
+/* Start over sits clear of Send now, so a thumb doesn't hit the wrong one. */
+.call-live-acts.apart { gap: 24px; }
 .call-live.theirs .call-live-acts { justify-content: flex-start; }
 /* TASK-3080: end the row under the bubble, not under the avatar column, so
    Cancel / Edit / Send now clear the floating bot rail when it is expanded. */
@@ -43,6 +45,14 @@
 .call-live-chip.pri { background: #0369a1; border-color: transparent; color: #fff; }
 .call-live-chip.pri:hover { background: #0284c7; }
 @container call-live (width < 26rem) { .call-live-chip { padding: 0 10px; } }
+/* TASK-3972: the countdown and its three buttons stay on one line on a phone.
+   First the countdown is just "3s" (the words stay for screen readers), then
+   the icons go; every button keeps its label and its 44px height. */
+@container call-live (width < 27rem) {
+  .call-live-cd-words { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .call-live-acts:has(> .call-live-cd) { gap: 4px; }
+}
+@container call-live (width < 21rem) { .call-live-cd ~ .call-live-chip svg { display: none; } }
 
 @media (prefers-reduced-motion: reduce) {
   .call-live, .call-live *, .call-live *::before { transition: none !important; }

@@ -1,0 +1,10 @@
+## Poly Haven lighting images (CC0 1.0)
+
+The avatar scene's lighting images are unmodified 1K HDRIs from Poly Haven
+(https://polyhaven.com), dedicated to the public domain under CC0 1.0:
+https://creativecommons.org/publicdomain/zero/1.0/
+
+Lebombo, Potsdamer Platz, Kiara 1 Dawn, Dikhololo Night, Rooitou Park,
+Studio Small 03 and Venice Sunset by Greg Zaal; Forest Slope by Andreas
+Mischok; St. Fagans Interior by Morgan Evans; Empty Warehouse 01 by Sergej
+Majboroda.

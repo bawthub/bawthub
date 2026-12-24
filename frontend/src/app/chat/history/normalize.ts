@@ -6,6 +6,7 @@
  * locked by ./normalize.test.ts — change tests first if you must change
  * behavior here.
  */
+import { noteHeardHistory } from "../heard/heardReply";
 import { parseResponseAudio } from "../responseAudio/responseAudioStore";
 import type { Message, MessageAttachment, TokenUsage } from "../useChatStore";
 import type { QuotaSnapshot } from "../messageTypes";
@@ -19,6 +20,8 @@ import { parseUsageWithoutIteration } from "../usage/turnUsageEvent";
 
 export type HistoryPayloadRecord = {
   response_audio?: unknown;
+  /** A spoken reply cut to what the user heard (TASK-3893): its whole text in pieces. */
+  heard_segments?: unknown;
   id?: unknown;
   role?: unknown;
   content?: unknown;
@@ -37,6 +40,8 @@ export type HistoryPayloadRecord = {
   session_id?: unknown;
   /** Canonical triggering user-message UUID for assistant rows. */
   reply_to_message_id?: unknown;
+  /** "side" for a side-chat row (TASK-3888). */
+  lane?: unknown;
   /** Turn stats for assistant rows, joined from turn_logs by assistant UUID. */
   model?: unknown;
   token_usage?: unknown;
@@ -176,8 +181,9 @@ export function normalizeHistoryPayload(payload: unknown, direction: "older" | "
   hasMore: boolean;
   oldestTimestamp: number | null;
 } {
-  const normalizeRecords = (records: HistoryPayloadRecord[]): Message[] =>
-    normalizeHistoryMessages(
+  const normalizeRecords = (records: HistoryPayloadRecord[]): Message[] => {
+    noteHeardHistory(records);
+    return normalizeHistoryMessages(
       records.map((record) => {
         const attachments = normalizeHistoryAttachments(record.attachments);
         return {
@@ -203,6 +209,7 @@ export function normalizeHistoryPayload(payload: unknown, direction: "older" | "
           ...(typeof record.session_id === "string" && record.session_id
             ? { sessionId: record.session_id }
             : {}),
+          ...(record.lane === "side" ? { lane: "side" as const } : {}),
           ...normalizeHistoryTurnStats(record),
           ...(record.role === "assistant" && record.response_audio
             ? { responseAudio: parseResponseAudio(record.response_audio) }
@@ -229,6 +236,7 @@ export function normalizeHistoryPayload(payload: unknown, direction: "older" | "
         };
       })
     );
+  };
 
   if (Array.isArray(payload)) {
     return {

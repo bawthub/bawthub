@@ -7,8 +7,8 @@
  * episodes survive restarts.
  *
  * Dev and prod share this database and both run the health timer, so only
- * the server started with BAWTHUB_MONITORS_WRITER=1 writes. Without it the
- * feature is dormant. Correctness doesn't depend on that setting: each check's
+ * the server started with BAWTHUB_MONITORS_WRITER=1 writes; the other shows
+ * what it wrote. With no writer the feature is dormant. Correctness doesn't depend on that setting: each check's
  * transition runs in one transaction under a transaction-scoped advisory lock
  * (Prisma pools connections, so a session lock could leak), and the unique
  * `openSlug` allows only one open episode per check.
@@ -111,6 +111,16 @@ export async function recordMonitorRun(observations: MonitorObservation[], now =
 export async function monitorSince(slugs: string[]): Promise<Map<string, { state: string; since: Date }>> {
   const rows = await prisma.monitorState.findMany({ where: { slug: { in: slugs } }, select: { slug: true, state: true, since: true } });
   return new Map(rows.map((r) => [r.slug, { state: r.state, since: r.since }]));
+}
+
+/** Longer than several health runs, shorter than an outage worth remembering. */
+const WRITER_QUIET_MS = 10 * 60_000;
+
+/** Whether some server is recording runs now; every run records the built-in check. */
+export async function monitorsRecentlyWritten(now = new Date()): Promise<boolean> {
+  return !!(await prisma.monitorState.findFirst({
+    where: { checkedAt: { gt: new Date(now.getTime() - WRITER_QUIET_MS) } }, select: { slug: true },
+  }));
 }
 
 /** slug → its open episode id. */

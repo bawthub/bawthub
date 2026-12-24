@@ -224,6 +224,16 @@ ask() {
   printf '%s' "$1" >&3
   IFS= read -r REPLY <&3 || die "No answer received. Reopen a terminal and try again."
 }
+# For uninstall questions: drop anything typed before the question was shown, so
+# a stray key pressed during a slow step never answers it.
+ask_fresh() {
+  local saved
+  if saved="$(stty -g <&3 2>/dev/null)"; then
+    if stty -icanon min 0 time 0 <&3 2>/dev/null; then cat <&3 >/dev/null 2>&1 || true; fi
+    stty "$saved" <&3 2>/dev/null || true
+  fi
+  ask "$1"
+}
 
 usage() {
   printf '%s\n' 'Usage: install.sh [install|update|configure|uninstall] [options]'
@@ -460,11 +470,11 @@ hardware_report() {
   (( memory >= 4 * gb )) || SHORT_VOICE=1
   # Dictation: the CPU recognizer is not yet verified on ARM (Apple Silicon).
   if [[ "$engine" == aarch64 || "$engine" == arm64 ]]; then
-    dictation="experimental:not yet verified on ARM; turn it on in Change settings to try it"
+    dictation="experimental:not yet verified on ARM; turn it off in Change settings if it doesn't work"
   elif (( memory < 4 * gb )); then
     dictation="constrained:needs 0.75 GB more; 4 GB for Docker recommended in $resources"
   else
-    dictation="available:turn it on in Change settings"
+    dictation="available:"
   fi
   capability "Dictation" "${dictation%%:*}" "${dictation#*:}"
   # Agent tools: 0.7 GB idle and more while a page loads.
@@ -1316,7 +1326,7 @@ first_up() {
   bootstrap_call up && return 0
   (( FIRST_INSTALL )) || die "BawtHub could not complete 'up'. Check Docker and the last error below."
   cp -p "$env_file" "$TEMP_DIR/settings-before"
-  note="The free HTTPS name could not start (its certificate or HTTPS images did not arrive), so HTTPS is off for now. Try again later with: install.sh configure --managed-https"
+  note="The free HTTPS name could not start (its certificate or HTTPS images did not arrive), so HTTPS is off for now. To try again later, run: $(configure_command --managed-https)"
   if (( MANAGED_DEFAULT )); then
     detail "First start failed with the free HTTPS name on; retrying without HTTPS."
     step_note "Something did not start; trying again without the free HTTPS name"
@@ -1428,7 +1438,7 @@ $(mac_https_forward_rules)"
   printf '%s\n' "$rules" > "$TEMP_DIR/pf-anchor"
   printf '%s\n' "$plist" > "$TEMP_DIR/pf-daemon"
   if ! "${sudo_cmd[@]}" sh -c "install -m 644 -o root -g wheel '$TEMP_DIR/pf-anchor' '$MAC_PF_ANCHOR_FILE' && install -m 644 -o root -g wheel '$TEMP_DIR/pf-daemon' '$MAC_PF_DAEMON' && { launchctl bootout system '$MAC_PF_DAEMON' 2>/dev/null; launchctl bootstrap system '$MAC_PF_DAEMON' && pfctl -a '$MAC_PF_ANCHOR_NAME' -f '$MAC_PF_ANCHOR_FILE' 2>/dev/null && pfctl -E >/dev/null 2>&1 && pfctl -a '$MAC_PF_ANCHOR_NAME' -s nat 2>/dev/null | grep -q 'port 8443'; } || { launchctl bootout system '$MAC_PF_DAEMON' 2>/dev/null; pfctl -a '$MAC_PF_ANCHOR_NAME' -F all 2>/dev/null; rm -f '$MAC_PF_DAEMON' '$MAC_PF_ANCHOR_FILE'; exit 1; }"; then
-    printf '  The port 443 forward was not added, so other computers cannot reach\n  https://%s yet. Run the installer again to retry, or choose 8443 with: install.sh configure --https-port 8443\n' "$domain" >&3
+    printf '  The port 443 forward was not added, so other computers cannot reach\n  https://%s yet. Run the installer again to retry, or choose 8443 with:\n  %s\n' "$domain" "$(configure_command --https-port 8443)" >&3
     log "Port 443 forward not installed (no administrator access)."
   fi
 }
@@ -1574,7 +1584,7 @@ choose_install() {
       "$( (( running > 0 )) && printf 'running (%s containers)' "$running" || printf 'stopped')" >&3
   done
   printf '  %d) Cancel\n' $((n + 1)) >&3
-  ask "Which one to uninstall [1-$((n + 1))]: "
+  ask_fresh "Which one to uninstall [1-$((n + 1))]: "
   [[ "$REPLY" =~ ^[0-9]+$ ]] && (( REPLY >= 1 && REPLY <= n + 1 )) || die "Choose a number from 1 to $((n + 1))."
   (( REPLY <= n )) || return 1
   DIR="${found[REPLY - 1]}"
@@ -1657,7 +1667,7 @@ uninstall() {
   [[ "$TENANT_NAME" =~ ^[a-z0-9][a-z0-9_-]*$ && "$PROJECT" == "$TENANT_NAME" ]] || die "The tenant/project identity is missing or inconsistent; nothing removed."
   if (( INTERACTIVE )); then
     printf '\nUninstall %s from %s\n  1) Remove containers, keep data (recommended)\n  2) Completely erase this tenant\n  3) Cancel\n' "$TENANT_NAME" "$DIR" >&3
-    ask 'Choice [1]: '
+    ask_fresh 'Choice [1]: '
     case "${REPLY:-1}" in 1) WIPE=0 ;; 2) WIPE=1 ;; 3) return 0 ;; *) die "Choose 1, 2 or 3." ;; esac
   fi
   if (( ! WIPE )); then
@@ -1692,7 +1702,7 @@ uninstall() {
   refs="$(env_file="$MANIFEST" manifest_images)"
   printf '\nErase tenant: %s\nProject containers, volumes and networks: %s\nInstallation: %s\nSecrets: %s\nImages: these pins and older versions from past updates (never one another installation or container uses):\n%s\nExternal databases are NOT erased. This cannot be undone.\n' \
     "$TENANT_NAME" "$PROJECT" "$target" "$secret_target" "$refs" >&2
-  if (( INTERACTIVE )); then ask "Type $TENANT_NAME to erase this tenant: "; CONFIRM="$REPLY"; fi
+  if (( INTERACTIVE )); then ask_fresh "Type $TENANT_NAME to erase this tenant: "; CONFIRM="$REPLY"; fi
   [[ "$CONFIRM" == "$TENANT_NAME" ]] || die "Confirmation did not match. No data was removed."
   remove_managed_https_job "$TENANT_NAME"
   # The free HTTPS name's credential is in the secrets erased below: give the
@@ -1700,7 +1710,7 @@ uninstall() {
   # Done here, not by the installation's own scripts, which may be older.
   if [[ -f "$secret_target/.lan-name" ]] && ! retire_managed_name "$secret_target/.lan-name"; then
     if (( INTERACTIVE )); then
-      ask 'The free HTTPS name could not be given back. Erase anyway? The name then stays taken for good. [y/N]: '
+      ask_fresh 'The free HTTPS name could not be given back. Erase anyway? The name then stays taken for good. [y/N]: '
       [[ "$REPLY" =~ ^[Yy] ]] || die "Nothing was erased. Run Uninstall again later to give the name back and erase."
     else
       die "The free HTTPS name could not be given back (see $LOG_FILE); nothing was erased. Try again later."
@@ -1998,10 +2008,34 @@ managed_default_port() {
   if port_taken 443; then printf 8443; else printf 443; fi
 }
 
+# TASK-3851: a configure command that runs as written. A one-line install leaves
+# no install.sh in the folder the person typed it in, only the installed copy.
+configure_command() {
+  printf 'bash "%s/deploy/install.sh" configure %s' "$DIR" "$*"
+}
+
+# managed-name.sh's answer in managed_domain, or why not in managed_why. Its
+# advice about the published address is shown; the caller words a refusal.
+request_managed_name() {
+  local out="$TEMP_DIR/managed-name.err" status=0
+  managed_why=""
+  managed_domain="$(bash "$DIR/deploy/compose/https/managed-name.sh" "$@" 2> "$out")" || status=$?
+  cat "$out" >> "$LOG_FILE"
+  if (( status )); then
+    managed_why="$(tail -n 1 "$out" | sed 's/^managed HTTPS: //')"
+    sed '$d' "$out" > "$out.advice"
+  else
+    cp "$out" "$out.advice"
+  fi
+  [[ -n "${managed_advised:-}" ]] || cat "$out.advice" >&2
+  managed_advised=1
+  return "$status"
+}
+
 # Validate local settings before making a remote enrollment. The name returned
 # by the service is then used in the normal configure/passkey preflight.
 resolve_managed_https() {
-  local item domain paths dir label
+  local item domain paths dir label status=0 managed_why managed_advised=""
   local -a requested=( ${SETTINGS[@]+"${SETTINGS[@]}"} )
   local -a SETTINGS=()
   managed_port="$(manifest_value HTTPS_PORT)"
@@ -2029,15 +2063,15 @@ resolve_managed_https() {
   # A first enrollment picks a short name; an existing one keeps its name
   # unless --name asks for another.
   [[ -n "$label" || -s "$dir/.lan-name" && -n "$(sed -n '3p' "$dir/.lan-name" 2>/dev/null)" ]] || label="$(choose_lan_label)"
-  if managed_domain="$(bash "$DIR/deploy/compose/https/managed-name.sh" "$dir/.lan-name" "$LAN_NAME_API" "" "$label")"; then
-    return 0
-  fi
+  request_managed_name "$dir/.lan-name" "$LAN_NAME_API" "" "$label" || status=$?
+  (( status )) || return 0
+  # Turned away for now (75): asking again without the name gets the same answer.
+  (( status != 75 )) || die "$managed_why"
   # A picked name lost a race or the service has no friendly names yet: keep
   # the install's own id name, which can be renamed later.
-  [[ -n "$label" && -z "$LAN_LABEL" ]] || die "Managed HTTPS could not set up DNS or the name; no manifest settings were changed."
-  managed_domain="$(bash "$DIR/deploy/compose/https/managed-name.sh" "$dir/.lan-name" "$LAN_NAME_API")" || \
-    die "Managed HTTPS could not set up DNS; no manifest settings were changed."
-  MANAGED_NOTE="$label wasn't available, so this computer got a longer address. Rename it in Settings > Updates, or with: install.sh configure --name NAME"
+  [[ -n "$label" && -z "$LAN_LABEL" ]] || die "$managed_why"
+  request_managed_name "$dir/.lan-name" "$LAN_NAME_API" || die "$managed_why"
+  MANAGED_NOTE="$label wasn't available, so this computer got a longer address. Rename it in Settings > Updates, under Address."
 }
 
 # TASK-3220 (same as deploy/compose/https/device-id.sh; install.sh runs standalone): a hash of the OS machine id, so a reinstall on this computer can
@@ -2105,7 +2139,7 @@ choose_lan_label() {
     if ! lan_label_valid "$REPLY"; then
       printf '  Use 3 to 30 letters, digits or single hyphens, starting with a letter.\n' >&3
     elif name="$(lan_label_free "$REPLY")"; then
-      printf '  Your address: https://%s%s\n' "$name" "$port" >&3
+      printf '  Setting up https://%s%s\n' "$name" "$port" >&3
       printf '%s\n' "$REPLY"
       return 0
     else
@@ -2130,7 +2164,7 @@ managed_https_by_default() {
         local wsl_ip
         wsl_ip="$(ip -4 route get 1.1.1.1 2>/dev/null | awk 'NR == 1 { for (i = 1; i < NF; i++) if ($i == "src") { print $(i + 1); exit } }')" || wsl_ip=""
         if [[ -z "${BAWTHUB_LAN_ADDRESS:-}" || "$wsl_ip" != "$BAWTHUB_LAN_ADDRESS" ]]; then
-          MANAGED_NOTE="No free HTTPS name: Linux here sees ${wsl_ip:-no address}, not this PC's Wi-Fi address${BAWTHUB_LAN_ADDRESS:+ ($BAWTHUB_LAN_ADDRESS)}. Turn on mirrored WSL networking (networkingMode=mirrored in %UserProfile%\\.wslconfig, then wsl --shutdown), then run: install.sh configure --managed-https"
+          MANAGED_NOTE="No free HTTPS name: Linux here sees ${wsl_ip:-no address}, not this PC's Wi-Fi address${BAWTHUB_LAN_ADDRESS:+ ($BAWTHUB_LAN_ADDRESS)}. Turn on mirrored WSL networking (networkingMode=mirrored in %UserProfile%\\.wslconfig, then wsl --shutdown), then run: $(configure_command --managed-https)"
           return 1
         fi
       fi
@@ -2164,8 +2198,9 @@ try_managed_https() {
   fi
   reason="$(head -n 1 "$result.why" 2>/dev/null || true)"
   detail "Free HTTPS name skipped: ${reason:-status $status}"
-  MANAGED_NOTE="No free HTTPS name this time${reason:+ ($reason)}. Add one later with: install.sh configure --managed-https"
-  log "$MANAGED_NOTE"
+  # The full reason and the command are printed once, with the final summary.
+  MANAGED_NOTE="No free HTTPS name this time.${reason:+ $reason} To add one later, run: $(configure_command --managed-https)"
+  step_note "No free HTTPS name this time; continuing without it"
 }
 
 # Gives the free HTTPS name back on a full erase: the name service's scoped
@@ -2217,9 +2252,12 @@ refresh_managed_https() {
 # base64 on stdin. Changing the task needs an administrator; WSL's own channel
 # (1_interop) acts as whoever started this Linux system, normally that task,
 # which is one. A task you removed or turned off is left alone.
+# On a PC still busy from the update, Windows can miss WSL's 10-second limit for
+# answering a call (UtilAcceptVsock ... 110), so a failed one is tried again;
+# doing this twice is harmless. One that ran out its own 90 seconds is not.
 refresh_windows_side() {
   local marker=/etc/bawthub-wsl channel=/run/WSL/1_interop source="$DIR/deploy/install.ps1"
-  local powershell=/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe block script size
+  local powershell=/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe block script size try rc
   [[ -e "$marker" ]] || return 0
   # The release's own copy knows which release it came from. bundle_verify only
   # checked it if SHA256SUMS lists it; a stray one is ignored.
@@ -2240,10 +2278,17 @@ if (Test-Path \$saved) {
 if (-not \$task -or \$task.State -eq 'Disabled' -or (Test-StartupTask \$task)) { exit 0 }
 Set-StartupTask
 Start-ScheduledTask -TaskName \$TaskName"
-  if [[ -n "$block" ]] && base64 -w0 "$source" > "$TEMP_DIR/install.ps1.b64" \
-    && WSL_INTEROP="$channel" timeout --kill-after=10 90 "$powershell" -NoProfile -NonInteractive -EncodedCommand \
-    "$(printf '%s' "$script" | iconv -t UTF-16LE | base64 -w0)" < "$TEMP_DIR/install.ps1.b64" >> "$LOG_FILE" 2>&1; then
-    return 0
+  if [[ -n "$block" ]] && base64 -w0 "$source" > "$TEMP_DIR/install.ps1.b64"; then
+    script="$(printf '%s' "$script" | iconv -t UTF-16LE | base64 -w0)"
+    for try in 1 2 3 4 5; do
+      rc=0
+      WSL_INTEROP="$channel" timeout --kill-after=10 90 "$powershell" -NoProfile -NonInteractive -EncodedCommand \
+        "$script" < "$TEMP_DIR/install.ps1.b64" >> "$LOG_FILE" 2>&1 || rc=$?
+      (( rc != 0 )) || return 0
+      printf 'Windows refresh: try %s ended with %s\n' "$try" "$rc" >> "$LOG_FILE"
+      (( rc != 124 && rc != 137 && try < 5 )) || break
+      sleep 5
+    done
   fi
   log "BawtHub's Windows startup task and uninstaller could not be updated. BawtHub works, but it may stop when you sign out of Windows. To fix that, run the Windows install line again in PowerShell."
 }

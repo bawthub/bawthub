@@ -39,6 +39,10 @@ const config: CapacitorConfig = {
     // Read by the app's Servers.kt; the built-in server is always first.
     BawtHubShell: { servers: extraServers },
   },
+  ios: {
+    backgroundColor: "#0f172a",
+    webContentsDebuggingEnabled: process.env.BAWTHUB_WEBVIEW_DEBUG === "1",
+  },
   android: {
     // The web app registers a service worker; without this, pages it serves
     // never get the native bridge (capacitor#5278).

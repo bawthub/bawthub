@@ -55,6 +55,14 @@ class AudioOutputProcessor extends AudioWorkletProcessor {
     this.maxBufferSamplesIncrement = asSamples(5);
     this.maxMaxBufferWithIncrements = asSamples(80);
 
+    // TASK-3870: calls light each word as it plays, so they ask how much of
+    // everything received has left the queue. Counted across resets.
+    this.reportPlayed = !!(
+      options && options.processorOptions && options.processorOptions.reportPlayed
+    );
+    this.receivedSamples = 0;
+    this.reportedSamples = 0;
+
     // State and metrics
     this.initState();
 
@@ -66,6 +74,7 @@ class AudioOutputProcessor extends AudioWorkletProcessor {
       }
       let frame = event.data.frame;
       this.frames.push(frame);
+      this.receivedSamples += frame.length;
       if (this.currentSamples() >= this.initialBufferSamples && !this.started) {
         this.start();
       }
@@ -190,7 +199,16 @@ class AudioOutputProcessor extends AudioWorkletProcessor {
     const hadFrames = this.frames.length > 0;
     const keep = this.processFrames(inputs, outputs);
     if (hadFrames && this.frames.length === 0) this.port.postMessage({ drained: true });
+    if (this.reportPlayed) this.postPlayed();
     return keep;
+  }
+
+  postPlayed() {
+    const played = this.receivedSamples - this.currentSamples();
+    const since = played - this.reportedSamples;
+    if (since <= 0 || (since < asSamples(40) && this.frames.length > 0)) return;
+    this.reportedSamples = played;
+    this.port.postMessage({ playedSamples: played });
   }
 
   processFrames(inputs, outputs) {

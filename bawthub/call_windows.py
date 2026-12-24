@@ -321,10 +321,23 @@ class CallWindows:
         self.calls.remove(call)
         self._tell_others(call, {"type": "idle", "message": message})
 
+    def follow(self, user_id: str, bot_id: str) -> None:
+        """Show the bot the user is chatting with in their avatar windows
+        (TASK-3504); a window already showing it does nothing."""
+        if not bot_id:
+            return
+        for page in self.pages:
+            if page.avatar and page.user_id == user_id:
+                page.send({"type": "follow", "bot_id": bot_id})
+
     # -- frames ------------------------------------------------------------
 
     def receive(self, page: Page, msg: Frame) -> None:
         kind = msg.get("type")
+        if kind == "using":
+            if not page.avatar and not page.automated:
+                self.follow(page.user_id, str(msg.get("bot_id") or ""))
+            return
         call = self._call_for(page)
         if kind == "start":
             self._start(page, msg, call)
@@ -387,7 +400,7 @@ class CallWindows:
             patch = _dict(msg, "state")
             call.state.update(patch)
             self._tell_others(call, {"type": "state", "state": patch})
-        elif kind == "level" or kind == "typed":
+        elif kind in ("level", "typed", "attachments"):
             self._tell_others(call, msg)
         elif kind == "settings":
             call.settings.update(_dict(msg, "settings"))

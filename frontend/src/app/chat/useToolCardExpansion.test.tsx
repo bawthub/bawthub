@@ -26,10 +26,10 @@ async function mount(initial: Partial<Props> = {}) {
   const root = createRoot(host);
   let props: Props = { call, density: "minimal", defaultExpanded: false, ...initial };
   let value!: ReturnType<typeof useToolCardExpansion>;
-  const paints: { expanded: boolean; hideBody: boolean }[] = [];
+  const paints: { expanded: boolean; hideBody: boolean; fullClamp: boolean }[] = [];
   function Fixture() {
     value = useToolCardExpansion(props);
-    paints.push({ expanded: value.expanded, hideBody: value.hideBody });
+    paints.push({ expanded: value.expanded, hideBody: value.hideBody, fullClamp: value.fullClamp });
     return null;
   }
   const render = async (next: Partial<Props> = {}) => {
@@ -254,4 +254,119 @@ test("Med shows the body while the arguments are being written", async () => {
   const ui = await mount({ density: "preview", call: { ...call, argsSeq: 1 } });
   try { assert.equal(ui.value().hideBody, false); }
   finally { await ui.cleanup(); }
+});
+
+// TASK-3873: Med opens a long call while it is the live end of the reply.
+const longArgs = { file_path: "/tmp/a.ts", content: "line\n".repeat(40) };
+const med = { density: "preview" as const };
+const longWriting = { ...writing, arguments: longArgs };
+const small = { expanded: false, hideBody: false };
+const shape = (ui: Awaited<ReturnType<typeof mount>>) => ({ expanded: ui.value().expanded, hideBody: ui.value().hideBody });
+
+test("Med: a long call opens while written, stays open through its run and folds when it ends", async () => {
+  const ui = await mount({ ...med, call: { ...writing, arguments: { content: "line" } } });
+  try {
+    assert.deepEqual(shape(ui), small, "starts in the preview");
+    const start = ui.paints.length;
+    for (const next of [longWriting, { ...queued, arguments: longArgs }, { ...running, arguments: longArgs }]) {
+      await ui.render({ call: next });
+      assert.equal(ui.value().liveOpen, true);
+    }
+    assert.ok(ui.paints.slice(start + 1).every(paint => paint.expanded), "never closes in between");
+    const end = ui.paints.length;
+    await ui.render({ call: { ...finished, arguments: longArgs } });
+    assert.ok(ui.paints.slice(end).every(paint => !paint.expanded && !paint.hideBody), "folds in the render that ends it");
+  } finally { await ui.cleanup(); }
+});
+
+test("Med: a card folds in the same render as whatever is drawn after it, and stays folded", async () => {
+  const ui = await mount({ ...med, call: longWriting });
+  try {
+    assert.equal(ui.value().expanded, true);
+    const start = ui.paints.length;
+    await ui.render({ followed: true });
+    await ui.render({ call: { ...running, arguments: longArgs } });
+    assert.ok(ui.paints.slice(start).every(paint => !paint.expanded));
+    assert.equal(ui.value().fullClamp, true, "takes its finished height before the result is in");
+    await ui.render({ call: { ...finished, arguments: longArgs } });
+    assert.deepEqual([ui.value().expanded, ui.value().fullClamp], [false, true]);
+  } finally { await ui.cleanup(); }
+});
+
+test("Med: short calls, calls never seen being written, sends and containers do not open", async () => {
+  for (const props of [
+    { call: writing }, { call: { ...running, arguments: longArgs } },
+    { call: longWriting, opensWhileWriting: false }, { call: longWriting, isContainer: true },
+  ]) {
+    const ui = await mount({ ...med, ...props });
+    try { assert.equal(ui.value().expanded, false); assert.equal(ui.value().liveOpen, false); }
+    finally { await ui.cleanup(); }
+  }
+});
+
+test("Med: a short call takes its finished height with whatever follows it, and only then", async () => {
+  const ui = await mount({ ...med, call: running });
+  try {
+    assert.equal(ui.value().fullClamp, false, "nothing follows: no reserved space");
+    const start = ui.paints.length;
+    await ui.render({ followed: true });
+    assert.ok(ui.paints.slice(start).every(paint => paint.fullClamp));
+    await ui.render({ call: finished });
+    assert.deepEqual([ui.value().expanded, ui.value().hideBody, ui.value().fullClamp], [false, false, true]);
+  } finally { await ui.cleanup(); }
+  const late = await mount({ ...med, call: finished, followed: true });
+  try { assert.equal(late.value().fullClamp, false, "a result already in reserves nothing"); }
+  finally { await late.cleanup(); }
+});
+
+for (const choice of [true, false]) {
+  test(`Med: the reader's own ${choice ? "open" : "close"} wins over folding`, async () => {
+    const ui = await mount({ ...med, call: longWriting });
+    try {
+      await act(async () => ui.value().setExpanded(choice));
+      assert.equal(ui.value().expanded, choice);
+      await ui.render({ call: { ...finished, arguments: longArgs }, followed: true });
+      assert.equal(ui.value().expanded, choice);
+    } finally { await ui.cleanup(); }
+  });
+}
+
+test("Min: a long call opens fully while written and run, then folds to its header with what follows", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const ui = await mount({ call: longWriting });
+  try {
+    assert.deepEqual(shape(ui), { expanded: true, hideBody: false });
+    await ui.render({ call: { ...queued, arguments: longArgs } });
+    assert.equal(ui.value().liveOpen, true);
+    const start = ui.paints.length;
+    await ui.render({ followed: true });
+    await ui.render({ call: { ...running, arguments: longArgs } });
+    await act(async () => t.mock.timers.tick(DELAY * 3));
+    await ui.render({ call: { ...finished, arguments: longArgs } });
+    assert.ok(ui.paints.slice(start).every(paint => paint.hideBody), "never reopens under the next card");
+  } finally { await ui.cleanup(); }
+});
+
+test("Min: a long run already open when something follows keeps one fixed height", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const ui = await mount({ call: running });
+  try {
+    await act(async () => t.mock.timers.tick(DELAY));
+    for (const next of [{ followed: true }, { call: finished }]) {
+      await ui.render(next);
+      assert.deepEqual([ui.value().autoPreview, ui.value().fullClamp], [true, true]);
+    }
+  } finally { await ui.cleanup(); }
+});
+
+test("Min: a draft preview folds in the same render as whatever is drawn after it", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const ui = await mount({ call: writing });
+  try {
+    await act(async () => t.mock.timers.tick(DELAY));
+    assert.equal(ui.value().hideBody, false);
+    const start = ui.paints.length;
+    await ui.render({ call: queued, followed: true });
+    assert.ok(ui.paints.slice(start).every(paint => paint.hideBody));
+  } finally { await ui.cleanup(); }
 });

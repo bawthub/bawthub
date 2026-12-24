@@ -21,7 +21,7 @@
  *
  * ── The fix ────────────────────────────────────────────────────────────────
  * Hold the last NON-EMPTY calls for each ACTIVE turn, keyed by the turn-id —
- * which is stable across the `local-user-*` → server-id re-key (it is the map
+ * which never changes (it is the map
  * KEY in `pendingTurns`, only the value changes). For any frame where the
  * bucket reads empty while the turn is still active, return the held array.
  * We return the SAME array reference, so `AgentActivityRow`'s shallow-compare

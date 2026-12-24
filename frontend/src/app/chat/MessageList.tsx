@@ -24,6 +24,7 @@ import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual";
 import { completionRows } from "./viewport/completionRows";
 import { configureChatVirtualizer } from "./viewport/configureChatVirtualizer";
 import { useSameFrameRowResize } from "./viewport/sameFrameRowResize";
+import { useHeardReplies, wholeReply } from "./heard/heardReply";
 import { NATURAL_CONTENT_STYLE } from "./viewport/contentFloor";
 import { turnScrollKeys, type TurnScrollKey } from "./viewport/turnScrollKeys";
 import { Bot, RefreshCw } from "lucide-react";
@@ -44,6 +45,7 @@ import InlineQuestion from "./InlineQuestion";
 import { InFlightBubble } from "./InFlightBubble";
 import { ManualSpeakProvider } from "./useManualSpeak";
 import { ToolCardExpansionMemory } from "./ToolCardExpansionMemory";
+import { DeferredToolCards } from "./deferredToolCards";
 import { useChatStore, type Message, type MessageAttachment } from "./useChatStore";
 import { startingQueuedMessageIds, useStartingOrdinaryTurns } from "./turns/startingQueuedTurns";
 import { useOrdinaryQueuedDeliveries } from "./turns/ordinaryQueuedDeliveries";
@@ -53,12 +55,14 @@ import { formatMessageTimestamp } from "./chatTimestamps";
 import type { useChatStream } from "./stream/ChatStreamContext";
 import { usePromptJump } from "./viewport/usePromptJump";
 import type { PromptJumpRequest } from "./viewport/usePromptNavigation";
-import { estimateTerminalAssistantRowHeight } from "./viewport/terminalRowEstimate";
 import type { TurnInterrupt } from "./interruptTimeline";
 import { UserMessage } from "./UserMessage";
 import { SessionDivider } from "./threads/SessionDivider";
 import { sessionDividers } from "./threads/sessionDividers";
 import { liveMessageSession, useMessageSessions } from "./threads/messageSessions";
+import { useSideTimeline } from "./sideChat/useSideTimeline";
+import { SideChatRow } from "./sideChat/SideChatRow";
+import { SideRowContext } from "./sideChat/sideChatContext";
 import { useInterruptTimeline } from "./useInterruptTimeline";
 // TASK-705: link a specific user turn to a task via the shared modal store.
 import { useLinkTaskModalStore } from "@/app/tasks/link/useLinkTaskModalStore";
@@ -90,7 +94,7 @@ const EMPTY_CALLS: ToolActivityCall[] = [];
 
 const MessageItem = React.memo(({
   scrollKey,
-  message,
+  message: stored,
   streamState,
   presentationState,
   selectedBot,
@@ -139,6 +143,9 @@ const MessageItem = React.memo(({
   /** The same for a reply still being written: its live key. */
   latestSpokenId?: string | null;
 }) => {
+  // TASK-3893: a reply cut to what the user heard still shows all of its text.
+  const heardReply = useHeardReplies((s) => (stored.role === "assistant" && stored.id ? s.byId[stored.id] : undefined));
+  const message = wholeReply(stored, heardReply);
   // TASK-2733: a persona switch is a divider, not anyone's message.
   const personaChange = personaChangeOf(message);
   if (personaChange !== undefined) return <PersonaChangeDivider persona={personaChange} />;
@@ -157,6 +164,7 @@ const MessageItem = React.memo(({
       <AssistantTurn
         scrollKey={scrollKey?.key} scrollAlias={scrollKey?.liveAlias}
         content={message.content || ""}
+        heard={heardReply?.segments ? { messageId: message.id!, segments: heardReply.segments } : undefined}
         reasoning={message.reasoning}
         reasoningSegments={message.reasoningSegments}
         calls={interleaveCalls ?? EMPTY_CALLS}
@@ -187,7 +195,7 @@ const MessageItem = React.memo(({
         }
       />
     );
-    return <InFlightBubble botId={selectedBot} userMessageId={livePrompt?.id}
+    return <InFlightBubble botId={selectedBot} userMessageId={livePrompt?.id} promptTimestamp={livePrompt?.timestamp}
       replyToMessageId={message.replyToMessageId} savedCompactions={parseCompactions(message.tokenUsage?.compactions)}
       scrollKey={livePrompt ? scrollKey?.liveAlias : scrollKey?.key}
       author={author} isSelf={isSelf} palette={palette} calls={interleaveCalls}
@@ -269,7 +277,7 @@ export interface MessageListProps {
   oldestTimestamp: number | null;
 
   // Streaming state
-  isStreaming: boolean;
+  /** A send is in progress or its reply is streaming to this window. */
   isLoading: boolean;
   isLoadingHistory: boolean;
   isLoadingOlder: boolean;
@@ -336,7 +344,6 @@ export interface MessageListProps {
   handleDeleteMessage: (id: string) => void;
   handleAbortTurn: (turnId: string) => void | Promise<void>;
   handleAbortAgent: () => void | Promise<void>;
-  setIsStreaming: (v: boolean) => void;
   setIsLoading: (v: boolean) => void;
   openLightbox: (attachments: MessageAttachment[], index: number) => void;
   sessionId: string | null;
@@ -348,7 +355,6 @@ function MessageList(props: MessageListProps): React.ReactElement {
     activityForMessage,
     selectedBotPendingTurns,
     hasMore,
-    isStreaming,
     isLoading,
     isLoadingHistory,
     isLoadingOlder,
@@ -380,7 +386,6 @@ function MessageList(props: MessageListProps): React.ReactElement {
     handleDeleteMessage,
     handleAbortTurn,
     handleAbortAgent,
-    setIsStreaming,
     setIsLoading,
     openLightbox,
     sessionId,
@@ -410,7 +415,7 @@ function MessageList(props: MessageListProps): React.ReactElement {
 
   // Flush-stable inputs for memoized rows (TASK-1339).
   const streamPhases = useStreamPhases(chatStream.streams), { cancelStream } = chatStream;
-  const cancelSelectedStream = useCallback(() => { cancelStream(selectedBot); setIsStreaming(false); setIsLoading(false); }, [cancelStream, selectedBot, setIsStreaming, setIsLoading]);
+  const cancelSelectedStream = useCallback(() => { cancelStream(selectedBot); setIsLoading(false); }, [cancelStream, selectedBot, setIsLoading]);
   const {
     messages: timelineMessages,
     interruptsBySourceMessageId,
@@ -536,7 +541,7 @@ function MessageList(props: MessageListProps): React.ReactElement {
   // TASK-3044: room under the transcript's end for the call bar floating over it.
   const callBarClearance = useVoiceCallControls((s) => (s.callBarClearance && s.callBarClearance.bot === selectedBot ? s.callBarClearance.px : 0));
   const spokenReply = useVoiceCallControls((s) => (inCallHere ? s.botReply : ""));
-  const speaking = useVoiceCallControls((s) => ["speaking_tts", "streaming_text"].includes(s.controls?.conversationPhase ?? ""));
+  const speaking = useVoiceCallControls((s) => s.botHeard || ["speaking_tts", "streaming_text"].includes(s.controls?.conversationPhase ?? ""));
   useCallSpokenWordHighlight(scrollContainerRef, spokenReply, inCallHere && speaking);
   // TASK-3044: the caller's live utterance is the last item; this is the
   // newest user message it hands off to once sent.
@@ -562,9 +567,11 @@ function MessageList(props: MessageListProps): React.ReactElement {
   // TASK-2749: computed on the post-fold transcript, never on the live reply
   // placeholder, so a streaming tail can't flash a divider that then vanishes.
   const liveSessions = useMessageSessions((store) => store.byKey);
+  // TASK-3888: which rows belong to a side chat, and where it started and ended.
+  const sideRows = useSideTimeline(messages, selectedBot, selectedUser, { hasOlder: hasMore, hasNewer: hasMoreNewer });
   const dividerSessions = useMemo(
-    () => sessionDividers(messages, (message) => liveMessageSession(liveSessions, selectedBot, message.id)),
-    [messages, liveSessions, selectedBot],
+    () => sessionDividers(messages, (message) => liveMessageSession(liveSessions, selectedBot, message.id), (_, index) => !!sideRows.sessions[index]),
+    [messages, liveSessions, selectedBot, sideRows],
   );
   const rowMessages = useMemo(() => rows.map(row => row.message), [rows]);
   const scrollKeys = useMemo(() => turnScrollKeys(rowMessages), [rowMessages]);
@@ -593,14 +600,9 @@ function MessageList(props: MessageListProps): React.ReactElement {
         const calls = turnToolCalls(messages, index, activityForMessage);
         if (calls) h += calls.length * 48;
         if (index === messages.length - 1) {
-          // Preserve the measured live body for every commit; the helper adds
-          // terminal-only changed-files chrome so the row cannot collapse and
-          // re-expand during the live → committed handoff.
-          h = estimateTerminalAssistantRowHeight({
-            heuristicHeight: h,
-            streamedHeight: lastInFlightHeightRef.current,
-            changedFiles: m.changedFiles,
-          });
+          // Never below the height the reply had live, so the row cannot
+          // collapse and re-expand during the live → committed handoff.
+          h = Math.max(h, lastInFlightHeightRef.current);
         }
       }
       return Math.max(96, h);
@@ -633,8 +635,7 @@ function MessageList(props: MessageListProps): React.ReactElement {
     // total-size pop and visibly shifts adjacent rows (especially nasty
     // when the user has scrolled up to read mid-stream tool output).
     overscan: 16,
-    // Prompt-owned reply keys survive both live→terminal and local→server
-    // reconciliation. Other rows retain clientKey identity (including duplicates).
+    // Prompt-owned reply keys survive the live→terminal swap.
     getItemKey: useCallback(
       (index: number) => messageRenderKeys[index] ?? `idx-${index}`,
       [messageRenderKeys],
@@ -659,13 +660,7 @@ function MessageList(props: MessageListProps): React.ReactElement {
   const virtualTotalSize = virtualizer.getTotalSize();
   const terminalGeometryKey = useMemo(() => {
     const tail = messages[messages.length - 1];
-    const files = tail?.changedFiles;
-    return [
-      messages.length,
-      tail?.clientKey ?? tail?.id ?? "",
-      files?.turn_id ?? "",
-      files?.files.length ?? 0,
-    ].join(":");
+    return `${messages.length}:${tail?.id ?? ""}`;
   }, [messages]);
   useLayoutEffect(() => {
     restoreLockedAnchor();
@@ -858,7 +853,7 @@ function MessageList(props: MessageListProps): React.ReactElement {
   }, [handleScroll, hasMoreNewer, loadNewerMessages, scrollContainerRef]);
 
   return (
-    <ToolCardExpansionMemory><ManualSpeakProvider selectedBot={selectedBot}>
+    <ToolCardExpansionMemory><DeferredToolCards scrollerRef={scrollContainerRef}><ManualSpeakProvider selectedBot={selectedBot}>
     <div
       ref={scrollContainerRef}
       tabIndex={0} aria-label="Conversation messages" data-composer-enter-background
@@ -904,8 +899,9 @@ function MessageList(props: MessageListProps): React.ReactElement {
       // the right. On wide screens the pad is absorbed by the natural gutters
       // (pixel-identical to no-rail centering); on mobile the rail var is forced
       // to 0px so this collapses away. The mobile safe-area gutter stays right-only.
-      // `containerType: size` lets ChatWidthHandle size itself from this pane (100cqh).
-      style={{ containerType: "size", overflowAnchor: "none", scrollPaddingBottom: `calc(${messageBottomInset}px + var(--chat-history-overlap, 0px))`, paddingLeft: "var(--app-right-panel-width, 0px)", paddingRight: "calc(var(--app-right-panel-width, 0px) + var(--app-chat-right-gutter, 0px))", transform: "translateZ(0)" }}
+      // Never make this a size container: its height changes with every composer
+      // line, and each change would restyle every mounted message (TASK-3863).
+      style={{ overflowAnchor: "none", scrollPaddingBottom: `calc(${messageBottomInset}px + var(--chat-history-overlap, 0px))`, paddingLeft: "var(--app-right-panel-width, 0px)", paddingRight: "calc(var(--app-right-panel-width, 0px) + var(--app-chat-right-gutter, 0px))", transform: "translateZ(0)" }}
     >
       <div
         className="relative mx-auto pl-3 pr-2 sm:px-4"
@@ -994,6 +990,7 @@ function MessageList(props: MessageListProps): React.ReactElement {
               and only the virtual window + overscan is mounted. */}
           {messages.length > 0 && (
             <div
+              className="chat-transcript-rows"
               style={{
                 position: "relative",
                 height: liveRowIndex >= 0 ? "auto" : `${virtualTotalSize}px`,
@@ -1031,7 +1028,7 @@ function MessageList(props: MessageListProps): React.ReactElement {
                 // A user message with no assistant follow-up while the bot
                 // is busy is pending: it gets its own Stop (messageAbort).
                 const hasAssistantFollowUp = answeredUserMessageIds.has(messageId);
-                const abort = message.role === "user" && (isMessageActive || isStreaming || isLoading) && !hasAssistantFollowUp
+                const abort = message.role === "user" && (isMessageActive || isLoading) && !hasAssistantFollowUp
                   ? messageAbort({
                     messageId: message.id, pendingTurns: selectedBotPendingTurns, isAgentBot,
                     abortTurn: handleAbortTurn, abortAgent: handleAbortAgent,
@@ -1055,11 +1052,10 @@ function MessageList(props: MessageListProps): React.ReactElement {
                     data-virtual-size={vi.size}
                     data-msg-id={messageId}
                     // TASK-576: scroll-anchor identity. Must survive the
-                    // turn-end local→server id swap or the locked-mode anchor
+                    // live→committed swap at turn end or the locked-mode anchor
                     // dies mid-hold and silently re-bases at the shifted
-                    // position — the same reason getItemKey prefers clientKey.
-                    // data-msg-id stays raw for deep-link/prompt-jump lookups,
-                    // which use server ids.
+                    // position. data-msg-id stays the message id for
+                    // deep-link/prompt-jump lookups.
                     data-msg-key={String(vi.key)}
                     data-anchor={messageId === anchorMessageId ? "true" : undefined}
                     style={{
@@ -1088,9 +1084,14 @@ function MessageList(props: MessageListProps): React.ReactElement {
                         : ""
                     }`}
                   >
+                    {!livePrompt && sideRows.before[index]?.map((marker) => (
+                      <SideChatRow key={`${marker.kind}:${marker.sessionId}`} marker={marker} />
+                    ))}
                     {!livePrompt && dividerSessions[index] && (
                       <SessionDivider botId={selectedBot} userId={selectedUser || null} sessionId={dividerSessions[index]!} />
                     )}
+                    {/* TASK-3888: the author tab reads this to mark a side chat's rows, the live reply included. */}
+                    <SideRowContext.Provider value={!!sideRows.sessions[livePrompt ? messages.indexOf(livePrompt) : index]}>
                     <MessageItem
                       scrollKey={scrollKeys[index]}
                       message={livePrompt ? { ...message, author: authorForInFlightMessage(livePrompt.id!) } : message}
@@ -1140,6 +1141,7 @@ function MessageList(props: MessageListProps): React.ReactElement {
                       <InFlightBubble
                         botId={selectedBot}
                         userMessageId={message.id}
+                        promptTimestamp={message.timestamp}
                         scrollKey={scrollKeys[index]?.key}
                         author={inFlight.author}
                         isSelf={isMessageAuthorSelf(inFlight.author, selectedUser)}
@@ -1152,6 +1154,7 @@ function MessageList(props: MessageListProps): React.ReactElement {
                         latestSpokenId={latestSpoken}
                       />
                     )}
+                    </SideRowContext.Provider>
                   </div>
                 );
               })}
@@ -1162,7 +1165,7 @@ function MessageList(props: MessageListProps): React.ReactElement {
           {heldTail.length > 0 && (
             <div data-held-sends style={{ paddingTop: messages.length > 0 ? "22px" : 0 }}>
               {heldTail.map((message, i) => (
-                <div key={message.clientKey ?? message.id} data-msg-id={message.id}
+                <div key={message.id} data-msg-id={message.id}
                   style={{ paddingBottom: i === heldTail.length - 1 ? 0 : "22px" }}>
                   <MessageItem
                     message={message}
@@ -1178,6 +1181,11 @@ function MessageList(props: MessageListProps): React.ReactElement {
                   />
                 </div>
               ))}
+            </div>
+          )}
+          {sideRows.after.length > 0 && (
+            <div data-side-chat-after>
+              {sideRows.after.map((marker) => <SideChatRow key={`${marker.kind}:${marker.sessionId}`} marker={marker} />)}
             </div>
           )}
 
@@ -1206,7 +1214,7 @@ function MessageList(props: MessageListProps): React.ReactElement {
         </div>
       </div>
     </div>
-    </ManualSpeakProvider></ToolCardExpansionMemory>
+    </ManualSpeakProvider></DeferredToolCards></ToolCardExpansionMemory>
   );
 }
 

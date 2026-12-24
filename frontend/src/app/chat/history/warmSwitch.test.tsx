@@ -5,7 +5,6 @@ import { Window } from "happy-dom";
 import { useChatHistory, type ChatHistoryApi, type UseChatHistoryArgs } from "./useChatHistory";
 import { useChatStore } from "../useChatStore";
 import type { ChatStreamContextValue } from "../stream/ChatStreamContext";
-import type { ResumeController } from "../stream/useResumeController";
 
 const window = new Window({ url: "http://localhost/chat/warm-fixture-a" });
 Object.defineProperties(globalThis, {
@@ -38,17 +37,13 @@ test("warm switches reuse fresh history, preserve active turns, and still repair
     if (url.pathname.endsWith("/inter-bot-deliveries")) return Response.json({ deliveries: [] });
     throw new Error(`Unmocked fixture request: ${url}`);
   });
-  const pending = new Set<string>();
   const args: UseChatHistoryArgs = {
     selectedBot: "warm-fixture-a", selectedUser: "viewer", sessionId: null, anchorMessageId: null,
     anyBotStreamActive: false,
-    getPendingTurns: bot => new Map(pending.has(bot) ? [["turn", "prompt"]] : []),
-    bumpPendingTurns: noop, clearPendingTurns: noop,
-    resumeController: { getResumeTurnId: () => null, setResumeTurnId: noop, stopIfPollingForBot: noop } as unknown as ResumeController,
     fetchToolActivity: async () => {}, suppressResumeRef: { current: true }, isAgentBotRef: { current: true },
     chatStreamRef: { current: { getStreamsForBot: () => [] } as unknown as ChatStreamContextValue },
-    bufferedTurnCompleteRef: { current: [] }, lastBackgroundSyncRef: { current: {} },
-    setPendingActivityByMessageId: noop, setIsStreaming: noop, setIsLoading: noop,
+    lastBackgroundSyncRef: { current: {} },
+    setPendingActivityByMessageId: noop, setIsLoading: noop,
     scrollContainerRef: { current: null }, unlockAndFollow: noop, followBottom: noop,
     lockScroll: noop, updateScrollGeometry: noop, setScrollSuspended: noop,
   };
@@ -74,7 +69,7 @@ test("warm switches reuse fresh history, preserve active turns, and still repair
     assert.equal(api.historyPrimed, true);
     assert.equal(api.isLoadingHistory, false);
     now += 31_000;
-    pending.add(a);
+    useChatStore.getState().addActiveTurn(a, "turn", { userMessageId: "prompt" });
     await show(b);
     assert.equal(requests.length, 2, "Age alone never reloads: the stream keeps a cached bot current (TASK-3178)");
     // A background turn that lost events marks its bot's cache stale.
@@ -83,7 +78,7 @@ test("warm switches reuse fresh history, preserve active turns, and still repair
     assert.equal(requests.length, 3, "Stale-marked B still repairs on switch");
     await show(a);
     assert.equal(requests.length, 3, "SSE-owned pending agent turn is not rebuilt on switch");
-    pending.clear();
+    useChatStore.getState().removeActiveTurn(a, "turn");
     useChatStore.getState().setHistoryLoaded(a, false);
     await show(b); await show(a);
     assert.equal(requests.length, 4, "Stale-marked A repairs after its active turn ends");

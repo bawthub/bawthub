@@ -134,7 +134,7 @@ test("codex r2 blocker 2: a read already in flight when a reload frame arrived d
 });
 
 test("codex r2 blocker 2: the bell's read re-reads while a newer reload is pending", () => {
-  const src = readFileSync(new URL("../NotificationCenterControl.tsx", import.meta.url), "utf8");
+  const src = readFileSync(new URL("./notificationFeed.ts", import.meta.url), "utf8");
   assert.match(src, /if \(!ledger\.needsReload\(\) \|\| attempt >= 2\) return feed;/);
 });
 
@@ -154,12 +154,13 @@ test("codex r2 blocker 3: a mark-read names the rows it stamped, so a row create
 });
 
 test("TASK-3183: the bell neither polls nor reloads per event or on open", () => {
-  const src = readFileSync(new URL("../NotificationCenterControl.tsx", import.meta.url), "utf8");
-  assert.doesNotMatch(src, /refetchInterval/);
-  assert.match(src, /installFeedRefreshTriggers\(/);
-  assert.doesNotMatch(src, /approvals:refresh/);
-  assert.equal(src.match(/invalidateQueries\(\{ queryKey: \["bot-reply-notifications"\] \}\)/g)?.length, 2,
-    "only the resync reload and a failed mark-read re-read the feed");
-  assert.equal(src.match(/invalidateQueries\(\{ queryKey: \["bot-reply-notifications", event\.user_id\] \}\)/g)?.length, 1,
+  const bell = readFileSync(new URL("../NotificationCenterControl.tsx", import.meta.url), "utf8");
+  const feed = readFileSync(new URL("./notificationFeed.ts", import.meta.url), "utf8");
+  assert.doesNotMatch(bell + feed, /refetchInterval/);
+  assert.match(feed, /installFeedRefreshTriggers\(/);
+  assert.doesNotMatch(bell + feed, /approvals:refresh/);
+  assert.equal(bell.match(/reloadNotificationFeed\(queryClient\)/g)?.length, 1, "a failed mark-read re-reads the feed");
+  assert.equal(feed.match(/reloadNotificationFeed\(queryClient\)/g)?.length, 1, "and so does the resync");
+  assert.equal(feed.match(/invalidateQueries\(\{ queryKey: \[FEED_KEY, event\.user_id\] \}\)/g)?.length, 1,
     "plus a ledger that can't reproduce the feed (a reload event or overflow)");
 });

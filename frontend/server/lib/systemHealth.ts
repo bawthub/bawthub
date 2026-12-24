@@ -21,7 +21,7 @@ import { observeHeartbeat } from "./monitorHeartbeat";
 import { observeAlert } from "./monitorAlert";
 import { forgetMonitorCredential, historyPath, monitorCredential, newestHistoryChange } from "./monitorCredentials";
 import { sendMonitorWakes } from "./monitorWakes";
-import { openEpisodes, monitorSince, monitorsWriterEnabled, noteProbed, probeDue, recordMonitorRun } from "./monitors";
+import { openEpisodes, monitorSince, monitorsRecentlyWritten, monitorsWriterEnabled, noteProbed, probeDue, recordMonitorRun } from "./monitors";
 import {
   coerceHealthStatus,
   HEALTH_TIMEOUT_DEFAULT_MS,
@@ -929,23 +929,32 @@ export function resetIntervalResults(): void {
 }
 
 /**
- * TASK-1712: write the damped state for freshly probed checks, then show the
- * persisted `since` instead of this process's guess. A write failure leaves
- * the page on the process-local values.
+ * TASK-1712: write the damped state for freshly probed checks (the monitor
+ * writer only), then show the persisted `since` and the open episode instead
+ * of this process's guess. TASK-3921: a server that doesn't write reads them
+ * too. Both servers' verdicts reach the same windows, and the bell keys a
+ * dismissal by the episode, so they must name one outage the same way. A
+ * failure leaves the page on the process-local values.
  */
-async function recordMonitors(
+async function withMonitorState(
   checks: HealthCheckResult[], definitions: HealthCheckDefinition[], probed: Set<string>, now: string,
 ): Promise<HealthCheckResult[]> {
-  const configs = new Map(definitions.map((d) => [d.slug, d.config]));
-  const fresh = checks.filter((c) => c.kind === "builtin" || probed.has(c.slug));
   try {
-    await recordMonitorRun(fresh.map((c) => ({ slug: c.slug, status: c.status, reason: c.reason, config: configs.get(c.slug) ?? {} })), new Date(now));
+    if (monitorsWriterEnabled()) {
+      const configs = new Map(definitions.map((d) => [d.slug, d.config]));
+      const fresh = checks.filter((c) => c.kind === "builtin" || probed.has(c.slug));
+      await recordMonitorRun(fresh.map((c) => ({ slug: c.slug, status: c.status, reason: c.reason, config: configs.get(c.slug) ?? {} })), new Date(now));
+      startWakeSweep(definitions);
+    } else if (!(await monitorsRecentlyWritten(new Date(now)))) {
+      // Nobody keeps the state current, so an episode left open means nothing.
+      return checks;
+    }
     const phases = await monitorSince(checks.map((c) => c.slug));
     const open = await openEpisodes(checks.map((c) => c.slug));
-    startWakeSweep(definitions);
     return checks.map((c) => {
       // The bell keys an outage by its episode, so a dismissal sticks to it.
-      const withEpisode = open.has(c.slug) && c.status !== "ok" ? { ...c, episode: open.get(c.slug) } : c;
+      const withEpisode = open.has(c.slug) && c.status !== "ok"
+        ? { ...c, episode: open.get(c.slug), ...(c.since ? { failingSince: c.since } : {}) } : c;
       // The damped phase's start applies only while the raw status agrees
       // with it; a first failure (or recovery) keeps its own fresh `since`.
       const phase = phases.get(c.slug);
@@ -1012,7 +1021,7 @@ export async function runSystemHealth({ probe }: { probe?: string } = {}): Promi
   const parents = new Map(definitions.map((d) => [d.slug, partOfService(d, services)]));
   let checks = [db, ...applySleepReports(results, definitions)]
     .map((check) => withSince(parents.get(check.slug) ? { ...check, partOf: parents.get(check.slug) } : check, now));
-  if (monitorsWriterEnabled()) checks = await recordMonitors(checks, definitions, probed, now);
+  checks = await withMonitorState(checks, definitions, probed, now);
   const summary: Record<HealthStatus, number> = { ok: 0, degraded: 0, down: 0 };
   for (const c of checks) summary[c.status] += 1;
   return { status: aggregateStatus(checks), checkedAt: now, summary, checks };
@@ -1048,9 +1057,14 @@ export function invalidateSystemHealthCache(): void {
  * check that isn't ok. An ok check's reason is live detail ("6 waiting as
  * expected: … 7m") that moves on every run under load, so it is not a change;
  * nor are latency, `since` or checkedAt. A provider's state is: offline and
- * unconfigured servers report status ok. */
+ * unconfigured servers report status ok. Nor is a ticking age in a failing
+ * check's reason ("no ping for 137594s"): it moved on every run, so one silent
+ * heartbeat re-sent the whole verdict each time (TASK-3921). */
 export function verdictSignature(payload: SystemHealthPayload): string {
-  const reason = (status: string, text: unknown) => (status === "ok" ? null : text ?? null);
+  const reason = (status: string, text: unknown) => {
+    if (status === "ok") return null;
+    return typeof text === "string" ? text.replace(/\b\d+(?:\.\d+)?\s?(?:s|min|m|h|d)\b/g, "#") : text ?? null;
+  };
   return JSON.stringify([payload.status, payload.checks.map((c) => [c.slug, c.status, reason(c.status, c.reason), c.provider?.state ?? null,
     c.children?.map((k) => [k.name, k.status, reason(k.status, k.reason)])])]);
 }

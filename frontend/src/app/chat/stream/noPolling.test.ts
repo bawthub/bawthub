@@ -71,6 +71,8 @@ const ALLOW: Record<Rule, Record<string, string>> = {
     "app/(app)/(dashboard)/tools/campus/CampusScene.tsx": "UI: pause the 3D scene while hidden",
     "app/AvatarViewer.tsx": "UI: pause avatar rendering while hidden",
     "app/NotificationCenterControl.tsx": "UI: visibility state for the bell",
+    "app/avatar/loadGuard.ts": "persistence: a model load is only marked as running while the page is on screen",
+    "app/chat/SecretShowBody.tsx": "UI: drop a shown password when the tab is hidden",
     "app/chat/callPopout.ts": "UI: dock the call window the browser opened automatically when the tab returns",
     "app/chat/useChatUiStore.ts": "persistence: flush pending UI state to localStorage on hide",
     "app/chat/useUnifiedEventStream.ts": "the stream controller: the one owner of wake/online detection",
@@ -86,7 +88,6 @@ const ALLOW: Record<Rule, Record<string, string>> = {
     "app/chat/keyDiagnostics.ts": "diagnostics: batches debug lines and posts them to the log (a write, not a read)",
     "app/chat/viewport/submitViewportTrace.ts": "diagnostics: posts one submit trace to the log when it ends (a write, not a read)",
     "app/chat/threads/useThreadSearch.ts": "debounce: searches after typing stops, once per query",
-    "app/chat/useBotModel.ts": "deferral: one read when the model popover opens, not repeated",
     "lib/systemFreezeApi.ts": "one read at a freeze's server-set expiry, not a poll",
   },
   delaySchedule: {

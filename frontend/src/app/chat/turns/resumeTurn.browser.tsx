@@ -14,7 +14,7 @@ export function mountResumeFixture() {
   const turnId = "fixture-turn";
   const initial: LiveUpstreamStatus = { botId, turnId, userMessageId: "fixture-prompt", text: "Model stalled", state: "stalled", phase: "stalled", since: 10, updatedAt: 10 };
   const chatStream: ChatStreamContextValue = {
-    streams: {}, activeStream: null, hydratedStreamingBotIds: new Set(),
+    streams: {}, activeStream: null,
     getStreamsForBot: () => [], cancelStream: () => { throw new Error("Recovery must never cancel"); },
     clearStream: () => {}, startStream: async () => { throw new Error("Recovery must never start a fresh turn"); },
   };

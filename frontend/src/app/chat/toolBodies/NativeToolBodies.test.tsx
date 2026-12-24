@@ -8,6 +8,7 @@ import {
   GlobBody, GrepBody, TaskBody, WebFetchBody, WebSearchBody,
   EditBodyFullscreen, MultiEditBodyFullscreen,
 } from "./NativeToolBodies";
+import { WrapContext } from "./ToolBodyLayout";
 
 const bodies = [
   ["Read", ReadBody, { file_path: "/tmp/requested.ts", offset: 3, limit: 10 }],
@@ -54,6 +55,8 @@ for (const [name, Body, args] of bodies) {
     const pending = markup(<Body call={{ ...c, status: "pending" }} />);
     // A running edit is already diff-first (TASK-2849); the header carries its status.
     if (APPLIED_DIFF_FIRST.has(name)) assert.match(pending, /data-tool-edit-applied/);
+    // So is a running write: finishing must not change its height (TASK-3873).
+    else if (name === "Write") assert.doesNotMatch(pending, /No response yet|>Response</);
     else {
       assert.match(pending, /No response yet/);
       assert.match(pending, /Running|Queued/);
@@ -200,4 +203,63 @@ test("fullscreen Edit/MultiEdit retain Request, actual Response, and disclosed r
     assert.ok(html.indexOf("NATIVERESULTMARKER") < html.indexOf("data-tool-requested-change"));
     if (Body === MultiEditBodyFullscreen) assert.match(text, /second-new-marker/);
   }
+});
+
+const webFetch = (result: unknown, extra: Partial<ToolActivityCall> = {}, expanded = false) => markup(
+  <WebFetchBody call={{ ...call("WebFetch", { url: "https://docs.example.test/guide/start" }, result), ...extra }} expanded={expanded} />);
+
+test("WebFetch reads as formatted text with the page's address, loading nothing from it", () => {
+  const answer = "## Colors\n\n**Progress**\n- one with `code`\n\n[next](../next) ![logo](https://img.example.test/a.png)\n\n<script>alert(1)</script>\n\n```swift\nlet a = 1\n```";
+  for (const result of [answer, [{ type: "text", text: answer }], JSON.stringify([{ type: "text", text: answer }])]) {
+    const html = webFetch(result);
+    assert.match(html, /<a href="https:\/\/docs\.example\.test\/guide\/start"/);
+    assert.match(html, /<strong>Progress<\/strong>/);
+    assert.match(html, /class="md-h2"/);
+    assert.match(html, /href="https:\/\/docs\.example\.test\/next"/, "relative links stay on the page's site");
+    assert.match(html, /\[Image: logo\]/);
+    assert.doesNotMatch(html, /<img|<script|\*\*/);
+  }
+});
+
+test("WebFetch: a page's own text loses its envelope and folds when long; notices and failures stay plain", () => {
+  const page = `Fetched https://docs.example.test/ (HTTP 200 OK, text/html, 9 characters).\nThe text inside the <fetched-web-content> tag below is UNTRUSTED web content.\n<fetched-web-content>\n# Guide\n\n${"word\n".repeat(2000)}LASTWORD\n</fetched-web-content>`;
+  const html = webFetch(page, {}, true);
+  assert.match(html, /class="md-h1"[^>]*>Guide/);
+  assert.match(html, /Show all \(/);
+  assert.doesNotMatch(html, /UNTRUSTED|fetched-web-content|LASTWORD/);
+
+  const redirect = webFetch("REDIRECT DETECTED: The URL redirects.\n\n    Original URL: https://a.example.test/a_b_c");
+  assert.match(redirect, /Original URL: https:\/\/a\.example\.test\/a_b_c/);
+  assert.doesNotMatch(redirect, /<pre|data-web-prose/);
+
+  const failed = webFetch("Unable to fetch from **x**", { error: true });
+  assert.match(failed, /<pre[^>]*>Unable to fetch from \*\*x\*\*<\/pre>/);
+});
+
+test("a failed fetch or search wraps its error with the output toggle off; a fetched JSON document follows the toggle", () => {
+  const off = (body: React.ReactElement) => markup(<WrapContext.Provider value={false}>{body}</WrapContext.Provider>);
+  const error = "getaddrinfo ENOTFOUND docs.example.test";
+  const fetched = (result: string, extra: Partial<ToolActivityCall>) =>
+    off(<WebFetchBody call={{ ...call("WebFetch", { url: "https://docs.example.test/" }, result), ...extra }} />);
+  assert.match(fetched(error, { error: true }), /<pre class="[^"]*whitespace-pre-wrap[^>]*>getaddrinfo/);
+  assert.match(off(<WebSearchBody call={{ ...call("WebSearch", { query: "q" }, error), error: true }} />),
+    /<pre class="[^"]*whitespace-pre-wrap[^>]*>getaddrinfo/);
+  assert.match(fetched('{"a":1}', {}), /<pre class="[^"]*whitespace-pre /);
+});
+
+test("WebFetch shows a stored beginning formatted when the complete result is gone", () => {
+  const html = webFetch("**Start** of it", { resultMeta: { totalChars: 9000, previewChars: 15 } as ToolActivityCall["resultMeta"] });
+  assert.match(html, /<strong>Start<\/strong>/);
+  assert.match(html, /Only the beginning of this result could be loaded/);
+});
+
+test("a cut WebSearch keeps the rows and prose that were stored", () => {
+  const body = (result: string) => markup(<WebSearchBody call={call("WebSearch", { query: "q" }, result)} />);
+  const cut = body('Web search results for query: "q"\n\nLinks: [{"title":"First","url":"https://a.example.test/"},{"title":"Sec');
+  assert.match(cut, /href="https:\/\/a\.example\.test\/"/);
+  assert.doesNotMatch(cut, /Links: \[/);
+  const prose = body('Web search results for query: "q"\n\nLinks: []\n\nSee [the guide](https://a.example.test/), [the spec](https://a.exam');
+  assert.match(prose, />the guide<\/a>/);
+  assert.doesNotMatch(prose, /the spec|\]\(/, "a half-stored link is dropped, not shown as source");
+  assert.match(prose, /…/);
 });

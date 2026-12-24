@@ -1,5 +1,5 @@
 import type { Message } from "../useChatStore";
-import type { TurnLogRecord } from "./turnLogMessages";
+import type { TurnLogRecord } from "../turnLogs";
 
 /** Select before response hydration; the merge must still recheck live state. */
 export function missingTurnLogs(

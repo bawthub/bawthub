@@ -32,6 +32,7 @@ import { useFocusTrap } from "@/app/diffs/useFocusTrap";
 import { useMailbox } from "./mailbox";
 import { usePlaygroundLive } from "./usePlaygroundLive";
 import { useAppStyledHtml } from "./useAppStyledHtml";
+import { useDescriptionRoom } from "./useDescriptionRoom";
 import { TOOL_SHAPE, ViewerToolbar } from "./ViewerToolbar";
 import { TaskLink } from "@/app/tasks/TaskLink";
 
@@ -72,6 +73,7 @@ export function PlaygroundViewer({ opened, senderName, onClosed, anchor = routeP
   // the same button returns to the pane it was in.
   const [full, setFull] = useState(false);
   const box = full ? null : paneBox;
+  const root = useRef<HTMLDivElement>(null);
   const { act } = useMailbox();
   const archived = folderOf(artifact) === "archive";
   // A revision marks it unread (TASK-3487); one that lands while it is open
@@ -99,11 +101,15 @@ export function PlaygroundViewer({ opened, senderName, onClosed, anchor = routeP
   const zoomable = artifact.kind === "markdown" || artifact.kind === "text" || artifact.kind === "image";
   const scroller = useRef<HTMLDivElement>(null);
   const zoomBox = useRef<HTMLDivElement>(null);
+  const description = useRef<HTMLDivElement>(null);
+  const { hidden: descriptionHidden, show: showDescription } = useDescriptionRoom(scroller, description);
   const { zoom, reset: resetZoom } = usePinchZoom(scroller, zoomBox, { enabled: zoomable, fill: artifact.kind === "image" });
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
+      // Already used by a menu in the chat beside it, or by a viewer opened over this one.
+      const top = [...document.querySelectorAll("[data-testid=playground-viewer]")].at(-1);
+      if (event.key === "Escape" && !event.defaultPrevented && top === root.current) {
         event.preventDefault();
         if (overlay === "note") closeNote();
         else if (overlay) setOverlay(null);
@@ -122,8 +128,10 @@ export function PlaygroundViewer({ opened, senderName, onClosed, anchor = routeP
 
   return createPortal(
     <div
+      ref={root}
       role="dialog"
-      aria-modal="true"
+      // Beside a chat, the chat stays usable.
+      aria-modal={!box}
       aria-label={artifact.title}
       data-testid="playground-viewer"
       className="fixed z-[200] flex flex-col bg-slate-950/97 backdrop-blur-sm"
@@ -141,7 +149,7 @@ export function PlaygroundViewer({ opened, senderName, onClosed, anchor = routeP
         artifact={older ? { ...artifact, revision: older.revision } : artifact}
         version={revision > 1 ? (width) => (
           <VersionPicker artifact={artifact} viewing={older?.revision ?? revision} width={width}
-            onPick={(choice) => setPicked(choice.latest ? null : choice)} />
+            onPick={(choice) => { setPicked(choice.latest ? null : choice); showDescription(); }} />
         ) : null}
         zoomed={zoom > 1} full={full} archived={archived}
         moreOpen={overlay === "more"} setMoreOpen={setMoreOpen}
@@ -160,15 +168,18 @@ export function PlaygroundViewer({ opened, senderName, onClosed, anchor = routeP
             </span>
           )}
         </div>
-        {artifact.note && <ViewerNote note={artifact.note} readAll={readAll} onReadAll={() => setOverlay("note")} />}
-        <div className="mt-1 flex flex-wrap items-center gap-x-1.5 text-caption text-white/60">
-          {botIcon(artifact.sender_bot_id)}
-          <span className="font-medium text-white/80">{senderName}</span>
-          <span>
-            · {older ? formatWhen(older.at) : modifiedAgo(artifact)}
-            {revision > 1 ? ` · v${older?.revision ?? revision}` : ""} · {kindLabel(older?.kind ?? artifact.kind)}
-            {older ? "" : ` · ${formatSize(artifact.size_bytes)}`}
-          </span>
+        {/* Gone while scrolled down, so the content gets the room (TASK-3916). */}
+        <div ref={description} data-testid="playground-description" className={descriptionHidden ? "hidden" : "flow-root"}>
+          {artifact.note && <ViewerNote note={artifact.note} readAll={readAll} onReadAll={() => setOverlay("note")} />}
+          <div className="mt-1 flex flex-wrap items-center gap-x-1.5 text-caption text-white/60">
+            {botIcon(artifact.sender_bot_id)}
+            <span className="font-medium text-white/80">{senderName}</span>
+            <span>
+              · {older ? formatWhen(older.at) : modifiedAgo(artifact)}
+              {revision > 1 ? ` · v${older?.revision ?? revision}` : ""} · {kindLabel(older?.kind ?? artifact.kind)}
+              {older ? "" : ` · ${formatSize(artifact.size_bytes)}`}
+            </span>
+          </div>
         </div>
         {older && (
           <div data-testid="playground-older" className="mt-1 text-label text-amber-200">
@@ -285,7 +296,7 @@ export type ViewerBox = { left: number; width: number; top?: number; height?: nu
 
 /**
  * Extent of the viewer. In a split (pinned chat beside a page, or several chat
- * panes side by side or stacked) the viewer covers its own pane only, so the
+ * panes side by side or stacked) the viewer covers one pane only, so the
  * other panes stay usable; with no pane, or one filling the window, it covers
  * the window. A container query does not make a fixed element pane-relative,
  * so the pane's measured box is applied explicitly. ``top``/``height`` are
@@ -494,7 +505,10 @@ function ViewerNote({ note, readAll, onReadAll }: { note: string; readAll: RefOb
   useLayoutEffect(() => {
     const el = text.current;
     if (!el) return;
-    const measure = () => setOverflows(el.scrollHeight > el.clientHeight + 1);
+    const measure = () => {
+      // Hidden while scrolled down: keep the last answer, so Read all is there when it returns.
+      if (el.clientHeight) setOverflows(el.scrollHeight > el.clientHeight + 1);
+    };
     measure();
     const ro = new ResizeObserver(measure);
     ro.observe(el);

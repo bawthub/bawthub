@@ -35,6 +35,10 @@ test("only the bearer-protected llm-bawt routes are operator routes", () => {
   assert.equal(operatorRoute("GET", "/v1/internal/bot-secrets"), "admin");
   assert.equal(operatorRoute("PUT", "/v1/internal/bot-secrets/api-key"), "admin");
   assert.equal(operatorRoute("DELETE", "/v1/internal/bot-secrets/api-key"), "admin");
+  // TASK-3871: the one route that returns a value has its own, stricter scope.
+  assert.equal(operatorRoute("POST", "/v1/internal/bot-secrets/api-key/reveal"), "reveal");
+  assert.equal(operatorRoute("GET", "/v1/internal/bot-secrets/api-key/reveal"), null);
+  assert.equal(operatorRoute("POST", "/v1/internal/bot-secrets/a/b/reveal"), null);
   for (const bad of ["a/b", "..", "Upper"]) {
     assert.equal(operatorRoute("PUT", `/v1/internal/bot-secrets/${bad}`), null, bad);
   }
@@ -75,6 +79,7 @@ test("only the bearer-protected llm-bawt routes are operator routes", () => {
   for (const [method, path] of [
     ["DELETE", "/v1/history"],
     ["DELETE", "/v1/history/message-1"],
+    ["POST", "/v1/history/message-1/keep-full"],
     ["POST", "/v1/memory/forget"],
     ["POST", "/v1/memory/restore"],
     ["PATCH", "/v1/memory/companion/moments/moment-1"],
@@ -159,6 +164,22 @@ test("with sign-in on, tenant writes need an admin but own approvals don't", asy
   assert.deepEqual([refused.status, refused.body.code], [403, "admin_required"]);
   assert.equal((await authorize({ scope: "own", user: member, signIn: "user" })).status, 200);
   assert.equal((await authorize({ scope: "admin", user: admin, signIn: "user" })).status, 200);
+});
+
+test("a secret is revealed only to a proven admin, never a picked user or a bot", async () => {
+  const session = (role: string): RequestUserInfo => ({ id: "fixture", email: null, via: "session", role });
+  assert.equal((await authorize({ scope: "reveal", user: session("admin"), signIn: "user" })).status, 200);
+  assert.equal((await authorize({ scope: "reveal", user: { id: "alice", email: null, via: "proxy" } })).status, 200);
+  for (const [spec, code] of [
+    [{ user: session("user"), signIn: "user" }, "admin_required"],
+    [{ user: alice }, "sign_in_required"],
+    [{}, "sign_in_required"],
+    [{ user: { id: "alice", email: null, via: "bot" } }, "sign_in_required"],
+    [{ user: session("admin"), signIn: "user", caller: { kind: "bot", botId: "byte", verified: true, actingUser: "alice" } }, "operator_required"],
+  ] as const) {
+    const { status, body } = await authorize({ scope: "reveal", ...spec } as Case);
+    assert.deepEqual([status, body.code, body.authorization], [403, code, undefined]);
+  }
 });
 
 test("a missing or unusable token is a 503, not a silent unauthenticated call", async () => {

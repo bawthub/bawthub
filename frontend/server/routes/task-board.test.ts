@@ -3,6 +3,7 @@ import test, { before, mock } from "node:test";
 import type { Hono } from "hono";
 import { boardLayout, boardScopeOf } from "@/lib/taskBoard";
 import type { AppEnv } from "../lib/env";
+import type { FinishedBoardReply } from "../lib/taskBoardView";
 
 // TASK-1460: GET /api/tasks/board lays out the board by the page's own rules.
 // The tasks come through the real taskStore.listGridTasks (the grid's read)
@@ -293,4 +294,74 @@ test("TASK-2115: waiting= keeps only WAITING tasks of that kind, in Waiting", as
   } finally {
     TASKS.splice(TASKS.length - 2, 2);
   }
+});
+
+// TASK-3929: "what did you all do today" in one read.
+const completedAt = (when: Date, to = "COMPLETED") => [{ createdAt: when, meta: { to } }];
+const FINISHED = [
+  // Finished two days ago and edited an hour ago: not today's work.
+  task("TASK-201", { status: "COMPLETED", agentBotId: "alpha", updatedAt: ago(1), activities: completedAt(ago(48)) }),
+  task("TASK-202", { status: "COMPLETED", agentBotId: "bravo", updatedAt: ago(1), activities: completedAt(ago(6)) }),
+  task("TASK-203", { status: "COMPLETED", agentBotId: "bravo", updatedAt: ago(1), activities: completedAt(ago(4)), archivedAt: ago(1) }),
+  task("TASK-204", { status: "FAILED", updatedAt: ago(1), activities: completedAt(ago(2), "FAILED") }),
+];
+
+async function finished(query = ""): Promise<{ status: number; body: FinishedBoardReply }> {
+  const response = await app.request(`/api/tasks/board?rows=finished${query}`);
+  return { status: response.status, body: (await response.json()) as FinishedBoardReply };
+}
+
+test("rows=finished: every card finished in 24 hours, by bot, with no open lanes", async () => {
+  TASKS.push(...FINISHED);
+  try {
+    const { body } = await finished();
+    assert.deepEqual([body.view, body.updated, body.rows, body.total, body.archived, body.returned, body.next],
+      ["kanban", "24h", "finished", 5, 2, 5, undefined]);
+    const row = (shortId: string, hours: number, over = {}) =>
+      ({ shortId, title: `Title ${shortId}`, finishedAt: ago(hours).toISOString(), ...over });
+    assert.deepEqual(body.lanes.map((l) => [l.id, l.label, l.shown, l.rows]), [
+      // TASK-9 and TASK-11 have no recorded status change, so their time says it is approximate.
+      ["alpha", "alpha", 1, [row("TASK-9", 3, { approximate: true })]],
+      ["bravo", "bravo", 2, [row("TASK-203", 4), row("TASK-202", 6)]],
+      ["unassigned", "Unassigned", 2, [row("TASK-204", 2, { status: "FAILED" }), row("TASK-11", 5, { status: "FAILED", approximate: true })]],
+    ]);
+    // Less the archived ones, it is the board's Done column for the same window.
+    const done = (await board("updated=24h")).lanes.find((l) => l.id === "done")!;
+    assert.equal(body.total - body.archived, done.shown);
+    assert.equal((await finished("&bot=bravo")).body.total, 2);
+    assert.equal((await finished("&updated=7d")).body.total, 6);
+  } finally {
+    TASKS.splice(-FINISHED.length);
+  }
+});
+
+test("rows=finished pages through every card once, on the first page's clock", async () => {
+  TASKS.push(...FINISHED);
+  try {
+    const seen: string[] = [];
+    let cursor = "";
+    let pages = 0;
+    let clock: string | undefined;
+    do {
+      const { body } = await finished(`&limit=2${cursor && `&cursor=${encodeURIComponent(cursor)}`}`);
+      clock ??= body.now;
+      assert.deepEqual([body.total, body.now], [5, clock]);
+      const ids = body.lanes.flatMap((l) => l.rows.map((r) => r.shortId));
+      assert.equal(ids.length, body.returned);
+      seen.push(...ids);
+      cursor = body.next ?? "";
+      pages += 1;
+    } while (cursor && pages < 10);
+    assert.deepEqual([pages, seen], [3, ["TASK-9", "TASK-203", "TASK-202", "TASK-204", "TASK-11"]]);
+    // A card finished after the first page was read stays out of the later ones.
+    const past = await finished(`&cursor=${ago(5.5).getTime()}:TASK-202`);
+    assert.deepEqual([past.body.total, past.body.returned], [1, 0]);
+  } finally {
+    TASKS.splice(-FINISHED.length);
+  }
+});
+
+test("a cursor that can't be placed is an error, never a silent restart", async () => {
+  assert.equal((await finished("&cursor=2")).status, 400);
+  assert.equal((await finished(`&cursor=${NOW}:TASK-1`)).status, 409);
 });

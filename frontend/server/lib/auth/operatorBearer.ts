@@ -24,7 +24,7 @@
  */
 
 import type { Context } from "hono";
-import { requestUser, requestUserIsAdmin } from "../identity/requestUser";
+import { requestUser, requestUserIsAdmin, verifiedUser } from "../identity/requestUser";
 import { serviceCaller } from "../identity/serviceCaller";
 import { readServiceToken, ServiceTokenError } from "./serviceToken";
 
@@ -41,6 +41,8 @@ const OWN_RECORD_ROUTES: readonly Route[] = [
   ["POST", path(`/v1/chat/approvals/${SEG}/resolve`)],
   ["DELETE", path("/v1/history")],
   ["DELETE", path(`/v1/history/${SEG}`)],
+  // TASK-3893: undo the cut on a spoken reply; llm-bawt limits it to that user's reply.
+  ["POST", path(`/v1/history/${SEG}/keep-full`)],
   ["POST", path("/v1/memory/(?:forget|restore)")],
   ["PATCH", path(`/v1/memory/companion/moments/${SEG}`)],
   ["DELETE", path(`/v1/memory/companion/moments/${SEG}`)],
@@ -117,7 +119,16 @@ const ADMIN_ROUTES: readonly Route[] = [
   ["DELETE", path(`/v1/internal/bot-secrets/${BOT_SECRET}`)],
 ];
 
-export type OperatorScope = "own" | "admin";
+/**
+ * TASK-3871: a stored secret's value, for the person's own browser. Needs an
+ * admin whose identity was proven: a picked user (sign-in off) is refused, and
+ * so are bots, even with "Let bots change admin settings" on.
+ */
+const REVEAL_ROUTES: readonly Route[] = [
+  ["POST", path(`/v1/internal/bot-secrets/${BOT_SECRET}/reveal`)],
+];
+
+export type OperatorScope = "own" | "admin" | "reveal";
 
 const matches = (routes: readonly Route[], verb: string, target: string) =>
   routes.some(([method, pattern]) => method === verb && pattern.test(target));
@@ -129,6 +140,7 @@ const matches = (routes: readonly Route[], verb: string, target: string) =>
 export function operatorRoute(method: string, target: string): OperatorScope | null {
   const verb = method.toUpperCase();
   if (matches(OWN_RECORD_ROUTES, verb, target)) return "own";
+  if (matches(REVEAL_ROUTES, verb, target)) return "reveal";
   return matches(ADMIN_ROUTES, verb, target) ? "admin" : null;
 }
 
@@ -155,8 +167,14 @@ export function operatorAuthorization(
     return refusal(c, 403, "operator_required", "Bots and scheduled jobs can't make this change; a person must make it in BawtHub");
   }
   if (!requestUser(c)) return refusal(c, 403, "sign_in_required", "Choose or sign in as a user to make this change");
-  if (scope === "admin" && !requestUserIsAdmin(c)) {
-    return refusal(c, 403, "admin_required", "Only an admin can make this change");
+  if (scope !== "own" && !requestUserIsAdmin(c)) {
+    return refusal(c, 403, "admin_required", scope === "reveal" ? "Only an admin can see this" : "Only an admin can make this change");
+  }
+  if (scope === "reveal") {
+    const via = verifiedUser(c)?.via;
+    if (via !== "session" && via !== "proxy") {
+      return refusal(c, 403, "sign_in_required", "Turn on sign-in and sign in to see saved secrets");
+    }
   }
   let token: string | null;
   try {

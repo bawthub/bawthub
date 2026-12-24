@@ -3,11 +3,11 @@
 /**
  * TASK-2195: the artifact a bot sent with `playground_send`, as a card in the
  * chat. It shows a preview (which doesn't mark it read) and its unread/read
- * state; a click opens the viewer over the chat pane and marks it read.
+ * state; a click opens the viewer (ChatArtifactViewer) and marks it read.
  * Closing keeps it. A trashed or deleted artifact says so. State comes from
  * the server, so it is right live and after a reload.
  */
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Gift, Loader2 } from "lucide-react";
 import { useBots } from "@/lib/useBots";
@@ -20,12 +20,11 @@ import {
   PlaygroundOpenError,
   revisionOf,
   revisionSrc,
-  type OpenedArtifact,
 } from "@/app/(app)/(dashboard)/playground/api";
 import { useMailbox } from "@/app/(app)/(dashboard)/playground/mailbox";
-import { PlaygroundViewer } from "@/app/(app)/(dashboard)/playground/PlaygroundViewer";
 import { ArtifactReplyButtons } from "@/app/(app)/(dashboard)/playground/ArtifactReplyButtons";
 import { useAppStyledHtml } from "@/app/(app)/(dashboard)/playground/useAppStyledHtml";
+import { useChatArtifactViewer, viewerPane } from "./openChatArtifact";
 import type { ToolActivityCall } from "./activity/agentActivity";
 import {
   fetchArtifactMeta,
@@ -60,16 +59,10 @@ function ArtifactCard({ receipt }: { receipt: PlaygroundReceipt }) {
     windowEvents: ["app:turn-complete", "notifications:refresh"],
     stateTopics: ["playground"],
   });
-  const [opened, setOpened] = useState<OpenedArtifact | null>(null);
   const [opening, setOpening] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const mounted = useRef(true);
   const root = useRef<HTMLDivElement>(null);
-  // Cover the pane this chat lives in (pinned chat or route page), not the dashboard half.
-  const ownPane = useCallback(
-    () => root.current?.closest<HTMLElement>("[data-chat-pane], .workspace-chat-pane, .workspace-route-pane") ?? null,
-    [],
-  );
   useEffect(() => {
     mounted.current = true;
     return () => { mounted.current = false; };
@@ -91,12 +84,12 @@ function ArtifactCard({ receipt }: { receipt: PlaygroundReceipt }) {
   const revision = meta.data ? revisionOf(meta.data) : 1;
 
   const open = async () => {
-    if (!live || opening || opened) return;
+    if (!live || opening) return;
     setNotice(null);
     setOpening(true);
     try {
       const result = await openArtifact(receipt.id);
-      if (mounted.current) setOpened(result);
+      if (mounted.current) useChatArtifactViewer.getState().show({ opened: result, senderName: sender, pane: viewerPane(root.current) });
     } catch (error) {
       const code = error instanceof PlaygroundOpenError ? error.code : "unavailable";
       if (code === "unavailable") setNotice("Couldn't open it. Try again.");
@@ -105,11 +98,6 @@ function ArtifactCard({ receipt }: { receipt: PlaygroundReceipt }) {
       refresh();
     }
   };
-
-  const onClosed = useCallback(() => {
-    setOpened(null);
-    refresh();
-  }, [refresh]);
 
   const statusText = folder === null ? "Checking…"
     : folder === "trash" ? "In Trash"
@@ -152,7 +140,6 @@ function ArtifactCard({ receipt }: { receipt: PlaygroundReceipt }) {
           Restore from Trash
         </button>
       )}
-      {opened && <PlaygroundViewer opened={opened} senderName={sender} onClosed={onClosed} anchor={ownPane} />}
     </div>
   );
 }

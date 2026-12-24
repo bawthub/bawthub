@@ -1,4 +1,5 @@
 import { toolCallFailed } from "../activity/agentActivity";
+import { currentToolCall } from "../activity/toolTiming";
 import type { TurnActivity } from "./turnActivity";
 
 export interface TurnActivityStatus {
@@ -25,7 +26,7 @@ export function turnActivityStatus(activity: TurnActivity, live: boolean): TurnA
       tone: "active", toolCount,
     };
   }
-  const pending = [...calls].reverse().find((call) => call.status === "pending");
+  const pending = currentToolCall(calls);
   if (live && pending) {
     return { label: `Running ${toolLabel(pending.name)}`, tone: "active", toolCount };
   }

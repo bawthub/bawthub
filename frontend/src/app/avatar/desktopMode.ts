@@ -8,6 +8,8 @@
  * Read once at load; the shown bot then switches in place (desktopChooseBot).
  */
 
+import { useEffect, useLayoutEffect, useState } from "react";
+
 function readParams(): URLSearchParams | null {
   try {
     return typeof window === "undefined" ? null : new URLSearchParams(window.location.search);
@@ -100,7 +102,7 @@ function desktopDiag(msg: string): void {
 export function desktopCommand(cmd: "start_drag" | "start_resize" | "quit"): void {
   // Drag and resize go through Tauri's own window plugin, which runs them on
   // the window's UI thread while the button is still down; the app command
-  // is the fallback.
+  // is the fallback, and the only way to resize on a Mac.
   if (cmd !== "quit" && DESKTOP_AVATAR) {
     const w = window as unknown as {
       __TAURI__?: { window?: { getCurrentWindow?: () => {
@@ -115,7 +117,7 @@ export function desktopCommand(cmd: "start_drag" | "start_resize" | "quit"): voi
       void run.then(() => desktopDiag(`${cmd} ok ${Math.round(performance.now() - t0)}ms`), (e) => {
         console.warn(`desktop ${cmd} failed`, e);
         desktopDiag(`${cmd} failed ${Math.round(performance.now() - t0)}ms: ${String(e)}`);
-        if (cmd === "start_drag") void desktopInvoke()?.(cmd)?.catch(() => {});
+        void desktopInvoke()?.(cmd)?.catch(() => {});
       });
       return;
     }
@@ -140,6 +142,42 @@ export async function desktopSetServer(url: string): Promise<void> {
   const invoke = desktopInvoke();
   if (!invoke) return;
   await invoke("set_server", { url });
+}
+
+/**
+ * TASK-3949: a page shown instead of the avatar (sign-in, an error) asks the
+ * desktop app for an ordinary title bar, so the window can be moved and closed
+ * and stops covering other apps. The app drops it once an avatar is drawn.
+ * Such a page also keeps its normal background: only the avatar is drawn
+ * straight onto the desktop, and text there can't be read.
+ */
+export function useDesktopFrame(on = true): void {
+  useLayoutEffect(() => {
+    if (!on || !DESKTOP_AVATAR) return;
+    void desktopInvoke()?.("needs_frame")?.catch(() => {});
+    solidPages += 1;
+    document.documentElement.toggleAttribute("data-desktop-solid", true);
+    return () => {
+      solidPages -= 1;
+      document.documentElement.toggleAttribute("data-desktop-solid", solidPages > 0);
+    };
+  }, [on]);
+}
+let solidPages = 0;
+
+export type BrowserSignIn = () => Promise<void>;
+
+/** What the desktop app offers for signing in; null until known, and outside it. */
+export function useDesktopSignIn(): BrowserSignIn | null {
+  const [can, setCan] = useState(false);
+  useEffect(() => {
+    let active = true;
+    // Apps from before browser sign-in don't have the command and reject it.
+    void desktopInvoke()?.("can_browser_sign_in").then((yes) => { if (active) setCan(yes === true); }, () => {});
+    return () => { active = false; };
+  }, []);
+  // The app stores the session and reloads this window itself.
+  return can ? async () => { await desktopInvoke()?.("browser_sign_in"); } : null;
 }
 
 /**

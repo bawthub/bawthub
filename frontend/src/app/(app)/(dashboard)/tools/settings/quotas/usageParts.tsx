@@ -106,7 +106,7 @@ export function SheetNote({ children, alert = false }: { children: ReactNode; al
 
 export function DetailDialog({ title, onClose, footer, children }: { title: string; onClose: () => void; footer?: ReactNode; children: ReactNode }) {
   return (
-    <EditorDialog label={title} onClose={onClose} size="form" zClassName="z-[9999]" footer={footer}
+    <EditorDialog label={title} onClose={onClose} size="compact" zClassName="z-[9999]" footer={footer}
       header={<>
         <h2 className="min-w-0 flex-1 break-words text-body font-semibold text-white">{title}</h2>
         <button type="button" onClick={onClose} aria-label="Close"

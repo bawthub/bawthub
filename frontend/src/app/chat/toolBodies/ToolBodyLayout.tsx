@@ -33,12 +33,20 @@ export const wrapOverflowClass = (wrap: boolean) => (wrap ? "overflow-x-hidden" 
 export const wrapWhitespaceClass = (wrap: boolean) =>
   wrap ? "whitespace-pre-wrap [overflow-wrap:anywhere]" : "whitespace-pre";
 
+// A shell command (TASK-3965): from md up it always wraps, whatever the wrap value
+// (TASK-2009). On a phone it follows the card's wrap value like output does, so a
+// long command scrolls sideways in its pane instead of filling the screen.
+export const commandOverflowClass = (wrap: boolean) =>
+  wrap ? wrapOverflowClass(true) : "overflow-x-auto overscroll-x-contain md:overflow-x-hidden";
+export const commandWhitespaceClass = (wrap: boolean) =>
+  wrap ? wrapWhitespaceClass(true) : "whitespace-pre md:whitespace-pre-wrap md:[overflow-wrap:anywhere]";
+
 const PRE_WRAP = `${wrapOverflowClass(true)} ${wrapWhitespaceClass(true)}`;
 const PRE_NOWRAP = `${wrapOverflowClass(false)} ${wrapWhitespaceClass(false)}`;
 
 /** A `<pre>` whose wrap/scroll behavior follows the card's WrapContext. Centralizes
  *  the wrap class so individual bodies only specify their padding/typography.
- *  Pass an explicit `wrap` to override the context — e.g. the Bash command line,
+ *  Pass an explicit `wrap` to override the context — e.g. an error sentence,
  *  which always wraps regardless of the card's output toggle. */
 export function WrapPre({
   className = "",

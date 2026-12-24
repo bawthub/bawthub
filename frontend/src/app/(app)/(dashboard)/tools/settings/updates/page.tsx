@@ -16,8 +16,8 @@ import {
 /**
  * Settings › Updates (TASK-2532): the installed release, the newest one on
  * this install's channel, its notes, the packaged skills, and the command to
- * update. The server checks the release feed; this page never polls, and
- * refreshes on app resync.
+ * update. The server checks the release feed at most once a day; opening this
+ * page never does, and it refreshes on app resync.
  *
  * TASK-2924: where the installer set up its host update runner, the owner can
  * start the update here; the runner runs the installer on the host and its
@@ -293,18 +293,50 @@ function UpgradeCard({ view, busy, onUpgrade }: { view: UpdatesView; busy: boole
   );
 }
 
+/** TASK-3945: the daily check's off switch. The whole row is the control. */
+function AutoCheckRow({ on, canManage, busy, onChange }: { on: boolean; canManage: boolean; busy: boolean; onChange: (on: boolean) => void }) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={on}
+      aria-describedby="auto-check-help"
+      aria-label="Check for updates automatically"
+      disabled={!canManage || busy}
+      onClick={() => onChange(!on)}
+      className="group mt-3 flex min-h-11 w-full items-center justify-between gap-4 border-t border-white/10 pt-3 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-300 disabled:cursor-default"
+    >
+      <span className="min-w-0">
+        <span className="block text-body text-white/85">Check for updates automatically</span>
+        <span id="auto-check-help" className="mt-0.5 block text-caption text-white/55">
+          {on
+            ? "Asks GitHub once a day for a new version. If there is one, you get a notice in the bell."
+            : "Off. BawtHub asks GitHub only when you press Check now or start an update."}
+          {canManage ? "" : " Only the owner can change this."}
+        </span>
+      </span>
+      <span className={clsx("flex shrink-0 items-center gap-2.5 text-caption text-white/70 group-enabled:group-hover:text-white", !canManage && "opacity-50")}>
+        <span>{on ? "On" : "Off"}</span>
+        <span aria-hidden className={clsx("flex h-[22px] w-[38px] items-center rounded-full p-[3px] transition-colors", on ? "bg-cyan-600" : "bg-slate-500")}>
+          <span className={clsx("h-4 w-4 rounded-full bg-white transition-transform", on && "translate-x-4")} />
+        </span>
+      </span>
+    </button>
+  );
+}
+
 export default function UpdatesPage() {
   const client = useQueryClient();
   const query = useQuery({ queryKey: KEY, queryFn: () => requestApi<UpdatesView>(UPDATES_API) });
   const view = query.data;
-  const [busy, setBusy] = useState<"check" | "channel" | "upgrade" | "rename" | null>(null);
+  const [busy, setBusy] = useState<"check" | "channel" | "auto" | "upgrade" | "rename" | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const error = actionError ?? (query.error ? errorText(query.error) : null);
 
   // The server's scheduled check marks release_updates when its result moves.
   useLiveRefresh(() => { void query.refetch(); }, { stateTopics: ["release_updates"] });
 
-  const act = async (kind: "check" | "channel" | "upgrade" | "rename", init: RequestInit, path: string) => {
+  const act = async (kind: "check" | "channel" | "auto" | "upgrade" | "rename", init: RequestInit, path: string) => {
     setBusy(kind);
     setActionError(null);
     try {
@@ -318,6 +350,8 @@ export default function UpdatesPage() {
   const checkNow = () => act("check", { method: "POST" }, `${UPDATES_API}/check`);
   const setChannel = (channel: UpdateChannel) =>
     act("channel", { method: "PUT", body: JSON.stringify({ channel }) }, `${UPDATES_API}/channel`);
+  const setAutoCheck = (enabled: boolean) =>
+    act("auto", { method: "PUT", body: JSON.stringify({ enabled }) }, `${UPDATES_API}/auto-check`);
   const upgrade = (version: string) =>
     act("upgrade", { method: "POST", body: JSON.stringify({ version }) }, `${UPDATES_API}/upgrade`);
   const rename = (label: string) =>
@@ -362,7 +396,7 @@ export default function UpdatesPage() {
               <dt className="text-white/50">Latest</dt>
               <dd className="text-white/85">{latest?.version ?? "—"}</dd>
               <dt className="text-white/50">Checked</dt>
-              <dd className="text-white/85">{new Date(view.checkedAt).toLocaleString()}</dd>
+              <dd className="text-white/85">{view.checkedAt ? new Date(view.checkedAt).toLocaleString() : "Never"}</dd>
             </dl>
             <div className="mt-3 flex flex-wrap items-center gap-2 text-caption">
               <span className="text-white/50">Channel</span>
@@ -388,6 +422,7 @@ export default function UpdatesPage() {
               {view.channel === "preview" ? "Previews arrive first and may change before they're stable." : "Stable releases only."}
               {view.canManage ? "" : " Only the owner can change this."}
             </p>
+            <AutoCheckRow on={view.autoCheck} canManage={view.canManage} busy={busy !== null} onChange={(on) => { void setAutoCheck(on); }} />
           </Card>
 
           <UpgradeCard view={view} busy={busy !== null} onUpgrade={(v) => { void upgrade(v); }} />

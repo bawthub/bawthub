@@ -6,7 +6,7 @@
  */
 
 import React from "react";
-import type { ToolResultBodyProps } from "./registry";
+import type { ToolResultBodyProps } from "./bodyProps";
 import { BotSlug, ParsedResultBody, TaskIdentity, When } from "./ResultBodyParts";
 import { LINE, MUTED, StatusPill } from "./ControlBodies";
 import { deliveryTone } from "./controlResults";

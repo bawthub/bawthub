@@ -18,6 +18,7 @@
  */
 import { useRef } from "react";
 import { useNavigate } from "react-router-dom";
+import { useBesideBotStrip } from "@/app/(app)/botStrip";
 import { useVoiceCallControls } from "../voiceCallControls";
 import { useBotBySlug } from "@/lib/useBots";
 import { getPalette } from "@/lib/botColorUtils";
@@ -89,6 +90,7 @@ function PillBody({ bot, variant }: { bot: string; variant: "pill" | "row" }) {
   const pending = light === "review" ? pendingSubmit : null;
   const stateRef = useRef<HTMLSpanElement>(null);
   useReviewCountdown(stateRef, pending);
+  useBesideBotStrip("menu", variant === "row");
   return (
     <div
       ref={ref}

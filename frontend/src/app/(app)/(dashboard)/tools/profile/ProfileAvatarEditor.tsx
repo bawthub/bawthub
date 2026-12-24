@@ -1,13 +1,10 @@
-import { useEffect, useId, useState } from "react";
+import { useId, useState } from "react";
 import { Pencil, X } from "lucide-react";
 import { PopupShell } from "@/lib/ui/PopupShell";
-import dynamic from "@/lib/lazyImport";
+import { EmojiPicker } from "@/lib/ui/EmojiPicker";
 import { BotAvatar } from "@/app/chat/BotAvatar";
 import { getPalette } from "@/lib/botColorUtils";
 import { useIdentityColorMap } from "@/lib/useIdentityColors";
-
-// From Bot Edit: keep the large avatar and lazy-load the emoji set on demand.
-const EmojiPicker = dynamic(() => import("@emoji-mart/react"), { ssr: false });
 
 export function ProfileAvatarEditor({ entityType, avatar, avatarRender, color, onChange }: {
   entityType: "bot" | "user";
@@ -20,23 +17,12 @@ export function ProfileAvatarEditor({ entityType, avatar, avatarRender, color, o
   const colors = useIdentityColorMap();
   const palette = getPalette(colors, color);
   const [open, setOpen] = useState(false);
-  const [data, setData] = useState<unknown>(null);
-  const [failed, setFailed] = useState(false);
-  useEffect(() => {
-    if (!open || data) return;
-    let cancelled = false;
-    void import("@emoji-mart/data/sets/14/twitter.json").then(
-      (module) => { if (!cancelled) setData(module.default); },
-      () => { if (!cancelled) setFailed(true); },
-    );
-    return () => { cancelled = true; };
-  }, [open, data]);
 
   return (
     <div className="min-w-0 space-y-2">
       <button
         type="button"
-        onClick={() => { setFailed(false); setOpen(true); }}
+        onClick={() => setOpen(true)}
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-controls={open ? id : undefined}
@@ -61,18 +47,9 @@ export function ProfileAvatarEditor({ entityType, avatar, avatarRender, color, o
               <X className="h-5 w-5" aria-hidden />
             </button>
           </div>
-          <div id={id} className="min-h-0 min-w-0 flex-1 space-y-2 overflow-y-auto p-2">
-            {data ? (
-              <div className="max-w-full overflow-x-auto">
-                <EmojiPicker
-                  data={data} theme="dark" set="twitter" previewPosition="none" skinTonePosition="none" dynamicWidth
-                  onEmojiSelect={(emoji: { native: string }) => { onChange(emoji.native); setOpen(false); }}
-                />
-              </div>
-            ) : failed ? (
-              <p role="alert" className="px-2 py-1 text-caption text-red-200">Couldn&apos;t load the emoji set. Close and reopen to retry.</p>
-            ) : <p role="status" className="px-2 py-1 text-caption text-white/65">Loading emoji set…</p>}
-            <label className="block text-body text-white/75">
+          <div id={id} className="flex min-h-0 w-[36rem] min-w-full max-w-full flex-col overflow-y-auto">
+            <EmojiPicker className="h-[36rem] min-h-60 shrink" onPick={(emoji) => { onChange(emoji); setOpen(false); }} />
+            <label className="block shrink-0 p-3 text-body text-white/75">
               Avatar text or image URL
               <input value={avatar} onChange={(event) => onChange(event.target.value)} className="selection-focus-yellow mt-1 min-h-11 w-full rounded-lg border border-white/10 bg-white/5 px-3 text-white" />
             </label>

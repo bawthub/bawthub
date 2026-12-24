@@ -12,13 +12,16 @@
  */
 import { useEffect, useRef, type Dispatch, type RefObject, type SetStateAction } from "react";
 import { getChatDraft } from "../useChatUiStore";
+import { giveBackSideSend, refuseNewChat } from "./sideSend";
+import { laneKey, useSideChats, type ChatLane } from "../sideChat/sideChatStore";
+import { notify } from "../../notifications/notify";
 import { emojiizeText } from "@/lib/chatUtils";
 import { useChatStore, type MessageAttachment } from "../useChatStore";
 import { makeMessageId } from "../makeMessageId";
 import { queueActiveTurnMessage } from "./queueActiveTurnMessage";
 import {
-  AppStillDownError, HeldSenderChangedError, chatPostFailedBeforeAppReached, failedBeforeAppReached, HELD_SEND_NOTICE, holdSend,
-  registerHeldSender, UNCERTAIN_SEND_NOTICE, uploadsFailedBeforeAppReached, type HeldSend,
+  AppStillDownError, HeldSenderChangedError, chatPostFailedBeforeAppReached, failedBeforeAppReached, holdSend,
+  uploadsFailedBeforeAppReached, type HeldSend,
 } from "./appDownHold";
 import { chatUploadImage, PRIVATE_TARGET, PrivateTargetError } from "@/lib/uploads";
 import { BOTS_QUERY_KEY, fetchBots, type BotRecord } from "@/lib/useBots";
@@ -26,12 +29,11 @@ import { useQuery } from "@tanstack/react-query";
 import { PRIVATE_UNSENT_NOTICE, buildInlineParts, heldImagesInline, inlineChips, inlineRefusalNotice, withdrawUnsentSend, sendsInlineAttachments, type InlinePart } from "./privateAttachments";
 import { useOptimisticReply } from "./optimisticReply";
 import { restoreRefusedSteer, settleRefusedSteer } from "./gateNotice";
-import { registerSendAnyway } from "./sendAnyway";
+import { showHeldSend, upsertSendNotice, useResendRegistrations } from "./useResendRegistrations";
 import { SteerRequestError, type SteerPriority } from "./steerRequest";
 import { SelectedSessionUnavailableError } from "./streamFailure";
 import { refusalFromError } from "@/lib/systemGate";
 import type { ChatStreamContextValue } from "./ChatStreamContext";
-import type { ResumeController } from "./useResumeController";
 import { attachmentsBeforeUpload, uploadAttachmentsForSend, uploadResultToAttachment, type ImageAttachment, type useImageAttachments } from "../useImageAttachments";
 import type { SteerCaps } from "./steerCaps";
 import { resolvedAuthorOr, type MessageAuthor } from "../messageAuthor";
@@ -67,6 +69,10 @@ export interface UseSendMessageArgs {
    * set, the turn carries session_id so llm-bawt persists to and assembles
    * context from that thread. */
   sessionId?: string | null;
+  /** TASK-3888: "side" sends only to the open side chat named by `sessionId`,
+   * from the side's own draft. A side send that can't go out comes back to
+   * that draft; it is never held, queued, steered or sent to Main. */
+  lane?: ChatLane;
   /** Leave the initiating pane's archived-thread binding before a /new send. */
   onNewConversation?: () => void;
   isAgentBot: boolean;
@@ -93,9 +99,6 @@ export interface UseSendMessageArgs {
   botAuthor?: MessageAuthor | null;
   imageAttach: ReturnType<typeof useImageAttachments>;
   chatStream: ChatStreamContextValue;
-  /** Chat-only: single-turn resume polling. Omit in standalone hosts
-   * (e.g. the avatar page) that don't run the resume controller. */
-  resumeController?: ResumeController;
   setInputValue: (value: string) => void;
   setIsLoading: Dispatch<SetStateAction<boolean>>;
   /** Chat-only: scroll-follow glue. Omit in hosts without a message list. */
@@ -106,27 +109,11 @@ export interface UseSendMessageArgs {
 
 /** A send-time notice answers no prompt, so it can't end a live turn's bubble
  * or hide its steers (TASK-1982). */
-function upsertSendNotice(botId: string, id: string, content: string): void {
-  useChatStore.getState().upsertMessage(botId, {
-    id, role: "assistant", content, localNotice: true, timestamp: new Date().toISOString(),
-  });
-}
-
-/** TASK-3316: a held message's bubble and its waiting notice. */
-function showHeldSend(entry: HeldSend): void {
-  useChatStore.getState().upsertMessage(entry.botId, {
-    id: entry.messageId, role: "user", content: emojiizeText(entry.text.trim()),
-    author: resolvedAuthorOr("user", entry.userId, null), timestamp: entry.timestamp, uploading: undefined,
-    imageDataUrls: entry.images.length ? entry.images.map((image) => image.dataUrl) : undefined,
-    attachments: entry.attachments.length ? entry.attachments : undefined,
-  });
-  upsertSendNotice(entry.botId, `held-${entry.messageId}`, `⏳ ${HELD_SEND_NOTICE}`);
-}
-
 export function useSendMessage({
   selectedBot,
   selectedUser,
   sessionId,
+  lane = "main",
   onNewConversation,
   isAgentBot,
   steerTurnId = null,
@@ -139,12 +126,13 @@ export function useSendMessage({
   botAuthor = null,
   imageAttach,
   chatStream,
-  resumeController,
   setInputValue,
   setIsLoading,
   unlockAndFollow,
   textareaRef,
 }: UseSendMessageArgs) {
+  const side = lane === "side";
+  const draftKey = laneKey(selectedBot, lane);
   const targetBot = useQuery<BotRecord[]>({ queryKey: BOTS_QUERY_KEY, queryFn: fetchBots, enabled: false }).data?.find((b) => b.slug === selectedBot) ?? null; // cache only; unknown → inline
   const privateTarget = sendsInlineAttachments(targetBot);
   const pendingNewWatchers = useRef(new Set<() => void>());
@@ -167,9 +155,17 @@ export function useSendMessage({
     overrideText?: string | null,
     options: SendMessageOptions = {},
   ) => {
-    const newChat = isBareNewConversationCommand(overrideText ?? getChatDraft(selectedBot));
+    const typed = overrideText ?? getChatDraft(draftKey);
+    // TASK-3888: /new starts Main over, so it is refused on Side and while the
+    // side is still replying. The draft stays where it was typed.
+    if (isNewConversationCommand(emojiizeText(typed.trim())) && refuseNewChat(selectedBot, side)) return;
+    if (side && !sessionId) {
+      notify.warning("This side chat has ended. Your message is still in the box.", { source: "chat", dedupeKey: `side-ended:${selectedBot}` });
+      return;
+    }
+    const newChat = isBareNewConversationCommand(typed);
     if (typeof overrideText === "string" && !newChat) return sendNow(overrideText, options);
-    const release = acquireComposerSubmit(selectedBot);
+    const release = acquireComposerSubmit(draftKey);
     if (!release) return;
     const reset = newChat
       ? watchNewConversationSubmit({ botId: selectedBot, userId: selectedUser, release })
@@ -247,7 +243,7 @@ export function useSendMessage({
       }
     }
     const usingOverride = typeof overrideText === "string";
-    const rawText = usingOverride ? overrideText : getChatDraft(selectedBot);
+    const rawText = usingOverride ? overrideText : getChatDraft(draftKey);
     // Override path (e.g. slash-command from menu) never sends composer images and
     // never clears the input. A retry may carry already-uploaded attachments instead.
     const willAttachImages = !usingOverride && imageAttach.hasImages;
@@ -278,11 +274,11 @@ export function useSendMessage({
     // anything typed since so neither is lost.
     const restoreDraft = (text: string) => {
       if (!text.trim()) return;
-      const current = getChatDraft(selectedBot);
+      const current = getChatDraft(draftKey);
       setInputValue(current.trim() ? `${text}\n\n${current}` : text);
     };
     if (
-      !held && !hasAttachments && !startsNewConversation
+      !side && !held && !hasAttachments && !startsNewConversation
       && routeTypedTextToCall(selectedBot, normalizedInput, { sessionId, restore: restoreDraft })
     ) {
       if (!usingOverride) setInputValue("");
@@ -292,7 +288,7 @@ export function useSendMessage({
     // TASK-3251: a short reply naming an option of the bot's open question
     // ("yes", "two") answers the form, so a question heard aloud can be
     // answered by voice. Anything else is sent as an ordinary message.
-    if (!held && !hasAttachments && !startsNewConversation && await answerOpenQuestion(normalizedInput)) {
+    if (!side && !held && !hasAttachments && !startsNewConversation && await answerOpenQuestion(normalizedInput)) {
       if (!usingOverride) setInputValue("");
       return;
     }
@@ -332,13 +328,10 @@ export function useSendMessage({
       await holdSend(entry);
     };
 
-    // For non-agent bots, clear any active resume state so the old turn's
-    // SSE events don't interfere with the new stream (prevents double results).
-    // For agent bots, keep pending turns alive — they resolve independently.
+    // A plain bot's new send takes over the live marker from an older turn.
+    // Agent turns keep theirs; they resolve independently.
     if (!isAgentBot) {
-      resumeController?.setResumeTurnId(null);
       useChatStore.getState().setLastStreamUserMsgId(selectedBot, null);
-      resumeController?.stop();
     }
 
     if (!usingOverride) {
@@ -419,7 +412,7 @@ export function useSendMessage({
           const errors = failed.map((img) => ({ error: img.uploadError ?? "" }));
           console.error("[ChatUI] all image uploads failed:", errors);
           const onlyImages = taken.every((img) => img.kind === "image" && img.dataUrl);
-          if (onlyImages && uploadsFailedBeforeAppReached(errors)) { setIsLoading(false); return "held"; }
+          if (!side && onlyImages && uploadsFailedBeforeAppReached(errors)) { setIsLoading(false); return "held"; }
           return giveBack(failed);
         }
         if (failed.length > 0) {
@@ -438,6 +431,8 @@ export function useSendMessage({
       }
     };
 
+    // TASK-3888: mark the message before it paints, so it never shows as Main's.
+    if (side) useSideChats.getState().recordLane(null, [localUserMessageId]);
     // TASK-2067: paint before any upload or active-turn lookup, on every path.
     useChatStore.getState().upsertMessage(selectedBot, optimisticMessage);
     // Agent sends also show a visual reply placeholder until the lookup settles,
@@ -561,6 +556,12 @@ export function useSendMessage({
     // would abort this one's stream.
     let streamEnded: () => void = () => {};
     const ended = new Promise<void>((resolve) => { streamEnded = resolve; });
+    const giveBackSide = (error: unknown) => side && giveBackSideSend(selectedBot, sendSessionId, error, () => {
+      chatStream.clearStream(selectedBot, localUserMessageId);
+      withdrawUnsentSend(selectedBot, localUserMessageId, !isAgentBot);
+      restoreDraft(rawText);
+      if (taken.length) void imageAttach.addFiles(taken.map((img) => img.file));
+    });
     const started = chatStream.startStream({
       botId: selectedBot,
       userId: selectedUser,
@@ -580,11 +581,14 @@ export function useSendMessage({
       ttsMode,
       isAgentBot,
       sessionId: resolveSessionIdForSend(normalizedInput, sendSessionId),
+      ...(side ? { lane } : {}),
       ...(sendPastFreeze ? { sendPastFreeze } : {}),
       ...(afterTurn ? { afterTurn } : {}),
       onDelivery: reset?.onDelivery,
       onStreamEnd: (outcome) => { streamEnded(); reset?.onDelivery?.(outcome); },
+      onRefused: giveBackSide,
     }).catch(async (error: unknown) => {
+      if (giveBackSide(error)) return;
       // TASK-3316: nothing reached the app (or the server drops a duplicate
       // of this id): hold it instead of showing the failure.
       if (!reset && !startsNewConversation && chatPostFailedBeforeAppReached(error)) {
@@ -625,36 +629,7 @@ export function useSendMessage({
     }
   };
 
-  // TASK-2853: Send anyway on a freeze refusal (bubble or toast) resends through this composer.
-  const handleSendRef = useRef(handleSend);
-  useEffect(() => { handleSendRef.current = handleSend; });
-  useEffect(() => {
-    if (!selectedBot) return undefined;
-    // TASK-3484: the third sender is Retry on a failed bubble, an ordinary send.
-    return registerSendAnyway(selectedBot, (text) => handleSendRef.current(text, { sendPastFreeze: true }), (text) => handleSendRef.current(text));
-  }, [selectedBot]);
-
-  // TASK-3316: this chat sends its bot's held messages, including ones held
-  // before a reload.
-  useEffect(() => {
-    if (!selectedBot || !selectedUser) return undefined;
-    return registerHeldSender(selectedBot, {
-      userId: selectedUser,
-      resend: async (entry) => {
-        useChatStore.getState().removeMessage(entry.botId, `held-${entry.messageId}`);
-        try {
-          await handleSendRef.current(entry.text, { held: entry });
-        } catch (error) {
-          if (error instanceof AppStillDownError || error instanceof HeldSenderChangedError) showHeldSend(entry);
-          throw error;
-        }
-      },
-      showHeld: showHeldSend,
-      clearHeld: (entry) => useChatStore.getState().removeMessage(entry.botId, `held-${entry.messageId}`),
-      showUncertain: (entry) => upsertSendNotice(entry.botId, `held-${entry.messageId}`,
-        `⚠️ ${UNCERTAIN_SEND_NOTICE}\n\n${entry.text}`),
-    });
-  }, [selectedBot, selectedUser]);
+  useResendRegistrations(selectedBot, selectedUser, side, handleSend);
 
   return handleSend;
 }

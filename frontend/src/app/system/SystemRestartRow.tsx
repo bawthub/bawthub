@@ -6,7 +6,7 @@ import { useOpsRequester } from "./useOpsRequester";
 /**
  * TASK-3250: a server restart in progress, as its own amber row in the system
  * banner (beside the freeze row), so anyone glancing at the chat sees it. It
- * replaces the restart's ops-strip item and clears into the "Server back up"
+ * replaces the restart's ops-strip item and clears into the "back up"
  * toast. Several restarts share a line when the strip is wide enough. Who and
  * which card follow the service (on a second line on phones), and the clock
  * counts from the restart's actual start.
@@ -25,7 +25,7 @@ export const SystemRestartRows = forwardRef<HTMLDivElement, { rows: readonly Res
           >
             <span className="flex min-w-0 basis-full items-center gap-2 text-body text-[#fffbeb] @min-[600px]:basis-auto">
               <RotateCw className="h-4 w-4 shrink-0 animate-spin text-[#ffd574] motion-reduce:animate-none" aria-hidden />
-              <span className="min-w-0 [overflow-wrap:anywhere]"><strong className="font-medium">Server restarting:</strong> <span className="font-mono text-label">{row.target}</span></span>
+              <span className="min-w-0 [overflow-wrap:anywhere]"><strong className="font-medium">Restarting</strong> {row.target}</span>
             </span>
             <span data-restart-who className="flex min-w-0 items-center gap-2.5 pl-6 @min-[600px]:border-l @min-[600px]:border-[#95734a] @min-[600px]:pl-3">
               {requester(row.requester)}

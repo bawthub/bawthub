@@ -1,9 +1,9 @@
 /** Composer Stop press guard (TASK-2681).
  *
- * On a phone, an idle chat's "New chat" button and a busy chat's Stop share the
- * same slot at the right of the composer row. Opening a busy chat swaps Stop
- * in under the finger, so a tap aimed at whatever was there a moment ago (or
- * at the previous chat's control) lands on Stop and holds the bot's queue.
+ * Stop appears in the middle of the composer row only while a bot is busy.
+ * Opening a busy chat puts Stop in under the finger, so a tap aimed at
+ * whatever was there a moment ago (or at the previous chat's control) lands
+ * on Stop and holds the bot's queue.
  * The same happens when the app wakes already on a busy chat, or the row
  * relayouts on an unfold or rotation. A Stop press only counts once the
  * button has sat still on screen long enough to be seen; earlier presses are

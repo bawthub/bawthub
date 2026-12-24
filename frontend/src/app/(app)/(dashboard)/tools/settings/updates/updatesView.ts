@@ -3,7 +3,7 @@
  * server returns from /api/system/updates.
  */
 export type UpdateChannel = "stable" | "preview";
-export type UpdateStatus = "unavailable" | "no_eligible_release" | "installed_unknown" | "update_available" | "up_to_date";
+export type UpdateStatus = "not_checked" | "unavailable" | "no_eligible_release" | "installed_unknown" | "update_available" | "up_to_date";
 
 export type SkillBundle = { revision: string; skills: string[] };
 
@@ -12,7 +12,10 @@ export type UpdatesView = {
   installed: string | null;
   status: UpdateStatus;
   latest: { version: string; channel: UpdateChannel; name: string; notes: string; url: string; publishedAt: string | null } | null;
-  checkedAt: string;
+  /** Null when GitHub was never asked. */
+  checkedAt: string | null;
+  /** The server asks GitHub once a day by itself. */
+  autoCheck: boolean;
   feedError: string | null;
   canManage: boolean;
   skills: { app: SkillBundle | null; bridges: { slot: string; backend: string; status: string; bundle: SkillBundle | null }[] } | null;
@@ -172,6 +175,8 @@ export function updateHeadline(view: Pick<UpdatesView, "status" | "installed" | 
       return { text: "This installation doesn't report its version (a development build or an older release), so it can't be compared.", tone: "warn" };
     case "no_eligible_release":
       return { text: `No signed ${channel} release has been published yet.`, tone: "ok" };
+    case "not_checked":
+      return { text: "Not checked for updates yet.", tone: "ok" };
     default:
       return { text: `Couldn't check for updates. ${view.feedError ?? ""}`.trim(), tone: "warn" };
   }

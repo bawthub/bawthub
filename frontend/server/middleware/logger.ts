@@ -24,7 +24,7 @@ const QUIET_PATHS: RegExp[] = [
   /^\/api\/system\/(health|freeze)$/,
   /^\/api\/notifications$/,
   /^\/api\/tasks\/tasks$/,
-  /^\/api\/chat\/(active-bots|bots|pending-questions|approvals)$/,
+  /^\/api\/chat\/(bots|pending-questions|approvals)$/,
   /^\/api\/bot-colors$/,
   /^\/api\/chat\/turn-logs\//,
   /^\/api\/chat\/proxy\/v1\/(tool-approval-requests|tool-approval-policies|ops\/(jobs|jobs\/live|operations|holds))$/,

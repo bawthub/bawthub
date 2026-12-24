@@ -52,7 +52,10 @@ export function useCompleteToolResult(
   const full = useQuery({
     queryKey: toolResultFullKey(recordId, botId, userId),
     queryFn: ({ signal }) => fetchCompleteToolResult(recordId!, botId, userId, signal),
-    enabled: wanted && !!botId && !!userId,
+    // A failed result is requested once (TASK-3895). Its card falls back to the
+    // generic body, whose own reader would otherwise restart the failed query,
+    // which puts the card back to loading and drops the body: a request loop.
+    enabled: (query) => wanted && !!botId && !!userId && query.state.status !== "error",
     staleTime: Infinity,
     gcTime: 10 * 60_000,
     retry: false,

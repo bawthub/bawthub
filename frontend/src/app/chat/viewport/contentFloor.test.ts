@@ -7,10 +7,12 @@ import { FollowRoomSettlement } from "./followRoomSettlement";
 function fixture(density = "minimal", expanded = false) {
   const state = { natural: 2000, height: 600, peerHeight: 600, peer: false, expanded, density, override: null as boolean | null,
     failed: false, policyPresent: true, status: "pending", width: 900, wrapperGap: 0, wrapperPresent: true, virtualGap: 0, absolute: false,
-    remounted: false, present: true, rowPresent: true, rowTop: 1000, toolKey: "tool:call", container: false, rawPolicy: null as string | null };
+    remounted: false, present: true, rowPresent: true, rowTop: 1000, toolKey: "tool:call", container: false, rawPolicy: null as string | null, toolTop: null as number | null, livePeer: false };
   const row = { get dataset() { return { msgId: "turn", virtualSize: String(1000 + state.virtualGap) }; },
     get style() { return { position: state.absolute ? "absolute" : "relative" }; }, offsetHeight: 1000,
+    get isConnected() { return state.rowPresent; },
     getBoundingClientRect: () => ({ top: state.rowTop - 1000 }) };
+  const liveRow = { dataset: { msgId: "live" }, style: { position: "relative" }, offsetHeight: 1000, isConnected: true };
   const wrapper = { get offsetHeight() { return 1000 + state.wrapperGap; }, firstElementChild: { offsetHeight: 1000 } };
   const tool = {
     get dataset() { return { scrollAnchor: state.toolKey, toolExpanded: String(state.expanded),
@@ -19,11 +21,14 @@ function fixture(density = "minimal", expanded = false) {
     querySelector: () => state.container ? {} : null,
     closest: (selector: string) => selector === '[data-msg-id]' ? row : state.wrapperPresent ? wrapper : null,
     contains: (target: unknown) => target === tool,
-    getBoundingClientRect: () => ({ top: state.rowTop - 900 }),
+    getBoundingClientRect: () => ({ top: state.toolTop ?? state.rowTop - 900 }),
   };
   const replacementTool = Object.create(tool) as typeof tool;
   const peer = Object.create(tool, { dataset: { get: () => ({ ...tool.dataset, scrollAnchor: "tool:peer" }) },
-    offsetHeight: { get: () => state.peerHeight }, querySelector: { value: () => null } }) as typeof tool;
+    offsetHeight: { get: () => state.peerHeight }, querySelector: { value: () => null },
+    // A second card in view, in a live row of its own.
+    closest: { value: (selector: string) => state.livePeer && selector === '[data-msg-id]' ? liveRow : tool.closest(selector) },
+    getBoundingClientRect: { value: () => state.livePeer ? { top: 200 } : tool.getBoundingClientRect() } }) as typeof tool;
   const container = {
     scrollTop: 1000, clientHeight: 800,
     getBoundingClientRect: () => ({ top: 0 }),
@@ -306,3 +311,49 @@ test("animation on keeps the bounded, credit-only room", () => {
   f.state.natural -= 120;
   assert.equal(f.resolve().room, 400);
 });
+
+// TASK-3962: inside one tall live row, what folds above the view comes off
+// scrollTop. It never becomes room under the running card.
+for (const holdAll of [false, true]) {
+  const same = (room: number) => room;
+  const aboveView = () => { const f = fixture(LATE_FOLD_POLICY); f.state.rowTop = 100; f.state.toolTop = -700; f.measure(); return f; };
+
+  test(`a fold above the view leaves no room (hold all: ${holdAll})`, () => {
+    const f = aboveView();
+    f.shrink(500);
+    assert.equal(f.resolve(true, same, holdAll).floor, 0);
+  });
+
+  test(`a fold above the view neither fills nor adds to existing room (hold all: ${holdAll})`, () => {
+    const f = aboveView();
+    f.settleRoom(200);
+    f.shrink(500);
+    f.state.natural += 50;
+    let activity = true;
+    const { room } = f.resolve(true, (left, active) => { activity = active; return left; }, holdAll);
+    assert.equal(room, 150, "only the new output fills it");
+    assert.equal(activity, false, "and the room's settling is not restarted");
+  });
+
+  test(`a saved row's fold above the view is still not room once it is measured (hold all: ${holdAll})`, () => {
+    const f = aboveView();
+    f.state.absolute = true;
+    f.state.height -= 500; f.state.virtualGap = 500;
+    assert.equal(f.resolve(true, same, holdAll).room, 0);
+    f.state.natural -= 500; f.state.virtualGap = 0;
+    assert.equal(f.resolve(true, same, holdAll).room, 0);
+    f.state.natural -= 100;
+    assert.equal(f.resolve(true, same, holdAll).room, holdAll ? 100 : 0, "a later shrink is judged on its own");
+  });
+
+  test(`a card folding in view keeps its room while a saved row above waits to be measured (hold all: ${holdAll})`, () => {
+    const f = aboveView();
+    f.state.absolute = true; f.state.peer = true; f.state.livePeer = true;
+    f.measure();
+    f.state.height -= 500; f.state.virtualGap = 500;
+    f.state.peerHeight -= 100; f.state.natural -= 100;
+    assert.equal(f.resolve(true, same, holdAll).room, 100, "the card's fold is not mistaken for the row's");
+    f.state.natural -= 500; f.state.virtualGap = 0;
+    assert.equal(f.resolve(true, same, holdAll).room, 100, "and the whole 500px still comes off scrollTop");
+  });
+}

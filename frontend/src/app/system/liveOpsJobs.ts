@@ -1,4 +1,5 @@
 import type { OpsJob } from "../(app)/(dashboard)/tools/approvals/_lib/types";
+import { isRestartOperation, restartTarget } from "./restartNames";
 import { releaseState } from "../(app)/(dashboard)/tools/approvals/_lib/releases";
 
 const ACTIVE_STATES = new Set(["queued", "quiescing", "dispatching", "accepted", "running"]);
@@ -21,10 +22,9 @@ export function recentOpsOutcome(jobs: readonly OpsJob[], seen: ReadonlySet<stri
     .sort((a, b) => Date.parse(b.finished_at!) - Date.parse(a.finished_at!))[0] ?? null;
 }
 
-export function operationLabel(slug: string): string {
-  const action = slug.split(".").pop() ?? slug;
-  const restart = /^restart-(.+)$/.exec(action);
-  return restart ? `${restart[1].replaceAll("-", " ")} restart` : action.replaceAll("-", " ");
+export function operationLabel(job: Pick<OpsJob, "operation" | "args">): string {
+  if (isRestartOperation(job.operation)) return `${restartTarget(job).name} restart`;
+  return (job.operation.split(".").pop() ?? job.operation).replaceAll("-", " ");
 }
 
 export function operationPhase(job: OpsJob): string {

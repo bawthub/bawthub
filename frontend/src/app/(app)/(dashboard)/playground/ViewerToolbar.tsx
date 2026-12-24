@@ -93,7 +93,7 @@ export function ViewerToolbar({ artifact, version, zoomed, full, archived, moreO
     if (id === "approve") {
       return reply && (
         <ApproveButton artifact={artifact} bot={reply.bot} variant="tool" style={style}
-          className={`${TOOL_SHAPE} border-emerald-400/40 bg-emerald-800/40 text-emerald-100 hover:bg-emerald-800/70`} />
+          className={`${TOOL_PLAIN} text-white/80`} />
       );
     }
     if (id === "more") {

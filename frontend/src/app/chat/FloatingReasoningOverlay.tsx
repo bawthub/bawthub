@@ -304,7 +304,7 @@ export default function FloatingReasoningOverlay({
     <div
       className="pointer-events-none absolute inset-x-0"
       style={{
-        top: "calc(var(--app-content-top-inset, var(--app-nav-height, 56px)) + 0.5rem + var(--event-row-offset, 0px) + var(--ops-strip-offset, 0px))",
+        top: "calc(var(--app-content-top-inset, var(--app-nav-height, 56px)) + 0.5rem + var(--event-row-offset, 0px) + var(--chat-strip-offset, 0px))",
         paddingLeft: "var(--app-right-panel-width, 0px)",
         paddingRight: "calc(var(--app-right-panel-width, 0px) + var(--app-chat-right-gutter, 0px))",
       }}

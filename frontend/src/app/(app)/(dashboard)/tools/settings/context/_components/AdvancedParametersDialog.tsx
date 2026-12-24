@@ -49,7 +49,7 @@ export default function AdvancedParametersDialog({ title, meta, setting, registr
         <Button variant="primary" size="lg" onClick={() => void submit()} loading={busy}>Save</Button>
       </div>}
     >
-      <div className="w-[min(29rem,calc(100vw-4rem))] space-y-3">
+      <div className="w-[calc(100vw-4rem)] max-w-full space-y-3">
         <p className="text-body text-white/75">
           Changing the minimum message count on the page keeps everything here. Anything you leave out uses its built-in default.
         </p>

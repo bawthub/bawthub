@@ -1,3 +1,4 @@
+import { hidesDescription } from "./useDescriptionRoom";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
@@ -92,6 +93,15 @@ test("the scroll bridge is appended after the document and restores a sane posit
   assert.match(fresh, new RegExp(SCROLL_MESSAGE));
   assert.match(withScrollBridge(html, { x: 12.6, y: 480 }), /var x=13,y=480;/);
   assert.match(withScrollBridge(html, { x: Number.NaN, y: -5 }), /var x=0,y=0;/);
+});
+
+test("the description hides past its own height and returns only at the top (TASK-3916)", () => {
+  assert.equal(hidesDescription(false, 0, 100), false);
+  assert.equal(hidesDescription(false, 108, 100), false, "a page that barely scrolls keeps it");
+  assert.equal(hidesDescription(false, 109, 100), true);
+  // Hiding scrolls the content back by the height it freed; that must not bring it back.
+  assert.equal(hidesDescription(true, 109 - 100, 100), true);
+  assert.equal(hidesDescription(true, 0, 0), false);
 });
 
 test("the media bridge hands embedded uploads to the viewer, on any host (TASK-3164)", () => {

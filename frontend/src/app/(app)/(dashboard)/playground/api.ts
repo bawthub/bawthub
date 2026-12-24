@@ -191,6 +191,9 @@ export function formatWhen(iso: string): string {
 }
 
 export const SCROLL_MESSAGE = "playground:scroll";
+/** Viewer to frame: more room is coming at the top. The frame answers ROOM_READY, then keeps its content still when resized. */
+export const ROOM_MESSAGE = "playground:room";
+export const ROOM_READY = "playground:room-ready";
 export type FrameScroll = { x: number; y: number };
 
 /**
@@ -203,9 +206,14 @@ export function withScrollBridge(html: string, scroll: FrameScroll | null): stri
   const x = scroll && Number.isFinite(scroll.x) ? Math.max(0, Math.round(scroll.x)) : 0;
   const y = scroll && Number.isFinite(scroll.y) ? Math.max(0, Math.round(scroll.y)) : 0;
   const script = `(function(){var x=${x},y=${y};function restore(){if(x||y)window.scrollTo(x,y);}`
-    + `restore();addEventListener("load",restore);var queued=false;addEventListener("scroll",function(){`
-    + `if(queued)return;queued=true;requestAnimationFrame(function(){queued=false;`
-    + `parent.postMessage({type:${JSON.stringify(SCROLL_MESSAGE)},x:window.scrollX,y:window.scrollY},"*");});},{passive:true});})();`;
+    + `function report(){parent.postMessage({type:${JSON.stringify(SCROLL_MESSAGE)},x:window.scrollX,y:window.scrollY},"*");}`
+    + `restore();addEventListener("load",function(){restore();report();});var queued=false,last=window.scrollY,from=null;addEventListener("scroll",function(){`
+    + `last=window.scrollY;if(queued)return;queued=true;requestAnimationFrame(function(){queued=false;report();});},{passive:true});`
+    // `last` is the position before the resize: at the page's end the browser has already moved it.
+    + `addEventListener("message",function(e){if(e.source!==parent||!e.data||e.data.type!==${JSON.stringify(ROOM_MESSAGE)})return;`
+    + `from=window.innerHeight;parent.postMessage({type:${JSON.stringify(ROOM_READY)}},"*");});`
+    + `addEventListener("resize",function(){if(from===null)return;var grew=window.innerHeight-from;from=null;`
+    + `if(grew>0)window.scrollTo({left:window.scrollX,top:last-grew,behavior:"instant"});});})();`;
   return `${html}\n<script>${script}${HASH_LINK_SCRIPT}</script>`;
 }
 

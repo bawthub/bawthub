@@ -9,7 +9,7 @@
 
 import React from "react";
 import { ExternalLink } from "lucide-react";
-import type { ToolResultBodyProps } from "./registry";
+import type { ToolResultBodyProps } from "./bodyProps";
 import { BAD, GOOD, LABEL, PILL, ParsedResultBody, TEXT, WAIT } from "./ResultBodyParts";
 import {
   consoleRows, networkRows, parseBrowser, parseSnapshot, screenshotLabel, snapshotDigest, tabRows,

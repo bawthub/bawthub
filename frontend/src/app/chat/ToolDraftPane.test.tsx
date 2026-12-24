@@ -49,7 +49,8 @@ const draft = (name: string, count: number): ToolActivityCall => ({
   index: 1, iteration: 1, name, status: "pending", result: null, argsSeq: count, arguments: args(name, count),
 });
 
-async function mount(name: string) {
+/** Starts short: a long call opens by itself (TASK-3873), and these cover a card the reader opened. */
+async function mount(name: string, count = 2) {
   const { createRoot } = await import("react-dom/client");
   const { default: ClaudeToolCallCard } = await import("./ClaudeToolCallCard");
   const host = document.createElement("div");
@@ -61,7 +62,7 @@ async function mount(name: string) {
       <ClaudeToolCallCard call={call} defaultExpanded={false} groupViewLevel="minimal" />
     </QueryClientProvider>,
   ));
-  await render(draft(name, 20));
+  await render(draft(name, count));
   const pane = () => host.querySelector<HTMLElement>("[data-tool-draft-pane] > div");
   return {
     host, render, pane,
@@ -81,7 +82,7 @@ for (const name of ["Bash", "Write", "Edit", "mcp__example__inspect"]) {
     try {
       assert.equal(ui.pane() === null, true, "one line until opened");
       await ui.clickHeader();
-      assert.match(ui.pane()!.textContent ?? "", /line 0\n[\s\S]*line 19/);
+      assert.match(ui.pane()!.textContent ?? "", /line 0\n[\s\S]*line 1/);
       assert.equal(ui.pane()!.scrollTop, ui.pane()!.scrollHeight, "opens on the newest line");
       await ui.render(draft(name, 40));
       assert.match(ui.pane()!.textContent ?? "", /line 39/);
@@ -101,6 +102,7 @@ test("scrolling up stops following; returning to the end resumes it", async () =
   const ui = await mount("Write");
   try {
     await ui.clickHeader();
+    await ui.render(draft("Write", 20));
     await ui.frame();
     await ui.scrollTo(60);
     await ui.render(draft("Write", 40));
@@ -124,7 +126,7 @@ test("collapsing while it is written goes back to one line", async () => {
 });
 
 test("Agent: its prompt shows as the small draft until the reader opens it", async () => {
-  const ui = await mount("Agent");
+  const ui = await mount("Agent", 20);
   try {
     const small = () => ui.host.querySelector("[data-tool-draft-preview]") !== null;
     assert.deepEqual([small(), ui.pane() === null], [true, true]);

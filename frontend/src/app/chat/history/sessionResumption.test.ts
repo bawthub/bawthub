@@ -38,12 +38,6 @@ test("only exact user identities inherit or clear accepted-boundary metadata dur
   const history = normalizeHistoryPayload([resumed]).messages[0];
   assert.deepEqual(boundary(deduplicateMessages([{ ...history, sessionResumption: undefined } as Message, history])[0]), normalizedReceipt);
   assert.equal(boundary(deduplicateMessages([live, { ...live, sessionResumption: null } as Message])[0]), null);
-  const fingerprintOnly = deduplicateMessages([
-    { ...live, id: "local-old", timestamp: 100 },
-    { id: "different-prompt", role: "user", content: "Continue", timestamp: 101 },
-  ]);
-  assert.equal(fingerprintOnly.length, 1);
-  assert.equal(boundary(fingerprintOnly[0]), undefined);
 });
 
 test("assistant rows and malformed receipts fail closed without inventing a time or a transition", () => {

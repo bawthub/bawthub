@@ -6,6 +6,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { BOTS_QUERY_KEY, type BotRecord } from "@/lib/useBots";
 import { MessageAuthorHeader } from "./MessageAuthorHeader";
 import type { MessageAuthor } from "./messageAuthor";
+import { SideRowContext } from "./sideChat/sideChatContext";
 
 // TASK-1609: the mobile-only avatar in a message header is hidden from sm up.
 // For an approve_ops holder the gold ring wraps that avatar, so the ring and
@@ -44,6 +45,18 @@ test("an ops approver's header shows exactly one grant mark", () => {
   assert.ok((html.match(/grant-gold-seal/g)?.length ?? 0) <= 1);
   const afterAvatar = html.slice(html.indexOf("Bot A"));
   assert.doesNotMatch(afterAvatar, /grant-gold/);
+});
+
+// The tab itself carries the state globals.css sizes it by (TASK-3888).
+test("only a side chat's header is marked as one", () => {
+  const side = renderToStaticMarkup(
+    <QueryClientProvider client={queryClient}>
+      <SideRowContext.Provider value={true}><MessageAuthorHeader author={author} palette={null} /></SideRowContext.Provider>
+    </QueryClientProvider>,
+  );
+  assert.match(side, /^<div data-side-chat=""/);
+  assert.match(side, /Side chat/);
+  assert.doesNotMatch(render(), /data-side-chat|Side chat/);
 });
 
 test("without the mobile avatar the header shows no grant mark at all", () => {

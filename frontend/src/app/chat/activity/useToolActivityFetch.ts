@@ -11,6 +11,7 @@ import { ingestLlmResponsesFromEvents } from "./llmResponses";
 import { ingestWorkersFromEvents } from "./workerHistory";
 import { useChatStore, type Message } from "../useChatStore";
 import { getCurrentDisplayedThread } from "../threads/currentDisplayedThread";
+import { liveTurnMessages } from "../turns/liveTurns";
 import { chatTrace } from "../chatDebug";
 
 export interface UseToolActivityFetchArgs {
@@ -18,7 +19,6 @@ export interface UseToolActivityFetchArgs {
   selectedUser: string;
   /** Agent bots merge (SSE is the live source); non-agent bots replace. */
   isAgentBotRef: RefObject<boolean>;
-  getPendingTurns: (botId: string) => Map<string, string>;
 }
 
 export interface ToolActivityFetchApi {
@@ -56,7 +56,6 @@ export function useToolActivityFetch({
   selectedBot,
   selectedUser,
   isAgentBotRef,
-  getPendingTurns,
 }: UseToolActivityFetchArgs): ToolActivityFetchApi {
   const [isLoadingActivity, setIsLoadingActivity] = useState(false);
   const [activityError, setActivityError] = useState<string | null>(null);
@@ -143,12 +142,14 @@ export function useToolActivityFetch({
 
     const botState = useChatStore.getState().getBotState(selectedBot);
     const currentMessages = botState.messages;
-    const pendingMessageIds = Array.from(new Set(getPendingTurns(selectedBot).values()));
+    const pendingMessageIds = Array.from(new Set(
+      liveTurnMessages(selectedBot, getCurrentDisplayedThread(selectedBot)).values(),
+    ));
     if (currentMessages.length === 0 && pendingMessageIds.length === 0) return;
 
     chatTrace("[ChatUI] Tool activity catch-up:", reason, "bot:", selectedBot);
     await fetchToolActivity(currentMessages, botState.historyUsesUserFilter, true, pendingMessageIds);
-  }, [fetchToolActivity, getPendingTurns, selectedBot]);
+  }, [fetchToolActivity, selectedBot]);
 
   return { fetchToolActivity, catchUpLiveToolActivity, isLoadingActivity, activityError };
 }

@@ -28,10 +28,25 @@ export function messageTimestampToEpochSeconds(value?: string | number): number 
   return parsed / 1000;
 }
 
+// Built once: `date.toLocaleString(undefined, options)` builds a new formatter
+// on every call, which cost seconds when a chat full of tool cards opened (TASK-3863).
+const CLOCK = { hour: "numeric", minute: "2-digit" } as const;
+const DATE = { month: "short", day: "numeric" } as const;
+const FORMATS = {
+  time: new Intl.DateTimeFormat(undefined, CLOCK),
+  timeSeconds: new Intl.DateTimeFormat(undefined, { ...CLOCK, second: "2-digit" }),
+  timeZoned: new Intl.DateTimeFormat(undefined, { ...CLOCK, timeZoneName: "short" }),
+  dateTime: new Intl.DateTimeFormat(undefined, { ...DATE, ...CLOCK }),
+  dateTimeSeconds: new Intl.DateTimeFormat(undefined, { ...DATE, ...CLOCK, second: "2-digit" }),
+  dateTimeZoned: new Intl.DateTimeFormat(undefined, { ...DATE, ...CLOCK, timeZoneName: "short" }),
+  day: new Intl.DateTimeFormat(undefined, { weekday: "short", ...DATE }),
+  numericDay: new Intl.DateTimeFormat(undefined, { month: "numeric", day: "numeric" }),
+};
+
 export function formatMessageTimestamp(
   value?: string | number,
   options?: { includeSeconds?: boolean; includeMilliseconds?: boolean },
-): { short: string; full: string; withDay: string; compact: string } | null {
+): { short: string; full: string; withDay: string; day: string | null; time: string } | null {
   const seconds = messageTimestampToEpochSeconds(value);
   if (seconds === null) return null;
 
@@ -43,20 +58,11 @@ export function formatMessageTimestamp(
 
   // Short form for inline display — compact enough to never wrap on mobile.
   // Same-day: "10:54 PM", "10:54:31 PM", or "10:54:31.123 PM".
-  let short = date.toLocaleString(
-    undefined,
-    sameDay
-      ? { hour: "numeric", minute: "2-digit", ...(includeSeconds ? { second: "2-digit" } : {}) }
-      : { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", ...(includeSeconds ? { second: "2-digit" } : {}) }
-  );
+  const time = (includeSeconds ? FORMATS.timeSeconds : FORMATS.time).format(date);
+  let short = sameDay ? time : (includeSeconds ? FORMATS.dateTimeSeconds : FORMATS.dateTime).format(date);
 
   // Full form (with :SS.mmm + timezone) lives in the tooltip for debugging message ordering.
-  const base = date.toLocaleString(
-    undefined,
-    sameDay
-      ? { hour: "numeric", minute: "2-digit", timeZoneName: "short" }
-      : { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZoneName: "short" }
-  );
+  const base = (sameDay ? FORMATS.timeZoned : FORMATS.dateTimeZoned).format(date);
   const ss = String(date.getSeconds()).padStart(2, "0");
   const ms = String(date.getMilliseconds()).padStart(3, "0");
   if (includeMilliseconds) {
@@ -65,14 +71,10 @@ export function formatMessageTimestamp(
   const full = base.replace(/(\d{2})\s+(AM|PM)/i, `$1:${ss}.${ms} $2`);
 
   // Day + time for footers with room (TASK-3613): "Sat, Dec 19, 10:15 PM".
-  const day = date.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" });
-  const time = date.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit", ...(includeSeconds ? { second: "2-digit" } : {}) });
-  const withDay = `${day}, ${includeMilliseconds ? time.replace(/(\d{2})\s+(AM|PM)/i, `$1.${ms} $2`) : time}`;
+  const withDay = `${FORMATS.day.format(date)}, ${includeMilliseconds ? time.replace(/(\d{2})\s+(AM|PM)/i, `$1.${ms} $2`) : time}`;
 
-  // Narrow footers (TASK-3613): numeric day + time, "12/19 10:15 PM".
-  const compact = `${date.toLocaleDateString(undefined, { month: "numeric", day: "numeric" })} ${time}`;
-
-  return { short, full, withDay, compact };
+  // Narrow footers (TASK-3614): "10:15 PM", with "12/19" before it on other days.
+  return { short, full, withDay, day: sameDay ? null : FORMATS.numericDay.format(date), time };
 }
 
 /** Compact turn duration — the single formatter for chat footers and the task

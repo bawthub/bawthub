@@ -9,13 +9,11 @@ import { VoiceCallProvider } from "../../VoiceCallContext";
 import { useChatSenders } from "./useChatSenders";
 import type { UseSendMessageArgs } from "./useSendMessage";
 import { useChatHistory, type ChatHistoryApi } from "../history/useChatHistory";
-import type { ResumeController } from "./useResumeController";
 import { useChatStore, type MessageAttachment } from "../useChatStore";
 import { projectInterruptTimeline } from "../interruptTimeline";
 import { assistantFollowUpUserIds } from "../assistantFollowUps";
 import { useSelectedThread } from "../threads/useSelectedThread";
 import { __resetCurrentDisplayedThreadForTests, setCurrentDisplayedThread } from "../threads/currentDisplayedThread";
-import { __resetExternalTurnRegistryForTests } from "../threads/externalTurnRegistry";
 import { dispatchUnifiedEvent } from "../useUnifiedEventStream";
 import { useQueuedSteers } from "../turns/queuedSteers";
 import { getChatDraft, useChatUiStore } from "../useChatUiStore";
@@ -72,10 +70,10 @@ function fakeServer(t: TestContext, runningSession?: string | null) {
   t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input), "http://localhost");
     const method = init?.method ?? "GET";
-    if (method === "GET" && url.pathname === "/api/chat/active-bots") {
-      reads.push(url); return Response.json({ activeBotIds: running ? [bot] : [] });
-    }
     if (method === "GET" && url.pathname === "/api/chat/turn-logs") {
+      if (!url.searchParams.has("bot_id")) {
+        reads.push(url); return Response.json({ turns: running ? [{ ...running, bot_id: bot }] : [] });
+      }
       onLookup();
       reads.push(url);
       assert.ok([bot, sibling].includes(url.searchParams.get("bot_id")!));
@@ -185,7 +183,6 @@ async function mount(panes = [bot], url = archivedUrl) {
     const sessionId = params.bot === selectedBot ? thread : null;
     const stream = useChatStream();
     const streamRef = useRef(stream); streamRef.current = stream;
-    const buffered = useRef([]);
     const sync = useRef({});
     const suppressed = useRef(true);
     const isAgent = useRef(true);
@@ -196,14 +193,13 @@ async function mount(panes = [bot], url = archivedUrl) {
     const sender = useChatSenders({ selectedBot, selectedUser: viewer, sessionId, isAgentBot: rosterAgent,
       steerCapabilities: ["next"], injectUserPrefix: false, ttsMode: false, isTouchDevice: true,
       imageAttach: { hasImages: false, images: [] } as unknown as UseSendMessageArgs["imageAttach"],
-      chatStream: stream, setInputValue: value => useChatUiStore.getState().setDraft(selectedBot, value), setIsLoading: noop });
+      chatStream: stream, setInputValue: value => useChatUiStore.getState().setDraft(selectedBot, value), setIsLoading: noop,
+      side: { sessionId: null, imageAttach: { hasImages: false, images: [] } as unknown as UseSendMessageArgs["imageAttach"], setInputValue: noop } });
     const history = useChatHistory({ selectedBot, selectedUser: viewer, sessionId, anchorMessageId: null,
       anyBotStreamActive: stream.getStreamsForBot(selectedBot).some(s => s.status === "streaming"),
-      getPendingTurns: () => new Map(), bumpPendingTurns: noop, clearPendingTurns: noop,
-      resumeController: { getResumeTurnId: () => null, setResumeTurnId: noop, stopIfPollingForBot: noop } as unknown as ResumeController,
       fetchToolActivity: async () => {}, suppressResumeRef: suppressed, isAgentBotRef: isAgent,
-      chatStreamRef: streamRef, bufferedTurnCompleteRef: buffered, lastBackgroundSyncRef: sync,
-      setPendingActivityByMessageId: noop, setIsStreaming: noop, setIsLoading: noop,
+      chatStreamRef: streamRef, lastBackgroundSyncRef: sync,
+      setPendingActivityByMessageId: noop, setIsLoading: noop,
       scrollContainerRef: { current: null }, unlockAndFollow: noop, followBottom: noop, lockScroll: noop,
       updateScrollGeometry: noop, setScrollSuspended: noop });
     useLayoutEffect(() => { apis.set(selectedBot, { sender, history, stream }); });
@@ -222,7 +218,7 @@ async function mount(panes = [bot], url = archivedUrl) {
 }
 function reset() {
   useChatStore.setState({ bots: {}, activeTurnsByBot: {}, turnCompletions: {}, liveChangedFilesByBot: {}, pendingQuestionsByBot: {}, pendingApprovalsByBot: {} });
-  __resetCurrentDisplayedThreadForTests(); __resetExternalTurnRegistryForTests();
+  __resetCurrentDisplayedThreadForTests();
   useQueuedSteers.setState({ messages: {} });
   useChatUiStore.getState().setDraft(bot, "");
   useChatUiStore.getState().setDraft(sibling, "");
@@ -259,7 +255,7 @@ for (const panes of [[bot, sibling], [sibling, bot]]) for (const remount of [fal
       assert.equal(Object.hasOwn(server.chats[2], "session_id"), false, "sibling must not inherit the URL owner's A");
       await act(async () => server.queued(2)); await flush();
       assert.equal(server.steers.length, 0);
-      assert.ok(server.reads.filter(url => url.pathname === "/api/chat/turn-logs" && url.searchParams.get("limit") === "2").length >= 3);
+      assert.ok(server.reads.filter(url => url.pathname === "/api/chat/turn-logs" && url.searchParams.get("limit") === "10").length >= 3);
       assert.ok(server.reads.filter(url => url.pathname === "/api/chat/history" && url.searchParams.get("botId") === bot).every(url => url.searchParams.get("session_id") === A));
       assert.deepEqual(server.unexpected, []);
     } finally { await ui.dispose(); }

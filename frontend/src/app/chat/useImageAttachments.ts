@@ -112,6 +112,27 @@ function revokePreview(img: ImageAttachment) {
   if (img.previewUrl) URL.revokeObjectURL(img.previewUrl);
 }
 
+/** TASK-3867: ids a spoken message is going out with, by bot. */
+const claimedByCall = new Map<string, ReadonlySet<string>>();
+
+export function claimForCall(botId: string, ids: readonly string[]): void {
+  if (ids.length > 0) claimedByCall.set(botId, new Set(ids));
+  else claimedByCall.delete(botId);
+}
+
+/** What a typed send may take from the box, and what a spoken one already has. */
+export function splitClaimed(images: ImageAttachment[]): { free: ImageAttachment[]; claimed: ImageAttachment[] } {
+  const isClaimed = (img: ImageAttachment) => [...claimedByCall.values()].some((ids) => ids.has(img.id));
+  return { free: images.filter((i) => !isClaimed(i)), claimed: images.filter(isClaimed) };
+}
+
+/** Drop attachments for good: free their previews and cached shares. */
+export function releaseAttachments(sent: readonly ImageAttachment[]): void {
+  sent.forEach(revokePreview);
+  const shareKeys = sent.flatMap((i) => (i.shareKey ? [i.shareKey] : []));
+  if (shareKeys.length > 0) void forgetSharedFiles(shareKeys);
+}
+
 function loadImageElement(url: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const img = new Image();
@@ -193,6 +214,29 @@ function nextId(): string {
   return `img-${Date.now()}-${_nextId++}`;
 }
 
+type UploadOptions = { source?: ChatUploadSource; entityId?: string; targetBot?: string };
+
+/** TASK-3867: a call uploads the box early; a typed send then reuses that upload. */
+const uploadsByFile = new WeakMap<File, Map<string, Promise<ChatUploadResult>>>();
+
+function uploadOnce(img: ImageAttachment, opts?: UploadOptions): Promise<ChatUploadResult> {
+  const target = JSON.stringify([opts?.source, opts?.entityId, opts?.targetBot]);
+  const uploads = uploadsByFile.get(img.file) ?? new Map<string, Promise<ChatUploadResult>>();
+  uploadsByFile.set(img.file, uploads);
+  const earlier = uploads.get(target);
+  if (earlier) return earlier;
+  const upload = (async () => {
+    if (img.kind === "file") return chatUploadFile(img.file, opts);
+    const result = await chatUploadImage(img.dataUrl, img.file.name, opts);
+    // TASK-3693: the sent bubble keeps this local copy until the server thumb decodes.
+    rememberLocalPreview(result.assetId, img.dataUrl);
+    return result;
+  })();
+  uploads.set(target, upload);
+  upload.catch(() => uploads.delete(target));
+  return upload;
+}
+
 /**
  * Upload a send's attachments to llm-bawt MediaStore (via the
  * /api/chat/uploads proxy). `failed` holds the ones that didn't make it, each
@@ -202,13 +246,7 @@ export async function uploadAttachmentsForSend(
   images: readonly ImageAttachment[],
   opts?: { source?: ChatUploadSource; entityId?: string; targetBot?: string },
 ): Promise<{ results: ChatUploadResult[]; failed: ImageAttachment[] }> {
-  const settled = await Promise.allSettled(images.map(async (img) => {
-    if (img.kind === "file") return chatUploadFile(img.file, opts);
-    const result = await chatUploadImage(img.dataUrl, img.file.name, opts);
-    // TASK-3693: the sent bubble keeps this local copy until the server thumb decodes.
-    rememberLocalPreview(result.assetId, img.dataUrl);
-    return result;
-  }));
+  const settled = await Promise.allSettled(images.map((img) => uploadOnce(img, opts)));
   const results: ChatUploadResult[] = [];
   const failed: ImageAttachment[] = [];
   settled.forEach((outcome, i) => {
@@ -346,21 +384,22 @@ export function useImageAttachments(
   }, [setImages]);
 
   /** Drop attachments for good: free their previews and cached shares. */
-  const releaseImages = useCallback((sent: readonly ImageAttachment[]) => {
-    sent.forEach(revokePreview);
-    const shareKeys = sent.flatMap((i) => (i.shareKey ? [i.shareKey] : []));
-    if (shareKeys.length > 0) void forgetSharedFiles(shareKeys);
-  }, []);
+  const releaseImages = useCallback((sent: readonly ImageAttachment[]) => releaseAttachments(sent), []);
 
   /**
    * TASK-3749: empty the composer and hand its attachments to a send. The send
    * leaves the composer in the same paint as its bubble appears, so nothing on
    * screen moves later, when the upload finishes. The taker must end with
-   * `releaseImages` (sent) or `putBack` (not sent).
+   * `releaseImages` (sent) or `putBack` (not sent). Any that a spoken message
+   * is already going out with stay (TASK-3867).
    */
   const takeImages = useCallback((): ImageAttachment[] => {
     let taken: ImageAttachment[] = [];
-    setImages((prev) => { taken = prev; return []; });
+    setImages((prev) => {
+      const { free, claimed } = splitClaimed(prev);
+      taken = free;
+      return claimed;
+    });
     return taken;
   }, [setImages]);
 

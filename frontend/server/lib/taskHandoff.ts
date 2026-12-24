@@ -213,7 +213,7 @@ async function claimNext(botId: string, focusTaskId?: string): Promise<Decision>
 export function handoffMessage(task: { shortId: string; title: string }, assignedBy: string): string {
   return [
     `${task.shortId} "${task.title}" is assigned to you by ${assignedBy}, and it's yours now.`,
-    `Read it with tasks_get_context(task_id="${task.shortId}"), link this turn to it and start.`,
+    "Read the card, link this turn to it and start.",
     "Assignment is the handoff: no separate message is coming.",
   ].join(" ");
 }
@@ -278,14 +278,12 @@ export function parseHold(value: unknown): { ok: true; hold: boolean } | { ok: f
 }
 
 /**
- * Who a handoff delivery reads as. A bot's assignment is that bot's; a person's
- * is theirs (the default user-authored delivery); a board or job with no actor
- * is System, never the owner. Legacy markers (no assigner) keep the old default.
+ * Who a handoff delivery reads as. A bot's assignment is that bot's. Anything
+ * else is System: nobody typed this text, so it never reads as a person's own
+ * message (TASK-3851); it names who assigned the card.
  */
 export function handoffSender(assigner: Actor | null): { authorBotId?: string; systemNotice?: boolean } {
-  if (!assigner) return {};
-  if (assigner.actorType === "bot" && assigner.actorId) return { authorBotId: assigner.actorId };
-  if (assigner.actorType === "user" && assigner.actorId) return {};
+  if (assigner?.actorType === "bot" && assigner.actorId) return { authorBotId: assigner.actorId };
   return { systemNotice: true };
 }
 

@@ -7,8 +7,11 @@ import { bindQueryFocusToResync } from "./app/chat/stream/appResync";
 import { useVersionGate } from "./lib/useVersionGate";
 import RootErrorBoundary from "./app/RootErrorBoundary";
 import { registerShareTargetWorker } from "./app/chat/sharedImages";
+import { installQuietFocus } from "./lib/quietFocus";
 import UserGate from "./app/UserGate";
 import SignInGate from "./app/auth/SignInGate";
+// Code colors; before globals.css, which adjusts them.
+import "highlight.js/styles/github-dark.min.css";
 import "./app/globals.css";
 
 // Silence one specific, benign three.js GLTFLoader warning. Our slimmed VRMs
@@ -68,6 +71,9 @@ window.__bawtStartup?.build(typeof __BUILD_ID__ === "undefined" ? "dev" : __BUIL
 window.addEventListener("vite:preloadError", (event) => {
   window.__bawtStartup?.record(event.payload);
 });
+
+// TASK-3925: no focus ring on a button that was clicked, not tabbed to.
+installQuietFocus(document);
 
 // TASK-2778: receives images from the OS share sheet; caches nothing else.
 registerShareTargetWorker();

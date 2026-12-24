@@ -118,7 +118,7 @@ export async function refreshSavingEntries(fetchImpl: typeof fetch = fetch): Pro
 let element: HTMLAudioElement | null = null;
 let channel: BroadcastChannel | null = null;
 const tabId = Math.random().toString(36).slice(2);
-let callActive = false;
+export let callActive = false;
 
 function patch(p: Partial<PlaybackState>) {
   useResponseAudio.setState(p);

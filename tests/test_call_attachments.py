@@ -1,0 +1,457 @@
+"""TASK-3867: the message box's attachments go with the caller's next words."""
+
+import asyncio
+import json
+from typing import Any
+
+import httpx
+import pytest
+
+import bawthub.handler as handler_mod
+import bawthub.llm.llm_utils as llm_mod
+import bawthub.openai_realtime_api_events as ora
+from bawthub.call_attachments import CallAttachments, with_attachments
+from bawthub.call_windows import CallWindows
+from bawthub.handler import BawtHubHandler
+from bawthub.llm.llm_utils import USER_SILENCE_MARKER, StatelessLLMStream
+
+IMAGE = {"type": "image_url", "image_url": {"url": "data:image/png;base64,AA=="}}
+
+
+def item(key: str, status: Any = "ready", **kw: Any) -> ora.BawtHubAttachment:
+    if status == "ready" and "part" not in kw:
+        kw.setdefault("attachment_id", f"asset-{key}")
+    return ora.BawtHubAttachment(
+        type="bawthub.attachment", key=key, status=status, **kw
+    )
+
+
+def told(handler: BawtHubHandler) -> bool:
+    """Whether the page has been told to empty the box."""
+    waiting = handler.output_queue._queue  # type: ignore[attr-defined]
+    return any(isinstance(e, ora.BawtHubAttachmentsSent) for e in waiting)
+
+
+def _refused(code: int) -> httpx.HTTPStatusError:
+    request = httpx.Request("POST", "http://llm")
+    return httpx.HTTPStatusError(
+        "no", request=request, response=httpx.Response(code, request=request)
+    )
+
+
+@pytest.fixture
+def call(monkeypatch: pytest.MonkeyPatch):
+    """A handler whose LLM records what each message carried."""
+    sent: list[list[str]] = []
+    failures: list[BaseException] = []
+    answer = asyncio.Event()
+    answer.set()
+
+    class FakeLLM:
+        user_message_id = "u1"
+        assistant_message_id = "a1"
+
+        def __init__(self, **_: Any) -> None:
+            self.attachments = None
+            self.request_sent = False
+            self.on_accepted = None
+
+        async def chat_completion(self, _messages: Any):
+            sent.append(self.attachments.ids if self.attachments else [])
+            if failures:
+                failure = failures.pop()
+                self.request_sent = isinstance(failure, httpx.HTTPStatusError)
+                raise failure
+            self.request_sent = True
+            await answer.wait()
+            if self.on_accepted:
+                self.on_accepted()
+            yield "ok "
+
+    handler = BawtHubHandler()
+    handler.test_answer = answer  # type: ignore[attr-defined]
+    monkeypatch.setattr(handler_mod, "StatelessLLMStream", FakeLLM)
+    monkeypatch.setattr(handler_mod, "LLM_CONNECT_RETRY_DELAY_S", 0)
+
+    async def start_up_tts(_i: int, *, feedback: bool = False):
+        return None
+
+    async def finalize():
+        handler.turn_in_flight = False
+
+    asked: list[str] = []
+
+    async def answer_spoken(*_a: Any, text: str, **_k: Any):
+        asked.append(text)
+        return None
+
+    monkeypatch.setattr(handler, "start_up_tts", start_up_tts)
+    monkeypatch.setattr(handler, "_finalize_text_only_turn", finalize)
+    monkeypatch.setattr(handler_mod, "answer_spoken", answer_spoken)
+
+    async def say(words: str) -> list[Any]:
+        handler.chatbot.chat_history = [{"role": "user", "content": words}]
+        await handler._generate_response_task()  # pyright: ignore[reportPrivateUsage]
+        events = []
+        while not handler.output_queue.empty():
+            events.append(handler.output_queue.get_nowait())
+        return [e for e in events if isinstance(e, ora.BawtHubAttachmentsSent)]
+
+    return handler, say, sent, failures, asked
+
+
+@pytest.mark.asyncio
+async def test_goes_once_with_the_next_words(call: Any):
+    handler, say, sent, _, asked = call
+    handler.attachments.update(item("a"))
+    handler.attachments.update(item("b"))
+    [event] = await say("what is this?")
+    assert (event.keys, event.unsent) == (["a", "b"], [])
+    assert (event.user_message_id, event.text) == ("u1", "what is this?")
+    assert await say("and now?") == []
+    assert sent == [["asset-a", "asset-b"], []]
+    # Only the plain message may answer an open question form.
+    assert asked == ["and now?"]
+
+
+@pytest.mark.asyncio
+async def test_waits_for_an_upload_that_finishes(call: Any):
+    handler, say, sent, _, _ = call
+    handler.attachments.update(item("a", "uploading"))
+    turn = asyncio.create_task(say("look"))
+    await asyncio.sleep(0.01)
+    assert sent == []
+    handler.attachments.update(item("a"))
+    await turn
+    assert sent == [["asset-a"]]
+
+
+@pytest.mark.asyncio
+async def test_slow_or_failed_uploads_stay_and_the_words_go(call: Any):
+    handler, say, sent, _, _ = call
+    handler.attachments = CallAttachments(wait_s=0.01)
+    handler.attachments.update(item("slow", "uploading"))
+    handler.attachments.update(item("bad", "failed"))
+    handler.attachments.update(item("ok"))
+    [event] = await say("look")
+    assert (event.keys, event.unsent) == (["ok"], ["slow", "bad"])
+    handler.attachments.update(item("slow"))
+    await say("again")
+    assert sent == [["asset-ok"], ["asset-slow"]]
+
+
+@pytest.mark.asyncio
+async def test_interrupted_while_waiting_takes_nothing(call: Any):
+    handler, say, sent, _, _ = call
+    handler.attachments.update(item("a", "uploading"))
+    turn = asyncio.create_task(say("look"))
+    await asyncio.sleep(0.01)
+    turn.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await turn
+    handler.attachments.update(item("a"))
+    await say("look again")
+    assert sent == [["asset-a"]]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("code,comes_back", [(503, True), (429, True), (500, False)])
+async def test_only_a_definite_refusal_gives_them_back(
+    call: Any, code: int, comes_back: bool
+):
+    handler, say, sent, failures, _ = call
+    handler.attachments.update(item("a"))
+    failures.append(_refused(code))
+    events = await say("look")
+    assert len(events) == (0 if comes_back else 1)  # the box keeps them
+    await say("once more")
+    assert sent[-1] == (["asset-a"] if comes_back else [])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("code", [400, 404, 413, 422])
+async def test_a_rejected_message_keeps_them_in_the_box_but_not_on_the_next(
+    call: Any, code: int
+):
+    handler, say, sent, failures, _ = call
+    handler.attachments.update(item("a"))
+    failures.append(_refused(code))
+    [event] = await say("look")
+    assert (event.keys, event.rejected) == ([], ["a"])
+    assert await say("and now?") == []
+    assert sent == [["asset-a"], []]
+
+
+@pytest.mark.asyncio
+async def test_a_connect_timeout_gives_them_back(call: Any):
+    handler, say, sent, failures, _ = call
+    handler.attachments.update(item("a"))
+    failures.append(httpx.ConnectTimeout("slow"))
+    assert await say("look") == []
+    await say("once more")
+    assert sent[-1] == ["asset-a"]
+
+
+@pytest.mark.asyncio
+async def test_interrupted_before_the_retry_gives_them_back(
+    call: Any, monkeypatch: pytest.MonkeyPatch
+):
+    handler, say, sent, failures, _ = call
+    monkeypatch.setattr(handler_mod, "LLM_CONNECT_RETRY_DELAY_S", 60)
+    handler.attachments.update(item("a"))
+    failures.append(httpx.ConnectError("down"))
+    turn = asyncio.create_task(say("look"))
+    await asyncio.sleep(0.05)
+    assert sent == [["asset-a"]]
+    turn.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await turn
+    # Nothing told the page to empty the box, so a hang-up here loses nothing.
+    assert not told(handler)
+    [event] = await say("once more")
+    assert (event.keys, sent[-1]) == (["a"], ["asset-a"])
+
+
+@pytest.mark.asyncio
+async def test_the_box_empties_only_once_the_message_is_in(call: Any):
+    handler, say, _, _, _ = call
+    handler.test_answer.clear()
+    handler.attachments.update(item("a"))
+    turn = asyncio.create_task(say("look"))
+    await asyncio.sleep(0.01)
+    assert not told(handler)
+    handler.test_answer.set()
+    [event] = await turn
+    assert event.keys == ["a"]
+
+
+@pytest.mark.asyncio
+async def test_a_typed_message_is_told_what_the_spoken_one_has(call: Any):
+    handler, say, _, failures, _ = call
+
+    def claims() -> list[list[str]]:
+        waiting = list(handler.output_queue._queue)
+        return [e.keys for e in waiting if isinstance(e, ora.BawtHubAttachmentsClaimed)]
+
+    handler.test_answer.clear()
+    handler.attachments.update(item("a"))
+    turn = asyncio.create_task(say("look"))
+    await asyncio.sleep(0.01)
+    assert claims() == [["a"]]
+    handler.test_answer.set()
+    await turn
+
+    # A message that never got in frees them again.
+    handler.attachments.update(item("b"))
+    failures.append(httpx.ConnectTimeout("slow"))
+    seen: list[list[str]] = []
+    put = handler.output_queue.put_nowait
+
+    def record(event: Any) -> None:
+        if isinstance(event, ora.BawtHubAttachmentsClaimed):
+            seen.append(event.keys)
+        put(event)
+
+    handler.output_queue.put_nowait = record
+    await say("again")
+    assert seen == [["b"], []]
+
+
+@pytest.mark.asyncio
+async def test_interrupted_after_it_went_out_counts_as_sent(call: Any):
+    handler, say, sent, _, _ = call
+    handler.test_answer.clear()
+    handler.attachments.update(item("a"))
+    turn = asyncio.create_task(say("look"))
+    await asyncio.sleep(0.01)
+    turn.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await turn
+    handler.test_answer.set()
+    [event] = await say("next")
+    assert (event.keys, sent) == (["a"], [["asset-a"], []])
+
+
+@pytest.mark.asyncio
+async def test_removed_from_the_box_while_going_out_stays_removed():
+    held = CallAttachments()
+    held.update(item("a"))
+    held.update(item("b"))
+    taken = await held.take()
+    held.update(item("a", "removed"))
+    held.give_back(taken)
+    assert (await held.take()).ids == ["asset-b"]
+
+
+@pytest.mark.asyncio
+async def test_request_sent_only_once_a_real_connection_carries_it():
+    import socket
+
+    class Client:
+        api_key = "k"
+
+        def __init__(self, port: int) -> None:
+            self.base_url = f"http://127.0.0.1:{port}/v1"
+
+    async def ask(port: int, words: str = "x") -> tuple[Any, asyncio.Task[None]]:
+        llm = StatelessLLMStream(client=Client(port), bot="b", user_id="sam")  # type: ignore[arg-type]
+
+        async def run() -> None:
+            async for _ in llm.chat_completion([{"role": "user", "content": words}]):
+                pass
+
+        return llm, asyncio.create_task(run())
+
+    with socket.socket() as free:
+        free.bind(("127.0.0.1", 0))
+        closed_port = free.getsockname()[1]
+    llm, task = await ask(closed_port)
+    with pytest.raises(httpx.ConnectError):
+        await task
+    assert not llm.request_sent
+
+    # Interrupted while a big attachment is still going out: the other end has
+    # only part of the request, so it can't have taken the message.
+    async def never_reads(_r: asyncio.StreamReader, writer: asyncio.StreamWriter):
+        connected.set()
+        await release.wait()
+        writer.close()
+
+    connected, release = asyncio.Event(), asyncio.Event()
+    stuck = await asyncio.start_server(never_reads, "127.0.0.1", 0, limit=1024)
+    port = stuck.sockets[0].getsockname()[1]
+    llm, task = await ask(port, "x" * 32_000_000)
+    await asyncio.wait_for(connected.wait(), 5)
+    await asyncio.sleep(0.2)
+    assert not task.done()
+    assert not llm.request_sent
+    task.cancel()
+    await asyncio.gather(task, return_exceptions=True)
+    assert not llm.request_sent
+    release.set()
+    stuck.close()
+
+    got = asyncio.Event()
+
+    async def silent(reader: asyncio.StreamReader, writer: asyncio.StreamWriter):
+        head = await reader.readuntil(b"\r\n\r\n")
+        size = next(
+            int(line.split(b":")[1])
+            for line in head.lower().split(b"\r\n")
+            if line.startswith(b"content-length")
+        )
+        await reader.readexactly(size)
+        got.set()
+        await reader.read()
+        writer.close()
+
+    server = await asyncio.start_server(silent, "127.0.0.1", 0)
+    llm, task = await ask(server.sockets[0].getsockname()[1])
+    await asyncio.wait_for(got.wait(), 5)
+    # Received but not answered yet: an interruption now counts as sent.
+    assert llm.request_sent
+    task.cancel()
+    await asyncio.gather(task, return_exceptions=True)
+    server.close()
+
+
+@pytest.mark.asyncio
+async def test_silence_nudge_and_plain_typed_text_leave_the_box_alone(call: Any):
+    handler, say, sent, _, _ = call
+    handler.attachments.update(item("a"))
+    await say(USER_SILENCE_MARKER)
+    handler._leave_attachments = True  # pyright: ignore[reportPrivateUsage]
+    await say("typed")
+    await say("spoken")
+    assert sent == [[], [], ["asset-a"]]
+
+
+@pytest.mark.asyncio
+async def test_interrupting_keeps_the_sent_event(call: Any):
+    handler, _, _, _, _ = call
+    handler.chatbot.chat_history = [{"role": "assistant", "content": "hello"}]
+    event = ora.BawtHubAttachmentsSent(
+        type="bawthub.attachments_sent",
+        keys=["a"],
+        unsent=[],
+        user_message_id="u",
+        text="t",
+    )
+    handler.output_queue.put_nowait(event)
+    handler.output_queue.put_nowait(ora.ResponseAudioDone())
+    await handler.interrupt_bot()
+    left = []
+    while not handler.output_queue.empty():
+        left.append(handler.output_queue.get_nowait())
+    assert event in left
+    assert not any(isinstance(e, ora.ResponseAudioDone) for e in left)
+
+
+@pytest.mark.asyncio
+async def test_request_is_shaped_like_a_typed_send(monkeypatch: pytest.MonkeyPatch):
+    bodies: list[dict[str, Any]] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        bodies.append(json.loads(request.content))
+        return httpx.Response(200, text="data: [DONE]\n\n")
+
+    real = httpx.AsyncClient
+    monkeypatch.setattr(
+        llm_mod.httpx,
+        "AsyncClient",
+        lambda **kw: real(transport=httpx.MockTransport(answer), **kw),
+    )
+
+    class Client:
+        base_url = "http://llm/v1"
+        api_key = "k"
+
+    held = CallAttachments()
+    held.update(item("a"))
+    llm = StatelessLLMStream(client=Client(), bot="helper", user_id="sam")  # type: ignore[arg-type]
+    llm.attachments = await held.take()
+    async for _ in llm.chat_completion([{"role": "user", "content": "look"}]):
+        pass
+    assert bodies[0]["messages"] == [
+        {"role": "user", "content": "look", "attachment_ids": ["asset-a"]}
+    ]
+
+
+@pytest.mark.asyncio
+async def test_private_parts_are_always_marked_not_stored():
+    held = CallAttachments()
+    held.update(item("a", part=IMAGE))
+    message = with_attachments({"role": "user", "content": "look"}, await held.take())
+    assert message == {
+        "role": "user",
+        "content": [{"type": "text", "text": "look"}, {**IMAGE, "no_store": True}],
+    }
+
+
+def test_other_windows_hear_what_was_sent():
+    from types import SimpleNamespace
+
+    windows = CallWindows()
+    told: list[Any] = []
+    windows._tell_others = lambda _call, frame: told.append(frame)  # type: ignore[method-assign]
+    frame = {"type": "attachments", "event": {"keys": ["a"]}}
+    windows._from_holder(SimpleNamespace(dialed=True), "attachments", frame)  # type: ignore[arg-type]
+    assert told == [frame]
+
+
+@pytest.mark.asyncio
+async def test_a_stalled_upload_holds_up_only_one_message():
+    held = CallAttachments(wait_s=0.01)
+    held.update(item("a", "uploading"))
+    assert (await held.take()).unsent == ["a"]
+    held._wait_s = 60  # pyright: ignore[reportPrivateUsage]
+    assert (await asyncio.wait_for(held.take(), 1)).unsent == ["a"]
+    held.update(item("a"))
+    assert (await held.take()).ids == ["asset-a"]
+
+
+def test_removed_items_are_forgotten():
+    held = CallAttachments()
+    held.update(item("a"))
+    held.update(item("a", "removed"))
+    assert not held

@@ -3,12 +3,7 @@ import { APP_RESYNC_EVENT } from "@/app/chat/stream/appResync";
 
 import { useEffect } from "react";
 import { useChatStore } from "../useChatStore";
-import type { ChangedFilesSummary } from "./types";
-
-interface ActiveTurnRecord {
-  id?: string;
-  changed_files?: ChangedFilesSummary | null;
-}
+import { fetchTurnLogs, type TurnLogRecord } from "../turnLogs";
 
 /** Apply a turn-logs snapshot. The stream is newer than any snapshot
  * (TASK-3179): an entry a live event touched after the request started is
@@ -16,7 +11,7 @@ interface ActiveTurnRecord {
  * arrived is never revived as live. */
 export function applyLiveChangedFilesSnapshot(
   botId: string,
-  activeTurns: ActiveTurnRecord[],
+  activeTurns: TurnLogRecord[],
   requestStartedAt: number,
 ): void {
   const activeTurnIds = new Set(
@@ -49,26 +44,11 @@ export function useLiveChangedFilesHydration(botId: string): void {
       controller = new AbortController();
       const { signal } = controller;
       const requestStartedAt = Date.now() / 1000;
-      void (async () => {
-        try {
-          const params = new URLSearchParams({
-            bot_id: botId,
-            active_only: "true",
-            limit: "20",
-          });
-          const response = await fetch(
-            `/api/chat/turn-logs?${params.toString()}`,
-            { cache: "no-store", signal },
-          );
-          if (!response.ok) return;
-          const payload = (await response.json()) as { turns?: ActiveTurnRecord[] };
-          applyLiveChangedFilesSnapshot(botId, payload.turns ?? [], requestStartedAt);
-        } catch (error) {
-          if (!(error instanceof DOMException && error.name === "AbortError")) {
-            // Best-effort durability path; live events and completion backfill remain.
-          }
-        }
-      })();
+      const params = new URLSearchParams({ bot_id: botId, active_only: "true", limit: "20" });
+      // Best effort: live events and the completion backfill cover a failed read.
+      void fetchTurnLogs(params, signal).then((turns) => {
+        if (turns && !signal.aborted) applyLiveChangedFilesSnapshot(botId, turns, requestStartedAt);
+      });
     };
 
     hydrate();

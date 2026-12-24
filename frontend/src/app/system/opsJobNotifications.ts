@@ -37,7 +37,7 @@ export function recordOpsJobEvents(jobs: readonly OpsJob[], seen: Map<string, Ob
     const requester = job.caller?.bot_id || job.caller?.user_id || job.caller?.actor || "system";
     // TASK-1745: the durable ledger records ops jobs; this poll copy is the
     // fallback, while the banner outcome below is still computed either way.
-    if (!ledgerReady) notify(`${operationLabel(job.operation)} · ${operationPhase(job)} · by ${requester}`, {
+    if (!ledgerReady) notify(`${operationLabel(job)} · ${operationPhase(job)} · by ${requester}`, {
       dedupeKey: `ops-job:${job.id}`,
       replace: true,
       historyOnly: true, // The app-shell banner already owns the live notice.

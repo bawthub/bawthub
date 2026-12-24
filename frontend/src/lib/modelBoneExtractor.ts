@@ -11,6 +11,7 @@ import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { VRMLoaderPlugin, VRMHumanBoneName, VRMExpressionPresetName } from "@pixiv/three-vrm";
 import type { VRM } from "@pixiv/three-vrm";
 import { detectRigType, MIXAMO_TO_VRM_BONE, type RigType } from "./boneMapping";
+import { keepModelFiles } from "@/app/avatar/modelFiles";
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
@@ -157,6 +158,7 @@ export async function extractModelBones(modelPath: string): Promise<ModelBoneDat
 
   if (modelType === "fbx") {
     const loader = new FBXLoader();
+    keepModelFiles(loader);
     const fbx = await loader.loadAsync(modelPath);
     const hierarchy = buildHierarchy(fbx);
     const allBoneNames = [...new Set(hierarchy.map((b) => b.name))];
@@ -167,6 +169,7 @@ export async function extractModelBones(modelPath: string): Promise<ModelBoneDat
 
   // GLB, GLTF, or VRM — all use GLTFLoader
   const loader = new GLTFLoader();
+  keepModelFiles(loader);
   loader.register((parser) => new VRMLoaderPlugin(parser));
 
   const gltf = await loader.loadAsync(modelPath);

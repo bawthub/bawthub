@@ -9,11 +9,13 @@ import { checkSizes, sizeChoices, sizeLabel, trySize, withSize, type SizeCheck, 
 /** Long enough to click past a model without loading it on the server. */
 const SETTLE_MS = 600;
 
-function detail(option: SizeOption, checking: boolean): string {
+function detail(option: SizeOption, checking: boolean, gpuKnown: boolean): string {
+  const memory = option.bytes === null ? null : `about ${Math.round(option.bytes / 1e9)} GB`;
   if (option.fit === "none") return "Couldn't load at this size";
-  if (option.fit === "slow") return "Too big for your GPU";
-  if (option.bytes !== null) return `Uses about ${Math.round(option.bytes / 1e9)} GB`;
-  if (option.fit) return "Fits on your GPU";
+  if (option.fit === "slow") return gpuKnown ? "Too big for your GPU" : "Much slower at this size";
+  if (option.fit === "cpu") return memory ? `No GPU · uses ${memory}` : "Runs without a GPU";
+  if (memory) return `Uses ${memory}`;
+  if (option.fit) return gpuKnown ? "Fits on your GPU" : "Runs at this size";
   return checking ? "Checking…" : "Not checked";
 }
 
@@ -58,24 +60,32 @@ export function OllamaContextPicker({ access, model, maximum, fallback, value, o
   const offered = check?.options ?? (failed ? withSize(untried, Math.min(fallback, maximum)) : untried);
   const options = withSize(offered, value);
   const chosen = options.find((option) => option.tokens === value)?.fit;
+  const gpuKnown = check?.gpuKnown ?? true;
+  const usesGpu = check?.options.some((option) => option.fit === "gpu") ?? false;
+  const withoutGpu = !usesGpu && (check?.options.some((option) => option.fit === "cpu") ?? false);
+  /** The GPU runs a smaller size, but not this one. */
+  const leavesGpu = usesGpu && chosen === "cpu";
   const nothingFits = check?.recommended === null;
   const nothingLoads = nothingFits && check.options.every((option) => option.fit === "none" || option.fit === null);
 
   function status(): string {
     if (saving) return `Setting up the ${value ? sizeLabel(value) : ""} version on your Ollama server…`;
-    if (checking) return "Checking what fits on your GPU. Bots using this Ollama server may pause for a moment.";
+    if (checking) return "Checking what fits. Bots using this Ollama server may pause for a moment. Without a GPU this can take a couple of minutes.";
     if (nothingLoads) return "This model couldn't load at any size we checked. Check again, or pick another model.";
     if (chosen === "none") return "The model couldn't load at this size, so bots using it would fail. Pick a smaller size.";
+    if (leavesGpu) return "At this size the model runs without your GPU, so replies would be much slower. Pick a smaller size to use the GPU.";
+    if (chosen === "slow" && !gpuKnown) return "The model answered much slower at this size. A smaller size will reply sooner.";
     if (chosen === "slow") return "This doesn't fit on your GPU. Part of it would move to regular memory, so replies would be much slower.";
     if (failed) return `Couldn't check what fits: ${failed.replace(/[.\s]*$/, ".")} You can still pick a size.`;
     if (nothingFits) return "None of the sizes we checked fit on your GPU. You can still pick one, but replies would be much slower.";
+    if (withoutGpu) return "This Ollama server runs the model without a GPU, so replies are slow at any size. A smaller size uses less memory and answers sooner.";
     return "BawtHub sets this up in Ollama for you. The original model stays as it is, and almost no extra disk is used.";
   }
 
   return (
     <div className="mt-5 border-t border-white/[0.08] pt-5">
       <p className="text-caption font-medium uppercase tracking-[0.14em] text-white/35">{heading}</p>
-      <p className="mt-1 text-body text-white/65">How much of a conversation the model can hold at once. Bigger uses more GPU memory.</p>
+      <p className="mt-1 text-body text-white/65">How much of a conversation the model can hold at once. Bigger uses more memory.</p>
       <div role="radiogroup" aria-label="Context size" className="mt-3 grid grid-cols-[repeat(auto-fit,minmax(min(100%,14rem),1fr))] gap-2">
         {options.map((option) => {
           const selected = option.tokens === value;
@@ -85,14 +95,14 @@ export function OllamaContextPicker({ access, model, maximum, fallback, value, o
                 selected ? "border-cyan-300/35 bg-cyan-400/10 ring-1 ring-inset ring-cyan-300/10" : "border-white/10 bg-white/[0.03] hover:bg-white/[0.06]")}>
               <span className="min-w-0 flex-1">
                 <span className="block text-body font-medium text-white/85">{sizeLabel(option.tokens)}{check?.recommended === option.tokens ? <span className="text-caption text-cyan-100"> · Recommended</span> : null}</span>
-                <span className={clsx("block text-caption", option.fit === "none" || option.fit === "slow" ? "text-amber-100" : "text-white/60")}>{detail(option, checking && option.tokens <= 256 * 1024)}</span>
+                <span className={clsx("block text-caption", option.fit === "none" || option.fit === "slow" || (usesGpu && option.fit === "cpu") ? "text-amber-100" : "text-white/60")}>{detail(option, checking && option.tokens <= 256 * 1024, gpuKnown)}</span>
               </span>
               {selected ? <Check className="h-4 w-4 shrink-0 text-cyan-300" /> : null}
             </button>
           );
         })}
       </div>
-      <p role="status" className={clsx("mt-3 flex items-start gap-2 text-body leading-6", !checking && !saving && (failed || nothingFits || chosen === "none" || chosen === "slow") ? "text-amber-100" : "text-white/65")}>
+      <p role="status" className={clsx("mt-3 flex items-start gap-2 text-body leading-6", !checking && !saving && (failed || nothingFits || chosen === "none" || chosen === "slow" || leavesGpu) ? "text-amber-100" : "text-white/65")}>
         {checking || saving ? <Loader2 className="mt-1 h-4 w-4 shrink-0 animate-spin" /> : null}
         <span>{status()}</span>
       </p>

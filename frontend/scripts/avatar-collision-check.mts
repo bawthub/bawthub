@@ -17,7 +17,7 @@
  *              seconds of idle and S of talking, then every gesture once, and report by
  *              what was playing (includes arm clearance, layering and the idle pack; each pack clip
  *              is also held on its own, timed from its start). This is the QC answer.
- *   --retargeted  treat the motion file as the shared humanoid one (implied for creature-humanoid.json or --idles, as the viewer does)
+ *   --retargeted  treat the motion file as the shared humanoid one (implied for creature-humanoid.json, as the viewer does; a creature with its own file and a pack is not)
  *   --fix OUT  idle packs only: swing each upper arm away from whatever it hits, just enough
  *              and eased in and out, and write the corrected pack to OUT (then re-check OUT)
  *   --seed N   --live: seed for the controller's random variation (default fixed; try a few)
@@ -569,7 +569,7 @@ async function runLive(opt: ReturnType<typeof parseArgs>, vrm: VRM, body: BodyMo
   else for (const [src, dst] of PAIRS) if (!exactRest.has(`${src}~${dst}`)) exactRestFor(vrm, body, src, dst, exactRest);
   vrm.humanoid.resetNormalizedPose();
   const origin = vrm.humanoid.getNormalizedBoneNode("hips")?.position.clone();
-  const motion = new CreatureMotion(vrm, file, { retargeted: opt.retargeted || !!opt.idles || path.basename(opt.motion) === "creature-humanoid.json", selector });
+  const motion = new CreatureMotion(vrm, file, { retargeted: opt.retargeted || path.basename(opt.motion) === "creature-humanoid.json", selector });
   let pack: ReturnType<typeof decodeIdles> = null;
   let heldLabel = "", heldStart = 0;
   if (opt.idles && origin) {

@@ -1,6 +1,7 @@
 import { parseTimestamp } from "../history/messageMerge";
 import type { Message } from "../messageTypes";
 import { useChatStore } from "../useChatStore";
+import { findTurnReply } from "./settleTurn";
 
 // TASK-2146: a steer the server could not anchor to a text position stays a
 // top-level row. History stores the turn's reply at its completion time, so a
@@ -59,7 +60,7 @@ export function releaseStopSweptSteer(botId: string, messageId: string): void {
   // that was stamped past this steer.
   const steerIndex = bot.messages.indexOf(steer);
   const mapped = bot.turnToMessageId[turnId];
-  const reply = (mapped ? bot.messages.find(m => m.role === "assistant" && m.replyToMessageId === mapped) : undefined) ??
+  const reply = findTurnReply(bot.messages, { turnId, promptId: mapped }) ??
     bot.messages.slice(steerIndex + 1).find(m => {
       if (m.role !== "assistant" || !m.replyToMessageId) return false;
       const at = seconds(m.timestamp);
@@ -81,7 +82,7 @@ export function reorderCommittedReplyAfterSteer(botId: string, turnId: string): 
   const bot = store.getBotState(botId);
   const triggerId = bot.turnToMessageId[turnId];
   if (!triggerId) return;
-  const reply = bot.messages.find(m => m.role === "assistant" && m.replyToMessageId === triggerId);
+  const reply = findTurnReply(bot.messages, { turnId, promptId: triggerId });
   if (!reply?.id || reply.timestamp == null) return;
   const timestamp = replyTimestampAfterSteers(bot.messages, turnId, reply.timestamp);
   if (timestamp === reply.timestamp) return;

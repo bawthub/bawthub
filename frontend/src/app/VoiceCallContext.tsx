@@ -7,6 +7,7 @@ import { reportSpeechPlaying } from "./nativeShell/speechActivity";
 import { inNativeShell, onShellEvent } from "./nativeShell/nativeShell";
 import { useVoiceCallControls } from "./voiceCallControls";
 import { useOutputArbiter, type OutputArbiterHandle } from "./chat/voice/useOutputArbiter";
+import { setSharedPlaybackStop } from "./chat/voice/stopAllPlayback";
 
 /**
  * The shared streaming-TTS output pipeline (AudioContext + worklet + decoder +
@@ -161,6 +162,12 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
     aiSpeakingRef.current = false;
     setTtsSpeakState(null);
   }, [aiSpeakingRef, cleanupAudioNodeGraph]);
+
+  const { arbiter } = outputArbiter;
+  useEffect(() => setSharedPlaybackStop(() => {
+    arbiter.clear();
+    if (chunkPlaybackActiveRef.current) stopTtsPreview();
+  }), [arbiter, stopTtsPreview]);
 
   const playChunkQueue = useCallback(async (voice: string, backendUrl: string) => {
     if (chunkPlaybackActiveRef.current) return;

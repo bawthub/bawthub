@@ -86,9 +86,6 @@ export default function StandaloneComposer({
     false,
   );
 
-  // Live streaming state for the selected bot — drives the send↔stop button.
-  const activeStreams = chatStream.getStreamsForBot(selectedBot);
-  const isStreaming = activeStreams.some((s) => s.status === "streaming");
   // Real SSE connection status from the shared store (defaults "connected");
   // hardcoding it would make the status dot falsely read "Connection lost".
   const sseStatus = useChatStore((s) => s.sseStatus);
@@ -111,7 +108,7 @@ export default function StandaloneComposer({
     chatStream,
     setInputValue,
     setIsLoading: noop,
-    // resumeController / unlockAndFollow / textareaRef are chat-only; the
+    // unlockAndFollow / textareaRef are chat-only; the
     // hook no-ops them when omitted. textareaRef is passed for desktop
     // post-send refocus.
     textareaRef,
@@ -132,10 +129,8 @@ export default function StandaloneComposer({
       showCallControls={showCallControls}
       showBotPicker={showBotPicker}
       fullWidth={fullWidth}
-      isLoading={isStreaming}
-      isStreaming={isStreaming}
+      isLoading={false}
       isLoadingHistory={false}
-      pendingToolCalls={0}
       sseStatus={sseStatus}
       messages={EMPTY_MESSAGES}
       injectUserPrefix={injectUserPrefix}

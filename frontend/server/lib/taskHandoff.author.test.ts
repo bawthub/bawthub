@@ -41,9 +41,9 @@ test("never guesses between several users, and a non-service request gets no fal
 test("TASK-3136: a handoff reads as whoever assigned the card", async () => {
   const { handoffSender, markerAssigner } = await import("./taskHandoff");
   assert.deepEqual(handoffSender({ actorType: "bot", actorId: "nyx" }), { authorBotId: "nyx" });
-  assert.deepEqual(handoffSender({ actorType: "user", actorId: "operator" }), {});
+  assert.deepEqual(handoffSender({ actorType: "user", actorId: "operator" }), { systemNotice: true });
   assert.deepEqual(handoffSender({ actorType: "system", actorId: "task-dispatch" }), { systemNotice: true });
-  assert.deepEqual(handoffSender(null), {});
+  assert.deepEqual(handoffSender(null), { systemNotice: true });
   assert.deepEqual(markerAssigner({ botId: "snark", assignedBy: { actorType: "bot", actorId: "nyx" } }), { actorType: "bot", actorId: "nyx" });
   assert.equal(markerAssigner({ botId: "snark" }), null);
 });

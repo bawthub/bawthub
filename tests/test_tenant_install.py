@@ -497,10 +497,38 @@ esac
             text=True,
             timeout=20,
         )
-        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.returncode, 75)
         self.assertIn("only a few new names per day", result.stderr)
         self.assertIn("Try again in about 17 hours.", result.stderr)
         self.assertNotIn("did not update DNS", result.stderr)
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux host route fixture")
+    def test_daily_limit_is_said_once_with_a_command_that_runs(self):
+        # TASK-3851: the name looks free, then the service turns the network away.
+        self.stub_broker(friendly=True)
+        self._exe(
+            self.bin / "curl",
+            '#!/bin/sh\nprintf "%s\\n" "$*" >> "$HOME/lan-http-calls"\n'
+            "for a; do last=$a; done\n"
+            'case " $* " in *" --config - "*) cat >/dev/null ;; esac\n'
+            'case "$last" in\n'
+            '  */v1/names/*) printf \'{"name":"%s.names.example.test","available":true}\' "${last##*/}" ;;\n'
+            '  *) printf "HTTP/2 429\\r\\nRetry-After: 61091\\r\\n\\r\\n{}\\n429" ;;\n'
+            "esac\n",
+        )
+        result = self.run_install(
+            "install", "--core-only", BAWTHUB_LAN_NAME_API="https://broker.example.test"
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        shown = result.stdout + result.stderr
+        self.assertEqual(shown.count("only a few new names per day"), 1, shown)
+        self.assertIn("Try again in about 17 hours.", result.stdout)
+        self.assertIn(
+            f'bash "{self.dir}/deploy/install.sh" configure --managed-https',
+            result.stdout,
+        )
+        self.assertTrue((self.dir / "deploy/install.sh").is_file())
+        self.assertEqual(self.broker_calls().count("--request POST"), 1)
 
     @unittest.skipUnless(
         sys.platform.startswith("linux"), "Linux host route and timer fixtures"
@@ -1692,7 +1720,7 @@ esac
         self.assertRegex(
             output, r"Press Enter for https://[a-z0-9-]+\.names\.example\.test"
         )
-        self.assertIn("Your address: https://hub.names.example.test", output)
+        self.assertIn("Setting up https://hub.names.example.test", output)
         self.assertIn("Settings > Updates, under Address", output)
         self.assertIn(
             "\nHTTPS_DOMAIN=hub.names.example.test\n", self.env_file.read_text()
@@ -2523,6 +2551,18 @@ esac
         )
         self.assertEqual(status, 0, output)
         self.assertFalse(self.dir.exists())
+
+    def test_uninstall_ignores_keys_typed_before_its_questions(self):
+        """TASK-3857: a "2" typed early must not pick "Completely erase"."""
+        self.assertEqual(self.run_install().returncode, 0)
+        # "3" opens the uninstall; the rest is typed before it asks anything.
+        status, output = self.run_terminal(
+            [("Choose [1]:", "3\n2\nsample"), ("Choice [1]:", "")]
+        )
+        self.assertEqual(status, 0, output)
+        self.assertNotIn("Type sample to erase", output)
+        self.assertTrue(self.env_file.exists())
+        self.assertEqual(self.bootstrap_calls(), ["up", "paths", "down"])
 
     SHARED_REF = "ghcr.io/example/shared@sha256:" + "b" * 64
 
@@ -4281,6 +4321,28 @@ class WindowsInstallerQuotingTests(unittest.TestCase):
         self.assertEqual(result.returncode, 7)
 
 
+class WindowsUninstallTests(unittest.TestCase):
+    """TASK-3857: uninstall runs on a default Windows and hears only real answers."""
+
+    PS1 = (DEPLOY / "install.ps1").read_text()
+
+    def test_every_uninstall_question_drops_early_keys_first(self):
+        start = self.PS1.index("\nif ($Uninstall) {")
+        block = self.PS1[start : self.PS1.index("\n}\n", start)]
+        self.assertEqual(block.count("(Read-Fresh "), 4)
+        for line in block.splitlines():
+            if "Read-Host" in line:
+                self.assertIn("Press Enter to close", line)
+        self.assertEqual(block.count("-ceq 'ERASE'"), 2)
+
+    def test_no_instruction_runs_the_script_against_the_execution_policy(self):
+        for path in (DEPLOY / "install.ps1", DEPLOY.parent / "docs/INSTALL.md"):
+            for line in path.read_text().splitlines():
+                if 'install.ps1" -Uninstall' in line and "powershell" in line.lower():
+                    self.assertRegex(line, r"-ExecutionPolicy Bypass -File")
+                self.assertNotIn('& "$env:LOCALAPPDATA', line)
+
+
 class WindowsStartupTaskTests(unittest.TestCase):
     """TASK-3820: BawtHub comes back after a Windows sign-out ends WSL."""
 
@@ -4292,10 +4354,14 @@ class WindowsStartupTaskTests(unittest.TestCase):
         *,
         wsl: bool = True,
         exit_code: int = 0,
+        failures: int = 99,
         bundle: str = "",
         listed: bool = True,
     ):
-        """Run install.sh's refresh_windows_side against a stand-in PowerShell."""
+        """Run install.sh's refresh_windows_side against a stand-in PowerShell.
+
+        It ends with exit_code the first `failures` times, then works.
+        """
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         root = Path(tmp.name)
@@ -4311,7 +4377,8 @@ class WindowsStartupTaskTests(unittest.TestCase):
             (root / "marker").touch()
         shell = root / "powershell.exe"
         shell.write_text(
-            f'#!/bin/sh\nprintf "%s\\n" "$WSL_INTEROP" "$@" > "{root}/call"\ncat > "{root}/stdin"\nexit {exit_code}\n'
+            f'#!/bin/sh\nprintf "%s\\n" "$WSL_INTEROP" "$@" > "{root}/call"\ncat > "{root}/stdin"\n'
+            f'echo x >> "{root}/tries"\n[ $(wc -l < "{root}/tries") -gt {failures} ] || exit {exit_code}\n'
         )
         shell.chmod(0o755)
         found = re.search(r"(?ms)^refresh_windows_side\(\) \{\n.*?^\}\n", self.INSTALL)
@@ -4322,7 +4389,7 @@ class WindowsStartupTaskTests(unittest.TestCase):
             [
                 BASH,
                 "-c",
-                f'set -Eeuo pipefail\nlog() {{ echo "$*"; }}\n{function}\nrefresh_windows_side',
+                f'set -Eeuo pipefail\nlog() {{ echo "$*"; }}\nsleep() {{ :; }}\n{function}\nrefresh_windows_side',
             ],
             env={
                 **os.environ,
@@ -4337,6 +4404,8 @@ class WindowsStartupTaskTests(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         call = root / "call"
+        tries = root / "tries"
+        self.tries = len(tries.read_text().splitlines()) if tries.exists() else 0
         if call.exists():
             self.sent = base64.b64decode((root / "stdin").read_bytes()).decode()
         return result.stdout, call.read_text().splitlines() if call.exists() else None
@@ -4383,6 +4452,17 @@ class WindowsStartupTaskTests(unittest.TestCase):
 
     def test_a_failed_upgrade_says_what_to_do_and_does_not_fail_the_update(self):
         output, _ = self.refresh(exit_code=1)
+        self.assertIn("run the Windows install line again", output)
+        self.assertEqual(self.tries, 5)
+
+    def test_a_windows_side_too_busy_to_answer_is_tried_again(self):
+        """Seen after a real update: WSL gave up on Windows after 10 seconds."""
+        output, _ = self.refresh(exit_code=1, failures=2)
+        self.assertEqual((output, self.tries), ("", 3))
+        self.assertEqual(self.sent, self.PS1)  # sent whole again, not half read
+        # One that used up its own time limit is not repeated.
+        output, _ = self.refresh(exit_code=124)
+        self.assertEqual(self.tries, 1)
         self.assertIn("run the Windows install line again", output)
 
     def test_nothing_runs_outside_the_windows_install(self):

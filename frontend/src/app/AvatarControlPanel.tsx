@@ -2,7 +2,6 @@
 
 import ClipVotesReview from "./avatar/clipReview/ClipVotesReview";
 import ColorSwatchInput from "./_components/ColorSwatchInput";
-import { useStudioSide } from "./avatar/avatarPane";
 import { type PointerEvent as ReactPointerEvent, type ReactNode, useState, useEffect, useRef, useMemo, useCallback } from "react";
 import {
   Bone,
@@ -38,7 +37,8 @@ import { PresetBar } from "./AvatarSettingsPanel";
 import { BodySettings, ClothingSettings, MoreShapes } from "./avatar/StudioSettings";
 import AnimationTriggersAdmin from "./AnimationTriggersAdmin";
 import type { SceneSettings } from "./SceneLighting";
-import { DEFAULT_SCENE_SETTINGS, ENVIRONMENT_PRESETS } from "./SceneLighting";
+import { DEFAULT_SCENE_SETTINGS } from "./SceneLighting";
+import { ENVIRONMENT_PRESETS } from "./avatar/environments";
 import { Select } from "@/lib/ui";
 import { ViewTabs } from "@/lib/ui/ViewTabs";
 import type { SelectOption } from "@/lib/ui";
@@ -934,6 +934,7 @@ function MorphPicker({
 
 export default function AvatarControlPanel({
   show,
+  side,
   onClose,
   // Camera
   presets,
@@ -992,6 +993,8 @@ export default function AvatarControlPanel({
   onToggleFrame,
 }: {
   show: boolean;
+  /** Beside the model (floating panel); else a bottom sheet (useStudioSide). */
+  side: boolean;
   onClose: () => void;
   // Camera
   presets: Preset[];
@@ -1083,7 +1086,6 @@ export default function AvatarControlPanel({
   // isMobile so the inline height only applies below lg; the desktop left-rail
   // layout (side panel) stays byte-identical.
   // TASK-3645: side panel vs sheet follows whether the model fits beside it.
-  const side = useStudioSide();
   const isMobile = !side;
 
   const [sheetH, setSheetH] = useState<number | null>(null);

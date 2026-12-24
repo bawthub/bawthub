@@ -69,6 +69,13 @@ export function fileBasename(path: string): string {
   return i < 0 ? path : path.slice(i + 1) || path;
 }
 
+/** The file an Edit/MultiEdit/Write is changing or changed; empty for other tools and unapplied changes. */
+export function changedFilePath(call: ToolActivityCall): string {
+  const name = normalizeToolName(call.name);
+  if (name !== "Edit" && name !== "MultiEdit" && name !== "Write") return "";
+  return editOutcome(call) === "unapplied" ? "" : str(asRecord(call.arguments)?.file_path);
+}
+
 export type AppliedFileSummary = { filePath: string; added: number; removed: number };
 
 /**

@@ -5,7 +5,6 @@ import { flushSync } from 'react-dom';
 import { useChatHistory, type UseChatHistoryArgs } from './useChatHistory';
 import { useChatStore } from '../useChatStore';
 import type { ChatStreamContextValue } from '../stream/ChatStreamContext';
-import type { ResumeController } from '../stream/useResumeController';
 const noop = () => {};
 const frames = async () => { for (let i = 0; i < 5; i++) await new Promise(requestAnimationFrame); };
 function Fixture(props: UseChatHistoryArgs) { useChatHistory(props); return null; }
@@ -34,12 +33,10 @@ export async function runHistoryScrollBrowserTests() {
     };
     const args: UseChatHistoryArgs = {
       selectedBot, selectedUser, sessionId: null, anchorMessageId: null, anyBotStreamActive: true,
-      getPendingTurns: () => new Map(), bumpPendingTurns: noop, clearPendingTurns: noop,
-      resumeController: { getResumeTurnId: () => null, setResumeTurnId: noop, stopIfPollingForBot: noop } as unknown as ResumeController,
       fetchToolActivity: async () => {}, suppressResumeRef: { current: true }, isAgentBotRef: { current: true },
       chatStreamRef: { current: { getStreamsForBot: () => active ? [{ status: 'streaming' }] : [] } as unknown as ChatStreamContextValue },
-      bufferedTurnCompleteRef: { current: [] }, lastBackgroundSyncRef: { current: { [selectedBot]: Date.now() } },
-      setPendingActivityByMessageId: noop, setIsStreaming: noop, setIsLoading: noop,
+      lastBackgroundSyncRef: { current: { [selectedBot]: Date.now() } },
+      setPendingActivityByMessageId: noop, setIsLoading: noop,
       scrollContainerRef: { current: null }, unlockAndFollow: () => { unlocks++; }, followBottom: () => { follows++; },
       lockScroll: noop, updateScrollGeometry: noop, setScrollSuspended: noop,
     };

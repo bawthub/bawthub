@@ -36,17 +36,23 @@ test("trusted network shows no sign-in details", () => {
 });
 
 test("Pocket voice says whether the microphone is on", () => {
-  assert.match(voiceDetail({ mode: "pocket", degraded: false, microphone: true }), /Microphone transcription is on/);
+  assert.match(voiceDetail({ mode: "pocket", degraded: false, microphone: true }), /speech recognition is on/);
   assert.match(voiceDetail({ mode: "pocket", degraded: false, microphone: false }), /isn't included/);
-  assert.doesNotMatch(voiceDetail({ mode: "pocket", degraded: false, microphone: null }), /Microphone/);
+  assert.doesNotMatch(voiceDetail({ mode: "pocket", degraded: false, microphone: null }), /recognition/);
 });
 
 test("a GPU install names its Moshi voices instead of calling itself CPU-only", () => {
   const gpu = { mode: "pocket", degraded: false, microphone: true, moshi: "ready" } as const;
-  assert.equal(voiceSummary(gpu), "Pocket and Moshi GPU voices");
-  assert.match(voiceDetail(gpu), /Moshi voices on the GPU\. Microphone transcription is on\.$/);
-  assert.doesNotMatch(voiceDetail(gpu), /CPU-only/);
+  assert.equal(voiceSummary(gpu), "on (Pocket and Moshi GPU voices)");
+  assert.match(voiceDetail(gpu), /Moshi voices on the GPU\. You can talk to them too: speech recognition is on\.$/);
+  assert.doesNotMatch(voiceDetail(gpu), /no GPU/);
   assert.match(voiceDetail({ ...gpu, moshi: "starting" }), /still starting/);
-  assert.equal(voiceSummary({ mode: "pocket", degraded: false }), "Pocket (text in, voice out)");
-  assert.match(voiceDetail({ mode: "pocket", degraded: false }), /CPU-only/);
+  assert.equal(voiceSummary({ mode: "pocket", degraded: false }), "on (Pocket voices)");
+  assert.match(voiceDetail({ mode: "pocket", degraded: false }), /no GPU is needed/);
+});
+
+test("no voice state uses install jargon (TASK-3851)", () => {
+  for (const mode of ["pocket", "external", "unknown", "off"] as const) {
+    assert.doesNotMatch(`${voiceSummary({ mode, degraded: false })} ${voiceDetail({ mode, degraded: false })}`, /tenant|bootstrap|backend|VOICE=/i);
+  }
 });
