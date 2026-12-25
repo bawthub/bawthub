@@ -27,8 +27,9 @@ import {
   statusAndTimeRows,
   statusCounts,
   useAllTasksView,
-  GRID_COLUMNS_KEY,
 } from "./allTasksView";
+import { writeDevicePreference } from "@/app/devicePreference";
+import { DEVICE_PREF_KEYS } from "@/lib/prefKeys";
 
 const TIME_OPTIONS = TIME_FILTERS.map(({ value, label }) => ({ value, label }));
 const PICKER = "h-8 px-2.5 text-caption";
@@ -125,7 +126,7 @@ function GridTools() {
         type="button"
         onClick={() => {
           gridApi.resetColumnState();
-          try { localStorage.removeItem(GRID_COLUMNS_KEY); } catch { /* ignore */ }
+          writeDevicePreference(DEVICE_PREF_KEYS.taskGridColumns, null);
           refreshColumns();
         }}
         title="Reset column order, widths and sort"

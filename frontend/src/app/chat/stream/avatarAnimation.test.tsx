@@ -33,7 +33,7 @@ test("streaming chat shares the lazy catalog and reads fresh avatar state withou
   let releaseCatalog!: (response: Response) => void;
   const requests: Record<string, unknown>[] = [];
   const triggers: string[] = [];
-  t.mock.method(useAvatarStore.getState(), "triggerAnimation", (name: string) => { triggers.push(name); });
+  t.mock.method(useAvatarStore.getState(), "triggerAnimation", (name: string, botId: string) => { triggers.push(`${botId}:${name}`); });
   t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
     if (String(input) === "/api/avatar/animation-triggers") {
       catalogFetches++;
@@ -93,7 +93,7 @@ test("streaming chat shares the lazy catalog and reads fresh avatar state withou
       turn_id: "avatar-regression-turn", status: "completed", animation: "nod", ts: 1,
     };
     await act(async () => { handleTurnComplete(completion); handleTurnComplete(completion); });
-    assert.deepEqual(triggers, ["nod"], "unified completion triggers once, even when replayed");
+    assert.deepEqual(triggers, ["avatar-regression-fixture:nod"], "unified completion triggers once, even when replayed");
 
     await act(async () => voice.setIsAvatarVisible(false));
     const hiddenAgain = await send();

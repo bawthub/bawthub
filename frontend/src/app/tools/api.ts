@@ -5,6 +5,7 @@ import { RequestError } from "@/lib/requestError";
 import type {
   ApiErrorShape,
   HistoryResponse,
+  DeleteSummaryResponse,
   SummariesResponse,
   CompanionMoment,
   CompanionMomentStatus,
@@ -205,16 +206,18 @@ export async function requestJson<T>(input: string, init?: RequestInit): Promise
   if (!response.ok) {
     // 5xx surfacing is handled centrally by installGlobalFetchNotifier (it wraps
     // window.fetch), so no notify() here — this just throws for the caller.
-    throw new ApiError(formatApiError(payload, response.status), response.status, payload?.detail);
+    throw new ApiError(formatApiError(payload, response.status), response.status, payload?.detail, payload?.code);
   }
 
   return payload;
 }
 
-/** A failed request; `status` and the raw `detail` let callers branch on typed errors. */
+/** A failed request; `status`, `code` and the raw `detail` let callers branch on typed errors. */
 export class ApiError extends RequestError {
-  constructor(message: string, status: number, readonly detail: unknown) {
-    super(message, status);
+  /** `code` is the body's own; without one, a typed detail's `code` is used. */
+  constructor(message: string, status: number, readonly detail: unknown, code?: unknown) {
+    const named = code ?? (detail as { code?: unknown } | null | undefined)?.code;
+    super(message, status, typeof named === "string" ? named : null);
     this.name = "ApiError";
   }
 }
@@ -308,20 +311,15 @@ export const toolsApi = {
     requestJson<unknown>(`/api/chat/history/${encodeURIComponent(messageId)}?${q({ bot_id: botId })}`, {
       method: "DELETE",
     }),
-  getSummaries: async (botId: string, limit = 10) => {
-    const data = await requestJson<SummariesResponse>(`/api/chat/proxy/v1/history/summaries?${q({ bot_id: botId, limit })}`);
+  getSummaries: async (botId: string) => {
+    const data = await requestJson<SummariesResponse>(`/api/chat/proxy/v1/history/summaries?${q({ bot_id: botId })}`);
     return {
       ...data,
       summaries: sortByMostRecent(data.summaries || []),
     };
   },
-  updateSummary: (summaryId: string, botId: string, content: string) =>
-    requestJson<unknown>(`/api/chat/proxy/v1/history/summary/${encodeURIComponent(summaryId)}?${q({ bot_id: botId })}`, {
-      method: "PATCH",
-      body: JSON.stringify({ content }),
-    }),
   deleteSummary: (summaryId: string, botId: string) =>
-    requestJson<unknown>(`/api/chat/proxy/v1/history/summary/${encodeURIComponent(summaryId)}?${q({ bot_id: botId })}`, {
+    requestJson<DeleteSummaryResponse>(`/api/chat/proxy/v1/history/summary/${encodeURIComponent(summaryId)}?${q({ bot_id: botId })}`, {
       method: "DELETE",
     }),
 
@@ -639,15 +637,9 @@ export const toolsApi = {
       method: "POST",
     }),
 
-  getSettings: async (botId: string, limit = 30) => {
-    const data = await requestJson<SettingsResponse>(
-      `/api/chat/proxy/v1/settings/all?${q({ scope_type: "bot", scope_id: botId, limit })}`
-    );
-    return {
-      ...data,
-      settings: sortByMostRecent(data.settings || []),
-    };
-  },
+  // Screens read and save settings through ./runtimeSettings, which keeps their caches in step.
+  getAllRuntimeSettings: () =>
+    requestJson<SettingsResponse>(`/api/chat/proxy/v1/settings/all?${q({ limit: 1000 })}`),
   getRuntimeSettings: (scopeType: "global" | "bot", scopeId?: string) =>
     requestJson<RuntimeSettingsResponse>(
       `/api/chat/proxy/v1/settings?${q({ scope_type: scopeType, scope_id: scopeId })}`

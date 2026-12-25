@@ -36,7 +36,7 @@ export function useLiveOpsJobs() {
       else if (next) queryClient.setQueryData(QUERY_KEY, next);
     };
     window.addEventListener(OPS_JOBS_LIVE_WINDOW_EVENT, onLive);
-    const offResync = onAppResync(reload);
+    const offResync = onAppResync(reload, undefined, { spread: true });
     return () => {
       window.removeEventListener(OPS_JOBS_LIVE_WINDOW_EVENT, onLive);
       offResync();

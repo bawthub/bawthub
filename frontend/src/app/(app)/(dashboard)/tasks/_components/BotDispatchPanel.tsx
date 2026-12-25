@@ -3,25 +3,11 @@
 import { useState, useCallback, useEffect } from "react";
 import { Send, Loader2, Zap, CheckCircle2, XCircle } from "lucide-react";
 import { useBots } from "@/lib/useBots";
-import { useChatStream } from "@/app/chat/stream/ChatStreamContext";
-import { dispatchTaskMessage } from "@/app/tasks/dispatchTaskMessage";
-import { makeMessageId } from "@/app/chat/makeMessageId";
-import { resolvedAuthorOr } from "@/app/chat/messageAuthor";
-import { useViewerAuthor } from "@/app/chat/useViewerAuthor";
 import { agentsApi, type AgentTask, type TaskStatus } from "@/app/tasks/api";
-import {
-  buildSpecPrompt,
-  buildTaskChatMessage,
-  buildTaskExecutionPrompt,
-  buildTaskPlanningChatMessage,
-  buildDispatchRequestContent,
-  fetchProjectContext,
-} from "@/app/tasks/taskDispatchPrompt";
+import { useTaskMutation } from "@/app/tasks/taskEdits";
 import { useAppStore } from "@/app/useAppStore";
-import { getClientOrigin } from "@/lib/agentOrigin";
 import BotSelector from "./BotSelector";
-import PlanDispatchButton from "./PlanDispatchButton";
-import { resetContextBeforeDispatch } from "./dispatchContextReset";
+import PlanDispatchButton, { type PlanDispatch } from "./PlanDispatchButton";
 import DispatchNoteDialog from "@/app/_components/DispatchNoteDialog";
 import { notifyRequestFailure } from "@/app/notifications/notifyRequestFailure";
 
@@ -30,8 +16,6 @@ interface BotDispatchPanelProps {
   taskId: string;
   taskStatus: TaskStatus;
   currentBotId: string | null;
-  onBotSelected: (botId: string | null) => void;
-  onDispatched: () => void;
 }
 
 export default function BotDispatchPanel({
@@ -39,14 +23,10 @@ export default function BotDispatchPanel({
   taskId,
   taskStatus,
   currentBotId,
-  onBotSelected,
-  onDispatched,
 }: BotDispatchPanelProps) {
   const { bots } = useBots();
-  const chatStream = useChatStream();
   const selectedUser = useAppStore((s) => s.selectedUser);
-  const viewerAuthor = useViewerAuthor(selectedUser);
-  const [selectedSlug, setSelectedSlug] = useState(currentBotId ?? "");
+  const selectedSlug = currentBotId ?? "";
   const [executeDispatching, setExecuteDispatching] = useState(false);
   const [planDispatching, setPlanDispatching] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -55,25 +35,20 @@ export default function BotDispatchPanel({
 
   const anyDispatching = executeDispatching || planDispatching;
 
+  const { mutate: assignBot } = useTaskMutation((_edit, _message, err) => {
+    notifyRequestFailure(err, "Couldn't assign the bot", { source: "Tasks" });
+  });
   // Update the shared task snapshot immediately, then persist the selection.
   // ReviewPanel reads that same snapshot, so a REVIEW task cannot keep routing
   // feedback to the bot that was assigned when the popup first opened.
   const handleBotSelect = useCallback(
     (slug: string) => {
       const botId = slug || null;
-      setSelectedSlug(slug);
-      onBotSelected(botId);
-      void agentsApi.updateTask(taskId, { agentBotId: botId })
-        .then(() => onDispatched())
-        .catch((err) => {
-          console.error("Failed to assign bot:", err);
-          notifyRequestFailure(err, "Couldn't assign the bot", { source: "Tasks" });
-          setSelectedSlug(currentBotId ?? "");
-          onBotSelected(currentBotId);
-          onDispatched();
-        });
+      // Picking the bot isn't starting it: Execute or Plan sends its one message
+      // (TASK-3969). Only a card already in progress tells its new bot now.
+      assignBot({ id: taskId, agentBotId: botId, hold: taskStatus !== "IN_PROGRESS" });
     },
-    [taskId, currentBotId, onBotSelected, onDispatched],
+    [taskId, taskStatus, assignBot],
   );
 
   const isWorking = taskStatus === "IN_PROGRESS" || taskStatus === "PLANNING";
@@ -113,38 +88,13 @@ export default function BotDispatchPanel({
   const planningBot = bots.find((b) => b.slug === planningSlug) ?? null;
   const executeBot = bots.find((b) => b.slug === executeSlug) ?? null;
 
-  const buildPlanMessages = useCallback(async (origin: string, note?: string, botOverride?: string) => {
-    const projectContext = await fetchProjectContext(task.project?.id);
-    const effectiveSlug = botOverride || planningSlug;
-
-    // Build first: a prompt that cannot load must not move the task to PLANNING.
-    const systemPrompt = await buildSpecPrompt(task, origin, projectContext);
-
-    await agentsApi.updateTask(taskId, {
-      status: "PLANNING" as const,
-      agentBotId: effectiveSlug,
-      response: null,
-    });
-    onDispatched();
-
-    return {
-      systemPrompt,
-      visibleMessage: buildTaskPlanningChatMessage(task, note),
-    };
-  }, [task, taskId, planningSlug, onDispatched]);
-
-  const handlePlanError = useCallback(async (message: string) => {
-    setError(message);
-    try {
-      await agentsApi.updateTask(taskId, {
-        status: "FAILED" as const,
-        response: `Dispatch error: ${message}`,
-      });
-      onDispatched();
-    } catch {
-      // Ignore follow-up task update failures.
-    }
-  }, [taskId, onDispatched]);
+  // The server claims the card, writes the prompt and fails the card if the
+  // bot can't be reached; a rejection here carries its reason. The person at
+  // this popup may run finished work again.
+  const dispatchPlan = useCallback<PlanDispatch>(async ({ botId, userId, note, clearContext }) => {
+    setError(null);
+    await agentsApi.dispatchTask(taskId, { botId, userId, mode: "plan", note, freshContext: clearContext, reopen: true });
+  }, [taskId]);
 
   const handleExecute = useCallback(async (note?: string, clearContext?: boolean) => {
     if (!executeSlug || anyDispatching) {
@@ -159,73 +109,16 @@ export default function BotDispatchPanel({
 
     setExecuteDispatching(true);
     setError(null);
-
-    // Reset the dispatching user's context first if requested. A failed reset
-    // stops here (task untouched) instead of running in the old context.
-    if (clearContext) {
-      try {
-        await resetContextBeforeDispatch({ botId: executeSlug, userId: dispatchUser });
-      } catch (err) {
-        setError(err instanceof Error ? err.message : "Couldn't clear the bot's context.");
-        setExecuteDispatching(false);
-        return;
-      }
-    }
-
     try {
-      const origin = getClientOrigin();
-      const projectContext = await fetchProjectContext(task.project?.id);
-      const visibleMessage = buildTaskChatMessage(task, note);
-      const systemPrompt = await buildTaskExecutionPrompt(task, origin, projectContext);
-
-      const localUserMessageId = makeMessageId();
-      const localTimestamp = new Date().toISOString();
-      const userAuthor = resolvedAuthorOr("user", dispatchUser, viewerAuthor);
-
-      await agentsApi.updateTask(taskId, {
-        status: "IN_PROGRESS",
-        agentBotId: executeSlug,
-        response: null,
-      });
-
-      onDispatched();
-
-      console.info("[agents.dispatch] execute", { dispatchSource: "agents.execute", userId: dispatchUser, botId: executeSlug, taskId });
-
-      await dispatchTaskMessage(chatStream, bots, {
-        botId: executeSlug,
-        userId: dispatchUser,
-        taskId,
-        isAgentBot: true,
-        userMessage: {
-          id: localUserMessageId,
-          role: "user",
-          content: visibleMessage,
-          author: userAuthor,
-          timestamp: localTimestamp,
-        },
-        requestMessages: [
-          { role: "user", content: buildDispatchRequestContent(systemPrompt, note) },
-        ],
-        forwardFullMessageList: true,
-        augmentMemory: false,
+      await agentsApi.dispatchTask(taskId, {
+        botId: executeSlug, userId: dispatchUser, mode: "execute", note, freshContext: clearContext, reopen: true,
       });
     } catch (err) {
-      const message = err instanceof Error ? err.message : "Dispatch failed";
-      setError(message);
-      try {
-        await agentsApi.updateTask(taskId, {
-          status: "FAILED",
-          response: `Dispatch error: ${message}`,
-        });
-        onDispatched();
-      } catch {
-        // Ignore follow-up task update failures.
-      }
+      setError(err instanceof Error ? err.message : "Dispatch failed");
     } finally {
       setExecuteDispatching(false);
     }
-  }, [task, taskId, executeSlug, anyDispatching, onDispatched, selectedUser, viewerAuthor, chatStream, bots]);
+  }, [taskId, executeSlug, anyDispatching, selectedUser]);
 
   if (bots.length === 0) return null;
 
@@ -300,9 +193,7 @@ export default function BotDispatchPanel({
 
         <PlanDispatchButton
           botId={planningSlug || null}
-          buildMessages={buildPlanMessages}
-          onDispatched={onDispatched}
-          onError={(msg) => void handlePlanError(msg)}
+          dispatch={dispatchPlan}
           onDispatchingChange={setPlanDispatching}
           taskShortId={task.shortId}
           label={task.planned ? "Resend plan" : "Plan"}

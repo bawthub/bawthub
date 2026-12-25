@@ -2,6 +2,8 @@
 
 import { create } from "zustand";
 import type { AnimationClipConfig } from "./avatar/types";
+import { RequestError } from "@/lib/requestError";
+import { notifyRequestFailure } from "./notifications/notifyRequestFailure";
 import { useAppStore } from "./useAppStore";
 
 // ─── Defaults ────────────────────────────────────────────────────────────────
@@ -20,17 +22,18 @@ interface AvatarStore {
   animationsLoaded: boolean;
   /** Map of modelPath → timestamp, incremented when a photo is saved. Used to bust image cache in cards. */
   photoVersions: Record<string, number>;
-  /** Animation name queued by LLM response — consumed by AvatarViewer, cleared after playing. */
-  pendingAnimation: string | null;
+  /** Animation a bot's reply chose — consumed by the AvatarViewer showing that bot, cleared after playing. */
+  pendingAnimation: { name: string; botId: string } | null;
 
-  fetchModels: () => Promise<void>;
+  /** `force` asks again even when a list is already loaded. */
+  fetchModels: (force?: boolean) => Promise<void>;
   fetchAnimations: () => Promise<void>;
   renameModel: (oldPath: string, newName: string) => Promise<{ name: string; path: string } | null>;
   deleteModel: (modelPath: string) => Promise<boolean>;
   /** Call after a photo is saved for a model to force cards to re-fetch the image. */
   bumpPhotoVersion: (modelPath: string) => void;
   /** Queue an animation to play on the avatar (called from event stream handlers). */
-  triggerAnimation: (name: string) => void;
+  triggerAnimation: (name: string, botId: string) => void;
   /** Clear the pending animation after it has been consumed. */
   clearPendingAnimation: () => void;
 }
@@ -43,11 +46,11 @@ export const useAvatarStore = create<AvatarStore>()((set, get) => ({
   animationsLoaded: false,
   photoVersions: {},
   pendingAnimation: null,
-  triggerAnimation: (name) => set({ pendingAnimation: name }),
+  triggerAnimation: (name, botId) => set({ pendingAnimation: { name, botId } }),
   clearPendingAnimation: () => set({ pendingAnimation: null }),
 
-  fetchModels: async () => {
-    if (get().modelsLoaded) return;
+  fetchModels: async (force = false) => {
+    if (get().modelsLoaded && !force) return;
     try {
       const r = await fetch("/api/avatar/models");
       if (!r.ok) return;
@@ -94,7 +97,10 @@ export const useAvatarStore = create<AvatarStore>()((set, get) => ({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ path: oldPath, newName }),
       });
-      if (!r.ok) return null;
+      if (!r.ok) {
+        const body = await r.json().catch(() => null) as { error?: string } | null;
+        throw new RequestError(body?.error ?? "Couldn't rename the avatar.", r.status);
+      }
       const data: { name: string; path: string } = await r.json();
       set((state) => ({
         availableModels: state.availableModels.map((m) =>
@@ -103,7 +109,7 @@ export const useAvatarStore = create<AvatarStore>()((set, get) => ({
       }));
       return data;
     } catch (err) {
-      console.error("[AvatarStore] Failed to rename model:", err);
+      notifyRequestFailure(err, "Couldn't rename the avatar.");
       return null;
     }
   },

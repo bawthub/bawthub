@@ -5,16 +5,12 @@ import { useMemo } from "react";
 
 import { toolsApi } from "@/app/tools/api";
 import type { ModelEndpoint } from "@/app/tools/api-types";
+import { endpointRef } from "@/app/tools/routing/api";
+import { GLOBAL_SETTINGS, runtimeSetting, saveRuntimeSetting, useRuntimeSettings } from "@/app/tools/runtimeSettings";
 
 /** The model background jobs (chat titles, summaries…) use unless a job has its own (TASK-3848). */
 const SETTING_KEY = "maintenance_model";
-const SETTINGS_KEY = ["runtime-settings", "global"] as const;
 const ENDPOINTS_KEY = ["model-catalog", "endpoints", "scope", "jobs"] as const;
-
-/** The saved form: the model, pinned to one connection. */
-export function jobModelRef(endpoint: Pick<ModelEndpoint, "model_key" | "access_path_key">): string {
-  return `${endpoint.model_key}@${endpoint.access_path_key}`;
-}
 
 /** The endpoint a saved ref names; a bare model name means its first connection that can run jobs. */
 export function jobModelEndpoint(ref: string, endpoints: readonly ModelEndpoint[]): ModelEndpoint | undefined {
@@ -79,18 +75,22 @@ export interface JobModel {
 
 const NO_ENDPOINTS: ModelEndpoint[] = [];
 
-/** The default model for background jobs, and how to change it. */
-export function useJobModel(): JobModel {
-  const qc = useQueryClient();
-  const settings = useQuery({ queryKey: SETTINGS_KEY, queryFn: () => toolsApi.getRuntimeSettings("global"), staleTime: 10_000 });
-  const list = useQuery({
+/** The model connections background jobs can run on. */
+export function useJobEndpoints() {
+  return useQuery({
     queryKey: ENDPOINTS_KEY,
     queryFn: () => toolsApi.getModelEndpoints({ harness: "background" }).then((data) => data.endpoints ?? []),
     staleTime: 30_000,
   });
+}
+
+/** The default model for background jobs, and how to change it. */
+export function useJobModel(): JobModel {
+  const qc = useQueryClient();
+  const settings = useRuntimeSettings(GLOBAL_SETTINGS);
+  const list = useJobEndpoints();
   const { mutateAsync, isPending } = useMutation({
-    mutationFn: (endpoint: ModelEndpoint) => toolsApi.setRuntimeSetting("global", SETTING_KEY, jobModelRef(endpoint)),
-    onSuccess: () => qc.invalidateQueries({ queryKey: SETTINGS_KEY }),
+    mutationFn: (endpoint: ModelEndpoint) => saveRuntimeSetting(qc, GLOBAL_SETTINGS, SETTING_KEY, endpointRef(endpoint)),
   });
   const ready = Boolean(settings.data && list.data);
   const failed = settings.isError || list.isError;
@@ -98,7 +98,7 @@ export function useJobModel(): JobModel {
   const { refetch: refetchSettings } = settings;
   const { refetch: refetchList } = list;
   return useMemo(() => {
-    const value = settings.data?.settings?.find((item) => item.key === SETTING_KEY)?.value;
+    const value = runtimeSetting(settings.data, SETTING_KEY);
     const ref = typeof value === "string" ? value : "";
     const endpoints = list.data ?? NO_ENDPOINTS;
     return {

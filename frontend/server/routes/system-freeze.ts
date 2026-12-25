@@ -1,29 +1,24 @@
 /**
  * The operator freeze (TASK-1233).
  *
- * GET  /api/system/freeze                 — live freezes; any request user (picker included).
+ * GET  /api/system/freeze                 — live freezes.
  *                                          An llm-bawt without the gates API (404) is not frozen.
  * POST /api/system/freeze                 — freeze: {reason, ttlSeconds}
  * POST /api/system/freeze/:gateId/thaw    — thaw: {override?}
  *
- * Freezing and thawing need a verified person: a signed-in session or a
- * trusted identity proxy. A picked user, a bot or a cron job gets 403, so the
- * rule holds whatever the UI shows. The actor llm-bawt records is that
- * verified user id; the client never names one. llm-bawt is called with the
- * service token (lib/auth/adminGates.ts), never with a forwarded user claim.
- *
- * Overriding another's freeze requires an explicit `override: true` and
- * operator authority: an admin session when sessions are on, or the existing
- * verified-person trust when sessions are off. Own thaw is unchanged.
- *
- * `/api/system` is in both Traefik frontend-api label lists.
+ * The actor llm-bawt records is the request's user, whose identity the route's
+ * rule requires to be proven; the client never names one. llm-bawt is called
+ * with the service token (lib/auth/adminGates.ts), never with a forwarded user
+ * claim. Overriding another's freeze requires an explicit `override: true`
+ * and an admin.
  */
 
 import { Hono, type Context } from "hono";
 import type { AppEnv } from "../lib/env";
 import { adminGates, GatesUnavailable, type AdminGatesClient, type GatesReply } from "../lib/auth/adminGates";
-import { requestUser, requestUserIsAdmin, userRequired } from "../lib/identity/requestUser";
-import { isRecord, noStore, readJsonBody as readBody, refuse, verifiedPerson as manager } from "../lib/systemRoutes";
+import { guardedUser, requestUser, requestUserIsAdmin } from "../lib/identity/requestUser";
+import { mayUse } from "../middleware/routeGuard";
+import { isRecord, noStore, readJsonBody as readBody, refuse } from "../lib/systemRoutes";
 import { FREEZE_ACTOR_RE, validateFreezeInput, type FreezeScope, type SystemFreeze } from "@/lib/systemGate";
 
 export interface SystemFreezeDeps {
@@ -103,8 +98,7 @@ export function createSystemFreezeRoutes(deps: SystemFreezeDeps = { gates: admin
   const routes = new Hono<AppEnv>();
 
   routes.get("/api/system/freeze", async (c) => {
-    if (!requestUser(c)) return userRequired(c);
-    const viewer = manager(c);
+    const viewer = mayUse(c, "POST", "/api/system/freeze") ? requestUser(c) : null;
     const access = { canManage: viewer !== null, signInAt: viewer !== null ? null : deps.signInAt ?? null };
     return guarded(c, "status", async () => {
       const reply = await deps.gates.status();
@@ -126,8 +120,7 @@ export function createSystemFreezeRoutes(deps: SystemFreezeDeps = { gates: admin
   });
 
   routes.post("/api/system/freeze", async (c) => {
-    const actor = manager(c);
-    if (!actor) return refuse(c, 403, "sign_in_required", "Sign in to freeze the system");
+    const actor = guardedUser(c);
     if (!FREEZE_ACTOR_RE.test(actor)) return refuse(c, 422, "actor_invalid", "Your user id can't be recorded as a freeze owner");
     const input = validateFreezeInput(await readBody(c));
     if (typeof input === "string") return refuse(c, 400, "invalid_request", input);
@@ -142,8 +135,7 @@ export function createSystemFreezeRoutes(deps: SystemFreezeDeps = { gates: admin
   });
 
   routes.post("/api/system/freeze/:gateId/thaw", async (c) => {
-    const actor = manager(c);
-    if (!actor) return refuse(c, 403, "sign_in_required", "Sign in to thaw the system");
+    const actor = guardedUser(c);
     if (!FREEZE_ACTOR_RE.test(actor)) return refuse(c, 422, "actor_invalid", "Your user id can't be recorded as a freeze owner");
     const gateId = c.req.param("gateId");
     if (!GATE_ID_RE.test(gateId)) return refuse(c, 404, "not_found", "No such freeze");

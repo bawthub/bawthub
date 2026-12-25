@@ -10,6 +10,8 @@ import type { PoseFraming, PoseView } from "./PoseLayer";
 import { deletePoseAnimation, usePoseAnimations } from "./poseAnimations";
 import { setClipDraft, setSavedDraft } from "./PoseBar";
 import { clipAsKeys } from "../clipEdit/clipEdit";
+import { switchFormat, useDevicePreference } from "@/app/devicePreference";
+import { DEVICE_PREF_KEYS } from "@/lib/prefKeys";
 
 const NARROW = "(max-width: 767px)";
 
@@ -19,8 +21,7 @@ function subscribeNarrow(cb: () => void) {
   return () => mq?.removeEventListener("change", cb);
 }
 /** TASK-3753: whether her own body shows the joint dots, kept in this browser. */
-const JOINTS_KEY = "bawthub.avatar.poseJointsOnModel";
-const readJoints = () => { try { return localStorage.getItem(JOINTS_KEY) === "1"; } catch { return false; } };
+const JOINTS_FORMAT = switchFormat("1", "0", false);
 
 const isNarrow = () => !!window.matchMedia?.(NARROW).matches;
 
@@ -29,11 +30,7 @@ export function usePoseMode(isVrm: boolean) {
   const [posing, setPosingState] = useState(false);
   const [selected, setSelected] = useState<PoseBone | null>(null);
   const [phoneView, setPhoneView] = useState<PoseView>("stick");
-  const [showJoints, setShowJointsState] = useState(readJoints);
-  const setShowJoints = useCallback((on: boolean) => {
-    setShowJointsState(on);
-    try { localStorage.setItem(JOINTS_KEY, on ? "1" : "0"); } catch { /* private mode */ }
-  }, []);
+  const [showJoints, setShowJoints] = useDevicePreference(DEVICE_PREF_KEYS.avatarPoseJoints, JOINTS_FORMAT);
   const [framing, setFraming] = useState<PoseFraming | null>(null);
   const narrow = useSyncExternalStore(subscribeNarrow, isNarrow, () => false);
   const saved = usePoseAnimations(isVrm);

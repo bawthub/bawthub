@@ -32,8 +32,9 @@ import {
   type DrawerInsets,
   type ElementBounds,
 } from "./reasoning/topDrawerWidth";
+import { ACCOUNT_PREF_KEYS } from "@/lib/prefKeys";
 
-const REASONING_DOCK_EXPANDED_KEY = "chat-reasoning-dock-expanded";
+const REASONING_DOCK_EXPANDED_KEY = ACCOUNT_PREF_KEYS.reasoningDockExpanded;
 const REASONING_DOCK_MAX_HEIGHT_KEY = TOP_DRAWER_MAX_HEIGHT_KEY;
 
 interface ResizeState {

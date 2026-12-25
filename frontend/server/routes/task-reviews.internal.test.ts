@@ -30,29 +30,30 @@ interface Calls {
   append: Array<{ actor: unknown; input: ReviewInput; options?: ReviewWriteOptions }>;
   recheck: Array<{ actor: unknown; r1: string; input: RecheckInput }>;
   resolve: Array<{ actor: unknown; reviewId: string; findingId: string; input: ResolveFindingInput }>;
+  announced: string[];
 }
 
-function internalApp(options: { sessions?: boolean; ready?: boolean; recheckError?: ReviewRuleError } = {}) {
-  const calls: Calls = { append: [], recheck: [], resolve: [] };
+function internalApp(options: { sessions?: boolean; recheckError?: ReviewRuleError; replayed?: boolean } = {}) {
+  const calls: Calls = { append: [], recheck: [], resolve: [], announced: [] };
   const app = new Hono();
   // The production internal listener: the global middleware only with sessions on.
   if (options.sessions) app.use("*", createServiceAuth({ sessions: true, requireToken: true }));
   app.route("/", createInternalTaskReviewRoutes({
-    ready: async () => options.ready ?? true,
     getTask: async (ref) => ref === "TASK-1" ? task : null,
     append: async (_task, actor, input, writeOptions) => {
       calls.append.push({ actor, input, options: writeOptions });
-      return { review: review as never, replayed: false };
+      return { review: review as never, replayed: options.replayed ?? false };
     },
     recheck: async (_task, actor, r1, input) => {
       if (options.recheckError) throw options.recheckError;
       calls.recheck.push({ actor, r1, input });
-      return { review: review as never, resolved: [], replayed: false };
+      return { review: review as never, resolved: [], replayed: options.replayed ?? false };
     },
     resolve: async (_task, actor, reviewId, findingId, input) => {
       calls.resolve.push({ actor, reviewId, findingId, input });
-      return { finding: { id: findingId } as never, replayed: false };
+      return { finding: { id: findingId } as never, replayed: options.replayed ?? false };
     },
+    announce: async (taskId) => { calls.announced.push(taskId); },
   }));
   return { app, calls };
 }
@@ -80,7 +81,7 @@ test("every internal review route needs the service bearer, with sessions off an
         assert.equal(res.status, 401, `${path} sessions=${sessions} token=${token ? "wrong" : "none"}`);
       }
     }
-    assert.deepEqual(calls, { append: [], recheck: [], resolve: [] });
+    assert.deepEqual(calls, { append: [], recheck: [], resolve: [], announced: [] });
   }
 });
 
@@ -207,13 +208,6 @@ test("the resolve route passes provenance to the store and refuses unknown field
   assert.equal((await send(app, PATHS[2], { actorBotId: "byte", resolution: "MAYBE" })).status, 400);
 });
 
-test("the internal routes return 503 schema_not_ready before the migration", async () => {
-  const { app } = internalApp({ ready: false });
-  const res = await send(app, PATHS[1], { actorBotId: "codex", ...plain, ...signed, resolutions: [] });
-  assert.equal(res.status, 503);
-  assert.equal((await res.json() as { code: string }).code, "schema_not_ready");
-});
-
 function publicApp() {
   let appended = 0;
   const app = new Hono<AppEnv>();
@@ -221,9 +215,10 @@ function publicApp() {
   // Sessions off, no proxy user: the bot header attributes the request.
   app.use("/api/*", createServiceAuth({ sessions: false }));
   app.route("/", createTaskReviewRoutes({
-    ready: async () => true, getTask: async () => task,
+    getTask: async () => task,
     list: async () => ({ reviews: [], total: 0, nextCursor: null }),
     append: async () => { appended += 1; return { review: review as never, replayed: false }; },
+    announce: async () => {},
   }));
   return { app, appended: () => appended };
 }
@@ -277,4 +272,17 @@ test("TASK-1249: provenance values are validated and crossProvider must be the p
   assert.equal((await send(app, PATHS[0], { actorBotId: "codex", ...plain, ...full })).status, 201);
   assert.deepEqual(calls.append[0].input.provenance, full);
   assert.equal((await send(app, PATHS[0], { actorBotId: "codex", ...plain, ...full, idempotencyKey: "k2", crossProvider: false, authorProvider: "vendor-r" })).status, 201);
+});
+
+test("every new review, recheck and resolution tells open cards; a replay doesn't", async () => {
+  const bodies = [
+    { ...plain, ...signed, actorBotId: "codex" },
+    { ...plain, ...signed, verdict: "APPROVE", actorBotId: "codex", resolutions: [] },
+    { ...signed, actorBotId: "byte", resolution: "FIXED", revision: "abc1234" },
+  ];
+  for (const [replayed, status, expected] of [[false, 201, ["task-1", "task-1", "task-1"]], [true, 200, []]] as const) {
+    const { app, calls } = internalApp({ replayed });
+    for (const [i, body] of bodies.entries()) assert.equal((await send(app, PATHS[i], body)).status, status, PATHS[i]);
+    assert.deepEqual(calls.announced, expected);
+  }
 });

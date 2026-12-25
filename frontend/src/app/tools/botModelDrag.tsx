@@ -31,6 +31,14 @@ const MOUSE_DRAG_DISTANCE_PX = 4;
 const TOUCH_HOLD_MS = 250;
 const TOUCH_HOLD_TOLERANCE_PX = 8;
 
+/**
+ * Holding a bot in the top or bottom 15% of the page scrolls it, faster nearer
+ * the edge. The negative x threshold keeps a drag from ever scrolling sideways.
+ */
+const EDGE_SCROLL = { threshold: { x: -1, y: 0.15 }, acceleration: 5 };
+/** The floating chip lets the mouse wheel through to the page under it. */
+const OVERLAY_STYLE = { pointerEvents: "none" } as const;
+
 const BOT_ID_PREFIX = "bot:";
 const MODEL_ID_PREFIX = "model:";
 const ROUTE_ID_PREFIX = "route:";
@@ -40,6 +48,8 @@ export interface BotDropTarget {
   modelKey: string;
   /** Set when the drop named a route; the bot moves to exactly this endpoint. */
   endpointId?: number;
+  /** The program the row's bots run in, for a "Who runs what" row, where it tells rows on one endpoint apart. */
+  harness?: string;
 }
 
 /** Route sub-rows sit inside their model row: the more specific target wins. */
@@ -54,7 +64,8 @@ export function dropTarget(overId: string, data: unknown): BotDropTarget | null 
   if (overId.startsWith(MODEL_ID_PREFIX)) return { modelKey: overId.slice(MODEL_ID_PREFIX.length) };
   if (!overId.startsWith(ROUTE_ID_PREFIX)) return null;
   const target = data as Partial<BotDropTarget> | undefined;
-  return target?.modelKey && typeof target.endpointId === "number" ? { modelKey: target.modelKey, endpointId: target.endpointId } : null;
+  return target?.modelKey && typeof target.endpointId === "number"
+    ? { modelKey: target.modelKey, endpointId: target.endpointId, ...(target.harness ? { harness: target.harness } : {}) } : null;
 }
 
 /** The bot a drag carries; chips in a scoped list ("Who runs what") carry it in their data. */
@@ -107,9 +118,9 @@ export function BotModelDragProvider({ bots, onDrop, children }: { bots: Movable
   const onDragCancel = useCallback(() => { clearRecentDragSoon(); setActive(null); }, [clearRecentDragSoon]);
 
   return <DragStateContext.Provider value={{ consumeDragClick }}>
-    <DndContext sensors={sensors} collisionDetection={routeFirst} autoScroll={false} onDragStart={onDragStart} onDragEnd={onDragEnd} onDragCancel={onDragCancel}>
+    <DndContext sensors={sensors} collisionDetection={routeFirst} autoScroll={EDGE_SCROLL} onDragStart={onDragStart} onDragEnd={onDragEnd} onDragCancel={onDragCancel}>
       {children}
-      <DragOverlay dropAnimation={null} zIndex={1000}>{active ? <span className="inline-flex scale-110 rounded-full shadow-xl shadow-black/60 ring-2 ring-cyan-300/80"><BotChip name={active.name} avatar={active.avatar} palette={active.color ? derivePalette(active.color) : null} size="md" uppercase={false} /></span> : null}</DragOverlay>
+      <DragOverlay dropAnimation={null} zIndex={1000} style={OVERLAY_STYLE}>{active ? <span className="inline-flex scale-110 rounded-full shadow-xl shadow-black/60 ring-2 ring-cyan-300/80"><BotChip name={active.name} avatar={active.avatar} palette={active.color ? derivePalette(active.color) : null} size="md" uppercase={false} /></span> : null}</DragOverlay>
     </DndContext>
   </DragStateContext.Provider>;
 }
@@ -119,9 +130,16 @@ export function DroppableModelRow({ modelKey, className, children, title }: { mo
   return <div ref={setNodeRef} title={title} className={className(isOver && Boolean(active))}>{children}</div>;
 }
 
-export function DroppableRouteRow({ modelKey, endpointId, className, children, title }: { modelKey: string; endpointId: number; className: (isOver: boolean) => string; children: ReactNode; title?: string }) {
-  const { setNodeRef, isOver, active } = useDroppable({ id: `${ROUTE_ID_PREFIX}${endpointId}`, data: { modelKey, endpointId } satisfies BotDropTarget });
-  return <div ref={setNodeRef} title={title} className={className(isOver && Boolean(active))}>{children}</div>;
+/** What a row looks like while a bot is held over it, in both lists. */
+export const DROP_HIGHLIGHT = "bg-cyan-400/[0.14] ring-2 ring-inset ring-cyan-300/60";
+
+/**
+ * `scope` keeps the id unique in a second list that shows the same endpoints
+ * ("Who runs what"), where two rows can even share one endpoint.
+ */
+export function DroppableRouteRow({ modelKey, endpointId, harness, scope, as: Row = "div", className, children, title }: { modelKey: string; endpointId: number; harness?: string; scope?: string; as?: "div" | "li"; className: (isOver: boolean) => string; children: ReactNode; title?: string }) {
+  const { setNodeRef, isOver, active } = useDroppable({ id: `${ROUTE_ID_PREFIX}${scope ? `${scope}/` : ""}${endpointId}`, data: { modelKey, endpointId, harness } satisfies BotDropTarget });
+  return <Row ref={setNodeRef} title={title} className={className(isOver && Boolean(active))}>{children}</Row>;
 }
 
 /**

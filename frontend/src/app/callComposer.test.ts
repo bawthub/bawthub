@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test, { beforeEach } from "node:test";
 
-import { callComposerClearDraft, callComposerEdit, callComposerKeepOnHangUp, callComposerFinal, callComposerHolds, callComposerSendDraft, startCallComposer, useCallComposerHeld } from "./callComposer";
+import { callComposerClearDraft, callComposerEdit, callComposerHearsDropped, callComposerKeepOnHangUp, callComposerFinal, callComposerHolds, callComposerSendDraft, startCallComposer, useCallComposerHeld } from "./callComposer";
 import { getChatDraft, useChatUiStore } from "./chat/useChatUiStore";
 import { useVoiceCallControls } from "./voiceCallControls";
 
@@ -22,7 +22,7 @@ beforeEach(() => {
   cancelled = 0;
   sent = [];
   useChatUiStore.getState().setDraft(BOT, "");
-  useVoiceCallControls.setState({ controls: { callBot: BOT, cancelPending: () => (cancelled++, true), sendText: (t: string) => (sent.push(t), true) } as never, liveUserText: "", pendingSubmit: null });
+  useVoiceCallControls.setState({ controls: { callBot: BOT, cancelPending: () => (cancelled++, true), sendText: (t: string) => (sent.push(t), true) } as never, liveUserText: "", pendingSubmit: null, sendOnKeyword: false, sendKeyword: "send it" });
   stop = startCallComposer();
 });
 
@@ -100,4 +100,42 @@ test("hanging up with nothing in review leaves the composer alone", () => {
   assert.equal(callComposerKeepOnHangUp(), null);
   assert.equal(cancelled, 0);
   assert.equal(draft(), "");
+});
+
+test("TASK-4094: with the send keyword on, hanging up mid-message keeps what was said so far", () => {
+  useVoiceCallControls.setState({ sendOnKeyword: true, controls: { ...useVoiceCallControls.getState().controls!, conversationPhase: "listening", startOver: () => (cancelled++, true) }, liveUserText: "buy milk and" });
+  assert.equal(callComposerKeepOnHangUp(), BOT);
+  assert.equal(draft(), "buy milk and");
+  assert.equal(cancelled, 1, "the server drops its copy");
+  assert.equal(callComposerKeepOnHangUp(), null, "kept once, however the call ends");
+  assert.equal(draft(), "buy milk and");
+});
+
+test("TASK-4094: words already sent are not kept again", () => {
+  useVoiceCallControls.setState({ sendOnKeyword: true, controls: { ...useVoiceCallControls.getState().controls!, conversationPhase: "waiting_llm" }, liveUserText: "buy milk" });
+  assert.equal(callComposerKeepOnHangUp(), null);
+  assert.equal(draft(), "");
+});
+
+test("TASK-4094: after Edit, the keyword at the end sends the draft without it", async () => {
+  useVoiceCallControls.setState({ sendOnKeyword: true, sendKeyword: "over and out" });
+  review("buy milk");
+  callComposerEdit();
+  assert.equal(callComposerFinal(BOT, "send it to Alex"), true);
+  await Promise.resolve();
+  assert.deepEqual(sent, []);
+  assert.equal(callComposerHearsDropped(BOT, "Over and out."), true);
+  await Promise.resolve();
+  assert.deepEqual(sent, ["buy milk send it to Alex"]);
+  assert.ok(!callComposerHolds(BOT));
+});
+
+test("TASK-4094: with the setting off, the phrase stays in the draft", async () => {
+  review("buy milk");
+  callComposerEdit();
+  assert.equal(callComposerHearsDropped(BOT, "Send it."), false);
+  callComposerFinal(BOT, "Send it.");
+  await Promise.resolve();
+  assert.deepEqual(sent, []);
+  assert.equal(draft(), "buy milk Send it.");
 });

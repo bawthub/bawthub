@@ -7,11 +7,16 @@
 /** Avatar playback gives no progress events; how often to look again. */
 const AVATAR_CHECK_MS = 40;
 const MAX_OUTPUT_LATENCY_S = 1;
+/** Slack for summed frame lengths. */
+const SLACK_S = 5e-4;
 
 interface Host {
   onWord: (text: string) => void;
   /** True from the reply's first heard word until its audio has played out. */
   onHeard?: (hearing: boolean) => void;
+  /** TASK-4101: true while any of the reply's audio waits or plays, so false in
+   *  a pause in the middle of it, when the bot has gone off to work. */
+  onSpeaking?: (speaking: boolean) => void;
   /** Seconds from the audio graph to the ear (Bluetooth adds most of it). */
   outputLatency?: () => number;
   /** Seconds of speech sent to a live avatar that it has yet to play. */
@@ -25,6 +30,8 @@ export class CallWordClock {
   private playedByPlayer = 0;
   private ended = false;
   private hearing = false;
+  private speaking = false;
+  private speakingTimer: ReturnType<typeof setTimeout> | null = null;
   /** Words were released whose reply has not been seen to play out. */
   private unfinished = false;
   private lastDue = 0;
@@ -46,12 +53,14 @@ export class CallWordClock {
     this.decoded += seconds;
     if (!toAvatar) this.sentToPlayer += seconds;
     this.release();
+    this.checkSpeaking();
   }
 
   /** Seconds the player has used up of everything sent to it. */
   played(seconds: number): void {
     this.playedByPlayer = seconds;
     this.release();
+    this.checkSpeaking();
   }
 
   /** The reply's audio is all sent: words placed past its end show with it. */
@@ -79,13 +88,29 @@ export class CallWordClock {
     this.host.onHeard?.(hearing);
   }
 
+  /** Seconds of audio decoded and not yet played, and the avatar's part of it. */
+  private waiting(): { waiting: number; avatar: number } {
+    const avatar = this.host.avatarPending?.() ?? 0;
+    return { waiting: Math.max(this.sentToPlayer - this.playedByPlayer, avatar, 0), avatar };
+  }
+
+  private checkSpeaking(): void {
+    const { waiting, avatar } = this.waiting();
+    const speaking = waiting >= SLACK_S;
+    if (speaking !== this.speaking) {
+      this.speaking = speaking;
+      this.host.onSpeaking?.(speaking);
+    }
+    if (avatar > 0 && !this.speakingTimer) {
+      this.speakingTimer = setTimeout(() => { this.speakingTimer = null; this.checkSpeaking(); }, AVATAR_CHECK_MS);
+    }
+  }
+
   private release(): void {
     if (!this.words.length && !(this.ended && this.unfinished)) return;
-    const avatar = this.host.avatarPending?.() ?? 0;
-    const waiting = Math.max(this.sentToPlayer - this.playedByPlayer, avatar, 0);
-    // Half a millisecond of slack for summed frame lengths.
-    const playedOut = this.ended && waiting < 5e-4;
-    const heard = playedOut ? Infinity : this.decoded - waiting + 5e-4;
+    const { waiting, avatar } = this.waiting();
+    const playedOut = this.ended && waiting < SLACK_S;
+    const heard = playedOut ? Infinity : this.decoded - waiting + SLACK_S;
     while (this.words.length && this.words[0]!.at <= heard) this.show(this.words.shift()!.text);
     if (playedOut) {
       this.unfinished = false;

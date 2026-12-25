@@ -3,12 +3,15 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, mock, test } from "node:test";
+import { Hono } from "hono";
+import { createServiceAuth } from "../middleware/serviceAuth";
 import { deriveVoiceProxyToken } from "../lib/auth/voiceProxyToken";
 
 // TASK-2235: the proxy injects its credential only when explicitly configured
 // and always strips a caller-supplied copy.
 const HEADER = "x-bawthub-voice-proxy-token";
 const TOKEN = "p".repeat(40);
+const SERVICE = "s".repeat(40);
 const DERIVED = deriveVoiceProxyToken(TOKEN);
 const tokenFile = join(mkdtempSync(join(tmpdir(), "voice-proxy-")), "token");
 writeFileSync(tokenFile, `${TOKEN}\n`);
@@ -58,9 +61,12 @@ async function proxiedAuthorization(): Promise<{ status: number; auth: string | 
     return new Response("ok");
   });
   try {
-    const response = await voiceProxyRoutes.request(
+    // llm-bawt's own call: the service token and no bot name.
+    const app = new Hono().use("*", createServiceAuth({ sessions: false, env: { BAWTHUB_SERVICE_TOKEN: SERVICE } }))
+      .route("/", voiceProxyRoutes);
+    const response = await app.request(
       "http://tenant.example/api/v1/internal/voice/bots/sample-bot/end-calls",
-      { method: "POST", headers: { Authorization: `Bearer ${"s".repeat(40)}` } },
+      { method: "POST", headers: { Authorization: `Bearer ${SERVICE}` } },
     );
     return { status: response.status, auth, token };
   } finally {
@@ -81,4 +87,27 @@ test("HTTP: configured but unreadable token fails closed with 503", async () => 
   const result = await proxiedHeader();
   assert.equal(result.status, 503);
   assert.equal(result.seen, null);
+});
+
+test("HTTP: the caller's cookie and identity stay here, and the voice backend's cookies are dropped (F157)", async () => {
+  const { voiceProxyRoutes } = await import("./voice-proxy");
+  let seen: string[] = [];
+  const fetchMock = mock.method(globalThis, "fetch", async (request: Request) => {
+    seen = [...request.headers.keys()];
+    return new Response("ok", { headers: { "set-cookie": "session=other", "x-audio-format": "pcm" } });
+  });
+  try {
+    const response = await voiceProxyRoutes.request("http://tenant.example/api/v1/tts/voices", {
+      headers: {
+        cookie: "session=good", "x-forwarded-email": "alice@example.com", "remote-user": "alice",
+        "x-auth-request-email": "alice@example.com", "x-agent-bot-id": "sample-bot",
+        "x-forwarded-for": "192.0.2.1", "user-agent": "sample",
+      },
+    });
+    assert.deepEqual(seen.filter((name) => name !== HEADER).sort(), ["user-agent", "x-forwarded-for"]);
+    assert.equal(response.headers.get("set-cookie"), null);
+    assert.equal(response.headers.get("x-audio-format"), "pcm");
+  } finally {
+    fetchMock.mock.restore();
+  }
 });

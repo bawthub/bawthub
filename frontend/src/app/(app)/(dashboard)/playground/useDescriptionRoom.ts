@@ -55,11 +55,11 @@ export function useDescriptionRoom(scroller: RefObject<HTMLElement | null>, desc
     const onMessage = (event: MessageEvent) => {
       const frame = outer.querySelector("iframe")?.contentWindow;
       if (!frame || event.source !== frame) return;
-      const data = event.data as { type?: unknown; y?: unknown } | null;
+      const data = event.data as { type?: unknown; y?: unknown; inner?: unknown } | null;
       if (data?.type === ROOM_READY) {
         if (!current.current) apply(true);
       } else if (data?.type === SCROLL_MESSAGE && typeof data.y === "number") {
-        const next = wanted(data.y);
+        const next = wanted(data.y + (typeof data.inner === "number" ? data.inner : 0));
         if (next === current.current) return;
         if (next) frame.postMessage({ type: ROOM_MESSAGE }, "*");
         else apply(false);

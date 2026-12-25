@@ -10,6 +10,7 @@ import { getActiveMotion, onClipHoldRequest, shownClips, subscribeActiveMotion, 
 import { clipOverrides } from "../clipEdit/clipOverrides";
 import { revertClipOverride } from "../clipEdit/clipEdit";
 import { canStepBack, heldClip, loopShowing, stepBack, stepForward, type Browse } from "./clipBrowse";
+import { ACCOUNT_PREF_KEYS } from "@/lib/prefKeys";
 
 /**
  * TASK-3589: the clip label wired to the motion driving the viewer. It
@@ -164,7 +165,7 @@ export default function ClipReview({ botSlug, top, position, onEdit }: {
  * the person changes it. Hidden until the saved choice has loaded, so an "off"
  * bar never flashes back on. A device's older local "off" seeds the default.
  */
-const ON_PREF = "avatar-clip-bar";
+const ON_PREF = ACCOUNT_PREF_KEYS.avatarClipBar;
 const LEGACY_KEY = "bawthub.avatar.clipBar";
 
 function legacyOn(): boolean {
@@ -181,7 +182,7 @@ export function useClipBar(): [boolean, () => void] {
 /** TASK-3661: where the bar was dragged, kept apart for the browser page and the desktop window. */
 function useBarOffset(where: "fixed" | "absolute"): [BarOffset | null, (o: BarOffset | null) => void] {
   const { get, set } = usePreferences();
-  const key = where === "fixed" ? "avatar-clip-bar-pos-desktop" : "avatar-clip-bar-pos";
+  const key = where === "fixed" ? ACCOUNT_PREF_KEYS.avatarClipBarPosDesktop : ACCOUNT_PREF_KEYS.avatarClipBarPos;
   const raw = get<unknown>(key, null);
   const value = raw && typeof raw === "object" && typeof (raw as BarOffset).x === "number" && typeof (raw as BarOffset).y === "number" ? raw as BarOffset : null;
   return [value, useCallback((o: BarOffset | null) => set(key, o), [set, key])];

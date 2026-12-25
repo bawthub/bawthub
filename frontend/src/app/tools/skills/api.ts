@@ -99,6 +99,8 @@ export interface BotSkillSummary {
   injected_count: number;
   injected_tokens: number;
   over_cap: string[];
+  /** The bot's full effective view, as `skillsApi.bot` returns it. */
+  view: BotSkillsView;
 }
 
 export interface BotsSkillOverview {

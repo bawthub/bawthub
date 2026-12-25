@@ -46,6 +46,7 @@ import { notify } from "../notifications/notify";
 import { toWsUrl, useBackendServerUrl } from "../useBackendServerUrl";
 import { useChatVoiceControls } from "./useChatVoiceControls";
 import { OUTPUT_VOLUME_PREF_KEY } from "./voice/voicePrefs";
+import type { ManualGrant } from "./voice/outputArbiter";
 import { botVoice } from "./voice/botVoice";
 import { useVoicePlaybackStore } from "./voice/voicePlaybackStore";
 import { interruptAvatarSpeech } from "../avatar/live/liveAvatarSink";
@@ -177,9 +178,8 @@ function useManualSpeak(selectedBot: string): ManualSpeak {
         ws.close();
       }
       if (finished) {
-        // Nobody else is driving the shared pipeline for a manual read, so
-        // release the iOS audio session; a live turn or the next manual read
-        // resumes it. (The live streaming hook manages its own suspend.)
+        // Release the iOS audio session; a live turn or the next manual read
+        // resumes it.
         suspendOutput();
       }
     },
@@ -188,11 +188,10 @@ function useManualSpeak(selectedBot: string): ManualSpeak {
 
   // TASK-3492: the output queue grants this read the speaker; no audio is
   // written until it does.
-  const grantedRef = useRef(false);
+  const grantRef = useRef<ManualGrant | null>(null);
   const readSeqRef = useRef(0);
   const stop = useCallback(() => {
     readSeqRef.current++;
-    const playing = currentIdRef.current !== null;
     if (currentIdRef.current) {
       cutLiveCapture(); // the bar keeps the part that was heard (TASK-3786)
       endBubbleSpeech(currentIdRef.current);
@@ -202,28 +201,18 @@ function useManualSpeak(selectedBot: string): ManualSpeak {
     teardown(true);
     setSpeakingId(null);
     setLoadingId(null);
-    if (playing && grantedRef.current) arbiter.manualEnd();
-    grantedRef.current = false;
-  }, [flushLocalAudio, teardown, arbiter]);
+    grantRef.current?.end();
+    grantRef.current = null;
+  }, [flushLocalAudio, teardown]);
 
   const finishNaturally = useCallback(() => {
     if (currentIdRef.current) endBubbleSpeech(currentIdRef.current);
     teardown(true);
     setSpeakingId(null);
     setLoadingId(null);
-    if (grantedRef.current) arbiter.manualEnd();
-    grantedRef.current = false;
-  }, [teardown, arbiter]);
-
-  // TASK-2951/3492: the phone app moved reply audio elsewhere, or Stop was
-  // pressed there; the queue drops the manual grant and we stop the read.
-  const manualActive = voiceCall.outputArbiter.state.manual;
-  useEffect(() => {
-    if (!manualActive && grantedRef.current && currentIdRef.current !== null) {
-      grantedRef.current = false;
-      stop();
-    }
-  }, [manualActive, stop]);
+    grantRef.current?.end();
+    grantRef.current = null;
+  }, [teardown]);
 
   // Reapply gain live when the user's volume changes mid-playback (shared
   // GainNode adjusted in place — no reconnect).
@@ -254,14 +243,16 @@ function useManualSpeak(selectedBot: string): ManualSpeak {
 
       // TASK-3492: the read clears the auto queue and waits for the speaker
       // grant; a refusal (a call, another page) stays silent.
-      if (grantedRef.current) arbiter.manualEnd();
-      grantedRef.current = false;
+      grantRef.current?.end();
+      grantRef.current = null;
       const read = ++readSeqRef.current;
-      void arbiter.manualStart().then((ok) => {
+      // TASK-2951/3492: another pane's read, the phone app or another page took
+      // the output (or Stop was pressed there), so this read stops.
+      const onLost = () => { if (readSeqRef.current === read && currentIdRef.current === messageId) stop(); };
+      void arbiter.manualStart(onLost).then((granted) => {
         const current = readSeqRef.current === read && currentIdRef.current === messageId;
-        if (ok && !current) { arbiter.manualEnd(); return; }
-        if (!current) return;
-        if (!ok) {
+        if (!current) { granted?.end(); return; }
+        if (!granted) {
           endBubbleSpeech(messageId);
           teardown(true);
           currentIdRef.current = null;
@@ -270,7 +261,7 @@ function useManualSpeak(selectedBot: string): ManualSpeak {
           notify.info("Reply audio is playing somewhere else.", { dedupeKey: "manual-read-refused" });
           return;
         }
-        grantedRef.current = true;
+        grantRef.current = granted;
         if (outputRef.current) {
           const pending = pendingAudioRef.current;
           pendingAudioRef.current = [];
@@ -293,7 +284,7 @@ function useManualSpeak(selectedBot: string): ManualSpeak {
           resumeOutput();
           applyGain();
           // Flush any frames that arrived before the pipeline was ready.
-          if (currentIdRef.current === messageId && grantedRef.current) {
+          if (currentIdRef.current === messageId && grantRef.current) {
             const pending = pendingAudioRef.current;
             pendingAudioRef.current = [];
             for (const chunk of pending) playOpusChunk(chunk);
@@ -351,7 +342,7 @@ function useManualSpeak(selectedBot: string): ManualSpeak {
             for (let i = 0; i < binary.length; i++) {
               bytes[i] = binary.charCodeAt(i);
             }
-            if (outputRef.current && grantedRef.current) playOpusChunk(bytes);
+            if (outputRef.current && grantRef.current) playOpusChunk(bytes);
             else pendingAudioRef.current.push(bytes);
             setLoadingId((prev) => (prev === messageId ? null : prev));
             setSpeakingId((prev) => (prev === messageId ? prev : messageId));
@@ -365,11 +356,15 @@ function useManualSpeak(selectedBot: string): ManualSpeak {
           case "error": {
             // Fatal (voice unavailable) or non-fatal (that seq skipped) both
             // end this one-shot read; surface the error state on the button.
+            // Audio that already arrived still plays out (the drain poll ends it).
             setErrorId(messageId);
             if (msg.fatal) {
               notify.warning(`Can't read this aloud: ${msg.message ?? "this voice isn't available"}. Pick another voice in the bot's settings.`, { dedupeKey: "speech-voice-unavailable" });
             }
-            finishNaturally();
+            doneRef.current = true;
+            if (pendingAudioRef.current.length === 0 && getBufferedSeconds() < DRAIN_EMPTY_SECONDS) {
+              finishNaturally();
+            }
             break;
           }
           default:
@@ -383,7 +378,7 @@ function useManualSpeak(selectedBot: string): ManualSpeak {
         // drain poll below will finish once the tail plays out. A close without
         // `done` still means no more audio is coming — treat it as done.
         doneRef.current = true;
-        if (doneRef.current && getBufferedSeconds() < DRAIN_EMPTY_SECONDS) {
+        if (pendingAudioRef.current.length === 0 && getBufferedSeconds() < DRAIN_EMPTY_SECONDS) {
           finishNaturally();
         }
       };
@@ -399,7 +394,11 @@ function useManualSpeak(selectedBot: string): ManualSpeak {
           clearDrainTimer();
           return;
         }
-        if (doneRef.current && getBufferedSeconds() < DRAIN_EMPTY_SECONDS) {
+        if (
+          doneRef.current &&
+          pendingAudioRef.current.length === 0 &&
+          getBufferedSeconds() < DRAIN_EMPTY_SECONDS
+        ) {
           finishNaturally();
         }
       }, DRAIN_POLL_MS);
@@ -422,19 +421,11 @@ function useManualSpeak(selectedBot: string): ManualSpeak {
     ],
   );
 
-  // Teardown on unmount: close our own WS + release the session. Do NOT shut
-  // down the shared pipeline (app-shell owned, must outlive this page).
-  useEffect(
-    () => () => {
-      clearDrainTimer();
-      if (currentIdRef.current) endBubbleSpeech(currentIdRef.current);
-      const ws = wsRef.current;
-      wsRef.current = null;
-      currentIdRef.current = null;
-      if (ws && ws.readyState <= WebSocket.OPEN) ws.close();
-    },
-    [clearDrainTimer],
-  );
+  // Leaving the page stops the read and gives the output back, or later spoken
+  // replies stay skipped. The shared pipeline is app-shell owned and stays up.
+  const stopRef = useRef(stop);
+  useEffect(() => { stopRef.current = stop; }, [stop]);
+  useEffect(() => () => { if (currentIdRef.current) stopRef.current(); }, []);
 
   // Memoized: this is a context value read by every assistant footer, and
   // its provider re-renders per streamed token (TASK-1339).

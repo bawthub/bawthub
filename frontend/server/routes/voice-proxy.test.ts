@@ -80,7 +80,7 @@ test("tenant voice responses survive the node server and CORS middleware", async
     assert.equal(response.status, 200);
     assert.equal(response.headers.get("access-control-allow-origin"), "*");
     assert.equal(response.headers.get("content-type"), "application/json");
-    assert.equal(await response.text(), '{"default_provider":"pocket"}');
+    assert.deepEqual(await response.json(), { default_provider: "pocket", providers: [] });
   } finally {
     fetchMock.mock.restore();
     tenant.close();
@@ -107,6 +107,28 @@ test("voice proxy drops hop-by-hop headers before the upstream fetch (TASK-2429)
     });
     assert.equal(response.status, 200);
     assert.equal(fetchMock.mock.callCount(), 1);
+  } finally {
+    fetchMock.mock.restore();
+  }
+});
+
+test("before sign-in, voice status says what works and nothing about how", async () => {
+  const { voiceProxyRoutes } = await import("./voice-proxy");
+  const { Hono } = await import("hono");
+  const { setRequestUser } = await import("../lib/identity/requestUser");
+  const full = { default_provider: "azure", providers: [{
+    name: "azure", configured: true, healthy: false, voice_count: 3, endpoint: "http://10.0.0.9:8000", detail: "key rejected", extras: { key: "…abcd" },
+  }] };
+  const fetchMock = mock.method(globalThis, "fetch", async () => Response.json(full));
+  try {
+    const app = new Hono().use("*", async (c, next) => {
+      if (c.req.header("x-test-user")) setRequestUser(c, { id: "alice", email: null, via: "session" });
+      await next();
+    }).route("/", voiceProxyRoutes);
+    const url = "http://tenant.example/api/v1/tts/providers";
+    assert.deepEqual(await (await app.request(url)).json(),
+      { default_provider: "azure", providers: [{ name: "azure", healthy: false, configured: true }] });
+    assert.deepEqual(await (await app.request(url, { headers: { "x-test-user": "1" } })).json(), full);
   } finally {
     fetchMock.mock.restore();
   }

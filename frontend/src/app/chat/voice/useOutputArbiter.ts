@@ -7,6 +7,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import type { SharedAudioOutput } from "../../VoiceCallContext";
 import { interruptAvatarSpeech } from "../../avatar/live/liveAvatarSink";
 import { acquirePlayback, onPlaybackRevoked, releasePlayback } from "../../nativeShell/playbackLock";
+import { speechTurn } from "../../callWindows/speechTurn";
 import { cutLiveCapture, noteLiveTurn } from "../responseAudio/responseAudioStore";
 import { OutputArbiter, type ArbiterState } from "./outputArbiter";
 
@@ -30,7 +31,7 @@ export interface OutputArbiterHandle {
 
 interface ArbiterEnv {
   sockets: Map<string, SocketEntry>;
-  io: { current: { playFrame: SharedAudioOutput["playFrame"]; getBufferedSeconds: () => number; sinkIdle: () => boolean; resetOutput: () => void; createTaggedDecoder: SharedAudioOutput["createTaggedDecoder"] } };
+  io: { current: { playFrame: SharedAudioOutput["playFrame"]; getBufferedSeconds: () => number; sinkIdle: () => boolean; resetOutput: () => void; suspendOutput: () => void; createTaggedDecoder: SharedAudioOutput["createTaggedDecoder"] } };
   output: { current: SharedAudioOutput["outputRef"]["current"] };
   buffered: { current: number };
 }
@@ -52,6 +53,7 @@ function buildArbiter(env: ArbiterEnv): { arbiter: OutputArbiter; decoderFor: (e
   const arbiter: OutputArbiter = new OutputArbiter({
     acquire: (turnId, opts) => acquirePlayback(turnId, opts),
     release: (token) => releasePlayback(token),
+    turn: speechTurn,
     sendStop: (socketId, turnId) => {
       const ws = env.sockets.get(socketId)?.ws;
       if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "stop", turn_id: turnId }));
@@ -69,6 +71,7 @@ function buildArbiter(env: ArbiterEnv): { arbiter: OutputArbiter; decoderFor: (e
       interruptAvatarSpeech();
       env.buffered.current = 0;
     },
+    suspendOutput: () => env.io.current.suspendOutput(),
     play: (frame, turnId) => {
       noteLiveTurn(turnId);
       env.io.current.playFrame(frame);
@@ -81,9 +84,9 @@ function buildArbiter(env: ArbiterEnv): { arbiter: OutputArbiter; decoderFor: (e
 }
 
 export function useOutputArbiter(audioOutput: SharedAudioOutput, call: { inCall: boolean; callBot: string | null }): OutputArbiterHandle {
-  const { outputRef, bufferedSecondsRef, getBufferedSeconds, sinkIdle, resetOutput, playFrame, createTaggedDecoder } = audioOutput;
-  const io = useRef({ playFrame, getBufferedSeconds, sinkIdle, resetOutput, createTaggedDecoder });
-  useEffect(() => { io.current = { playFrame, getBufferedSeconds, sinkIdle, resetOutput, createTaggedDecoder }; }, [playFrame, getBufferedSeconds, sinkIdle, resetOutput, createTaggedDecoder]);
+  const { outputRef, bufferedSecondsRef, getBufferedSeconds, sinkIdle, resetOutput, suspendOutput, playFrame, createTaggedDecoder } = audioOutput;
+  const io = useRef({ playFrame, getBufferedSeconds, sinkIdle, resetOutput, suspendOutput, createTaggedDecoder });
+  useEffect(() => { io.current = { playFrame, getBufferedSeconds, sinkIdle, resetOutput, suspendOutput, createTaggedDecoder }; }, [playFrame, getBufferedSeconds, sinkIdle, resetOutput, suspendOutput, createTaggedDecoder]);
   // The provider's output refs are stable for the app's lifetime.
   const [env] = useState<ArbiterEnv>(() => ({ sockets: new Map(), io, output: outputRef, buffered: bufferedSecondsRef }));
   const [{ arbiter, decoderFor }] = useState(() => buildArbiter(env));
@@ -96,6 +99,7 @@ export function useOutputArbiter(audioOutput: SharedAudioOutput, call: { inCall:
   );
 
   useEffect(() => onPlaybackRevoked((token) => arbiter.revoked(token)), [arbiter]);
+  useEffect(() => speechTurn.listen(() => arbiter.turnCame(), () => arbiter.hushed()), [arbiter]);
   useEffect(() => { arbiter.setCall(call.inCall ? call.callBot : null); }, [arbiter, call.inCall, call.callBot]);
 
   const registerSocket = useCallback((socketId: string, ws: WebSocket, botId: string) => {

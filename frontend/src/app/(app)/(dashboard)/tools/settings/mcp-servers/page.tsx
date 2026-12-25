@@ -63,16 +63,16 @@ const ERRORS: Record<string, string> = {
   server_not_found: "The server URL wasn't found (HTTP 404). Check the URL.",
   server_timeout: "The server didn't answer in time.",
   server_protocol_error: "The server answered, but not as an MCP server.",
-  admin_required: "Only an admin can change MCP servers.",
 };
 
-function describeError(detail: unknown, fallback: string): string {
+/** `sentence` is the app server's own, for a refusal this list doesn't word. */
+function describeError(detail: unknown, fallback: string, sentence?: unknown): string {
   const code = typeof detail === "string" ? detail
     : detail && typeof detail === "object" && typeof (detail as { code?: unknown }).code === "string"
       ? (detail as { code: string }).code : "";
   const http = /^server_http_(\d{3})$/.exec(code);
   if (http) return `The server answered HTTP ${http[1]}.`;
-  return ERRORS[code] ?? (code || fallback);
+  return ERRORS[code] ?? (typeof sentence === "string" && sentence ? sentence : code || fallback);
 }
 
 async function call<T>(path = "", method = "GET", body?: unknown): Promise<T> {
@@ -80,8 +80,8 @@ async function call<T>(path = "", method = "GET", body?: unknown): Promise<T> {
     method, cache: "no-store",
     ...(body !== undefined ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {}),
   });
-  const json = await response.json().catch(() => ({})) as { detail?: unknown; code?: unknown };
-  if (!response.ok) throw new Error(describeError(json.code ?? json.detail, `HTTP ${response.status}`));
+  const json = await response.json().catch(() => ({})) as { detail?: unknown; code?: unknown; error?: unknown };
+  if (!response.ok) throw new Error(describeError(json.code ?? json.detail, `HTTP ${response.status}`, json.error));
   return json as T;
 }
 

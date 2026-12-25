@@ -69,6 +69,15 @@ if [[ "${FAKE_BOOTSTRAP_FAIL:-0}" == 1 ]]; then
   echo 'Database could not start: disk is full' >&2
   exit 9
 fi
+# The core fails its first FAKE_CORE_FAIL starts, whatever the settings.
+if [[ "$1" == up ]] && (( $(grep -cx up "$here/../../bootstrap-calls") <= ${FAKE_CORE_FAIL:-0} )); then
+  echo 'bootstrap: @core-failed app' >&2
+  exit 1
+fi
+if [[ -n "${FAKE_BAD_PORT:-}" && "$1" == up ]] && grep -qx "FRONTEND_PORT=$FAKE_BAD_PORT" "$here/tenant.env"; then
+  echo "port $FAKE_BAD_PORT is taken" >&2
+  exit 9
+fi
 if [[ "${FAKE_OPTIONAL_FAIL:-0}" == 1 && "$1" == up ]] && ! grep -qx 'VOICE=off' "$here/tenant.env"; then
   echo 'voice image could not be downloaded' >&2
   exit 9
@@ -76,6 +85,8 @@ fi
 if [[ "$1" == update ]]; then
   # Applies the installer's KEY FROM TO plan like the real updater.
   cp "$3" "$here/../../update-plan"
+  printf '%s\\n' "${BAWTHUB_UPDATE_PRUNE:-}" > "$here/../../update-prune"
+  if [[ -n "${FAKE_UPDATE_REFUSED:-}" ]]; then echo "bootstrap: $FAKE_UPDATE_REFUSED" >&2; exit 1; fi
   rc="${FAKE_UPDATE_RC:-0}"
   # Exit 5 (manifest restored, caller recovers) only when the caller asked.
   [[ "$rc" != 5 || "${BAWTHUB_UPDATE_RECOVERY:-}" == caller ]] || rc=4
@@ -84,6 +95,10 @@ if [[ "$1" == update ]]; then
       awk -v k="$key" -v v="$to" '$0 ~ "^" k "=" {print k "=" v; s=1; next} {print} END {if (!s) print k "=" v}' \\
         "$here/tenant.env" > "$here/tenant.env.tmp" && mv "$here/tenant.env.tmp" "$here/tenant.env"
     done < "$3"
+  fi
+  # A power cut after the new pins were written and before anything started.
+  if [[ -n "${FAKE_UPDATE_CUT_OFF:-}" ]]; then
+    kill -9 "$(cat "$here/../.bawthub-swap/pid")"; exit 1
   fi
   echo "bootstrap: @ready http://localhost:3000" >&2
   exit "$rc"
@@ -141,7 +156,6 @@ class InstallTests(unittest.TestCase):
             DEPLOY / "make-release-bundle.sh", src / "deploy/make-release-bundle.sh"
         )
         shutil.copy(DEPLOY / "install.ps1", src / "deploy/install.ps1")
-        shutil.copy(DEPLOY / "pull_progress.py", src / "deploy/pull_progress.py")
         example = src / "deploy/tenant.env.example"
         example.write_text(
             fill_blank_pins(example.read_text()).replace(
@@ -208,13 +222,11 @@ case "$*" in
     fi ;;
   'ps -q --filter label=com.docker.compose.project='*) [ "${FAKE_RUNNING:-0}" = 1 ] && echo running-container ;;
   'ps -a --no-trunc --format {{.Image}}') printf '%s\\n' "${FAKE_IN_USE_REF:-}" ;;
+  'ps -aq '*'service=agent-bridge') [ -z "${FAKE_BRIDGE_KEY:-}" ] || echo sample-bridge ;;
+  'cp sample-bridge:/home/bridge/.ssh/id_ed25519.pub -')
+    d="$(mktemp -d)"; printf 'ssh-ed25519 %s bots\\n' "$FAKE_BRIDGE_KEY" > "$d/id_ed25519.pub"
+    tar -C "$d" -cf - id_ed25519.pub; rm -rf "$d" ;;
   'image ls --no-trunc --quiet '*) for id in ${FAKE_IMAGE_IDS:-}; do echo "$id"; done ;;
-  # TASK-3233: FAKE_IMAGE_ROWS lines are "repository tag digest id".
-  'image ls --digests --no-trunc --format '*) [ -z "${FAKE_IMAGE_ROWS:-}" ] || printf '%s\\n' "$FAKE_IMAGE_ROWS" ;;
-  'manifest inspect -v '*)
-    # One layer per image, named after the image's own digest.
-    [ -n "${FAKE_LAYER_BYTES:-}" ] || exit 1
-    printf '{"SchemaV2Manifest":{"layers":[{"digest":"sha256:%s","size":%s}]}}' "${4##*@sha256:}" "$FAKE_LAYER_BYTES" ;;
   'image inspect --format {{.Id}} '*)
     # FAKE_IMAGE_MAP: space-separated ref=id pairs.
     for pair in ${FAKE_IMAGE_MAP:-}; do
@@ -284,6 +296,7 @@ esac
 """,
         )
         self._exe(self.bin / "curl", "#!/bin/sh\nexit 0\n")
+        self._exe(self.bin / "sync", "#!/bin/sh\nexit 0\n")
         real_df = shutil.which("df") or "/bin/df"
         self._exe(
             self.bin / "df",
@@ -601,7 +614,7 @@ esac
                 env = self.env_file.read_text()
                 self.assertIn("\nHTTPS_DOMAIN=\n", env)
                 self.assertNotIn(f"HTTPS_DOMAIN={name}", env)
-                self.assertNotIn("an optional part could not start", result.stdout)
+                self.assertNotIn("did not start with everything on", result.stdout)
 
     @unittest.skipUnless(
         sys.platform.startswith("linux"), "Linux host route and timer fixtures"
@@ -1119,6 +1132,29 @@ esac
         self.assertIn('"internal"', logs[0].read_text())
         self.assertEqual(stat.S_IMODE(logs[0].stat().st_mode), 0o600)
 
+    def test_update_stops_untouched_when_the_sign_in_proxy_has_no_secret(self):
+        self.assertEqual(self.run_install().returncode, 0)
+        source = self.dir / "deploy/bootstrap.sh"
+        with self.env_file.open("a") as manifest:
+            manifest.write("BAWTHUB_IDENTITY_HEADERS=trusted\n")
+        before = (
+            self.env_file.read_text(),
+            source.read_bytes(),
+            self.bootstrap_calls(),
+        )
+        refused = self.run_install("update")
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn("X-BawtHub-Proxy-Secret", refused.stderr)
+        self.assertIn("Nothing was changed", refused.stderr)
+        self.assertEqual(
+            (self.env_file.read_text(), source.read_bytes(), self.bootstrap_calls()),
+            before,
+        )
+        with self.env_file.open("a") as manifest:
+            manifest.write(f"BAWTHUB_IDENTITY_PROXY_SECRET={'s' * 32}\n")
+        accepted = self.run_install("update")
+        self.assertEqual(accepted.returncode, 0, accepted.stderr)
+
     def test_actionable_failure_and_safe_rerun(self):
         failed = self.run_install(FAKE_BOOTSTRAP_FAIL="1")
         self.assertNotEqual(failed.returncode, 0)
@@ -1140,6 +1176,42 @@ esac
         self.assertIn("trying again with chat and bots only", out)
         self.assertIn("so voice replies and agent tools are off for now", out)
         self.assertIn("Change settings", out)
+
+    def test_a_passing_core_failure_keeps_every_setting(self):
+        self.fake_gpu(30000)
+        result = self.run_install(
+            FAKE_CORE_FAIL="1",
+            FAKE_MEMORY=str(16 * 1024**3),
+            FAKE_CDI_DEVICES="nvidia.com/gpu=all",
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.bootstrap_calls().count("up"), 2)
+        env = self.env_file.read_text()
+        self.assertIn("\nVOICE=pocket\n", env)
+        self.assertIn("\nGPU=1\n", env)
+        self.assertNotIn("\nAGENT_TOOLS=0\n", env)
+        out = result.stdout + result.stderr
+        self.assertIn("trying again with the same settings", out)
+        self.assertNotIn("for now", out)
+
+    @unittest.skipUnless(
+        sys.platform.startswith("linux"), "Linux host route and timer fixtures"
+    )
+    def test_a_passing_core_failure_keeps_the_free_https_name(self):
+        name = self.stub_broker()
+        result = self.run_install(
+            BAWTHUB_LAN_NAME_API="https://broker.example.test", FAKE_CORE_FAIL="1"
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.bootstrap_calls().count("up"), 2)
+        self.assertIn(f"\nHTTPS_DOMAIN={name}\n", self.env_file.read_text())
+
+    def test_a_core_that_keeps_failing_is_retried_once_then_falls_back(self):
+        result = self.run_install(FAKE_CORE_FAIL="2")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.bootstrap_calls().count("up"), 3)
+        self.assertIn("\nVOICE=off\n", self.env_file.read_text())
+        self.assertIn("BawtHub did not start with everything on", result.stdout)
 
     def add_bh_stub(self) -> None:
         self._exe(
@@ -2528,6 +2600,32 @@ esac
             elif " ls " in line or line.startswith("ps -aq "):
                 self.assertIn("label=com.docker.compose.project=sample", line)
 
+    def test_wipe_removes_what_it_set_up_on_the_host(self):
+        self.assertEqual(self.run_install().returncode, 0)
+        ssh = self.root / "home/.ssh"
+        ssh.mkdir()
+        keys = ssh / "authorized_keys"
+        keys.write_text("ssh-ed25519 AAAAmine me\nssh-ed25519 AAAAbots bots\n")
+        units = self.root / "home/.config/systemd/user"
+        units.mkdir(parents=True)
+        for tenant in ("sample", "other"):
+            for kind in ("path", "service"):
+                (units / f"bawthub-update-runner-{tenant}.{kind}").write_text("x\n")
+        self._exe(self.bin / "systemctl", "#!/bin/sh\nexit 0\n")
+        result = self.run_install(
+            "uninstall", "--wipe", "--confirm", "sample", FAKE_BRIDGE_KEY="AAAAbots"
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(keys.read_text(), "ssh-ed25519 AAAAmine me\n")
+        self.assertEqual(
+            sorted(p.name for p in units.iterdir()),
+            [
+                "bawthub-update-runner-other.path",
+                "bawthub-update-runner-other.service",
+            ],
+        )
+        self.assertIn("Left on: the SSH server", result.stderr)
+
     def test_wipe_rejects_custom_shared_secrets(self):
         self.assertEqual(self.run_install().returncode, 0)
         shared = self.root / "shared"
@@ -2801,6 +2899,12 @@ esac
                 return line.split("=", 1)[1]
         return None
 
+    def next_commit_env(self) -> dict[str, str]:
+        """Each release is committed a minute after the one before it."""
+        self.commits = getattr(self, "commits", 0) + 1
+        when = f"@{int(time.time()) + 60 * self.commits} +0000"
+        return {**os.environ, "GIT_COMMITTER_DATE": when}
+
     def publish_release(
         self,
         char: str,
@@ -2830,6 +2934,7 @@ esac
                 "-qam",
                 f"release {char}",
             ],
+            env=self.next_commit_env(),
             check=True,
         )
         text = example.read_text()
@@ -2886,116 +2991,25 @@ esac
         self.assertEqual(self.bootstrap_calls()[-1], "up")
         self.assertEqual(self.env_file.read_text(), after)
 
-    def image_removals(self) -> list[str]:
-        calls = self.root / "home/docker-calls"
-        lines = calls.read_text().splitlines() if calls.exists() else []
-        return [line for line in lines if line.startswith("image rm ")]
-
-    def test_update_removes_older_bawthub_images_only(self):
-        # TASK-3233: older releases' images piled up until the disk filled.
-        self.existing_install()
-        current = str(self.pin("APP_IMAGE_REF"))
-        new_app = str(self.publish_release("d")["APP"])
-        # The pin's own repository: ghcr.io/bawthub/app here, public-app in
-        # the public export's tree.
-        repo = current.split("@")[0]
-        loopback = "127.0.0.1:5000/" + repo.split("/", 1)[1]
-        older = f"{repo}@sha256:{'e' * 64}"
-        rows = "\n".join(
-            [
-                f"{repo} <none> {current.split('@')[1]} sha256:{'1' * 64}",
-                f"{repo} <none> {new_app.split('@')[1]} sha256:{'2' * 64}",
-                f"{repo} <none> sha256:{'e' * 64} sha256:{'3' * 64}",
-                # A bundle's loopback copy of the previous release is kept too.
-                f"{loopback} <none> {current.split('@')[1]} sha256:{'6' * 64}",
-                f"docker.io/library/redis 7 sha256:{'f' * 64} sha256:{'4' * 64}",
-                f"ghcr.io/example/tool latest sha256:{'9' * 64} sha256:{'5' * 64}",
-            ]
-        )
-        result = self.run_install(
-            "update",
-            FAKE_IMAGE_ROWS=rows,
-            FAKE_IMAGE_MAP=f"{new_app}=sha256:{'2' * 64}",
-        )
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(self.image_removals(), [f"image rm {older}"])
-        self.assertIn("Removed 1 image(s) from older BawtHub releases", result.stderr)
-
-    def test_update_keeps_another_installs_loopback_only_pin(self):
-        # A stopped bundle install holds only the loopback copy of its GHCR pin.
-        self.existing_install()
-        other = self.second_install()
-        theirs = f"sha256:{'a' * 64}"
-        env = other / "deploy/tenant.env"
-        env.write_text(
-            env.read_text() + f"OTHER_APP_IMAGE_REF=ghcr.io/bawthub/app@{theirs}\n"
-        )
-        self.publish_release("d")
-        older = f"ghcr.io/bawthub/app@sha256:{'e' * 64}"
-        rows = "\n".join(
-            [
-                f"127.0.0.1:5000/bawthub/app <none> {theirs} sha256:{'7' * 64}",
-                f"ghcr.io/bawthub/app <none> sha256:{'e' * 64} sha256:{'3' * 64}",
-            ]
-        )
-        result = self.run_install("update", FAKE_IMAGE_ROWS=rows)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(self.image_removals(), [f"image rm {older}"])
-
-    def test_update_reuses_cached_targets_in_the_room_check(self):
-        # An interrupted update left the new app image here (as a bundle's
-        # loopback copy): it is neither charged for nor removed.
-        self.existing_install()
-        new = self.publish_release("d")
-        new_app = str(new["APP"])
-        repo = new_app.split("@")[0]
-        loopback = "127.0.0.1:5000/" + repo.split("/", 1)[1]
-        older = f"{repo}@sha256:{'e' * 64}"
-        rows = "\n".join(
-            [
-                f"{loopback} <none> {new_app.split('@')[1]} sha256:{'2' * 64}",
-                f"{repo} <none> sha256:{'e' * 64} sha256:{'3' * 64}",
-            ]
-        )
-        layers = {"FAKE_IMAGE_ROWS": rows, "FAKE_LAYER_BYTES": str(2 * 1024**3)}
-        short = self.run_install("update", **layers, **self.docker_store(5))
-        self.assertNotEqual(short.returncode, 0)
-        # Only the voice backend is downloaded: 2 GB x 3.5 + 1 GB.
-        self.assertIn("needs about 8.0 GB free for Docker images", short.stderr)
-        self.assertEqual(self.image_removals(), [f"image rm {older}"])
-        # With every target already here, no room is needed.
-        cached = self.run_install(
-            "update",
-            **layers,
-            **self.docker_store(1),
-            FAKE_IMAGE_MAP=f"{new['VOICE_BACKEND']}=sha256:{'8' * 64}",
-        )
-        self.assertEqual(cached.returncode, 0, cached.stderr)
-        self.assertIn("This update's images are already here", cached.stderr)
-
-    def test_update_checks_room_first_and_prunes_before_refusing(self):
+    def test_update_leaves_images_and_disk_space_to_bootstrap(self):
         self.existing_install()
         before = self.env_file.read_text()
         example = self.dir / "deploy/tenant.env.example"
         installed_example = example.read_text()
         self.publish_release("d")
-        older = f"ghcr.io/bawthub/app@sha256:{'e' * 64}"
-        rows = f"ghcr.io/bawthub/app <none> sha256:{'e' * 64} sha256:{'3' * 64}"
-        # Two changed images, 2 GB downloaded each: about 15 GB on disk.
-        layers = {"FAKE_IMAGE_ROWS": rows, "FAKE_LAYER_BYTES": str(2 * 1024**3)}
-        short = self.run_install("update", **layers, **self.docker_store(5))
+        short = self.run_install("update", FAKE_UPDATE_REFUSED="update: needs 15 GB")
         self.assertNotEqual(short.returncode, 0)
-        self.assertIn("needs about 15.0 GB free for Docker images", short.stderr)
-        self.assertIn("Nothing was changed", short.stderr)
-        self.assertEqual(self.image_removals(), [f"image rm {older}"])
+        self.assertIn(
+            "refused before anything changed. update: needs 15 GB", short.stderr
+        )
         self.assertEqual(self.env_file.read_text(), before)
         # The current release's own files are back beside its pins.
         self.assertEqual(example.read_text(), installed_example)
-        self.assertEqual(self.bootstrap_calls(), [])
-        roomy = self.run_install("update", **layers, **self.docker_store(60))
+        roomy = self.run_install("update")
         self.assertEqual(roomy.returncode, 0, roomy.stderr)
-        self.assertIn("This update needs about 15.0 GB", roomy.stderr)
-        self.assertEqual(self.bootstrap_calls()[0].split()[:2], ["update", "--pins"])
+        self.assertEqual((self.root / "home/update-prune").read_text(), "1\n")
+        calls = (self.root / "home/docker-calls").read_text()
+        self.assertNotIn("image rm", calls)
 
     def test_old_manifest_from_an_earlier_release_is_recognised(self):
         # Installed two releases ago: its pins only appear in example history.
@@ -3071,6 +3085,283 @@ esac
         self.assertEqual(self.bootstrap_calls()[-1], "up")
         ran = (self.root / "home/bootstrap-release").read_text().split()
         self.assertEqual(ran[-1], old_head)
+
+    # ── An update that is not applied leaves the release you had ─────────
+
+    def two_releases(self) -> tuple[Path, Path]:
+        """Release one installed from a bundle; a newer one ready to apply."""
+        (self.src / "deploy/compose-marker.txt").write_text("release one\n")
+        self.commit_src("release one")
+        one = self.make_bundle("b1")
+        self.assertEqual(self.run_bundle(one).returncode, 0)
+        (self.src / "deploy/compose-marker.txt").write_text("release two\n")
+        (self.src / "deploy/added-later").mkdir()
+        (self.src / "deploy/added-later/new.txt").write_text("only in two\n")
+        self.commit_src("release two files")
+        self.publish_release("d")
+        return one, self.make_bundle("b2")
+
+    def assert_release_one(self, recovering: bool = False) -> None:
+        marker = self.dir / "deploy/compose-marker.txt"
+        self.assertEqual(marker.read_text(), "release one\n")
+        self.assertFalse((self.dir / "deploy/added-later").exists())
+        # The way back is kept only while the release still has to be started.
+        self.assertEqual((self.dir / ".bawthub-swap").exists(), recovering)
+        check = subprocess.run(
+            ["sha256sum", "-c", "--quiet", ".bawthub-source"],
+            cwd=self.dir,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(check.returncode, 0, check.stdout)
+
+    def test_a_newer_release_that_is_not_applied_leaves_the_files_alone(self):
+        _, two = self.two_releases()
+        before = self.env_file.read_text()
+        plain = self.run_bundle(two, "install")
+        self.assertEqual(plain.returncode, 0, plain.stderr)
+        self.assertIn("run this installer with: update", plain.stderr)
+        self.assert_release_one()
+        refused = self.run_bundle(two, "update", FAKE_UPDATE_RC="1")
+        self.assertEqual(refused.returncode, 1)
+        self.assertIn("refused before anything changed", refused.stderr)
+        self.assert_release_one()
+        self.assertEqual(self.env_file.read_text(), before)
+        applied = self.run_bundle(two, "update")
+        self.assertEqual(applied.returncode, 0, applied.stderr)
+        self.assertTrue((self.dir / "deploy/added-later/new.txt").exists())
+        self.assertFalse((self.dir / ".bawthub-swap").exists())
+
+    def test_a_declined_update_leaves_the_clone_on_its_release(self):
+        self.existing_install()
+        old_head = self.git_head(self.dir)
+        self.publish_release("d")
+        result = self.run_install("install")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.git_head(self.dir), old_head)
+        refused = self.run_install("update", FAKE_UPDATE_RC="1")
+        self.assertEqual(refused.returncode, 1)
+        self.assertEqual(self.git_head(self.dir), old_head)
+
+    def test_an_update_that_cannot_unpack_puts_the_files_back(self):
+        _, two = self.two_releases()
+        real_tar = shutil.which("tar")
+        self._exe(
+            self.bin / "tar",
+            f'#!/bin/sh\nif [ "$1" = -xf ] && [ "$4" = "{self.dir}" ] && '
+            f'[ "$2" = "{two}/source.tar" ]; then\n'
+            f'  echo half > "{self.dir}/deploy/compose-marker.txt"\n'
+            "  echo 'No space left on device' >&2; exit 2\nfi\n"
+            f'exec {real_tar} "$@"\n',
+        )
+        failed = self.run_bundle(two, "update")
+        self.assertEqual(failed.returncode, 1, failed.stderr)
+        self.assertIn("Could not unpack the release", failed.stderr)
+        self.assert_release_one()
+
+    def test_an_update_cut_off_midway_is_undone_by_the_next_run(self):
+        # A power cut: no exit handler ran and the files are mixed.
+        _, two = self.two_releases()
+        real_tar = shutil.which("tar")
+        cut_off = (
+            f'#!/bin/sh\nif [ "$1" = -xf ] && [ "$4" = "{self.dir}" ] && '
+            f'[ "$2" = "{two}/source.tar" ]; then\n'
+            f'  echo half > "{self.dir}/deploy/compose-marker.txt"\n'
+            f'  mkdir -p "{self.dir}/deploy/added-later"\n'
+            f'  echo half > "{self.dir}/deploy/added-later/new.txt"\n'
+            '  kill -9 "$PPID"; exit 1\nfi\n'
+            f'exec {real_tar} "$@"\n'
+        )
+        self._exe(self.bin / "tar", cut_off)
+        killed = self.run_bundle(two, "update")
+        self.assertEqual(killed.returncode, -9, killed.stderr)
+        self.assertTrue((self.dir / ".bawthub-swap").exists())
+        (self.bin / "tar").unlink()
+        # Changing a setting must not run on mixed files either.
+        settings = self.run_install("configure", "--microphone", "off")
+        self.assertEqual(settings.returncode, 0, settings.stderr)
+        self.assertIn("earlier update was interrupted", settings.stderr)
+        self.assert_release_one()
+        self._exe(self.bin / "tar", cut_off)
+        self.run_bundle(two, "update")
+        (self.bin / "tar").unlink()
+        again = self.run_bundle(two, "update")
+        self.assertEqual(again.returncode, 0, again.stderr)
+        self.assertTrue((self.dir / "deploy/added-later/new.txt").exists())
+
+    def test_an_update_cut_off_while_starting_can_still_go_back(self):
+        # The pins had moved, but the new release was never seen running.
+        _, two = self.two_releases()
+        before = self.env_file.read_text()
+        killed = self.run_bundle(two, "update", FAKE_UPDATE_CUT_OFF="1")
+        self.assertEqual(killed.returncode, -9, killed.stderr)
+        self.assertNotEqual(self.env_file.read_text(), before)
+        failed = self.run_bundle(two, "update", FAKE_UPDATE_RC="5")
+        self.assertEqual(failed.returncode, 3, failed.stderr)
+        self.assertIn("earlier update was interrupted", failed.stderr)
+        self.assertIn("previous version is running", failed.stderr)
+        self.assert_release_one()
+        self.assertEqual(self.env_file.read_text(), before)
+        applied = self.run_bundle(two, "update")
+        self.assertEqual(applied.returncode, 0, applied.stderr)
+        self.assertTrue((self.dir / "deploy/added-later/new.txt").exists())
+
+    def test_a_cut_off_update_starts_the_previous_release_before_downloading(self):
+        # Some services may already be the new release's, and the retry may
+        # fail before it starts anything.
+        _, two = self.two_releases()
+        self.run_bundle(two, "update", FAKE_UPDATE_CUT_OFF="1")
+        calls = len(self.bootstrap_calls())
+        with (two / "source.tar").open("ab") as source:
+            source.write(b"damaged")
+        failed = self.run_bundle(two, "update")
+        self.assertEqual(failed.returncode, 1, failed.stderr)
+        self.assertIn("Starting the version you had", failed.stderr)
+        self.assertEqual(self.bootstrap_calls()[calls:], ["up"])
+        self.assert_release_one()
+
+    def test_an_update_that_stops_unexpectedly_is_finished_by_the_next_run(self):
+        _, two = self.two_releases()
+        before = self.env_file.read_text()
+        stopped = self.run_bundle(two, "update", FAKE_UPDATE_RC="7")
+        self.assertEqual(stopped.returncode, 1, stopped.stderr)
+        self.assertIn("start the version you had", stopped.stderr)
+        self.assertEqual(self.env_file.read_text(), before)
+        # Still recorded: what is running was never put right.
+        self.assertTrue((self.dir / ".bawthub-swap/applying").exists())
+        calls = len(self.bootstrap_calls())
+        # The previous release does not start: stop there, and try it again on
+        # every run until it does.
+        for _ in range(2):
+            stuck = self.run_bundle(two, "update", FAKE_BAD_PORT="3000")
+            self.assertEqual(stuck.returncode, 1, stuck.stderr)
+            self.assertIn("The version you had did not start", stuck.stderr)
+            self.assertTrue((self.dir / ".bawthub-swap/applying").exists())
+            self.assert_release_one(recovering=True)
+        applied = self.run_bundle(two, "update")
+        self.assertEqual(applied.returncode, 0, applied.stderr)
+        ran = [call.split()[0] for call in self.bootstrap_calls()[calls:]]
+        self.assertEqual(ran, ["up", "up", "up", "update"])
+        self.assertFalse((self.dir / ".bawthub-swap").exists())
+
+    def test_a_failed_way_back_is_tried_again_and_can_be_skipped(self):
+        _, two = self.two_releases()
+        failed = self.run_bundle(
+            two, "update", FAKE_UPDATE_RC="5", FAKE_BAD_PORT="3000"
+        )
+        self.assertEqual(failed.returncode, 1, failed.stderr)
+        self.assertIn("did not come back healthy", failed.stderr)
+        self.assertTrue((self.dir / ".bawthub-swap/applying").exists())
+        self.assert_release_one(recovering=True)
+        # The way out the installer names when that release never starts again.
+        shutil.rmtree(self.dir / ".bawthub-swap")
+        applied = self.run_bundle(two, "update")
+        self.assertEqual(applied.returncode, 0, applied.stderr)
+        self.assertTrue((self.dir / "deploy/added-later/new.txt").exists())
+
+    def test_uninstall_after_a_cut_off_update_starts_nothing(self):
+        _, two = self.two_releases()
+        self.run_bundle(two, "update", FAKE_UPDATE_CUT_OFF="1")
+        calls = len(self.bootstrap_calls())
+        removed = self.run_install("uninstall")
+        self.assertEqual(removed.returncode, 0, removed.stderr)
+        self.assertNotIn("up", self.bootstrap_calls()[calls:])
+        self.assertFalse((self.dir / ".bawthub-swap").exists())
+
+    def test_going_back_keeps_settings_changed_since(self):
+        _, two = self.two_releases()
+        before = self.env_file.read_text()
+        self.run_bundle(two, "update", FAKE_UPDATE_CUT_OFF="1")
+        with self.env_file.open("a") as env:
+            env.write("SAMPLE_SETTING=kept\nEXTRA_IMAGE_REF=example/new:1\n")
+        self.assertEqual(
+            self.run_install("configure", "--microphone", "on").returncode, 0
+        )
+        self.assert_release_one()
+        self.assertEqual(self.pin("SAMPLE_SETTING"), "kept")
+        self.assertIsNone(self.pin("EXTRA_IMAGE_REF"))
+        self.assertEqual(self.pin("APP_IMAGE_REF"), self.pin("APP_IMAGE_REF", before))
+
+    def test_a_first_install_cut_off_while_unpacking_can_be_retried(self):
+        bundle = self.make_bundle("b1")
+        real_tar = shutil.which("tar")
+        self._exe(
+            self.bin / "tar",
+            f'#!/bin/sh\nif [ "$1" = -xf ] && [ "$4" = "{self.dir}" ]; then\n'
+            f'  mkdir -p "{self.dir}/deploy"; echo x > "{self.dir}/deploy/install.sh"\n'
+            f'  kill -9 "$PPID"; exit 1\nfi\nexec {real_tar} "$@"\n',
+        )
+        self.assertEqual(self.run_bundle(bundle).returncode, -9)
+        (self.bin / "tar").unlink()
+        retried = self.run_bundle(bundle)
+        self.assertEqual(retried.returncode, 0, retried.stderr)
+
+    def test_an_older_bundle_is_refused_unless_asked_for(self):
+        one, two = self.two_releases()
+        self.assertEqual(self.run_bundle(two, "update").returncode, 0)
+        newer = self.env_file.read_text()
+        for action in ("install", "update"):
+            older = self.run_bundle(one, action)
+            self.assertEqual(older.returncode, 1)
+            self.assertIn("older BawtHub release", older.stderr)
+            self.assertIn("--allow-older", older.stderr)
+        self.assertTrue((self.dir / "deploy/added-later/new.txt").exists())
+        self.assertEqual(self.env_file.read_text(), newer)
+        # Asked for: the images go back together with the files.
+        back = self.run_bundle(one, "update", "--allow-older")
+        self.assertEqual(back.returncode, 0, back.stderr)
+        self.assertNotEqual(self.env_file.read_text(), newer)
+        self.assert_release_one()
+
+    def test_local_edits_in_a_clone_are_kept_and_stop_the_update(self):
+        self.existing_install()
+        example = self.dir / "deploy/tenant.env.example"
+        example.write_text(example.read_text() + "# mine\n")
+        self.publish_release("d")
+        result = self.run_install("update")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("has local changes or commits", result.stderr)
+        self.assertTrue(example.read_text().endswith("# mine\n"))
+
+    def test_a_download_token_never_reaches_a_command_line(self):
+        real_git = shutil.which("git")
+        self._exe(
+            self.bin / "git",
+            f'#!/bin/sh\necho "$*" >> "$HOME/git-calls"\n'
+            f'for a; do case "$a" in include.path=*) cat "${{a#include.path=}}" >> "$HOME/git-login" ;; esac; done\n'
+            f'exec {real_git} "$@"\n',
+        )
+        result = self.run_install(GH_TOKEN="sample-token")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        encoded = base64.b64encode(b"x-access-token:sample-token").decode()
+        calls = (self.root / "home/git-calls").read_text()
+        self.assertNotIn(encoded, calls)
+        self.assertIn(encoded, (self.root / "home/git-login").read_text())
+
+    def test_settings_that_do_not_start_are_put_back(self):
+        self.assertEqual(self.run_install().returncode, 0)
+        before = self.env_file.read_text()
+        result = self.run_install(
+            "configure", "--voice", "pocket", "--port", "3111", FAKE_BAD_PORT="3111"
+        )
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("previous settings are back and running", result.stderr)
+        self.assertIn("port 3111 is taken", result.stderr)
+        self.assertEqual(self.env_file.read_text(), before)
+        self.assertEqual(self.bootstrap_calls()[-2:], ["up", "up"])
+
+    def test_a_repaired_first_install_is_no_longer_resumed(self):
+        failed = self.run_install("install", "--core-only", FAKE_BOOTSTRAP_FAIL="1")
+        self.assertNotEqual(failed.returncode, 0)
+        pending = self.dir / "deploy/.first-install-pending"
+        self.assertTrue(pending.exists())
+        self.assertEqual(self.run_install("configure", "--port", "3111").returncode, 0)
+        self.assertFalse(pending.exists())
+        repaired = self.env_file.read_text()
+        again = self.run_install("install", "--core-only")
+        self.assertEqual(again.returncode, 1)
+        self.assertIn("--core-only is for a first install", again.stderr)
+        self.assertEqual(self.env_file.read_text(), repaired)
 
     def git_head(self, path: Path) -> str:
         return subprocess.run(
@@ -3188,7 +3479,9 @@ esac
         git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.com"]
         subprocess.run(git + ["-C", str(self.src), "add", "-A"], check=True)
         subprocess.run(
-            git + ["-C", str(self.src), "commit", "-qm", message], check=True
+            git + ["-C", str(self.src), "commit", "-qm", message],
+            env=self.next_commit_env(),
+            check=True,
         )
 
     def test_bundle_builder_copies_every_published_image_by_digest(self):
@@ -3503,8 +3796,8 @@ esac
         self.assertFalse((self.dir / "deploy/added-later.txt").exists())
         self.assertEqual((self.dir / "deploy/my-notes.txt").read_text(), "mine\n")
         self.assertEqual((self.dir / ".bawthub-release").read_text(), release_one)
-        ran = (self.root / "home/bootstrap-release").read_text().splitlines()
-        self.assertEqual(ran[-1] + "\n", release_one)
+        ran = (self.root / "home/bootstrap-release").read_text()
+        self.assertTrue(ran.endswith(release_one), ran)
         # The restored tree verifies, so the next bundle applies normally.
         again = self.run_bundle(self.make_bundle("b3"), "update")
         self.assertEqual(again.returncode, 0, again.stderr)
@@ -4341,6 +4634,69 @@ class WindowsUninstallTests(unittest.TestCase):
                 if 'install.ps1" -Uninstall' in line and "powershell" in line.lower():
                     self.assertRegex(line, r"-ExecutionPolicy Bypass -File")
                 self.assertNotIn('& "$env:LOCALAPPDATA', line)
+
+
+class WindowsLocalModelRelayTests(unittest.TestCase):
+    """TASK-4043: BawtHub's containers reach Ollama and llama.cpp on the Windows PC."""
+
+    FUNCTION = re.findall(
+        r"(?ms)^local_model_relays\(\) \{\n.*?^\}\n",
+        (DEPLOY / "bootstrap.sh").read_text(),
+    )[0]
+
+    def run_relays(
+        self,
+        *,
+        kernel: str = "6.6.87.2-microsoft-standard-WSL2",
+        engine: str = "Ubuntu 24.04",
+        times: int = 1,
+    ) -> tuple[dict[str, str], list[str]]:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        (root / "osrelease").write_text(kernel + "\n")
+        (root / "proxyd").write_text("")
+        (root / "proxyd").chmod(0o755)
+        (root / "units").mkdir()
+        function = (
+            self.FUNCTION.replace("/proc/sys/kernel/osrelease", str(root / "osrelease"))
+            .replace("/usr/lib/systemd/systemd-socket-proxyd", str(root / "proxyd"))
+            .replace("/run/systemd/system", str(root))
+        )
+        script = (
+            f'set -Eeuo pipefail\nSYSTEMD_UNIT_DIR="{root}/units"\nlog() {{ echo "$*"; }}\nsudo() {{ "$@"; }}\n'
+            f'systemctl() {{ echo "$*" >> "{root}/calls"; }}\n'
+            f'docker() {{ case "$1" in info) echo "{engine}" ;; *) echo 172.17.0.1 ;; esac; }}\n'
+            f"{function}\n" + "local_model_relays\n" * times
+        )
+        done = subprocess.run(
+            [BASH, "-c", script], capture_output=True, text=True, timeout=30
+        )
+        self.assertEqual(done.returncode, 0, done.stderr)
+        calls = root / "calls"
+        units = {f.name: f.read_text() for f in (root / "units").iterdir()}
+        return units, calls.read_text().splitlines() if calls.exists() else []
+
+    def test_each_usual_port_is_relayed_from_dockers_private_address_only(self):
+        units, calls = self.run_relays()
+        for name, port, relay in (("ollama", 11434, 21434), ("llama-cpp", 8080, 28080)):
+            socket = units[f"bawthub-{name}-relay.socket"]
+            self.assertIn(f"ListenStream=172.17.0.1:{relay}\n", socket)
+            self.assertIn("FreeBind=yes\n", socket)
+            self.assertIn(
+                f" 127.0.0.1:{port}\n", units[f"bawthub-{name}-relay.service"]
+            )
+            self.assertIn(f"enable --now bawthub-{name}-relay.socket", calls)
+
+    def test_an_update_leaves_a_working_relay_running(self):
+        _, calls = self.run_relays(times=2)
+        self.assertEqual(
+            sum(c.startswith("stop ") for c in calls), 2
+        )  # both from the first run
+
+    def test_linux_and_docker_desktop_get_no_relay(self):
+        self.assertEqual(self.run_relays(kernel="6.8.0-generic"), ({}, []))
+        self.assertEqual(self.run_relays(engine="Docker Desktop"), ({}, []))
 
 
 class WindowsStartupTaskTests(unittest.TestCase):

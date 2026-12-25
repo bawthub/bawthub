@@ -121,3 +121,15 @@ test("GET retries initialization after a transient failure", async () => {
   assert.equal((await app.request(BASE)).status, 200);
   assert.equal(counts, 2);
 });
+
+test("GET in a house preview lists commands without adding the defaults", async (t) => {
+  t.after(() => { delete process.env.BAWT_HOUSE_PREVIEW; });
+  process.env.BAWT_HOUSE_PREVIEW = "on";
+  const refuse = async () => { throw new Error("permission denied for table SlashCommand"); };
+  const app = createSlashCommandRoutes({
+    slashCommand: { count: async () => 0, createMany: refuse, findMany: async () => [] },
+  } as unknown as SlashCommandDb);
+  const res = await app.request(BASE);
+  assert.equal(res.status, 200);
+  assert.deepEqual(await res.json(), { commands: [] });
+});

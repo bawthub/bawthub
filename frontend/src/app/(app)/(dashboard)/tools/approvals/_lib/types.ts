@@ -5,7 +5,9 @@
  * shell tools. Their types live together with the shared approval audit trail.
  */
 
-import { RequestError } from "@/lib/requestError";
+import { ApiError } from "@/app/tools/api";
+
+export { ApiError };
 
 // ---------------------------------------------------------------------------
 // Catalog
@@ -345,19 +347,6 @@ export const JOB_STATE_COLOR: Record<string, string> = {
 
 const PROXY = "/api/chat/proxy/v1";
 
-/** A failed API call that keeps the HTTP status and the server's ``detail.code``. */
-/** A RequestError, so a 5xx the global fetch notifier already showed is not toasted again. */
-export class ApiError extends RequestError {
-  constructor(message: string, status: number, readonly detail: unknown) {
-    super(message, status);
-    this.name = "ApiError";
-  }
-  get code(): string | null {
-    const d = this.detail;
-    return d && typeof d === "object" && "code" in d ? String((d as { code: unknown }).code) : null;
-  }
-}
-
 export function api<T>(path: string, init?: RequestInit): Promise<T> {
   return requestApi<T>(`${PROXY}${path}`, init);
 }
@@ -380,7 +369,7 @@ export async function requestApi<T>(url: string, init?: RequestInit): Promise<T>
           : Array.isArray(raw) && raw.length && typeof raw[0]?.msg === "string"
             ? `${raw[0].msg}${Array.isArray(raw[0].loc) ? ` (${raw[0].loc.join(".")})` : ""}`
             : `Request failed (${res.status})`;
-    throw new ApiError(msg, res.status, raw);
+    throw new ApiError(msg, res.status, raw, payload.code);
   }
   return payload;
 }

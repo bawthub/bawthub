@@ -1,5 +1,6 @@
 import { useEffect } from "react";
-import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { hashKey, queryOptions, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import type { PersistedToastRow } from "./useNotificationStore";
 import type { NotificationSeverity, UnreadByBot } from "@/lib/notificationSeverity";
 import { historyMissesApprovals, type ApprovalHistoryRow } from "./approvalHistory";
 import { createFeedLedger, installFeedRefreshTriggers, type FeedLedger } from "./feedRefreshTriggers";
@@ -28,7 +29,8 @@ export type FeedPayload = {
   asOf?: number;
 };
 
-const FEED_LIMIT = 25;
+/** The bell shows its newest 25; Events looks for toasts through all of them. */
+const FEED_LIMIT = 100;
 const FEED_KEY = "bot-reply-notifications";
 
 /**
@@ -52,13 +54,11 @@ function ledgerFor(client: QueryClient, user: string): FeedLedger<FeedItem> {
   return ledger;
 }
 
-/** The bell's feed for one user ("" = no bound user). */
-export function useNotificationFeed(selectedUser: string) {
-  const queryClient = useQueryClient();
+function feedQuery(queryClient: QueryClient, selectedUser: string) {
   const feedUser = selectedUser || "_anonymous";
-  return useQuery<FeedPayload>({
+  return queryOptions({
     queryKey: [FEED_KEY, feedUser],
-    queryFn: async () => {
+    queryFn: async (): Promise<FeedPayload> => {
       const params = new URLSearchParams({ limit: String(FEED_LIMIT) });
       if (selectedUser) params.set("user_id", selectedUser);
       const ledger = ledgerFor(queryClient, feedUser);
@@ -77,6 +77,33 @@ export function useNotificationFeed(selectedUser: string) {
     // notification_changed frames patch this cache; app:resync reloads it.
     staleTime: Infinity,
   });
+}
+
+/** The notification feed for one user ("" = no bound user). */
+export function useNotificationFeed(selectedUser: string) {
+  return useQuery(feedQuery(useQueryClient(), selectedUser));
+}
+
+/** TASK-3708: persisted toast notices (rows with metadata.type "toast") have no
+ * ledger row, so Events takes them from the bell's feed: now, and again from
+ * every later read of it (a resync's), never with a read of its own. Live
+ * frames are skipped: the tab that raised a toast already has it. */
+export function watchPersistedToasts(client: QueryClient, userId: string,
+  ingest: (rows: PersistedToastRow[]) => void): () => void {
+  const query = feedQuery(client, userId);
+  let watching = true;
+  const take = (feed: FeedPayload | undefined) => {
+    const rows = (feed?.items ?? []).flatMap(({ metadata, ...row }) => metadata?.type === "toast" ? [{ ...row, metadata }] : []);
+    if (watching && rows.length) ingest(rows);
+  };
+  const unsubscribe = client.getQueryCache().subscribe((event) => {
+    if (event.type !== "updated" || event.action.type !== "success" || event.action.manual) return;
+    if (hashKey(event.query.queryKey) === hashKey(query.queryKey)) take(event.query.state.data as FeedPayload | undefined);
+  });
+  const cached = client.getQueryData<FeedPayload>(query.queryKey);
+  if (cached) take(cached);
+  else void client.ensureQueryData(query).catch(() => {});
+  return () => { watching = false; unsubscribe(); };
 }
 
 /** Re-read the feed on screen. A feed nobody shows is dropped instead, base

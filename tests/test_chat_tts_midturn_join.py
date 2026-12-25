@@ -12,7 +12,7 @@ from typing import Any
 
 import pytest
 
-from bawthub.tts import chat_tts_driver as driver
+from bawthub.tts import chat_turn, speaker_choice
 from tests.test_chat_tts_recovery import (
     Session,
     context,
@@ -26,53 +26,58 @@ IDS: dict[str, Any] = {"bot_id": "b", "user_id": "u"}
 
 @pytest.fixture(autouse=True)
 def fast(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
-    monkeypatch.setattr(driver, "OPENING_HOLD_CHARS", 0)
-    names = ("_SHARED", "_LISTENERS", "_CHOSEN", "_RUNNING")
-    for name in names:
-        vars(driver)[name].clear()
+    monkeypatch.setattr(chat_turn, "OPENING_HOLD_CHARS", 0)
+    registries = (
+        chat_turn.SHARED,
+        speaker_choice.LISTENERS,
+        speaker_choice.CHOSEN,
+        speaker_choice.RUNNING,
+    )
+    for registry in registries:
+        registry.clear()
     yield
     # Pages left registered would pick the speaker in later test modules.
-    for name in names:
-        vars(driver)[name].clear()
+    for registry in registries:
+        registry.clear()
 
 
-def page(session: Session, label: str) -> tuple[dict[str, Any], Any]:
-    ctx: dict[str, Any] = dict(context([session]))
-    listener = driver._Listener(ctx["websocket"], label, attached=True)
-    remove = driver._add_listener("u", "b", listener)
+def page(session: Session, label: str) -> tuple[Any, Any]:
+    ctx = context([session])
+    listener = speaker_choice.Listener(ctx.websocket, label, attached=True)
+    remove = speaker_choice.add_listener("u", "b", listener)
     return ctx, remove
 
 
-def spoke(ctx: dict[str, Any]) -> bool:
-    return any(m["type"] == "audio" for m in messages(ctx))  # type: ignore[arg-type]
+def spoke(ctx: Any) -> bool:
+    return any(m["type"] == "audio" for m in messages(ctx))
 
 
-async def close(ctx: dict[str, Any], remove: Any) -> None:
+async def close(ctx: Any, remove: Any) -> None:
     """What the route does when the page closes the socket."""
     remove()
-    await ctx["cancel_current"]()
+    await ctx.cancel_current()
 
 
 @pytest.mark.asyncio
 async def test_voice_switch_mid_reply_continues_in_new_voice() -> None:
     old_s, new_s = Session(), Session()
     old, remove_old = page(old_s, "old-voice")
-    await handle_event({"_type": "turn_start", "turn_id": "t"}, **old, **IDS)
+    await handle_event({"_type": "turn_start", "turn_id": "t"}, old, **IDS)
     await handle_event(
-        {"_type": "text_delta", "turn_id": "t", "delta": "First part."}, **old, **IDS
+        {"_type": "text_delta", "turn_id": "t", "delta": "First part."}, old, **IDS
     )
     await close(old, remove_old)
     new, _ = page(new_s, "new-voice")
     await handle_event(
-        {"_type": "text_delta", "turn_id": "t", "delta": " Rest of it."}, **new, **IDS
+        {"_type": "text_delta", "turn_id": "t", "delta": " Rest of it."}, new, **IDS
     )
     await handle_event(
-        {"_type": "turn_complete", "turn_id": "t", "status": "ok"}, **new, **IDS
+        {"_type": "turn_complete", "turn_id": "t", "status": "ok"}, new, **IDS
     )
-    await wait_for_turn_end(new)  # type: ignore[arg-type]
+    await wait_for_turn_end(new)
     assert "".join(new_s.sent) == " Rest of it."
     assert spoke(new)
-    assert any(m["type"] == "turn_start" for m in messages(new))  # type: ignore[arg-type]
+    assert any(m["type"] == "turn_start" for m in messages(new))
 
 
 @pytest.mark.asyncio
@@ -80,22 +85,22 @@ async def test_scrubbed_join_speaks_from_next_block_and_never_replays() -> None:
     old_s, new_s = Session(), Session()
     old, remove_old = page(old_s, "old")
     start = {"_type": "turn_start", "turn_id": "t", "tts_scrubbed": True}
-    await handle_event(start, **old, **IDS)
+    await handle_event(start, old, **IDS)
     await handle_event(
         {"_type": "tts_delta", "turn_id": "t", "delta": "One. ", "tts_offset": 0},
-        **old,
+        old,
         **IDS,
     )
     await close(old, remove_old)
     new, _ = page(new_s, "new")
     await handle_event(
         {"_type": "tts_delta", "turn_id": "t", "delta": "Two. ", "tts_offset": 5},
-        **new,
+        new,
         **IDS,
     )
     await handle_event(
         {"_type": "tts_delta", "turn_id": "t", "delta": "Three.", "tts_offset": 10},
-        **new,
+        new,
         **IDS,
     )
     await handle_event(
@@ -105,10 +110,10 @@ async def test_scrubbed_join_speaks_from_next_block_and_never_replays() -> None:
             "status": "ok",
             "tts_text": "One. Two. Three. Four.",
         },
-        **new,
+        new,
         **IDS,
     )
-    await wait_for_turn_end(new)  # type: ignore[arg-type]
+    await wait_for_turn_end(new)
     # The missing tail is repaired; the part said in the old voice is not.
     assert "".join(new_s.sent) == "Two. Three. Four."
 
@@ -116,17 +121,17 @@ async def test_scrubbed_join_speaks_from_next_block_and_never_replays() -> None:
 @pytest.mark.asyncio
 async def test_finished_turn_is_not_joined() -> None:
     old, remove_old = page(Session(), "old")
-    await handle_event({"_type": "turn_start", "turn_id": "t"}, **old, **IDS)
+    await handle_event({"_type": "turn_start", "turn_id": "t"}, old, **IDS)
     await handle_event(
-        {"_type": "turn_complete", "turn_id": "t", "status": "ok"}, **old, **IDS
+        {"_type": "turn_complete", "turn_id": "t", "status": "ok"}, old, **IDS
     )
     await close(old, remove_old)
     new_s = Session()
     new, _ = page(new_s, "new")
     await handle_event(
-        {"_type": "text_delta", "turn_id": "t", "delta": "late"}, **new, **IDS
+        {"_type": "text_delta", "turn_id": "t", "delta": "late"}, new, **IDS
     )
-    assert new["current"]["synth"] is None
+    assert new.speaking is None
     assert new_s.sent == []
 
 
@@ -134,29 +139,29 @@ async def test_finished_turn_is_not_joined() -> None:
 async def test_new_page_does_not_join_while_the_speaker_is_still_open() -> None:
     desk_s = Session()
     desk, _ = page(desk_s, "desk")
-    await handle_event({"_type": "turn_start", "turn_id": "t"}, **desk, **IDS)
+    await handle_event({"_type": "turn_start", "turn_id": "t"}, desk, **IDS)
     fold, _ = page(Session(), "fold")
     await handle_event(
-        {"_type": "text_delta", "turn_id": "t", "delta": "Hello."}, **fold, **IDS
+        {"_type": "text_delta", "turn_id": "t", "delta": "Hello."}, fold, **IDS
     )
-    assert fold["current"]["synth"] is None
-    await desk["current"]["synth"].cancel()
+    assert fold.speaking is None
+    await desk.speaking.cancel()
 
 
 @pytest.mark.asyncio
 async def test_unspoken_turn_is_not_joined() -> None:
     old, remove_old = page(Session(), "old")
     await handle_event(
-        {"_type": "turn_start", "turn_id": "t", "speak": False}, **old, **IDS
+        {"_type": "turn_start", "turn_id": "t", "speak": False}, old, **IDS
     )
     await close(old, remove_old)
     new_s = Session()
     new, _ = page(new_s, "new")
     await handle_event(
-        {"_type": "text_delta", "turn_id": "t", "delta": "Reset."}, **new, **IDS
+        {"_type": "text_delta", "turn_id": "t", "delta": "Reset."}, new, **IDS
     )
     # The rejoin replays turn_start, which still honours speak=False.
-    assert new["current"]["synth"] is None
+    assert new.speaking is None
     assert new_s.sent == []
 
 
@@ -170,7 +175,7 @@ async def test_turn_no_page_saw_start_speaks_on_most_recent_page() -> None:
     idle_s, used_s = Session(), Session()
     idle, _ = page(idle_s, "idle")
     used, _ = page(used_s, "used")
-    for listener in driver._LISTENERS[("u", "b")]:
+    for listener in speaker_choice.LISTENERS[("u", "b")]:
         if listener.label == "used":
             listener.active_at = 10.0**9
     block = {
@@ -179,19 +184,19 @@ async def test_turn_no_page_saw_start_speaks_on_most_recent_page() -> None:
         "delta": "Bubble one. ",
         "tts_offset": 40,
     }
-    await handle_event(block, **idle, **IDS)
-    await handle_event(block, **used, **IDS)
+    await handle_event(block, idle, **IDS)
+    await handle_event(block, used, **IDS)
     await handle_event(
-        {"_type": "turn_complete", "turn_id": "t", "status": "ok"}, **used, **IDS
+        {"_type": "turn_complete", "turn_id": "t", "status": "ok"}, used, **IDS
     )
     await handle_event(
-        {"_type": "turn_complete", "turn_id": "t", "status": "ok"}, **idle, **IDS
+        {"_type": "turn_complete", "turn_id": "t", "status": "ok"}, idle, **IDS
     )
-    await wait_for_turn_end(used)  # type: ignore[arg-type]
+    await wait_for_turn_end(used)
     assert "".join(used_s.sent) == "Bubble one. "
     assert spoke(used)
     assert idle_s.sent == []
-    assert idle["current"]["synth"] is None
+    assert idle.speaking is None
 
 
 @pytest.mark.asyncio
@@ -201,6 +206,6 @@ async def test_unstarted_turn_is_not_joined_on_raw_text() -> None:
     new_s = Session()
     new, _ = page(new_s, "new")
     await handle_event(
-        {"_type": "text_delta", "turn_id": "t", "delta": "**Bold**"}, **new, **IDS
+        {"_type": "text_delta", "turn_id": "t", "delta": "**Bold**"}, new, **IDS
     )
-    assert new["current"]["synth"] is None
+    assert new.speaking is None

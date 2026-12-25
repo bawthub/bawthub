@@ -191,17 +191,13 @@ export function skillUsage(views: readonly BotSkillsView[]): Map<string, SkillUs
   return usage;
 }
 
-/**
- * Partial data reads as a lower bound, never as a count or as "none":
- * `unreadable` bots' views failed, so they may also match.
- */
-export function botCountLabel(known: number, unreadable: number): string {
-  if (unreadable > 0) return `${known}+ bots`;
-  return `${known} ${known === 1 ? "bot" : "bots"}`;
+export function botCountLabel(count: number): string {
+  return `${count} ${count === 1 ? "bot" : "bots"}`;
 }
 
-export function emptyUsageLabel(unreadable: number): string {
-  return unreadable > 0 ? "No exceptions on any readable bot" : "On for every bot";
+/** A skill with no exceptions; says nothing about the bots when they couldn't be read. */
+export function emptyUsageLabel(unreadable: boolean): string {
+  return unreadable ? "Bots couldn't be read" : "On for every bot";
 }
 
 export type SkillFilter = "all" | "injected" | "disabled" | "default";

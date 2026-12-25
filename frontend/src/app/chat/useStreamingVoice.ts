@@ -563,15 +563,15 @@ export function useStreamingVoice({
         // pipeline (the playing MediaStream <audio> sink + running AudioContext
         // each hold the session even when silent — TASK-447). turn_start →
         // resumeOutput restores them before the next audio plays.
-        if (prev && !isActive && !q.speaking && !q.manual) {
+        if (prev && !isActive) {
           silentUnlockRef.current?.pause();
-          suspendOutput();
+          arbiter.rest();
         }
         return prev === isActive ? prev : isActive;
       });
     }, 200);
     return () => clearInterval(tick);
-  }, [active, getBufferedSeconds, suspendOutput, arbiter, botId]);
+  }, [active, getBufferedSeconds, arbiter, botId]);
 
   /* ── Autoplay recovery ───────────────────────────────────────────────
    * If the pref was already on at page load, the AudioContext gets created
@@ -636,12 +636,13 @@ export function useStreamingVoice({
       if (cancelled) return;
       closeWs(); // the queue drops this socket's turns (TASK-3492)
       silentUnlockRef.current?.pause();
-      // Leave the pipeline warm but release the iOS audio session.
-      suspendOutput();
+      // Leave the pipeline warm but release the iOS audio session, unless
+      // another pane's reply still has the speaker.
+      arbiter.rest();
       setError(null);
     });
     return () => { cancelled = true; };
-  }, [active, voiceId, botId, userId, backendServerUrl, closeWs, flushLocalAudio, suspendOutput]);
+  }, [active, voiceId, botId, userId, backendServerUrl, closeWs, arbiter]);
 
   useEffect(
     () => () => {
@@ -649,14 +650,14 @@ export function useStreamingVoice({
       // MUST outlive this page — do NOT shutdown/close it here, or navigating
       // between avatar/voice/chat would tear down the shared AudioContext (the
       // exact bug 454a fixes). Only close this hook's OWN per-page WS and release
-      // the iOS audio session; suspendOutput leaves the pipeline warm so the next
+      // the iOS audio session; rest() leaves the pipeline warm so the next
       // consumer (or a return to this page) resumes it without a rebuild.
       closeWs();
-      if (servedRef.current) suspendOutput();
+      if (servedRef.current) arbiter.rest();
       silentUnlockRef.current?.pause();
       silentUnlockRef.current = null;
     },
-    [closeWs, suspendOutput],
+    [closeWs, arbiter],
   );
 
   const status: StreamingVoiceStatus = error ? "error" : speaking ? "speaking" : "idle";

@@ -5,12 +5,14 @@
 
 Prints time to first video frame, the delay from the first speech chunk sent
 to the first frame whose audio is non-silent (mouth-to-ear latency), and the
-received resolution. Uses the streamer env (aiortc, av, httpx).
+received resolution. Uses the streamer env (aiortc, av, httpx),
+and the service's AVATAR_SERVICE_TOKEN from the environment.
 """
 
 import argparse
 import asyncio
 import json
+import os
 import time
 
 import av
@@ -66,6 +68,7 @@ async def main(args: argparse.Namespace) -> None:
     async with httpx.AsyncClient(timeout=240) as http:
         r = await http.post(
             f"{args.url}/offer",
+            headers={"Authorization": f"Bearer {os.environ['AVATAR_SERVICE_TOKEN']}"},
             json={
                 "sdp": pc.localDescription.sdp,
                 "type": "offer",

@@ -5,6 +5,7 @@ import type { AppEnv } from "../lib/env";
 import { ServiceTokenError } from "../lib/auth/serviceToken";
 import { setRequestUser, type UserVia } from "../lib/identity/requestUser";
 import { createServiceAuth } from "../middleware/serviceAuth";
+import { routeGuard } from "../middleware/routeGuard";
 import { createChatOpsRoutes } from "./chat-ops";
 
 const PATH = "/api/chat/ops/run";
@@ -28,6 +29,7 @@ function fixture(options: {
     if (user) setRequestUser(c, { ...user, email: null });
     await next();
   });
+  app.use("/api/*", routeGuard);
   app.route("/", createChatOpsRoutes({
     token: options.token ?? (() => TOKEN), baseUrl: async () => "http://llm.test",
     fetch: async (url, init) => {
@@ -57,11 +59,13 @@ test("Run admits existing proxy/session verified people; asserts actual principa
 });
 
 test("Run rejects picker, unverified, bot, cron and service identities before the upstream hop", async () => {
-  for (const user of [null, { id: "picked-person", via: "picker" as const }]) {
+  for (const [user, status, code] of [
+    [null, 401, "user_required"], [{ id: "picked-person", via: "picker" as const }, 403, "sign_in_required"],
+  ] as const) {
     const { app, calls } = fixture({ user });
     const res = await post(app);
-    assert.equal(res.status, 403);
-    assert.equal((await res.json() as { code: string }).code, "sign_in_required");
+    assert.equal(res.status, status);
+    assert.equal((await res.json() as { code: string }).code, code);
     assert.equal(calls.length, 0);
   }
   const attributions: Record<string, string>[] = [{ "x-agent-bot-id": "vex" }, { "x-agent-cron": "scheduler" }];

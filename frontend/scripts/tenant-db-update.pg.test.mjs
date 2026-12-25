@@ -112,6 +112,14 @@ function assertStarts(dir, db, label) {
   assert.ok(result.ok, `${label}: ${result.step} failed\n${result.output}`);
 }
 
+/** A second run stops before Prisma and says how to recover. */
+function assertStopsUnfinished(dir, db) {
+  const again = start(dir, db);
+  assert.equal(again.ok, false);
+  assert.equal(again.step, "preflight", again.output);
+  assert.match(again.output, new RegExp(`did not finish \\(${FUTURE}\\).*Put back a copy of the databases`));
+}
+
 before(async () => {
   if (skip) return;
   root = mkdtempSync(join(tmpdir(), "tenant-update-"));
@@ -173,7 +181,7 @@ test("going back works after the next release's migration failed or succeeded", 
   assert.equal(failed.step, "migrate");
   assertStarts(current, db, "back after the failed migration");
   // Prisma may have applied part of it, so a second run must stay refused.
-  assert.match(start(broken, db).output, /P3009/);
+  assertStopsUnfinished(broken, db);
 
   const updated = await install();
   assertStarts(next, updated, "newer release");
@@ -192,10 +200,11 @@ test("going back works after the next release's migration failed or succeeded", 
 test("a release still reports its own failed migration, and unknown tables stay refused", { skip }, async () => {
   const broken = release("own-broken", MIGRATIONS, "SELECT 1/0;");
   const db = await install();
-  assert.equal(start(broken, db).ok, false);
-  const again = start(broken, db);
-  assert.equal(again.step, "migrate");
-  assert.match(again.output, /P3009/);
+  const failed = start(broken, db);
+  assert.equal(failed.ok, false);
+  assert.equal(failed.step, "migrate");
+  assert.match(failed.output, /division by zero/);
+  assertStopsUnfinished(broken, db);
 
   const other = await install();
   const current = release("strict", MIGRATIONS);

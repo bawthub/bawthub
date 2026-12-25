@@ -19,6 +19,8 @@ export type UpdatesView = {
   feedError: string | null;
   canManage: boolean;
   skills: { app: SkillBundle | null; bridges: { slot: string; backend: string; status: string; bundle: SkillBundle | null }[] } | null;
+  /** Voice calls going on now, which an update ends; sent only to who may update. */
+  liveCalls?: number;
   /** The host update runner (TASK-2924); absent from servers older than it. */
   upgrade?: UpgradeRunner;
   /** This install's address (TASK-3040); absent from older servers. */
@@ -92,6 +94,12 @@ export function upgradePanel(view: Pick<UpdatesView, "status" | "latest" | "upgr
     result = { text: last.message ?? fallback, tone, log: last.state === "updated" ? null : last.log };
   }
   return { kind: "idle", offer, result };
+}
+
+/** What the confirmation says about calls going on now, or null. */
+export function liveCallWarning(liveCalls: number | undefined): string | null {
+  if (!liveCalls) return null;
+  return liveCalls === 1 ? "A voice call is going on. Updating now ends it." : `${liveCalls} voice calls are going on. Updating now ends them.`;
 }
 
 export type AddressPanel = {

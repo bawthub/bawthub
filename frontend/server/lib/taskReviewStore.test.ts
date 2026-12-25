@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test, { before, mock } from "node:test";
-import { Prisma, type AgentTaskReview } from "@prisma/client";
+import type { AgentTaskReview } from "@prisma/client";
 
 const reviews: AgentTaskReview[] = [];
 const createdData: unknown[] = [];
@@ -42,105 +42,17 @@ const db = {
   },
 };
 let store: typeof import("./taskReviewStore");
-const tables = new Set(["AgentTaskReview", "AgentTaskReviewFinding"]);
-/** `Table.column` entries information_schema leaves out, simulating a pending migration. */
-const droppedColumns = new Set<string>();
-let schemaQueryFails = false;
-let schemaQueries = 0;
-let clock = 0;
-let advanceClock = true;
 const client: Record<string, unknown> = {
   ...db,
   agentTaskReviewFinding: {},
-  // Stands in for information_schema.columns: every column the generated client knows.
-  $queryRaw: async () => {
-    schemaQueries++;
-    if (schemaQueryFails) throw new Error("connection lost");
-    const enums = Prisma as unknown as Record<string, Record<string, string>>;
-    return [...tables].flatMap((table) => Object.values(enums[`${table}ScalarFieldEnum`])
-      .filter((column) => !droppedColumns.has(`${table}.${column}`))
-      .map((column) => ({ table, column })));
-  },
   $transaction: async <T>(fn: (tx: typeof db) => Promise<T>): Promise<T> => {
     const count = reviews.length;
     try { return await fn(db); } catch (err) { reviews.splice(count); throw err; }
   },
 };
 before(async () => {
-  mock.method(Date, "now", () => (clock += advanceClock ? 6_000 : 0));
   mock.module("./prisma", { namedExports: { prisma: client } });
   store = await import("./taskReviewStore");
-});
-
-test("TASK-1615: the review schema is ready only once the findings table and client exist", async () => {
-  assert.equal(await store.isTaskReviewSchemaReady(), true);
-  tables.delete("AgentTaskReviewFinding");
-  try {
-    assert.equal(await store.isTaskReviewSchemaReady(), false, "base table migrated, findings migration not yet");
-  } finally { tables.add("AgentTaskReviewFinding"); }
-  const delegate = client.agentTaskReviewFinding;
-  delete client.agentTaskReviewFinding;
-  try {
-    assert.equal(await store.isTaskReviewSchemaReady(), false, "Prisma client generated before the findings model");
-  } finally { client.agentTaskReviewFinding = delegate; }
-  assert.equal(await store.isTaskReviewSchemaReady(), true);
-});
-
-test("TASK-1615 slice 2: the review schema is ready only once the round and resolution columns exist", async () => {
-  droppedColumns.add("AgentTaskReview.round");
-  try {
-    assert.equal(await store.isTaskReviewSchemaReady(), false, "findings migrated, rounds migration not yet");
-  } finally { droppedColumns.clear(); }
-  assert.equal(await store.isTaskReviewSchemaReady(), true);
-});
-
-test("TASK-1499: any client column the database lacks makes the schema unready and is named", async () => {
-  assert.deepEqual(await store.getTaskReviewSchemaStatus(), { ready: true, missing: [] });
-  // An older column, not one of the slice-2 ones: the table exists, reads would hit P2022.
-  droppedColumns.add("AgentTaskReview.reviewerModel");
-  droppedColumns.add("AgentTaskReviewFinding.failureScenario");
-  try {
-    assert.deepEqual(await store.getTaskReviewSchemaStatus(), {
-      ready: false, missing: ["AgentTaskReview.reviewerModel", "AgentTaskReviewFinding.failureScenario"],
-    });
-    assert.equal(await store.isTaskReviewSchemaReady(), false);
-  } finally { droppedColumns.clear(); }
-  tables.delete("AgentTaskReviewFinding");
-  try {
-    assert.deepEqual(await store.getTaskReviewSchemaStatus(), { ready: false, missing: ["AgentTaskReviewFinding"] });
-  } finally { tables.add("AgentTaskReviewFinding"); }
-  const delegate = client.agentTaskReviewFinding;
-  delete client.agentTaskReviewFinding;
-  try {
-    assert.deepEqual(await store.getTaskReviewSchemaStatus(), { ready: false, missing: ["client:AgentTaskReviewFinding"] });
-  } finally { client.agentTaskReviewFinding = delegate; }
-  schemaQueryFails = true;
-  try {
-    assert.deepEqual(await store.getTaskReviewSchemaStatus(), { ready: false, missing: [], error: "Review schema check failed" });
-  } finally { schemaQueryFails = false; }
-  assert.deepEqual(await store.getTaskReviewSchemaStatus(), { ready: true, missing: [] });
-});
-
-test("schema readiness coalesces reads, expires successes and retries missing migrations", async () => {
-  advanceClock = false;
-  clock += 6_000;
-  const before = schemaQueries;
-  try {
-    const values = await Promise.all([store.getTaskReviewSchemaStatus(), store.getTaskReviewSchemaStatus()]);
-    assert.ok(values.every(value => value.ready));
-    assert.equal(schemaQueries, before + 1);
-    await store.getTaskReviewSchemaStatus();
-    assert.equal(schemaQueries, before + 1);
-    clock += 6_000;
-    tables.delete("AgentTaskReviewFinding");
-    assert.equal((await store.getTaskReviewSchemaStatus()).ready, false);
-    tables.add("AgentTaskReviewFinding");
-    assert.equal((await store.getTaskReviewSchemaStatus()).ready, true, "unready results must not be cached");
-    assert.equal(schemaQueries, before + 3);
-  } finally {
-    tables.add("AgentTaskReviewFinding");
-    advanceClock = true;
-  }
 });
 
 const actor = { actorType: "user" as const, actorId: "operator" };

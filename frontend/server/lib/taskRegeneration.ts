@@ -1,5 +1,7 @@
 import { toAgentFetchableUrl } from "@/lib/taskAttachmentUrls";
 import { resolveLlmUrl } from "./llmUrl";
+import { isStepType } from "./taskStepValidation";
+import type { RegeneratedStep } from "./taskWrites/records";
 
 // Match the utility API's inline-image contract. Never truncate attachments.
 const MAX_IMAGES = 32;
@@ -89,6 +91,24 @@ async function inlineImages(sources: readonly string[], origin: string): Promise
     images.push(`data:${mime};base64,${Buffer.concat(chunks).toString("base64")}`);
   }
   return images;
+}
+
+/** The model's plan, checked before it replaces the task's steps: one with nothing in it is refused. */
+export function parseTaskPlan(text: string): { title?: string; steps: RegeneratedStep[] } {
+  let plan: { title?: unknown; steps?: unknown } | null;
+  try {
+    plan = JSON.parse(text.replace(/```(?:json)?\s*/g, "").trim());
+  } catch {
+    throw new TaskRegenerationError("The reply wasn't a task plan. The steps are unchanged; try again.", 502);
+  }
+  const steps = (Array.isArray(plan?.steps) ? plan.steps : []).flatMap((step: { title?: unknown; type?: unknown } | null) =>
+    typeof step?.title === "string" && step.title.trim()
+      ? [{ title: step.title.trim(), type: isStepType(step.type) ? step.type : "PLAN" }] : []);
+  if (steps.length === 0) {
+    throw new TaskRegenerationError("The reply had no steps. The steps are unchanged; try again.", 502);
+  }
+  const title = typeof plan?.title === "string" ? plan.title.trim() : "";
+  return { ...(title && { title }), steps };
 }
 
 export async function completeTaskRegeneration(input: {

@@ -255,12 +255,12 @@ test("a recovery steer refuses a run that can't take it instead of sending fresh
   assert.equal(api.requests.length, 1);
 });
 
-test("review, execute, and plan controls cannot bypass shared send routing", () => {
+test("task buttons start bots through the server, and the project plan through shared send routing", () => {
+  const read = (name: string) => readFileSync(new URL(`../(app)/(dashboard)/tasks/_components/${name}.tsx`, import.meta.url), "utf8");
   for (const name of ["ReviewPanel", "BotDispatchPanel", "PlanDispatchButton"]) {
-    const source = readFileSync(new URL(`../(app)/(dashboard)/tasks/_components/${name}.tsx`, import.meta.url), "utf8");
-    assert.match(source, /await dispatchTaskMessage\(chatStream, bots,/);
-    assert.doesNotMatch(source, /chatStream\.startStream\(|setLastStreamUserMsgId/);
+    assert.doesNotMatch(read(name), /dispatchTaskMessage|startStream|useChatStream/, name);
   }
+  assert.match(read("ProjectPlanButton"), /await dispatchTaskMessage\(chatStream, bots,/);
   // The composer's thread send checks the active run whatever the bot's hint says (TASK-1243).
   const senders = readFileSync(new URL("../chat/stream/useChatSenders.ts", import.meta.url), "utf8");
   assert.match(senders, /steerTurnId,\s*canSteer: true,\s*steerFallbackCaps: hintCaps,/);

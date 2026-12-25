@@ -60,8 +60,6 @@ test("mismatched job/release details and missing timelines are not treated as ve
 
 test("state copy never calls a built image deployed and marks unknown outcomes as unsafe to retry", () => {
   assert.match(releaseState("build_complete").note, /not yet deployed/);
-  assert.match(releaseState("awaiting_deploy_approval").note, /Review the existing approval/);
-  assert.match(releaseState("awaiting_deploy_approval").note, /not actively deploying/);
   assert.equal(releaseState("queued").label, "Queued");
   assert.equal(releaseState("dispatching").label, "Dispatching build");
   assert.equal(releaseState("building").label, "Building");

@@ -59,10 +59,13 @@ test("Stop ends the reply and keeps the sheet open", () => {
   assert.equal(run([{ type: "stop" }, { type: "restart" }]).held, false);
 });
 
-test("sounds like a call turn: sent, then a closing tone", () => {
+test("sounds like a call: a closing tone, or a failed one", () => {
   const played: Earcon[] = [];
-  const player = createEarconPlayer((e) => played.push(e));
+  const player = createEarconPlayer((e) => void played.push(e));
   for (const phase of ["listening", "sending", "thinking", "speaking", "done"] as const) player.update(assistSnapshot(phase));
   player.stop();
-  assert.deepEqual(played, ["connected", "sent", "ended"]);
+  assert.deepEqual(played.splice(0), ["connected", "ended"]);
+  for (const phase of ["listening", "sending", "error"] as const) player.update(assistSnapshot(phase));
+  player.stop();
+  assert.deepEqual(played, ["connected", "failed"]);
 });

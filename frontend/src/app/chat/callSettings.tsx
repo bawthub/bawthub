@@ -1,13 +1,14 @@
 /**
  * Call settings and the audio route switch for the call menu (TASK-3046).
  */
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Bluetooth, Ear, Headphones, Volume2, type LucideIcon } from "lucide-react";
 import { chimesEnabled, setChimesEnabled } from "../nativeShell/earcons";
 import { saveRoutePref, selectCallRoute, speakerToggleTarget, useCallRoute, type RouteType } from "../nativeShell/callRoute";
 import { SavedVoiceSpeedRow } from "./SavedVoiceSpeedRow";
 import { useChatVoicePrefs } from "./voice/useChatVoicePrefs";
-import { hasCapability, inNativeShell, shellInfo } from "../nativeShell/nativeShell";
+import { MAX_KEYWORD_CHARS } from "../spokenKeyword";
+import { hasCapability, shellInfo } from "../nativeShell/nativeShell";
 import { phoneMicOn, savePhoneMic } from "../nativeShell/handsFree";
 import { CALL_VOLUME_KEY, loadCallVolume, QUIET_CHECK_CHOICES, REVIEW_SECONDS_CHOICES, SPEECH_RATE_CHOICES, useVoiceCallControls, type VoiceCallControls } from "../voiceCallControls";
 
@@ -31,27 +32,17 @@ export function useRouteToggle() {
     selectCallRoute(target, "button");
   };
   // The icon shows where the call plays now, so it reads without a label on a phone.
-  const Icon = ROUTE_ICONS[current?.type ?? "earpiece"] ?? Ear;
+  // The ear only when the phone says so: an unknown route is just sound.
+  const Icon = (current && ROUTE_ICONS[current.type]) ?? Volume2;
   const name = on ? "Phone speaker" : current?.name ?? "Phone";
   const title = !target ? "Audio output (no other output right now)" : on ? `Switch to ${target.name}` : "Switch to speaker";
   return { target, on, choose, Icon, name, title };
 }
 
-/** TASK-2951: the phone app's Status chimes switch, remembered on this device. */
-export function ChimesCheckbox() {
+/** Remembered on this device. */
+function CallSoundsSwitch() {
   const [on, setOn] = useState(chimesEnabled);
-  return (
-    <input
-      type="checkbox"
-      aria-label="Status chimes"
-      checked={on}
-      onChange={(e) => {
-        setChimesEnabled(e.target.checked);
-        setOn(e.target.checked);
-      }}
-      className="h-5 w-5 accent-cyan-400"
-    />
-  );
+  return <Switch label="Call sounds" on={on} onChange={(v) => { setChimesEnabled(v); setOn(v); }} />;
 }
 
 export const ROW_SELECT = "h-9 max-w-[55%] [field-sizing:content] rounded-md border border-cyan-200/25 bg-slate-800 px-2 text-right text-label text-cyan-100 focus:border-cyan-300/60 focus:outline-none";
@@ -61,6 +52,7 @@ export const ROW_SELECT = "h-9 max-w-[55%] [field-sizing:content] rounded-md bor
  * bot's voice plays as media (car or earbuds at media volume, or the speaker)
  * and the mic is off while the bot talks. "Headset mic" is a phone call, which
  * a car's or headset's own mic needs. Applies from the next call.
+ * No choice on an iPhone app with `systemCall`: see `handsFreeForThisCall`.
  */
 export function MicChoiceRow() {
   const [supported, setSupported] = useState(false);
@@ -69,7 +61,7 @@ export function MicChoiceRow() {
     let live = true;
     void shellInfo().then((info) => {
       if (!live) return;
-      setSupported(hasCapability(info, "handsFree"));
+      setSupported(hasCapability(info, "handsFree") && !hasCapability(info, "systemCall"));
       setPhoneMic(phoneMicOn(info));
     });
     return () => { live = false; };
@@ -124,8 +116,48 @@ export function SpeechSpeedChoices({ controls, speechRate, onPick }: { controls:
   );
 }
 
-/** Review, speech speed, check-in, voice filter and (phone app) chimes, each a named row with its value. */
+/** TASK-4094: a pause sends, or only the phrase does. The phrase also finishes an edit to a queued message. */
+function SendKeywordRows({ botLabel }: { botLabel: string }) {
+  const on = useVoiceCallControls((s) => s.sendOnKeyword);
+  const setOn = useVoiceCallControls((s) => s.setSendOnKeyword);
+  const keyword = useVoiceCallControls((s) => s.sendKeyword);
+  const setKeyword = useVoiceCallControls((s) => s.setSendKeyword);
+  const [typed, setTyped] = useState<string | null>(null);
+  const unsaved = useRef<string | null>(null);
+  const type = (text: string | null) => { unsaved.current = text; setTyped(text); };
+  const save = () => {
+    if (typed !== null) setKeyword(typed);
+    type(null);
+  };
+  // Escape closes the menu with the field still focused, and React sends no blur then.
+  useEffect(() => () => { if (unsaved.current !== null) setKeyword(unsaved.current); }, [setKeyword]);
+  return (
+    <>
+      <SettingRow label="Send when I say a keyword" hint={`Pausing never sends. What you say builds up as one message, and goes to ${botLabel} when you end with the keyword or press Send now.`}>
+        <Switch label="Send when I say a keyword" on={on} onChange={setOn} />
+      </SettingRow>
+      {on && (
+        <SettingRow label="Keyword" hint="Say it last. It is left out of the message. Empty goes back to “send it”.">
+          <input
+            aria-label="Keyword"
+            value={typed ?? keyword}
+            maxLength={MAX_KEYWORD_CHARS}
+            enterKeyHint="done"
+            autoComplete="off"
+            onChange={(e) => type(e.target.value)}
+            onBlur={save}
+            onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }}
+            className="h-9 w-32 max-w-[55%] rounded-md border border-cyan-200/25 bg-slate-800 px-2 text-right text-base text-cyan-100 focus:border-cyan-300/60 focus:outline-none sm:text-label"
+          />
+        </SettingRow>
+      )}
+    </>
+  );
+}
+
+/** Send keyword, review, speech speed, check-in, voice filter and (phone app) chimes, each a named row with its value. */
 export function CallSettingRows({ controls }: { controls: VoiceCallControls }) {
+  const sendOnKeyword = useVoiceCallControls((s) => s.sendOnKeyword);
   const reviewSeconds = useVoiceCallControls((s) => s.reviewSeconds);
   const setReviewSeconds = useVoiceCallControls((s) => s.setReviewSeconds);
   const quietCheckSeconds = useVoiceCallControls((s) => s.quietCheckSeconds);
@@ -137,13 +169,14 @@ export function CallSettingRows({ controls }: { controls: VoiceCallControls }) {
   const { botLabel } = controls;
   return (
     <>
-      <SettingRow label="Review before sending" hint={`Time to cancel or edit what was heard before it goes to ${botLabel}.`}>
+      <SendKeywordRows botLabel={botLabel} />
+      {!sendOnKeyword && <SettingRow label="Review before sending" hint={`Time to cancel or edit what was heard before it goes to ${botLabel}.`}>
         <select aria-label="Review before sending" value={reviewSeconds} onChange={(e) => setReviewSeconds(Number(e.target.value))} className={ROW_SELECT}>
           {REVIEW_SECONDS_CHOICES.map((s) => (
             <option key={s} value={s}>{s === 0 ? "Off" : `${s} second${s === 1 ? "" : "s"}`}</option>
           ))}
         </select>
-      </SettingRow>
+      </SettingRow>}
       <SettingRow label="Only my voice" hint="Ignore other people talking nearby. Turning it off also forgets your voice, so it relearns it.">
         <Switch label="Only my voice" on={voiceFilter} onChange={setVoiceFilter} />
       </SettingRow>
@@ -156,11 +189,9 @@ export function CallSettingRows({ controls }: { controls: VoiceCallControls }) {
       </SettingRow>
       <SpeechSpeedChoices controls={controls} speechRate={speechRate} onPick={setSpeechRate} />
       <MicChoiceRow />
-      {inNativeShell() && (
-        <SettingRow label="Status chimes" hint="Soft sounds for connected, sent, thinking, your turn and ended, for when you can't look at the screen.">
-          <ChimesCheckbox />
-        </SettingRow>
-      )}
+      <SettingRow label="Call sounds" hint={`A soft tone while ${botLabel} is working, and one when the call connects or ends.`}>
+        <CallSoundsSwitch />
+      </SettingRow>
     </>
   );
 }

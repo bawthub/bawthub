@@ -3,6 +3,7 @@ import { profilePayload } from "./botPayload";
 import { missingModel, modelOptional, pickedEndpointUsable } from "./modelRule";
 import { toForm } from "./botForm";
 import type { BotEditorForm } from "./types";
+import { botSlugFromName, isNewBotSlug, NEW_BOT_SLUG_RULE } from "@/lib/botSlug";
 import { PROMPT_CACHE_TTL_KEY, PROMPT_CACHE_TTLS } from "./promptCacheTtl";
 
 /** A working prompt to start from, so a first bot needs no prompt writing. */
@@ -17,12 +18,6 @@ export function blankBotDraft(): BotEditorForm {
   return { ...toForm({ slug: "", name: "", system_prompt: STARTER_PROMPT, tags: [] }), history_scope_override: false };
 }
 
-/** The bot ID a name suggests; empty when the name has no usable letters. */
-export function botSlugFromName(name: string): string {
-  return name.normalize("NFKD").replace(/[\u0300-\u036f'’]/g, "").toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-").replace(/^[^a-z]+/, "").slice(0, 64).replace(/-+$/, "");
-}
-
 /** The draft's bot ID: the one the user typed, or the name's while they haven't (`null`). */
 export function draftSlug(typedSlug: string | null, name: string): string {
   return typedSlug ?? botSlugFromName(name);
@@ -34,8 +29,8 @@ export type DraftField = "name" | "slug" | "model" | "prompt";
 export function draftIssues(slugInput: string, form: BotEditorForm, endpoints: ModelEndpoint[] | undefined): Partial<Record<DraftField, string>> {
   const issues: Partial<Record<DraftField, string>> = {};
   if (!form.name.trim()) issues.name = "Enter a name.";
-  if (!/^[a-z][a-z0-9_-]*$/.test(slugInput.trim().toLowerCase())) {
-    issues.slug = "Enter an ID that starts with a letter and uses only letters, numbers, - or _.";
+  if (!isNewBotSlug(slugInput.trim().toLowerCase())) {
+    issues.slug = NEW_BOT_SLUG_RULE;
   }
   const noModel = missingModel(form);
   if (noModel) issues.model = noModel;

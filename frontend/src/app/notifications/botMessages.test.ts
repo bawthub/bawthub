@@ -8,13 +8,12 @@ Object.defineProperty(globalThis, "window", { configurable: true, value: { local
   removeItem: (k: string) => { saved.delete(k); },
 } } });
 
-let BOT_MESSAGES_KEY: string;
 let avatarShown: typeof import("./botMessages").avatarShown;
 let botMessagesOn: typeof import("./botMessages").botMessagesOn;
 let setBotMessages: typeof import("./botMessages").setBotMessages;
 let store: typeof import("./useNotificationStore").useNotificationStore;
 before(async () => {
-  ({ BOT_MESSAGES_KEY, avatarShown, botMessagesOn, setBotMessages } = await import("./botMessages"));
+  ({ avatarShown, botMessagesOn, setBotMessages } = await import("./botMessages"));
   store = (await import("./useNotificationStore")).useNotificationStore;
 });
 
@@ -71,7 +70,7 @@ test("an avatar on screen turns it off and leaving restores the saved choice", (
   const end = showAvatar();
   assert.equal(botMessagesOn(), false);
   assert.deepEqual(live(), []);
-  assert.equal(saved.has(BOT_MESSAGES_KEY), false, "nothing is saved, so a reload can't leave it off");
+  assert.equal(saved.has("bawthub-bot-messages"), false, "nothing is saved, so a reload can't leave it off");
   end();
   assert.equal(botMessagesOn(), true);
 

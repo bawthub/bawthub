@@ -4,7 +4,7 @@
  * Every device with a chat open and Speak responses on listens to the same
  * reply. The server speaks it on one: the device whose message started the
  * turn, else the one with the most recent input. This page reports both over
- * its chat voice socket (one per page, see useStreamingVoice):
+ * its chat voice sockets (one per open bot, see useStreamingVoice):
  *   {type:"sent", message_id}  a message this page sent for the socket's bot
  *   {type:"active", ago_ms}    the user's latest input on this page
  */
@@ -24,7 +24,8 @@ export const CHAT_VOICE_CONNECT_TIMEOUT_MS = 4_000;
 let lastInputAt = 0;
 let lastReportedAt = 0;
 let sent: { botId: string; id: string; at: number }[] = [];
-let socket: { botId: string; send: (frame: Frame) => void } | null = null;
+/** The open voice socket of each bot on this page (split screen has several). */
+const sockets = new Map<string, (frame: Frame) => void>();
 
 function prune(now: number) {
   sent = sent.filter((s) => now - s.at < SENT_TTL_MS);
@@ -32,7 +33,7 @@ function prune(now: number) {
 
 function report(now: number) {
   lastReportedAt = now;
-  socket?.send({ type: "active", ago_ms: Math.max(0, now - lastInputAt) });
+  for (const send of sockets.values()) send({ type: "active", ago_ms: Math.max(0, now - lastInputAt) });
 }
 
 /** A message for `botId` is being sent from this page. */
@@ -41,7 +42,7 @@ export function noteSentMessage(botId: string, messageId: string): void {
   prune(now);
   sent.push({ botId, id: messageId, at: now });
   lastInputAt = now;
-  if (socket?.botId === botId) socket.send({ type: "sent", message_id: messageId });
+  sockets.get(botId)?.({ type: "sent", message_id: messageId });
   report(now);
   noteBotMessaged(botId);
 }
@@ -56,12 +57,12 @@ const avatarViews = new Map<string, number>();
  */
 export function openAvatarView(botId: string): () => void {
   avatarViews.set(botId, (avatarViews.get(botId) ?? 0) + 1);
-  if (socket?.botId === botId) socket.send({ type: "avatar", open: true });
+  sockets.get(botId)?.({ type: "avatar", open: true });
   return () => {
     const left = (avatarViews.get(botId) ?? 1) - 1;
     if (left > 0) avatarViews.set(botId, left);
     else avatarViews.delete(botId);
-    if (left <= 0 && socket?.botId === botId) socket.send({ type: "avatar", open: false });
+    if (left <= 0) sockets.get(botId)?.({ type: "avatar", open: false });
   };
 }
 
@@ -85,20 +86,19 @@ export function noteUserInput(): void {
 }
 
 /**
- * Bind the page's open voice socket. Replays recent claims for its bot and the
+ * Bind `botId`'s open voice socket on this page. Replays recent claims for its bot and the
  * last input time, so a reconnect between send and reply keeps the claim.
  * Returns the detach.
  */
 export function attachSpeakerClaims(botId: string, send: (frame: Frame) => void): () => void {
-  const mine = { botId, send };
-  socket = mine;
+  sockets.set(botId, send);
   const now = Date.now();
   prune(now);
   for (const s of sent) if (s.botId === botId) send({ type: "sent", message_id: s.id });
   if (avatarViews.has(botId)) send({ type: "avatar", open: true });
   if (lastInputAt > 0) report(now);
   return () => {
-    if (socket === mine) socket = null;
+    if (sockets.get(botId) === send) sockets.delete(botId);
   };
 }
 
@@ -154,6 +154,6 @@ export function resetSpeakerClaimsForTests(): void {
   lastInputAt = 0;
   lastReportedAt = 0;
   sent = [];
-  socket = null;
+  sockets.clear();
   avatarViews.clear();
 }

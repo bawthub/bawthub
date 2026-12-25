@@ -43,7 +43,7 @@ export function useBotColorsLiveSync(): void {
       if (colors) queryClient.setQueryData(queryOptions.queryKey, colors);
     };
     window.addEventListener(BOT_COLORS_CHANGED_WINDOW_EVENT, onChanged);
-    const offResync = onAppResync(() => { void queryClient.invalidateQueries({ queryKey: queryOptions.queryKey }); });
+    const offResync = onAppResync(() => { void queryClient.invalidateQueries({ queryKey: queryOptions.queryKey }); }, undefined, { spread: true });
     return () => {
       window.removeEventListener(BOT_COLORS_CHANGED_WINDOW_EVENT, onChanged);
       offResync();

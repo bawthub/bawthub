@@ -1,6 +1,7 @@
 "use client";
 
 import { create } from "zustand";
+import { capEntries } from "@/lib/capEntries";
 import { hasLockedReader } from "./viewport/lockedReaders";
 import type { ToolActivityCall, SubagentInfo } from "./activity/agentActivity";
 import { mergeSubagent } from "./activity/subagentUsage";
@@ -565,19 +566,12 @@ const _createStore = () => create<ChatStore>((set, get) => ({
 
   turnCompletions: {},
   recordTurnCompletion: (event) =>
-    set((s) => {
-      const key = `${event.botId}:${event.turnId}`;
-      const next: Record<string, TurnCompletionRecord> = {
+    set((s) => ({
+      turnCompletions: capEntries<TurnCompletionRecord>({
         ...s.turnCompletions,
-        [key]: { ...event, receivedAt: Date.now() },
-      };
-      const keys = Object.keys(next);
-      while (keys.length > 200) {
-        const oldest = keys.shift();
-        if (oldest) delete next[oldest];
-      }
-      return { turnCompletions: next };
-    }),
+        [`${event.botId}:${event.turnId}`]: { ...event, receivedAt: Date.now() },
+      }, 200),
+    })),
   clearTurnCompletion: (botId, turnId) =>
     set((s) => {
       const key = `${botId}:${turnId}`;

@@ -1,13 +1,14 @@
 "use client";
 
 import { create } from "zustand";
+import { ACCOUNT_PREF_KEYS } from "@/lib/prefKeys";
 
 /**
  * TASK-3412: the saved "Show running ops jobs" switch (Settings → Appearance).
  * Off hides the job rows of the system strip; a live freeze or server restart
  * row stays, since those tell the user why actions or replies are held.
  */
-export const SHOW_OPS_STRIP_KEY = "show-ops-strip";
+export const SHOW_OPS_STRIP_KEY = ACCOUNT_PREF_KEYS.showOpsStrip;
 export const DEFAULT_SHOW_OPS_STRIP = true;
 
 /**

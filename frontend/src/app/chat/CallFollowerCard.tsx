@@ -10,7 +10,7 @@
 import { useLayoutEffect, useMemo, useRef } from "react";
 import { createPortal } from "react-dom";
 import { useNavigate } from "react-router-dom";
-import { useVoiceCallControls } from "../voiceCallControls";
+import { useLiveCallBot, useVoiceCallControls } from "../voiceCallControls";
 import { useAppStore } from "../useAppStore";
 import { useBotBySlug } from "@/lib/useBots";
 import { BotAvatar } from "./BotAvatar";
@@ -24,6 +24,9 @@ import { useBotColors } from "./useBotColors";
 import { useCallVolumeSync } from "./callSettings";
 import { getPalette } from "@/lib/botColorUtils";
 import { DroppedUtterance } from "./CallDroppedUtterance";
+
+/** TASK-4094: the words wait for the send keyword, however long that takes. */
+export const NOT_SENT = "Not sent yet";
 
 /** The state in one word, as the prototype's header shows it. */
 export function followerStateWord(light: CallLight): string {
@@ -49,20 +52,17 @@ export function followerPlacement({ live, bot, composerVisible, popped }: { live
 
 export function CallFollowerCard() {
   const controls = useVoiceCallControls((s) => s.controls);
-  const requestedBot = useVoiceCallControls((s) => (s.startRequested ? s.requestedBot : null));
-  const bot = controls?.callBot ?? requestedBot ?? null;
-  const live = !!controls && (controls.inCall || controls.isStarting || !!requestedBot);
+  const bot = useLiveCallBot();
   useCallVolumeSync(controls?.callBot);
   const popWin = useCallPopout((s) => s.win);
   // The pop-out window docks once the call is over.
-  useLayoutEffect(() => { if (popWin && !live) dockCall(); }, [popWin, live]);
+  useLayoutEffect(() => { if (popWin && !bot) dockCall(); }, [popWin, bot]);
   // The layout unmounts this card when the call ends, before the effect above
   // can run, so close any pop-out window on the way out too.
   useLayoutEffect(() => () => dockCall(), []);
   // TASK-3048: while the call is live, the browser may lift it into its own window when the tab is hidden.
   useAutoPopOut(!!controls?.inCall);
-  if (!live || !bot || !controls) return null;
-  if (!popWin) return null;
+  if (!bot || !controls || !popWin) return null;
   return createPortal(<FollowerCardBody bot={bot} />, popWin.document.body);
 }
 
@@ -112,7 +112,7 @@ function FollowerCardBody({ bot }: { bot: string }) {
       <div className="call-fol-head">
         <BotAvatar size="sm" className="!h-[22px] !w-[22px]" avatar={profile?.avatar} avatarRender={profile?.avatar_render} palette={botPalette} />
         <span className="name">{name}</span>
-        <small aria-live="polite" data-testid="call-follower-state">{followerStateWord(call?.light ?? "connecting")}</small>
+        <small aria-live="polite" data-testid="call-follower-state">{call?.light === "review" && pending?.keyword ? NOT_SENT : followerStateWord(call?.light ?? "connecting")}</small>
       </div>
       <div className="call-fol-live">
         {me && (

@@ -9,10 +9,11 @@
  */
 import "./campus.css";
 import "./campusTaskBoard.css";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { fetchProductionUrl } from "@/lib/publicSurfaceUrls";
 import { useBots } from "@/lib/useBots";
+import { useMediaQuery } from "@/lib/useMediaQuery";
 import { useNavigateToBot } from "@/app/useNavigateToBot";
 import { useBotIcon } from "@/app/chat/useBotIcon";
 import type { BotSlug } from "@/lib/botSlug";
@@ -29,25 +30,15 @@ import { HarnessCard } from "./HarnessCard";
 import { placePreview } from "./campusPreview";
 import type { CampusLayout } from "./campusLayout";
 import { PanelRightClose, PanelRightOpen } from "lucide-react";
+import { switchFormat, useDevicePreference } from "@/app/devicePreference";
+import { DEVICE_PREF_KEYS } from "@/lib/prefKeys";
 
-const PANEL_KEY = "campus.directoryPanel";
-
-function useReducedMotion(): boolean {
-  const [reduced, setReduced] = useState(() =>
-    typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
-  useEffect(() => {
-    const mq = window.matchMedia("(prefers-reduced-motion: reduce)");
-    const on = () => setReduced(mq.matches);
-    mq.addEventListener("change", on);
-    return () => mq.removeEventListener("change", on);
-  }, []);
-  return reduced;
-}
+const PANEL_FORMAT = switchFormat("open", "closed", true);
 
 export default function CampusPage() {
   const { bots } = useBots();
   const campus = useCampus();
-  const reducedMotion = useReducedMotion();
+  const reducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
   const sseStatus = useChatStore((s) => s.sseStatus);
   const [selected, setSelected] = useState<PlaceId | null>(null);
   const pageRef = useRef<HTMLDivElement>(null);
@@ -68,15 +59,12 @@ export default function CampusPage() {
   });
   // The Directory panel can be hidden so the map takes the full width
   // (TASK-2181); the choice is remembered across visits.
-  const [panelOpen, setPanelOpen] = useState(() => {
-    try { return localStorage.getItem(PANEL_KEY) !== "closed"; } catch { return true; }
-  });
+  const [panelOpen, setPanelOpen] = useDevicePreference(DEVICE_PREF_KEYS.campusPanel, PANEL_FORMAT);
   const [mobileDirectoryOpen, setMobileDirectoryOpen] = useState(false);
   const directoryOpen = portrait ? mobileDirectoryOpen : panelOpen;
   const showPanel = (open: boolean) => {
     if (portrait) { setMobileDirectoryOpen(open); return; }
     setPanelOpen(open);
-    try { localStorage.setItem(PANEL_KEY, open ? "open" : "closed"); } catch { /* storage unavailable */ }
   };
   // Same query (and key) as the Playground page, so opening an artifact there
   // sends its bot home here without a second fetch.

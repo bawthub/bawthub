@@ -21,23 +21,31 @@
  *    (tools, thinking) is parked, not dropped: it gives up the output and
  *    holds nobody, and its next page puts it back in line. It ends with the
  *    turn (done, the next turn_start, or its socket closing) or a user stop.
+ *  - TASK-4109: other windows on this computer have their own queue. A turn
+ *    with sound to play waits here for this window's turn to speak (deps.turn)
+ *    and gives it back when it leaves the output.
  *
  * The class is pure: sockets, decoders, the grant and the output are
  * injected, so the ordering rules are unit tested without audio.
  */
 import type { PlaybackToken } from "../../nativeShell/playbackLock";
+import type { SpeechTurnGate } from "../../callWindows/speechTurn";
 
 export type SkipReason = "too_long" | "stalled" | "read_aloud" | "in_call" | "refused" | "elsewhere" | "skipped" | "cleared" | "muted" | "already_played";
 
 export interface ArbiterDeps {
   acquire: (turnId: string | null, opts: { inCall: boolean }) => Promise<PlaybackToken | null>;
   release: (token: PlaybackToken | null) => void;
+  /** Turns with the other windows on this computer. */
+  turn: Pick<SpeechTurnGate, "alone" | "take" | "changed" | "leave">;
   /** Ask the server to stop synthesizing [turnId] on [socketId]. */
   sendStop: (socketId: string, turnId: string) => void;
   /** Feed one Ogg page to [socketId]'s decoder; its PCM comes back tagged with [tag]. */
   decode: (socketId: string, tag: string, page: Uint8Array) => void;
   /** Drop everything queued on the shared output. */
   flushOutput: () => void;
+  /** Pause the shared output and give the device's audio session back. */
+  suspendOutput: () => void;
   /** Write one decoded frame to the shared output. */
   play: (frame: Float32Array, turnId: string) => void;
   /** True once everything written has actually played out (the sink's own
@@ -60,6 +68,14 @@ export interface ArbiterTurnDetail {
   complete: boolean;
 }
 export interface ArbiterSkip extends ArbiterTurnView { reason: SkipReason; at: number }
+/** Read-aloud's hold on the output. */
+export interface ManualGrant {
+  /** Gives it back; does nothing once another read or page has it. */
+  end: () => void;
+}
+
+interface ManualHold { token: PlaybackToken | null; onLost: () => void }
+
 export interface ArbiterState {
   speaking: ArbiterTurnView | null;
   queued: ArbiterTurnView[];
@@ -111,16 +127,15 @@ export class OutputArbiter {
   private skipped: ArbiterSkip[] = [];
   /** bot|turn of replies that played out or were stopped, newest last. */
   private ended = new Set<string>();
-  private manual: { token: PlaybackToken | null; seq: number } | null = null;
+  private manual: ManualHold | null = null;
   /** TASK-3562: turns the server holds behind the one it is speaking, in order. */
   private pending: (ArbiterTurnView & { socketId: string; at: number })[] = [];
   /** Pending turns skipped or cleared before they started: dropped on start. */
   private skipAhead = new Map<string, SkipReason>();
-  private manualSeq = 0;
   private generation = 0;
   private inCallBot: string | null = null;
   private listeners = new Set<(s: ArbiterState) => void>();
-  private snapshot: ArbiterState = { speaking: null, queued: [], skipped: [], manual: false };
+  private snapshot: ArbiterState = { speaking: null, queued: [], skipped: this.skipped, manual: false };
 
   constructor(private deps: ArbiterDeps) {}
 
@@ -158,14 +173,21 @@ export class OutputArbiter {
     this.pump();
   }
 
-  /** TASK-3562: the server holds [turnId] behind the reply it is speaking. */
+  /** TASK-3562: the server holds [turnId] behind the reply it is speaking, or
+   * puts it back behind the user's own answer before it made a sound (TASK-4131). */
   turnPending(socketId: string, botId: string, turnId: string): void {
     const bound = this.bound.get(socketId);
     if (bound !== undefined && bound !== botId) return;
     const key = `${socketId}|${turnId}`;
-    if (this.find(key) || this.pending.some((p) => p.key === key)) return;
+    const started = this.find(key);
+    if (started?.phase === "dropped" || started?.pages.length || this.pending.some((p) => p.key === key)) return;
+    if (started) {
+      if (started.phase === "playing") this.deps.release(started.token);
+      started.phase = "dropped"; // a grant still on its way is given back
+      this.turns = this.turns.filter((t) => t !== started);
+    }
     this.pending.push({ key, botId, turnId, socketId, at: this.deps.now() });
-    this.emit();
+    this.pump();
   }
 
   /** The server won't speak a turn it announced as pending (another page took it). */
@@ -305,8 +327,11 @@ export class OutputArbiter {
   /** The phone app took the output (or Stop was pressed on another page). */
   revoked(token: PlaybackToken | null): void {
     if (this.manual && (token === null || this.manual.token === token)) {
+      const lost = this.manual;
       this.manual = null;
       this.emit();
+      // One still waiting for its grant learns from manualStart() instead.
+      if (lost.token !== null) lost.onLost();
     }
     const head = this.head();
     // A head still waiting on its grant has no token yet: a page-wide
@@ -321,39 +346,71 @@ export class OutputArbiter {
     this.pump();
   }
 
+  /** TASK-4109: this window's turn to speak came. */
+  turnCame(): void {
+    this.pump();
+  }
+
+  /** TASK-4109: read-aloud started in another window: it clears this one too. */
+  hushed(): void {
+    const lost = this.manual;
+    this.manual = null;
+    this.clear("read_aloud");
+    // One still waiting for its grant learns from manualStart() instead.
+    if (lost && lost.token !== null) {
+      this.deps.release(lost.token);
+      lost.onLost();
+    }
+  }
+
   /* ── Manual read-aloud ──────────────────────────────────────────── */
 
   /**
-   * Read-aloud wants the output. Clears the auto queue, then resolves true
-   * once the grant is held; false when refused or superseded (stay silent).
+   * Read-aloud wants the output. Clears the auto queue and stops any other
+   * pane's read, then resolves with the grant once it is held; null when
+   * refused or superseded (stay silent). [onLost] runs when another read or
+   * page takes the output, so this one can stop.
    */
-  async manualStart(): Promise<boolean> {
-    const seq = ++this.manualSeq;
+  async manualStart(onLost: () => void): Promise<ManualGrant | null> {
+    const hold: ManualHold = { token: null, onLost };
+    const previous = this.manual;
+    this.manual = hold;
     this.clear("read_aloud");
-    this.manual = { token: null, seq };
+    if (previous) {
+      this.deps.release(previous.token);
+      previous.onLost();
+    }
     this.emit();
+    const read = `read-aloud#${++this.generation}`;
+    while (this.manual === hold && !this.deps.turn.take(read, true)) await this.deps.turn.changed();
+    if (this.manual !== hold) return null;
     const token = await this.deps.acquire(null, { inCall: false });
-    if (!this.manual || this.manual.seq !== seq) {
+    if (this.manual !== hold) {
       this.deps.release(token);
-      return false;
+      return null;
     }
     if (token === null) {
-      this.manual = null;
-      this.emit();
-      this.pump();
-      return false;
+      this.endManual(hold);
+      return null;
     }
-    this.manual.token = token;
-    return true;
+    hold.token = token;
+    return { end: () => this.endManual(hold) };
   }
 
-  manualEnd(): void {
-    const manual = this.manual;
-    this.manualSeq++;
+  private endManual(hold: ManualHold): void {
+    if (this.manual !== hold) return;
     this.manual = null;
-    if (manual) this.deps.release(manual.token);
+    this.deps.release(hold.token);
     this.emit();
     this.pump();
+  }
+
+  /**
+   * A pane or read-aloud is finished with the output. It rests only when
+   * nobody else has it or is next in line; each turn wakes it at its start.
+   */
+  rest(): void {
+    if (!this.head() && !this.manual) this.deps.suspendOutput();
   }
 
   /* ── Housekeeping ───────────────────────────────────────────────── */
@@ -426,6 +483,7 @@ export class OutputArbiter {
     if (turn.phase === "waiting") {
       if (this.manual) return "waiting:read_aloud";
       const head = this.head();
+      if (head === turn && turn.bytes > 0) return "waiting:other_window";
       return head && head !== turn ? `waiting:${head.botId}` : "waiting";
     }
     return turn.phase;
@@ -527,8 +585,17 @@ export class OutputArbiter {
       if (this.turns.length !== before) changed = true;
     }
     const head = this.head();
-    if (head?.phase === "waiting" && !this.manual && this.socketOrderReady(head)) this.promote(head);
+    if (!this.manual) {
+      if (!head || this.quiet(head)) this.deps.turn.leave();
+      else if ((head.phase !== "waiting" || this.socketOrderReady(head)) && this.deps.turn.take(`${head.botId}|${head.turnId}`)
+        && head.phase === "waiting") this.promote(head);
+    }
     this.emit();
+  }
+
+  /** Next to play but with no sound yet: it doesn't hold the other windows up. */
+  private quiet(turn: Turn): boolean {
+    return turn.phase === "waiting" && turn.bytes === 0 && !turn.complete && !this.deps.turn.alone();
   }
 
   /** The head played out (or its drain timed out): it leaves and frees the output. */
@@ -592,8 +659,8 @@ export class OutputArbiter {
   private emit(): void {
     const head = this.head();
     const view = (t: Turn): ArbiterTurnView => ({ key: t.key, botId: t.botId, turnId: t.turnId });
-    const speaking = head && (head.phase === "playing" || head.phase === "granting") ? view(head) : null;
-    const queued = [...this.turns.filter((t) => t.phase === "waiting").map(view),
+    const speaking = head && (head.phase === "playing" || head.phase === "granting" || (!this.manual && this.quiet(head))) ? view(head) : null;
+    const queued = [...this.turns.filter((t) => t.phase === "waiting" && t.key !== speaking?.key).map(view),
       ...this.pending.map(({ key, botId, turnId }) => ({ key, botId, turnId }))];
     const next: ArbiterState = { speaking, queued, skipped: this.skipped, manual: this.manual !== null };
     if (sameState(next, this.snapshot)) return;

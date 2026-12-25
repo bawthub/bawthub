@@ -21,10 +21,10 @@ from bawthub.tts.registry import get_registry
 from bawthub.tts.render_route import buffered_wav, pcm_to_wav
 from bawthub.tts.utterance import (
     VoiceUnavailableError,
-    require_moshi_embedding,
     select_voice_template,
     stream_engine_voice,
 )
+from bawthub.tts.voice_level import VoiceLevel, level_clip
 from bawthub.tts.voice_speed import saved_voice_config
 
 router = APIRouter()
@@ -47,11 +47,8 @@ async def audition(body: AuditionRequest) -> Response:
     template = get_registry().get_template(body.provider)
     if template is None or not await template.probe_availability():
         raise HTTPException(503, f"{body.provider} is not available right now")
-    if body.provider == "moshi":
-        try:
-            await require_moshi_embedding(body.voice, body.voice)
-        except VoiceUnavailableError as exc:
-            raise HTTPException(503, exc.detail) from exc
+    if problem := await template.voice_problem(body.voice):
+        raise HTTPException(503, problem)
     wav = await buffered_wav(stream_engine_voice(template, body.voice, body.text))
     return Response(wav, media_type="audio/wav")
 
@@ -87,7 +84,8 @@ async def voice_sample(body: PreviewRequest) -> Response:
     text = (body.text or "").strip() or PREVIEW_TEXT
     # Keyed by what actually speaks, so a voice re-pointed elsewhere re-renders.
     # A Moshi voice's saved speed or mix changes how the same path sounds.
-    key = f"{template.provider_name}\n{engine_voice}\n{text}"
+    level = VoiceLevel(template.provider_name, engine_voice)
+    key = f"{template.provider_name}\n{engine_voice}\n{level.gain:.2f}\n{text}"
     if template.provider_name == "moshi":
         key += f"\n{saved_voice_config(engine_voice)}"
     cached = preview_cache.get(key)
@@ -145,4 +143,5 @@ async def audition_pocket(
     audio = np.frombuffer(response.content, dtype="<f4")
     if not audio.size or not 8000 <= sample_rate <= 96000:
         raise HTTPException(502, "Pocket returned no audio")
+    audio = level_clip(audio, sample_rate)
     return Response(pcm_to_wav(audio, sample_rate), media_type="audio/wav")

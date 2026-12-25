@@ -30,11 +30,11 @@ def test_context_is_the_last_reply_and_last_two_messages() -> None:
 def _serve(monkeypatch: pytest.MonkeyPatch, handler: object) -> None:
     real = httpx.AsyncClient
     monkeypatch.setattr(
-        dictation_context.httpx,
+        httpx,
         "AsyncClient",
         lambda **kw: real(transport=httpx.MockTransport(handler), **kw),  # type: ignore[arg-type]
     )
-    monkeypatch.setattr(dictation_context, "read_service_token", lambda: "test")
+    monkeypatch.setenv("BAWTHUB_SERVICE_TOKEN", "t" * 40)
 
 
 def test_load_reads_the_open_thread(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -3,7 +3,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createTtsSettingsApi, type TtsConfig, type VoiceProvider } from "@/app/(app)/(dashboard)/tools/tts/ttsSettingsApi";
 import { engineVoiceArg, type MultiProviderVoice } from "../../BawtHubConfigurator";
-import type { RuntimeSettingsResponse } from "@/app/tools/api";
+import { toolsApi } from "@/app/tools/api";
+import { runtimeSetting } from "@/app/tools/runtimeSettings";
 import { useClearVoiceOverrides } from "../useChatVoiceControls";
 import { fetchBots, type BotRecord } from "@/lib/useBots";
 import { forgetListedClips } from "@/lib/voiceCatalog/useVoiceAudition";
@@ -110,10 +111,8 @@ export function removeBlockReason(voice: MultiProviderVoice, config: TtsConfig, 
 }
 
 async function fetchGlobalDefaultVoice(): Promise<string | null> {
-  const res = await fetch("/api/chat/proxy/v1/settings?scope_type=global", { cache: "no-store" });
-  if (!res.ok) throw new Error("Could not check the default voice");
-  const data = (await res.json()) as RuntimeSettingsResponse;
-  const value = data.settings?.find((setting) => setting.key === "default_voice")?.value;
+  const data = await toolsApi.getRuntimeSettings("global").catch(() => { throw new Error("Could not check the default voice"); });
+  const value = runtimeSetting(data, "default_voice");
   return typeof value === "string" && value ? value : null;
 }
 

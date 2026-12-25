@@ -16,6 +16,8 @@
  * server maps llm-bawt's `/v1/admin/gates` onto them.
  */
 
+import { chatRouteBot } from "@/lib/botRoute";
+
 export type GateRefusalCode = "system_frozen" | "system_held";
 
 export interface GateRefusal {
@@ -260,7 +262,7 @@ export function freezeHeading(freeze: SystemFreeze): string {
  */
 export function freezesShownAt(status: SystemFreezeStatus | undefined, pathname: string): SystemFreezeStatus | undefined {
   if (!status?.frozen) return status;
-  const chatBot = /^\/chat\/([^/?#]+)/.exec(pathname)?.[1]?.toLowerCase();
+  const chatBot = chatRouteBot(pathname)?.toLowerCase();
   const onOps = pathname === "/ops" || pathname.startsWith("/ops/");
   const freezes = status.freezes.filter((f) => !f.scope.bots.length || onOps
     || (!!chatBot && f.scope.bots.some((bot) => bot.toLowerCase() === chatBot)));

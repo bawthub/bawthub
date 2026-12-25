@@ -6,10 +6,10 @@ import uuid
 from typing import Any, AsyncIterator, Awaitable, Callable, Protocol
 
 import httpx
-from openai import AsyncOpenAI
 
 from bawthub.call_attachments import Taken, with_attachments
-from bawthub.constants import LLM_API_KEY, LLM_MODEL, LLM_SERVER
+from bawthub.constants import LLM_MODEL
+from bawthub.llm_client import LLMEndpoint, client
 from bawthub.tts.call_turns import mark_call_turn
 from bawthub.tts.question_speech import QUESTION_TOOL, spoken_question
 
@@ -135,15 +135,16 @@ async def drop_code_for_speech(iterator: AsyncIterator[str]) -> AsyncIterator[st
         yield text
 
 
-# TASK-3833: a list item is read without its bullet or number and ends as its
+# TASK-3833: a list item or heading is read without its marker and ends as its
 # own sentence; the TTS never sees line breaks, so items would run together.
-_LIST_MARK_RE = re.compile(r"[ \t]*(?:[-*+]|\d{1,3}[.)])[ \t]+(?=\S)")
-_MAYBE_LIST_MARK_RE = re.compile(r"[ \t]*(?:[-*+]|\d{1,3}[.)]?)?[ \t]*")
+_LIST_MARK_RE = re.compile(r"[ \t]*(?:[-*+]|#{1,6}|\d{1,3}[.)])[ \t]+(?=\S)")
+_MAYBE_LIST_MARK_RE = re.compile(r"[ \t]*(?:[-*+]|#{1,6}|\d{1,3}[.)]?)?[ \t]*")
 _ITEM_ENDED_RE = re.compile(r"[.!?:;,\u2026][\"')\]*_~\u201d\u2019]*$")
 
 
 async def speak_list_items(iterator: AsyncIterator[str]) -> AsyncIterator[str]:
-    """Stream ``iterator`` with each markdown list item as a spoken sentence."""
+    """Stream ``iterator`` with each markdown list item and heading as a
+    spoken sentence."""
     buf = ""
     line_start = True
     in_item = False
@@ -294,6 +295,16 @@ async def rechunk_to_words(
         yield prefix + buffer[last:]
 
 
+async def speech_text(text: str) -> str:
+    """A finished message as it is read aloud, by the same rules as a live reply."""
+
+    async def whole() -> AsyncIterator[str]:
+        yield text
+
+    words = [word async for word in rechunk_to_words(whole(), idle_flush_s=None)]
+    return "".join(words).strip()
+
+
 class LLMStream(Protocol):
     async def chat_completion(
         self, messages: list[dict[str, str]]
@@ -302,18 +313,12 @@ class LLMStream(Protocol):
         ...
 
 
-def get_openai_client(
-    server_url: str = LLM_SERVER, api_key: str | None = LLM_API_KEY
-) -> AsyncOpenAI:
-    return AsyncOpenAI(api_key=api_key or "EMPTY", base_url=server_url + "/v1")
-
-
 class StatelessLLMStream:
     """LLM stream for servers that handle their own context/history."""
 
     def __init__(
         self,
-        client: AsyncOpenAI,
+        endpoint: LLMEndpoint | None = None,
         temperature: float = 1.0,
         bot: str | None = None,
         user_id: str | None = None,
@@ -324,9 +329,8 @@ class StatelessLLMStream:
         avatar_visible: bool = False,
         on_notice: Callable[[str], Awaitable[None]] | None = None,
         session_id: str | None = None,
-        on_tool_start: Callable[[str], Awaitable[None]] | None = None,
     ):
-        self.client = client
+        self.endpoint = endpoint or LLMEndpoint()
         self.model = LLM_MODEL or "default"
         self.temperature = temperature
         self.bot = bot
@@ -357,9 +361,8 @@ class StatelessLLMStream:
         self.request_sent = False
         #: Called once llm-bawt has accepted the message.
         self.on_accepted: Callable[[], None] | None = None
-        self.on_tool_start = on_tool_start
         # A stream instance belongs to one voice turn. Make its canonical IDs
-        # available before the HTTP request so local feedback can use them too.
+        # available before the HTTP request.
         self.user_message_id = str(uuid.uuid4())
         self.assistant_message_id = str(uuid.uuid4())
 
@@ -477,7 +480,7 @@ class StatelessLLMStream:
         """TASK-3498: wait for a question form the queued turn opens, from
         llm-bawt's live ``tool_await_result`` events instead of polling the
         open forms every second. Runs until it finds one or is cancelled."""
-        async with httpx.AsyncClient(timeout=httpx.Timeout(10, read=None)) as http:
+        async with client(httpx.Timeout(10, read=None)) as http:
             while True:
                 try:
                     asked = await self._question_from_events(
@@ -611,10 +614,10 @@ class StatelessLLMStream:
             body["avatar_visible"] = True
 
         # Use the base_url from the OpenAI client so custom server URLs are respected
-        base_url = str(self.client.base_url).rstrip("/")
+        base_url = self.endpoint.base_url.rstrip("/")
         url = f"{base_url}/chat/completions"
         headers = {
-            "Authorization": f"Bearer {self.client.api_key or 'EMPTY'}",
+            **self.endpoint.headers,
             # A plain OpenAI stream drops the animation sidecar. Ask for it as
             # an SSE comment carrying the same JSON (older backends ignore this).
             "X-LLM-Bawt-Extension-Events": "comment",
@@ -627,14 +630,13 @@ class StatelessLLMStream:
         queued_bot_id: str | None = None
         queued_user_id: str | None = None
         legacy_receipt = False
-        seen_tool_calls: set[str] = set()
         spoken_questions: set[str] = set()
 
         async def trace(event: str, _info: dict[str, Any]) -> None:
             if event.endswith("send_request_body.complete"):
                 self.request_sent = True
 
-        async with httpx.AsyncClient(timeout=120) as http:
+        async with client(120) as http:
             async with http.stream(
                 "POST", url, json=body, headers=headers, extensions={"trace": trace}
             ) as resp:
@@ -761,28 +763,6 @@ class StatelessLLMStream:
                     if not choices:
                         continue
                     delta = choices[0].get("delta") or {}
-                    # Native tool starts arrive through the already-negotiated
-                    # extension stream. Never turn names/arguments into speech.
-                    # Continuation chunks may repeat an ID; notify only once.
-                    if self.on_tool_start:
-                        for call in delta.get("tool_calls") or []:
-                            call_id = call.get("id") if isinstance(call, dict) else None
-                            if (
-                                isinstance(call_id, str)
-                                and call_id
-                                and call_id not in seen_tool_calls
-                            ):
-                                seen_tool_calls.add(call_id)
-                                try:
-                                    await self.on_tool_start(call_id)
-                                except Exception as exc:
-                                    # Optional local feedback must not abort the
-                                    # actual reply. Leave cancellation untouched
-                                    # and don't log callback data or exceptions.
-                                    logger.warning(
-                                        "Voice tool feedback failed (%s); continuing reply",
-                                        type(exc).__name__,
-                                    )
                     content = delta.get("content")
                     if content:
                         yield content

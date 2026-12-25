@@ -1,14 +1,14 @@
 /**
  * TASK-3646: the general feedback list. One line from anywhere in the app,
- * done or not, with the page it was given on. A bot that fixes one marks it
- * `fixed` with a note; the user confirms (done) or sends it back (open).
+ * done or not, with the page it was given on. A bot that fixes one closes it
+ * with a note (TASK-4007); the user can reopen it.
  *
  * `feedback_changed` frames carry the changed row (or a deleted id);
  * windowRelays relays them as FEEDBACK_CHANGED_WINDOW_EVENT.
  */
 import { RequestError } from "./requestError";
 
-export type FeedbackStatus = "open" | "fixed" | "done";
+export type FeedbackStatus = "open" | "done";
 
 export interface FeedbackItem {
   id: string;

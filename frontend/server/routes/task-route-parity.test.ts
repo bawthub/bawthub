@@ -7,7 +7,7 @@ import type { onAfterTaskWrite } from "../lib/taskWrites/handler";
 // Captured from tasks.ts at 2292eb719119f8a84eaea5dcc06d34b6fb1ea671,
 // before the TASK-1268 extraction, plus routes added since (TASK-1380 focus
 // reorder, TASK-1460 board, TASK-1679 bulk archive, TASK-1346 grid search,
-// TASK-1536 home, TASK-2578 assigned tasks), minus the unused project chat
+// TASK-1536 home, TASK-2578 assigned tasks, TASK-3976 dispatch prompt), minus the unused project chat
 // (TASK-1436). Order matters to Hono's router.
 const ORIGINAL_ROUTES = [
   ["GET", "/api/tasks/tasks"],
@@ -25,6 +25,7 @@ const ORIGINAL_ROUTES = [
   ["POST", "/api/tasks/tasks/:id/steps/reorder"],
   ["GET", "/api/tasks/home"],
   ["POST", "/api/tasks/tasks/:id/dispatch"],
+  ["POST", "/api/tasks/tasks/:id/dispatch/prompt"],
   ["POST", "/api/tasks/tasks/:id/dependencies"],
   ["DELETE", "/api/tasks/tasks/:id/dependencies"],
   ["POST", "/api/tasks/tasks/:id/promote"],
@@ -52,8 +53,6 @@ const ORIGINAL_ROUTES = [
   ["GET", "/api/tasks/activity"],
   ["GET", "/api/tasks/agent-origin"],
   ["GET", "/api/tasks/docs"],
-  ["GET", "/api/tasks/cron/project-manager"],
-  ["POST", "/api/tasks/cron/project-manager"],
 ];
 
 let taskRoutes: Hono<AppEnv>;

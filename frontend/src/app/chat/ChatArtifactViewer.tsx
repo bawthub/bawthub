@@ -2,9 +2,15 @@
 
 import { useCallback, useEffect } from "react";
 import { useMailbox } from "@/app/(app)/(dashboard)/playground/mailbox";
-import { PlaygroundViewer } from "@/app/(app)/(dashboard)/playground/PlaygroundViewer";
+import dynamic from "@/lib/lazyImport";
 import { usePathname } from "@/lib/routing";
+import { LoadingPopup } from "@/lib/ui/LoadingPopup";
 import { useChatArtifactViewer } from "./openChatArtifact";
+
+const PlaygroundViewer = dynamic(
+  async () => ({ default: (await import("@/app/(app)/(dashboard)/playground/PlaygroundViewer")).PlaygroundViewer }),
+  { preload: true, loading: ({ onClosed }) => <LoadingPopup label="Playground item" onClose={onClosed} /> },
+);
 
 /** Shows the item opened from a chat card. Going to another page closes it. */
 export default function ChatArtifactViewer() {

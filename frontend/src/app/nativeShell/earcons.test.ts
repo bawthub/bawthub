@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
-import test from "node:test";
-import { chimesEnabled, CHIMES_KEY, DEFAULT_SOUND_SET, setSoundSet, SOUND_SETS, soundSet, createEarconPlayer, earconFor, setChimesEnabled, THINKING_AFTER_MS, type CallSnapshot, type Earcon } from "./earcons";
+import { existsSync } from "node:fs";
+import test, { type TestContext } from "node:test";
+import { useVoiceCallControls, type VoiceCallControls } from "../voiceCallControls";
+import { connectCallSounds } from "./callSounds";
+import { chimesEnabled, createEarconPlayer, earconFor, HAPTICS, setChimesEnabled, type CallSnapshot } from "./earcons";
 
-test("Status chimes: on by default, and the switch is remembered", (t) => {
+test("Call sounds: on by default, and the switch is remembered", (t) => {
   const store = new Map<string, string>();
   const previous = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
   Object.defineProperty(globalThis, "localStorage", {
@@ -15,64 +18,152 @@ test("Status chimes: on by default, and the switch is remembered", (t) => {
   });
   assert.equal(chimesEnabled(), true);
   setChimesEnabled(false);
-  assert.equal(store.get(CHIMES_KEY), "off");
+  assert.equal(store.get("bawthub.shell.chimes"), "off");
   assert.equal(chimesEnabled(), false);
   setChimesEnabled(true);
   assert.equal(chimesEnabled(), true);
 });
 
+test("every cue has its sound file", () => {
+  for (const cue of Object.keys(HAPTICS)) {
+    assert.ok(existsSync(new URL(`../../../public/sounds/call/${cue}.mp3`, import.meta.url)), cue);
+  }
+});
+
 const idle: CallSnapshot = { inCall: false, isStarting: false, phase: null };
-const at = (phase: CallSnapshot["phase"]): CallSnapshot => ({ inCall: true, isStarting: false, phase });
+const at = (phase: CallSnapshot["phase"], more: Partial<CallSnapshot> = {}): CallSnapshot => ({ inCall: true, isStarting: false, phase, ...more });
 
-test("marks connect, send, your turn and hang-up", () => {
+test("a call sounds when it connects, ends, drops or can't start, and at no change of turn", () => {
   assert.equal(earconFor(idle, at("listening")), "connected");
-  assert.equal(earconFor(at("captured"), at("waiting_llm")), "sent");
-  assert.equal(earconFor(at("waiting_llm"), at("streaming_text")), null);
-  assert.equal(earconFor(at("speaking_tts"), at("listening")), "yourTurn");
-  assert.equal(earconFor(at("listening"), idle), "ended");
-});
-
-test("stays quiet for ordinary changes", () => {
-  assert.equal(earconFor(at("listening"), at("listening")), null);
-  assert.equal(earconFor(at("listening"), at("captured")), null);
-  assert.equal(earconFor(at("review"), at("listening")), null);
-  assert.equal(earconFor(idle, { ...idle, isStarting: true }), null);
-});
-
-test("a call that never connects sounds a failure", () => {
-  assert.equal(earconFor({ ...idle, isStarting: true }, idle), "failed");
   assert.equal(earconFor({ ...idle, isStarting: true }, at("listening")), "connected");
+  assert.equal(earconFor(at("listening"), idle), "ended");
+  assert.equal(earconFor(at("listening"), { ...idle, failed: true }), "failed");
+  assert.equal(earconFor({ ...idle, isStarting: true }, idle), "failed");
+  assert.equal(earconFor(idle, { ...idle, isStarting: true }), null);
+  assert.equal(earconFor(at("captured"), at("waiting_llm")), null);
+  assert.equal(earconFor(at("speaking_tts"), at("listening")), null);
 });
 
-test("ticks while the bot thinks, and stops when it answers", (t) => {
+/** A player on a mock clock: each cue with when it began, and when it was faded. */
+function timeline(t: TestContext) {
   t.mock.timers.enable({ apis: ["setTimeout"] });
-  const played: Earcon[] = [];
-  const player = createEarconPlayer((e) => played.push(e));
+  let now = 0;
+  const log: string[] = [];
+  const player = createEarconPlayer((e) => {
+    log.push(`${e} ${now}`);
+    return () => log.push(`fade ${now}`);
+  });
+  const wait = (ms: number) => {
+    for (let i = 0; i < ms; i += 100) { now += 100; t.mock.timers.tick(100); }
+  };
   player.update(at("listening"));
+  log.length = 0;
+  return { player, wait, log };
+}
+
+test("the working tone rings 1.5 s in, then every 10 s, and fades when the bot speaks", (t) => {
+  const { player, wait, log } = timeline(t);
   player.update(at("waiting_llm"));
-  t.mock.timers.tick(THINKING_AFTER_MS);
-  t.mock.timers.tick(THINKING_AFTER_MS);
-  player.update(at("speaking_tts"));
-  t.mock.timers.tick(THINKING_AFTER_MS * 3);
-  assert.deepEqual(played, ["connected", "sent", "thinking", "thinking"]);
-  player.stop();
+  wait(8000);
+  player.update(at("streaming_text"));
+  wait(4000);
+  player.update(at("speaking_tts", { botSpeaking: true }));
+  wait(20_000);
+  player.update(at("listening"));
+  wait(20_000);
+  assert.deepEqual(log, ["working 1500", "working 11500", "fade 12000"]);
 });
 
-test("sound sets: soft chimes by default, a saved choice wins, unknown ids fall back", () => {
-  const store = new Map<string, string>();
-  const original = globalThis.localStorage;
-  Object.defineProperty(globalThis, "localStorage", {
-    configurable: true,
-    value: { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v) },
-  });
+test("a quick answer has no tone", (t) => {
+  const { player, wait, log } = timeline(t);
+  player.update(at("waiting_llm"));
+  wait(1400);
+  player.update(at("speaking_tts", { botSpeaking: true }));
+  wait(20_000);
+  assert.deepEqual(log, []);
+});
+
+test("the tone comes back when the bot goes quiet in the middle of its answer", (t) => {
+  const { player, wait, log } = timeline(t);
+  player.update(at("speaking_tts", { botSpeaking: true }));
+  wait(3000);
+  player.update(at("speaking_tts"));
+  wait(12_000);
+  player.update(at("speaking_tts", { botSpeaking: true }));
+  wait(9000);
+  assert.deepEqual(log, ["working 4500", "working 14500", "fade 15000"]);
+});
+
+test("the caller speaking fades the tone, which waits for them to finish", (t) => {
+  const { player, wait, log } = timeline(t);
+  player.update(at("waiting_llm", { heard: "" }));
+  wait(1600);
+  for (const heard of ["and", "and also", "and also the"]) { player.update(at("waiting_llm", { heard })); wait(1000); }
+  player.update(at("waiting_llm", { heard: "" }));
+  wait(1000);
+  assert.deepEqual(log, ["working 1500", "fade 1600", "working 5100"]);
+});
+
+test("hanging up stops the tone", (t) => {
+  const { player, wait, log } = timeline(t);
+  player.update(at("waiting_llm"));
+  wait(2000);
+  player.update(idle);
+  wait(20_000);
+  assert.deepEqual(log, ["working 1500", "fade 2000", "ended 2000"]);
+});
+
+const call = (more: Partial<VoiceCallControls> = {}) => ({ inCall: true, isStarting: false, conversationPhase: "listening", ...more }) as VoiceCallControls;
+const settled = () => new Promise<void>((resolve) => setImmediate(resolve));
+
+test("the window running the call plays its sounds; one that shows it, or hands it over, doesn't", async () => {
+  const played: string[] = [];
+  const stop = connectCallSounds((e) => void played.push(e));
+  const s = useVoiceCallControls;
+  const take = () => played.splice(0);
   try {
-    assert.equal(soundSet().id, "chimes");
-    setSoundSet("material");
-    assert.equal(soundSet().id, "material");
-    setSoundSet("gone");
-    assert.equal(soundSet(), DEFAULT_SOUND_SET);
-    assert.equal(new Set(SOUND_SETS.map((s) => s.id)).size, SOUND_SETS.length);
+    s.getState().setControls(call({ inCall: false, isStarting: true }));
+    await settled();
+    s.getState().setControls(call());
+    await settled();
+    assert.deepEqual(take(), [], "still dialling");
+    s.setState({ callConnected: true });
+    await settled();
+    assert.deepEqual(take(), ["connected"]);
+
+    // Handed to the other window: over here first, then shown.
+    s.setState({ callConnected: false });
+    s.getState().setControls(call({ inCall: false }));
+    s.getState().setRemoteControls(call());
+    await settled();
+    // And back: the call this window takes over is already on.
+    s.getState().setRemoteControls(null);
+    s.setState({ resume: { seconds: 40, muted: false, paused: false } });
+    await settled();
+    s.getState().setControls(call({ inCall: false, isStarting: true }));
+    await settled();
+    s.setState({ resume: null });
+    s.getState().setControls(call());
+    await settled();
+    s.setState({ callConnected: true });
+    await settled();
+    assert.deepEqual(take(), []);
+
+    s.setState({ callError: "The call dropped", callConnected: false });
+    s.getState().setControls(call({ inCall: false }));
+    await settled();
+    assert.deepEqual(take(), ["failed"]);
+
+    // Hung up before it connected: nothing to say.
+    s.setState({ callError: null });
+    s.getState().setControls(call());
+    await settled();
+    s.getState().setControls(null);
+    await settled();
+    assert.deepEqual(take(), []);
   } finally {
-    Object.defineProperty(globalThis, "localStorage", { configurable: true, value: original });
+    stop();
+    s.setState({ callError: null, callConnected: false, resume: null });
+    s.getState().setControls(null);
   }
 });

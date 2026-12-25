@@ -145,7 +145,12 @@ async function openChat(page, width, pageErrors) {
     try {
       await page.goto(`${origin}/chat/${BOT}`);
       await settled(FINISHED.length);
-      // The running call belongs to a live turn, so it arrives on the app stream.
+      // The running call belongs to a live turn, so it arrives on the app stream,
+      // which has to be open to carry it.
+      for (let waited = 0; !fx.streamCount(); waited += 100) {
+        if (waited >= 30_000) throw new Error("the app stream never opened");
+        await page.waitForTimeout(100);
+      }
       emitRunning();
       await settled(CALLS.length);
       return;

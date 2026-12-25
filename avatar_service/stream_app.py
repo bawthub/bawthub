@@ -4,6 +4,8 @@
   without a session, so the voice workers keep their VRAM when nobody watches.
 - Refuses to load when the GPU has less than AVATAR_MIN_FREE_MB free.
 - One browser session at a time; a new offer replaces the old session.
+- Every route but /health needs `Authorization: Bearer <AVATAR_SERVICE_TOKEN>`,
+  which only BawtHub's server sends.
 
 Run: uvicorn avatar_service.stream_app:app --host 0.0.0.0 --port 8095
 """
@@ -27,6 +29,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
 from avatar_service import output_size
+from avatar_service.access import RequireToken
 
 constant.VIDEO_RESOLUTION = output_size()
 
@@ -88,7 +91,21 @@ os.environ.setdefault("RENDERERS__RENDERERS__AVTRN-1__MODE", "single")
 os.environ.setdefault("RENDERERS__RENDERERS__AVTRN-1__LB_OR_INSTANCE_URL", RENDERER_URL)
 
 
-def gpu_free_mb() -> int | None:
+GPU_FREE_CACHE_SEC = 5.0
+_gpu_free: tuple[float, int | None] | None = None
+
+
+async def gpu_free_mb(max_age: float = 0.0) -> int | None:
+    """Free GPU memory, read off the event loop so a slow query can't stall video."""
+    global _gpu_free
+    if _gpu_free is not None and time.monotonic() - _gpu_free[0] < max_age:
+        return _gpu_free[1]
+    free = await asyncio.to_thread(_query_gpu_free_mb)
+    _gpu_free = (time.monotonic(), free)
+    return free
+
+
+def _query_gpu_free_mb() -> int | None:
     try:
         out = subprocess.run(
             ["nvidia-smi", "--query-gpu=memory.free", "--format=csv,noheader,nounits"],
@@ -134,7 +151,7 @@ class Renderer:
                 self.state = "ready"
                 return
             await self._stop_locked()
-            free = gpu_free_mb()
+            free = await gpu_free_mb()
             if free is not None and free < MIN_FREE_MB:
                 self.state, self.error = (
                     "failed",
@@ -275,6 +292,7 @@ async def lifespan(_app: FastAPI):
 
 
 app = FastAPI(lifespan=lifespan)
+app.add_middleware(RequireToken, token=os.environ.get("AVATAR_SERVICE_TOKEN", ""))
 
 
 @app.get("/health")
@@ -286,7 +304,7 @@ async def health() -> dict[str, object]:
         "renderer": renderer.state,
         "renderer_error": renderer.error,
         "session_active": active,
-        "gpu_free_mb": gpu_free_mb(),
+        "gpu_free_mb": await gpu_free_mb(max_age=GPU_FREE_CACHE_SEC),
         "min_free_mb": MIN_FREE_MB,
         "output_size": list(output_size()),
         "license": "AVTR-1 weights and code: PolyForm Noncommercial 1.0.0",
@@ -310,12 +328,16 @@ async def avatars() -> dict[str, object]:
 PORTRAITS_DIR = os.environ.get("AVATAR_PORTRAITS_DIR", "/data/portraits")
 
 
+def _portrait_path(avatar_id: str) -> str:
+    if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,63}", avatar_id):
+        raise HTTPException(400, "bad avatar id")
+    return os.path.join(PORTRAITS_DIR, f"{avatar_id}.png")
+
+
 @app.get("/portraits/{avatar_id}.png")
 async def get_portrait(avatar_id: str) -> FileResponse:
     """The stored portrait; served from disk so it works with the renderer unloaded."""
-    if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,63}", avatar_id):
-        raise HTTPException(400, "bad avatar id")
-    path = os.path.join(PORTRAITS_DIR, f"{avatar_id}.png")
+    path = _portrait_path(avatar_id)
     if not os.path.isfile(path):
         raise HTTPException(404, "no portrait")
     return FileResponse(path, media_type="image/png")
@@ -334,6 +356,13 @@ async def put_portrait(avatar_id: str, request: Request) -> dict[str, object]:
 
 @app.delete("/portraits/{avatar_id}")
 async def delete_portrait(avatar_id: str) -> dict[str, object]:
+    path = _portrait_path(avatar_id)
+    if renderer.proc is None or renderer.proc.poll() is not None:
+        # Nothing has it loaded, so there is no model to start: remove the file.
+        existed = os.path.isfile(path)
+        if existed:
+            os.unlink(path)
+        return {"avatar_id": avatar_id, "deleted": existed}
     await renderer.ensure_ready()
     async with httpx.AsyncClient(timeout=30.0) as http:
         r = await http.delete(f"{RENDERER_URL}/portraits/{avatar_id}")

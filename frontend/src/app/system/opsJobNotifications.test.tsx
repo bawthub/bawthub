@@ -64,12 +64,12 @@ test("release phase changes produce real lifecycle receipts rather than a premat
   store().clear();
   const seen = new Map<string, ObservedOpsJob>();
   const parent = { ...base, state: "succeeded", terminal: true };
-  for (const state of ["building", "build_complete", "awaiting_deploy_approval", "deploying"]) {
+  for (const state of ["building", "build_complete", "deploying"]) {
     assert.equal(recordOpsJobEvents([{ ...parent, release: { id: "r1", state, terminal: false } }], seen), null);
   }
   const failed = { ...parent, release: { id: "r1", state: "deploy_failed_restored", terminal: true } };
   assert.equal(recordOpsJobEvents([failed], seen)?.id, parent.id);
-  assert.deepEqual(store().history.map((event) => event.tone), ["info", "info", "info", "info", "error"]);
+  assert.deepEqual(store().history.map((event) => event.tone), ["info", "info", "info", "error"]);
 });
 
 test("release receipts track preflight, dispatch and build recovery without imposing a linear job order", () => {
@@ -86,13 +86,11 @@ test("release receipts track preflight, dispatch and build recovery without impo
   assert.ok(store().history.every((event) => event.tone === "info"));
 });
 
-test("strip: a release awaiting approval shows amber waiting and links the approval, with no dismiss control", () => {
-  const html = stripHtml([{ ...base, operation: "bawthub.release-prod", release: { id: "r1", state: "awaiting_deploy_approval", terminal: false } }]);
+test("strip: a running release shows its phase and clock at the fixed row height, with no dismiss control", () => {
+  const html = stripHtml([{ ...base, operation: "bawthub.release-prod", release: { id: "r1", state: "deploying", terminal: false } }]);
   assert.match(html, /Release prod/);
-  assert.match(html, /awaiting deploy approval/);
-  assert.match(html, /lucide-clock/);
+  assert.match(html, /deploying/);
   assert.match(html, /2:00/);
-  assert.equal(opsStripRows([{ ...base, release: { id: "r1", state: "awaiting_deploy_approval", terminal: false } }], null)[0].href, "/ops/approvals?tab=pending");
   assert.doesNotMatch(html, /Dismiss|aria-label="Close/);
   assert.match(html, /data-ops-jobs-strip/);
   assert.match(html, /height:var\(--ops-row-height, 36px\)/); // exactly the row pages make room for
@@ -116,7 +114,7 @@ test("strip: several jobs collapse to one summary row; nothing running renders n
   const jobs = [
     { ...base, id: "a", operation: "bawthub.run-tests", state: "running", submitted_at: "2026-10-29T20:53:38Z" },
     { ...base, id: "b", operation: "llm-bawt.restart-bridge", args: { bridge: "claude-code-bridge" }, state: "quiescing", submitted_at: "2026-10-29T20:55:11Z" },
-    { ...base, id: "c", operation: "bawthub.release-prod", release: { id: "r", state: "awaiting_deploy_approval", terminal: false } },
+    { ...base, id: "c", operation: "bawthub.release-prod", state: "queued" },
   ];
   const html = stripHtml(jobs);
   assert.match(text(html), /2 running · 1 waiting/);
@@ -134,7 +132,7 @@ test("strip: a job queued for a slot counts as waiting, not running (TASK-2862)"
   ];
   const rows = opsStripRows(jobs, null);
   assert.deepEqual(rows.map((row) => row.tone), ["running", "running", "running", "running", "waiting", "waiting"]);
-  assert.deepEqual(rows.slice(4).map((row) => [row.waitingFor, row.phase, row.action]), [["slot", "waiting for a slot", "Details"], ["slot", "waiting for a slot", "Details"]]);
+  assert.deepEqual(rows.slice(4).map((row) => [row.waitingFor, row.phase]), [["slot", "waiting for a slot"], ["slot", "waiting for a slot"]]);
   const html = stripHtml(jobs);
   assert.match(text(html), /4 running · 2 waiting/);
   assert.doesNotMatch(html, /6 running/);

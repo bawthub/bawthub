@@ -1,29 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { applyImageUrlsEdit, parseImageUrlsEdit } from "../../../server/lib/taskImageEdits";
-import { applyTaskImageEdit, settleOptimistic, taskImageEditPatch, type TaskImageEditPatch } from "./taskImageEdit";
-
-type T = { imageUrls: string[]; title: string };
-
-test("a saved image override yields to a newer task that has more images than it", () => {
-  // Codex r1: PATCH returned [old,mine]; a bot added before the refetch landed.
-  const atSave: T = { imageUrls: ["/u/old"], title: "x" };
-  const refreshed: T = { imageUrls: ["/u/old", "/u/mine", "/u/bot"], title: "x" };
-  assert.deepEqual(settleOptimistic(refreshed, { imageUrls: ["/u/old", "/u/mine"] }, atSave), {});
-});
-
-test("a saved image override stays until the task actually reloads", () => {
-  const atSave: T = { imageUrls: ["/u/old"], title: "x" };
-  assert.equal(settleOptimistic(atSave, { imageUrls: ["/u/old", "/u/mine"] }, atSave), null);
-});
-
-test("an unsaved image override only clears on an equal list; other pending fields stay", () => {
-  const task: T = { imageUrls: ["/u/old"], title: "x" };
-  assert.equal(settleOptimistic({ ...task }, { imageUrls: ["/u/old", "/u/mine"] }, null), null);
-  assert.deepEqual(settleOptimistic({ ...task, imageUrls: ["/u/old", "/u/mine"] }, { imageUrls: ["/u/old", "/u/mine"] }, null), {});
-  const newer: T = { imageUrls: ["/u/old", "/u/bot"], title: "x" };
-  assert.deepEqual(settleOptimistic(newer, { imageUrls: ["/u/old"], title: "pending" }, task), { title: "pending" });
-});
+import { applyTaskImageEdit, taskImageEditPatch, type TaskImageEditPatch } from "./taskImageEdit";
 
 /** What the server does with a PATCH body against the list it holds under the row lock. */
 function serverApply(held: string[], body: TaskImageEditPatch): string[] {

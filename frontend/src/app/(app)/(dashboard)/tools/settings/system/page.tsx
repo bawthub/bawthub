@@ -101,7 +101,7 @@ export default function SystemSettingsPage() {
   const queryClient = useQueryClient();
   const statusQuery = useQuery<SystemStatus>({
     queryKey: ["settings-system", "status"],
-    queryFn: () => fetchJson<SystemStatus>("/api/llm/status"),
+    queryFn: () => fetchJson<SystemStatus>("/api/chat/proxy/v1/status"),
     staleTime: 15_000,
   });
   // No timer (TASK-1184): service status moves with a restart (app:resync)
@@ -120,7 +120,7 @@ export default function SystemSettingsPage() {
         llmExtra={
           <p className="text-caption text-white/55">
             {facts.join(" · ")}{facts.length ? " · " : ""}
-            <a href="/api/llm/status" target="_blank" rel="noreferrer" className="text-cyan-300 underline-offset-2 hover:underline">raw status</a>
+            <a href="/api/chat/proxy/v1/status" target="_blank" rel="noreferrer" className="text-cyan-300 underline-offset-2 hover:underline">raw status</a>
           </p>
         }
         maintenance={<MaintenanceSection />}

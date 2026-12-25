@@ -3,8 +3,11 @@ import test from "node:test";
 import React, { act } from "react";
 import { Window } from "happy-dom";
 import { QueuedSteerStatus } from "./QueuedSteerStatus";
+import { useQueuedEdits } from "./queuedEdit";
 import { useQueuedSteers, type QueuedSteer } from "./turns/queuedSteers";
 
+/** The words a wide screen shows; a phone shows a shorter form beside them. */
+const label = (button: Element) => (button.querySelector(".hidden") ?? button).textContent;
 const window = new Window({ url: "http://localhost/" });
 Object.defineProperties(globalThis, {
   window: { configurable: true, value: window },
@@ -72,7 +75,7 @@ test("queued label and steering buttons reveal together at one second without re
   const ui = await mount();
   try {
     assert.match(ui.host.textContent ?? "", /Queued · delivers after current step/);
-    assert.deepEqual(ui.buttons().map(button => button.textContent), ["Cancel & delete", "Interrupt now"]);
+    assert.deepEqual(ui.buttons().map(label), ["Cancel & delete", "Interrupt now"]);
     const buttons = ui.buttons();
     assertHidden(ui);
     await act(async () => t.mock.timers.tick(DELAY - 1));
@@ -99,7 +102,7 @@ test("eligibility starts the timer, not sending or message mount; queued updates
     assertHidden(ui);
     await act(async () => t.mock.timers.tick(1));
     assertVisible(ui);
-    assert.deepEqual(ui.buttons().map(button => button.textContent), ["Interrupt now"]);
+    assert.deepEqual(ui.buttons().map(label), ["Interrupt now"]);
   } finally { await ui.cleanup(); }
 });
 
@@ -181,7 +184,7 @@ test("original eligibility is preserved for cancellation, escalation and refused
     assertHidden(ui);
     await ui.update({ ...queued, canCancel: false, canEscalate: false, refusal: "This run cannot interrupt" });
     assertHidden(ui);
-    assert.deepEqual(ui.buttons().map(button => button.textContent), ["Stop turn"]);
+    assert.deepEqual(ui.buttons().map(label), ["Stop turn"]);
     assert.match(ui.host.textContent ?? "", /This run cannot interrupt/);
     await act(async () => t.mock.timers.tick(DELAY));
     assertVisible(ui);
@@ -204,7 +207,7 @@ test("revealed cancel retains two-click confirmation and the existing request pa
   try {
     await act(async () => t.mock.timers.tick(DELAY));
     await act(async () => ui.buttons()[0].click());
-    assert.equal(ui.buttons()[0].textContent, "Confirm cancel");
+    assert.equal(label(ui.buttons()[0]), "Confirm cancel");
     assert.equal(requests.length, 0);
     await act(async () => ui.buttons()[0].click());
     assert.deepEqual(requests, [{ url: "/api/chat/steer/cancel", body: {
@@ -213,4 +216,31 @@ test("revealed cancel retains two-click confirmation and the existing request pa
     assert.deepEqual(ui.deleted, ["message-a"]);
     assert.equal(useQueuedSteers.getState().messages["message-a"].state, "cancelled");
   } finally { await ui.cleanup(); }
+});
+
+test("a row that knows its message offers Edit, and only while nothing else is open for editing", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const message = { id: "message-a", role: "user", content: "buy milk", timestamp: "2026-01-01T00:00:00Z" } as never;
+  t.mock.method(globalThis, "fetch", () => new Promise(() => {}));
+  const ui = await mount();
+  const { createRoot } = await import("react-dom/client");
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<QueuedSteerStatus messageId="message-a" message={message} onDelete={() => {}} />));
+    await act(async () => t.mock.timers.tick(DELAY));
+    const buttons = () => [...host.querySelectorAll("button")];
+    assert.deepEqual(buttons().map(label), ["Edit", "Cancel & delete", "Interrupt now"]);
+    await act(async () => buttons()[0].click());
+    assert.match(host.textContent ?? "", /Opening to edit/);
+    assert.equal(buttons().length, 0);
+    const other = { ...queued, turnId: "turn-b" };
+    await act(async () => useQueuedSteers.setState({ messages: { "message-a": other } }));
+    await act(async () => t.mock.timers.tick(DELAY));
+    assert.deepEqual(buttons().map(label), ["Cancel & delete", "Interrupt now"]);
+  } finally {
+    await act(async () => root.unmount());
+    useQueuedEdits.setState({ edits: {} });
+    await ui.cleanup();
+  }
 });

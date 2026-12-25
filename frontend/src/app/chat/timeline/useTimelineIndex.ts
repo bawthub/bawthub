@@ -3,7 +3,8 @@
 /** One abortable, shared, bounded query per user/bot/thread/range. */
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { fetchTimelineIndex, viewerTimeZone, type TimelineIndex, type TimelinePage } from "./timelineApi";
+import { viewerTimeZone } from "@/lib/viewerTimeZone";
+import { fetchTimelineIndex, type TimelineIndex, type TimelinePage } from "./timelineApi";
 import { localDateKey } from "./timelineDates";
 import { buildTimelineMarks, type TimelineMark } from "./timelineMarks";
 import { rangeClocks, resolveRange, type TimelineRange } from "./timelineRange";

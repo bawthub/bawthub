@@ -5,10 +5,7 @@
  * that rewrites URLs and forwards requests to the llm-bawt backend.
  *
  * URL mapping:
- *   /api/chat/proxy/* → /* (strip /api/chat/proxy, forward path as-is)
- *   /api/llm/*        → /v1/* (strip /api/llm)
- *   /api/media/*      → /v1/media/* (strip /api)
- *   /api/chat/*       → /v1/* (strip /api/chat)
+ *   llmTarget() in lib/auth/routeRules.ts, which also says who may use each route
  *
  * Handles:
  *   - All HTTP methods (GET, POST, PUT, PATCH, DELETE)
@@ -20,11 +17,14 @@
 
 import { Hono } from "hono";
 import type { Context } from "hono";
+import { llmFetch, llmUnavailable, type LlmFetchInit } from "../lib/llmFetch";
 import { resolveLlmUrl } from "../lib/llmUrl";
+import { requestUser, requestUserVia } from "../lib/identity/requestUser";
 import { bindPromptScheduleOwner } from "./promptScheduleOwner";
 import { proxyIntegration } from "./integrationProxy";
 import { bindUpstreamUser } from "./upstreamUserBinding";
-import { boundDecisionBody, operatorAuthorization, operatorRoute } from "../lib/auth/operatorBearer";
+import { boundDecisionBody, operatorAuthorization } from "../lib/auth/operatorBearer";
+import { backendPath, llmTarget, ruleFor } from "../lib/auth/routeRules";
 import { mimeEssence, passthroughSafetyHeaders } from "../lib/contentSecurity";
 
 // ── Prompt body escaping (ported from chat/proxy/[...path]) ──────────
@@ -70,40 +70,6 @@ function unescapeBodies(obj: unknown): unknown {
   return obj;
 }
 
-// ── URL rewriting ────────────────────────────────────────────────────
-
-/**
- * Map an incoming Hono request path to the llm-bawt backend path.
- * Returns null if the path doesn't match any proxy pattern.
- */
-function rewriteUrl(path: string): string | null {
-  // /api/chat/proxy/* → /* (the proxy path IS the backend path)
-  if (path.startsWith("/api/chat/proxy/")) {
-    return "/" + path.slice("/api/chat/proxy/".length);
-  }
-
-  // /api/llm/* → /v1/*
-  if (path.startsWith("/api/llm/")) {
-    return "/v1/" + path.slice("/api/llm/".length);
-  }
-
-  // /api/media/* → /v1/media/*
-  if (path.startsWith("/api/media/")) {
-    return "/v1/media/" + path.slice("/api/media/".length);
-  }
-
-  // The Playground moved to /api/playground (TASK-2190), which binds the user
-  // and keeps the content safety headers; the old path is gone, not proxied.
-  if (path === "/api/chat/playground" || path.startsWith("/api/chat/playground/")) return null;
-
-  // /api/chat/* → /v1/* (catch-all for chat sub-routes)
-  if (path.startsWith("/api/chat/")) {
-    return "/v1/" + path.slice("/api/chat/".length);
-  }
-
-  return null;
-}
-
 // ── Query-param normalisation ────────────────────────────────────────
 // The Next.js API routes translated client-side camelCase params to the
 // snake_case the llm-bawt backend expects.  The generic proxy must do
@@ -141,7 +107,7 @@ async function proxyToLlmBawt(c: Context): Promise<Response> {
   const method = c.req.method;
   const path = c.req.path;
 
-  const targetPath = rewriteUrl(path);
+  const targetPath = llmTarget(path);
   if (!targetPath) {
     return c.json({ error: "No proxy mapping for path" }, 404);
   }
@@ -157,14 +123,9 @@ async function proxyToLlmBawt(c: Context): Promise<Response> {
   const targetUrl = new URL(`${llmUrl}${targetPath}`);
   // This broker is bridge-only: never return its bearer through a browser
   // proxy alias. Check the URL after normalization and percent-decoding, too.
-  let brokerPath: string;
-  try {
-    brokerPath = new URL(decodeURIComponent(targetUrl.pathname), targetUrl.origin)
-      .pathname.replace(/\/{2,}/g, "/").replace(/\/+$/, "");
-  } catch {
-    return c.json({ error: "Invalid proxy path" }, 400);
-  }
-  if (brokerPath === "/v1/providers/chatgpt-app/token") {
+  const backend = backendPath(targetPath);
+  if (backend === null) return c.json({ error: "Invalid proxy path" }, 400);
+  if (backend === "/v1/providers/chatgpt-app/token") {
     return c.json({ error: "Not found" }, 404);
   }
   normalisedParams.forEach((value, key) => {
@@ -226,24 +187,25 @@ async function proxyToLlmBawt(c: Context): Promise<Response> {
   // schedule-owner rewrite, so neither can launder a client-chosen user.
   const userError = await bindUpstreamUser(c, targetUrl, options);
   if (userError) return userError;
+  // Tell llm-bawt whose window this is (its web_user()): it returns an open
+  // private conversation to no one else. Only a signed-in person counts: a
+  // picked profile proves nothing, and a bot is not the person it acts for.
+  const user = requestUser(c);
+  const via = requestUserVia(c);
+  if (user && (via === "session" || via === "proxy")) headers["X-BawtHub-User"] = user;
 
-  let integrationPath = targetUrl.pathname;
-  try { integrationPath = decodeURIComponent(integrationPath); } catch { /* invalid URL remains unmatched */ }
-
-  // llm-bawt's operator writes need the service bearer (TASK-2370); add it
-  // only after this request passes BawtHub's own person check.
+  // llm-bawt's operator writes need the service bearer (TASK-2370). The route
+  // guard has already checked that this person may use the route.
   let authorization: string | undefined;
-  const operatorScope = operatorRoute(method, integrationPath.replace(/\/{2,}/g, "/").replace(/\/+$/, ""));
-  if (operatorScope) {
-    const granted = operatorAuthorization(c, operatorScope);
+  if (ruleFor(method, path)?.bearer) {
+    const granted = operatorAuthorization(c);
     if (granted instanceof Response) return granted;
     authorization = granted;
-    const bound = boundDecisionBody(c, method, integrationPath.replace(/\/{2,}/g, "/").replace(/\/+$/, ""),
-      typeof options.body === "string" ? options.body : undefined);
+    const bound = boundDecisionBody(c, method, backend, typeof options.body === "string" ? options.body : undefined);
     if (bound !== null) options.body = bound;
   }
 
-  if (integrationPath === "/v1/integrations" || integrationPath.startsWith("/v1/integrations/")) {
+  if (backend === "/v1/integrations" || backend.startsWith("/v1/integrations/")) {
     return proxyIntegration(c, targetUrl, typeof options.body === "string" ? options.body : undefined, authorization);
   }
   if (authorization) {
@@ -260,7 +222,9 @@ async function proxyToLlmBawt(c: Context): Promise<Response> {
   }
 
   try {
-    const response = await fetch(targetUrl.toString(), options);
+    // No limit here: this route also carries streams, media and slow model
+    // work. A read still ends when the browser leaves.
+    const response = await llmFetch(c, targetUrl.toString(), { ...(options as LlmFetchInit), timeoutMs: null });
     const contentType =
       response.headers.get("content-type") || "application/json";
 
@@ -324,8 +288,8 @@ async function proxyToLlmBawt(c: Context): Promise<Response> {
       status: response.status,
       headers: textHeaders,
     });
-  } catch {
-    return c.json({ error: "Backend unavailable" }, 503);
+  } catch (err) {
+    return llmUnavailable(c, err);
   }
 }
 
@@ -359,14 +323,14 @@ async function llmProfilePatch(c: Context): Promise<Response> {
   if (userError) return userError;
 
   try {
-    const response = await fetch(targetUrl.toString(), options);
+    const response = await llmFetch(c, targetUrl.toString(), options as LlmFetchInit);
     const responseText = await response.text();
     return new Response(responseText, {
       status: response.status,
       headers: { "Content-Type": response.headers.get("content-type") || "application/json" },
     });
-  } catch {
-    return c.json({ error: "Backend unavailable" }, 503);
+  } catch (err) {
+    return llmUnavailable(c, err);
   }
 }
 

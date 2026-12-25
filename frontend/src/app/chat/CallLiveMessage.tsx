@@ -18,6 +18,7 @@ import { Pencil, RotateCcw, Send, Square, X } from "lucide-react";
 import { useVoiceCallControls, type PendingSubmit } from "../voiceCallControls";
 import { callComposerEdit, useCallComposerHeld } from "../callComposer";
 import type { BotColorPalette } from "./botColors";
+import { useCallEditsQueued } from "./queuedEdit";
 import { useChatBubbleSizeClasses } from "./chatBubbleSize";
 import { UserBubbleFrame, userPlainBodyClass } from "./UserMessage";
 import { clearCallLiveHandoff, markCallLiveHandoff } from "./callLiveHandoff";
@@ -243,7 +244,8 @@ export function CallLiveMessage({ botId, lastUser, author, palette, isOutgoing, 
   // spoken reply itself (the chat lights the word in MessageList instead).
   const reply = useVoiceCallControls((s) => (follower ? s.botReply : ""));
   const stillHeard = useVoiceCallControls((s) => follower && s.botHeard);
-  const held = useCallComposerHeld((s) => s.bot === botId);
+  const editingQueued = useCallEditsQueued(botId);
+  const held = useCallComposerHeld((s) => s.bot === botId) || editingQueued;
   // TASK-3130: the composer row's Stop interrupts the call reply too, so the
   // reply's own Stop shows only where this bot's composer is not on screen
   // (follower card, pop-out, avatar page, a covered or scrolled-away composer).
@@ -258,7 +260,9 @@ export function CallLiveMessage({ botId, lastUser, author, palette, isOutgoing, 
   const shown = next?.kind === "done" || (follower && next?.kind === "sent") ? null : next;
   const bubRef = useRef<HTMLDivElement>(null);
   const msgRef = useRef<HTMLDivElement>(null);
-  const reviewing = shown?.kind === "review" ? shown.pending ?? null : null;
+  // TASK-4094: words waiting for the send keyword have no countdown.
+  const reviewing = shown?.kind === "review" && !shown.pending?.keyword ? shown.pending ?? null : null;
+  const sendKeyword = useVoiceCallControls((s) => (s.sendOnKeyword ? s.sendKeyword : ""));
   useReviewCountdown(msgRef, reviewing);
   useMicGlow(bubRef, controls?.micLevel, !!shown && shown.kind === "speaking" && !controls?.isMuted);
   // Whichever path the canonical message takes, the bubble on screen marks it;
@@ -310,7 +314,9 @@ export function CallLiveMessage({ botId, lastUser, author, palette, isOutgoing, 
   };
 
   const review = shown.kind === "review" && shown.pending ? shown.pending : null;
-  const style = review ? reviewCountdownStyle(review) : undefined;
+  const style = reviewing ? reviewCountdownStyle(reviewing) : undefined;
+  // Said from the first word to the last, so a long silence can't look sent.
+  const waitsFor = review ? review.keyword : shown.kind !== "sent" && !held ? sendKeyword : "";
   // Speaking and settling: the user fill at ~35% with the emerald ring and mic
   // glow. Review: the full fill with the countdown ring. Sent: the real bubble.
   const ghost = shown.kind === "speaking" || shown.kind === "settling";
@@ -325,7 +331,7 @@ export function CallLiveMessage({ botId, lastUser, author, palette, isOutgoing, 
   return (
     <div className="call-live-slot" data-testid="call-live-slot">
       <div
-        className={`call-live mine${review ? " review" : ""}`}
+        className={`call-live mine${reviewing ? " review" : review ? " waiting" : ""}`}
         ref={msgRef}
         data-testid="call-live-message"
         data-kind={shown.kind}
@@ -343,11 +349,25 @@ export function CallLiveMessage({ botId, lastUser, author, palette, isOutgoing, 
           {follower?.wordsOnly
             ? <LiveWords className={bodyClass} text={body}>{words}</LiveWords>
             : <div className={bodyClass} aria-live="polite">{words}</div>}
+          {waitsFor && <div className="call-live-unsent" data-testid="call-live-unsent">{controls.isPaused ? "Not sent yet. Auto-reply is paused, so press Send now." : `Not sent yet. Say “${waitsFor}” to send.`}</div>}
         </UserBubbleFrame>
         {shown.kind === "speaking" && held && (
-          <div className="call-live-acts"><span className="call-live-note">Adding to your draft</span></div>
+          <div className="call-live-acts"><span className="call-live-note">{editingQueued ? "Adding to your queued message" : "Adding to your draft"}</span></div>
         )}
-        {ghost && !held && (
+        {/* TASK-4094: talking and waiting swap at every pause, so one row serves both and
+            every button keeps its place; Edit's and a settling Send now's stay empty. */}
+        {waitsFor && (
+          <div className="call-live-acts keyed">
+            <Chip icon={<RotateCcw {...ICON} />} label="Start over" onClick={review ? cancel : startOver} />
+            <span className={review ? undefined : "invisible"}>
+              <Chip icon={<Pencil {...ICON} />} label="Edit" onClick={edit} />
+            </span>
+            <span className={shown.kind === "settling" ? "invisible" : undefined}>
+              <Chip icon={<Send {...ICON} />} label="Send now" onClick={sendNow} primary={!!review} />
+            </span>
+          </div>
+        )}
+        {ghost && !held && !waitsFor && (
           <div className="call-live-acts apart">
             <Chip icon={<RotateCcw {...ICON} />} label="Start over" onClick={startOver} />
             {/* Settling keeps Send now's space, so Start over never slides under a thumb aimed at it. */}
@@ -356,9 +376,9 @@ export function CallLiveMessage({ botId, lastUser, author, palette, isOutgoing, 
             </span>
           </div>
         )}
-        {review && (
+        {reviewing && (
           <div className="call-live-acts">
-            {!follower?.wordsOnly && <span className="call-live-cd" data-testid="call-live-countdown"><span className="call-live-cd-words">Sending in </span><span data-s={Math.ceil(review.seconds)} /></span>}
+            {!follower?.wordsOnly &&<span className="call-live-cd" data-testid="call-live-countdown"><span className="call-live-cd-words">Sending in </span><span data-s={Math.ceil(reviewing.seconds)} /></span>}
             <Chip icon={<X {...ICON} />} label="Cancel" onClick={cancel} />
             <Chip icon={<Pencil {...ICON} />} label="Edit" onClick={edit} />
             <Chip icon={<Send {...ICON} />} label="Send now" onClick={sendNow} primary />

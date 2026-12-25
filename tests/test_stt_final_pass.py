@@ -284,7 +284,7 @@ def _handler(monkeypatch: pytest.MonkeyPatch, words: list[dict] | None):
         {"role": "user", "content": "use babel"},
     ]
     handler.phase = "captured"
-    handler.review_seconds = 0
+    handler.review.seconds = 0
     handler.turn_word_secs = [1.0, 1.4]
     handler.audio_received_sec = lambda: 3.0  # type: ignore[method-assign]
     handler.voice_filter.buffered_since = lambda: 0.0  # type: ignore[method-assign]
@@ -297,7 +297,7 @@ def _handler(monkeypatch: pytest.MonkeyPatch, words: list[dict] | None):
 
     async def generate() -> None:
         sent.append(handler.chatbot.chat_history[-1]["content"])
-        await handler._set_phase("waiting_llm")
+        await handler.set_phase("waiting_llm")
 
     async def settings() -> stt_final_pass.Settings:
         return stt_final_pass.Settings(True, ("Fable",))
@@ -313,13 +313,11 @@ def _handler(monkeypatch: pytest.MonkeyPatch, words: list[dict] | None):
         cleaned.append(raw)
         return Cleanup(raw)
 
-    from bawthub import handler as handler_module
-
-    handler._generate_response = generate  # type: ignore[method-assign]
+    handler.generate_response = generate  # type: ignore[method-assign]
     monkeypatch.setattr(stt_final_pass, "configured", lambda: True)
     monkeypatch.setattr(stt_final_pass, "settings", settings)
     monkeypatch.setattr(stt_final_pass, "transcribe", transcribe)
-    monkeypatch.setattr(handler_module, "clean_transcript", clean)
+    monkeypatch.setattr("bawthub.utterance_review.clean_transcript", clean)
     return handler, sent, cleaned, prompts
 
 
@@ -331,7 +329,7 @@ async def test_reread_replaces_live_words_before_cleanup(
     handler, sent, cleaned, prompts = _handler(
         monkeypatch, _words(("use", 0.6), ("Fable", 1.0))
     )
-    await handler._submit_or_review()
+    await handler.review.submit_or_review()
     assert cleaned == ["use Fable"]
     assert sent == ["use Fable"]
     assert prompts == ["Which model? Glossary: Fable."]
@@ -340,7 +338,7 @@ async def test_reread_replaces_live_words_before_cleanup(
 @pytest.mark.asyncio
 async def test_failed_reread_keeps_live_words(monkeypatch: pytest.MonkeyPatch) -> None:
     handler, sent, cleaned, _ = _handler(monkeypatch, None)
-    await handler._submit_or_review()
+    await handler.review.submit_or_review()
     assert cleaned == ["use babel"]
     assert sent == ["use babel"]
 
@@ -350,8 +348,8 @@ async def test_whisper_call_provider_skips_the_reread(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     handler, sent, _, prompts = _handler(monkeypatch, _words(("x", 0.6), ("y", 1.0)))
-    handler.stt_provider = "whisper"
-    await handler._submit_or_review()
+    handler.stt_link.provider = "whisper"
+    await handler.review.submit_or_review()
     assert prompts == []
     assert sent == ["use babel"]
 
@@ -369,7 +367,7 @@ async def test_words_heard_during_reread_win(monkeypatch: pytest.MonkeyPatch) ->
         return await original(audio, prompt, timeout_sec)
 
     monkeypatch.setattr(stt_final_pass, "transcribe", slow)
-    task = asyncio.create_task(handler._submit_or_review())
+    task = asyncio.create_task(handler.review.submit_or_review())
     await asyncio.sleep(0)
     handler.chatbot.chat_history[-1]["content"] += " please"
     release.set()
@@ -409,7 +407,7 @@ async def test_every_live_word_gets_a_time_when_an_event_carries_several() -> No
             _LiveWord("Unraid.", 2.0),
         ]
     )
-    await handler._stt_loop(stt)  # type: ignore[arg-type]
+    await handler.stt_loop(stt)  # type: ignore[arg-type]
     text = handler.chatbot.chat_history[-1]["content"]
     assert text == "check AdGuard and Unraid."
     assert len(handler.turn_word_secs) == len(text.split()) == 4
@@ -418,7 +416,7 @@ async def test_every_live_word_gets_a_time_when_an_event_carries_several() -> No
 def test_discard_clears_the_turn_word_times() -> None:
     handler = BawtHubHandler()
     handler.turn_word_secs = [1.0]
-    asyncio.get_event_loop().run_until_complete(handler._discard_user_turn())
+    asyncio.get_event_loop().run_until_complete(handler.discard_user_turn())
     assert handler.turn_word_secs == []
 
 
@@ -434,13 +432,13 @@ async def test_switched_off_in_settings_keeps_live_words(
         return stt_final_pass.Settings(False, ("Fable",))
 
     monkeypatch.setattr(stt_final_pass, "settings", off)
-    await handler._submit_or_review()
+    await handler.review.submit_or_review()
     assert prompts == []
     assert sent == ["use babel"]
 
 
 @pytest.mark.asyncio
-async def test_reread_logs_live_and_final_side_by_side(
+async def test_reread_logs_that_it_changed_the_words_but_not_the_words(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     async def settings() -> stt_final_pass.Settings:
@@ -459,7 +457,8 @@ async def test_reread_logs_live_and_final_side_by_side(
             np.zeros(24000, np.float32), "use babel", source="dictation"
         )
     assert out == "use Fable"
-    assert "live='use babel' final='use Fable'" in caplog.text
+    assert "changed the words" in caplog.text
+    assert "babel" not in caplog.text and "Fable" not in caplog.text
     # Too long for one Whisper window: the live words stand, nothing is sent.
     assert (
         await stt_final_pass.reread(

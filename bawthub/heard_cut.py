@@ -14,10 +14,8 @@ import logging
 from bisect import bisect_right
 from typing import AsyncIterator
 
-import httpx
-
-from bawthub.connections import ServiceTokenError, read_service_token
-from bawthub.constants import LLM_SERVER
+from bawthub.connections import service_headers
+from bawthub.llm_client import FAILURES, request_json
 
 logger = logging.getLogger(__name__)
 
@@ -65,9 +63,12 @@ class HeardTracker:
     def add_audio(self, seconds: float) -> None:
         self.audio_s += seconds
 
+    def played_s(self, unplayed_s: float) -> float:
+        return max(0.0, self.audio_s - max(0.0, unplayed_s))
+
     def heard_offset(self, unplayed_s: float) -> int:
         """Raw-text offset after the last word fully played."""
-        played = max(0.0, self.audio_s - max(0.0, unplayed_s))
+        played = self.played_s(unplayed_s)
         words = bisect_right(self._timing_stops, played)
         if words <= 0 or not self.word_ends:
             return 0
@@ -76,27 +77,16 @@ class HeardTracker:
 
 async def post_heard_cut(tracker: HeardTracker, offset: int) -> None:
     """Ask llm-bawt to keep only ``offset`` characters of the stored reply."""
-    try:
-        token = read_service_token()
-    except ServiceTokenError as exc:
-        logger.warning("heard cut skipped: %s", exc)
-        return
-    if not token:
+    headers = service_headers()
+    if not headers:
         logger.warning("heard cut skipped: no service token")
         return
     body = {"char_offset": offset, "bot_id": tracker.bot_id, "user_id": tracker.user_id}
-    url = f"{LLM_SERVER}/v1/history/{tracker.message_id}/heard"
+    path = f"/v1/history/{tracker.message_id}/heard"
     try:
-        async with httpx.AsyncClient(timeout=10) as client:
-            res = await client.post(
-                url, json=body, headers={"Authorization": f"Bearer {token}"}
-            )
-        res.raise_for_status()
+        data = await request_json("POST", path, deadline=10, json=body, headers=headers)
         logger.info(
-            "heard cut %s at %d: %s",
-            tracker.message_id,
-            offset,
-            res.json().get("applied"),
+            "heard cut %s at %d: %s", tracker.message_id, offset, data.get("applied")
         )
-    except httpx.HTTPError as exc:
+    except FAILURES as exc:
         logger.warning("heard cut failed for %s: %s", tracker.message_id, exc)

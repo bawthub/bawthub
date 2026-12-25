@@ -11,8 +11,9 @@
  *   Uploads:        POST /api/uploads, GET /api/uploads/serve/*
  */
 
-import { avatarModelsDir, avatarNamesFile, avatarPhotosDir } from "../lib/avatarAssets";
-import { Hono, type Context } from "hono";
+import { avatarModelsDir, avatarPhotosDir, readAvatarNames, writeAvatarNames } from "../lib/avatarAssets";
+import { Hono } from "hono";
+import { bodyLimit } from "hono/body-limit";
 import fs from "node:fs";
 import { writeFile, mkdir, unlink, rmdir } from "node:fs/promises";
 import { existsSync } from "node:fs";
@@ -21,16 +22,19 @@ import { prisma } from "../lib/prisma";
 import { INITIAL_TOOL_CHIP_COLORS, sanitizeToolChipColors, TOOL_CHIP_COLORS_PREF_KEY, TOOL_HEADER_OUTLINE_PREF_KEY } from "@/lib/toolChipColors";
 import { resolveLlmUrl } from "../lib/llmUrl";
 import type { AppEnv } from "../lib/env";
-import { ANONYMOUS_ENTITY } from "../lib/identity/subject";
-import { boundUser, requestUser, requestUserIsAdmin } from "../lib/identity/requestUser";
+import { boundUser, guardedUser, requestUser } from "../lib/identity/requestUser";
 import { isNotificationSeverity, unreadSeverityTotals, unreadTotal } from "@/lib/notificationSeverity";
 import { notificationItem, publishNotificationRows, readUnreadByBot } from "../lib/notificationEvents";
 import { publishAvatarModelChanged, publishBotColorsChanged } from "../lib/taskWrites/publish";
 import { patchPreferenceEntry, PREFERENCE_ENTRY_PRUNERS } from "../lib/preferenceEntry";
+import { writeInOrder } from "../lib/preferenceOrder";
+import { PREFERENCE_ORDER_HEADER } from "@/lib/prefKeys";
 import { isAutomationSession } from "../lib/automationSession";
 import { kindFromMetadata } from "@/lib/notificationKind";
 import { AVATAR_MODEL_PREF_KEY } from "@/lib/avatarModelLive";
 import { publicErrorText } from "../lib/publicError";
+import { keepCallLog, type CallLogLine } from "../lib/callLog";
+import { ANONYMOUS_REPORTS, limitReports, logLine } from "../lib/reportSink";
 
 export const remainingRoutes = new Hono<AppEnv>();
 
@@ -38,13 +42,9 @@ export const remainingRoutes = new Hono<AppEnv>();
 // PREFERENCES
 // ═══════════════════════════════════════════════════════════════════════
 
-// Preferences are keyed by the request user; with no user (prod's anonymous
-// policy, internal callers) they share the `_anonymous` bucket.
-const preferenceOwner = (c: Context) => requestUser(c) ?? ANONYMOUS_ENTITY;
-
 remainingRoutes.get("/api/preferences", async (c) => {
   try {
-    const entityId = preferenceOwner(c);
+    const entityId = guardedUser(c);
     const rows = await prisma.userPreference.findMany({ where: { entityId } });
     const prefs: Record<string, unknown> = {};
     for (const row of rows) {
@@ -63,9 +63,9 @@ remainingRoutes.get("/api/preferences", async (c) => {
 // arbitrates concurrent initialization; update is deliberately empty.
 remainingRoutes.post("/api/preferences/initialize", async (c) => {
   try {
-    const entityId = preferenceOwner(c);
+    const entityId = guardedUser(c);
     const body = await c.req.json();
-    if (entityId === ANONYMOUS_ENTITY || body?.owner !== entityId) {
+    if (body?.owner !== entityId) {
       return c.json({ error: "Preference owner changed or unavailable" }, 409);
     }
     if (typeof body.key !== "string" || !body.key.length || body.key.length > 200 || body.value === undefined) {
@@ -95,27 +95,30 @@ remainingRoutes.post("/api/preferences/initialize", async (c) => {
 
 remainingRoutes.put("/api/preferences", async (c) => {
   try {
-    const entityId = preferenceOwner(c);
+    const entityId = guardedUser(c);
     const body = await c.req.json();
     if (!body || typeof body !== "object" || Array.isArray(body)) {
       return c.json({ error: "Body must be a JSON object of { key: value } pairs" }, 400);
     }
-    const entries = Object.entries(body as Record<string, unknown>);
-    if (entries.length === 0 || isAutomationSession(c)) return c.json({ ok: true });
+    if (Object.keys(body).length === 0 || isAutomationSession(c)) return c.json({ ok: true });
 
-    await prisma.$transaction(
-      entries.map(([key, value]) =>
-        prisma.userPreference.upsert({
-          where: { entityId_key: { entityId, key } },
-          create: { entityId, key, value: JSON.stringify(value) },
-          update: { value: JSON.stringify(value) },
+    const values = body as Record<string, unknown>;
+    await writeInOrder(entityId, c.req.header(PREFERENCE_ORDER_HEADER), Object.keys(values), async (keys) => {
+      await prisma.$transaction(
+        keys.map((key) => {
+          const value = JSON.stringify(values[key]);
+          return prisma.userPreference.upsert({
+            where: { entityId_key: { entityId, key } },
+            create: { entityId, key, value },
+            update: { value },
+          });
         }),
-      ),
-    );
-    const avatarModel = (body as Record<string, unknown>)[AVATAR_MODEL_PREF_KEY];
-    if (typeof avatarModel === "string" && avatarModel && entityId !== ANONYMOUS_ENTITY) {
-      void publishAvatarModelChanged(entityId, avatarModel);
-    }
+      );
+      const avatarModel = keys.includes(AVATAR_MODEL_PREF_KEY) ? values[AVATAR_MODEL_PREF_KEY] : null;
+      if (typeof avatarModel === "string" && avatarModel) {
+        void publishAvatarModelChanged(entityId, avatarModel);
+      }
+    });
     return c.json({ ok: true });
   } catch (err) {
     console.error("PUT /api/preferences error:", err);
@@ -129,7 +132,7 @@ remainingRoutes.put("/api/preferences", async (c) => {
 // Body { key, entry, value }: value null removes the entry. Returns the saved map.
 remainingRoutes.patch("/api/preferences/entry", async (c) => {
   try {
-    const entityId = preferenceOwner(c);
+    const entityId = guardedUser(c);
     const body = await c.req.json().catch(() => null) as { key?: unknown; entry?: unknown; value?: unknown } | null;
     const key = body?.key;
     const entry = body?.entry;
@@ -150,11 +153,12 @@ remainingRoutes.patch("/api/preferences/entry", async (c) => {
 
 remainingRoutes.delete("/api/preferences", async (c) => {
   try {
-    const entityId = preferenceOwner(c);
+    const entityId = guardedUser(c);
     const key = c.req.query("key");
     if (!key) return c.json({ error: "Missing ?key= parameter" }, 400);
     if (isAutomationSession(c)) return c.json({ ok: true });
-    await prisma.userPreference.deleteMany({ where: { entityId, key } });
+    await writeInOrder(entityId, c.req.header(PREFERENCE_ORDER_HEADER), [key], () =>
+      prisma.userPreference.deleteMany({ where: { entityId, key } }));
     return c.json({ ok: true });
   } catch (err) {
     console.error("DELETE /api/preferences error:", err);
@@ -437,7 +441,12 @@ function coerceLevel(value: unknown): ServerLogLevel {
   return typeof value === "string" && (ALLOWED_LEVELS as string[]).includes(value) ? (value as ServerLogLevel) : "log";
 }
 
-remainingRoutes.post("/api/clog", async (c) => {
+const clogLimited = (who: string) => () => console.warn(`[clog] ${who} browsers rate-limited; some client logs were dropped`);
+const anonymousClog = limitReports(ANONYMOUS_REPORTS, clogLimited("signed-out"));
+/** A viewport trace or a full console batch is about 200 KB, sent up to every 400 ms. */
+const userClog = limitReports({ maxBytes: 1_048_576, perMinute: 300 }, clogLimited("signed-in"));
+
+remainingRoutes.post("/api/clog", (c, next) => (requestUser(c) ? userClog : anonymousClog)(c, next), async (c) => {
   const body = await c.req.json().catch(() => null);
   if (!body || typeof body !== "object") return c.json({ ok: false, error: "expected object" }, 400);
   const { entries, ua } = body as { entries?: unknown; ua?: unknown };
@@ -446,6 +455,7 @@ remainingRoutes.post("/api/clog", async (c) => {
   const ip = c.req.header("x-forwarded-for")?.split(",")[0]?.trim() || c.req.header("x-real-ip") || undefined;
   const receivedAt = Date.now();
   let accepted = 0;
+  const lines: CallLogLine[] = [];
 
   for (const raw of entries) {
     if (!raw || typeof raw !== "object") continue;
@@ -457,23 +467,18 @@ remainingRoutes.post("/api/clog", async (c) => {
     clogBuffer.push({ receivedAt, ts, level, text, url: typeof r.url === "string" ? r.url.slice(0, 512) : undefined, ua: typeof ua === "string" ? ua.slice(0, 256) : undefined, ip });
     if (clogBuffer.length > RING_SIZE) clogBuffer.splice(0, clogBuffer.length - RING_SIZE);
     accepted++;
+    lines.push({ ts, text, ua: typeof ua === "string" ? ua.slice(0, 256) : undefined });
     const tag = `[clog ${level}]`;
-    const where = typeof r.url === "string" ? r.url : "?";
-    (console[level] || console.log)(`${tag} ${where} — ${text}`);
+    const where = typeof r.url === "string" ? r.url.slice(0, 512) : "?";
+    // "%s": the first argument is a format string, and this text is the caller's.
+    (console[level] || console.log)("%s", logLine(`${tag} ${where} — ${text}`));
   }
+  const user = requestUser(c);
+  if (user) await keepCallLog(user, lines);
   return c.json({ ok: true, accepted });
 });
 
-/** Reading or clearing captured browser logs needs a real, admin user (anyone may POST). */
-function clogReaderDenied(c: Context): Response | null {
-  const user = requestUser(c);
-  if (!user || user === ANONYMOUS_ENTITY || !requestUserIsAdmin(c)) return c.json({ error: "forbidden" }, 403);
-  return null;
-}
-
 remainingRoutes.get("/api/clog", async (c) => {
-  const denied = clogReaderDenied(c);
-  if (denied) return denied;
   const limit = Math.min(parseInt(c.req.query("limit") || "500", 10) || 500, RING_SIZE);
   const since = parseInt(c.req.query("since") || "0", 10);
   const filtered = since > 0 ? clogBuffer.filter((e) => e.receivedAt > since) : clogBuffer;
@@ -482,8 +487,6 @@ remainingRoutes.get("/api/clog", async (c) => {
 });
 
 remainingRoutes.delete("/api/clog", (c) => {
-  const denied = clogReaderDenied(c);
-  if (denied) return denied;
   clogBuffer.length = 0;
   return c.json({ ok: true });
 });
@@ -685,11 +688,10 @@ remainingRoutes.get("/api/avatar/models", (c) => {
   try {
     const MODELS_DIR = avatarModelsDir();
     const PHOTOS_DIR = avatarPhotosDir();
-    const NAMES_FILE = avatarNamesFile();
     const SKIP_DIRS = new Set(["animations"]);
 
     let names: Record<string, string> = {};
-    try { names = JSON.parse(fs.readFileSync(NAMES_FILE, "utf8")); } catch { /* empty */ }
+    try { names = readAvatarNames(); } catch (err) { console.error("Couldn't read the avatar names; listing file names:", err); }
 
     const hasPhoto = (mp: string) => fs.existsSync(path.join(PHOTOS_DIR, `${modelPathToPhotoName(mp)}.jpg`));
 
@@ -734,11 +736,15 @@ remainingRoutes.patch("/api/avatar/models", async (c) => {
   if (!modelPath || !newName) return c.json({ error: "Missing path or newName" }, 400);
   const safeName = newName.replace(/[\x00-\x1f]/g, "").trim();
   if (!safeName) return c.json({ error: "Invalid name" }, 400);
-  const NAMES_FILE = avatarNamesFile();
-  let names: Record<string, string> = {};
-  try { names = JSON.parse(fs.readFileSync(NAMES_FILE, "utf8")); } catch { /* empty */ }
+  let names: Record<string, string>;
+  try {
+    names = readAvatarNames();
+  } catch (err) {
+    console.error("PATCH /api/avatar/models: couldn't read the avatar names:", err);
+    return c.json({ error: "Couldn't read the saved avatar names, so nothing was renamed." }, 500);
+  }
   names[modelPath] = safeName;
-  fs.writeFileSync(NAMES_FILE, JSON.stringify(names, null, 2));
+  writeAvatarNames(names);
   return c.json({ name: safeName, path: modelPath });
 });
 
@@ -762,16 +768,19 @@ remainingRoutes.delete("/api/avatar/models", async (c) => {
   const photoPath = path.join(avatarPhotosDir(), `${modelPathToPhotoName(modelPath)}.jpg`);
   try { await unlink(photoPath); } catch { /* no photo */ }
 
-  const NAMES_FILE = avatarNamesFile();
   try {
-    const names = JSON.parse(fs.readFileSync(NAMES_FILE, "utf8"));
-    if (names[modelPath]) { delete names[modelPath]; fs.writeFileSync(NAMES_FILE, JSON.stringify(names, null, 2)); }
-  } catch { /* empty */ }
+    const names = readAvatarNames();
+    if (names[modelPath]) { delete names[modelPath]; writeAvatarNames(names); }
+  } catch (err) {
+    console.error("Couldn't remove the deleted avatar's name:", err);
+  }
 
   await prisma.$transaction([
     prisma.avatarSettings.deleteMany({ where: { modelPath } }),
     prisma.avatarSettingsPreset.deleteMany({ where: { modelPath } }),
     prisma.boneMapping.deleteMany({ where: { modelPath } }),
+    prisma.avatarClipOverride.deleteMany({ where: { modelPath } }),
+    prisma.avatarClipTuning.deleteMany({ where: { modelPath } }),
   ]);
 
   return c.json({ deleted: true, path: modelPath });
@@ -791,8 +800,19 @@ async function readToolChipColors() {
   try { return sanitizeToolChipColors(JSON.parse(row.value)); } catch { return {}; }
 }
 
+// TASK-2026: tool-header text outline, stored beside the chip colors. Absent row = on (the TASK-1986 default look).
+async function readToolHeaderOutline(): Promise<boolean> {
+  const row = await prisma.userPreference.findUnique({
+    where: { entityId_key: { entityId: TOOL_CHIP_ENTITY, key: TOOL_HEADER_OUTLINE_PREF_KEY } },
+  });
+  return row?.value !== "false";
+}
+
 remainingRoutes.get("/api/preferences/tool-chip-colors", async (c) => {
-  try { return c.json({ colors: await readToolChipColors() }); }
+  try {
+    const [colors, outline] = await Promise.all([readToolChipColors(), readToolHeaderOutline()]);
+    return c.json({ colors, outline });
+  }
   catch (err) { console.error("GET /api/preferences/tool-chip-colors error:", err); return c.json({ error: "Failed to load tool chip colors" }, 500); }
 });
 
@@ -817,17 +837,6 @@ remainingRoutes.put("/api/preferences/tool-chip-colors", async (c) => {
   }
 });
 
-// TASK-2026: tool-header text outline on/off, stored beside the chip colors.
-// Absent row = on (the TASK-1986 default look).
-remainingRoutes.get("/api/preferences/tool-header-outline", async (c) => {
-  try {
-    const row = await prisma.userPreference.findUnique({
-      where: { entityId_key: { entityId: TOOL_CHIP_ENTITY, key: TOOL_HEADER_OUTLINE_PREF_KEY } },
-    });
-    return c.json({ enabled: row?.value !== "false" });
-  } catch (err) { console.error("GET /api/preferences/tool-header-outline error:", err); return c.json({ error: "Failed to load tool header outline" }, 500); }
-});
-
 remainingRoutes.put("/api/preferences/tool-header-outline", async (c) => {
   try {
     const body = await c.req.json().catch(() => null) as { enabled?: unknown } | null;
@@ -845,8 +854,14 @@ remainingRoutes.put("/api/preferences/tool-header-outline", async (c) => {
   }
 });
 
+/** Room for a 10 MB image as base64 in JSON; each route still checks the image itself. */
+const imageUploadLimit = bodyLimit({
+  maxSize: 15 * 1024 * 1024,
+  onError: (c) => c.json({ error: "File too large (max 10MB)" }, 413),
+});
+
 // -- Model Photos --
-remainingRoutes.post("/api/avatar/model-photos", async (c) => {
+remainingRoutes.post("/api/avatar/model-photos", imageUploadLimit, async (c) => {
   const body = await c.req.json();
   const modelPath = typeof body.modelPath === "string" ? body.modelPath : null;
   const dataUrl = typeof body.dataUrl === "string" ? body.dataUrl : null;
@@ -869,7 +884,7 @@ remainingRoutes.post("/api/avatar/model-photos", async (c) => {
 // These routes import from the existing src/lib/ modules via @/ alias.
 // The modules (uploads-server, storage) use Node.js APIs and are safe for Hono.
 
-remainingRoutes.post("/api/uploads", async (c) => {
+remainingRoutes.post("/api/uploads", imageUploadLimit, async (c) => {
   try {
     // Dynamic import — these modules may have Next.js-adjacent imports
     // that we want to fail gracefully rather than crash the server.

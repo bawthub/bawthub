@@ -3,6 +3,7 @@
 import { useEffect, useRef } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAppResync } from "@/app/chat/stream/appResync";
+import { openLiveStream, type LiveStream } from "@/lib/liveStream";
 import { mergeWorkFrame, savedAgain, type RepoWork } from "./work/repoWorkState";
 import type { RepoFileEntry, RepoWorkFrame } from "./workspace/types";
 
@@ -99,12 +100,12 @@ export function useRepoWork(userId: string) {
   useAppResync(() => reopen.current());
   useEffect(() => {
     if (typeof EventSource === "undefined" || !userId) return;
-    let source: EventSource | null = null;
+    let source: LiveStream | null = null;
     const state = (next: StreamState) => qc.setQueryData([...STREAM_QUERY_KEY, userId], next);
     const open = () => {
       if (source || document.visibilityState !== "visible") return;
       state("connecting");
-      source = new EventSource(`${WORKSPACE_EVENTS_URL}?${new URLSearchParams({ user: userId })}`);
+      source = openLiveStream(`${WORKSPACE_EVENTS_URL}?${new URLSearchParams({ user: userId })}`);
       source.addEventListener("work", (event) => {
         const frame = parseFrame<RepoWorkFrame>(event);
         if (!frame) return;

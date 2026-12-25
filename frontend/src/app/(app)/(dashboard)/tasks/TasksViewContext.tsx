@@ -35,6 +35,7 @@ import {
   type SavedAllTasksFilters,
 } from "./all/allTasksView";
 import { useTaskViewPrefs } from "./useTaskViewPrefs";
+import { ACCOUNT_PREF_KEYS } from "@/lib/prefKeys";
 
 /**
  * Central view state for the /tasks route group.
@@ -58,7 +59,7 @@ export interface RelayPrefs {
   range: TimeRange;
 }
 
-export const RELAY_PREFS_KEY = "tasks-relay-view";
+export const RELAY_PREFS_KEY = ACCOUNT_PREF_KEYS.relayView;
 
 export const DEFAULT_RELAY_PREFS: RelayPrefs = {
   mode: "split",

@@ -28,14 +28,12 @@ export function opsBellEntries(history: readonly NotificationEvent[], observed: 
   // durable parent-job receipt (a successful build is not a deployed release).
   for (const job of observed) {
     const terminal = operationTerminal(job);
-    const waiting = job.release?.state === "awaiting_deploy_approval";
     const requester = job.caller?.bot_id || job.caller?.user_id || job.caller?.actor || "system";
     entries.set(job.id, {
       id: job.id,
       summary: `${operationLabel(job)} · ${operationPhase(job)} · by ${requester}`,
       tone: !terminal ? "info" : operationSucceeded(job) ? "success" : "error",
-      action: waiting ? { label: "Review approval", href: "/ops/approvals?tab=pending" }
-        : { label: "Details", href: jobHref(job.id) },
+      action: { label: "Details", href: jobHref(job.id) },
       createdAt: Date.parse(job.finished_at ?? job.submitted_at ?? "") || 0,
       active: !terminal,
     });

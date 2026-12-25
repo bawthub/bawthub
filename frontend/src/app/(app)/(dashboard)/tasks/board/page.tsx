@@ -6,7 +6,7 @@
 // Columns menu live in the Tasks toolbar (BoardViewControls: URL state, plus
 // the useBoardColumns store); the fleet strip toggles the same agent filter.
 // A click opens the shared task modal; dragging a card to another column (or,
-// on phones, onto a pager tab) changes its status (useMoveTask). TASK-1380:
+// on phones, onto a pager tab) changes its status (useTaskMutation). TASK-1380:
 // To do is the focus order. Dropping a card between two To do cards places it
 // there, and the Backlog drawer under To do holds unfocused not-started work;
 // a drop on it leaves the order (boardDrop, boardModel dropIntent). Done
@@ -55,7 +55,7 @@ import { MoveErrorAlert } from "./MoveErrorAlert";
 import { useBoardParams } from "./BoardViewControls";
 import { activeTaskRowFilterCount } from "@/lib/taskRowFilters";
 import { useBoardColumns } from "./useBoardColumns";
-import { useMoveTask } from "./useMoveTask";
+import { useTaskMutation } from "@/app/tasks/taskEdits";
 import { useArchiveAll } from "./useArchiveAll";
 import { ArchiveAllButton, ArchivedUndoBar } from "./ArchiveAllControls";
 import { useBoardChrome } from "./useBoardChrome";
@@ -305,7 +305,7 @@ export default function TasksBoardPage() {
   // swipe still scrolls.
   const [moveError, setMoveError] = useState<string | null>(null);
   const { onColumnScroll } = useBoardChrome({ board: boardRef, strip: scroller, active, ready: pagerReady, layoutKey: !!moveError });
-  const move = useMoveTask((m, message) => setMoveError(`Couldn’t move ${m.shortId}: ${message}`));
+  const move = useTaskMutation((m, message) => setMoveError(`Couldn’t move ${m.shortId}: ${message}`));
   const archiveAll = useArchiveAll((message) => setMoveError(`Couldn’t archive all: ${message}`));
   const sensors = useSensors(
     useSensor(MouseSensor, { activationConstraint: { distance: 4 } }),

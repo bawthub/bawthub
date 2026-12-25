@@ -16,12 +16,16 @@ export const dynamic = "force-dynamic";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation } from "react-router-dom";
 import { useBotColors } from "@/app/chat/useBotColors";
+import ErrorState from "../tools/_components/ErrorState";
+import RetryButton from "./_components/RetryButton";
 import { useTimelineData, ageLabel, type TimelineEntry as TEntry } from "./_components/useTimelineData";
 import TimelineEntry from "./_components/TimelineEntry";
 import { groupRelayTimes } from "./_components/relayTimeGroups";
 import { relayGridLayout, sortRelayEntries, type RelayGridDims } from "./_components/relayGrid";
 import { sortBySavedOrder, useBotOrder } from "@/lib/botOrder";
 import { useBots } from "@/lib/useBots";
+import { useMediaQuery } from "@/lib/useMediaQuery";
+import { useMinuteNow } from "@/lib/useMinuteNow";
 import StandaloneComposer from "@/app/chat/StandaloneComposer";
 import { useAppStore } from "@/app/useAppStore";
 import { useTasksView, type TimelineFilter, type TimeRange } from "./TasksViewContext";
@@ -33,25 +37,20 @@ import {
   RefreshCw,
   Zap,
 } from "lucide-react";
+import { readDevicePreference, writeDevicePreference } from "@/app/devicePreference";
+import { DEVICE_PREF_KEYS } from "@/lib/prefKeys";
 
 // ── Persistent split ratio ──
 
-const SPLIT_KEY = "relay-split-ratio";
 const DEFAULT_RATIO = 0.65; // 65% bots, 35% tasks
 
 function loadSplitRatio(): number {
-  try {
-    const v = localStorage.getItem(SPLIT_KEY);
-    if (v) {
-      const n = parseFloat(v);
-      if (Number.isFinite(n) && n >= 0.2 && n <= 0.8) return n;
-    }
-  } catch { /* Storage may be unavailable; retain the default/in-memory ratio. */ }
-  return DEFAULT_RATIO;
+  const n = parseFloat(readDevicePreference(DEVICE_PREF_KEYS.relaySplitRatio) ?? "");
+  return n >= 0.2 && n <= 0.8 ? n : DEFAULT_RATIO;
 }
 
 function saveSplitRatio(r: number) {
-  try { localStorage.setItem(SPLIT_KEY, r.toFixed(4)); } catch { /* Storage may be unavailable; retain the default/in-memory ratio. */ }
+  writeDevicePreference(DEVICE_PREF_KEYS.relaySplitRatio, r.toFixed(4));
 }
 
 // ── Drag handle ──
@@ -155,8 +154,8 @@ export default function RelayPage() {
   const { hash } = useLocation();
   const data = useTimelineData();
   const colorMap = useBotColors();
-  const [initialNow] = useState(() => Date.now());
-  const now = data.updatedAt || initialNow;
+  // The clock moves once a minute; a fetch since then is newer.
+  const now = Math.max(useMinuteNow(), data.updatedAt || 0);
   /** Bot slug of the card whose inline composer is currently open. Click a
    *  card → sets it. Click the same card / Escape / click outside → clears it.
    *  Only one card at a time carries the composer. */
@@ -270,13 +269,7 @@ export default function RelayPage() {
   // Only apply 3-column grid on sm+ (≥640px). On mobile the handle is hidden
   // and we want a simple stacked layout — a 3-column grid with a display:none
   // middle child would leave an empty column.
-  const [isWide, setIsWide] = useState(() => window.matchMedia("(min-width: 640px)").matches);
-  useEffect(() => {
-    const mq = window.matchMedia("(min-width: 640px)");
-    const handler = (e: MediaQueryListEvent) => setIsWide(e.matches);
-    mq.addEventListener("change", handler);
-    return () => mq.removeEventListener("change", handler);
-  }, []);
+  const isWide = useMediaQuery("(min-width: 640px)");
 
   const splitGridStyle = useMemo(() => {
     if (!isWide) return undefined; // single-column on mobile
@@ -285,8 +278,6 @@ export default function RelayPage() {
       gridTemplateColumns: `minmax(0,${splitRatio.toFixed(4)}fr) auto minmax(0,${right}fr)`,
     } as React.CSSProperties;
   }, [splitRatio, isWide]);
-
-  // Query's dataUpdatedAt refreshes ages with SSE-driven data, not a timer.
 
   // One card per bot: its newest turn. Order is the chosen sort, applied after
   // the filters (TASK-1539).
@@ -367,8 +358,12 @@ export default function RelayPage() {
         </div>
       )}
 
-      {/* ── Grid mode: fullscreen viewport-filling card wall ── */}
-      {isGrid ? (
+      {data.loadFailed ? (
+        <div className={isGrid ? "p-4" : undefined}>
+          <ErrorState title="Relay couldn't be loaded." action={<RetryButton onRetry={data.refetch} retrying={data.isFetching} />} />
+        </div>
+      ) : isGrid ? (
+        /* ── Grid mode: fullscreen viewport-filling card wall ── */
         <RelayGridView
           entries={filteredBots}
           gridDims={gridDims}

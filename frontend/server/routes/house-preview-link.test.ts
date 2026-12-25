@@ -1,12 +1,18 @@
 import assert from "node:assert/strict";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { mock, test } from "node:test";
 import { Hono } from "hono";
 import type { AppEnv } from "../lib/env";
 import { setRequestUser, setSignInStatus, type RequestUserInfo } from "../lib/identity/requestUser";
-import { gateUrl, mintPreviewNonce } from "../lib/auth/housePreviewGate";
+import { gateToken, gateUrl, mintPreviewNonce } from "../lib/auth/housePreviewGate";
+import { routeGuard } from "../middleware/routeGuard";
 import { housePreviewLinkRoutes, previewOrigin } from "./house-preview-link";
 
-const TOKEN = "fixture-service-token-0123456789abcdef";
+const TOKEN = "fixture-preview-token-0123456789abcdef";
+const TOKEN_FILE = join(mkdtempSync(join(tmpdir(), "preview-token-")), "token");
+writeFileSync(TOKEN_FILE, `${TOKEN}\n`);
 const NONCE = "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789_-";
 const ADMIN: RequestUserInfo = { id: "owner", email: null, via: "session", role: "admin" };
 
@@ -17,6 +23,7 @@ function appFor(user: RequestUserInfo | null) {
     if (user) setRequestUser(c, user);
     await next();
   });
+  app.use("/api/*", routeGuard);
   app.route("/", housePreviewLinkRoutes);
   return app;
 }
@@ -28,10 +35,7 @@ function campus(preview: unknown, previewHost: unknown = "https://h1.example.tes
 async function call(user: RequestUserInfo | null, path: string, campusBody: unknown,
   mint: () => Response = () => Response.json({ nonce: NONCE, expires_in: 60 })) {
   const seen: { url: string; init?: RequestInit }[] = [];
-  const prevToken = process.env.BAWTHUB_SERVICE_TOKEN;
-  const prevFile = process.env.BAWTHUB_SERVICE_TOKEN_FILE;
-  process.env.BAWTHUB_SERVICE_TOKEN = TOKEN;
-  delete process.env.BAWTHUB_SERVICE_TOKEN_FILE;
+  process.env.BAWTHUB_PREVIEW_TOKEN_FILE = TOKEN_FILE;
   const fetchMock = mock.method(globalThis, "fetch", async (input: string | URL | Request, init?: RequestInit) => {
     const url = String(input);
     if (url.endsWith("/health")) return Response.json({ status: "ok" });
@@ -44,15 +48,13 @@ async function call(user: RequestUserInfo | null, path: string, campusBody: unkn
     return { response: await appFor(user).request(path), seen };
   } finally {
     fetchMock.mock.restore();
-    if (prevToken === undefined) delete process.env.BAWTHUB_SERVICE_TOKEN;
-    else process.env.BAWTHUB_SERVICE_TOKEN = prevToken;
-    if (prevFile !== undefined) process.env.BAWTHUB_SERVICE_TOKEN_FILE = prevFile;
+    delete process.env.BAWTHUB_PREVIEW_TOKEN_FILE;
   }
 }
 
 const PATH = "/api/campus/houses/h1/preview";
 
-test("a gated preview mints a one-use link with the service token and redirects into the house", async () => {
+test("a gated preview mints a one-use link for the operator and redirects into the house", async () => {
   const { response, seen } = await call(ADMIN, PATH, campus({ up: true, gated: true }));
   assert.equal(response.status, 303);
   assert.equal(response.headers.get("location"), `https://h1.example.test/__gate/enter?n=${NONCE}`);
@@ -61,7 +63,8 @@ test("a gated preview mints a one-use link with the service token and redirects 
   const mintCall = seen.find((s) => s.url.endsWith("/__gate/mint"))!;
   assert.equal(mintCall.url, "http://house-h1:5173/__gate/mint");
   assert.equal(mintCall.init?.method, "POST");
-  assert.equal((mintCall.init?.headers as Record<string, string>).Authorization, `Bearer ${TOKEN}`);
+  assert.equal((mintCall.init?.headers as Record<string, string>).Authorization, `Bearer ${gateToken(TOKEN, "h1")}`);
+  assert.deepEqual(JSON.parse(String(mintCall.init?.body)), { user: "owner" });
 });
 
 test("an ungated preview just opens its origin and mints nothing", async () => {
@@ -98,27 +101,31 @@ test("a failing or odd gate answer never becomes a redirect", async () => {
   assert.equal(odd.response.status, 502);
 });
 
+test("each house has its own gate token", () => {
+  // The installer derives the same value in shell (tests/test_tenant_bootstrap.py).
+  assert.equal(gateToken("a".repeat(64), "h1"), "e2ffcf9e8eed3121ffc384c11df32cb11c570e23d71d76ba16cf9f4faf8416e6");
+  assert.notEqual(gateToken(TOKEN, "h1"), gateToken(TOKEN, "h2"));
+});
+
 test("the gate address template is configurable", () => {
   assert.equal(gateUrl("h2", {}), "http://house-h2:5173");
   assert.equal(gateUrl("h2", { BAWTHUB_HOUSE_GATE_URL: "http://tenant-house-{id}:5173/" }), "http://tenant-house-h2:5173");
 });
 
-test("without a usable service token the helper calls no gate", async () => {
+test("without a usable preview token the helper calls no gate", async () => {
   const fetchMock = mock.method(globalThis, "fetch", async () => new Response("unexpected", { status: 500 }));
   try {
-    assert.deepEqual(await mintPreviewNonce("h1", { token: () => null }), { ok: false, reason: "no_token" });
-    assert.deepEqual(await mintPreviewNonce("h1", { token: () => { throw new Error("unreadable"); } }), { ok: false, reason: "no_token" });
+    assert.deepEqual(await mintPreviewNonce("h1", "owner", { token: () => null }), { ok: false, reason: "no_token" });
+    assert.deepEqual(await mintPreviewNonce("h1", "owner", { token: () => { throw new Error("unreadable"); } }), { ok: false, reason: "no_token" });
     assert.equal(fetchMock.mock.callCount(), 0);
   } finally {
     fetchMock.mock.restore();
   }
 });
 
-test("a server without a service token answers 503 for a gated preview", async () => {
+test("a server without a preview token answers 503 for a gated preview, even with a service token", async () => {
   const prevToken = process.env.BAWTHUB_SERVICE_TOKEN;
-  const prevFile = process.env.BAWTHUB_SERVICE_TOKEN_FILE;
-  delete process.env.BAWTHUB_SERVICE_TOKEN;
-  delete process.env.BAWTHUB_SERVICE_TOKEN_FILE;
+  process.env.BAWTHUB_SERVICE_TOKEN = "fixture-service-token-0123456789abcdef";
   const fetchMock = mock.method(globalThis, "fetch", async (input: string | URL | Request) =>
     String(input).endsWith("/v1/campus") ? Response.json(campus({ up: true, gated: true })) : new Response("unexpected", { status: 500 }));
   try {
@@ -127,8 +134,8 @@ test("a server without a service token answers 503 for a gated preview", async (
     assert.ok(!fetchMock.mock.calls.some((call) => String(call.arguments[0]).includes("__gate")));
   } finally {
     fetchMock.mock.restore();
-    if (prevToken !== undefined) process.env.BAWTHUB_SERVICE_TOKEN = prevToken;
-    if (prevFile !== undefined) process.env.BAWTHUB_SERVICE_TOKEN_FILE = prevFile;
+    if (prevToken === undefined) delete process.env.BAWTHUB_SERVICE_TOKEN;
+    else process.env.BAWTHUB_SERVICE_TOKEN = prevToken;
   }
 });
 

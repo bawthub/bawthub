@@ -37,7 +37,7 @@ function useCurrentIdentity() {
   const email = !auth.data?.entity_id ? auth.data?.email : null;
   const lookup = useQuery({
     queryKey: ["profile-editor-identity-email", email],
-    queryFn: () => requestJson<{ entity_id: string | null }>(`/api/llm/profiles/lookup?email=${encodeURIComponent(email ?? "")}`),
+    queryFn: () => requestJson<{ entity_id: string | null }>(`/api/chat/proxy/v1/profiles/lookup?email=${encodeURIComponent(email ?? "")}`),
     enabled: Boolean(email),
     retry: false,
   });

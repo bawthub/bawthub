@@ -10,10 +10,13 @@
  * /v1/history yet — but it WILL appear in /v1/turn-logs.  Without this
  * we'd render a blank chat after refresh during a long agent run.
  *
- * The caller gates on `showLoading && !suppressResumeRef.current`.
+ * The caller gates on `showLoading && !suppressResumeRef.current`. The
+ * continuous chat resumes every turn but the private ones; a selected thread,
+ * private or not, resumes only turns whose row names it (TASK-4084).
  */
 import { useChatStore, type Message } from "../useChatStore";
-import { fetchTurnLog, fetchTurnLogs, isPendingTurn, terminalTurnStatus } from "../turnLogs";
+import { fetchTurnLog, fetchTurnLogs, isPendingTurn, terminalTurnStatus, turnTriggerAuthor, type TurnLogRecord } from "../turnLogs";
+import { threadShowsSession } from "../threads/privateSessions";
 import { trackRunningTurn } from "../turns/liveTurns";
 import { recoverMissedTurnCompletions } from "../turns/recoverMissedTurnCompletions";
 import { chatTrace } from "../chatDebug";
@@ -21,8 +24,12 @@ import { chatTrace } from "../chatDebug";
 export interface ResumeScanArgs {
   selectedBot: string;
   selectedUser: string;
+  /** The thread on screen; null is the continuous chat. */
+  threadId?: string | null;
   /** Snapshot of isAgentBotRef.current at call time. */
   isAgent: boolean;
+  /** The recent turns this history load already read (newest first); read here when absent. */
+  recentTurns?: TurnLogRecord[] | null;
   /** The freshly mapped history window (pre-store-commit). */
   mappedMessages: Message[];
   unlockAndFollow: (options?: { settle?: boolean }) => void;
@@ -41,7 +48,9 @@ export interface ResumeScanResult {
 export async function runResumeScan({
   selectedBot,
   selectedUser,
+  threadId = null,
   isAgent,
+  recentTurns,
   mappedMessages,
   unlockAndFollow,
   followOnResume = true,
@@ -52,15 +61,16 @@ export async function runResumeScan({
   try {
     // Turns this window already thinks are running, before asking.
     const liveBefore = useChatStore.getState().activeTurnsByBot[selectedBot] ?? [];
-    const turnLimit = isAgent ? "10" : "1";
-    const turnParams = new URLSearchParams({ bot_id: selectedBot, limit: turnLimit });
+    // The newest turn may belong to another thread.
+    const turnLimit = isAgent || threadId ? 10 : 1;
+    const turnParams = new URLSearchParams({ bot_id: selectedBot, limit: String(turnLimit) });
     if (selectedUser) turnParams.set("user_id", selectedUser);
-    const turns = await fetchTurnLogs(turnParams);
+    const turns = recentTurns?.slice(0, turnLimit) ?? await fetchTurnLogs(turnParams);
     chatTrace("[ChatUI] Resume check: query:", turnParams.toString(), "bot:", selectedBot, "user:", selectedUser, "isAgent:", isAgent, "read ok?", turns !== null);
     if (turns) {
       if (!isCurrent()) return { isResuming: false, pendingTurnTriggerMsgIds: [] };
       let pendingTurns = turns.filter(
-        (t) => t.id && isPendingTurn(t) && !useChatStore.getState().turnCompletions[`${selectedBot}:${t.id}`]
+        (t) => t.id && isPendingTurn(t) && (threadId ? t.session_id === threadId : threadShowsSession(null, t.session_id)) && !useChatStore.getState().turnCompletions[`${selectedBot}:${t.id}`]
       );
       // The rows don't say these are running: a completion may have been missed.
       // Settle the ones whose own row says they ended.
@@ -143,6 +153,7 @@ export async function runResumeScan({
               id: msgId,
               role: "user",
               content: turn.user_prompt,
+              author: turnTriggerAuthor(turn),
               timestamp: turn.created_at || new Date().toISOString(),
             });
           }

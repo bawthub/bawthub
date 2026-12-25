@@ -3,8 +3,7 @@ import { usePreferences } from "@/lib/preferences";
 import { legacyPreferenceOwner } from "@/lib/legacyPreferenceOwner";
 import { useChatUiStore } from "../useChatUiStore";
 import { DEFAULT_TIMELINE_RANGE, isTimelineRange, type TimelineRange } from "./timelineRange";
-
-export const timelineRangePreferenceKey = (bot: string) => `chat-timeline-range-v1:${bot}`;
+import { timelineRangePrefKey } from "@/lib/prefKeys";
 
 /** Account+bot authority is the shared preference bootstrap, never localStorage.
  * Only pre-upgrade values remain in the old store, until safely imported. */
@@ -12,7 +11,7 @@ export function useTimelineRangePreference(bot: string) {
   const { get, owner, loading, loadError, initialize, set } = usePreferences();
   const legacy = useChatUiStore((s) => s.byBot[bot]?.timelineRange);
   const consume = useChatUiStore((s) => s.consumeLegacyTimelineRange);
-  const key = timelineRangePreferenceKey(bot);
+  const key = timelineRangePrefKey(bot);
   const saved = get<unknown>(key, undefined);
   const account = !!owner && owner !== "_anonymous";
   const claimed = account && legacyPreferenceOwner() === owner;

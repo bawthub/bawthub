@@ -5,18 +5,18 @@
  *
  * A house whose preview sits behind llm-bawt's sign-in gate reports
  * `preview.gated` in the campus feed. Campus links such a house here instead
- * of straight to its origin: this route checks the operator, asks the house's
- * gate for a nonce over the Compose network (service token as bearer) and
+ * of straight to its origin: this route asks the house's gate for a nonce over
+ * the Compose network (preview token as bearer) and
  * redirects to `<preview origin>/__gate/enter?n=<nonce>`, where the gate sets
  * its cookie. The preview origin comes only from the campus feed, never from
  * the request, so this can't redirect anywhere else.
- * The service-token call itself lives in lib/auth/housePreviewGate.ts.
+ * The call itself lives in lib/auth/housePreviewGate.ts.
  */
 import { Hono } from "hono";
 import type { Context } from "hono";
 import type { AppEnv } from "../lib/env";
 import { resolveLlmUrl } from "../lib/llmUrl";
-import { requestUser, requestUserIsAdmin } from "../lib/identity/requestUser";
+import { guardedUser } from "../lib/identity/requestUser";
 import { mintPreviewNonce } from "../lib/auth/housePreviewGate";
 
 export const housePreviewLinkRoutes = new Hono<AppEnv>();
@@ -37,13 +37,11 @@ export function previewOrigin(raw: unknown): string | null {
   }
 }
 
-function fail(c: Context<AppEnv>, status: 401 | 403 | 404 | 409 | 502 | 503, text: string): Response {
+function fail(c: Context<AppEnv>, status: 404 | 409 | 502 | 503, text: string): Response {
   return c.text(text, status, NO_STORE);
 }
 
 housePreviewLinkRoutes.get("/api/campus/houses/:id/preview", async (c) => {
-  if (!requestUser(c)) return fail(c, 401, "Sign in to open a house preview.");
-  if (!requestUserIsAdmin(c)) return fail(c, 403, "Only an operator can open house previews.");
   const house = c.req.param("id");
   if (!HOUSE_ID_RE.test(house)) return fail(c, 404, "No such house.");
 
@@ -65,9 +63,9 @@ housePreviewLinkRoutes.get("/api/campus/houses/:id/preview", async (c) => {
     return c.redirect(origin + "/", 303);
   }
 
-  const minted = await mintPreviewNonce(house);
+  const minted = await mintPreviewNonce(house, guardedUser(c));
   if (!minted.ok) {
-    if (minted.reason === "no_token") return fail(c, 503, "This server has no service token to open previews with.");
+    if (minted.reason === "no_token") return fail(c, 503, "This server has no preview token, so it can't open house previews. Running the installer again adds one.");
     if (minted.reason === "refused") return fail(c, 502, "The house didn't issue a preview link.");
     if (minted.reason === "unreachable") return fail(c, 502, "The house didn't answer.");
     return fail(c, 502, "The house sent a bad link.");

@@ -155,6 +155,48 @@ def test_registration_and_streaming_contract(tmp_path: Path):
         assert len(model.reused) == 1 and model.reused[0] is runtime.states["melina"]
 
 
+def test_delete_removes_every_stored_file_and_can_be_retried(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    runtime, _ = make_runtime(tmp_path)
+    with TestClient(create_app(runtime)) as client:
+        assert register(client).status_code == 201
+        assert register(client, "other").status_code == 201
+
+        real_unlink = Path.unlink
+
+        for stuck in ("melina.safetensors", "melina.json"):
+
+            def refuse(
+                path: Path, missing_ok: bool = False, stuck: str = stuck
+            ) -> None:
+                if path.name == stuck:
+                    raise PermissionError("read-only")
+                real_unlink(path, missing_ok=missing_ok)
+
+            with monkeypatch.context() as patch:
+                patch.setattr(Path, "unlink", refuse)
+                assert client.delete("/v1/voices/melina").status_code == 500
+            assert "melina" in runtime.metadata
+            assert (runtime.voices_dir / "melina.wav").exists()
+
+        for _ in range(2):  # already gone is success
+            response = client.delete("/v1/voices/melina")
+            assert response.json() == {"voice_id": "melina", "deleted": True}
+        assert sorted(p.name for p in runtime.voices_dir.iterdir()) == [
+            "other.json",
+            "other.safetensors",
+            "other.wav",
+        ]
+        assert [v["voice_id"] for v in client.get("/v1/voices").json()["voices"]] == [
+            "other"
+        ]
+        assert "melina" not in runtime.states
+        assert client.delete("/v1/voices/alba").status_code == 422
+        assert client.delete("/v1/voices/Bad.Id").status_code == 422
+        assert register(client).status_code == 201  # the ID is free again
+
+
 def test_voice_integrity_and_registration_validation(tmp_path: Path):
     runtime, _ = make_runtime(tmp_path)
     with TestClient(create_app(runtime)) as client:

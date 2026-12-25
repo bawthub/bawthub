@@ -1,19 +1,15 @@
 /**
  * Settings › Name service (TASK-3041): the names an install name service has
- * issued under its operator's domain, and the policy for new ones. Only the
- * owner (requestUserIsAdmin) reads or changes anything; the admin token stays
- * server side (lib/nameService.ts).
+ * issued under its operator's domain, and the policy for new ones. The
+ * admin token stays server side (lib/nameService.ts).
  */
 import { Hono, type Context } from "hono";
 import type { AppEnv } from "../lib/env";
-import { requestUserIsAdmin } from "../lib/identity/requestUser";
 import {
   DEFAULT_NAME_SERVICE_URL, NameServiceFailure, nameService, type NamePolicy,
 } from "../lib/nameService";
 
 export const nameServiceRoutes = new Hono<AppEnv>();
-
-const OWNER_ONLY = { error: "Only the owner can manage the name service" } as const;
 
 function failure(c: Context<AppEnv>, err: unknown) {
   if (err instanceof NameServiceFailure) {
@@ -32,7 +28,6 @@ async function readReason(c: Context<AppEnv>): Promise<string | null> {
 }
 
 nameServiceRoutes.get("/api/system/name-service", async (c) => {
-  if (!requestUserIsAdmin(c)) return c.json(OWNER_ONLY, 403);
   let conn;
   try {
     conn = await nameService.connection();
@@ -51,7 +46,6 @@ nameServiceRoutes.get("/api/system/name-service", async (c) => {
 });
 
 nameServiceRoutes.put("/api/system/name-service/connection", async (c) => {
-  if (!requestUserIsAdmin(c)) return c.json(OWNER_ONLY, 403);
   const body = (await c.req.json().catch(() => null)) as { url?: unknown; token?: unknown } | null;
   try {
     await nameService.connect({ url: body?.url, token: body?.token });
@@ -62,7 +56,6 @@ nameServiceRoutes.put("/api/system/name-service/connection", async (c) => {
 });
 
 nameServiceRoutes.put("/api/system/name-service/policy", async (c) => {
-  if (!requestUserIsAdmin(c)) return c.json(OWNER_ONLY, 403);
   const body = (await c.req.json().catch(() => null)) as { policy?: NamePolicy } | null;
   if (!body?.policy || typeof body.policy !== "object") return c.json({ error: "invalid" }, 400);
   try {
@@ -73,7 +66,6 @@ nameServiceRoutes.put("/api/system/name-service/policy", async (c) => {
 });
 
 nameServiceRoutes.post("/api/system/name-service/names/:id/suspend", async (c) => {
-  if (!requestUserIsAdmin(c)) return c.json(OWNER_ONLY, 403);
   const reason = await readReason(c);
   if (!reason) return c.json({ error: "reason_required" }, 400);
   try {
@@ -85,7 +77,6 @@ nameServiceRoutes.post("/api/system/name-service/names/:id/suspend", async (c) =
 });
 
 nameServiceRoutes.post("/api/system/name-service/names/:id/restore", async (c) => {
-  if (!requestUserIsAdmin(c)) return c.json(OWNER_ONLY, 403);
   try {
     await nameService.restore(c.req.param("id"));
     return c.json({ ok: true });
@@ -96,7 +87,6 @@ nameServiceRoutes.post("/api/system/name-service/names/:id/restore", async (c) =
 
 // TASK-3220: frees the name for anyone to claim (deletes a live one first).
 nameServiceRoutes.post("/api/system/name-service/names/:id/release", async (c) => {
-  if (!requestUserIsAdmin(c)) return c.json(OWNER_ONLY, 403);
   try {
     await nameService.release(c.req.param("id"));
     return c.json({ ok: true });
@@ -106,7 +96,6 @@ nameServiceRoutes.post("/api/system/name-service/names/:id/release", async (c) =
 });
 
 nameServiceRoutes.delete("/api/system/name-service/names/:id", async (c) => {
-  if (!requestUserIsAdmin(c)) return c.json(OWNER_ONLY, 403);
   const reason = await readReason(c);
   if (!reason) return c.json({ error: "reason_required" }, 400);
   try {

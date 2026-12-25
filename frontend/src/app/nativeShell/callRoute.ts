@@ -1,6 +1,8 @@
 import { create } from "zustand";
 import { callRouteNote } from "../callAudioDiagnostics";
 import { shellCall } from "./nativeShell";
+import { readDevicePreference, writeDevicePreference } from "@/app/devicePreference";
+import { DEVICE_PREF_KEYS } from "@/lib/prefKeys";
 
 /**
  * TASK-2951: where the app shell's phone call plays (speaker, earpiece,
@@ -47,24 +49,15 @@ export function selectCallRoute(route: CallRoute, why: "button" | "pref"): void 
 const PRIVATE_ORDER: RouteType[] = ["bluetooth", "wired", "earpiece"];
 
 /** The caller's last speaker-button choice on this device, applied to each new call. */
-export const ROUTE_PREF_KEY = "bawthub.shell.callRoute";
 export type RoutePref = "speaker" | "earpiece";
 
 export function loadRoutePref(): RoutePref | null {
-  try {
-    const v = globalThis.localStorage?.getItem(ROUTE_PREF_KEY);
-    return v === "speaker" || v === "earpiece" ? v : null;
-  } catch {
-    return null;
-  }
+  const v = readDevicePreference(DEVICE_PREF_KEYS.callRoute);
+  return v === "speaker" || v === "earpiece" ? v : null;
 }
 
 export function saveRoutePref(pref: RoutePref): void {
-  try {
-    globalThis.localStorage?.setItem(ROUTE_PREF_KEY, pref);
-  } catch {
-    // Private mode: the choice lasts for this call only.
-  }
+  writeDevicePreference(DEVICE_PREF_KEYS.callRoute, pref);
 }
 
 /**

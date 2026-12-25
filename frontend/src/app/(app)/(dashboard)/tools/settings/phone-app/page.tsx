@@ -1,14 +1,19 @@
 "use client";
 
-import { useEffect, useState, type ReactNode } from "react";
-import { useQuery } from "@tanstack/react-query";
-import { Download, Smartphone } from "lucide-react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useLocation } from "react-router-dom";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Download, Loader2, Smartphone } from "lucide-react";
 import SectionHeader from "../_components/SectionHeader";
 import { useBotIcon } from "@/app/chat/useBotIcon";
+import { notify } from "@/app/notifications/notify";
 import { Select } from "@/lib/ui";
 import { useBots } from "@/lib/useBots";
-import { hasCapability, shellCall, shellInfo, type ShellInfo } from "@/app/nativeShell/nativeShell";
-import { ASSISTANT_BOT_KEY, assistantBot } from "@/app/nativeShell/NativeShellBridge";
+import { hasCapability, inNativeShell, shellCall, shellInfo, type ShellInfo } from "@/app/nativeShell/nativeShell";
+import { assistantBot } from "@/app/nativeShell/NativeShellBridge";
+import { writeDevicePreference } from "@/app/devicePreference";
+import { DEVICE_PREF_KEYS } from "@/lib/prefKeys";
+import { requestApi } from "../../approvals/_lib/types";
 
 /**
  * Settings › Phone app (TASK-2951): download the Android app this server
@@ -32,9 +37,15 @@ async function fetchBuild(): Promise<AppBuild> {
   return (await res.json()) as AppBuild;
 }
 
-function Card({ title, children }: { title: string; children: ReactNode }) {
+/** With an `id`, a link to `#id` scrolls to it, also from this page itself. */
+function Card({ id, title, children }: { id?: string; title: string; children: ReactNode }) {
+  const section = useRef<HTMLElement>(null);
+  const { hash, key } = useLocation();
+  useEffect(() => {
+    if (id && hash === `#${id}`) section.current?.scrollIntoView({ block: "start" });
+  }, [id, hash, key]);
   return (
-    <section className="rounded-xl border border-white/10 bg-white/[0.03] p-3">
+    <section ref={section} id={id} className="scroll-mt-3 rounded-xl border border-white/10 bg-white/[0.03] p-3">
       <h2 className="mb-2 text-body font-semibold text-[var(--text-primary)]">{title}</h2>
       {children}
     </section>
@@ -91,33 +102,42 @@ function DownloadCard({ build, shell }: { build: AppBuild | undefined; shell: Sh
   );
 }
 
-function AssistantCard() {
+function AssistantCard({ iphone }: { iphone: boolean }) {
   const { bots } = useBots();
   const botIcon = useBotIcon();
   const [choice, setChoice] = useState<string>(() => assistantBot() ?? "");
   const save = (slug: string) => {
     setChoice(slug);
-    try {
-      if (slug) localStorage.setItem(ASSISTANT_BOT_KEY, slug);
-      else localStorage.removeItem(ASSISTANT_BOT_KEY);
-    } catch {
-      // Storage off: the button keeps calling the last bot used.
-    }
+    writeDevicePreference(DEVICE_PREF_KEYS.assistantBot, slug || null);
   };
   return (
     <div className="flex flex-col gap-2">
       <label className="flex flex-col gap-1 text-caption text-white/70">
-        The assistant button calls
+        {iphone ? "The Action button calls" : "The assistant button calls"}
         <Select value={choice} onChange={save} triggerClassName="min-h-[44px]"
           options={[
             { value: "", label: "The last bot you used" },
             ...bots.map((bot) => ({ value: bot.slug, label: bot.name, icon: botIcon(bot.slug) })),
           ]} />
       </label>
-      <p className="text-caption text-white/55">
-        Saved on this device. To use the assistant button, open Android Settings › Apps › Default apps › Digital
-        assistant app, and choose BawtHub.
-      </p>
+      {iphone ? (
+        <>
+          <p className="text-caption text-white/55">Saved on this device. To set up the Action button:</p>
+          <ol className="list-decimal space-y-1 pl-5 text-caption text-white/70">
+            <li>Open the iPhone&apos;s Settings › Action Button.</li>
+            <li>Swipe to Shortcut and tap Choose a Shortcut.</li>
+            <li>Pick BawtHub › Talk to your bot.</li>
+          </ol>
+          <p className="text-caption text-white/55">
+            You can also say “Hey Siri, talk to BawtHub”, or add the button to the lock screen or Control Center.
+          </p>
+        </>
+      ) : (
+        <p className="text-caption text-white/55">
+          Saved on this device. To use the assistant button, open Android Settings › Apps › Default apps › Digital
+          assistant app, and choose BawtHub.
+        </p>
+      )}
     </div>
   );
 }
@@ -153,16 +173,109 @@ function ServerCard({ servers }: { servers: ShellServers }) {
       </label>
       {error && <p role="alert" className="text-caption text-red-300">{error}</p>}
       <p className="text-caption text-white/55">
-        Saved in the app. Each server has its own sign-in. You can also long-press the app icon and tap Switch
-        server, which works even when a server won't load.
+        Saved in the app. Each server has its own sign-in. You can also long-press the app icon to switch,
+        which works even when a server won't load.
       </p>
     </div>
   );
 }
 
+const APPLE_PUSH_API = "/api/notifications/apple-push";
+
+interface ApplePushView {
+  ready: boolean;
+  owner?: boolean;
+  keyId?: string | null;
+  teamId?: string | null;
+}
+
+const field = "w-full rounded-lg border border-white/15 bg-black/30 px-3 py-2 text-body text-white/90 placeholder:text-white/35 focus:border-sky-400/60 focus:outline-none";
+
+/** TASK-4005: the key this server signs iPhone notifications with. Owner only. */
+function ApplePushCard({ view, iphone }: { view: ApplePushView; iphone: boolean }) {
+  const client = useQueryClient();
+  const [editing, setEditing] = useState(iphone && !view.ready);
+  const [keyId, setKeyId] = useState(view.keyId ?? "");
+  const [teamId, setTeamId] = useState(view.teamId ?? "");
+  const [key, setKey] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const save = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await requestApi(APPLE_PUSH_API, { method: "PUT", body: JSON.stringify({ keyId, teamId, key }) });
+      setKey("");
+      setEditing(false);
+      notify.success("Apple push key saved.");
+      await client.invalidateQueries({ queryKey: ["apple-push"] });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Couldn't save the key.");
+    } finally {
+      setBusy(false);
+    }
+  };
+  if (!editing) {
+    return (
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        {view.ready ? (
+          <p className="text-caption text-white/70">
+            <span className="text-emerald-300">Apple push key saved.</span>{" "}
+            {iphone ? "Check this iPhone's status in the bell menu." : "Each iPhone's status is in its app's bell menu."}
+            <span className="block text-white/45">Key {view.keyId}, team {view.teamId}</span>
+          </p>
+        ) : (
+          <p className="text-caption text-white/70">Not set up. Only the iPhone app needs this; Android and browsers work without it.</p>
+        )}
+        <button type="button" onClick={() => setEditing(true)}
+          className="min-h-11 rounded-lg border border-white/15 px-3 text-caption text-white/80 hover:bg-white/10">{view.ready ? "Replace key" : "Add key"}</button>
+      </div>
+    );
+  }
+  return (
+    <form className="@container flex flex-col gap-2" onSubmit={(event) => { event.preventDefault(); void save(); }}>
+      <p className="text-caption text-white/60">
+        Apple delivers these, and needs a push key from the paid developer account that signed your iPhone app. Create
+        one at developer.apple.com under Keys, with Apple Push Notifications on.
+      </p>
+      <div className="grid gap-2 @[28rem]:grid-cols-2">
+        <label className="flex flex-col gap-1 text-caption text-white/60">
+          Key ID
+          <input className={field} value={keyId} onChange={(e) => setKeyId(e.target.value.toUpperCase())} maxLength={10}
+            autoComplete="off" spellCheck={false} />
+        </label>
+        <label className="flex flex-col gap-1 text-caption text-white/60">
+          Team ID
+          <input className={field} value={teamId} onChange={(e) => setTeamId(e.target.value.toUpperCase())} maxLength={10}
+            autoComplete="off" spellCheck={false} />
+        </label>
+      </div>
+      <label className="flex flex-col gap-1 text-caption text-white/60">
+        Key file (.p8)
+        <input type="file" onChange={(e) => { void e.target.files?.[0]?.text().then(setKey); }}
+          className="min-h-11 text-caption text-white/80 file:mr-3 file:min-h-11 file:rounded-lg file:border-0 file:bg-white/10 file:px-3 file:text-white/90" />
+      </label>
+      <p className="text-caption text-white/45">Stored encrypted on this server and never shown again.</p>
+      {error ? <p role="alert" className="rounded-lg bg-red-500/10 p-2 text-caption text-red-300">{error}</p> : null}
+      <div className="flex flex-wrap gap-2">
+        <button type="submit" disabled={busy || keyId.length !== 10 || teamId.length !== 10 || !key}
+          className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg bg-sky-600 px-4 text-caption font-semibold text-white hover:bg-sky-500 disabled:opacity-50">
+          {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : null}Save key
+        </button>
+        <button type="button" onClick={() => { setEditing(false); setKey(""); setError(null); }}
+          className="min-h-11 rounded-lg border border-white/15 px-3 text-caption text-white/80 hover:bg-white/10">Cancel</button>
+      </div>
+    </form>
+  );
+}
+
 export default function PhoneAppSettingsPage() {
-  const build = useQuery({ queryKey: ["shell-app-build"], queryFn: fetchBuild });
-  const [shell, setShell] = useState<ShellInfo | null>(null);
+  // Undefined until the app has said which phone this is.
+  const [shell, setShell] = useState<ShellInfo | null | undefined>(() => (inNativeShell() ? undefined : null));
+  const iphone = shell?.platform === "ios";
+  // The download is the Android app.
+  const build = useQuery({ queryKey: ["shell-app-build"], queryFn: fetchBuild, enabled: shell !== undefined && !iphone });
+  const applePush = useQuery({ queryKey: ["apple-push"], queryFn: () => requestApi<ApplePushView>(APPLE_PUSH_API), retry: false });
   const [servers, setServers] = useState<ShellServers | null>(null);
   useEffect(() => {
     let live = true;
@@ -181,11 +294,14 @@ export default function PhoneAppSettingsPage() {
     };
   }, []);
 
+  if (shell === undefined) return <SectionHeader title="Phone app" />;
   return (
     <div className="flex flex-col gap-3">
       <SectionHeader
         title="Phone app"
-        description="BawtHub as an Android app: voice calls work like phone calls in the car and on headsets, and the assistant button calls a bot."
+        description={iphone
+          ? "BawtHub as an iPhone app: voice calls keep going off screen and on the lock screen, and the Action button calls a bot."
+          : "BawtHub as an Android app: voice calls work like phone calls in the car and on headsets, and the assistant button calls a bot."}
       />
       {build.isError && (
         <p role="alert" className="rounded-lg bg-red-500/10 px-3 py-2 text-caption text-red-300">
@@ -195,12 +311,19 @@ export default function PhoneAppSettingsPage() {
       <Card title={shell ? "This app" : "Get the app"}>
         <div className="flex items-start gap-3">
           <Smartphone className="mt-0.5 h-5 w-5 shrink-0 text-white/50" />
-          <DownloadCard build={build.data} shell={shell} />
+          {iphone
+            ? <p className="text-caption text-white/70">Version {shell.appVersion}</p>
+            : <DownloadCard build={build.data} shell={shell} />}
         </div>
       </Card>
-      <Card title="Assistant button">
-        <AssistantCard />
+      <Card title={iphone ? "Action button and Siri" : "Assistant button"}>
+        <AssistantCard iphone={iphone} />
       </Card>
+      {applePush.data?.owner && (
+        <Card id="iphone-notifications" title="iPhone notifications">
+          <ApplePushCard key={String(applePush.data.ready)} view={applePush.data} iphone={iphone} />
+        </Card>
+      )}
       {servers && servers.servers.length > 1 && (
         <Card title="Server">
           <ServerCard servers={servers} />

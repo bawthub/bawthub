@@ -90,11 +90,19 @@ const RULES: readonly Rule[] = [
       // operatorBearer.ts (TASK-2370) hands the bearer to the proxies only for
       // llm-bawt's operator writes, after a person check; never a client token.
       "lib/auth/operatorBearer.ts",
-      // housePreviewGate.ts (TASK-2390) sends the bearer only to a house's
-      // configured preview gate, after the route's operator check.
+      // housePreviewGate.ts (TASK-4024) is the same: the preview gate's own narrow token.
       "lib/auth/housePreviewGate.ts",
+      // headerTrust.ts reads the sign-in proxy's own shared secret through the same loader.
+      "lib/identity/headerTrust.ts",
       SERVICE_AUTH,
     ],
+  },
+  {
+    name: "sign-in proxy identity header",
+    re: /x-forwarded-(?:email|user)["'`]|x-auth-request-(?:email|user)["'`]|remote-(?:email|user)["'`]/i,
+    // proxyEnrollVerifier.ts reads the login service's own answer, not a request;
+    // homeNetwork.ts treats the presence of any as "came through a proxy".
+    allowed: ["lib/identity/headerTrust.ts", "lib/auth/proxyEnrollVerifier.ts", "lib/auth/homeNetwork.ts"],
   },
 ];
 
@@ -166,6 +174,7 @@ test("red: raw reads and writes are caught whatever the receiver is called", () 
     'const s = c.req.header("X-BawtHub-Subject");',
     'const s = getCookie(c, "bawthub-subject");',
     'const bot = c.req.header("x-agent-bot-id");',
+    'const email = c.req.header("x-forwarded-email");',
     "const cron = c.req.header('X-Agent-Cron');",
     `const caller = ctx.get("${SERVICE_CALLER_KEY}");`,
     'setServiceCaller(c, { kind: "bot", botId: "forged", verified: true });',

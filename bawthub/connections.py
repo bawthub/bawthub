@@ -23,6 +23,7 @@ is not hammered.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 import threading
@@ -34,6 +35,7 @@ from typing import Literal, Protocol, TypeVar
 import httpx
 
 from bawthub.constants import LLM_SERVER
+from bawthub.llm_client import sync_client
 
 logger = logging.getLogger(__name__)
 
@@ -87,6 +89,20 @@ def read_service_token(env: Mapping[str, str] | None = None) -> str | None:
     return token
 
 
+def service_headers() -> dict[str, str]:
+    """The bearer llm-bawt's protected routes require (TASK-2279).
+
+    Empty when no token is configured or it is unusable; llm-bawt then refuses
+    the call, which is the correct outcome, so this never raises.
+    """
+    try:
+        token = read_service_token()
+    except ServiceTokenError as exc:
+        logger.error("service token unusable for llm-bawt: %s", exc)
+        return {}
+    return {"Authorization": f"Bearer {token}"} if token else {}
+
+
 class ConnectionUnavailable(Exception):
     """A configured connection that cannot be used right now. Never falls back to env."""
 
@@ -106,7 +122,8 @@ Getter = Callable[[str, dict[str, str]], httpx.Response]
 
 
 def _http_get(url: str, headers: dict[str, str]) -> httpx.Response:
-    return httpx.get(url, headers=headers, timeout=TIMEOUT_SEC)
+    with sync_client(TIMEOUT_SEC) as client:
+        return client.get(url, headers=headers)
 
 
 def _string_record(value: object) -> dict[str, str] | None:
@@ -289,28 +306,15 @@ def resolve(
     return from_connection(conn) if conn is not None else from_env()
 
 
-def boot_credentials(fetch: Callable[[], T | None]) -> tuple[bool, T | None]:
-    """Boot-time read for a long-lived consumer (a registered TTS provider).
-
-    Returns ``(configured, value)``. A connection that exists but cannot be
-    read right now counts as configured with no value yet, so the consumer
-    still registers and recovers through :func:`refresh_credentials`
-    instead of staying off until a restart. Only "not configured anywhere"
-    returns ``(False, None)``.
-    """
+def read_credentials(fetch: Callable[[], T | None]) -> T | None:
+    """A consumer's credentials now; an unusable connection is None (fail
+    closed), never an env value. The caller re-reads on its next probe."""
     try:
-        value = fetch()
+        return fetch()
     except ConnectionUnavailable:
-        return True, None
-    return value is not None, value
+        return None
 
 
 async def refresh_credentials(fetch: Callable[[], T | None]) -> T | None:
-    """Re-read credentials off the event loop; an unusable connection is None
-    (fail closed), never an env value."""
-    import asyncio
-
-    try:
-        return await asyncio.to_thread(fetch)
-    except ConnectionUnavailable:
-        return None
+    """:func:`read_credentials` off the event loop."""
+    return await asyncio.to_thread(read_credentials, fetch)

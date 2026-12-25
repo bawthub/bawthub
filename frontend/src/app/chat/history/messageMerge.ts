@@ -53,7 +53,9 @@ export function sortMessages(messages: Message[]): Message[] {
  * in the fields it lacks. A message has its final id from birth
  * (makeMessageId.ts), so nothing is matched by its text. Filling in matters
  * because history can return a row before its attachments or reasoning are
- * saved.
+ * saved. A reply's text comes from the later (server) copy, since the local one
+ * can be cut short by a lost connection. When they differ only in whitespace
+ * the local text stays: its tool offsets count the breaks added while streaming.
  */
 export function deduplicateMessages(messages: Message[]): Message[] {
   const seen = new Set<string>();
@@ -77,6 +79,7 @@ export function deduplicateMessages(messages: Message[]): Message[] {
       const sources = kept.id ? droppedById.get(kept.id) : undefined;
       if (!sources) continue;
 
+      let content = kept.content;
       let attachments = kept.attachments;
       let imageDataUrls = kept.imageDataUrls;
       let tokenUsage = kept.tokenUsage;
@@ -94,6 +97,9 @@ export function deduplicateMessages(messages: Message[]): Message[] {
       let reasoningSegments = kept.reasoningSegments;
       let stopped = kept.stopped;
       for (const src of sources) {
+        if (kept.role === "assistant" && src.content?.trim() && !sameWords(content, src.content)) {
+          content = src.content;
+        }
         if ((!attachments || attachments.length === 0) && src.attachments && src.attachments.length > 0) {
           attachments = src.attachments;
         }
@@ -137,6 +143,7 @@ export function deduplicateMessages(messages: Message[]): Message[] {
         }
       }
       if (
+        content !== kept.content ||
         attachments !== kept.attachments ||
         imageDataUrls !== kept.imageDataUrls ||
         tokenUsage !== kept.tokenUsage ||
@@ -154,6 +161,7 @@ export function deduplicateMessages(messages: Message[]): Message[] {
       ) {
         result[i] = {
           ...kept,
+          content,
           attachments,
           imageDataUrls,
           tokenUsage,
@@ -191,6 +199,10 @@ export function parseTimestamp(value: string | number): number | null {
   }
   const parsed = Date.parse(normalized);
   return Number.isFinite(parsed) ? parsed / 1000 : null;
+}
+
+function sameWords(a: string | undefined, b: string): boolean {
+  return a === b || (a ?? "").replace(/\s+/g, "") === b.replace(/\s+/g, "");
 }
 
 /** TASK-3013: keep the existing object when a re-parsed value is equal. */

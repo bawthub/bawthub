@@ -40,10 +40,10 @@ async def test_words_stay_audible_across_many_turns() -> None:
         # The STT reports the first word at its own clock, which includes
         # every flush's padding so far.
         word_stt_sec = stt.sent_samples / SAMPLE_RATE - 2.0
-        word_input_sec = handler.stt_to_input_sec(word_stt_sec)
+        word_input_sec = handler.stt_link.to_input_sec(word_stt_sec)
         assert word_input_sec == pytest.approx(input_sec - 2.0)
         assert handler.speaker_gate.accept_word(word_input_sec)
-        await handler._flush_stt(stt)  # pyright: ignore[reportPrivateUsage]
+        await handler.stt_link.flush(stt)  # pyright: ignore[reportPrivateUsage]
 
     # Twelve flushes padded the STT clock well past the gate's history.
     assert stt.sent_samples / SAMPLE_RATE - input_sec > 5.0
@@ -51,8 +51,8 @@ async def test_words_stay_audible_across_many_turns() -> None:
 
 def test_mapping_ignores_padding_after_the_word() -> None:
     handler = BawtHubHandler()
-    handler.stt_padding = [(3.0, 0.64), (10.0, 0.64)]
-    assert handler.stt_to_input_sec(2.0) == pytest.approx(2.0)
-    assert handler.stt_to_input_sec(3.2) == pytest.approx(3.0)
-    assert handler.stt_to_input_sec(5.0) == pytest.approx(4.36)
-    assert handler.stt_to_input_sec(12.0) == pytest.approx(10.72)
+    handler.stt_link.padding = [(3.0, 0.64), (10.0, 0.64)]
+    assert handler.stt_link.to_input_sec(2.0) == pytest.approx(2.0)
+    assert handler.stt_link.to_input_sec(3.2) == pytest.approx(3.0)
+    assert handler.stt_link.to_input_sec(5.0) == pytest.approx(4.36)
+    assert handler.stt_link.to_input_sec(12.0) == pytest.approx(10.72)

@@ -18,6 +18,8 @@ import { formatRelativeTime, toEpochMs } from "../../_lib/dates";
 import { fetchJson } from "../../_lib/fetchJson";
 import { useLiveRefresh } from "@/app/notifications/liveRefresh";
 import { useBotIcon } from "@/app/chat/useBotIcon";
+import RetryButton from "../../../tasks/_components/RetryButton";
+import ErrorState from "../../_components/ErrorState";
 
 /* ── Types ──────────────────────────────────────────────────────── */
 
@@ -206,7 +208,7 @@ export default function AutomationSettingsPage() {
       if (jobTypeFilter !== "all") params.set("job_type", jobTypeFilter);
       if (botFilter !== "all" && botFilter !== "global") params.set("bot_id", botFilter);
       const qs = params.toString();
-      return fetchJson<JobsResponse>(`/api/llm/jobs${qs ? `?${qs}` : ""}`);
+      return fetchJson<JobsResponse>(`/api/chat/proxy/v1/jobs${qs ? `?${qs}` : ""}`);
     },
     staleTime: 10_000,
     // No timer: run start/finish arrives as state_changed maintenance_jobs,
@@ -226,7 +228,7 @@ export default function AutomationSettingsPage() {
     mutationFn: async ({ jobType, botId }: { jobType: string; botId: string | null }) => {
       const body: Record<string, unknown> = {};
       if (botId) body.bot_id = botId;
-      const res = await fetch(`/api/llm/jobs/${encodeURIComponent(jobType)}/trigger`, {
+      const res = await fetch(`/api/chat/proxy/v1/jobs/${encodeURIComponent(jobType)}/trigger`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
@@ -347,10 +349,8 @@ export default function AutomationSettingsPage() {
               Loading jobs…
             </div>
           ) : jobsQuery.isError ? (
-            <div className="rounded-2xl border border-red-400/30 bg-red-500/10 p-4 text-caption text-red-200">
-              Failed to load jobs:{" "}
-              {jobsQuery.error instanceof Error ? jobsQuery.error.message : "Unknown error"}
-            </div>
+            <ErrorState title="Jobs couldn't be loaded." action={<RetryButton label="Retry loading jobs"
+              onRetry={() => void jobsQuery.refetch()} retrying={jobsQuery.isFetching} />} />
           ) : filteredJobs.length === 0 ? (
             <div className="rounded-2xl border border-[var(--border-default)] bg-[var(--surface-3)] p-6 text-center text-body text-[var(--text-secondary)]">
               No jobs scheduled.
@@ -502,7 +502,7 @@ function RunsPanel({ jobId }: { jobId: string }) {
     queryKey: ["settings-automation", "runs", jobId],
     queryFn: () =>
       fetchJson<JobRunsResponse>(
-        `/api/llm/jobs/runs?${new URLSearchParams({ job_id: jobId, limit: "10", include_result: "true" }).toString()}`
+        `/api/chat/proxy/v1/jobs/runs?${new URLSearchParams({ job_id: jobId, limit: "10", include_result: "true" }).toString()}`
       ),
     staleTime: 5_000,
   });
@@ -518,10 +518,8 @@ function RunsPanel({ jobId }: { jobId: string }) {
 
   if (runsQuery.isError) {
     return (
-      <div className="text-caption text-red-200">
-        Failed to load runs:{" "}
-        {runsQuery.error instanceof Error ? runsQuery.error.message : "Unknown"}
-      </div>
+      <ErrorState title="Runs couldn't be loaded." action={<RetryButton label="Retry loading runs"
+        onRetry={() => void runsQuery.refetch()} retrying={runsQuery.isFetching} />} />
     );
   }
 

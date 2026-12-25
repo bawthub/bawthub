@@ -4,7 +4,8 @@
  * the tool card in chat offer the link. Each tab reports what it did so the
  * bot never claims a move that didn't happen.
  */
-import { chatRouteBot, supportsWorkspaceSplit } from "./workspaceRoutes";
+import { chatRouteBot } from "@/lib/botRoute";
+import { supportsWorkspaceSplit } from "./workspaceRoutes";
 import { isTaskRef, normalizeTaskRef } from "@/lib/taskLink";
 import { readTaskModalParam } from "@/app/tasks/taskModalUrl";
 

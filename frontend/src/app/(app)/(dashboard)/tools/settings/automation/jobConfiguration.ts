@@ -187,7 +187,7 @@ export function parseSaveError(body: unknown, status: number, parameterKeys: str
 }
 
 export async function saveJobConfiguration(jobId: string, patch: JobPatch): Promise<void> {
-  const response = await fetch(`/api/llm/jobs/${encodeURIComponent(jobId)}`, {
+  const response = await fetch(`/api/chat/proxy/v1/jobs/${encodeURIComponent(jobId)}`, {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(patch),

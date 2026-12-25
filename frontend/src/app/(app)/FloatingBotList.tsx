@@ -12,7 +12,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { usePathname, useRouter } from "@/lib/routing";
-import { chatRouteBot } from "@/app/chat/workspaceRoutes";
+import { chatRouteBot } from "@/lib/botRoute";
 import {
   BOT_RAIL_BOUNDS_EVENT,
   BOTTOM_STACK_SELECTOR,
@@ -29,8 +29,8 @@ import { CatalogBotTagChips } from "./BotTagChips";
 import { useBotColors } from "../chat/useBotColors";
 import { emojiizeText } from "@/lib/chatUtils";
 import { bubbleStyle, getPalette, type BotColorPalette } from "@/lib/botColorUtils";
-import { RichMarkdown } from "@/lib/MarkdownRenderer";
-import { HTML_CARD_OVERLAY_SELECTOR } from "@/lib/htmlCard/HtmlCard";
+import { LazyRichMarkdown } from "@/lib/LazyMarkdown";
+import { HTML_CARD_OVERLAY_SELECTOR } from "@/lib/htmlCard/overlay";
 import {
   BotAvatar,
   BotPickerAvatar,
@@ -80,14 +80,16 @@ import { withdrawUnsentSend } from "../chat/stream/privateAttachments";
 import { notify } from "../notifications";
 import { QuickMessageAttachments, imagesBeforeUpload, uploadQuickImages } from "./quickChatImages";
 import { tidyReferenceGap } from "./(dashboard)/playground/artifactReply";
+import { ACCOUNT_PREF_KEYS, DEVICE_PREF_KEYS } from "@/lib/prefKeys";
+import { readDevicePreference, switchFormat, writeDevicePreference } from "@/app/devicePreference";
 
-const HIDDEN_BOTS_KEY = "bawthub-hidden-bots";
 // Vertical distance from the tooltip's top edge to the CENTER of the Left|Right
 // pane-control row (py-2 card pad + p-0.5 wrapper + half the button height).
 // When the control is shown we top-anchor the tooltip by this much so the
 // buttons sit level with the avatar — a straight sideways mouse move.
 const TOOLTIP_PANE_ROW_CENTER = 23;
-const EXPANDED_KEY = "floating-bots-expanded";
+/** Expanded unless the user explicitly collapsed it. */
+const EXPANDED_FORMAT = switchFormat("true", "false", true);
 const EMPTY_MESSAGES: Message[] = [];
 const POPUP_ASSISTANT_BUBBLE_DARKEN = 0.36;
 const BOT_BAR_CONTROL_CLASS =
@@ -104,20 +106,11 @@ interface AnchorRect {
 }
 
 function loadExpanded(): boolean {
-  try {
-    // Expanded unless the user explicitly collapsed it.
-    return localStorage.getItem(EXPANDED_KEY) !== "false";
-  } catch {
-    return true;
-  }
+  return EXPANDED_FORMAT.read(readDevicePreference(DEVICE_PREF_KEYS.botBarExpanded));
 }
 
 function saveExpanded(v: boolean) {
-  try {
-    localStorage.setItem(EXPANDED_KEY, String(v));
-  } catch {
-    /* ignore */
-  }
+  writeDevicePreference(DEVICE_PREF_KEYS.botBarExpanded, EXPANDED_FORMAT.write(v));
 }
 
 
@@ -290,7 +283,7 @@ export default function FloatingBotList({ actionsOnly: headless = false, visible
   }, [railRendered, actionsOnly, visible]);
 
   // Preferences: hidden bots + bot order
-  const hiddenBotsRaw = prefs.get<string[]>(HIDDEN_BOTS_KEY, []);
+  const hiddenBotsRaw = prefs.get<string[]>(ACCOUNT_PREF_KEYS.hiddenBots, []);
   const hiddenBots = useMemo(() => new Set(Array.isArray(hiddenBotsRaw) ? hiddenBotsRaw : []), [hiddenBotsRaw]);
   const botOrder = useBotOrder();
 
@@ -309,7 +302,7 @@ export default function FloatingBotList({ actionsOnly: headless = false, visible
     const next = new Set(hiddenBots);
     if (next.has(slug)) next.delete(slug);
     else next.add(slug);
-    prefs.set(HIDDEN_BOTS_KEY, Array.from(next));
+    prefs.set(ACCOUNT_PREF_KEYS.hiddenBots, Array.from(next));
   }, [hiddenBots, prefs]);
 
   const saveBotOrder = useCallback((slugs: string[]) => {
@@ -476,7 +469,7 @@ export default function FloatingBotList({ actionsOnly: headless = false, visible
     [routeBotSlug, extraPanes, setExtraPanes, navigateToBot],
   );
 
-  // Panes on screen, mirroring ChatSplitLayout: pinned bot, URL bot, extras.
+  // Panes on screen, mirroring useChatSplitState: pinned bot, URL bot, extras.
   const onScreen = useMemo(() => {
     const out: string[] = [];
     for (const s of [pinnedBot, routeBotSlug, ...extraPanes]) if (s && !out.includes(s)) out.push(s);
@@ -2261,7 +2254,7 @@ export function QuickBotChat({
                   {isUser ? (
                     message.content
                   ) : (
-                    <RichMarkdown content={message.content} htmlCards="compact" streaming={Boolean(message.id && liveMessageIds.has(message.id))} className="text-reading leading-6" />
+                    <LazyRichMarkdown content={message.content} htmlCards="compact" streaming={Boolean(message.id && liveMessageIds.has(message.id))} className="text-reading leading-6" />
                   )}
                 </div>
               </div>

@@ -106,7 +106,7 @@ COMPOSITIONS = [
 @pytest.mark.parametrize(
     ("label", "extra", "expected"), COMPOSITIONS, ids=[c[0] for c in COMPOSITIONS]
 )
-def test_every_tenant_service_clears_the_dns_search_domain(
+def test_every_tenant_service_clears_the_dns_search_domain_and_caps_its_logs(
     tmp_path: Path, label: str, extra: list[str], expected: set[str]
 ) -> None:
     if shutil.which("docker") is None:
@@ -153,6 +153,9 @@ def test_every_tenant_service_clears_the_dns_search_domain(
     assert leaking == {}, (
         f"{label}: services that inherit the host search domain: {leaking}"
     )
+    capped = {"driver": "json-file", "options": {"max-size": "10m", "max-file": "3"}}
+    uncapped = [name for name, svc in services.items() if svc.get("logging") != capped]
+    assert uncapped == [], f"{label}: services whose logs can fill the disk"
     # TASK-3813: every install records outages from its one frontend (never a
     # house preview, which shares the database) and can mint bot UI sessions.
     writers = [

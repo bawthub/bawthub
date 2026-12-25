@@ -8,6 +8,7 @@
  * reopened tab still sends each one once. A held send is re-sent by the
  * composer of its bot when that chat is open.
  */
+import { idbStore } from "@/lib/idbStore";
 import type { MessageAttachment } from "../useChatStore";
 import { onAppResync } from "./appResync";
 import { SteerRequestError } from "./steerRequest";
@@ -106,7 +107,7 @@ let deps: Deps | null = null;
 
 function current(): Deps {
   deps ??= {
-    store: indexedDbStore(),
+    store: idbStore<HeldSend>("bawthub-held-sends", "sends", "messageId"),
     listen: onAppResync,
     reloading: async () => (await import("@/lib/useVersionGate")).checkForNewBuild(),
     withLock: browserLock,
@@ -254,36 +255,4 @@ export function resetHeldSendsForTest(next: Partial<Deps> & { store: HeldStore }
   unsubscribe = null;
   loaded = null;
   deps = { listen: onAppResync, reloading: async () => false, withLock: (_name, work) => work(), ...next };
-}
-
-const DB_NAME = "bawthub-held-sends";
-const STORE = "sends";
-
-function indexedDbStore(): HeldStore {
-  const open = () => new Promise<IDBDatabase>((resolve, reject) => {
-    const request = indexedDB.open(DB_NAME, 1);
-    request.onupgradeneeded = () => request.result.createObjectStore(STORE, { keyPath: "messageId" });
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error);
-  });
-  const run = async <T>(mode: IDBTransactionMode, op: (store: IDBObjectStore) => IDBRequest<T>): Promise<T> => {
-    const db = await open();
-    try {
-      return await new Promise<T>((resolve, reject) => {
-        const tx = db.transaction(STORE, mode);
-        const request = op(tx.objectStore(STORE));
-        tx.oncomplete = () => resolve(request.result);
-        tx.onerror = () => reject(tx.error);
-        tx.onabort = () => reject(tx.error ?? new DOMException("Transaction aborted", "AbortError"));
-      });
-    } finally {
-      db.close();
-    }
-  };
-  return {
-    load: () => run("readonly", (store) => store.getAll() as IDBRequest<HeldSend[]>),
-    get: (messageId) => run("readonly", (store) => store.get(messageId) as IDBRequest<HeldSend | undefined>),
-    put: async (entry) => { await run("readwrite", (store) => store.put(entry)); },
-    remove: async (messageId) => { await run("readwrite", (store) => store.delete(messageId)); },
-  };
 }

@@ -11,9 +11,11 @@
  *     lets server values win (a user's server-saved selection beats a stale
  *     localStorage entry from another device or browser).
  *  3. Once the bots list is available, if selectedBot is still empty or no
- *     longer valid (bot was deleted), it falls back to the first bot.
+ *     longer valid (bot was deleted), it falls back to the first coordinator,
+ *     or the first bot when there is none.
  *
- * This is the *only* place fallback-to-first-bot logic lives.
+ * This is the *only* place that fallback logic lives (`repairedSelection`,
+ * which the bare /chat page also uses).
  *
  * The selected USER is not synced here (TASK-1337): its one validated source
  * is src/lib/selectedUser.ts, resolved by UserGate before the app mounts. A
@@ -27,14 +29,15 @@ import { useBots } from "@/lib/useBots";
 import { useToolChipColorSync } from "@/lib/useToolChipColors";
 import { useAppStore } from "./useAppStore";
 import { botAliasTarget, type RoutableBot } from "./(app)/(fullscreen)/_botShell/botRouteState";
-import { LAST_BOT_PREF_KEY } from "./prefKeys";
+import { useSetSelectedBot } from "./useSetSelectedBot";
 import { VOICE_OVERRIDE_PREF_KEY } from "./chat/useChatVoiceControls";
 import { botVoice } from "./chat/voice/botVoice";
+import { ACCOUNT_PREF_KEYS } from "@/lib/prefKeys";
 
 // Legacy localStorage keys used before the Zustand store was introduced.
 // Read once on first migration so existing users don't see a flash of
 // "no bot selected" before the async server-prefs finish loading.
-const LEGACY_VOICE_KEY = "bawthub-selected-voice-id";
+const LEGACY_VOICE_KEY = ACCOUNT_PREF_KEYS.selectedVoice;
 
 export interface ServerSelectionPatch {
   selectedBot?: string;
@@ -45,9 +48,9 @@ export interface ServerSelectionPatch {
 /** Server-saved selections to apply on load. Deliberately has no user field. */
 export function serverSelectionPatch(get: <T>(key: string, fallback: T) => T): ServerSelectionPatch {
   const patch: ServerSelectionPatch = {};
-  const bot = get<string>(LAST_BOT_PREF_KEY, "");
+  const bot = get<string>(ACCOUNT_PREF_KEYS.selectedBot, "");
   const voice = get<string>(LEGACY_VOICE_KEY, "");
-  const avatarModel = get<string>("avatar-model-path", "");
+  const avatarModel = get<string>(ACCOUNT_PREF_KEYS.avatarModel, "");
   if (bot) patch.selectedBot = bot;
   if (voice) patch.selectedVoiceId = voice;
   if (avatarModel) patch.selectedAvatarModel = avatarModel;
@@ -74,7 +77,8 @@ export function repairedSelection(
     if (target) return target;
     if (allBots.some((b) => b.aliases === null)) return null;
   }
-  return bots[0].slug;
+  // A coordinator is the bot to start with (TASK-4069).
+  return (bots.find((b) => b.capabilities?.includes("coordinate")) ?? bots[0]).slug;
 }
 
 /**
@@ -107,6 +111,7 @@ export default function AppPreferencesSync() {
   const { bots } = useBots();
   const { bots: allBots } = useBots({ includeInactive: true });
   const setSelectedBot = useAppStore((s) => s.setSelectedBot);
+  const selectBot = useSetSelectedBot();
   const setSelectedVoiceId = useAppStore((s) => s.setSelectedVoiceId);
   const setSelectedAvatarModel = useAppStore((s) => s.setSelectedAvatarModel);
 
@@ -121,7 +126,7 @@ export default function AppPreferencesSync() {
     const current = useAppStore.getState();
 
     if (!current.selectedBot) {
-      const legacy = localStorage.getItem(LAST_BOT_PREF_KEY)?.trim() ?? "";
+      const legacy = localStorage.getItem(ACCOUNT_PREF_KEYS.selectedBot)?.trim() ?? "";
       if (legacy) setSelectedBot(legacy);
     }
     if (!current.selectedVoiceId) {
@@ -154,9 +159,8 @@ export default function AppPreferencesSync() {
     const { selectedBot } = useAppStore.getState();
     const fallback = repairedSelection(selectedBot, bots, allBots);
     if (fallback === null) return;
-    setSelectedBot(fallback);
-    prefs.set(LAST_BOT_PREF_KEY, fallback);
-  }, [bots, allBots, prefs, setSelectedBot]);
+    selectBot(fallback);
+  }, [bots, allBots, prefs.loading, selectBot]);
 
   // ── 4. Retire the global voice pick into the per-bot map (TASK-2428) ──────
   const legacyVoiceId = useAppStore((s) => s.selectedVoiceId);

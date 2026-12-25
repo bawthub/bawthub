@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { useChatStream, type ActiveStream } from "./stream/ChatStreamContext";
+import { isPrivateSession } from "./threads/privateSessions";
 import { useChatStore } from "./useChatStore";
 import { optimisticReplyStartedAt, useOptimisticReply } from "./stream/optimisticReply";
 import { mergeActivityCalls } from "./activity/agentActivity";
@@ -124,10 +125,12 @@ export function useActiveBotStream(botId: string): ActiveBotStreamState {
   const fallbackBot = useChatStore((state) => state.bots[botId]);
   const fallbackTurnIds = useChatStore((state) => state.activeTurnsByBot[botId]);
   const activeTurnId = fallbackTurnIds?.at(-1) ?? "";
+  // These viewers show the bot's ordinary chat: a private turn is only "busy".
+  const inPrivate = useChatStore((state) => isPrivateSession(state.liveTurnInfo[activeTurnId]?.sessionId));
   const activeTurnMessageId = activeTurnId
     ? fallbackBot?.turnToMessageId[activeTurnId] ?? activeTurnId
     : "";
-  const fallbackMessageId = fallbackBot
+  const fallbackMessageId = fallbackBot && !inPrivate
     ? fallbackBot.activeStreamMessageId ||
       activeTurnMessageId ||
       fallbackBot.lastStreamUserMsgId ||

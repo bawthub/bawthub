@@ -5,7 +5,7 @@ import { voiceIconButton } from "@/app/chat/voice/VoiceRow";
 import { AddVoiceButton, SaveControls, SectionCard, SubHeading } from "./SectionCard";
 import type { AzureSettings, AzureVoiceConfig, ProviderSection, TtsSettingsApi, TtsVoice } from "./ttsSettingsApi";
 import { useSettingsDraft, type SettingsDraft } from "./useSettingsDraft";
-import type { VoicePreview } from "./useVoicePreview";
+import type { VoiceAudition } from "@/lib/voiceCatalog/useVoiceAudition";
 import type { AzureCatalogVoice } from "@/lib/voiceCatalog/azureCatalog";
 import type { AddProvider } from "@/lib/voiceCatalog/addableVoices";
 import {
@@ -44,7 +44,7 @@ type Props = {
   /** Re-reads the saved voices after a rename or delete. */
   onReloadVoices: () => Promise<unknown>;
   onVoicesChange: VoicesChange;
-  preview: VoicePreview;
+  preview: VoiceAudition;
   onStudio: (voiceId: string) => void;
   onBrowseVoices: (provider: AddProvider) => void;
 };
@@ -150,7 +150,7 @@ function AzureVoiceRow({ item, meta, busy, onSave, prosody, preview, onStudio }:
   busy: boolean;
   onSave: (voice: TtsVoice<AzureVoiceConfig>) => Promise<boolean>;
   prosody: AzureSettings;
-  preview: VoicePreview;
+  preview: VoiceAudition;
   onStudio: (voiceId: string) => void;
 }) {
   const { voice } = item;
@@ -175,7 +175,7 @@ function AzureVoiceRow({ item, meta, busy, onSave, prosody, preview, onStudio }:
     if (prosody.default_rate) overrides.rate = prosody.default_rate;
     if (prosody.default_pitch) overrides.pitch = prosody.default_pitch;
     if (prosody.default_volume) overrides.volume = prosody.default_volume;
-    void preview.play(voice.id, overrides);
+    void preview.play({ kind: "preview", key: voice.id, body: { voice: voice.id, ...overrides } }, "");
   };
 
   return (
@@ -219,9 +219,9 @@ function AzureVoiceRow({ item, meta, busy, onSave, prosody, preview, onStudio }:
           <div className="flex flex-wrap items-center justify-end gap-1 sm:col-span-3">
             <button type="button" onClick={() => setTuning({ style: null, style_degree: null, role: null })} disabled={!hasOverride}
               className="rounded border border-white/15 bg-white/5 px-2 py-1 text-caption text-white/70 hover:bg-white/10 disabled:opacity-40">Clear</button>
-            <button type="button" onClick={previewTuning} disabled={preview.loadingId === voice.id}
+            <button type="button" onClick={previewTuning} disabled={preview.loadingKey === voice.id}
               className="inline-flex items-center gap-1 rounded border border-cyan-300/55 bg-cyan-500/15 px-2 py-1 text-caption text-cyan-100 hover:bg-cyan-500/25 disabled:opacity-40">
-              {preview.loadingId === voice.id ? <Loader2 className="h-3 w-3 animate-spin" /> : <Play className="h-3 w-3" />} Preview
+              {preview.loadingKey === voice.id ? <Loader2 className="h-3 w-3 animate-spin" /> : <Play className="h-3 w-3" />} Preview
             </button>
             <button type="button" onClick={() => void persistTuning()} disabled={!dirty || busy}
               className="inline-flex items-center gap-1 rounded border border-emerald-300/60 bg-emerald-500/20 px-2 py-1 text-caption text-emerald-100 hover:bg-emerald-500/30 disabled:opacity-40">

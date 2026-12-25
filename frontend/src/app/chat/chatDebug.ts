@@ -16,6 +16,8 @@
  * Near-zero cost when disabled: each call does one localStorage read, so a
  * flag set in this tab's console takes effect immediately.
  */
+import { readDevicePreference } from "@/app/devicePreference";
+import { DEVICE_PREF_KEYS } from "@/lib/prefKeys";
 
 type Tag = "req" | "res" | "chunk" | "tool" | "warn" | "done" | "err" | "sse" | "abort" | "toolmap";
 
@@ -32,14 +34,15 @@ const STYLES: Record<Tag, { label: string; bg: string }> = {
   toolmap: { label: "\uD83E\uDDE9 TOOLMAP", bg: "#E91E63" },
 };
 
+/** The "Debug logging" switch: off forgets the setting. */
+export const CHAT_DEBUG_FORMAT = {
+  read: (raw: string | null) => raw === "1",
+  write: (on: boolean) => (on ? "1" : null),
+};
+
 function isEnabled(): boolean {
-  try {
-    if (typeof window === "undefined") return false;
-    const v = localStorage.getItem("debug:chat");
-    return v === "1" || v === "verbose";
-  } catch {
-    return false;
-  }
+  const v = readDevicePreference(DEVICE_PREF_KEYS.chatDebug);
+  return v === "1" || v === "verbose";
 }
 
 /**
@@ -47,13 +50,8 @@ function isEnabled(): boolean {
  * `debug:chat:chunks=1` flag. Keeps the default debug stream readable.
  */
 function isChunkLoggingEnabled(): boolean {
-  try {
-    if (typeof window === "undefined") return false;
-    if (localStorage.getItem("debug:chat:chunks") === "1") return true;
-    return localStorage.getItem("debug:chat") === "verbose";
-  } catch {
-    return false;
-  }
+  return readDevicePreference(DEVICE_PREF_KEYS.chatDebugChunks) === "1"
+    || readDevicePreference(DEVICE_PREF_KEYS.chatDebug) === "verbose";
 }
 
 /** Per-stream start timestamps for elapsed-time calculation */

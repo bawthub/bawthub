@@ -7,6 +7,8 @@ import {
   type ClipVoteInput, type DownReason, type NowPlaying,
 } from "@/lib/avatarClipReview";
 import { readImageFile } from "@/lib/readImageFile";
+import { switchFormat, useDevicePreference } from "@/app/devicePreference";
+import { DEVICE_PREF_KEYS } from "@/lib/prefKeys";
 
 /**
  * TASK-3589: which animation clip is playing, with thumbs up/down. Shows with
@@ -14,7 +16,7 @@ import { readImageFile } from "@/lib/readImageFile";
  * why, and lets the operator switch to the clip before, since a click lands a
  * second or two after the motion that prompted it.
  */
-const PIN_KEY = "bawthub.avatar.clipLabelPinned";
+const PIN_FORMAT = switchFormat("1", "0", false);
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 
 export interface MyClipVote {
@@ -91,9 +93,7 @@ export default function ClipReviewBar({
   // Below the app top bar and the viewer's own button row.
   top = "calc(var(--app-nav-cover, var(--app-nav-height, 56px)) + var(--event-row-offset, 0px) + var(--ops-strip-offset, 0px) + 56px)",
 }: ClipReviewBarProps) {
-  const [pinned, setPinned] = useState(() => {
-    try { return localStorage.getItem(PIN_KEY) === "1"; } catch { return false; }
-  });
+  const [pinned, setPinned] = useDevicePreference(DEVICE_PREF_KEYS.avatarClipLabelPinned, PIN_FORMAT);
   // TASK-3661: drag the bar anywhere; `fit` is the offset drawn, kept inside the window.
   const rootRef = useRef<HTMLDivElement>(null);
   const [dragging, setDragging] = useState<BarOffset | null>(null);
@@ -174,9 +174,6 @@ export default function ClipReviewBar({
   };
   const clearForm = () => { setReasons([]); setNote(""); setImage(null); };
 
-  useEffect(() => {
-    try { localStorage.setItem(PIN_KEY, pinned ? "1" : "0"); } catch { /* private mode */ }
-  }, [pinned]);
   useEffect(() => {
     if (!status) return undefined;
     const t = setTimeout(() => setStatus(null), 2500); // UI: fade the confirmation
@@ -271,7 +268,7 @@ export default function ClipReviewBar({
               onClick={() => { if (current) onRevert(current); }}>↺</button>
           )}
           <button type="button" title={pinned ? "Unpin controls" : "Keep controls visible"}
-            aria-label="Pin clip label" aria-pressed={pinned} onClick={() => setPinned((p) => !p)}>📌</button>
+            aria-label="Pin clip label" aria-pressed={pinned} onClick={() => setPinned(!pinned)}>📌</button>
         </div>
       </div>
       {status && <div role="status" style={{ background: "#101430", borderRadius: 6, padding: "4px 8px" }}>{status}</div>}

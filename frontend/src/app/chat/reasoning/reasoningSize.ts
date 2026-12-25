@@ -1,10 +1,11 @@
 "use client";
 
 import { useSyncExternalStore } from "react";
+import { readDevicePreference, writeDevicePreference } from "@/app/devicePreference";
+import { DEVICE_PREF_KEYS } from "@/lib/prefKeys";
 
 export type ReasoningSizeLevel = 0 | 1 | 2;
 
-export const REASONING_SIZE_KEY = "bawthub-reasoning-size";
 export const REASONING_SIZE_LABELS: Record<ReasoningSizeLevel, string> = {
   0: "sm",
   1: "md",
@@ -26,9 +27,8 @@ export function normalizeReasoningSize(value: unknown): ReasoningSizeLevel {
 }
 
 function readStoredSize(): ReasoningSizeLevel {
-  if (typeof window === "undefined") return DEFAULT_REASONING_SIZE;
   try {
-    const raw = window.localStorage.getItem(REASONING_SIZE_KEY);
+    const raw = readDevicePreference(DEVICE_PREF_KEYS.reasoningSize);
     return raw == null ? DEFAULT_REASONING_SIZE : normalizeReasoningSize(JSON.parse(raw));
   } catch {
     return DEFAULT_REASONING_SIZE;
@@ -45,7 +45,7 @@ function emit(): void {
 }
 
 function onStorage(event: StorageEvent): void {
-  if (event.key !== REASONING_SIZE_KEY) return;
+  if (event.key !== DEVICE_PREF_KEYS.reasoningSize) return;
   cachedSize = readStoredSize();
   emit();
 }
@@ -65,13 +65,7 @@ function subscribe(listener: () => void): () => void {
 
 export function setReasoningSize(level: ReasoningSizeLevel): void {
   cachedSize = normalizeReasoningSize(level);
-  if (typeof window !== "undefined") {
-    try {
-      window.localStorage.setItem(REASONING_SIZE_KEY, JSON.stringify(cachedSize));
-    } catch {
-      // Keep the in-memory preference when storage is unavailable.
-    }
-  }
+  writeDevicePreference(DEVICE_PREF_KEYS.reasoningSize, JSON.stringify(cachedSize));
   emit();
 }
 

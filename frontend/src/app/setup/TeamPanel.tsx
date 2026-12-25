@@ -2,8 +2,10 @@ import type { BotPreset, BotPresetRow, BotPresetsState, PresetEndpoints } from "
 import { PresetIdentityEditor, presetRowNote } from "./BotPresetsPanel";
 import { cleanEndpoints, type PresetIdentity, type TeamModelOption } from "./presetLineup";
 import {
+  LOCKED_COORDINATOR_NOTE,
   PURPOSES,
   ROLE_COPY,
+  lockedCoordinator,
   mainContact,
   proposeTeam,
   reportsTo,
@@ -108,6 +110,7 @@ export function TeamPanel(props: TeamPanelProps) {
   const proposed = members.filter((m) => m.proposed);
   const more = members.filter((m) => !m.proposed);
   const rows = new Map(state.plan.map((row) => [row.ref, row]));
+  const locked = lockedCoordinator(selection, [...byRef.values()], state.coordinator_required);
 
   const memberRow = (m: TeamMember) => {
     const preset = byRef.get(m.ref);
@@ -123,7 +126,7 @@ export function TeamPanel(props: TeamPanelProps) {
     return (
       <li key={m.ref} className={`rounded-lg border ${on ? "border-cyan-300/40 bg-cyan-300/[0.06]" : "border-white/10 bg-white/[0.025]"}`}>
         <label htmlFor={id} className="flex min-h-11 cursor-pointer items-start gap-3 p-4 text-body">
-          <input id={id} type="checkbox" checked={on} disabled={disabled} onChange={() => props.onToggle(m.ref)}
+          <input id={id} type="checkbox" checked={on} disabled={disabled || locked === m.ref} onChange={() => props.onToggle(m.ref)}
             className="mt-1 size-4 shrink-0 accent-cyan-300 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-cyan-300" />
           <span className="min-w-0 space-y-1">
             <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
@@ -134,6 +137,7 @@ export function TeamPanel(props: TeamPanelProps) {
             </span>
             <span className="block leading-6 text-white/65">{isContact && m.role !== "coordinator" ? `Your main contact. ${copy.job}` : copy.job}</span>
             {on && <span className="block leading-6 text-white/50">Answers to {boss ? nameOf(boss) : "you"}</span>}
+            {locked === m.ref && <span className="block leading-6 text-white/50">{LOCKED_COORDINATOR_NOTE}</span>}
             {note && <span className="block leading-6 text-amber-100/80">{note}</span>}
           </span>
         </label>

@@ -14,8 +14,8 @@
  * transaction, and collect the tasks they touched. Only after the
  * transaction commits does run bump the projects it was asked to touch
  * (ctx.touchProjects), then publish one task_changed event for everything it
- * touched (publish.ts) and fire the afterTaskWrite hooks (the embedding
- * nudge). A rollback touches and publishes nothing.
+ * touched (publish.ts), fire the afterTaskWrite hooks (the embedding nudge)
+ * and the onTaskMoved hooks (bot handoffs). A rollback touches and publishes nothing.
  *
  * run does not nest: an operation that needs another one takes the ctx it
  * was given. Calling run inside a run throws instead of opening a second
@@ -29,23 +29,24 @@ import { prisma } from "../prisma";
 import { setArchivedMany } from "./archive";
 import { lockFocus, reorderFocus } from "./focus";
 import { patchTask } from "./patch";
+import { writePositions } from "./rows";
 import { taskFullArgs } from "../taskShapes";
 import { publishTaskChanged } from "./publish";
-import { readBlockedCount } from "./blockedCount";
+import { readTaskChange } from "./taskChange";
 import {
-  createTask, deleteProject, promoteTask, regenerateTask, reorderTasks, setTaskDependency, softDeleteTask,
+  createTask, deleteProject, promoteTask, regenerateTask, setTaskDependency, softDeleteTask,
 } from "./records";
-import type { ScopedActivity, TaskWriteEvent, WriteScope } from "./scope";
-import { startWork, writeStatus, writeStatuses } from "./status";
+import type { ScopedActivity, TaskMove, TaskWriteEvent, WriteScope } from "./scope";
+import { startWork, writeStatus } from "./status";
 import { createSteps, deleteStep, deleteSteps, reorderSteps, replaceSteps, updateStep, updateSteps } from "./steps";
 
 export { FocusConflictError, FocusRequestError } from "./focus";
-export { TaskWriteConflictError, type CreateTaskInput, type RegeneratedStep } from "./records";
+export { BugLockedError, TaskWriteConflictError, type CreateTaskInput, type RegeneratedStep } from "./records";
 export type { PatchTaskInput, PatchTaskResult } from "./patch";
 export type { TaskStatusWrite } from "./status";
 export * as claims from "./claims";
 export type { BulkStepUpdate, CreateStepInput, UpdateStepInput } from "./steps";
-export type { ScopedActivity, TaskWriteEvent, TaskWriteOp } from "./scope";
+export type { ScopedActivity, TaskMove, TaskStanding, TaskWriteEvent, TaskWriteOp } from "./scope";
 
 // ── Post-commit hooks ────────────────────────────────────────────────────
 
@@ -74,6 +75,32 @@ async function fireAfterTaskWrite(events: Iterable<TaskWriteEvent>): Promise<voi
         await hook(event);
       } catch (err) {
         console.error("[taskWrites] afterTaskWrite hook failed", { event, err });
+      }
+    }
+  }
+}
+
+export type TaskMovedHook = (move: TaskMove) => void;
+
+const taskMovedHooks: TaskMovedHook[] = [];
+
+/**
+ * Register a hook for committed writes that changed a card's status or owner,
+ * whoever wrote it. One run reports one move per card, from where it started
+ * to where it ended. Hooks only start work; the writer never waits on them.
+ */
+export function onTaskMoved(hook: TaskMovedHook): void {
+  taskMovedHooks.push(hook);
+}
+
+function fireTaskMoved(moves: Iterable<TaskMove>): void {
+  for (const move of moves) {
+    if (move.before.status === move.after.status && move.before.botId === move.after.botId) continue;
+    for (const hook of taskMovedHooks) {
+      try {
+        hook(move);
+      } catch (err) {
+        console.error("[taskWrites] onTaskMoved hook failed", { move, err });
       }
     }
   }
@@ -140,10 +167,9 @@ function contextFor(s: WriteScope, projectTouches: Set<string>) {
     /** TASK-1679: Archive all / its Undo; the guard decides on the locked rows. */
     setArchivedMany: (taskIds: readonly string[], guard: Parameters<typeof setArchivedMany>[2]) => setArchivedMany(s, taskIds, guard),
     writeStatus: (write: Parameters<typeof writeStatus>[1]) => writeStatus(s, write),
-    writeStatuses: (writes: Parameters<typeof writeStatuses>[1]) => writeStatuses(s, writes),
     promoteTask: (task: Parameters<typeof promoteTask>[1]) => promoteTask(s, task),
     regenerateTask: (taskId: string, title: string, steps: Parameters<typeof regenerateTask>[3]) => regenerateTask(s, taskId, title, steps),
-    reorderTasks: (orderedIds: readonly string[]) => reorderTasks(s, orderedIds),
+    reorderTasks: (orderedIds: readonly string[]) => writePositions(s, orderedIds),
     reorderFocus: (orderedIds: readonly string[]) => reorderFocus(s, orderedIds),
     connectDependency: (taskId: string, depId: string) => setTaskDependency(s, taskId, depId, true),
     disconnectDependency: (taskId: string, depId: string) => setTaskDependency(s, taskId, depId, false),
@@ -181,6 +207,7 @@ async function run<T>(actor: Actor, fn: (ctx: TaskWriteContext) => Promise<T>, o
   const touched = new Set<string>();
   const projectTouches = new Set<string>();
   const events = new Map<string, TaskWriteEvent>();
+  const moves = new Map<string, TaskMove>();
   const result = await prisma.$transaction((tx) => inRun.run(true, async () => {
     let open = true;
     const touch = (...taskIds: string[]) => { for (const id of taskIds) touched.add(id); };
@@ -194,6 +221,9 @@ async function run<T>(actor: Actor, fn: (ctx: TaskWriteContext) => Promise<T>, o
       content: (event) => {
         touch(event.taskId);
         events.set(`${event.op}:${event.taskId}`, event);
+      },
+      moved: (move) => {
+        moves.set(move.taskId, { ...move, before: moves.get(move.taskId)?.before ?? move.before });
       },
       record: async (...activities) => {
         if (activities.length === 0) return;
@@ -213,7 +243,8 @@ async function run<T>(actor: Actor, fn: (ctx: TaskWriteContext) => Promise<T>, o
   // task_changed sees the new project order. The publish is fire-and-forget
   // (it never rejects); the hooks are awaited, each failure logged.
   await touchProjects(projectTouches);
-  void publishTaskChanged(touched, touched.size > 0 ? await readBlockedCount() : null);
+  void publishTaskChanged(touched, touched.size > 0 ? await readTaskChange(touched) : null);
+  fireTaskMoved(moves.values());
   await fireAfterTaskWrite(events.values());
   return result;
 }

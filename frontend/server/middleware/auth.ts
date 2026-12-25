@@ -1,16 +1,13 @@
 /**
  * Auth middleware — resolves entity_id from reverse-proxy headers.
  *
- * Ported from frontend/src/app/api/chat/auth/route.ts and
- * frontend/src/lib/auth.ts. Same logic:
+ *   1. Read the identity the sign-in proxy proved (lib/identity/headerTrust.ts)
+ *   2. An email: look up its entity_id via llm-bawt /v1/profiles/lookup (cached 5 min; when
+ *      llm-bawt can't answer, the last known answer, else "unavailable")
+ *      Anything else is the entity_id itself.
  *
- *   1. Extract email from x-forwarded-email / x-auth-request-email / remote-email
- *   2. Look up entity_id via llm-bawt /v1/profiles/lookup (cached 5 min)
- *   3. Fall back to raw user header or "_anonymous"
- *
- * Headers are read only when BAWTHUB_IDENTITY_HEADERS resolves to trusted
- * (lib/identity/headerTrust.ts); otherwise every request is "_anonymous" and
- * userGuard resolves the user from the validated picker selection.
+ * Without a proven header there is no identity, and userGuard resolves the
+ * user from the validated picker selection where that is allowed.
  *
  * Sets `proxyIdentity` (TASK-1467 slice 1). Only userGuard turns it into the
  * request user; route code never reads it.
@@ -18,7 +15,7 @@
 
 import type { Context, Next } from "hono";
 import { resolveLlmUrl } from "../lib/llmUrl";
-import { identityHeadersTrusted } from "../lib/identity/headerTrust";
+import { provenProxyIdentity } from "../lib/identity/headerTrust";
 import { setProxyIdentity, type ProxyIdentity } from "../lib/identity/requestUser";
 import { ANONYMOUS_ENTITY } from "../lib/identity/subject";
 
@@ -28,7 +25,21 @@ const profileCache = new Map<
   { entityId: string; expiresAt: number }
 >();
 const CACHE_TTL_MS = 5 * 60 * 1000;
+const LOOKUP_TIMEOUT_MS = 5_000;
 
+/** llm-bawt couldn't say whose email this is. Never treat it as "nobody". */
+export class IdentityLookupUnavailable extends Error {
+  constructor(cause: unknown) {
+    super("profile lookup by email failed", { cause });
+    this.name = "IdentityLookupUnavailable";
+  }
+}
+
+/**
+ * The profile with this email, or null when there is none. When llm-bawt can't
+ * answer, the last known profile is used however old it is; with none known,
+ * throws IdentityLookupUnavailable.
+ */
 export async function lookupEntityByEmail(
   email: string,
 ): Promise<string | null> {
@@ -39,22 +50,21 @@ export async function lookupEntityByEmail(
     const llmUrl = await resolveLlmUrl();
     const res = await fetch(
       `${llmUrl}/v1/profiles/lookup?email=${encodeURIComponent(email)}`,
-      { cache: "no-store" },
+      { cache: "no-store", signal: AbortSignal.timeout(LOOKUP_TIMEOUT_MS) },
     );
-    if (res.ok) {
-      const data = (await res.json()) as { found?: boolean; entity_id?: string };
-      if (data.found && data.entity_id) {
-        profileCache.set(email, {
-          entityId: data.entity_id,
-          expiresAt: Date.now() + CACHE_TTL_MS,
-        });
-        return data.entity_id;
-      }
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = (await res.json()) as { found?: boolean; entity_id?: string };
+    if (!data.found || !data.entity_id) {
+      profileCache.delete(email);
+      return null;
     }
-  } catch {
-    // lookup failed
+    profileCache.set(email, { entityId: data.entity_id, expiresAt: Date.now() + CACHE_TTL_MS });
+    return data.entity_id;
+  } catch (err) {
+    if (cached) return cached.entityId;
+    console.error(`[auth] profile lookup by email failed: ${(err as Error).message}`);
+    throw new IdentityLookupUnavailable(err);
   }
-  return null;
 }
 
 export async function authMiddleware(c: Context, next: Next) {
@@ -63,48 +73,21 @@ export async function authMiddleware(c: Context, next: Next) {
 }
 
 /**
- * What the trusted identity proxy asserted for this request. Forwarded
- * identity headers are only believed behind a trusted identity proxy
- * (TASK-1337); on the LAN dev host anyone can set them, so there the answer
- * is always "no identity". Also used by the owner passkey bootstrap
+ * Who the sign-in proxy proved this request is from. Also used by the owner passkey bootstrap
  * (TASK-2426), which is mounted before this middleware.
  */
 export async function resolveProxyIdentity(c: Context): Promise<ProxyIdentity> {
-  if (!identityHeadersTrusted()) return { entityId: null, email: null, presented: false };
-
-  const email =
-    c.req.header("x-forwarded-email") ||
-    c.req.header("x-auth-request-email") ||
-    c.req.header("remote-email") ||
-    null;
-
-  const rawUser =
-    c.req.header("x-forwarded-user") ||
-    c.req.header("x-auth-request-user") ||
-    c.req.header("remote-user") ||
-    email ||
-    null;
-
-  let entityId = "_anonymous";
-
-  // Try profile lookup if we have an email
-  if (email) {
-    const resolved = await lookupEntityByEmail(email);
-    if (resolved) {
-      entityId = resolved;
-    }
+  const identity = provenProxyIdentity(c);
+  if (!identity) return { entityId: null, email: null, presented: false };
+  if (!identity.includes("@")) {
+    return { entityId: identity === ANONYMOUS_ENTITY ? null : identity, email: null, presented: true };
   }
-
-  // Use raw user if it's not an email and we didn't resolve one
-  if (entityId === "_anonymous" && rawUser && !rawUser.includes("@")) {
-    entityId = rawUser;
+  try {
+    return { entityId: await lookupEntityByEmail(identity), email: identity, presented: true };
+  } catch (err) {
+    if (!(err instanceof IdentityLookupUnavailable)) throw err;
+    return { entityId: null, email: identity, presented: true, unavailable: true };
   }
-
-  return {
-    entityId: entityId === ANONYMOUS_ENTITY ? null : entityId,
-    email,
-    presented: !!(email || rawUser),
-  };
 }
 
 /**

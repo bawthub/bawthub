@@ -1,5 +1,6 @@
 import { messageTimestampToEpochSeconds } from "./chatTimestamps";
 import { normalizeHistoryAttachment } from "./history/normalize";
+import { normalizeSchedulerOrigin } from "./history/schedulerOrigin";
 import { resolveAndCacheTurnMessageId } from "./resolveTurnMessageId";
 import type { TurnCompleteEvent, TurnStartEvent } from "./unifiedEventTypes";
 import { useChatStore, type MessageAttachment } from "./useChatStore";
@@ -10,6 +11,7 @@ import { cleanupCompletedTurnProjection } from "./turnLifecycleCleanup";
 import { removeUnsentMessage } from "./turns/heldBotMessages";
 import { useFailedTurnBots } from "./turns/failedTurnBots";
 import { findTurnReply, provisionalReplyId, replyText } from "./turns/settleTurn";
+import { movedPromptTimestamp } from "./turns/promptOrder";
 import { replyTimestampAfterSteers } from "./turns/steerReplyOrder";
 import { useRecentBotActivity } from "./activity/recentBotActivity";
 import { useMessageSessions } from "./threads/messageSessions";
@@ -54,6 +56,8 @@ export function handleTurnStart(event: TurnStartEvent): void {
   store.addActiveTurn(event.bot_id, event.turn_id, {
     sessionId: event.session_id, userMessageId: triggerId, assistantMessageId: event.assistant_message_id,
   });
+  // The running turn takes over from the send that was starting (TASK-2126).
+  if (event.trigger_message_id) useStartingOrdinaryTurns.getState().end(event.trigger_message_id);
   // A fresh turn supersedes the previous failure's red light.
   useFailedTurnBots.getState().clearFailed(event.bot_id);
   resolveAndCacheTurnMessageId(event.bot_id, event.turn_id, event.trigger_message_id);
@@ -85,23 +89,29 @@ export function handleTurnStart(event: TurnStartEvent): void {
         .map(normalizeHistoryAttachment)
         .filter((attachment): attachment is MessageAttachment => attachment !== null)
     : undefined;
+  const scheduler = normalizeSchedulerOrigin(event.scheduler);
+  const movedTo = existing && movedPromptTimestamp(
+    store.getBotState(event.bot_id).messages, existing, event.ts);
+  // An existing row keeps its place on upsert, so one that moves is put back in.
+  if (movedTo) store.removeMessage(event.bot_id, id);
   store.upsertMessage(event.bot_id, {
+    ...(movedTo ? existing : {}),
     id,
     role: "user",
     content: event.content ?? existing?.content ?? "",
     // Resync and older live starts may omit the author. Leave it absent so the
     // store can retain a known author or accept one from later history.
-    author: event.author == null ? undefined : normalizeMessageAuthor(event.author),
-    timestamp: existing?.timestamp ?? (event.ts || Date.now() / 1000),
+    author: event.author == null ? (movedTo ? existing?.author : undefined) : normalizeMessageAuthor(event.author),
+    timestamp: movedTo ?? existing?.timestamp ?? (event.ts || Date.now() / 1000),
     ...(attachments?.length ? { attachments } : {}),
+    // Left out when absent, so a synthesized start can't clear a known origin.
+    ...(scheduler ? { scheduler } : {}),
     ...(existing?.unsent ? { unsent: false } : {}),
   });
   // Server-owned approval/dispatch turns have no browser HTTP stream. Seed the
   // same zero-content projection as DB resume.
   const startedAt = store.getBotState(event.bot_id).partialStartedAtByUserMsgId[id];
   if (startedAt == null) store.setPartialStartedAt(event.bot_id, id, (event.ts || Date.now() / 1000) * 1000);
-  // The running turn takes over the send's typing bubble (TASK-2126).
-  useStartingOrdinaryTurns.getState().end(id);
   window.dispatchEvent(new CustomEvent("app:turn-start", { detail: event }));
 }
 

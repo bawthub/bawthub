@@ -21,7 +21,7 @@ import PendingApprovalsSection from "./notifications/PendingApprovalsSection";
 import { usePendingApprovalList } from "./notifications/PendingApprovalsSync";
 import { usePendingCatalogBatchCount } from "./notifications/catalogProposals";
 import { bellAriaLabel } from "./notifications/pendingApprovals";
-import { visibleApprovalFeedItems } from "./notifications/visibleFeed";
+import { visibleApprovalFeedItems, visibleOpsJobFeedItems } from "./notifications/visibleFeed";
 import { PLAYGROUND_PATH, UPDATES_PATH, isPlaygroundEntry, isPushEntry, isReleaseUpdateEntry, pushEntryLink } from "./notifications/pushEntry";
 import { alertEntryLink, alertLasted, alertResolved, isAlertEntry } from "./notifications/alertEntry";
 import { isOpsJobEntry, opsJobEntryLink, opsJobFinished } from "./notifications/opsJobEntry";
@@ -89,11 +89,13 @@ export default function NotificationCenterControl() {
   }, [allHealthAlerts, healthLoaded, healthView.status, healthUser, reconcileHealth]);
 
   const { data, isLoading } = useNotificationFeed(selectedUser);
+  // The feed holds more, for the Events log.
+  const items = useMemo(() => data?.items.slice(0, 25) ?? [], [data?.items]);
 
   const { data: historyRows = [], isError: historyFailed } = useQuery({
     queryKey: ["bell-approval-history", selectedUser || "_anonymous"],
     queryFn: () => loadApprovalHistory(selectedUser),
-    enabled: open && Boolean(data?.items.some((item) => item.metadata?.type === "approval")),
+    enabled: open && items.some((item) => item.metadata?.type === "approval"),
     staleTime: 0,
   });
   const approvalHistory = historyFailed ? [] : historyRows;
@@ -153,8 +155,6 @@ export default function NotificationCenterControl() {
     return () => document.removeEventListener("visibilitychange", handleVisibility);
   }, []);
 
-  const items = useMemo(() => data?.items ?? [], [data?.items]);
-
   // TASK-1363: approvals still pending server-side, across all bots. Driven by
   // the approval store, never notification read state, so "Mark all" or closing
   // the approval modal cannot hide one.
@@ -201,10 +201,10 @@ export default function NotificationCenterControl() {
   );
 
   const visibleItems = useMemo(() => {
-    const feed = visibleApprovalFeedItems(items, pendingRequestIds);
+    const feed = visibleOpsJobFeedItems(visibleApprovalFeedItems(items, pendingRequestIds), new Set(opsEntries.map((entry) => entry.id)));
     if (!suppressCurrentChatBotNotifications || !selectedBot) return feed;
     return feed.filter((item) => item.botId !== selectedBot);
-  }, [items, pendingRequestIds, suppressCurrentChatBotNotifications, selectedBot]);
+  }, [items, pendingRequestIds, opsEntries, suppressCurrentChatBotNotifications, selectedBot]);
 
   // The badge aggregates *all* unread rows, not just the first feed page.
   // Mark pending approval rows by request ID so an older hidden row cannot
@@ -300,6 +300,10 @@ export default function NotificationCenterControl() {
         onClick={() => {
           const next = !open;
           setOpen(next);
+          // The job list shows these jobs; their hidden rows would keep the badge lit.
+          const shown = new Set(visibleItems);
+          const covered = next ? items.filter((item) => isOpsJobEntry(item.metadata) && !item.readAt && !shown.has(item)) : [];
+          if (covered.length) void markRead(covered.map((item) => item.id));
           // TASK-3183: opening the bell reads nothing. Every bell writer
           // (turns, approvals, Grafana alerts, ops, pushes, updates) sends its
           // rows on notification_changed, tool approvals arrive as
@@ -540,7 +544,7 @@ export default function NotificationCenterControl() {
                 )}
                 <OpsJobHistorySection entries={opsEntries} onNavigate={() => setOpen(false)} />
               </div>
-              <DevicePushControl />
+              <DevicePushControl onNavigate={() => setOpen(false)} />
             </div>,
             document.body,
           )

@@ -81,12 +81,9 @@ export function handleToolApprovalRequired(event: ToolApprovalRequiredEvent): vo
 }
 
 function createApprovalNotification(event: ToolApprovalRequiredEvent): void {
-  const label = (event.label ?? "").trim();
-  const subject = (event.subject ?? "").trim();
   const tool = event.tool_name || "tool";
-  // Use the short label for the notification body when available; fall back to
-  // the raw subject (truncated) or the prompt.
-  const body = label || (subject.length > 140 ? `${subject.slice(0, 139)}…` : subject) || (event.prompt ?? "");
+  // TASK-4030: no body. The bell shows what is asked from the approval itself;
+  // a copy here would outlive a private conversation.
   void fetch("/api/notifications", {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -96,7 +93,6 @@ function createApprovalNotification(event: ToolApprovalRequiredEvent): void {
       // Stable dedupe key — one notification per approval request.
       turnId: `approval-${event.request_id}`,
       title: `Approval needed: ${tool}`,
-      body,
       metadata: {
         type: "approval",
         requestId: event.request_id,
@@ -143,7 +139,8 @@ export function handleToolApprovalPersistFailed(event: ToolApprovalPersistFailed
       botId: event.bot_id,
       turnId: `approval-failed-${event.request_id}`,
       title: `⚠ Approval could not be recorded: ${tool}`,
-      body: `The action required approval but it failed to save, so it did not proceed (${event.detail}).`,
+      // Not event.detail: a database error quotes the request it failed to save.
+      body: "The action required approval but it failed to save, so it did not proceed.",
       metadata: {
         type: "approval_persist_failed",
         requestId: event.request_id,

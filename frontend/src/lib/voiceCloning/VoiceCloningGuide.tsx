@@ -1,11 +1,12 @@
 "use client";
 
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useState, type FormEvent } from "react";
 import { CheckCircle2, ExternalLink, Loader2, Play, Square } from "lucide-react";
 import { Button } from "@/lib/ui";
+import { useVoiceAudition } from "@/lib/voiceCatalog/useVoiceAudition";
 import {
   HF_JOIN_URL, HF_LOGIN_URL, HF_NEW_TOKEN_URL, POCKET_TERMS_URL, TOKEN_MESSAGES,
-  downloadPercent, fetchAlbaPreview, formatBytes, normalizeToken, removeCloningToken, saveCloningToken,
+  downloadPercent, formatBytes, normalizeToken, removeCloningToken, saveCloningToken,
   type CloningStatus, type TokenResult,
 } from "./cloningApi";
 
@@ -161,48 +162,18 @@ function CloningProgress({ status, variant }: { status: CloningStatus; variant: 
 }
 
 function AlbaPreview() {
-  const [state, setState] = useState<"idle" | "loading" | "playing" | "error">("idle");
-  const audio = useRef<HTMLAudioElement | null>(null);
-  const abort = useRef<AbortController | null>(null);
-  const url = useRef<string | null>(null);
-
-  const stop = () => {
-    abort.current?.abort();
-    audio.current?.pause();
-    if (url.current) URL.revokeObjectURL(url.current);
-    abort.current = null; audio.current = null; url.current = null;
-  };
-  useEffect(() => stop, []);
-
-  const play = async () => {
-    stop();
-    const controller = new AbortController();
-    abort.current = controller;
-    setState("loading");
-    try {
-      const blob = await fetchAlbaPreview(controller.signal);
-      if (controller.signal.aborted) return;
-      url.current = URL.createObjectURL(blob);
-      const el = new Audio(url.current);
-      audio.current = el;
-      el.onended = () => { stop(); setState("idle"); };
-      await el.play();
-      setState("playing");
-    } catch {
-      if (!controller.signal.aborted) { stop(); setState("error"); }
-    }
-  };
-
+  const { playingKey, loadingKey, error, toggle } = useVoiceAudition("");
+  const onToggle = () => void toggle({ kind: "alba" }, "");
   return (
     <div className="flex flex-wrap items-center gap-3">
-      {state === "playing" ? (
-        <Button type="button" variant="secondary" onClick={() => { stop(); setState("idle"); }}><Square className="h-4 w-4" /> Stop</Button>
+      {playingKey ? (
+        <Button type="button" variant="secondary" onClick={onToggle}><Square className="h-4 w-4" /> Stop</Button>
       ) : (
-        <Button type="button" variant="secondary" onClick={() => void play()} disabled={state === "loading"}>
-          {state === "loading" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Play className="h-4 w-4" />} Hear Alba
+        <Button type="button" variant="secondary" onClick={onToggle} disabled={!!loadingKey}>
+          {loadingKey ? <Loader2 className="h-4 w-4 animate-spin" /> : <Play className="h-4 w-4" />} Hear Alba
         </Button>
       )}
-      {state === "error" && <span role="alert" className="text-body text-rose-200">The preview couldn&apos;t play. Try again in a moment.</span>}
+      {error && <span role="alert" className="text-body text-rose-200">The preview couldn&apos;t play. Try again in a moment.</span>}
     </div>
   );
 }

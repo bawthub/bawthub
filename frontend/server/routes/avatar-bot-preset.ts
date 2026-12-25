@@ -9,14 +9,14 @@
 import { Hono } from "hono";
 import type { AppEnv } from "../lib/env";
 import { AvatarPresetError, applyBotPreset, listBotPresets } from "../lib/avatarBotPreset";
+import { BOT_SLUG_RE } from "../../src/lib/botSlug";
 
 const USER_ID = /^[A-Za-z0-9_.@:-]{1,128}$/;
-const BOT_ID = /^[a-z0-9_-]{1,64}$/;
 
 function caller(c: { req: { query: (k: string) => string | undefined } }) {
   const user = c.req.query("user")?.trim();
   const bot = c.req.query("bot")?.trim();
-  if (!user || !USER_ID.test(user) || !bot || !BOT_ID.test(bot)) return null;
+  if (!user || !USER_ID.test(user) || !bot || !BOT_SLUG_RE.test(bot)) return null;
   return { user, bot };
 }
 

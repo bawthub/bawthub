@@ -1,4 +1,4 @@
-import type { WebGLRenderer } from "three";
+import { Texture, type WebGLRenderer } from "three";
 import { GLTFLoader, type GLTFParser } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { KTX2Loader } from "three/examples/jsm/loaders/KTX2Loader.js";
 import { MeshoptDecoder } from "three/examples/jsm/libs/meshopt_decoder.module.js";
@@ -6,7 +6,7 @@ import { VRMLoaderPlugin } from "@pixiv/three-vrm";
 import { loadForViewer } from "./modelFiles";
 import { modelMemoryPlugin } from "./modelMemory";
 
-// Basis/KTX2 transcoder assets are copied into /public/basis (see scripts/optimize-vrm).
+// Basis/KTX2 transcoder assets are copied into /public/basis.
 const BASIS_TRANSCODER_PATH = "/basis/";
 
 // A single KTX2Loader is reused across loads; detectSupport is (re)bound to the
@@ -32,6 +32,24 @@ export function registerVrmPlugin(loader: GLTFLoader): void {
   loader.register(vrmPlugin);
 }
 
+/** Let a loader open a packed model (scripts/pack-vrm.mjs) for drawing. */
+export function addPackedModelDecoders(loader: GLTFLoader, gl: WebGLRenderer): void {
+  loader.setKTX2Loader(getKtx2Loader(gl));
+  loader.setMeshoptDecoder(MeshoptDecoder);
+}
+
+// Unpacking pictures needs a renderer; whoever only reads names and shapes gets blanks.
+const blankPictures = {
+  load: (_url: string, onLoad: (texture: Texture) => void) => onLoad(new Texture()),
+} as unknown as KTX2Loader;
+
+/** Set up a loader that reads a model's bones and shapes without drawing it. */
+export function configureModelReader(loader: GLTFLoader): void {
+  loader.setKTX2Loader(blankPictures);
+  loader.setMeshoptDecoder(MeshoptDecoder);
+  registerVrmPlugin(loader);
+}
+
 /**
  * Configure a GLTFLoader for the optimized-asset pipeline:
  *   - KHR_texture_basisu  (KTX2 / Basis textures)  → KTX2Loader
@@ -47,8 +65,7 @@ export function configureAvatarLoader(
   opts: { vrm?: boolean; forget: (url: string) => void },
 ): void {
   loadForViewer(loader, opts.forget);
-  loader.setKTX2Loader(getKtx2Loader(gl));
-  loader.setMeshoptDecoder(MeshoptDecoder);
+  addPackedModelDecoders(loader, gl);
   loader.register(modelMemoryPlugin);
   if (opts.vrm) registerVrmPlugin(loader);
 }

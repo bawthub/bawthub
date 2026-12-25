@@ -2,6 +2,7 @@
 import { useCallback, useMemo, useState } from "react";
 import { usePreference, usePreferences } from "@/lib/preferences";
 import type { MultiProviderVoice } from "../../BawtHubConfigurator";
+import { ACCOUNT_PREF_KEYS } from "@/lib/prefKeys";
 
 export type VoiceGender = "male" | "female";
 
@@ -38,7 +39,7 @@ export function favoritesFirst<T>(list: readonly T[], isFavorite: (item: T) => b
   return [...list.filter(isFavorite), ...list.filter((item) => !isFavorite(item))];
 }
 
-const FAVORITES_KEY = "bawthub.voiceFavorites";
+const FAVORITES_KEY = ACCOUNT_PREF_KEYS.voiceFavorites;
 const NONE: string[] = [];
 
 export interface VoiceFavorites {

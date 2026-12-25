@@ -1,14 +1,15 @@
 import { useEffect, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, type QueryClient } from "@tanstack/react-query";
 import type { AgentTask } from "@/app/tasks/api";
 
 /**
- * One row of GET /api/tasks/grid (server/lib/taskGridRows.ts). The route
- * strips the steps array and sends counts instead, so `steps` is not on the
- * row. `description` and `response` are short excerpts (TASK-1346); the task
- * popup fetches the full text, and search uses useTaskTextMatches.
+ * One row of GET /api/tasks/grid (server/lib/taskGridRows.ts). It carries
+ * counts instead of steps, dependencies and images. `description` and
+ * `response` are short excerpts (TASK-1346); the task popup fetches the full
+ * text, and search uses useTaskTextMatches.
  */
-export interface AllTasksRow extends Omit<AgentTask, "steps" | "project"> {
+export interface AllTasksRow extends Omit<AgentTask,
+  "steps" | "project" | "dependsOn" | "dependedOnBy" | "imageUrls" | "imageLabels" | "specArtifacts" | "dispatchDelivery"> {
   project: (NonNullable<AgentTask["project"]> & {
     agentBotId?: string | null;
     createdAt?: string;
@@ -18,25 +19,87 @@ export interface AllTasksRow extends Omit<AgentTask, "steps" | "project"> {
   statusSince?: string | null;
   stepsTotal: number;
   stepsDone: number;
-  dependsOnCount: number;
+  dependsOnIds: string[];
   dependedOnByCount: number;
   activitiesCount: number;
   uploadsCount: number;
   imageCount: number;
-  url: string;
 }
 
-/** Cache key for the grid rows; TaskModal invalidates it after edits. */
+/**
+ * Cache key for the grid rows. After the first load, task_changed events
+ * write the changed rows into it (applyGridChanges); nothing refetches it for
+ * an ordinary edit.
+ */
 export const TASKS_GRID_QUERY_KEY = ["tasks-grid"] as const;
+/** Root of the full-text lookups below, which only the server can answer again. */
+export const TASKS_TEXT_QUERY_KEY = [...TASKS_GRID_QUERY_KEY, "text"] as const;
 
-/** Every task as a grid row. Shared by All Tasks and the Board. */
+export interface TasksGrid {
+  tasks: AllTasksRow[];
+  total: number;
+  /** Database clock (epoch ms) just before the server read the rows. */
+  at: number;
+}
+
+/** The rows one task_changed event carries: `ids` changed, and an id without a row is deleted. */
+export interface GridChange {
+  ids: readonly string[];
+  rows: readonly AllTasksRow[];
+  /** Database clock when the rows were read, comparable with TasksGrid.at. */
+  at: number;
+}
+
+/** Each streamed task's newest row (null = deleted), so a slower full read can't undo it. */
+type StreamedRows = Map<string, { row: AllTasksRow | null; at: number }>;
+const streamedRows = new WeakMap<QueryClient, StreamedRows>();
+
+/** `grid` with the changed rows replaced, added or removed, most recently updated first as the server sends it. */
+function withRows(grid: TasksGrid, changed: StreamedRows): TasksGrid {
+  if (changed.size === 0) return grid;
+  const tasks = grid.tasks.filter((t) => !changed.has(t.id));
+  for (const { row } of changed.values()) if (row) tasks.push(row);
+  tasks.sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : a.updatedAt > b.updatedAt ? -1 : 0));
+  return { ...grid, tasks, total: tasks.length };
+}
+
+/**
+ * Write streamed rows into the grid. Events can arrive out of order or after
+ * a newer full read, so a row only replaces one read before it.
+ */
+export function applyGridChanges(client: QueryClient, changes: readonly GridChange[]): void {
+  let streamed = streamedRows.get(client);
+  if (!streamed) streamedRows.set(client, streamed = new Map());
+  const newer: StreamedRows = new Map();
+  for (const { ids, rows, at } of changes) {
+    const byId = new Map(rows.map((r) => [r.id, r]));
+    for (const id of ids) {
+      if ((streamed.get(id)?.at ?? 0) >= at) continue;
+      const entry = { row: byId.get(id) ?? null, at };
+      streamed.set(id, entry);
+      newer.set(id, entry);
+    }
+  }
+  client.setQueryData<TasksGrid>(TASKS_GRID_QUERY_KEY, (grid) =>
+    grid && withRows(grid, new Map([...newer].filter(([, entry]) => entry.at > grid.at))));
+}
+
+/** A full read, with any row streamed since the server read it kept on top. */
+export function reconcileGrid(client: QueryClient, grid: TasksGrid): TasksGrid {
+  const streamed = streamedRows.get(client);
+  if (!streamed) return grid;
+  for (const [id, { at }] of streamed) if (at <= grid.at) streamed.delete(id);
+  return withRows(grid, streamed);
+}
+
+/** Every task as a grid row. Shared by All Tasks, the Board and Projects. */
 export function useTasksGrid() {
-  return useQuery<{ tasks: AllTasksRow[]; total: number }>({
+  return useQuery<TasksGrid>({
     queryKey: TASKS_GRID_QUERY_KEY,
-    queryFn: async () => {
+    queryFn: async ({ client }) => {
       const r = await fetch("/api/tasks/grid", { cache: "no-store" });
       if (!r.ok) throw new Error("Failed to load tasks");
-      return r.json();
+      return reconcileGrid(client, await r.json());
     },
   });
 }
@@ -71,7 +134,7 @@ export function useTaskTextMatches(query: string): TaskTextMatches {
   }, [trimmed]);
   const enabled = debounced.length >= TEXT_SEARCH_MIN_CHARS;
   const { data, isError, refetch } = useQuery({
-    queryKey: [...TASKS_GRID_QUERY_KEY, "text", debounced],
+    queryKey: [...TASKS_TEXT_QUERY_KEY, debounced],
     enabled,
     queryFn: async () => {
       const r = await fetch(`/api/tasks/grid/search?q=${encodeURIComponent(debounced)}`, { cache: "no-store" });

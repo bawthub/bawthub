@@ -1,5 +1,6 @@
 /** Shared with ReasoningTopDrawer's saved height. */
-export const TOP_DRAWER_MAX_HEIGHT_KEY = "chat-reasoning-dock-max-height-vh";
+import { ACCOUNT_PREF_KEYS } from "@/lib/prefKeys";
+export const TOP_DRAWER_MAX_HEIGHT_KEY = ACCOUNT_PREF_KEYS.reasoningDockMaxHeight;
 export const DEFAULT_TOP_DRAWER_MAX_HEIGHT_VH = 18;
 // The body also keeps a local one-line/touch-handle minimum in ReasoningTopDrawer.
 // This cap must not double as collapse: the header chevron owns that state.

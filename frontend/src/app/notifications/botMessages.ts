@@ -5,16 +5,13 @@
  * only written with no avatar up, so it always comes back afterwards.
  */
 import { useEffect, useSyncExternalStore } from "react";
+import { readDevicePreference, writeDevicePreference } from "@/app/devicePreference";
+import { DEVICE_PREF_KEYS } from "@/lib/prefKeys";
 
-export const BOT_MESSAGES_KEY = "bawthub-bot-messages";
 const listeners = new Set<() => void>();
 let avatars = 0;
 /** The choice made by hand while an avatar is up, or null. */
 let withAvatar: boolean | null = null;
-
-function storage(): Storage | null {
-  try { return typeof window !== "undefined" ? window.localStorage : null; } catch { return null; }
-}
 
 function change(apply: () => void): void {
   const before = botMessagesOn();
@@ -24,14 +21,13 @@ function change(apply: () => void): void {
 
 export function botMessagesOn(): boolean {
   if (avatars > 0) return withAvatar ?? false;
-  return storage()?.getItem(BOT_MESSAGES_KEY) !== "off";
+  return readDevicePreference(DEVICE_PREF_KEYS.botMessages) !== "off";
 }
 
 export function setBotMessages(on: boolean): void {
   change(() => {
     if (avatars > 0) withAvatar = on;
-    else if (on) storage()?.removeItem(BOT_MESSAGES_KEY);
-    else storage()?.setItem(BOT_MESSAGES_KEY, "off");
+    else writeDevicePreference(DEVICE_PREF_KEYS.botMessages, on ? null : "off");
   });
 }
 

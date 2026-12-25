@@ -9,6 +9,7 @@ import pytest
 
 from bawthub.main_websocket import app
 from bawthub.tts.settings.store import MemoryRepository, TtsSettingsStore, set_store
+from tests.call_reply import start_reply
 
 if TYPE_CHECKING:
     from conftest import FakeHfEmbeddings
@@ -147,7 +148,6 @@ async def test_curated_moshi_voice_outside_seed_catalog_is_listed(
     from bawthub.tts import registry as registry_mod
     from bawthub.tts.base_provider import VoiceInfo
     from bawthub.tts.moshi_provider import MoshiTTSProvider
-    from bawthub.tts.utterance import resolve_engine_voice
 
     moshi = MoshiTTSProvider(
         voice_catalog=[
@@ -182,7 +182,7 @@ async def test_curated_moshi_voice_outside_seed_catalog_is_listed(
     # Seed id kept for the shared path; browser-added voice now emitted; the
     # disabled one stays hidden.
     assert ids == ["vctk-p233-mira", "p232_023"]
-    assert resolve_engine_voice(moshi, "p232_023") == "vctk/p232_023.wav"
+    assert moshi.resolve_voice("p232_023") == "vctk/p232_023.wav"
 
 
 @pytest.mark.anyio
@@ -463,11 +463,11 @@ async def test_realtime_call_refuses_voice_without_embedding(
     handler = BawtHubHandler()
     handler.tts_mode = True
     handler.tts_voice = ENHANCED
-    assert await handler.start_up_tts(0) is None
+    assert await handler.start_up_tts(start_reply(handler)) is None
     assert sessions == []
     event = handler.output_queue.get_nowait()
     assert isinstance(event, ora.Error)
-    assert event.error.type == "voice_unavailable"
+    assert event.error.type == "warning"
     assert "no speaker embedding" in event.error.message
 
 

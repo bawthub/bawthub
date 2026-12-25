@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>So you can talk to your bot: dictation and voice calls.</string>
+  <key>NSCameraUsageDescription</key>
+  <string>So you can take a photo to send to your bot.</string>
+  <key>NSLocalNetworkUsageDescription</key>
+  <string>So the avatar can reach your BawtHub when it runs on your own network.</string>
+</dict>
+</plist>

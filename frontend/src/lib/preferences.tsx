@@ -10,7 +10,10 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { PREFERENCE_ORDER_HEADER } from "@/lib/prefKeys";
 import { useAppStore } from "@/app/useAppStore";
+import { notifyRequestFailure } from "@/app/notifications/notifyRequestFailure";
+import { RequestError } from "@/lib/requestError";
 import { randomUuid } from "@/lib/randomUuid";
 import { onAppResync } from "@/app/chat/stream/appResync";
 import { AVATAR_MODEL_CHANGED_WINDOW_EVENT, AVATAR_MODEL_PREF_KEY, parseAvatarModelChanged } from "@/lib/avatarModelLive";
@@ -50,6 +53,15 @@ export const PreferencesContext = createContext<PreferencesContextValue | null>(
 
 /** Debounce period for batching multiple set() calls into one PUT. */
 const FLUSH_DELAY_MS = 300;
+/** The browser refuses a request that outlives its page above 64 KiB in total. */
+const KEEPALIVE_MAX_BYTES = 60_000;
+
+/** Send a write so that closing the page can't cancel it, when it is small enough. */
+function sendWrite(url: string, init: { method: string; headers: Record<string, string>; body?: string }): Promise<Response> {
+  const small = !init.body || new TextEncoder().encode(init.body).length <= KEEPALIVE_MAX_BYTES;
+  return fetch(url, { ...init, keepalive: small });
+}
+
 /** Back-off before retrying a failed initial preferences load. */
 const LOAD_RETRY_MS = 3000;
 const LOAD_TIMEOUT_MS = 5000;
@@ -207,6 +219,7 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
   const outstandingRef = useRef(new Map<string, PreferenceMutation>());
   const remoteRef = useRef(new Map<string, PreferenceMutation & { sourceId: string }>());
   const flushingRef = useRef(false);
+  const batchCountRef = useRef(0);
   // Consecutive failed saves; the retry delay doubles with each (1 s to 1 min).
   const saveFailuresRef = useRef(0);
   const revisionRef = useRef(0);
@@ -278,7 +291,7 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
     void load();
     // Another device's change lands on return via app:resync (TASK-1184);
     // open tabs of this browser already sync over the BroadcastChannel below.
-    const offResync = onAppResync(() => void load());
+    const offResync = onAppResync(() => void load(), undefined, { spread: true });
     return () => {
       cancelled = true;
       if (retryTimer) clearTimeout(retryTimer);
@@ -336,84 +349,107 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
     syncChannelRef.current?.postMessage({ ...message, sourceId: syncSourceId });
   }, [syncSourceId]);
 
-  // Serialize writes so a delayed PUT cannot resurrect a subsequent remove
+  // Send every queued edit at once: a batch holds one edit per key, so its
+  // requests can't overwrite each other. Unsaved ones go back in the queue.
+  const sendPending = useCallback(async (): Promise<boolean> => {
+    const batch = new Map(pendingRef.current);
+    pendingRef.current.clear();
+    // A closing page sends this batch beside an unfinished one; the stamp lets
+    // the server keep the later value whichever arrives first.
+    const order = { [PREFERENCE_ORDER_HEADER]: `${syncSourceId}:${++batchCountRef.current}` };
+    const settle = (scoped: string, mutation: PreferenceMutation) => {
+      syncChannelRef.current?.postMessage({
+        operation: "settled", key: mutation.key, subject: mutation.subject, mutationId: mutation.mutationId, sourceId: syncSourceId,
+      });
+      if (outstandingRef.current.get(scoped) === mutation) {
+        outstandingRef.current.delete(scoped);
+        markChanged(mutation.subject, mutation.key);
+      }
+    };
+    const requeue = (key: string, mutation: PreferenceMutation) => {
+      if (outstandingRef.current.get(key) === mutation && !pendingRef.current.has(key)) {
+        pendingRef.current.set(key, mutation);
+      }
+    };
+    const save = async (entries: [string, PreferenceMutation][], url: string, init: Parameters<typeof sendWrite>[1]) => {
+      try {
+        const res = await sendWrite(url, init);
+        if (!res.ok) throw new Error(`${res.status}`);
+        for (const [scoped, mutation] of entries) settle(scoped, mutation);
+        return true;
+      } catch (err) {
+        console.warn("Failed to save preferences:", err);
+        for (const [scoped, mutation] of entries) requeue(scoped, mutation);
+        return false;
+      }
+    };
+    // Each edit is saved for the subject it was made for, even if the
+    // selected user has changed since.
+    const setSubjects = new Set([...batch.values()].filter((m) => m.operation === "set").map((m) => m.subject));
+    const saves = [...setSubjects].map((subject) => {
+      const entries = [...batch].filter(([, m]) => m.operation === "set" && m.subject === subject);
+      const sets = Object.fromEntries(
+        entries.map(([, m]) => [m.key, (m as Extract<PreferenceMutation, { operation: "set" }>).value]),
+      );
+      return save(entries, "/api/preferences", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json", ...order, ...subjectHeaders(subject) },
+        body: JSON.stringify(sets),
+      });
+    });
+    for (const [scoped, mutation] of batch) {
+      if (mutation.operation !== "remove") continue;
+      saves.push(save([[scoped, mutation]], `/api/preferences?key=${encodeURIComponent(mutation.key)}`, {
+        method: "DELETE",
+        headers: { ...order, ...subjectHeaders(mutation.subject) },
+      }));
+    }
+    return (await Promise.all(saves)).every(Boolean);
+  }, [markChanged, syncSourceId]);
+
+  // Serialize batches so a delayed PUT cannot resurrect a subsequent remove
   // (or overwrite a later set on the same key).
   const flush = useCallback(async function drain() {
     if (flushingRef.current) return;
     flushingRef.current = true;
     try {
       while (pendingRef.current.size) {
-        const batch = new Map(pendingRef.current);
-        pendingRef.current.clear();
-        const settle = (scoped: string, mutation: PreferenceMutation) => {
-          syncChannelRef.current?.postMessage({
-            operation: "settled", key: mutation.key, subject: mutation.subject, mutationId: mutation.mutationId, sourceId: syncSourceId,
-          });
-          if (outstandingRef.current.get(scoped) === mutation) {
-            outstandingRef.current.delete(scoped);
-            markChanged(mutation.subject, mutation.key);
-          }
-        };
-        const requeue = (key: string, mutation: PreferenceMutation) => {
-          if (outstandingRef.current.get(key) === mutation && !pendingRef.current.has(key)) {
-            pendingRef.current.set(key, mutation);
-          }
-        };
-        try {
-          // Each edit is saved for the subject it was made for, even if the
-          // selected user has changed since.
-          const setSubjects = new Set([...batch.values()].filter((m) => m.operation === "set").map((m) => m.subject));
-          for (const subject of setSubjects) {
-            const entries = [...batch].filter(([, m]) => m.operation === "set" && m.subject === subject);
-            const sets = Object.fromEntries(
-              entries.map(([, m]) => [m.key, (m as Extract<PreferenceMutation, { operation: "set" }>).value]),
-            );
-            const res = await fetch("/api/preferences", {
-              method: "PUT",
-              headers: { "Content-Type": "application/json", ...subjectHeaders(subject) },
-              body: JSON.stringify(sets),
-            });
-            if (!res.ok) throw new Error(`${res.status}`);
-            for (const [scoped, mutation] of entries) settle(scoped, mutation);
-          }
-          for (const [scoped, mutation] of batch) {
-            if (mutation.operation !== "remove") continue;
-            const res = await fetch(`/api/preferences?key=${encodeURIComponent(mutation.key)}`, {
-              method: "DELETE",
-              headers: subjectHeaders(mutation.subject),
-            });
-            if (!res.ok) throw new Error(`${res.status}`);
-            settle(scoped, mutation);
-          }
-          saveFailuresRef.current = 0;
-        } catch (err) {
+        if (!await sendPending()) {
           saveFailuresRef.current += 1;
-          console.warn("Failed to save preferences:", err);
-          for (const [key, mutation] of batch) requeue(key, mutation);
           break;
         }
+        saveFailuresRef.current = 0;
       }
     } finally {
       flushingRef.current = false;
       if (pendingRef.current.size) {
         const retryMs = Math.min(1000 * 2 ** Math.max(0, saveFailuresRef.current - 1), 60_000);
+        if (flushTimerRef.current) clearTimeout(flushTimerRef.current);
         flushTimerRef.current = setTimeout(() => void drain(), retryMs);
       }
     }
-  }, [markChanged, syncSourceId]);
+  }, [sendPending]);
 
   const scheduleFlush = useCallback(() => {
     if (flushTimerRef.current) clearTimeout(flushTimerRef.current);
     flushTimerRef.current = setTimeout(() => void flush(), FLUSH_DELAY_MS);
   }, [flush]);
 
-  // Flush on unmount
+  // Leaving: the page can close before the timer or a running batch is done, so
+  // send what is queued now. Anything that fails is retried if the page returns.
   useEffect(() => {
-    return () => {
+    const leave = () => {
       if (flushTimerRef.current) clearTimeout(flushTimerRef.current);
-      void flush();
+      flushTimerRef.current = null;
+      if (!flushingRef.current) void flush();
+      else if (pendingRef.current.size) void sendPending().then((ok) => { if (!ok) void flush(); });
     };
-  }, [flush]);
+    window.addEventListener("pagehide", leave);
+    return () => {
+      window.removeEventListener("pagehide", leave);
+      leave();
+    };
+  }, [flush, sendPending]);
 
   const view = useMemo(
     () => subjectView(stores[selectedUser] ?? {}, storeSubject, selectedUser, loading),
@@ -466,9 +502,13 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
   );
 
   // TASK-3288: per-entry writes, serialized per key. Only the newest write's
-  // response replaces the local map; a failed write keeps the optimistic value
-  // until the next load or resync corrects it.
-  const entryChainRef = useRef(new Map<string, { tail: Promise<void>; latest: number }>());
+  // response replaces the local map; a failed one is reported and that entry goes
+  // back to what the server last held.
+  const entryChainRef = useRef(new Map<string, {
+    tail: Promise<void>; latest: number;
+    /** Per entry with a write under way: its newest write and the last value the server held. */
+    unsaved: Map<string, { seq: number; saved: unknown }>;
+  }>());
   const setEntry = useCallback(
     (key: string, entry: string, entryValue: unknown) => {
       const subject = useAppStore.getState().selectedUser;
@@ -480,35 +520,46 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
         broadcastPreference(mutation);
         syncChannelRef.current?.postMessage({ operation: "settled", key, subject, mutationId: mutation.mutationId, sourceId: syncSourceId });
       };
-      markChanged(subject, key);
-      updateStore(subject, (prev) => {
-        const current = prev[key];
-        const map = current && typeof current === "object" && !Array.isArray(current) ? { ...(current as Record<string, unknown>) } : {};
-        if (entryValue === null) delete map[entry];
-        else map[entry] = entryValue;
-        return { ...prev, [key]: map };
-      });
-      const chain = entryChainRef.current.get(scoped) ?? { tail: Promise.resolve(), latest: 0 };
+      const asMap = (value: unknown): Record<string, unknown> =>
+        value && typeof value === "object" && !Array.isArray(value) ? { ...(value as Record<string, unknown>) } : {};
+      const show = (value: unknown) => {
+        markChanged(subject, key);
+        updateStore(subject, (prev) => {
+          const map = asMap(prev[key]);
+          if (value === null) delete map[entry];
+          else map[entry] = value;
+          return { ...prev, [key]: map };
+        });
+      };
+      const chain = entryChainRef.current.get(scoped) ?? { tail: Promise.resolve(), latest: 0, unsaved: new Map() };
       const seq = ++chain.latest;
+      const write = chain.unsaved.get(entry) ?? { seq, saved: asMap(get(key, null))[entry] ?? null };
+      write.seq = seq;
+      chain.unsaved.set(entry, write);
+      show(entryValue);
       chain.tail = chain.tail.then(async () => {
         try {
-          const res = await fetch("/api/preferences/entry", {
+          const res = await sendWrite("/api/preferences/entry", {
             method: "PATCH",
             headers: { "Content-Type": "application/json", ...subjectHeaders(subject) },
             body: JSON.stringify({ key, entry, value: entryValue }),
           });
-          if (!res.ok) throw new Error(`${res.status}`);
+          if (!res.ok) throw new RequestError("Couldn't save that setting, so it was put back.", res.status);
           const data = await res.json() as { value?: unknown };
+          write.saved = entryValue;
           if (seq === chain.latest && data.value && typeof data.value === "object" && !Array.isArray(data.value)) {
             applyMap(data.value as Record<string, unknown>);
           }
         } catch (err) {
-          console.warn("Failed to save preference entry:", err);
+          if (write.seq === seq) show(write.saved);
+          notifyRequestFailure(err, "Couldn't save that setting, so it was put back.", { dedupeKey: `preference-entry:${key}` });
+        } finally {
+          if (write.seq === seq) chain.unsaved.delete(entry);
         }
       });
       entryChainRef.current.set(scoped, chain);
     },
-    [broadcastPreference, markChanged, syncSourceId, updateStore],
+    [broadcastPreference, get, markChanged, syncSourceId, updateStore],
   );
 
   const resolvedOwner = storeSubject === selectedUser && !view.loading ? owner : null;
@@ -545,7 +596,7 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
   // Without this, every render produces a fresh object literal — consumers
   // that depend on the whole `prefs` object (e.g. `useSetSelectedBot`'s
   // useCallback dep) would rebuild their callbacks every render, which then
-  // re-fires effects keyed on those callbacks (BotFromUrl) and triggers
+  // re-fires effects keyed on those callbacks (SelectRouteBot) and triggers
   // "Maximum update depth exceeded" infinite loops.
   const value = useMemo<PreferencesContextValue>(
     () => ({ get, set, remove, setEntry, initialize, owner: resolvedOwner, loadError: failedSubject === selectedUser, loading: view.loading }),
@@ -586,7 +637,7 @@ export function usePreferences(): PreferencesContextValue {
  * Convenience hook for a single preference key.
  *
  * Usage:
- *   const [bot, setBot] = usePreference("bawthub-selected-bot", "");
+ *   const [wrap, setWrap] = usePreference(ACCOUNT_PREF_KEYS.toolWrap, true);
  */
 export function usePreference<T>(
   key: string,

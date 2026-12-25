@@ -16,7 +16,7 @@ To stop other paths (an edge rule, a published port) from skipping sign-in:
   unreadable or shorter than 32 characters fails closed. Unset keeps the old,
   unchecked behavior. The file is re-read per request.
 - **Edge** (`deploy/traefik/dynamic/routes.yml`): canonical hosts send
-  `/api/v1` to the frontend routers, not the backend catch-all.
+  everything to the frontend; the backend route serves only other hosts.
 
 Both file variables name **seed files**. The header always carries the
 derived credential below, never the raw seed; there is no mode switch and no

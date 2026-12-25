@@ -52,3 +52,13 @@ test("upstream failure text is not reflected into UI", async (t) => {
   assert.match(integrationError("keep_access_denied"), /Workspace edition eligibility/);
 });
 
+
+test("the app server's refusals are worded by code, or by its own sentence when this list has none", async (t) => {
+  const refuse = (code: string, error: string) => t.mock.method(globalThis, "fetch", async () => Response.json({ error, code, detail: error }, { status: 403 }));
+  refuse("admin_required", "Only an admin can do this");
+  await assert.rejects(integrationsApi.list(), /Only an admin can change integrations\. Nothing was saved/);
+  refuse("person_required", "A person must do this");
+  await assert.rejects(integrationsApi.list(), /A person must do this/);
+  t.mock.method(globalThis, "fetch", async () => Response.json({ detail: "invalid_url" }, { status: 422 }));
+  await assert.rejects(integrationsApi.list(), /Use a full http/);
+});

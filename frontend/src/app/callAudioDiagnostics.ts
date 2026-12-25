@@ -1,13 +1,14 @@
 /**
  * TASK-2884: call-audio diagnostics. A call's reply audio is generated on the
  * server but not heard on some Android devices; this reports what the client's
- * audio graph is doing to the existing /api/clog ring buffer, once at setup,
- * on every AudioContext state change and every few seconds during the call.
+ * audio graph is doing to the existing /api/clog ring buffer: at setup, on
+ * every AudioContext state change, at the end, and in between only while
+ * something looks silent that shouldn't be, or the voice broke off and went on.
  */
 
 import { speakerName } from "./audioDevices";
 
-const REPORT_EVERY_MS = 3000;
+const CHECK_EVERY_MS = 3000;
 
 export interface CallAudioDiagnostics {
   /** A decoded reply frame left the decoder; `toAvatar` when the avatar took it. */
@@ -128,6 +129,12 @@ function start(graph: Graph): CallAudioDiagnostics {
   let outputPeakRms = 0;
   let stopped = false;
   let inputPeakRms = 0;
+  let playedAtLastCheck = 0;
+  // TASK-4083: breaks in the voice, and the longest wait for its next audio since the last report.
+  let gaps = 0;
+  let gapMsTotal = 0;
+  let lastFrameAt = 0;
+  let longestWaitMs = 0;
   const samples = new Float32Array(outputAnalyser.fftSize);
   let micSamples: Float32Array<ArrayBuffer> | null = null;
   const rms = (analyser: AnalyserNode, buf: Float32Array<ArrayBuffer>) => {
@@ -153,7 +160,7 @@ function start(graph: Graph): CallAudioDiagnostics {
   };
   const sampler = unref(setInterval(sampleOutput, 250));
 
-  const snapshot = (reason: string) => {
+  const snapshot = (reason: string, extra: Record<string, unknown> = {}) => {
     const ctx = audioContext as AudioContext & { sinkId?: unknown };
     const sinkId = typeof ctx.sinkId === "string" ? ctx.sinkId || "default" : ctx.sinkId ? "object" : undefined;
     const data = {
@@ -178,22 +185,41 @@ function start(graph: Graph): CallAudioDiagnostics {
       inputPeakRms: round(inputPeakRms),
       workletMessages,
       worklet,
+      gaps,
+      gapMsTotal,
+      longestWaitMs,
+      ...extra,
       mic: (() => { try { return graph.mic?.() ?? null; } catch { return null; } })(),
     };
     decodedPeak = 0;
     outputPeakRms = 0;
     inputPeakRms = 0;
+    longestWaitMs = 0;
     post(JSON.stringify(data));
   };
 
   const onState = () => snapshot("statechange");
   audioContext.addEventListener?.("statechange", onState);
-  const timer = unref(setInterval(() => snapshot("tick"), REPORT_EVERY_MS));
+  /** A stalled context, a reply that decodes but never sounds, or a dead mic. */
+  const looksSilent = () => {
+    const played = framesToWorklet - playedAtLastCheck;
+    playedAtLastCheck = framesToWorklet;
+    return audioContext.state !== "running"
+      || (played > 0 && decodedPeak > 0 && outputPeakRms === 0)
+      || (!!graph.micAnalyser?.() && inputPeakRms === 0);
+  };
+  const timer = unref(setInterval(() => {
+    if (looksSilent()) snapshot("silent");
+    else decodedPeak = outputPeakRms = inputPeakRms = 0;
+  }, CHECK_EVERY_MS));
   snapshot("setup");
 
   return {
     frameDecoded(frame, toAvatar) {
       framesDecoded++;
+      const now = performance.now();
+      if (lastFrameAt) longestWaitMs = Math.max(longestWaitMs, Math.round(now - lastFrameAt));
+      lastFrameAt = now;
       if (toAvatar) framesToAvatar++;
       else framesToWorklet++;
       for (let i = 0; i < frame.length; i += 8) {
@@ -205,6 +231,13 @@ function start(graph: Graph): CallAudioDiagnostics {
       workletMessages++;
       if (!data || typeof data !== "object") return;
       const d = data as Record<string, unknown>;
+      if (typeof d.gapMs === "number") {
+        gaps++;
+        gapMsTotal += d.gapMs;
+        snapshot("gap", { gapMs: d.gapMs });
+        return;
+      }
+      if (typeof d.totalAudioPlayed !== "number") return;
       worklet = {
         totalAudioPlayed: round(d.totalAudioPlayed as number, 2),
         actualAudioPlayed: round(d.actualAudioPlayed as number, 2),

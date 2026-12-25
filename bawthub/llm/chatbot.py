@@ -58,13 +58,3 @@ class Chatbot:
         if not self.chat_history:
             return [{"role": "user", "content": "Hello!"}]
         return self.chat_history
-
-    def last_message(self, role: str) -> str | None:
-        valid_messages = [
-            message
-            for message in self.chat_history
-            if message["role"] == role and message["content"].strip() != ""
-        ]
-        if valid_messages:
-            return valid_messages[-1]["content"]
-        return None

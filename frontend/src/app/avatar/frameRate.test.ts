@@ -1,15 +1,24 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { framePacer, updateVrm } from "./frameRate";
+import { framePacer, resolveFrameRate, updateVrm } from "./frameRate";
 
-for (const hz of [60, 90, 120, 144]) {
-  test(`draws 30 times a second on a ${hz} Hz screen, with uneven refreshes`, () => {
-    const draw = framePacer(30);
+for (const fps of [30, 60]) for (const hz of [60, 90, 120, 144]) {
+  test(`draws ${fps} times a second on a ${hz} Hz screen, with uneven refreshes`, () => {
+    const draw = framePacer(fps);
     let drawn = 0;
     for (let i = 0; i < hz * 10; i++) if (draw(5000 + (i * 1000) / hz + (i % 3) - 1)) drawn++;
-    assert.ok(Math.abs(drawn - 300) <= 3, `${drawn} draws in 10 s`);
+    assert.ok(Math.abs(drawn - fps * 10) <= 3, `${drawn} draws in 10 s`);
   });
 }
+
+test("phones start at 30, computers at full, and a choice the device lacks is ignored", () => {
+  assert.equal(resolveFrameRate(null, true), "30");
+  assert.equal(resolveFrameRate(null, false), "full");
+  assert.equal(resolveFrameRate("60", true), "60");
+  assert.equal(resolveFrameRate("30", false), "30");
+  assert.equal(resolveFrameRate("full", true), "30");
+  assert.equal(resolveFrameRate("144", false), "full");
+});
 
 test("a slow screen draws every refresh, and a hidden page doesn't catch up in a burst", () => {
   const slow = framePacer(30);

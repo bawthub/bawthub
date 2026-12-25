@@ -6,7 +6,7 @@
 import type { WorkingMemoryChanges, WorkingMemoryItem, WorkingMemoryList } from "./workingMemory";
 
 const BASE = "/api/chat/proxy/v1/working-memory";
-// The bot-scoped opt-in, written through toolsApi's runtime-settings calls.
+// The bot-scoped opt-in, written through saveRuntimeSetting.
 // llm-bawt refuses true for protected or non-claude-code bots (400 + detail).
 export const WORKING_MEMORY_SETTING = "working_memory_enabled";
 

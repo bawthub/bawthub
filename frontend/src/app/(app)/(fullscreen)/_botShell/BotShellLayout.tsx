@@ -11,11 +11,10 @@
  *      fall back to a different bot (TASK-1902).
  *      A retired slug llm-bawt records as an alias redirects to the bot's
  *      current slug instead (TASK-1900).
- *   3. Write the validated slug to the `bawthub-selected-bot` preference.
- *      This is the *only* writer of that pref. Every other piece of code is
- *      a pure reader.
+ *   3. Select the validated bot (SelectRouteBot), which also saves it as the
+ *      user's last bot unless the visit is `?remember=0`.
  *
- * That's it. No other state, no other effects. Validation, writeback,
+ * That's it. No other state, no other effects. Validation, selection,
  * render — three steps, one component.
  *
  * Notes for future maintainers:
@@ -35,9 +34,7 @@ import { useEffect, useMemo, type ReactNode } from "react";
 import Link from "@/lib/AppLink";
 import { useLocation } from "react-router-dom";
 import { useParams, useRouter } from "@/lib/routing";
-import { usePreferences } from "@/lib/preferences";
-import { LAST_BOT_PREF_KEY } from "@/app/useLastBot";
-import { routeRemembersBot } from "@/app/useSetSelectedBot";
+import SelectRouteBot from "./SelectRouteBot";
 import { aliasRedirectPath } from "./botRouteState";
 import { useBotAliasTarget, useBotRouteState } from "./useBotRouteState";
 import { useFocusSurface } from "@/app/chat/stream/focusRegistry";
@@ -49,7 +46,6 @@ interface BotShellLayoutProps {
 
 export default function BotShellLayout({ surface, children }: BotShellLayoutProps) {
   const params = useParams<{ bot?: string | string[] }>();
-  const setPref = usePreferences().set;
 
   const slug = useMemo(() => {
     const raw = Array.isArray(params?.bot) ? params.bot[0] : params?.bot;
@@ -66,7 +62,7 @@ export default function BotShellLayout({ surface, children }: BotShellLayoutProp
 
   // A retired slug (TASK-1900): replace the URL with the bot's current slug,
   // keeping the rest of it. Nothing mounts or writes under the old slug; the
-  // preference write below runs once the new URL validates, which also
+  // selection below runs once the new URL validates, which also
   // rewrites a stale saved "last bot".
   const redirectTo = state === "alias" && aliasTarget
     ? aliasRedirectPath(location.pathname, location.search, location.hash, aliasTarget)
@@ -75,15 +71,7 @@ export default function BotShellLayout({ surface, children }: BotShellLayoutProp
     if (redirectTo) router.replace(redirectTo);
   }, [redirectTo]); // eslint-disable-line react-hooks/exhaustive-deps -- router is a fresh object each render
 
-  // Write the active bot to prefs as "last touched." Single writer, and only
-  // for a slug the catalog knows, and not for a ?remember=0 visit (TASK-3318).
-  const remember = routeRemembersBot(location.search);
-  useEffect(() => {
-    if (!slug || state !== "valid" || !remember) return;
-    setPref(LAST_BOT_PREF_KEY, slug);
-  }, [slug, state, remember, setPref]);
-
-  if (!slug || state === "valid") return <>{children}</>;
+  if (!slug || state === "valid") return <>{slug && <SelectRouteBot slug={slug} />}{children}</>;
   if (state === "loading" || state === "alias") return null;
   return (
     <div role="alert" data-bot-route-state={state} className="flex h-full w-full items-center justify-center p-6">

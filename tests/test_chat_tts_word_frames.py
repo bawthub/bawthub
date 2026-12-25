@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock
 import pytest
 import sphn
 
-from bawthub.tts import chat_tts_driver as driver
+from bawthub.tts import chat_turn
 from bawthub.tts.base_provider import TTSAudioChunk, TTSWordTiming
 
 
@@ -21,7 +21,7 @@ class Turn(Protocol):
     async def finish(self, fallback_text: str | None = None) -> None: ...
 
 
-turn_synth = cast(Callable[..., Turn], vars(driver)["_TurnSynth"])
+turn_synth = cast(Callable[..., Turn], chat_turn.TurnSynth)
 
 
 @pytest.mark.asyncio

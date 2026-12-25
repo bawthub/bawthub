@@ -26,10 +26,11 @@ import {
 
 const CLIENT_USER_KEYS = ["user", "user_id", "userId"] as const;
 /**
- * Delivery writes name their author in the body (TASK-1437). A user-authored
- * delivery speaks as that user upstream, so its author is the request's user
- * by the same rule as the user fields: a foreign one is a 403, a blank one is
- * filled. Bot-authored and author-less deliveries pass unchanged.
+ * Delivery writes name their author in the body (TASK-1437), and the author
+ * decides whose chat the message lands in. A signed-in user sends only as
+ * themselves: a foreign author is a 403, a blank one is filled. A bot-authored
+ * or author-less delivery would land in the default user's chat, so it is a
+ * 403 too (TASK-4018).
  */
 const USER_AUTHORED_WRITE_PATHS = new Set(["/v1/inter-bot-deliveries", "/v1/inter-bot-deliveries/batch"]);
 /** Routes that only make sense for a bound user; unbound requests get 401. */
@@ -177,12 +178,14 @@ export async function bindUpstreamUser(
     }
   }
 
-  // 1d. A user-authored delivery's author (upstream lower-cases the type).
+  // 1d. A delivery's author (upstream lower-cases the type).
   let authorFilled = false;
   const method = c.req.method;
-  if (parsed && method === "POST" && USER_AUTHORED_WRITE_PATHS.has(path.replace(/\/+$/, ""))
-    && typeof parsed.author_entity_type === "string"
-    && parsed.author_entity_type.trim().toLowerCase() === "user") {
+  if (parsed && method === "POST" && USER_AUTHORED_WRITE_PATHS.has(path.replace(/\/+$/, ""))) {
+    const type = parsed.author_entity_type;
+    if (typeof type !== "string" || type.trim().toLowerCase() !== "user") {
+      return c.json({ error: "Messages sent from BawtHub must be from the signed-in user", code: "user_author_required" }, 403);
+    }
     const author = parsed.author_entity_id;
     if (author === undefined || author === null || author === "") {
       parsed.author_entity_id = user;

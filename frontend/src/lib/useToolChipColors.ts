@@ -18,11 +18,18 @@ import {
 export const TOOL_CHIP_COLORS_URL = "/api/preferences/tool-chip-colors";
 export const TOOL_CHIP_COLORS_QUERY_KEY = ["tool-chip-colors"] as const;
 
-export async function fetchToolChipColors(): Promise<ToolChipColors> {
+/** Chip colors plus the header text outline (TASK-2026: on unless saved off), read together. */
+export interface ToolLook { colors: ToolChipColors; outline: boolean }
+
+async function fetchToolLook(): Promise<ToolLook> {
   const response = await fetch(TOOL_CHIP_COLORS_URL);
   if (!response.ok) throw new Error(`Tool chip colors failed (${response.status})`);
-  const payload = await response.json() as { colors?: unknown } | null;
-  return sanitizeToolChipColors(payload?.colors);
+  const payload = await response.json() as { colors?: unknown; outline?: unknown } | null;
+  return { colors: sanitizeToolChipColors(payload?.colors), outline: payload?.outline !== false };
+}
+
+function patchToolLook(queryClient: QueryClient, patch: Partial<ToolLook>): void {
+  queryClient.setQueryData<ToolLook>(TOOL_CHIP_COLORS_QUERY_KEY, (look) => ({ colors: {}, outline: true, ...look, ...patch }));
 }
 
 export async function saveToolChipColors(colors: ToolChipColors): Promise<ToolChipColors> {
@@ -68,7 +75,7 @@ export function subscribeToolChipSaveStatus(listener: (status: ToolChipSaveStatu
 export function queueToolChipColorSave(queryClient: QueryClient, next: ToolChipColors, delayMs = TOOL_CHIP_SAVE_DELAY_MS): void {
   // A background refetch must not briefly repaint the old color mid-edit.
   void queryClient.cancelQueries({ queryKey: TOOL_CHIP_COLORS_QUERY_KEY });
-  queryClient.setQueryData(TOOL_CHIP_COLORS_QUERY_KEY, next);
+  patchToolLook(queryClient, { colors: next });
   pendingColors = next;
   emitSaveStatus({ state: "saving" });
   if (saveTimer) clearTimeout(saveTimer);
@@ -87,7 +94,7 @@ export function flushToolChipColorSave(queryClient: QueryClient): Promise<void> 
       const saved = await saveToolChipColors(next);
       // A newer edit owns the cache; only the latest save settles it.
       if (generation !== saveGeneration || pendingColors) return;
-      queryClient.setQueryData(TOOL_CHIP_COLORS_QUERY_KEY, saved);
+      patchToolLook(queryClient, { colors: saved });
       emitSaveStatus({ state: "saved" });
     } catch (err) {
       if (pendingColors) return; // the next save carries the full map anyway
@@ -100,15 +107,15 @@ export function flushToolChipColorSave(queryClient: QueryClient): Promise<void> 
 
 const EMPTY: ToolChipColors = {};
 
-/** Saved overrides; a failed refetch keeps the last good map. */
-export function useToolChipColors(): { colors: ToolChipColors; loaded: boolean } {
+/** Saved overrides and the outline switch; a failed refetch keeps the last good ones. */
+export function useToolLook(): ToolLook & { loaded: boolean } {
   const { data, isSuccess } = useQuery({
     queryKey: TOOL_CHIP_COLORS_QUERY_KEY,
-    queryFn: fetchToolChipColors,
+    queryFn: fetchToolLook,
     // TASK-2834: load once; saves update the cache, app:resync refreshes.
     staleTime: Infinity,
   });
-  return { colors: data ?? EMPTY, loaded: isSuccess };
+  return { colors: data?.colors ?? EMPTY, outline: data?.outline ?? true, loaded: isSuccess };
 }
 
 /** Write overrides as `--tool-chip-*` on the root; unset parts use the default or derived fill. */
@@ -131,40 +138,20 @@ export function applyToolChipColors(root: HTMLElement, colors: ToolChipColors): 
   else root.removeAttribute(PANE_CLEAR_ATTR);
 }
 
-export const TOOL_HEADER_OUTLINE_URL = "/api/preferences/tool-header-outline";
-export const TOOL_HEADER_OUTLINE_QUERY_KEY = ["tool-header-outline"] as const;
-
-async function fetchToolHeaderOutline(): Promise<boolean> {
-  const response = await fetch(TOOL_HEADER_OUTLINE_URL);
-  if (!response.ok) throw new Error(`Tool header outline failed (${response.status})`);
-  const payload = await response.json() as { enabled?: unknown } | null;
-  return payload?.enabled !== false;
-}
-
-/** TASK-2026: tool-header text outline, on unless saved off. */
-export function useToolHeaderOutline(): { enabled: boolean; loaded: boolean } {
-  const { data, isSuccess } = useQuery({
-    queryKey: TOOL_HEADER_OUTLINE_QUERY_KEY,
-    queryFn: fetchToolHeaderOutline,
-    // TASK-2834: load once; saves update the cache, app:resync refreshes.
-    staleTime: Infinity,
-  });
-  return { enabled: data ?? true, loaded: isSuccess };
-}
-
-/** Apply now via the cache (root attribute follows), then save; a failed save restores the server value. */
+/** Apply now via the cache (root attribute follows), then save; a failed save puts the old value back. */
 export async function setToolHeaderOutline(queryClient: QueryClient, enabled: boolean): Promise<void> {
-  await queryClient.cancelQueries({ queryKey: TOOL_HEADER_OUTLINE_QUERY_KEY });
-  queryClient.setQueryData(TOOL_HEADER_OUTLINE_QUERY_KEY, enabled);
+  await queryClient.cancelQueries({ queryKey: TOOL_CHIP_COLORS_QUERY_KEY });
+  patchToolLook(queryClient, { outline: enabled });
   try {
-    const response = await fetch(TOOL_HEADER_OUTLINE_URL, {
+    const response = await fetch("/api/preferences/tool-header-outline", {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ enabled }),
     });
     if (!response.ok) throw new Error(`Save failed (${response.status})`);
   } catch (err) {
-    await queryClient.invalidateQueries({ queryKey: TOOL_HEADER_OUTLINE_QUERY_KEY });
+    // Not a re-read: that could repaint a chip color still waiting to be saved.
+    patchToolLook(queryClient, { outline: !enabled });
     throw err;
   }
 }
@@ -172,13 +159,11 @@ export async function setToolHeaderOutline(queryClient: QueryClient, enabled: bo
 /** Mounted once in the app shell. Edits update the query cache, so they apply live. */
 export function useToolChipColorSync(): void {
   const queryClient = useQueryClient();
-  const { colors } = useToolChipColors();
+  const { colors, outline } = useToolLook();
   // A tab that missed an edit elsewhere catches up on resync, never a timer.
   useEffect(() => onAppResync(() => {
     void queryClient.invalidateQueries({ queryKey: TOOL_CHIP_COLORS_QUERY_KEY });
-    void queryClient.invalidateQueries({ queryKey: TOOL_HEADER_OUTLINE_QUERY_KEY });
-  }), [queryClient]);
-  const { enabled: outline } = useToolHeaderOutline();
+  }, undefined, { spread: true }), [queryClient]);
   useLayoutEffect(() => {
     applyToolChipColors(document.documentElement, colors);
   }, [colors]);

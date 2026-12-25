@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { BARGE_IN_HOLD_MS, bargeInStep, decodeNativeFrame, ECHO_TAIL_MS, micGated, newBargeInState, phoneMicOn, savePhoneMic } from "./handsFree";
+import { BARGE_IN_HOLD_MS, bargeInStep, decodeNativeFrame, ECHO_TAIL_MS, handsFreeForThisCall, heldToSend, micGated, newBargeInState, phoneMicOn, savePhoneMic } from "./handsFree";
+import { resetShellInfoForTests } from "./nativeShell";
 
 describe("which mic a call uses", () => {
   it("is the phone mic by default on iPhone only, and a pick wins", (t) => {
@@ -20,6 +21,22 @@ describe("which mic a call uses", () => {
     assert.equal(phoneMicOn(ios), false);
     savePhoneMic(true);
     assert.equal(phoneMicOn(android), true);
+  });
+
+  it("is the app's own in a phone call, whatever was picked", async (t) => {
+    const before = Object.getOwnPropertyDescriptor(globalThis, "window");
+    t.after(() => {
+      resetShellInfoForTests();
+      if (before) Object.defineProperty(globalThis, "window", before); else Reflect.deleteProperty(globalThis, "window");
+    });
+    for (const [capabilities, own] of [[["handsFree"], false], [["handsFree", "systemCall"], true]] as const) {
+      resetShellInfoForTests();
+      Object.defineProperty(globalThis, "window", { configurable: true, value: {
+        localStorage: { getItem: () => "off" },
+        Capacitor: { nativePromise: async () => ({ platform: "ios", capabilities }), addListener: () => ({ remove() {} }) },
+      } });
+      assert.equal(await handsFreeForThisCall(), own);
+    }
   });
 });
 
@@ -66,6 +83,85 @@ describe("hands-free barge-in (TASK-3668)", () => {
   it("does not open before any echo is learned", () => {
     const s = newBargeInState();
     for (let t = 20; t <= 400; t += 20) assert.equal(bargeInStep(s, 0.3, 0, t), false);
+  });
+
+  // The bot's speech on an 80 ms mic page: uneven words, a pause every couple of seconds.
+  const word = (i: number) => (i < 0 || i % 25 > 20 ? 0 : 0.15 + 0.35 * Math.abs(Math.sin(i * 1.7)));
+
+  for (const delay of [0, 1, 3, 5]) {
+    it(`stays shut through a whole reply whose echo is as loud as the bot and ${delay * 80} ms late (TASK-3966)`, () => {
+      const s = newBargeInState();
+      for (let reply = 0; reply < 3; reply++) {
+        for (let i = 0; i < 150; i++) {
+          const mic = Math.max(0.002, word(i - delay));
+          assert.equal(bargeInStep(s, mic, word(i), reply * 60_000 + i * 80), false, `reply ${reply}, page ${i}`);
+        }
+      }
+    });
+  }
+
+  it("hears the caller over a cancelled echo", () => {
+    const s = newBargeInState();
+    let i = 0;
+    for (; i < 60; i++) assert.equal(bargeInStep(s, Math.max(0.002, word(i - 3) * 0.05), word(i), i * 80), false);
+    let opened = false;
+    for (; i < 70; i++) opened = bargeInStep(s, 0.2, word(i), i * 80);
+    assert.equal(opened, true);
+  });
+
+  // gap: pages of silence the gate still sees (its echo tail), then ms with the gate open and no steps at all.
+  for (const [name, silentPages, awayMs] of [["seconds later", 9, 5000], ["right after the last", 9, 0]] as const) {
+    it(`stays shut when the volume was turned up between replies, the next one ${name} (TASK-3966)`, () => {
+      const s = newBargeInState();
+      let now = 0;
+      const reply = (echo: number) => {
+        for (let i = 0; i < 150; i++, now += 80) {
+          const mic = Math.max(0.002, word(i - 3) * echo);
+          assert.equal(bargeInStep(s, mic, word(i), now), false, `echo ${echo}, page ${i}`);
+        }
+        for (let i = 0; i < silentPages; i++, now += 80) assert.equal(bargeInStep(s, 0.002, 0, now), false);
+        now += awayMs;
+      };
+      reply(0.01);
+      reply(0.5);
+      reply(1);
+    });
+  }
+
+  it("still hears the caller in a later reply, and in the pause before it", () => {
+    const s = newBargeInState();
+    let now = 0;
+    for (let i = 0; i < 60; i++, now += 80) bargeInStep(s, Math.max(0.002, word(i - 3) * 0.05), word(i), now);
+    now += 5000;
+    for (let i = 0; i < 20; i++, now += 80) assert.equal(bargeInStep(s, Math.max(0.002, word(i - 3) * 0.05), word(i), now), false);
+    let opened = false;
+    for (let i = 20; i < 30; i++, now += 80) opened = bargeInStep(s, 0.4, word(i), now);
+    assert.equal(opened, true);
+    now += 5000;
+    for (let i = 0; i < 15; i++, now += 80) bargeInStep(s, Math.max(0.002, word(i - 3) * 0.05), word(i), now);
+    for (let i = 0; i < 8; i++, now += 80) opened = bargeInStep(s, 0.2, 0, now);
+    assert.equal(opened, true);
+  });
+
+  it("shuts again within seconds when the volume is turned up", () => {
+    const s = newBargeInState();
+    let i = 0;
+    for (; i < 60; i++) bargeInStep(s, Math.max(0.002, word(i - 2) * 0.1), word(i), i * 80);
+    let open = true;
+    for (; i < 60 + 250; i++) open = bargeInStep(s, Math.max(0.002, word(i - 2) * 0.5), word(i), i * 80);
+    assert.equal(open, false);
+  });
+});
+
+describe("the held pages when the gate opens (TASK-3966)", () => {
+  const held = [{ at: 1000 }, { at: 1200 }, { at: 1450 }];
+
+  it("sends all of them when the caller talks over the bot", () => {
+    assert.deepEqual(heldToSend(held, "barge", 1000), held);
+  });
+
+  it("leaves out the echo of the last word when the reply is over", () => {
+    assert.deepEqual(heldToSend(held, "open", 1000), [{ at: 1450 }]);
   });
 });
 

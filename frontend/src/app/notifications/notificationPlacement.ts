@@ -1,9 +1,10 @@
 /** Experimental placement of the live notification row (TASK-2423).
  * `overlay` (default) sits on the top bar; `below` sits just under it and the
  * docked reasoning drawer moves down by `--event-row-offset` to follow it. */
+import { ACCOUNT_PREF_KEYS } from "@/lib/prefKeys";
 export type NotificationPlacement = "overlay" | "below";
 
-export const NOTIFICATION_PLACEMENT_PREF = "notifications.placement";
+export const NOTIFICATION_PLACEMENT_PREF = ACCOUNT_PREF_KEYS.notificationPlacement;
 /** Set on <html> only while a below-bar row is showing; read by reasoning. */
 export const EVENT_ROW_OFFSET_VAR = "--event-row-offset";
 

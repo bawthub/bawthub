@@ -650,7 +650,8 @@ export function ProviderAccountCard({
             >
               {connection.status === "plan_disabled" ? "Enable plan usage" : connection.connected ? "Reconnect" : "Connect"}
             </button>
-            {(connection.connected || connection.status === "plan_disabled") && (
+            {/* Any saved login can be removed, a broken one too (TASK-4129). */}
+            {connection.status !== "disconnected" && (
               <button
                 type="button"
                 onClick={() => void disconnect()}

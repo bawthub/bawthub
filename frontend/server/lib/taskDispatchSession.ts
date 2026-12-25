@@ -14,7 +14,7 @@
  *   ownership `(botId, userId)` matches the dispatch target is reused.
  * - No compatible session exists → open one via llm-bawt with
  *   `activate=false` so the dispatch thread never rotates or closes the
- *   user's currently active conversation.
+ *   user's currently active conversation. `fresh` always opens one.
  * - A session that belongs to a different bot or user (`AgentConversationIdentity`
  *   mismatch) is skipped: `upsertTaskAssociation` fails closed on ownership
  *   conflicts, and dispatch must not corrupt an existing task↔session link.
@@ -29,8 +29,8 @@ export interface ResolveTaskDispatchSessionInput {
   botId: string;
   userId: string;
   llmUrl: string;
-  /** Continue in-flight work: the bot's most recent task conversation, never a new one. */
-  continueConversation?: boolean;
+  /** Start clean: open a new session even when the task already has one. */
+  fresh?: boolean;
   /** Injected for tests; defaults to the global fetch. */
   fetchImpl?: typeof fetch;
 }
@@ -44,7 +44,7 @@ export interface TaskDispatchSessionResolution {
 
 export class TaskDispatchSessionError extends Error {
   constructor(
-    readonly code: "LLM_BAWT_UNREACHABLE" | "LLM_BAWT_REJECTED" | "INVALID_RESPONSE" | "NO_TASK_CONVERSATION",
+    readonly code: "LLM_BAWT_UNREACHABLE" | "LLM_BAWT_REJECTED" | "INVALID_RESPONSE",
     message: string,
   ) {
     super(message);
@@ -60,18 +60,7 @@ export class TaskDispatchSessionError extends Error {
 export async function resolveTaskDispatchSession(
   input: ResolveTaskDispatchSessionInput,
 ): Promise<TaskDispatchSessionResolution> {
-  if (input.continueConversation) {
-    // A fresh thread has none of the work's context: continuing never mints one.
-    const current = await findContinuationSession(input.taskId, input.botId, input.userId);
-    if (!current) {
-      throw new TaskDispatchSessionError(
-        "NO_TASK_CONVERSATION",
-        `${input.botId} has no conversation linked to this task to continue`,
-      );
-    }
-    return { sessionId: current, reused: true };
-  }
-  const reused = await findReusableTaskSession(input.taskId, input.botId, input.userId);
+  const reused = input.fresh ? null : await findReusableTaskSession(input.taskId, input.botId, input.userId);
   if (reused) {
     return { sessionId: reused, reused: true };
   }
@@ -107,28 +96,6 @@ export async function findReusableTaskSession(
     }
   }
   return null;
-}
-
-/**
- * The conversation where `(botId, userId)` most recently worked on the task,
- * whether or not it is the primary. Continuing in-flight work belongs there:
- * the primary is often an older dispatch thread the bot has since moved on
- * from. Returns `null` when the bot has no linked conversation for the task.
- * Pass the caller's transaction when it holds locks, so the lookup reuses its
- * connection instead of waiting on the pool.
- */
-export async function findContinuationSession(
-  taskId: string,
-  botId: string,
-  userId: string,
-  db: Pick<typeof prisma, "agentTaskSession"> = prisma,
-): Promise<string | null> {
-  const session = await db.agentTaskSession.findFirst({
-    where: { taskId, botId, userId },
-    select: { sessionId: true },
-    orderBy: [{ lastUsedAt: "desc" }, { linkedAt: "desc" }],
-  });
-  return session?.sessionId ?? null;
 }
 
 interface CreateNonActivatingSessionInput {

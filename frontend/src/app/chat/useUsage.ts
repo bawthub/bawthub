@@ -62,9 +62,7 @@ export interface ProviderUsage {
 }
 
 export function canSetManualBalance(report: ProviderUsage): boolean {
-  return report.balance_supported === true && (report.manual_balance_supported === true ||
-    // The earlier Anthropic spend service wrote this anchor through runtime settings.
-    (report.manual_balance_supported == null && report.kind === "spend" && report.provider === "anthropic_api"));
+  return report.balance_supported === true && report.manual_balance_supported === true;
 }
 
 /** Streaming first (TASK-3179): a report is read once, then kept current by

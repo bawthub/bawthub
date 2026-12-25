@@ -162,10 +162,10 @@ function JobsList({ id, rows, now }: { id: string; rows: readonly OpsStripRow[];
               </div>
               <Link
                 href={row.href}
-                aria-label={`${row.action} for ${[repo, what, row.card].filter(Boolean).join(", ")}`}
+                aria-label={`Details for ${[repo, what, row.card].filter(Boolean).join(", ")}`}
                 className={`inline-flex min-h-11 items-center justify-center rounded-md text-body font-medium text-[#8ddaff] [grid-area:action] hover:bg-white/5 ${FOCUS}`}
               >
-                {row.action}
+                Details
               </Link>
             </div>
           </li>

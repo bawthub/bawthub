@@ -4,16 +4,16 @@
  * fixed width, so Approve never moves or resizes when its word changes.
  */
 export type ToolId =
-  | "version" | "approve" | "reply" | "chat" | "fit" | "full" | "unread" | "archive" | "trash" | "more" | "close";
+  | "version" | "approve" | "reply" | "chat" | "fit" | "full" | "shot" | "unread" | "archive" | "trash" | "more" | "close";
 
 /** Left to right. The second group sits at the right edge, Delete well away from Approve. */
-const ORDER: ToolId[] = ["version", "approve", "reply", "chat", "fit", "full", "unread", "archive", "trash", "close"];
-const RIGHT_GROUP = new Set<ToolId>(["fit", "full", "unread", "archive", "trash", "more", "close"]);
+const ORDER: ToolId[] = ["version", "approve", "reply", "chat", "fit", "full", "shot", "unread", "archive", "trash", "close"];
+const RIGHT_GROUP = new Set<ToolId>(["fit", "full", "shot", "unread", "archive", "trash", "more", "close"]);
 /** First to go into More when the row is too narrow. Version, Approve and Close always stay. */
-const FOLD_ORDER: ToolId[] = ["trash", "archive", "unread", "chat", "full", "fit", "reply"];
+const FOLD_ORDER: ToolId[] = ["trash", "archive", "unread", "shot", "chat", "full", "fit", "reply"];
 
 const WIDTHS: Record<ToolId, number> = {
-  version: 54, approve: 72, reply: 46, chat: 52, fit: 44, full: 44, unread: 58, archive: 58, trash: 52, more: 44, close: 44,
+  version: 54, approve: 72, reply: 46, chat: 52, fit: 44, full: 44, shot: 72, unread: 58, archive: 58, trash: 52, more: 44, close: 44,
 };
 /** The row's left and right padding together. */
 const PADDING = 16;

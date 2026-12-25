@@ -13,15 +13,19 @@
  *   DELETE /api/avatar-live/portraits/:bot    remove it
  */
 import { Hono } from "hono";
+import { bodyLimit } from "hono/body-limit";
 import type { Context } from "hono";
 import type { AppEnv } from "../lib/env";
 import { boundUser } from "../lib/identity/requestUser";
 import { createServiceUrlResolver } from "../lib/avatarServiceUrl";
+import { BOT_SLUG_RE } from "../../src/lib/botSlug";
 
 export const avatarLiveRoutes = new Hono<AppEnv>();
 
-const BOT_RE = /^[a-z0-9][a-z0-9_-]{0,58}$/;
-const MAX_PORTRAIT = 15 * 1024 * 1024;
+/** The service's avatar ids stop at 63 characters, "bot-" included. */
+const MAX_AVATAR_ID = 63;
+const PORTRAIT_ERROR = { detail: "portrait must be an image up to 15 MB" };
+const portraitLimit = bodyLimit({ maxSize: 15 * 1024 * 1024, onError: (c) => c.json(PORTRAIT_ERROR, 413) });
 
 /** Settings-backed URL with env fallback; tests swap the resolver. */
 let resolver: { get(): Promise<string | null> } = createServiceUrlResolver();
@@ -37,14 +41,24 @@ export function serviceUrl(): Promise<string | null> {
 /** The service's avatar id for a bot: a fixed prefix keeps bots apart from stock avatars. */
 export function portraitId(bot: string): string | null {
   const slug = bot.trim().toLowerCase();
-  return BOT_RE.test(slug) ? `bot-${slug}` : null;
+  const id = `bot-${slug}`;
+  return BOT_SLUG_RE.test(slug) && id.length <= MAX_AVATAR_ID ? id : null;
 }
 
 async function call(c: Context<AppEnv>, path: string, init: RequestInit = {}, timeoutMs = 240_000): Promise<Response> {
   const base = await serviceUrl();
   if (!base) return c.json({ detail: "avatar_service_not_configured" }, 503);
   try {
-    const res = await fetch(`${base}${path}`, { ...init, signal: AbortSignal.timeout(timeoutMs), cache: "no-store" });
+    // The service answers only callers with this shared token (docker-compose.avatar.yml).
+    const headers = new Headers(init.headers);
+    const token = process.env.AVATAR_SERVICE_TOKEN;
+    if (token) headers.set("Authorization", `Bearer ${token}`);
+    const res = await fetch(`${base}${path}`, { ...init, headers, signal: AbortSignal.timeout(timeoutMs), cache: "no-store" });
+    if (res.status === 401) {
+      // Ours to fix, not the visitor's: a 401 here would look like a lost sign-in.
+      console.error("[api/avatar-live]", path, "the service refused AVATAR_SERVICE_TOKEN");
+      return c.json({ detail: "avatar_service_token_rejected" }, 503);
+    }
     const type = res.headers.get("content-type") ?? "application/json";
     return new Response(res.body, { status: res.status, headers: { "Content-Type": type, "Cache-Control": "no-store" } });
   } catch (error) {
@@ -102,15 +116,13 @@ avatarLiveRoutes.get("/api/avatar-live/portraits/:bot", async (c) => {
   return call(c, `/portraits/${id}.png`, {}, 10_000);
 });
 
-avatarLiveRoutes.put("/api/avatar-live/portraits/:bot", async (c) => {
+avatarLiveRoutes.put("/api/avatar-live/portraits/:bot", portraitLimit, async (c) => {
   const denied = requireUser(c);
   if (denied) return denied;
   const id = portraitId(c.req.param("bot"));
   if (!id) return c.json({ detail: "invalid_bot" }, 400);
-  const declared = Number(c.req.header("content-length") ?? 0);
-  if (declared > MAX_PORTRAIT) return c.json({ detail: "portrait must be an image up to 15 MB" }, 400);
   const bytes = await c.req.arrayBuffer();
-  if (!bytes.byteLength || bytes.byteLength > MAX_PORTRAIT) return c.json({ detail: "portrait must be an image up to 15 MB" }, 400);
+  if (!bytes.byteLength) return c.json(PORTRAIT_ERROR, 400);
   return call(c, `/portraits/${id}`, { method: "PUT", body: bytes, headers: { "Content-Type": "application/octet-stream" } });
 });
 

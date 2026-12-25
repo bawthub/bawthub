@@ -436,7 +436,7 @@ export function resetResponseAudioForTests(): void {
 // captured samples through the replay element instead, growing it as more
 // speech arrives. The same one-output-owner rules then apply as for replay.
 
-export const LIVE_CAPTURE_MAX_SEC = 600; // matches the server replay limit
+const LIVE_CAPTURE_MAX_SEC = 600; // matches the server replay limit
 const LIVE_REBUILD_MIN_SEC = 0.5;
 
 /** The reply currently arriving live. */

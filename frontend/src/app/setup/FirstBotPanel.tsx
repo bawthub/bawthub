@@ -14,7 +14,8 @@ import type { ModelEndpointRow } from "@/app/tools/api-types";
 import ProviderAccountsPanel from "@/app/providers/ProviderConnections";
 import { isInferenceAccount } from "@/app/providers/useProviders";
 
-import { TENANT_AGENT_BACKEND, selectAddedEndpoint, slugify } from "./api";
+import { TENANT_AGENT_BACKEND, selectAddedEndpoint } from "./api";
+import { NEW_BOT_SLUG_MAX, botSlugFromName } from "@/lib/botSlug";
 import { BotIdentityFields } from "./BotIdentityFields";
 
 export interface FirstBotDraft {
@@ -55,6 +56,8 @@ interface FirstBotPanelProps {
   connectionIssue: string | null;
   onFixConnection: () => void;
   onRecheck: () => void;
+  /** The server will make this bot the install's coordinator. */
+  becomesCoordinator?: boolean;
 }
 
 const inputClass =
@@ -66,7 +69,7 @@ const inputClass =
  * by route, with the server's eligibility), and the Add model dialog when the
  * model you want isn't in the library yet.
  */
-export function FirstBotPanel({ draft, onChange, connectionIssue, onFixConnection, onRecheck }: FirstBotPanelProps) {
+export function FirstBotPanel({ draft, onChange, connectionIssue, onFixConnection, onRecheck, becomesCoordinator = false }: FirstBotPanelProps) {
   const queryClient = useQueryClient();
   const endpointQuery = useModelEndpoints(TENANT_SCOPE);
   const [addAttempt, setAddAttempt] = useState({ id: 0, open: false });
@@ -113,6 +116,11 @@ export function FirstBotPanel({ draft, onChange, connectionIssue, onFixConnectio
 
   return (
     <div className="space-y-6">
+      {becomesCoordinator && (
+        <p className="text-body leading-6 text-white/75">
+          This bot will be your coordinator: the one you start with, which turns what you ask into tasks.
+        </p>
+      )}
       <section className="space-y-3">
         <h3 className="text-title font-semibold text-white/85">1. Model</h3>
         <p className="text-body leading-6 text-white/55">
@@ -198,7 +206,7 @@ export function FirstBotPanel({ draft, onChange, connectionIssue, onFixConnectio
               value={draft.name}
               onChange={(event) => {
                 const name = event.target.value;
-                onChange({ ...draft, name, slug: draft.slugTouched ? draft.slug : slugify(name) });
+                onChange({ ...draft, name, slug: draft.slugTouched ? draft.slug : botSlugFromName(name) });
               }}
               placeholder="Assistant"
               className={inputClass}
@@ -207,11 +215,11 @@ export function FirstBotPanel({ draft, onChange, connectionIssue, onFixConnectio
           </label>
           <label className="block space-y-2 text-body font-medium text-white/75">
             <span>
-              Bot ID <span className="text-white/40">(lowercase, used in URLs)</span>
+              Bot ID <span className="text-white/65">(used in links, up to {NEW_BOT_SLUG_MAX} characters)</span>
             </span>
             <input
               value={draft.slug}
-              onChange={(event) => onChange({ ...draft, slug: slugify(event.target.value), slugTouched: true })}
+              onChange={(event) => onChange({ ...draft, slug: event.target.value.toLowerCase().replace(/[^a-z0-9_-]+/g, "-"), slugTouched: true })}
               placeholder="assistant"
               className={inputClass}
               autoComplete="off"
@@ -220,7 +228,7 @@ export function FirstBotPanel({ draft, onChange, connectionIssue, onFixConnectio
         </div>
         <label className="block space-y-2 text-body font-medium text-white/75">
           <span>
-            Description <span className="text-white/40">(optional)</span>
+            Description <span className="text-white/65">(optional)</span>
           </span>
           <input
             value={draft.description}

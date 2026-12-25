@@ -2,6 +2,7 @@
 
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
+import { DEVICE_STORE_KEYS } from "@/lib/prefKeys";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -59,7 +60,7 @@ export const useAppStore = create<AppStore>()(
       setBotBarHidden: (hidden) => set({ botBarHidden: hidden }),
     }),
     {
-      name: "bawthub-app-settings",
+      name: DEVICE_STORE_KEYS.appSettings,
       // v1 (TASK-1337): selectedUser is no longer persisted here. Its one
       // validated source is src/lib/selectedUser.ts; this field is a mirror
       // that UserGate fills before the app mounts. Drop any v0 copy so a

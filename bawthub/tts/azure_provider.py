@@ -19,7 +19,7 @@ Word timings come from the `synthesis_word_boundary` event. Because there's
 exactly one synthesis call per session, audio_offset values are absolute to
 the start of the session's audio (no cumulative bookkeeping needed).
 
-Real-time pacing is still done via a heap-keyed RealtimeQueue so the
+Real-time pacing is still done via a ``PacedOutput`` so the
 consumer pipeline sees audio + word events at playback pace — the streaming
 SDK can deliver a burst of audio faster than 1× real time, and we don't
 want word_boundary subtitles flooding ahead of the audio they describe.
@@ -36,9 +36,9 @@ framework falls back to whatever other provider is healthy.
 from __future__ import annotations
 
 import asyncio
-import heapq
 import logging
 import os
+import re
 import time
 from dataclasses import dataclass
 from typing import Any, AsyncIterator, Callable
@@ -49,25 +49,24 @@ from bawthub.connections import (
     Connection,
     ConnectionSource,
     ConnectionUnavailable,
-    boot_credentials,
     note_legacy_env,
     optional_field,
+    read_credentials,
     refresh_credentials,
     require_field,
     resolve,
 )
-from bawthub.constants import FRAME_TIME_SEC, SAMPLE_RATE
+from bawthub.constants import SAMPLE_RATE
 from bawthub.timer import Stopwatch
 from bawthub.tts.base_provider import (
     BaseTTSProvider,
     ProviderStatus,
     TTSAudioChunk,
     TTSMessage,
-    TTSProviderError,
     TTSWordTiming,
     VoiceInfo,
 )
-from bawthub.tts.realtime_queue import RealtimeQueue
+from bawthub.tts.realtime_queue import DEFAULT_LEAD_S, PacedOutput
 
 # TASK-176: per-voice + global SSML knobs (style, rate, pitch, etc.). The
 # provider falls back to the streaming text fast-path when no overrides are
@@ -130,14 +129,6 @@ _DEFAULT_VOICE_CATALOG: list[VoiceInfo] = [
 ]
 
 DEFAULT_AZURE_VOICE = "en-US-Ava:DragonHDLatestNeural"
-
-# Real-time pacing buffer (matches MoshiTTSProvider's AUDIO_BUFFER_SEC). Audio
-# chunks are released this far ahead of "now" so WebRTC has a small jitter
-# margin while still tracking real time. Without this, Azure dumps an entire
-# sentence's worth of PCM at once and the consumer plays it back-to-back —
-# which sounds like fast-forwarding because word_boundary events flood the
-# transcript before the audio reaches the listener.
-_AUDIO_BUFFER_SEC = FRAME_TIME_SEC * 4
 
 # Voice catalog is fully data-driven (TASK-174 followup): the registry
 # exposes the complete Azure /voices/list result and the admin layer chooses
@@ -213,6 +204,10 @@ _SSML_NS = "http://www.w3.org/2001/10/synthesis"
 _MSTTS_NS = "https://www.w3.org/2001/mstts"
 
 
+# The space after a sentence, in already escaped text (closing quotes included).
+_SENTENCE_GAP = re.compile(r"([.!?…](?:&quot;|&apos;|[)\]”’])*)\s+(?=\S)")
+
+
 def _xml_escape(text: str) -> str:
     """XML-escape user content for safe interpolation into SSML."""
     return (
@@ -250,7 +245,7 @@ def _has_global_override(settings: "AzureSettings | None") -> bool:
         or settings.silence_tailing_ms
         or settings.silence_sentence_boundary_ms
         or settings.break_strength
-        or settings.effect
+        or (settings.effect and settings.effect != "none")
     )
 
 
@@ -269,6 +264,10 @@ def _build_ssml(
     possible parse surface and no surprises from empty attributes.
     """
     body = _xml_escape(text)
+    if settings is not None and settings.break_strength:
+        # A pause of this strength between sentences.
+        tag = f'<break strength="{_xml_escape(settings.break_strength)}"/>'
+        body = _SENTENCE_GAP.sub(lambda gap: f"{gap[1]}{tag} ", body)
 
     # <prosody> wrapper if any global prosody knob is set.
     prosody_attrs: list[str] = []
@@ -353,6 +352,7 @@ class AzureTTSProvider(BaseTTSProvider):
         # paced=False drains the heap as fast as audio arrives (buffered
         # render/utterance consumers); True releases at wall-clock pace.
         paced: bool = True,
+        lead_s: float = DEFAULT_LEAD_S,
         # TASK-176: per-voice + global overrides for SSML synthesis. When
         # both are None / empty the provider takes the streaming text fast
         # path. When either has any non-default field the session switches
@@ -403,28 +403,18 @@ class AzureTTSProvider(BaseTTSProvider):
         self._speak_drain_task: asyncio.Task[None] | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
 
-        # Real-time pacing queue. SDK callbacks (background threads) bounce
-        # through `_enqueue_paced` on the event loop and land in this heap
-        # keyed by audio time. `__aiter__` drains it at real-time pace so
-        # the consumer never outruns playback. Audio chunks release
-        # `_AUDIO_BUFFER_SEC` ahead of "now" for jitter margin; word
+        # Real-time pacing. SDK callbacks (background threads) bounce
+        # through `put` on the event loop, keyed by audio time, and come out
+        # at real-time pace so the consumer never outruns playback. Audio chunks release
+        # `lead_s` ahead of "now" for jitter margin; word
         # boundaries release with their audio.
         self._get_time = get_time
         self.paced = paced
-        self._paced_queue: RealtimeQueue[TTSMessage] = RealtimeQueue(get_time=get_time)
-        # Edge-triggered wake-up for __aiter__: cleared before each wait,
-        # set on each enqueue / EOS. Avoids the stale-wake bug a Queue would
-        # introduce.
-        self._notify: asyncio.Event = asyncio.Event()
-        self._eos_signaled: bool = False
-        # Set when synthesis fails; __aiter__ raises it after draining so
-        # an engine failure never ends the stream as silent success.
-        self._error: str | None = None
+        self._output = PacedOutput(paced=paced, get_time=get_time, lead_s=lead_s)
 
         # Telemetry counters mirroring MoshiTTSProvider so the handler's
         # debug dashboard works without provider-specific branches.
         self.received_samples = 0
-        self.received_samples_yielded = 0
         self.time_since_first_text_sent = Stopwatch(autostart=False)
         self.waiting_first_audio = True
         # Thread-safe wall-clock anchor for first-text-sent. Stopwatch's
@@ -613,16 +603,15 @@ class AzureTTSProvider(BaseTTSProvider):
     @classmethod
     def from_settings(
         cls, client: ConnectionSource | None = None
-    ) -> "AzureTTSProvider | None":
-        """Build the registry template, or return None when Azure Speech is
-        not configured anywhere.
+    ) -> "AzureTTSProvider":
+        """Build the registry template, connected or not.
 
         Credentials come from llm-bawt's ``integration/azure-speech``
         connection (TASK-1476): ``secret.key`` plus ``meta.region`` and/or
         ``meta.endpoint``. ``AZURE_SPEECH_KEY`` with ``AZURE_SPEECH_REGION``
         or ``AZURE_SPEECH_ENDPOINT`` is a deprecated fallback used only when
-        llm-bawt has no such connection. A connection that exists but cannot
-        be read registers the provider unavailable; the health probe retries.
+        llm-bawt has no such connection. Without usable credentials the
+        provider reads unavailable; the health probe looks for them again.
 
         SDK availability is *not* checked here — that's a runtime concern
         surfaced via `is_available`/`_probe_availability`. The registry calls
@@ -661,11 +650,8 @@ class AzureTTSProvider(BaseTTSProvider):
                 from_env=legacy_env,
             )
 
-        configured, creds = boot_credentials(credentials)
-        if not configured:
-            return None
         provider = cls(credentials=credentials)
-        provider._apply_credentials(creds)
+        provider._apply_credentials(read_credentials(credentials))
         return provider
 
     def _apply_credentials(self, creds: "AzureCredentials | None") -> None:
@@ -757,6 +743,7 @@ class AzureTTSProvider(BaseTTSProvider):
         voice_config: "AzureVoiceConfig | None" = None,
         provider_settings: "AzureSettings | None" = None,
         paced: bool = True,
+        lead_s: float = DEFAULT_LEAD_S,
         speech_rate: float | None = None,
         **_unused: Any,
     ) -> "AzureTTSProvider":
@@ -768,6 +755,7 @@ class AzureTTSProvider(BaseTTSProvider):
             voice_catalog=self._voice_catalog,
             get_time=get_time,
             paced=paced,
+            lead_s=lead_s,
             voice_config=voice_config,
             provider_settings=provider_settings,
             speech_rate=speech_rate,
@@ -945,7 +933,7 @@ class AzureTTSProvider(BaseTTSProvider):
         Shared by both streaming and SSML modes — they only differ in WHO
         kicks off the synth call. When the future resolves (either after
         ``input_stream.close()`` for streaming, or naturally for SSML),
-        we set ``_eos_signaled`` so ``__aiter__`` drains and returns.
+        the output is finished, so ``__aiter__`` drains and returns.
         """
         try:
             result = await asyncio.to_thread(speak_future.get)
@@ -962,13 +950,20 @@ class AzureTTSProvider(BaseTTSProvider):
             logger.exception("Azure synth task failed")
             self._fail("Azure speech synthesis failed.")
         finally:
-            self._eos_signaled = True
-            self._notify.set()
+            self._output.finish()
 
     async def _disconnect(self) -> None:
         if self._closed:
             return
         self._closed = True
+        if not self._output.finished and self._synthesizer is not None:
+            # Interrupted: stop the engine rather than let it speak, and bill,
+            # the rest into nothing.
+            try:
+                self._synthesizer.stop_speaking_async()
+            except Exception:
+                logger.debug("Azure stop_speaking raised", exc_info=True)
+            self._output.finish()
         # Streaming mode: close the input_stream if it's still open. SSML
         # mode has no input_stream — the speak_ssml_async future drives
         # itself to completion once the SSML payload has been spoken.
@@ -980,11 +975,8 @@ class AzureTTSProvider(BaseTTSProvider):
                     "Azure input_stream.close() raised on shutdown", exc_info=True
                 )
         if self._speak_drain_task is not None:
-            try:
-                async with asyncio.timeout(5.0):
-                    await self._speak_drain_task
-            except (TimeoutError, asyncio.CancelledError):
-                self._speak_drain_task.cancel()
+            # Its thread ends by itself once the SDK reports the stop.
+            self._speak_drain_task.cancel()
         self._speak_drain_task = None
         # Drop SDK refs and let GC tear down handles. SpeechSynthesizer has
         # no public close. Closing the Connection explicitly is polite even
@@ -1026,7 +1018,6 @@ class AzureTTSProvider(BaseTTSProvider):
         except Exception:
             logger.exception("Azure input_stream.write failed")
             self._fail("Azure speech input failed.")
-            self._signal_eos()
 
     async def send_eos(self) -> None:
         if self._closed:
@@ -1042,8 +1033,7 @@ class AzureTTSProvider(BaseTTSProvider):
             if not full_text:
                 # Nothing to synthesize — just signal EOS so __aiter__
                 # exits cleanly.
-                self._eos_signaled = True
-                self._notify.set()
+                self._output.finish()
                 return
             ssml = _build_ssml(
                 full_text,
@@ -1057,8 +1047,6 @@ class AzureTTSProvider(BaseTTSProvider):
             except Exception:
                 logger.exception("Azure speak_ssml_async failed")
                 self._fail("Azure speech synthesis failed to start.")
-                self._eos_signaled = True
-                self._notify.set()
                 return
             self._speak_drain_task = asyncio.create_task(
                 self._drain_speak(speak_future), name="azure-tts-speak-ssml-drain"
@@ -1075,7 +1063,6 @@ class AzureTTSProvider(BaseTTSProvider):
         except Exception:
             logger.exception("Azure input_stream.close failed")
             self._fail("Azure speech input failed.")
-            self._signal_eos()
 
     # ------------------------------------------------------------------
     # Azure SDK event handlers (run on SDK background threads)
@@ -1097,10 +1084,10 @@ class AzureTTSProvider(BaseTTSProvider):
         if n == 0:
             return
 
-        # Audio-time release point: cumulative samples-so-far / SR - jitter
-        # buffer. Streaming SDK delivers chunks faster than 1× when the GPU
-        # has headroom, so the heap drainer paces them back to playback rate.
-        release_time_s = self.received_samples / SAMPLE_RATE - _AUDIO_BUFFER_SEC
+        # Its place in the reply's audio. The streaming SDK delivers chunks
+        # faster than 1× when the GPU has headroom, so the heap drainer paces
+        # them back to playback rate.
+        audio_time_s = self.received_samples / SAMPLE_RATE
 
         self.received_samples += n
         if self.waiting_first_audio and self._first_text_sent_monotonic is not None:
@@ -1111,7 +1098,7 @@ class AzureTTSProvider(BaseTTSProvider):
         chunk = TTSAudioChunk(pcm=arr.tolist(), sample_rate=SAMPLE_RATE)
         loop = self._loop
         if loop is not None:
-            loop.call_soon_threadsafe(self._enqueue_paced, chunk, release_time_s)
+            loop.call_soon_threadsafe(self._output.put, chunk, audio_time_s)
 
     def _on_synthesis_completed(self, evt: Any) -> None:
         """SDK callback fired after the final audio chunk has been emitted.
@@ -1125,7 +1112,7 @@ class AzureTTSProvider(BaseTTSProvider):
         loop = self._loop
         if loop is None:
             return
-        loop.call_soon_threadsafe(self._signal_eos)
+        loop.call_soon_threadsafe(self._output.finish)
 
     def _on_synthesis_canceled(self, evt: Any) -> None:
         """SDK callback fired on synthesis cancellation (e.g. auth failure).
@@ -1147,23 +1134,11 @@ class AzureTTSProvider(BaseTTSProvider):
         loop = self._loop
         if loop is None:
             return
-        loop.call_soon_threadsafe(self._fail_and_signal_eos)
+        loop.call_soon_threadsafe(self._fail, "Azure speech synthesis was canceled.")
 
     def _fail(self, message: str) -> None:
         # A teardown-initiated cancel (our own _disconnect) is not a failure.
-        if self._error is None and not self._closed:
-            self._error = message
-
-    def _fail_and_signal_eos(self) -> None:
-        self._fail("Azure speech synthesis was canceled.")
-        self._signal_eos()
-
-    def _signal_eos(self) -> None:
-        """Edge-triggered EOS — runs on the event-loop thread."""
-        if self._eos_signaled:
-            return
-        self._eos_signaled = True
-        self._notify.set()
+        self._output.finish(None if self._closed else message)
 
     def _on_word_boundary(self, evt: Any) -> None:
         # `evt.audio_offset` is in 100-ns ticks. With the streaming API
@@ -1184,86 +1159,15 @@ class AzureTTSProvider(BaseTTSProvider):
             # Release each word with its own audio, equally far ahead of real
             # time, so a network stall can't part them (TASK-3870); the page
             # shows it when that audio plays.
-            loop.call_soon_threadsafe(
-                self._enqueue_paced, timing, start_s - _AUDIO_BUFFER_SEC
-            )
-
-    def _enqueue_paced(self, item: TTSMessage, release_time_s: float) -> None:
-        """Push an item into the heap and wake `__aiter__`.
-
-        Runs on the event-loop thread (via `call_soon_threadsafe`). The
-        first call kicks the paced queue's clock so subsequent items are
-        gated relative to wall-clock start, not relative to the moment the
-        SDK happened to deliver them.
-        """
-        self._paced_queue.start_if_not_started()
-        self._paced_queue.put(item, release_time_s)
-        self._notify.set()
+            loop.call_soon_threadsafe(self._output.put, timing, start_s)
 
     # ------------------------------------------------------------------
     # Output
     # ------------------------------------------------------------------
 
-    def _drain_due(self) -> list[TTSMessage]:
-        """Pop items due for release: past-due ones when paced, all when not."""
-        if self.paced:
-            return [msg for _, msg in self._paced_queue.get_nowait()]
-        queue = self._paced_queue.queue
-        return [heapq.heappop(queue).item for _ in range(len(queue))]
-
-    async def __aiter__(self) -> AsyncIterator[TTSMessage]:
-        """Yield audio + word_boundary events at real-time pace.
-
-        SDK background threads dump events into `_paced_queue` (a heap keyed
-        by audio time) as fast as Azure delivers them — a single sentence's
-        worth of PCM can arrive in tens of milliseconds. This loop releases
-        them gated by wall-clock so the consumer (handler → fastrtc →
-        browser) plays audio at real time and the chat transcript stays in
-        sync.
-
-        Strategy:
-          1. Drain everything past-due via `get_nowait`.
-          2. If EOS has been signalled and the heap is empty, return.
-          3. Otherwise wait on `_notify` with a timeout equal to the
-             time-until-next-due. Either path (new arrival / due time
-             reached) loops back to step 1.
-
-        Why an Event instead of a sentinel queue: stale wake sentinels from
-        already-yielded items could pile up in a Queue and cause `__aiter__`
-        to loop hot, never sleeping. An Event is edge-triggered: clearing it
-        before each wait, then setting it on each enqueue, gives us exactly
-        one wake per "something changed" without leftover wakes.
-        """
-        while True:
-            # 1. Drain past-due items in heap order.
-            for msg in self._drain_due():
-                if isinstance(msg, TTSAudioChunk):
-                    self.received_samples_yielded += len(msg.pcm)
-                yield msg
-
-            # 2. Termination condition.
-            if self._eos_signaled and self._paced_queue.empty():
-                if self._error is not None:
-                    raise TTSProviderError(self._error)
-                return
-
-            # 3. Wait for the next event — either a fresh arrival from the
-            #    SDK callbacks (sets `_notify`) or wall-clock catching up to
-            #    the next due item.
-            self._notify.clear()
-            if not self._paced_queue.empty():
-                start = self._paced_queue.start_time
-                assert start is not None  # set by start_if_not_started
-                next_release = self._paced_queue.queue[0].time
-                now = self._paced_queue.get_time() - start
-                wait_s = max(0.0, next_release - now)
-                try:
-                    await asyncio.wait_for(self._notify.wait(), timeout=wait_s)
-                except asyncio.TimeoutError:
-                    pass
-            else:
-                # Heap empty, no EOS — block until something arrives.
-                await self._notify.wait()
+    def __aiter__(self) -> AsyncIterator[TTSMessage]:
+        """Audio and word timings at playback pace, then any engine failure."""
+        return aiter(self._output)
 
 
 __all__ = [

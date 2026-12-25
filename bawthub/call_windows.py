@@ -19,6 +19,9 @@ start one before it is back. One cut off before that socket opened gives up its
 start by itself (``CUT_OFF_MS`` in callWindowLink.ts) before ``START_S`` ends
 the hold here.
 
+The same connection gives the windows turns to read replies aloud, one at a
+time per computer (speech_turns.py).
+
 Process-local, like the call registry it sits beside (voice_sessions.py).
 """
 
@@ -34,6 +37,7 @@ from typing import Any
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect, status
 
 from bawthub.page_place import Place, place_of
+from bawthub.speech_turns import SpeechTurns
 from bawthub.voice_sessions import voice_sessions
 
 logger = logging.getLogger(__name__)
@@ -115,6 +119,7 @@ class CallWindows:
     def __init__(self) -> None:
         self.pages: list[Page] = []
         self.calls: list[Call] = []
+        self.speech = SpeechTurns()
 
     # -- who is where ------------------------------------------------------
 
@@ -165,6 +170,7 @@ class CallWindows:
             old.close()  # its connection died without a word
             self.leave(old)
         self.pages.append(page)
+        self.speech.back(page)
         self._welcome_back(page)
         call = self._call_for(page)
         if not page.avatar:
@@ -180,6 +186,7 @@ class CallWindows:
         if page not in self.pages:
             return
         self.pages.remove(page)
+        self.speech.left(page)
         for call in tuple(self.calls):
             if call.holder is page:
                 if page.avatar:
@@ -338,6 +345,14 @@ class CallWindows:
             if not page.avatar and not page.automated:
                 self.follow(page.user_id, str(msg.get("bot_id") or ""))
             return
+        if kind == "speak":
+            reply = str(msg.get("reply") or "")
+            if reply:
+                self.speech.ask(page, reply, msg.get("read_aloud") is True)
+            return
+        if kind == "spoken":
+            self.speech.done(page)
+            return
         call = self._call_for(page)
         if kind == "start":
             self._start(page, msg, call)
@@ -422,8 +437,12 @@ class CallWindows:
                 self._end(call)
 
     def drop_silent(self, page: Page, now: float) -> bool:
-        """Cut off an avatar that stopped answering. True when it was."""
+        """Cut off an avatar that stopped answering. True when it was. A browser
+        only loses its turn to speak: its call may still be live."""
         if now - page.heard_at < SILENCE_S:
+            return False
+        self.speech.done(page)
+        if not page.avatar:
             return False
         logger.info("call windows: avatar %s stopped answering", page.label)
         page.close()
@@ -482,11 +501,12 @@ async def call_windows_route(websocket: WebSocket) -> None:
         while True:
             page.send({"type": "ping"})
             await asyncio.sleep(PING_S)
-            if page.avatar and call_windows.drop_silent(page, loop.time()):
+            if call_windows.drop_silent(page, loop.time()):
                 await asyncio.Event().wait()  # the writer closes the socket
 
     work = [asyncio.create_task(run()) for run in (_write, _read, _watch)]
     call_windows.join(page)
+    page.send({"type": "speech"})  # it can ask for turns to speak now
     try:
         await asyncio.wait(work, return_when=asyncio.FIRST_COMPLETED)
     finally:

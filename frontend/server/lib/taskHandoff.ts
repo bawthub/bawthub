@@ -13,22 +13,25 @@
  *   task.handoff_pending  assigned, not yet delivered
  *   task.handoff_held     assigned with hold: parked on purpose
  *   task.handoff_claimed  the assignee picked it up itself first
- *   task.handed_off       delivered (meta.triggerMessageId keys the delivery)
+ *   task.handed_off       sent (meta.triggerMessageId keys the delivery, and is the card's dispatch claim)
  * Only a card whose latest marker is pending is a candidate, so a card queued
  * before this existed, or held, never starts on its own. A per-bot advisory
  * lock and the handed_off row written before the delivery make it exactly once.
+ * The delivery's receipt is the one every dispatch keeps (taskDispatchDelivery.ts):
+ * refused or never started, the card goes back to QUEUED with the reason. A
+ * send that provably never arrived is pending again and goes out once more.
  */
 
 import { randomUUID } from "node:crypto";
 import type { TaskPriority } from "@prisma/client";
+import { priorityOrder } from "@/lib/taskStatuses";
 import type { Actor } from "./agentActivity";
 import { prisma } from "./prisma";
 import { resolveLlmUrl } from "./llmUrl";
-import { submitTaskDispatchDelivery } from "./taskDispatchDelivery";
-import { TaskUpdateHandler, type TaskWriteContext } from "./taskWrites/handler";
+import { recordQueuedTaskDispatch, recordRefusedDispatch, submitTaskDispatchDelivery, SYSTEM_AUTHOR } from "./taskDispatchDelivery";
+import { onTaskMoved, TaskUpdateHandler, type TaskStanding, type TaskWriteContext } from "./taskWrites/handler";
 import { OWNER_ROW } from "./auth/bootstrap";
 import { userDirectory, UserDirectoryUnavailable, type UserDirectory } from "./identity/userDirectory";
-import type { SignInStatus } from "./identity/requestUser";
 
 export const HANDOFF_ACTOR: Actor = { actorType: "system", actorId: "task-handoff" };
 
@@ -38,25 +41,12 @@ type AuthorDeps = {
 };
 
 /**
- * The person a handoff delivery is authored as (llm-bawt deliveries need one).
- * The request's user when there is one. A bot or job writing through the task
- * API is a service caller and carries no user, so its assignments are authored
- * as the installation's owner, else the only user of a single-user install.
- * Never guessed between several users.
+ * Whose conversation a handoff runs in when no person assigned the card (a bot
+ * or job writing through the task API carries no user): the installation's
+ * owner, else the only user of a single-user install. Never guessed between
+ * several users.
  */
-/**
- * Whether a userless assignment may fall back to the owner. A verified service
- * caller always may. With sign-in off or in enroll, a bearer-only request (a
- * bot's task tool without an explicit bot_id) sets no service caller, but
- * those modes keep single-operator trust (see requestUserIsAdmin), so it may too.
- */
-export function ownerMayAuthor(hasServiceCaller: boolean, signIn: SignInStatus): boolean {
-  return hasServiceCaller || signIn === "off" || signIn === "enroll";
-}
-
-export async function handoffAuthor(requestUserId: string | null, fromService: boolean, deps: AuthorDeps = {}): Promise<string | null> {
-  if (requestUserId) return requestUserId;
-  if (!fromService) return null;
+export async function handoffAuthor(deps: AuthorDeps = {}): Promise<string | null> {
   const db = deps.db ?? prisma;
   const owner = await db.authBootstrap.findUnique({ where: { id: OWNER_ROW }, select: { state: true, entityId: true } }).catch(() => null);
   if (owner?.state === "done" && owner.entityId) return owner.entityId;
@@ -76,10 +66,9 @@ type Marker = typeof MARKERS[number];
 const HANDOFF_STATUSES = new Set(["QUEUED", "IN_PROGRESS"]);
 /** A bot holding one of these is busy; WAITING, REVIEW and BLOCKED don't count. */
 const ACTIVE_STATUSES = new Set(["IN_PROGRESS", "PLANNING"]);
-const PRIORITY_ORDER: Record<TaskPriority, number> = { URGENT: 0, HIGH: 1, MEDIUM: 2, LOW: 3, NONE: 4 };
 /** Which waiting card a freed bot gets first: highest priority, then longest waiting. */
 export function byHandoffOrder(a: { priority: TaskPriority; updatedAt: Date }, b: { priority: TaskPriority; updatedAt: Date }): number {
-  return PRIORITY_ORDER[a.priority] - PRIORITY_ORDER[b.priority] || a.updatedAt.getTime() - b.updatedAt.getTime();
+  return priorityOrder(a.priority) - priorityOrder(b.priority) || a.updatedAt.getTime() - b.updatedAt.getTime();
 }
 
 export type HandoffResult =
@@ -113,18 +102,24 @@ function returnsToOwner(change: AssignmentChange): boolean {
  * Returns the bot to pump after commit, or null when this write hands nothing over.
  */
 export async function markAssignment(
-  ctx: TaskWriteContext, change: AssignmentChange, hold: boolean,
+  ctx: TaskWriteContext, change: AssignmentChange, hold: boolean, userId: string | null = null,
 ): Promise<{ botId: string; held: boolean } | null> {
   const { toBotId } = change;
-  if (!toBotId || (toBotId === change.fromBotId && !returnsToOwner(change))) return null;
+  if (!toBotId) return null;
+  if (toBotId === change.fromBotId && !returnsToOwner(change)) {
+    // TASK-3969: the same owner, but this caller messages it itself. A handoff
+    // still waiting for the bot to be free would arrive as a second message.
+    if (!hold || await latestMarker(ctx.tx, change.taskId, toBotId) !== "task.handoff_pending") return null;
+  }
   // The bot assigning itself is already holding the card.
   if (ctx.actor.actorType === "bot" && ctx.actor.actorId === toBotId) return null;
   if (!HANDOFF_STATUSES.has(change.status)) return null;
   await ctx.record({
     type: hold ? "task.handoff_held" : "task.handoff_pending",
     taskId: change.taskId, projectId: change.projectId,
-    // TASK-3136: who assigned it, so a later pump still authors it as them.
-    meta: { botId: toBotId, assignedBy: { actorType: ctx.actor.actorType, actorId: ctx.actor.actorId } },
+    // TASK-3136: who assigned it, so a later pump still authors it as them,
+    // in the conversation of the person whose request it was.
+    meta: { botId: toBotId, assignedBy: { actorType: ctx.actor.actorType, actorId: ctx.actor.actorId }, ...(userId ? { userId } : {}) },
   });
   return { botId: toBotId, held: hold };
 }
@@ -132,9 +127,13 @@ export async function markAssignment(
 /** Inside the assignee's own write: a pending handoff it picked up itself needs no delivery. */
 export async function markClaimedByAssignee(ctx: TaskWriteContext, taskId: string, ownerBotId: string | null): Promise<void> {
   if (!ownerBotId || ctx.actor.actorType !== "bot" || ctx.actor.actorId !== ownerBotId) return;
-  const latest = await latestMarker(ctx.tx, taskId, ownerBotId);
-  if (latest !== "task.handoff_pending") return;
-  await ctx.record({ type: "task.handoff_claimed", taskId, meta: { botId: ownerBotId } });
+  await settlePendingHandoff(ctx, taskId, ownerBotId);
+}
+
+/** The bot has this card by another way (it started it, or a dispatch did): its waiting handoff must not follow. */
+export async function settlePendingHandoff(ctx: TaskWriteContext, taskId: string, botId: string): Promise<void> {
+  if (await latestMarker(ctx.tx, taskId, botId) !== "task.handoff_pending") return;
+  await ctx.record({ type: "task.handoff_claimed", taskId, meta: { botId } });
 }
 
 type Db = Pick<typeof prisma, "agentActivity">;
@@ -160,27 +159,27 @@ export function markerAssigner(meta: unknown): Actor | null {
 
 interface Chosen {
   id: string; shortId: string; title: string; projectId: string | null; status: string; triggerMessageId: string;
-  assigner: Actor | null;
+  assigner: Actor | null; userId: string | null;
 }
 
 type Decision = { kind: "deliver"; task: Chosen } | { kind: "busy"; behind: string } | { kind: "none" };
 
 /** Pick and claim this bot's next handoff under the bot's advisory lock. */
-async function claimNext(botId: string, focusTaskId?: string): Promise<Decision> {
+async function claimNext(botId: string, ownerId: string | null, focusTaskId?: string): Promise<Decision> {
   return TaskUpdateHandler.run(HANDOFF_ACTOR, async (ctx) => {
     await ctx.tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`task-handoff:${botId}`}))`;
     const cards = await ctx.tx.agentTask.findMany({
       where: { agentBotId: botId, status: { in: ["QUEUED", "IN_PROGRESS", "PLANNING"] } },
-      select: { id: true, shortId: true, title: true, projectId: true, status: true, priority: true, updatedAt: true },
+      select: { id: true, shortId: true, title: true, projectId: true, status: true, priority: true, updatedAt: true, dispatchClaimId: true },
     });
     const pending: typeof cards = [];
     const busy: typeof cards = [];
-    const assigners = new Map<string, Actor | null>();
+    const markers = new Map<string, unknown>();
     for (const card of cards) {
       const marker = await latestMarkerRow(ctx.tx, card.id, botId);
       if (marker?.type === "task.handoff_pending") {
         pending.push(card);
-        assigners.set(card.id, markerAssigner(marker.meta));
+        markers.set(card.id, marker.meta);
       } else if (ACTIVE_STATUSES.has(card.status)) busy.push(card);
     }
     if (pending.length === 0) return { kind: "none" } as const;
@@ -192,21 +191,23 @@ async function claimNext(botId: string, focusTaskId?: string): Promise<Decision>
         return focus ? { kind: "busy", behind: busy[0].shortId } as const : { kind: "none" } as const;
       }
       next = [...pending].sort(byHandoffOrder)[0];
-      const started = await ctx.writeStatus({
-        taskId: next.id, data: { status: "IN_PROGRESS" }, guard: { status: "QUEUED", agentBotId: botId },
-      });
-      if (!started) return { kind: "none" } as const;
-      await ctx.record({
-        type: "task.status_changed", taskId: next.id, projectId: next.projectId,
-        meta: { from: "QUEUED", to: "IN_PROGRESS", reason: "handoff" },
-      });
     }
     const triggerMessageId = randomUUID();
+    const started = await ctx.writeStatus({
+      taskId: next.id, data: { status: "IN_PROGRESS", dispatchClaimId: triggerMessageId },
+      guard: { status: next.status, agentBotId: botId, dispatchClaimId: next.dispatchClaimId },
+      reason: "handoff",
+    });
+    if (!started) return { kind: "none" } as const;
+    const meta = markers.get(next.id);
+    const assigner = markerAssigner(meta);
+    const marked = (meta as { userId?: unknown } | null)?.userId;
+    const userId = typeof marked === "string" ? marked : ownerId;
     await ctx.record({
       type: "task.handed_off", taskId: next.id, projectId: next.projectId,
-      meta: { botId, triggerMessageId },
+      meta: { botId, triggerMessageId, authorBotId: handoffSender(assigner).authorBotId ?? SYSTEM_AUTHOR, ...(userId ? { userId } : {}) },
     });
-    return { kind: "deliver", task: { ...next, triggerMessageId, assigner: assigners.get(next.id) ?? null } } as const;
+    return { kind: "deliver", task: { ...next, triggerMessageId, assigner, userId } } as const;
   });
 }
 
@@ -219,13 +220,12 @@ export function handoffMessage(task: { shortId: string; title: string }, assigne
 }
 
 export interface PumpOptions {
-  /** The human the delivery is authored as (llm-bawt deliveries need one). */
-  userId: string | null;
-  assignedBy: string;
   /** The card this write assigned, so its result is reported even while it waits. */
   focusTaskId?: string;
   llmUrl?: string;
   fetchImpl?: typeof fetch;
+  /** Stands in for the installation owner in tests. */
+  ownerId?: string;
 }
 
 /**
@@ -233,35 +233,34 @@ export interface PumpOptions {
  * of an assignment or of a write that took a card out of IN_PROGRESS.
  * Returns the focus card's result (or the delivered card's when no focus).
  */
-export async function pumpHandoffs(botId: string, options: PumpOptions): Promise<HandoffResult | null> {
-  const decision = await claimNext(botId, options.focusTaskId);
+export async function pumpHandoffs(botId: string, options: PumpOptions = {}): Promise<HandoffResult | null> {
+  const decision = await claimNext(botId, options.ownerId ?? await handoffAuthor(), options.focusTaskId);
   if (decision.kind === "none") return null;
   if (decision.kind === "busy") return { state: "queued_behind", botId, behind: decision.behind };
   const { task } = decision;
-  const fail = async (reason: string): Promise<HandoffResult> => {
-    await TaskUpdateHandler.run(HANDOFF_ACTOR, (ctx) => ctx.record({
-      type: "task.handoff_failed", taskId: task.id, projectId: task.projectId,
-      meta: { botId, triggerMessageId: task.triggerMessageId, reason },
+  const { userId, triggerMessageId } = task;
+  // TASK-3136: authored by whoever assigned this card (recorded on its marker),
+  // not by the write that happened to free the bot.
+  const by = handoffSender(task.assigner);
+  const refused = async (reason: string): Promise<HandoffResult> => {
+    await TaskUpdateHandler.run(HANDOFF_ACTOR, (ctx) => recordRefusedDispatch(ctx, task.id, {
+      botId, userId: userId ?? "", triggerMessageId, authorBotId: by.authorBotId ?? SYSTEM_AUTHOR,
+      origin: "handoff", claimId: triggerMessageId, reason,
     }));
     return { state: "failed", botId, reason };
   };
-  if (!options.userId) return fail("No user to author the handoff delivery");
-  // TASK-3136: authored by whoever assigned this card (recorded on its marker),
-  // not by the write that happened to free the bot. Legacy markers keep the caller's label.
-  const by = handoffSender(task.assigner);
+  if (!userId) return refused("No user to author the handoff delivery");
   const submission = await submitTaskDispatchDelivery(options.llmUrl ?? await resolveLlmUrl(), {
-    botId, userId: options.userId, triggerMessageId: task.triggerMessageId,
-    message: handoffMessage(task, task.assigner ? assignedByLabel(task.assigner) : options.assignedBy), origin: "handoff",
+    botId, userId, triggerMessageId,
+    message: handoffMessage(task, task.assigner ? assignedByLabel(task.assigner) : "the task board"), origin: "handoff",
     ...by,
     taskShortId: task.shortId, projectId: task.projectId ?? undefined,
   }, { fetchImpl: options.fetchImpl });
-  if (submission.kind !== "queued") {
-    return fail(submission.kind === "not_durable" ? "The bot takes no durable agent turns" : submission.reason);
-  }
-  await TaskUpdateHandler.run(HANDOFF_ACTOR, (ctx) => ctx.record({
-    type: "task.handoff_delivery", taskId: task.id, projectId: task.projectId,
-    meta: { botId, triggerMessageId: task.triggerMessageId, deliveryId: submission.receipt.deliveryId },
-  }));
+  if (submission.kind === "not_durable") return refused("The bot takes no durable agent turns");
+  if (submission.kind === "rejected") return refused(submission.reason);
+  // It may have been admitted: keep the claim; sweepTaskDispatches (or a read) settles it.
+  if (submission.kind === "uncertain") return { state: "failed", botId, reason: submission.reason };
+  await recordQueuedTaskDispatch(task.id, { ...submission.receipt, claimId: triggerMessageId });
   const result: HandoffResult = { state: "delivered", botId, deliveryId: submission.receipt.deliveryId };
   if (options.focusTaskId && options.focusTaskId !== task.id) {
     // The bot was free for an older pending card first; the focus card waits behind it.
@@ -298,21 +297,21 @@ export function assignedByLabel(actor: Actor): string {
  * The bot whose current work this write ended (its IN_PROGRESS/PLANNING card
  * left that status or moved to another bot), so its next pending card can go.
  */
-export function freedBot(before: { status: string; botId: string | null }, after: { status: string; botId: string | null }): string | null {
+export function freedBot(before: TaskStanding, after: TaskStanding): string | null {
   if (!before.botId || !ACTIVE_STATUSES.has(before.status)) return null;
   if (after.botId === before.botId && ACTIVE_STATUSES.has(after.status)) return null;
   return before.botId;
 }
 
-/** Statuses that end a card: a handoff still waiting for it is stale. */
-const CLOSED_STATUSES = new Set(["COMPLETED", "CANCELLED"]);
+/** Statuses that end a card: a delivery still waiting for it is stale. */
+const CLOSED_STATUSES = new Set(["COMPLETED", "CANCELLED", "DELETED"]);
 
 /**
- * TASK-3257: the bot whose handoff delivery for this card went stale with
+ * TASK-3257: the bot whose waiting delivery for this card went stale with
  * this write (the card closed, or moved to another bot), else null.
  */
 export function staleHandoffBot(
-  before: { status: string; botId: string | null }, after: { status: string; botId: string | null },
+  before: TaskStanding, after: TaskStanding,
 ): string | null {
   if (!before.botId) return null;
   if (after.botId !== before.botId) return before.botId;
@@ -320,22 +319,22 @@ export function staleHandoffBot(
 }
 
 /**
- * Cancel the handoff delivery this card sent [botId] if it hasn't started yet.
- * After a restart a handoff waited behind other work and arrived as a full
- * turn for a card that was already closed. A delivery that already started
- * (409) or is gone (404) is left alone.
+ * Cancel the last delivery this card sent [botId], a handoff or a dispatch, if
+ * it hasn't started yet. After a restart a handoff waited behind other work
+ * and arrived as a full turn for a card that was already closed. A delivery
+ * that already started (409) or is gone (404) is left alone.
  */
-export async function withdrawStaleHandoff(
+export async function withdrawStaleDelivery(
   taskId: string, botId: string,
   options: { llmUrl?: string; fetchImpl?: typeof fetch; db?: Db } = {},
 ): Promise<string | null> {
   const row = await (options.db ?? prisma).agentActivity.findFirst({
-    where: { taskId, type: "task.handoff_delivery", meta: { path: ["botId"], equals: botId } },
+    where: { taskId, type: "task.dispatch_delivery", meta: { path: ["botId"], equals: botId } },
     orderBy: [{ createdAt: "desc" }, { id: "desc" }],
     select: { meta: true },
   });
-  const deliveryId = (row?.meta as { deliveryId?: unknown } | null)?.deliveryId;
-  if (typeof deliveryId !== "string" || !deliveryId) return null;
+  const { deliveryId, status } = (row?.meta ?? {}) as { deliveryId?: unknown; status?: unknown };
+  if (typeof deliveryId !== "string" || !deliveryId || status !== "queued") return null;
   const base = (options.llmUrl ?? await resolveLlmUrl()).replace(/\/+$/, "");
   const res = await (options.fetchImpl ?? fetch)(
     `${base}/v1/inter-bot-deliveries/${encodeURIComponent(deliveryId)}/cancel`,
@@ -344,16 +343,21 @@ export async function withdrawStaleHandoff(
   return res.ok ? deliveryId : null;
 }
 
-/** Fire-and-forget withdrawal; failures are logged. */
-export function withdrawStaleHandoffLater(taskId: string, botId: string): void {
-  void withdrawStaleHandoff(taskId, botId).catch((err) => {
-    console.error("[task-handoff] stale handoff withdrawal failed", { taskId, botId, err });
-  });
-}
-
-/** Fire-and-forget pump for a bot whose active card just ended; failures are logged. */
-export function pumpHandoffsLater(botId: string, options: PumpOptions): void {
-  void pumpHandoffs(botId, options).catch((err) => {
-    console.error("[task-handoff] pump failed", { botId, err });
-  });
-}
+/**
+ * Whoever moved the card and however: withdraw what is still on its way to a
+ * bot that lost it, and hand a freed bot its next pending card.
+ */
+onTaskMoved(({ taskId, before, after }) => {
+  const stale = staleHandoffBot(before, after);
+  if (stale) {
+    void withdrawStaleDelivery(taskId, stale).catch((err) => {
+      console.error("[task-handoff] stale delivery withdrawal failed", { taskId, botId: stale, err });
+    });
+  }
+  const freed = freedBot(before, after);
+  if (freed) {
+    void pumpHandoffs(freed).catch((err) => {
+      console.error("[task-handoff] pump failed", { botId: freed, err });
+    });
+  }
+});

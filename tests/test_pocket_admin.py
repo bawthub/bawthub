@@ -9,6 +9,7 @@ from fastapi import FastAPI
 
 from bawthub.tts import pocket_admin
 from bawthub.tts.settings.admin_routes import router
+from bawthub.tts.settings.models import TtsVoice
 from bawthub.tts.settings.store import MemoryRepository, TtsSettingsStore, set_store
 
 REFERENCE = b"RIFFfake-reference-WAVE"
@@ -146,3 +147,70 @@ async def test_worker_receipt_cannot_substitute_reference(
     )
     assert (await register(api)).status_code == 502
     assert not store.voices("pocket")
+
+
+def add_row(store: TtsSettingsStore, catalog_id: str, worker_id: str) -> None:
+    config = {k: v for k, v in RECEIPT.items() if k != "available"}
+    # Straight to the table: put_voice only takes pocket:<worker voice_id>.
+    store._repo.upsert_voice(  # pyright: ignore[reportPrivateUsage]
+        TtsVoice(
+            provider="pocket",
+            voice_id=catalog_id,
+            name=catalog_id,
+            config=config | {"voice_id": worker_id},
+        )
+    )
+
+
+@pytest.mark.anyio
+async def test_delete_removes_the_recording_with_its_last_voice(
+    client: tuple[httpx.AsyncClient, TtsSettingsStore], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    api, store = client
+    calls: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(f"{request.method} {request.url.path}")
+        return httpx.Response(200, json={"deleted": True})
+
+    worker(monkeypatch, handler)
+    add_row(store, "pocket:melina", "melina")
+    add_row(store, "pocket:copy", "melina")
+    add_row(store, "alba", "alba")
+    url = "/v1/tts/admin/voices/pocket/"
+    assert (await api.delete(url + "pocket:melina")).status_code == 204
+    assert calls == [], "another voice still speaks from it"
+    assert (await api.delete(url + "pocket:copy")).status_code == 204
+    assert calls == ["DELETE /v1/voices/melina"]
+    assert (await api.delete(url + "alba")).status_code == 204
+    assert (await api.delete(url + "pocket:copy")).status_code == 404
+    assert len(calls) == 1
+    assert not store.snapshot(fresh=True).voices_for("pocket")
+
+
+def unreachable(request: httpx.Request) -> httpx.Response:
+    raise httpx.ConnectError("down", request=request)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "handler",
+    [
+        unreachable,
+        lambda _: httpx.Response(500),
+        lambda _: httpx.Response(404),  # a worker too old to delete
+        lambda _: httpx.Response(200, json={}),
+    ],
+)
+async def test_failed_recording_delete_keeps_the_voice(
+    client: tuple[httpx.AsyncClient, TtsSettingsStore],
+    monkeypatch: pytest.MonkeyPatch,
+    handler: Callable[[httpx.Request], httpx.Response],
+) -> None:
+    api, store = client
+    worker(monkeypatch, handler)
+    add_row(store, "pocket:melina", "melina")
+    response = await api.delete("/v1/tts/admin/voices/pocket/pocket:melina")
+    assert response.status_code == 503
+    assert "the voice was kept" in response.json()["detail"]
+    assert len(store.snapshot(fresh=True).voices_for("pocket")) == 1

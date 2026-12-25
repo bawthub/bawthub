@@ -8,8 +8,15 @@
  *
  * Phones also drop pages the user has switched away from, without a word to the
  * page. That is no crash, so the mark only stands while the page is on screen.
+ *
+ * Quitting the desktop app gives the page no word either, so there the mark
+ * lasts only as long as the app's window: a killed page comes back in the same
+ * window and finds it, a new launch doesn't.
  */
+import { DESKTOP_AVATAR } from "./desktopMode";
+
 const KEY = "bawthub-avatar-loading";
+const store = (): Storage => (DESKTOP_AVATAR ? sessionStorage : localStorage);
 /** Memory peaks while the first frames upload, so "shown" isn't yet "safe". */
 export const LOAD_SETTLE_MS = 10_000;
 /** An old mark is a stale story: the model or the device may have changed. */
@@ -21,7 +28,7 @@ interface LoadMark { path: string; at: number; page: string }
 
 function readMark(): LoadMark | null {
   try {
-    const mark = JSON.parse(localStorage.getItem(KEY) ?? "null") as LoadMark | null;
+    const mark = JSON.parse(store().getItem(KEY) ?? "null") as LoadMark | null;
     return mark && typeof mark.path === "string" && typeof mark.at === "number" ? mark : null;
   } catch {
     return null;
@@ -39,13 +46,13 @@ export function diedLoading(now = Date.now(), page = PAGE_ID): string | null {
 export function beginLoad(path: string, now = Date.now(), page = PAGE_ID): () => void {
   const write = (at: number) => {
     try {
-      localStorage.setItem(KEY, JSON.stringify({ path, at, page } satisfies LoadMark));
+      store().setItem(KEY, JSON.stringify({ path, at, page } satisfies LoadMark));
     } catch { /* storage blocked: no guard */ }
   };
   const clear = () => {
     const mark = readMark();
     // Another tab or a newer load may have replaced the mark; leave theirs.
-    if (mark?.page === page && mark.path === path) localStorage.removeItem(KEY);
+    if (mark?.page === page && mark.path === path) store().removeItem(KEY);
   };
   const onVisibility = () => {
     if (document.hidden) clear();

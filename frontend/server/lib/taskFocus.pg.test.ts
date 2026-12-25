@@ -118,14 +118,8 @@ const writeStatusAs = (actor: Actor, write: import("./taskWrites/handler").TaskS
 const as = {
   systemFinish: (id: string, status: "REVIEW" | "FAILED", response: string) =>
     writeStatusAs(actors.DISPATCH_ACTOR, { taskId: id, data: { status, response } }),
-  cronCompletion: (id: string, response: string) => writeStatusAs(actors.CRON_PM_ACTOR, handler.claims.cronCompletion(id, response)),
-  dispatchRelease: (id: string) => writeStatusAs(actors.CRON_PM_ACTOR, handler.claims.dispatchRelease(id)),
   dispatchClaim: (id: string, botId: string, actor: Actor) => writeStatusAs(actor, handler.claims.dispatchClaim(id, botId)),
   softDelete: (id: string, actor: Actor = PG_USER) => handler.TaskUpdateHandler.run(actor, (ctx) => ctx.softDeleteTask(id)),
-  planningClaim: (ids: string[], projectId: string, planner: string) => handler.TaskUpdateHandler.run(actors.CRON_PM_ACTOR, (ctx) =>
-    ctx.writeStatuses(ids.map((id) => handler.claims.planningClaim(id, projectId, planner)))),
-  planningRelease: (ids: string[], planner: string) => handler.TaskUpdateHandler.run(actors.CRON_PM_ACTOR, (ctx) =>
-    ctx.writeStatuses(ids.map((id) => handler.claims.planningRelease(id, planner)))),
 };
 /** A status write with no other intent, as a fixture step. */
 const setStatus = (id: string, status: string) =>
@@ -239,9 +233,10 @@ test("every writer that finishes a task clears its focus (task write handler)", 
   assert.equal((await patch(viaApi, { status: "COMPLETED" })).status, 200);
   assert.equal((await request("DELETE", `/${viaDelete}`)).status, 200);
   assert.equal(await writeStatusAs(PG_USER, { taskId: viaStatus, data: { status: "FAILED", response: "gave up" } }), true);
-  assert.deepEqual(await handler.TaskUpdateHandler.run(PG_USER, (ctx) => ctx.writeStatuses([
-    { taskId: many1, data: { status: "COMPLETED" } }, { taskId: many2, data: { status: "CANCELLED" } },
-  ])), [many1, many2]);
+  await handler.TaskUpdateHandler.run(PG_USER, async (ctx) => {
+    await ctx.writeStatus({ taskId: many1, data: { status: "COMPLETED" } });
+    await ctx.writeStatus({ taskId: many2, data: { status: "CANCELLED" } });
+  });
   assert.equal(await as.softDelete(viaSoftDelete), true);
   // A rolled-back finish leaves the rank and records nothing.
   await assert.rejects(handler.TaskUpdateHandler.run(PG_USER, async (ctx) => {
@@ -460,17 +455,15 @@ test("a PATCH focus move audits every task it shifted, each naming the PATCH's a
 });
 
 test("system writers that finish a focused task audit the cleared rank, attributed, with the write", { skip }, async () => {
-  const [failed, completed, deleted, idle] = [await task("IN_PROGRESS"), await task("IN_PROGRESS"), await task(), await task("IN_PROGRESS")];
-  await focusAll([failed, completed, deleted]);
+  const [failed, deleted, idle] = [await task("IN_PROGRESS"), await task(), await task("IN_PROGRESS")];
+  await focusAll([failed, deleted]);
   await as.systemFinish(failed, "FAILED", "dispatch failed");
-  assert.equal(await as.cronCompletion(completed, "done"), true);
   await as.softDelete(deleted);
   await as.systemFinish(idle, "FAILED", "never focused");
 
-  for (const id of [failed, completed, deleted, idle]) assert.equal((await row(id)).focusRank, null, id);
+  for (const id of [failed, deleted, idle]) assert.equal((await row(id)).focusRank, null, id);
   assert.deepEqual((await focusAudits(failed)).at(-1), { actorType: "system", actorId: "task-dispatch", meta: finished(1, "FAILED") });
-  assert.deepEqual((await focusAudits(completed)).at(-1), { actorType: "cron", actorId: "project-manager", meta: finished(2, "COMPLETED") });
-  assert.deepEqual((await focusAudits(deleted)).at(-1), { actorType: "user", actorId: "pg-test", meta: finished(3, "DELETED") });
+  assert.deepEqual((await focusAudits(deleted)).at(-1), { actorType: "user", actorId: "pg-test", meta: finished(2, "DELETED") });
   assert.deepEqual(await focusAudits(idle), [], "an unfocused task records no focus change");
 });
 
@@ -568,30 +561,28 @@ test("only a task left COMPLETED, FAILED or CANCELLED archives: anything else is
 });
 
 test("any status that cannot be archived clears archivedAt, audited for the writer", { skip }, async () => {
-  const [viaPatch, viaClaim, viaDelete, viaRelease, viaReview, stays] =
-    [await task("COMPLETED"), await task("FAILED"), await task("CANCELLED"), await task("COMPLETED"), await task("COMPLETED"), await task("COMPLETED")];
-  for (const id of [viaPatch, viaClaim, viaDelete, viaRelease, viaReview, stays]) assert.equal((await patch(id, { archived: true })).status, 200);
+  const [viaPatch, viaClaim, viaDelete, viaReview, stays] =
+    [await task("COMPLETED"), await task("FAILED"), await task("CANCELLED"), await task("COMPLETED"), await task("COMPLETED")];
+  for (const id of [viaPatch, viaClaim, viaDelete, viaReview, stays]) assert.equal((await patch(id, { archived: true })).status, 200);
   const at = async (id: string) => (await archivedAt(id))!.toISOString();
-  const stamps = Object.fromEntries(await Promise.all([viaPatch, viaClaim, viaDelete, viaRelease, viaReview].map(async (id) => [id, await at(id)])));
+  const stamps = Object.fromEntries(await Promise.all([viaPatch, viaClaim, viaDelete, viaReview].map(async (id) => [id, await at(id)])));
 
   assert.equal((await request("PATCH", `/${viaPatch}`, { status: "QUEUED" }, asBot)).status, 200);
   await as.dispatchClaim(viaClaim, "pg-bot", { actorType: "user", actorId: "pg-user" });
   await as.softDelete(viaDelete, { actorType: "user", actorId: "pg-user" });
-  await as.dispatchRelease(viaRelease);
   await as.systemFinish(viaReview, "REVIEW", "reviewed");
   assert.equal((await patch(stays, { status: "FAILED" })).status, 200, "a move between finished statuses keeps it");
 
-  for (const id of [viaPatch, viaClaim, viaDelete, viaRelease, viaReview]) assert.equal(await archivedAt(id), null, id);
+  for (const id of [viaPatch, viaClaim, viaDelete, viaReview]) assert.equal(await archivedAt(id), null, id);
   assert.notEqual(await archivedAt(stays), null);
   const reopened = async (id: string) => (await archiveAudits(id)).at(-1);
   const meta = (id: string, status: string) => ({ from: stamps[id], to: null, reason: "status", status });
   assert.deepEqual(await reopened(viaPatch), { actorType: "bot", actorId: "pg-bot", meta: meta(viaPatch, "QUEUED") });
   assert.deepEqual(await reopened(viaClaim), { actorType: "user", actorId: "pg-user", meta: meta(viaClaim, "IN_PROGRESS") });
   assert.deepEqual(await reopened(viaDelete), { actorType: "user", actorId: "pg-user", meta: meta(viaDelete, "DELETED") });
-  assert.deepEqual(await reopened(viaRelease), { actorType: "cron", actorId: "project-manager", meta: meta(viaRelease, "QUEUED") });
   assert.deepEqual(await reopened(viaReview), { actorType: "system", actorId: "task-dispatch", meta: meta(viaReview, "REVIEW") });
   assert.equal((await archiveAudits(stays)).length, 1, "only the archive itself");
-  // A planning claim reopens an archived task too (the guard test keeps every writer on this path).
+  // A plain status write reopens an archived task too (the guard test keeps every writer on this path).
   const direct = await task("COMPLETED");
   assert.equal((await patch(direct, { archived: true })).status, 200);
   await setStatus(direct, "PLANNING");
@@ -657,74 +648,4 @@ test("the list includes archived tasks by default, filters on ?archived= and alw
   const none = await list("?archived=true&status=QUEUED");
   assert.deepEqual([none.tasks, none.archiveFilter], [[], true], "an empty list still echoes the filter");
   assert.equal((await request("GET", "?archived=yes")).status, 400);
-});
-
-// ── Cron planning claims (Codex r1 B2) ──────────────────────────────────────
-
-test("cron planning claims and releases only tasks still in that state; a finished, archived task stands", { skip }, async () => {
-  seq += 1;
-  const project = `p1380-${seq}`;
-  await raw!.query(`INSERT INTO "AgentProject" ("id","name","updatedAt") VALUES ($1,$1,now())`, [project]);
-  const [a, b, moved] = [await task(), await task(), await task()];
-  await raw!.query(`UPDATE "AgentTask" SET "projectId" = $1, "planned" = false WHERE "id" = ANY($2)`, [project, [a, b, moved]]);
-
-  // Someone finished `moved` after the cron read it: the claim skips it.
-  assert.equal((await patch(moved, { status: "COMPLETED", archived: true })).status, 200);
-  assert.deepEqual(await as.planningClaim([a, b, moved], project, "pg-pm"), [a, b]);
-  assert.deepEqual([(await row(a)).status, (await row(b)).status, (await row(moved)).status], ["PLANNING", "PLANNING", "COMPLETED"]);
-
-  // While the nudge is in flight, a user completes and archives `a`; then the
-  // nudge fails. The rollback releases only `b`, which still holds the claim.
-  assert.equal((await patch(a, { status: "COMPLETED", archived: true })).status, 200);
-  assert.deepEqual(await as.planningRelease([a, b], "pg-pm"), [b]);
-  assert.equal((await row(a)).status, "COMPLETED");
-  assert.notEqual(await archivedAt(a), null, "the rollback does not reopen or unarchive it");
-  assert.deepEqual((await archiveAudits(a)).map((r) => r.meta.reason), ["archive"], "no silent archive change");
-  assert.equal((await row(b)).status, "QUEUED");
-  // Another bot's claim is not this rollback's to release.
-  assert.deepEqual(await as.planningClaim([b], project, "other-pm"), [b]);
-  assert.deepEqual(await as.planningRelease([b], "pg-pm"), []);
-  assert.equal((await row(b)).status, "PLANNING");
-});
-
-test("a planning claim that fails part way keeps none of its claims (Codex r2)", { skip }, async () => {
-  seq += 1;
-  const project = `p1380-${seq}`;
-  const pm = `pg-pm-${seq}`;
-  await raw!.query(`INSERT INTO "AgentProject" ("id","name","updatedAt") VALUES ($1,$1,now())`, [project]);
-  const [a, b] = [await task(), await task()];
-  await raw!.query(`UPDATE "AgentTask" SET "projectId" = $1, "planned" = false WHERE "id" = ANY($2)`, [project, [a, b]]);
-  const fn = `t1380_fail_${seq}`;
-  await raw!.query(`CREATE FUNCTION ${fn}() RETURNS trigger LANGUAGE plpgsql AS $$
-    BEGIN IF NEW."id" = '${b}' AND NEW."status" = 'PLANNING' THEN RAISE EXCEPTION 'injected claim failure'; END IF; RETURN NEW; END $$`);
-  await raw!.query(`CREATE TRIGGER ${fn} BEFORE UPDATE ON "AgentTask" FOR EACH ROW EXECUTE FUNCTION ${fn}()`);
-  try {
-    // a is claimed first, then b's write fails: a must not stay PLANNING,
-    // or findActivePlanningTask would skip this bot on every later pass.
-    await assert.rejects(as.planningClaim([a, b], project, pm), /injected claim failure/);
-  } finally {
-    await raw!.query(`DROP TRIGGER ${fn} ON "AgentTask"`);
-    await raw!.query(`DROP FUNCTION ${fn}()`);
-  }
-  assert.deepEqual([(await row(a)).status, (await row(b)).status], ["QUEUED", "QUEUED"]);
-  assert.equal(await store.findActivePlanningTask(pm), null);
-  assert.deepEqual(await as.planningClaim([a, b], project, pm), [a, b], "the next pass claims both");
-});
-
-test("a planning rollback racing a user's completion waits on the row, then leaves the completed task alone", { skip }, async () => {
-  seq += 1;
-  const project = `p1380-${seq}`;
-  await raw!.query(`INSERT INTO "AgentProject" ("id","name","updatedAt") VALUES ($1,$1,now())`, [project]);
-  const t = await task();
-  await raw!.query(`UPDATE "AgentTask" SET "projectId" = $1, "planned" = false WHERE "id" = $2`, [project, t]);
-  assert.deepEqual(await as.planningClaim([t], project, "pg-pm"), [t]);
-
-  await raw!.query("BEGIN");
-  await raw!.query(`UPDATE "AgentTask" SET "status" = 'COMPLETED', "archivedAt" = now() AT TIME ZONE 'UTC' WHERE "id" = $1`, [t]);
-  const { pending } = await blocked(as.planningRelease([t], "pg-pm"));
-  await raw!.query("COMMIT");
-  assert.deepEqual(await pending, []);
-  assert.equal((await row(t)).status, "COMPLETED");
-  assert.notEqual(await archivedAt(t), null);
-  assert.deepEqual(await archiveAudits(t), []);
 });

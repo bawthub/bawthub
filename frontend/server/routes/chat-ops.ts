@@ -2,7 +2,8 @@
 import { Hono } from "hono";
 import type { AppEnv } from "../lib/env";
 import { createLlmServiceCall, defaultLlmServiceDeps, type LlmServiceDeps, type ServiceTokenFailure } from "../lib/auth/llmServiceClient";
-import { isRecord, noStore, readJsonBody, refuse, verifiedPerson } from "../lib/systemRoutes";
+import { isRecord, noStore, readJsonBody, refuse } from "../lib/systemRoutes";
+import { guardedUser } from "../lib/identity/requestUser";
 
 type UnavailableCode = ServiceTokenFailure | "operator_jobs_unreachable" | "operator_jobs_bad_response";
 class OperatorJobsUnavailable extends Error {
@@ -17,12 +18,11 @@ export function createChatOpsRoutes(deps: LlmServiceDeps = defaultLlmServiceDeps
   }, (code, message) => new OperatorJobsUnavailable(code, message));
   const routes = new Hono<AppEnv>();
   routes.post("/api/chat/ops/run", async (c) => {
-    // The same operator boundary as system-freeze and bot-grants. Never use a
-    // selected user, request header, or client actor to name the approver.
+    // The route's rule requires a proven admin. Never use a request header or
+    // client actor to name the approver.
     // Only this verified server hop may assert operator_run; the backend must
     // validate the service bearer before granting this one invocation's scope.
-    const actor = verifiedPerson(c);
-    if (!actor) return refuse(c, 403, "sign_in_required", "Sign in to run an operation");
+    const actor = guardedUser(c);
     const body = await readJsonBody(c);
     if (!isRecord(body) || Object.keys(body).some((key) => !["operation", "args", "idempotency_key"].includes(key))
       || typeof body.operation !== "string" || !body.operation.trim() || body.operation !== body.operation.trim()

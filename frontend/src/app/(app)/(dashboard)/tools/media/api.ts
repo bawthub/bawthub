@@ -23,6 +23,13 @@ export function shareUrl(asset: MediaAsset, origin: string): string {
   // public_url is relative when the install sets no public origin (TASK-2140).
   return new URL(asset.public_url || assetUrl(asset), origin).href;
 }
+/** Added with this page's Upload button, rather than sent in a chat. */
+export function inLibrary(asset: MediaAsset): boolean {
+  return asset.storage_key?.startsWith("library/") ?? false;
+}
+export function sourceLabel(asset: MediaAsset): string {
+  return inLibrary(asset) ? "uploaded here" : asset.source.replaceAll("_", " ");
+}
 export function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 ** 2) return `${(bytes / 1024).toFixed(1)} KB`;

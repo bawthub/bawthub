@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { addressPanel, labelProblem, updateCommands, updateHeadline, upgradePanel } from "./updatesView";
+import { addressPanel, liveCallWarning, labelProblem, updateCommands, updateHeadline, upgradePanel } from "./updatesView";
 
 const base = { installed: "0.1.156", channel: "stable" as const, feedError: null, latest: null };
 
@@ -121,4 +121,11 @@ test("label problems match the name service's rule", () => {
 test("an install that never checked doesn't read as a failure or as up to date", () => {
   const h = updateHeadline({ ...base, status: "not_checked" });
   assert.equal(h.text, "Not checked for updates yet.");
+});
+
+test("the update confirmation warns about calls it would end", () => {
+  assert.equal(liveCallWarning(undefined), null);
+  assert.equal(liveCallWarning(0), null);
+  assert.match(liveCallWarning(1)!, /A voice call .* ends it/);
+  assert.match(liveCallWarning(2)!, /2 voice calls .* end/);
 });

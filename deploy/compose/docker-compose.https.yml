@@ -12,9 +12,17 @@
 x-acme-image: &acme-image neilpang/acme.sh:3.1.7@sha256:786b2ce1f0d6142b8bf3b8ac92b583070300fbb3147d5758fa5ca3fdf90a42f4
 x-edge-image: &edge-image traefik:v3.7.6@sha256:21a3d83696379bac6434bb32e1dde0aff0e84ef2abd053ed3db87d3f45e749b2
 
+# Container logs are capped at 3 files of 10 MB each (TASK-3985). Every file
+# that defines a service carries this block; tests/test_tenant_dns_isolation.py
+# checks each service has it.
+x-logging: &logging
+  driver: json-file
+  options: {max-size: "10m", max-file: "3"}
+
 services:
   https-acme:
     image: *acme-image
+    logging: *logging
     container_name: ${TENANT_NAME:-bawthub}-https-acme
     entrypoint: ["/bin/sh", "/bawthub/acme-run.sh"]
     env_file:
@@ -41,6 +49,7 @@ services:
 
   https-edge:
     image: *edge-image
+    logging: *logging
     container_name: ${TENANT_NAME:-bawthub}-https-edge
     command:
       - --entrypoints.websecure.address=:443

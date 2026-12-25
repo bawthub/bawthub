@@ -29,7 +29,7 @@ import PageBotUse, { type SwitchBotVoice } from "./PageBotUse";
 import { createTtsSettingsApi, type PlaybackSettings, type TtsConfig } from "./ttsSettingsApi";
 import { readCapabilities, type Capabilities } from "./capabilities";
 import { useTtsRestart } from "./useTtsRestart";
-import { useVoicePreview } from "./useVoicePreview";
+import { useVoiceAudition } from "@/lib/voiceCatalog/useVoiceAudition";
 import type { VoicesChange } from "./voiceRows";
 import { addSources, addedFromRow } from "@/app/chat/voice/useAddVoice";
 import { VoiceCloningSection } from "@/lib/voiceCloning/VoiceCloningPanel";
@@ -85,7 +85,7 @@ function TtsAdminPage() {
   const onBotUseReady = useCallback((use: SwitchBotVoice | null) => setSwitchBot(() => use), []);
   const [studioVoiceId, setStudioVoiceId] = useState("");
 
-  const preview = useVoicePreview(backendServerUrl);
+  const preview = useVoiceAudition(backendServerUrl);
   const restart = useTtsRestart(backendServerUrl);
   const { reloadVoices } = useVoiceCatalog(backendServerUrl);
 

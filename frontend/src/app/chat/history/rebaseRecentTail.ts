@@ -35,10 +35,13 @@ export function resolveRecentHistory({
     const rebase = rebaseRecentTail({ existing, tail, scopeMatches, hasMore, previousHasMore, previousOldest });
     return { ...rebase, messages: keepPending(rebase.messages), oldest: rebase.oldest ?? oldest };
   }
+  if (showLoading) return { messages: keepPending(tail), hasMore, oldest };
+  // The older pages stay in the list, so the scroll-up position stays with them.
+  const keepsOlderPages = scopeMatches && previousOldest !== null && (oldest === null || previousOldest < oldest);
   return {
-    messages: showLoading ? keepPending(tail) : sameRowsOrMerged(existing, deduplicateMessages([...existing, ...tail])),
-    hasMore,
-    oldest,
+    messages: sameRowsOrMerged(existing, deduplicateMessages([...existing, ...tail])),
+    hasMore: keepsOlderPages ? previousHasMore : hasMore,
+    oldest: keepsOlderPages ? previousOldest : oldest,
   };
 }
 

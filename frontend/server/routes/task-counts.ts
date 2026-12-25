@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import type { AppEnv } from "../lib/env";
 import { readTaskCounts } from "../lib/taskCounts";
-import { readBlockedCount } from "../lib/taskWrites/blockedCount";
+import { readBlockedCount } from "../lib/taskWrites/taskChange";
 
 /** Mounted after the same identity/service/user middleware as task list reads. */
 export function createTaskCountRoutes(read = readTaskCounts, readBlocked = readBlockedCount): Hono<AppEnv> {

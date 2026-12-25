@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, type RefObject } from "react";
 import type { Virtualizer } from "@tanstack/react-virtual";
 import type { PromptJumpRequest } from "./usePromptNavigation";
+import { rowLanding } from "./rowLanding";
 
 /** Land a navigator request; a transcript rebase may restart it before it settles. */
 export function usePromptJump(
@@ -43,11 +44,9 @@ export function usePromptJump(
         setTimeout(settle, 70);
         return;
       }
-      // The virtual list starts below the transcript inset. Center the actual
+      // The virtual list starts below the transcript inset. Land the actual
       // row, or a short neighboring card can become the next seek's origin.
-      const rowRect = row.getBoundingClientRect();
-      const containerRect = el.getBoundingClientRect();
-      const delta = (rowRect.top + rowRect.bottom - containerRect.top - containerRect.bottom) / 2;
+      const { delta } = rowLanding(el, row);
       const target = Math.min(Math.max(0, el.scrollHeight - el.clientHeight), Math.max(0, el.scrollTop + delta));
       if (Math.abs(target - el.scrollTop) <= 1) {
         finish();

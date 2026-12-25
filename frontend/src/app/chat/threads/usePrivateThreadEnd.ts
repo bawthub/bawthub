@@ -8,8 +8,16 @@
  * same moment, so the end waits a grace period and only fires when no pane
  * holds the thread any more. Privacy is latched per thread id, so a list
  * refresh that briefly omits the thread doesn't count as leaving it.
+ *
+ * Another tab may have the thread open too (TASK-4096): the last one out ends it.
+ *
+ * A call with the bot speaks in the private thread while it is open (TASK-4030)
+ * and ends with it.
  */
 import { useEffect } from "react";
+import { notify } from "../../notifications";
+import { endCallInThread, showPrivateThread, useVoiceCallControls } from "../../voiceCallControls";
+import { endUnlessOpen, leavePrivateThread, lockPrivateThread, tabIsInPrivateThread } from "./privateTab";
 import { threadScopeKey, useThreadStore } from "./useThreadStore";
 
 export const PRIVATE_END_GRACE_MS = 1500;
@@ -18,19 +26,26 @@ type End = () => void;
 const holders = new Map<string, number>();
 const latched = new Set<string>();
 const pending = new Map<string, ReturnType<typeof setTimeout>>();
+const unlocks = new Map<string, () => Promise<void>>();
 
 /** Hold a private thread open; the returned release ends it unless re-held in time. */
 export function holdPrivateThread(threadId: string, end: End, graceMs = PRIVATE_END_GRACE_MS): () => void {
   clearTimeout(pending.get(threadId));
   pending.delete(threadId);
   holders.set(threadId, (holders.get(threadId) ?? 0) + 1);
+  if (!unlocks.has(threadId)) unlocks.set(threadId, lockPrivateThread(threadId));
   return () => {
     const left = (holders.get(threadId) ?? 1) - 1;
     if (left > 0) { holders.set(threadId, left); return; }
     holders.delete(threadId);
     pending.set(threadId, setTimeout(() => {
       pending.delete(threadId);
-      if (!holders.has(threadId)) { latched.delete(threadId); end(); }
+      if (holders.has(threadId)) return;
+      latched.delete(threadId);
+      leavePrivateThread(threadId);
+      const unlocked = unlocks.get(threadId)?.();
+      unlocks.delete(threadId);
+      void Promise.resolve(unlocked).then(end);
     }, graceMs));
   };
 }
@@ -39,12 +54,22 @@ export function holdPrivateThread(threadId: string, end: End, graceMs = PRIVATE_
 export function usePrivateThreadEnd(botId: string, userId: string | null, threadId: string | null): boolean {
   const scope = threadScopeKey(botId, userId);
   const seen = useThreadStore((s) => !!threadId && !!s.threadsByBot[scope]?.some((t) => t.id === threadId && t.private));
-  if (seen && threadId) latched.add(threadId);
+  if (threadId && (seen || tabIsInPrivateThread(threadId))) latched.add(threadId);
   const privateId = threadId && latched.has(threadId) ? threadId : null;
   const deleteThread = useThreadStore((s) => s.deleteThread);
   useEffect(() => {
     if (!privateId) return;
-    return holdPrivateThread(privateId, () => { void deleteThread(botId, userId, privateId); });
+    const hidden = showPrivateThread(botId, privateId);
+    const release = holdPrivateThread(privateId, () => {
+      if (endCallInThread(privateId)) notify.info("Your call ended with the private conversation.", { source: "voice" });
+      void endUnlessOpen(privateId, () => deleteThread(botId, userId, privateId));
+    });
+    return () => { hidden(); release(); };
   }, [privateId, botId, userId, deleteThread]);
+  // Going private while on a call with this bot takes the call along.
+  const onCall = useVoiceCallControls((s) => s.controls?.callBot === botId);
+  useEffect(() => {
+    if (privateId && onCall) useVoiceCallControls.setState({ callThread: privateId });
+  }, [privateId, onCall]);
   return !!privateId;
 }

@@ -7,21 +7,20 @@
  * Archiving is shared: it hides the task from Done for everyone, and the
  * server records who did it.
  *
- * Writes go through useMoveTask, like the board's archive button: the board
- * and the open popup update at once, roll back if the server refuses, and
- * refetch after.
+ * Writes go through useTaskMutation, like the board's archive button: the board
+ * and the open popup update at once and roll back if the server refuses.
  */
 
 import { useState } from "react";
 import { Archive, ArchiveRestore } from "lucide-react";
 import type { AgentTask } from "@/app/tasks/api";
-import { useMoveTask } from "../board/useMoveTask";
+import { useTaskMutation } from "@/app/tasks/taskEdits";
 import { CHIP } from "./taskFocusChip";
 import { archiveChipState } from "./taskArchiveChip";
 
 export default function TaskArchiveChip({ task, editable }: { task: AgentTask; editable: boolean }) {
   const [error, setError] = useState<string | null>(null);
-  const move = useMoveTask((_move, message) => setError(message));
+  const move = useTaskMutation((_edit, message) => setError(message));
   const state = archiveChipState(task.status, task.archivedAt, editable);
   if (state.kind === "none") return null;
 

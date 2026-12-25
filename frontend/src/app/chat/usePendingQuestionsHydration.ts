@@ -53,6 +53,11 @@ interface PendingQuestionApiResponse {
   data?: PendingQuestionApiRow[];
 }
 
+/** Still answerable: parked after its turn, or held live inside it. */
+export function isOpenQuestion(row: PendingQuestionApiRow): boolean {
+  return row.status === "awaiting" || row.status === "awaiting_live";
+}
+
 export function rowToPending(row: PendingQuestionApiRow): PendingQuestion {
   return {
     toolUseId: row.tool_use_id,
@@ -123,10 +128,9 @@ export function usePendingQuestionsHydration(
         const valid = payload.data.filter(
           (r) => typeof r.tool_use_id === "string" && r.tool_use_id.length > 0,
         );
-        const isOpen = (r: PendingQuestionApiRow) => r.status === "awaiting" || r.status === "awaiting_live";
         const after = useChatStore.getState();
         const merged = mergeQuestionSnapshot(
-          { pending: valid.filter(isOpen).map(rowToPending), resolved: valid.filter((r) => !isOpen(r)).map(rowToResolved) },
+          { pending: valid.filter(isOpenQuestion).map(rowToPending), resolved: valid.filter((r) => !isOpenQuestion(r)).map(rowToResolved) },
           start,
           { pending: after.pendingQuestionsByBot[selectedBot], resolved: after.resolvedQuestionsByBot[selectedBot] },
         );

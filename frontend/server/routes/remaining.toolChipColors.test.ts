@@ -35,7 +35,7 @@ test("GET with nothing saved returns the initial set; a saved {} still means reg
   const { INITIAL_TOOL_CHIP_COLORS } = await import("@/lib/toolChipColors");
   const res = await app.request(URL);
   assert.equal(res.status, 200);
-  assert.deepEqual(await res.json(), { colors: INITIAL_TOOL_CHIP_COLORS });
+  assert.deepEqual(await res.json(), { colors: INITIAL_TOOL_CHIP_COLORS, outline: true });
   assert.equal(rows.length, 0);
 });
 
@@ -51,15 +51,15 @@ test("PUT saves exact colors globally, normalized, and GET returns them", async 
   assert.equal(rows.length, 1);
   assert.equal(rows[0].entityId, "_global");
   assert.equal(rows[0].key, "tool-chip-colors");
-  assert.deepEqual(await (await app.request(URL)).json(), { colors: expected });
+  assert.deepEqual(await (await app.request(URL)).json(), { colors: expected, outline: true });
 });
 
 test("PUT replaces the whole map: an omitted family is reset, {} resets all", async () => {
   await put({ colors: { tasks: { text: "#112233" }, ops: { bg: "#445566" } } });
   await put({ colors: { ops: { bg: "#445566" } } });
-  assert.deepEqual(await (await app.request(URL)).json(), { colors: { ops: { bg: "#445566" } } });
+  assert.deepEqual(await (await app.request(URL)).json(), { colors: { ops: { bg: "#445566" } }, outline: true });
   await put({ colors: {} });
-  assert.deepEqual(await (await app.request(URL)).json(), { colors: {} });
+  assert.deepEqual(await (await app.request(URL)).json(), { colors: {}, outline: true });
 });
 
 test("PUT rejects unknown families, invalid colors and malformed bodies without saving", async () => {
@@ -70,12 +70,24 @@ test("PUT rejects unknown families, invalid colors and malformed bodies without 
     const res = await put(body);
     assert.equal(res.status, 400, JSON.stringify(body));
   }
-  assert.deepEqual(await (await app.request(URL)).json(), { colors: { tasks: { text: "#123456" } } });
+  assert.deepEqual(await (await app.request(URL)).json(), { colors: { tasks: { text: "#123456" } }, outline: true });
 });
 
 test("a corrupt stored value reads as defaults, not an error", async () => {
   rows[0].value = "{not json";
-  assert.deepEqual(await (await app.request(URL)).json(), { colors: {} });
+  assert.deepEqual(await (await app.request(URL)).json(), { colors: {}, outline: true });
   rows[0].value = JSON.stringify({ tasks: "#abcdef", bogus: "#000000", ops: 7, read: { bg: "nope" } });
-  assert.deepEqual(await (await app.request(URL)).json(), { colors: { tasks: { text: "#abcdef" } } });
+  assert.deepEqual(await (await app.request(URL)).json(), { colors: { tasks: { text: "#abcdef" } }, outline: true });
+});
+
+test("the header outline comes with the colors, on until saved off", async () => {
+  const save = (enabled: boolean) => app.request("/api/preferences/tool-header-outline", {
+    method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ enabled }),
+  });
+  const outline = async () => (await (await app.request(URL)).json() as { outline: boolean }).outline;
+  assert.equal(await outline(), true);
+  assert.equal((await save(false)).status, 200);
+  assert.equal(await outline(), false);
+  await save(true);
+  assert.equal(await outline(), true);
 });

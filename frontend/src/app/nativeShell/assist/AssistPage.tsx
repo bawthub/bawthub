@@ -20,7 +20,7 @@ import { useViewerAuthor } from "../../chat/useViewerAuthor";
 import { BotAvatar } from "../../chat/BotAvatar";
 import { sendDirectMessage } from "../../chat/directMessage/sendDirectMessage";
 import { useHomeBotOrder } from "../../(app)/(dashboard)/useHomeBotOrder";
-import { ASSISTANT_BOT_KEY, assistantBot } from "../NativeShellBridge";
+import { assistantBot } from "../NativeShellBridge";
 import { onShellEvent, shellCall } from "../nativeShell";
 import { createEarconPlayer, playEarcon } from "../earcons";
 import { stopAllPlayback } from "../playbackLock";
@@ -35,6 +35,8 @@ import {
   assistSnapshot,
   initialAssistState,
 } from "./assistFlow";
+import { writeDevicePreference } from "@/app/devicePreference";
+import { DEVICE_PREF_KEYS } from "@/lib/prefKeys";
 
 /**
  * TASK-2951: the phone's assistant button. The app shell opens this page in a
@@ -234,10 +236,9 @@ function AssistSheet() {
   }, [waiting]);
 
   // Call sounds, minus "connected": Android's recognizer already chimes.
-  const earcons = useMemo(() => createEarconPlayer((e) => e !== "connected" && playEarcon(e)), []);
+  const earcons = useMemo(() => createEarconPlayer((e) => (e === "connected" ? undefined : playEarcon(e))), []);
   useEffect(() => {
     earcons.update(assistSnapshot(state.phase));
-    if (state.phase === "error") playEarcon("failed");
   }, [earcons, state.phase]);
   useEffect(() => () => earcons.stop(), [earcons]);
 
@@ -264,11 +265,7 @@ function AssistSheet() {
   const pickBot = useCallback((slug: string) => {
     setPicking(false);
     if (slug === botSlug) return;
-    try {
-      globalThis.localStorage?.setItem(ASSISTANT_BOT_KEY, slug);
-    } catch {
-      // private mode: this sheet still switches
-    }
+    writeDevicePreference(DEVICE_PREF_KEYS.assistantBot, slug);
     setBotSlug(slug);
     again();
   }, [botSlug, again]);

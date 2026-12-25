@@ -16,8 +16,8 @@ import { taskFullArgs, type TaskFull } from "../taskShapes";
 import { resolveStatusEntry } from "../taskStatusValidation";
 import { archiveMeta, archivesOnClose, writeArchivedAt, type ArchiveChange } from "./archive";
 import { applyFocusOp, FocusConflictError, lockFocus, lockedFocusOrder } from "./focus";
-import { TaskWriteConflictError } from "./records";
-import { updateTaskRow } from "./rows";
+import { assertBugLock, TaskWriteConflictError } from "./records";
+import { updateTaskRow, writePositions } from "./rows";
 import type { ScopedActivity, WriteScope } from "./scope";
 import { statusExitAudits } from "./status";
 import { taskFieldChanges, TEXT_FIELDS, VALUE_FIELDS, type ChangeSnapshot } from "./changes";
@@ -116,6 +116,7 @@ export async function patchTask(s: WriteScope, input: PatchTaskInput): Promise<P
   if (!locked) throw new TaskWriteConflictError("Task no longer exists");
 
   const status = fields.status as string | undefined;
+  assertBugLock(s.actor, locked.status, status);
   const resultingStatus = status ?? locked.status;
   const fallback = status === "REVIEW" && fields.agentBotId === undefined && !locked.agentBotId
     ? input.reviewOwnerFallback : undefined;
@@ -235,6 +236,10 @@ export async function patchTask(s: WriteScope, input: PatchTaskInput): Promise<P
   // TASK-2604: an overwritten response or description stays restorable.
   await keepReplacedText(tx, taskId, s.actor, replacedText(locked, data));
   s.content({ taskId, projectId: task.projectId, op: "update" });
+  s.moved({
+    taskId, before: { status: locked.status, botId: locked.agentBotId },
+    after: { status: task.status, botId: task.agentBotId },
+  });
   return { task, fromStatus: locked.status, fromProjectId: locked.projectId, fromAgentBotId: locked.agentBotId };
 }
 
@@ -293,20 +298,17 @@ async function placeInProject(
     orderBy: [{ position: "asc" }, { createdAt: "desc" }],
     select: { id: true },
   });
-  const writePositions = async (ids: readonly string[]) => {
-    for (const [index, id] of ids.entries()) await updateTaskRow(s, id, { position: index });
-  };
 
   if (hasProjectChange && locked.projectId) {
-    await writePositions((await siblingsOf(locked.projectId)).map((t) => t.id));
+    await writePositions(s, (await siblingsOf(locked.projectId)).map((t) => t.id));
   }
   if (targetProjectId) {
     if (!hasProjectChange && position === undefined) return;
     const orderedIds = (await siblingsOf(targetProjectId, taskId)).map((t) => t.id);
     const insertAt = position === undefined ? orderedIds.length : Math.max(0, Math.min(position, orderedIds.length));
     orderedIds.splice(insertAt, 0, taskId);
-    await writePositions(orderedIds);
+    await writePositions(s, orderedIds);
   } else if (hasProjectChange || position !== undefined) {
-    await updateTaskRow(s, taskId, { position: 0 });
+    await writePositions(s, [taskId]);
   }
 }

@@ -7,10 +7,17 @@
  * callers (llm-bawt, bots, hooks, curl) send no Origin and are not affected;
  * their authentication is a separate concern.
  *
+ * Without sign-in, an Origin that names its host proves nothing: any website
+ * can point its own name at this address (DNS rebinding) and be same-origin.
+ * So the host itself must be one a website can't have: an IP address, a
+ * local-only name, or one this install is configured with.
+ *
  * Mode (BAWTHUB_ORIGIN_CHECK): "enforce" (default) refuses, "report" only
  * logs, "off" disables. Extra trusted origins: BAWTHUB_ALLOWED_ORIGINS, a
  * comma-separated list of exact origins (scheme://host[:port]).
  */
+
+import { normalizeIp } from "./auth/clientIp";
 
 export type OriginCheckMode = "enforce" | "report" | "off";
 
@@ -27,11 +34,18 @@ export interface OriginRequest {
 export interface OriginPolicy {
   mode: OriginCheckMode;
   allowed: ReadonlySet<string>;
+  /** Public names this install answers to, or null when sign-in makes any name safe. */
+  hosts: ReadonlySet<string> | null;
 }
 
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 
-export function parseOriginPolicy(env: Record<string, string | undefined> = process.env): OriginPolicy {
+/** Settings that hold the address people open. */
+const ADDRESS_SETTINGS = ["BAWTHUB_AUTH_URL", "AGENT_ORIGIN", "LLM_BAWT_PUBLIC_ORIGIN"] as const;
+
+export function parseOriginPolicy(
+  env: Record<string, string | undefined> = process.env, signInRequired = false,
+): OriginPolicy {
   const raw = (env.BAWTHUB_ORIGIN_CHECK ?? "").trim().toLowerCase();
   const mode: OriginCheckMode = raw === "off" || raw === "report" ? raw : "enforce";
   const allowed = new Set<string>();
@@ -42,7 +56,27 @@ export function parseOriginPolicy(env: Record<string, string | undefined> = proc
     if (!normalized) throw new Error(`BAWTHUB_ALLOWED_ORIGINS: invalid origin ${JSON.stringify(value)}`);
     allowed.add(normalized);
   }
-  return { mode, allowed };
+  if (signInRequired) return { mode, allowed, hosts: null };
+  const own = ADDRESS_SETTINGS.map((name) => normalizeOrigin(env[name]?.trim() ?? "")).filter((origin) => origin !== null);
+  return { mode, allowed, hosts: new Set([...allowed, ...own].map((origin) => new URL(origin).hostname)) };
+}
+
+/** Names public DNS never resolves, so no website can own one. */
+const LOCAL_NAME = /^[^.]+$|\.(localhost|local|localdomain|lan|internal|home|home\.arpa)$/;
+
+/** The host this install doesn't answer to, or null when it does. */
+export function unknownHost(
+  req: Pick<OriginRequest, "forwardedHost" | "host" | "forwardedHeadersTrusted">, policy: OriginPolicy,
+): string | null {
+  const host = requestHost(req);
+  if (!policy.hosts || !host) return null;
+  let name: string;
+  try {
+    name = new URL(`http://${host}`).hostname.replace(/\.$/, "");
+  } catch {
+    return host;
+  }
+  return normalizeIp(name) || LOCAL_NAME.test(name) || policy.hosts.has(name) ? null : host;
 }
 
 /** Exact scheme://host[:port] for an http(s) origin, else null. */
@@ -67,6 +101,8 @@ export function requestHost(req: Pick<OriginRequest, "forwardedHost" | "host" | 
 
 /** Why a request is refused, or null when it may proceed. */
 export function originRefusal(req: OriginRequest, policy: OriginPolicy): string | null {
+  const stranger = unknownHost(req, policy);
+  if (stranger) return `unknown host ${JSON.stringify(stranger)}`;
   if (!req.origin) {
     // Legacy browsers may omit Origin; Fetch Metadata still marks cross-site writes.
     return !SAFE_METHODS.has(req.method.toUpperCase()) && req.secFetchSite === "cross-site"

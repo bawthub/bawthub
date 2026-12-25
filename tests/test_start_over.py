@@ -16,17 +16,18 @@ from bawthub.stt.speech_to_text import (
     STTPartialMessage,
     STTWordMessage,
 )
+from bawthub.stt_link import SttLink
 
 
 def _handler(text: str = "wrong words", at_sec: float = 10.0) -> BawtHubHandler:
     handler = BawtHubHandler()
-    handler.stt_provider = "moshi"
+    handler.stt_link.provider = "moshi"
     handler.chatbot.chat_history = [
         {"role": "assistant", "content": "Hello."},
         {"role": "user", "content": text},
     ]
     handler.n_samples_received = int(handler.input_sample_rate * at_sec)
-    handler._heard_is_caller = AsyncMock(return_value=True)  # type: ignore[method-assign]
+    handler.barge_in.heard_is_caller = AsyncMock(return_value=True)  # type: ignore[method-assign]
     handler.speaker_gate.accept_word = lambda _sec: True  # type: ignore[method-assign]
     return handler
 
@@ -69,7 +70,7 @@ async def test_late_words_from_before_the_press_never_come_back() -> None:
     kinds = [type(e) for e in _events(handler)]
     assert ora.BawtHubUtteranceDiscarded in kinds
 
-    await handler._stt_loop(
+    await handler.stt_loop(
         _Stt(_word("late", 9.4), _word("later", 10.0), _word("right", 11.0))  # type: ignore[arg-type]
     )
     assert _said(handler) == "right"
@@ -90,8 +91,8 @@ async def test_word_being_checked_when_pressed_is_dropped() -> None:
         await handler.start_over()
         return True
 
-    handler._heard_is_caller = pressed_meanwhile  # type: ignore[method-assign]
-    await handler._stt_loop(_Stt(_word("late", 9.9)))  # type: ignore[arg-type]
+    handler.barge_in.heard_is_caller = pressed_meanwhile  # type: ignore[method-assign]
+    await handler.stt_loop(_Stt(_word("late", 9.9)))  # type: ignore[arg-type]
     assert _said(handler) == ""
 
 
@@ -99,16 +100,16 @@ async def test_word_being_checked_when_pressed_is_dropped() -> None:
 async def test_start_over_while_settling_cancels_flush_and_cleanup() -> None:
     handler = _handler()
     handler.phase = "captured"
-    handler.stt_end_of_flush_time = 11.0
+    handler.stt_link.end_of_flush_time = 11.0
     handler.force_response_pending = True
     cleanup = asyncio.create_task(asyncio.sleep(60))
-    handler._submit_task = cleanup
+    handler.review.submit_task = cleanup
     await handler.start_over()
     await asyncio.sleep(0)
 
     assert cleanup.cancelled()
-    assert handler._submit_task is None
-    assert handler.stt_end_of_flush_time is None
+    assert handler.review.submit_task is None
+    assert handler.stt_link.end_of_flush_time is None
     assert handler.force_response_pending is False
     assert handler.phase == "listening"
     assert _said(handler) == ""
@@ -118,7 +119,7 @@ async def test_start_over_while_settling_cancels_flush_and_cleanup() -> None:
 async def test_ignored_once_the_message_was_sent() -> None:
     handler = _handler()
     handler.phase = "waiting_llm"
-    handler.turn_in_flight = True
+    handler.reply.over = False
     await handler.start_over()
     assert _said(handler) == "wrong words"
     assert _events(handler) == []
@@ -128,16 +129,14 @@ async def test_ignored_once_the_message_was_sent() -> None:
 async def test_live_guess_of_the_old_words_is_hidden_until_it_ends() -> None:
     """Final-only STT: guesses carry no word time, so a marker ends them."""
     handler = _handler("")
-    handler.stt_provider = "vosk"
+    handler.stt_link.provider = "vosk"
     stt = SimpleNamespace(send_marker=AsyncMock())
-    with patch.object(
-        BawtHubHandler, "stt", new_callable=PropertyMock, return_value=stt
-    ):
+    with patch.object(SttLink, "stt", new_callable=PropertyMock, return_value=stt):
 
         def guess(text: str) -> STTPartialMessage:
             return STTPartialMessage(type="Partial", text=text)
 
-        await handler._stt_loop(
+        await handler.stt_loop(
             _Stt(  # type: ignore[arg-type]
                 handler.start_over,
                 guess("wrong words"),

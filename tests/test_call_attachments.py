@@ -14,6 +14,9 @@ from bawthub.call_attachments import CallAttachments, with_attachments
 from bawthub.call_windows import CallWindows
 from bawthub.handler import BawtHubHandler
 from bawthub.llm.llm_utils import USER_SILENCE_MARKER, StatelessLLMStream
+from bawthub.llm_client import LLMEndpoint
+from bawthub.reply import Reply
+from tests.call_reply import start_reply
 
 IMAGE = {"type": "image_url", "image_url": {"url": "data:image/png;base64,AA=="}}
 
@@ -73,11 +76,11 @@ def call(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(handler_mod, "StatelessLLMStream", FakeLLM)
     monkeypatch.setattr(handler_mod, "LLM_CONNECT_RETRY_DELAY_S", 0)
 
-    async def start_up_tts(_i: int, *, feedback: bool = False):
+    async def start_up_tts(_reply: Reply):
         return None
 
-    async def finalize():
-        handler.turn_in_flight = False
+    async def finalize(reply: Reply):
+        reply.over = True
 
     asked: list[str] = []
 
@@ -86,12 +89,12 @@ def call(monkeypatch: pytest.MonkeyPatch):
         return None
 
     monkeypatch.setattr(handler, "start_up_tts", start_up_tts)
-    monkeypatch.setattr(handler, "_finalize_text_only_turn", finalize)
+    monkeypatch.setattr(handler, "_end_turn", finalize)
     monkeypatch.setattr(handler_mod, "answer_spoken", answer_spoken)
 
     async def say(words: str) -> list[Any]:
         handler.chatbot.chat_history = [{"role": "user", "content": words}]
-        await handler._generate_response_task()  # pyright: ignore[reportPrivateUsage]
+        await handler._generate_response_task(start_reply(handler))  # pyright: ignore[reportPrivateUsage]
         events = []
         while not handler.output_queue.empty():
             events.append(handler.output_queue.get_nowait())
@@ -287,14 +290,10 @@ async def test_removed_from_the_box_while_going_out_stays_removed():
 async def test_request_sent_only_once_a_real_connection_carries_it():
     import socket
 
-    class Client:
-        api_key = "k"
-
-        def __init__(self, port: int) -> None:
-            self.base_url = f"http://127.0.0.1:{port}/v1"
-
     async def ask(port: int, words: str = "x") -> tuple[Any, asyncio.Task[None]]:
-        llm = StatelessLLMStream(client=Client(port), bot="b", user_id="sam")  # type: ignore[arg-type]
+        llm = StatelessLLMStream(
+            LLMEndpoint(f"http://127.0.0.1:{port}/v1"), bot="b", user_id="sam"
+        )
 
         async def run() -> None:
             async for _ in llm.chat_completion([{"role": "user", "content": words}]):
@@ -402,13 +401,9 @@ async def test_request_is_shaped_like_a_typed_send(monkeypatch: pytest.MonkeyPat
         lambda **kw: real(transport=httpx.MockTransport(answer), **kw),
     )
 
-    class Client:
-        base_url = "http://llm/v1"
-        api_key = "k"
-
     held = CallAttachments()
     held.update(item("a"))
-    llm = StatelessLLMStream(client=Client(), bot="helper", user_id="sam")  # type: ignore[arg-type]
+    llm = StatelessLLMStream(bot="helper", user_id="sam")
     llm.attachments = await held.take()
     async for _ in llm.chat_completion([{"role": "user", "content": "look"}]):
         pass

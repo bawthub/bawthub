@@ -26,12 +26,13 @@ import {
   serializeWorkspaceQuery,
 } from "./queryState";
 import { isWorkspaceLens, repoFileIdentityKey, type WorkspaceLens, type WorkspaceModel } from "./types";
+import { readDevicePreference, writeDevicePreference } from "@/app/devicePreference";
+import { DEVICE_PREF_KEYS } from "@/lib/prefKeys";
 
 /** Inset rounded card framing each workspace pane (rail, diff, mobile single pane). */
 const WORKSPACE_PANE_FRAME = "rounded-xl border border-sky-200/[0.12] shadow-[0_6px_18px_rgba(2,6,23,0.18)]";
 const WORKSPACE_PANE = `overflow-hidden ${WORKSPACE_PANE_FRAME}`;
 
-const LENS_STORAGE_KEY = "repos-workspace-lens";
 
 const LENS_TITLES: Record<WorkspaceLens, string> = {
   all: "All repositories",
@@ -68,7 +69,7 @@ export default function WorkspacePage({ work, model, fingerprint, userId, live, 
     if (searchParams.has("view") || searchParams.has("repo") || searchParams.has("file")) {
       return parsedQuery;
     }
-    const stored = window.localStorage.getItem(LENS_STORAGE_KEY);
+    const stored = readDevicePreference(DEVICE_PREF_KEYS.repoLens);
     return isWorkspaceLens(stored) ? { ...parsedQuery, lens: stored } : parsedQuery;
   }, [parsedQuery, searchParams]);
   const repoList = useMemo(() => trackedRepos(work), [work]);
@@ -148,7 +149,7 @@ export default function WorkspacePage({ work, model, fingerprint, userId, live, 
   const { fileWidth, resize } = useRepoPaneWidths(width);
 
   useEffect(() => {
-    window.localStorage.setItem(LENS_STORAGE_KEY, query.lens);
+    writeDevicePreference(DEVICE_PREF_KEYS.repoLens, query.lens);
   }, [query.lens]);
 
   function navigateQuery(next: ReturnType<typeof parseWorkspaceQuery>, replace = false) {

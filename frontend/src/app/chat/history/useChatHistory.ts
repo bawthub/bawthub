@@ -81,6 +81,8 @@ export interface ChatHistoryApi {
   loadNewerMessages: () => Promise<HistoryPageOutcome>;
   cancelHistoryRequests: () => void;
   isLoadingHistory: boolean;
+  /** The last load of this conversation failed and nothing of it is loaded. */
+  historyFailed: boolean;
   isLoadingOlder: boolean;
   /** False until the first load for the current scope settles (loading curtain). */
   historyPrimed: boolean;
@@ -119,6 +121,10 @@ export function useChatHistory({
     selectedBot, selectedUser, sessionId, fetchToolActivity, owner,
   });
   const [historyPrimed, setHistoryPrimed] = useState(false);
+  // The conversation whose load failed. Keyed by scope so switching bot or
+  // thread never shows another conversation's failure (TASK-3978).
+  const conversationScope = JSON.stringify([selectedBot, selectedUser, sessionId]);
+  const [failedScope, setFailedScope] = useState<string | null>(null);
   const [highlightedMessageId, setHighlightedMessageId] = useState<string | null>(null);
   // Anchor-landing curtain: the ID we're currently landing on, or null when
   // not landing. While non-null we render a full-cover loading overlay so
@@ -183,6 +189,7 @@ export function useChatHistory({
         // Background reconnect checks must never erase an already-visible
         // transcript when the app is still coming back from a restart.
         if (showLoading) useChatStore.getState().clearMessages(selectedBot);
+        if (!useChatStore.getState().getBotState(selectedBot).historyLoaded) setFailedScope(conversationScope);
         return;
       }
 
@@ -212,16 +219,16 @@ export function useChatHistory({
       // message ID. Selected threads disable synthetic turn-log rows, since turn
       // logs themselves are not session-scoped and must never import another
       // thread's conversation into this transcript (TASK-254).
-      ({ mappedMessages, nextHasMore, nextOldestTimestamp, usedUserFilter } =
-        await backfillFromTurnLogs({
-          selectedBot,
-          selectedUser,
-          usedUserFilter,
-          mappedMessages,
-          nextHasMore,
-          nextOldestTimestamp,
-          synthesizeMissingMessages: !sessionId,
-        }));
+      const backfill = await backfillFromTurnLogs({
+        selectedBot,
+        selectedUser,
+        usedUserFilter,
+        mappedMessages,
+        nextHasMore,
+        nextOldestTimestamp,
+        synthesizeMissingMessages: !sessionId,
+      });
+      ({ mappedMessages, nextHasMore, nextOldestTimestamp, usedUserFilter } = backfill);
       if (!request.isCurrent()) return;
 
       // Fallback: derive oldestTimestamp from messages when backend doesn't provide it
@@ -245,6 +252,7 @@ export function useChatHistory({
         // TASK-3316: messages held while the app is down aren't in history yet.
         repaintHeldSends(selectedBot);
       }
+      setFailedScope(null);
       refreshHistoryAuthorPresentations(mappedMessages);
       useChatStore.getState().setPagination(selectedBot, nextHasMore, nextOldestTimestamp);
       // A fresh live-tail load means there are no more messages NEWER than
@@ -267,14 +275,13 @@ export function useChatHistory({
       // fetch are keyed by message_id (not turn_id).
       let isResuming = false;
       let pendingTurnTriggerMsgIds: string[] = [];
-      // Resume scan is turn-log driven (not session-scoped) — skip it in a
-      // selected-thread view so it can't inject synthetic rows from other
-      // threads into the scoped transcript (TASK-254).
-      if ((showLoading || authoritativeTail) && !suppressResumeRef.current && !sessionId) {
+      if ((showLoading || authoritativeTail) && !suppressResumeRef.current) {
         const scan = await runResumeScan({
           selectedBot,
           selectedUser,
+          threadId: sessionId,
           isAgent: isAgentBotRef.current,
+          recentTurns: backfill.recentTurns,
           mappedMessages,
           unlockAndFollow,
           followOnResume: !authoritativeTail,
@@ -300,6 +307,7 @@ export function useChatHistory({
       if (showLoading) {
         useChatStore.getState().clearMessages(selectedBot);
       }
+      if (!useChatStore.getState().getBotState(selectedBot).historyLoaded) setFailedScope(conversationScope);
     } finally {
       request.finish();
       if (request.isCurrent()) setIsLoadingHistory(false);
@@ -317,7 +325,7 @@ export function useChatHistory({
         setHistoryPrimed(true);
       });
     }
-  }, [owner, selectedBot, selectedUser, sessionId, fetchToolActivity, unlockAndFollow, followBottom, suppressResumeRef, isAgentBotRef, lastBackgroundSyncRef, setPendingActivityByMessageId]);
+  }, [owner, selectedBot, selectedUser, sessionId, conversationScope, fetchToolActivity, unlockAndFollow, followBottom, suppressResumeRef, isAgentBotRef, lastBackgroundSyncRef, setPendingActivityByMessageId]);
 
   const takeDeferredGapRebase = useLongGapHistoryRebase({
     selectedBot, selectedUser, anchorMessageId, chatStreamRef, loadRecentHistory,
@@ -639,6 +647,7 @@ export function useChatHistory({
     loadNewerMessages,
     cancelHistoryRequests: owner.invalidate,
     isLoadingHistory,
+    historyFailed: failedScope === conversationScope,
     isLoadingOlder,
     historyPrimed,
     highlightedMessageId,

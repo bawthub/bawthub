@@ -13,8 +13,10 @@ import { useBots, type BotRecord } from "@/lib/useBots";
 import { useAppStore } from "@/app/useAppStore";
 import { pickTrendBot, trendCategory, trendCoverage, trendSegments, valueCategories } from "./contextTrend";
 import { TrendColumns } from "./TrendChart";
+import { switchFormat, useDevicePreference } from "@/app/devicePreference";
+import { DEVICE_PREF_KEYS } from "@/lib/prefKeys";
 
-const STORAGE_KEY = "bawthub.contextTrend.expanded";
+const EXPANDED_FORMAT = switchFormat("true", "false", false);
 const number = (value: number | null | undefined) => value == null ? "—" : value.toLocaleString();
 const shortDate = (value: string) => new Intl.DateTimeFormat(undefined, {
   month: "short", day: "numeric", hour: "numeric", minute: "2-digit",
@@ -54,9 +56,7 @@ export default function ContextTrendPanel({ pageBot, onSelectTurn }: {
   const savedOrder = useBotOrder();
   const orderedBots = useMemo(() => sortBySavedOrder(bots, savedOrder), [bots, savedOrder]);
   const selectedBot = pickTrendBot(orderedBots, pageBot);
-  const [expanded, setExpanded] = useState(() => {
-    try { return localStorage.getItem(STORAGE_KEY) === "true"; } catch { return false; }
-  });
+  const [expanded, setExpanded] = useDevicePreference(DEVICE_PREF_KEYS.contextTrendExpanded, EXPANDED_FORMAT);
   const { data, isLoading, error } = useQuery<ContextTrendResponse>({
     queryKey: ["context-trend", selectedUser, selectedBot?.slug],
     queryFn: ({ signal }) => toolsApi.getContextTrend(selectedBot!.slug, selectedUser, signal),
@@ -65,10 +65,7 @@ export default function ContextTrendPanel({ pageBot, onSelectTurn }: {
   const [selectedTurn, setSelectedTurn] = useState<string | null>(null);
   const chartRef = useRef<HTMLDivElement>(null);
 
-  const toggle = () => setExpanded((value) => {
-    try { localStorage.setItem(STORAGE_KEY, String(!value)); } catch { /* storage optional */ }
-    return !value;
-  });
+  const toggle = () => setExpanded(!expanded);
   const series = data && data.bot_id === selectedBot?.slug ? data.series : EMPTY_SERIES;
   const coverage = trendCoverage(data && data.bot_id === selectedBot?.slug ? data.coverage : undefined,
     data?.days ?? 90, dayDate);

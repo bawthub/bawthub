@@ -23,7 +23,13 @@ from bawthub.tts.base_provider import (
     TTSWordTiming,
     VoiceInfo,
 )
-from bawthub.tts.pocket_segments import PocketTextBuffer
+from bawthub.tts.pocket_segments import (
+    JOIN_KEPT_S,
+    PocketTextBuffer,
+    SilenceTrimmer,
+    pause_after,
+)
+from bawthub.tts.realtime_queue import DEFAULT_LEAD_S
 from bawthub.tts.settings.models import PocketSettings, PocketVoiceConfig
 from bawthub.tts.settings.store import get_store
 
@@ -34,6 +40,9 @@ from bawthub.tts.settings.store import get_store
 POCKET_STARTUP_TICK_SAMPLES = 48  # 2 ms at the worker's fixed 24 kHz
 POCKET_BUSY_WAIT_S = 30.0  # queue behind another client's segment this long
 POCKET_BUSY_RETRY_S = 0.1
+# An unfinished sentence is cut at a comma only when the speech already made has
+# this long left to play: time for the next piece's first sound, with slack.
+POCKET_NEXT_PIECE_S = 1.0
 
 
 class _StaleReceipt(TTSProviderError):
@@ -53,11 +62,13 @@ class PocketTTSProvider(BaseTTSProvider):
         settings: PocketSettings | None = None,
         voice: str | None = None,
         paced: bool = True,
+        lead_s: float = DEFAULT_LEAD_S,
         transport: httpx.AsyncBaseTransport | None = None,
     ):
         self._settings_override = settings
         self.voice = voice
         self.paced = paced
+        self._lead_s = lead_s
         self._transport = transport
         self._client: httpx.AsyncClient | None = None
         self._worker: asyncio.Task | None = None
@@ -72,6 +83,8 @@ class PocketTTSProvider(BaseTTSProvider):
         self._cloning = False
         self.received_samples = 0
         self.received_samples_yielded = 0
+        self._play_end = 0.0  # when the speech made so far will have played
+        self._pause_s = 0.0  # pause owed before the next piece
 
     @property
     def settings(self) -> PocketSettings:
@@ -160,6 +173,7 @@ class PocketTTSProvider(BaseTTSProvider):
             settings=self.settings.model_copy(),
             voice=voice,
             paced=kwargs.get("paced", True),
+            lead_s=kwargs.get("lead_s", DEFAULT_LEAD_S),
             transport=self._transport,
         )
 
@@ -219,10 +233,9 @@ class PocketTTSProvider(BaseTTSProvider):
             raise TTSProviderError("Pocket input backlog exceeded") from exc
 
     async def _run(self) -> None:
-        buffer = PocketTextBuffer(
-            self.settings.first_segment_chars, self.settings.segment_chars
-        )
-        deadline: float | None = None
+        buffer = PocketTextBuffer(self.settings.segment_chars)
+        wait_s = self.settings.flush_after_ms / 1000
+        waiting_since: float | None = None
         final = False
         try:
             while True:
@@ -234,26 +247,25 @@ class PocketTTSProvider(BaseTTSProvider):
                     else:
                         self._queued_chars -= len(value)
                         buffer.add(value)
-                        deadline = (
-                            deadline
-                            or time.monotonic() + self.settings.flush_after_ms / 1000
-                        )
+                        waiting_since = waiting_since or time.monotonic()
+                # Give the sentence time to finish, longer while speech is still
+                # playing: nobody hears that wait.
+                deadline = waiting_since and max(
+                    waiting_since + wait_s, self._play_end - POCKET_NEXT_PIECE_S
+                )
                 timed = deadline is not None and time.monotonic() >= deadline
                 segment = buffer.pop(timed=timed, final=final)
                 if segment:
                     prepared = self.prepare_text(segment)
                     if prepared:
                         await self._synthesize(prepared)
-                    deadline = (
-                        time.monotonic() + self.settings.flush_after_ms / 1000
-                        if buffer.pending
-                        else None
-                    )
+                        self._pause_s = pause_after(segment)
+                    waiting_since = time.monotonic() if buffer.pending else None
                     continue
                 if final:
                     break
-                # If the timer fired on an unfinished word, wait for its next
-                # token instead of repeatedly firing a zero-duration timeout.
+                # If the timer fired with no place to cut, wait for more text
+                # instead of repeatedly firing a zero-duration timeout.
                 timeout = (
                     max(0.001, deadline - time.monotonic())
                     if deadline and not timed
@@ -268,10 +280,7 @@ class PocketTTSProvider(BaseTTSProvider):
                 else:
                     self._queued_chars -= len(value)
                     buffer.add(value)
-                    deadline = (
-                        deadline
-                        or time.monotonic() + self.settings.flush_after_ms / 1000
-                    )
+                    waiting_since = waiting_since or time.monotonic()
         except Exception as exc:
             failure = (
                 exc
@@ -336,12 +345,21 @@ class PocketTTSProvider(BaseTTSProvider):
         self._voice_config = config
         return True
 
+    async def _emit(self, pcm: np.ndarray) -> None:
+        # Small messages reduce interruption latency.
+        for start in range(0, len(pcm), 1920):
+            part = pcm[start : start + 1920]
+            self.received_samples += len(part)
+            self._play_end = max(self._play_end, time.monotonic()) + len(part) / 24000
+            await self._output.put(TTSAudioChunk(pcm=part.tolist(), sample_rate=24000))
+
     async def _synthesize_once(self, text: str) -> None:
         assert self._client is not None
-        start_samples = self.received_samples
+        trimmer = SilenceTrimmer()
+        received = False
         words = text.split()
         word_index = 0
-        word_start = start_samples / 24000
+        word_start = self.received_samples / 24000
         startup_samples_suppressed = 0
         async with self._open_synthesis(text) as response:
             if response.status_code == 429:
@@ -377,8 +395,6 @@ class PocketTTSProvider(BaseTTSProvider):
             remainder = b""
             async for data in response.aiter_bytes():
                 remainder += data
-                # Small bounded output messages reduce interruption latency even
-                # when the HTTP transport coalesces many worker audio frames.
                 while len(remainder) >= 4:
                     size = min(len(remainder) // 4 * 4, 1920 * 4)
                     pcm = np.frombuffer(remainder[:size], dtype="<f4")
@@ -398,10 +414,16 @@ class PocketTTSProvider(BaseTTSProvider):
                         pcm = pcm.copy()  # never mutate a view of the HTTP buffer
                         pcm[:count] = 0.0
                         startup_samples_suppressed += count
-                    self.received_samples += len(pcm)
-                    await self._output.put(
-                        TTSAudioChunk(pcm=pcm.tolist(), sample_rate=24000)
-                    )
+                    received = True
+                    speech = trimmer.feed(pcm)
+                    if not len(speech):
+                        continue
+                    if self._pause_s:
+                        pause = round(max(0.0, self._pause_s - JOIN_KEPT_S) * 24000)
+                        await self._emit(np.zeros(pause, dtype=np.float32))
+                        self._pause_s = 0.0
+                        word_start = self.received_samples / 24000
+                    await self._emit(speech)
                     # Timings are explicitly estimated, not forced alignment.
                     # Emit only words supported by audio already generated.
                     end = self.received_samples / 24000
@@ -420,8 +442,9 @@ class PocketTTSProvider(BaseTTSProvider):
                         word_index += 1
             if remainder:
                 raise TTSProviderError("Pocket worker returned truncated PCM")
-        if self.received_samples == start_samples:
+        if not received:
             raise TTSProviderError("Pocket worker returned no audio")
+        await self._emit(trimmer.finish())
         end = self.received_samples / 24000
         remaining = words[word_index:]
         weights = sum(len(w) + 1 for w in remaining)
@@ -450,7 +473,7 @@ class PocketTTSProvider(BaseTTSProvider):
                             0,
                             started
                             + self.received_samples_yielded / 24000
-                            - 0.1
+                            - self._lead_s
                             - time.monotonic(),
                         )
                     )

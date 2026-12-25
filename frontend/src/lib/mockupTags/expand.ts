@@ -149,10 +149,22 @@ export function expandTags(root: Document | Element, render: RenderTag, phone = 
   });
 }
 
-/** A whole page with its tags drawn. Pages without tags come back untouched. */
-export function expandPage(html: string, render: RenderTag): string {
+/**
+ * What AppMainNav measures and does on a phone: the menu's last section clears
+ * the controls tab, and the menu opens scrolled to the current section.
+ */
+export const PHONE_BAR = `<style>.app-primary-nav{--phone-nav-trailing:48px}</style><script>addEventListener("DOMContentLoaded",function(){var s=document.querySelector("[data-active-section]");if(s)s.scrollIntoView({block:"nearest",inline:"nearest"})})</script>`;
+
+/**
+ * A whole page with its tags drawn. Pages without tags come back untouched.
+ * `phone`: the page itself is shown phone-wide, so tags outside a `<bh-page>`
+ * are drawn for a phone too (TASK-4085); a `<bh-page>` draws both either way.
+ */
+export function expandPage(html: string, render: RenderTag, phone = false): string {
   if (!hasMockupTags(html)) return html;
   const doc = new DOMParser().parseFromString(closeSelfClosing(html), "text/html");
-  expandTags(doc, render);
+  const bareBar = phone && Array.from(doc.querySelectorAll("bh-top-bar")).some((el) => !el.closest("bh-page"));
+  expandTags(doc, render, phone);
+  if (bareBar) doc.head.insertAdjacentHTML("beforeend", PHONE_BAR);
   return `<!doctype html>${doc.documentElement.outerHTML}`;
 }

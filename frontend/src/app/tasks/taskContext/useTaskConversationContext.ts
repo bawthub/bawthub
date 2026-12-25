@@ -46,8 +46,7 @@ export function useTaskConversationContext(taskRef: string | null | undefined) {
     queryFn: ({ signal }) =>
       fetchTaskConversationContext(taskRef!, { signal, userId: selectedUser }),
     enabled: Boolean(taskRef),
-    // Server response can legitimately shift when other bots link new turns;
-    // avoid aggressive polling but do re-check on focus.
+    // Other bots' links arrive as task_changed events (taskChangedEvents.ts).
     staleTime: 15_000,
     // A partial first load (an upstream timed out) gets one quiet retry.
     refetchInterval: (query) => partialRetryDelay(query.state.data, query.state.dataUpdateCount),

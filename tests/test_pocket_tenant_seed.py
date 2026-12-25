@@ -16,6 +16,7 @@ from bawthub.tts.registry import TTSProviderRegistry
 from bawthub.tts.seed_pocket_preset import NOT_APPLICABLE_EXIT, seed_preset
 from bawthub.tts.settings.models import PocketSettings, VoiceUpsert
 from bawthub.tts.settings.store import MemoryRepository, TtsSettingsStore
+from tests.call_reply import start_reply
 
 RECEIPT = {
     "voice_id": "alba",
@@ -199,13 +200,14 @@ async def test_realtime_call_uses_seeded_preset_only_when_unset_or_selected(
     monkeypatch.setattr(handler_module, "get_registry", lambda: registry)
     handler = handler_module.BawtHubHandler()
     handler.recorder = None
-    monkeypatch.setattr(handler, "_start_feedback_prewarm", lambda: None)
     add = AsyncMock(side_effect=lambda quest: quest)
     monkeypatch.setattr(handler.quest_manager, "add", add)
     await handler.update_session(
         SessionConfig(voice=selection, allow_recording=False, tts_mode=True)
     )
-    quest = await handler.start_up_tts(0)
+    reply = start_reply(handler)
+    reply.answer_ready.set()
+    quest = await handler.start_up_tts(reply)
     if not speaks:
         assert quest is None
         add.assert_not_awaited()

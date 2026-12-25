@@ -21,7 +21,7 @@ interface ComposerSubmitActionProps {
   hasInput: boolean;
   submitMode: ComposerSubmitMode;
   submit: (choice?: ComposerSendChoice) => void;
-  loadRecentHistory: (showLoading?: boolean) => Promise<void>;
+  loadRecentHistory?: (showLoading?: boolean) => Promise<void>;
   /** TASK-3888: the chat Send writes to, while a side chat is open. */
   lane?: ChatLane;
   /** That chat's own submit lock; defaults to the bot's. */
@@ -77,7 +77,7 @@ export default function ComposerSubmitAction({
     typeof lastMsg.content === "string" &&
     lastMsg.content.startsWith("❌");
 
-  if (isDisconnectErrorLast) {
+  if (isDisconnectErrorLast && loadRecentHistory) {
     return (
       <button
         type="button"

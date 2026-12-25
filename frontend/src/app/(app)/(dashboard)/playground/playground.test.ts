@@ -89,10 +89,11 @@ test("the scroll bridge is appended after the document and restores a sane posit
   const html = "<!doctype html><html><body><p>hi</p></body></html>";
   const fresh = withScrollBridge(html, null);
   assert.ok(fresh.startsWith(html), "never precedes the doctype");
-  assert.match(fresh, /var x=0,y=0;/);
+  assert.match(fresh, /var x=0,y=0,/);
+  assert.doesNotThrow(() => new Function(/<script>([\s\S]*)<\/script>/.exec(fresh)![1]), "the script parses");
   assert.match(fresh, new RegExp(SCROLL_MESSAGE));
-  assert.match(withScrollBridge(html, { x: 12.6, y: 480 }), /var x=13,y=480;/);
-  assert.match(withScrollBridge(html, { x: Number.NaN, y: -5 }), /var x=0,y=0;/);
+  assert.match(withScrollBridge(html, { x: 12.6, y: 480 }), /var x=13,y=480,/);
+  assert.match(withScrollBridge(html, { x: Number.NaN, y: -5 }), /var x=0,y=0,/);
 });
 
 test("the description hides past its own height and returns only at the top (TASK-3916)", () => {

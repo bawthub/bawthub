@@ -110,12 +110,13 @@ export class PrivateTargetError extends Error {
   constructor() { super(PRIVATE_TARGET); this.name = "PrivateTargetError"; }
 }
 
-function chatUploadUrl(source: ChatUploadSource | undefined, targetBot?: string): string {
+function chatUploadUrl(source: ChatUploadSource | undefined, targetBot?: string, library?: boolean): string {
   const params = new URLSearchParams();
   if (source) params.set("source", source);
   // TASK-3360: the server re-checks the destination's current privacy and
   // refuses storage for a private bot, whatever this tab's roster says.
   if (targetBot) params.set("target_bot", targetBot);
+  if (library) params.set("library", "true");
   const qs = params.toString();
   return `/api/chat/uploads${qs ? `?${qs}` : ""}`;
 }
@@ -151,14 +152,16 @@ async function readChatUploadResponse(res: Response, filename: string | undefine
 /**
  * Upload a general file (PDF, text, archive, …) to the chat media store as
  * multipart, so a large file is streamed instead of held as base64 (TASK-2795).
+ * `library` adds it to the media library instead: a picture keeps its full
+ * resolution, and it stays until its owner deletes it.
  */
 export async function chatUploadFile(
   file: File,
-  opts?: { source?: ChatUploadSource; entityId?: string; targetBot?: string },
+  opts?: { source?: ChatUploadSource; entityId?: string; targetBot?: string; library?: boolean },
 ): Promise<ChatUploadResult> {
   const form = new FormData();
   form.append("file", file, file.name);
-  const res = await fetch(chatUploadUrl(opts?.source, opts?.targetBot), {
+  const res = await fetch(chatUploadUrl(opts?.source, opts?.targetBot, opts?.library), {
     method: "POST",
     headers: chatUploadHeaders(opts?.entityId),
     body: form,

@@ -9,7 +9,7 @@ import pytest
 
 from bawthub.exceptions import MissingServiceAtCapacity, MissingServiceUnavailable
 from bawthub.tts import chat_tts_driver as driver
-from bawthub.tts import stream_line
+from bawthub.tts import chat_turn, stream_line
 from tests.test_chat_tts_recovery import (
     Session,
     Template,
@@ -22,9 +22,9 @@ from tests.test_chat_tts_recovery import (
 
 @pytest.fixture(autouse=True)
 def fast(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(driver, "OPENING_HOLD_CHARS", 0)
+    monkeypatch.setattr(chat_turn, "OPENING_HOLD_CHARS", 0)
     monkeypatch.setattr(stream_line, "SLOT_RETRY_S", 0.01)
-    vars(driver)["_SHARED"].clear()
+    chat_turn.SHARED.clear()
     vars(stream_line)["_LINES"].clear()
 
 
@@ -51,14 +51,14 @@ IDS: dict[str, Any] = {"bot_id": "b", "user_id": "u"}
 
 async def run_turn(ctxs: list[Any], turn_id: str = "t") -> None:
     for ctx in ctxs:
-        await handle_event({"_type": "turn_start", "turn_id": turn_id}, **ctx, **IDS)
+        await handle_event({"_type": "turn_start", "turn_id": turn_id}, ctx, **IDS)
     for ctx in ctxs:
         await handle_event(
-            {"_type": "text_delta", "turn_id": turn_id, "delta": "Hello."}, **ctx, **IDS
+            {"_type": "text_delta", "turn_id": turn_id, "delta": "Hello."}, ctx, **IDS
         )
     for ctx in ctxs:
         await handle_event(
-            {"_type": "turn_complete", "turn_id": turn_id, "status": "ok"}, **ctx, **IDS
+            {"_type": "turn_complete", "turn_id": turn_id, "status": "ok"}, ctx, **IDS
         )
     for ctx in ctxs:
         await wait_for_turn_end(ctx)
@@ -69,7 +69,7 @@ async def test_two_windows_share_one_stream() -> None:
     session = Session()
     template = CountingTemplate([session])
     a, b = context([]), context([])
-    a["template"] = b["template"] = template
+    a.template = b.template = template
     await run_turn([a, b])
     assert template.calls == 1
     assert session.sent == ["Hello."]
@@ -77,7 +77,7 @@ async def test_two_windows_share_one_stream() -> None:
         out = messages(ctx)
         assert any(m["type"] == "audio" for m in out)
         assert any(m["type"] == "done" for m in out)
-    assert not vars(driver)["_SHARED"]
+    assert not chat_turn.SHARED
 
 
 @pytest.mark.asyncio
@@ -100,7 +100,7 @@ class DownSession(Session):
 async def test_unreachable_server_gives_up_and_says_so(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(driver, "SERVER_DOWN_S", 0.05)
+    monkeypatch.setattr(chat_turn, "SERVER_DOWN_S", 0.05)
     # No stream means no saved-audio reservation, so the bubble shows what an
     # unspoken reply shows (Read aloud), never a dead "Saving audio…" bar.
     began: list[str] = []
@@ -113,7 +113,7 @@ async def test_unreachable_server_gives_up_and_says_so(
     assert len(errors) == 1
     assert "can't be reached" in errors[0]["message"]
     assert "busy" not in errors[0]["message"]
-    assert not vars(driver)["_SHARED"]
+    assert not chat_turn.SHARED
     assert began == []
 
 
@@ -128,16 +128,16 @@ async def test_a_short_outage_is_ridden_out() -> None:
 
 async def start(ctx: Any, turn_id: str, bot_id: str) -> None:
     ids = {"bot_id": bot_id, "user_id": "u"}
-    await handle_event({"_type": "turn_start", "turn_id": turn_id}, **ctx, **ids)
+    await handle_event({"_type": "turn_start", "turn_id": turn_id}, ctx, **ids)
     await handle_event(
-        {"_type": "text_delta", "turn_id": turn_id, "delta": "Hello."}, **ctx, **ids
+        {"_type": "text_delta", "turn_id": turn_id, "delta": "Hello."}, ctx, **ids
     )
 
 
 async def finish(ctx: Any, turn_id: str, bot_id: str) -> None:
     await handle_event(
         {"_type": "turn_complete", "turn_id": turn_id, "status": "ok"},
-        **ctx,
+        ctx,
         bot_id=bot_id,
         user_id="u",
     )
@@ -149,7 +149,7 @@ async def test_replies_beyond_the_slots_wait_and_are_read_in_order() -> None:
     server = TwoSlots()
     ctxs = [context([]) for _ in range(5)]
     for ctx in ctxs:
-        ctx["template"] = server  # type: ignore[typeddict-item]
+        ctx.template = server
     for i in (0, 1):
         await start(ctxs[i], f"t{i}", f"b{i}")
     waiting = []
@@ -176,17 +176,17 @@ async def waiting_reply() -> tuple[Any, Any, asyncio.Task[None]]:
     server = TwoSlots()
     server.open = 2
     ctx: Any = context([])
-    ctx["template"] = server
+    ctx.template = server
     task = asyncio.create_task(start(ctx, "t", "b"))
     await asyncio.sleep(0.05)
-    assert ctx["current"]["synth"].waiting_for_stream
+    assert ctx.speaking.waiting_for_stream
     return server, ctx, task
 
 
 @pytest.mark.asyncio
 async def test_stop_ends_the_wait_at_once() -> None:
     server, ctx, task = await waiting_reply()
-    await ctx["cancel_current"]()
+    await ctx.cancel_current()
     await asyncio.wait_for(task, 1)
     server.open = 0
     await asyncio.sleep(0.05)
@@ -194,7 +194,7 @@ async def test_stop_ends_the_wait_at_once() -> None:
     assert not any(m["type"] in ("audio", "error") for m in messages(ctx))
     # The line moves on.
     ctx2: Any = context([])
-    ctx2["template"] = server
+    ctx2.template = server
     await run_turn([ctx2], "next")
     assert any(m["type"] == "audio" for m in messages(ctx2))
 
@@ -205,7 +205,7 @@ async def test_closing_the_page_ends_the_wait() -> None:
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task
-    await ctx["cancel_current"]()
+    await ctx.cancel_current()
     server.open = 0
     await asyncio.sleep(0.05)
     assert server.open == 0
@@ -217,7 +217,15 @@ async def test_closing_the_page_ends_the_wait() -> None:
     [
         ({"_type": "turn_complete", "turn_id": "t", "status": "cancelled"}, True),
         ({"_type": "turn_complete", "turn_id": "t", "status": "ok"}, False),
-        ({"_type": "turn_start", "turn_id": "n", "trigger_role": "user"}, True),
+        (
+            {
+                "_type": "turn_start",
+                "turn_id": "n",
+                "trigger_role": "user",
+                "speak": False,
+            },
+            True,
+        ),
         ({"_type": "turn_start", "turn_id": "n", "trigger_role": "bot"}, False),
     ],
 )
@@ -228,18 +236,12 @@ async def test_an_event_behind_the_wait_can_end_it(
         driver, "_interrupts", lambda e, _prior: e.get("trigger_role") == "user"
     )
     _server, ctx, task = await waiting_reply()
-    await vars(driver)["_end_wait"](
-        event,
-        ctx["websocket"],
-        ctx["send_lock"],
-        ctx["current"],
-        ctx["cancel_current"],
-    )
+    await vars(driver)["_end_wait"](event, ctx)
     await asyncio.sleep(0.02)
     assert task.done() is ends
     done = [m for m in messages(ctx) if m["type"] == "done"]
     assert [m.get("cancelled") for m in done] == ([True] if ends else [])
-    await ctx["cancel_current"]()
+    await ctx.cancel_current()
     await task
 
 
@@ -260,7 +262,7 @@ async def test_an_end_read_before_the_wait_starts_still_ends_it(
     server = TwoSlots()
     server.open = 2
     ctx: Any = context([])
-    ctx["template"] = server
+    ctx.template = server
     events = [
         {"_type": "turn_start", "turn_id": "t"},
         {"_type": "text_delta", "turn_id": "t", "delta": "Hello."},
@@ -285,7 +287,7 @@ async def test_an_end_read_before_the_wait_starts_still_ends_it(
                 yield line  # no pause: one buffered chunk
 
     class Client:
-        def __init__(self, **_kwargs: object) -> None: ...
+        def __init__(self, *_args: object) -> None: ...
 
         async def __aenter__(self) -> "Client":
             return self
@@ -296,14 +298,13 @@ async def test_an_end_read_before_the_wait_starts_still_ends_it(
         def stream(self, *_a: object, **_k: object) -> Stream:
             return Stream()
 
-    monkeypatch.setattr(driver.httpx, "AsyncClient", Client)
+    monkeypatch.setattr(driver, "client", Client)
+    ctx.bot_id, ctx.user_id = "b", "u"
     await asyncio.wait_for(
-        vars(driver)["_sse_loop"](
-            **ctx, bot_id="b", user_id="u", voice="v", chat_gain=1.0
-        ),
+        vars(driver)["_sse_loop"](ctx, voice="v", chat_gain=1.0),
         2,
     )
-    assert ctx["current"]["synth"] is None
+    assert ctx.speaking is None
     assert server.open == 2, "the ended reply took a stream"
     kinds = [m["type"] for m in messages(ctx)]
     assert kinds.count("done") == 1 and "audio" not in kinds and "error" not in kinds
@@ -338,10 +339,10 @@ async def test_two_silent_bots_leave_the_slots_for_a_third() -> None:
     silent = [context([]), context([])]
     third = context([])
     for ctx in (*silent, third):
-        ctx["template"] = server
+        ctx.template = server
     for i, ctx in enumerate(silent):
         ids = {"bot_id": f"silent{i}", "user_id": "u"}
-        await handle_event({"_type": "turn_start", "turn_id": f"s{i}"}, **ctx, **ids)
+        await handle_event({"_type": "turn_start", "turn_id": f"s{i}"}, ctx, **ids)
     assert server.open == 0, "a bot with nothing to say took a speech slot"
     await run_turn([third])
     out = messages(third)
@@ -352,7 +353,7 @@ async def test_two_silent_bots_leave_the_slots_for_a_third() -> None:
     for i, ctx in enumerate(silent):
         ids = {"bot_id": f"silent{i}", "user_id": "u"}
         await handle_event(
-            {"_type": "turn_complete", "turn_id": f"s{i}", "status": "ok"}, **ctx, **ids
+            {"_type": "turn_complete", "turn_id": f"s{i}", "status": "ok"}, ctx, **ids
         )
         await wait_for_turn_end(ctx)
         assert [m["type"] for m in messages(ctx)].count("done") == 1
@@ -369,13 +370,13 @@ async def test_saved_audio_is_reserved_once_a_slot_is_won(
         driver.ResponseRecorder, "begin", lambda self: began.append(self.turn_id)
     )
     ctx = context([Session()])
-    await handle_event({"_type": "turn_start", "turn_id": "t"}, **ctx, **IDS)
+    await handle_event({"_type": "turn_start", "turn_id": "t"}, ctx, **IDS)
     assert began == []
     await handle_event(
-        {"_type": "text_delta", "turn_id": "t", "delta": "Hello."}, **ctx, **IDS
+        {"_type": "text_delta", "turn_id": "t", "delta": "Hello."}, ctx, **IDS
     )
     assert began == ["t"]
     await handle_event(
-        {"_type": "turn_complete", "turn_id": "t", "status": "ok"}, **ctx, **IDS
+        {"_type": "turn_complete", "turn_id": "t", "status": "ok"}, ctx, **IDS
     )
     await wait_for_turn_end(ctx)

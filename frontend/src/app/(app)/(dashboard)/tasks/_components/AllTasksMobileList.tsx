@@ -4,8 +4,7 @@ import { TaskTag } from "@/app/tasks/TaskTag";
 import { useMemo, useState } from "react";
 import { ChevronRight, ListChecks } from "lucide-react";
 import { PRIORITY_META } from "@/app/tasks/taskPriority";
-import { STATUS_BADGE_STYLES } from "@/app/tasks/taskStatus";
-import { useLocalStorage } from "@/app/useLocalStorage";
+import { STATUS_BADGE_STYLES, STATUS_ORDER } from "@/app/tasks/taskStatus";
 import { BotChip } from "@/app/chat/BotChip";
 import { getPalette } from "@/lib/botColorUtils";
 import type { useBotColors } from "@/app/chat/useBotColors";
@@ -13,6 +12,8 @@ import type { BotRecord } from "@/lib/useBots";
 import { Button, Select } from "@/lib/ui";
 import TaskStatusIcon, { taskStatusLabel } from "./TaskStatusIcon";
 import type { AllTasksRow } from "./useTasksGrid";
+import { useDevicePreference } from "@/app/devicePreference";
+import { DEVICE_PREF_KEYS } from "@/lib/prefKeys";
 
 type MobileSort = "updated" | "task" | "priority" | "status" | "title";
 
@@ -24,18 +25,11 @@ const MOBILE_SORT_OPTIONS = [
   { value: "title", label: "Title A–Z" },
 ] satisfies Array<{ value: MobileSort; label: string }>;
 
-const STATUS_ORDER = [
-  "BLOCKED",
-  "IN_PROGRESS",
-  "WAITING",
-  "REVIEW",
-  "REFINED",
-  "PLANNING",
-  "QUEUED",
-  "FAILED",
-  "CANCELLED",
-  "COMPLETED",
-] as const;
+/** Saved as JSON (`"task"`), the way this list has always stored it. */
+const SORT_FORMAT = {
+  read: (raw: string | null): MobileSort => MOBILE_SORT_OPTIONS.find((option) => JSON.stringify(option.value) === raw)?.value ?? "updated",
+  write: (sort: MobileSort) => JSON.stringify(sort),
+};
 
 interface AllTasksMobileListProps {
   rows: AllTasksRow[];
@@ -54,7 +48,7 @@ export default function AllTasksMobileList({
   error,
   onOpenTask,
 }: AllTasksMobileListProps) {
-  const [sort, setSort] = useLocalStorage<MobileSort>("tasks-mobile-sort", "updated");
+  const [sort, setSort] = useDevicePreference(DEVICE_PREF_KEYS.taskMobileSort, SORT_FORMAT);
   const [visibleCount, setVisibleCount] = useState(30);
   const botBySlug = useMemo(() => new Map(bots.map((bot) => [bot.slug, bot])), [bots]);
   const sortedRows = useMemo(() => sortRows(rows, sort), [rows, sort]);
@@ -160,7 +154,7 @@ export default function AllTasksMobileList({
   );
 }
 
-function sortRows(rows: AllTasksRow[], sort: MobileSort): AllTasksRow[] {
+export function sortRows(rows: AllTasksRow[], sort: MobileSort): AllTasksRow[] {
   return [...rows].sort((a, b) => {
     switch (sort) {
       case "task":
@@ -169,7 +163,7 @@ function sortRows(rows: AllTasksRow[], sort: MobileSort): AllTasksRow[] {
         return PRIORITY_META[a.priority].order - PRIORITY_META[b.priority].order
           || new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime();
       case "status":
-        return statusIndex(a.status) - statusIndex(b.status)
+        return STATUS_ORDER[a.status] - STATUS_ORDER[b.status]
           || new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime();
       case "title":
         return a.title.localeCompare(b.title);
@@ -178,11 +172,6 @@ function sortRows(rows: AllTasksRow[], sort: MobileSort): AllTasksRow[] {
         return new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime();
     }
   });
-}
-
-function statusIndex(status: AllTasksRow["status"]): number {
-  const index = STATUS_ORDER.indexOf(status as (typeof STATUS_ORDER)[number]);
-  return index < 0 ? STATUS_ORDER.length : index;
 }
 
 function taskNumber(shortId: string): number {

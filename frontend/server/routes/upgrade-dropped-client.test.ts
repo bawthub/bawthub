@@ -45,7 +45,7 @@ test("a client that resets before a foreign-origin refusal does not crash the se
   const asked = deferred<void>();
   const answer = deferred<boolean>();
   const server = createServer((_request, response) => response.end("alive"));
-  const handler = createOriginUpgradeHandler(parseOriginPolicy({}), () => {
+  const handler = createOriginUpgradeHandler(parseOriginPolicy({}, true), () => {
     asked.resolve();
     return answer.promise;
   }, () => assert.fail("a foreign origin is never forwarded"));
@@ -78,9 +78,9 @@ test("a client that resets before the voice backend answers does not crash the s
   });
   process.env.BAWTHUB_VOICE_BACKEND_URL = `http://127.0.0.1:${await listen(t, upstream)}`;
   t.after(() => { delete process.env.BAWTHUB_VOICE_BACKEND_URL; });
-  const { forwardVoiceUpgrade, liveCallCount } = await import("./voice-proxy");
+  const { createVoiceUpgradeHandler, liveCallCount } = await import("./voice-proxy");
   const server = createServer((_request, response) => response.end("alive"));
-  server.on("upgrade", createOriginUpgradeHandler(parseOriginPolicy({}), async () => false, forwardVoiceUpgrade));
+  server.on("upgrade", createOriginUpgradeHandler(parseOriginPolicy({}, true), async () => false, createVoiceUpgradeHandler(async () => true)));
   const port = await listen(t, server);
   const client = await openUpgrade(port, ["Origin: https://tenant.example"]);
   await reached.promise;

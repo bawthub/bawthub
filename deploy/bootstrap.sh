@@ -261,6 +261,36 @@ host_access_wsl_sshd() {
   sleep 1
 }
 
+# Windows with Docker Engine inside WSL: a model server on the PC listens on
+# 127.0.0.1, which this distro reaches but containers don't, and WSL refuses to
+# reuse a port Windows holds. So systemd relays each usual port from Docker's
+# private address (what host.docker.internal is here; not the network) on a port
+# of its own. Ports match RELAY_PORTS in llm-bawt providers/ollama.py.
+SYSTEMD_UNIT_DIR=/etc/systemd/system
+local_model_relays() {
+  local proxy=/usr/lib/systemd/systemd-socket-proxyd addr pair name port relay unit new
+  grep -qi microsoft /proc/sys/kernel/osrelease 2>/dev/null || return 0
+  # Docker Desktop forwards to the PC's localhost by itself.
+  case "$(docker info --format '{{.OperatingSystem}}' 2>/dev/null || true)" in *"Docker Desktop"*) return 0 ;; esac
+  addr="$(docker network inspect bridge --format '{{(index .IPAM.Config 0).Gateway}}' 2>/dev/null || true)"
+  if [[ ! -d /run/systemd/system || ! -x "$proxy" || ! "$addr" =~ ^[0-9.]+$ ]]; then
+    log "local models: WARNING no relay to Ollama or llama.cpp on this PC (needs systemd in WSL)"; return 0
+  fi
+  for pair in ollama:11434:21434 llama-cpp:8080:28080; do
+    IFS=: read -r name port relay <<< "$pair"
+    unit="bawthub-$name-relay"
+    # FreeBind: the socket starts at boot, before Docker creates the address.
+    new="$(printf '[Unit]\nDescription=BawtHub: containers reach %s on this PC\n[Socket]\nListenStream=%s:%s\nFreeBind=yes\n[Install]\nWantedBy=sockets.target' "$name" "$addr" "$relay")"
+    if [[ "$(cat "$SYSTEMD_UNIT_DIR/$unit.socket" 2>/dev/null)" != "$new" ]]; then
+      printf '%s\n' "$new" | sudo tee "$SYSTEMD_UNIT_DIR/$unit.socket" >/dev/null && \
+        printf '[Service]\nExecStart=%s --exit-idle-time=5min 127.0.0.1:%s\n' "$proxy" "$port" | \
+          sudo tee "$SYSTEMD_UNIT_DIR/$unit.service" >/dev/null && \
+        sudo systemctl daemon-reload && { sudo systemctl stop "$unit.socket" "$unit.service" >/dev/null 2>&1 || true; } || return 1
+    fi
+    sudo systemctl enable --now "$unit.socket" >/dev/null 2>&1 || return 1
+  done
+}
+
 # HOST_ACCESS=0 on a rerun takes the bots' key back out of authorized_keys.
 revoke_host_access() {
   local keys="$HOME/.ssh/authorized_keys" pub body
@@ -506,6 +536,14 @@ provision_app_secret_key() {
 [[ -f "$MANIFEST" ]] || die "manifest not found: $MANIFEST (cp deploy/tenant.env.example deploy/tenant.env)"
 MANIFEST="$(cd "$(dirname "$MANIFEST")" && pwd -P)/$(basename "$MANIFEST")"
 export TENANT_ENV="$MANIFEST" # Compose env_file and shell sourcing use the SAME file.
+# The rules this script shares with the installer (reading pins, measuring
+# Docker's disk) are written once, in the block install.sh marks for it. They
+# read the manifest named by env_file.
+# shellcheck disable=SC2034
+env_file="$MANIFEST"
+shared_rules="$(sed -n '/^# >>> shared with bootstrap.sh/,/^# <<< shared with bootstrap.sh/p' "$HERE/install.sh" 2>/dev/null || true)"
+[[ "$shared_rules" == *'<<< shared with bootstrap.sh' ]] || die "$HERE/install.sh is missing or incomplete; restore this release's files"
+eval "$shared_rules"
 bash -n "$MANIFEST" || die "manifest has invalid shell syntax: $MANIFEST"
 # Remember this manifest, so another installation's update cleanup keeps its
 # images even while this one is down (TASK-3233).
@@ -516,9 +554,9 @@ fi
 
 # ── update: repin to newer published images (TASK-1598) ────────────────────
 # ./bootstrap.sh update [--pins FILE]
-# Plans (KEY, FROM, TO) image pins: by default every *_IMAGE_REF (and
-# EMBED_IMAGE, unless the manifest leaves it unset) in this checkout's
-# tenant.env.example that differs from the manifest; with --pins,
+# Plans (KEY, FROM, TO) image pins: by default every pin in this checkout's
+# tenant.env.example that differs from the manifest, except parts the manifest
+# turns off; with --pins,
 # lines of `KEY FROM TO` (FROM `-` = key absent). Every FROM must equal the
 # manifest's current value, so a pin edited since the plan refuses with
 # nothing changed. Then: private backup, atomic rewrite, `up` (which ends with
@@ -530,29 +568,22 @@ fi
 # BAWTHUB_UPDATE_RECOVERY=caller) the caller starts the previous release; 1
 # refused with nothing changed. Recovery restores image pins only: migrations
 # the new release applied stay applied.
-# EMBED_IMAGE predates the *_IMAGE_REF naming but is an image pin like the
-# rest (TASK-3134); install.sh manifest_images treats it the same way.
-UPDATE_KEY_RE='^([A-Z][A-Z0-9_]*_IMAGE_REF|EMBED_IMAGE)$'
 UPDATE_REF_RE='^[a-z0-9.-]+(:[0-9]+)?(/[a-z0-9._-]+)+(:[A-Za-z0-9._-]+)?@sha256:[0-9a-f]{64}$'
-manifest_pin() { # $1=key → last assignment's value (quotes stripped); rc 1 when absent
-  local line val
-  line="$(grep -E "^$1=" "$MANIFEST" | tail -1)" || return 1
-  [[ -n "$line" ]] || return 1
-  val="${line#*=}"
-  val="${val%$'\r'}"
-  if [[ "$val" == \"*\" || "$val" == \'*\' ]]; then val="${val:1:${#val}-2}"; fi
-  printf '%s' "$val"
-}
 json_str() { # minimal JSON string escape for observed values
   local s="$1"
   s="${s//\\/\\\\}"; s="${s//\"/\\\"}"; s="${s//$'\t'/ }"; s="${s//$'\n'/ }"; s="${s//$'\r'/ }"
   printf '"%s"' "$s"
 }
+update_project() {
+  local name; name="$(manifest_value TENANT_NAME)"
+  [[ -n "$name" ]] || name="$(manifest_value COMPOSE_PROJECT_NAME)"
+  printf '%s' "${name:-bawthub}"
+}
 # What is actually running after the attempt: each project container's service,
 # image reference and Docker health, plus the frontend's release identity.
 update_observed() {
   local project svc image status health sep="" out="" port rel version sha
-  project="$(manifest_pin TENANT_NAME || manifest_pin COMPOSE_PROJECT_NAME || echo bawthub)"
+  project="$(update_project)"
   while IFS=$'\t' read -r svc image status; do
     [[ -n "$svc" ]] || continue
     case "$status" in
@@ -563,7 +594,7 @@ update_observed() {
     sep=","
   done < <(docker ps -a --filter "label=com.docker.compose.project=$project" \
     --format '{{.Label "com.docker.compose.service"}}{{"\t"}}{{.Image}}{{"\t"}}{{.Status}}' 2>/dev/null | sort)
-  port="$(manifest_pin FRONTEND_PORT || echo 3000)"
+  port="$(manifest_value FRONTEND_PORT)"; port="${port:-3000}"
   rel="$(curl -fsS --max-time 5 "http://localhost:${port}/api/health" 2>/dev/null | tr -d '\n')" || rel=""
   version="$(grep -o '"version":"[^"]*"' <<<"$rel" | head -1 | cut -d'"' -f4)" || version=""
   sha="$(grep -o '"sourceSha":"[^"]*"' <<<"$rel" | head -1 | cut -d'"' -f4)" || sha=""
@@ -577,12 +608,12 @@ update_observed() {
 # is moved aside (kept in the volume) before recovery starts.
 update_key_probe() { # [app image, default the manifest's]; prints present, absent or unknown
   local project vol image="${1:-}" found
-  project="$(manifest_pin TENANT_NAME || manifest_pin COMPOSE_PROJECT_NAME || echo bawthub)"
+  project="$(update_project)"
   vol="${project}_app-config"
   # Absent only on positive evidence: a failed lookup is unknown, never absent.
   found="$(docker volume ls -q --filter "name=^${vol}\$" 2>/dev/null)" || { echo unknown; return 0; }
   [[ -n "$found" ]] || { echo absent; return 0; }
-  [[ -n "$image" ]] || image="$(manifest_pin APP_IMAGE_REF || true)"
+  [[ -n "$image" ]] || image="$(manifest_value APP_IMAGE_REF)"
   [[ -n "$image" ]] || { echo unknown; return 0; }
   docker run --rm --pull never --network none --entrypoint sh -v "$vol:/c:ro" "$image" \
     -c 'if [ -f /c/secret.key ]; then echo present; else echo absent; fi' 2>/dev/null || echo unknown
@@ -590,9 +621,9 @@ update_key_probe() { # [app image, default the manifest's]; prints present, abse
 update_key_set_aside() { # reads upd_key_before and upd_stamp; never fails the caller
   [[ "${upd_key_before:-}" == absent && "$(update_key_probe)" == present ]] || return 0
   local project vol image ids aside="secret.key.failed-update-$upd_stamp"
-  project="$(manifest_pin TENANT_NAME || manifest_pin COMPOSE_PROJECT_NAME || echo bawthub)"
+  project="$(update_project)"
   vol="${project}_app-config"
-  image="$(manifest_pin APP_IMAGE_REF || true)"
+  image="$(manifest_value APP_IMAGE_REF)"
   # Stop whatever still uses the volume, or a restarting app mints it again.
   if ! ids="$(docker ps -q --filter "label=com.docker.compose.project=$project" --filter "volume=$vol" 2>/dev/null)"; then
     log "update: could not list the containers using $vol; the key the failed attempt created stays in place"
@@ -634,45 +665,18 @@ update_receipt() { # $1=outcome [$2=rollback result]; reads upd_* plan state
 # BAWTHUB_UPDATE_PRUNE=1: run by hand, bootstrap cannot see every installation
 # on this computer (one never started by this bootstrap, down with no
 # containers, may pin the same image and be unable to download it again), so
-# without it the update only reports what could go. The installer knows its
-# installations, manages images around its own call
-# (BAWTHUB_UPDATE_IMAGES_MANAGED=1) and these steps then stand aside.
-upd_gib() { awk -v k="$1" 'BEGIN { printf "%.1f GB", k / 1048576 }'; }
-pin_values() { # $1=file → its image pin values, one per line
-  { grep -E '^([A-Z][A-Z0-9_]*_IMAGE_REF|EMBED_IMAGE)=' "$1" || true; } \
-    | sed -E "s/^[^=]*=//; s/\r\$//; s/^[\"']//; s/[\"']\$//"
-}
-# REPLY = free KB where Docker keeps images, or empty when this computer can't
-# measure it (Docker Desktop, a remote engine, another storage driver).
-update_docker_free() {
-  local endpoint root
-  REPLY=""; UPD_DOCKER_ROOT=""
-  [[ "$(uname -s)" == Linux ]] || return 0
-  endpoint="${DOCKER_HOST:-}"
-  [[ -n "$endpoint" ]] || endpoint="$(docker context inspect --format '{{.Endpoints.docker.Host}}' 2>/dev/null || true)"
-  case "$endpoint" in unix://*) ;; *) return 0 ;; esac
-  case "$(docker info --format '{{.OperatingSystem}}' 2>/dev/null || true)" in *"Docker Desktop"*) return 0 ;; esac
-  case "$(docker info --format '{{.DriverStatus}}' 2>/dev/null || true)" in
-    *containerd*) root="${BAWTHUB_CONTAINERD_ROOT:-/var/lib/containerd}" ;;
-    *)
-      [[ "$(docker info --format '{{.Driver}}' 2>/dev/null || true)" == overlay2 ]] || return 0
-      root="$(docker info --format '{{.DockerRootDir}}' 2>/dev/null || true)" ;;
-  esac
-  [[ "$root" == /* && -d "$root" ]] || return 0
-  REPLY="$(df -Pk "$root" 2>/dev/null | awk 'END {print $4}')"
-  if [[ "$REPLY" =~ ^[0-9]+$ ]]; then UPD_DOCKER_ROOT="$root"; else REPLY=""; fi
-}
+# without it the update only reports what could go. The installer asks for it.
 # NAME@DIGEST of a BawtHub ref (ghcr.io or a release bundle's loopback copy).
 upd_image_key() {
   [[ "$1" =~ ^(ghcr\.io|127\.0\.0\.1:[0-9]{1,5}|localhost:[0-9]{1,5})/bawthub/([a-z0-9._-]+)(:[A-Za-z0-9._-]+)?@(sha256:[0-9a-f]{64})$ ]] \
     && printf '%s@%s\n' "${BASH_REMATCH[2]}" "${BASH_REMATCH[4]}"
 }
-# BawtHub images here as "KEY ID" lines, loopback copies included.
+# BawtHub images here as "KEY ID REF" lines, loopback copies included.
 upd_image_rows() {
   local repo digest id key
   while read -r repo digest id; do
     key="$(upd_image_key "$repo@$digest")" || continue
-    printf '%s %s\n' "$key" "$id"
+    printf '%s %s %s\n' "$key" "$id" "$repo@$digest"
   done < <(docker image ls --digests --no-trunc --format '{{.Repository}} {{.Digest}} {{.ID}}' 2>/dev/null || true)
 }
 # Is REF here, by name or as a bundle's loopback copy (as the child `up`
@@ -685,12 +689,15 @@ update_image_here() {
 }
 # Other installations' manifests on this computer: every manifest bootstrap
 # has run with (UPD_KNOWN), the others in this directory (they share
-# .update/), and those Compose containers point at.
+# .update/), those in the usual install folders, and those Compose containers
+# point at.
 update_other_manifests() {
   local f wd envf up i
   {
     cat "$UPD_KNOWN" 2>/dev/null || true
-    for f in "$(dirname "$MANIFEST")"/*; do printf '%s\n' "$f"; done
+    for f in "$(dirname "$MANIFEST")"/* ${HOME:+"$HOME"/bawthub*/deploy/tenant.env "$HOME"/.local/share/bawthub/*/deploy/tenant.env}; do
+      printf '%s\n' "$f"
+    done
     while IFS='|' read -r wd envf; do
       [[ -z "$envf" ]] || printf '%s\n' "${envf//,/$'\n'}"
       up="$wd"
@@ -704,14 +711,28 @@ update_other_manifests() {
     [[ -f "$f" && ! "$f" -ef "$MANIFEST" ]] && printf '%s\n' "$f"
   done | sort -u
 }
-# Removes this tenant's earlier BawtHub pins except the refs given (one per
-# line), their loopback copies and any image they share. Without
-# BAWTHUB_UPDATE_PRUNE=1 it only lists them; REPLY = how many it found.
+# Images this tenant's earlier updates ran or tried (their manifest backups and
+# receipts), and a bundle's loopback copies of them; one ref per line.
+update_earlier_images() { # $1 = upd_image_rows
+  local f refs
+  refs="$({
+    for f in "$upd_dir"/tenant.env.*; do [[ ! -f "$f" ]] || env_file="$f" manifest_images; done
+    for f in "$upd_dir"/receipt-*.json; do [[ ! -f "$f" ]] || tr '"' '\n' < "$f"; done
+  } | while IFS= read -r f; do upd_image_key "$f" >/dev/null && printf '%s\n' "$f"; done | sort -u)" || true
+  {
+    printf '%s\n' "$refs"
+    while IFS= read -r f; do upd_image_key "$f" || true; done <<< "$refs" \
+      | awk 'NR == FNR { old[$1] = 1; next } $1 in old { print $3 }' - <(printf '%s\n' "$1")
+  } | sort -u
+}
+# Removes those images except the refs given (one per line), their loopback
+# copies and any image they share. Without BAWTHUB_UPDATE_PRUNE=1 it only lists
+# them; REPLY = how many it found.
 update_prune_images() {
   local keep="$1" ref removed=0 found=0 f keys="" ids="" id rows
   # Every other installation's pins stay, even one that is stopped and down.
   while IFS= read -r f; do
-    keep+=$'\n'"$(pin_values "$f")"
+    keep+=$'\n'"$(env_file="$f" manifest_images)"
   done < <(update_other_manifests)
   # So does anything a container (running or stopped) still uses.
   while IFS= read -r ref; do
@@ -740,22 +761,21 @@ update_prune_images() {
     else
       log "update: kept $ref (in use)"
     fi
-  done < <(for f in "$upd_dir"/tenant.env.*; do [[ -f "$f" ]] && pin_values "$f"; done \
-    | { grep -E '^(ghcr\.io|127\.0\.0\.1:[0-9]{1,5}|localhost:[0-9]{1,5})/bawthub/[a-z0-9._-]+(:[A-Za-z0-9._-]+)?@sha256:[0-9a-f]{64}$' || true; } | sort -u)
+  done < <(update_earlier_images "$rows")
   (( removed == 0 )) || log "update: removed $removed image(s) from older BawtHub releases"
   REPLY="$found"
 }
 UPD_PRUNE_HINT="If no other BawtHub installation on this computer still uses them, run the update with BAWTHUB_UPDATE_PRUNE=1 to remove them."
 # Before the manifest changes: is there room to download this update's images?
+UPD_IMAGE_KIB=""
 update_space_check() {
-  [[ "${BAWTHUB_UPDATE_IMAGES_MANAGED:-}" != 1 ]] || return 0
-  local i missing="" need free
-  update_docker_free; free="$REPLY"
-  if [[ -z "$free" ]]; then
+  local i missing="" need
+  docker_storage
+  if [[ -z "$DOCKER_FREE" ]]; then
     log "update: free space for Docker images is not visible from here; updating without a space check"
     return 0
   fi
-  log "update: free space for Docker images: $(upd_gib "$free") in $UPD_DOCKER_ROOT"
+  log "update: free space for Docker images: $(gib $((DOCKER_FREE * 1024))) in $DOCKER_ROOT"
   for i in "${!upd_keys[@]}"; do
     ! update_image_here "${upd_to[$i]}" || continue
     missing+="${upd_keys[$i]} ${upd_from[$i]:--} ${upd_to[$i]}"$'\n'
@@ -767,32 +787,50 @@ update_space_check() {
     return 0
   fi
   need=$((need / 1024))
-  log "update: this update needs about $(upd_gib "$need") for Docker images"
-  (( free < need )) || return 0
+  log "update: this update needs about $(gib $((need * 1024))) for Docker images"
+  UPD_IMAGE_KIB="$need"
+  (( DOCKER_FREE < need )) || return 0
   local hint=""
   if [[ "${BAWTHUB_UPDATE_PRUNE:-}" == 1 ]]; then
     log "update: not enough room; removing this tenant's images from older BawtHub releases first"
   fi
   # Keep the running release and this update's targets.
-  update_prune_images "$(pin_values "$MANIFEST"; printf '%s\n' "${upd_to[@]}")"
+  update_prune_images "$(manifest_images; printf '%s\n' "${upd_to[@]}")"
   if [[ "${BAWTHUB_UPDATE_PRUNE:-}" == 1 ]]; then
-    update_docker_free; free="${REPLY:-0}"
-    log "update: free space for Docker images now: $(upd_gib "$free")"
-    (( free < need )) || return 0
+    docker_storage; DOCKER_FREE="${DOCKER_FREE:-0}"
+    log "update: free space for Docker images now: $(gib $((DOCKER_FREE * 1024)))"
+    (( DOCKER_FREE < need )) || return 0
   elif (( REPLY > 0 )); then
     hint=" This tenant's earlier releases left $REPLY older image(s), listed above. $UPD_PRUNE_HINT"
   fi
-  die "update: needs about $(upd_gib "$need") free for Docker images and $UPD_DOCKER_ROOT has $(upd_gib "$free"). Free up space there and run the update again.$hint Nothing changed; the current version keeps running."
+  die "update: needs about $(gib $((need * 1024))) free for Docker images and $DOCKER_ROOT has $(gib $((DOCKER_FREE * 1024))). Free up space there and run the update again.$hint Nothing changed; the current version keeps running."
 }
 # After a successful update: keep this release and the one it replaced.
 update_prune_after() {
-  [[ "${BAWTHUB_UPDATE_IMAGES_MANAGED:-}" != 1 ]] || return 0
-  update_prune_images "$(pin_values "$MANIFEST"; printf '%s\n' "${upd_from[@]}")"
+  update_prune_images "$(manifest_images; printf '%s\n' "${upd_from[@]}")"
   if [[ "${BAWTHUB_UPDATE_PRUNE:-}" != 1 ]] && (( REPLY > 0 )); then
     log "update: $REPLY older image(s) from this tenant's earlier releases remain. $UPD_PRUNE_HINT"
   fi
-  update_docker_free
-  [[ -z "$REPLY" ]] || log "update: free space for Docker images: $(upd_gib "$REPLY") in $UPD_DOCKER_ROOT"
+  docker_storage
+  [[ -z "$DOCKER_FREE" ]] || log "update: free space for Docker images: $(gib $((DOCKER_FREE * 1024))) in $DOCKER_ROOT"
+}
+# One update at a time. A lock whose process is gone (a power cut, a kill) is
+# taken over; one without a process id is from an older version, or was made
+# this very moment, so it only counts as left behind after a few minutes.
+take_update_lock() { # $1 = lock folder
+  local pid
+  if ! mkdir "$1" 2>/dev/null; then
+    pid="$(cat "$1/pid" 2>/dev/null || true)"
+    if [[ "$pid" =~ ^[0-9]+$ ]]; then
+      case "$(ps -o command= -p "$pid" 2>/dev/null || true)" in *bootstrap.sh*) return 1 ;; esac
+    else
+      [[ -n "$(find "$1" -maxdepth 0 -mmin +5 2>/dev/null)" ]] || return 1
+    fi
+    log "update: clearing the lock an interrupted update left behind"
+    rm -rf -- "$1"
+    mkdir "$1" 2>/dev/null || return 1
+  fi
+  echo $$ > "$1/pid"
 }
 run_update() {
   local pins_file="" example="$HERE/tenant.env.example" key from to cur i extra
@@ -801,7 +839,7 @@ run_update() {
     [[ $# == 2 && "$1" == "--pins" && -f "$2" ]] || die "use: update [--pins FILE] (lines: KEY FROM TO)"
     pins_file="$2"
   fi
-  [[ "$(manifest_pin IMAGE_SOURCE || true)" != "local" ]] || \
+  [[ "$(manifest_value IMAGE_SOURCE)" != "local" ]] || \
     die "update applies published pins; an IMAGE_SOURCE=local tenant repins with deploy/build-local.sh"
   upd_keys=(); upd_from=(); upd_to=()
   if [[ -n "$pins_file" ]]; then
@@ -814,18 +852,17 @@ run_update() {
   else
     [[ -f "$example" ]] || die "update: $example not found"
     while IFS='=' read -r key to; do
-      cur="$(manifest_pin "$key" || true)"
+      cur="$(manifest_value "$key")"
       [[ "$cur" == "$to" ]] && continue
-      # Embeddings are optional: a tenant that unset or commented out
-      # EMBED_IMAGE chose to run without them, so update never adds it.
-      [[ "$key" != EMBED_IMAGE || -n "$cur" ]] || continue
+      ! pin_turned_off "$key" || continue
       upd_keys+=("$key"); upd_from+=("$cur"); upd_to+=("$to")
-    done < <(grep -E '^([A-Z][A-Z0-9_]*_IMAGE_REF|EMBED_IMAGE)=' "$example")
+    done < <(grep -E "^${PIN_KEY_RE}=" "$example")
   fi
   # Validate the whole plan before touching anything.
   for i in "${!upd_keys[@]}"; do
     key="${upd_keys[$i]}" from="${upd_from[$i]}" to="${upd_to[$i]}"
-    [[ "$key" =~ $UPDATE_KEY_RE ]] || die "update: not an image pin key: $key"
+    [[ "$key" =~ ^${PIN_KEY_RE}$ ]] || die "update: not an image pin key: $key"
+    ! unusual_pin "$key" || die "update: $MANIFEST sets $key other than as a plain KEY=value line; rewrite it as $key=value (no export), then run the update again. Nothing changed"
     [[ "$to" =~ $UPDATE_REF_RE ]] || die "update: $key target must be a digest-pinned image (repo@sha256:<64 hex>): $to"
     [[ -z "$from" || "$from" =~ ^[A-Za-z0-9._/:@-]+$ ]] || die "update: $key has an unexpected current value; fix the manifest first"
     for (( j=0; j<i; j++ )); do [[ "${upd_keys[$j]}" != "$key" ]] || die "update: $key listed twice"; done
@@ -838,20 +875,20 @@ run_update() {
   # Every step below is guarded explicitly: nothing may be skipped silently.
   upd_dir="$(dirname "$MANIFEST")/.update"
   ( umask 077; mkdir -p "$upd_dir" ) || die "update: cannot create $upd_dir; nothing changed"
-  mkdir "$upd_dir/lock" 2>/dev/null || die "update: another update holds $upd_dir/lock (remove it if no update is running)"
+  take_update_lock "$upd_dir/lock" || die "update: another update holds $upd_dir/lock; wait for it to finish, then try again"
   upd_tmp="$MANIFEST.update-$$"
   upd_restore=""
-  trap 'rm -f "$upd_tmp" ${upd_restore:+"$upd_restore"} 2>/dev/null; rmdir "$upd_dir/lock" 2>/dev/null || true' EXIT
+  trap 'rm -f "$upd_tmp" ${upd_restore:+"$upd_restore"} 2>/dev/null; rm -rf -- "$upd_dir/lock" 2>/dev/null || true' EXIT
   # Check the plan against the manifest under the lock, so two updaters cannot
   # both accept the same current value.
   for i in "${!upd_keys[@]}"; do
     key="${upd_keys[$i]}" from="${upd_from[$i]}"
-    cur="$(manifest_pin "$key" || true)"
+    cur="$(manifest_value "$key")"
     [[ "$cur" == "$from" ]] || die "update: $key changed since the plan (manifest has '${cur:-<absent>}', plan expects '${from:-<absent>}'); nothing changed"
   done
   update_space_check
   upd_stamp="$(date -u +%Y%m%dT%H%M%SZ)-$$"
-  upd_key_image="$(manifest_pin APP_IMAGE_REF || true)"
+  upd_key_image="$(manifest_value APP_IMAGE_REF)"
   upd_backup="$upd_dir/tenant.env.$upd_stamp"
   cp -p "$MANIFEST" "$upd_backup" || die "update: cannot back up the manifest to $upd_backup; nothing changed"
   chmod 600 "$upd_backup" || die "update: cannot restrict $upd_backup; nothing changed"
@@ -876,6 +913,13 @@ run_update() {
   for i in "${!upd_keys[@]}"; do log "update: ${upd_keys[$i]} ${upd_from[$i]:-<absent>} -> ${upd_to[$i]}"; done
   # Child runs reload the rewritten manifest; their output goes to stderr so
   # stdout carries only the JSON receipt.
+  # A bot in the way of the update, or no room for a copy of the databases, is
+  # found before anything is downloaded.
+  if ! BAWTHUB_UPDATE_IMAGE_KIB="$UPD_IMAGE_KIB" BAWTHUB_UPDATE_IMAGE_ROOT="${DOCKER_ROOT:-}" \
+      TENANT_ENV="$MANIFEST" "$0" houses --check >&2; then
+    mv -f "$upd_restore" "$MANIFEST" || die "update: could not restore the manifest; copy $upd_backup over $MANIFEST by hand"
+    die "update: not started, see above. Nothing changed; the current version keeps running."
+  fi
   upd_key_before="$(update_key_probe "$upd_key_image")"
   if TENANT_ENV="$MANIFEST" "$0" up >&2; then
     update_prune_after || true
@@ -899,7 +943,7 @@ run_update() {
     update_receipt update_failed manifest_restored
     return 5
   fi
-  if TENANT_ENV="$MANIFEST" "$0" up >&2; then
+  if BAWTHUB_GOING_BACK=1 TENANT_ENV="$MANIFEST" "$0" up >&2; then
     update_receipt update_failed recovered
     return 3
   fi
@@ -1316,6 +1360,13 @@ fi
   die "ACCESS must be signin or trusted-lan (got: $ACCESS)"
 export ACCESS
 
+# Without the proxy's secret the frontend ignores its identity header, so
+# starting would sign out everyone the proxy signs in (TASK-3986).
+if [[ ( "$ACTION" == "up" || "$ACTION" == "dev-reload" ) && "${BAWTHUB_IDENTITY_HEADERS:-}" == "trusted" ]] \
+  && (( $(printf '%s' "${BAWTHUB_IDENTITY_PROXY_SECRET:-}" | wc -c) < 32 )); then
+  die "BAWTHUB_IDENTITY_HEADERS=trusted needs BAWTHUB_IDENTITY_PROXY_SECRET (32 or more characters, from 'openssl rand -hex 32') in $MANIFEST. Have your sign-in proxy send the same value as X-BawtHub-Proxy-Secret on every /api/ request, or nobody it signs in gets through. Nothing was changed."
+fi
+
 if [[ "$ACCESS" == "signin" ]]; then
   # Only fill in what the manifest left unset; weaker explicit values stay the
   # operator's choice but are called out.
@@ -1370,7 +1421,7 @@ fi
 if [[ "$ACCESS" == "signin" ]]; then
   : "${BAWT_HOUSE_PREVIEW_GATE:=on}"
   [[ "$BAWT_HOUSE_PREVIEW_GATE" == "on" ]] || \
-    log "WARNING ACCESS=signin but BAWT_HOUSE_PREVIEW_GATE=$BAWT_HOUSE_PREVIEW_GATE: house previews are open to anyone who can reach their ports"
+    log "WARNING ACCESS=signin but BAWT_HOUSE_PREVIEW_GATE=$BAWT_HOUSE_PREVIEW_GATE: house previews are open to anyone who can reach their ports, with nobody signed in"
 else
   : "${BAWT_HOUSE_PREVIEW_GATE:=off}"
 fi
@@ -1565,15 +1616,52 @@ sync_source_checkouts() {
   # them root's.
   if [[ "$(id -u)" == 0 ]]; then chown -R 1000:1000 "$SOURCE_CHECKOUTS_DIR" 2>/dev/null || true; fi
 }
+# House previews never get the installation's own credentials (TASK-4024). The
+# limited login is set up by set_up_preview_login; the token only makes links
+# through the preview gates, and stays with the main site. Both live in the secret files themselves. The database URL is
+# written only once the login is proved limited, so a house never holds one
+# that can do more.
+preview_secret() { # $1=file name; REPLY = its value, made on first use
+  REPLY="$(cat "$TENANT_SECRET_FILES_DIR/$1" 2>/dev/null || true)"
+  [[ "$REPLY" =~ ^[0-9a-f]{64}$ ]] || REPLY="$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+}
+# REPLY = the frontend database's URL with the preview login named after the
+# database (a server's logins are shared by all its databases). Empty when the
+# URL carries its password as an option, which a copy would hand on.
+preview_database_url() { # $1=password
+  local re='^(postgres(ql)?://)([^/@]*@)?([^/?]+/)([^?]+)([?].*)?$' role options=""
+  REPLY=""
+  [[ "$FRONTEND_DATABASE_URL" =~ $re ]] || return 0
+  options="${BASH_REMATCH[6]:-}"
+  # Tested without =~, which would replace the parts matched above.
+  case "$options" in *user=*|*password=*) return 0 ;; esac
+  role="${BASH_REMATCH[5]}_preview"
+  # Postgres cuts names at 63 bytes.
+  (( ${#role} <= 63 )) || role="preview_$(printf '%s' "$role" | cksum | cut -d' ' -f1)"
+  REPLY="${BASH_REMATCH[1]}${role}:$1@${BASH_REMATCH[4]}${BASH_REMATCH[5]}${options}"
+}
 write_secret_files() {
   local name value
   ( umask 077; mkdir -p "$TENANT_SECRET_FILES_DIR" ) && chmod 700 "$TENANT_SECRET_FILES_DIR" || \
     die "could not create $TENANT_SECRET_FILES_DIR"
-  for name in LLM_BAWT_SECRET_KEY APP_DB_PASSWORD DATABASE_URL; do
+  # A house's gate only checks a link request, so it gets the fingerprint of
+  # its own token (housePreviewGate.ts derives the token from PREVIEW_TOKEN):
+  # what a bot can read there opens no preview, its own included.
+  local i gates=()
+  for ((i = 1; i <= HOUSES; i++)); do gates+=("PREVIEW_GATE_h$i"); done
+  for name in LLM_BAWT_SECRET_KEY APP_DB_PASSWORD DATABASE_URL \
+      PREVIEW_TOKEN PREVIEW_DATABASE_PASSWORD PREVIEW_DATABASE_URL ${gates[@]+"${gates[@]}"}; do
     case "$name" in
       LLM_BAWT_SECRET_KEY) value="${LLM_BAWT_SECRET_KEY:-}" ;;
       APP_DB_PASSWORD) value="$TENANT_APP_DB_PASSWORD" ;;
       DATABASE_URL) value="$FRONTEND_DATABASE_URL" ;;
+      PREVIEW_TOKEN) preview_secret "$name"; value="$REPLY" ;;
+      PREVIEW_DATABASE_PASSWORD) preview_secret "$name"; value="$REPLY" ;;
+      # Houses mount it, so it must exist; set_up_preview_login fills it.
+      PREVIEW_DATABASE_URL) [[ ! -f "$TENANT_SECRET_FILES_DIR/$name" ]] || continue; value="" ;;
+      PREVIEW_GATE_*)
+        value="$(printf '%s:%s' "$(cat "$TENANT_SECRET_FILES_DIR/PREVIEW_TOKEN")" "${name#PREVIEW_GATE_}" | content_hash -)" && \
+          value="$(printf '%s' "$value" | content_hash -)" || die "could not derive $name" ;;
     esac
     # Keep an unchanged file's inode: running containers bind-mount it, and
     # Docker Desktop leaves a replaced file unreadable inside them until they
@@ -1608,6 +1696,135 @@ app_db_env() {
     DB_INIT_CREATE=1
   fi
   export DB_APP_HOST DB_APP_PORT DB_APP_USER DB_APP_PASSWORD DB_APP_DATABASE DB_INIT_CREATE
+}
+
+# Written in place: running houses bind-mount this file, and a replaced one
+# would leave them the old login until they are recreated.
+put_preview_database_url() { # $1=file $2=URL, or nothing to withhold it
+  [[ "$(cat "$1")" != "$2" ]] || return 0
+  chmod 600 "$1" && printf '%s' "$2" > "$1" && chmod 444 "$1" || die "could not write $1"
+}
+
+# The refused login still has connections nobody here may end from the database.
+# They live in the houses, so restarting those ends them; the emptied URL file
+# keeps the previews from connecting again.
+disconnect_previews() {
+  local service services running=()
+  services="$(compose ps --status running --services)" || \
+    die "could not list the houses to disconnect their previews from the database; run this again"
+  while IFS= read -r service; do
+    [[ ! "$service" =~ ^house-h[1-9][0-9]*$ ]] || running+=("$service")
+  done <<< "$services"
+  (( ${#running[@]} > 0 )) || return 0
+  log "restarting the houses: their previews are still connected with the refused login"
+  compose restart "${running[@]}" >&2 || die "could not disconnect the house previews from the database; run this again"
+  # The house step later refuses a house that is still starting.
+  compose up -d --no-deps --no-build --no-recreate --wait --wait-timeout 180 "${running[@]}" >&2 || \
+    log "WARNING the restarted houses are not healthy yet"
+}
+
+# Give house previews their limited database login, after the migrations so it
+# covers every table. Only previews depend on it, so a problem never stops the
+# start; without the login they load no data.
+set_up_preview_login() {
+  local url rc=0 file="$TENANT_SECRET_FILES_DIR/PREVIEW_DATABASE_URL"
+  house_preview_mode
+  (( HOUSES > 0 )) && [[ "$REPLY" == on ]] || return 0
+  write_secret_files
+  preview_secret PREVIEW_DATABASE_PASSWORD
+  preview_database_url "$REPLY"; url="$REPLY"
+  if [[ -z "$url" ]]; then
+    put_preview_database_url "$file" ""
+    log "WARNING house previews get no database: write EXTERNAL_FRONTEND_DATABASE_URL as postgresql://user:password@host/database, without user or password options after the ?"
+    return 0
+  fi
+  DATABASE_URL="$FRONTEND_DATABASE_URL" PREVIEW_DATABASE_URL="$url" \
+    compose run --rm --no-deps -T -e DATABASE_URL -e PREVIEW_DATABASE_URL --entrypoint node \
+    frontend scripts/tenant-db-preview-role.mjs >&2 || rc=$?
+  if (( rc == 0 )); then put_preview_database_url "$file" "$url"; else put_preview_database_url "$file" ""; fi
+  (( rc != 4 )) || disconnect_previews
+  url="${url#*://}"
+  case "$rc" in
+    0) ;;
+    3) log "WARNING house previews load no data yet. Have a database administrator create the login \"${url%%:*}\" (CREATE ROLE … LOGIN), or set its password again, with the password in $TENANT_SECRET_FILES_DIR/PREVIEW_DATABASE_PASSWORD, then run this again and restart the houses. HOUSE_PREVIEW=off turns previews off instead." ;;
+    *) log "WARNING house previews load no data: their limited database login could not be set up (reason above). The rest of BawtHub is not affected. Once that is fixed, run this again and restart the houses." ;;
+  esac
+}
+
+# A copy of both databases from before another release starts on them: that
+# release migrates them, and only a copy brings the earlier state back. Not
+# when going back to the previous release, and not on a first install. Copies
+# wait in .update/databases/TENANT; the newest two are kept once a start succeeds, so
+# failed attempts never push out the good one. An external database has its own
+# backups.
+DB_BACKUP=""
+DB_BACKUP_PG=(compose exec -T postgres)
+DB_BACKUP_USER="${LLM_BAWT_POSTGRES_USER:-llm_bawt}"
+DB_BACKUP_APP="${LLM_BAWT_POSTGRES_DATABASE:-llm_bawt}"
+DB_BACKUP_FRONTEND="${FRONTEND_POSTGRES_DATABASE:-bawthub_frontend}"
+# REPLY = the folder for the copies when this start needs one, else empty.
+# Stops when the disk has less room than the databases take.
+database_backup_plan() {
+  local names service ref running changed=0 need=0 images=0 size free dir device where=""
+  REPLY=""
+  [[ "$MODE" != dev && "$EXTERNAL_DB" != 1 && "${BAWTHUB_GOING_BACK:-0}" != 1 ]] || return 0
+  for service in app frontend; do
+    ref="$APP_IMAGE_REF"; [[ "$service" == app ]] || ref="$TENANT_FRONTEND_IMAGE_REF"
+    running="$(docker ps -a --filter "label=com.docker.compose.project=$TENANT_NAME" \
+      --filter "label=com.docker.compose.service=$service" --format '{{.Image}}' 2>/dev/null | head -n 1)" || running=""
+    # The same image can carry a registry's name or a release bundle's.
+    [[ "${running##*@}" == "${ref##*@}" ]] || changed=1
+  done
+  (( changed )) || return 0
+  names="$("${DB_BACKUP_PG[@]}" psql -U "$DB_BACKUP_USER" -d "$DB_BACKUP_APP" -Atc 'SELECT datname FROM pg_database' </dev/null)" || \
+    die "could not list the databases to back them up; your data was not changed"
+  grep -qxF "$DB_BACKUP_FRONTEND" <<< "$names" || return 0  # first install
+  dir="$(dirname "$MANIFEST")/.update/databases/$TENANT_NAME"
+  ( umask 077; mkdir -p "$dir" ) || die "could not create $dir; your data was not changed"
+  for ref in "$DB_BACKUP_APP" "$DB_BACKUP_FRONTEND"; do
+    size="$("${DB_BACKUP_PG[@]}" psql -U "$DB_BACKUP_USER" -d "$ref" -Atc 'SELECT pg_database_size(current_database()) / 1024' </dev/null || true)"
+    [[ "$size" =~ ^[0-9]+$ ]] || die "could not read the size of the $ref database to back it up; your data was not changed"
+    need=$((need + size))
+  done
+  read -r device free < <(df -Pk "$dir" | awk 'END { print $1, $4 }') || true
+  [[ "$free" =~ ^[0-9]+$ ]] || die "could not read the free space in $dir; your data was not changed"
+  # The images this update still has to download land on the same disk.
+  if [[ "${BAWTHUB_UPDATE_IMAGE_KIB:-}" =~ ^[0-9]+$ && -d "${BAWTHUB_UPDATE_IMAGE_ROOT:-}" ]] && \
+      [[ "$(df -Pk "$BAWTHUB_UPDATE_IMAGE_ROOT" | awk 'END { print $1 }')" == "$device" ]]; then
+    images="$BAWTHUB_UPDATE_IMAGE_KIB"; where=", $(gib $((images * 1024))) of it for the update's downloads"
+  fi
+  (( free >= need + images )) || \
+    die "not enough room to save a copy of your data before updating: it needs $(gib $(((need + images) * 1024))) free in $dir$where, and there is $(gib $((free * 1024))). Free up space there and try again. Your data was not changed"
+  REPLY="$dir"
+}
+backup_databases() {
+  local dir
+  database_backup_plan; dir="$REPLY"
+  [[ -n "$dir" ]] || return 0
+  step "Saving a copy of your data"
+  dir+="/$(date -u +%Y%m%dT%H%M%SZ)"
+  heartbeat_start "Saving a copy of the databases"
+  if ! ( umask 077; mkdir "$dir.part" && \
+      "${DB_BACKUP_PG[@]}" pg_dump -U "$DB_BACKUP_USER" -Fc -x "$DB_BACKUP_APP" </dev/null > "$dir.part/app.dump" && \
+      "${DB_BACKUP_PG[@]}" pg_dump -U "$DB_BACKUP_USER" -Fc -x "$DB_BACKUP_FRONTEND" </dev/null > "$dir.part/frontend.dump" && \
+      mv "$dir.part" "$dir" ); then
+    rm -rf -- "$dir.part"
+    die "could not save a copy of the databases before the update; nothing was changed in them"
+  fi
+  heartbeat_stop
+  DB_BACKUP="$dir"
+  log "databases: saved a copy in $DB_BACKUP"
+}
+prune_database_backups() { # after a start that made one: keep the newest two
+  local old dir
+  [[ -n "$DB_BACKUP" ]] || return 0
+  dir="$(dirname "$DB_BACKUP")"
+  # An update cut off while saving leaves a .part, which is not a copy.
+  { find "$dir" -mindepth 1 -maxdepth 1 -type d -name '*.part'
+    find "$dir" -mindepth 1 -maxdepth 1 -type d ! -name '*.part' | sort -r | tail -n +3
+  } | while IFS= read -r old; do
+    rm -rf -- "$old"
+  done
 }
 
 # ── Houses (TASK-2129) ────────────────────────────────────────────────────
@@ -1685,12 +1902,8 @@ house_preview_resolve() {
     *) die "HOUSE_PREVIEW must be auto, on or off (got: $HOUSE_PREVIEW)" ;;
   esac
 }
-# Pocket voice on top of the idle stack fails readiness below about 4 GB: a
-# 3.5 GB host was OOM-killed loading the model (TASK-3263), 4 GB and up pass.
-# A nominal 4 GB machine reports a little less (the kernel keeps some), so the
-# floor is 3840 MiB. Below it voice starts off, as install.sh does for a first
-# install; VOICE_LOW_MEMORY=1 forces it on.
-VOICE_MIN_MIB=3840
+# Too little memory for voice (VOICE_MIN_MIB, in the shared rules): it starts
+# off, as install.sh does for a first install; VOICE_LOW_MEMORY=1 forces it on.
 if [[ "$VOICE" == pocket && "${VOICE_LOW_MEMORY:-0}" != 1 && "${GPU:-0}" != 1 && -z "${MOSHI_TTS_URL:-}" ]]; then
   host_memory_mib
   if [[ -n "$REPLY" ]] && (( REPLY < VOICE_MIN_MIB )); then
@@ -1740,8 +1953,33 @@ render_houses() {
   else
     house_memory_default; mem="$REPLY"
   fi
-  local preview
+  local preview preview_auth
   house_preview_mode; preview="$REPLY"
+  # A preview is a whole frontend that the house's bot can change, and the bot
+  # can read whatever it is given. So it gets a database login of its own with
+  # few rights, and no service token (TASK-4024, see write_secret_files).
+  local preview_env="" preview_mounts="" name target
+  if [[ "$preview" == on ]]; then
+    preview_env=$'\n      - DATABASE_URL_FILE=/run/secrets/DATABASE_URL'
+    preview_env+=$'\n      - BAWTHUB_PREVIEW_GATE_FILE=/run/secrets/PREVIEW_GATE'
+    for name in PREVIEW_DATABASE_URL PREVIEW_GATE_@HOUSE@; do
+      target=PREVIEW_GATE; [[ "$name" != PREVIEW_DATABASE_URL ]] || target=DATABASE_URL
+      preview_mounts+="
+      - type: bind
+        source: $TENANT_SECRET_FILES_DIR/$name
+        target: /run/secrets/$target
+        read_only: true
+        bind:
+          create_host_path: false"
+    done
+  fi
+  # A preview can't check a sign-in itself: that needs the session table. The
+  # gate admits people through the main site and names them in a header it
+  # alone sets. An open preview knows nobody: trusted-lan lets a visitor pick
+  # a user, as on the main site, and signin does not.
+  if [[ "$BAWT_HOUSE_PREVIEW_GATE" == on ]]; then preview_auth="trusted anonymous"
+  elif [[ "$ACCESS" == signin ]]; then preview_auth="untrusted anonymous"
+  else preview_auth="untrusted selected-subject"; fi
   local tools_env=""
   if [[ "$AGENT_TOOLS" == "1" ]]; then
     tools_env=$'\n      - CRAWL4AI_API_TOKEN_FILE=/run/bridge-tokens/crawl4ai'
@@ -1756,9 +1994,6 @@ render_houses() {
     # Always mount the canonical directory, even for zero houses. Never bind
     # disposable scratch; zero is a configured empty pool, not unconfigured.
     echo "      - BAWT_HOUSE_POOL_FILE=/run/llm-bawt-house-pool/houses.json"
-    # House previews run Hono as the bridge user (gid 1000), not the frontend's
-    # uid, so the service token is also exported 0640 to that group.
-    echo "      - BAWTHUB_SERVICE_TOKEN_EXPORT_GID=1000"
     echo "    volumes:"
     echo "      - \"$HOUSES_DIR:/run/llm-bawt-house-pool:ro\""
   } > "$tmp_c"
@@ -1782,6 +2017,7 @@ render_houses() {
     image: \${AGENT_BRIDGE_IMAGE_REF}
     container_name: \${TENANT_NAME:-bawthub}-house-$id
     dns_search: ["."]
+    logging: {driver: json-file, options: {max-size: "10m", max-file: "3"}}
     extra_hosts: ["host.docker.internal:host-gateway"]
     command: ["python", "-m", "claude_code_bridge"]
     init: true
@@ -1825,27 +2061,18 @@ render_houses() {
       - npm_config_store_dir=/home/bridge/dev/.pnpm-store
       # Preview frontend: the house itself serves its occupant's newest
       # BawtHub task worktree (or a no-preview page) and brings it back after
-      # a restart (TASK-2135). Tenants keep sign-in sessions on, bound to this
-      # house's own origin, with the tenant's frontend DB and service token.
+      # a restart (TASK-2135).
       - BAWT_HOUSE_PREVIEW=$preview
       - BAWT_HOUSE_PREVIEW_GATE=$BAWT_HOUSE_PREVIEW_GATE
       - BAWTHUB_LLM_URL=http://app:8642
       - TENANT_NAME=\${TENANT_NAME:-bawthub}
-      - DATABASE_URL_FILE=/run/secrets/DATABASE_URL
       - AGENT_ORIGIN=$origin
-      - BAWTHUB_AUTH_SESSIONS=on
-      - BAWTHUB_AUTH_URL=$origin
-      - BAWTHUB_SERVICE_TOKEN_FILE=/run/bawthub-service-token/token
+      - BAWTHUB_AUTH_SESSIONS=off
+      - BAWTHUB_IDENTITY_HEADERS=${preview_auth% *}
+      - BAWTHUB_UNAUTHENTICATED_SUBJECT_POLICY=${preview_auth#* }$preview_env
       # The bridge's llm-bawt API key (TASK-2380); a house is a bridge caller.
       - LLM_BAWT_API_KEY_FILE=/run/llm-bawt-api-key/api-key
-    volumes:
-      # TASK-2842: the frontend DB URL as a raw file (see write_secret_files).
-      - type: bind
-        source: $TENANT_SECRET_FILES_DIR/DATABASE_URL
-        target: /run/secrets/DATABASE_URL
-        read_only: true
-        bind:
-          create_host_path: false
+    volumes:${preview_mounts//@HOUSE@/$id}
       - bridge-claude:/home/bridge/.claude
       - bridge-dev:/home/bridge/dev
       # TASK-2902: the system's source, as in the main bridge.
@@ -1859,7 +2086,6 @@ render_houses() {
         target: /home/bridge/dev/llm-bawt
         bind:
           create_host_path: false
-      - service-token:/run/bawthub-service-token:ro
       - api-key-bridge:/run/llm-bawt-api-key:ro
       - bridge-tokens:/run/bridge-tokens:ro
       - skill-sources:/var/lib/bawthub/skill-sources:ro
@@ -2470,6 +2696,31 @@ explain_unhealthy() {
     compose logs --no-color --tail 15 "$svc" 2>&1 | sed 's/^/  /' >&2 || true
   done
 }
+# First install only: did BawtHub's own core fail, not an optional part? Then
+# print @core-failed, so the installer retries with the same settings before it
+# turns anything off (TASK-4060). A service that is only "starting" or not yet
+# created is waiting on something else and does not count. An unhealthy one is
+# restarted, because `up --wait` fails at once while Docker still calls it that.
+report_core_failure() {
+  [[ "${BAWTHUB_FIRST_INSTALL:-0}" == 1 ]] || return 1
+  local svc ids status health restarts code failed=() stuck=()
+  for svc in "${core_services[@]}"; do
+    case "$svc" in postgres|redis|app|frontend|agent-bridge) ;; *) continue ;; esac
+    ids="$(compose ps -aq "$svc" 2>/dev/null | head -n 1)"
+    [[ -n "$ids" ]] || continue
+    IFS='|' read -r status health restarts code < <(docker inspect --format \
+      '{{.State.Status}}|{{if .State.Health}}{{.State.Health.Status}}{{end}}|{{.RestartCount}}|{{.State.ExitCode}}' "$ids" 2>/dev/null) || continue
+    if [[ "$health" == unhealthy ]]; then failed+=("$svc"); stuck+=("$svc")
+    elif [[ "$status" == restarting || "$status" == dead || ( "$status" == exited && "$code" != 0 ) ]] || (( ${restarts:-0} > 0 )); then
+      failed+=("$svc")
+    fi
+  done
+  (( ${#failed[@]} )) || return 1
+  heartbeat_stop
+  explain_unhealthy
+  (( ${#stuck[@]} == 0 )) || compose restart "${stuck[@]}" >&2 || true
+  log "@core-failed ${failed[*]}"
+}
 # pull_images [--missing] [--title TEXT] REF...: docker pull with @progress.
 pull_images() { python3 -I "$HERE/pull_progress.py" "$@"; }
 
@@ -2546,11 +2797,48 @@ PY
   HOUSES="$HOUSES" python3 "$HERE/house_reconcile_host.py" --settings "$settings" "$@"
 }
 
+# Applying a new release replaces the houses, which needs them empty. Ask before
+# anything is downloaded or migrated: found later, the whole update rolls back,
+# and does so again until the bot moves. Only a definite "a bot lives there"
+# stops here; whatever else is wrong, reconcile_houses reports in its own step.
+houses_check() {
+  local taken house bots names="" where=""
+  [[ -f "$HOUSES_POOL_FILE" && -n "$(compose ps -q --status running app 2>/dev/null || true)" ]] || return 0
+  taken="$(reconcile_houses 2>/dev/null | python3 -I -c '
+import json, sys
+for change in json.load(sys.stdin).get("changes", []):
+    if change["action"] == "refuse" and "has a tenant" in change["reason"]:
+        print(change["house"])
+' 2>/dev/null)" || return 0
+  [[ -n "$taken" ]] || return 0
+  bots="$(compose exec -T app python -c '
+from sqlalchemy import text
+from llm_bawt.runtime_settings import RuntimeSettingsStore
+from llm_bawt.utils.config import Config
+with RuntimeSettingsStore(Config()).engine.connect() as conn:
+    for house, slug in conn.execute(text("SELECT house, slug FROM bot_profiles WHERE house IS NOT NULL ORDER BY slug")):
+        print(house, slug)
+' 2>/dev/null || true)"
+  while IFS= read -r house; do
+    where+="${where:+, }$house"
+    names+="$(awk -v h="$house" '$1 == h { printf ", %s", $2 }' <<< "$bots")"
+  done <<< "$taken"
+  names="${names#, }"; names="${names:-a bot}"
+  die "this needs to replace $where, where $names lives. Ask that bot in chat to move out of its house, then try again"
+}
+
+# What would stop another release from starting here, asked before anything is
+# downloaded. A stopped database is measured once it runs, in backup_databases.
+update_check() {
+  houses_check
+  [[ -z "$(compose ps -q --status running postgres 2>/dev/null || true)" ]] || database_backup_plan
+}
+
 # ── 3-6. Act ───────────────────────────────────────────────────────────────
 case "$ACTION" in
   houses)
-    [[ $# == 1 || ( $# == 2 && "$2" == "--apply" ) ]] || die "use: houses [--apply]"
-    reconcile_houses "${@:2}"
+    [[ $# == 1 || ( $# == 2 && ( "$2" == "--apply" || "$2" == "--check" ) ) ]] || die "use: houses [--apply | --check]"
+    if [[ "${2:-}" == "--check" ]]; then update_check; else reconcile_houses "${@:2}"; fi
     ;;
   config)
     compose config "${@:2}"
@@ -2573,6 +2861,7 @@ case "$ACTION" in
     step "Checking your settings"
     log "validating merged config…"
     compose config >/dev/null || die "compose config failed — see error above"
+    update_check
     # Record the access choice so a later rerun keeps it without ACCESS set.
     [[ -f "$ACCESS_FILE" && "$(< "$ACCESS_FILE")" == "$ACCESS" ]] || store_secret "$ACCESS" "$ACCESS_FILE"
     if [[ "${POSTGRES_PASSWORD_GENERATED:-0}" == "1" ]]; then
@@ -2669,6 +2958,7 @@ case "$ACTION" in
       compose up -d --wait postgres || die "local PostgreSQL did not become healthy"
       heartbeat_stop
     fi
+    backup_databases
     app_db_env
     if [[ "$DEV_FRONTEND" == "1" ]]; then
       log "dev frontend: building from $DEV_FRONTEND_SOURCE_DIR and syncing its dependencies…"
@@ -2692,8 +2982,17 @@ case "$ACTION" in
       # The service env holds only DATABASE_URL_FILE; the Prisma CLI needs the
       # URL itself, passed by name to this removed one-shot (TASK-2842).
       DATABASE_URL="$FRONTEND_DATABASE_URL" compose run --rm --no-deps -e DATABASE_URL \
-        --entrypoint /app/node_modules/.bin/prisma frontend migrate deploy || die "frontend migration failed (no app/frontend started)"
+        --entrypoint /app/node_modules/.bin/prisma frontend migrate deploy || \
+        die "frontend migration failed (no app/frontend started)${DB_BACKUP:+; the databases from before it are saved in $DB_BACKUP}"
       heartbeat_stop
+    fi
+    set_up_preview_login
+    # TASK-3970: older frontend images have no /app/storage, so the
+    # uploads volume mounts as root's under them (an update rolled back here,
+    # or older pins). The dev frontend image has its own user and volume.
+    if [[ "$DEV_FRONTEND" != "1" ]]; then
+      compose run --rm --no-deps -T --user 0 --entrypoint chown frontend hono:nodejs /app/storage || \
+        die "could not prepare the uploads volume (no app/frontend started)"
     fi
     # The runtime reconciliation CLI lives in the app. A fresh app must first
     # see an empty advertised pool, never houses that are not healthy yet.
@@ -2714,6 +3013,9 @@ case "$ACTION" in
     log "details: run 'bh status', or 'docker compose -p $TENANT_NAME logs -f' for live service logs"
     heartbeat_start "Starting services" unhealthy_services
     if ! compose_up_wait "${core_services[@]}"; then
+      # Before the certificate check: a failed core stops the wait early, often
+      # before the certificate arrives, and HTTPS would take the blame.
+      if report_core_failure; then die "core services did not become healthy"; fi
       if [[ "$HTTPS" == "1" ]] && ! compose exec -T https-acme grep -qxF "# domain: $HTTPS_DOMAIN" /edge/dynamic/edge.yml >/dev/null 2>&1; then
         die "no HTTPS certificate for $HTTPS_DOMAIN yet; see: docker logs $TENANT_NAME-https-acme (BawtHub itself is at http://localhost:${FRONTEND_PORT:-3000} on this machine)"
       fi
@@ -2762,22 +3064,12 @@ case "$ACTION" in
       default_voice=pocket:bawthub-female
       [[ "$GPU" != "1" ]] || default_voice=bawthub-female
       if out="$(compose exec -T -e BAWTHUB_DEFAULT_VOICE="$default_voice" app python - <<'PY' 2>&1
-import json, os
-from sqlalchemy import text
+import os
 from llm_bawt.runtime_settings import RuntimeSettingsStore
 from llm_bawt.utils.config import Config
-store = RuntimeSettingsStore(Config())
-if store.engine is None:
-    raise SystemExit("settings database unavailable")
-with store.engine.begin() as conn:
-    filled = conn.execute(text(
-        "INSERT INTO runtime_settings (scope_type, scope_id, key, value_json, updated_at) "
-        "VALUES ('global', '*', 'default_voice', :value, now()) "
-        "ON CONFLICT (scope_type, scope_id, key) DO UPDATE "
-        "SET value_json = EXCLUDED.value_json, updated_at = EXCLUDED.updated_at "
-        "WHERE runtime_settings.value_json IN ('null', '\"\"') RETURNING id"
-    ), {"value": json.dumps(os.environ["BAWTHUB_DEFAULT_VOICE"])}).first()
-print(f"default voice set to BawtHub Female ({os.environ['BAWTHUB_DEFAULT_VOICE']})" if filled else "default voice already set; kept")
+wanted = os.environ["BAWTHUB_DEFAULT_VOICE"]
+held = RuntimeSettingsStore(Config()).set_value_if_unset("global", "*", "default_voice", wanted)
+print(f"default voice is BawtHub Female ({held})" if held == wanted else "default voice already set; kept")
 PY
 )"; then log "voices: $out"
       else log "WARNING default voice not set (bots without a voice stay silent until one is chosen): $out"; fi
@@ -2803,6 +3095,7 @@ PY
       else log "WARNING ops catalog not classified (restart actions stay disabled): $out"; fi
     fi
     [[ "$MODE" == "dev" ]] || provision_host_access || log "host access: WARNING setup did not finish; rerun this installer"
+    [[ "$MODE" == "dev" ]] || local_model_relays || log "local models: WARNING the relay to Ollama and llama.cpp on this PC was not set up; rerun this installer"
     # The long-lived voice backend caches DB snapshots for up to 60s and the
     # seeder runs in a separate process, so verify retries the voice probe
     # within its readiness deadline instead of failing on the first attempt.
@@ -2810,6 +3103,10 @@ PY
     heartbeat_start "Waiting for BawtHub to answer"
     "$0" verify
     heartbeat_stop
+    # Up and healthy: no longer a first install to resume. The installer clears
+    # its own mark, after the steps it runs once this returns.
+    prune_database_backups
+    [[ "${BAWTHUB_FIRST_INSTALL:-0}" == 1 ]] || rm -f -- "$HERE/.first-install-pending"
     announce_setup
     ;;
   dev-reload)
@@ -2826,6 +3123,7 @@ PY
       if [[ "${DEV_FRONTEND_CHANGED:-0}" == "1" ]] || ! compose ps --status running --services 2>/dev/null | grep -qx frontend; then
         dev_frontend_sync /app/node_modules/.bin/prisma migrate deploy || \
           die "dev frontend dependency sync or migration failed; frontend left stopped"
+        set_up_preview_login
       fi
       compose up -d --no-deps --wait frontend || die "dev frontend did not become healthy"
     fi
@@ -2912,7 +3210,9 @@ PY
           ;;
         external)
           compose exec -T -e "FE_API=http://localhost:$fe_api_port" frontend node -e '
-            const r = await fetch(process.env.FE_API + "/api/v1/health", {signal:AbortSignal.timeout(12000)});
+            const token = (await import("node:fs")).readFileSync(process.env.BAWTHUB_SERVICE_TOKEN_FILE, "utf8").trim();
+            const headers = {"Authorization": "Bearer " + token, "X-Agent-Cron": "bootstrap-verify"};
+            const r = await fetch(process.env.FE_API + "/api/v1/health", {headers, signal:AbortSignal.timeout(12000)});
             if (!r.ok) throw Error("External voice backend not healthy");
           ' >/dev/null 2>&1
           ;;
@@ -2933,6 +3233,28 @@ PY
         curl -fsS --max-time 10 -H @- "http://localhost:${app_port}/v1/setup/agent-runtime" 2>/dev/null)" || return 1
       [[ "$body" =~ \"ready\"[[:space:]]*:[[:space:]]*true ]] && return 0
       [[ "$body" =~ \"detail\"[[:space:]]*:[[:space:]]*\"([^\"]*)\" ]] && agent_detail="${BASH_REMATCH[1]}"
+      return 1
+    }
+    # Uploads: write, read back and delete one file through the frontend's own
+    # storage code, as the user it runs as. Nothing stays behind. Only the
+    # local volume is checked; an object store is the owner's own service.
+    storage_detail="no answer from the frontend container"
+    storage_probe() {
+      local out
+      out="$(compose exec -T frontend node_modules/.bin/tsx -e '
+        import("./src/lib/storage.ts").then(async ({ getStorage }) => {
+          if ((process.env.STORAGE_BACKEND || "fs").trim().toLowerCase() !== "fs") process.exit(0);
+          const store = await getStorage();
+          const key = `verify/upload-probe-${process.pid}-${Date.now()}`;
+          const body = Buffer.from("bawthub verify");
+          await store.put(key, body, "text/plain");
+          const same = (await store.get(key)).body.equals(body);
+          await store.delete(key);
+          if (!same) throw new Error("a stored file read back differently");
+          process.exit(0);
+        }).catch((err) => { console.error(err.message); process.exit(1); });
+      ' 2>&1)" && return 0
+      [[ -z "$out" ]] || storage_detail="$(tail -n 1 <<<"$out" | cut -c1-200)"
       return 1
     }
     # Signin tenants: the modes the running app actually applies. A settings
@@ -3111,7 +3433,7 @@ print("LLM_BAWT_HOST_GUARD", GuardPolicy.from_env().mode)
       done <<<"$rows"
     }
     deadline=$((SECONDS + 10#$timeout))
-    app_ok=0; frontend_ok=0; voice_ok=0; agent_ok=0; houses_ok=0; tools_ok=0; https_ok=1
+    app_ok=0; frontend_ok=0; storage_ok=0; voice_ok=0; agent_ok=0; houses_ok=0; tools_ok=0; https_ok=1
     [[ "$HTTPS" != "1" ]] || https_ok=0
     modes_ok=1; modes_final=0
     [[ "$ACCESS" != "signin" ]] || modes_ok=0
@@ -3143,6 +3465,9 @@ print("LLM_BAWT_HOST_GUARD", GuardPolicy.from_env().mode)
           --resolve "$HTTPS_DOMAIN:$HTTPS_PORT:127.0.0.1" "$AGENT_ORIGIN/api/health" >/dev/null 2>&1; then
         https_ok=1; log "https $AGENT_ORIGIN/api/health (certificate verified) : OK"
       fi
+      if (( frontend_ok && ! storage_ok )) && storage_probe; then
+        storage_ok=1; log "uploads : OK"
+      fi
       if (( frontend_ok && ! voice_ok )) && voice_probe; then
         voice_ok=1; log "voice ($VOICE) : OK"
       fi
@@ -3158,7 +3483,7 @@ print("LLM_BAWT_HOST_GUARD", GuardPolicy.from_env().mode)
       if (( app_ok && ! modes_ok && ! modes_final )) && modes_probe; then
         modes_ok=1; log "auth modes (API, MCP, host guard) : OK"
       fi
-      if (( app_ok && frontend_ok && https_ok && voice_ok && agent_ok && houses_ok && tools_ok && modes_ok )); then
+      if (( app_ok && frontend_ok && storage_ok && https_ok && voice_ok && agent_ok && houses_ok && tools_ok && modes_ok )); then
         exposure_probe
         (( exposure_failures == 0 )) || \
           die "verify failed: $exposure_failures exposure finding(s); a published port answers without credentials"
@@ -3171,6 +3496,7 @@ print("LLM_BAWT_HOST_GUARD", GuardPolicy.from_env().mode)
     done
     (( app_ok )) || log "app /health : FAIL (port $app_port)"
     (( frontend_ok )) || log "frontend /api/health : FAIL (port $fe_port)"
+    (( storage_ok || ! frontend_ok )) || log "uploads : FAIL (the frontend cannot save files: $storage_detail)"
     (( https_ok )) || log "https $AGENT_ORIGIN : FAIL (no verified answer for $HTTPS_DOMAIN on port ${HTTPS_PORT:-}; see docker logs $TENANT_NAME-https-acme and $TENANT_NAME-https-edge)"
     if (( ! voice_ok )); then
       host_memory_mib

@@ -72,6 +72,8 @@ Other useful options:
 bash ~/bawthub/deploy/install.sh configure --host-access off
 ```
 
+That keeps bots off the computer. A bot can still show you a live preview of BawtHub from its own workspace. The preview has its own limited access to the database, without passwords or sign-in data.
+
 ## Set up your first bot
 
 1. Open the setup link the installer printed. If you open the address yourself (normally `http://localhost:3000`), enter the one-time setup code from the terminal. Treat both like a password.
@@ -98,7 +100,9 @@ When a new release is out, **Settings › Updates** shows it. If there's an **Up
 | Turn off voice, microphone and web tools | `bash ~/bawthub/deploy/install.sh configure --voice off --microphone off --agent-tools off` |
 | Remove containers, keep data and settings | `bash ~/bawthub/deploy/install.sh uninstall` (on Windows: `bh uninstall`, which also offers to remove the Windows parts) |
 
-If an update doesn't start properly, the installer goes back to the version you had. **Changes the update made to the database stay.** Before a major update or a full erase, back up both databases and the key that unlocks your saved logins. For a normal install:
+Updating straight from v0.1.10 or earlier (July 2026) disconnects Claude, because those versions kept its login in a file that is no longer read. Connect Claude again under **Settings › Providers**; nothing else is lost.
+
+If an update doesn't start properly, the installer goes back to the version you had. **Changes the update made to the database stay.** Each update first saves a copy of both databases in `~/bawthub/deploy/.update/databases/bawthub` and keeps the last two (an external database needs its own backups). If the disk has less free space than the databases take, the update stops before changing anything and says how much it needs. These copies are erased with the install, so before a full erase, or for a copy you keep somewhere else, back up both databases and the key that unlocks your saved logins. For a normal install:
 
 ```bash
 umask 077
@@ -108,6 +112,26 @@ cp ~/bawthub/deploy/.llm-bawt-secret-key bawthub-secret-key
 ```
 
 On Windows, run these inside the `BawtHub` Linux system (`wsl -d BawtHub`), and copy the files out of it before erasing. Keep the key private.
+
+### Put back a copy of the databases
+
+This returns chats, bots, tasks and settings to the moment of the copy; anything newer is lost. Files you uploaded aren't in it and stay as they are. Set `copy` to the folder you want (or to a folder with your own two files, named `app.dump` and `frontend.dump`):
+
+```bash
+copy=~/bawthub/deploy/.update/databases/bawthub/20260101T120000Z
+ls "$copy"/app.dump "$copy"/frontend.dump
+docker stop $(docker ps -q --filter label=com.docker.compose.project=bawthub)
+docker start bawthub-postgres && sleep 10
+docker exec bawthub-postgres dropdb -U llm_bawt --force llm_bawt
+docker exec bawthub-postgres createdb -U llm_bawt llm_bawt
+docker exec -i bawthub-postgres pg_restore -U llm_bawt -d llm_bawt < "$copy/app.dump"
+docker exec bawthub-postgres dropdb -U llm_bawt --force bawthub_frontend
+docker exec bawthub-postgres createdb -U llm_bawt bawthub_frontend
+docker exec -i bawthub-postgres pg_restore -U llm_bawt -d bawthub_frontend < "$copy/frontend.dump"
+bash ~/bawthub/deploy/install.sh install
+```
+
+The last line starts BawtHub again, and updates the databases if the installed version is newer than the copy. `ls` has to list both files before you go on.
 
 Full erase (`uninstall --wipe --confirm TENANT`, where `TENANT` is `bawthub` unless you chose another name) can't be undone. It also gives back the free HTTPS name; only a reinstall on the same computer can take that name again.
 

@@ -2,11 +2,11 @@
 
 import { useCallback, useMemo } from "react";
 import { ChevronRight } from "lucide-react";
-import type { BotSkillSummary } from "@/app/tools/skills/api";
+import type { BotSkillSummary, BotSkillsView } from "@/app/tools/skills/api";
 import { matchesFilter, matchesQuery, SKILL_FILTERS, skillUsage, type SkillFilter } from "@/app/tools/skills/model";
 import { useToolsOption, useToolsPageControls } from "@/app/tools/toolsPageControls";
 import {
-  useAllBotSkills, useBotsSkillOverview, useSkillAssignments, useSkillCatalog, useSkillWrites,
+  useBotsSkillOverview, useSkillAssignments, useSkillCatalog, useSkillWrites,
 } from "@/app/tools/skills/useSkills";
 import { useBotTagCatalog } from "@/app/tools/useBotTagCatalog";
 import { useToolsContext } from "@/app/tools/useToolsContext";
@@ -34,12 +34,13 @@ export default function ToolsSkillsPage() {
   const assignments = useSkillAssignments();
   const tagCatalog = useBotTagCatalog();
   const writes = useSkillWrites(selectedUser ?? null);
-  const unlocked = useMemo(
-    () => (overview.data?.bots ?? []).filter((bot): bot is BotSkillSummary => !bot.locked), [overview.data],
+  // Per-skill rows read `origin` and `mode` straight from these views, so no
+  // precedence rule is repeated client-side.
+  const views = useMemo<BotSkillsView[]>(
+    () => (overview.data?.bots ?? []).filter((bot): bot is BotSkillSummary => !bot.locked).map((bot) => bot.view), [overview.data],
   );
-  const botViews = useAllBotSkills(unlocked);
-  const usage = useMemo(() => skillUsage(botViews.views), [botViews.views]);
-  const viewsBySlug = useMemo(() => new Map(botViews.views.map((view) => [view.slug, view])), [botViews.views]);
+  const usage = useMemo(() => skillUsage(views), [views]);
+  const viewsBySlug = useMemo(() => new Map(views.map((view) => [view.slug, view])), [views]);
   const { bots } = useBots({ includeInactive: true });
   const colors = useBotColors();
   const botsBySlug = useMemo(() => new Map(bots.map((bot) => [bot.slug, bot])), [bots]);
@@ -93,12 +94,12 @@ export default function ToolsSkillsPage() {
         {catalog.error && <PaneMessage tone="error">Can't load skills: {errorText(catalog.error)}</PaneMessage>}
         {!catalog.isLoading && !catalog.error && !catalog.data?.length && <PaneMessage>No skills found in the configured sources.</PaneMessage>}
         <SkillList skills={skills} usage={usage} filter={filter} sort={sort}
-          selected={selectedRef} onSelect={select} lookOf={lookOf} unreadable={botViews.failed.size}
+          selected={selectedRef} onSelect={select} lookOf={lookOf} unreadable={!overview.data && !!overview.error}
           onGlobalMode={(ref, mode) => writes.setGlobal.mutateAsync({ ref, mode })} />
-        {botViews.error && <p className="px-4 pb-3 text-caption text-amber-200/80">Bot counts may be incomplete: {errorText(botViews.error)}</p>}
+        {overview.error && <p className="px-4 pb-3 text-caption text-amber-200/80">Bot counts may be incomplete: {errorText(overview.error)}</p>}
       </section>
       <SkillDialog selectedRef={selectedRef} catalog={catalog.data ?? []} loading={catalog.isLoading} problem={catalog.error} onSelect={select}
-        assignmentsLoading={overview.isLoading || assignments.isLoading || botViews.isLoading}
+        assignmentsLoading={overview.isLoading || assignments.isLoading}
         assignmentsProblem={(!overview.data && overview.error) || (!assignments.data && assignments.error)}
         assignments={overview.data ? {
           overview: overview.data, views: viewsBySlug, assignments: assignments.data ?? [], tags: tagCatalog.data ?? [],

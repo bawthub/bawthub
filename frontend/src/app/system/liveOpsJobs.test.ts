@@ -54,7 +54,7 @@ test("authoritative release lifecycle overrides generic parent runtime and keeps
     ["queued", "queued"], ["preflight", "preflight"], ["dispatching", "dispatching build"],
     ["dispatching_build", "dispatching build"], ["building", "building"], ["build_partial", "partial build"],
     ["recovering", "recovering build"], ["build_complete", "build verified"],
-    ["awaiting_deploy_approval", "awaiting deploy approval"], ["deploying", "deploying"],
+    ["deploying", "deploying"],
   ]) {
     const row = job("succeeded", { terminal: true, release: { id: "r-1", state, terminal: false } });
     assert.equal(operationPhase(row), label);

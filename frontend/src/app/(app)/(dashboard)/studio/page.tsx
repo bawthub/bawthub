@@ -25,6 +25,8 @@ import { studioScope, supportedChoice, supportedDuration, useStudioPreferences }
 import PromptBar from "./_components/PromptBar";
 import { modeFromPath } from "./StudioSubNav";
 import GenerationCard from "./_components/GenerationCard";
+import ErrorState from "../tools/_components/ErrorState";
+import RetryButton from "../tasks/_components/RetryButton";
 import MediaLightbox from "./_components/MediaLightbox";
 import LocalVideoPanel from "./_components/LocalVideoPanel";
 import HandoffConfirmDialog from "./_components/HandoffConfirmDialog";
@@ -212,7 +214,7 @@ export default function StudioPage() {
   const handleDraftChange = useCallback((value: string) => setDraft(scope, value), [scope, setDraft]);
   const handleOriginalChange = useCallback((value: string | null) => setOriginal(scope, value), [scope, setOriginal]);
 
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, error: loadError, isFetching, refetch } = useQuery({
     queryKey,
     queryFn: () => mediaApi.list({ media_type: mode, limit: 60 }),
   });
@@ -447,7 +449,9 @@ export default function StudioPage() {
     setPromptSeed((prev) => ({ text, id: (prev?.id ?? 0) + 1 }));
   }, [setPromptSeed]);
 
-  const isEmpty = !isLoading && sortedGenerations.length === 0;
+  // A failed load is not an empty gallery; items already loaded stay on screen.
+  const loadFailed = !!loadError && !data;
+  const isEmpty = !isLoading && !loadFailed && sortedGenerations.length === 0;
 
   // Everything transient lives in the composer's fixed dock, never in the
   // page flow, so status changes don't shove the gallery around.
@@ -540,7 +544,17 @@ export default function StudioPage() {
         </div>
       )}
 
-      {!isEmpty && (
+      {loadFailed && (
+        <div className="mx-auto max-w-xl px-3 py-10 sm:px-4">
+          <ErrorState
+            title={mode === "image" ? "Couldn't load your images" : "Couldn't load your videos"}
+            message={loadError.message}
+            action={<RetryButton onRetry={() => void refetch()} retrying={isFetching} />}
+          />
+        </div>
+      )}
+
+      {!isEmpty && !loadFailed && (
         <div className="px-3 pb-6 sm:px-4 lg:px-6">
           <div className="columns-2 gap-3 sm:columns-3 lg:columns-4 [&>*]:mb-3">
             {sortedGenerations.map((gen) => {

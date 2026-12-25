@@ -3,9 +3,10 @@
  * and decides whose request it is. No default user, ever.
  *
  * 1. Authenticated actor (trusted identity proxy) → that user. Always wins.
- * 2. Unauthenticated, policy `anonymous` (prod default; see subject.ts) →
- *    unchanged legacy behavior: no user is set and internal service callers
- *    keep working. Browser traffic on prod always carries an identity.
+ *    When their profile can't be looked up just now → 503.
+ * 2. Unauthenticated, policy `anonymous` (prod default; see subject.ts) → the
+ *    public probes, a caller that proved the service token, and first-run
+ *    setup pass with no user; everything else gets the `user_required` 401.
  * 3. Unauthenticated, policy `selected-subject` (dev/LAN) → the subject named
  *    by `X-BawtHub-Subject` (else the `bawthub-subject` cookie) must be a
  *    live user profile. Otherwise only the bootstrap allowlist passes;
@@ -21,6 +22,9 @@
  * public. If sessions can't be checked (no secret yet), the request gets 503,
  * never a guess.
  *
+ * Which routes are public or open during setup, and who may use the rest, is
+ * declared in lib/auth/routeRules.ts and enforced by middleware/routeGuard.ts.
+ *
  * The result is written once with `setRequestUser` (TASK-1467 slice 1);
  * downstream code reads it only through `requestUser` / `boundUser` /
  * `verifiedUser`.
@@ -32,57 +36,34 @@ import { ANONYMOUS_ENTITY, SUBJECT_HEADER, unauthenticatedSubjectPolicy } from "
 import { readProxyIdentity, setRequestUser, setSignInStatus, userRequired } from "./requestUser";
 import { verifiedServiceCaller } from "./serviceCaller";
 import { sourceChainAllowed, sourceChainOf, subjectSourceAllowList } from "./subjectSource";
-import { isWellFormedUserId, userDirectory, UserDirectoryUnavailable, type UserDirectory } from "./userDirectory";
+import { userDirectory, UserDirectoryUnavailable, type UserDirectory } from "./userDirectory";
 import type { SessionLookup } from "../auth/runtime";
 import { presentedPersonalToken } from "../auth/personalTokens";
+import { ruleFor } from "../auth/routeRules";
 
 export const SUBJECT_COOKIE = "bawthub-subject";
 
 type Route = { method: string; path: string; query: URLSearchParams };
 
-const PROFILE_USER_PATCH_RE = /^\/api\/chat\/proxy\/v1\/profiles\/user\/([^/]+)$/;
+/** The picker's user list: a public read only in exactly this form. */
+function isPickerList({ query }: Route): boolean {
+  return [...query.keys()].length === 1 && query.getAll("entity_type").length === 1 && query.get("entity_type") === "user";
+}
 
 /** Needed before anyone is picked: identity probe, the picker's user list, health, logging. */
-export function isAlwaysPublic({ method, path, query }: Route): boolean {
-  if (method === "GET" && path === "/api/chat/auth") return true;
-  if (
-    method === "GET" &&
-    path === "/api/chat/proxy/v1/profiles" &&
-    [...query.keys()].length === 1 &&
-    query.getAll("entity_type").length === 1 &&
-    query.get("entity_type") === "user"
-  ) {
-    return true;
-  }
-  if (method === "GET" && (path === "/api/health" || path.startsWith("/api/health/"))) return true;
-  if (method === "POST" && path === "/api/clog") return true;
-  if (method === "GET" && path === "/api/v1/tts/providers") return true;
-  return false;
+export function isAlwaysPublic(route: Route): boolean {
+  const rule = ruleFor(route.method, route.path);
+  return rule?.who === "public" || (rule?.open === "picker" && isPickerList(route));
 }
 
 /** Public with sessions on: no user list (the picker is gone), only probes and logging. */
-export function isPublicWithSessions(route: Route): boolean {
-  return isAlwaysPublic(route) && route.path !== "/api/chat/proxy/v1/profiles";
+export function isPublicWithSessions({ method, path }: Route): boolean {
+  return ruleFor(method, path)?.who === "public";
 }
 
 /** First-run setup calls, allowed only while no user profile exists yet. */
 export function isBootstrapRoute({ method, path }: Route): boolean {
-  if (method === "GET" && path === "/api/chat/bots") return true;
-  if ((method === "GET" || method === "POST") && path === "/api/chat/proxy/v1/setup/first-bot") return true;
-  if (method === "GET" && path === "/api/chat/proxy/v1/setup/agent-runtime") return true;
-  if (method === "POST" && path === "/api/chat/proxy/v1/setup/seed") return true;
-  if (method === "PATCH") {
-    const match = PROFILE_USER_PATCH_RE.exec(path);
-    if (!match) return false;
-    let id: string;
-    try {
-      id = decodeURIComponent(match[1]);
-    } catch {
-      return false;
-    }
-    return isWellFormedUserId(id);
-  }
-  return false;
+  return ruleFor(method, path)?.open === "first-run";
 }
 
 /** A write that can create, rename or delete a user profile. */
@@ -175,17 +156,38 @@ export function createUserGuard(
       setRequestUser(c, { id: actor, email: identity?.email ?? null, via: "proxy" });
       return run();
     }
-    if (unauthenticatedSubjectPolicy(env) !== "selected-subject") return run();
+    // The proxy named someone and llm-bawt couldn't say who: ask again later,
+    // never continue as nobody or as a picked user.
+    if (identity?.unavailable) {
+      return isPublicWithSessions({ method, path, query: new URL(c.req.url).searchParams }) ? run() : directoryUnavailable(c);
+    }
 
     // A bot or job that proved the service token is not a person and picks
     // no one; it passes with no user, as it does with sessions on (e.g. the
     // installer's in-container readiness probe).
     if (verifiedServiceCaller(c)) return run();
 
+    const route = { method, path, query: new URL(c.req.url).searchParams };
+    /** Setup calls pass while no user profile exists; everything else needs a user. */
+    const firstRun = async () => {
+      if (isBootstrapRoute(route)) {
+        try {
+          if ((await directory.size()) === 0) return run();
+        } catch (err) {
+          if (err instanceof UserDirectoryUnavailable) return directoryUnavailable(c);
+          throw err;
+        }
+      }
+      return userRequired(c);
+    };
+    if (unauthenticatedSubjectPolicy(env) !== "selected-subject") {
+      return isPublicWithSessions(route) ? run() : firstRun();
+    }
+
     // A non-private source never gets to pick a subject (TASK-1653).
     const chain = sourceOf(c);
     if (!sourceChainAllowed(chain, subjectSources)) {
-      if (isPublicWithSessions({ method, path, query: new URL(c.req.url).searchParams })) return run();
+      if (isPublicWithSessions(route)) return run();
       console.warn(`[userGuard] selected-subject refused for non-private source ${JSON.stringify(chain)} ${method} ${path}`);
       return userRequired(c);
     }
@@ -193,7 +195,7 @@ export function createUserGuard(
     // The trusted proxy named someone we couldn't resolve: a picked subject
     // must not stand in for them (TASK-1564). Only the public probes pass.
     if (identity?.presented) {
-      return isAlwaysPublic({ method, path, query: new URL(c.req.url).searchParams }) ? run() : userRequired(c);
+      return isAlwaysPublic(route) ? run() : userRequired(c);
     }
 
     const subject = (c.req.header(SUBJECT_HEADER) ?? getCookie(c, SUBJECT_COOKIE) ?? "").trim();
@@ -205,21 +207,11 @@ export function createUserGuard(
         }
       } catch (err) {
         if (!(err instanceof UserDirectoryUnavailable)) throw err;
-        if (!isAlwaysPublic({ method, path, query: new URL(c.req.url).searchParams })) return directoryUnavailable(c);
+        if (!isAlwaysPublic(route)) return directoryUnavailable(c);
       }
     }
 
-    const route = { method, path, query: new URL(c.req.url).searchParams };
-    if (isAlwaysPublic(route)) return run();
-    if (isBootstrapRoute(route)) {
-      try {
-        if ((await directory.size()) === 0) return run();
-      } catch (err) {
-        if (err instanceof UserDirectoryUnavailable) return directoryUnavailable(c);
-        throw err;
-      }
-    }
-    return userRequired(c);
+    return isAlwaysPublic(route) ? run() : firstRun();
   };
 }
 

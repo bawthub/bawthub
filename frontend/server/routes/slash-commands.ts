@@ -1,15 +1,15 @@
 import { Hono } from "hono";
 import { prisma } from "../lib/prisma";
 import type { AppEnv } from "../lib/env";
+import { isHousePreview } from "../lib/isHousePreview";
 import { isReservedSlashTrigger } from "@/lib/reservedSlashTriggers";
 import { isAppActionId } from "@/lib/appActions";
 
 /**
  * Slash-command CRUD — runtime-editable chat commands (add-on-demand).
  *
- * Mounted under the frontend-owned `/api/preferences/*` prefix so it needs no
- * new Traefik rule. The table is seeded once from DEFAULT_COMMANDS (the former
- * hardcoded array); the client keeps the same defaults as an offline fallback.
+ * The table is seeded once from DEFAULT_COMMANDS (the former hardcoded array);
+ * the client keeps the same defaults as an offline fallback.
  */
 
 interface DefaultCmd {
@@ -84,6 +84,7 @@ function normalizeTrigger(raw: unknown): string {
 export type SlashCommandDb = Pick<typeof prisma, "slashCommand" | "$transaction">;
 
 async function seedIfEmpty(db: SlashCommandDb) {
+  if (isHousePreview()) return;
   const count = await db.slashCommand.count();
   if (count > 0) return;
   await db.slashCommand.createMany({

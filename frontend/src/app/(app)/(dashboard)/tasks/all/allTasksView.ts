@@ -11,9 +11,9 @@ import type { Column, GridApi } from "ag-grid-community";
 import { OPEN_STATUSES, CLOSED_STATUSES } from "@/app/tasks/taskStatus";
 import { matchesTaskRowFilters, projectFilterOptions } from "@/lib/taskRowFilters";
 import type { AllTasksRow } from "../_components/useTasksGrid";
+import { ACCOUNT_PREF_KEYS } from "@/lib/prefKeys";
 
 /** The grid's saved column layout (order, widths, visibility, pinning, sort). */
-export const GRID_COLUMNS_KEY = "tasks-grid-colstate-v3";
 
 export type StatusFilter = "open" | "closed" | "all";
 
@@ -55,7 +55,7 @@ export type SavedAllTasksFilters = Partial<Omit<AllTasksFilters, "query">>;
 const SAVED_KEYS = ["status", "project", "time", "bot", "priority"] as const;
 
 /** The server preference key. */
-export const ALL_TASKS_PREFS_KEY = "tasks-all-filters";
+export const ALL_TASKS_PREFS_KEY = ACCOUNT_PREF_KEYS.allTasksView;
 
 /** The global localStorage keys used before TASK-1386; imported once, then removed. */
 const LEGACY_KEYS: Record<keyof AllTasksFilters, string> = {

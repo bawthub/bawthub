@@ -166,6 +166,21 @@ export function remainingBufferedSeconds(buffered: number, updatedAt: number, no
   return Math.max(0, buffered - (now - updatedAt) / 1000);
 }
 
+/** Close an output, or what a failed setup had built of one. */
+export function disposeOutput(output: Partial<RealtimeAudioOutput>): void {
+  output.stopSpeaker?.();
+  if (output.outputWorklet) {
+    output.outputWorklet.disconnect();
+    output.outputWorklet.port.onmessage = null;
+  }
+  if (output.sinkEl) {
+    output.sinkEl.pause();
+    output.sinkEl.srcObject = null;
+  }
+  output.decoder?.terminate();
+  if (output.audioContext && output.audioContext.state !== "closed") void output.audioContext.close().catch(() => {});
+}
+
 const errorName = (error: unknown) => (error instanceof Error ? error.name : String(error));
 
 export const useRealtimeAudioOutput = () => {
@@ -193,8 +208,9 @@ export const useRealtimeAudioOutput = () => {
 
     if (setupPromiseRef.current) return setupPromiseRef.current;
 
+    const built: Partial<RealtimeAudioOutput> = {};
     const setupPromise = (async () => {
-      const audioContext = new AudioContext();
+      const audioContext = built.audioContext = new AudioContext();
       // iOS Safari: start the resume synchronously, BEFORE any await. Resuming
     // after an await (e.g. the worklet module load below) falls outside the
     // triggering user-gesture window, so the context stays suspended and no
@@ -244,8 +260,9 @@ export const useRealtimeAudioOutput = () => {
       }
     })();
     const { sinkEl, streamDest } = sink;
+    built.sinkEl = sinkEl;
 
-    const outputWorklet = await getAudioWorkletNode(
+    const outputWorklet = built.outputWorklet = await getAudioWorkletNode(
       audioContext,
       "audio-output-processor",
       {
@@ -287,7 +304,7 @@ export const useRealtimeAudioOutput = () => {
       if (typeof data?.bufferedSamples === "number") sinkReportedRef.current++;
     };
 
-    const decoder = new Worker("/decoderWorker.min.js");
+    const decoder = built.decoder = new Worker("/decoderWorker.min.js");
     decoder.onmessage = (event: MessageEvent<unknown>) => {
       const data = Array.isArray(event.data) ? event.data : null;
       const frame = data?.[0];
@@ -334,6 +351,10 @@ export const useRealtimeAudioOutput = () => {
     setupPromiseRef.current = setupPromise;
     try {
       return await setupPromise;
+    } catch (error) {
+      // Every retry builds a new AudioContext, and browsers allow only a few.
+      disposeOutput(built);
+      throw error;
     } finally {
       if (setupPromiseRef.current === setupPromise) {
         setupPromiseRef.current = null;
@@ -442,15 +463,7 @@ export const useRealtimeAudioOutput = () => {
     const output = outputRef.current;
     if (!output) return;
 
-    output.stopSpeaker();
-    output.outputWorklet.disconnect();
-    output.outputWorklet.port.onmessage = null;
-    if (output.sinkEl) {
-      output.sinkEl.pause();
-      output.sinkEl.srcObject = null;
-    }
-    output.decoder.terminate();
-    void output.audioContext.close();
+    disposeOutput(output);
     bufferedSecondsRef.current = 0;
     bufferedSecondsUpdatedAtRef.current = 0;
     sinkPostedRef.current = 0;

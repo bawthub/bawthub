@@ -22,7 +22,6 @@ from pydantic import BaseModel, Field, TypeAdapter
 
 import bawthub.openai_realtime_api_events as ora
 from bawthub.constants import (
-    FRAME_TIME_SEC,
     SAMPLE_RATE,
     TEXT_TO_SPEECH_PATH,
 )
@@ -44,9 +43,8 @@ from bawthub.tts.moshi_server import (
     MoshiServer,
     current_moshi_server,
 )
-from bawthub.tts.realtime_queue import RealtimeQueue
+from bawthub.tts.realtime_queue import DEFAULT_LEAD_S, RealtimeQueue
 from bawthub.tts.voice_speed import SpeedStretcher, saved_speed
-from bawthub.websocket_utils import WebsocketState
 
 logger = getLogger(__name__)
 
@@ -113,10 +111,6 @@ _MoshiWireMessageAdapter = TypeAdapter(_MoshiWireMessage)
 def _url_escape(value: object) -> str:
     return urllib.parse.quote(str(value), safe="")
 
-
-# Only release audio AUDIO_BUFFER_SEC ahead of real time. Too low → stuttering;
-# too high → text/audio sync drifts because WebRTC adds its own buffering.
-AUDIO_BUFFER_SEC = FRAME_TIME_SEC * 4
 
 # TASK-3834: in one long session the model drifts, with any voice, into a
 # 6-13 Hz hum that can grow until the server clips everything into loud noise.
@@ -212,6 +206,7 @@ class MoshiTTSProvider(BaseTTSProvider):
         cfg_alpha: float = 1.5,
         voice_catalog: list[VoiceInfo] | None = None,
         paced: bool = True,
+        lead_s: float = DEFAULT_LEAD_S,
         voice_embedding: Any = None,
         speed: float | None = None,
     ):
@@ -245,6 +240,7 @@ class MoshiTTSProvider(BaseTTSProvider):
         # (~3.7x realtime) so the consumer can buffer ahead — what chat
         # streaming voice and previews need.
         self.paced = paced
+        self._lead_s = lead_s
 
         # TASK-3834: characters sent in the session taking text now and their
         # last few; sessions still waiting for the one before them to finish.
@@ -291,7 +287,7 @@ class MoshiTTSProvider(BaseTTSProvider):
 
         TASK-3297: when a curated row shares a seed voice's file, the catalog
         keeps the seed id, so the curated id (often a saved default) would be
-        owned by nobody. resolve_engine_voice maps either id to the file.
+        owned by nobody. resolve_voice maps either id to the file.
         """
         if super().owns_voice(voice_id):
             return True
@@ -310,6 +306,56 @@ class MoshiTTSProvider(BaseTTSProvider):
             return False
         path = curated.config.get("path_on_server") if curated else None
         return isinstance(path, str) and bool(path)
+
+    def resolve_voice(self, voice_id: str) -> str:
+        """The voice's file path (``vctk/p233_023.wav``), which is what
+        moshi-server expects.
+
+        The admin catalog is the source of truth (it can carry voices beyond
+        voices.yaml); the seed catalog is the fallback.
+        """
+        from bawthub.tts.settings import get_store
+
+        curated = get_store().voice("moshi", voice_id)
+        path = curated.config.get("path_on_server") if curated else None
+        if path:
+            return path
+        for info in self.available_voices:
+            if info.id == voice_id:
+                path = info.extras.get("path_on_server")
+                if isinstance(path, str) and path:
+                    return path
+                break
+        # Unknown id: assume the caller already passed a file path (the voice
+        # pickers send one).
+        return voice_id
+
+    async def voice_problem(self, engine_voice: str) -> str | None:
+        """A voice with no embedding can't be spoken (TASK-1791).
+
+        moshi-server would otherwise speak its default voice without a word.
+        An unanswerable check (HF unreachable) proceeds with a warning: the
+        voice may well be fine, and refusing every Moshi voice during an HF
+        outage would be worse than the case this guards.
+        """
+        from bawthub.tts.moshi_embeddings import (
+            SYNTHESIS_CHECK_WAIT_SEC,
+            EmbeddingStatus,
+            get_embedding_index,
+            missing_reason,
+        )
+
+        status = await get_embedding_index().status(
+            self._voice_folder(), engine_voice, wait=SYNTHESIS_CHECK_WAIT_SEC
+        )
+        if status is EmbeddingStatus.MISSING:
+            return missing_reason(engine_voice)
+        if status is EmbeddingStatus.UNKNOWN:
+            logger.warning(
+                "Could not verify a Moshi embedding for %s; synthesizing anyway",
+                engine_voice,
+            )
+        return None
 
     @property
     def available_voices(self) -> list[VoiceInfo]:
@@ -455,6 +501,7 @@ class MoshiTTSProvider(BaseTTSProvider):
         recorder: Recorder | None = None,
         get_time: Callable[[], float] | None = None,
         paced: bool = True,
+        lead_s: float = DEFAULT_LEAD_S,
         voice_embedding: Any = None,
         speed: float | None = None,
         **_unused: Any,
@@ -474,6 +521,7 @@ class MoshiTTSProvider(BaseTTSProvider):
             cfg_alpha=cfg_alpha,
             voice_catalog=self._voice_catalog,
             paced=paced,
+            lead_s=lead_s,
             voice_embedding=voice_embedding,
             speed=speed,
         )
@@ -577,17 +625,6 @@ class MoshiTTSProvider(BaseTTSProvider):
 
     async def _disconnect(self) -> None:
         await self.shutdown()
-
-    def state(self) -> WebsocketState:
-        if not self.websocket:
-            return "not_created"
-        d: dict[websockets.protocol.State, WebsocketState] = {
-            websockets.protocol.State.CONNECTING: "connecting",
-            websockets.protocol.State.OPEN: "connected",
-            websockets.protocol.State.CLOSING: "closing",
-            websockets.protocol.State.CLOSED: "closed",
-        }
-        return d[self.websocket.state]
 
     async def _mix_embedding(self) -> Any:
         """TASK-3472: the blended embedding for a mix voice, else None."""
@@ -810,7 +847,7 @@ class MoshiTTSProvider(BaseTTSProvider):
         # We translate each wire message into a provider-agnostic TTSMessage
         # at the point of yielding.
         output_queue: RealtimeQueue[_MoshiWireMessage] = RealtimeQueue(
-            get_time=self._get_time
+            get_time=self._get_time, lead_s=self._lead_s
         )
 
         try:
@@ -896,7 +933,7 @@ class MoshiTTSProvider(BaseTTSProvider):
                     # its own audio, equally far ahead of real time, so a
                     # network stall can't part them (TASK-3870); the page
                     # shows it when that audio plays.
-                    output_queue.put(message, message.start_s - AUDIO_BUFFER_SEC)
+                    output_queue.put(message, message.start_s)
 
                 elif isinstance(message, _MoshiWireError):
                     logger.error("Moshi TTS error frame: %s", message.message)
@@ -939,7 +976,7 @@ class MoshiTTSProvider(BaseTTSProvider):
         message = _MoshiWireAudio(type="Audio", pcm=pcm)
         if self.paced:
             queue.start_if_not_started()
-            queue.put(message, self.received_samples / SAMPLE_RATE - AUDIO_BUFFER_SEC)
+            queue.put(message, self.received_samples / SAMPLE_RATE)
         self.received_samples += len(pcm)
         if self.recorder is not None:
             await self.recorder.add_event(

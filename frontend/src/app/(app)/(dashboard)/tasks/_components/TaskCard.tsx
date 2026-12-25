@@ -166,8 +166,9 @@ export function TaskCardHeader({
   onTaskReference,
 }: {
   shortId?: string;
-  /** Markdown title (task references inside it are clickable). */
-  title: string;
+  /** Markdown title (task references inside it are clickable). Omit it when the
+   *  card's body leads with its own. */
+  title?: string;
   palette: Palette;
   badge: ReactNode;
   /** With a `slug`, the bot chip opens that bot's chat (see TaskCardBotLink). */
@@ -221,13 +222,15 @@ export function TaskCardHeader({
           ) : null}
         </div>
         {/* Title: the card's lead, full width, up to three lines. */}
-        <div className="mt-1.5 min-w-0" title={title}>
-          <CoreMarkdown
-            content={title || "—"}
-            onTaskReference={onTaskReference}
-            className="markdown-body chat-markdown chat-compact line-clamp-3 break-words text-reading font-semibold leading-snug text-white/90 [&_p]:m-0"
-          />
-        </div>
+        {title !== undefined && (
+          <div className="mt-1.5 min-w-0" title={title}>
+            <CoreMarkdown
+              content={title || "—"}
+              onTaskReference={onTaskReference}
+              className="markdown-body chat-markdown chat-compact line-clamp-3 break-words text-reading font-semibold leading-snug text-white/90 [&_p]:m-0"
+            />
+          </div>
+        )}
       </div>
     </div>
   );

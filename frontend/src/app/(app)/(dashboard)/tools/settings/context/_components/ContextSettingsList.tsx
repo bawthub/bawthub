@@ -1,14 +1,15 @@
 "use client";
 
-import { useState } from "react";
-import { ChevronRight, Loader2, RotateCcw } from "lucide-react";
-import SourceBadge from "./SourceBadge";
-import InfoTip from "@/app/_components/InfoTip";
+import { useState, type ReactNode } from "react";
+import { ChevronRight } from "lucide-react";
 import AdvancedParametersDialog from "./AdvancedParametersDialog";
 import ContextSettingEditor from "./ContextSettingEditor";
-import { ProvenanceMark } from "./ProvenanceMark";
+import ContextSettingRow, { ManagedValue, type ContextControlKind } from "./ContextSettingRow";
+import { CONTEXT_SIZES, ContextSection } from "./ContextSection";
+import { sourceLabel } from "./ProvenanceMark";
 import { useContextSettingMutations, type ContextScope } from "./useContextSettingMutations";
 import {
+  BOT_CONTEXT_GROUPS,
   CONTEXT_GROUPS,
   contextSettingLabel,
   isOverride,
@@ -16,6 +17,7 @@ import {
   isSetGlobally,
   rowValue,
   savedValue,
+  sourceKind,
   type ContextGroup,
   type ContextKeyMeta,
   type ResolvedSetting,
@@ -29,14 +31,6 @@ interface SchemaEntry {
   default?: unknown;
   type?: string;
 }
-
-// Sizes follow the list's own width (split pane or phone), not the window.
-const SIZES = [
-  "[--gap:14px] [--pad:12px] [--head:48px] [--row:62px] [--field:126px] [--control:44px] [--unit:0px]",
-  "@[526px]:[--pad:14px] @[526px]:[--head:50px] @[526px]:[--row:56px] @[526px]:[--field:206px] @[526px]:[--unit:70px]",
-  "@[900px]:[--gap:12px] @[900px]:[--row:53px] @[900px]:[--field:184px] @[900px]:[--control:36px]",
-  "@[1120px]:[--gap:16px] @[1120px]:[--pad:18px] @[1120px]:[--field:204px]",
-].join(" ");
 
 /** The window minus the reply reserve, using the global values on the page. */
 function BudgetPreview({ contextWindow, reserve }: { contextWindow: number; reserve: number }) {
@@ -62,7 +56,7 @@ function BudgetPreview({ contextWindow, reserve }: { contextWindow: number; rese
  * The curated, grouped, explained context editor (TASK-620). One component for
  * both scopes: global defaults and per-bot overrides. Every row shows the live
  * effective value, where it comes from, the registry help text, an inline
- * editor, and — when overridden on a bot — a reset-to-default control.
+ * editor, and — when overridden on a bot — a reset to the inherited value.
  * Global-only keys render read-only in a bot scope.
  */
 export default function ContextSettingsList({
@@ -71,20 +65,31 @@ export default function ContextSettingsList({
   resolved,
   onSaved,
   hideKeys,
+  botName,
+  included,
+  budget,
 }: {
   scope: ContextScope;
   schema: Record<string, SchemaEntry>;
   resolved: Map<string, ResolvedSetting>;
-  onSaved: () => unknown;
+  /** The saved setting itself shows at once; pass this to re-read what a bot resolves from it. */
+  onSaved?: () => unknown;
   /** Keys edited elsewhere on the host page; their rows (and emptied groups) are omitted. */
   hideKeys?: readonly string[];
+  /** Names the bot in its marks. */
+  botName?: string;
+  /** Replaces the "What gets included" rows where the page saves them itself. */
+  included?: ReactNode;
+  /** The bot's calculated budget, shown above the budget settings. */
+  budget?: ReactNode;
 }) {
   const isBot = scope.type === "bot";
-  // Section numbers only make sense when every section is there.
-  const numbered = !hideKeys?.length;
-  const groups = CONTEXT_GROUPS
+  const allGroups = isBot ? BOT_CONTEXT_GROUPS : CONTEXT_GROUPS;
+  const groups = allGroups
     .map((group, index) => ({ ...group, number: index + 1, keys: group.keys.filter((meta) => !hideKeys?.includes(meta.key)) }))
     .filter((group) => group.keys.length > 0);
+  // Section numbers only make sense when every section is there.
+  const numbered = groups.length === allGroups.length;
   const columns = (["left", "right"] as const)
     .map((column) => groups.filter((group) => group.column === column))
     .filter((column) => column.length > 0);
@@ -99,80 +104,39 @@ export default function ContextSettingsList({
     const defaultValue = rowValue(meta, { value: entry?.default, source: "code_default" }, undefined);
     const label = contextSettingLabel(meta, entry?.label);
     const readOnly = isBot && !meta.botOverridable;
-    const inert = res?.consumed === false;
-    const explicit = isSetGlobally(meta, res);
-    const defaultText = `Default: ${formatContextValue(defaultValue)}`;
-    const hint = isBot
-      ? `${defaultText}${readOnly ? " · global-only (edit on the Global page)" : ""}`
-      : `${explicit ? "Set globally" : "Built-in default"} · ${defaultText}`;
-    // Phone: a dropdown takes its own line so its value stays readable; very narrow, number fields do too.
-    const wrap = meta.widget === "bool" ? "" : meta.widget === "enum"
-      ? "@max-[526px]:flex-wrap @max-[526px]:pb-3"
-      : "@max-[341px]:flex-wrap @max-[341px]:pb-3";
-    const controlWidth = meta.widget === "bool" ? "@[526px]:w-[var(--field)]" : meta.widget === "enum"
-      ? "w-[var(--field)] @max-[526px]:w-full"
-      : "w-[var(--field)] @max-[341px]:w-full";
+    // Bots don't read global-only settings from their own scope, so "not used" would be wrong there.
+    const inert = !readOnly && res?.consumed === false;
+    const kind = meta.field ? (isSetGlobally(meta, res) ? "global" : "default") : sourceKind(res?.source);
+    const control: ContextControlKind = readOnly ? "static"
+      : meta.widget === "bool" ? "switch" : meta.widget === "enum" ? "select" : isBot ? "inline" : "number";
     return (
-      <li key={meta.key} data-context-key={meta.key}
-        className={`mx-[var(--pad)] flex min-h-[var(--row)] items-center gap-x-2.5 border-t border-white/[0.07] first:border-t-0 ${wrap} ${inert ? "opacity-45" : ""}`}>
-        {isBot ? null : (
-          <span className="flex w-3 shrink-0 justify-center">
-            {busyKey === meta.key
-              ? <Loader2 aria-label={`Saving ${label}`} className="h-3 w-3 animate-spin text-white/70" />
-              : <ProvenanceMark explicit={explicit} />}
-          </span>
+      <ContextSettingRow
+        key={meta.key}
+        settingKey={meta.key}
+        kind={control}
+        source={kind}
+        botName={botName}
+        label={label}
+        help={meta.help ?? entry?.help}
+        hint={`${sourceLabel(kind, botName)} · Default: ${formatContextValue(defaultValue)}${readOnly ? " · Managed in Settings → Context, not on this bot" : ""}`}
+        busy={busyKey === meta.key}
+        inert={inert}
+        resettable={isBot}
+        onReset={!readOnly && isOverride(res?.source) ? () => void reset(meta.key) : undefined}
+        resetDisabled={busyKey !== null}
+      >
+        {readOnly ? <ManagedValue value={formatContextValue(value)} unit={meta.unit} /> : (
+          <ContextSettingEditor
+            key={`${isBot ? scope.slug : "global"}:${meta.key}`}
+            meta={meta}
+            value={value}
+            disabled={busyKey !== null || value === undefined}
+            label={label}
+            inline={isBot}
+            onCommit={(next) => save(meta.key, savedValue(meta, res, next))}
+          />
         )}
-        <div className="flex min-h-11 min-w-0 flex-1 items-center justify-between gap-2">
-          <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 py-1">
-            <span className="min-w-0 text-body leading-snug text-white/90 [overflow-wrap:anywhere]">{label}</span>
-            {isBot ? <SourceBadge source={res?.source} /> : null}
-            {inert ? (
-              <span className="rounded border border-white/15 bg-white/5 px-1 py-px text-caption uppercase tracking-wide text-white/40">
-                inert
-              </span>
-            ) : null}
-          </div>
-          <InfoTip label={`About ${label}`} text={meta.help ?? entry?.help} extra={hint} roomy />
-        </div>
-        <div className={`flex shrink-0 items-center justify-end ${controlWidth}`}>
-          {readOnly ? (
-            <span
-              className="block min-h-[var(--control)] w-full min-w-12 truncate rounded-lg border border-white/10 bg-white/[0.03] px-2.5 text-right text-body leading-[calc(var(--control)-2px)] tabular-nums text-white/70"
-              title={formatContextValue(res?.value)}
-            >
-              {formatContextValue(value)}
-            </span>
-          ) : (
-            <ContextSettingEditor
-              key={`${isBot ? scope.slug : "global"}:${meta.key}`}
-              meta={meta}
-              value={value}
-              disabled={busyKey !== null || value === undefined}
-              label={label}
-              onCommit={(next) => save(meta.key, savedValue(meta, res, next))}
-            />
-          )}
-        </div>
-        {/* A bot row can gain a reset, so its slot is always kept and the controls stay aligned. */}
-        {isBot ? (
-          <span className="flex w-4 shrink-0 justify-center">
-            {busyKey === meta.key ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin text-white/50" />
-            ) : isOverride(res?.source) ? (
-              <button
-                type="button"
-                disabled={busyKey !== null}
-                onClick={() => reset(meta.key)}
-                aria-label={`Reset ${label} to default`}
-                className="touch-hit flex items-center text-white/60 transition hover:text-white/90 focus-visible:outline-2 focus-visible:outline-cyan-300"
-                title="Reset to default (delete override)"
-              >
-                <RotateCcw className="h-3 w-3" />
-              </button>
-            ) : null}
-          </span>
-        ) : null}
-      </li>
+      </ContextSettingRow>
     );
   };
 
@@ -183,14 +147,15 @@ export default function ContextSettingsList({
     const showBudget = !isBot && group.id === "budget" && Number.isFinite(contextWindow) && Number.isFinite(reserve);
     // The preview sits right under the two values it is worked out from.
     const split = showBudget ? group.keys.findIndex((meta) => meta.key === "model_context_window_default") + 1 : group.keys.length;
+    const slot = isBot && group.id === "budget" ? budget : null;
     return (
-      <section key={group.id} className="min-w-0 overflow-hidden rounded-2xl border border-[var(--border-default)] bg-[var(--surface-1)]">
-        <div className="flex min-h-[var(--head)] items-center gap-2.5 border-b border-white/10 bg-white/[0.03] px-[var(--pad)]">
-          {numbered ? <b className="text-body font-semibold tabular-nums text-cyan-200">{group.number}</b> : null}
-          <h3 className="text-body font-semibold text-white">{group.title}</h3>
-          <InfoTip label={`About ${group.title}`} text={group.blurb} roomy className="-ml-2" />
-        </div>
-        <ul>{group.keys.slice(0, split).map(renderRow)}</ul>
+      <ContextSection key={group.id} number={numbered ? group.number : undefined} title={group.title} blurb={group.blurb}
+        // The calculated budget takes up the slack, so both columns end level.
+        className={slot ? "flex flex-1 flex-col" : ""}>
+        {slot}
+        <ul className={slot ? "border-t border-white/10" : ""}>
+          {group.id === "scope" && included ? included : group.keys.slice(0, split).map(renderRow)}
+        </ul>
         {showBudget ? <BudgetPreview contextWindow={contextWindow} reserve={reserve} /> : null}
         {split < group.keys.length ? <ul>{group.keys.slice(split).map(renderRow)}</ul> : null}
         {advancedMeta ? (
@@ -201,7 +166,7 @@ export default function ContextSettingsList({
             </button>
           </div>
         ) : null}
-      </section>
+      </ContextSection>
     );
   };
 
@@ -212,7 +177,7 @@ export default function ContextSettingsList({
           {error}
         </div>
       ) : null}
-      <div className={`grid items-start gap-[var(--gap)] ${SIZES} ${columns.length > 1 ? "@[900px]:grid-cols-2" : ""}`}>
+      <div className={`grid gap-[var(--gap)] ${CONTEXT_SIZES} ${columns.length > 1 ? "@[900px]:grid-cols-2" : ""}`}>
         {columns.map((column) => (
           <div key={column[0].column} className="flex min-w-0 flex-col gap-[var(--gap)]">
             {column.map(renderGroup)}

@@ -5,15 +5,14 @@ Design notes:
   - Provider selection is voice-driven. The registry inspects each provider's
     `available_voices` catalog and routes a request for `voice_id` to the
     provider that owns it.
-  - Auto-discovery is conservative. Only providers that look configured (env
-    vars present, dependencies importable) are constructed. Providers that
-    raise during construction are dropped silently so the app can still boot
-    in stripped-down environments.
+  - Every provider is registered, connected or not, so a connection added later
+    works without a restart. One that raises during construction is dropped, so
+    the app can still boot in stripped-down environments.
   - Availability is checked lazily. Construction does NOT block on a network
     probe — that happens the first time the registry is asked for a healthy
     provider, with the result cached for `HEALTH_TTL_SEC`.
   - The whole registry can return zero providers and the app must still boot.
-    `get_provider()` returning None is the cue for the handler to skip TTS.
+    `select_template()` returning None is the cue for the handler to skip TTS.
 """
 
 from __future__ import annotations
@@ -22,7 +21,7 @@ import asyncio
 import logging
 import os
 import time
-from typing import Any, Iterable
+from typing import Iterable
 
 from bawthub.constants import POCKET_PRESET_VOICE_ID, TTS_DEFAULT_PROVIDER
 from bawthub.tts.base_provider import (
@@ -106,7 +105,12 @@ class TTSProviderRegistry:
             last = self._last_probe_at.get(name, 0.0)
             if (now - last) < HEALTH_TTL_SEC:
                 return provider.is_available
+            was_available = provider.is_available
             ok = await provider.probe_availability()
+            if ok and not was_available:
+                # Just connected, or back after an outage: its own voice list
+                # may never have loaded. Providers keep a loaded list cached.
+                await provider.refresh_catalog()
             self._last_probe_at[name] = time.monotonic()
             return ok
 
@@ -251,14 +255,9 @@ class TTSProviderRegistry:
 
     def unavailable_reason(self, voice_id: str | None) -> str:
         """Why `voice_id` can't be spoken right now, in words for the person who picked it."""
-        owner = next(
-            (
-                p
-                for p in self._providers.values()
-                if voice_id is not None and p.owns_voice(voice_id)
-            ),
-            None,
-        )
+        if voice_id is None:
+            return "No voice engine is available right now"
+        owner = self._owner(voice_id)
         if owner is None:
             return "This voice isn't available here"
         label = owner.provider_name.capitalize()
@@ -266,42 +265,29 @@ class TTSProviderRegistry:
             return f"{label} isn't reachable right now"
         return f"This voice needs {owner.connection_needed or f'{label} connected'}"
 
-    def _provider_for_voice(self, voice_id: str | None) -> BaseTTSProvider | None:
-        """Static (non-health-checked) lookup of which provider owns a voice.
-
-        Voice routing rules:
-          1. If the voice ID is in a specific provider's catalog → that one.
-          2. If voice_id is None or unknown → the operator-configured default
-             (BAWTHUB_TTS_DEFAULT_PROVIDER), then insertion order.
-        """
-        if voice_id is not None:
-            for provider in self._providers.values():
-                if provider.owns_voice(voice_id):
-                    return provider
-            logger.debug(
-                "Voice %r not in any catalog; using default provider", voice_id
-            )
-
-        return self._default_or_first()
+    def _owner(self, voice_id: str) -> BaseTTSProvider | None:
+        """The provider whose catalog has this voice, healthy or not."""
+        return next(
+            (p for p in self._providers.values() if p.owns_voice(voice_id)), None
+        )
 
     async def select_template(
         self, voice_id: str | None, *, strict: bool = False
     ) -> BaseTTSProvider | None:
-        """Pick the registered template (long-lived instance) that should
-        handle `voice_id` and is currently healthy. Returns None if none of
-        the registered providers passes its health probe.
+        """Pick the healthy template (long-lived instance) that speaks `voice_id`.
 
-        With `strict=True`, only the provider whose catalog actually owns
-        `voice_id` is eligible — an unknown voice ID resolves to None (no
-        default-provider guess) and an unhealthy owner is NOT substituted
-        with a different provider (which would speak in a completely
-        different voice). Strict callers surface the failure to the user.
+        A chosen voice is only ever spoken by the provider that owns it: if
+        that provider is down the answer is None, and the caller says so
+        instead of speaking in a different voice. With no voice chosen, the
+        default provider speaks, or any other healthy one.
 
-        Mostly an internal helper, but exposed so the handler can decide
-        early — *before* setting up Quest plumbing — whether TTS is going to
-        be available this turn.
+        ``strict`` decides about a voice no catalog knows: None when strict,
+        otherwise the default provider gets it as an engine-native value.
         """
-        namespace = voice_id.partition(":")[0] if voice_id and ":" in voice_id else None
+        if voice_id is None:
+            return None if strict else await self._any_healthy()
+
+        namespace = voice_id.partition(":")[0] if ":" in voice_id else None
         if namespace in RESERVED_VOICE_NAMESPACES:
             owner = self._providers.get(namespace)
             if owner is None or not any(
@@ -310,77 +296,43 @@ class TTSProviderRegistry:
                 return None
             return owner if await self._refresh_if_stale(owner) else None
 
-        if strict:
-            owner = None
-            if voice_id is not None:
-                for provider in self._providers.values():
-                    if provider.owns_voice(voice_id):
-                        owner = provider
-                        break
-            if owner is not None and await self._refresh_if_stale(owner):
-                return owner
-            # A just-restarted engine (or its connection status) can read
-            # "unreachable" for a moment; re-probe briefly before refusing a
-            # voice the owner really serves (TASK-3479).
-            if owner is not None:
-                for _ in range(STRICT_REPROBE_ATTEMPTS):
-                    await asyncio.sleep(STRICT_REPROBE_DELAY_SEC)
-                    if await owner.probe_availability():
-                        self._last_probe_at[owner.provider_name] = time.monotonic()
-                        return owner
-            logger.warning(
-                "Strict voice resolution failed: voice=%r owner=%s",
-                voice_id,
-                owner.provider_name if owner else "<none>",
-            )
-            return None
-
-        primary = self._provider_for_voice(voice_id)
-        if (
-            primary is not None
-            and primary.exact_voice_required
-            and not any(voice.id == voice_id for voice in primary.available_voices)
-        ):
-            return None
-        if primary is not None and await self._refresh_if_stale(primary):
-            return primary
-
-        if primary is not None and primary.exact_voice_required:
-            return None
-
-        for provider in self._providers.values():
-            if provider is primary or provider.exact_voice_required:
-                continue
-            if await self._refresh_if_stale(provider):
-                logger.info(
-                    "Voice %r owner unhealthy; falling back to %s",
-                    voice_id,
-                    provider.provider_name,
-                )
-                return provider
-
+        owner = self._owner(voice_id)
+        if owner is None and not strict:
+            fallback = self._default_or_first()
+            if fallback is not None and not fallback.exact_voice_required:
+                owner = fallback
+        if owner is not None and await self._refresh_if_stale(owner):
+            return owner
+        # A just-restarted engine (or its connection status) can read
+        # "unreachable" for a moment; re-probe briefly before refusing a
+        # voice the owner really serves (TASK-3479).
+        if owner is not None and strict:
+            for _ in range(STRICT_REPROBE_ATTEMPTS):
+                await asyncio.sleep(STRICT_REPROBE_DELAY_SEC)
+                if await owner.probe_availability():
+                    self._last_probe_at[owner.provider_name] = time.monotonic()
+                    return owner
+        logger.warning(
+            "Voice %r can't be spoken now: owner=%s",
+            voice_id,
+            owner.provider_name if owner else "<none>",
+        )
         return None
 
-    async def get_provider(
-        self,
-        voice_id: str | None,
-        **session_kwargs: Any,
-    ) -> BaseTTSProvider | None:
-        """Return a freshly-minted, healthy provider session for `voice_id`.
-
-        Priority order for which provider serves the voice:
-          1. The provider whose catalog contains `voice_id`, if it's healthy.
-          2. Any other healthy provider.
-          3. None — caller should fall back to text-only.
-
-        `session_kwargs` are forwarded to the chosen provider's
-        `new_session()` (e.g. ``recorder=...``, ``get_time=...``). The
-        returned session is NOT yet connected; use it as `async with`.
-        """
-        template = await self.select_template(voice_id)
-        if template is None:
-            return None
-        return template.new_session(voice=voice_id, **session_kwargs)
+    async def _any_healthy(self) -> BaseTTSProvider | None:
+        """The default provider, else any other that can speak without a voice."""
+        default = self._default_or_first()
+        if default is not None:
+            if default.exact_voice_required:
+                return None
+            if await self._refresh_if_stale(default):
+                return default
+        for provider in self._providers.values():
+            if provider is default or provider.exact_voice_required:
+                continue
+            if await self._refresh_if_stale(provider):
+                return provider
+        return None
 
     def get_template(self, name: str) -> BaseTTSProvider | None:
         """Direct access to a registered provider template (mostly for tests
@@ -460,9 +412,7 @@ def reset_registry() -> None:
 
 
 def _build_default_registry() -> TTSProviderRegistry:
-    """Default auto-discovery. Knows about Moshi (always) + Azure and Grok
-    (gated on their llm-bawt connection, or legacy env).
-    Future providers (Grok, ElevenLabs, ...) plug in here.
+    """Register every provider: Moshi, Azure, Grok and Pocket.
 
     A provider that fails to import or construct is dropped — the app must
     still boot with zero providers.
@@ -482,40 +432,21 @@ def _build_default_registry() -> TTSProviderRegistry:
     except Exception as exc:
         logger.warning("Could not register Moshi TTS provider: %r", exc)
 
-    # ---- Azure --------------------------------------------------------
-    # Register when Azure Speech is configured: the llm-bawt
-    # integration/azure-speech connection (TASK-1476), or the deprecated
-    # AZURE_SPEECH_* env when llm-bawt has none. An unreadable connection
-    # still registers (unavailable) so the health probe can recover it.
-    # Missing SDK packages are tolerated: AzureTTSProvider's probe reports
-    # unavailable in that case, so the registry won't route to it.
+    # ---- Azure and Grok ------------------------------------------------
+    # Registered whether or not they are connected: the health probe re-reads
+    # the llm-bawt connection (TASK-1476), so one added later starts working
+    # without a restart, and until then their voices say what they need.
     try:
         from bawthub.tts.azure_provider import AzureTTSProvider
 
-        azure = AzureTTSProvider.from_settings()
-        if azure is not None:
-            registry.register(azure)
-        else:
-            logger.info(
-                "Azure TTS not configured (no azure-speech connection or env); skipping"
-            )
+        registry.register(AzureTTSProvider.from_settings())
     except Exception as exc:
         logger.warning("Could not register Azure TTS provider: %r", exc)
 
-    # ---- Grok / xAI ---------------------------------------------------
-    # Register when xAI is configured: the llm-bawt provider/xai connection
-    # (TASK-1476), or the deprecated XAI_API_KEY env when llm-bawt has none.
-    # The provider's own _probe re-reads the key and runs
-    # against the live /v1/tts/voices endpoint, so a malformed key just
-    # leaves is_available=False instead of breaking registry boot.
     try:
         from bawthub.tts.grok_provider import GrokTTSProvider
 
-        grok = GrokTTSProvider.from_settings()
-        if grok is not None:
-            registry.register(grok)
-        else:
-            logger.info("Grok TTS not configured (no xAI connection or env); skipping")
+        registry.register(GrokTTSProvider.from_settings())
     except Exception as exc:
         logger.warning("Could not register Grok TTS provider: %r", exc)
 

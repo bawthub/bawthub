@@ -11,19 +11,15 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Select, type SelectOption } from "@/lib/ui";
 import { engineLabel, savedVoiceLabel } from "@/lib/ttsProviders";
 import { BOTS_QUERY_KEY } from "@/lib/useBots";
-import type { RuntimeSettingsResponse } from "@/app/tools/api";
+import {
+  GLOBAL_SETTINGS, clearRuntimeSetting, runtimeSetting, saveRuntimeSetting, useRuntimeSettings,
+} from "@/app/tools/runtimeSettings";
+import RetryButton from "../../tasks/_components/RetryButton";
+import { fetchJson } from "../_lib/fetchJson";
 import type { MultiProviderVoice } from "@/app/BawtHubConfigurator";
 import { SectionCard } from "./SectionCard";
 
-const PROXY = "/api/chat/proxy/v1";
 const KEY = "default_voice";
-const SETTINGS_QUERY_KEY = ["runtime-settings", "global"] as const;
-
-async function fetchJson<T>(url: string): Promise<T> {
-  const res = await fetch(url, { cache: "no-store" });
-  if (!res.ok) throw new Error((await res.text().catch(() => "")) || `${url} failed (${res.status})`);
-  return (await res.json()) as T;
-}
 
 /** Every listed voice, plus the saved one when the list doesn't have it, so it stays selected. */
 export function defaultVoiceOptions(voices: readonly MultiProviderVoice[], current: string): SelectOption[] {
@@ -39,11 +35,7 @@ export default function DefaultVoiceSection({ backendServerUrl }: { backendServe
   const queryClient = useQueryClient();
   const [error, setError] = useState<string | null>(null);
 
-  const settings = useQuery<RuntimeSettingsResponse>({
-    queryKey: SETTINGS_QUERY_KEY,
-    queryFn: () => fetchJson<RuntimeSettingsResponse>(`${PROXY}/settings?scope_type=global`),
-    staleTime: 10_000,
-  });
+  const settings = useRuntimeSettings(GLOBAL_SETTINGS);
   const voices = useQuery<MultiProviderVoice[]>({
     queryKey: ["tts-voices", backendServerUrl],
     enabled: !!backendServerUrl,
@@ -55,25 +47,16 @@ export default function DefaultVoiceSection({ backendServerUrl }: { backendServe
     },
   });
 
-  const stored = settings.data?.settings.find((s) => s.key === KEY)?.value;
+  const stored = runtimeSetting(settings.data, KEY);
   const current = typeof stored === "string" ? stored : "";
 
   const options = useMemo(() => defaultVoiceOptions(voices.data ?? [], current), [voices.data, current]);
 
   const save = useMutation({
-    mutationFn: async (value: string) => {
-      const res = value
-        ? await fetch(`${PROXY}/settings`, {
-            method: "PUT",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ scope_type: "global", key: KEY, value }),
-          })
-        : await fetch(`${PROXY}/settings?scope_type=global&key=${KEY}`, { method: "DELETE" });
-      if (!res.ok) throw new Error((await res.text().catch(() => "")) || `Save failed (${res.status})`);
-    },
+    mutationFn: (value: string) =>
+      value ? saveRuntimeSetting(queryClient, GLOBAL_SETTINGS, KEY, value) : clearRuntimeSetting(queryClient, GLOBAL_SETTINGS, KEY),
     onSuccess: () => {
       setError(null);
-      void queryClient.invalidateQueries({ queryKey: SETTINGS_QUERY_KEY });
       void queryClient.invalidateQueries({ queryKey: BOTS_QUERY_KEY });
     },
     onError: (err) => setError(err instanceof Error ? err.message : "Save failed."),
@@ -93,9 +76,15 @@ export default function DefaultVoiceSection({ backendServerUrl }: { backendServe
           options={options}
           size="sm"
           className="mt-0.5"
-          disabled={settings.isLoading || save.isPending}
+          disabled={!settings.data || save.isPending}
         />
       </label>
+      {settings.isError && !settings.data && (
+        <div role="alert" className="mt-2 flex flex-wrap items-center gap-x-2 text-caption text-red-300">
+          <span>Couldn&apos;t load the saved default voice.</span>
+          <RetryButton onRetry={() => void settings.refetch()} retrying={settings.isFetching} label="Retry loading the default voice" />
+        </div>
+      )}
       {error && <p role="alert" className="mt-2 text-caption text-red-300">{error}</p>}
     </SectionCard>
   );

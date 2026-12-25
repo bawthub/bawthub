@@ -8,6 +8,8 @@
  * Chromium versus ~1% static.
  */
 
+import { chatRouteBot } from "@/lib/botRoute";
+
 export interface ChatNavBusyState {
   busy: boolean;
   /** Badge text for screen readers and tooltips, e.g. "2 bots in turn". */
@@ -26,17 +28,6 @@ export function chatNavBusyState(label: string, activeBotCount: number): ChatNav
   };
 }
 
-/** The bot whose chat `pathname` shows (`/chat/<slug>[/…]`), or null off chat. */
-function chatPathBot(pathname: string): string | null {
-  const match = /^\/chat\/([^/]+)/.exec(pathname);
-  if (!match) return null;
-  try {
-    return decodeURIComponent(match[1]);
-  } catch {
-    return match[1];
-  }
-}
-
 /**
  * Where a Chat nav click should jump instead of following its plain link.
  *
@@ -51,7 +42,7 @@ export function chatNavJumpTarget(
   orderedSlugs: readonly string[],
   busySlugs: ReadonlySet<string>,
 ): string | null {
-  const current = chatPathBot(pathname);
+  const current = chatRouteBot(pathname);
   if (current === null) return null;
   const start = orderedSlugs.indexOf(current);
   for (let step = 1; step <= orderedSlugs.length; step++) {

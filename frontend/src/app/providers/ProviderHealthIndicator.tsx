@@ -3,6 +3,7 @@
 import { createPortal } from "react-dom";
 import { ShieldAlert } from "lucide-react";
 import React, { useEffect, useRef, useState } from "react";
+import { useMinuteNow } from "@/lib/useMinuteNow";
 import ProviderAccountsPanel from "./ProviderConnections";
 import { formatTimeUntil, useProviderHealth } from "./useProviders";
 
@@ -24,11 +25,7 @@ export default function ProviderHealthIndicator(): React.ReactElement | null {
     window.addEventListener("providers:health-refresh", onRefresh);
     return () => window.removeEventListener("providers:health-refresh", onRefresh);
   }, [refresh]);
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), 30_000);
-    return () => window.clearInterval(timer);
-  }, []);
+  const now = useMinuteNow();
   const [open, setOpen] = useState(false);
   const [position, setPosition] = useState<{ top: number; left: number; width: number } | null>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);

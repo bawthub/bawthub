@@ -51,7 +51,7 @@ function key(element: Element, value: string, shiftKey = false) {
 const button = (root: ParentNode, name: string) => Array.from(root.querySelectorAll<HTMLButtonElement>("button"))
   .find((item) => item.textContent === name)!;
 
-async function mount(t: TestContext, initial = "/bots/skills?keep=yes", scenario: { catalogError?: boolean; catalogPending?: boolean } = {}) {
+async function mount(t: TestContext, initial = "/bots/skills?keep=yes", scenario: { catalogError?: boolean; catalogPending?: boolean; bots?: object[] } = {}) {
   useToolsOptions.setState({ pages: {} });
   const writes: { url: string; options?: RequestInit }[] = [];
   let complete: ((response: Response) => void) | null = null;
@@ -70,7 +70,7 @@ async function mount(t: TestContext, initial = "/bots/skills?keep=yes", scenario
       return Response.json({ data: catalog });
     }
     if (url.includes("/assignments")) return Response.json({ data: [] });
-    if (url.endsWith("/bots")) return Response.json({ caps: { per_skill: 1000, total: 10000 }, tags_available: true, bots: [] });
+    if (url.endsWith("/bots")) return Response.json({ caps: { per_skill: 1000, total: 10000 }, tags_available: true, bots: scenario.bots ?? [] });
     if (url.endsWith("/tree")) return Response.json({ ref: "alpha", files: [{ path: "SKILL.md", size: 20 }, { path: "extra.md", size: 10 }],
       provenance: { source: "fixture", path: "alpha", repo: "fixture-repo", repo_path: "skills/alpha", commit: "123456789", committed_at: null } });
     if (url.includes("/file?")) return Response.json({ ref: "alpha", path: "SKILL.md", size: 20, text: "# Fixture source\nRead-only skill." });
@@ -167,6 +167,20 @@ test("one persistent full-width catalog and one portaled dialog; read/close neve
       assert.equal(ui.router.state.location.search, "?keep=yes");
     }
     assert.deepEqual(ui.writes, []);
+  } finally { await ui.cleanup(); }
+});
+
+test("each bot's exceptions come with the one bots request", async t => {
+  // A request for a single bot's view would throw as unexpected.
+  const ui = await mount(t, undefined, { bots: [
+    { slug: "hidden", locked: true },
+    { slug: "helper", locked: false, view: { slug: "helper", locked: false, tags: [], entries: [
+      { ref: "alpha", mode: "disable", origin: "bot", applied: true },
+    ] } },
+  ] });
+  try {
+    assert.match(ui.row("Alpha").textContent!, /1 off/);
+    assert.match(ui.row("Beta").textContent!, /On for every bot/);
   } finally { await ui.cleanup(); }
 });
 

@@ -5,9 +5,11 @@ import { createShellHandoffRoutes, DESKTOP_SIGN_IN_PAGE, parseCookieHeader, SHEL
 
 const verifier = "v".repeat(43);
 const challenge = createHash("sha256").update(verifier).digest("base64url");
-const trusted = { BAWTHUB_IDENTITY_HEADERS: "trusted" } as NodeJS.ProcessEnv;
+const SECRET = "p".repeat(40);
+const trusted = { BAWTHUB_IDENTITY_HEADERS: "trusted", BAWTHUB_IDENTITY_PROXY_SECRET: SECRET } as NodeJS.ProcessEnv;
 const signedIn = {
   "x-forwarded-email": "owner@example.com",
+  "x-bawthub-proxy-secret": SECRET,
   cookie: "theme=dark; _oauth2_proxy_0=abc|def; _oauth2_proxy_1=ghi; other=1",
 };
 type App = ReturnType<typeof createShellHandoffRoutes>;
@@ -81,7 +83,8 @@ test("refuses without a proxy-signed-in request", async () => {
   assert.equal((await confirm(createShellHandoffRoutes({ env: {} as NodeJS.ProcessEnv }))).status, 404);
   const app = createShellHandoffRoutes({ env: trusted });
   assert.equal((await confirm(app, { cookie: signedIn.cookie })).status, 404);
-  assert.equal((await confirm(app, { "x-forwarded-email": "owner@example.com", cookie: "theme=dark" })).status, 404);
+  assert.equal((await confirm(app, { "x-forwarded-email": "owner@example.com", cookie: signedIn.cookie })).status, 404);
+  assert.equal((await confirm(app, { ...signedIn, cookie: "theme=dark" })).status, 404);
   assert.equal((await confirm(app, signedIn, "short")).status, 400);
   assert.equal((await app.request("/api/shell/handoff/start?challenge=short", { headers: signedIn })).status, 400);
 });
@@ -137,7 +140,7 @@ test("phone: with BawtHub's own sign-in, signs in first, then claiming creates t
 
 test("cookie names are configurable", async () => {
   const app = createShellHandoffRoutes({ env: { ...trusted, BAWTHUB_SHELL_HANDOFF_COOKIES: "sess" } });
-  const code = codeOf(await confirm(app, { "x-forwarded-email": "a@example.com", cookie: "sess=1; _oauth2_proxy=2" }));
+  const code = codeOf(await confirm(app, { ...signedIn, "x-forwarded-email": "a@example.com", cookie: "sess=1; _oauth2_proxy=2" }));
   assert.deepEqual((await claim(app, code)).headers.getSetCookie().map((s) => s.split(";")[0]), ["sess=1"]);
 });
 

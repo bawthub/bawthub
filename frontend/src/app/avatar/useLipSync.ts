@@ -10,7 +10,7 @@ import type { ModelType, MorphRef, BonesState } from "./types";
 import type { CreatureMotion } from "./creature/CreatureMotion";
 import type { PoseDriver } from "./pose/poseDriver";
 import { frameDrivers } from "./motionRecorder";
-import { GlanceController, type GlanceOffsets } from "./glance";
+import { GLANCE_HEAD_SHARE, GlanceController, type GlanceOffsets } from "./glance";
 import { conversationState, type CreatureConversation } from "./creature/useCreatureMotion";
 
 // Reused scratch objects for the per-frame camera look-at math (avoid per-frame
@@ -159,6 +159,9 @@ export function useLipSync({
   // the additive layer fades in lockstep with the 0.3s animation crossfade instead
   // of snapping on/off — the "jerk/flash" at the end of a talking gesture.
   const procGainRef = useRef(0);
+  // Seconds drawn so far. Not the scene clock: changing the frame rate restarts
+  // that one (TASK-4008), and reading its elapsed time cuts the next delta short.
+  const elapsedRef = useRef(0);
   // Last time the voice was audible, so a pause between phrases stays "talking".
   const audibleAtRef = useRef(-99);
   // Occasional glance down/aside and back (TASK-3242), so the gaze isn't a
@@ -180,7 +183,7 @@ export function useLipSync({
     // Tick animation mixer
     if (!posing) mixerRef.current?.update(delta);
 
-    const t = state.clock.getElapsedTime();
+    const t = elapsedRef.current += delta;
     if (!glanceRef.current) glanceRef.current = new GlanceController(Math.random, t);
     const creature = modelType === "vrm" ? creatureRef?.current ?? null : null;
 
@@ -620,8 +623,8 @@ export function useLipSync({
 
       // Clamp so it never wrenches past a natural range (~±40° yaw, ~±25° pitch),
       // then ease toward it.
-      const targetYaw = THREE.MathUtils.clamp(yaw, -0.7, 0.7) + glance.yaw * 0.4;
-      const targetPitch = THREE.MathUtils.clamp(pitch, -0.45, 0.45) - glance.pitch * 0.4;
+      const targetYaw = THREE.MathUtils.clamp(yaw, -0.7, 0.7) + glance.yaw * GLANCE_HEAD_SHARE;
+      const targetPitch = THREE.MathUtils.clamp(pitch, -0.45, 0.45) - glance.pitch * GLANCE_HEAD_SHARE;
       lookYawRef.current = THREE.MathUtils.lerp(lookYawRef.current, targetYaw, fps60(0.12));
       lookPitchRef.current = THREE.MathUtils.lerp(lookPitchRef.current, targetPitch, fps60(0.12));
 

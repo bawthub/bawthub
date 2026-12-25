@@ -12,6 +12,7 @@ import bawthub.handler as handler_mod
 import bawthub.openai_realtime_api_events as ora
 from bawthub.handler import BawtHubHandler
 from bawthub.tts.azure_provider import AzureTTSProvider, speech_rate_attr
+from tests.call_reply import start_reply
 
 
 def test_rate_attr_is_relative_percent() -> None:
@@ -48,6 +49,12 @@ class _Template:
         self.supports_speech_rate = supports
         self.calls: list[dict[str, Any]] = []
 
+    def resolve_voice(self, voice_id: str) -> str:
+        return voice_id
+
+    async def voice_problem(self, _engine_voice: str) -> str | None:
+        return None
+
     def new_session(self, **kwargs: Any) -> _Session:
         self.calls.append(kwargs)
         return _Session()
@@ -60,7 +67,9 @@ class _Registry:
     def realtime_voice_id(self, voice: str | None) -> str | None:
         return voice
 
-    async def select_template(self, _voice: str | None) -> _Template:
+    async def select_template(
+        self, _voice: str | None, *, strict: bool = False
+    ) -> _Template:
         return self.template
 
 
@@ -80,7 +89,9 @@ async def _kwargs_for(
 
     handler._tts_loop = idle_loop  # type: ignore[method-assign]
     async with handler.quest_manager:
-        quest = await handler.start_up_tts(1)
+        reply = start_reply(handler)
+        reply.answer_ready.set()
+        quest = await handler.start_up_tts(reply)
         assert quest is not None
         for _ in range(50):
             if template.calls:

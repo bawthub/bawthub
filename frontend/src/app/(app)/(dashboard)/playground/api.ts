@@ -7,6 +7,7 @@
  */
 import { timeAgo } from "@/lib/timeAgo";
 import { HASH_LINK_SCRIPT } from "@/lib/htmlCard/document";
+import { SCREEN_SCROLL, WATCH_INNER_SCROLL } from "@/lib/mockupTags/innerScroll";
 
 export const PLAYGROUND_KINDS = ["image", "video", "audio", "pdf", "html", "markdown", "text", "file"] as const;
 export type PlaygroundKind = (typeof PLAYGROUND_KINDS)[number];
@@ -201,19 +202,28 @@ export type FrameScroll = { x: number; y: number };
  * scroll position to the viewer and restores `scroll` when the document
  * loads, so a revision swapped in live keeps the reader's place. Appended at
  * the end so it never precedes a doctype; the frame stays sandboxed.
+ *
+ * `inner` is how far down the reader is in a panel or a mockup's screen, which
+ * scroll while the page itself stays put (TASK-4088).
  */
 export function withScrollBridge(html: string, scroll: FrameScroll | null): string {
   const x = scroll && Number.isFinite(scroll.x) ? Math.max(0, Math.round(scroll.x)) : 0;
   const y = scroll && Number.isFinite(scroll.y) ? Math.max(0, Math.round(scroll.y)) : 0;
-  const script = `(function(){var x=${x},y=${y};function restore(){if(x||y)window.scrollTo(x,y);}`
-    + `function report(){parent.postMessage({type:${JSON.stringify(SCROLL_MESSAGE)},x:window.scrollX,y:window.scrollY},"*");}`
+  const script = `(function(){var x=${x},y=${y},inner=0;function restore(){if(x||y)window.scrollTo(x,y);}`
+    + `function report(){parent.postMessage({type:${JSON.stringify(SCROLL_MESSAGE)},x:window.scrollX,y:window.scrollY,inner:inner},"*");}`
+    + `function within(top){inner=top;report();}${WATCH_INNER_SCROLL}watchInner(within,false);`
+    + `addEventListener("message",function(e){var d=e.data;if(!d||d.type!==${JSON.stringify(SCREEN_SCROLL)}||typeof d.y!=="number")return;`
+    + `if([].some.call(document.querySelectorAll("iframe"),function(f){return f.contentWindow===e.source}))within(d.y);});`
     + `restore();addEventListener("load",function(){restore();report();});var queued=false,last=window.scrollY,from=null;addEventListener("scroll",function(){`
     + `last=window.scrollY;if(queued)return;queued=true;requestAnimationFrame(function(){queued=false;report();});},{passive:true});`
     // `last` is the position before the resize: at the page's end the browser has already moved it.
     + `addEventListener("message",function(e){if(e.source!==parent||!e.data||e.data.type!==${JSON.stringify(ROOM_MESSAGE)})return;`
     + `from=window.innerHeight;parent.postMessage({type:${JSON.stringify(ROOM_READY)}},"*");});`
     + `addEventListener("resize",function(){if(from===null)return;var grew=window.innerHeight-from;from=null;`
-    + `if(grew>0)window.scrollTo({left:window.scrollX,top:last-grew,behavior:"instant"});});})();`;
+    + `if(!(grew>0))return;var top=last;window.scrollTo({left:window.scrollX,top:top-grew,behavior:"instant"});`
+    // Whatever the page can't scroll back (the reader is inside a panel) slides up instead of jumping.
+    + `var rest=grew-(top-window.scrollY);if(rest>1&&!matchMedia("(prefers-reduced-motion: reduce)").matches)`
+    + `document.documentElement.animate([{transform:"translateY("+rest+"px)"},{transform:"none"}],{duration:180,easing:"ease-out"});});})();`;
   return `${html}\n<script>${script}${HASH_LINK_SCRIPT}</script>`;
 }
 

@@ -1,7 +1,11 @@
 import { afterEach, beforeEach, describe, it, mock } from "node:test";
 import assert from "node:assert/strict";
-import { routeTypedTextToCall, START_FROM_CALL_WINDOW, useVoiceCallControls, type VoiceCallControls } from "../voiceCallControls";
+import { routeTypedTextToCall, showPrivateThread, START_FROM_CALL_WINDOW, useVoiceCallControls, type VoiceCallControls } from "../voiceCallControls";
 import { emitCallAttachmentEvent, onCallAttachmentEvent } from "../callAttachments";
+import "../chat/testLocalStorage";
+import { DEVICE_PREF_KEYS } from "@/lib/prefKeys";
+import { readDevicePreference, writeDevicePreference } from "../devicePreference";
+import { getChatDraft } from "../chat/useChatUiStore";
 import { createCallWindowLink, CUT_OFF_MS, type CallWindowLink, type Frame } from "./callWindowLink";
 
 const store = useVoiceCallControls;
@@ -266,13 +270,16 @@ describe("browser window", () => {
 });
 
 describe("avatar window", () => {
-  const run = () => link.receive({ type: "run", bot_id: "bot-a", settings: { reviewSeconds: 0, volume: 0.5 }, state: {} });
+  const run = () => link.receive({ type: "run", bot_id: "bot-a", settings: { reviewSeconds: 0, sendOnKeyword: true, sendKeyword: "over and out", volume: 0.5 }, state: {} });
 
   it("switches to the called bot, takes the caller's settings and runs the call", () => {
     open(true);
     run();
     assert.deepEqual(chosen, ["bot-a"]);
     assert.equal(store.getState().reviewSeconds, 0);
+    assert.equal(store.getState().sendOnKeyword, true);
+    assert.equal(store.getState().sendKeyword, "over and out");
+    store.setState({ sendOnKeyword: false, sendKeyword: "send it" });
     assert.equal(store.getState().volume, 0.5);
     assert.equal(store.getState().startRequested, true);
     engine();
@@ -365,4 +372,53 @@ describe("attachments in the message box (TASK-3867)", () => {
     emitCallAttachmentEvent(sent);
     assert.deepEqual(last(), { type: "attachments", event: sent });
   });
+});
+
+describe("private conversations (TASK-4030)", () => {
+  it("a call started from one, or taken into one, runs there in the avatar window", () => {
+    open(false);
+    const hide = showPrivateThread("bot-a", "private-1");
+    store.getState().requestStart("bot-a");
+    hide();
+    assert.equal((last().settings as Frame).callThread, "private-1");
+    link.receive({ type: "call", bot_id: "bot-a", running: false, state: {} });
+    assert.equal(store.getState().callThread, "private-1");
+    frames = [];
+    store.setState({ callThread: "private-2" });
+    assert.deepEqual(last(), { type: "settings", settings: { callThread: "private-2" } });
+  });
+
+  it("the avatar window speaks where it is told, and says where that is", () => {
+    open(true);
+    link.receive({ type: "run", bot_id: "bot-a", state: {}, settings: { callThread: "private-1" } });
+    assert.equal(store.getState().callThread, "private-1");
+    engine();
+    assert.equal((last().state as Frame).callThread, "private-1");
+    link.receive({ type: "settings", settings: { callThread: "private-2" } });
+    assert.equal(store.getState().callThread, "private-2");
+    assert.ok(frames.some((f) => f.type === "state" && (f.state as Frame).callThread === "private-2"));
+  });
+
+  it("a window showing another window's call follows it, not its own last call", () => {
+    open(false);
+    store.setState({ callThread: "old" });
+    link.receive({ type: "call", bot_id: "bot-a", running: true, state: { callDuration: 1 } });
+    assert.equal(store.getState().callThread, null);
+    frames = [];
+    link.receive({ type: "state", state: { callThread: "private-1" } });
+    assert.equal(store.getState().callThread, "private-1");
+    assert.deepEqual(frames, []);
+  });
+});
+
+it("TASK-4094: the window running the call closed with words unsent; they go in the message box once", async () => {
+  const KEY = DEVICE_PREF_KEYS.callUnsentWords;
+  open(false);
+  link.receive({ type: "call", bot_id: "bot-a", running: true, state: { callDuration: 5, conversationPhase: "listening", liveUserText: "buy milk" } });
+  assert.equal(store.getState().liveUserText, "buy milk");
+  writeDevicePreference(KEY, JSON.stringify({ bot: "bot-a", text: "buy milk" }));
+  link.receive({ type: "idle" });
+  await new Promise((r) => setTimeout(r, 5));
+  assert.equal(getChatDraft("bot-a"), "buy milk");
+  assert.equal(readDevicePreference(KEY), null);
 });

@@ -16,6 +16,7 @@ export function reportSpeechPlaying(source: string, playing: boolean): void {
   else active.delete(source);
   const after = active.size > 0;
   if (before !== after) for (const l of listeners) l(after);
+  notifyPending();
 }
 
 export function isSpeechPlaying(): boolean {
@@ -29,8 +30,43 @@ export function onSpeechPlayingChange(listener: Listener): () => void {
   };
 }
 
+/**
+ * TASK-4056: speech that is playing or waiting its turn. A page reload would
+ * lose it, so the new-build check waits for this to clear. Separate from
+ * "playing", which decides when other apps' music pauses.
+ */
+let waiting = false;
+const pendingListeners = new Set<Listener>();
+let wasPending = false;
+
+function notifyPending(): void {
+  const now = isSpeechPending();
+  if (now === wasPending) return;
+  wasPending = now;
+  for (const l of pendingListeners) l(now);
+}
+
+export function reportSpeechWaiting(next: boolean): void {
+  waiting = next;
+  notifyPending();
+}
+
+export function isSpeechPending(): boolean {
+  return waiting || active.size > 0;
+}
+
+export function onSpeechPendingChange(listener: Listener): () => void {
+  pendingListeners.add(listener);
+  return () => {
+    pendingListeners.delete(listener);
+  };
+}
+
 /** Test hook. */
 export function resetSpeechActivityForTests(): void {
   active.clear();
   listeners.clear();
+  waiting = false;
+  wasPending = false;
+  pendingListeners.clear();
 }

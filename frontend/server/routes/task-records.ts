@@ -1,5 +1,5 @@
 /** Task CRUD and step routes, registered in-place by the task router. */
-import type { Context, Hono } from "hono";
+import type { Hono } from "hono";
 import type { Prisma } from "@prisma/client";
 import { resolveActor } from "../lib/agentActivity";
 import { resolveTaskId } from "../lib/taskLookup";
@@ -27,16 +27,11 @@ import { normalizeTaskStatus, resolveStatusEntry } from "../lib/taskStatusValida
 import { parseFocusInput, type FocusOp } from "@/lib/taskFocus";
 import { archiveStatusError, parseArchivedInput } from "@/lib/taskArchive";
 import { publicErrorText } from "../lib/publicError";
-import { FocusConflictError, TaskUpdateHandler, TaskWriteConflictError, type PatchTaskResult } from "../lib/taskWrites/handler";
-import { requestUser, signInStatus } from "../lib/identity/requestUser";
+import { BugLockedError, FocusConflictError, TaskUpdateHandler, TaskWriteConflictError, type PatchTaskResult } from "../lib/taskWrites/handler";
+import { requestUser } from "../lib/identity/requestUser";
 import {
-  assignedByLabel, freedBot, handoffAuthor, markAssignment, ownerMayAuthor, markClaimedByAssignee, parseHold, pumpHandoffs, pumpHandoffsLater,
-  staleHandoffBot, withdrawStaleHandoffLater, type HandoffResult,
+  markAssignment, markClaimedByAssignee, parseHold, pumpHandoffs, type HandoffResult,
 } from "../lib/taskHandoff";
-import { serviceCaller } from "../lib/identity/serviceCaller";
-
-/** Who a handoff this request triggers is authored as; see handoffAuthor. */
-const handoffUser = (c: Context) => handoffAuthor(requestUser(c), ownerMayAuthor(serviceCaller(c) !== null, signInStatus(c)));
 
 export function registerTaskRecordRoutes(taskRoutes: Hono<AppEnv>): void {
   // ═══════════════════════════════════════════════════════════════════════
@@ -225,10 +220,10 @@ export function registerTaskRecordRoutes(taskRoutes: Hono<AppEnv>): void {
       ctx.touchProjects(created.projectId);
       const mark = await markAssignment(ctx, {
         taskId: created.id, projectId: created.projectId, fromBotId: null, toBotId: created.agentBotId, status: created.status,
-      }, holdInput.hold);
+      }, holdInput.hold, requestUser(c));
       return { created, mark };
     });
-    const handoff = await handoffAfterAssignment(mark, task.id, mark ? await handoffUser(c) : null, assignedByLabel(createActor));
+    const handoff = await handoffAfterAssignment(mark, task.id);
     const shown = await afterHandoff(task, handoff);
 
     return c.json(
@@ -328,20 +323,6 @@ export function registerTaskRecordRoutes(taskRoutes: Hono<AppEnv>): void {
       typeof fallbackAgentBotId !== "string" || !fallbackAgentBotId.trim() || status !== "REVIEW"
     )) {
       return c.json({ error: "fallbackAgentBotId must be a non-empty bot id for a REVIEW update" }, 400);
-    }
-
-    // BUG lock: a task in BUG status is reserved for human resolution. Agents
-    // (actorType "bot") and automation ("cron") may NOT transition it out of BUG
-    // — only a human via the web UI/API. Other field edits, or re-setting BUG,
-    // are still allowed; only a status change AWAY from BUG is blocked.
-    if (String(current.status) === "BUG" && status !== undefined && status !== "BUG") {
-      const actor = resolveActor(c);
-      if (actor.actorType !== "user") {
-        return c.json(
-          { error: "This task is in BUG status and is locked for human review. Agents cannot change its status." },
-          403,
-        );
-      }
     }
 
     // TASK-1380 archive: any actor may archive a task this PATCH leaves
@@ -451,30 +432,18 @@ export function registerTaskRecordRoutes(taskRoutes: Hono<AppEnv>): void {
         const mark = await markAssignment(ctx, {
           taskId, projectId: result.task.projectId, fromBotId: result.fromAgentBotId,
           toBotId: result.task.agentBotId, status: result.task.status, fromStatus: result.fromStatus,
-        }, holdInput.hold);
+        }, holdInput.hold, requestUser(c));
         if (!mark) await markClaimedByAssignee(ctx, taskId, result.task.agentBotId);
         return { ...result, mark };
       });
     } catch (err) {
       if (err instanceof FocusConflictError) return c.json({ error: err.message, focused: err.focused }, 409);
+      if (err instanceof BugLockedError) return c.json({ error: err.message }, 403);
       if (err instanceof TaskWriteConflictError) return c.json({ error: err.message }, 409);
       throw err;
     }
     const { task, mark } = patched;
-    const assignedBy = assignedByLabel(patchActor);
-    const freed = freedBot(
-      { status: patched.fromStatus, botId: patched.fromAgentBotId },
-      { status: task.status, botId: task.agentBotId },
-    );
-    const stale = staleHandoffBot(
-      { status: patched.fromStatus, botId: patched.fromAgentBotId },
-      { status: task.status, botId: task.agentBotId },
-    );
-    if (stale) withdrawStaleHandoffLater(task.id, stale);
-    const userId = mark || freed ? await handoffUser(c) : null;
-    // The bot whose current card just ended gets its next pending one.
-    if (freed && freed !== mark?.botId) pumpHandoffsLater(freed, { userId, assignedBy });
-    const handoff = await handoffAfterAssignment(mark, task.id, userId, assignedBy);
+    const handoff = await handoffAfterAssignment(mark, task.id);
     const shown = await afterHandoff(task, handoff);
 
     return c.json({ ...shown, url: `/tasks/tasks/${shown.shortId}`, ...(handoff && { handoff }) });
@@ -488,20 +457,13 @@ export function registerTaskRecordRoutes(taskRoutes: Hono<AppEnv>): void {
       return c.json({ error: "Task not found" }, 404);
     }
 
-    // BUG lock: soft-delete (status → DELETED) is an exit from BUG, so it's
-    // subject to the same human-only rule as the PATCH status guard.
-    if (String(task.status) === "BUG") {
-      const actor = resolveActor(c);
-      if (actor.actorType !== "user") {
-        return c.json(
-          { error: "This task is in BUG status and is locked for human review. Agents cannot delete it." },
-          403,
-        );
-      }
-    }
-
     // DELETED unless already deleted (it clears focus, audited); always audited as task.deleted.
-    await TaskUpdateHandler.run(resolveActor(c), (ctx) => ctx.softDeleteTask(task.id));
+    try {
+      await TaskUpdateHandler.run(resolveActor(c), (ctx) => ctx.softDeleteTask(task.id));
+    } catch (err) {
+      if (err instanceof BugLockedError) return c.json({ error: err.message }, 403);
+      throw err;
+    }
 
     return c.json({ ok: true });
   });
@@ -653,20 +615,20 @@ export function registerTaskRecordRoutes(taskRoutes: Hono<AppEnv>): void {
   });
 }
 
-/** A delivered handoff moved the card to IN_PROGRESS after the write: show it as it now stands. */
+/** A sent or refused handoff moved the card after the write: show it as it now stands. */
 async function afterHandoff<T extends { id: string }>(task: T, handoff: HandoffResult | null): Promise<T> {
-  if (handoff?.state !== "delivered") return task;
+  if (handoff?.state !== "delivered" && handoff?.state !== "failed") return task;
   return ((await taskStore.getTaskFull(task.id)) as T | null) ?? task;
 }
 
 /** TASK-2898: the result of the handoff this write's assignment asked for, if any. */
 async function handoffAfterAssignment(
-  mark: { botId: string; held: boolean } | null, taskId: string, userId: string | null, assignedBy: string,
+  mark: { botId: string; held: boolean } | null, taskId: string,
 ): Promise<HandoffResult | null> {
   if (!mark) return null;
   if (mark.held) return { state: "held", botId: mark.botId };
   try {
-    return await pumpHandoffs(mark.botId, { userId, assignedBy, focusTaskId: taskId });
+    return await pumpHandoffs(mark.botId, { focusTaskId: taskId });
   } catch (err) {
     console.error("[task-handoff] assignment handoff failed", { taskId, botId: mark.botId, err });
     return { state: "failed", botId: mark.botId, reason: publicErrorText(err, "task handoff", "Handoff failed") };

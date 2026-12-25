@@ -1,38 +1,30 @@
 import { useEffect, useState } from "react";
 import { BellRing, Smartphone } from "lucide-react";
 import { notify } from "./notify";
-import {
-  currentPushEnv, currentSubscription, disablePush, enablePush, pushSupport, sendTestPush,
-} from "./webPush";
-
-type State = "checking" | "off" | "on" | "blocked" | "needs-home-screen" | "unsupported";
+import { Link } from "react-router-dom";
+import { devicePush, disablePush, enablePush, sendTestPush, type DevicePush } from "./webPush";
 
 const BUTTON = "inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-white/10 px-2.5 text-caption text-white/85 transition hover:bg-white/[0.06] focus-visible:outline-2 focus-visible:outline-cyan-300 disabled:cursor-not-allowed disabled:opacity-45";
 
 /** TASK-2812: turn bot push notifications on or off for this device, in the bell. */
-export default function DevicePushControl() {
-  const [state, setState] = useState<State>(() => {
-    const support = pushSupport(currentPushEnv());
-    if (support !== "supported") return support;
-    return Notification.permission === "denied" ? "blocked" : "checking";
-  });
-  const [subscription, setSubscription] = useState<PushSubscription | null>(null);
+export default function DevicePushControl({ onNavigate }: { onNavigate: () => void }) {
+  /** Null while checking; "unknown" when that failed. */
+  const [device, setDevice] = useState<DevicePush | { state: "unknown" } | null>(null);
   const [busy, setBusy] = useState(false);
+  /** Turning off wasn't confirmed: it still shows as on, with this. */
+  const [offFailed, setOffFailed] = useState(false);
+
+  const check = async () => setDevice(await devicePush().catch(() => ({ state: "unknown" }) as const));
 
   useEffect(() => {
-    if (state !== "checking") return;
     let alive = true;
-    currentSubscription()
-      .then((sub) => {
-        if (!alive) return;
-        setSubscription(sub);
-        setState(sub ? "on" : "off");
-      })
-      .catch(() => alive && setState("off"));
+    devicePush()
+      .then((now) => alive && setDevice(now))
+      .catch(() => alive && setDevice({ state: "unknown" }));
     return () => {
       alive = false;
     };
-  }, [state]);
+  }, []);
 
   async function run(action: () => Promise<void>) {
     setBusy(true);
@@ -46,18 +38,22 @@ export default function DevicePushControl() {
   }
 
   const enable = () => run(async () => {
-    if ((await enablePush()) === "denied") {
-      setState(Notification.permission === "denied" ? "blocked" : "off");
-      return;
+    try {
+      await enablePush();
+    } finally {
+      await check();
     }
-    setSubscription(await currentSubscription());
-    setState("on");
   });
 
   const disable = () => run(async () => {
-    if (subscription) await disablePush(subscription);
-    setSubscription(null);
-    setState("off");
+    if (device?.state !== "on") return;
+    setOffFailed(false);
+    try {
+      await disablePush(device.subscription);
+      setDevice({ state: "off" });
+    } catch {
+      setOffFailed(true);
+    }
   });
 
   const test = () => run(async () => {
@@ -65,7 +61,8 @@ export default function DevicePushControl() {
     if (!sent) throw new Error("No enabled device took the test push");
   });
 
-  if (state === "checking") return null;
+  if (!device) return null;
+  const { state } = device;
   return (
     <section aria-label="Phone notifications" data-device-push={state}
       className="mt-1 border-t border-white/10 px-1 pt-2">
@@ -77,9 +74,21 @@ export default function DevicePushControl() {
           <BellRing className="h-4 w-4" aria-hidden="true" /> Enable notifications on this device
         </button>
       )}
+      {state === "unknown" && (
+        <div className="mt-1 flex flex-wrap items-center gap-1.5">
+          <span role="alert" className="mr-auto text-caption text-amber-200/90">Couldn&apos;t check whether notifications are on</span>
+          <button type="button" onClick={() => run(check)} disabled={busy} className={BUTTON}>Try again</button>
+        </div>
+      )}
       {state === "on" && (
         <div className="mt-1 flex flex-wrap items-center gap-1.5">
-          <span className="mr-auto text-caption text-emerald-200/90">Bot notifications are on</span>
+          {offFailed ? (
+            <span role="alert" className="w-full text-caption text-amber-200/90">
+              Couldn&apos;t confirm that notifications are off, so they may still arrive. Try again.
+            </span>
+          ) : (
+            <span className="mr-auto text-caption text-emerald-200/90">Bot notifications are on</span>
+          )}
           <button type="button" onClick={test} disabled={busy} className={BUTTON}>Send test</button>
           <button type="button" onClick={disable} disabled={busy} className={BUTTON}>Turn off</button>
         </div>
@@ -89,6 +98,22 @@ export default function DevicePushControl() {
       )}
       {state === "needs-home-screen" && (
         <p className="mt-1 text-caption text-white/60">On iPhone, add BawtHub to your Home Screen first (Share, then Add to Home Screen), open it from there, and enable notifications here.</p>
+      )}
+      {state === "app-blocked" && (
+        <p className="mt-1 text-caption text-white/60">Notifications are off for BawtHub. Turn them on in the iPhone&apos;s Settings › Notifications › BawtHub, then reopen this menu.</p>
+      )}
+      {state === "app-needs-key" && (device.owner ? (
+        <>
+          <p className="mt-1 text-caption text-white/60">To send notifications to the iPhone app, first add your Apple push key.</p>
+          <Link className={`${BUTTON} mt-1 w-full justify-center`} to="/settings/phone-app#iphone-notifications" onClick={onNavigate}>
+            Add the key in Settings
+          </Link>
+        </>
+      ) : (
+        <p className="mt-1 text-caption text-white/60">This server can&apos;t send notifications to the iPhone app yet. Its owner has to set that up.</p>
+      ))}
+      {state === "app-unsupported" && (
+        <p className="mt-1 text-caption text-white/60">This version of the app can&apos;t receive notifications.</p>
       )}
       {state === "unsupported" && (
         <p className="mt-1 text-caption text-white/60">This browser can&apos;t receive push notifications.</p>

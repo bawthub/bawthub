@@ -1,6 +1,6 @@
 "use client";
 
-import { Canvas, useFrame, useLoader } from "@react-three/fiber";
+import { Canvas, useFrame, useLoader, useThree } from "@react-three/fiber";
 import { OrbitControls } from "@react-three/drei";
 import * as THREE from "three";
 import { FBXLoader } from "three/examples/jsm/loaders/FBXLoader.js";
@@ -21,9 +21,12 @@ import {
 } from "lucide-react";
 import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Select } from "@/lib/ui";
+import RetryButton from "./(app)/(dashboard)/tasks/_components/RetryButton";
 import type { SelectOption } from "@/lib/ui";
 import { trackResizePointer } from "./chat/resizePointer";
-import { registerVrmPlugin } from "./avatar/loaderSetup";
+import { addPackedModelDecoders, registerVrmPlugin } from "./avatar/loaderSetup";
+import type { MorphTargetMappings } from "./avatar/types";
+import { fetchBoneMapping, type SavedBoneMapping } from "./avatar/persistence";
 import RendererCleanup from "./avatar/RendererCleanup";
 import SafeEnvironment from "./avatar/SafeEnvironment";
 import { useAvatarStore } from "./useAvatarStore";
@@ -47,20 +50,6 @@ import {
 } from "@/lib/modelBoneExtractor";
 
 // ─── Types ──────────────────────────────────────────────────────────────────
-
-export interface MorphTargetMappings {
-  mouthOpen?: string; // "MeshName::MorphName" for lip sync
-  blink?: string;     // "MeshName::MorphName" for auto-blink
-}
-
-interface SavedBoneMapping {
-  id?: string;
-  modelPath: string;
-  rigType: string;
-  mapping: Record<string, string>;
-  allBoneNames?: string[];
-  morphTargets?: MorphTargetMappings;
-}
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
 
@@ -419,8 +408,10 @@ function PreviewFbxModel({ modelPath, activeMorphKey }: { modelPath: string; act
 
 function PreviewGltfModel({ modelPath, activeMorphKey }: { modelPath: string; activeMorphKey: string | null }) {
   const isVrm = modelPath.toLowerCase().endsWith(".vrm");
+  const gl = useThree((state) => state.gl);
   const gltf = useLoader(GLTFLoader, modelPath, (loader) => {
     keepModelFiles(loader);
+    addPackedModelDecoders(loader, gl);
     if (isVrm) registerVrmPlugin(loader);
   });
   const scene = gltf.scene;
@@ -741,16 +732,16 @@ export default function BoneMappingAdmin() {
 
     try {
       // Fetch saved mapping from DB and extract bones in parallel
-      const [savedRes, extractedBones] = await Promise.all([
-        fetch(`/api/avatar/bone-mapping?modelPath=${encodeURIComponent(modelPath)}`)
-          .then(async (r): Promise<SavedBoneMapping | null> => (r.ok ? (await r.json()) as SavedBoneMapping : null))
-          .catch((): null => null),
+      const [saved, extractedBones] = await Promise.all([
+        fetchBoneMapping(modelPath).catch((err: unknown) => {
+          console.error("Couldn't load the saved bone mapping:", err);
+          throw new Error("Couldn't load this avatar's saved bone mapping.");
+        }),
         extractModelBones(modelPath),
       ]);
 
       setBoneData(extractedBones);
 
-      const saved = savedRes?.id ? savedRes : null;
       setSavedMapping(saved);
 
       // Determine initial mapping
@@ -911,9 +902,7 @@ export default function BoneMappingAdmin() {
       {error && (
         <div className="flex items-center justify-between gap-2 rounded-xl border border-red-400/20 bg-red-950/40 px-3 py-2 text-caption text-red-200">
           <span>{error}</span>
-          <button type="button" onClick={() => setError(null)}>
-            <X className="h-3 w-3 shrink-0" />
-          </button>
+          <RetryButton onRetry={() => void loadModel(selectedModel)} label="Retry loading the avatar" />
         </div>
       )}
 
@@ -1220,7 +1209,7 @@ export default function BoneMappingAdmin() {
               </p>
               <button
                 type="button"
-                onClick={() => void fetchModels()}
+                onClick={() => void fetchModels(true)}
                 className="min-h-11 rounded-md border border-white/15 px-4 text-body text-white/70 hover:bg-white/5"
               >
                 Retry

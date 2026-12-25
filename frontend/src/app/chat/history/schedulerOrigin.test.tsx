@@ -66,3 +66,8 @@ test("store history reload, upsert and explicit owner-scope clearing retain corr
   assert.equal(useChatStore.getState().getBotState(bot).messages[0].scheduler, null);
   store.clearMessages(bot);
 });
+
+test("only a literal true marks a reminder as the user's own", () => {
+  assert.deepEqual(normalizeSchedulerOrigin({ ...scheduler, for_user: true }), { ...scheduler, for_user: true });
+  for (const for_user of [false, null, "true", 1]) assert.deepEqual(normalizeSchedulerOrigin({ ...scheduler, for_user }), scheduler);
+});

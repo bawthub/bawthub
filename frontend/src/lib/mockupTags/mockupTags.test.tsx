@@ -4,6 +4,7 @@ import test, { after, before } from "node:test";
 import { QueryClient } from "@tanstack/react-query";
 import { Window } from "happy-dom";
 import { APP_STYLES_MARK, closeSelfClosing, dedent, expandPage, fillAppStyles, hasMockupTags, type RenderTag } from "./expand";
+import { SCREEN_SCRIPT } from "./innerScroll";
 
 const window = new Window({ url: "http://localhost/" });
 Object.assign(globalThis, {
@@ -83,6 +84,25 @@ test("a value the component doesn't have is named, not guessed", () => {
   assert.match(words(expandPage('<bh-button variant="purple">Go</bh-button>', draw)), /variant="purple" isn't one of primary/);
 });
 
+test("the top bar draws with the controls on its right, which Home leaves out", () => {
+  const html = expandPage('<bh-top-bar route="/chat/robin"/>', draw);
+  assert.doesNotMatch(html, /data-bh-note/);
+  assert.match(html, /data-app-header-controls/);
+});
+
+test("TASK-4085: tags outside a page are drawn for a phone when the page is phone-wide", () => {
+  const bar = '<bh-top-bar route="/chat/robin"/>';
+  const phone = expandPage(bar, draw, true);
+  assert.match(phone, /data-phone-nav="true"/, "labelled sections");
+  assert.match(phone, /aria-label="Show controls"/, "the controls are folded to their tab");
+  assert.ok(phone.includes("--phone-nav-trailing:48px"));
+  assert.doesNotMatch(expandPage(bar, draw), /data-phone-nav="true"|--phone-nav-trailing:48px/, "wide: as before");
+  assert.match(expandPage('<bh-composer bot="robin">Hi</bh-composer>', draw, true), /aria-label="Clear/, "every tag, not just the bar");
+  const frames = Array.from(new DOMParser().parseFromString(expandPage(`<bh-page>${bar}</bh-page>`, draw, true), "text/html")
+    .querySelectorAll("iframe"), (el) => /data-phone-nav="true"/.test(el.getAttribute("srcdoc") ?? ""));
+  assert.deepEqual(frames, [true, false], "a page still draws both its frames");
+});
+
 test("a row holds the controls written inside it", () => {
   const html = expandPage('<bh-row label="Sound" description="Plays a chime"><bh-switch label="Sound" on></bh-switch></bh-row>', draw);
   assert.match(words(html), /Sound Plays a chime On/);
@@ -119,7 +139,7 @@ test("the composer shows a context ring only for the sample size it is given", (
 
 test("the composer shows the bot's history setting, on by default", () => {
   assert.match(expandPage('<bh-composer bot="robin"/>', draw), /lucide-message-circle/);
-  app.setQueryData(["runtime-settings", "bot", "robin"], { history_scope: "none" });
+  app.setQueryData(["runtime-settings", "bot", "robin"], { settings: [{ key: "history_scope", value: "none" }] });
   assert.match(expandPage('<bh-composer bot="robin"/>', draw), /lucide-unplug/);
 });
 
@@ -130,12 +150,23 @@ test("a page shows each state in a phone and a desktop frame", () => {
   assert.equal(frames.length, 2);
   for (const frame of frames) {
     assert.match(frame, /shared/);
+    assert.ok(frame.includes(SCREEN_SCRIPT), "the screen reports its scrolling");
     assert.doesNotMatch(frame, /two|bh-state/);
   }
   assert.match(frames[0], /data-phone-nav="true"/);
   assert.doesNotMatch(frames[1], /data-phone-nav/);
   const after = doc.querySelector('[data-bh-state="After"]');
   assert.match(after?.getAttribute("data-bh-phone") ?? "", /shared.*two/);
+});
+
+test("a page's note can be opened in full, with or without states", () => {
+  const page = (inner: string) => new DOMParser().parseFromString(expandPage(`<bh-page note="Try it">${inner}</bh-page>`, draw), "text/html");
+  for (const doc of [page("x"), page('<bh-state name="A">a</bh-state><bh-state name="B">b</bh-state>')]) {
+    assert.equal(doc.querySelector(".bh-note + .bh-more")?.textContent, "Read all");
+    const script = doc.querySelector(".bh-page > script")?.textContent ?? "";
+    assert.match(script, /noteFold/);
+    assert.doesNotThrow(() => new Function(script));
+  }
 });
 
 test("the app's styles reach the frames intact", () => {

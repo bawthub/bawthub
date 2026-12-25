@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { beforeEach, test } from "node:test";
-import { approvalOf, approveArtifact, useApprovals } from "./approveArtifact";
+import { approvalOf, approveArtifact, keyOf, setComment, useApprovals } from "./approveArtifact";
 
 const art = { id: "pg_01EXAMPLE", title: "Menu mockup", revision: 3, task_id: "TASK-3614" };
 const step = (artifact: Parameters<typeof approvalOf>[0] = art) => approvalOf(artifact, useApprovals.getState().steps);
@@ -23,8 +23,9 @@ function deps({ failSend = false, failRecord = false } = {}) {
 }
 const run = (d: ReturnType<typeof deps>, artifact: Parameters<typeof approveArtifact>[0] = art) =>
   approveArtifact(artifact, { send: (body) => d.send(body), record: (id, revision) => d.record(id, revision) });
+const comment = (artifact = art) => useApprovals.getState().comments[keyOf(artifact)];
 
-beforeEach(() => useApprovals.setState({ steps: {} }));
+beforeEach(() => useApprovals.setState({ steps: {}, comments: {} }));
 
 test("a double tap sends one message naming the revision, then shows Approved", async () => {
   const d = deps();
@@ -35,6 +36,34 @@ test("a double tap sends one message naming the revision, then shows Approved", 
   assert.deepEqual(d.sent, ['Approved: "Menu mockup" (TASK-3614 · Playground pg_01EXAMPLE v3). Build this version.']);
   assert.deepEqual(d.recorded, [["pg_01EXAMPLE", 3]]);
   assert.equal(step(), "approved");
+});
+
+test("a comment goes in the same message, in the user's words (TASK-4112)", async () => {
+  const d = deps();
+  setComment(keyOf(art), "  Option B\nbut keep the icons  ");
+  await run(d);
+  assert.deepEqual(d.sent, ['Approved: "Menu mockup" (TASK-3614 · Playground pg_01EXAMPLE v3). Build this version.\n\nOption B\nbut keep the icons']);
+  const blank = deps();
+  const next = { ...art, revision: 4 };
+  setComment(keyOf(next), " \n ");
+  await run(blank, next);
+  assert.deepEqual(blank.sent, ['Approved: "Menu mockup" (TASK-3614 · Playground pg_01EXAMPLE v4). Build this version.']);
+});
+
+test("an unsent comment stays with its revision until it is delivered (TASK-4112)", async () => {
+  setComment(keyOf(art), "Option B");
+  const next = { ...art, revision: 4 };
+  assert.equal(comment(next), undefined);
+  const other = deps();
+  await run(other, next);
+  assert.ok(!other.sent[0].includes("Option B"));
+  const d = deps({ failSend: true, failRecord: true });
+  await run(d);
+  assert.equal(comment(), "Option B");
+  d.failSend = false;
+  await run(d);
+  assert.equal(step(), "sent");
+  assert.equal(comment(), undefined);
 });
 
 test("a failed send says so, never shows Approved and can be tapped again", async () => {

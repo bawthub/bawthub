@@ -25,6 +25,10 @@
 .call-live-cd [data-s]::after, .call-live-count [data-s]::after { counter-reset: n calc(round(up, var(--call-live-p) * var(--call-live-secs, 3), 1)); content: counter(n) "s"; }
 @supports not (width: round(up, 1.5px, 1px)) { .call-live-cd [data-s]::after, .call-live-count [data-s]::after { content: attr(data-s) "s"; } }
 
+/* TASK-4094: the words wait for the send keyword: a still amber ring, no countdown. */
+.call-live.waiting .call-live-ring::before { background: #fbbf24; }
+.call-live-unsent { margin-top: 4px; color: #fde68a; font-size: max(var(--text-caption), 13px); overflow-wrap: anywhere; }
+
 .call-live-eq { display: inline-flex; gap: 2px; margin-left: 6px; vertical-align: middle; }
 .call-live-eq i { width: 3px; height: 12px; border-radius: 2px; background: #34d399; animation: call-live-eq .7s ease-in-out infinite alternate; }
 .call-live-eq i:nth-child(2) { animation-delay: .2s; }
@@ -52,7 +56,7 @@
   .call-live-cd-words { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .call-live-acts:has(> .call-live-cd) { gap: 4px; }
 }
-@container call-live (width < 21rem) { .call-live-cd ~ .call-live-chip svg { display: none; } }
+@container call-live (width < 21rem) { .call-live-cd ~ .call-live-chip svg, .call-live-acts.keyed svg { display: none; } }
 
 @media (prefers-reduced-motion: reduce) {
   .call-live, .call-live *, .call-live *::before { transition: none !important; }

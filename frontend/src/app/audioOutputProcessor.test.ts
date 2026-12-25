@@ -6,10 +6,11 @@ import { runInNewContext } from "node:vm";
 // Execute the actual shipped worklet, with only its browser host replaced.
 const source = readFileSync(new URL("../../public/audio-output-processor.js", import.meta.url), "utf8");
 interface Processor {
-  port: { onmessage: (event: { data: object }) => void };
+  port: { onmessage: (event: { data: object }) => void; postMessage: (message: { gapMs?: number }) => void };
   process: (inputs: unknown[], outputs: Float32Array[][]) => boolean;
   started: boolean;
   partialBufferSamples: number;
+  maxBufferSamples: number;
   currentSamples: () => number;
   actualAudioPlayed: number;
 }
@@ -124,4 +125,32 @@ test("chat start buffer holds a one-word first chunk until the next chunk arrive
   }
   assert.equal(gap, false, "the reply must play through without a mid-reply silence");
   drain();
+});
+
+test("a long stall trims the queue once and leaves the limit as configured", () => {
+  const { processor, push } = createProcessor(48000, { maxBufferMs: 30_000 });
+  const limit = processor.maxBufferSamples;
+  assert.equal(limit, 30 * 48000);
+  for (let i = 0; i < 40; i++) push(48000); // 40 s queued while nothing plays
+  assert.equal(processor.maxBufferSamples, limit);
+  // The overflow trims the queue once; what arrives after it is all kept.
+  assert.ok(processor.currentSamples() > 9 * 48000, `kept ${processor.currentSamples() / 48000}s`);
+});
+
+test("a voice that breaks off and goes on reports the length of the break; the next reply does not (TASK-4083)", () => {
+  const { processor, push, render, drain } = createProcessor();
+  const gaps: number[] = [];
+  processor.port.postMessage = ({ gapMs }) => { if (gapMs !== undefined) gaps.push(gapMs); };
+  const seconds = (n: number) => { for (let i = 0; i < (n * 48000) / 128; i++) render(); };
+  push(48000);
+  drain();
+  seconds(1);
+  push(48000);
+  drain();
+  assert.equal(gaps.length, 1);
+  assert.ok(gaps[0]! >= 1000 && gaps[0]! < 1300, `${gaps[0]} ms`);
+  seconds(8);
+  push(48000);
+  drain();
+  assert.equal(gaps.length, 1);
 });

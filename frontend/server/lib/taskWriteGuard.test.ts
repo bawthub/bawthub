@@ -17,7 +17,7 @@ import test from "node:test";
 
 const ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const SCANNED = ["server", "src", "scripts", "prisma"];
-const SKIPPED_DIRS = new Set(["node_modules", "dist", "migrations", "sql", "backfills"]);
+const SKIPPED_DIRS = new Set(["node_modules", "dist", "migrations", "backfills"]);
 const SOURCE = /\.(ts|tsx|js|mjs|cjs)$/;
 // Tests and test databases build fixtures with direct writes.
 const TEST_FILE = /(\.test\.(ts|tsx|js|mjs|cjs)|TestDb\.ts|[/\\]pgTestDatabase\.ts)$/;

@@ -2,7 +2,7 @@
 
 The voice backend now emits its conversation phase to the client as a dedicated
 `bawthub.conversation_state` event, with waiting_llm / streaming_text split out
-so the UI can tell an LLM wait from a TTS wait. These tests pin _set_phase's
+so the UI can tell an LLM wait from a TTS wait. These tests pin set_phase's
 contract: it emits on change, is idempotent, and never drops a transition
 (unexpected ones are logged but still applied so the audio path can't wedge).
 """
@@ -17,9 +17,6 @@ from bawthub.handler import BawtHubHandler
 
 
 class PhaseTestHandler(BawtHubHandler):
-    async def set_phase(self, phase: ora.ConversationPhase) -> None:
-        await self._set_phase(phase)
-
     async def voice_notice(self, text: str) -> None:
         await self._voice_notice(text)
 

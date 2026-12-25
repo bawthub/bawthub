@@ -22,6 +22,7 @@
 import { create } from "zustand";
 import { notifyTimelineWrite } from "../timeline/timelineEvents";
 import { onAppResync } from "../stream/appResync";
+import { enterPrivateThread } from "./privateTab";
 import { parseInitiator, sessionLabel, type SessionInitiator } from "./sessionLabel";
 
 // ---- Types ----------------------------------------------------------------
@@ -180,6 +181,10 @@ interface ThreadStore {
    *  explicit user action, or app resync). */
   hydrateThreads: (botId: string, userId: string | null, opts?: { force?: boolean }) => Promise<void>;
 
+  /** Whether the server has the thread as private; one that is gone is not.
+   *  Throws when it can't say. */
+  fetchPrivate: (botId: string, userId: string | null, threadId: string) => Promise<boolean>;
+
   /** Create a fresh active thread (rotates the current active one server-side).
    *  Returns the new thread, or null on failure. */
   createThread: (
@@ -295,6 +300,16 @@ export const useThreadStore = create<ThreadStore>((set, get) => ({
     }
   },
 
+  fetchPrivate: async (botId, userId, threadId) => {
+    const res = await fetch(
+      `/api/chat/sessions/${encodeURIComponent(threadId)}?${sessionScopeQuery(botId, userId)}`,
+      { cache: "no-store" },
+    );
+    if (res.status === 404 || res.status === 410) return false;
+    if (!res.ok) throw new Error(`Session lookup failed (${res.status})`);
+    return normalizeThread((await res.json()) as RawSession).private === true;
+  },
+
   createThread: async (botId, userId, title) => {
     try {
       const res = await fetch(`/api/chat/sessions`, {
@@ -329,6 +344,7 @@ export const useThreadStore = create<ThreadStore>((set, get) => ({
       if (!res.ok) return null;
       const raw = (await res.json()) as { session_id?: string };
       if (!raw.session_id) return null;
+      enterPrivateThread(raw.session_id);
       const now = new Date().toISOString();
       const thread: ThreadMeta = {
         ...normalizeThread({ id: raw.session_id, bot_id: botId, status: "archived", started_at: now, ended_at: null, archived_at: null }),

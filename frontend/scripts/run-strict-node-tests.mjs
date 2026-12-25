@@ -1,40 +1,36 @@
 #!/usr/bin/env node
-// TASK-1450: reject skipped, failed or empty node:test runs. TASK-1847 adds
-// a per-file wall-time guard to the frontend suite without changing the PG
-// runner or Node's native file isolation/concurrency.
+// TASK-1450: reject skipped, failed or empty node:test runs. With
+// --file-linger-ms, also fail a file whose process stays open longer than that
+// after its last test: a leaked timer or handle (TASK-1847, TASK-4013).
 //
 //   node scripts/run-strict-node-tests.mjs [--node-arg=<flag> ...]
-//     [--file-wall-ms=<positive integer>] <file> [...]
+//     [--file-linger-ms=<positive integer>] <file> [...]
 // --native-test passes Node test options/files through without strict skip rejection.
-// Linux requires a verified <= 8 GiB cgroup-v2 bound (16 GiB for non-bridge
-// heavy-queue jobs), or a usable systemd user scope capped at 8 GiB.
+// Linux requires a verified <= 8 GiB cgroup-v2 bound, or a usable systemd user
+// scope capped at 8 GiB.
 import { spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
-import { availableParallelism } from "node:os";
-import { posix, resolve } from "node:path";
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { availableParallelism, tmpdir } from "node:os";
+import { join, posix, relative, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { tapTotals } from "./run-pg-tests.mjs";
 import heavyCheckGuard from "./heavy-check-guard.cjs";
 
-const MARKER = /^# strict-file-budget:(start|done|summary) (\{.*\})\r?$/;
-const REPORTER = fileURLToPath(new URL("./test-file-budget-reporter.mjs", import.meta.url));
+const LEAK_RECORDER = new URL("./test-leak-recorder.mjs", import.meta.url).href;
+// A file still running after this many linger limits (5 minutes in CI) is stuck, not slow.
+const HANG_FACTOR = 30;
 const MAX_OUTPUT_BYTES = 64 * 1024 * 1024;
 // Per-process V8 old-space ceiling, inherited by isolated test workers; not a hard RSS bound.
 // Keep last among V8 flags so a user-supplied --node-arg cannot override it.
 const TEST_HEAP_ARG = "--max-old-space-size=2048";
-const MAX_TEST_MEMORY_BYTES = 8 * 1024 ** 3;
+export const MAX_TEST_MEMORY_BYTES = 8 * 1024 ** 3;
 // A mounted UI test worker peaks near 270 MiB; the rest is room for what else the container runs.
 const WORKER_MEMORY_BYTES = 512 * 1024 ** 2;
 
-export function allowedTestMemoryBytes(env = process.env) {
-  return env.BAWT_HEAVY_QUEUE === "1" && !heavyCheckGuard.isBridge(env)
-    ? 16 * 1024 ** 3 : MAX_TEST_MEMORY_BYTES;
-}
-
-export function hasVerifiedMemoryBound(limit, env = process.env) {
-  return Number.isSafeInteger(limit) && limit > 0 && limit <= allowedTestMemoryBytes(env);
+export function hasVerifiedMemoryBound(limit) {
+  return Number.isSafeInteger(limit) && limit > 0 && limit <= MAX_TEST_MEMORY_BYTES;
 }
 
 /** Resolve cgroup-v2 membership through mount roots, including accessible ancestor limits. */
@@ -66,9 +62,12 @@ export function effectiveCgroupMemoryMax(cgroup, mountinfo, readLimit) {
   return minimum;
 }
 
-/** Test files run at once: Node's own default, or fewer when memory is the tighter limit (TASK-3901). */
-export function testConcurrency(limit, cpus = availableParallelism()) {
-  const byCpu = Math.max(1, cpus - 1);
+/**
+ * Test files run at once: Node's own default, or fewer when memory is the tighter limit (TASK-3901).
+ * An agent bridge shares the host with live speech, so it runs a few at a time (TASK-4107).
+ */
+export function testConcurrency(limit, cpus = availableParallelism(), bridge = heavyCheckGuard.isBridge()) {
+  const byCpu = Math.min(bridge ? 4 : Infinity, Math.max(1, cpus - 1));
   return Number.isSafeInteger(limit) && limit > 0
     ? Math.min(byCpu, Math.max(1, Math.floor(limit / WORKER_MEMORY_BYTES))) : byCpu;
 }
@@ -94,8 +93,7 @@ async function guardMemory(memoryGuardedReentry) {
   }
   const limit = currentMemoryLimit();
   if (hasVerifiedMemoryBound(limit)) return false;
-  const capGiB = allowedTestMemoryBytes() / 1024 ** 3;
-  const prerequisite = `Linux tests require a verified cgroup-v2 memory.max <= ${capGiB} GiB, or a working systemd user manager capable of creating an 8 GiB scope`;
+  const prerequisite = `Linux tests require a verified cgroup-v2 memory.max <= 8 GiB, or a working systemd user manager capable of creating an 8 GiB scope`;
   if (memoryGuardedReentry) throw new Error(`${prerequisite}; re-entry is still unbounded, refusing to launch tests`);
   const scope = `bawthub-frontend-tests-${process.pid}-${randomUUID()}.scope`;
   const child = spawn("systemd-run", ["--user", "--scope", "--quiet", `--unit=${scope}`,
@@ -154,11 +152,11 @@ async function guardMemory(memoryGuardedReentry) {
   return true;
 }
 
-/** Split argv into node flags, a per-file budget and test files/native test arguments. */
+/** Split argv into node flags, a per-file linger limit and test files/native test arguments. */
 export function parseArgs(argv) {
   const nodeArgs = [];
   const files = [];
-  let fileWallMs = null;
+  let fileLingerMs = null;
   let nativeTest = false;
   let memoryGuardedReentry = false;
   for (const arg of argv) {
@@ -171,16 +169,16 @@ export function parseArgs(argv) {
         throw new Error("--max-old-space-size-percentage cannot override the test heap ceiling");
       }
       nodeArgs.push(nodeArg);
-    } else if (arg.startsWith("--file-wall-ms=")) {
-      const value = Number(arg.slice("--file-wall-ms=".length));
-      if (fileWallMs !== null || !Number.isSafeInteger(value) || value <= 0) {
-        throw new Error("--file-wall-ms requires one positive integer");
+    } else if (arg.startsWith("--file-linger-ms=")) {
+      const value = Number(arg.slice("--file-linger-ms=".length));
+      if (fileLingerMs !== null || !Number.isSafeInteger(value) || value <= 0) {
+        throw new Error("--file-linger-ms requires one positive integer");
       }
-      fileWallMs = value;
+      fileLingerMs = value;
     } else files.push(arg);
   }
-  if (nativeTest && fileWallMs !== null) throw new Error("--native-test does not support the strict per-file budget");
-  return { nodeArgs, files, fileWallMs, nativeTest, memoryGuardedReentry };
+  if (nativeTest && fileLingerMs !== null) throw new Error("--native-test does not support the per-file linger limit");
+  return { nodeArgs, files, fileLingerMs, nativeTest, memoryGuardedReentry };
 }
 
 /** Why a run must fail despite a zero exit, or null when it really passed. */
@@ -238,20 +236,41 @@ function printFailures(tap) {
   if (failures.length > MAX_LISTED_FAILURES) console.error(`  … and ${failures.length - MAX_LISTED_FAILURES} more`);
 }
 
-/** Preserve the normal TAP output while watching each Node test-file worker. */
-async function runWithFileBudget(nodeArgs, files, fileWallMs, env) {
-  const expected = new Set(files.map((file) => resolve(file)));
-  const active = new Map();
-  const completed = new Map();
-  let summary = null;
-  let protocolError = null;
-  let timedOut = null;
+/** What each test-file process recorded about itself (test-leak-recorder.mjs). */
+function readLeakRecords(dir) {
+  return readdirSync(dir).flatMap((name) => {
+    try { return [JSON.parse(readFileSync(join(dir, name), "utf8"))]; }
+    catch { return []; /* Mid-write; a file that never finishes writing is reported as missing. */ }
+  });
+}
+
+/**
+ * Why a run with every test passing must still fail: a file whose process stayed
+ * open long after its last test (a leaked timer or handle), or that never reported.
+ * How long a file's tests take is not judged: on a busy host that measures the host.
+ */
+export function leakFailure(records, files, lingerLimitMs) {
+  const finished = records.filter((record) => record.lingerMs !== undefined);
+  const reported = new Set(finished.map((record) => record.file));
+  const missing = files.map((file) => resolve(file)).filter((file) => !reported.has(file));
+  return [
+    ...finished.filter((record) => record.lingerMs > lingerLimitMs).map((record) =>
+      `test file ${record.file} stayed open ${Math.round(record.lingerMs)}ms after its last test (limit ${lingerLimitMs}ms); a timer or handle is leaking`),
+    ...missing.map((file) => `test file ${file} never finished`),
+  ].join("; ");
+}
+
+/** Stream the TAP output, and with a linger limit also watch for files that leak or hang. */
+async function runTests(nodeArgs, files, lingerLimitMs, env) {
+  const leakDir = lingerLimitMs === null ? null : mkdtempSync(join(tmpdir(), "bawthub-test-leaks-"));
+  const leakArgs = leakDir ? ["--import", LEAK_RECORDER] : [];
+  let failure = "";
   const outputChunks = [];
   let outputBytes = 0;
-  let lineBuffer = "";
   const child = spawn(process.execPath,
-    [...nodeArgs, TEST_HEAP_ARG, "--test", `--test-reporter=${REPORTER}`, ...files],
-    { env: { ...env, BAWTHUB_TEST_FILE_WALL_MS: String(fileWallMs) }, detached: process.platform !== "win32", stdio: ["ignore", "pipe", "pipe"] });
+    [...nodeArgs, ...leakArgs, TEST_HEAP_ARG, "--test", "--test-reporter=tap", ...files],
+    { env: leakDir ? { ...env, BAWTHUB_TEST_LEAK_DIR: leakDir } : env,
+      detached: process.platform !== "win32", stdio: ["ignore", "pipe", "pipe"] });
 
   const killGroup = () => {
     if (!child.pid) return;
@@ -266,71 +285,50 @@ async function runWithFileBudget(nodeArgs, files, fileWallMs, env) {
   process.once("SIGINT", onInterrupt);
   process.once("SIGTERM", onInterrupt);
 
-  const receiveLine = (line) => {
-    const match = MARKER.exec(line);
-    if (!match) return;
-    let item;
-    try { item = JSON.parse(match[2]); }
-    catch { protocolError = `invalid file-budget marker: ${line}`; return; }
-    if (match[1] === "summary") {
-      summary = item.completed;
-      return;
-    }
-    const file = item.file;
-    if (!expected.has(file)) { protocolError = `unexpected test file: ${file}`; return; }
-    if (match[1] === "start") {
-      if (active.has(file) || completed.has(file)) { protocolError = `duplicate test file: ${file}`; return; }
-      active.set(file, setTimeout(() => { timedOut = file; killGroup(); }, fileWallMs + 2_000));
-      return;
-    }
-    const timer = active.get(file);
-    if (!timer || completed.has(file)) { protocolError = `unmatched file completion: ${file}`; return; }
-    clearTimeout(timer);
-    active.delete(file);
-    completed.set(file, item);
-  };
-  const stdout = (chunk) => {
+  child.stdout.setEncoding("utf8");
+  child.stdout.on("data", (chunk) => {
     process.stdout.write(chunk);
     outputChunks.push(chunk);
     outputBytes += Buffer.byteLength(chunk);
     if (outputBytes > MAX_OUTPUT_BYTES) {
-      protocolError = "test output exceeded 64 MiB";
+      failure = "test output exceeded 64 MiB";
       killGroup();
     }
-    lineBuffer += chunk;
-    let end;
-    while ((end = lineBuffer.indexOf("\n")) >= 0) {
-      receiveLine(lineBuffer.slice(0, end));
-      lineBuffer = lineBuffer.slice(end + 1);
-    }
-  };
-  child.stdout.setEncoding("utf8");
-  child.stdout.on("data", stdout);
+  });
   child.stderr.pipe(process.stderr);
-  let spawnError = null;
-  child.on("error", (error) => { spawnError = error; });
+  child.on("error", (error) => { failure = `test runner could not start: ${error.message}`; });
+  const hangLimitMs = lingerLimitMs * HANG_FACTOR;
+  const hangCheck = leakDir && setInterval(() => {
+    const stuck = readLeakRecords(leakDir).filter((record) =>
+      record.lingerMs === undefined && Date.now() - record.startedAt > hangLimitMs);
+    if (stuck.length === 0) return;
+    clearInterval(hangCheck);
+    failure = stuck.map((record) => `test file ${record.file} was still running after ${hangLimitMs}ms and was stopped`).join("; ");
+    killGroup();
+  }, 1_000);
   const status = await new Promise((done) => child.on("close", (code) => done(code)));
   process.removeListener("SIGINT", onInterrupt);
   process.removeListener("SIGTERM", onInterrupt);
-  for (const timer of active.values()) clearTimeout(timer);
-  if (lineBuffer) receiveLine(lineBuffer);
-  if (spawnError) protocolError = `test runner could not start: ${spawnError.message}`;
-  if (timedOut) protocolError = `test file ${timedOut} exceeded ${fileWallMs}ms wall-time budget (watchdog)`;
-  if (!protocolError && (summary !== files.length || completed.size !== expected.size || active.size)) {
-    protocolError = `file-budget coverage incomplete: ${completed.size}/${expected.size} files, reporter summary ${summary}`;
+  if (leakDir) {
+    clearInterval(hangCheck);
+    const records = readLeakRecords(leakDir);
+    rmSync(leakDir, { recursive: true, force: true });
+    failure ||= leakFailure(records, files, lingerLimitMs);
+    // For information only: a slow file is worth seeing, never a failure.
+    const slowest = records.filter((record) => record.wallMs).sort((a, b) => b.wallMs - a.wallMs).slice(0, 5);
+    console.log(`run-strict-node-tests: slowest files: ${slowest
+      .map((record) => `${relative(process.cwd(), record.file)} ${(record.wallMs / 1000).toFixed(1)}s`).join(", ")}`);
   }
-  const offenders = [...completed.values()].filter((item) => item.overBudget)
-    .map((item) => `test file ${item.file} exceeded ${fileWallMs}ms wall-time budget (${Math.round(item.wallMs)}ms)`);
-  return { stdout: outputChunks.join(""), status, budgetFailure: [protocolError, ...offenders].filter(Boolean).join("; ") };
+  return { stdout: outputChunks.join(""), status, failure };
 }
 
 async function main() {
   heavyCheckGuard.check();
   if (heavyCheckGuard.parseOptions(process.argv.slice(2)).informational) {
-    console.log("Usage: node scripts/run-strict-node-tests.mjs [--native-test] [--node-arg=<flag>] [--file-wall-ms=<ms>] <file> [...]");
+    console.log("Usage: node scripts/run-strict-node-tests.mjs [--native-test] [--node-arg=<flag>] [--file-linger-ms=<ms>] <file> [...]");
     return;
   }
-  const { nodeArgs, files, fileWallMs, nativeTest, memoryGuardedReentry } = parseArgs(process.argv.slice(2));
+  const { nodeArgs, files, fileLingerMs, nativeTest, memoryGuardedReentry } = parseArgs(process.argv.slice(2));
   if (!nativeTest && files.length === 0) throw new Error("name at least one test file");
   // Each isolated test worker needs asset handling, including transitive UI
   // imports from tests that do not install their own loader.
@@ -344,22 +342,14 @@ async function main() {
     relayExit(spawnSync(process.execPath, [...nodeArgs, TEST_HEAP_ARG, "--test", ...files], { env, stdio: "inherit" }));
     return;
   }
-  const run = fileWallMs === null
-    ? spawnSync(process.execPath, [...nodeArgs, TEST_HEAP_ARG, "--test", "--test-reporter=tap", ...files],
-        { encoding: "utf8", env, maxBuffer: MAX_OUTPUT_BYTES })
-    : await runWithFileBudget(nodeArgs, files, fileWallMs, env);
-  if (fileWallMs === null) {
-    process.stdout.write(run.stdout ?? "");
-    process.stderr.write(run.stderr ?? "");
-  }
-  const totals = tapTotals(run.stdout ?? "");
+  const run = await runTests(nodeArgs, files, fileLingerMs, env);
+  const totals = tapTotals(run.stdout);
   console.log(`run-strict-node-tests: ${files.length} files, ${JSON.stringify(totals)}`);
   const failure = strictFailure(totals);
-  if (run.error || run.status !== 0 || run.budgetFailure || failure) {
-    if (run.error) console.error(`run-strict-node-tests: ${run.error.message}`);
-    if (run.budgetFailure) console.error(`run-strict-node-tests: ${run.budgetFailure}`);
+  if (run.status !== 0 || run.failure || failure) {
+    if (run.failure) console.error(`run-strict-node-tests: ${run.failure}`);
     if (failure) console.error(`run-strict-node-tests: ${failure}; a skipped or empty run is a failure here.`);
-    printFailures(run.stdout ?? "");
+    printFailures(run.stdout);
     process.exitCode = run.status && run.status > 0 ? run.status : 1;
   }
 }

@@ -10,8 +10,8 @@ const item = (id: string, createdAt: string, over: Partial<FeedbackItem> = {}) =
 
 test("a feedback_changed frame patches, inserts newest first, or deletes", () => {
   const list = [item("b", "2026-12-20T02:00:00Z"), item("a", "2026-12-20T01:00:00Z")];
-  const changed = parseFeedbackChanged({ _type: "feedback_changed", item: { ...list[1], status: "fixed" } })!;
-  assert.equal(applyFeedbackChange(list, changed)[1].status, "fixed");
+  const changed = parseFeedbackChanged({ _type: "feedback_changed", item: { ...list[1], status: "done" } })!;
+  assert.equal(applyFeedbackChange(list, changed)[1].status, "done");
   const added = parseFeedbackChanged({ _type: "feedback_changed", item: item("c", "2026-12-20T03:00:00Z") })!;
   assert.deepEqual(applyFeedbackChange(list, added).map((i) => i.id), ["c", "b", "a"]);
   const gone = parseFeedbackChanged({ _type: "feedback_changed", deletedId: "b" })!;

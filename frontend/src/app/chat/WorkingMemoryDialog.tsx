@@ -1,10 +1,9 @@
 "use client";
 
 import { PopupShell } from "@/lib/ui";
-import { useQuery } from "@tanstack/react-query";
 import { ListChecks, X } from "lucide-react";
 import { shouldCloseOnEscape } from "./escapeToClose";
-import { toolsApi } from "@/app/tools/api";
+import { useConfigSchema } from "@/app/tools/runtimeSettings";
 import { settingAppliesTo } from "@/app/tools/configSchema";
 import { WorkingMemorySection } from "@/app/(app)/(dashboard)/tools/bots/_components/WorkingMemorySection";
 import { WORKING_MEMORY_SETTING } from "@/app/(app)/(dashboard)/tools/bots/_lib/workingMemoryApi";
@@ -16,11 +15,7 @@ import { WORKING_MEMORY_SETTING } from "@/app/(app)/(dashboard)/tools/bots/_lib/
  * (the editor's fallback too).
  */
 export function useWorkingMemoryApplies(isAgentBot: boolean): boolean {
-  const schema = useQuery({
-    queryKey: ["config-schema"],
-    queryFn: () => toolsApi.getConfigSchema(),
-    staleTime: 5 * 60_000,
-  });
+  const schema = useConfigSchema();
   if (schema.isError) return true;
   if (!schema.data) return false;
   return settingAppliesTo(schema.data.settings, WORKING_MEMORY_SETTING, isAgentBot ? "agent" : "chat");

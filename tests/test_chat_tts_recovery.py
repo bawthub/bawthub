@@ -2,14 +2,15 @@
 
 import asyncio
 import json
-from collections.abc import AsyncIterator, Callable, Coroutine, Sequence
-from typing import Any, Protocol, TypedDict, cast
+from collections.abc import AsyncIterator, Sequence
+from typing import Any, cast
 from unittest.mock import AsyncMock
 
 import pytest
 import sphn
 
 from bawthub.tts import chat_tts_driver as driver
+from bawthub.tts import chat_turn
 from bawthub.tts.base_provider import TTSAudioChunk, TTSProviderError
 
 
@@ -19,7 +20,7 @@ def no_opening_hold(
 ) -> None:
     # These tests pin per-delta provider input; the opening hold has its own test.
     if "opening_hold" not in request.node.name:
-        monkeypatch.setattr(driver, "OPENING_HOLD_CHARS", 0)
+        monkeypatch.setattr(chat_turn, "OPENING_HOLD_CHARS", 0)
 
 
 class Session:
@@ -70,57 +71,30 @@ class Template:
         return next(self.sessions)
 
 
-class Turn(Protocol):
-    async def cancel(self) -> None: ...
+async def handle_event(
+    event: dict[str, Any], conn: driver.Connection, bot_id: str = "", user_id: str = ""
+) -> None:
+    conn.bot_id, conn.user_id = bot_id, user_id
+    await vars(driver)["_handle_event"](event, conn)
 
 
-class Context(TypedDict):
-    websocket: AsyncMock
-    send_lock: asyncio.Lock
-    template: Template
-    engine_voice: str
-    opus_writer: sphn.OpusStreamWriter
-    seq_box: list[int]
-    current: dict[str, Turn | None]
-    cancel_current: Callable[[], Coroutine[Any, Any, None]]
-
-
-# Exercise the module's internal event handler without disabling private-use
-# checking for the rest of the test. Its parameters are supplied by Context.
-handle_event = cast(
-    Callable[..., Coroutine[Any, Any, None]], vars(driver)["_handle_event"]
-)
-
-
-def context(sessions: Sequence[Session]) -> Context:
-    websocket = AsyncMock()
-    current: dict[str, Turn | None] = {"synth": None}
-
-    async def cancel() -> None:
-        synth = current["synth"]
-        current["synth"] = None
-        if synth is not None:
-            await synth.cancel()
-
-    return Context(
-        websocket=websocket,
-        send_lock=asyncio.Lock(),
-        template=Template(sessions),
+def context(sessions: Sequence[Session]) -> Any:
+    """A page's voice connection that never reaches a real server."""
+    return driver.Connection(
+        websocket=AsyncMock(),
+        template=cast(Any, Template(sessions)),
         engine_voice="melina",
         opus_writer=sphn.OpusStreamWriter(24000),
-        seq_box=[0],
-        current=current,
-        cancel_current=cancel,
     )
 
 
-def messages(ctx: Context) -> list[dict[str, Any]]:
-    return [json.loads(c.args[0]) for c in ctx["websocket"].send_text.call_args_list]
+def messages(ctx: Any) -> list[dict[str, Any]]:
+    return [json.loads(c.args[0]) for c in ctx.websocket.send_text.call_args_list]
 
 
-async def wait_for_turn_end(ctx: Context) -> None:
+async def wait_for_turn_end(ctx: Any) -> None:
     async def turn_ended() -> None:
-        while ctx["current"]["synth"] is not None:
+        while ctx.speaking is not None:
             await asyncio.sleep(0)
 
     await asyncio.wait_for(turn_ended(), 2)
@@ -150,16 +124,16 @@ async def test_partial_stream_failure_is_terminal_and_next_turn_recovers(
     first, second = Session(error), Session()
     ctx = context([first, second])
     for turn_id in ("bad", "next"):
-        await handle_event({"_type": "turn_start", "turn_id": turn_id}, **ctx)
-        assert ctx["current"]["synth"] is not None
+        await handle_event({"_type": "turn_start", "turn_id": turn_id}, ctx)
+        assert ctx.speaking is not None
         await handle_event(
-            {"_type": "text_delta", "turn_id": turn_id, "delta": "Hello."}, **ctx
+            {"_type": "text_delta", "turn_id": turn_id, "delta": "Hello."}, ctx
         )
         await handle_event(
-            {"_type": "turn_complete", "turn_id": turn_id, "status": "ok"}, **ctx
+            {"_type": "turn_complete", "turn_id": turn_id, "status": "ok"}, ctx
         )
         await wait_for_turn_end(ctx)
-        assert ctx["current"]["synth"] is None
+        assert ctx.speaking is None
     result = messages(ctx)
     assert any(m["type"] == "audio" and m["turn_id"] == "bad" for m in result)
     errors = [m for m in result if m["type"] == "error"]
@@ -184,22 +158,22 @@ async def test_input_failure_reports_once_and_cleans_up(
             "turn_id": "bad",
             "tts_scrubbed": event_type == "tts_delta",
         },
-        **ctx,
+        ctx,
     )
     if drain_started:
         await asyncio.sleep(0)
     if event_type == "turn_complete":
         # A short reply is still held back, so the end of the turn sends it.
-        monkeypatch.setattr(driver, "OPENING_HOLD_CHARS", 40)
+        monkeypatch.setattr(chat_turn, "OPENING_HOLD_CHARS", 40)
         await handle_event(
-            {"_type": "text_delta", "turn_id": "bad", "delta": "Hello."}, **ctx
+            {"_type": "text_delta", "turn_id": "bad", "delta": "Hello."}, ctx
         )
     await handle_event(
         {"_type": event_type, "turn_id": "bad", "delta": "Hello.", "status": "ok"},
-        **ctx,
+        ctx,
     )
     assert session.closed
-    assert ctx["current"]["synth"] is None
+    assert ctx.speaking is None
     assert len([m for m in messages(ctx) if m["type"] == "error"]) == 1
     assert not any(m["type"] == "done" for m in messages(ctx))
 
@@ -209,13 +183,13 @@ async def test_scrubbed_turn_never_sends_raw_markdown_to_provider() -> None:
     session = Session()
     ctx = context([session])
     await handle_event(
-        {"_type": "turn_start", "turn_id": "clean", "tts_scrubbed": True}, **ctx
+        {"_type": "turn_start", "turn_id": "clean", "tts_scrubbed": True}, ctx
     )
     await handle_event(
-        {"_type": "text_delta", "turn_id": "clean", "delta": "## **Hello**\n\n"}, **ctx
+        {"_type": "text_delta", "turn_id": "clean", "delta": "## **Hello**\n\n"}, ctx
     )
     await handle_event(
-        {"_type": "tts_delta", "turn_id": "clean", "delta": "Hello\n"}, **ctx
+        {"_type": "tts_delta", "turn_id": "clean", "delta": "Hello\n"}, ctx
     )
     await handle_event(
         {
@@ -223,13 +197,13 @@ async def test_scrubbed_turn_never_sends_raw_markdown_to_provider() -> None:
             "turn_id": "clean",
             "delta": "[world](https://example.com)",
         },
-        **ctx,
+        ctx,
     )
     await handle_event(
-        {"_type": "tts_delta", "turn_id": "clean", "delta": "world"}, **ctx
+        {"_type": "tts_delta", "turn_id": "clean", "delta": "world"}, ctx
     )
     await handle_event(
-        {"_type": "turn_complete", "turn_id": "clean", "status": "completed"}, **ctx
+        {"_type": "turn_complete", "turn_id": "clean", "status": "completed"}, ctx
     )
     assert session.sent == ["Hello\n", "world"]
     await wait_for_turn_end(ctx)
@@ -242,10 +216,10 @@ async def test_question_form_is_spoken_between_reply_blocks() -> None:
     session = Session()
     ctx = context([session])
     await handle_event(
-        {"_type": "turn_start", "turn_id": "ask", "tts_scrubbed": True}, **ctx
+        {"_type": "turn_start", "turn_id": "ask", "tts_scrubbed": True}, ctx
     )
     await handle_event(
-        {"_type": "tts_delta", "turn_id": "ask", "delta": "One thing."}, **ctx
+        {"_type": "tts_delta", "turn_id": "ask", "delta": "One thing."}, ctx
     )
     await handle_event(
         {
@@ -261,7 +235,7 @@ async def test_question_form_is_spoken_between_reply_blocks() -> None:
                 ]
             },
         },
-        **ctx,
+        ctx,
     )
     await handle_event(
         {
@@ -270,7 +244,7 @@ async def test_question_form_is_spoken_between_reply_blocks() -> None:
             "tool_name": "Other",
             "arguments": {},
         },
-        **ctx,
+        ctx,
     )
     await handle_event(
         {
@@ -279,7 +253,7 @@ async def test_question_form_is_spoken_between_reply_blocks() -> None:
             "status": "completed",
             "tts_text": "One thing. Done.",
         },
-        **ctx,
+        ctx,
     )
     assert session.sent == [
         "One thing.",
@@ -309,9 +283,9 @@ async def test_status_turn_is_never_spoken() -> None:
             "tts_text": "Session reset.",
         },
     ):
-        await handle_event(event, **ctx)
+        await handle_event(event, ctx)
     assert session.sent == []
-    assert ctx["current"]["synth"] is None
+    assert ctx.speaking is None
     assert messages(ctx) == []
 
 
@@ -334,9 +308,9 @@ async def test_call_started_turn_is_left_to_the_call() -> None:
         {"_type": "tts_delta", "turn_id": "call", "delta": "Spoken by the call."},
         {"_type": "turn_complete", "turn_id": "call", "status": "completed"},
     ):
-        await handle_event(event, **ctx)
+        await handle_event(event, ctx)
     assert session.sent == []
-    assert ctx["current"]["synth"] is None
+    assert ctx.speaking is None
 
     delivery = Session()
     ctx = context([delivery])
@@ -350,7 +324,7 @@ async def test_call_started_turn_is_left_to_the_call() -> None:
         {"_type": "tts_delta", "turn_id": "relay", "delta": "From a delivery."},
         {"_type": "turn_complete", "turn_id": "relay", "status": "completed"},
     ):
-        await handle_event(event, **ctx)
+        await handle_event(event, ctx)
     assert delivery.sent == ["From a delivery."]
     await wait_for_turn_end(ctx)
 
@@ -391,18 +365,16 @@ async def test_open_call_silences_every_other_turn_for_that_user() -> None:
         ctx = context([silent])
         second = context([Session()])
         for event in relay("during-call"):
-            await handle_event(event, **ctx, bot_id="helper-bot", user_id="caller")
-            await handle_event(event, **second, bot_id="helper-bot", user_id="caller")
+            await handle_event(event, ctx, bot_id="helper-bot", user_id="caller")
+            await handle_event(event, second, bot_id="helper-bot", user_id="caller")
         assert silent.sent == []
-        assert ctx["current"]["synth"] is None
+        assert ctx.speaking is None
         assert handed == ["From a delivery."]
 
         other = Session()
         ctx = context([other])
         for event in relay("other-user"):
-            await handle_event(
-                event, **ctx, bot_id="helper-bot", user_id="someone-else"
-            )
+            await handle_event(event, ctx, bot_id="helper-bot", user_id="someone-else")
         assert other.sent == ["From a delivery."]
         await wait_for_turn_end(ctx)
     finally:
@@ -411,7 +383,7 @@ async def test_open_call_silences_every_other_turn_for_that_user() -> None:
     after = Session()
     ctx = context([after])
     for event in relay("after-call"):
-        await handle_event(event, **ctx, bot_id="helper-bot", user_id="caller")
+        await handle_event(event, ctx, bot_id="helper-bot", user_id="caller")
     assert after.sent == ["From a delivery."]
     await wait_for_turn_end(ctx)
 
@@ -449,7 +421,7 @@ async def test_call_handoff_carries_when_the_reply_began() -> None:
                 },
             ):
                 await handle_event(
-                    event, **ctx, bot_id="helper-bot", user_id="typing-caller"
+                    event, ctx, bot_id="helper-bot", user_id="typing-caller"
                 )
             assert not is_out_of_order("typing-caller", "helper-bot", ts)
         assert handed == [("relay", 100.0), ("typed", 200.0)]
@@ -468,17 +440,17 @@ async def test_call_opening_mid_reply_stops_it_at_the_next_event() -> None:
     ctx = context([session])
     await handle_event(
         {"_type": "turn_start", "turn_id": "early", "tts_scrubbed": True},
-        **ctx,
+        ctx,
         bot_id="helper-bot",
         user_id="caller",
     )
     await handle_event(
         {"_type": "tts_delta", "turn_id": "early", "delta": "In time. "},
-        **ctx,
+        ctx,
         bot_id="helper-bot",
         user_id="caller",
     )
-    assert ctx["current"]["synth"] is not None
+    assert ctx.speaking is not None
     connection_id = voice_sessions.connect(asyncio.current_task())  # type: ignore[arg-type]
     try:
         voice_sessions.admit(connection_id, "helper-bot", "caller")
@@ -486,11 +458,11 @@ async def test_call_opening_mid_reply_stops_it_at_the_next_event() -> None:
             {"_type": "tts_delta", "turn_id": "early", "delta": "Too late."},
             {"_type": "turn_complete", "turn_id": "early", "status": "completed"},
         ):
-            await handle_event(event, **ctx, bot_id="helper-bot", user_id="caller")
+            await handle_event(event, ctx, bot_id="helper-bot", user_id="caller")
         assert session.sent == ["In time. "]
-        assert ctx["current"]["synth"] is None
+        assert ctx.speaking is None
         assert session.closed
-        ctx["websocket"].send_bytes.assert_not_called()
+        ctx.websocket.send_bytes.assert_not_called()
     finally:
         voice_sessions.disconnect(connection_id)
 
@@ -511,25 +483,23 @@ async def test_call_opening_stops_a_reply_still_playing_out() -> None:
     # complete, so admission itself must stop its playout.
     from bawthub.voice_sessions import voice_sessions
 
-    stop_on_call_open = cast(
-        Callable[..., Callable[[], None]], vars(driver)["_stop_on_call_open"]
-    )
     session = EndlessPlayout()
     ctx = context([session])
-    unsubscribe = stop_on_call_open("caller", ctx["current"], ctx["cancel_current"])
+    ctx.user_id = "caller"
+    unsubscribe = vars(driver)["_stop_on_call_open"](ctx)
     for event in (
         {"_type": "turn_start", "turn_id": "playing", "tts_scrubbed": True},
         {"_type": "tts_delta", "turn_id": "playing", "delta": "Still talking."},
         {"_type": "turn_complete", "turn_id": "playing", "status": "completed"},
     ):
-        await handle_event(event, **ctx, bot_id="helper-bot", user_id="caller")
+        await handle_event(event, ctx, bot_id="helper-bot", user_id="caller")
     assert session.sent == ["Still talking."]
     other = voice_sessions.connect(asyncio.current_task())  # type: ignore[arg-type]
     mine = voice_sessions.connect(asyncio.current_task())  # type: ignore[arg-type]
     try:
         voice_sessions.admit(other, "helper-bot", "someone-else")
         await asyncio.sleep(0)
-        assert ctx["current"]["synth"] is not None
+        assert ctx.speaking is not None
         voice_sessions.admit(mine, "helper-bot", "caller")
         await wait_for_turn_end(ctx)
 
@@ -568,8 +538,8 @@ async def test_call_opening_while_a_reply_starts_drops_it(
             {"_type": "tts_delta", "turn_id": "racing", "delta": "Not now."},
             {"_type": "turn_complete", "turn_id": "racing", "status": "completed"},
         ):
-            await handle_event(event, **ctx, bot_id="helper-bot", user_id="caller")
-        assert ctx["current"]["synth"] is None
+            await handle_event(event, ctx, bot_id="helper-bot", user_id="caller")
+        assert ctx.speaking is None
         assert session.sent == []
         assert not session.opened
         assert {"type": "turn_start", "turn_id": "racing"} not in messages(ctx)
@@ -620,7 +590,7 @@ async def test_call_steer_hands_a_spoken_delivery_turn_to_the_call() -> None:
             "tts_text": "Before the steer. The call says this.",
         },
     ):
-        await handle_event(event, **ctx)
+        await handle_event(event, ctx)
     assert session.sent == ["Before the steer."]
     await wait_for_turn_end(ctx)
 
@@ -644,7 +614,7 @@ async def test_call_steer_hands_a_spoken_delivery_turn_to_the_call() -> None:
         {"_type": "tts_delta", "turn_id": "relay2", "delta": " After."},
         {"_type": "turn_complete", "turn_id": "relay2", "status": "completed"},
     ):
-        await handle_event(event, **ctx)
+        await handle_event(event, ctx)
     assert typed.sent == ["Before.", " After."]
     await wait_for_turn_end(ctx)
 
@@ -654,10 +624,10 @@ async def test_missing_scrubbed_deltas_use_only_terminal_scrubbed_text() -> None
     session = Session()
     ctx = context([session])
     await handle_event(
-        {"_type": "turn_start", "turn_id": "fallback", "tts_scrubbed": True}, **ctx
+        {"_type": "turn_start", "turn_id": "fallback", "tts_scrubbed": True}, ctx
     )
     await handle_event(
-        {"_type": "text_delta", "turn_id": "fallback", "delta": "## **Hello**"}, **ctx
+        {"_type": "text_delta", "turn_id": "fallback", "delta": "## **Hello**"}, ctx
     )
     await handle_event(
         {
@@ -666,7 +636,7 @@ async def test_missing_scrubbed_deltas_use_only_terminal_scrubbed_text() -> None
             "status": "completed",
             "tts_text": "Hello",
         },
-        **ctx,
+        ctx,
     )
     assert session.sent == ["Hello"]
     await wait_for_turn_end(ctx)
@@ -677,13 +647,13 @@ async def test_missing_scrubbed_deltas_without_fallback_never_speak_raw() -> Non
     session = Session()
     ctx = context([session])
     await handle_event(
-        {"_type": "turn_start", "turn_id": "missing", "tts_scrubbed": True}, **ctx
+        {"_type": "turn_start", "turn_id": "missing", "tts_scrubbed": True}, ctx
     )
     await handle_event(
-        {"_type": "text_delta", "turn_id": "missing", "delta": "## **Hello**"}, **ctx
+        {"_type": "text_delta", "turn_id": "missing", "delta": "## **Hello**"}, ctx
     )
     await handle_event(
-        {"_type": "turn_complete", "turn_id": "missing", "status": "completed"}, **ctx
+        {"_type": "turn_complete", "turn_id": "missing", "status": "completed"}, ctx
     )
     assert session.sent == []
     await wait_for_turn_end(ctx)
@@ -710,7 +680,7 @@ async def test_terminal_text_recovers_only_missing_scrubbed_suffix(
     blocks = ["Hello\n", "world.\n", "Again."]
     offsets = [0, len(blocks[0]), len("".join(blocks[:2]))]
     await handle_event(
-        {"_type": "turn_start", "turn_id": "loss", "tts_scrubbed": True}, **ctx
+        {"_type": "turn_start", "turn_id": "loss", "tts_scrubbed": True}, ctx
     )
     for index in order:
         await handle_event(
@@ -720,7 +690,7 @@ async def test_terminal_text_recovers_only_missing_scrubbed_suffix(
                 "delta": blocks[index],
                 "tts_offset": offsets[index],
             },
-            **ctx,
+            ctx,
         )
     await handle_event(
         {
@@ -729,7 +699,7 @@ async def test_terminal_text_recovers_only_missing_scrubbed_suffix(
             "status": "completed",
             "tts_text": "".join(blocks),
         },
-        **ctx,
+        ctx,
     )
     assert "".join(session.sent) == "".join(blocks)
     # Neither delayed deltas nor a duplicate terminal may append after EOS.
@@ -737,7 +707,7 @@ async def test_terminal_text_recovers_only_missing_scrubbed_suffix(
         {"_type": "tts_delta", "delta": blocks[-1], "tts_offset": offsets[-1]},
         {"_type": "turn_complete", "status": "completed", "tts_text": "".join(blocks)},
     ):
-        await handle_event({**event, "turn_id": "loss"}, **ctx)
+        await handle_event({**event, "turn_id": "loss"}, ctx)
     assert "".join(session.sent) == "".join(blocks)
     await wait_for_turn_end(ctx)
 
@@ -747,7 +717,7 @@ async def test_overlapping_scrubbed_deltas_use_character_offsets() -> None:
     session = Session()
     ctx = context([session])
     await handle_event(
-        {"_type": "turn_start", "turn_id": "overlap", "tts_scrubbed": True}, **ctx
+        {"_type": "turn_start", "turn_id": "overlap", "tts_scrubbed": True}, ctx
     )
     # Astral characters count as one Python character, not UTF-16 units.
     for offset, text in ((0, "Hi 😀\nwor"), (5, "world."), (0, "Hi 😀\n")):
@@ -758,7 +728,7 @@ async def test_overlapping_scrubbed_deltas_use_character_offsets() -> None:
                 "delta": text,
                 "tts_offset": offset,
             },
-            **ctx,
+            ctx,
         )
     await handle_event(
         {
@@ -767,7 +737,7 @@ async def test_overlapping_scrubbed_deltas_use_character_offsets() -> None:
             "status": "completed",
             "tts_text": "Hi 😀\nworld.",
         },
-        **ctx,
+        ctx,
     )
     assert session.sent == ["Hi 😀\nwor", "ld."]
     await wait_for_turn_end(ctx)
@@ -778,7 +748,7 @@ async def test_identical_blocks_at_distinct_offsets_are_both_spoken() -> None:
     session = Session()
     ctx = context([session])
     await handle_event(
-        {"_type": "turn_start", "turn_id": "repeat", "tts_scrubbed": True}, **ctx
+        {"_type": "turn_start", "turn_id": "repeat", "tts_scrubbed": True}, ctx
     )
     for offset in (0, 4):
         await handle_event(
@@ -788,7 +758,7 @@ async def test_identical_blocks_at_distinct_offsets_are_both_spoken() -> None:
                 "delta": "Yes\n",
                 "tts_offset": offset,
             },
-            **ctx,
+            ctx,
         )
     await handle_event(
         {
@@ -797,7 +767,7 @@ async def test_identical_blocks_at_distinct_offsets_are_both_spoken() -> None:
             "status": "completed",
             "tts_text": "Yes\nYes\n",
         },
-        **ctx,
+        ctx,
     )
     assert session.sent == ["Yes\n", "Yes\n"]
     await wait_for_turn_end(ctx)
@@ -811,7 +781,7 @@ async def test_invalid_speech_offsets_leave_recovery_to_terminal(
     session = Session()
     ctx = context([session])
     await handle_event(
-        {"_type": "turn_start", "turn_id": "invalid", "tts_scrubbed": True}, **ctx
+        {"_type": "turn_start", "turn_id": "invalid", "tts_scrubbed": True}, ctx
     )
     await handle_event(
         {
@@ -820,7 +790,7 @@ async def test_invalid_speech_offsets_leave_recovery_to_terminal(
             "delta": "bad",
             "tts_offset": offset,
         },
-        **ctx,
+        ctx,
     )
     assert session.sent == []
     await handle_event(
@@ -830,7 +800,7 @@ async def test_invalid_speech_offsets_leave_recovery_to_terminal(
             "status": "completed",
             "tts_text": "Good.",
         },
-        **ctx,
+        ctx,
     )
     assert session.sent == ["Good."]
     await wait_for_turn_end(ctx)
@@ -844,10 +814,10 @@ async def test_legacy_prefix_recovery_never_replays_mismatched_terminal(
     session = Session()
     ctx = context([session])
     await handle_event(
-        {"_type": "turn_start", "turn_id": "legacy", "tts_scrubbed": True}, **ctx
+        {"_type": "turn_start", "turn_id": "legacy", "tts_scrubbed": True}, ctx
     )
     await handle_event(
-        {"_type": "tts_delta", "turn_id": "legacy", "delta": "Hello\n"}, **ctx
+        {"_type": "tts_delta", "turn_id": "legacy", "delta": "Hello\n"}, ctx
     )
     await handle_event(
         {
@@ -856,7 +826,7 @@ async def test_legacy_prefix_recovery_never_replays_mismatched_terminal(
             "status": "completed",
             "tts_text": terminal,
         },
-        **ctx,
+        ctx,
     )
     assert session.sent == (
         ["Hello\n", "tail."] if terminal.startswith("Hello\n") else ["Hello\n"]
@@ -870,7 +840,7 @@ async def test_cancelled_speech_never_recovers_terminal_tail(status: str) -> Non
     session = Session()
     ctx = context([session])
     await handle_event(
-        {"_type": "turn_start", "turn_id": "cancel", "tts_scrubbed": True}, **ctx
+        {"_type": "turn_start", "turn_id": "cancel", "tts_scrubbed": True}, ctx
     )
     await handle_event(
         {
@@ -879,7 +849,7 @@ async def test_cancelled_speech_never_recovers_terminal_tail(status: str) -> Non
             "delta": "Hello\n",
             "tts_offset": 0,
         },
-        **ctx,
+        ctx,
     )
     await handle_event(
         {
@@ -888,10 +858,10 @@ async def test_cancelled_speech_never_recovers_terminal_tail(status: str) -> Non
             "status": status,
             "tts_text": "Hello\ntail.",
         },
-        **ctx,
+        ctx,
     )
     assert session.sent == ["Hello\n"]
-    assert session.closed and ctx["current"]["synth"] is None
+    assert session.closed and ctx.speaking is None
     # TASK-3788: the page hears that the turn ended; silence no longer implies it.
     assert messages(ctx)[-1] == {"type": "done", "turn_id": "cancel", "cancelled": True}
 
@@ -918,7 +888,7 @@ async def test_inflight_delta_and_terminal_serialize_before_eos() -> None:
     session = BlockedSession()
     ctx = context([session])
     await handle_event(
-        {"_type": "turn_start", "turn_id": "race", "tts_scrubbed": True}, **ctx
+        {"_type": "turn_start", "turn_id": "race", "tts_scrubbed": True}, ctx
     )
     delta = asyncio.create_task(
         handle_event(
@@ -928,7 +898,7 @@ async def test_inflight_delta_and_terminal_serialize_before_eos() -> None:
                 "delta": "Hello\n",
                 "tts_offset": 0,
             },
-            **ctx,
+            ctx,
         )
     )
     await asyncio.wait_for(session.entered.wait(), 2)
@@ -938,7 +908,7 @@ async def test_inflight_delta_and_terminal_serialize_before_eos() -> None:
         "status": "completed",
         "tts_text": "Hello\ntail.",
     }
-    finish = asyncio.create_task(handle_event(terminal, **ctx))
+    finish = asyncio.create_task(handle_event(terminal, ctx))
     late = asyncio.create_task(
         handle_event(
             {
@@ -947,12 +917,12 @@ async def test_inflight_delta_and_terminal_serialize_before_eos() -> None:
                 "delta": "tail.",
                 "tts_offset": 6,
             },
-            **ctx,
+            ctx,
         )
     )
     session.release.set()
     await asyncio.wait_for(asyncio.gather(delta, finish, late), 2)
-    await handle_event(terminal, **ctx)
+    await handle_event(terminal, ctx)
     assert session.sent == ["Hello\n", "tail."]
     assert session.eos_count == 1
     await wait_for_turn_end(ctx)
@@ -962,12 +932,12 @@ async def test_inflight_delta_and_terminal_serialize_before_eos() -> None:
 async def test_barge_in_is_not_an_error() -> None:
     session = Session()
     ctx = context([session])
-    await handle_event({"_type": "turn_start", "turn_id": "stop"}, **ctx)
+    await handle_event({"_type": "turn_start", "turn_id": "stop"}, ctx)
     await handle_event(
-        {"_type": "text_delta", "turn_id": "stop", "delta": "Hello."}, **ctx
+        {"_type": "text_delta", "turn_id": "stop", "delta": "Hello."}, ctx
     )
     await asyncio.sleep(0)
-    await ctx["cancel_current"]()
+    await ctx.cancel_current()
     assert session.closed
     assert not any(m["type"] in ("error", "done") for m in messages(ctx))
 
@@ -1017,14 +987,14 @@ async def test_opening_hold_keeps_a_one_word_start_with_what_follows(
     session = Session()
     ctx = context([session])
     await handle_event(
-        {"_type": "turn_start", "turn_id": "t", "tts_scrubbed": scrubbed}, **ctx
+        {"_type": "turn_start", "turn_id": "t", "tts_scrubbed": scrubbed}, ctx
     )
-    await handle_event({"_type": kind, "turn_id": "t", "delta": "Right, "}, **ctx)
+    await handle_event({"_type": kind, "turn_id": "t", "delta": "Right, "}, ctx)
     assert session.sent == []
     rest = "that alert was the CI failure notifier posting."
-    await handle_event({"_type": kind, "turn_id": "t", "delta": rest}, **ctx)
+    await handle_event({"_type": kind, "turn_id": "t", "delta": rest}, ctx)
     assert session.sent == ["Right, " + rest]
-    await handle_event({"_type": kind, "turn_id": "t", "delta": " More."}, **ctx)
+    await handle_event({"_type": kind, "turn_id": "t", "delta": " More."}, ctx)
     assert session.sent[-1] == " More."
 
 
@@ -1032,12 +1002,10 @@ async def test_opening_hold_keeps_a_one_word_start_with_what_follows(
 async def test_opening_hold_short_reply_is_spoken_at_turn_end() -> None:
     session = Session()
     ctx = context([session])
-    await handle_event({"_type": "turn_start", "turn_id": "t"}, **ctx)
-    await handle_event({"_type": "text_delta", "turn_id": "t", "delta": "Yes."}, **ctx)
+    await handle_event({"_type": "turn_start", "turn_id": "t"}, ctx)
+    await handle_event({"_type": "text_delta", "turn_id": "t", "delta": "Yes."}, ctx)
     assert session.sent == []
-    await handle_event(
-        {"_type": "turn_complete", "turn_id": "t", "status": "ok"}, **ctx
-    )
+    await handle_event({"_type": "turn_complete", "turn_id": "t", "status": "ok"}, ctx)
     assert session.sent == ["Yes."]
     await wait_for_turn_end(ctx)
 
@@ -1057,16 +1025,20 @@ class GatedSession(Session):
         self.finished = True
 
 
-async def _speak_reply(ctx: Context, turn_id: str, ts: float | None = None) -> None:
-    start: dict[str, Any] = {"_type": "turn_start", "turn_id": turn_id}
+async def _speak_reply(
+    ctx: Any, turn_id: str, ts: float | None = None, by: str = "user"
+) -> None:
+    start: dict[str, Any] = {
+        "_type": "turn_start",
+        "turn_id": turn_id,
+        "author": {"entity_type": by, "entity_id": "x1"},
+    }
     if ts is not None:
         start["ts"] = ts
-    await handle_event(start, **ctx)
+    await handle_event(start, ctx)
+    await handle_event({"_type": "text_delta", "turn_id": turn_id, "delta": "Hi."}, ctx)
     await handle_event(
-        {"_type": "text_delta", "turn_id": turn_id, "delta": "Hi."}, **ctx
-    )
-    await handle_event(
-        {"_type": "turn_complete", "turn_id": turn_id, "status": "ok"}, **ctx
+        {"_type": "turn_complete", "turn_id": turn_id, "status": "ok"}, ctx
     )
 
 
@@ -1082,7 +1054,7 @@ async def test_bot_started_turn_waits_for_the_reply_being_spoken() -> None:
                 "turn_id": "b",
                 "author": {"entity_type": "bot", "entity_id": "dash"},
             },
-            **ctx,
+            ctx,
         )
     )
     await asyncio.sleep(0.05)
@@ -1091,9 +1063,9 @@ async def test_bot_started_turn_waits_for_the_reply_being_spoken() -> None:
     first.release.set()
     await asyncio.wait_for(start_b, 2)
     assert first.finished
-    assert ctx["current"]["synth"] is not None
+    assert ctx.speaking is not None
     assert messages(ctx)[-1] == {"type": "turn_start", "turn_id": "b"}
-    await ctx["cancel_current"]()
+    await ctx.cancel_current()
 
 
 @pytest.mark.asyncio
@@ -1108,12 +1080,12 @@ async def test_user_message_still_interrupts_the_reply_being_spoken() -> None:
                 "turn_id": "b",
                 "author": {"entity_type": "user", "entity_id": "u1"},
             },
-            **ctx,
+            ctx,
         ),
         2,
     )
     assert first.closed and not first.finished
-    await ctx["cancel_current"]()
+    await ctx.cancel_current()
 
 
 @pytest.mark.asyncio
@@ -1128,14 +1100,14 @@ async def test_stop_ends_a_wait_for_the_reply_being_spoken() -> None:
                 "turn_id": "b",
                 "author": {"entity_type": "bot", "entity_id": "dash"},
             },
-            **ctx,
+            ctx,
         )
     )
     await asyncio.sleep(0.05)
-    await ctx["cancel_current"]()  # the user's stop frame
+    await ctx.cancel_current()  # the user's stop frame
     await asyncio.wait_for(start_b, 2)
     assert first.closed and not first.finished
-    await ctx["cancel_current"]()
+    await ctx.cancel_current()
 
 
 def _user_turn(turn_id: str, sent_at: float) -> dict[str, Any]:
@@ -1152,9 +1124,9 @@ async def test_user_message_sent_during_the_reply_interrupts_it() -> None:
     first, second = GatedSession(), Session()
     ctx = context([first, second])
     await _speak_reply(ctx, "a", ts=100.0)
-    await asyncio.wait_for(handle_event(_user_turn("b", 105.0), **ctx), 2)
+    await asyncio.wait_for(handle_event(_user_turn("b", 105.0), ctx), 2)
     assert first.closed and not first.finished
-    await ctx["cancel_current"]()
+    await ctx.cancel_current()
 
 
 @pytest.mark.asyncio
@@ -1162,7 +1134,7 @@ async def test_user_message_queued_before_the_reply_waits_for_it() -> None:
     first, second = GatedSession(), Session()
     ctx = context([first, second])
     await _speak_reply(ctx, "a", ts=100.0)
-    start_b = asyncio.create_task(handle_event(_user_turn("b", 95.0), **ctx))
+    start_b = asyncio.create_task(handle_event(_user_turn("b", 95.0), ctx))
     await asyncio.sleep(0.05)
     assert not start_b.done()
     assert not first.closed
@@ -1170,7 +1142,7 @@ async def test_user_message_queued_before_the_reply_waits_for_it() -> None:
     await asyncio.wait_for(start_b, 2)
     assert first.finished
     assert messages(ctx)[-1] == {"type": "turn_start", "turn_id": "b"}
-    await ctx["cancel_current"]()
+    await ctx.cancel_current()
 
 
 def test_call_handoff_speaks_scrubbed_text_even_when_empty():

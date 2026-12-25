@@ -79,10 +79,10 @@ test("a failing or erroring endpoint is logged and dropped, never thrown", async
   ]);
 });
 
-test("task_changed carries the stamped BLOCKED total only when known (TASK-3180)", () => {
-  assert.deepEqual(publish.taskChangedBody(new Set(["t1"]), { count: 3, at: 1000.5 }),
+test("task_changed carries the stamped BLOCKED total and rows only when known (TASK-3180, TASK-3987)", () => {
+  assert.deepEqual(publish.taskChangedBody(new Set(["t1"]), { count: 3, at: 1000.5, rows: null }),
     { _type: "task_changed", task_ids: ["t1"], blocked_count: 3, blocked_count_at: 1000.5 });
-  assert.deepEqual(publish.taskChangedBody(new Set(["t1"]), { count: 0, at: 1 }),
-    { _type: "task_changed", task_ids: ["t1"], blocked_count: 0, blocked_count_at: 1 });
+  assert.deepEqual(publish.taskChangedBody(new Set(["t1"]), { count: 0, at: 1, rows: [] }),
+    { _type: "task_changed", task_ids: ["t1"], blocked_count: 0, blocked_count_at: 1, rows: [] });
   assert.deepEqual(publish.taskChangedBody(new Set(["t1"]), null), { _type: "task_changed", task_ids: ["t1"] });
 });

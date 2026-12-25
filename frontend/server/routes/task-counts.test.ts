@@ -84,8 +84,8 @@ test("counts share task-read admission for selected users, sessions and service 
 });
 
 test("production composition mounts counts after task-read authorization and before CRUD", () => {
-  const source = readFileSync(new URL("../index.ts", import.meta.url), "utf8");
-  const guard = source.indexOf('app.use("/api/*", processUserGuard(');
+  const source = readFileSync(new URL("../app.ts", import.meta.url), "utf8");
+  const guard = source.indexOf('for (const guard of callerGuards) app.use("/api/*", guard)');
   const counts = source.indexOf('app.route("/", taskCountRoutes)');
   const tasks = source.indexOf('app.route("/", taskRoutes)');
   assert.ok(guard >= 0 && counts > guard && tasks > counts);

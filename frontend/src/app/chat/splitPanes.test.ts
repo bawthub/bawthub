@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
+  assignPaneKeys,
+  NO_PANE_KEYS,
   assignMain,
   BOT_RAIL_RESERVE_PX,
   effectiveLayout,
@@ -128,8 +130,20 @@ test("a resizes-content keyboard preserves stacked panes while composing", () =>
 });
 
 test("the nav dock retargets when the last pane changes", () => {
-  const src = readFileSync(new URL("./ChatSplitLayout.tsx", import.meta.url), "utf8");
-  assert.match(src, /targetKey: `\$\{orientation\}:\$\{panes\.join\(","\)\}`/);
+  const src = readFileSync(new URL("./WorkspaceSplitLayout.tsx", import.meta.url), "utf8");
+  assert.match(src, /targetKey: `[^`]*\$\{chats\.join\(","\)\}`/);
   const dock = readFileSync(new URL("./useRoutePaneNavDock.ts", import.meta.url), "utf8");
   assert.match(dock, /\[active, isDragging, owner, routePaneRef, targetKey\]/);
+});
+
+test("pane keys: a bot keeps its own, a new one takes over the pane the URL bot left", () => {
+  const start = assignPaneKeys(NO_PANE_KEYS, ["7", "3"], "7");
+  assert.equal(assignPaneKeys(start, ["7", "3"], "7"), start, "nothing changed");
+  const moved = assignPaneKeys(start, ["3", "7", "b"], "7");
+  assert.equal(moved.byBot["7"], start.byBot["7"]);
+  assert.equal(moved.byBot["3"], start.byBot["3"]);
+  assert.equal(new Set(Object.values(moved.byBot)).size, 3);
+  const switched = assignPaneKeys(start, ["c", "3"], "c");
+  assert.equal(switched.byBot.c, start.byBot["7"]);
+  assert.equal(assignPaneKeys(start, ["3"], "3").byBot["3"], start.byBot["3"], "a bot with a pane doesn't take another");
 });

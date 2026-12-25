@@ -42,7 +42,7 @@ async def test_binding_change_interrupts_old_turn_before_mutating(
 ) -> None:
     cast(Mock, handler.chatbot.conversation_state).return_value = "bot_speaking"
 
-    async def interrupt() -> None:
+    async def interrupt(**_: object) -> None:
         assert handler.session_id == "fixture-session"
 
     cast(AsyncMock, handler.interrupt_bot).side_effect = interrupt

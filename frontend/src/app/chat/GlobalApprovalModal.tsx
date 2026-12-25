@@ -1,12 +1,21 @@
 "use client";
 
-import { PopupShell } from "@/lib/ui";
-import { X, ShieldAlert } from "lucide-react";
-import { ApprovalCard } from "./ApprovalCard";
+import { PopupShell } from "@/lib/ui/PopupShell";
+import { Loader2, X, ShieldAlert } from "lucide-react";
+import dynamic from "@/lib/lazyImport";
 import { useApprovalModalStore } from "./useApprovalModalStore";
 import { usePendingApprovalsHydration } from "./usePendingApprovalsHydration";
 import { useChatStore } from "./useChatStore";
 import { baseToolName } from "./approvalFacts";
+
+const ApprovalCard = dynamic(async () => ({ default: (await import("./ApprovalCard")).ApprovalCard }), {
+  preload: true,
+  loading: () => (
+    <p role="status" className="flex items-center justify-center gap-2 py-16 text-body text-white/70">
+      <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> Loading approval…
+    </p>
+  ),
+});
 
 /**
  * App-root singleton (TASK-305) that pops the shared <ApprovalCard> in a modal

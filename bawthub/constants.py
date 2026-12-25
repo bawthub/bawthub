@@ -94,3 +94,7 @@ SHORT_TURN_WORDS = int(os.environ.get("BAWTHUB_SHORT_TURN_WORDS", "3"))
 REVIEW_BEFORE_SEND_SEC = float(os.environ.get("BAWTHUB_REVIEW_BEFORE_SEND_SEC", "3.0"))
 MIN_SPEECH_SEC = float(os.environ.get("BAWTHUB_MIN_SPEECH_SEC", "0.3"))
 MIN_SPEECH_WORDS = int(os.environ.get("BAWTHUB_MIN_SPEECH_WORDS", "1"))
+
+# TASK-3030: a pause score below this during review means the caller resumed
+# talking (the same level that lets voice activity cut off a reply).
+SPEECH_RESUMED_PREDICTION = 0.4

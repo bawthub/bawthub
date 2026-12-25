@@ -56,11 +56,11 @@ export default function AppEventStream() {
     window.addEventListener("app:bot-profile-changed", onProfileChanged);
     // Reconcile after a disconnected tab missed a change (and at first connect,
     // closing the race between the initial bots fetch and SSE subscription).
-    const offResync = onAppResync(() => {
-      void invalidateBots(); void refreshSavingEntries(); void reconcileBotTalking();
-    });
+    const offTalking = onAppResync(() => { void reconcileBotTalking(); });
+    const offResync = onAppResync(() => { void invalidateBots(); void refreshSavingEntries(); }, undefined, { spread: true });
     return () => {
       window.removeEventListener("app:bot-profile-changed", onProfileChanged);
+      offTalking();
       offResync();
     };
   }, [invalidateBots]);

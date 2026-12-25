@@ -3,15 +3,23 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { Hono, type Context } from "hono";
 import type { AppEnv } from "../env";
-import { setRequestUser, setSignInStatus, type RequestUserInfo } from "../identity/requestUser";
+import { setRequestUser, type RequestUserInfo } from "../identity/requestUser";
 import { setServiceCaller, type ServiceCaller } from "../identity/serviceCaller";
-import { boundDecisionBody, operatorAuthorization, operatorRoute, type OperatorScope } from "./operatorBearer";
+import { boundDecisionBody, operatorAuthorization } from "./operatorBearer";
+import { LLM_RULES } from "./routeRules";
 import { ServiceTokenError } from "./serviceToken";
 
 const TOKEN = "t".repeat(40);
 
+/** Who gets the bearer on a route: any person, an admin, a proven admin, or null for nobody. */
+function operatorRoute(method: string, path: string): "own" | "admin" | "reveal" | null {
+  const rule = LLM_RULES.match(method, path);
+  if (!rule?.bearer) return null;
+  return rule.via ? "reveal" : rule.who === "admin" ? "admin" : "own";
+}
+
 test("only the bearer-protected llm-bawt routes are operator routes", () => {
-  assert.equal(operatorRoute("get", "/v1/tool-approval-requests"), "own");
+  assert.equal(operatorRoute("GET", "/v1/tool-approval-requests"), "own");
   assert.equal(operatorRoute("POST", "/v1/chat/approvals/abc/resolve"), "own");
   assert.equal(operatorRoute("GET", "/v1/guidance"), "own");
   assert.equal(operatorRoute("POST", "/v1/guidance/proposals/12/decide"), "own");
@@ -19,6 +27,7 @@ test("only the bearer-protected llm-bawt routes are operator routes", () => {
   assert.equal(operatorRoute("PATCH", "/v1/tool-approval-policies/7"), "admin");
   assert.equal(operatorRoute("POST", "/v1/ops/operations/bawthub.release-prod/soft-delete"), "admin");
   assert.equal(operatorRoute("POST", "/v1/ops/jobs/j1/cancel"), "admin");
+  assert.equal(operatorRoute("POST", "/v1/ops/jobs/j1/release-holds"), "admin");
   assert.equal(operatorRoute("POST", "/v1/ops/catalog-proposals/b1/decide"), "admin");
   assert.equal(operatorRoute("GET", "/v1/ops/catalog-proposals"), "admin");
   assert.equal(operatorRoute("POST", "/v1/skills/sources"), "admin");
@@ -75,6 +84,29 @@ test("only the bearer-protected llm-bawt routes are operator routes", () => {
   assert.equal(operatorRoute("POST", "/v1/providers/openai-api/connect/api-key"), "admin");
   assert.equal(operatorRoute("PUT", "/v1/providers/github/app-config"), "admin");
 
+  // TASK-3999: account sign-in, the user's notes and rooms, and deleting a bot.
+  for (const [method, target] of [
+    ...["connect/start", "connect/poll", "login/start", "login/complete", "browser/start", "browser/complete", "browser/cancel"]
+      .map((step) => ["POST", `/v1/providers/claude/${step}`]),
+    ["POST", "/v1/integrations/google-tasks/connect"],
+    ["POST", "/v1/integrations/google-keep/keep/notes"], ["DELETE", "/v1/integrations/google-keep/keep/notes/n1"],
+    ["POST", "/v1/integrations/google-keep/keep/notes/n1/replace"],
+    ["POST", "/v1/integrations/google-keep/keep/notes/n1/permissions"],
+    ["POST", "/v1/integrations/google-keep/keep/notes/n1/permissions/remove"],
+    ["POST", "/v1/integrations/nextcloud-talk/login"], ["POST", "/v1/integrations/nextcloud-talk/login/poll"],
+    ["POST", "/v1/integrations/nextcloud-talk/bindings"],
+    ["POST", "/v1/integrations/nextcloud-talk/bindings/b1/reconnect"],
+    ["POST", "/v1/integrations/nextcloud-talk/bindings/b1/bootstrap"],
+    ["POST", "/v1/integrations/nextcloud-talk/bindings/b1/bootstrap/complete"],
+    ["DELETE", "/v1/integrations/nextcloud-talk/bindings/b1"], ["DELETE", "/v1/integrations/nextcloud-talk/account"],
+    ["DELETE", "/v1/integrations/nextcloud-talk"],
+    ["DELETE", "/v1/bots/b1/profile"], ["POST", "/v1/bots/b1/purge-data"], ["POST", "/v1/bots/cleanup-orphans"],
+  ]) assert.equal(operatorRoute(method, target), "admin", `${method} ${target}`);
+  for (const [method, target] of [
+    ["GET", "/v1/integrations/google-keep/keep/notes"], ["GET", "/v1/integrations/nextcloud-talk/status"],
+    ["GET", "/v1/bots/b1/profile"], ["PATCH", "/v1/bots/b1/profile"], ["POST", "/v1/bots"],
+  ]) assert.equal(operatorRoute(method, target), null, `${method} ${target}`);
+
   // TASK-2369: mutations need the bearer even when API-key admission succeeds.
   for (const [method, path] of [
     ["DELETE", "/v1/history"],
@@ -100,7 +132,6 @@ test("only the bearer-protected llm-bawt routes are operator routes", () => {
     ["POST", "/v1/ops/operator-jobs"],
     ["GET", "/v1/models/catalog/endpoints"],
     ["GET", "/v1/integrations"],
-    ["POST", "/v1/integrations/unraid/connect"],
     ["POST", "/v1/chat/approvals/a/b/resolve"],
     ["PATCH", "/v1/tool-approval-policies/7/extra"],
     ["GET", "/v1/history"],
@@ -118,9 +149,7 @@ test("only the bearer-protected llm-bawt routes are operator routes", () => {
 });
 
 interface Case {
-  scope: OperatorScope;
   user?: RequestUserInfo;
-  signIn?: "user";
   caller?: ServiceCaller;
   token?: () => string | null;
 }
@@ -128,10 +157,9 @@ interface Case {
 async function authorize(spec: Case): Promise<{ status: number; body: Record<string, unknown> }> {
   const app = new Hono<AppEnv>();
   app.get("/", (c: Context) => {
-    if (spec.signIn) setSignInStatus(c, spec.signIn);
     if (spec.user) setRequestUser(c, spec.user);
     if (spec.caller) setServiceCaller(c, spec.caller);
-    const result = operatorAuthorization(c, spec.scope, { token: spec.token ?? (() => TOKEN) });
+    const result = operatorAuthorization(c, spec.token ?? (() => TOKEN));
     return typeof result === "string" ? c.json({ authorization: result }) : result;
   });
   const response = await app.request("/");
@@ -140,53 +168,26 @@ async function authorize(spec: Case): Promise<{ status: number; body: Record<str
 
 const alice: RequestUserInfo = { id: "alice", email: null, via: "picker" };
 
-test("a person gets the bearer; sign-in off makes every person an admin", async () => {
-  for (const scope of ["own", "admin"] as const) {
-    const { status, body } = await authorize({ scope, user: alice });
-    assert.equal(status, 200);
-    assert.equal(body.authorization, `Bearer ${TOKEN}`);
-  }
-});
-
-test("bots, cron jobs and anonymous callers are refused, never with a 401", async () => {
-  const bot = await authorize({ scope: "own", user: alice, caller: { kind: "bot", botId: "byte", verified: true } });
-  assert.deepEqual([bot.status, bot.body.code], [403, "operator_required"]);
-  const cron = await authorize({ scope: "admin", user: alice, caller: { kind: "cron", job: "x", verified: false } });
-  assert.deepEqual([cron.status, cron.body.code], [403, "operator_required"]);
-  const anonymous = await authorize({ scope: "own" });
-  assert.deepEqual([anonymous.status, anonymous.body.code], [403, "sign_in_required"]);
-});
-
-test("with sign-in on, tenant writes need an admin but own approvals don't", async () => {
-  const member: RequestUserInfo = { id: "bob", email: null, via: "session", role: "member" };
-  const admin: RequestUserInfo = { id: "fixture-admin", email: null, via: "session", role: "admin" };
-  const refused = await authorize({ scope: "admin", user: member, signIn: "user" });
-  assert.deepEqual([refused.status, refused.body.code], [403, "admin_required"]);
-  assert.equal((await authorize({ scope: "own", user: member, signIn: "user" })).status, 200);
-  assert.equal((await authorize({ scope: "admin", user: admin, signIn: "user" })).status, 200);
-});
-
-test("a secret is revealed only to a proven admin, never a picked user or a bot", async () => {
-  const session = (role: string): RequestUserInfo => ({ id: "fixture", email: null, via: "session", role });
-  assert.equal((await authorize({ scope: "reveal", user: session("admin"), signIn: "user" })).status, 200);
-  assert.equal((await authorize({ scope: "reveal", user: { id: "alice", email: null, via: "proxy" } })).status, 200);
-  for (const [spec, code] of [
-    [{ user: session("user"), signIn: "user" }, "admin_required"],
-    [{ user: alice }, "sign_in_required"],
-    [{}, "sign_in_required"],
-    [{ user: { id: "alice", email: null, via: "bot" } }, "sign_in_required"],
-    [{ user: session("admin"), signIn: "user", caller: { kind: "bot", botId: "byte", verified: true, actingUser: "alice" } }, "operator_required"],
-  ] as const) {
-    const { status, body } = await authorize({ scope: "reveal", ...spec } as Case);
-    assert.deepEqual([status, body.code, body.authorization], [403, code, undefined]);
+test("a person gets the bearer; a bot, a job or nobody never does, whatever the guard decided", async () => {
+  const person = await authorize({ user: alice });
+  assert.deepEqual([person.status, person.body.authorization], [200, `Bearer ${TOKEN}`]);
+  for (const spec of [
+    { user: alice, caller: { kind: "bot", botId: "byte", verified: true } },
+    { user: { ...alice, via: "bot" }, caller: { kind: "bot", botId: "byte", verified: true, actingUser: "alice" } },
+    { user: alice, caller: { kind: "cron", job: "x", verified: false } },
+    {},
+  ] satisfies Case[]) {
+    const { status, body } = await authorize(spec);
+    assert.deepEqual([status, body.code, body.authorization], [403, "operator_required", undefined]);
   }
 });
 
 test("a missing or unusable token is a 503, not a silent unauthenticated call", async () => {
-  const missing = await authorize({ scope: "own", user: alice, token: () => null });
+  const missing = await authorize({ user: alice, token: () => null });
   assert.deepEqual([missing.status, missing.body.code], [503, "service_token_unconfigured"]);
-  const broken = await authorize({ scope: "own", user: alice, token: () => { throw new ServiceTokenError("short"); } });
+  const broken = await authorize({ user: alice, token: () => { throw new ServiceTokenError("short"); } });
   assert.deepEqual([broken.status, broken.body.code], [503, "service_token_invalid"]);
+  for (const { body } of [missing, broken]) assert.equal(body.detail, body.error);
 });
 
 test("a catalog-proposal decision is recorded as the authorized person, not the client's actor", async () => {

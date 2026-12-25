@@ -19,7 +19,8 @@ export function ComposerMenuCallBar({ botId, showCall, refreshing, onRefresh, on
   botId?: string | null;
   showCall: boolean;
   refreshing: boolean;
-  onRefresh: () => void;
+  /** Absent where there is no chat to reload; the button is then hidden. */
+  onRefresh?: () => void;
   onClose: () => void;
   /** Expands the full settings menu; the menu stays open. */
   onSettings?: () => void;
@@ -31,11 +32,11 @@ export function ComposerMenuCallBar({ botId, showCall, refreshing, onRefresh, on
   const { ref: endRef, check: checkEndTap } = useEndTapGuard<HTMLButtonElement>(inCall);
   return (
     <div className="sticky bottom-0 z-10 flex items-stretch gap-2 border-t border-white/10 bg-slate-950/90 px-2 py-2 backdrop-blur-md">
-      <button type="button" disabled={refreshing} className={BUTTON} title="Reload chat from database"
+      {onRefresh && <button type="button" disabled={refreshing} className={BUTTON} title="Reload chat from database"
         onClick={() => { onClose(); onRefresh(); }}>
         <RefreshCw aria-hidden="true" className={`h-4 w-4 text-sky-300 ${refreshing ? "animate-spin" : ""}`} />
         Refresh
-      </button>
+      </button>}
       {onSettings && <button type="button" className={BUTTON} title="Model, voice, display and debug settings"
         onClick={onSettings}>
         <Settings2 aria-hidden="true" className="h-4 w-4 text-slate-300" />

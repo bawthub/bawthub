@@ -112,7 +112,7 @@ export function useOpenRecord(source: string, id: string, sourceBot?: string, se
 
 function OpenButton({ entry }: { entry: EvidenceEntry }) {
   const open = useOpenRecord(entry.source, entry.id, entry.sourceBot, entry.sessionId);
-  if (!open || !entry.available) return null;
+  if (!open || !entry.available || entry.speaker === "dream") return null;
   const task = recordTaskRef(entry.source, entry.id);
   return (
     <button type="button" className={ACTION}

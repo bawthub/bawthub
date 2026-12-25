@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { useChatStore } from "./useChatStore";
-import { viewerTimeZone } from "./timeline/timelineApi";
+import { viewerTimeZone } from "@/lib/viewerTimeZone";
 import { dispatchUnifiedEvent } from "./useUnifiedEventStream";
 import { resumeQuery } from "./stream/resumeCursor";
 
@@ -41,10 +41,10 @@ test("dispatch parses a cursor-carrying event once, and malformed frames are dia
   dispatchUnifiedEvent('{"_type":"cleanup_unknown","cursor":["events:cleanup","11-0"]}');
   assert.equal(parse.mock.callCount(), 1);
   assert.match(resumeQuery(), /events%3Acleanup/);
-  const warn = t.mock.method(console, "warn", () => {});
+  const report = t.mock.method(console, "error", () => {});
   assert.doesNotThrow(() => dispatchUnifiedEvent("{not-json"));
-  assert.equal(warn.mock.callCount(), 1);
-  assert.equal(warn.mock.calls[0].arguments[0], "[chat] unified event dispatch failed");
+  assert.equal(report.mock.callCount(), 1);
+  assert.equal(report.mock.calls[0].arguments[0], "[chat] live event failed");
 });
 
 test("handler exceptions remain isolated but are diagnosed and advance the cursor", (t) => {
@@ -57,8 +57,8 @@ test("handler exceptions remain isolated but are diagnosed and advance the curso
     if (previous) Object.defineProperty(globalThis, "window", previous);
     else Reflect.deleteProperty(globalThis, "window");
   });
-  const warn = t.mock.method(console, "warn", () => {});
+  const report = t.mock.method(console, "error", () => {});
   dispatchUnifiedEvent('{"_type":"bot_profile_changed","bot_id":"cleanup","cursor":["events:failed","12-0"]}');
-  assert.equal(warn.mock.callCount(), 1);
+  assert.equal(report.mock.callCount(), 1);
   assert.match(resumeQuery(), /events%3Afailed/);
 });

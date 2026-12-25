@@ -458,12 +458,7 @@ class AssistActivity : AppCompatActivity() {
 
     /** Continue as a full call with this bot in the main app. */
     private fun continueAsCall() {
-        startActivity(
-            Intent(this, MainActivity::class.java)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                .putExtra(MainActivity.EXTRA_ACTION, "assist")
-                .putExtra(MainActivity.EXTRA_BOT, bot?.slug),
-        )
+        MainActivity.continueAsCall(this, bot?.slug)
         finish()
     }
 

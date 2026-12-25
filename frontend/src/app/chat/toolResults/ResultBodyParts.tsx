@@ -164,7 +164,7 @@ export function MessageLine({ row, expanded, highlight = false }: { row: Message
         <RecordParty speaker={row.speaker} sourceBot={row.bot} />
         <When at={row.at} />
         {row.hits != null && row.hits > 1 && <span className="text-white/40">{row.hits} hits</span>}
-        {open && (
+        {open && row.speaker !== "dream" && (
           <button type="button" className={`${ACTION} ml-auto`} aria-label="Open message in chat"
             onClick={(event) => { event.stopPropagation(); open(); }}>
             Open <ArrowUpRight className="h-3 w-3" aria-hidden />

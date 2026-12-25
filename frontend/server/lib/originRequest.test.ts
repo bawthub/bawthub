@@ -42,7 +42,7 @@ async function upgrade(origin: string, forwardedHost: string | undefined, truste
   const head = Buffer.from("upgrade head");
   const request = { headers: { origin, host, "x-forwarded-host": forwardedHost },
     socket: { remoteAddress: "192.0.2.12" } } as unknown as IncomingMessage;
-  const handler = createOriginUpgradeHandler(parseOriginPolicy({}), async (peer) => {
+  const handler = createOriginUpgradeHandler(parseOriginPolicy({}, true), async (peer) => {
     assert.equal(peer, "192.0.2.12");
     assert.equal(socket.isPaused(), true, "pause before awaiting settings");
     await Promise.resolve();

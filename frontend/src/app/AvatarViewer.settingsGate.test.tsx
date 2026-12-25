@@ -62,7 +62,7 @@ mock.module("./chat/stream/ChatStreamContext", { namedExports: { useChatStream: 
 type FakePrefs = { get: () => string | undefined; set: (key: string, value: unknown) => void; loading: boolean; loadError?: boolean };
 let prefs: FakePrefs = { get: () => undefined, set: () => {}, loading: false };
 mock.module("@/lib/preferences", { namedExports: { usePreferences: () => prefs } });
-mock.module("@/lib/useBots", { namedExports: { useBots: () => ({ bots: [], isLoading: false }) } });
+mock.module("@/lib/useBots", { namedExports: { useBots: () => ({ bots: [], isLoading: false }), isAgentBot: () => false } });
 mock.module("./chat/useSplitView", { namedExports: { useIsWide: () => true, useSplitView: (sel: (s: object) => unknown) => sel({ pinnedBot: null }) } });
 mock.module("./chat/usePendingQuestionsHydration", { namedExports: { usePendingQuestionsHydration: () => {} } });
 mock.module("./chat/useChatVoiceControls", { namedExports: { useChatVoiceControls: () => ({ effectiveVoiceId: null }) } });

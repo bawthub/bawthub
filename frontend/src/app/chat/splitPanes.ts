@@ -3,6 +3,7 @@
  * pinned) bot plus an ordered list of extra panes, laid out as columns or rows.
  * No React here so it can be unit tested.
  */
+import { DEVICE_PREF_KEYS } from "@/lib/prefKeys";
 
 export type SplitOrientation = "columns" | "rows";
 
@@ -81,6 +82,24 @@ export function resolvePanes(opts: {
   return out.slice(0, Math.max(1, maxPanes));
 }
 
+/** Which pane shows which bot, and the bot the URL named at the time. */
+export interface PaneKeys { byBot: Readonly<Record<string, string>>; bots: string; urlBot: string; made: number }
+export const NO_PANE_KEYS: PaneKeys = { byBot: {}, bots: "", urlBot: "", made: 0 };
+
+/**
+ * TASK-4056: a chat keeps its pane, and so its speech, for as long as it is on
+ * screen, wherever that pane moves. Opening another chat reuses the pane of the
+ * one it replaces, so that switch doesn't rebuild it either.
+ */
+export function assignPaneKeys(prev: PaneKeys, bots: readonly string[], urlBot: string): PaneKeys {
+  if (prev.urlBot === urlBot && prev.bots === bots.join()) return prev;
+  let made = prev.made;
+  const left = bots.includes(prev.urlBot) ? undefined : prev.byBot[prev.urlBot];
+  const byBot: Record<string, string> = {};
+  for (const bot of bots) byBot[bot] = prev.byBot[bot] ?? (bot === urlBot && left ? left : `pane-${++made}`);
+  return { byBot, bots: bots.join(), urlBot, made };
+}
+
 /** Add `slug` as an extra pane, or remove it when it is already one. */
 export function toggleExtraPane(extras: readonly string[], slug: string): string[] {
   return extras.includes(slug) ? extras.filter((s) => s !== slug) : [...extras, slug];
@@ -130,10 +149,10 @@ export function moveDivider(sizes: readonly number[], i: number, pct: number, mi
 }
 
 /** Storage key for a layout's pane sizes (per orientation and pane count). */
-export const sizesKey = (orientation: SplitOrientation, n: number) => `chat-split-sizes:${orientation}:${n}`;
+export const sizesKey = (orientation: SplitOrientation, n: number) => `chat-split-sizes:${orientation}:${n}` as const;
 
-/** Legacy 2-pane ratio key (the left pane's %), still written by WorkspaceSplitLayout. */
-export const LEGACY_RATIO_KEY = "chat-split-ratio";
+/** Legacy 2-pane ratio key (the left pane's %), still used beside dashboard pages. */
+export const LEGACY_RATIO_KEY = DEVICE_PREF_KEYS.chatSplitRatio;
 
 /** Sizes for a 2-column split derived from the legacy left-pane ratio. */
 export function sizesFromLegacyRatio(raw: string | null): number[] | null {

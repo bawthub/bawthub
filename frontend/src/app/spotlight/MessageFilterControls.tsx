@@ -1,7 +1,7 @@
 import { BotSelect } from "@/app/chat/BotSelect";
 import type { BotRecord } from "@/lib/useBots";
 import { isSearchableBot } from "@/lib/botTags";
-import { CONTROL } from "./SearchControls";
+import { CONTROL } from "./SearchField";
 import { setMessageFilter, type ParsedMessageQuery } from "./messageQuery";
 
 interface Props {

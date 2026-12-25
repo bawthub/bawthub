@@ -8,7 +8,6 @@ before(() => { process.env.BAWTHUB_VOICE_BACKEND_URL = "http://voice-backend:80"
 after(() => { delete process.env.BAWTHUB_VOICE_BACKEND_URL; });
 
 const member = { admin: false, user: "alice" };
-const METHODS = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"] as const;
 // Static routes must be classified before an arbitrary one-segment profile ID.
 const UNSAFE_PATHS = [
   "/v1/profiles/bob",
@@ -27,48 +26,34 @@ const UNSAFE_PATHS = [
   "/v1/profiles/%6cookup",
 ];
 
-test("every ambiguous, user, attribute and lookup profile path refuses every member method", async () => {
+test("every ambiguous, user, attribute and lookup profile path refuses a member", async () => {
   const { voiceRoutePolicy } = await import("./voice-proxy");
   for (const path of UNSAFE_PATHS) {
-    for (const method of METHODS) {
-      assert.equal(
-        voiceRoutePolicy(method, path, new URLSearchParams("entity_type=bot&entity_id=alice"), member),
-        null, `${method} ${path}`,
-      );
-    }
+    assert.equal(voiceRoutePolicy(path, new URLSearchParams("entity_type=bot&entity_id=alice"), member), null, path);
   }
 });
 
-test("bot list and explicitly typed details allow reads only and canonicalize type", async () => {
+test("bot list and explicitly typed details canonicalize type", async () => {
   const { voiceRoutePolicy } = await import("./voice-proxy");
   for (const path of ["/v1/profiles", "/v1/profiles/bot/bob", "/v1/profiles/BOT/bob", "/v1/profiles%2Fbot%2Fbob"]) {
-    for (const method of METHODS) {
-      const result = voiceRoutePolicy(method, path, new URLSearchParams("entity_type=BoT&entity_id=bob"), member);
-      if (method === "GET" || method === "HEAD") {
-        assert.ok(result, `${method} ${path}`);
-        assert.equal(result.get("entity_type"), "bot");
-      } else {
-        assert.equal(result, null, `${method} ${path}`);
-      }
-    }
+    const result = voiceRoutePolicy(path, new URLSearchParams("entity_type=BoT&entity_id=bob"), member);
+    assert.equal(result?.get("entity_type"), "bot", path);
   }
-  assert.equal(voiceRoutePolicy("GET", "/v1/profiles/bot/bob", new URLSearchParams("entity_type=user"), member), null);
-  assert.equal(voiceRoutePolicy("GET", "/v1/profiles/bot/bob", new URLSearchParams("entity_type=unknown"), member), null);
-  assert.equal(voiceRoutePolicy("GET", "/v1/profiles/bot/bob", new URLSearchParams("entity_type=bot&entity_type=user"), member), null);
-  assert.equal(voiceRoutePolicy("GET", "/v1/profiles/bot%252Fbob", new URLSearchParams("entity_type=bot"), member), null);
-  assert.equal(voiceRoutePolicy("GET", "/v1/profiles/bot/bob", new URLSearchParams(), member)?.get("entity_type"), "bot");
+  assert.equal(voiceRoutePolicy("/v1/profiles/bot/bob", new URLSearchParams("entity_type=user"), member), null);
+  assert.equal(voiceRoutePolicy("/v1/profiles/bot/bob", new URLSearchParams("entity_type=unknown"), member), null);
+  assert.equal(voiceRoutePolicy("/v1/profiles/bot/bob", new URLSearchParams("entity_type=bot&entity_type=user"), member), null);
+  assert.equal(voiceRoutePolicy("/v1/profiles/bot%252Fbob", new URLSearchParams("entity_type=bot"), member), null);
+  assert.equal(voiceRoutePolicy("/v1/profiles/bot/bob", new URLSearchParams(), member)?.get("entity_type"), "bot");
 });
 
-test("the exact user list still pins self, while privileged policy is unchanged on every route and method", async () => {
+test("the exact user list still pins self, while privileged policy is unchanged on every route", async () => {
   const { voiceRoutePolicy } = await import("./voice-proxy");
   const search = new URLSearchParams("entity_type=user&entity_id=bob");
-  const scoped = voiceRoutePolicy("GET", "/v1/profiles", search, member);
+  const scoped = voiceRoutePolicy("/v1/profiles", search, member);
   assert.equal(scoped?.get("entity_id"), "alice");
   assert.equal(scoped?.get("entity_type"), "user");
   for (const path of ["/v1/profiles", "/v1/profiles/bot/bob", ...UNSAFE_PATHS]) {
-    for (const method of METHODS) {
-      assert.equal(voiceRoutePolicy(method, path, search, { admin: true, user: "operator" }), search);
-    }
+    assert.equal(voiceRoutePolicy(path, search, { admin: true, user: "operator" }), search);
   }
 });
 

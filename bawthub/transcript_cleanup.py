@@ -7,14 +7,11 @@ slow answer keeps the raw words: cleanup must never cost the caller a message.
 
 from __future__ import annotations
 
-import asyncio
 import logging
 from dataclasses import dataclass
 
-import httpx
-
-from bawthub.connections import ServiceTokenError, read_service_token
-from bawthub.constants import LLM_SERVER
+from bawthub.connections import service_headers
+from bawthub.llm_client import FAILURES, request_json
 
 logger = logging.getLogger(__name__)
 
@@ -35,27 +32,17 @@ async def clean_transcript(
     raw = Cleanup(text)
     if len(text) > MAX_CHARS:
         return raw
-    try:
-        token = read_service_token()
-    except ServiceTokenError:
-        token = None
-    if not token:
+    headers = service_headers()
+    if not headers:
         return raw
     body: dict = {"text": text, "recent": recent[-2:]}
     if bot_id:
         body["usage_bot_id"] = bot_id
     try:
-        # A total deadline: httpx's own timeout is per phase.
-        async with asyncio.timeout(TIMEOUT_SEC):
-            async with httpx.AsyncClient(timeout=TIMEOUT_SEC) as client:
-                res = await client.post(
-                    f"{LLM_SERVER}{ROUTE}",
-                    json=body,
-                    headers={"Authorization": f"Bearer {token}"},
-                )
-        res.raise_for_status()
-        data = res.json()
-    except (httpx.HTTPError, ValueError, TimeoutError) as exc:
+        data = await request_json(
+            "POST", ROUTE, deadline=TIMEOUT_SEC, json=body, headers=headers
+        )
+    except FAILURES as exc:
         logger.info("transcript cleanup skipped: %s", type(exc).__name__)
         return raw
     if not isinstance(data, dict):

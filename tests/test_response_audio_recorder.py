@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, cast
@@ -193,7 +195,7 @@ async def test_cap_stops_live_speech_with_explicit_limit(
 ):
     from unittest.mock import AsyncMock
 
-    from bawthub.tts import chat_tts_driver as driver
+    from bawthub.tts import chat_turn
     from bawthub.tts.base_provider import TTSAudioChunk
 
     monkeypatch.setattr(ra, "MAX_SAMPLES", 100)
@@ -227,9 +229,11 @@ async def test_cap_stops_live_speech_with_explicit_limit(
             self.samples += len(pcm)
             return b"encoded"
 
-    session, opus, websocket = Session(), Opus(), AsyncMock()
+    session: Any = Session()
+    opus: Any = Opus()
+    websocket = AsyncMock()
     rec = _recorder(llm, "t-cap")
-    synth = vars(driver)["_TurnSynth"](
+    synth = chat_turn.TurnSynth(
         websocket=websocket,
         send_lock=asyncio.Lock(),
         turn_id="t-cap",
@@ -244,7 +248,7 @@ async def test_cap_stops_live_speech_with_explicit_limit(
     await vars(synth)["_drain_task"]
     await _drain()
     assert session.produced == 2, "synthesis stopped at the limit"
-    assert opus.samples == 100 + driver.SAMPLES_PER_FRAME  # kept prefix + tail flush
+    assert opus.samples == 100 + chat_turn.SAMPLES_PER_FRAME  # kept prefix + tail flush
     events = [json.loads(c.args[0]) for c in websocket.send_text.call_args_list]
     assert events[-1] == {
         "type": "done",
@@ -312,3 +316,14 @@ async def test_retention_bound_holds_during_a_long_outage(spool: Path):
     assert len(failed) == 2
     await ra.retry_retained(llm.send, _no_sleep)  # still down: bound holds
     assert len(list(spool.glob("*.pcm"))) == ra.MAX_RETAINED
+
+
+async def test_audio_orphaned_by_a_crash_is_swept_once_old(spool: Path):
+    llm = FakeLlm()
+    llm.reserved.set()
+    old = time.time() - ra.RETAIN_MAX_AGE_S - 5
+    for name in ("turn-old", "turn-live"):
+        (spool / f"{name}.pcm").write_bytes(b"\0" * 8)
+    os.utime(spool / "turn-old.pcm", (old, old))
+    await ra.retry_retained(llm.send, _no_sleep)
+    assert [p.name for p in spool.iterdir()] == ["turn-live.pcm"]

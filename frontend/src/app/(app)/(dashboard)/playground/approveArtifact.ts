@@ -15,12 +15,20 @@ type Artifact = Pick<PlaygroundArtifact, "id" | "title" | "revision" | "task_id"
 /** `sent`: delivered, but recording it failed; the next tap only records. */
 export type ApprovalStep = "busy" | "sent" | "approved";
 
-const keyOf = (artifact: Artifact) => `${artifact.id}:${revisionOf(artifact)}`;
+/** Names one revision of one artifact. */
+export const keyOf = (artifact: Pick<Artifact, "id" | "revision">) => `${artifact.id}:${revisionOf(artifact)}`;
 
-export const useApprovals = create<{ steps: Record<string, ApprovalStep | undefined> }>(() => ({ steps: {} }));
+export const useApprovals = create<{
+  steps: Record<string, ApprovalStep | undefined>;
+  /** Comments typed but not sent yet (TASK-4112): closing the popup to look at the artifact keeps them. */
+  comments: Record<string, string | undefined>;
+}>(() => ({ steps: {}, comments: {} }));
 
 const setStep = (key: string, step: ApprovalStep | undefined) =>
   useApprovals.setState(({ steps }) => ({ steps: { ...steps, [key]: step } }));
+
+export const setComment = (key: string, comment: string | undefined) =>
+  useApprovals.setState(({ comments }) => ({ comments: { ...comments, [key]: comment } }));
 
 /** This revision's state: what the server recorded, else what this window is doing. */
 export function approvalOf(artifact: Artifact, steps: Record<string, ApprovalStep | undefined>): ApprovalStep | undefined {
@@ -32,14 +40,14 @@ export type ApproveDeps = {
   record: (id: string, revision: number) => Promise<unknown>;
 };
 
-/** Send, then record. Resolves to an error to show, or null (also when there was nothing to do). */
+/** Send (with this revision's comment, if any), then record. Resolves to an error to show, or null (also when there was nothing to do). */
 export async function approveArtifact(artifact: Artifact, { send, record }: ApproveDeps): Promise<string | null> {
   const key = keyOf(artifact);
   const step = approvalOf(artifact, useApprovals.getState().steps);
   if (step === "busy" || step === "approved") return null;
   setStep(key, "busy");
   if (step !== "sent") {
-    const result = await send(approvalMessage(artifact))
+    const result = await send(approvalMessage(artifact, useApprovals.getState().comments[key]))
       .catch((error: unknown) => ({ ok: false as const, message: error instanceof Error ? error.message : "Couldn't send the approval." }));
     if (!result.ok) {
       setStep(key, undefined);
@@ -53,5 +61,7 @@ export async function approveArtifact(artifact: Artifact, { send, record }: Appr
   } catch {
     setStep(key, "sent");
     return "Your approval was sent, but it couldn't be saved here. Tap again to save it; it won't be sent twice.";
+  } finally {
+    setComment(key, undefined); // delivered; cleared last so the open popup never blanks mid-send
   }
 }

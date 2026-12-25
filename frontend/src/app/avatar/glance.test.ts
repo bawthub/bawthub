@@ -1,30 +1,39 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { GlanceController, poseGaze } from "./glance";
+import { GlanceController, poseHead } from "./glance";
 
-test("a nod carries the eyes with it, without amplifying it, then returns to the lens", () => {
-  for (const sign of [-1, 1]) {
-    let head = 0, eyes = 0;
-    for (const pose of [0.26, 0]) for (let i = 0; i < 60; i++) {
-      const next = poseGaze(0, pose, head, 1 / 60, 0.58);
-      assert.ok(pose ? next.eyes >= eyes : next.eyes <= eyes);
-      assert.ok(next.eyes >= 0 && next.eyes < 0.26);
-      assert.equal(poseGaze(0, sign * pose, sign * head, 1 / 60, 0.58).eyes, sign * next.eyes);
-      ({ head, eyes } = next);
-    }
-    assert.ok(eyes < 0.00001);
+const REACH = { down: 0.09, up: 0.19 };
+const settle = (camera: number, stray: number, glance: number, limit = 0.74) => {
+  let head = 0;
+  for (let i = 0; i < 120; i++) head = poseHead(camera, stray, glance, head, 1 / 60, limit, REACH);
+  return head;
+};
+
+test("however far a clip carries the head, the eyes can still reach the camera", () => {
+  for (const camera of [0, 0.3, -0.3]) for (const stray of [-0.7, -0.1, 0.05, 0.1, 0.7]) {
+    const off = settle(camera, stray, 0) - camera;
+    assert.equal(Math.sign(off), Math.sign(stray), "the head still goes with the clip");
+    assert.ok(off < REACH.down && off > -REACH.up, `${stray} leaves the head ${off} off`);
   }
+  // A small movement comes through nearly whole.
+  assert.ok(settle(0, -0.03, 0) < -0.028);
 });
 
-test("when the camera moves the eyes stay near the face axis, including at the head stop", () => {
-  for (const camera of [0.45, -0.52, 1.1]) {
-    let head = 0, eyes = 0;
-    for (let i = 0; i < 60; i++) {
-      ({ head, eyes } = poseGaze(camera, 0, head, 1 / 60, 0.58));
-      assert.ok(Math.abs(head - eyes) < 0.096);
-    }
-    if (Math.abs(camera) < 0.58) assert.ok(Math.abs(eyes - camera) < 0.00001);
-  }
+test("in a look-away the eyes lead, and the head takes what they can't reach", () => {
+  // Within reach: the head turns its share, the eyes the rest.
+  assert.ok(Math.abs(settle(0, 0, 0.1) - 0.04) < 0.001);
+  assert.ok(Math.abs(settle(0, 0, 0.25) - 0.1) < 0.001);
+  // Past reach the head covers the remainder, so the eyes land on the target.
+  const down = settle(0, 0, -0.4);
+  assert.ok(down < -0.16 && -0.4 - down >= -REACH.up);
+  // A head the clip already turned that way gives the glance room to show.
+  assert.ok(Math.abs(settle(0, 0.5, 0.25) - 0.1) < 0.001);
+  assert.ok(Math.abs(settle(0, 0, 0)) < 1e-6, "and it comes back to the camera");
+});
+
+test("the head stops at its limit", () => {
+  assert.ok(Math.abs(settle(1.2, 0, 0) - 0.74) < 1e-6);
+  assert.ok(Math.abs(settle(-1.2, 0, 0) + 0.74) < 1e-6);
 });
 
 function seq(vals: number[]): () => number {

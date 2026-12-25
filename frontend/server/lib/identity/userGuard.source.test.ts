@@ -79,10 +79,12 @@ test("operator allowlist extends the private ranges; invalid entries are a start
   assert.throws(() => subjectSourceAllowList({ BAWTHUB_SUBJECT_SOURCE_ALLOW: "10.0.0.0/33" }), /invalid entries/);
 });
 
-test("anonymous policy is unaffected by the source gate", async () => {
-  const res = await appFrom("203.0.113.9", ["alice"], { NODE_ENV: "production" }).request("/api/chat/sessions", { headers: picked });
-  assert.equal(res.status, 200);
-  assert.deepEqual(await res.json(), { user: null });
+test("anonymous policy refuses a picked subject whatever its source", async () => {
+  for (const peer of ["203.0.113.9", "192.168.1.20"]) {
+    const app = appFrom(peer, ["alice"], { NODE_ENV: "production" });
+    assert.equal((await app.request("/api/chat/sessions", { headers: picked })).status, 401, peer);
+    assert.equal((await app.request("/api/health")).status, 200, peer);
+  }
 });
 
 test("sourceChainAllowed requires every hop", () => {

@@ -39,6 +39,8 @@ interface SearchAllMessage {
   author?: { display_name?: string; entity_type?: string; entity_id?: string } | null;
   /** llm-bawt's computed author class; null = unknown/legacy/foreign. */
   author_class?: "bot" | "user" | "delivery" | null;
+  /** Set on a bot's dream (TASK-4061): the message it came after, which is where the link goes. */
+  dream_after?: string | null;
 }
 
 /** Display name only for rows the backend could attribute. Role is never
@@ -178,7 +180,7 @@ export function createMessagesProvider(context: MessageQueryContext): SearchProv
           subtitle: snip,
           detail: m.content,
           badge: m.bot_id,
-          href: `/chat/${encodeURIComponent(m.bot_id)}?message=${encodeURIComponent(m.id)}`,
+          href: `/chat/${encodeURIComponent(m.bot_id)}?message=${encodeURIComponent(m.dream_after ?? m.id)}`,
           timestamp: m.timestamp,
           score: m.rank,
           // Paste-to-bot ref: the message text inline (the gist) plus the

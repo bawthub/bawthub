@@ -6,7 +6,7 @@
  * "Focus" button that adds it to the bottom of the focus order in one click;
  * a focused task shows "#rank", which opens the focus list (TaskFocusList) to
  * move it or take it out. Finished tasks show nothing. Same rules as the
- * popup's chip (focusChipState) and the same write (useMoveTask), so the
+ * popup's chip (focusChipState) and the same write (useTaskMutation), so the
  * board, popup and lists all update together.
  *
  * Its own pointer, key and click events stay off the row, so pressing it
@@ -16,7 +16,7 @@
 import { useRef, useState, type SyntheticEvent } from "react";
 import { Loader2, Target } from "lucide-react";
 import type { FocusOp } from "@/lib/taskFocus";
-import { useMoveTask } from "../board/useMoveTask";
+import { useTaskMutation } from "@/app/tasks/taskEdits";
 import TaskFocusList from "./TaskFocusList";
 import { focusChipState } from "./taskFocusChip";
 
@@ -44,7 +44,7 @@ export default function TaskFocusQuick({ task, className = "", listZClassName }:
   const [error, setError] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
   const anchorRef = useRef<HTMLButtonElement>(null);
-  const move = useMoveTask((_move, message) => setError(message));
+  const move = useTaskMutation((_edit, message) => setError(message));
   // After a press here, the rank the server gave: search results are a
   // snapshot, not the board's live grid, so they would otherwise go stale.
   const rank = move.isSuccess ? (move.data.focusRank ?? null) : task.focusRank;

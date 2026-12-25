@@ -38,7 +38,7 @@ export function useProviderBalanceEvents(): void {
         if (query.getObserversCount() > 0) void query.fetch().catch(() => undefined);
         else void client.invalidateQueries({ queryKey: query.queryKey, exact: true });
       }
-    });
+    }, undefined, { spread: true });
     return () => {
       window.removeEventListener(BALANCE_UPDATE_EVENT, onBalance);
       window.removeEventListener(PROVIDER_USAGE_EVENT, onUsage);

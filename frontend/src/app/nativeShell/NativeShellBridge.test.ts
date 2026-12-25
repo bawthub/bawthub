@@ -4,7 +4,7 @@ import { setImmediate } from "node:timers/promises";
 import { useVoiceCallControls, type VoiceCallControls } from "../voiceCallControls";
 import { connectNativeShell } from "./NativeShellBridge";
 import { resetShellInfoForTests } from "./nativeShell";
-import { preferredRoute, ROUTE_PREF_KEY, speakerToggleTarget, useCallRoute } from "./callRoute";
+import { preferredRoute, speakerToggleTarget, useCallRoute } from "./callRoute";
 import { reportSpeechPlaying, resetSpeechActivityForTests } from "./speechActivity";
 
 type Call = { method: string; options: unknown };
@@ -18,6 +18,7 @@ function fakeShell(t: TestContext, opts: { pending?: string | null; storage?: Re
   Object.defineProperty(globalThis, "window", {
     configurable: true,
     value: {
+      get localStorage() { return globalThis.localStorage; },
       Capacitor: {
         isNativePlatform: () => true,
         isPluginAvailable: () => true,
@@ -176,6 +177,39 @@ test("the sheet's call button calls the bot it was talking to", async (t) => {
   assert.equal(useVoiceCallControls.getState().requestedBot, "helper");
 });
 
+test("a muted native call goes on muted in the app, and only that call", async (t) => {
+  const shell = fakeShell(t);
+  t.after(() => useVoiceCallControls.setState({ resume: null }));
+  const stop = connectNativeShell();
+  t.after(stop);
+  await setImmediate();
+  shell.emit("action", { action: "assist", bot: "helper", muted: false });
+  assert.equal(useVoiceCallControls.getState().resume, null);
+  // A start already under way, or a running call, isn't this one.
+  shell.emit("action", { action: "assist", bot: "helper", muted: true });
+  assert.equal(useVoiceCallControls.getState().resume, null);
+  useVoiceCallControls.setState({ startRequested: false, controls: controls({ inCall: true }) });
+  shell.emit("action", { action: "assist", bot: "helper", muted: true });
+  assert.equal(useVoiceCallControls.getState().resume, null);
+  useVoiceCallControls.setState({ startRequested: false, controls: null });
+  shell.emit("action", { action: "assist", bot: "helper", muted: true });
+  assert.deepEqual(useVoiceCallControls.getState().resume, { seconds: 0, muted: true, paused: false });
+  assert.equal(useVoiceCallControls.getState().startRequested, true);
+});
+
+test("a tapped notification opens its chat, and only a path in this app", async (t) => {
+  const shell = fakeShell(t);
+  const opened: string[] = [];
+  const stop = connectNativeShell({ navigate: (path) => opened.push(path) });
+  t.after(stop);
+  await setImmediate();
+  for (const url of ["/chat/helper?message=1", "https://example.test/", "//example.test/x", "/\\example.test", "", undefined]) {
+    shell.emit("action", { action: "open", url });
+  }
+  assert.deepEqual(opened, ["/chat/helper?message=1"]);
+  assert.equal(useVoiceCallControls.getState().startRequested, false);
+});
+
 test("music pauses while a reply plays outside a call, not during one", async (t) => {
   const shell = fakeShell(t);
   const stop = connectNativeShell();
@@ -247,7 +281,7 @@ test("the speaker toggle goes to the speaker, and back to the most private devic
 });
 
 test("each new call starts on the route last chosen, once, unless a headset is connected", async (t) => {
-  const shell = fakeShell(t, { storage: { [ROUTE_PREF_KEY]: "earpiece" } });
+  const shell = fakeShell(t, { storage: { "bawthub.shell.callRoute": "earpiece" } });
   const stop = connectNativeShell();
   t.after(stop);
   await setImmediate();

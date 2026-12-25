@@ -145,16 +145,12 @@ def check_local_runtime(
         if name in local_services and service.get("pull_policy") != "never":
             raise InstallInputError(f"{name}: source-built service must not pull")
     ops_env = services["ops-reconciler"].get("environment")
-    # The process executor requires immutable IDs here, even though Compose
-    # starts the reconciler from the app tag verified against that same ID.
+    # The process executor requires an immutable ID here, not a tag.
     if (
         not isinstance(ops_env, dict)
         or ops_env.get("LLM_BAWT_OPS_WORKER_IMAGE") != built_ids["ops-worker"]
-        or ops_env.get("LLM_BAWT_OPS_RECONCILER_IMAGE") != built_ids["app"]
     ):
-        raise InstallInputError(
-            "Ops must use the verified local worker and reconciler image IDs"
-        )
+        raise InstallInputError("Ops must use the verified local worker image ID")
     for name, ref in refs.items():
         try:
             observed = inspect_local_id(ref)

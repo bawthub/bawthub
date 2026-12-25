@@ -11,15 +11,16 @@ const prisma = createTaskConversationTestDb();
 let session: typeof import("./taskDispatchSession");
 let createNonActivatingSession: typeof session.createNonActivatingSession;
 let findReusableTaskSession: typeof session.findReusableTaskSession;
-let findContinuationSession: typeof session.findContinuationSession;
 let resolveTaskDispatchSession: typeof session.resolveTaskDispatchSession;
 let TaskDispatchSessionError: typeof session.TaskDispatchSessionError;
 let upsertTaskAssociation: typeof import("./taskConversationStore").upsertTaskAssociation;
 
 before(async () => {
   mock.module("./prisma", { namedExports: { prisma } });
+  // Link writes publish after commit; that must not reach a live llm-bawt.
+  mock.module("./taskWrites/publish", { namedExports: { publishTaskChanged: async () => {} } });
   session = await import("./taskDispatchSession");
-  ({ createNonActivatingSession, findReusableTaskSession, findContinuationSession, resolveTaskDispatchSession,
+  ({ createNonActivatingSession, findReusableTaskSession, resolveTaskDispatchSession,
     TaskDispatchSessionError } = session);
   ({ upsertTaskAssociation } = await import("./taskConversationStore"));
 });
@@ -303,72 +304,4 @@ test("resolveTaskDispatchSession opens a non-activating session when nothing com
   } finally {
     await deleteFixtureTasks(task.id);
   }
-});
-
-test("continuation targets the bot's most recent task conversation, not the older primary", async () => {
-  const task = await createFixtureTask("continue-latest");
-  const primaryId = randomUUID();
-  const latestId = randomUUID();
-  const otherBotId = randomUUID();
-  try {
-    await upsertTaskAssociation({
-      taskRef: task.id, sessionId: primaryId, botId: "bot-x", userId: "user-x",
-      source: "DISPATCH", makePrimary: true,
-    });
-    await new Promise((resolve) => setTimeout(resolve, 5));
-    await upsertTaskAssociation({
-      taskRef: task.id, sessionId: latestId, botId: "bot-x", userId: "user-x", source: "AGENT",
-    });
-    await new Promise((resolve) => setTimeout(resolve, 5));
-    // Another bot's newer work on the task is never this bot's conversation.
-    await upsertTaskAssociation({
-      taskRef: task.id, sessionId: otherBotId, botId: "bot-y", userId: "user-x", source: "AGENT",
-    });
-
-    assert.equal(await findReusableTaskSession(task.id, "bot-x", "user-x"), primaryId.toLowerCase(),
-      "ordinary dispatch keeps its primary-first rule");
-    assert.equal(await findContinuationSession(task.id, "bot-x", "user-x"), latestId.toLowerCase());
-    let fetched = false;
-    const fetchImpl = (async () => { fetched = true; return jsonResponse({}); }) as typeof fetch;
-    const resolved = await resolveTaskDispatchSession({
-      taskId: task.id, botId: "bot-x", userId: "user-x", llmUrl: "http://llm-bawt",
-      continueConversation: true, fetchImpl,
-    });
-    assert.deepEqual(resolved, { sessionId: latestId.toLowerCase(), reused: true });
-    assert.equal(fetched, false);
-  } finally {
-    await deleteFixtureTasks(task.id);
-  }
-});
-
-test("continuation never mints a fresh session when the bot has no task conversation", async () => {
-  const task = await createFixtureTask("continue-none");
-  try {
-    await upsertTaskAssociation({
-      taskRef: task.id, sessionId: randomUUID(), botId: "bot-y", userId: "user-x", source: "AGENT",
-    });
-    let fetched = false;
-    const fetchImpl = (async () => { fetched = true; return jsonResponse({ session_id: randomUUID() }); }) as typeof fetch;
-    await assert.rejects(
-      resolveTaskDispatchSession({
-        taskId: task.id, botId: "bot-x", userId: "user-x", llmUrl: "http://llm-bawt",
-        continueConversation: true, fetchImpl,
-      }),
-      (error: unknown) => error instanceof TaskDispatchSessionError && error.code === "NO_TASK_CONVERSATION",
-    );
-    assert.equal(fetched, false, "no session is opened to fake a continuation");
-  } finally {
-    await deleteFixtureTasks(task.id);
-  }
-});
-
-test("continuation lookup runs on the client it is given (a caller's locked transaction)", async () => {
-  const seen: unknown[] = [];
-  const client = { agentTaskSession: { findFirst: async (args: unknown) => { seen.push(args); return { sessionId: "tx-session" }; } } };
-  assert.equal(await findContinuationSession("task-z", "bot-z", "user-z", client as never), "tx-session");
-  assert.deepEqual(seen, [{
-    where: { taskId: "task-z", botId: "bot-z", userId: "user-z" },
-    select: { sessionId: true },
-    orderBy: [{ lastUsedAt: "desc" }, { linkedAt: "desc" }],
-  }]);
 });

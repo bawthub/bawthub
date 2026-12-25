@@ -4,8 +4,7 @@ import type { SearchProvider } from "./SearchProvider";
 import { TIME_RANGES } from "./facets";
 import type { SearchSection } from "./useSearchResults";
 import type { SessionStatusFilter } from "./providers/SessionsProvider";
-
-export const CONTROL = "min-h-11 rounded-lg px-3 text-body text-white/75 transition-colors hover:bg-white/[0.07] hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-300";
+import { CONTROL } from "./SearchField";
 
 interface Props {
   providers: SearchProvider[];

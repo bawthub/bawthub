@@ -6,8 +6,9 @@ import { useChatStore } from "../useChatStore";
 import { isSideTurn, rowIsSide, useSideChats, type ChatLane } from "../sideChat/sideChatStore";
 import { fetchTurnLogs } from "../turnLogs";
 import { liveTurns } from "./liveTurns";
+import { startingQueuedMessageIds, useStartingOrdinaryTurns } from "./startingQueuedTurns";
 import { reportStopOutcome, requestTurnStop, type StopProvenance } from "./stopTurn";
-import type { ChatStreamContextValue } from "../stream/ChatStreamContext";
+import type { ActiveStream, ChatStreamContextValue } from "../stream/ChatStreamContext";
 
 export interface UseAbortTurnsArgs {
   selectedBot: string;
@@ -72,6 +73,13 @@ export function useAbortTurns({
       stream.userId !== selectedUser || (stream.sessionId ?? null) !== sessionId,
     ).map((stream) => stream.userMessageId));
     const live = new Map(liveTurns(selectedBot).map((turn) => [turn.turnId, turn]));
+    // An accepted send whose turn hasn't started: only its receipt names the
+    // turn (discovery skips reservations). One waiting behind a running turn
+    // is left alone; its own Cancel ends that.
+    const starting = useStartingOrdinaryTurns.getState().messages;
+    const startingIds = [...startingQueuedMessageIds(starting, selectedBot, { isAgentBot: true, botBusy: live.size > 0 })]
+      .filter((id) => visibleIds.has(id));
+    startingIds.forEach((id) => scopedStreamIds.add(id));
     const belongsHere = (id: string, triggerId?: string): boolean => {
       if (store.turnCompletions[`${selectedBot}:${id}`]) return false;
       if (lane === "side") return isSideTurn(id);
@@ -94,6 +102,10 @@ export function useAbortTurns({
       return sessionId !== null ? !!msgId && visibleIds.has(msgId) : isProjectedLive;
     };
     const turnIds = new Set([...live.keys()].filter((id) => belongsHere(id)));
+    for (const messageId of startingIds) {
+      const turnId = starting[messageId].turnId;
+      if (turnId && belongsHere(turnId, messageId)) turnIds.add(turnId);
+    }
     // Discovery is best effort; a failed read still stops the known, scoped turns.
     const params = new URLSearchParams({ bot_id: selectedBot, limit: "100", active_only: "true" });
     if (selectedUser) params.set("user_id", selectedUser);
@@ -112,4 +124,27 @@ export function useAbortTurns({
   }, [selectedBot, selectedUser, sessionId, lane, chatStream, abortTurn]);
 
   return { abortTurn, handleAbortTurn, handlePopupAbortTurnClick, handleAbortAgent };
+}
+
+const noop = () => {};
+
+/** Stop for a page that has the composer but not the chat (avatar, Relay): an
+ * agent's turn is ended on the server; a plain bot's reply is its stream.
+ * Such a page shows no thread of its own, so Stop means the bot's newest
+ * running reply, in whichever thread that was sent. */
+export function useStopReply({ isAgentBot, chatStream, selectedBot, selectedUser }: Pick<UseAbortTurnsArgs, "selectedBot" | "selectedUser"> & {
+  isAgentBot: boolean;
+  chatStream: Pick<ChatStreamContextValue, "getStreamsForBot" | "cancelStream">;
+}): (provenance?: StopProvenance) => Promise<void> {
+  const newest = chatStream.getStreamsForBot(selectedBot)
+    .filter((stream) => stream.userId === selectedUser && (stream.status === "streaming" || stream.status === "admitting")
+      && !useSideChats.getState().sideMessages[stream.userMessageId])
+    .reduce<ActiveStream | null>((a, b) => (a && a.startedAt >= b.startedAt ? a : b), null);
+  const { handleAbortAgent } = useAbortTurns({
+    selectedBot, selectedUser, sessionId: newest?.sessionId ?? null, chatStream, setComposerActionsOpen: noop,
+  });
+  return useCallback(async (provenance?: StopProvenance) => {
+    if (isAgentBot) await handleAbortAgent(provenance);
+    else chatStream.cancelStream(selectedBot);
+  }, [isAgentBot, handleAbortAgent, chatStream, selectedBot]);
 }

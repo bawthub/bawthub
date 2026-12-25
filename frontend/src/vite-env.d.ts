@@ -10,6 +10,3 @@ interface ImportMetaEnv {
 interface ImportMeta {
   readonly env: ImportMetaEnv;
 }
-
-/** Deploy id baked in at build time (Vite `define`). "dev" for local/HMR. */
-declare const __BUILD_ID__: string;

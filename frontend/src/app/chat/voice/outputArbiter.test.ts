@@ -1,52 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { ARRIVAL_GAP_MS, DRAIN_GRACE_MS, GRANT_TIMEOUT_MS, NULL_TAG, OutputArbiter, type ArbiterDeps } from "./outputArbiter";
-
-function rig({ grant = true, ack = "auto" }: { grant?: boolean | "manual"; ack?: "auto" | "manual" } = {}) {
-  let clock = 0;
-  let nextToken = 1;
-  let buffered = 0;
-  /** Frames written that the sink has not yet reported played out. */
-  let pending = false;
-  const log = {
-    stops: [] as string[],
-    released: [] as (number | null)[],
-    decoded: [] as { socket: string; tag: string; page: number }[],
-    played: [] as number[],
-    flushes: 0,
-  };
-  const acks: string[] = [];
-  const grants: { turnId: string | null; resolve: (t: number | null) => void }[] = [];
-  const deps: ArbiterDeps = {
-    acquire: (turnId) =>
-      grant === "manual"
-        ? new Promise((resolve) => grants.push({ turnId, resolve }))
-        : Promise.resolve(grant ? nextToken++ : null),
-    release: (token) => log.released.push(token),
-    sendStop: (socket, turnId) => log.stops.push(`${socket}:${turnId}`),
-    decode: (socket, tag, page) => {
-      log.decoded.push({ socket, tag, page: page[0] });
-      if (ack === "auto") queueMicrotask(() => arbiter.decoded(tag));
-      else acks.push(tag);
-    },
-    flushOutput: () => { log.flushes++; buffered = 0; pending = false; },
-    play: (frame) => { log.played.push(frame[0]); pending = true; },
-    sinkIdle: () => !pending && buffered <= 0.05,
-    now: () => clock,
-  };
-  const arbiter = new OutputArbiter(deps);
-  const page = (n: number) => new Uint8Array([n]);
-  /** Every tag the decoder saw for a page byte. */
-  const tagOf = (n: number) => log.decoded.find((d) => d.page === n)?.tag;
-  return {
-    arbiter, log, grants, acks, page, tagOf,
-    advance: (ms: number) => { clock += ms; },
-    setBuffered: (s: number) => { buffered = s; },
-    /** The sink's own signal that everything written has played out. */
-    sinkDrained: () => { pending = false; },
-    settle: () => new Promise((r) => setTimeout(r, 0)),
-  };
-}
+import { ARRIVAL_GAP_MS, DRAIN_GRACE_MS, GRANT_TIMEOUT_MS, NULL_TAG } from "./outputArbiter";
+import { rig } from "./outputArbiterRig";
 
 test("a second bot's reply waits for the first, then plays", async () => {
   const r = rig();
@@ -182,19 +137,34 @@ test("read-aloud clears the queue and keeps auto replies out until it ends", asy
   const r = rig();
   r.arbiter.turnStart("A", "al", "t1");
   await r.settle();
-  assert.equal(await r.arbiter.manualStart(), true);
+  const read = await r.arbiter.manualStart(() => {});
+  assert.ok(read);
   assert.deepEqual(r.log.stops, ["A:t1"]);
   r.arbiter.turnStart("B", "byte", "t2");
   assert.equal(r.arbiter.getState().skipped[0].reason, "read_aloud");
-  r.arbiter.manualEnd();
+  read.end();
   r.arbiter.turnStart("B", "byte", "t3");
   await r.settle();
   assert.equal(r.arbiter.getState().speaking?.turnId, "t3");
 });
 
+test("a second pane's read stops the first, whose late end leaves the second alone", async () => {
+  const r = rig();
+  let lost = 0;
+  const first = await r.arbiter.manualStart(() => { lost++; });
+  const second = await r.arbiter.manualStart(() => {});
+  assert.equal(lost, 1);
+  assert.deepEqual(r.log.released, [1]);
+  first!.end();
+  assert.equal(r.arbiter.getState().manual, true);
+  second!.end();
+  assert.equal(r.arbiter.getState().manual, false);
+  assert.deepEqual(r.log.released, [1, 2]);
+});
+
 test("read-aloud refused by the phone stays silent", async () => {
   const r = rig({ grant: false });
-  assert.equal(await r.arbiter.manualStart(), false);
+  assert.equal(await r.arbiter.manualStart(() => {}), null);
   assert.equal(r.arbiter.getState().manual, false);
 });
 
@@ -538,4 +508,37 @@ test("TASK-3788: a quiet reply that ends, or is replaced by its bot's next turn,
   assert.equal(r.arbiter.phaseOf("A", "t1"), "untracked");
   assert.equal(r.arbiter.getState().speaking?.turnId, "t2");
   assert.ok(r.tagOf(2)?.startsWith("A|t2#"));
+});
+
+test("F073: a pane going quiet or closing never pauses the output another bot is using or waiting for", async () => {
+  const r = rig({ grant: "manual" });
+  r.arbiter.turnStart("A", "al", "t1");
+  r.arbiter.turnStart("B", "byte", "t2");
+  r.arbiter.audio("B", "t2", r.page(1));
+  r.arbiter.socketGone("A"); // al's pane closed: byte is next, its grant still pending
+  r.arbiter.rest();
+  assert.equal(r.log.rests, 0);
+  r.grants.at(-1)!.resolve(1);
+  await r.settle();
+  r.arbiter.rest();
+  assert.equal(r.log.rests, 0, "byte is speaking");
+  r.arbiter.socketGone("B");
+  r.arbiter.rest();
+  assert.equal(r.log.rests, 1);
+});
+
+test("a turn put back before its first sound plays once, after the answer", async () => {
+  const r = rig();
+  r.arbiter.turnStart("A", "snark", "report");
+  await r.settle();
+  r.arbiter.turnPending("A", "snark", "report");
+  assert.deepEqual([r.arbiter.getState().speaking, ...r.arbiter.getState().queued.map((t) => t.turnId)], [null, "report"]);
+  for (const [turn, n] of [["answer", 1], ["report", 2]] as const) {
+    r.arbiter.turnStart("A", "snark", turn);
+    r.arbiter.audio("A", turn, r.page(n));
+    r.arbiter.done("A", turn);
+    await r.settle();
+    assert.notEqual(r.tagOf(n), "null");
+  }
+  assert.deepEqual(r.log.stops, []);
 });

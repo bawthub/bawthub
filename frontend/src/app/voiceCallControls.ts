@@ -2,6 +2,9 @@ import { create } from "zustand";
 import { callStartNote } from "./callAudioDiagnostics";
 import type { CallAttachmentReport } from "./callAttachments";
 import type { ConversationPhase } from "./useVoiceCallEngine";
+import { readDevicePreference, writeDevicePreference } from "@/app/devicePreference";
+import { DEVICE_PREF_KEYS, type DevicePrefKey } from "@/lib/prefKeys";
+import { DEFAULT_SEND_KEYWORD, usableKeyword } from "./spokenKeyword";
 
 /**
  * TASK-2428: the call controls the chat composer and docked call bar use.
@@ -52,47 +55,26 @@ export interface PendingSubmit {
   seconds: number;
   /** Epoch ms when the server will send it. */
   deadline: number;
+  /** TASK-4094: no countdown; it waits until the caller says this, or Send now. */
+  keyword?: string;
 }
 
-export const REVIEW_SECONDS_KEY = "bawthub.voice.reviewSeconds";
 export const REVIEW_SECONDS_CHOICES = [0, 1, 2, 3, 5, 8] as const;
 export const DEFAULT_REVIEW_SECONDS = 3;
 
 /** TASK-2863: seconds of caller silence before the bot checks in; 0 = off. */
-export const QUIET_CHECK_KEY = "bawthub.voice.quietCheckSeconds";
 export const QUIET_CHECK_CHOICES = [0, 30, 60, 120] as const;
 export const DEFAULT_QUIET_CHECK_SECONDS = 0;
-function loadQuietCheckSeconds(): number {
-  try {
-    const raw = globalThis.localStorage?.getItem(QUIET_CHECK_KEY);
-    const n = raw == null ? NaN : Number(raw);
-    return Number.isFinite(n) && n >= 0 && n <= 600 ? n : DEFAULT_QUIET_CHECK_SECONDS;
-  } catch {
-    return DEFAULT_QUIET_CHECK_SECONDS;
-  }
+/** A number saved in this browser, or `fallback` when it is missing or out of range. */
+function savedNumber(key: DevicePrefKey, min: number, max: number, fallback: number): number {
+  const raw = readDevicePreference(key);
+  const n = raw == null ? NaN : Number(raw);
+  return n >= min && n <= max ? n : fallback;
 }
 
-function loadReviewSeconds(): number {
-  try {
-    const raw = globalThis.localStorage?.getItem(REVIEW_SECONDS_KEY);
-    const n = raw == null ? NaN : Number(raw);
-    return Number.isFinite(n) && n >= 0 && n <= 15 ? n : DEFAULT_REVIEW_SECONDS;
-  } catch {
-    return DEFAULT_REVIEW_SECONDS;
-  }
-}
 
 /** TASK-2957: keep only the caller's own voice in a call's transcript. */
-export const VOICE_FILTER_KEY = "bawthub.voice.onlyMyVoice";
-function loadVoiceFilter(): boolean {
-  try {
-    return globalThis.localStorage?.getItem(VOICE_FILTER_KEY) !== "off";
-  } catch {
-    return true;
-  }
-}
 
-export const SPEECH_RATE_KEY = "bawthub.voice.speechRate";
 /** TASK-2788: reply speed multipliers; 1 is the voice's normal pace. */
 export const SPEECH_RATE_CHOICES = [0.8, 0.9, 1, 1.15, 1.3] as const;
 /** TTS providers whose voices honour the speech rate (others ignore it). */
@@ -107,16 +89,6 @@ export function loadCallVolume(): number {
     const raw = globalThis.localStorage?.getItem(CALL_VOLUME_KEY);
     const n = raw == null ? NaN : Number(raw);
     return Number.isFinite(n) && n >= 0 && n <= 1 ? n : 1;
-  } catch {
-    return 1;
-  }
-}
-
-function loadSpeechRate(): number {
-  try {
-    const raw = globalThis.localStorage?.getItem(SPEECH_RATE_KEY);
-    const n = raw == null ? NaN : Number(raw);
-    return Number.isFinite(n) && n >= 0.5 && n <= 2 ? n : 1;
   } catch {
     return 1;
   }
@@ -137,6 +109,28 @@ type CallStarter = (botId: string | null) => boolean;
 let callStarter: CallStarter | null = null;
 export function setCallStarter(starter: CallStarter | null): void {
   callStarter = starter;
+}
+
+/** The private conversation on screen for each bot. */
+const privateOnScreen = new Map<string, string>();
+
+/** A pane shows `bot`'s private conversation: a call started now speaks in it. Returns its leave. */
+export function showPrivateThread(bot: string, threadId: string): () => void {
+  privateOnScreen.set(bot, threadId);
+  return () => { if (privateOnScreen.get(bot) === threadId) privateOnScreen.delete(bot); };
+}
+
+/**
+ * A private conversation ended: hang up the call in it, so what is said next
+ * isn't saved to the ordinary chat. True when there was one. `callThread`
+ * stays set, so the closing call can't fall back to the ordinary chat either.
+ */
+export function endCallInThread(threadId: string): boolean {
+  const s = useVoiceCallControls.getState();
+  if (s.callThread !== threadId || !(s.startRequested || s.controls?.callBot || s.controls?.isStarting)) return false;
+  if (s.remoteControls || s.localControls?.inCall) s.controls?.toggleCall();
+  else s.clearStartRequest();
+  return true;
 }
 
 interface VoiceCallControlsState {
@@ -160,6 +154,9 @@ interface VoiceCallControlsState {
   startRequested: boolean;
   /** Bot of the pane that asked for the call; the call binds to it, not the primary pane. */
   requestedBot: string | null;
+  /** The private conversation the call (or the last one) speaks in; null is the
+   *  bot's ordinary chat. The windows of one computer share it. */
+  callThread: string | null;
   /** What the caller is saying right now (interim STT); "" between turns. */
   liveUserText: string;
   /** TASK-3527: the heard words alone, and the recognizer's revisable guess
@@ -181,6 +178,9 @@ interface VoiceCallControlsState {
    *  phase leaves "speaking" once it has sent the audio, before it is heard. */
   botHeard: boolean;
   setBotHeard: (botHeard: boolean) => void;
+  /** TASK-4101: this window is playing the bot's voice right now. Unlike
+   *  botHeard it goes false in a pause mid-reply, while the bot works. */
+  botSpeaking: boolean;
   appendBotSpeech: (delta: string) => void;
   clearBotSpeech: () => void;
   pendingSubmit: PendingSubmit | null;
@@ -191,6 +191,12 @@ interface VoiceCallControlsState {
   /** Seconds a finished utterance waits for review; 0 sends at once. Saved per browser. */
   reviewSeconds: number;
   setReviewSeconds: (s: number) => void;
+  /** TASK-4094: a pause never sends; saying `sendKeyword` at the end does. Saved per browser. */
+  sendOnKeyword: boolean;
+  setSendOnKeyword: (on: boolean) => void;
+  /** Also finishes an edit to a queued message, whether or not calls wait for it. */
+  sendKeyword: string;
+  setSendKeyword: (keyword: string) => void;
   /** TASK-3383: this call is the phone app's hands-free mode (media audio, phone mic, half-duplex). */
   handsFree: boolean;
   setHandsFree: (on: boolean) => void;
@@ -247,6 +253,7 @@ export const useVoiceCallControls = create<VoiceCallControlsState>((set, get) =>
   callSession: null,
   startRequested: false,
   requestedBot: null,
+  callThread: null,
   liveUserText: "",
   heardUserText: "",
   liveUserPartial: "",
@@ -255,7 +262,11 @@ export const useVoiceCallControls = create<VoiceCallControlsState>((set, get) =>
   requestStart: (botId = null, source = "unknown") => {
     if (get().startRequested) return;
     callStartNote(source, { bot: botId });
-    if (source !== START_FROM_CALL_WINDOW && callStarter?.(botId)) return;
+    if (source !== START_FROM_CALL_WINDOW) {
+      // A call already on keeps its conversation; only a new one picks it here.
+      if (!get().controls?.callBot) set({ callThread: (botId && privateOnScreen.get(botId)) || null });
+      if (callStarter?.(botId)) return;
+    }
     set({ startRequested: true, requestedBot: botId });
   },
   clearStartRequest: () => set({ startRequested: false }),
@@ -273,6 +284,7 @@ export const useVoiceCallControls = create<VoiceCallControlsState>((set, get) =>
   botReply: "",
   botHeard: false,
   setBotHeard: (botHeard) => set({ botHeard }),
+  botSpeaking: false,
   appendBotSpeech: (delta) => set((s) => ({ botSentence: nextSpokenSentence(s.botSentence, delta), botReply: joinTranscript(s.botReply, delta) })),
   clearBotSpeech: () => set({ botSentence: "", botReply: "", botHeard: false }),
   pendingSubmit: null,
@@ -281,26 +293,37 @@ export const useVoiceCallControls = create<VoiceCallControlsState>((set, get) =>
   setDroppedUtterance: (droppedUtterance) => set({ droppedUtterance }),
   handsFree: false,
   setHandsFree: (handsFree) => set({ handsFree }),
-  voiceFilter: loadVoiceFilter(),
+  voiceFilter: readDevicePreference(DEVICE_PREF_KEYS.callOnlyMyVoice) !== "off",
   setVoiceFilter: (voiceFilter) => {
-    try { globalThis.localStorage?.setItem(VOICE_FILTER_KEY, voiceFilter ? "on" : "off"); } catch { /* private mode */ }
+    writeDevicePreference(DEVICE_PREF_KEYS.callOnlyMyVoice, voiceFilter ? "on" : "off");
     set({ voiceFilter });
   },
   headsetMic: false,
   setHeadsetMic: (headsetMic) => set({ headsetMic }),
-  quietCheckSeconds: loadQuietCheckSeconds(),
+  quietCheckSeconds: savedNumber(DEVICE_PREF_KEYS.callQuietCheck, 0, 600, DEFAULT_QUIET_CHECK_SECONDS),
   setQuietCheckSeconds: (quietCheckSeconds) => {
-    try { globalThis.localStorage?.setItem(QUIET_CHECK_KEY, String(quietCheckSeconds)); } catch { /* private mode */ }
+    writeDevicePreference(DEVICE_PREF_KEYS.callQuietCheck, String(quietCheckSeconds));
     set({ quietCheckSeconds });
   },
-  reviewSeconds: loadReviewSeconds(),
+  reviewSeconds: savedNumber(DEVICE_PREF_KEYS.callReviewSeconds, 0, 15, DEFAULT_REVIEW_SECONDS),
   setReviewSeconds: (reviewSeconds) => {
-    try { globalThis.localStorage?.setItem(REVIEW_SECONDS_KEY, String(reviewSeconds)); } catch { /* private mode */ }
+    writeDevicePreference(DEVICE_PREF_KEYS.callReviewSeconds, String(reviewSeconds));
     set({ reviewSeconds });
   },
-  speechRate: loadSpeechRate(),
+  sendOnKeyword: readDevicePreference(DEVICE_PREF_KEYS.callSendOnKeyword) === "on",
+  setSendOnKeyword: (sendOnKeyword) => {
+    writeDevicePreference(DEVICE_PREF_KEYS.callSendOnKeyword, sendOnKeyword ? "on" : "off");
+    set({ sendOnKeyword });
+  },
+  sendKeyword: usableKeyword(readDevicePreference(DEVICE_PREF_KEYS.callSendKeyword)) ?? DEFAULT_SEND_KEYWORD,
+  setSendKeyword: (keyword) => {
+    const sendKeyword = usableKeyword(keyword) ?? DEFAULT_SEND_KEYWORD;
+    writeDevicePreference(DEVICE_PREF_KEYS.callSendKeyword, sendKeyword);
+    set({ sendKeyword });
+  },
+  speechRate: savedNumber(DEVICE_PREF_KEYS.callSpeechRate, 0.5, 2, 1),
   setSpeechRate: (speechRate) => {
-    try { globalThis.localStorage?.setItem(SPEECH_RATE_KEY, String(speechRate)); } catch { /* private mode */ }
+    writeDevicePreference(DEVICE_PREF_KEYS.callSpeechRate, String(speechRate));
     set({ speechRate });
   },
   volume: loadCallVolume(),
@@ -323,6 +346,15 @@ export const useVoiceCallControls = create<VoiceCallControlsState>((set, get) =>
     });
   },
 }));
+
+/** The bot of a live call, or null when there is none. */
+export function useLiveCallBot(): string | null {
+  return useVoiceCallControls(({ controls, startRequested, requestedBot }) => {
+    const requested = startRequested ? requestedBot : null;
+    const live = !!controls && (controls.inCall || controls.isStarting || !!requested);
+    return live ? controls.callBot ?? requested : null;
+  });
+}
 
 /**
  * Start a call the composer requested, once the engine can take it.
@@ -365,15 +397,27 @@ export function consumeStartRequest(
 export function routeTypedTextToCall(
   botId: string,
   text: string,
-  { sessionId = null, restore }: { sessionId?: string | null; restore?: (text: string) => void } = {},
+  { sessionId = null, restore, admitted, assetIds = [] }: {
+    sessionId?: string | null; restore?: (text: string) => void; admitted?: () => void;
+    /** Already-uploaded attachments that go with the text. */
+    assetIds?: string[];
+  } = {},
 ): boolean {
-  const c = useVoiceCallControls.getState().controls;
-  // The call speaks in the bot's live thread; an archived thread selected in
-  // this pane sends normally so its context is kept.
-  if (sessionId) return false;
+  const { controls: c, callThread } = useVoiceCallControls.getState();
+  // The call speaks in the bot's live thread, or in one private conversation;
+  // text typed in any other thread sends normally so its context is kept.
+  if ((sessionId || null) !== callThread) return false;
   if (!c || !c.inCall || !c.callBot || c.callBot !== botId) return false;
-  if (!c.sendText(text, { attachments: false })) return false;
-  pendingTypedText = { botId, text, restore };
+  if (assetIds.length && (!text.trim() || !c.callSession || !c.sendAttachment)) return false;
+  const report = (status: "ready" | "removed") => {
+    for (const id of assetIds) c.sendAttachment?.({ key: `sent-again:${id}`, status, ...(status === "ready" ? { attachment_id: id } : {}) });
+  };
+  report("ready");
+  if (!c.sendText(text, { attachments: assetIds.length > 0 })) {
+    report("removed");
+    return false;
+  }
+  pendingTypedText = { botId, text, restore: (t) => { report("removed"); restore?.(t); }, admitted };
   return true;
 }
 

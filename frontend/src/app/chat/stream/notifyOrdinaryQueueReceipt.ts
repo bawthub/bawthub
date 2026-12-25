@@ -24,7 +24,7 @@ export function notifyOrdinaryQueueReceipt(botId: string, receipt: OrdinaryQueue
   const status = receipt.status?.toUpperCase();
   // A lifecycle seen first already set the starting marker (returned above).
   applyStartingLifecycle(status ?? "QUEUED", receipt.user_message_id, botId, deliveryId,
-    lifecycle ? undefined : parseWaitReason(receipt.wait_reason) ?? undefined);
+    lifecycle ? undefined : parseWaitReason(receipt.wait_reason) ?? undefined, { turnId: receipt.turn_id });
   if (status && status !== "QUEUED") {
     useOrdinaryQueuedDeliveries.getState().retire(receipt.user_message_id, deliveryId);
   }

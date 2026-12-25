@@ -102,6 +102,10 @@ def test_tenant_voice_compose_modes(
     assert ("pocket-tts" in services) is (mode == "pocket")
     assert ("voice-backend" in services) is (mode == "pocket")
     assert ("cpu-stt" in services) is (mode == "pocket" and cpu_stt)
+    # TASK-4107: speech gets more CPU weight than everything else on the host.
+    weighted = {name for name, service in services.items() if service.get("cpu_shares")}
+    assert weighted == {"pocket-tts", "voice-backend", "cpu-stt"} & set(services)
+    assert all(services[name]["cpu_shares"] == 4096 for name in weighted)
     assert services["app"]["image"] == f"ghcr.io/bawthub/app@sha256:{DIGEST}"
     assert services["frontend"]["image"] == (
         f"ghcr.io/bawthub/tenant-frontend@sha256:{DIGEST}"
@@ -218,7 +222,11 @@ def test_tenant_voice_compose_modes(
         (name, volume["target"], volume.get("read_only")) for name, volume in binds
     ) == sorted(expected_binds)
     assert "ports" not in services["ops-reconciler"]
-    assert app_env["BAWTHUB_SERVICE_TOKEN_EXPORT_GID"] == "1000"
+    # Only the bundled voice backend reads the token by group; house previews
+    # no longer get it (TASK-4024).
+    assert app_env.get("BAWTHUB_SERVICE_TOKEN_EXPORT_GID") == (
+        "1000" if mode == "pocket" else None
+    )
     if mode == "pocket":
         assert services["pocket-tts"]["image"].endswith(DIGEST)
         assert services["voice-backend"]["image"].endswith(DIGEST)

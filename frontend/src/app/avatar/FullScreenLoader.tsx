@@ -1,5 +1,7 @@
 "use client";
 
+import { useDesktopFrame } from "./desktopMode";
+
 export default function FullScreenLoader({
   modelLoaded,
   error = null,
@@ -14,6 +16,7 @@ export default function FullScreenLoader({
   otherModels?: { name: string; path: string }[];
   onPickModel?: (path: string) => void;
 }) {
+  useDesktopFrame(Boolean(error));
   // A model can finish loading into a view that has already stopped drawing.
   if (modelLoaded && !error) return null;
   return (

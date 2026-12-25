@@ -53,7 +53,7 @@ export default function RecallFindingCard({ finding, expanded, speaker }: {
             className="shrink-0 rounded p-1 text-white/50 hover:bg-white/10 hover:text-white/90"
           />
         </span>
-        {open && (
+        {open && speaker !== "dream" && (
           <button type="button" className={ACTION} onClick={(event) => { event.stopPropagation(); open(); }}
             aria-label={task ? `Open ${task}` : "Open source message in chat"}>
             Open <ArrowUpRight className="h-3 w-3" aria-hidden />

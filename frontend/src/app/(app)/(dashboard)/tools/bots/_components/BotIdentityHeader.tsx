@@ -9,7 +9,11 @@ import type { BotEditorForm } from "../_lib/types";
 
 const NEUTRAL_CHIP = "border-white/15 bg-white/[0.06] text-white/80";
 
-/** Tags remain bot settings. Grant tags are managed on the Tags page. */
+/**
+ * Tags remain bot settings. Grant tags are managed on the Tags page. Renders
+ * items for the bot header's wrapping row: the chips, then a full-width line
+ * for the picker and any problem.
+ */
 export function BotEditorTags({ form, setForm }: {
   form: BotEditorForm;
   setForm: Dispatch<SetStateAction<BotEditorForm | null>>;
@@ -26,10 +30,8 @@ export function BotEditorTags({ form, setForm }: {
     setForm((prev) => (prev && prev.tags ? { ...prev, tags: withTag(prev.tags, tagSlug, on) } : prev));
 
   return (
-    <section aria-label="Bot tags" className="space-y-3 rounded-2xl border border-white/10 bg-white/[0.03] p-3 @xl:p-4">
-      <div className="space-y-2">
-        <div className="flex flex-wrap items-center gap-1.5">
-          <span className="mr-1 text-caption uppercase tracking-[0.14em] text-white/35">Tags</span>
+    <>
+      <div role="group" aria-label="Bot tags" className="order-last flex min-w-0 basis-full flex-wrap items-center gap-1.5 @[900px]:order-none @[900px]:flex-1 @[900px]:basis-0">
           {chips.map((chip) => <TagChipView key={chip.slug} chip={chip} editable={editable} onRemove={() => setTag(chip.slug, false)} />)}
           {editable && chips.length === 0 && <span className="text-caption text-white/35">No tags</span>}
           {editable && (
@@ -38,13 +40,15 @@ export function BotEditorTags({ form, setForm }: {
               onClick={() => setTagPickerOpen((open) => !open)}
               aria-expanded={tagPickerOpen}
               aria-controls={`${ids}-tags`}
-              className={`inline-flex min-h-7 items-center gap-1 rounded-full border border-dashed px-2.5 py-0.5 text-caption font-medium transition-colors ${tagPickerOpen ? "border-cyan-300/50 bg-cyan-400/10 text-cyan-100" : "border-white/25 text-white/65 hover:border-white/40 hover:text-white/90"}`}
+              className={`touch-hit inline-flex min-h-7 items-center gap-1 rounded-full border border-dashed px-2.5 py-0.5 text-caption font-medium transition-colors ${tagPickerOpen ? "border-cyan-300/50 bg-cyan-400/10 text-cyan-100" : "border-white/25 text-white/65 hover:border-white/40 hover:text-white/90"}`}
             >
               <Plus className="h-3.5 w-3.5" aria-hidden /> Add tag
             </button>
           )}
         </div>
 
+      {(tags === null || catalog.error || catalog.isPending || (tagPickerOpen && editable)) && (
+        <div className="order-last min-w-0 basis-full space-y-2">
         {tags === null && (
           <p role="status" className="rounded-md border border-amber-300/25 bg-amber-400/10 px-2 py-1.5 text-caption text-amber-100">
             This bot&apos;s tags couldn&apos;t be read. Reload the profile before changing them; saving leaves them untouched.
@@ -103,8 +107,9 @@ export function BotEditorTags({ form, setForm }: {
             </div>
           </div>
         )}
-      </div>
-    </section>
+        </div>
+      )}
+    </>
   );
 }
 
@@ -137,7 +142,7 @@ function TagChipView({ chip, editable, onRemove }: { chip: TagChip; editable: bo
           type="button"
           onClick={onRemove}
           aria-label={`Remove tag ${chip.name}`}
-          className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full opacity-70 hover:bg-white/15 hover:opacity-100"
+          className="touch-hit inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full opacity-70 hover:bg-white/15 hover:opacity-100"
         >
           <X className="h-3 w-3" aria-hidden />
         </button>

@@ -97,8 +97,7 @@ export function assistReducer(state: AssistState, event: AssistEvent): AssistSta
 
 /**
  * The call-sound snapshot for a step, so the sheet sounds like a call turn:
- * "sent" when the question goes, soft ticks while the bot thinks, a closing
- * tone when it's done. Errors play "failed" directly.
+ * the working tone while the bot thinks, then how it ended.
  */
 export function assistSnapshot(phase: AssistPhase): CallSnapshot {
   switch (phase) {
@@ -108,10 +107,10 @@ export function assistSnapshot(phase: AssistPhase): CallSnapshot {
     case "thinking":
       return { inCall: true, isStarting: false, phase: "waiting_llm" };
     case "speaking":
-      return { inCall: true, isStarting: false, phase: "speaking_tts" };
+      return { inCall: true, isStarting: false, phase: "speaking_tts", botSpeaking: true };
     case "done":
     case "error":
-      return { inCall: false, isStarting: false, phase: null };
+      return { inCall: false, isStarting: false, phase: null, failed: phase === "error" };
   }
 }
 

@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { gunzipSync } from "node:zlib";
 import { test } from "node:test";
 import { Hono } from "hono";
 import type { AppEnv } from "../lib/env";
@@ -30,19 +29,15 @@ function routes(entityId: string, user: string | null = entityId === "_anonymous
   return { app, requestedUsers };
 }
 
-test("a foreign query hint is refused; the request user is composed, with actual gzip and Vary", async () => {
+test("a foreign query hint is refused; the request user is composed", async () => {
   const { app, requestedUsers } = routes("operator");
   assert.equal((await app.request("/api/chat/timeline?bot_id=snark&userId=foreign")).status, 403);
   assert.equal((await app.request("/api/chat/timeline/detail?bot_id=snark&session_id=s&date=2026-10-06&userId=foreign")).status, 403);
   assert.deepEqual(requestedUsers, []);
-  const response = await app.request("/api/chat/timeline?bot_id=snark&userId=operator", {
-    headers: { "Accept-Encoding": "gzip" },
-  });
+  const response = await app.request("/api/chat/timeline?bot_id=snark&userId=operator");
   assert.equal(response.status, 200);
-  assert.equal(response.headers.get("Content-Encoding"), "gzip");
-  assert.equal(response.headers.get("Vary"), "Accept-Encoding");
   assert.deepEqual(requestedUsers, ["operator"]);
-  assert.equal(JSON.parse(gunzipSync(Buffer.from(await response.arrayBuffer())).toString()).user_id, "operator");
+  assert.equal(((await response.json()) as TimelineComposition).user_id, "operator");
 });
 
 test("clock/bound validation and forwarding preserve scope and return usable input errors", async () => {

@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
+import { DEVICE_STORE_KEYS } from "@/lib/prefKeys";
 
 export type StudioMode = "image" | "video";
 
@@ -61,7 +62,7 @@ export const useStudioPreferences = create<StudioPreferenceStore>()(
       })),
     }),
     {
-      name: "bawthub-studio-preferences",
+      name: DEVICE_STORE_KEYS.studio,
       partialize: (state) => ({ byScope: state.byScope, lastModeByUser: state.lastModeByUser }),
       version: 1,
     },

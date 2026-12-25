@@ -439,7 +439,7 @@ export function SendMessageBody({ call, expanded = false, fallback }: NativeProp
   const reply = nativeReply(call.result);
   const args = asRecord(call.arguments);
   const pin = asRecord(reply?.pin);
-  const target = str(pin?.name) ?? str(args?.to) ?? "the agent";
+  const target = str(pin?.name) || str(args?.to) || "the agent";
   const summary = str(args?.summary);
   if (!reply || reply.success !== true) return <>{fallback}</>;
   const queued = /queued/i.test(str(reply.message) ?? "");

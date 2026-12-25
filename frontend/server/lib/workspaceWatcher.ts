@@ -21,7 +21,8 @@ export type WatcherDeps = {
   /** The directories to watch for one tree; empty when it cannot be read. */
   watchDirs(tree: string): Promise<string[]>;
   /** `onChange` receives the changed entry's name when the platform reports it. */
-  watch(dir: string, onChange: (name: string | null) => void): Closer | null;
+  /** onLost: the directory itself was deleted, moved or can't be watched any more. */
+  watch(dir: string, onChange: (name: string | null) => void, onLost: () => void): Closer | null;
   /**
    * The directories to start watching for an entry that just appeared in a
    * watched directory: the entry and its subdirectories when it is a directory
@@ -164,8 +165,21 @@ export class WorkspaceWatcher {
 
   private add(dir: string, tree: string): void {
     if (this.watchers.has(dir)) return;
-    const closer = this.deps.watch(dir, (name) => this.changed(tree, dir, name));
+    const closer = this.deps.watch(dir, (name) => this.changed(tree, dir, name), () => this.lost(dir, tree));
     if (closer) this.watchers.set(dir, { closer, tree });
+  }
+
+  /** [dir] was deleted or moved: its watch, and any below it, follows the old
+   * directory. Drop them, and arm the path again if something is there. */
+  private lost(dir: string, tree: string): void {
+    for (const [watched, watcher] of this.watchers) {
+      if (watched !== dir && !watched.startsWith(dir + path.sep)) continue;
+      watcher.closer.close();
+      this.watchers.delete(watched);
+    }
+    // Git metadata and a tree's own root are only listed by a full relist.
+    if (dir === tree || isGitMetadata(dir)) this.rearmNext = true;
+    this.changed(tree, path.dirname(dir), path.basename(dir));
   }
 
   private async armNewEntries(): Promise<void> {
@@ -219,10 +233,15 @@ const isGitMetadata = (dir: string) => dir.split(path.sep).includes(".git");
 const isCheckoutRegistry = (dir: string) => dir.endsWith(path.join(".git", "worktrees"));
 
 /** Non-recursive inotify watch; null when the directory cannot be watched. */
-export function watchDirectory(dir: string, onChange: (name: string | null) => void): Closer | null {
+export function watchDirectory(dir: string, onChange: (name: string | null) => void, onLost: () => void): Closer | null {
   try {
-    const watcher = fs.watch(dir, { persistent: false }, (_event, name) => onChange(name ? String(name) : null));
-    watcher.on("error", () => watcher.close());
+    const watcher = fs.watch(dir, { persistent: false }, (event, name) => {
+      // inotify names the directory itself when it is deleted or moved. An entry
+      // with its directory's own name looks the same; arming again is harmless.
+      if (event === "rename" && name === path.basename(dir)) onLost();
+      else onChange(name ? String(name) : null);
+    });
+    watcher.on("error", onLost);
     return watcher;
   } catch {
     return null;

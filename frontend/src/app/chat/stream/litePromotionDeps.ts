@@ -27,8 +27,10 @@ export function litePromotionDeps(userId: string): PromotionDeps {
       window.dispatchEvent(new CustomEvent("app:active-history-reconcile", { detail: { botIds: [bot], userId, hydrations, signal: abort.signal } }));
       if (!hydrations.length) return Promise.resolve();
       // Giving up aborts the load first, so its late writes are ignored.
-      const timeout = new Promise<void>((r) => setTimeout(() => { abort.abort(); r(); }, HYDRATE_TIMEOUT_MS));
-      return Promise.race([Promise.allSettled(hydrations).then(() => {}), timeout]);
+      return new Promise<void>((resolve) => {
+        const timer = setTimeout(() => { abort.abort(); resolve(); }, HYDRATE_TIMEOUT_MS);
+        void Promise.allSettled(hydrations).then(() => { clearTimeout(timer); resolve(); });
+      });
     },
     turnCovered: (bot, turn) => !!useChatStore.getState().turnCompletions[`${bot}:${turn}`],
     redispatch: (raw) => dispatchUnifiedEvent(raw, userId, { fromBuffer: true }),

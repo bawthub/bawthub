@@ -1,10 +1,10 @@
 /** TASK-885: bounded, read-only proof that a captured snapshot reached Git.
  * No command-output parsing, repository-name guessing, index writes, or push claims.
  */
-import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
+import { readGit } from "./git";
 
 export type SnapshotEvidenceInput = {
   id: string;
@@ -38,14 +38,7 @@ const MAX_BYTES = 1_048_576;
 const MAX_COMMITS = 100;
 const sha = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
 
-async function git(cwd: string, args: string[]): Promise<Buffer> {
-  return new Promise((resolve, reject) => {
-    execFile("git", ["-c", "safe.directory=*", "--literal-pathspecs", ...args], {
-      cwd, encoding: "buffer", timeout: 2500, maxBuffer: MAX_BYTES + 4096,
-      env: { ...process.env, GIT_OPTIONAL_LOCKS: "0", GIT_NO_REPLACE_OBJECTS: "1" },
-    }, (error, stdout) => error ? reject(error) : resolve(stdout));
-  });
-}
+const git = (cwd: string, args: string[]) => readGit(cwd, args, { timeout: 2500, maxBuffer: MAX_BYTES + 4096 });
 
 /** Match complete configured mount roots, never a basename or suffix. */
 export function bindSnapshot(file: SnapshotEvidenceInput, repos: EvidenceRepo[]) {

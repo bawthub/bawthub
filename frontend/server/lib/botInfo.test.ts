@@ -34,7 +34,6 @@ test("a failed fresh read yields no bots, never the stale cached roster", async 
     assert.equal(await botInfo.getBotInfo("byte", { fresh: true }), null);
     assert.deepEqual(await botInfo.listBots({ fresh: true }), []);
     assert.equal(await eligibility.canDispatchTo("byte"), false);
-    assert.equal((await eligibility.loadDispatchableBots())("byte"), false);
   }
 });
 

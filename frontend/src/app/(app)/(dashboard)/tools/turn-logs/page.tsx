@@ -2,28 +2,26 @@
 
 import { useSearchParams } from "@/lib/routing";
 import { useNavigate } from "react-router-dom";
-import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowDown, ArrowDownWideNarrow, ArrowUpNarrowWide, RefreshCw, Trash2, X } from "lucide-react";
+import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { ArrowDown, ArrowDownWideNarrow, ArrowUpNarrowWide, RefreshCw } from "lucide-react";
+import { useContainerMinWidth } from "@/app/chat/useContainerMinWidth";
 import ConfirmDialog from "@/app/(app)/(dashboard)/tools/settings/_components/ConfirmDialog";
 import { useToolsPageControls } from "@/app/tools/toolsPageControls";
 import DataPanel from "@/app/(app)/(dashboard)/tools/_components/DataPanel";
-import PageHeader from "@/app/(app)/(dashboard)/tools/_components/PageHeader";
-import StatusBadge from "@/app/(app)/(dashboard)/tools/_components/StatusBadge";
 import ToolsPageShell from "@/app/(app)/(dashboard)/tools/_components/ToolsPageShell";
 import { formatFullTimestamp, formatRelativeTime, toEpochMs } from "@/app/(app)/(dashboard)/tools/_lib/dates";
-import { getHealthTone } from "@/app/(app)/(dashboard)/tools/_lib/health";
 import { toolsApi, type ContextTrendSnapshot, type TurnLogDetailResponse, type TurnLogListResponse } from "@/app/tools/api";
 import { type DateSortDirection } from "@/app/tools/DateSortIndicator";
 import { useToolsContext } from "@/app/tools/useToolsContext";
 import { useSetSelectedBot } from "@/app/useSetSelectedBot";
+import { Badge } from "@/lib/ui";
 import ContextTrendPanel from "./ContextTrendPanel";
-import TurnRequestMessages from "./TurnRequestMessages";
-import TurnEgressRequests from "./TurnEgressRequests";
-import TurnRawViewer from "./TurnRawViewer";
+import TurnReader from "./TurnReader";
+import TurnStatusBadge from "./TurnStatusBadge";
 import { botTurnSearch, trendTurnSearch, turnBelongsToBot } from "./contextTrend";
 import { detailFetchGate } from "./detailFetchGate";
 import { latestTurnRequest } from "./latestTurnRequest";
-import { turnListPreview } from "./turnLogMessages";
+import { toolCountLabel, turnListPreview } from "./turnLogMessages";
 
 type TurnListFilterId = "all" | "has-tools" | "errors";
 
@@ -86,7 +84,17 @@ function TurnLogsForBot({ selectedBot, onBotChange }: {
   const [searchTerm, setSearchTerm] = useState("");
   const [listSortDirection, setListSortDirection] = useState<DateSortDirection>("desc");
   const [visibleTurnCount, setVisibleTurnCount] = useState(TURN_LIST_INITIAL_VISIBLE);
-  const [rawViewerOpen, setRawViewerOpen] = useState(false);
+  // Room for the list and the open turn side by side; below it, one or the other.
+  const [paneRef, wide] = useContainerMinWidth<HTMLDivElement>(890);
+  const deepLinkTurnId = searchParams.get("turn_id")?.trim() || null; // ?turn_id=xxx opens that turn
+  const [reading, setReading] = useState(!!deepLinkTurnId);
+  const [prevDeepLink, setPrevDeepLink] = useState(deepLinkTurnId);
+  if (prevDeepLink !== deepLinkTurnId) {
+    setPrevDeepLink(deepLinkTurnId);
+    if (deepLinkTurnId) setReading(true);
+  }
+  const showList = wide || !reading;
+  const showReader = wide || reading;
   const [wipeTurnId, setWipeTurnId] = useState<string | null>(null);
   const [wiping, setWiping] = useState(false);
 
@@ -97,19 +105,6 @@ function TurnLogsForBot({ selectedBot, onBotChange }: {
     setPrevFilterParam(normalizedFilterParam);
     setActiveFilter(normalizedFilterParam);
   }
-
-  // Detect desktop (lg breakpoint = 1024px) for scroll behaviour. State so
-  // we can read it in render without tripping react-hooks/refs.
-  const [isDesktop, setIsDesktop] = useState<boolean>(
-    () => typeof window !== "undefined" && window.innerWidth >= 1024,
-  );
-  useEffect(() => {
-    const mq = window.matchMedia("(min-width: 1024px)");
-    const update = () => setIsDesktop(mq.matches);
-    update();
-    mq.addEventListener("change", update);
-    return () => mq.removeEventListener("change", update);
-  }, []);
 
   const detailRequestRef = useRef(0);
   const detailFetchGateRef = useRef(detailFetchGate());
@@ -188,6 +183,7 @@ function TurnLogsForBot({ selectedBot, onBotChange }: {
     setSelectedTurnId(null);
     setActiveFilter("all");
     setSearchTerm("");
+    setReading(true);
     const search = trendTurnSearch(searchParams, row);
     if (search === searchParams.toString()) {
       void loadTurnLogs(row.bot_id, row.turn_id);
@@ -195,9 +191,6 @@ function TurnLogsForBot({ selectedBot, onBotChange }: {
       navigate({ pathname: "/ops/turn-logs", search }, { preventScrollReset: true });
     }
   }, [loadTurnLogs, navigate, searchParams]);
-
-  // Deep-link: ?turn_id=xxx selects a specific turn on load
-  const deepLinkTurnId = searchParams.get("turn_id")?.trim() || null;
 
   useEffect(() => {
     if (!selectedBot) {
@@ -244,13 +237,6 @@ function TurnLogsForBot({ selectedBot, onBotChange }: {
     () => filteredTurns.find((turn) => turn.id === selectedTurnId) || null,
     [filteredTurns, selectedTurnId]
   );
-  const detailModel = turnDetail?.model || selectedTurnMeta?.model || "";
-  const detailCreatedAtRaw = turnDetail?.created_at || selectedTurnMeta?.created_at || "";
-  const detailDescription = selectedTurnMeta
-    ? detailModel
-      ? `${selectedTurnMeta.id} • ${detailModel}`
-      : selectedTurnMeta.id
-    : "Select a turn to inspect raw payloads.";
 
   const filterOptions: Array<{ id: TurnListFilterId; label: string; count: number }> = useMemo(
     () => [
@@ -284,7 +270,7 @@ function TurnLogsForBot({ selectedBot, onBotChange }: {
     } else {
       const stillVisible = selectedTurnId
         && filteredTurns.some((turn) => turn.id === selectedTurnId);
-      const mayAutoSelect = isDesktop || selectedTurnId !== null;
+      const mayAutoSelect = wide ||selectedTurnId !== null;
       if (!stillVisible && mayAutoSelect) {
         setSelectedTurnId(filteredTurns[0].id);
       }
@@ -319,6 +305,8 @@ function TurnLogsForBot({ selectedBot, onBotChange }: {
         if (tag === "input" || tag === "textarea" || target.isContentEditable) {
           return;
         }
+        // Arrow keys scroll the open turn while it has focus; j and k still change turns.
+        if (event.key.startsWith("Arrow") && target.closest?.("[data-turn-reader-flow]")) return;
       }
 
       if (!filteredTurns.length) return;
@@ -386,6 +374,7 @@ function TurnLogsForBot({ selectedBot, onBotChange }: {
         detailRequestRef.current += 1;
         setSelectedTurnId(null);
         setTurnDetail(null);
+        setReading(false);
       }
       setWipeTurnId(null);
     } catch (err) {
@@ -396,100 +385,64 @@ function TurnLogsForBot({ selectedBot, onBotChange }: {
     }
   };
 
-  const wipeButton = turnDetail ? (
-    <button
-      type="button"
-      onClick={() => setWipeTurnId(turnDetail.id)}
-      disabled={!!turnDetail.status && /streaming|running|pending/i.test(turnDetail.status)}
-      className="inline-flex items-center gap-1 rounded-lg border border-red-400/25 bg-red-500/[0.06] px-2.5 py-1.5 text-caption text-red-200/85 transition hover:bg-red-500/[0.14] disabled:opacity-40"
-    >
-      <Trash2 className="h-3 w-3" />
-      Wipe
-    </button>
-  ) : null;
-
-  const viewRawButton = turnDetail ? (
-    <button
-      type="button"
-      onClick={() => setRawViewerOpen(true)}
-      className="inline-flex items-center gap-1 rounded-lg border border-white/12 bg-white/[0.04] px-2.5 py-1.5 text-caption text-white/70 transition hover:bg-white/[0.08]"
-    >
-      View raw
-    </button>
-  ) : null;
-
-  // One body for both layouts: status-first summary line, then messages and payload tabs.
-  const renderDetailContent = () => {
-    if (!detailLoading && !turnDetail && !detailError) {
-      return <p className="text-body text-white/55">Select a turn from the navigator.</p>;
-    }
-    if (!turnDetail) return null;
-    const toolCount = turnDetail.tool_calls?.length ?? selectedTurnMeta?.tool_call_count ?? 0;
-    return (
-      <div className="space-y-3">
-        <div data-testid="turn-detail-summary" className="flex flex-wrap items-center gap-x-2 gap-y-1 text-caption text-white/70">
-          {turnDetail.status ? <StatusBadge tone={getHealthTone(turnDetail.status)}>{turnDetail.status}</StatusBadge> : null}
-          <span className="min-w-0 truncate text-white/85">{detailModel || "unknown model"}</span>
-          <span className="text-white/25">·</span>
-          <time dateTime={detailCreatedAtRaw || undefined} title={detailCreatedAtRaw || undefined}>
-            {formatFullTimestamp(detailCreatedAtRaw)}
-          </time>
-          {toolCount > 0 ? <><span className="text-white/25">·</span><span>{toolCount} tools</span></> : null}
-          {turnDetail.animation ? <StatusBadge tone="neutral">▶ {turnDetail.animation}</StatusBadge> : null}
-        </div>
-
-        <TurnRequestMessages detail={turnDetail} />
-        <TurnEgressRequests detail={turnDetail} />
-      </div>
-    );
-  };
-
   const turnCardRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
   const [leftCanScroll, setLeftCanScroll] = useState(false);
 
-  // A chart click reveals the selected turn on both layouts. On narrow panes
-  // the raw detail sits immediately below that card; wide layouts show it beside the list.
+  // Going back to the list lands on the turn that was open.
+  const returnToCard = useRef(false);
+  const backToList = () => {
+    returnToCard.current = true;
+    setReading(false);
+  };
+  useLayoutEffect(() => {
+    if (!showList || !returnToCard.current) return;
+    returnToCard.current = false;
+    if (selectedTurnId) turnCardRefs.current.get(selectedTurnId)?.focus();
+  }, [showList, selectedTurnId]);
+
+  // A chart click opens the turn; beside the reader, its card also scrolls into view.
   useEffect(() => {
     const turnId = revealTrendTurn.current;
     if (!turnId || selectedTurnId !== turnId) return;
     const cardEl = turnCardRefs.current.get(turnId);
-    if (!cardEl) return;
+    if (!cardEl) {
+      if (!showList) revealTrendTurn.current = null;
+      return;
+    }
     revealTrendTurn.current = null;
     cardEl.scrollIntoView({ behavior: "smooth", block: "start" });
-  }, [selectedTurnId, visibleTurns]);
+  }, [selectedTurnId, visibleTurns, showList]);
 
-  // Ordinary navigator selection preserves the existing desktop scroll behavior.
+  // Ordinary selection keeps the selected card in view beside the reader.
   useEffect(() => {
-    if (!selectedTurnId || !isDesktop || revealTrendTurn.current) return;
+    if (!selectedTurnId || !wide || revealTrendTurn.current) return;
     const cardEl = turnCardRefs.current.get(selectedTurnId);
     if (!cardEl) return;
     cardEl.scrollIntoView({ behavior: "smooth", block: "nearest" });
-  }, [selectedTurnId, isDesktop]);
+  }, [selectedTurnId, wide]);
 
-  // The list scrolls itself on desktop; on narrow layouts the page does.
+  // The list scrolls itself beside the reader; alone, the page scrolls.
   const listScrollRef = useRef<HTMLDivElement>(null);
-  const listScroller = () => (isDesktop ? listScrollRef.current : document.querySelector(".app-scroll-container"));
+  const listScroller = () => (wide ? listScrollRef.current : document.querySelector(".app-scroll-container"));
 
   // Track whether the list has more content below
   useEffect(() => {
-    const el = isDesktop ? listScrollRef.current : document.querySelector(".app-scroll-container");
-    if (!el) return;
+    const el = wide ? listScrollRef.current : document.querySelector(".app-scroll-container");
+    if (!el || !showList) return;
     const check = () => {
       setLeftCanScroll(el.scrollHeight - el.scrollTop - el.clientHeight > 120);
     };
     check();
     el.addEventListener("scroll", check, { passive: true });
     return () => el.removeEventListener("scroll", check);
-  }, [visibleTurns.length, isDesktop]);
-
-
+  }, [visibleTurns.length, wide, showList]);
 
   useToolsPageControls("/ops/turn-logs", {
     bot: { value: selectedBot, onChange: onBotChange },
-    search: { label: "Search turns", value: searchTerm, onChange: setSearchTerm },
+    search: { label: "Search turns", value: searchTerm, onChange: (value) => { setSearchTerm(value); setReading(false); } },
     choices: [{
       label: "Turn filter", value: activeFilter, view: true,
-      onChange: (value) => setActiveFilter(value as TurnListFilterId),
+      onChange: (value) => { setActiveFilter(value as TurnListFilterId); setReading(false); },
       options: filterOptions.map((f) => ({ value: f.id, label: `${f.label} ${f.count}` })),
     }],
     count: lastRefresh ? `updated ${formatRelativeTime(lastRefresh)}` : "not loaded",
@@ -502,35 +455,36 @@ function TurnLogsForBot({ selectedBot, onBotChange }: {
     ],
   });
 
-  // At lg (1024) the page fills the viewport and never scrolls; the list and the detail each scroll on their own.
-  // Height = viewport minus the top bar, section bar, event row and the tools surface's 1.75rem vertical padding.
+  // With a turn open the page fills the viewport and never scrolls; the list and the turn each scroll on their own.
+  // Height = viewport minus the top bar, section bar, event row and the tools surface's vertical padding.
   return (
     <ToolsPageShell
-      className="gap-3 lg:h-[calc(100dvh-var(--app-nav-height,56px)-var(--app-secondary-nav-height,0px)-var(--ops-strip-offset,0px)-var(--event-row-offset,0px)-1.75rem)] lg:pb-0"
-      contentClassName="lg:flex-1 lg:min-h-0"
-      mainClassName="lg:flex lg:flex-col lg:gap-3"
-      header={<PageHeader title="Turn Logs" className="px-4 py-3" />}
+      className={showReader
+        ? "gap-3 !pb-0 h-[calc(100dvh-var(--app-nav-height,56px)-max(var(--app-secondary-nav-height,0px)+var(--ops-strip-offset,0px),var(--bot-strip-clear,0px))-var(--event-row-offset,0px)-0.75rem-max(1rem,env(safe-area-inset-bottom)))]"
+        : "gap-3"}
+      contentClassName={showReader ? "min-h-0 flex-1 grid-rows-[minmax(0,1fr)]" : undefined}
+      header={<h1 className="sr-only">Turn Logs</h1>}
     >
-      <ContextTrendPanel pageBot={selectedBot || null} onSelectTurn={handleTrendTurnSelect} />
+      <div ref={paneRef} className={showReader ? "flex h-full min-h-0 flex-col gap-3" : "space-y-3"}>
+      {showList ? <ContextTrendPanel pageBot={selectedBot || null} onSelectTurn={handleTrendTurnSelect} /> : null}
       {listLoading && !turnLogs ? (
         <DataPanel title="Turn Navigator" description="" loading error={null} />
       ) : error ? (
         <DataPanel title="Turn Navigator" description="" error={error} />
       ) : (
-        <div className="relative min-h-0 lg:flex-1">
-          <div className="grid grid-cols-1 gap-3 lg:h-full lg:grid-cols-[minmax(18rem,30rem)_minmax(22rem,1fr)] 2xl:grid-cols-[minmax(20rem,32rem)_minmax(24rem,1fr)]">
-            {/* Left column: turn list (with inline detail on mobile) */}
-            <div
+        <div className="relative min-h-0 flex-1">
+          <div className={wide ? "grid h-full grid-cols-[clamp(20rem,33%,32rem)_minmax(0,1fr)] grid-rows-[minmax(0,1fr)] gap-3.5" : "h-full"}>
+            {showList ? <div
               ref={listScrollRef}
               data-testid="turn-list-scroll"
-              className="relative space-y-2 lg:min-h-0 lg:overflow-y-auto lg:overscroll-contain lg:pr-1"
+              className={`relative space-y-2 ${wide ? "min-h-0 overflow-y-auto overscroll-contain pr-1" : ""}`}
             >
               {visibleTurns.map((turn) => {
                 const active = turn.id === selectedTurnId;
-                const tone = getHealthTone(turn.status);
                 return (
-                  <div key={turn.id}>
                     <button
+                      key={turn.id}
+                      aria-current={active}
                       ref={(el) => {
                         if (el) turnCardRefs.current.set(turn.id, el);
                         else turnCardRefs.current.delete(turn.id);
@@ -541,6 +495,7 @@ function TurnLogsForBot({ selectedBot, onBotChange }: {
                           setSelectedTurnId(turn.id);
                           void loadTurnDetail(turn.id);
                         }
+                        setReading(true);
                       }}
                       className={`w-full rounded-2xl border px-3 py-2.5 text-left transition ${
                         active
@@ -551,62 +506,26 @@ function TurnLogsForBot({ selectedBot, onBotChange }: {
                       <div className="flex items-start justify-between gap-3">
                         <div className="min-w-0 flex-1">
                           <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-caption">
-                            <p className="shrink-0 uppercase tracking-[0.16em] text-white/40">
+                            <p className="min-w-0 uppercase tracking-[0.16em] text-white/55">
                               {formatFullTimestamp(turn.created_at)}
                             </p>
-                            <span className="text-white/25">•</span>
                             <p className="min-w-0 truncate text-white/62">
                               {turn.model || "unknown model"}
                             </p>
                           </div>
-                          <p className="mt-1 line-clamp-2 whitespace-pre-wrap break-words text-body text-white/85">
+                          <p className="mt-1 line-clamp-2 break-words text-body text-white/85">
                             {turnListPreview(turn.user_prompt, turn.response_preview)}
                           </p>
                         </div>
                         <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
                           {(turn.tool_call_count || 0) > 0 ? (
-                            <StatusBadge tone="neutral">{turn.tool_call_count} tools</StatusBadge>
+                            <Badge tone="neutral">{toolCountLabel(turn.tool_call_count || 0)}</Badge>
                           ) : null}
-                          {turn.animation ? (
-                            <StatusBadge tone="neutral">▶ {turn.animation}</StatusBadge>
-                          ) : null}
-                          {turn.status ? <StatusBadge tone={tone}>{turn.status}</StatusBadge> : null}
+                          {turn.animation ? <Badge tone="neutral">▶ {turn.animation}</Badge> : null}
+                          <TurnStatusBadge status={turn.status} />
                         </div>
                       </div>
                     </button>
-
-                    {/* Mobile inline detail — shown right after selected card */}
-                    {active && selectedTurnId === turn.id ? (
-                      <div className="mt-2 lg:hidden">
-                        <DataPanel
-                          title="Raw Detail"
-                          description={detailDescription}
-                          loading={detailLoading && !turnDetail}
-                          error={detailError}
-                          action={
-                            <div className="flex items-center gap-1.5">
-                            {wipeButton}
-                            {viewRawButton}
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setSelectedTurnId(null);
-                                setTurnDetail(null);
-                              }}
-                              className="inline-flex items-center gap-1 rounded-lg border border-white/12 bg-white/[0.04] px-2.5 py-1.5 text-caption text-white/70 transition hover:bg-white/[0.08]"
-                              aria-label="Close detail"
-                            >
-                              <X className="h-3 w-3" />
-                              Close
-                            </button>
-                            </div>
-                          }
-                        >
-                          {renderDetailContent()}
-                        </DataPanel>
-                      </div>
-                    ) : null}
-                  </div>
                 );
               })}
 
@@ -639,23 +558,16 @@ function TurnLogsForBot({ selectedBot, onBotChange }: {
                   <ArrowDown className="w-4 h-4" />
                 </button>
               ) : null}
-            </div>
+            </div> : null}
 
-            {/* Right column: raw detail, its own bounded scroll area so the wheel never chains into the list. */}
-            <div className="hidden min-h-0 min-w-0 lg:block">
-              <div data-testid="turn-detail-scroll" className="h-full overflow-y-auto overscroll-contain">
-
-                <DataPanel
-                  title="Raw Detail"
-                  description={detailDescription}
-                  loading={detailLoading && !turnDetail}
-                  error={detailError}
-                  action={<div className="flex items-center gap-1.5">{wipeButton}{viewRawButton}</div>}
-                >
-                  {renderDetailContent()}
-                </DataPanel>
-              </div>
-            </div>
+            {showReader ? <TurnReader
+              turn={selectedTurnMeta}
+              detail={turnDetail}
+              loading={detailLoading}
+              error={detailError}
+              onBack={wide ? undefined : backToList}
+              onWipe={setWipeTurnId}
+            /> : null}
           </div>
           <ConfirmDialog
             open={wipeTurnId !== null}
@@ -667,12 +579,9 @@ function TurnLogsForBot({ selectedBot, onBotChange }: {
             onConfirm={() => void confirmWipe()}
             onCancel={() => setWipeTurnId(null)}
           />
-          {rawViewerOpen && turnDetail ? (
-            <TurnRawViewer detail={turnDetail} title={detailDescription} onClose={() => setRawViewerOpen(false)} />
-          ) : null}
-
         </div>
       )}
+      </div>
     </ToolsPageShell>
   );
 }

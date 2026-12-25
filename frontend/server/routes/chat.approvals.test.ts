@@ -5,6 +5,7 @@ import { Hono } from "hono";
 import type { AppEnv } from "../lib/env";
 import { setRequestUser } from "../lib/identity/requestUser";
 import { setServiceCaller } from "../lib/identity/serviceCaller";
+import { routeGuard } from "../middleware/routeGuard";
 import { chatRoutes } from "./chat";
 
 const TOKEN = "c".repeat(40);
@@ -16,6 +17,7 @@ function appAs(bot: boolean) {
     if (bot) setServiceCaller(c, { kind: "bot", botId: "byte", verified: true });
     await next();
   });
+  app.use("/api/*", routeGuard);
   app.route("/", chatRoutes);
   return app;
 }

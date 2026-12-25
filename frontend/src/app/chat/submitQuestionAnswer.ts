@@ -6,8 +6,8 @@ export type QuestionResponse = { question_id: string; selected: string[]; other?
 
 /**
  * Record an AskUserQuestion answer or dismissal, and start the continuation
- * turn when the server says the held turn can't take it live. Shared by the
- * inline card and the docked question so both send the same request.
+ * turn when the server says the held turn can't take it live. Used by the
+ * question picker on every surface, so they all send the same request.
  * Throws with the server's detail on failure; callers own their UI state.
  */
 export async function submitQuestionAnswer({

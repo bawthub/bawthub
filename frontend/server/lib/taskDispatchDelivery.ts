@@ -1,41 +1,13 @@
-import { randomUUID } from "node:crypto";
 import { prisma } from "./prisma";
 import { resolveLlmUrl } from "./llmUrl";
 import { DISPATCH_ACTOR } from "./agentActivity";
-import { TaskUpdateHandler, type TaskStatusWrite } from "./taskWrites/handler";
+import { TaskUpdateHandler, type TaskStatusWrite, type TaskWriteContext } from "./taskWrites/handler";
 
 const TYPE = "task.dispatch_delivery";
 
 /** A proxy/server error may arrive after the completion request was accepted. */
 export function isAmbiguousCompletionStatus(status: number): boolean {
   return status >= 500 || status === 408 || status === 429;
-}
-
-export interface CronAdmissionIntent {
-  mode: "planning" | "dispatch";
-  botId: string;
-  userId: string;
-  taskId?: string;
-  projectId?: string;
-  taskIds: string[];
-}
-
-/** Persist an exact retry/reconciliation key before cron calls llm-bawt. */
-export async function recordCronAdmissionIntent(intent: CronAdmissionIntent): Promise<string> {
-  const triggerMessageId = randomUUID();
-  await prisma.agentActivity.create({
-    data: {
-      type: "task.cron_admission_intent", actorType: "cron",
-      taskId: intent.taskId ?? null, projectId: intent.projectId ?? null,
-      meta: {
-        mode: intent.mode, botId: intent.botId, userId: intent.userId,
-        taskIds: intent.taskIds, triggerMessageId,
-        // The delivery is unkeyed, so llm-bawt keys it on the trigger itself.
-        idempotencyKey: triggerMessageId,
-      },
-    },
-  });
-  return triggerMessageId;
 }
 
 export function completedChatResponseText(value: unknown): string | null {
@@ -46,14 +18,18 @@ export function completedChatResponseText(value: unknown): string | null {
 }
 
 /** Which claim a queued dispatch holds, so a dead delivery can undo exactly it. */
-export type TaskDispatchOrigin = "manual" | "cron-dispatch" | "cron-planning" | "handoff";
+export type TaskDispatchOrigin = "manual" | "plan" | "handoff";
 
 export interface TaskDispatchDeliveryReceipt {
+  /** Empty when no delivery was admitted (refused, or absent after recovery's grace period). */
   deliveryId: string;
   triggerMessageId: string;
   botId: string;
   userId: string;
-  status: "queued" | "delivered" | "failed" | "cancelled";
+  /** The bot (or System) the delivery reads as; absent = userId wrote it. */
+  authorBotId?: string;
+  /** "started" is only ever reported on a read; the stored row stays queued until the delivery settles. */
+  status: "queued" | "started" | "delivered" | "failed" | "cancelled";
   reason?: string;
   /** Absent on legacy receipts: those settle without touching the task. */
   origin?: TaskDispatchOrigin;
@@ -71,10 +47,18 @@ export function acceptedDispatchDelivery(
   const botAuthor = systemNotice ? SYSTEM_AUTHOR : authorBotId;
   if (row.success !== true || typeof row.delivery_id !== "string" || !row.delivery_id ||
       row.user_message_id !== expectedTriggerMessageId || row.target_bot_id !== botId ||
-      !(botAuthor
-        ? row.author?.entity_type === "bot" && row.author.entity_id === botAuthor && row.owner_user_id === userId
-        : row.author?.entity_type === "user" && row.author.entity_id === userId)) return null;
-  return { deliveryId: row.delivery_id, triggerMessageId: expectedTriggerMessageId, botId, userId, status: "queued", origin };
+      !authoredAs(row, { userId, authorBotId: botAuthor }) || (botAuthor && row.owner_user_id !== userId)) return null;
+  return {
+    deliveryId: row.delivery_id, triggerMessageId: expectedTriggerMessageId, botId, userId, status: "queued", origin,
+    ...(botAuthor ? { authorBotId: botAuthor } : {}),
+  };
+}
+
+/** Whether the delivery was written by exactly this dispatch's author. */
+function authoredAs(delivery: DeliveryStatus, by: { userId: string; authorBotId?: string }): boolean {
+  return by.authorBotId
+    ? delivery.author?.entity_type === "bot" && delivery.author.entity_id === by.authorBotId
+    : delivery.author?.entity_type === "user" && delivery.author.entity_id === by.userId;
 }
 
 export interface TaskDispatchDeliveryRequest {
@@ -98,7 +82,7 @@ export interface TaskDispatchDeliveryRequest {
 }
 
 /** llm-bawt's presentation identity for automated notices (bot_identities.SYSTEM_BOT_ID). */
-const SYSTEM_AUTHOR = "system";
+export const SYSTEM_AUTHOR = "system";
 
 /** The POST /v1/inter-bot-deliveries body for a task dispatch. */
 export function taskDispatchDeliveryBody(req: TaskDispatchDeliveryRequest): Record<string, unknown> {
@@ -177,16 +161,33 @@ function describe(error: unknown): string {
 const DEAD_DELIVERY_ROLLBACK: Record<TaskDispatchOrigin, {
   claimed: "IN_PROGRESS" | "PLANNING";
   data: (reason: string) => TaskStatusWrite["data"];
+  /** Release the claim only when the bot never started: a started bot may still be on the card. */
+  unstartedOnly?: true;
 }> = {
   manual: { claimed: "IN_PROGRESS", data: (reason) => ({ status: "FAILED", response: reason }) },
-  "cron-dispatch": { claimed: "IN_PROGRESS", data: () => ({ status: "QUEUED", agentBotId: null }) },
-  "cron-planning": { claimed: "PLANNING", data: () => ({ status: "QUEUED" }) },
-  // TASK-2898 assignment handoffs keep their own receipts (taskHandoff.ts) and
-  // are never recorded as a queued dispatch, so this entry is for the type only.
-  handoff: { claimed: "IN_PROGRESS", data: () => ({ status: "QUEUED" }) },
+  plan: { claimed: "PLANNING", data: (reason) => ({ status: "FAILED", response: reason }) },
+  // Nobody ran it, so the card waits again; the receipt keeps the reason.
+  handoff: { claimed: "IN_PROGRESS", data: () => ({ status: "QUEUED" }), unstartedOnly: true },
 };
 
+/**
+ * Release a claim whose delivery was refused, in the caller's run, and keep
+ * the reason as the task's receipt.
+ */
+export async function recordRefusedDispatch(
+  ctx: TaskWriteContext, taskId: string,
+  receipt: Omit<TaskDispatchDeliveryReceipt, "deliveryId" | "status"> & { origin: TaskDispatchOrigin; reason: string },
+): Promise<void> {
+  const rollback = DEAD_DELIVERY_ROLLBACK[receipt.origin];
+  await ctx.record({ type: TYPE, taskId, meta: { ...receipt, deliveryId: "", status: "failed" } });
+  await ctx.writeStatus({
+    taskId, guard: { status: rollback.claimed, agentBotId: receipt.botId, dispatchClaimId: receipt.triggerMessageId },
+    data: rollback.data(receipt.reason),
+  });
+}
+
 interface DeliveryStatus {
+  dispatch_started_at?: unknown;
   delivery_id?: unknown;
   target_bot_id?: unknown;
   user_message_id?: unknown;
@@ -195,13 +196,13 @@ interface DeliveryStatus {
   last_error?: unknown;
 }
 
-/** The delivery records execution, not whether the agent completed the task. */
-export function terminalTaskDispatchDelivery(receipt: TaskDispatchDeliveryReceipt, value: unknown): TaskDispatchDeliveryReceipt | null {
+/** What the live delivery adds to a queued receipt. It records execution, not whether the agent completed the task. */
+export function progressedTaskDispatchDelivery(receipt: TaskDispatchDeliveryReceipt, value: unknown): TaskDispatchDeliveryReceipt | null {
   if (receipt.status !== "queued" || !value || typeof value !== "object") return null;
   const delivery = value as DeliveryStatus;
   if (delivery.delivery_id !== receipt.deliveryId || delivery.target_bot_id !== receipt.botId ||
-      delivery.user_message_id !== receipt.triggerMessageId ||
-      delivery.author?.entity_type !== "user" || delivery.author.entity_id !== receipt.userId) return null;
+      delivery.user_message_id !== receipt.triggerMessageId || !authoredAs(delivery, receipt)) return null;
+  if (delivery.status === "DISPATCHING") return { ...receipt, status: "started" };
   if (delivery.status === "DELIVERED") return { ...receipt, status: "delivered" };
   if (delivery.status === "FAILED" || delivery.status === "CANCELLED") return {
     ...receipt,
@@ -219,9 +220,9 @@ export async function recordQueuedTaskDispatch(taskId: string, receipt: TaskDisp
     const existing = await ctx.tx.agentActivity.findFirst({
       where: { taskId, type: TYPE, meta: { path: ["triggerMessageId"], equals: receipt.triggerMessageId } },
     });
-    if (!existing) await ctx.tx.agentActivity.create({
-      data: { type: TYPE, actorType: "system", taskId, meta: { ...receipt } },
-    });
+    // ctx.record also tells open screens: a slow send can start the bot before
+    // this commits, and a card read before then doesn't know the delivery.
+    if (!existing) await ctx.record({ type: TYPE, taskId, meta: { ...receipt } });
   });
 }
 
@@ -229,7 +230,7 @@ export async function recordQueuedTaskDispatch(taskId: string, receipt: TaskDisp
  * Bounded verification of the latest queued receipt; never resubmits. A
  * FAILED/CANCELLED delivery releases the task's dispatch claim in the same
  * transaction that settles the receipt, so exactly one reconciler applies it.
- * Runs on task reads and on cron's busy-bot check.
+ * Runs on task reads and from sweepTaskDispatches.
  */
 export async function reconcileTaskDispatchDelivery(taskId: string): Promise<TaskDispatchDeliveryReceipt | null> {
   let row = await prisma.agentActivity.findFirst({
@@ -247,10 +248,13 @@ export async function reconcileTaskDispatchDelivery(taskId: string): Promise<Tas
       signal: AbortSignal.timeout(2500), cache: "no-store",
     });
     if (!response.ok) return receipt;
-    const terminal = terminalTaskDispatchDelivery(receipt, await response.json());
+    const delivery = await response.json() as DeliveryStatus;
+    const terminal = progressedTaskDispatchDelivery(receipt, delivery);
     if (!terminal) return receipt;
-    const rollback = terminal.status === "failed" || terminal.status === "cancelled"
-      ? (receipt.origin ? DEAD_DELIVERY_ROLLBACK[receipt.origin] : undefined) : undefined;
+    if (terminal.status === "started") return terminal;
+    const dead = (terminal.status === "failed" || terminal.status === "cancelled") && receipt.origin
+      ? DEAD_DELIVERY_ROLLBACK[receipt.origin] : undefined;
+    const rollback = dead?.unstartedOnly && delivery.dispatch_started_at ? undefined : dead;
     const settled = await TaskUpdateHandler.run(DISPATCH_ACTOR, async (ctx) => {
       const updated = await ctx.tx.agentActivity.updateMany({
         where: { id: row.id, taskId, type: TYPE, AND: [
@@ -275,6 +279,62 @@ export async function reconcileTaskDispatchDelivery(taskId: string): Promise<Tas
   }
 }
 
+/**
+ * Settle the dispatches of cards nobody has opened: a claim with no receipt
+ * (the send was uncertain, or the server stopped mid-send) or one still queued.
+ * State is in the database, so a restart loses nothing. The first minute
+ * belongs to the sender.
+ */
+export async function sweepTaskDispatches(): Promise<void> {
+  const rows = await prisma.$queryRaw<{ id: string }[]>`
+    SELECT t."id" FROM "AgentTask" t
+    WHERE t."status"::text IN ('IN_PROGRESS', 'PLANNING')
+      AND EXISTS (SELECT 1 FROM "AgentActivity" a
+        WHERE a."taskId" = t."id" AND a."type" IN ('task.dispatched', 'task.handed_off')
+          AND a."meta"->>'triggerMessageId' = t."dispatchClaimId"
+          AND a."createdAt" < ${new Date(Date.now() - SUBMIT_WINDOW_MS)})
+      AND NOT EXISTS (SELECT 1 FROM "AgentActivity" r
+        WHERE r."taskId" = t."id" AND r."meta"->>'triggerMessageId' = t."dispatchClaimId"
+          AND (r."type" = 'task.dispatch_chat_fallback'
+            OR (r."type" = ${TYPE} AND r."meta"->>'status' <> 'queued')))`;
+  for (const { id } of rows) await reconcileTaskDispatchDelivery(id);
+}
+
+/**
+ * Sweep on this server's own timer, one sweep at a time; returns a stop
+ * function. Every server runs it, whatever its monitor settings: settling
+ * locks the task row and rechecks the claim, so two servers never both apply.
+ */
+export function startTaskDispatchSweep(intervalMs = 60_000): () => void {
+  let running = false;
+  const tick = () => {
+    if (running) return;
+    running = true;
+    void sweepTaskDispatches()
+      .catch((error: unknown) => console.warn("[dispatch] sweep failed:", error instanceof Error ? error.message : error))
+      .finally(() => { running = false; });
+  };
+  const timer = setInterval(tick, intervalMs);
+  timer.unref?.();
+  tick();
+  return () => clearInterval(timer);
+}
+
+/**
+ * A handoff that provably never arrived waits its turn again, once: the pump
+ * sends it when the claim's release frees the bot. A second miss stays queued
+ * with its reason.
+ */
+async function requeueMissedHandoff(ctx: TaskWriteContext, taskId: string, botId: string): Promise<void> {
+  const marker = await ctx.tx.agentActivity.findFirst({
+    where: { taskId, type: "task.handoff_pending", meta: { path: ["botId"], equals: botId } },
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }], select: { meta: true },
+  });
+  const meta = marker?.meta as Record<string, unknown> | undefined;
+  if (!meta || meta.resend) return;
+  await ctx.record({ type: "task.handoff_pending", taskId, meta: { ...meta, resend: true } });
+}
+
 // A sender may spend at most a minute preparing a claim, then its POST has a
 // 30 s deadline. Absence is not actionable until well beyond both windows.
 const SUBMIT_WINDOW_MS = 60_000;
@@ -285,43 +345,17 @@ async function dispatchAdmission(taskId: string) {
     where: { id: taskId },
     select: { status: true, agentBotId: true, dispatchClaimId: true },
   });
-  if (!task?.agentBotId || !task.dispatchClaimId ||
-      !["IN_PROGRESS", "PLANNING"].includes(task.status)) return null;
-  const scope = [
-      { taskId, type: "task.dispatched" },
-      { type: "task.cron_admission_intent", OR: [
-        { taskId }, { meta: { path: ["taskIds"], array_contains: [taskId] } },
-      ] },
-  ];
-  // An intent can be recorded and then lose its claim race. Prefer the
-  // attempt whose trigger is actually installed on the task.
-  const exact = await prisma.agentActivity.findFirst({
-    where: { OR: scope, meta: { path: ["triggerMessageId"], equals: task.dispatchClaimId } },
-    orderBy: { createdAt: "desc" },
-  });
-  const row = exact ?? await prisma.agentActivity.findFirst({
-    where: { OR: scope }, orderBy: { createdAt: "desc" },
+  if (!task?.agentBotId || !task.dispatchClaimId) return null;
+  const row = await prisma.agentActivity.findFirst({
+    where: { taskId, type: { in: ["task.dispatched", "task.handed_off"] } }, orderBy: { createdAt: "desc" },
   });
   if (!row) return null;
   const meta = row.meta as Record<string, unknown> | null;
   if (!meta || meta.botId !== task.agentBotId || typeof meta.userId !== "string") return null;
-  if (row.type !== "task.dispatched" && meta.mode !== "planning" && meta.mode !== "dispatch") return null;
-  const origin: TaskDispatchOrigin = row.type === "task.dispatched"
-    ? "manual" : meta.mode === "planning" ? "cron-planning" : "cron-dispatch";
+  const origin: TaskDispatchOrigin = row.type === "task.handed_off" ? "handoff" : meta.mode === "plan" ? "plan" : "manual";
   if (task.status !== DEAD_DELIVERY_ROLLBACK[origin].claimed) return null;
-  let trigger = typeof meta.triggerMessageId === "string" ? meta.triggerMessageId : null;
-  if (origin === "manual" && trigger && trigger !== task.dispatchClaimId) return null;
-  if (!trigger && origin === "manual") {
-    // Time ordering cannot bind an overlapping legacy sender to this claim.
-    // Only a DISPATCH turn with the claim's exact UUID proves that binding.
-    const turn = await prisma.agentTaskTurn.findFirst({
-      where: { source: "DISPATCH", triggerMessageId: task.dispatchClaimId, linkedAt: { gte: row.createdAt },
-        taskSession: { taskId, botId: task.agentBotId, userId: meta.userId } },
-      orderBy: { linkedAt: "asc" },
-    });
-    trigger = turn?.triggerMessageId ?? null;
-  }
-  if (!trigger || trigger !== task.dispatchClaimId) return null;
+  const trigger = meta.triggerMessageId;
+  if (typeof trigger !== "string" || trigger !== task.dispatchClaimId) return null;
   // A synchronous chat fallback has no delivery row. An empty lookup must not
   // be mistaken for proof that its completion never ran.
   const chat = await prisma.agentActivity.findFirst({
@@ -330,6 +364,7 @@ async function dispatchAdmission(taskId: string) {
   });
   if (chat) return null;
   return { triggerMessageId: trigger, botId: task.agentBotId, userId: meta.userId,
+    ...(typeof meta.authorBotId === "string" ? { authorBotId: meta.authorBotId } : {}),
     claimId: task.dispatchClaimId, origin, createdAt: row.createdAt };
 }
 
@@ -363,15 +398,15 @@ async function recoverTaskDispatchAdmission(taskId: string, receiptTrigger?: unk
     const { deliveries, total } = payload as { deliveries?: unknown; total?: unknown };
     if (!Array.isArray(deliveries) || total !== deliveries.length) return null;
     const identity = { triggerMessageId: admission.triggerMessageId, claimId: admission.claimId,
-      botId: admission.botId, userId: admission.userId, origin: admission.origin };
+      botId: admission.botId, userId: admission.userId, origin: admission.origin,
+      ...(admission.authorBotId ? { authorBotId: admission.authorBotId } : {}) };
     let receipt: TaskDispatchDeliveryReceipt;
     if (deliveries.length === 1) {
       const delivery = deliveries[0] as DeliveryStatus & { idempotency_key?: unknown };
       if (!delivery || typeof delivery.delivery_id !== "string" || !delivery.delivery_id ||
           delivery.idempotency_key !== admission.triggerMessageId ||
           delivery.user_message_id !== admission.triggerMessageId ||
-          delivery.target_bot_id !== admission.botId ||
-          delivery.author?.entity_type !== "user" || delivery.author.entity_id !== admission.userId ||
+          delivery.target_bot_id !== admission.botId || !authoredAs(delivery, admission) ||
           !["QUEUED", "STEERING", "DISPATCHING", "DELIVERED", "FAILED", "CANCELLED"].includes(String(delivery.status))) return null;
       receipt = { ...identity, deliveryId: delivery.delivery_id, status: "queued" };
     } else if (deliveries.length === 0 && admission.triggerMessageId === admission.claimId &&
@@ -397,6 +432,7 @@ async function recoverTaskDispatchAdmission(taskId: string, receiptTrigger?: unk
       });
       if (receipt.status === "failed") {
         const rollback = DEAD_DELIVERY_ROLLBACK[admission.origin];
+        if (admission.origin === "handoff") await requeueMissedHandoff(ctx, taskId, admission.botId);
         await ctx.writeStatus({ taskId,
           guard: { status: rollback.claimed, agentBotId: admission.botId, dispatchClaimId: admission.claimId },
           data: rollback.data(`Dispatch admission absent: ${receipt.reason}`) });

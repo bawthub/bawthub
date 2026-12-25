@@ -6,6 +6,8 @@
  */
 import type { TokenUsage, TurnCompaction } from "./messageTypes";
 import type { ChangedFilesSummary } from "./changedFiles/types";
+import { normalizeMessageAuthor, type MessageAuthor } from "./messageAuthor";
+import { notePrivateSession } from "./threads/privateSessions";
 import type { TurnCompleteEvent, UpstreamPhase } from "./unifiedEventTypes";
 
 export interface TurnLogLifecycle {
@@ -21,6 +23,8 @@ export interface TurnLogRecord extends TurnLogLifecycle {
   user_id?: string | null;
   /** List rows carry it for running turns only. */
   session_id?: string | null;
+  /** The turn belongs to a private conversation, `session_id`. */
+  private?: boolean;
   /** TASK-3888: "side" for a side chat's turn. */
   lane?: string | null;
   created_at?: string;
@@ -28,6 +32,8 @@ export interface TurnLogRecord extends TurnLogLifecycle {
   trigger_message_id?: string | null;
   /** The trigger user message was hidden (ignored); history omits it on purpose. */
   trigger_hidden?: boolean;
+  /** List only: who wrote the trigger, as history and turn_start carry it. */
+  trigger_author?: unknown;
   assistant_message_id?: string | null;
   /** TASK-269 lifecycle; "aborted" marks a user Stop (TASK-1267). */
   end_reason?: string | null;
@@ -57,6 +63,12 @@ export interface TurnLogRecord extends TurnLogLifecycle {
   } | null;
 }
 
+/** The sender for a message rebuilt from its turn. Absent when the server
+ * didn't say, so a later turn_start or history row can still name them. */
+export function turnTriggerAuthor(turn: TurnLogRecord): MessageAuthor | undefined {
+  return turn.trigger_author == null ? undefined : normalizeMessageAuthor(turn.trigger_author);
+}
+
 /** A cancellation request is still live until the server finalizes the turn. */
 export function isPendingTurn(turn: TurnLogLifecycle): boolean {
   return !turn.ended_at && ["streaming", "pending", "running", "cancelling"].includes(turn.status ?? "");
@@ -80,7 +92,9 @@ export async function fetchTurnLogs(params: URLSearchParams, signal?: AbortSigna
     const response = await fetch(`/api/chat/turn-logs?${params.toString()}`, { cache: "no-store", signal });
     if (!response.ok) return null;
     const payload = (await response.json()) as { turns?: TurnLogRecord[] };
-    return Array.isArray(payload?.turns) ? payload.turns : [];
+    const turns = Array.isArray(payload?.turns) ? payload.turns : [];
+    turns.forEach(notePrivateSession);
+    return turns;
   } catch {
     return null;
   }
@@ -99,7 +113,10 @@ export async function fetchRunningTurns(): Promise<RunningTurnRow[] | null> {
 export async function fetchTurnLog(turnId: string): Promise<TurnLogRecord | null> {
   try {
     const response = await fetch(`/api/chat/turn-logs/${encodeURIComponent(turnId)}`, { cache: "no-store" });
-    return response.ok ? (await response.json()) as TurnLogRecord : null;
+    if (!response.ok) return null;
+    const turn = (await response.json()) as TurnLogRecord;
+    notePrivateSession(turn);
+    return turn;
   } catch {
     return null;
   }

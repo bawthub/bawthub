@@ -12,13 +12,16 @@
  * component-only — see the ChildToolCallsContext split note in toolMeta.
  */
 
-/** Tools excluded from the 2-column grid.
- *  - Bash/shell already render their own internal command|output split; gridding
+import { normalizeToolName } from "./toolPresentation";
+
+/** Tools excluded from the 2-column grid, by routing name (`normalizeToolName`),
+ *  so Codex's `shell` and `exec_command` count as Bash.
+ *  - Shells already render their own internal command|output split; gridding
  *    them produces a cramped, unreadable 2×2 nested grid.
  *  - Agent/Workflow/Task are heavyweight, grow unboundedly at wildly uneven
  *    rates, and side-by-side produce a tall card next to an empty stub (the
  *    lopsided-gap bug). They always stack full-width. */
-export const SKIP_GRID_TOOLS = new Set(["Bash", "shell", "Agent", "Workflow", "Task"]);
+const SKIP_GRID_TOOLS = new Set(["Bash", "Agent", "Workflow", "Task"]);
 
 export interface SameNameGroup<T> {
   name: string;
@@ -41,7 +44,7 @@ export function groupConsecutiveSameName<T>(
   for (const item of items) {
     const name = getName(item);
     const last = groups[groups.length - 1];
-    if (last && last.name === name && !SKIP_GRID_TOOLS.has(name)) {
+    if (last && last.name === name && !SKIP_GRID_TOOLS.has(normalizeToolName(name))) {
       last.items.push(item);
     } else {
       groups.push({ name, items: [item] });

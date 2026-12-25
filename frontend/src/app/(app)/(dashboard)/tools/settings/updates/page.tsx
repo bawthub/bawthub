@@ -10,7 +10,7 @@ import { CoreMarkdown } from "@/lib/MarkdownRenderer";
 import { useLiveRefresh } from "@/app/notifications/liveRefresh";
 import { requestApi } from "../../approvals/_lib/types";
 import {
-  addressPanel, labelProblem, PHONE_ACCESS_COMMAND, updateCommands, updateHeadline, upgradePanel, type UpdatesView, type UpdateChannel,
+  addressPanel, labelProblem, liveCallWarning, PHONE_ACCESS_COMMAND, updateCommands, updateHeadline, upgradePanel, type UpdatesView, type UpdateChannel,
 } from "./updatesView";
 
 /**
@@ -225,8 +225,11 @@ function AddressCard({ view, busy, onRename }: { view: UpdatesView; busy: boolea
  * TASK-2924: the owner starts an update; the host update runner does it. The
  * offer previews what an update interrupts and asks once more before starting.
  */
-function UpgradeCard({ view, busy, onUpgrade }: { view: UpdatesView; busy: boolean; onUpgrade: (version: string) => void }) {
+function UpgradeCard({ view, busy, onAsk, onUpgrade }: {
+  view: UpdatesView; busy: boolean; onAsk: () => void; onUpgrade: (version: string) => void;
+}) {
   const panel = upgradePanel(view);
+  const callWarning = liveCallWarning(view.liveCalls);
   const [confirming, setConfirming] = useState<string | null>(null);
   if (panel.kind === "unavailable") return null;
   if (panel.kind === "in_progress") {
@@ -255,9 +258,13 @@ function UpgradeCard({ view, busy, onUpgrade }: { view: UpdatesView; busy: boole
         <>
           <p className="mb-2 text-caption text-white/60">
             Updating to {offer} restarts every BawtHub service, so chat, voice and bots are unavailable for a few
-            minutes. Your data, settings and custom images are kept. If the new version doesn&apos;t start, BawtHub
-            goes back to the version you have.
+            minutes. Your data, settings and custom images are kept. BawtHub saves a copy of your data first: the last
+            two copies from before an update are kept on this computer. If the new version doesn&apos;t start,
+            BawtHub goes back to the version you have.
           </p>
+          {confirming === offer && callWarning ? (
+            <p role="alert" className="mb-2 text-body text-amber-200">{callWarning}</p>
+          ) : null}
           {confirming === offer ? (
             <div className="flex flex-wrap items-center gap-2">
               <button
@@ -280,7 +287,7 @@ function UpgradeCard({ view, busy, onUpgrade }: { view: UpdatesView; busy: boole
             <button
               type="button"
               disabled={busy}
-              onClick={() => setConfirming(offer)}
+              onClick={() => { setConfirming(offer); onAsk(); }}
               className="inline-flex min-h-9 items-center gap-2 rounded-lg border border-emerald-400/40 bg-emerald-500/15 px-3 text-caption font-semibold text-emerald-200 hover:bg-emerald-500/25 disabled:opacity-50"
             >
               {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
@@ -425,7 +432,7 @@ export default function UpdatesPage() {
             <AutoCheckRow on={view.autoCheck} canManage={view.canManage} busy={busy !== null} onChange={(on) => { void setAutoCheck(on); }} />
           </Card>
 
-          <UpgradeCard view={view} busy={busy !== null} onUpgrade={(v) => { void upgrade(v); }} />
+          <UpgradeCard view={view} busy={busy !== null} onAsk={() => { void query.refetch(); }} onUpgrade={(v) => { void upgrade(v); }} />
 
           {latest ? (
             <Card title={`What's new in ${latest.version}`}>

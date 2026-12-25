@@ -5,6 +5,7 @@ import { test } from "node:test";
 import { Hono } from "hono";
 import type { AppEnv } from "../lib/env";
 import { setServiceCaller } from "../lib/identity/serviceCaller";
+import { routeGuard } from "../middleware/routeGuard";
 import { createDeletedBotRoutes, llmProfileExists, type DeletedBotDeps } from "./deleted-bot";
 
 function app(opts: { verified?: boolean; exists?: boolean | Error } = {}) {
@@ -31,6 +32,7 @@ function app(opts: { verified?: boolean; exists?: boolean | Error } = {}) {
     if (opts.verified !== false) setServiceCaller(c, { kind: "service", verified: true });
     await next();
   });
+  a.use("/api/*", routeGuard);
   a.route("/", createDeletedBotRoutes(deps));
   return { a, txCalls };
 }

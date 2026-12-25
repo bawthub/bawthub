@@ -1,0 +1,19 @@
+/** A mockup's screen to the page around it: how far down the reader is inside it (TASK-4088). */
+export const SCREEN_SCROLL = "bh-screen:scroll";
+
+/**
+ * Script source: `watchInner(send, own)` calls `send(top)` as the reader
+ * scrolls a panel, and the document too when `own`. Scrolling the page does by
+ * itself, like a chat opening at its end, doesn't count until the reader has
+ * touched it. A click that takes the scrolled panel away counts as its top.
+ */
+export const WATCH_INNER_SCROLL = `function watchInner(send,own){var used=false,at=null,tops=new WeakMap();`
+  + `["wheel","touchmove","pointerdown","keydown"].forEach(function(t){addEventListener(t,function(){used=true},{capture:true,passive:true})});`
+  + `addEventListener("scroll",function(e){var page=e.target===document;if(page&&!own)return;var el=page?document.scrollingElement:e.target;`
+  // A sideways scroll keeps its top, so it says nothing.
+  + `var y=el.scrollTop,was=tops.get(el)||0;tops.set(el,y);if(!used||y===was)return;at=el;send(y)},{capture:true,passive:true});`
+  + `addEventListener("click",function(){setTimeout(function(){if(at&&(!at.isConnected||!at.scrollTop)){at=null;send(0)}},100)});}`;
+
+/** For a screen's own document. A new state starts at its top, so loading says so. */
+export const SCREEN_SCRIPT = `<script>(function(){${WATCH_INNER_SCROLL}`
+  + `function send(y){parent.postMessage({type:${JSON.stringify(SCREEN_SCROLL)},y:y},"*")}watchInner(send,true);send(0)})()</script>`;

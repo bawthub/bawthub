@@ -12,8 +12,9 @@ import {
   Link,
 } from "lucide-react";
 import { useTaskModalStore } from "@/app/tasks/useTaskModalStore";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { agentsApi, type AgentProject, type AgentTask, type TaskListResponse, type TaskStatus, type TaskPriority } from "@/app/tasks/api";
+import { useQuery } from "@tanstack/react-query";
+import { PROJECT_LIST_QUERY, agentsApi, type AgentTask, type TaskStatus, type TaskPriority } from "@/app/tasks/api";
+import { useTaskMutation, type TaskEdit } from "@/app/tasks/taskEdits";
 import { Select } from "@/lib/ui";
 import type { SelectOption } from "@/lib/ui";
 import { useBotBySlug } from "@/lib/useBots";
@@ -25,12 +26,11 @@ import { useAppStore } from "@/app/useAppStore";
 import { taskStatusLabel } from "./TaskStatusIcon";
 import { STATUS_BADGE_STYLES, PICKABLE_STATUSES } from "@/app/tasks/taskStatus";
 import { BlockedReason, useBlockedStatusChange, type StatusChange } from "./BlockedReasonDialog";
-import { invalidateBlockedTaskCount } from "@/app/tasks/useBlockedTaskCount";
 import { PRIORITY_OPTIONS } from "@/app/tasks/taskPriority";
 import PriorityBadge from "./PriorityBadge";
-import ProjectBadge from "./ProjectBadge";
 import { useMutationFlash } from "./useMutationFlash";
 import { useTaskCopyActions } from "./useTaskCopyActions";
+import type { ProjectTask } from "../projects/projectsView";
 import HighlightMatch from "./HighlightMatch";
 import TaskDetailView from "./TaskDetailView";
 import { rowHeaderToggles } from "./rowHeaderKey";
@@ -112,15 +112,11 @@ function ProjectCombobox({
   variant = "badge",
 }: {
   projectId: string | null;
-  project: AgentTask["project"];
+  project: ProjectTask["project"];
   onChange: (projectId: string | null) => void;
   variant?: "badge" | "select";
 }) {
-  const { data: projects } = useQuery({
-    queryKey: ["agent-projects-detail"],
-    queryFn: () => agentsApi.listProjects({ detail: true }),
-    staleTime: 30_000,
-  });
+  const { data: projects } = useQuery(PROJECT_LIST_QUERY);
 
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -270,29 +266,25 @@ function ProjectCombobox({
 
 /* ─── Main component ────────────────────────────────────── */
 export default function TaskRow({
-  task,
-  actions,
-  onUpdated,
+  task: t,
   draggable,
   targetTaskId,
   onTargetReached,
   searchQuery,
-onOpenAppContextMenu,
+  onOpenAppContextMenu,
   onExpandChange,
   dependencyWarning,
 }: {
-  task: AgentTask;
-  actions?: React.ReactNode;
-  onUpdated?: () => void;
+  task: ProjectTask;
   draggable?: boolean;
   targetTaskId?: string | null;
   onTargetReached?: () => void;
   searchQuery?: string;
-  onOpenAppContextMenu?: (task: AgentTask, position: { x: number; y: number }) => void;
+  onOpenAppContextMenu?: (task: ProjectTask, position: { x: number; y: number }) => void;
   onExpandChange?: (expanded: boolean) => void;
   dependencyWarning?: boolean;
 }) {
-  const isTarget = task.id === targetTaskId;
+  const isTarget = t.id === targetTaskId;
   const openTaskModal = useTaskModalStore((s) => s.openTask);
   const [expanded, setExpanded] = useState(isTarget);
 
@@ -304,21 +296,11 @@ onOpenAppContextMenu,
   }, [expanded]);
   const [highlight, setHighlight] = useState(false);
   const rowRef = useRef<HTMLDivElement>(null);
-  const [isPatching, setIsPatching] = useState(false);
-  const lastHandledStreamRef = useRef<string | null>(null);
-
-  // Optimistic local overrides — applied on top of the task prop for instant UI.
-  // Memoize so derived useMemo/useCallback hooks below see stable inputs and the
-  // React Compiler can preserve their memoization.
-  const [optimistic, setOptimistic] = useState<Partial<AgentTask>>({});
-  const t = useMemo<AgentTask>(() => ({ ...task, ...optimistic } as AgentTask), [task, optimistic]);
-  const currentDependencyIds = useMemo<string[]>(() => t.dependsOn?.map((dep) => dep.id) ?? [], [t.dependsOn]);
-  const hasDependencies = currentDependencyIds.length > 0;
-  const dependenciesResolved = hasDependencies && (t.dependsOn ?? []).every((dep) => dep.status === "COMPLETED");
+  const hasDependencies = t.dependsOn.length > 0;
+  const dependenciesResolved = hasDependencies && t.dependsOn.every((dep) => dep.status === "COMPLETED");
 
   const { flashing, flash } = useMutationFlash();
   const chatStream = useChatStream();
-  const queryClient = useQueryClient();
   const selectedUser = useAppStore((s) => s.selectedUser);
 
   // Bot avatar for the row header
@@ -332,9 +314,9 @@ onOpenAppContextMenu,
     if (!stream || stream.userId !== selectedUser) return null;
     // Bind by the explicit task association carried on the stream (EPIC
     // TASK-217 / P3) instead of parsing a synthetic `local-task-user-*` id.
-    if (stream.taskId !== task.id) return null;
+    if (stream.taskId !== t.id) return null;
     return stream;
-  }, [chatStream.streams, t.agentBotId, selectedUser, task.id]);
+  }, [chatStream.streams, t.agentBotId, selectedUser, t.id]);
 
   // Auto-expand, scroll, and highlight when this is the deep-link target.
   // Expand-on-mount setState is queued via queueMicrotask so it lives in a
@@ -366,91 +348,32 @@ onOpenAppContextMenu,
   }, [isTarget, onTargetReached]);
 
 
-  const editable = !!onUpdated;
+  // The row holds counts and excerpts; the expanded view reads the whole task,
+  // under the popup's key, so edits and task_changed keep it current the same way.
+  const { data: fullTask, isError: fullTaskFailed } = useQuery<AgentTask>({
+    queryKey: ["task", t.id],
+    queryFn: () => agentsApi.getTask(t.id),
+    enabled: expanded,
+  });
 
-  const { copied, linkCopied, handleCopy, handleCopyLink } = useTaskCopyActions(t);
+  const { copied, linkCopied, handleCopy, handleCopyLink } = useTaskCopyActions(t, fullTask);
 
+  // Status changes report their rejection through useBlockedStatusChange.
+  const edit = useTaskMutation((change, _message, error) => {
+    if (change.status === undefined) notifyRequestFailure(error, "The task service rejected the change.", { source: "Tasks" });
+  });
+  const { mutateAsync: saveEdit } = edit;
   /** Resolves to the server's error message, or null once saved. */
-  const patchTask = useCallback(async (data: Record<string, unknown>): Promise<string | null> => {
-    if (!onUpdated) return null;
-    let error: string | null = null;
-    setOptimistic((prev) => ({ ...prev, ...data }));
-    setIsPatching(true);
+  const patchTask = useCallback((data: Omit<TaskEdit, "id">): Promise<string | null> => {
     flash();
-    // Optimistically write the change into the parent caches so the projects
-    // page's status filter sees the new status *immediately* — without this
-    // the task lingers in the visible list until the background refetch lands,
-    // which felt like "the filter isn't working" when switching to Closed.
-    // Cancel any in-flight refetches first so they can't clobber our optimistic
-    // write with stale data.
-    void queryClient.cancelQueries({ queryKey: ["agent-projects-detail"] });
-    void queryClient.cancelQueries({ queryKey: ["agent-tasks-unassigned"] });
-    queryClient.setQueryData<AgentProject[]>(["agent-projects-detail"], (old) =>
-      old?.map((p) => ({
-        ...p,
-        tasks: (p.tasks ?? []).map((t) =>
-          t.id === task.id ? ({ ...t, ...data } as AgentTask) : t,
-        ),
-      })),
-    );
-    queryClient.setQueryData<TaskListResponse>(["agent-tasks-unassigned"], (old) =>
-      old
-        ? {
-            ...old,
-            tasks: old.tasks.map((t) =>
-              t.id === task.id ? ({ ...t, ...data } as AgentTask) : t,
-            ),
-          }
-        : old,
-    );
-    try {
-      await agentsApi.updateTask(task.id, data as Parameters<typeof agentsApi.updateTask>[1]);
-      if ("status" in data) invalidateBlockedTaskCount(queryClient);
-    } catch (err) {
-      console.error("Failed to update task:", err);
-      error = err instanceof Error ? err.message : "The task service rejected the change.";
-      // Roll back only this patch's fields; other in-flight edits keep theirs.
-      setOptimistic((prev) => {
-        const next = { ...prev };
-        for (const key of Object.keys(data)) delete next[key as keyof typeof next];
-        return next;
-      });
-      // Status changes report their rejection through useBlockedStatusChange.
-      if (!("status" in data)) notifyRequestFailure(err, "The task service rejected the change.", { source: "Tasks" });
-    } finally {
-      setIsPatching(false);
-    }
-    onUpdated();
-    return error;
-  }, [task.id, onUpdated, flash, queryClient]);
-
-
-  // Once the server-side task catches up to the optimistic overrides, drop
-  // them. queueMicrotask wraps the setState into a callback so we don't trip
-  // react-hooks/set-state-in-effect.
-  useEffect(() => {
-    const keys = Object.keys(optimistic) as Array<keyof AgentTask>;
-    if (keys.length === 0) return;
-    const settled = keys.every((key) => task[key] === optimistic[key]);
-    if (settled) {
-      queueMicrotask(() => setOptimistic({}));
-    }
-  }, [task, optimistic]);
-
-  useEffect(() => {
-    if (!activeTaskStream || !onUpdated) return;
-    if (activeTaskStream.status !== "idle" && activeTaskStream.status !== "error") return;
-    const streamKey = `${activeTaskStream.userMessageId}:${activeTaskStream.status}`;
-    if (lastHandledStreamRef.current === streamKey) return;
-    lastHandledStreamRef.current = streamKey;
-    onUpdated();
-  }, [activeTaskStream, onUpdated]);
+    return saveEdit({ ...data, id: t.id }).then(() => null, (err: Error) => err.message || "The task service rejected the change.");
+  }, [t.id, flash, saveEdit]);
 
   const handleDragStart = useCallback((e: React.DragEvent) => {
-    e.dataTransfer.setData(TASK_DRAG_TYPE, JSON.stringify({ taskId: task.id, sourceProjectId: task.projectId }));
+    e.dataTransfer.setData(TASK_DRAG_TYPE, JSON.stringify({ taskId: t.id, sourceProjectId: t.projectId }));
     e.dataTransfer.effectAllowed = "move";
     if (e.currentTarget instanceof HTMLElement) e.currentTarget.style.opacity = "0.4";
-  }, [task.id, task.projectId]);
+  }, [t.id, t.projectId]);
 
   const handleDragEnd = useCallback((e: React.DragEvent) => {
     if (e.currentTarget instanceof HTMLElement) e.currentTarget.style.opacity = "1";
@@ -463,10 +386,11 @@ onOpenAppContextMenu,
     if (!onOpenAppContextMenu) return;
     e.preventDefault();
     e.stopPropagation();
-    onOpenAppContextMenu(task, { x: e.clientX, y: e.clientY });
-  }, [onOpenAppContextMenu, task]);
+    onOpenAppContextMenu(t, { x: e.clientX, y: e.clientY });
+  }, [onOpenAppContextMenu, t]);
 
   const taskSearchMatch = Boolean(searchQuery?.trim()) && (
+    t.textMatch ||
     t.title.toLowerCase().includes((searchQuery ?? "").toLowerCase()) ||
     t.shortId.toLowerCase().includes((searchQuery ?? "").toLowerCase()) ||
     t.description?.toLowerCase().includes((searchQuery ?? "").toLowerCase()) ||
@@ -514,15 +438,11 @@ onOpenAppContextMenu,
           <div className="min-w-0 flex-1">
             <div className={`flex flex-wrap items-center gap-x-2 gap-y-1 text-caption text-white/38 sm:gap-x-3 transition-opacity ${expanded ? "opacity-70 hover:opacity-100 focus-within:opacity-100" : ""}`}>
             <span className="pt-0.5">
-              {editable ? (
-                <StatusPicker
-                  status={t.status}
-                  onChange={(s) => { if (s !== t.status) statusChange.change(s); }}
-                  disabled={false}
-                />
-              ) : (
-                <StatusBadge status={t.status} />
-              )}
+              <StatusPicker
+                status={t.status}
+                onChange={(s) => { if (s !== t.status) statusChange.change(s); }}
+                disabled={false}
+              />
             </span>
             <span className="font-mono text-white/42">
               <HighlightMatch text={t.shortId} query={searchQuery} />
@@ -549,41 +469,33 @@ onOpenAppContextMenu,
               </span>
             )}
 
-            {t.imageUrls && t.imageUrls.length > 0 && (
-              <span className="inline-flex items-center gap-1 text-white/36" title={`${t.imageUrls.length} image${t.imageUrls.length > 1 ? "s" : ""}`}>
+            {t.imageCount > 0 && (
+              <span className="inline-flex items-center gap-1 text-white/36" title={`${t.imageCount} image${t.imageCount > 1 ? "s" : ""}`}>
                 <ImageIcon className="h-3.5 w-3.5" />
-                <span>{t.imageUrls.length}</span>
+                <span>{t.imageCount}</span>
               </span>
             )}
 
             <span className="inline-flex">
-              {editable ? (
-                <PriorityPicker
-                  priority={t.priority}
-                  onChange={(p) => patchTask({ priority: p })}
-                  disabled={false}
-                />
-              ) : (
-                <PriorityBadge priority={t.priority} />
-              )}
+              <PriorityPicker
+                priority={t.priority}
+                onChange={(p) => patchTask({ priority: p })}
+                disabled={false}
+              />
             </span>
 
-            {editable ? (
-              <ProjectCombobox
-                projectId={t.projectId}
-                project={t.project}
-                onChange={(pid) => patchTask({ projectId: pid })}
-                variant="badge"
-              />
-            ) : t.project ? (
-              <ProjectBadge name={t.project.name} color={t.project.color} />
-            ) : null}
+            <ProjectCombobox
+              projectId={t.projectId}
+              project={t.project}
+              onChange={(pid) => patchTask({ projectId: pid })}
+              variant="badge"
+            />
 
             <span className="text-white/30">
-              {timeAgo(task.updatedAt)}
+              {timeAgo(t.updatedAt)}
             </span>
 
-            {isPatching && (
+            {edit.isPending && (
               <Loader2 className="h-3.5 w-3.5 animate-spin text-blue-400" />
             )}
           </div>
@@ -646,7 +558,7 @@ onOpenAppContextMenu,
               <span>→</span>
               <span>depends on</span>
             </span>
-            {(t.dependsOn ?? []).map((dep) => (
+            {t.dependsOn.map((dep) => (
               <button
                 key={dep.id}
                 type="button"
@@ -663,14 +575,16 @@ onOpenAppContextMenu,
       {/* ── Expanded detail (shared view) ── */}
       {expanded && (
         <div className="border-t border-white/10 bg-slate-950/30 px-3 py-4 overflow-hidden sm:px-5 sm:py-5">
-          <TaskDetailView
-            task={t}
-            editable={editable}
-            onUpdated={onUpdated}
-            searchQuery={searchQuery}
-            actions={actions}
-            variant="embedded"
-          />
+          {fullTask ? (
+            <TaskDetailView
+              task={fullTask}
+              editable
+              searchQuery={searchQuery}
+              variant="embedded"
+            />
+          ) : (
+            <p className="py-4 text-center text-caption text-white/40">{fullTaskFailed ? "Failed to load this task." : "Loading task…"}</p>
+          )}
         </div>
       )}
     </div>

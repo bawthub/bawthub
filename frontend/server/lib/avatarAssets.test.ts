@@ -4,8 +4,11 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { Hono } from "hono";
+import { ruleGuard } from "../middleware/routeGuard";
+import { AVATAR_FILE_RULE } from "./auth/routeRules";
+import { setRequestUser } from "./identity/requestUser";
 import {
-  resolveAvatarAssetPath, seedStarterAvatars, seedStarterGestures, serveAvatarAsset, STARTER_GESTURES, STARTER_MARKER,
+  onAvatarFiles, resolveAvatarAssetPath, seedStarterAvatars, seedStarterGestures, serveAvatarAsset, STARTER_GESTURES, STARTER_MARKER,
 } from "./avatarAssets";
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "avatar-assets-"));
@@ -201,4 +204,21 @@ test("seeding is a no-op without a starter folder", () => {
   const dest = fs.mkdtempSync(path.join(os.tmpdir(), "assets-nostarter-"));
   assert.deepEqual(seedStarterAvatars(path.join(dest, "missing"), dest), { copied: [], skipped: [] });
   assert.ok(!fs.existsSync(path.join(dest, STARTER_MARKER)));
+});
+
+test("guarded, avatar files need a user however the path is spelled; pages don't", async () => {
+  process.env.AVATAR_ASSETS_DIR = root;
+  const app = new Hono();
+  app.use("*", async (c, next) => {
+    if (c.req.header("x-test-user")) setRequestUser(c, { id: "alice", email: null, via: "session" });
+    await next();
+  });
+  app.use("*", onAvatarFiles(ruleGuard(AVATAR_FILE_RULE)));
+  app.get("*", async (c, next) => serveAvatarAsset(c) ?? next());
+  app.get("*", (c) => c.html("<html>spa</html>"));
+  for (const path of ["/models/Sample.vrm", "/%6Dodels/Sample.vrm", "/model-names.json"]) {
+    assert.equal((await app.request(path)).status, 401, path);
+    assert.equal((await app.request(path, { headers: { "x-test-user": "1" } })).status, 200, path);
+  }
+  assert.equal((await app.request("/chat/helper")).status, 200);
 });

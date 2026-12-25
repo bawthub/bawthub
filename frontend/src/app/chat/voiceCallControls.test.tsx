@@ -193,3 +193,18 @@ test("TASK-3044: the list clears exactly the part of it the bar covers", async (
   assert.equal(barClearancePx(640, 792, 100), 68); // bar 60px above the list end, plus 8px gap
   assert.equal(barClearancePx(750, 792, 100), 0); // bar over the composer only
 });
+
+test("TASK-4094: the send keyword is off by default, saved per browser, and replaces the review time", () => {
+  const s = useVoiceCallControls.getState();
+  assert.equal(s.sendOnKeyword, false);
+  assert.equal(s.sendKeyword, "send it");
+  const rows = () => renderToStaticMarkup(createElement(CallSettingRows, { controls: base }));
+  assert.match(rows(), /Review before sending/);
+  assert.doesNotMatch(rows(), /aria-label="Keyword"/);
+  s.setSendOnKeyword(true);
+  s.setSendKeyword("  over  and out ");
+  assert.equal(useVoiceCallControls.getState().sendKeyword, "over and out");
+  s.setSendKeyword("  ");
+  assert.equal(useVoiceCallControls.getState().sendKeyword, "send it", "an empty one goes back to the default");
+  s.setSendOnKeyword(false);
+});

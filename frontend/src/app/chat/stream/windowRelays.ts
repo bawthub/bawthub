@@ -17,6 +17,7 @@ import { MEDIA_CAPTION_CHANGED_WINDOW_EVENT } from "@/lib/mediaCaptions";
 import { AVATAR_CLIP_TUNING_CHANGED_WINDOW_EVENT } from "@/lib/avatarClipReview";
 import { OLLAMA_PULLS_CHANGED_WINDOW_EVENT } from "@/lib/ui/ollamaPullsLive";
 import { FEEDBACK_CHANGED_WINDOW_EVENT } from "@/lib/feedback";
+import { COMPUTER_USE_WINDOW_EVENT } from "../../avatar/computerUse";
 
 /** Unified-stream frames another module owns, relayed as window events. */
 const WINDOW_RELAYS: ReadonlyMap<string, string> = new Map([
@@ -68,6 +69,8 @@ const WINDOW_RELAYS: ReadonlyMap<string, string> = new Map([
   ["feedback_changed", FEEDBACK_CHANGED_WINDOW_EVENT],
   // TASK-3733: Ollama downloads moved, with the whole list (ollamaPullsLive).
   ["ollama_pulls_changed", OLLAMA_PULLS_CHANGED_WINDOW_EVENT],
+  // TASK-3790: a bot asked to see or use this computer (desktop avatar app).
+  ["computer_use", COMPUTER_USE_WINDOW_EVENT],
 ]);
 
 /** Dispatch a relayed frame with itself as `detail`; false when it isn't one. */

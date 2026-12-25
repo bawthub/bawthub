@@ -1,6 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
+import { readDevicePreference, writeDevicePreference } from "@/app/devicePreference";
+import { DEVICE_PREF_KEYS } from "@/lib/prefKeys";
 
 /**
  * Diff reading preferences shared by the single-file viewer and the continuous
@@ -12,8 +14,6 @@ import { useCallback, useEffect, useRef, useState, type RefObject } from "react"
  * untouched (only two-finger moves are intercepted).
  */
 
-export const DIFF_FONT_SCALE_KEY = "bawthub-diff-font-scale";
-const PREFS_KEY = "bawthub-diff-document-prefs";
 export const MIN_DIFF_FONT_SCALE = 0.5;
 export const MAX_DIFF_FONT_SCALE = 2.4;
 const SCALE_STEP = 0.125;
@@ -24,16 +24,14 @@ export function clampDiffFontScale(value: number) {
 }
 
 function readStoredScale(): number {
-  if (typeof window === "undefined") return 1;
-  return clampDiffFontScale(Number.parseFloat(window.localStorage.getItem(DIFF_FONT_SCALE_KEY) ?? "1"));
+  return clampDiffFontScale(Number.parseFloat(readDevicePreference(DEVICE_PREF_KEYS.diffFontScale) ?? "1"));
 }
 
 type StoredPrefs = { wrap?: boolean; split?: boolean };
 
 function readStoredPrefs(): StoredPrefs {
-  if (typeof window === "undefined") return {};
   try {
-    const parsed = JSON.parse(window.localStorage.getItem(PREFS_KEY) ?? "{}") as StoredPrefs;
+    const parsed = JSON.parse(readDevicePreference(DEVICE_PREF_KEYS.diffView) ?? "{}") as StoredPrefs;
     return typeof parsed === "object" && parsed ? parsed : {};
   } catch {
     return {};
@@ -105,7 +103,7 @@ export function useDiffPinchZoom() {
         scaleRef.current = scale;
         surface.style.setProperty("--diff-font-scale", String(scale));
       },
-      (scale) => window.localStorage.setItem(DIFF_FONT_SCALE_KEY, scale.toFixed(3)),
+      (scale) => writeDevicePreference(DEVICE_PREF_KEYS.diffFontScale, scale.toFixed(3)),
     );
   }, []);
   return surfaceRef;
@@ -131,14 +129,14 @@ export function useDiffViewPrefs(rootRef: RefObject<HTMLElement | null>): DiffVi
   const scaleRef = useRef(fontScale);
 
   const persistPrefs = useCallback((next: StoredPrefs) => {
-    window.localStorage.setItem(PREFS_KEY, JSON.stringify({ ...readStoredPrefs(), ...next }));
+    writeDevicePreference(DEVICE_PREF_KEYS.diffView, JSON.stringify({ ...readStoredPrefs(), ...next }));
   }, []);
 
   const applyScale = useCallback((scale: number, commit: boolean) => {
     scaleRef.current = scale;
     rootRef.current?.style.setProperty("--diff-font-scale", String(scale));
     if (commit) {
-      window.localStorage.setItem(DIFF_FONT_SCALE_KEY, scale.toFixed(3));
+      writeDevicePreference(DEVICE_PREF_KEYS.diffFontScale, scale.toFixed(3));
       setFontScaleState(scale);
     }
   }, [rootRef]);

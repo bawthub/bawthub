@@ -1,11 +1,12 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "first-open",
-  "description": "Only the app's own bundled first-open page may test whether an address answers. A server's page must not: it could use that to look for services on this PC and its network.",
+  "description": "Only the app's own bundled first-open page may choose signing in inside the window, or test whether an address answers. A server's page must not: it could use that to look for services on this PC and its network.",
   "windows": [
     "avatar"
   ],
   "permissions": [
-    "allow-server-answers"
+    "allow-server-answers",
+    "allow-sign-in-here"
   ]
 }

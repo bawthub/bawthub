@@ -7,7 +7,7 @@ import VoiceRow, { useVoicePanels, voiceIconButton } from "@/app/chat/voice/Voic
 import { voiceActions, useVoiceManagement } from "@/app/chat/voice/useRenameVoice";
 import { catalogVoiceOf, favoritesFirst, savedFavoriteKey, useVoiceFavorites } from "@/app/chat/voice/voiceTags";
 import type { TtsSettingsApi, TtsVoice, VoiceProvider } from "./ttsSettingsApi";
-import type { VoicePreview } from "./useVoicePreview";
+import type { VoiceAudition } from "@/lib/voiceCatalog/useVoiceAudition";
 
 export type VoicesChange = <C>(provider: VoiceProvider, update: (voices: TtsVoice<C>[]) => TtsVoice<C>[]) => void;
 
@@ -91,7 +91,7 @@ export type SavedVoiceItem<C> = ReturnType<typeof useSavedVoiceList<C>>[number];
 export function SavedVoiceRow<C>({ item, provider, preview, onStudio, busy, onEnabled, subline, extra, children }: {
   item: SavedVoiceItem<C>;
   provider: VoiceProvider;
-  preview: VoicePreview;
+  preview: VoiceAudition;
   onStudio: (voiceId: string) => void;
   busy: boolean;
   onEnabled: (enabled: boolean) => void;
@@ -100,16 +100,16 @@ export function SavedVoiceRow<C>({ item, provider, preview, onStudio, busy, onEn
   children?: ReactNode;
 }) {
   const { voice, isDefault, actions } = item;
-  const loading = preview.loadingId === voice.id;
-  const playing = preview.playingId === voice.id;
+  const loading = preview.loadingKey === voice.id;
+  const playing = preview.playingKey === voice.id;
   return (
     <VoiceRow {...actions} name={voice.name || voice.id} hint={voice.id} provider={provider}
       subline={[...subline, isDefault ? "Default" : ""].filter(Boolean).join(" · ")}
       leading={<EnabledToggle checked={voice.enabled} disabled={busy} label={voice.name || voice.id} onChange={onEnabled} />}
       play={{
         state: loading ? "loading" : playing ? "playing" : "idle",
-        onToggle: () => (loading || playing ? preview.stop() : void preview.play(voice.id)),
-        error: preview.errorId === voice.id ? preview.error : null,
+        onToggle: () => void preview.toggle({ kind: "preview", key: voice.id, body: { voice: voice.id } }, ""),
+        error: preview.error?.key === voice.id ? preview.error.message : null,
       }}
       extra={<>
         <button type="button" onClick={() => onStudio(voice.id)} title="Preview with custom text"

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { useNotificationStore } from "./notifications/useNotificationStore";
 import { useAvatarStore } from "./useAvatarStore";
 
 // TASK-3817: an install without animation files must not be asked for any.
@@ -20,4 +21,25 @@ test("only clips the server lists are ever offered", async (t) => {
   clips = [{ name: "Bow", path: "/models/animations/bow.fbx" }, { name: "Idle", path: "/models/animations/idle.fbx" }];
   await useAvatarStore.getState().fetchAnimations();
   assert.deepEqual(useAvatarStore.getState().animationClips.map((c) => c.name), ["Idle", "Bow"]);
+});
+
+test("a forced look finds an avatar added after the list loaded; a refused rename keeps the name", async (t) => {
+  let models = [{ name: "One", path: "/models/one.vrm", hasPhoto: false }];
+  let calls = 0;
+  t.mock.method(globalThis, "fetch", async (_url: string, init?: RequestInit) => {
+    if (init?.method === "PATCH") return Response.json({ error: "Invalid name" }, { status: 400 });
+    calls++;
+    return Response.json(models);
+  });
+  const store = useAvatarStore.getState();
+  await store.fetchModels();
+  models = [...models, { name: "Two", path: "/models/two.vrm", hasPhoto: false }];
+  await store.fetchModels();
+  assert.equal(calls, 1);
+  await store.fetchModels(true);
+  assert.deepEqual(useAvatarStore.getState().availableModels.map((m) => m.name), ["One", "Two"]);
+
+  assert.equal(await store.renameModel("/models/one.vrm", "???"), null);
+  assert.equal(useAvatarStore.getState().availableModels[0].name, "One");
+  assert.equal(useNotificationStore.getState().notifications[0]?.message, "Invalid name");
 });

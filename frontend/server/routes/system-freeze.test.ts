@@ -5,6 +5,7 @@ import type { AppEnv } from "../lib/env";
 import { GatesUnavailable, type GatesReply } from "../lib/auth/adminGates";
 import { setRequestUser, setSignInStatus, type RequestUserInfo } from "../lib/identity/requestUser";
 import { createServiceAuth } from "../middleware/serviceAuth";
+import { routeGuard } from "../middleware/routeGuard";
 import { createSystemFreezeRoutes } from "./system-freeze";
 
 const upstreamFreeze = (actor = "operator-1", gateId = 7) => ({
@@ -36,6 +37,7 @@ function fixture(options: {
     if (options.sessions) setSignInStatus(c, user ? "user" : "none");
     await next();
   });
+  app.use("/api/*", routeGuard);
   app.route("/", createSystemFreezeRoutes({
     signInAt: options.signInAt,
     gates: {
@@ -109,14 +111,14 @@ test("POST from a picked user is 403 even when the UI is bypassed, and never rea
   assert.deepEqual(calls, { freeze: [], thaw: [] });
 });
 
-test("POST from a bot or with no user is 403", async () => {
+test("POST from a bot is 403, with no user 401", async () => {
   const { app, calls } = fixture();
   const callers: Record<string, string>[] = [{ "x-agent-bot-id": "some-bot" }, { "x-agent-cron": "nightly" }];
   for (const headers of callers) {
     assert.equal((await post(app, "/api/system/freeze", FREEZE, headers)).status, 403);
     assert.equal((await post(app, "/api/system/freeze/7/thaw", {}, headers)).status, 403);
   }
-  assert.equal((await post(fixture({ user: null }).app, "/api/system/freeze", FREEZE)).status, 403);
+  assert.equal((await post(fixture({ user: null }).app, "/api/system/freeze", FREEZE)).status, 401);
   assert.deepEqual(calls, { freeze: [], thaw: [] });
 });
 

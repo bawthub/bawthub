@@ -13,14 +13,12 @@ from __future__ import annotations
 from logging import getLogger
 from typing import Any
 
-import httpx
+from bawthub.llm_client import FAILURES, LLMEndpoint, request_json
 
 logger = getLogger(__name__)
 
 
 async def answer_spoken(
-    base_url: str,
-    api_key: str | None,
     *,
     bot: str | None,
     user_id: str,
@@ -33,19 +31,19 @@ async def answer_spoken(
     if not bot or not question_id or not text or len(text) > 200:
         return None
     try:
-        async with httpx.AsyncClient(timeout=10) as http:
-            response = await http.post(
-                f"{base_url.rstrip('/')}/chat/questions/answer-spoken",
-                json={
-                    "bot_id": bot,
-                    "user_id": user_id,
-                    "text": text,
-                    "question_id": question_id,
-                },
-                headers={"Authorization": f"Bearer {api_key or 'EMPTY'}"},
-            )
-        data = response.json() if response.status_code == 200 else None
-    except (httpx.HTTPError, ValueError):
+        data = await request_json(
+            "POST",
+            "/v1/chat/questions/answer-spoken",
+            deadline=10,
+            json={
+                "bot_id": bot,
+                "user_id": user_id,
+                "text": text,
+                "question_id": question_id,
+            },
+            headers=LLMEndpoint().headers,
+        )
+    except FAILURES:
         logger.warning("Spoken answer check failed; sending the words as a message")
         return None
     if not isinstance(data, dict) or not data.get("answered"):

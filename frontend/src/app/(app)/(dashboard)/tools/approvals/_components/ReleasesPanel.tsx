@@ -122,7 +122,7 @@ export default function ReleasesPanel({ now, stale = false, onToolbar }: {
     <section aria-label="Production releases" className="space-y-3 rounded-2xl border border-white/10 bg-black/20 p-3 sm:p-4">
       <div className="flex flex-wrap items-center gap-2">
         <h2 className="text-reading font-semibold text-white/90">Production releases</h2>
-        <span className="text-caption text-white/60">Agent approvals and verified-person Run authorize build and conditional deploy together for the frozen scope. Older build-only runs may still need deploy approval. This view starts neither.</span>
+        <span className="text-caption text-white/60">One approval, or your own Run, covers both the build and the deploy. This page only shows releases; it doesn’t start them.</span>
       </div>
       <p className="text-caption text-white/60">Coordinator updates appear live as releases change. A verified build is not a deployment; unknown outcomes require investigation, not a retry.</p>
       {refreshedAt && <p className="text-caption text-white/60">Last refreshed {new Date(refreshedAt).toLocaleTimeString()}{stale && <span className="ml-2 text-amber-300">Stale data — refresh before deciding.</span>}</p>}
@@ -164,7 +164,7 @@ export default function ReleasesPanel({ now, stale = false, onToolbar }: {
                       <p>GitHub run {current.github_run_id || "not correlated yet"}</p>}
                     <p>Attempt {current.github_run_attempt ?? "—"} · same-run reruns {current.rerun_count}</p>
                     <p>Receipt: {current.receipt ? String(current.receipt.status || "recorded") : "awaiting verification"}{current.receipt_verified_at && ` · verified ${formatFullTimestamp(current.receipt_verified_at)}`}</p>
-                    <p>Deployable: {current.deployable ? current.release_plan?.deploy_authorization === "after_verified_build" ? "yes — conditional deploy authorized" : "yes — needs separate approval" : "no"}</p>
+                    <p>Deployable: {current.deployable ? "yes" : "no"}</p>
                   </Info>
                   <Info title="Image identity">
                     <p>Version {current.version ? `v${current.version}` : "—"} · tag {current.tag || "—"}</p>

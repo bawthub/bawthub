@@ -89,3 +89,10 @@ export const OPEN_STATUSES = new Set<TaskStatus>(
 export const CLOSED_STATUSES = new Set<TaskStatus>(
   ORDERED.filter((s) => STATUS_META[s].group === "closed"),
 );
+
+/** How many tasks are in each status, workflow order, empty ones left out: a project's chips. */
+export function countByStatus(tasks: readonly { status: TaskStatus }[]): { status: TaskStatus; count: number }[] {
+  return PICKABLE_STATUSES
+    .map((status) => ({ status, count: tasks.filter((task) => task.status === status).length }))
+    .filter(({ count }) => count > 0);
+}

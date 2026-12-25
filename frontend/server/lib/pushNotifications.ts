@@ -46,8 +46,9 @@ export function parsePushNotification(raw: unknown): PushNotification | { error:
   const severity = SEVERITY[urgency];
   if (!severity) return { error: "urgency must be normal or high" };
   const result = text(body.result, 64);
-  if (!result || !(result === "sent" || result.startsWith("partial:"))) {
-    return { error: "only delivered pushes (sent or partial) are recorded" };
+  // A reminder is recorded first, then pushed only if it stays unread (TASK-4087).
+  if (!result || !(result === "sent" || result === "reminder" || result.startsWith("partial:"))) {
+    return { error: "only delivered pushes (sent or partial) and reminders are recorded" };
   }
   let link: string | null = null;
   if (body.link !== undefined && body.link !== null) {

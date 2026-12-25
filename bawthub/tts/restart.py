@@ -32,6 +32,7 @@ import httpx
 
 from bawthub.connections import ServiceTokenError, read_service_token
 from bawthub.constants import LLM_SERVER
+from bawthub.llm_client import client
 
 ROUTE = "/v1/media/local-video/handoff/tts-restart"
 REQUEST_TIMEOUT_SEC = 10.0
@@ -105,9 +106,7 @@ class RestartClient:
             )
         url = f"{self._base_url().rstrip('/')}{path}"
         try:
-            async with httpx.AsyncClient(
-                transport=self._transport, timeout=REQUEST_TIMEOUT_SEC
-            ) as http:
+            async with client(REQUEST_TIMEOUT_SEC, transport=self._transport) as http:
                 response = await http.request(
                     method,
                     url,

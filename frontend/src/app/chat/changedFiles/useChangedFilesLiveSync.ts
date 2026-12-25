@@ -42,7 +42,7 @@ export function useChangedFilesLiveSync(): void {
   useEffect(() => {
     const onFrame = (event: Event) => applyChangedFilesFrame(queryClient, (event as CustomEvent).detail);
     window.addEventListener(CHANGED_FILES_CHANGED_WINDOW_EVENT, onFrame);
-    const offResync = onAppResync(() => { void queryClient.invalidateQueries({ queryKey: [ROOT] }); });
+    const offResync = onAppResync(() => { void queryClient.invalidateQueries({ queryKey: [ROOT] }); }, undefined, { spread: true });
     return () => {
       window.removeEventListener(CHANGED_FILES_CHANGED_WINDOW_EVENT, onFrame);
       offResync();

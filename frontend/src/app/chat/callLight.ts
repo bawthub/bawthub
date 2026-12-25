@@ -32,7 +32,7 @@ export function callLight({ starting, muted, phase, hearing, paused = false, sta
 }
 
 /** The state in words, for screen readers and first-time users. */
-export function callPlaceholder(light: CallLight, bot: string): string {
+export function callPlaceholder(light: CallLight, bot: string, keyword?: string, paused = false): string {
   switch (light) {
     case "connecting":
       return "Connecting…";
@@ -43,7 +43,8 @@ export function callPlaceholder(light: CallLight, bot: string): string {
     case "talking":
       return "Hearing you…";
     case "review":
-      return "Sending in a moment…";
+      if (!keyword) return "Sending in a moment…";
+      return paused ? "Not sent. Press Send now" : `Not sent. Say “${keyword}”`;
     case "thinking":
       return `${bot} is thinking…`;
     case "speaking":
@@ -58,6 +59,7 @@ export function useCallLight(bot: string): { light: CallLight; placeholder: stri
   const controls = useVoiceCallControls((s) => s.controls);
   const requested = useVoiceCallControls((s) => s.startRequested && s.requestedBot === bot);
   const hearing = useVoiceCallControls((s) => !!s.liveUserText);
+  const keyword = useVoiceCallControls((s) => s.pendingSubmit?.keyword);
   const mine = controls?.callBot === bot || (!controls?.callBot && requested);
   // The call time when the current phase began, for the stall notice (render-time "previous value").
   const phaseNow = controls?.conversationPhase;
@@ -69,7 +71,7 @@ export function useCallLight(bot: string): { light: CallLight; placeholder: stri
   const stall = controls.inCall ? callStallNotice(controls.conversationPhase, inPhase, label) : null;
   const light = callLight({ starting: !controls.inCall, muted: controls.isMuted, phase: controls.conversationPhase, hearing, paused: controls.isPaused, stalled: !!stall });
   // Short so it fits the 390 px row; the amber light carries the rest.
-  return { light, placeholder: stall ? `No answer for ${inPhase}s` : callPlaceholder(light, label) };
+  return { light, placeholder: stall ? `No answer for ${inPhase}s` : callPlaceholder(light, label, keyword, controls.isPaused) };
 }
 
 /** Puts the bot's colour on `target` as --call-bot (the "bot speaking" light); mounted only in a call. */

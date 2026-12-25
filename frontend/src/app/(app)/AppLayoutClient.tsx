@@ -1,15 +1,14 @@
 "use client";
 
-import PreCallView from "../chat/PreCallView";
+import PreCallHost from "../chat/PreCallHost";
 import { useBotColorsLiveSync } from "@/lib/useIdentityColors";
 import { useChangedFilesLiveSync } from "@/app/chat/changedFiles/useChangedFilesLiveSync";
 import { useEffect, useRef } from "react";
-import dynamic from "@/lib/lazyImport";
+import dynamic, { preloadWhenIdle } from "@/lib/lazyImport";
 import { usePathname } from "@/lib/routing";
 import { PreferencesProvider } from "@/lib/preferences";
 import { useUsablePage } from "@/lib/RecoverySurface";
 import { VoiceCallProvider, useVoiceCall } from "../VoiceCallContext";
-import { CallFollowerCard } from "../chat/CallFollowerCard";
 import CallWindows from "../callWindows/CallWindows";
 import CallAttachmentReporter from "../CallAttachmentReporter";
 import { VoiceCapabilityProvider } from "../VoiceCapability";
@@ -27,7 +26,7 @@ import { shellViewportNote } from "../callAudioDiagnostics";
 import IdleAnimationPause from "../IdleAnimationPause";
 import DebugLogPanel from "../DebugLogPanel";
 import { SpotlightProvider } from "../spotlight/SpotlightContext";
-import Spotlight from "../spotlight/Spotlight";
+import SpotlightHost from "../spotlight/SpotlightHost";
 import GlobalTaskModal from "../tasks/GlobalTaskModal";
 import GlobalApprovalModal from "../chat/GlobalApprovalModal";
 import PendingApprovalsSync from "../notifications/PendingApprovalsSync";
@@ -52,9 +51,12 @@ import {
 // Lazy-load heavy components — they aren't needed for initial page render.
 // The call host renders no UI, so while its code loads nothing shows: without
 // a local fallback the page's startup loader replaced the whole app the first
-// time a call started (TASK-2951). Fetched after first paint so it's usually ready.
-const loadVoiceCallHost = () => import("../VoiceCallHost");
-const VoiceCallHost = dynamic(loadVoiceCallHost, { ssr: false, loading: () => null });
+// time a call started (TASK-2951).
+const VoiceCallHost = dynamic(() => import("../VoiceCallHost"), { preload: true, loading: () => null });
+const CallFollowerCard = dynamic(
+  async () => ({ default: (await import("../chat/CallFollowerCard")).CallFollowerCard }),
+  { preload: true, loading: () => null },
+);
 
 /** iOS keyboard/accessory transitions animate for ~250-500ms. */
 const VIEWPORT_SETTLE_DELAYS_MS = [100, 300, 600] as const;
@@ -75,9 +77,7 @@ function AppShell({ children }: { children: React.ReactNode }) {
   useFocusSurface(useVoiceCallControls((st) => (st.controls?.inCall ? st.controls.callBot : null) ?? (st.startRequested ? st.requestedBot : null)));
   const shouldMountCallHost = callIsHere || callStartRequested;
   useEffect(() => settleStartRequestInCall(callIsHere), [callIsHere, callStartRequested]);
-  useEffect(() => {
-    void loadVoiceCallHost().catch(() => {});
-  }, []);
+  useEffect(() => preloadWhenIdle(), []);
 
   // Hand off before paint and stop the static recovery clock as navigation commits.
   useUsablePage();
@@ -243,11 +243,11 @@ function AppShell({ children }: { children: React.ReactNode }) {
         {shouldMountCallHost && <VoiceCallHost />}
         {(shouldMountCallHost || isInCall) && <CallFollowerCard />}
         {/* Shown by ?call=ready before any call exists, so not gated on the call host. */}
-        <PreCallView />
+        <PreCallHost />
 
-        {/* Route viewport. On wide dashboard routes a pinned chat gets a stable
-            left pane while the URL-driven page owns an independent right-hand
-            scroll container. Chat routes keep using ChatSplitLayout. */}
+        {/* Route viewport. On wide windows a pinned chat gets a stable left pane,
+            kept mounted across every route, while the URL-driven page or chat
+            owns an independent right-hand scroll container. */}
         <WorkspaceSplitLayout pathname={pathname}>{children}</WorkspaceSplitLayout>
       </div>
       <ChatArtifactViewer />
@@ -273,7 +273,7 @@ export default function AppLayout({
               {/* Global Cmd+K search modal — singleton portal. Listens for the
                   keyboard shortcut while mounted; the trigger button lives in
                   AppMainNav. */}
-              {!DESKTOP_AVATAR && <Spotlight />}
+              {!DESKTOP_AVATAR && <SpotlightHost />}
               {/* Shared task detail popup — singleton portal opened from anywhere
                   via useTaskModalStore (overview, activity feed, notifications,
                   all-tasks grid) instead of navigating to a task route. */}

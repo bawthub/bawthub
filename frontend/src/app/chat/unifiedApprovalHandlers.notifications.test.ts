@@ -51,11 +51,15 @@ test("both approval notifications diagnose non-OK and transport failures; only s
       const beforeRefresh = refreshes;
       const beforeWarn = warn.mock.callCount();
       if (kind === "required") {
-        handleToolApprovalRequired({ ...base, _type: "tool_approval_required", arguments: {}, subject: "test", prompt: "test", severity: "low" });
+        handleToolApprovalRequired({ ...base, _type: "tool_approval_required", arguments: { command: "secret words" }, subject: "secret words", label: "secret words", prompt: "secret words", severity: "low" });
         assert.ok(useChatStore.getState().pendingApprovalsByBot[base.bot_id][base.request_id]);
       } else {
-        handleToolApprovalPersistFailed({ ...base, _type: "tool_approval_persist_failed", detail: "fixture failure" });
+        handleToolApprovalPersistFailed({ ...base, _type: "tool_approval_persist_failed", detail: "secret words" });
       }
+      // TASK-4030: the bell row outlives a private conversation, so it never quotes the request.
+      const posted = String(fetchMock.mock.calls.at(-1)?.arguments[1]?.body);
+      assert.match(posted, new RegExp(base.request_id));
+      assert.doesNotMatch(posted, /secret words/);
       await new Promise((resolve) => setImmediate(resolve));
       assert.equal(refreshes - beforeRefresh, outcome === 200 ? 1 : 0);
       assert.equal(warn.mock.callCount() - beforeWarn, outcome === 200 ? 0 : 1);

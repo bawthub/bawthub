@@ -2,14 +2,16 @@
 
 import { useDeferredValue, useEffect, useRef, useState } from "react";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ChevronLeft, ChevronRight, Copy, Download, File, RefreshCw, Trash2 } from "lucide-react";
+import { ChevronLeft, ChevronRight, Copy, Download, File, RefreshCw, Trash2, Upload } from "lucide-react";
 import { useToolsPageControls } from "@/app/tools/toolsPageControls";
 import { useAppStore } from "@/app/useAppStore";
 import { copyToClipboard } from "@/lib/clipboard";
 import { useMediaCaption } from "@/lib/mediaCaptions";
+import { Button } from "@/lib/ui/Button";
+import { addPictures, PICTURE_TYPES, uploadSummary } from "./addPictures";
 import MediaDialog from "./MediaDialog";
 import { dateOptions, dateRange } from "./mediaDates";
-import { assetUrl, browseMedia, canDelete, deleteMedia, formatBytes, shareUrl, type MediaAsset } from "./api";
+import { assetUrl, browseMedia, canDelete, deleteMedia, formatBytes, inLibrary, shareUrl, sourceLabel, type MediaAsset } from "./api";
 
 const control = "inline-flex min-h-9 items-center justify-center gap-1.5 rounded-md border border-white/10 px-2 text-caption text-white/80 hover:bg-white/10 disabled:opacity-40 focus-visible:outline focus-visible:outline-sky-300";
 const field = "min-h-9 min-w-0 rounded-md border border-white/15 bg-slate-900 px-2 text-body text-white focus-visible:outline focus-visible:outline-sky-300";
@@ -33,7 +35,7 @@ function AssetEntry({ asset, view, onOpen }: { asset: MediaAsset; view: "grid" |
     <button type="button" onClick={onOpen} className={view === "grid" ? "block w-full min-w-0 px-1.5 pt-1 text-left" : "min-w-0 flex-1 text-left"} title={name}>
       <span className="block truncate text-caption text-white/90">{label}</span>
       <span className="block truncate text-caption text-white/50">{formatBytes(asset.size_bytes)} · {asset.width && asset.height ? `${asset.width}×${asset.height}` : asset.mime_type}</span>
-      <span className="block truncate text-caption text-white/40">{new Date(asset.created_at).toLocaleDateString()} · {asset.source.replaceAll("_", " ")}</span>
+      <span className="block truncate text-caption text-white/40">{new Date(asset.created_at).toLocaleDateString()} · {sourceLabel(asset)}</span>
     </button>
   </>;
 }
@@ -60,6 +62,9 @@ export default function MediaPage() {
   const [busy, setBusy] = useState(false);
   const [deleteError, setDeleteError] = useState("");
   const [notice, setNotice] = useState("");
+  const picker = useRef<HTMLInputElement>(null);
+  const [uploading, setUploading] = useState("");
+  const [uploaded, setUploaded] = useState<{ summary: string; errors: string[] } | null>(null);
   const query = useQuery({
     queryKey: ["media-library", { ...filters, q, ...range }],
     queryFn: ({ signal }) => {
@@ -111,6 +116,19 @@ export default function MediaPage() {
     const ok = await copyToClipboard(shareUrl(asset, window.location.origin));
     setNotice(ok ? `Link copied: ${asset.filename || asset.asset_id}` : "Clipboard unavailable. Open the preview and select the link.");
   };
+  const upload = async (files: File[]) => {
+    if (!files.length || uploading) return;
+    setNotice(""); setUploaded(null);
+    const { added, errors } = await addPictures(files, user, (number, file) =>
+      setUploading(files.length > 1 ? `Uploading ${number} of ${files.length}: ${file.name}` : `Uploading ${file.name}`));
+    if (added) {
+      // Back to the unfiltered first page, where the new pictures are.
+      setSearch(""); setFilters({ kind: "", source: "", offset: 0 }); setDates({ choice: "all", from: "", to: "" });
+      await client.invalidateQueries({ queryKey: ["media-library"] });
+    }
+    setUploaded({ summary: uploadSummary(added, errors.length), errors });
+    setUploading("");
+  };
   const askDelete = (asset: MediaAsset) => { setDeleteError(""); setDeleting(asset); };
   const remove = async () => {
     if (!deleting || busy) return;
@@ -141,7 +159,7 @@ export default function MediaPage() {
       { label: "Media type", value: filters.kind || "all", onChange: (value) => setFilters((f) => ({ ...f, kind: value === "all" ? "" : value, offset: 0 })),
         options: [{ value: "all", label: "All types" }, { value: "image", label: "Images" }, { value: "file", label: "Files / audio / video" }] },
       { label: "Media source", value: filters.source || "all", onChange: (value) => setFilters((f) => ({ ...f, source: value === "all" ? "" : value, offset: 0 })),
-        options: [{ value: "all", label: "All sources" }, { value: "chat_upload", label: "Chat uploads" },
+        options: [{ value: "all", label: "All sources" }, { value: "chat_upload", label: "Uploads" },
           { value: "tool_generated", label: "Generated" }, { value: "agent_attachment", label: "Agent attachments" }] },
       { label: "Date", value: dates.choice, onChange: (value) => pickDates({ choice: value }), options: dateOptions(today), menuMinWidth: 200 },
     ],
@@ -153,12 +171,25 @@ export default function MediaPage() {
     <header className="flex flex-wrap items-center gap-x-3 gap-y-1">
       <h1 className="text-title font-semibold text-white/90">Media</h1>
       <p className="min-w-0 flex-1 text-caption text-white/55">{data ? `${data.total.toLocaleString()} assets · ${formatBytes(data.total_bytes)} originals` : "Garage media library"}</p>
+      <input ref={picker} type="file" multiple accept={PICTURE_TYPES.join(",")} className="hidden" aria-label="Pictures to upload"
+        onChange={(event) => { const files = [...(event.target.files ?? [])]; event.target.value = ""; void upload(files); }} />
+      <Button variant="secondary" className="min-h-11" disabled={Boolean(uploading)} onClick={() => picker.current?.click()}>
+        <Upload size={16} aria-hidden />{uploading ? "Uploading…" : "Upload"}
+      </Button>
     </header>
     <p className="text-caption text-white/45">Registered media, newest first. Previews share one asset; totals exclude image variants.</p>
     {dates.choice === "custom" && <div className="flex flex-wrap items-center gap-2 text-caption text-white/65">
       <label className="flex items-center gap-1.5">From<input type="date" value={dates.from} max={dates.to || undefined} onChange={(event) => pickDates({ from: event.target.value })} className={field} /></label>
       <label className="flex items-center gap-1.5">To<input type="date" value={dates.to} min={dates.from || undefined} onChange={(event) => pickDates({ to: event.target.value })} className={field} /></label>
       {(dates.from || dates.to) && <button type="button" className={control} onClick={() => pickDates({ from: "", to: "" })}>Clear dates</button>}
+    </div>}
+    {uploading && <p role="status" className="break-words text-caption text-sky-200">{uploading}</p>}
+    {uploaded && <div role={uploaded.errors.length ? "alert" : "status"} className="flex items-start gap-2 text-caption">
+      <div className="min-w-0 flex-1 space-y-1 break-words">
+        <p className="text-sky-200">{uploaded.summary}</p>
+        {uploaded.errors.length > 0 && <ul className="space-y-1 text-rose-300">{uploaded.errors.map((message, index) => <li key={index}>{message}</li>)}</ul>}
+      </div>
+      <button type="button" onClick={() => setUploaded(null)} className={control}>Dismiss</button>
     </div>}
     {notice && <div role="status" className="flex items-center gap-2 text-caption text-sky-200"><span className="min-w-0 flex-1 break-words">{notice}</span><button onClick={() => setNotice("")} className={control}>Dismiss</button></div>}
     {query.isError && <p role="alert" className="text-body text-rose-300">{query.error.message}</p>}
@@ -200,9 +231,9 @@ export default function MediaPage() {
         <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-caption text-white/65">
           <dt>Type / size</dt><dd>{preview.mime_type} · {formatBytes(preview.size_bytes)}</dd>
           <dt>Created</dt><dd>{new Date(preview.created_at).toLocaleString()}</dd>
-          <dt>Owner / source</dt><dd>{preview.owner_user_id || "Unowned"} · {preview.source}</dd>
+          <dt>Owner / source</dt><dd>{preview.owner_user_id || "Unowned"} · {sourceLabel(preview)}</dd>
           <dt>Asset ID</dt><dd className="break-all font-mono">{preview.asset_id}</dd>
-          {preview.storage_key && <><dt>Named slot</dt><dd className="break-all">{preview.storage_key}</dd></>}
+          {preview.storage_key && !inLibrary(preview) && <><dt>Named slot</dt><dd className="break-all">{preview.storage_key}</dd></>}
         </dl>
         <input readOnly aria-label="Share link" value={shareUrl(preview, window.location.origin)} onFocus={(event) => event.target.select()} className={`${field} w-full text-caption`} />
         <div className="flex justify-end gap-2">{actions(preview)}</div>

@@ -1,6 +1,6 @@
 {
   "name": "bawthub",
-  "version": "0.1.222",
+  "version": "0.1.223",
   "license": "PolyForm-Noncommercial-1.0.0",
   "private": true,
   "engines": {
@@ -17,12 +17,10 @@
     "auth:owner": "tsx server/scripts/auth-owner.ts",
     "auth:token": "tsx server/scripts/auth-token.ts",
     "test:dom-assert": "node scripts/run-strict-node-tests.mjs scripts/dom-assert-rule.test.mjs",
-    "test": "node scripts/run-strict-node-tests.mjs --native-test --node-arg=--experimental-test-module-mocks --node-arg=--import=tsx --test-reporter=tap $(find src server -type f \\( -name '*.test.ts' -o -name '*.test.tsx' -o -name '*.test.mts' \\)) scripts/dom-assert-rule.test.mjs scripts/randomuuid-rule.test.mjs scripts/slim-vrm.test.mjs scripts/compact-vrm.test.mjs scripts/vrchat-controls.test.mjs scripts/vrchat-particles.test.mjs",
+    "test": "node scripts/run-strict-node-tests.mjs --native-test --node-arg=--experimental-test-module-mocks --node-arg=--import=tsx --test-reporter=tap $(find src server -type f \\( -name '*.test.ts' -o -name '*.test.tsx' -o -name '*.test.mts' \\)) scripts/dom-assert-rule.test.mjs scripts/randomuuid-rule.test.mjs scripts/slim-vrm.test.mjs scripts/compact-vrm.test.mjs scripts/pack-vrm.test.mjs scripts/vrchat-controls.test.mjs scripts/vrchat-particles.test.mjs",
     "start": "NODE_ENV=production node dist/server/index.js",
     "lint": "eslint src/",
     "db:generate": "prisma generate",
-    "db:push": "prisma db push",
-    "db:migrate": "prisma migrate dev",
     "db:studio": "prisma studio"
   },
   "dependencies": {
@@ -80,10 +78,10 @@
     "undici": "^8.12.4",
     "unist-util-visit": "^5.1.0",
     "web-push": "^3.6.7",
+    "ws": "^8.23.2",
     "zustand": "^5.0.13"
   },
   "devDependencies": {
-    "@electric-sql/pglite": "0.4.1",
     "@eslint/js": "^10.0.1",
     "@tailwindcss/postcss": "^4.3.0",
     "@tailwindcss/vite": "^4.3.2",
@@ -94,6 +92,7 @@
     "@types/react-dom": "^19.2.3",
     "@types/three": "^0.184.1",
     "@types/web-push": "^3.6.4",
+    "@types/ws": "^8.18.2",
     "@vitejs/plugin-react": "^6.0.0",
     "aws-sdk-client-mock": "^4.1.0",
     "concurrently": "^9.1.0",
@@ -101,6 +100,7 @@
     "eslint-plugin-react-hooks": "^7.1.1",
     "globals": "^17.7.0",
     "happy-dom": "^21.0.4",
+    "meshoptimizer": "^1.3.0",
     "playwright-core": "^1.66.0",
     "prisma": "^7.10.1",
     "tailwindcss": "^4.3.0",

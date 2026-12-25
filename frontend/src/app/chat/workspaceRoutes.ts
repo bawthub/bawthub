@@ -8,13 +8,7 @@ export function supportsWorkspaceSplit(pathname: string): boolean {
   );
 }
 
-/** The bot whose chat route this is (`/chat/<slug>`), or null. */
-export function chatRouteBot(pathname: string): string | null {
-  const match = /^\/chat\/([^/?#]+)/.exec(pathname);
-  if (!match || supportsWorkspaceSplit(pathname)) return null;
-  try {
-    return decodeURIComponent(match[1]);
-  } catch {
-    return null;
-  }
+/** Routes whose content is the chat itself (ChatLayout), not a page about chats. */
+export function isChatSurface(pathname: string): boolean {
+  return (pathname === "/chat" || pathname.startsWith("/chat/")) && !supportsWorkspaceSplit(pathname);
 }

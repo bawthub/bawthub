@@ -28,11 +28,12 @@ export interface CreatureConversation {
 
 const fileCache = new Map<string, Promise<CreatureMotionFile | null>>();
 
-function loadMotionFile(path: string): Promise<CreatureMotionFile | null> {
+export function loadMotionFile(path: string): Promise<CreatureMotionFile | null> {
   let p = fileCache.get(path);
   if (!p) {
     p = fetch(path)
       .then(async (r) => {
+        if (!r.ok && r.status !== 404) throw new Error(`motion file ${r.status}`);
         if (!r.ok || !(r.headers.get("content-type") ?? "").includes("json")) return null;
         const file = (await r.json()) as CreatureMotionFile;
         const ok = file?.version === 3 && Array.isArray(file.clips) && file.clips.length
@@ -40,7 +41,8 @@ function loadMotionFile(path: string): Promise<CreatureMotionFile | null> {
           && (file.rest === undefined || file.rest.length === file.bones.length * 4);
         return ok ? file : null;
       })
-      .catch(() => null);
+      // A model without a motion file stays "none"; a failed download is tried again.
+      .catch(() => { fileCache.delete(path); return null; });
     fileCache.set(path, p);
   }
   return p;

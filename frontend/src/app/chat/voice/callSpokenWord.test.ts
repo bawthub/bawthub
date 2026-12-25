@@ -44,6 +44,42 @@ test("lights the bubble being spoken, not a newer one below it (TASK-3473)", () 
   assert.equal(pickSpokenBubble(words("nothing here"), [first, newer]), null);
 });
 
+const FIRST = "Caid is free, and he has this file open from TASK-4088.";
+const SECOND = "Caid is fixing how mockups show on your phone. Right now, on a mockup with lots of buttons like \"Setup in 3 steps\", the description and buttons fill almost half the screen before the mockup starts. Buttons: they'll sit on one row that you swipe sideways. Description: it'll shrink to two lines, with \"Read all\" to open the rest. Nothing changes on desktop. Nyx will review it on dev before I close the card.";
+
+/** Lit [bubble, word] after each spoken word, as the call page runs it. */
+function follow(spoken: string[], bubbles: string[]) {
+  const texts = bubbles.map((b) => words(b).map((text) => ({ text })));
+  let sticky = -1;
+  return spoken.map((_, n) => {
+    const picked = pickSpokenBubble(spoken.slice(0, n + 1), texts, sticky);
+    sticky = picked?.index ?? -1;
+    return picked && [picked.index, picked.at];
+  });
+}
+
+test("the light moves on when a reply continues in a second bubble (TASK-4105)", () => {
+  const n = words(FIRST).length;
+  // The newer reply below comes from another bot and is never spoken here.
+  const lit = follow(words(`${FIRST} ${SECOND}`), [FIRST, SECOND, "Avatar model files now have version history on the settings page."]);
+  words(FIRST).forEach((_, i) => { if (i > 1) assert.deepEqual(lit[i], [0, i]); });
+  words(SECOND).forEach((_, i) => { if (i > 0) assert.deepEqual(lit[n + i], [1, i]); });
+});
+
+test("bubbles with the same opening light in turn (TASK-4105)", () => {
+  const a = "Here is what I found about the logs today.", b = "Here is what I found about the build this morning.";
+  const lit = follow(words(`${a} ${b}`), [a, b]);
+  assert.deepEqual(lit[words(a).length - 1], [0, 8]);
+  words(b).forEach((_, i) => { if (i > 0) assert.deepEqual(lit[words(a).length + i], [1, i]); });
+});
+
+test("a skipped span in the second bubble doesn't send the light back (TASK-4105)", () => {
+  const b = "Now the fix. (a long aside the speech left out entirely, ten words or more) Then the real point lands now.";
+  const lit = follow(words(`${FIRST} Now the fix. Then the real point lands`), [FIRST, b]);
+  assert.deepEqual(lit.at(-1), [1, words(b).indexOf("lands")]);
+  assert.ok(lit.slice(words(FIRST).length + 1).every((l) => l?.[0] === 1));
+});
+
 test("a newer reply with the same opening doesn't take the light (TASK-3473 review)", () => {
   const older = words("Here is what I found about the logs today.").map((text) => ({ text }));
   const newer = words("Here is what I found about the build.").map((text) => ({ text }));

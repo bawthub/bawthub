@@ -6,9 +6,10 @@
  * still loads, and full diffs stay reachable from the task page.
  */
 import { usePreference } from "@/lib/preferences";
+import { ACCOUNT_PREF_KEYS } from "@/lib/prefKeys";
 
 /** Preferences key (persisted via usePreference). */
-export const CHANGED_FILES_VISIBLE_KEY = "chat-changed-files-visible";
+export const CHANGED_FILES_VISIBLE_KEY = ACCOUNT_PREF_KEYS.chatChangedFiles;
 
 /** Shown by default — preserves the existing behavior. */
 export const DEFAULT_CHANGED_FILES_VISIBLE = true;

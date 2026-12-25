@@ -13,9 +13,9 @@ import {
   getVoiceStatus,
   providerRoutes,
   selectAddedEndpoint,
-  slugify,
 } from "./api";
 import type { ModelAccessPath, ModelEndpointRow } from "../tools/api-types";
+import { NEW_BOT_SLUG_RULE } from "@/lib/botSlug";
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
@@ -190,7 +190,7 @@ test("validates the first-bot form before fetching", async () => {
   };
   const f = fetcher as typeof fetch;
 
-  await assert.rejects(() => createFirstBot({ ...FIRST_BOT, slug: "Bad Slug" }, f), /Bot ID/);
+  await assert.rejects(() => createFirstBot({ ...FIRST_BOT, slug: "Bad Slug" }, f), { message: NEW_BOT_SLUG_RULE });
   await assert.rejects(() => createFirstBot({ ...FIRST_BOT, endpointId: null }, f), /Pick a model/);
   await assert.rejects(() => createFirstBot({ ...FIRST_BOT, endpointId: 0 }, f), /Pick a model/);
   await assert.rejects(() => createFirstBot({ ...FIRST_BOT, endpointId: 1.5 }, f), /Pick a model/);
@@ -219,11 +219,6 @@ test("applies the idempotent tenant seed and returns its report", async () => {
 test("surfaces tenant seed failures", async () => {
   const fetcher = async () => jsonResponse({ detail: "catalog schema failed" }, 500);
   await assert.rejects(() => applyTenantSeed(fetcher as typeof fetch), /catalog schema failed/);
-});
-
-test("slugify produces a valid bot id from a display name", () => {
-  assert.equal(slugify("  My Helper Bot! "), "my-helper-bot");
-  assert.equal(slugify("Nova"), "nova");
 });
 
 test("agent runtime passes the route's verdict through", async () => {

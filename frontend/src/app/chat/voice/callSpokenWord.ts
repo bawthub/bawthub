@@ -21,23 +21,32 @@ const norm = (w: string) => w.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
  *  together. */
 export function alignSpokenWord(spoken: string[], bubble: string[]): number {
   const b = bubble.map(norm);
-  let cursor = 0, last = -1, misses = 0, prev = "";
+  const a = start();
   for (const raw of spoken) {
     const w = norm(raw);
-    if (!w) continue;
-    let hit = -1;
-    for (let i = cursor; i < Math.min(b.length, cursor + LOOKAHEAD); i++) {
-      if (b[i] === w) { hit = i; break; }
-    }
-    if (hit < 0 && ++misses >= 2 && prev) {
-      for (let i = Math.max(cursor, 1); i < b.length; i++) {
-        if (b[i] === w && b[i - 1] === prev) { hit = i; break; }
-      }
-    }
-    if (hit >= 0) { last = hit; cursor = hit + 1; misses = 0; }
-    prev = w;
+    if (w) step(a, w, b);
   }
-  return last;
+  return a.last;
+}
+
+/** Where the speech is in one bubble. `spoken`: the speech has moved on. */
+type Alignment = { cursor: number; last: number; misses: number; prev: string; spoken: boolean };
+const start = (): Alignment => ({ cursor: 0, last: -1, misses: 0, prev: "", spoken: false });
+
+/** Moves `a` on by one spoken word; whether the bubble has it. */
+function step(a: Alignment, w: string, b: string[]): boolean {
+  let hit = -1;
+  for (let i = a.cursor; i < Math.min(b.length, a.cursor + LOOKAHEAD); i++) {
+    if (b[i] === w) { hit = i; break; }
+  }
+  if (hit < 0 && ++a.misses >= 2 && a.prev) {
+    for (let i = Math.max(a.cursor, 1); i < b.length; i++) {
+      if (b[i] === w && b[i - 1] === a.prev) { hit = i; break; }
+    }
+  }
+  if (hit >= 0) { a.last = hit; a.cursor = hit + 1; a.misses = 0; }
+  a.prev = w;
+  return hit >= 0;
 }
 
 type Word = { node: Text; start: number; end: number; text: string };
@@ -54,34 +63,53 @@ function bubbleWords(root: Element): Word[] {
 }
 
 const RECENT_BUBBLES = 4;
+/** A bubble's score stops here, so a long bubble that has been read to its end
+ *  gives up the light within two words of the next one. */
+const MAX_SCORE = 3;
 
-/** How many spoken words appear in `bubble` in order. */
-export function inOrderMatch(spoken: string[], bubble: string[]): number {
-  const b = bubble.map(norm);
-  let j = 0, n = 0;
-  for (const raw of spoken) {
-    const w = norm(raw);
-    if (!w) continue;
-    const k = b.indexOf(w, j);
-    if (k < 0) continue;
-    n++; j = k + 1;
-  }
-  return n;
-}
-
-/** The recent bubble that matches the speech best, and its lit word. A tie
- *  keeps `sticky` (the bubble already lit for this speech), so a newer reply
- *  with the same opening can't take the light; with none, the newest wins. */
+/** The recent bubble being spoken now, and its lit word. One turn's speech can
+ *  run through several bubbles (TASK-4105), so the speech is followed word by
+ *  word: each bubble scores up on a match and down on a miss, and the light
+ *  moves once another bubble fits the latest words better. A tie keeps the lit
+ *  bubble; at the start that is `sticky` (the one already lit for this speech),
+ *  so a newer reply with the same opening can't take the light. With no
+ *  `sticky`, the newest wins. */
 export function pickSpokenBubble<T extends { text: string }>(spoken: string[], bubbles: T[][], sticky = -1): { index: number; words: T[]; at: number } | null {
-  let best = -1, bestScore = 0;
-  bubbles.forEach((words, i) => {
-    const score = inOrderMatch(spoken, words.map((w) => w.text));
-    if (score > bestScore || (score > 0 && score === bestScore && best !== sticky)) { best = i; bestScore = score; }
+  const tracks = bubbles.map((words) => ({ b: words.map((w) => norm(w.text)), align: start(), score: 0, from: 0 }));
+  let lit = -1, litSince = 0;
+  spoken.forEach((raw, n) => {
+    const w = norm(raw);
+    if (!w) return;
+    tracks.forEach((t, i) => {
+      if (step(t.align, w, t.b)) {
+        if (t.score === 0) t.from = n;
+        t.score = Math.min(MAX_SCORE, t.score + 1);
+        return;
+      }
+      if (t.score > 0) t.score--;
+      if (i === lit || t.align.spoken) return;
+      // Not spoken yet, so its matches so far were chance or a shared opening:
+      // it may be starting only now.
+      const fresh = { ...start(), misses: t.align.misses, prev: t.align.prev };
+      if (step(fresh, w, t.b)) Object.assign(t, { align: fresh, score: 1, from: n });
+      else if (t.score === 0) t.align = { ...start(), misses: t.align.misses, prev: w };
+    });
+    let best = lit;
+    tracks.forEach((t, i) => {
+      const top = best < 0 ? 0 : tracks[best]!.score;
+      if (t.score > top || (lit < 0 && t.score > 0 && t.score === top && best !== sticky)) best = i;
+    });
+    if (best === lit || (lit >= 0 && tracks[best]!.score < 2)) return;
+    const next = tracks[best]!;
+    if (lit >= 0) {
+      // The new bubble fitted all along, so the old one was only a shared opening.
+      if (next.from <= litSince) Object.assign(tracks[lit]!, { align: start(), score: 0 });
+      else tracks[lit]!.align.spoken = true;
+    }
+    lit = best;
+    litSince = next.from;
   });
-  if (best < 0) return null;
-  const words = bubbles[best]!;
-  const at = alignSpokenWord(spoken, words.map((w) => w.text));
-  return at < 0 ? null : { index: best, words, at };
+  return lit < 0 ? null : { index: lit, words: bubbles[lit]!, at: tracks[lit]!.align.last };
 }
 
 type HighlightRegistry = { set(name: string, h: unknown): void; delete(name: string): void };

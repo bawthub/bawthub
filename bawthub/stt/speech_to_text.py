@@ -26,7 +26,6 @@ from bawthub.service_discovery import ServiceWithStartup, find_instance
 from bawthub.stream_types import audio_to_float32
 from bawthub.stt.exponential_moving_average import ExponentialMovingAverage
 from bawthub.timer import Stopwatch
-from bawthub.websocket_utils import WebsocketState
 
 logger = getLogger(__name__)
 
@@ -132,18 +131,6 @@ class SpeechToText(ServiceWithStartup):
         # __aiter__ is an async generator: its finally (which sets
         # shutdown_complete) only runs if iteration actually started.
         self._iteration_started = False
-
-    def state(self) -> WebsocketState:
-        if not self.websocket:
-            return "not_created"
-        else:
-            d: dict[websockets.protocol.State, WebsocketState] = {
-                websockets.protocol.State.CONNECTING: "connecting",
-                websockets.protocol.State.OPEN: "connected",
-                websockets.protocol.State.CLOSING: "closing",
-                websockets.protocol.State.CLOSED: "closed",
-            }
-            return d[self.websocket.state]
 
     async def send_audio(self, audio: np.ndarray) -> None:
         if audio.ndim != 1:

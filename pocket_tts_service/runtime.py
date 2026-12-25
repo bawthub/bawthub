@@ -121,6 +121,9 @@ class PocketRuntime:
         self.metadata: dict[str, dict] = {}
         # Pocket's model is explicitly not thread-safe; registration shares this slot.
         self.slot = threading.Lock()
+        # Guards the stored files and their loaded copies: a voice is never deleted
+        # halfway through being loaded or saved.
+        self.files = threading.Lock()
         self.error: str | None = None
 
     def start(self):
@@ -172,7 +175,8 @@ class PocketRuntime:
         if self.mode == "preset":
             self._load_preset()
         else:
-            self._load_voices()
+            with self.files:
+                self._load_voices()
             if loaded_here:
                 self._ensure_alba()
         self.error = None
@@ -312,7 +316,26 @@ class PocketRuntime:
             self.metadata[voice_id] = meta
 
     def list_voices(self) -> list[dict]:
-        return [self.metadata[key].copy() for key in sorted(self.metadata)]
+        return [meta.copy() for _, meta in sorted(self.metadata.copy().items())]
+
+    def remove(self, voice_id: str) -> None:
+        """Permanently delete a voice's recording, state and manifest.
+
+        Already gone is success, so a delete that failed partway can be retried.
+        The recording goes last: it is the one file that can't be made again.
+        Works in either mode; the engine's own preset states are not files here
+        and stay loaded. Raises OSError when a file can't be deleted.
+        """
+        if not VOICE_ID.fullmatch(voice_id):
+            raise InvalidReference("voice_id must be a simple lowercase identifier")
+        if voice_id == PRESET_VOICE:
+            raise InvalidReference("the engine's default voice can't be deleted")
+        with self.files:
+            for suffix in (".safetensors", ".json", ".wav"):
+                (self.voices_dir / f"{voice_id}{suffix}").unlink(missing_ok=True)
+            if self.metadata.get(voice_id, {}).get("source_kind") != BUNDLED_KIND:
+                self.states.pop(voice_id, None)
+                self.metadata.pop(voice_id, None)
 
     def _validate_reference(self, reference: bytes):
         """Reject anything that is not a usable 3–30s WAV; return its soundfile info."""
@@ -421,14 +444,15 @@ class PocketRuntime:
             }
             meta_path.write_text(json.dumps(meta, indent=2) + "\n")
             # Manifest goes last: interrupted registration cannot advertise partial data.
-            for path, suffix in (
-                (source_path, ".wav"),
-                (state_path, ".safetensors"),
-                (meta_path, ".json"),
-            ):
-                os.replace(path, self.voices_dir / f"{voice_id}{suffix}")
-            self.states[voice_id] = state
-            self.metadata[voice_id] = meta
+            with self.files:
+                for path, suffix in (
+                    (source_path, ".wav"),
+                    (state_path, ".safetensors"),
+                    (meta_path, ".json"),
+                ):
+                    os.replace(path, self.voices_dir / f"{voice_id}{suffix}")
+                self.states[voice_id] = state
+                self.metadata[voice_id] = meta
             return meta.copy()
         finally:
             for path in tmp_paths:

@@ -14,6 +14,7 @@ from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field, ValidationError
 
+from bawthub.constants import POCKET_PRESET_ID
 from bawthub.tts.reference_trim import trim_leading_silence
 from bawthub.tts.settings.models import PocketSettings, PocketVoiceConfig, VoiceUpsert
 from bawthub.tts.settings.store import get_store
@@ -99,6 +100,38 @@ async def refresh_receipts(client: httpx.AsyncClient) -> dict[str, list[str]]:
         )
         result["updated"].append(voice.voice_id)
     return result
+
+
+async def delete_recording(catalog_id: str) -> None:
+    """Delete a saved voice's recording and voice data from the worker.
+
+    Kept while another saved voice speaks from the same worker voice, and for
+    Alba, the engine's own default. Raises unless the worker confirms, so the
+    caller keeps the catalog row and the delete can be retried.
+    """
+    snapshot = await run_in_threadpool(lambda: get_store().snapshot(fresh=True))
+    rows = snapshot.voices_for("pocket")
+    worker_id = next(
+        (v.config.get("voice_id") for v in rows if v.voice_id == catalog_id), None
+    )
+    if not worker_id or worker_id == POCKET_PRESET_ID:
+        return
+    if any(
+        v.voice_id != catalog_id and v.config.get("voice_id") == worker_id for v in rows
+    ):
+        return
+    try:
+        async with pocket_client() as client:
+            response = await client.delete(f"/v1/voices/{worker_id}")
+            response.raise_for_status()
+            if response.json().get("deleted") is not True:
+                raise ValueError("worker did not confirm the delete")
+    except (httpx.HTTPError, ValueError, AttributeError) as exc:
+        raise HTTPException(
+            503,
+            "Couldn't delete this voice's recording, so the voice was kept. "
+            "Check that Pocket is running, then try again.",
+        ) from exc
 
 
 class StandinRequest(BaseModel):

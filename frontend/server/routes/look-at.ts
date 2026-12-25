@@ -15,12 +15,12 @@ import { boundUser } from "../lib/identity/requestUser";
 import { isAutomationSession } from "../lib/automationSession";
 import { LookAtError, activeItems, readActiveLookAt, readLookAt, readReviewItems, refreshReviewLookAt, replaceLookAt, setLookAtDismissed } from "../lib/lookAtStore";
 import { onAfterTaskWrite } from "../lib/taskWrites/handler";
+import { BOT_SLUG_RE } from "../../src/lib/botSlug";
 
 // TASK-3630: a card entering or leaving REVIEW re-sends the lists it changes.
 onAfterTaskWrite(() => { void refreshReviewLookAt().catch((err) => console.error("[look-at] review refresh failed:", err instanceof Error ? err.name : "unknown")); });
 
 const USER_ID = /^[A-Za-z0-9_.@:-]{1,128}$/;
-const BOT_ID = /^[a-z0-9_-]{1,64}$/;
 
 function failure(err: unknown) {
   if (err instanceof LookAtError) return { body: { error: err.message }, status: err.status };
@@ -65,7 +65,7 @@ internalHomeLookAtRoutes.put("/internal/look-at", async (c) => {
   const user = c.req.query("user")?.trim();
   if (!user || !USER_ID.test(user)) return c.json({ error: "user is required" }, 400);
   const body = await c.req.json().catch(() => null) as { items?: unknown; by?: unknown } | null;
-  if (typeof body?.by !== "string" || !BOT_ID.test(body.by)) return c.json({ error: "by (bot id) is required" }, 400);
+  if (typeof body?.by !== "string" || !BOT_SLUG_RE.test(body.by)) return c.json({ error: "by (bot id) is required" }, 400);
   try {
     const items = await replaceLookAt(user, body.items, body.by);
     return c.json({ items: activeItems(items), dismissed: items.filter((item) => item.dismissedAt) });

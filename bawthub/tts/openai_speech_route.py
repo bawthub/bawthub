@@ -11,6 +11,7 @@ middleware and the signed-in ``/api/v1/*`` proxy, never an open port.
 
 from __future__ import annotations
 
+import asyncio
 import io
 from typing import Annotated, Literal
 
@@ -124,7 +125,8 @@ async def openai_speech(body: SpeechRequest) -> Response:
         raise HTTPException(400, "stream_format 'sse' is not supported; use 'audio'")
     audio, rate = await buffered_pcm(stream_utterance(voice, body.input, strict=True))
     try:
-        data = encode(audio, rate, body.response_format)
+        # In a thread: minutes of audio take seconds, and live calls share this loop.
+        data = await asyncio.to_thread(encode, audio, rate, body.response_format)
     except Exception as exc:
         raise HTTPException(500, f"Could not encode {body.response_format}") from exc
     return Response(data, media_type=MEDIA_TYPES[body.response_format])

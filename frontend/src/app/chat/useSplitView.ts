@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
+import { DEVICE_STORE_KEYS } from "@/lib/prefKeys";
 import { effectiveLayout, maxColumnPanes, maxPanesFor, migrateSplitState, splitHeightAfterResize, SPLIT_MIN_WIDTH, toggleExtraPane, type SplitOrientation } from "./splitPanes";
 
 // Side-by-side panes retain their desktop cutoff. Stacked rows use height.
@@ -66,7 +67,7 @@ export const useSplitView = create<SplitViewState>()(
         set({ autopilotOff: on ? rest : [...rest, slug] });
       },
     }),
-    { name: "chat-split-view", version: 1, migrate: (state, version) => migrateSplitState(state, version) as unknown as SplitViewState },
+    { name: DEVICE_STORE_KEYS.splitView, version: 1, migrate: (state, version) => migrateSplitState(state, version) as unknown as SplitViewState },
   ),
 );
 

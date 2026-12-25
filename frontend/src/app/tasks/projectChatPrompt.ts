@@ -1,15 +1,12 @@
-import type { AgentProject } from "./api";
+import type { AgentProject, AgentTask } from "./api";
 
-type ProjectChatPromptTask = Pick<
-  NonNullable<AgentProject["tasks"]>[number],
-  "shortId" | "title" | "status" | "agentBotId"
->;
+type ProjectChatPromptTask = Pick<AgentTask, "shortId" | "title" | "status" | "agentBotId">;
 
 export type ProjectChatPromptProject = Pick<
   AgentProject,
   "name" | "description" | "contextPrompt"
 > & {
-  tasks?: ProjectChatPromptTask[];
+  tasks: ProjectChatPromptTask[];
 };
 
 export function buildProjectChatSystemMessage(project: ProjectChatPromptProject): string {
@@ -30,9 +27,9 @@ export function buildProjectChatSystemMessage(project: ProjectChatPromptProject)
     lines.push("");
   }
 
-  if ((project.tasks?.length ?? 0) > 0) {
+  if (project.tasks.length > 0) {
     lines.push("## Tasks");
-    for (const task of project.tasks ?? []) {
+    for (const task of project.tasks) {
       const assignedBot = task.agentBotId ? ` (assigned: ${task.agentBotId})` : "";
       lines.push(`- [${task.status}] ${task.shortId}: ${task.title}${assignedBot}`);
     }

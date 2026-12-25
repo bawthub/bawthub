@@ -6,18 +6,27 @@
  * nothing wraps; Version, Approve and Close always stay in the row.
  */
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { Archive, Inbox, MailOpen, Maximize2, MessageSquareShare, Minimize2, MoreHorizontal, Reply, Trash2, X, ZoomOut } from "lucide-react";
+import { Archive, Camera, Check, Inbox, Loader2, MailOpen, Maximize2, MessageSquareShare, Minimize2, MoreHorizontal, Reply, Trash2, TriangleAlert, X, ZoomOut } from "lucide-react";
 import type { PlaygroundArtifact } from "./api";
 import { ApproveButton, useArtifactReply } from "./ArtifactReplyButtons";
 import { toolbarLayout, type ToolId } from "./toolbarLayout";
+import type { CopyScreenshot, ScreenshotState } from "./useCopyScreenshot";
 
 export const TOOL_SHAPE = "flex h-12 shrink-0 flex-col items-center justify-center gap-0.5 rounded-lg border";
 const TOOL_PLAIN = `${TOOL_SHAPE} border-white/10 hover:bg-white/10`;
 const LABEL_CLASS = "text-caption leading-none whitespace-nowrap";
 
+const SHOT: Record<ScreenshotState, { Icon: typeof Camera; look?: string; label: string; title: string }> = {
+  idle: { Icon: Camera, label: "Screenshot", title: "Copy screenshot" },
+  working: { Icon: Loader2, look: "animate-spin", label: "Copying", title: "Copying screenshot…" },
+  copied: { Icon: Check, look: "text-emerald-300", label: "Copied", title: "Screenshot copied" },
+  saved: { Icon: Check, look: "text-emerald-300", label: "Saved", title: "Screenshot downloaded" },
+  failed: { Icon: TriangleAlert, look: "text-amber-300", label: "Failed", title: "Couldn't copy screenshot" },
+};
+
 type Tool = { icon: ReactNode; label: string; name: string; title: string; run: (button: HTMLElement) => void; pressed?: boolean; testId?: string };
 
-export function ViewerToolbar({ artifact, version, zoomed, full, archived, moreOpen, setMoreOpen, onFit, onFull, onAct, onClose }: {
+export function ViewerToolbar({ artifact, version, zoomed, full, archived, screenshot, moreOpen, setMoreOpen, onFit, onFull, onAct, onClose }: {
   /** Carries the revision on screen, so replies and approvals name that one. */
   artifact: PlaygroundArtifact;
   /** The version picker, when there is more than one version. */
@@ -25,6 +34,8 @@ export function ViewerToolbar({ artifact, version, zoomed, full, archived, moreO
   zoomed: boolean;
   full: boolean;
   archived: boolean;
+  /** Null when what is open can't be copied as a picture. */
+  screenshot: CopyScreenshot | null;
   moreOpen: boolean;
   setMoreOpen: (open: boolean) => void;
   onFit: () => void;
@@ -48,7 +59,7 @@ export function ViewerToolbar({ artifact, version, zoomed, full, archived, moreO
 
   const reply = useArtifactReply(artifact, onClose);
   const { shown, folded, gap, widthOf, split } = toolbarLayout(width, (id) =>
-    id === "version" ? !!version : id === "fit" ? zoomed : ["approve", "reply", "chat"].includes(id) ? !!reply : true);
+    id === "version" ? !!version : id === "fit" ? zoomed : id === "shot" ? !!screenshot : ["approve", "reply", "chat"].includes(id) ? !!reply : true);
   const menuOpen = moreOpen && folded.length > 0;
 
   useLayoutEffect(() => {
@@ -68,6 +79,7 @@ export function ViewerToolbar({ artifact, version, zoomed, full, archived, moreO
   }, [menuOpen, setMoreOpen]);
 
   const icon = "h-5 w-5";
+  const shot = SHOT[screenshot?.state ?? "idle"];
   const tools: Partial<Record<ToolId, Tool>> = {
     ...(reply && {
       reply: { icon: <Reply className={icon} aria-hidden />, label: "Reply", name: reply.quickReplyLabel, title: "Quick reply", run: reply.quickReply },
@@ -79,6 +91,9 @@ export function ViewerToolbar({ artifact, version, zoomed, full, archived, moreO
       label: full ? "Exit" : "Full", name: full ? "Exit full screen" : "Full screen",
       title: full ? "Exit full screen (Esc)" : "Full screen", run: onFull, pressed: full, testId: "playground-fullscreen",
     },
+    ...(screenshot && {
+      shot: { icon: <shot.Icon className={`${icon} ${shot.look ?? ""}`} aria-hidden />, label: shot.label, name: shot.title, title: shot.title, run: screenshot.copy, testId: "playground-screenshot" },
+    }),
     unread: { icon: <MailOpen className={icon} aria-hidden />, label: "Unread", name: "Mark unread", title: "Mark unread", run: () => onAct("unread") },
     archive: archived
       ? { icon: <Inbox className={icon} aria-hidden />, label: "Inbox", name: "Move to Inbox", title: "Move to Inbox", run: () => onAct("unarchive") }
@@ -129,7 +144,9 @@ export function ViewerToolbar({ artifact, version, zoomed, full, archived, moreO
             const tool = tools[id];
             return tool && (
               <button key={id} type="button" role="menuitem"
-                onClick={() => { setMoreOpen(false); tool.run(more.current!); }}
+                data-testid={tool.testId}
+                // The screenshot takes a moment: its row stays up to show how it went.
+                onClick={() => { if (id !== "shot") setMoreOpen(false); tool.run(more.current!); }}
                 className={`flex min-h-11 w-full items-center gap-3 rounded-md px-3 text-left text-body hover:bg-white/10 ${
                   id === "trash" ? "text-rose-300" : "text-white/85"} ${id === "trash" && folded.length > 1 ? "border-t border-white/10" : ""}`}>
                 {tool.icon}{tool.title.replace(/ \(.*\)$/, "")}

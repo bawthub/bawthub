@@ -19,13 +19,13 @@ import { usePathname } from "@/lib/routing";
 import { useBots } from "@/lib/useBots";
 import { asBotSlug } from "@/lib/botSlug";
 import { getPalette } from "@/lib/botColorUtils";
-import { RichMarkdown } from "@/lib/MarkdownRenderer";
+import { LazyRichMarkdown } from "@/lib/LazyMarkdown";
 import { notify } from "@/app/notifications";
 import { useNavigateToBot } from "../../useNavigateToBot";
 import { BotChip } from "../BotChip";
 import { useBotColors } from "../useBotColors";
 import { useChatStore } from "../useChatStore";
-import { chatRouteBot } from "../workspaceRoutes";
+import { chatRouteBot } from "@/lib/botRoute";
 import { isBotDisplayed } from "../threads/currentDisplayedThread";
 import { previewSnippet } from "../../(app)/botRailPreviews";
 import { useDirectReplies, type ShownDirectReply } from "./directReplies";
@@ -262,7 +262,7 @@ export default function DirectReplyPopups() {
               <ReplyIcon />
               <span className="min-w-0">{prompt}</span>
             </div>
-            <RichMarkdown content={reply.content} htmlCards="compact" className="mt-2.5 text-reading leading-[1.35]" />
+            <LazyRichMarkdown content={reply.content} htmlCards="compact" className="mt-2.5 text-reading leading-[1.35]" />
           </article>
         );
       })}

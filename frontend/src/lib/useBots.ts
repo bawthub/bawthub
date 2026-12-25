@@ -49,6 +49,8 @@ export interface BotRecord {
   include_in_global_search?: boolean;
   /** Assigned bot tags (TASK-1329), sorted. Null = tags unreadable, never "no tags". See `@/lib/botTags`. */
   tags?: string[] | null;
+  /** What its role tags let it do, sorted, e.g. "coordinate". Null = unreadable. */
+  capabilities?: string[] | null;
   /** Retired slugs that resolve to this bot (llm-bawt TASK-1900), cleaned form.
    *  Null = unreadable: unknown routes then fail closed as unavailable. */
   aliases?: string[] | null;
@@ -98,7 +100,7 @@ export function useBots(options: UseBotsOptions = {}) {
   const qc = useQueryClient();
   const includeInactive = options.includeInactive === true;
 
-  const { data: allBots = EMPTY_BOTS, isLoading, error, errorUpdateCount } = useQuery<BotRecord[]>({
+  const { data: allBots = EMPTY_BOTS, isLoading, isFetching, error, errorUpdateCount } = useQuery<BotRecord[]>({
     queryKey: BOTS_QUERY_KEY,
     queryFn: fetchBots,
     staleTime: 5 * 60_000,  // 5 min — single-user, bots rarely change; invalidateBots() forces refetch
@@ -113,7 +115,7 @@ export function useBots(options: UseBotsOptions = {}) {
 
   const bots = useMemo(() => visibleBots(allBots, { includeInactive }), [allBots, includeInactive]);
 
-  return { bots, isLoading, error, initialLookupFailed: allBots === EMPTY_BOTS && errorUpdateCount > 0, invalidateBots };
+  return { bots, isLoading, isFetching, error, initialLookupFailed: allBots === EMPTY_BOTS && errorUpdateCount > 0, invalidateBots };
 }
 
 /**

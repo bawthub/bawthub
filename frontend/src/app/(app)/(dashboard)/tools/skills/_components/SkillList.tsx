@@ -40,8 +40,8 @@ export function SkillList({
   onGlobalMode: (ref: string, mode: SkillMode) => Promise<unknown>;
   skills: SkillCatalogEntry[];
   usage: Map<string, SkillUsage>;
-  /** Bots whose views failed: "no bots" then means "no readable bots". */
-  unreadable: number;
+  /** The bots couldn't be read, so "no exceptions" is unknown. */
+  unreadable: boolean;
   filter: SkillFilter;
   sort: "name" | "size";
   selected: string | null;

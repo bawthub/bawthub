@@ -8,17 +8,18 @@
  * never saved the setting.
  */
 import { PRODUCT_DEFAULTS } from "./productDefaults.generated";
+import { ACCOUNT_PREF_KEYS } from "@/lib/prefKeys";
 
 /** Per-account preference keys whose fallback comes from the reference install. */
 export const SYNCED_ACCOUNT_PREFERENCE_KEYS = [
-  "chat-action-tile-order-v2",
-  "chat-inject-user-prefix",
-  "chat-navigation-mode",
-  "chat-show-author-model",
-  "chat-show-timeline",
-  "chat-tool-card-auto-density",
-  "chat-tool-card-density",
-  "chat-tool-wrap",
+  ACCOUNT_PREF_KEYS.chatTileOrder,
+  ACCOUNT_PREF_KEYS.chatInjectUserPrefix,
+  ACCOUNT_PREF_KEYS.chatNavigationMode,
+  ACCOUNT_PREF_KEYS.chatShowModel,
+  ACCOUNT_PREF_KEYS.chatShowTimeline,
+  ACCOUNT_PREF_KEYS.toolCardAutoDensity,
+  ACCOUNT_PREF_KEYS.toolCardDensity,
+  ACCOUNT_PREF_KEYS.toolWrap,
 ] as const;
 
 /** Instance-wide (`_global`) preference keys whose fallback comes from the reference install. */
@@ -42,5 +43,5 @@ export function globalPreferenceDefault<T>(key: SyncedGlobalPreferenceKey, fallb
 export { PRODUCT_DEFAULTS };
 
 /** Shared by the chat composer and the standalone composer. */
-export const INJECT_USER_PREFIX_KEY = "chat-inject-user-prefix";
+export const INJECT_USER_PREFIX_KEY = ACCOUNT_PREF_KEYS.chatInjectUserPrefix;
 export const DEFAULT_INJECT_USER_PREFIX = accountPreferenceDefault(INJECT_USER_PREFIX_KEY, false);

@@ -51,13 +51,38 @@ export function emitAppResync(detail: AppResyncDetail, target: EventTarget = win
   target.dispatchEvent(new CustomEvent(APP_RESYNC_EVENT, { detail }));
 }
 
-/** Subscribe to resyncs; returns the unsubscribe. */
-export function onAppResync(handler: (detail: AppResyncDetail) => void, target?: Listen): () => void {
+/** The longest a `spread` refresh waits after a reconnect. */
+export const RESYNC_SPREAD_MS = 3_000;
+
+/**
+ * Subscribe to resyncs; returns the unsubscribe.
+ *
+ * A server restart or network return reconnects every tab and device in the
+ * same moment. `spread` delays the handler by a random part of RESYNC_SPREAD_MS
+ * then, so they don't all re-read everything at once; further resyncs join the
+ * one waiting. A page load or a return to the tab still refreshes at once. Use
+ * it for anything but turns, chat history, approvals, questions and health.
+ */
+export function onAppResync(
+  handler: (detail: AppResyncDetail) => void,
+  target?: Listen,
+  { spread = false }: { spread?: boolean } = {},
+): () => void {
   const win = target ?? (typeof window === "undefined" ? null : window);
   if (!win) return () => {};
-  const listener = (event: Event) => handler(parseAppResync((event as CustomEvent).detail));
+  let waiting: ReturnType<typeof setTimeout> | null = null;
+  const stopWaiting = () => { if (waiting !== null) clearTimeout(waiting); waiting = null; };
+  const listener = (event: Event) => {
+    const detail = parseAppResync((event as CustomEvent).detail);
+    if (!spread || detail.reason === "wake" || detail.reason === "connect") {
+      stopWaiting();
+      handler(detail);
+    } else {
+      waiting ??= setTimeout(() => { waiting = null; handler(detail); }, Math.random() * RESYNC_SPREAD_MS);
+    }
+  };
   win.addEventListener(APP_RESYNC_EVENT, listener);
-  return () => win.removeEventListener(APP_RESYNC_EVENT, listener);
+  return () => { stopWaiting(); win.removeEventListener(APP_RESYNC_EVENT, listener); };
 }
 
 /**
@@ -71,7 +96,7 @@ export function bindQueryFocusToResync(
   manager: { setEventListener: (setup: (onFocus: (focused?: boolean) => void) => (() => void) | undefined) => void },
   target?: Listen,
 ): void {
-  manager.setEventListener((onFocus) => onAppResync(() => onFocus(), target));
+  manager.setEventListener((onFocus) => onAppResync(() => onFocus(), target, { spread: true }));
 }
 
 /** React wrapper: the latest `handler` runs on every resync while `enabled`. */

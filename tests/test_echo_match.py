@@ -15,6 +15,7 @@ from bawthub.constants import SAMPLE_RATE, SAMPLES_PER_FRAME
 from bawthub.echo_match import EchoMatcher
 from bawthub.handler import BawtHubHandler
 from bawthub.voice_filter import ENROLL_SEC, VoiceFilter, VoiceProfile, loudest_part
+from tests.call_reply import start_reply
 
 REPLY: list[str] = re.findall(
     r"\S+",
@@ -130,14 +131,14 @@ class Call:
         h = self.handler = BawtHubHandler()
         self.now = at("picture")
         h.playback_clock = lambda: self.now
-        h.bot_audio_start_time = START
-        h.bot_audio_end_time = at("error")
+        h.reply.audio_start = START
+        h.reply.audio_end = at("error")
         h.chatbot.chat_history = [
             {"role": "user", "content": "hello"},
             {"role": "assistant", "content": " ".join(REPLY)},
         ]
-        h.turn_in_flight = True
-        h._echo = matcher()
+        h.reply.over = False
+        h.barge_in.echo = matcher()
         vf = VoiceFilter(embedder=score_embedder, store=cast(Any, None), threshold=0.35)
         if profile:
             vf.profile = VoiceProfile(np.array([1.0, 0.0], np.float32), ENROLL_SEC)
@@ -167,14 +168,14 @@ class Call:
         await self.handler.receive((SAMPLE_RATE, pcm))
 
     async def settle(self) -> None:
-        task = self.handler._vad_cut_task
+        task = self.handler.barge_in._cut_task
         if task is not None:
             await task
 
     async def word(self, text: str) -> None:
         h = self.handler
-        start = h.audio_received_sec() - 0.3 - h.stt_input_offset_sec
-        await self.handler._stt_loop(cast(Any, FakeSTT([Word(text, start)])))
+        start = h.audio_received_sec() - 0.3 - h.stt_link.input_offset_sec
+        await self.handler.stt_loop(cast(Any, FakeSTT([Word(text, start)])))
 
     @property
     def cut(self) -> bool:
@@ -271,7 +272,7 @@ def echo_level(call: Call, echo_db: float, mic_db: float) -> None:
     """The echo's words came in at ``echo_db``; the mic is at ``mic_db`` now."""
     h = call.handler
     for _ in range(3):
-        h._echo.heard_echo(call.now, echo_db, measured_until=call.now - 5)
+        h.barge_in.echo.heard_echo(call.now, echo_db, measured_until=call.now - 5)
     h.speaker_gate.peak_db = lambda start_sec, end_sec: mic_db
 
 
@@ -363,11 +364,11 @@ async def test_partial_text_spots_echo_and_cut_in_words(
 ) -> None:
     # Vosk publishes words only when the utterance ends.
     call = Call(monkeypatch, 0.1, profile=False)
-    await call.handler._partial_over_reply("a pointer to")
+    await call.handler.barge_in.partial_over_reply("a pointer to")
     await call.sound()
     await call.settle()
     assert not call.cut
-    await call.handler._partial_over_reply("a pointer to stop")
+    await call.handler.barge_in.partial_over_reply("a pointer to stop")
     assert call.cut
 
 
@@ -383,13 +384,11 @@ async def test_word_during_a_sound_cut_joins_the_new_turn(
 
 @pytest.mark.asyncio
 async def test_reply_words_are_timed_from_their_audio() -> None:
-    from bawthub.timer import Stopwatch
     from bawthub.tts import TTSAudioChunk
     from bawthub.tts.base_provider import TTSWordTiming
 
     h = BawtHubHandler()
     h.chatbot.chat_history = [{"role": "assistant", "content": ""}]
-    h.tts_output_stopwatch = Stopwatch(autostart=False)
     clock = [50.0]
     h.playback_clock = lambda: clock[0]
 
@@ -400,8 +399,8 @@ async def test_reply_words_are_timed_from_their_audio() -> None:
         yield TTSWordTiming(text="second", start_s=1.0, stop_s=1.4)
         yield TTSAudioChunk(pcm=[0.0] * SAMPLE_RATE, sample_rate=SAMPLE_RATE)
 
-    await h._tts_loop(cast(Any, chunks()), 1)
-    got = [(s.word, round(s.play_at, 2)) for s in h._echo._spoken]
+    await h._tts_loop(cast(Any, chunks()), start_reply(h))
+    got = [(s.word, round(s.play_at, 2)) for s in h.barge_in.echo._spoken]
     assert got == [("first", 50.5), ("second", 60.4)]
 
 
@@ -410,8 +409,8 @@ async def test_reply_words_are_timed_from_their_audio() -> None:
 
 def reply_just_started(call: Call, seconds: float) -> None:
     h = call.handler
-    h.bot_audio_start_time = call.now - seconds
-    h._reply_audio_input_sec = h.audio_received_sec() - seconds
+    h.reply.audio_start = call.now - seconds
+    h.reply.audio_input_sec = h.audio_received_sec() - seconds
 
 
 @pytest.mark.asyncio
@@ -488,7 +487,7 @@ async def test_ignored_talking_logs_one_reason(
     if ends:
         call.now = at("error") + 1.0
         await call.sound()
-    await asyncio.gather(*call.handler._missed_tasks)
+    await asyncio.gather(*call.handler.barge_in._missed_tasks)
     lines = [r.getMessage() for r in caplog.records if "not acted on" in r.getMessage()]
     assert len(lines) == 1
     assert "the recognizer heard no speech" in lines[0]
@@ -518,12 +517,12 @@ async def test_waiting_reply_holds_while_the_caller_talks(
     call = Call(monkeypatch, 0.6)
     h = call.handler
     await call.sound()
-    assert h._hold_for_caller()
+    assert h.barge_in.hold_for_caller()
     call.now += 4.1  # steady noise can't hold it forever
     await call.sound()
-    assert not h._hold_for_caller()
+    assert not h.barge_in.hold_for_caller()
     call.score = 0.0
     for _ in range(11):
         await call.sound()
-    assert not h._hold_for_caller()
-    assert h._delivery_held_since is None
+    assert not h.barge_in.hold_for_caller()
+    assert h.barge_in._held_since is None

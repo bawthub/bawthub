@@ -32,7 +32,7 @@ test("the configuration read requests exactly one public setting and propagates 
   });
   assert.equal(await fetchProductionUrl(), "https://prod.example.test/");
   const url = new URL(requests[0], "https://app.example.test");
-  assert.equal(url.pathname, "/api/llm/settings/all");
+  assert.equal(url.pathname, "/api/chat/proxy/v1/settings/all");
   assert.equal(url.searchParams.get("scope_type"), "global");
   assert.equal(url.searchParams.get("scope_id"), "*");
   assert.equal(url.searchParams.get("key"), PRODUCTION_URL_KEY);

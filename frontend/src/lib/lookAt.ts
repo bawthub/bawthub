@@ -2,6 +2,8 @@
  * TASK-3335: the homepage "Look at" list, shared by server and client.
  */
 
+import { chatRouteBot } from "@/lib/botRoute";
+
 /** The hard cap; the point of the list is that it stays short. */
 export const LOOK_AT_CAP = 4;
 export const LOOK_AT_TEXT_MAX = 160;
@@ -56,8 +58,8 @@ export function lookAtWhere(link: string | null, botName: (slug: string) => stri
   const task = TASK_REF.exec(link)?.[0]?.toUpperCase();
   if (path.startsWith("/tasks")) return task ? `Card · ${task}` : "Tasks";
   if (path.startsWith("/bots/playground")) return "Playground";
-  const chat = /^\/chat\/([^/]+)/.exec(path);
-  if (chat) return `Chat · ${botName(decodeURIComponent(chat[1]))}`;
+  const chatBot = chatRouteBot(path);
+  if (chatBot) return `Chat · ${botName(chatBot)}`;
   if (path.startsWith("/settings")) return "Settings";
   return "Open";
 }

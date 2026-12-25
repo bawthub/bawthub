@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import collections
 import dataclasses
+import time
 from collections.abc import Iterator
 from typing import Any
 
@@ -28,11 +29,16 @@ class HeldTurn:
     # What a call must release before anyone else may speak this turn: the
     # call's message it answers, or the turn itself once handed to a call.
     call_ref: str | None = None
+    # Call messages that joined it; every open page reports each one.
+    joined: set[str] = dataclasses.field(default_factory=set)
     # Offset in the turn's speech where the unspoken reply starts; None until
     # the first block shows it (its beginning went by unseen).
     base: int | None = 0
     complete: dict | None = None
     blocks: dict[int, str] = dataclasses.field(default_factory=dict)
+    # When each block arrived (epoch seconds), and when the turn finished.
+    arrived: dict[int, float] = dataclasses.field(default_factory=dict)
+    completed_at: float | None = None
     end: int = 0
     # Connections that already took it, and the speech one of them opened.
     takers: list[Any] = dataclasses.field(default_factory=list)
@@ -46,6 +52,8 @@ class HeldTurn:
         """Keep a turn event's speech. Every open page reports the same ones."""
         if event.get("_type") == "turn_complete":
             self.complete = event
+            if self.completed_at is None:  # every open page reports it
+                self.completed_at = time.time()
             return
         if event.get("_type") != "tts_delta":
             return
@@ -57,14 +65,30 @@ class HeldTurn:
         self.end = max(self.end, offset + len(text))
         if offset + len(text) > self.base:
             self.blocks[offset] = text
+            self.arrived.setdefault(offset, time.time())
 
-    def steered(self, message_id: str) -> None:
-        """A call utterance joined this turn: the call speaks what follows."""
-        if self.call_ref == message_id:
-            return
+    def steered(self, message_id: str) -> str:
+        """A call utterance joined this turn: the call speaks what follows.
+
+        Returns what the turn wrote before that and no one has spoken, as when
+        the caller talked over the wait for it (TASK-4091).
+        """
+        if message_id in self.joined:
+            return ""
+        self.joined.add(message_id)
+        unspoken = self.synth is None and self.free()
+        missed = self.unspoken_text() if unspoken else ""
         self.call_ref = message_id
         self.base = None if self.base is None else self.end
         self._restart()
+        return missed
+
+    def unspoken_text(self) -> str:
+        base = self.base or 0
+        return "".join(
+            text[max(0, base - offset) :]
+            for offset, text in sorted(self.blocks.items())
+        )
 
     def hand_to_call(self) -> None:
         self.call_ref = self.turn_id
@@ -74,7 +98,8 @@ class HeldTurn:
         self.takers, self.synth = [], None
         if not keep_text:
             self.blocks.clear()
-            self.complete = None
+            self.arrived.clear()
+            self.complete = self.completed_at = None
 
     def free(self) -> bool:
         """Whether no call holds this turn any more."""
@@ -84,7 +109,17 @@ class HeldTurn:
         if released is None:
             return False
         self.call_ref = None
-        self.position = max(self.position, released)
+        self.position = max(self.position, released.position)
+        if released.heard_until is not None:
+            # The call spoke everything written up to then.
+            self.base = min(
+                (
+                    at
+                    for at, when in self.arrived.items()
+                    if when > released.heard_until
+                ),
+                default=self.end,
+            )
         return True
 
 

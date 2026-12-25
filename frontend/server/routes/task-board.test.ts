@@ -6,9 +6,9 @@ import type { AppEnv } from "../lib/env";
 import type { FinishedBoardReply } from "../lib/taskBoardView";
 
 // TASK-1460: GET /api/tasks/board lays out the board by the page's own rules.
-// The tasks come through the real taskStore.listGridTasks (the grid's read)
-// from a stubbed prisma; each case checks the reply against boardLayout run
-// on the same tasks as the page receives them from /api/tasks/grid.
+// The tasks come through a stubbed readGridRows (the grid's read); each case
+// checks the reply against boardLayout run on the same tasks as the page
+// receives them from /api/tasks/grid.
 
 const NOW = Date.now();
 const HOUR = 60 * 60 * 1000;
@@ -29,10 +29,8 @@ function task(shortId: string, over: Record<string, unknown>) {
     archivedAt: null,
     blockedReason: null,
     updatedAt: ago(1),
-    imageUrls: [],
+    statusSince: null,
     project: null,
-    steps: [],
-    _count: { steps: 0, dependsOn: 0, dependedOnBy: 0, activities: 0, uploads: 0 },
     ...over,
   };
 }
@@ -55,15 +53,8 @@ const TASKS = [
 let app: Hono<AppEnv>;
 
 before(async () => {
-  mock.module("../lib/prisma", {
-    namedExports: {
-      prisma: {
-        agentTask: {
-          findMany: async ({ where }: { where: { status?: { not: string } } }) =>
-            TASKS.filter((t) => t.status !== where.status?.not),
-        },
-      },
-    },
+  mock.module("../lib/taskGridRows", {
+    namedExports: { readGridRows: async () => TASKS.filter((t) => t.status !== "DELETED") },
   });
   const { Hono } = await import("hono");
   const { taskRoutes } = await import("./tasks");
@@ -297,13 +288,12 @@ test("TASK-2115: waiting= keeps only WAITING tasks of that kind, in Waiting", as
 });
 
 // TASK-3929: "what did you all do today" in one read.
-const completedAt = (when: Date, to = "COMPLETED") => [{ createdAt: when, meta: { to } }];
 const FINISHED = [
   // Finished two days ago and edited an hour ago: not today's work.
-  task("TASK-201", { status: "COMPLETED", agentBotId: "alpha", updatedAt: ago(1), activities: completedAt(ago(48)) }),
-  task("TASK-202", { status: "COMPLETED", agentBotId: "bravo", updatedAt: ago(1), activities: completedAt(ago(6)) }),
-  task("TASK-203", { status: "COMPLETED", agentBotId: "bravo", updatedAt: ago(1), activities: completedAt(ago(4)), archivedAt: ago(1) }),
-  task("TASK-204", { status: "FAILED", updatedAt: ago(1), activities: completedAt(ago(2), "FAILED") }),
+  task("TASK-201", { status: "COMPLETED", agentBotId: "alpha", updatedAt: ago(1), statusSince: ago(48) }),
+  task("TASK-202", { status: "COMPLETED", agentBotId: "bravo", updatedAt: ago(1), statusSince: ago(6) }),
+  task("TASK-203", { status: "COMPLETED", agentBotId: "bravo", updatedAt: ago(1), statusSince: ago(4), archivedAt: ago(1) }),
+  task("TASK-204", { status: "FAILED", updatedAt: ago(1), statusSince: ago(2) }),
 ];
 
 async function finished(query = ""): Promise<{ status: number; body: FinishedBoardReply }> {

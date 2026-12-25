@@ -203,5 +203,15 @@
     "sha256": "0f1c9f3c7ec486f7bd581ada5faf5f33f8e8e97107025f0076ec04456104556c",
     "class": "schema-additive",
     "note": "Creates the AuthPersonalToken table (revocable personal MCP connection tokens, SHA-256 hash only) with a cascading foreign key to AuthUser, a unique tokenHash and a userId index. No existing table is altered or row rewritten."
+  },
+  "20261224_apple_push_device": {
+    "sha256": "70e8334b94c5c4b2ca37ad02388c55bc4432fbb8ee3eaa1c0d23dffa4560e8cf",
+    "class": "schema-additive",
+    "note": "Adds nullable WebPushSubscription.apnsTopic and appServer TEXT columns. No default, no index; no existing row is read or rewritten."
+  },
+  "20261225_call_log": {
+    "sha256": "aac17574d6987c384ca4cc2d36ad08ed9cd1b85ec4e65ac0107d4c927457edac",
+    "class": "schema-additive",
+    "note": "Creates the CallLogEntry table (a call's audio reports, kept 14 days) with a receivedAt index. No existing table is altered or row rewritten."
   }
 }

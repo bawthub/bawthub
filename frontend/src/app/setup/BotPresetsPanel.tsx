@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { BotPreset, BotPresetRow, BotPresetsState } from "./api";
 import { EmojiPickerPopup } from "./BotIdentityFields";
 import { presetModelLabel, type PresetIdentity, type TeamModelOption } from "./presetLineup";
+import { LOCKED_COORDINATOR_NOTE, lockedCoordinator } from "./teamPlan";
 
 interface BotPresetsPanelProps {
   state: BotPresetsState;
@@ -52,6 +53,7 @@ export function BotPresetsPanel({ state, selection, models = [], onToggle, ident
   const rows = new Map(state.plan.map((row) => [row.ref, row]));
   const offered = new Set(state.packs.flatMap((pack) => pack.presets.map((preset) => preset.ref)));
   const retired = state.plan.filter((row) => !offered.has(row.ref));
+  const locked = lockedCoordinator(selection, state.packs.flatMap((pack) => pack.presets), state.coordinator_required);
   return (
     <section className="space-y-4" aria-labelledby="setup-presets-heading">
       <div className="space-y-2">
@@ -80,7 +82,7 @@ export function BotPresetsPanel({ state, selection, models = [], onToggle, ident
                 <div key={preset.ref} className={`rounded-lg border ${checked ? "border-cyan-300/40 bg-cyan-300/[0.06]" : "border-white/10 bg-white/[0.025]"}`}>
                 <label htmlFor={id}
                   className="flex min-h-11 cursor-pointer items-start gap-3 p-4 text-body">
-                  <input id={id} type="checkbox" checked={checked} disabled={disabled}
+                  <input id={id} type="checkbox" checked={checked} disabled={disabled || locked === preset.ref}
                     onChange={() => onToggle(preset.ref)}
                     className="mt-1 size-4 shrink-0 accent-cyan-300 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-cyan-300" />
                   <span className="min-w-0 space-y-1">
@@ -95,6 +97,7 @@ export function BotPresetsPanel({ state, selection, models = [], onToggle, ident
                     <span className="block leading-6 text-white/65">{preset.summary}</span>
                     {preset.pick_if && <span className="block leading-6 text-white/50">Pick it if: {preset.pick_if}</span>}
                     {preset.differs && <span className="block leading-6 text-white/50">How it differs: {preset.differs}</span>}
+                    {locked === preset.ref && <span className="block leading-6 text-white/50">{LOCKED_COORDINATOR_NOTE}</span>}
                     {model && <span className="block leading-6 text-white/60">Model: {model}</span>}
                     {note && <span className="block leading-6 text-amber-100/80">{note}</span>}
                   </span>

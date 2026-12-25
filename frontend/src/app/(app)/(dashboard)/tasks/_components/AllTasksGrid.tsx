@@ -27,22 +27,29 @@ import {
 import { AgGridReact } from "ag-grid-react";
 import type { TaskStatus, TaskPriority } from "@/app/tasks/api";
 import { useBots, type BotRecord } from "@/lib/useBots";
+import { useMediaQuery } from "@/lib/useMediaQuery";
 import { useBotColors } from "@/app/chat/useBotColors";
 import { getPalette } from "@/lib/botColorUtils";
 import { BotAvatar } from "@/app/chat/BotAvatar";
 import TaskStatusIcon, { taskStatusLabel } from "./TaskStatusIcon";
-import { STATUS_BADGE_STYLES } from "@/app/tasks/taskStatus";
+import { STATUS_BADGE_STYLES, STATUS_ORDER } from "@/app/tasks/taskStatus";
 import { PRIORITY_META } from "@/app/tasks/taskPriority";
 import { useTaskModalStore } from "@/app/tasks/useTaskModalStore";
 import AllTasksMobileList from "./AllTasksMobileList";
 import { useTaskTextMatches, useTasksGrid, type AllTasksRow } from "./useTasksGrid";
 import { compareTaskIds } from "./taskIdSort";
-import { GRID_COLUMNS_KEY, filterAllTasks, projectOptionsFor, statusAndTimeRows, useAllTasksView } from "../all/allTasksView";
+import { filterAllTasks, projectOptionsFor, statusAndTimeRows, useAllTasksView } from "../all/allTasksView";
+import { readDevicePreference, writeDevicePreference } from "@/app/devicePreference";
+import { DEVICE_PREF_KEYS } from "@/lib/prefKeys";
 
 ModuleRegistry.registerModules([AllCommunityModule]);
 
-const COL_STATE_KEY = GRID_COLUMNS_KEY;
+/** Sort by the shared order, not the word: lib/taskStatuses. */
+export const compareStatus = (a: TaskStatus, b: TaskStatus) => STATUS_ORDER[a] - STATUS_ORDER[b];
+export const comparePriority = (a: TaskPriority, b: TaskPriority) => PRIORITY_META[a].order - PRIORITY_META[b].order;
 
+/** The `task-grid` breakpoint (globals.css): the table from here up, the list below. */
+const TABLE_QUERY = "(min-width: 1360px)";
 
 interface GridContext {
   botBySlug: Map<string, BotRecord>;
@@ -183,11 +190,14 @@ export default function AllTasksGrid() {
     [data, filters, anchor, textMatches],
   );
 
-  // A fresh visit measures "Updated within" from now; the bar loses the grid on leave.
+  // A fresh visit measures "Updated within" from now.
+  useEffect(() => { resetAnchor(); }, [resetAnchor]);
+  // The bar loses the grid when the page or the table goes.
+  const table = useMediaQuery(TABLE_QUERY);
   useEffect(() => {
-    resetAnchor();
-    return () => setGrid(null);
-  }, [resetAnchor, setGrid]);
+    if (!table) return undefined;
+    return () => { apiRef.current = null; setGrid(null); };
+  }, [table, setGrid]);
 
   // A picked project that no longer has tasks under the current status and
   // time resets to "all", so the page never sits empty on a stale filter.
@@ -239,8 +249,8 @@ export default function AllTasksGrid() {
   const columnDefs = useMemo<ColDef<AllTasksRow>[]>(() => [
     { field: "shortId", headerName: "Task", cellRenderer: ShortIdCell, comparator: compareTaskIds, width: 108, pinned: "left" },
     { field: "title", headerName: "Title", minWidth: 310, flex: 2, tooltipField: "title" },
-    { field: "status", headerName: "Status", cellRenderer: StatusCell, width: 132 },
-    { field: "priority", headerName: "Priority", cellRenderer: PriorityCell, width: 102 },
+    { field: "status", headerName: "Status", cellRenderer: StatusCell, comparator: compareStatus, width: 132 },
+    { field: "priority", headerName: "Priority", cellRenderer: PriorityCell, comparator: comparePriority, width: 102 },
     {
       field: "agentBotId", headerName: "Assigned", width: 160, cellRenderer: BotCell,
       valueGetter: (p: ValueGetterParams<AllTasksRow>) => {
@@ -256,7 +266,7 @@ export default function AllTasksGrid() {
     { field: "planned", headerName: "Planned", width: 100, cellRenderer: BoolCell, hide: true },
     { field: "updatedAt", headerName: "Updated", width: 108, valueFormatter: (p) => relTime(p.value), tooltipValueGetter: (p) => fmtDateTime(p.value as string) },
     { field: "createdAt", headerName: "Created", width: 132, valueFormatter: (p) => fmtDateTime(p.value), tooltipValueGetter: (p) => relTime(p.value as string), hide: true },
-    { field: "dependsOnCount", headerName: "Deps", width: 90, type: "numericColumn", hide: true },
+    { colId: "dependsOnCount", valueGetter: ({ data: row }) => row?.dependsOnIds.length ?? 0, headerName: "Deps", width: 90, type: "numericColumn", hide: true },
     { field: "dependedOnByCount", headerName: "Blocks", width: 100, type: "numericColumn", hide: true },
     { field: "activitiesCount", headerName: "Activity", width: 100, type: "numericColumn", hide: true },
     { field: "uploadsCount", headerName: "Uploads", width: 100, type: "numericColumn", hide: true },
@@ -288,13 +298,13 @@ export default function AllTasksGrid() {
   const saveColState = useCallback(() => {
     const api = apiRef.current;
     if (!api) return;
-    try { localStorage.setItem(COL_STATE_KEY, JSON.stringify(api.getColumnState())); } catch { /* ignore */ }
+    writeDevicePreference(DEVICE_PREF_KEYS.taskGridColumns, JSON.stringify(api.getColumnState()));
   }, []);
 
   const onGridReady = useCallback((event: GridReadyEvent<AllTasksRow>) => {
     apiRef.current = event.api;
     try {
-      const raw = localStorage.getItem(COL_STATE_KEY);
+      const raw = readDevicePreference(DEVICE_PREF_KEYS.taskGridColumns);
       if (raw) event.api.applyColumnState({ state: JSON.parse(raw), applyOrder: true });
     } catch { /* ignore */ }
     setGrid(event.api);
@@ -305,13 +315,12 @@ export default function AllTasksGrid() {
     refreshColumns();
   }, [refreshColumns, saveColState]);
 
+  if (!table) {
+    return <AllTasksMobileList rows={filteredRows} bots={bots} colorMap={colorMap} loading={isLoading} error={isError} onOpenTask={openTask} />;
+  }
   return (
-    <div className="flex flex-col gap-3 task-grid:h-full task-grid:gap-2">
-      <div className="task-grid:hidden">
-        <AllTasksMobileList rows={filteredRows} bots={bots} colorMap={colorMap} loading={isLoading} error={isError} onOpenTask={openTask} />
-      </div>
-
-      <div className="hidden min-h-0 flex-1 task-grid:block">
+    <div className="flex h-full flex-col">
+      <div className="min-h-0 flex-1">
         {isError ? (
           <div role="alert" className="flex h-full min-h-64 items-center justify-center rounded-2xl border border-red-300/20 bg-red-400/[0.06] text-body text-red-100/80">Couldn’t load tasks.</div>
         ) : (

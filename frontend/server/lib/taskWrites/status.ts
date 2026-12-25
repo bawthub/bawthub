@@ -1,17 +1,16 @@
 /**
  * Status writes from outside PATCH: dispatch claims, failures and reviews,
- * cron completion, planning claims and releases, soft delete and the seed.
- * Private to the task write
- * handler.
+ * soft delete and the seed. Private to the task write handler.
  */
 
 import type { $Enums, Prisma } from "@prisma/client";
 import { clearsFocus } from "@/lib/taskFocus";
 import { isArchivable } from "@/lib/taskArchive";
 import { archiveMeta } from "./archive";
-import { finishedFocusMeta, lockFocus } from "./focus";
+import { finishedFocusMeta } from "./focus";
 import { updateTaskRow, type TaskRowData } from "./rows";
 import type { ScopedActivity, WriteScope } from "./scope";
+import { keepReplacedText, replacedText } from "./textRevisions";
 
 export interface TaskStatusWrite {
   taskId: string;
@@ -19,6 +18,8 @@ export interface TaskStatusWrite {
   data: TaskRowData & { status: $Enums.TaskStatus };
   /** Write only while the locked task still matches (a claim, for example). */
   guard?: Prisma.AgentTaskWhereInput;
+  /** Why the status moved, for its history entry. */
+  reason?: string;
 }
 
 /** What a status write's lock read: the columns the status invariants may clear. */
@@ -50,34 +51,36 @@ export function statusExitAudits(taskId: string, locked: StatusLockedRow, status
 
 /**
  * Row-lock the task, apply the write while it still matches `guard`, and
- * audit what the status invariants cleared (statusExitAudits), with the
- * write. Takes no focus lock: a concurrent focus writer either finishes first
+ * audit the status change and what its invariants cleared (statusExitAudits),
+ * with the write. A response or description it replaces is kept
+ * (textRevisions.ts). A delete is audited by its caller as task.deleted, not
+ * as a status change. Takes no focus lock: a concurrent focus writer either finishes first
  * or waits on this row. Returns whether the task was written.
  */
 export async function writeStatus(s: WriteScope, write: TaskStatusWrite): Promise<boolean> {
-  const { taskId, data, guard } = write;
-  const [locked] = await s.tx.$queryRaw<StatusLockedRow[]>`
-    SELECT "focusRank", "archivedAt", "projectId" FROM "AgentTask" WHERE "id" = ${taskId} FOR UPDATE`;
+  const { taskId, data, guard, reason } = write;
+  const [locked] = await s.tx.$queryRaw<Array<StatusLockedRow & {
+    status: string; agentBotId: string | null; response: string | null; description: string | null;
+  }>>`
+    SELECT "status"::text AS "status", "agentBotId", "focusRank", "archivedAt", "projectId", "response", "description"
+    FROM "AgentTask" WHERE "id" = ${taskId} FOR UPDATE`;
   if (!locked) return false;
   if (guard && !(await s.tx.agentTask.findFirst({ where: { ...guard, id: taskId }, select: { id: true } }))) return false;
   await updateTaskRow(s, taskId, data);
-  await s.record(...statusExitAudits(taskId, locked, data.status));
-  return true;
-}
-
-/**
- * Apply each write, all or none (the run's one transaction), returning the
- * ids written in the order given. It holds several row locks, so it takes the
- * focus lock first, as every focus writer does before locking the focused set
- * in rank order; a different lock order here would deadlock against them.
- */
-export async function writeStatuses(s: WriteScope, writes: readonly TaskStatusWrite[]): Promise<string[]> {
-  await lockFocus(s.tx);
-  const written: string[] = [];
-  for (const write of writes) {
-    if (await writeStatus(s, write)) written.push(write.taskId);
+  const audits = statusExitAudits(taskId, locked, data.status);
+  if (data.status !== locked.status && data.status !== "DELETED") {
+    audits.unshift({
+      type: "task.status_changed", taskId, projectId: locked.projectId,
+      meta: { from: locked.status, to: data.status, ...(reason ? { reason } : {}) },
+    });
   }
-  return written;
+  await s.record(...audits);
+  await keepReplacedText(s.tx, taskId, s.actor, replacedText(locked, data));
+  s.moved({
+    taskId, before: { status: locked.status, botId: locked.agentBotId },
+    after: { status: data.status, botId: data.agentBotId === undefined ? locked.agentBotId : data.agentBotId as string | null },
+  });
+  return true;
 }
 
 /** TASK-1754: statuses the assignee's own work moves to IN_PROGRESS. */
@@ -94,19 +97,13 @@ export async function startWork(s: WriteScope, taskId: string): Promise<boolean>
   if (s.actor.actorType !== "bot") return false;
   const from = await s.tx.agentTask.findFirst({
     where: { id: taskId, agentBotId: s.actor.actorId, status: { in: [...WORK_STARTS_FROM] } },
-    select: { status: true, projectId: true },
+    select: { status: true },
   });
   if (!from) return false;
-  const moved = await writeStatus(s, {
+  return writeStatus(s, {
     taskId,
     data: { status: "IN_PROGRESS" },
     guard: { status: from.status, agentBotId: s.actor.actorId },
+    reason: "work_started",
   });
-  if (moved) {
-    await s.record({
-      type: "task.status_changed", taskId, projectId: from.projectId,
-      meta: { from: from.status, to: "IN_PROGRESS", reason: "work_started" },
-    });
-  }
-  return moved;
 }

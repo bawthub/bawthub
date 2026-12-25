@@ -6,13 +6,11 @@ import { setRequestUser } from "../lib/identity/requestUser";
 import { refusalFromWarnings } from "@/lib/systemGate";
 
 let proxyChatEventLine: typeof import("./chat").proxyChatEventLine;
-const notificationDb = { upsert: async (_args: unknown): Promise<unknown> => ({}) };
 
 // userGuard (TASK-1337) has already resolved the request user.
 const app = new Hono<AppEnv>();
 app.use("*", async (c, next) => { setRequestUser(c, { id: "operator", email: null, via: "picker" }); await next(); });
 before(async () => {
-  mock.module("../lib/prisma", { namedExports: { prisma: { botReplyNotification: notificationDb } } });
   const chat = await import("./chat");
   proxyChatEventLine = chat.proxyChatEventLine;
   app.route("/", chat.chatRoutes);
@@ -68,54 +66,6 @@ test("comment-mode stream reaches the chat UI as the legacy frames, in order", a
   }
 });
 
-test("turn-complete notifications read only the canonical turn-log URL, with best-effort previews", { timeout: 3000 }, async () => {
-  const preview = "x".repeat(300);
-  const cases = [
-    { read: () => Response.json({ response_preview: ` ${preview} ` }), expected: preview },
-    { read: () => new Response("not found", { status: 404 }), expected: null },
-    { read: () => Response.json({ response_preview: " " }), expected: null },
-    { read: () => new Response("invalid json"), expected: null },
-    { read: () => { throw new TypeError("unreachable"); }, expected: null },
-  ];
-  for (const scenario of cases) {
-    const turnPaths: string[] = [];
-    let recorded!: (value: unknown) => void;
-    const notification = new Promise<unknown>((resolve) => { recorded = resolve; });
-    const upsert = mock.method(notificationDb, "upsert", async (args: unknown) => {
-      recorded(args);
-      return {} as never;
-    });
-    const fetchMock = mock.method(globalThis, "fetch", async (input: string | URL | Request) => {
-      const url = new URL(String(input));
-      if (url.pathname === "/health") return Response.json({ status: "ok" });
-      if (url.pathname.startsWith("/v1/turn")) {
-        turnPaths.push(url.pathname);
-        return scenario.read();
-      }
-      const event = { _type: "turn_complete", turn_id: "turn/one", bot_id: "test", status: "completed" };
-      return new Response(`data: ${JSON.stringify(event)}\n\ndata: [DONE]\n\n`, {
-        headers: { "Content-Type": "text/event-stream" },
-      });
-    });
-    try {
-      const response = await app.request("/api/chat", {
-        method: "POST", headers: { "content-type": "application/json" },
-        body: JSON.stringify({ messages: [{ role: "user", content: "hello" }], botId: "test", user: "operator" }),
-      });
-      assert.equal(response.status, 200);
-      await response.text();
-      const args = await notification as { create: { body: string | null }; update: { body: string | null } };
-      assert.equal(args.create.body, scenario.expected);
-      assert.equal(args.update.body, scenario.expected);
-      assert.deepEqual(turnPaths, ["/v1/turn-logs/turn%2Fone"]);
-      assert.equal(upsert.mock.callCount(), 1);
-    } finally {
-      fetchMock.mock.restore();
-      upsert.mock.restore();
-    }
-  }
-});
-
 test("public stream errors map to existing chat warning UX without a success trailer", () => {
   const transformed = JSON.parse(proxyChatEventLine(
     'data: {"error":{"message":"bridge failed","type":"server_error"}}',
@@ -135,6 +85,27 @@ test("an error llm-bawt made from its own warning goes back verbatim, so a freez
     code: "system_frozen", reason: "deploy window", until: new Date("2026-10-26T22:54:38Z"),
   });
   assert.deepEqual(warningOf("stream_interrupted: bridge lost"), ["stream_interrupted: bridge lost"]);
+});
+
+test("a send carries the browser's time zone to llm-bawt, and only when it sent one", async () => {
+  const zones: unknown[] = [];
+  const fetchMock = mock.method(globalThis, "fetch", async (input: string | URL | Request, init?: RequestInit) => {
+    if (new URL(String(input)).pathname === "/health") return Response.json({ status: "ok" });
+    zones.push(JSON.parse(String(init?.body)).time_zone);
+    return new Response("data: [DONE]\n\n", { headers: { "Content-Type": "text/event-stream" } });
+  });
+  try {
+    for (const extra of [{ time_zone: "Europe/Paris" }, {}]) {
+      const response = await app.request("/api/chat", {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ messages: [{ role: "user", content: "hello" }], botId: "test", user: "operator", ...extra }),
+      });
+      await response.text();
+    }
+    assert.deepEqual(zones, ["Europe/Paris", undefined]);
+  } finally {
+    fetchMock.mock.restore();
+  }
 });
 
 test("new Hono preserves a legacy backend's ordinary receipt", async () => {

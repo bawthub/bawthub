@@ -19,7 +19,7 @@ import { isArchivable } from "@/lib/taskArchive";
 import type { ActivityActorType } from "../agentActivity";
 import type { BoardScope } from "@/lib/taskBoard";
 import { archiveAllIds } from "../taskBoardView";
-import { GRID_TASK_INCLUDE } from "../taskStore";
+import { readGridRows } from "../taskGridRows";
 import { lockFocus } from "./focus";
 import type { ScopedActivity, WriteScope } from "./scope";
 
@@ -128,10 +128,7 @@ export async function setArchivedMany(
     FOR UPDATE`;
   let changing: typeof locked;
   if (guard.kind === "archive") {
-    const rows = await s.tx.agentTask.findMany({
-      where: { id: { in: locked.map((t) => t.id) }, status: { not: "DELETED" } },
-      include: GRID_TASK_INCLUDE,
-    });
+    const rows = await readGridRows(s.tx, { ids: locked.map((t) => t.id) });
     const inScope = new Set(archiveAllIds(rows, guard.scope));
     changing = locked.filter((t) => inScope.has(t.id) && isArchivable(t.status) && t.archivedAt === null);
   } else {

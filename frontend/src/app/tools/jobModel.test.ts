@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import type { ModelEndpoint } from "@/app/tools/api-types";
-import { jobModelEndpoint, jobModelRef, jobsLeftBehindNote } from "./jobModel";
+import { jobModelEndpoint, jobsLeftBehindNote } from "./jobModel";
+import { endpointRef } from "./routing/api";
 
 const endpoint = (id: number, model_key: string, access_path_key: string, access_vendor = access_path_key) =>
   ({ id, model_key, access_path_key, access_vendor, display_name: model_key.toUpperCase() }) as ModelEndpoint;
@@ -16,7 +17,7 @@ test("a saved job model names one connection, and a bare name takes the first", 
   assert.equal(jobModelEndpoint("small@hosted", [small, smallHosted]), smallHosted);
   assert.equal(jobModelEndpoint("small", [small, smallHosted]), small);
   assert.equal(jobModelEndpoint("small@gone", [small, smallHosted]), undefined);
-  assert.equal(jobModelEndpoint(jobModelRef(smallHosted), [small, smallHosted]), smallHosted);
+  assert.equal(jobModelEndpoint(endpointRef(smallHosted), [small, smallHosted]), smallHosted);
 });
 
 const note = (jobs: ModelEndpoint | undefined, from: number, to: ModelEndpoint, other: number, state: "ready" | "failed" | "loading" | "stale" = "ready") =>

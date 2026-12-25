@@ -1,4 +1,4 @@
-import type { ToolActivityCall } from "./activity/agentActivity";
+import { hasCompletionResult, type ToolActivityCall } from "./activity/agentActivity";
 
 /** Never pair one question with a different question from the same turn. */
 export function questionForCall<T extends { toolUseId: string; turnId: string | null }>(
@@ -16,6 +16,15 @@ export function questionForCall<T extends { toolUseId: string; turnId: string | 
     }
   }
   return null;
+}
+
+/** The open question a single tool card owns. A card can't see the turn's other
+ *  calls, so a call with no SDK id matches by turn only while it has no result:
+ *  a finished one is an earlier question. */
+export function pendingQuestionForCall<T extends { toolUseId: string; turnId: string | null }>(
+  call: ToolActivityCall, bucket: Record<string, T> | undefined,
+): T | null {
+  return questionForCall(call, bucket, !hasCompletionResult(call.result));
 }
 
 /** Label for a closed question's read-only record: only an actual answer reads

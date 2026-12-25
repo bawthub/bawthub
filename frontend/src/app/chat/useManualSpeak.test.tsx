@@ -42,7 +42,9 @@ mock.module("@/lib/useBots", { namedExports: { useBotBySlug: () => ({ bot: null,
 const played: Uint8Array[] = [];
 audioOutput.playOpusChunk = ((b: Uint8Array) => { played.push(b); }) as typeof audioOutput.playOpusChunk;
 let grant = true;
-const arbiter = { manualStart: async () => grant, manualEnd() {} };
+let grantsEnded = 0;
+let loseOutput = () => {};
+const arbiter = { manualStart: async (onLost: () => void) => { loseOutput = onLost; return grant ? { end: () => { grantsEnded++; } } : null; } };
 const outputArbiter = { arbiter, state: { manual: false, speaking: null, queued: [], skipped: [] } };
 mock.module("@/app/VoiceCallContext", { namedExports: { useVoiceCall: () => ({ outputArbiter, audioOutput }) } });
 mock.module("@/app/useBackendServerUrl", {
@@ -103,4 +105,23 @@ test("TASK-3892: read-aloud during a call opens no stream and leaves the audio a
   await act(async () => { ctl.speak("m3", "hello"); });
   assert.ok(FakeWS.last, "works again after the call");
   act(() => root.unmount());
+});
+
+test("leaving the page, or losing the output, ends the read and gives the output back", async () => {
+  for (const how of ["leave", "lose"] as const) {
+    let ctl!: ReturnType<typeof mod.useManualSpeakContext>;
+    function Probe() { ctl = mod.useManualSpeakContext(); return null; }
+    const root = createRoot(document.createElement("div") as unknown as Element);
+    await act(async () => { root.render(<mod.ManualSpeakProvider selectedBot="snark"><Probe /></mod.ManualSpeakProvider>); });
+    await act(async () => { ctl.speak("m4", "hello"); });
+    const ws = FakeWS.last!;
+    grantsEnded = 0;
+    if (how === "lose") {
+      await act(async () => { loseOutput(); });
+      assert.equal(ctl.loadingId, null);
+    }
+    act(() => root.unmount());
+    assert.equal(grantsEnded, 1, how);
+    assert.equal(ws.readyState, 3, how);
+  }
 });

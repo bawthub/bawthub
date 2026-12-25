@@ -8,6 +8,7 @@ import test, { before, mock } from "node:test";
 import { createTaskConversationTestDb } from "./taskConversationTestDb";
 
 const prisma = createTaskConversationTestDb();
+const published: string[][] = [];
 let store: typeof import("./taskConversationStore");
 let listTaskAssociations: typeof store.listTaskAssociations;
 let resolveTaskAssociationsBatch: typeof store.resolveTaskAssociationsBatch;
@@ -19,6 +20,10 @@ let upsertTaskAssociation: typeof store.upsertTaskAssociation;
 
 before(async () => {
   mock.module("./prisma", { namedExports: { prisma } });
+  mock.module("./taskWrites/taskChange", { namedExports: { readTaskChange: async () => null } });
+  mock.module("./taskWrites/publish", {
+    namedExports: { publishTaskChanged: async (ids: ReadonlySet<string>) => { published.push([...ids]); } },
+  });
   store = await import("./taskConversationStore");
   ({ listTaskAssociations, resolveTaskAssociationsBatch, setPrimaryTaskSession,
     TaskConversationStoreError, unlinkTaskSession, unlinkTaskTurn, upsertTaskAssociation } = store);
@@ -324,5 +329,30 @@ test("turn/session unlinking cannot affect another task and promotes replacement
     });
   } finally {
     await deleteFixtureTasks(taskA.id, taskB.id);
+  }
+});
+
+test("every committed link change publishes its task; a no-op or refusal publishes nothing (TASK-4034)", async () => {
+  const task = await createFixtureTask("publish");
+  const first = associationInput(task.shortId, "publish");
+  const second = { ...associationInput(task.shortId, "publish"), taskRef: task.id };
+  const publishedBy = async (write: () => Promise<unknown>) => {
+    published.length = 0;
+    await write();
+    await new Promise((resolve) => setImmediate(resolve));
+    return published.map((ids) => ids.join());
+  };
+  try {
+    assert.deepEqual(await publishedBy(() => upsertTaskAssociation(first)), [task.id], "named by id, not by short id");
+    assert.deepEqual(await publishedBy(() => upsertTaskAssociation(second)), [task.id]);
+    assert.deepEqual(await publishedBy(() => setPrimaryTaskSession(task.id, second.sessionId)), [task.id]);
+    const unlinkTurn = () => unlinkTaskTurn(task.id, second.sessionId, second.turn.triggerMessageId);
+    assert.deepEqual(await publishedBy(unlinkTurn), [task.id]);
+    assert.deepEqual(await publishedBy(unlinkTurn), []);
+    assert.deepEqual(await publishedBy(() => unlinkTaskSession(task.id, second.sessionId)), [task.id]);
+    assert.deepEqual(await publishedBy(() => unlinkTaskSession(task.id, second.sessionId)), []);
+    assert.deepEqual(await publishedBy(() => assert.rejects(upsertTaskAssociation({ ...first, botId: "forged-bot" }))), []);
+  } finally {
+    await deleteFixtureTasks(task.id);
   }
 });

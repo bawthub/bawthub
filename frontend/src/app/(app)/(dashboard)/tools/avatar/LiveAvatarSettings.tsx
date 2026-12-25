@@ -1,22 +1,21 @@
 "use client";
 
 import { useState } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { Button, useSaveSection } from "@/lib/ui";
-import { toolsApi } from "@/app/tools/api";
+import { GLOBAL_SETTINGS, runtimeSetting, saveRuntimeSetting, useRuntimeSettings } from "@/app/tools/runtimeSettings";
 import {
   AVATAR_HEALTH_LABEL, avatarHealthState, fetchAvatarHealth, type AvatarHealthState,
 } from "@/app/avatar/live/liveAvatarApi";
 
 /** Global runtime setting read by the /api/avatar-live proxy (env AVATAR_SERVICE_URL is the fallback). */
 const URL_KEY = "avatar.service_url";
-const SETTINGS_KEY = ["llm-settings", "global", ""] as const;
 
 /** Live photoreal avatar (TASK-2825): service URL and connection test. Portraits live in each bot's profile (TASK-2867). */
 export function LiveAvatarSettings() {
   const queryClient = useQueryClient();
-  const settings = useQuery({ queryKey: SETTINGS_KEY, queryFn: () => toolsApi.getRuntimeSettings("global"), retry: false });
-  const saved = settings.data?.settings.find((s) => s.key === URL_KEY)?.value;
+  const settings = useRuntimeSettings(GLOBAL_SETTINGS);
+  const saved = runtimeSetting(settings.data, URL_KEY);
   const savedUrl = typeof saved === "string" ? saved : "";
   const [draft, setUrl] = useState("");
   const [dirty, setDirty] = useState(false);
@@ -28,10 +27,9 @@ export function LiveAvatarSettings() {
   const save = async (): Promise<boolean> => {
     setMessage(null);
     try {
-      await toolsApi.setRuntimeSetting("global", URL_KEY, url.trim());
+      await saveRuntimeSetting(queryClient, GLOBAL_SETTINGS, URL_KEY, url.trim());
       setDirty(false);
       setHealth(null);
-      void queryClient.invalidateQueries({ queryKey: SETTINGS_KEY });
       setMessage({ tone: "ok", text: url.trim() ? "Saved. It applies within a few seconds." : "Saved. The live avatar is off." });
       return true;
     } catch (err) {

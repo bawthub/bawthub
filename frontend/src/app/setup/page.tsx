@@ -1,3 +1,4 @@
+import { isNewBotSlug, NEW_BOT_SLUG_RULE } from "@/lib/botSlug";
 import {
   AudioLines,
   Bot,
@@ -25,7 +26,6 @@ import { useModelEndpoints } from "@/lib/ui/useModelEndpoints";
 import { BackgroundJobsNotice } from "./BackgroundJobsNotice";
 import { needsBackgroundModel, providerStepIssue, selectSetupRoute, selectedModelIssue, setupConnectionChoices, setupRouteReady } from "./connectionValidation";
 import {
-  BOT_SLUG_RE,
   applyBotPresets,
   applyTenantSeed,
   createInitialAdmin,
@@ -64,7 +64,7 @@ import {
   readTeamSize,
   type SetupPurpose,
 } from "./TeamPanel";
-import { proposeTeam, suggestedEndpoints, type TeamSize } from "./teamPlan";
+import { proposeTeam, suggestedEndpoints, withCoordinator, type TeamSize } from "./teamPlan";
 import {
   addLineup,
   cleanEndpoints,
@@ -235,6 +235,7 @@ export default function SetupPage() {
       window.localStorage.getItem(BOT_MODE_STORAGE_KEY) === "custom") ? "custom" : "presets");
   const [lineupPending, setLineupPending] = useState(pendingLineup !== null);
   const [lineupTarget, setLineupTarget] = useState(pendingLineup?.slug ?? null);
+  const [coordinatorMissing, setCoordinatorMissing] = useState(false);
   const [adminId, setAdminId] = useState("");
   const [adminName, setAdminName] = useState("");
   const [adminEmail, setAdminEmail] = useState("");
@@ -348,9 +349,10 @@ export default function SetupPage() {
     window.localStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(draft));
   }, [draft]);
 
-  // Only saved choices start checked; recommendations are just badges.
+  // Only saved choices start checked; recommendations are just badges. A custom
+  // bot needs this too: it says whether that bot becomes the coordinator.
   useEffect(() => {
-    if (!seeded || presets || stepIndex < FIRST_BOT_STEP || botMode !== "presets") return;
+    if (!seeded || presets || stepIndex < FIRST_BOT_STEP) return;
     let active = true;
     void getBotPresets().then((next) => {
       if (!active) return;
@@ -358,9 +360,10 @@ export default function SetupPage() {
       const pending = readPendingLineup(window.localStorage);
       // A chosen purpose proposes its team until a selection has been saved.
       const chosen = readPurpose(window.localStorage);
-      if (!pending && !next.stored && chosen && chosen !== "other") {
-        const selection = proposeTeam([...presetsByRef(next).values()], chosen, readTeamSize(window.localStorage))
-          .filter((m) => m.proposed).map((m) => m.ref);
+      if (!pending && !next.stored && chosen) {
+        const offered = [...presetsByRef(next).values()];
+        const selection = chosen === "other" ? withCoordinator([], offered, next.coordinator_required)
+          : proposeTeam(offered, chosen, readTeamSize(window.localStorage)).filter((m) => m.proposed).map((m) => m.ref);
         setPresetSelection(selection);
         presetSaver.current?.request(selection);
       } else setPresetSelection(selectionAfterLoad(pending, next));
@@ -368,7 +371,7 @@ export default function SetupPage() {
       if (active) setPresetError(error instanceof Error ? error.message : "Could not load the bot lineup.");
     });
     return () => { active = false; };
-  }, [seeded, presets, stepIndex, botMode, presetLoadAttempt]);
+  }, [seeded, presets, stepIndex, presetLoadAttempt]);
 
   function chooseBotMode(mode: "presets" | "custom") {
     setBotMode(mode);
@@ -393,8 +396,16 @@ export default function SetupPage() {
 
   /** Checks the proposed team for a purpose and gives reviewers their starting model. */
   function proposeLineup(state: BotPresetsState, nextPurpose: SetupPurpose, size: TeamSize) {
-    if (nextPurpose === "other") return;
-    const members = proposeTeam([...presetsByRef(state).values()], nextPurpose, size);
+    const offered = [...presetsByRef(state).values()];
+    if (nextPurpose === "other") {
+      // Keeps what is checked; a new install still starts with a coordinator.
+      const selection = withCoordinator(presetSelection, offered, state.coordinator_required);
+      if (selection === presetSelection) return;
+      setPresetSelection(selection);
+      presetSaver.current?.request(selection);
+      return;
+    }
+    const members = proposeTeam(offered, nextPurpose, size);
     const selection = members.filter((m) => m.proposed).map((m) => m.ref);
     const suggested = suggestedEndpoints(members, new Set(selection), teamModels);
     setTeamEndpoints(suggested);
@@ -436,21 +447,21 @@ export default function SetupPage() {
     setLineupApplying(true);
     setPresetError(null);
     try {
-      const { rows, open } = await addLineup(window.localStorage, snapshot.selection,
+      const { rows, open, openBot, coordinatorMissing } = await addLineup(window.localStorage, snapshot.selection,
         (selection) => applyBotPresets(selection, fetch, snapshot.guideMe, snapshot.identities, snapshot.endpoints));
       if (!open) {
         window.localStorage.removeItem(PRESET_IDENTITIES_STORAGE_KEY);
         window.localStorage.removeItem(TEAM_ENDPOINTS_STORAGE_KEY);
       }
       setPresetResults(rows);
-      const slug = snapshot.slug ?? rows.find((row) => row.action === "created")?.slug ??
-        rows.find((row) => row.action === "skip")?.slug;
-      if (slug) {
-        if (!open) await openSetupChat(slug, { speak });
-        else {
-          setLineupTarget(slug);
-          writePendingLineup(window.localStorage, { ...snapshot, slug });
-        }
+      setCoordinatorMissing(coordinatorMissing);
+      // The server names the bot to open. Only the old custom-first flow (no
+      // mode) already created its own bot before the lineup.
+      const slug = snapshot.mode === "presets" ? openBot : snapshot.slug ?? openBot;
+      if (!open && slug) await openSetupChat(slug, { speak });
+      else {
+        setLineupTarget(slug);
+        writePendingLineup(window.localStorage, { ...snapshot, slug });
       }
     } catch (error) {
       setPresetError(error instanceof Error ? error.message : "Creating the selected bots failed");
@@ -585,7 +596,7 @@ export default function SetupPage() {
 
   const draftComplete =
     draft.endpointId !== null &&
-    BOT_SLUG_RE.test(draft.slug) &&
+    isNewBotSlug(draft.slug) &&
     draft.name.trim().length > 0 &&
     draft.systemPrompt.trim().length > 0;
 
@@ -609,12 +620,19 @@ export default function SetupPage() {
         if (!presetSelection.length) return "Select at least one bot or create a custom bot.";
         if (!presets.plan.some((row) => presetSelection.includes(row.ref) &&
           (row.action === "create" || row.action === "skip"))) return "No selected preset is ready yet. Check your provider connection.";
+        // A taken name is fixed by a rename, which this saved plan doesn't know about.
+        const refs = presetsByRef(presets);
+        const waiting = presets.coordinator_required && !presets.plan.some((row) => presetSelection.includes(row.ref) &&
+          refs.get(row.ref)?.coordinates && (row.action === "create" || row.code === "name_taken"));
+        if (waiting && [...refs.values()].some((preset) => preset.coordinates)) {
+          return "Your coordinator isn't ready yet. Choose a model it can run on.";
+        }
       } else {
         if (modelIssue) return modelIssue;
         if (!draftComplete) {
           if (draft.endpointId === null) return "Choose a model for your bot.";
           if (!draft.name.trim()) return "Give the bot a name.";
-          if (!BOT_SLUG_RE.test(draft.slug)) return "Bot ID must be 2–64 lowercase letters, numbers, underscores, or hyphens.";
+          if (!isNewBotSlug(draft.slug)) return NEW_BOT_SLUG_RULE;
           return "System prompt is required.";
         }
       }
@@ -883,6 +901,7 @@ export default function SetupPage() {
                     </div>
                     {seeded ? botMode === "custom" && (
                       <FirstBotPanel draft={draft} onChange={setDraft} connectionIssue={modelIssue}
+                        becomesCoordinator={presets?.coordinator_required}
                         onFixConnection={() => setStepIndex(PROVIDERS_STEP)}
                         onRecheck={() => void recheckModel()} />
                     ) : (
@@ -941,7 +960,9 @@ export default function SetupPage() {
                 ) : (
                   <div className="space-y-4" aria-live="polite">
                     <h3 className="text-title font-semibold text-white/85">{lineupPending ? "Finish the lineup" : botMode === "custom" ? "Review your custom bot" : "Review your selected bots"}</h3>
-                    <RuntimeStatus runtime={runtime} lineup={botMode === "presets"} />
+                    {/* "Ready" would contradict the failed rows below it. */}
+                    {!(runtimeReady && presetResults && lineupNeedsAttention(presetResults)) &&
+                      <RuntimeStatus runtime={runtime} lineup={botMode === "presets"} />}
                     {botMode === "custom" && <BotIdentityPreview draft={draft} />}
                     {botMode === "presets" && !lineupPending && (
                       <ul className="space-y-2 text-body text-white/80">
@@ -982,6 +1003,7 @@ export default function SetupPage() {
                           <p key={row.ref}>{presetName(row)}: {row.action === "created" ? "created" : row.reason ?? "not created"}</p>
                         ))}
                         {presetError && <p role="alert" className="text-red-100/85">{presetError}</p>}
+                        {coordinatorMissing && <p role="alert" className="text-amber-100/85">Your coordinator couldn’t be created, so no other bot was either. It’s the bot you start with, and setup opens it as soon as a retry works.</p>}
                         {presetResults && lineupNeedsAttention(presetResults) && <p>Fix the reported issues, then retry. Existing bots won’t be changed.</p>}
                         <div className="flex flex-wrap gap-2">
                           <button type="button" disabled={lineupApplying || !runtimeReady || !adminReady} onClick={() => void applyLineup()}
@@ -996,6 +1018,7 @@ export default function SetupPage() {
                             window.localStorage.removeItem(PENDING_LINEUP_STORAGE_KEY);
                             setLineupPending(false);
                             setLineupTarget(null);
+                            setCoordinatorMissing(false);
                             setPresetResults(null);
                             setPresetError(null);
                             setStepIndex(FIRST_BOT_STEP);

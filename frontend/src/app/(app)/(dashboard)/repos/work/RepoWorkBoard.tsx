@@ -16,7 +16,7 @@ import {
 } from "./filters";
 import { emptyText, readState, repoGap, repoSummary } from "./readState";
 import type { RepoWork } from "./repoWorkState";
-import { useMinute } from "./useMinute";
+import { useMinuteNow } from "@/lib/useMinuteNow";
 import { unexplainedText, WorkOwners, WorkStatus } from "./WorkRowParts";
 
 const RECENT_SHOWN = 10;
@@ -126,7 +126,7 @@ export default function RepoWorkBoard({ work, stream, repoId, filters, onFilters
   botName: (id: string) => string;
   botIcon: BotIconFor;
 }) {
-  const now = useMinute();
+  const now = useMinuteNow();
   const [allRecent, setAllRecent] = useState(false);
   const filtered = isFiltered(filters);
   const { sections, recent, openCount } = boardSections(work, repoId, filters);

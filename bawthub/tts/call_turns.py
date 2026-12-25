@@ -9,19 +9,32 @@ and the chat voice route run in the same voice backend process.
 
 import time
 from collections import OrderedDict
+from typing import NamedTuple
+
+# TASK-4091: at most this many waiting replies are read out, the newest. The
+# others stay in the chat, and a notice says so.
+MAX_WAITING_REPLIES = 3
 
 _TTL_SEC = 600.0
 _MAX = 256
 _call_messages: "OrderedDict[str, float]" = OrderedDict()
 
 # TASK-3792: how far each chat has moved on, by (user, bot): the wall-clock
-# start of the newest turn the user started or reply the call spoke. A reply
-# whose turn began before that is no longer read aloud in the call.
+# start of the newest turn the user started or reply the call spoke. Chat voice
+# no longer reads a reply whose turn began before that. A call goes by what the
+# caller has heard instead (TASK-4100, handler._heard_up_to).
 _moved_on: dict[tuple[str, str], float] = {}
 
-# Replies an ended call left unspoken, by the call's message or the turn handed
-# to it, with their place in the chat (same clock as ``_moved_on``).
-_released: "OrderedDict[str, float]" = OrderedDict()
+
+class Release(NamedTuple):
+    # Place in the chat (same clock as ``_moved_on``).
+    position: float
+    # What was written after this wall-clock time is unspoken; None: all of it.
+    heard_until: float | None = None
+
+
+# Replies a call left unspoken, by the call's message or the turn handed to it.
+_released: "OrderedDict[str, Release]" = OrderedDict()
 
 
 def _prune(now: float) -> None:
@@ -55,21 +68,24 @@ def is_out_of_order(user_id: str | None, bot_id: str | None, started_at: float) 
     return started_at < _moved_on.get(_chat_key(user_id, bot_id), 0.0)
 
 
-def release_from_call(ref: str, position: float) -> None:
-    """The call ended before speaking the reply to ``ref``: anyone may now."""
+def release_from_call(
+    ref: str, position: float, heard_until: float | None = None
+) -> None:
+    """The call won't speak (the rest of) the reply to ``ref``: anyone may now."""
     if not ref:
         return
     _call_messages.pop(ref, None)
-    _released[ref] = position
+    _released[ref] = Release(position, heard_until)
     while len(_released) > _MAX:
         _released.popitem(last=False)
 
 
 def released_at(ref: object) -> float | None:
-    return _released.get(ref) if isinstance(ref, str) else None
+    release = _released.get(ref) if isinstance(ref, str) else None
+    return None if release is None else release.position
 
 
-def take_release(ref: str) -> float | None:
+def take_release(ref: str) -> Release | None:
     return _released.pop(ref, None)
 
 

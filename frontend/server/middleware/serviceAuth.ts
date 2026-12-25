@@ -2,18 +2,20 @@
  * Service-caller admission (TASK-1467 §7). The only reader of the bot/cron
  * attribution headers and of the bearer on /api/* and the internal port.
  *
- * Sessions off (today): `X-Agent-Bot-Id` / `X-Agent-Cron` are believed as
- * before, unverified. A valid bearer marks the caller verified; any other
- * bearer is ignored, never rejected, so nothing changes until sessions on.
+ * A valid bearer makes a request a verified service caller in every mode; the
+ * headers name which bot or job, and without them it is just "the service".
+ *
+ * Sessions off: without the bearer, `X-Agent-Bot-Id` / `X-Agent-Cron` are
+ * believed as before, unverified, and any other bearer is ignored.
  *
  * Sessions on: only `Authorization: Bearer <service token>` makes a request
- * a service caller; then the headers name which bot or job. Without the
- * token the headers are ignored, so a forged header earns nothing (the
- * request needs a session or gets 401 from userGuard). A wrong token is 401.
+ * a service caller. Without the token the headers are ignored, so a forged
+ * header earns nothing (the request needs a session or gets 401 from
+ * userGuard). A wrong token is 401.
  */
 
 import type { Context, MiddlewareHandler, Next } from "hono";
-import { bearerToken, serviceTokenMatches } from "../lib/auth/serviceToken";
+import { bearerToken, serviceTokenConfigured, serviceTokenMatches } from "../lib/auth/serviceToken";
 import { isPersonalToken } from "../lib/auth/personalTokens";
 import { setServiceCaller, type ServiceCaller } from "../lib/identity/serviceCaller";
 
@@ -22,7 +24,8 @@ const CRON_HEADER = "x-agent-cron";
 /**
  * The user of the bot's signed turn. llm-bawt's relay sends it only for a
  * route on its bot admin list (service/bot_admin_access.py, TASK-3840), and it
- * counts only beside the service token, which no bot holds.
+ * counts only beside the service token, which bots never have: a house preview
+ * runs without it (TASK-4024).
  */
 const TURN_USER_HEADER = "x-agent-turn-user";
 /** Same shape as a bot slug / job name; anything else is not an attribution. */
@@ -52,7 +55,7 @@ function tokenInvalid(c: Context): Response {
 
 export interface ServiceAuthOptions {
   sessions: boolean;
-  /** Reject requests without a valid bearer (the internal port with sessions on). */
+  /** Reject requests without a valid bearer (the internal port). */
   requireToken?: boolean;
   env?: NodeJS.ProcessEnv;
 }
@@ -62,15 +65,8 @@ export function createServiceAuth({ sessions, requireToken = false, env = proces
     const presented = bearerToken(c.req.header("authorization"));
     if (presented && serviceTokenMatches(presented, env)) {
       const caller = attributed(c, true);
-      if (sessions) {
-        if (caller === "malformed") return c.json({ error: "Malformed caller attribution", code: "caller_malformed" }, 400);
-        setServiceCaller(c, caller ?? { kind: "service", verified: true });
-        return next();
-      }
-      // Sessions off, attribution stays as today: the token only marks a
-      // named bot/cron caller verified. A bearer-only request is still the
-      // request user's, and a malformed header is ignored, not rejected.
-      if (caller && caller !== "malformed") setServiceCaller(c, caller);
+      if (caller === "malformed") return c.json({ error: "Malformed caller attribution", code: "caller_malformed" }, 400);
+      setServiceCaller(c, caller ?? { kind: "service", verified: true });
       return next();
     }
     // Sessions off, the bearer means nothing yet: llm-bawt may send it
@@ -85,4 +81,11 @@ export function createServiceAuth({ sessions, requireToken = false, env = proces
     if (presented || requireToken) return tokenInvalid(c);
     return next();
   };
+}
+
+/** The internal port: the bearer is required wherever a token is configured. */
+export function createInternalAuth(env: NodeJS.ProcessEnv = process.env): MiddlewareHandler {
+  return serviceTokenConfigured(env)
+    ? createServiceAuth({ sessions: true, requireToken: true, env })
+    : (_c, next) => next();
 }

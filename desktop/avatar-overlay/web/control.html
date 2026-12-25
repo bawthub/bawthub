@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Let bots use this computer</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #101430; }
+  body { box-sizing: border-box; padding: 20px; font: 14px/1.5 "Segoe UI", system-ui, sans-serif; color: #dfe3ff; user-select: none; overflow-y: auto; }
+  [hidden] { display: none !important; }
+  h1 { font-size: 18px; font-weight: 600; margin: 0 0 4px; color: #fff; }
+  p { margin: 0 0 12px; }
+  ul { margin: 0 0 14px; padding-left: 18px; }
+  li { margin-bottom: 4px; }
+  #server { font-weight: 600; color: #fff; overflow-wrap: anywhere; }
+  #error, #ended { margin: 0 0 12px; color: #ffb3b3; }
+  fieldset { display: flex; gap: 8px; margin: 0 0 14px; padding: 0; border: 0; }
+  legend { margin-bottom: 4px; font-size: 12px; opacity: .85; }
+  fieldset label { flex: 1; padding: 8px 0; text-align: center; border-radius: 8px; border: 1px solid rgba(160,152,234,.5); cursor: pointer; }
+  fieldset input { position: absolute; opacity: 0; }
+  fieldset label:has(:checked) { background: rgba(138,124,255,.35); border-color: #b3aaff; color: #fff; }
+  fieldset label:has(:focus-visible), button:focus-visible { outline: 2px solid #b3aaff; outline-offset: 2px; }
+  button { width: 100%; height: 40px; border: 0; border-radius: 8px; font: inherit; font-weight: 600; color: #fff; cursor: pointer; background: #6d5cff; }
+  button:disabled { opacity: .6; cursor: default; }
+  #stop { background: #c93a4b; }
+</style>
+</head>
+<body>
+<h1 id="title">Let bots use this computer</h1>
+<div id="off">
+  <p id="ended" role="status" hidden></p>
+  <p>Bots on <span id="server"></span> will be able to see your main screen, and click and type on it.</p>
+  <ul>
+    <li>Screenshots go to the company that runs the bot's AI model. Passwords aren't hidden, so close anything private.</li>
+    <li>A banner stays at the top while this is on. You'll hear a ding when a bot starts, and the screen stays on while it works.</li>
+    <li>To stop, press Stop or Esc twice. Using your own mouse or keyboard while a bot is working also turns it off.</li>
+  </ul>
+  <fieldset>
+    <legend>Turn it off after</legend>
+    <label><input type="radio" name="minutes" value="15" />15 minutes</label>
+    <label><input type="radio" name="minutes" value="60" checked />1 hour</label>
+    <label><input type="radio" name="minutes" value="240" />4 hours</label>
+  </fieldset>
+  <p id="error" role="alert" hidden></p>
+  <button id="start" type="button" disabled>Turn on</button>
+</div>
+<div id="on" hidden>
+  <p>It's on. You can close this window; the banner stays until it's off.</p>
+  <button id="stop" type="button">Stop</button>
+</div>
+<script>
+  const { invoke } = window.__TAURI__.core;
+  const $ = (id) => document.getElementById(id);
+  const ENDED = {
+    took_over: "Turned off because you used the mouse or keyboard.",
+    expired: "Turned off because the time was up.",
+    watch_lost: "Turned off because the app could no longer watch for Stop.",
+    page_left: "Turned off because the avatar moved to another page.",
+  };
+  let server = null;
+  const opened = innerHeight;
+  const fit = () => {
+    const last = $("on").hidden ? $("start") : $("stop");
+    invoke("control_fit", { by: Math.ceil(last.getBoundingClientRect().bottom + scrollY + 20 - opened) });
+  };
+  const say = (id, text) => { $(id).textContent = text || ""; $(id).hidden = !text; };
+  const show = (s) => {
+    $("on").hidden = !s.on;
+    $("off").hidden = s.on;
+    $("title").textContent = s.on ? "Bots can use this computer" : "Let bots use this computer";
+    server = s.server;
+    $("server").textContent = server ? server.replace(/^https:\/\//, "") : "your BawtHub";
+    $("start").disabled = !server;
+    say("ended", ENDED[s.ended]);
+    fit();
+  };
+  $("start").addEventListener("click", async () => {
+    $("start").disabled = true;
+    say("error");
+    try {
+      await invoke("control_start", { minutes: Number(document.querySelector("[name=minutes]:checked").value), server });
+    } catch (e) {
+      say("ended");
+      say("error", String(e));
+      fit();
+    }
+    $("start").disabled = !server;
+  });
+  $("stop").addEventListener("click", () => invoke("control_stop"));
+  window.__TAURI__.event.listen("control", (e) => show(e.payload));
+  invoke("control_shown").then(show);
+</script>
+</body>
+</html>

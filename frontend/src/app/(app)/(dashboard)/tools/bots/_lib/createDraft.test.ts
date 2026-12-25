@@ -1,7 +1,8 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
 import type { ModelEndpoint } from "@/app/tools/api";
-import { blankBotDraft, botSlugFromName, createDraftPayload, draftIssues, draftSlug, STARTER_PROMPT } from "./createDraft";
+import { NEW_BOT_SLUG_RULE } from "@/lib/botSlug";
+import { blankBotDraft, createDraftPayload, draftIssues, draftSlug, STARTER_PROMPT } from "./createDraft";
 
 const eligible = { id: 17, model_key: "catalog-model", harness: "chat", eligibility: { eligible: true } } as ModelEndpoint;
 const ready = () => ({ ...blankBotDraft(), name: "A new bot", system_prompt: "  A deliberate prompt.\n", endpoint_id: 17, default_model: "catalog-model" });
@@ -54,7 +55,7 @@ test("TASK-1889: draft fails closed on missing required fields or incompatible r
   assert.throws(() => createDraftPayload("new-bot", { ...form, tags: null }, [eligible]), /tags are unavailable/i);
   assert.throws(() => createDraftPayload("new-bot", { ...form, name: " " }, [eligible]), /name/i);
   assert.throws(() => createDraftPayload("new-bot", { ...form, system_prompt: "\n  " }, [eligible]), /system prompt/i);
-  assert.throws(() => createDraftPayload("bad slug", form, [eligible]), /Enter an ID/);
+  assert.throws(() => createDraftPayload("bad slug", form, [eligible]), { message: NEW_BOT_SLUG_RULE });
 });
 
 test("TASK-3185: an outside-agent identity (external + inactive) is created with no model; others still need one", () => {
@@ -73,9 +74,6 @@ test("TASK-3849: every missing required field is reported at once", () => {
 });
 
 test("TASK-3849: the bot ID follows the name until the user types their own", () => {
-  assert.equal(botSlugFromName("  José's 2nd Garden Helper! "), "joses-2nd-garden-helper");
-  assert.equal(botSlugFromName("42 Things"), "things");
-  assert.equal(botSlugFromName("花"), "");
   assert.equal(draftSlug(null, "Garden"), "garden");
   assert.equal(draftSlug(null, "Garden Helper"), "garden-helper");
   // A typed ID stays put even while the name passes through a matching value.

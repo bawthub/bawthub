@@ -27,7 +27,7 @@ const ALLOW: Record<string, { count: number; reason: string }> = {
   "turns/useTurnComplete.ts": { count: 1, reason: "recovery: turn ended without a delivered stream, or failed" },
   "ComposerSubmitAction.tsx": { count: 2, reason: "user action: the reload button" },
   "StatusActionsPopover.tsx": { count: 1, reason: "user action: refresh" },
-  "ChatUIBody.tsx": { count: 1, reason: "persona switch changes the transcript scope" },
+  "ChatUIBody.tsx": { count: 2, reason: "persona switch changes the transcript scope; user action: retry after history failed to load" },
 };
 
 function sources(dir: string): string[] {

@@ -10,10 +10,13 @@ Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 Add-Type -Namespace Native -Name Win -MemberDefinition @'
 [DllImport("user32.dll")] public static extern IntPtr GetWindow(IntPtr h, uint cmd);
 [DllImport("user32.dll")] public static extern int GetWindowLong(IntPtr h, int index);
+[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowW(string cls, string title);
+[DllImport("user32.dll")] public static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra);
 [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
 [DllImport("user32.dll")] public static extern void mouse_event(uint flags, int x, int y, uint data, UIntPtr extra);
 public struct Rect { public int Left, Top, Right, Bottom; }
 [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out Rect r);
+[DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr h, int x, int y, int width, int height, bool repaint);
 [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
 [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr SendMessageW(IntPtr h, uint msg, IntPtr size, System.Text.StringBuilder text);
 [DllImport("user32.dll")] static extern IntPtr SendMessageW(IntPtr h, uint msg, IntPtr w, IntPtr l);
@@ -64,9 +67,9 @@ function Shot([string]$File) {
   $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
   $bmp.Save("$Shots\$File.png"); $g.Dispose(); $bmp.Dispose()
 }
-function Page([string]$Js) {
+function Page([string]$Js, [string]$In = '') {
   $PSNativeCommandUseErrorActionPreference = $false
-  $out = node $Helper eval $Js 2>&1 | Out-String
+  $out = node $Helper eval $Js $In 2>&1 | Out-String
   if ($LASTEXITCODE) { throw $out.Trim() }
   $out | ConvertFrom-Json
 }
@@ -91,6 +94,8 @@ function Window([string]$Title) {
   $h
 }
 function Bounds($Handle) { $r = New-Object Native.Win+Rect; [Native.Win]::GetWindowRect($Handle, [ref]$r) | Out-Null; $r }
+function Place { $r = Bounds (Window $Name); "$($r.Left),$($r.Top) $($r.Right - $r.Left)x$($r.Bottom - $r.Top)" }
+function SavedPlace { $p = Get-Content -Raw "$Config\window.json" | ConvertFrom-Json; "$($p.x),$($p.y) $($p.width)x$($p.height)" }
 # They overlap, and the avatar comes later in front-to-back order.
 function InFront([string]$Title) {
   $h = Window $Title; $avatar = Window $Name
@@ -121,6 +126,33 @@ function CheckAvatarStays {
 function Offer([string]$Setup, [string]$Signature) {
   @{ version = '99.0.2'; platforms = @{ 'windows-x86_64' = @{ url = "http://localhost:8377/$Setup"; signature = (Get-Content -Raw "$Dir\$Signature").Trim() } } } |
     ConvertTo-Json -Depth 5 | Set-Content "$Dir\avatar-update.json"
+}
+# TASK-3790: ask as the server's page would for a bot.
+function Act([string]$Action, [string]$Request = [guid]::NewGuid().ToString('N'), [string]$Bot = 'example') {
+  Page "return invoke('control_act', { request: '$Request', bot: '$Bot', action: $Action }).then((r) => ({ ...r, image: (r.image || '').length }))"
+}
+function BotControl([bool]$On) { (Page 'return invoke("control_ready")').on -eq $On }
+function AllowBots {
+  Page 'return invoke("control_open")' | Out-Null
+  WaitFor 'the switch opens' { Page 'return !document.getElementById("start").disabled' 'control' }
+  WaitFor 'all of it fits' { Page 'const b = document.getElementById("start").getBoundingClientRect(); return b.bottom <= innerHeight && document.documentElement.scrollHeight <= innerHeight' 'control' } 5
+  Shot 'control-off'
+  Page 'document.getElementById("start").click(); return 1' 'control' | Out-Null
+  WaitFor 'bot control is on, with its banner' { (BotControl $true) -and (Page 'return document.getElementById("left").textContent' 'control-banner') -match 'min left' }
+  WaitFor 'the switch gives way to the banner' { -not (PageOpen 'control') } 5
+}
+# Windows shows its list of these only to an elevated test, as on GitHub.
+$Elevated = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole('Administrators')
+function CheckScreenHeld([string]$When, [bool]$Held) {
+  if (-not $Elevated) { Write-Host "not checked, needs an elevated test: screen held on $When"; return }
+  WaitFor "screen held on ${When}: $Held" { ((powercfg /requests | Out-String) -match 'A bot is using this computer') -eq $Held } 5
+}
+function PageOpen([string]$In) { [bool]((Invoke-RestMethod http://127.0.0.1:9222/json) | Where-Object url -Match "/$In\.html") }
+function Banner { Page 'return document.getElementById("who").textContent' 'control-banner' }
+function CheckStopped([string]$How, [string]$Why) {
+  WaitFor "$How turns it off" { BotControl $false } 5
+  $r = Act '{ kind: "screenshot" }'
+  Check "and the bot is told ($($r.message))" ($r.status -eq 'refused' -and -not $r.image -and $r.message -match $Why)
 }
 function CheckGone([bool]$Settings) {
   WaitFor 'program folder gone' { -not (Test-Path (Split-Path $App)) } 20
@@ -167,6 +199,110 @@ try {
   Check "a server's page can't test addresses ($no)" $no
   Check 'page sees the version' ((PageVersion) -eq '99.0.1')
 
+  Write-Host '--- a bot uses this computer, only while allowed'
+  Check 'off at first' (BotControl $false)
+  Check 'refused while off' ((Act '{ kind: "screenshot" }').status -eq 'refused')
+  foreach ($c in 'control_start', 'control_stop', 'control_shown', 'control_fit') {
+    $no = Page "return invoke('$c', { minutes: 60, by: 0 }).then(() => null, String)"
+    Check "a server's page can't call $c ($no)" $no
+  }
+  Page 'return invoke("control_open")' | Out-Null
+  $shown = 'return document.getElementById("server").textContent'
+  WaitFor 'the switch names the server' { (Page $shown 'control') -eq 'localhost:8443' }
+  # What a click in the moment before the switch catches up would ask for.
+  Page 'location.href = "https://127.0.0.1:8443/avatar?desktop=1"; return 1' | Out-Null
+  WaitFor 'the open switch follows the avatar to another server' { (Page $shown 'control') -eq '127.0.0.1:8443' }
+  $no = Page 'return window.__TAURI__.core.invoke("control_start", { minutes: 60, server: "https://localhost:8443" }).then(() => null, String)' 'control'
+  Check "a yes to the old server isn't one to the new ($no)" ($no -match 'moved to another' -and (BotControl $false))
+  Page 'location.href = "https://localhost:8443/avatar?desktop=1"; return 1' | Out-Null
+  WaitFor 'and back' { (Page $shown 'control') -eq 'localhost:8443' }
+  # The avatar moves away while a yes is still taking effect.
+  Page 'document.getElementById("start").click(); return 1' 'control' | Out-Null
+  Page 'location.href = "https://127.0.0.1:8443/avatar?desktop=1"; return 1' | Out-Null
+  WaitFor 'the avatar is on another server' { (Page 'return location.host') -eq '127.0.0.1:8443' }
+  Start-Sleep 3
+  Page 'location.href = "https://localhost:8443/avatar?desktop=1"; return 1' | Out-Null
+  WaitFor 'the avatar is back' { (Page 'return location.host') -eq 'localhost:8443' }
+  Check 'going away and back leaves it off' ((BotControl $false) -and -not (PageOpen 'control-banner'))
+  AllowBots
+  Page 'location.href = "https://localhost:8443/sign-in"; return 1' | Out-Null
+  WaitFor 'another page of the same server ends it' { -not (PageOpen 'control-banner') }
+  Page 'location.href = "https://localhost:8443/avatar?desktop=1"; return 1' | Out-Null
+  WaitFor 'the avatar is back again' { (Page 'return location.pathname') -eq '/avatar' }
+  Check 'and coming back leaves it off' (BotControl $false)
+  AllowBots
+  # Opened last: an avatar moves to the front each time it is drawn.
+  $typed = "$Dir\typed.txt"
+  $target = Start-Process powershell -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$PSScriptRoot\target.ps1`"", "`"$typed`"" -PassThru -NoNewWindow
+  WaitFor 'a window to work in' { Window 'Target' }
+  Shot 'control-on'
+  CheckScreenHeld 'before a bot starts' $false
+  $needs = Act '{ kind: "click", x: 200, y: 420, button: "left", count: 1 }'
+  Check "no clicking before looking ($($needs.message))" ($needs.status -eq 'refused')
+  $r = Act '{ kind: "screenshot" }'
+  Check "sees the screen, $($r.width)x$($r.height)" ($r.status -eq 'done' -and $r.image -gt 5000)
+  $b = Bounds (Window 'Target'); $screen = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+  $x = [int](($b.Left + 200) * $r.width / $screen.Width); $y = [int](($b.Top + 130) * $r.height / $screen.Height)
+  $r = Act "{ kind: 'click', x: $x, y: $y, button: 'left', count: 1 }"
+  Check "clicks $($r.message)" ($r.status -eq 'done')
+  $r = Act '{ kind: "type", text: "Hello from a bot, \u00e9\u4f60!" }'
+  Check "types, and sees it change $($r.message)" ($r.status -eq 'done' -and $r.changed)
+  Shot 'control-typed'
+  WaitFor 'the text arrived whole' { [IO.File]::ReadAllText($typed) -eq "Hello from a bot, $([char]0xe9)$([char]0x4f60)!" } 5
+  foreach ($press in 'ctrl+a', 'delete') {
+    $r = Act "{ kind: 'key', text: '$press' }"
+    Check "presses $press $($r.message)" ($r.status -eq 'done')
+  }
+  WaitFor 'keys work' { [IO.File]::ReadAllText($typed) -eq '' } 5
+  $once = [guid]::NewGuid().ToString('N')
+  Act '{ kind: "key", text: "z" }' $once | Out-Null
+  $r = Act '{ kind: "key", text: "z" }' $once
+  Check "a repeated request does nothing ($($r.message))" ($r.status -eq 'refused' -and [IO.File]::ReadAllText($typed) -eq 'z')
+  Check 'its own input did not count as the user taking over' (BotControl $true)
+  Check "the banner names the bot ($(Banner))" ((Banner) -eq 'In control: example')
+  CheckScreenHeld 'while a bot works' $true
+  Start-Sleep 32
+  Check "and stops when it goes quiet ($(Banner))" ((Banner) -eq 'Bots can use this computer')
+  CheckScreenHeld 'when it goes quiet' $false
+  Shot 'control-idle'
+  [Native.Win]::mouse_event(1, 60, 60, 0, [UIntPtr]::Zero)
+  Start-Sleep 1
+  Check 'the mouse is the user''s own then' (BotControl $true)
+  Page 'return invoke("control_open")' | Out-Null
+  WaitFor 'opened again, the switch offers Stop' { Page 'return !document.getElementById("on").hidden' 'control' }
+  Shot 'control-reopened'
+  $b = Bounds (Window 'Let bots use this computer')
+  [Native.Win]::SetCursorPos($b.Right - 30, $b.Top + 15) | Out-Null
+  foreach ($flag in 2, 4) { [Native.Win]::mouse_event($flag, 0, 0, 0, [UIntPtr]::Zero) }
+  WaitFor 'its X closes it, and control stays on' { -not (PageOpen 'control') -and (BotControl $true) } 5
+  $long = 'desktop-research-assistant-west-coast-01'
+  Act '{ kind: "screenshot" }' -Bot $long | Out-Null
+  Check "a long name comes last ($(Banner))" ((Banner) -eq "In control: $long")
+  CheckScreenHeld 'when a bot is back' $true
+  Shot 'control-long-name'
+  [Native.Win]::mouse_event(1, 60, 60, 0, [UIntPtr]::Zero)
+  CheckStopped 'moving the mouse' 'took over'
+  CheckScreenHeld 'after a stop' $false
+  AllowBots
+  foreach ($i in 1, 2) { foreach ($up in 0, 2) { [Native.Win]::keybd_event(0x1B, 0, $up, [UIntPtr]::Zero) } }
+  CheckStopped 'Esc twice' 'stopped'
+  AllowBots
+  $b = Bounds ([Native.Win]::FindWindowW([NullString]::Value, 'A bot can use this computer'))
+  [Native.Win]::SetCursorPos($b.Right - 40, [int](($b.Top + $b.Bottom) / 2)) | Out-Null
+  foreach ($flag in 2, 4) { [Native.Win]::mouse_event($flag, 0, 0, 0, [UIntPtr]::Zero) }
+  CheckStopped 'Stop on the banner' 'stopped'
+  AllowBots
+  # Stopped halfway through typing, the rest never arrives.
+  Act '{ kind: "screenshot" }' | Out-Null
+  Act "{ kind: 'click', x: $x, y: $y, button: 'left', count: 1 }" | Out-Null
+  Page "window.late = invoke('control_act', { request: '$([guid]::NewGuid().ToString('N'))', bot: 'example', action: { kind: 'type', text: 'a'.repeat(2000) } }); return 1" | Out-Null
+  Start-Sleep -Milliseconds 300
+  foreach ($up in 0, 2) { [Native.Win]::keybd_event(0x1B, 0, $up, [UIntPtr]::Zero) }
+  $r = Page 'return window.late.then((r) => ({ status: r.status, image: !!r.image }))'
+  $length = [IO.File]::ReadAllText($typed).Length
+  Check "Esc stops it while it types (after $length of 2000)" ($r.status -eq 'refused' -and -not $r.image -and $length -gt 1 -and $length -lt 2000)
+  $target | Stop-Process -Force
+
   Write-Host '--- check for updates'
   Check 'a failed check is an error only when asked for' ($null -ne (Page 'return invoke("check_update", { manual: true }).then(() => null, String)'))
   Copy-Item "$Dir\v2\setup.exe" "$Dir\new.exe"
@@ -200,6 +336,11 @@ try {
   WaitFor 'old version reopened and says so' { $s = Page 'return invoke("update_status")'; $s.version -eq '99.0.1' -and $s.failed -eq '99.0.2' }
   Titled "$Name Setup" | Stop-Process -Force
 
+  Write-Host '--- moved and resized, for the update to keep'
+  $was = Bounds (Window $Name)
+  [Native.Win]::MoveWindow((Window $Name), 120, 60, 500, 560, $true) | Out-Null
+  WaitFor 'new size and place saved' { (SavedPlace) -eq '120,60 500x560' } 20
+
   Write-Host '--- update from inside the app'
   Remove-Item $Desktop -ErrorAction SilentlyContinue
   Page 'invoke("install_update"); return 1' | Out-Null
@@ -208,6 +349,20 @@ try {
   Check 'same BawtHub' ((Page 'return invoke("get_servers")') -contains 'https://localhost:8443')
   Check 'no leftover failure' ($null -eq (Page 'return invoke("update_status")').failed)
   Check 'a removed desktop shortcut stays removed' (-not (Test-Path $Desktop))
+
+  WaitFor 'same size and place after the update' { (Place) -eq '120,60 500x560' } 20
+
+  Write-Host '--- left on a screen that is gone'
+  Stop-Process -Name bawthub-avatar-overlay -Force
+  WaitFor 'app stopped' { -not (Running) }
+  Set-Content "$Config\window.json" '{"x":9000,"y":60,"width":500,"height":560}' -NoNewline
+  Start-Process $App
+  WaitFor 'opens the avatar again' { (PageVersion) -eq '99.0.2' }
+  $area = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
+  WaitFor 'brought back onto this screen' { (Place) -eq "$($area.Right - 500),60 500x560" } 20
+  Check 'the old place still counts until it is moved' ((SavedPlace) -eq '9000,60 500x560')
+  [Native.Win]::MoveWindow((Window $Name), $was.Left, $was.Top, $was.Right - $was.Left, $was.Bottom - $was.Top, $true) | Out-Null
+  Start-Sleep 2
 
   Write-Host '--- uninstall by hand, removing settings, while open'
   $forget = 'Also remove my saved settings and sign-in'

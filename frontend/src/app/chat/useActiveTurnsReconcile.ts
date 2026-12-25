@@ -2,6 +2,7 @@ import { useEffect } from "react";
 
 import { useChatStore } from "./useChatStore";
 import { forEachDisplayedThread, getCurrentDisplayedThread } from "./threads/currentDisplayedThread";
+import { threadShowsSession } from "./threads/privateSessions";
 import { handleTurnStart } from "./commitServerOriginatedTurn";
 import { recoverMissedTurnCompletions } from "./turns/recoverMissedTurnCompletions";
 import { fetchRunningTurns, type RunningTurnRow } from "./turnLogs";
@@ -174,7 +175,7 @@ export async function hydrateActiveTurnsForDisplayedThreads(resyncRead?: Running
       const trigger = typeof t.trigger_message_id === "string" ? t.trigger_message_id : "";
       const turnId = t.id;
       if (!trigger) continue;
-      if (sessionId && t.session_id && t.session_id !== sessionId) continue;
+      if (!threadShowsSession(sessionId, t.session_id)) continue;
       if (!userMsgIds.has(trigger)) {
         // TASK-3496: a turn_start missed across a reconnect leaves a delivery
         // whose trigger never reached this window. In the continuous view the
@@ -199,7 +200,10 @@ export async function hydrateActiveTurnsForDisplayedThreads(resyncRead?: Running
         session_id: t.session_id ?? null,
         lane: t.lane ?? null,
         role: "user",
-        content: t.user_prompt ?? "",
+        // An empty stored prompt says nothing about the message: leave it out so
+        // the bubble keeps the text it already shows.
+        content: t.user_prompt || undefined,
+        author: t.trigger_author,
         ts: Number.isFinite(startedTs) ? startedTs : Date.now() / 1000,
       };
       handleTurnStart(synthetic);

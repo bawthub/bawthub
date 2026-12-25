@@ -1,6 +1,7 @@
 """TASK-2957: voice calls keep only the caller's own voice."""
 
 import asyncio
+import threading
 
 import numpy as np
 import pytest
@@ -60,6 +61,19 @@ def test_no_profile_passes_everything() -> None:
         vf, _ = await make()
         feed(vf, 0, 3, -1)
         assert await vf.accept_word(1.5)
+
+    asyncio.run(run())
+
+
+def test_word_before_a_silence_is_judged_by_the_sound_that_ended() -> None:
+    async def run() -> None:
+        vf, _ = await make(enrolled())
+        feed(vf, 0, 3, 1)
+        assert await vf.accept_word(1.5)
+        end = feed(vf, 3, 0.4, 1)
+        feed(vf, end, 1.5, -1)  # stands in for the silence after the word
+        assert not await vf.accept_word(end + 0.5)
+        assert await vf.accept_word(end + 0.5, sound_end=end)
 
     asyncio.run(run())
 
@@ -147,8 +161,29 @@ def test_missing_model_fails_open(monkeypatch: pytest.MonkeyPatch) -> None:
         vf = VoiceFilter(store=MemoryStore(enrolled()))
         vf.set_user("user-a")
         feed(vf, 0, 3, -1)
+        await vf.wait_loaded()
         assert not vf.loading and not vf.active
         assert await vf.accept_word(1.5)
+
+    asyncio.run(run())
+
+
+def test_the_model_loads_off_the_call_loop(monkeypatch: pytest.MonkeyPatch) -> None:
+    loaded_on: list[threading.Thread] = []
+
+    def load() -> vf_module.Embedder:
+        loaded_on.append(threading.current_thread())
+        return fake_embedder
+
+    monkeypatch.setattr(vf_module, "default_embedder", load)
+
+    async def run() -> None:
+        vf = VoiceFilter(store=MemoryStore(enrolled()))
+        vf.set_user("user-a")
+        assert await vf.accept_word(1.5), "words pass while it loads"
+        await vf.wait_loaded()
+        assert vf.active
+        assert loaded_on and loaded_on[0] is not threading.current_thread()
 
     asyncio.run(run())
 

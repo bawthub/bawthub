@@ -54,12 +54,12 @@ const route = (method: string, url: string) => {
 test("public routes are exactly the pre-pick set", () => {
   for (const [m, u] of [
     ["GET", "/api/chat/auth"], ["GET", "/api/chat/proxy/v1/profiles?entity_type=user"], ["GET", "/api/health"],
-    ["GET", "/api/health/deep"], ["POST", "/api/clog"], ["GET", "/api/v1/tts/providers"],
+    ["POST", "/api/clog"], ["GET", "/api/v1/tts/providers"],
   ]) assert.equal(isAlwaysPublic(route(m, u)), true, `${m} ${u}`);
   for (const [m, u] of [
     ["POST", "/api/chat/auth"], ["GET", "/api/chat/proxy/v1/profiles"], ["GET", "/api/chat/proxy/v1/profiles?entity_type=bot"],
     ["GET", "/api/chat/proxy/v1/profiles?entity_type=user&entity_type=bot"], ["GET", "/api/chat/proxy/v1/profiles?entity_type=user&user=x"],
-    ["GET", "/api/healthz"], ["GET", "/api/clog"], ["GET", "/api/chat/bots"],
+    ["GET", "/api/healthz"], ["GET", "/api/health/deep"], ["GET", "/api/clog"], ["GET", "/api/chat/bots"],
   ]) assert.equal(isAlwaysPublic(route(m, u)), false, `${m} ${u}`);
 });
 
@@ -132,12 +132,19 @@ test("an authenticated actor always wins over any selection and needs no directo
   assert.deepEqual(calls.has, []);
 });
 
-test("prod `anonymous` policy leaves unauthenticated internal callers unchanged", async () => {
+test("prod `anonymous` policy: no selection counts; only probes and the service token pass without a user", async () => {
   const { directory, calls } = fakeDirectory(["alice"]);
   const app = appWith(directory, { NODE_ENV: "production" });
   const response = await app.request("/api/tasks/tasks", { headers: { "x-bawthub-subject": "alice" } });
-  assert.equal(response.status, 200);
-  assert.deepEqual(await response.json(), { user: null });
+  assert.equal(response.status, 401);
+  assert.equal(((await response.json()) as { code: string }).code, "user_required");
+  assert.deepEqual(await (await app.request("/api/health")).json(), { user: null });
+  assert.equal((await app.request("/api/chat/proxy/v1/profiles?entity_type=user")).status, 401, "no user list");
+  const token = "t".repeat(48);
+  const service = new Hono<AppEnv>();
+  service.use("*", createServiceAuth({ sessions: false, env: { BAWTHUB_SERVICE_TOKEN: token } }));
+  service.route("/", app);
+  assert.equal((await service.request("/api/tasks/tasks", { headers: { authorization: `Bearer ${token}` } })).status, 200);
   assert.deepEqual(calls.has, []);
 });
 
@@ -151,30 +158,35 @@ test("successful profile writes drop the directory cache", async () => {
   assert.equal(calls.invalidations, 2);
 });
 
-test("forwarded email: trusted → that profile wins over the hint; untrusted → ignored", async (t) => {
+test("forwarded email: with the proxy's secret → that profile wins over the hint; without it or untrusted → ignored", async (t) => {
   t.mock.method(globalThis, "fetch", async (input: string | URL) => {
     const url = new URL(String(input));
     if (url.pathname === "/health") return Response.json({ ok: true });
     if (url.pathname === "/v1/profiles/lookup") return Response.json({ found: true, entity_id: "alice" });
     throw new Error(`unexpected fetch ${url}`);
   });
-  const previous = process.env.BAWTHUB_IDENTITY_HEADERS;
+  const previous = { ...process.env };
+  process.env.BAWTHUB_IDENTITY_PROXY_SECRET = "p".repeat(40);
   const { directory } = fakeDirectory(["alice", "bob"]);
   const app = new Hono<AppEnv>();
   app.use("*", authMiddleware);
   app.use("/api/*", createUserGuard(directory, {}, null, LAN));
   app.all("/api/*", (c) => c.json({ user: requestUser(c), verified: verifiedUser(c)?.id ?? null }));
-  const headers = { "x-forwarded-email": "alice@example.test", "x-bawthub-subject": "bob" };
+  const forged = { "x-forwarded-email": "alice@example.test", "x-bawthub-subject": "bob" };
+  const headers = { ...forged, "x-bawthub-proxy-secret": "p".repeat(40) };
   try {
     process.env.BAWTHUB_IDENTITY_HEADERS = "trusted";
     assert.deepEqual(await (await app.request("/api/chat/sessions", { headers })).json(), { user: "alice", verified: "alice" });
+    for (const secret of [undefined, "wrong", "p".repeat(39)]) {
+      const sent = secret ? { ...forged, "x-bawthub-proxy-secret": secret } : forged;
+      assert.deepEqual(await (await app.request("/api/chat/sessions", { headers: sent })).json(), { user: "bob", verified: null });
+    }
     process.env.BAWTHUB_IDENTITY_HEADERS = "untrusted";
     assert.deepEqual(await (await app.request("/api/chat/sessions", { headers })).json(), { user: "bob", verified: null });
     const spoofOnly = await app.request("/api/chat/sessions", { headers: { "x-forwarded-email": "alice@example.test" } });
     assert.equal(spoofOnly.status, 401);
   } finally {
-    if (previous === undefined) delete process.env.BAWTHUB_IDENTITY_HEADERS;
-    else process.env.BAWTHUB_IDENTITY_HEADERS = previous;
+    process.env = previous;
   }
 });
 
@@ -222,7 +234,7 @@ test("selected-subject admits a verified service caller with no user, and only a
   assert.deepEqual(await ok.json(), { user: null }, "a service caller is never a person");
   assert.equal((await app.request(protectedPath, { headers: cron })).status, 401, "attribution without the token earns nothing");
   assert.equal((await app.request(protectedPath, { headers: { ...cron, authorization: "Bearer wrong" } })).status, 401);
-  assert.equal((await app.request(protectedPath, { headers: { authorization: `Bearer ${TOKEN}` } })).status, 401, "a bare bearer names no caller");
+  assert.equal((await app.request(protectedPath, { headers: { authorization: `Bearer ${TOKEN}` } })).status, 200, "the token alone is the service");
 });
 
 test("enroll keeps sessions-off identity and authority; only the status changes (TASK-2426)", async () => {

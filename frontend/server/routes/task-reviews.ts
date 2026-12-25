@@ -4,24 +4,32 @@ import { resolveActor } from "../lib/agentActivity";
 import { verifiedServiceCaller } from "../lib/identity/serviceCaller";
 import { createServiceAuth } from "../middleware/serviceAuth";
 import { verifiedUser } from "../lib/identity/requestUser";
+import { mayUse } from "../middleware/routeGuard";
 import {
   appendRecheck, resolveFinding, ReviewRuleError, type ResolutionInput,
 } from "../lib/taskReviewRecheck";
 import {
-  appendTaskReview, decodeReviewCursor, getReviewTask, getTaskReviewSchemaStatus, isTaskReviewSchemaReady,
+  appendTaskReview, decodeReviewCursor, getReviewTask,
   listTaskReviews, PROVENANCE_STRING_FIELDS, ReviewConflictError, type ReviewFindingInput, type ReviewInput,
-  type ReviewProvenance, type TaskReviewSchemaStatus,
+  type ReviewProvenance,
 } from "../lib/taskReviewStore";
+import { publishTaskChanged } from "../lib/taskWrites/publish";
+import { readTaskChange } from "../lib/taskWrites/taskChange";
 import { TASK_REVIEW_DOCS } from "../lib/taskReviewDocs";
 import { parseFixedRevision } from "@/lib/taskReviewRevision";
 import type { DeferralInput } from "@/lib/taskReviewDeferral";
 
 interface ReviewDependencies {
-  ready: typeof isTaskReviewSchemaReady;
-  status?: typeof getTaskReviewSchemaStatus;
   getTask: typeof getReviewTask;
   list: typeof listTaskReviews;
   append: typeof appendTaskReview;
+  announce: typeof announceReview;
+}
+
+/** Tell open cards their reviews changed. After the commit; never rejects. */
+async function announceReview(taskId: string): Promise<void> {
+  const ids = new Set([taskId]);
+  await publishTaskChanged(ids, await readTaskChange(ids));
 }
 
 const STAGES = new Set(["DESIGN", "IMPLEMENTATION"]);
@@ -145,8 +153,7 @@ function parseInput(value: unknown, extraFields: ReadonlySet<string> = new Set()
 }
 
 export function createTaskReviewRoutes(deps: ReviewDependencies = {
-  ready: isTaskReviewSchemaReady, status: getTaskReviewSchemaStatus,
-  getTask: getReviewTask, list: listTaskReviews, append: appendTaskReview,
+  getTask: getReviewTask, list: listTaskReviews, append: appendTaskReview, announce: announceReview,
 }) {
   const routes = new Hono<AppEnv>();
 
@@ -164,21 +171,13 @@ export function createTaskReviewRoutes(deps: ReviewDependencies = {
   });
   routes.get("/api/tasks/reviews/docs", (c) => c.text(TASK_REVIEW_DOCS));
 
-  routes.get("/api/tasks/reviews/availability", async (c) => {
-    const { ready, missing, error }: TaskReviewSchemaStatus = deps.status
-      ? await deps.status() : { ready: await deps.ready(), missing: [] };
+  routes.get("/api/tasks/reviews/availability", (c) => {
     // Browsers cannot choose their own reviewer identity. Internal bot tools
     // provide their established actor header on POST, not on this browser probe.
-    return c.json({
-      ready, canWrite: ready && !!verifiedUser(c),
-      // TASK-1499: name what an unready schema lacks, so callers fail closed with a reason.
-      ...(!ready && missing.length > 0 && { missing }),
-      ...(!ready && error && { error }),
-    });
+    return c.json({ canWrite: !!verifiedUser(c) && mayUse(c, "POST", "/api/tasks/tasks/id/reviews") });
   });
 
   routes.get("/api/tasks/tasks/:id/reviews", async (c) => {
-    if (!(await deps.ready())) return c.json({ error: "Review history is not installed yet" }, 503);
     const id = c.req.param("id");
     if (!id || id.length > 128) return c.json({ error: "Invalid task reference" }, 400);
     const limitParam = c.req.query("limit");
@@ -216,7 +215,6 @@ export function createTaskReviewRoutes(deps: ReviewDependencies = {
       ? { actorType: "user" as const, actorId: verified.id }
       : fallback.actorType === "user" ? { actorType: "user" as const, actorId: null } : fallback;
     if (!actor.actorId) return c.json({ error: "Authenticated reviewer required" }, 401);
-    if (!(await deps.ready())) return c.json({ error: "Review history is not installed yet" }, 503);
     const raw: unknown = await c.req.json().catch(() => null);
     // TASK-1615 slice 2: rounds, rechecks and the signed-review marker are
     // written only through the bearer-protected internal routes.
@@ -239,6 +237,7 @@ export function createTaskReviewRoutes(deps: ReviewDependencies = {
       const task = await deps.getTask(id);
       if (!task) return c.json({ error: "Task not found" }, 404);
       const { review, replayed } = await deps.append(task, { ...actor, actorId: actor.actorId }, input);
+      if (!replayed) void deps.announce(task.id);
       return c.json(review, replayed ? 200 : 201);
     } catch (error) {
       if (error instanceof ReviewConflictError) return c.json({ error: error.message }, 409);
@@ -323,11 +322,11 @@ export function parseDeferrals(value: unknown): DeferralInput[] | string {
 }
 
 interface InternalReviewDependencies {
-  ready: typeof isTaskReviewSchemaReady;
   getTask: typeof getReviewTask;
   append: typeof appendTaskReview;
   recheck: typeof appendRecheck;
   resolve: typeof resolveFinding;
+  announce: typeof announceReview;
 }
 
 type JsonBody = Record<string, unknown>;
@@ -352,11 +351,10 @@ function ruleError(c: Context, error: ReviewRuleError) {
 }
 
 export function createInternalTaskReviewRoutes(deps: InternalReviewDependencies = {
-  ready: isTaskReviewSchemaReady, getTask: getReviewTask, append: appendTaskReview,
-  recheck: appendRecheck, resolve: resolveFinding,
+  getTask: getReviewTask, append: appendTaskReview,
+  recheck: appendRecheck, resolve: resolveFinding, announce: announceReview,
 }) {
   const routes = new Hono();
-  const notReady = (c: Context) => c.json({ error: "Review history is not installed yet", code: "schema_not_ready" }, 503);
   const taskRefOk = (ref: string | undefined) => !!ref && ref.length <= 128;
 
   // Every signed review, r1 or plain: stored with the INTERNAL_SIGNED marker.
@@ -375,11 +373,11 @@ export function createInternalTaskReviewRoutes(deps: InternalReviewDependencies 
     if (input.provenance?.provenance !== "signed_turn") {
       return c.json({ error: "The internal route records signed reviews only", code: "signed_turn_required" }, 403);
     }
-    if (!(await deps.ready())) return notReady(c);
     try {
       const task = await deps.getTask(ref);
       if (!task) return c.json({ error: "Task not found", code: "task_not_found" }, 404);
       const { review, replayed } = await deps.append(task, actor, input, { signedVia: "INTERNAL_SIGNED" });
+      if (!replayed) void deps.announce(task.id);
       return c.json(review, replayed ? 200 : 201);
     } catch (error) {
       if (error instanceof ReviewConflictError) return c.json({ error: error.message, code: "idempotency_conflict" }, 409);
@@ -403,13 +401,13 @@ export function createInternalTaskReviewRoutes(deps: InternalReviewDependencies 
     if (typeof resolutions === "string") return c.json({ error: resolutions, code: "invalid_resolution" }, 400);
     const deferrals = parseDeferrals(body.deferrals ?? []);
     if (typeof deferrals === "string") return c.json({ error: deferrals, code: "invalid_deferral" }, 400);
-    if (!(await deps.ready())) return notReady(c);
     try {
       const task = await deps.getTask(ref);
       if (!task) return c.json({ error: "Task not found", code: "task_not_found" }, 404);
       const result = await deps.recheck(task, actor, reviewId, {
         ...input, idempotencyKey: input.idempotencyKey, resolutions, ...(deferrals.length && { deferrals }),
       });
+      if (!result.replayed) void deps.announce(task.id);
       return c.json({ ...result.review, resolved: result.resolved, deferred: result.deferred ?? [] }, result.replayed ? 200 : 201);
     } catch (error) {
       if (error instanceof ReviewRuleError) return ruleError(c, error);
@@ -434,11 +432,11 @@ export function createInternalTaskReviewRoutes(deps: InternalReviewDependencies 
     if (typeof fields === "string") return c.json({ error: fields, code: "invalid_resolution" }, 400);
     const provenance = parseProvenance(body);
     if (!provenance) return c.json({ error: "Invalid provenance", code: "invalid_resolution" }, 400);
-    if (!(await deps.ready())) return notReady(c);
     try {
       const task = await deps.getTask(ref);
       if (!task) return c.json({ error: "Task not found", code: "task_not_found" }, 404);
       const { finding, replayed } = await deps.resolve(task, actor, reviewId, findingId, { ...fields, provenance });
+      if (!replayed) void deps.announce(task.id);
       return c.json(finding, replayed ? 200 : 201);
     } catch (error) {
       if (error instanceof ReviewRuleError) return ruleError(c, error);

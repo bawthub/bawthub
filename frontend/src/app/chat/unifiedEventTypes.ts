@@ -203,6 +203,8 @@ export interface TurnStartEvent {
   /** Executing bot envelope for the live assistant projection. */
   assistant_author?: unknown;
   attachments?: unknown[] | null;
+  /** A scheduled run's origin, the same envelope as a history row's. */
+  scheduler?: unknown;
   ts: number;
 }
 

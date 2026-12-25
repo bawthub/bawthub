@@ -9,6 +9,8 @@
  */
 
 import { useEffect, useLayoutEffect, useState } from "react";
+import { readDevicePreference, writeDevicePreference } from "@/app/devicePreference";
+import { DEVICE_PREF_KEYS } from "@/lib/prefKeys";
 
 function readParams(): URLSearchParams | null {
   try {
@@ -24,17 +26,7 @@ export const DESKTOP_AVATAR: boolean =
   params?.get("desktop") === "1" && typeof window !== "undefined" && window.location.pathname === "/avatar";
 
 /** Bot the desktop window follows, or null to follow the app's selected bot. */
-const BOT_KEY = "bawthub.desktopAvatar.bot";
-
-function rememberedBot(): string | null {
-  try {
-    return window.localStorage.getItem(BOT_KEY);
-  } catch {
-    return null;
-  }
-}
-
-let desktopBot: string | null = DESKTOP_AVATAR ? params?.get("bot") || rememberedBot() : null;
+let desktopBot: string | null = DESKTOP_AVATAR ? params?.get("bot") || readDevicePreference(DEVICE_PREF_KEYS.desktopAvatarBot) : null;
 const botListeners = new Set<() => void>();
 
 /** Bot shown in the desktop window (null outside it). */
@@ -54,11 +46,7 @@ export function subscribeDesktopAvatarBot(listener: () => void): () => void {
  */
 export function desktopChooseBot(slug: string): void {
   if (!DESKTOP_AVATAR || !slug || slug === desktopBot) return;
-  try {
-    window.localStorage.setItem(BOT_KEY, slug);
-  } catch {
-    // Not remembered; this window still switches.
-  }
+  writeDevicePreference(DEVICE_PREF_KEYS.desktopAvatarBot, slug);
   desktopBot = slug;
   botListeners.forEach((l) => l());
 }
@@ -155,6 +143,9 @@ export function useDesktopFrame(on = true): void {
   useLayoutEffect(() => {
     if (!on || !DESKTOP_AVATAR) return;
     void desktopInvoke()?.("needs_frame")?.catch(() => {});
+    // An avatar shown before this page left its outline behind; without it the
+    // whole window takes clicks.
+    void desktopInvoke()?.("set_mask", { cols: 0, rows: 0, bits: [] })?.catch(() => {});
     solidPages += 1;
     document.documentElement.toggleAttribute("data-desktop-solid", true);
     return () => {
@@ -217,6 +208,7 @@ export function startDesktopShellReporter(canvas: HTMLCanvasElement): () => void
   const tick = (t: number) => {
     raf = requestAnimationFrame(tick);
     if (held) { heldFrames++; return; }
+    if (solidPages > 0) { sent = ""; return; }
     if (!ctx || t - last < MASK_EVERY_MS) return;
     last = t;
     ctx.clearRect(0, 0, MASK_COLS, MASK_ROWS);

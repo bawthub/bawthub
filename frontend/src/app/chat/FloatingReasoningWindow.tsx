@@ -8,6 +8,7 @@ import { CloudTurnActions } from "./status/CloudTurnStatus";
 import type { LiveUpstreamStatus } from "./status/liveUpstreamStatus";
 import type { TurnActivity } from "./reasoning/turnActivity";
 import type { ResizeDirection, WindowGeometry } from "./reasoning/floatingReasoningDrag";
+import { ACCOUNT_PREF_KEYS } from "@/lib/prefKeys";
 
 const RESIZE_HANDLES: Array<{ direction: ResizeDirection; className: string }> = [
   { direction: "n", className: "-top-1 left-4 right-4 h-2 cursor-ns-resize" },
@@ -83,7 +84,7 @@ export default function FloatingReasoningWindow({
   onResizeUp,
   onResizeHandleKeyDown,
 }: FloatingReasoningWindowProps) {
-  const [open, setOpen] = usePreference<boolean>("chat-reasoning-popout-expanded", true);
+  const [open, setOpen] = usePreference<boolean>(ACCOUNT_PREF_KEYS.reasoningPopoutExpanded, true);
   const style: TintedWindowStyle = {
     "--floating-reasoning-tint": palette.hex,
     "--floating-reasoning-accent": palette.textColor,

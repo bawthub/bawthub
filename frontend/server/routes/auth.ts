@@ -13,7 +13,7 @@ import { Hono, type Context } from "hono";
 import { listConnectedApps, revokeConnectedApp } from "../lib/auth/connectedApps";
 import { cleanTokenName, listPersonalTokens, mintPersonalToken, revokePersonalToken } from "../lib/auth/personalTokens";
 import type { PrismaClient } from "@prisma/client";
-import { resolveLlmUrl } from "../lib/llmUrl";
+import { llmFetch } from "../lib/llmFetch";
 import { userDirectory, userProfileExists } from "../lib/identity/userDirectory";
 import { AuthUnavailable, type AuthRuntime } from "../lib/auth/runtime";
 import { requestWithClientIp, withClientIp } from "../lib/auth/clientIp";
@@ -29,8 +29,8 @@ import {
   redeemEnrollLink,
 } from "../lib/auth/ownerEnroll";
 import type { MintedCookie } from "../lib/auth/browserCheck";
-import { identityHeadersTrusted } from "../lib/identity/headerTrust";
-import { lookupEntityByEmail, resolveProxyIdentity } from "../middleware/auth";
+import { identityHeadersTrusted, identityHeaderTrust } from "../lib/identity/headerTrust";
+import { IdentityLookupUnavailable, lookupEntityByEmail, resolveProxyIdentity } from "../middleware/auth";
 import { parseProxyEnrollVerifier, verifiedEnrollEmail } from "../lib/auth/proxyEnrollVerifier";
 import { filterSharedRpExclusions, passkeyScopeOf, recordPasskeySite, signInSecurityReport } from "../lib/auth/signInSecurity";
 import { createSettingsReader } from "../lib/auth/settings";
@@ -69,22 +69,20 @@ function unavailable() {
 /** llm-bawt's profile upsert (PATCH get-or-creates the profile). */
 export const llmBawtProfiles: OwnerProfiles = {
   async upsert(entityId, name, email) {
-    const res = await fetch(`${await resolveLlmUrl()}/v1/profiles/user/${encodeURIComponent(entityId)}`, {
+    const res = await llmFetch(null, `/v1/profiles/user/${encodeURIComponent(entityId)}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ display_name: name, email }),
-      cache: "no-store",
-      signal: AbortSignal.timeout(10_000),
+      timeoutMs: 10_000,
     });
     if (!res.ok) throw new Error(`profile upsert failed: HTTP ${res.status}`);
   },
   async recordOwner(entityId) {
-    const res = await fetch(`${await resolveLlmUrl()}/v1/settings`, {
+    const res = await llmFetch(null, `/v1/settings`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ scope_type: "global", key: INSTALL_OWNER_SETTING, value: entityId }),
-      cache: "no-store",
-      signal: AbortSignal.timeout(10_000),
+      timeoutMs: 10_000,
     });
     if (!res.ok) throw new Error(`recording the owner failed: HTTP ${res.status}`);
   },
@@ -124,7 +122,7 @@ export function createAuthRoutes(runtime: AuthRuntime, deps: () => BootstrapDeps
   const routes = new Hono();
   const sessions = runtime.deployment.sessions;
   const verifier = parseProxyEnrollVerifier();
-  if (verifier && identityHeadersTrusted()) {
+  if (verifier && identityHeaderTrust() === "trusted") {
     throw new Error("Proxy session verification requires legacy identity-header trust to be off");
   }
 
@@ -256,7 +254,9 @@ export function createAuthRoutes(runtime: AuthRuntime, deps: () => BootstrapDeps
         const email = await verifiedEnrollEmail(verifier, c.req.header("cookie"));
         entityId = email ? await lookupEntityByEmail(email) : null;
       } else {
-        entityId = (await resolveProxyIdentity(c)).entityId;
+        const identity = await resolveProxyIdentity(c);
+        if (identity.unavailable) return unavailable();
+        entityId = identity.entityId;
       }
       if (!entityId) throw new EnrollError("not_verified", "Sign in through the site's login first");
       const minted = await mintProxyOwnerSession(await runtime.getAuth(), deps().db, entityId);
@@ -269,7 +269,7 @@ export function createAuthRoutes(runtime: AuthRuntime, deps: () => BootstrapDeps
           : undefined;
         return c.json({ error: err.message, code: err.code, signInUrl }, 403, headers);
       }
-      if (err instanceof AuthUnavailable) return unavailable();
+      if (err instanceof AuthUnavailable || err instanceof IdentityLookupUnavailable) return unavailable();
       throw err;
     }
   });

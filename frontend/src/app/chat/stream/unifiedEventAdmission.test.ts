@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test, { beforeEach } from "node:test";
-import { ADMISSION_LIMITS, __resetUnifiedEventAdmissionForTests, admitUnifiedEvent } from "./unifiedEventAdmission";
+import { ADMISSION_LIMITS, __resetUnifiedEventAdmissionForTests, admitUnifiedEvent, isUnifiedEvent, reportFailedEvent, turnWasShed } from "./unifiedEventAdmission";
 
 const never = () => false;
 const base = { bot_id: "snark", turn_id: "turn-delivery-ec62", user_id: "operator" };
@@ -105,4 +105,22 @@ test("TASK-2029: a replayed backlog over the per-second budget is not shed", () 
     if (admitUnifiedEvent({ ...base, _type: "text_delta", text_offset: i * 2, delta: "ab", replayed: true }, never, 1_000)) admitted++;
   }
   assert.equal(admitted, ADMISSION_LIMITS.perTurnDeltas + 200);
+});
+
+test("the shared envelope is checked once at entry", () => {
+  const good = { ...base, _type: "text_delta", ts: 1 };
+  for (const event of [good, { _type: "bot_config" }, { ...good, turn_id: null, ts: null }, { ...good, ts: "2026-01-01T00:00:00Z" }]) {
+    assert.equal(isUnifiedEvent(event), true);
+  }
+  for (const event of [null, [], "text", {}, { ...good, _type: 7 }, { ...good, bot_id: 7 }, { ...good, turn_id: {} }, { ...good, ts: NaN }]) {
+    assert.equal(isUnifiedEvent(event), false);
+  }
+});
+
+test("a failed event is logged by type and turn, and its turn reloads at the end", (t) => {
+  const log = t.mock.method(console, "error", () => {});
+  assert.equal(turnWasShed(base.bot_id, "turn-failed"), false);
+  reportFailedEvent({ ...base, _type: "tool_event", turn_id: "turn-failed" }, new Error("boom"));
+  assert.equal(turnWasShed(base.bot_id, "turn-failed"), true);
+  assert.deepEqual(log.mock.calls[0].arguments[1], { type: "tool_event", turnId: "turn-failed" });
 });

@@ -15,7 +15,7 @@ from unittest.mock import AsyncMock
 import pytest
 import sphn
 
-from bawthub.tts import chat_tts_driver as driver
+from bawthub.tts import chat_turn
 from bawthub.tts.base_provider import TTSAudioChunk, TTSWordTiming
 
 
@@ -29,7 +29,7 @@ class Turn(Protocol):
     async def cancel(self) -> None: ...
 
 
-turn_synth = cast(Callable[..., Turn], vars(driver)["_TurnSynth"])
+turn_synth = cast(Callable[..., Turn], chat_turn.TurnSynth)
 
 
 class Session:
@@ -89,8 +89,8 @@ def make_turn(template: Template, drained: asyncio.Event) -> tuple[Turn, AsyncMo
 
 @pytest.fixture(autouse=True)
 def short_pause(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(driver, "SEGMENT_IDLE_S", 0.05)
-    monkeypatch.setattr(driver, "OPENING_HOLD_CHARS", 0)
+    monkeypatch.setattr(chat_turn, "SEGMENT_IDLE_S", 0.05)
+    monkeypatch.setattr(chat_turn, "OPENING_HOLD_CHARS", 0)
 
 
 @pytest.mark.asyncio
@@ -241,7 +241,7 @@ async def test_idle_eos_failure_still_finishes_cleanup() -> None:
 async def test_a_short_opening_before_a_pause_is_spoken(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(driver, "OPENING_HOLD_CHARS", 40)
+    monkeypatch.setattr(chat_turn, "OPENING_HOLD_CHARS", 40)
     template = Template()
     drained = asyncio.Event()
     turn, _socket = make_turn(template, drained)

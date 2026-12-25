@@ -12,24 +12,27 @@
  * phone mic: in the simulator iOS ends the web mic off screen (TASK-3966).
  */
 import { hasCapability, onShellEvent, shellCall, type ShellInfo, shellInfo } from "./nativeShell";
-
-export const PHONE_MIC_KEY = "bawthub.shell.phoneMic";
+import { readDevicePreference, writeDevicePreference } from "@/app/devicePreference";
+import { DEVICE_PREF_KEYS } from "@/lib/prefKeys";
 
 /** What was picked on this device, or this phone's default. */
 export function phoneMicOn(info: Pick<ShellInfo, "platform"> | null): boolean {
-  let picked: string | null = null;
-  try { picked = globalThis.localStorage?.getItem(PHONE_MIC_KEY) ?? null; } catch { /* private mode */ }
+  const picked = readDevicePreference(DEVICE_PREF_KEYS.phoneMic);
   return picked === null ? info?.platform === "ios" : picked === "on";
 }
 
 export function savePhoneMic(on: boolean): void {
-  try { globalThis.localStorage?.setItem(PHONE_MIC_KEY, on ? "on" : "off"); } catch { /* private mode */ }
+  writeDevicePreference(DEVICE_PREF_KEYS.phoneMic, on ? "on" : "off");
 }
 
-/** Whether the call starting now is hands-free: the phone mic is on and this app build supports it. */
+/**
+ * Whether the call starting now is hands-free: the phone mic is on and this app build supports it.
+ * An iPhone app that makes it a phone call (`systemCall`) always reads the mic itself, a car's or
+ * headset's too: iOS gives the page a silent mic, and silences the page, during one (TASK-4083).
+ */
 export async function handsFreeForThisCall(): Promise<boolean> {
   const info = await shellInfo();
-  return hasCapability(info, "handsFree") && phoneMicOn(info);
+  return hasCapability(info, "handsFree") && (hasCapability(info, "systemCall") || phoneMicOn(info));
 }
 
 /** After the bot's audio stops, the mic stays gated this long (speaker and A2DP delay). */
@@ -44,42 +47,78 @@ export function micGated(botSpeaking: boolean, lastBotAudioAt: number, now: numb
  * TASK-3668: talking over the bot. The gate used to drop every mic frame while
  * the bot was heard, so speech during a reply never reached the call and an
  * utterance spanning the reply's end arrived cut off. Now the gate opens when
- * the mic is well above the bot's own echo: the echo is learned as the lowest
- * mic/bot level ratio seen while the bot plays (fast down, slow up), and the
- * caller must be [BARGE_IN_MARGIN]x above it and above [BARGE_IN_MIN_LEVEL] for
+ * the mic is well above the bot's own echo: the echo is learned as a mic/bot
+ * level ratio while the bot plays (fast down, slow up), and the caller must be
+ * [BARGE_IN_MARGIN]x above it and above [BARGE_IN_MIN_LEVEL] for
  * [BARGE_IN_SUSTAIN_MS]. Then the held pre-roll and live audio go to the server,
  * whose voice filter and level gate still drop the bot's own words, and a real
  * word interrupts the reply. The gate stays open [BARGE_IN_HOLD_MS] past the
  * last loud frame so the rest of the sentence isn't clipped.
+ *
+ * TASK-3966: the mic hears a word up to [ECHO_DELAY_MS] after it is played, so
+ * levels are never compared at one instant: at a reply's first word that read as
+ * "no echo at all", and the gate then took every word for the caller.
  */
 export const BARGE_IN_MARGIN = 4;
 export const BARGE_IN_MIN_LEVEL = 0.02;
 export const BARGE_IN_SUSTAIN_MS = 200;
 export const BARGE_IN_HOLD_MS = 1500;
 export const BARGE_IN_PREROLL_MS = 600;
-/** Bot level envelope decay per ms, so the echo of a word still counts after the word (A2DP delay). */
-const OUT_ENVELOPE_DECAY_PER_MS = 0.997;
+/** The longest an echo takes to come back through the mic (speaker, native mic frames, A2DP). */
+export const ECHO_DELAY_MS = 400;
+/** Levels kept: a stretch of the bot's speech plus the time its echo takes. */
+const LEVELS_MS = ECHO_DELAY_MS + 200;
 const ECHO_RATIO_RISE = 0.02;
+/** While the mic is loud: slow enough not to learn the caller, but a volume turned up mid-reply is still learned. */
+const ECHO_RATIO_RISE_LOUD = 0.002;
+/** Below this the bot is between words, which says nothing about its echo. */
+const BOT_AUDIBLE = 0.02;
 
 export interface BargeInState {
   echoRatio: number | null;
-  outEnvelope: number;
-  lastAt: number;
+  /** The last [LEVELS_MS], oldest first. */
+  levels: { at: number; mic: number; out: number }[];
   loudSince: number | null;
   openUntil: number;
 }
 
 export function newBargeInState(): BargeInState {
-  return { echoRatio: null, outEnvelope: 0, lastAt: 0, loudSince: null, openUntil: 0 };
+  return { echoRatio: null, levels: [], loudSince: null, openUntil: 0 };
+}
+
+/**
+ * The echo's mic/bot ratio, from the start of the kept levels: its echo has
+ * arrived by now, so the loudest mic level since is at least that echo. Null
+ * when that stretch is missing, or quieter than what followed.
+ */
+function echoRatioNow(levels: BargeInState["levels"], now: number): number | null {
+  if (!levels.length || now - levels[0].at < ECHO_DELAY_MS) return null;
+  let early = 0, out = 0, mic = 0;
+  for (const l of levels) {
+    if (now - l.at >= ECHO_DELAY_MS) early = Math.max(early, l.out);
+    out = Math.max(out, l.out);
+    mic = Math.max(mic, l.mic);
+  }
+  return early >= BOT_AUDIBLE && early >= out / 2 ? mic / early : null;
+}
+
+/**
+ * The held pages to send when the gate opens: all of them when the caller talks
+ * over the bot. When it opens because the reply ended, the earlier ones still
+ * hold the echo of its last word.
+ */
+export function heldToSend<T extends { at: number }>(held: T[], gate: "open" | "barge", lastBotAudioAt: number): T[] {
+  return gate === "barge" ? held : held.filter((p) => p.at - lastBotAudioAt >= ECHO_DELAY_MS);
 }
 
 /** One mic frame while the half-duplex gate is closed. Returns true when the caller is talking over the bot. */
 export function bargeInStep(s: BargeInState, micLevel: number, outLevel: number, now: number): boolean {
-  const dt = s.lastAt ? Math.max(0, now - s.lastAt) : 0;
-  s.lastAt = now;
-  s.outEnvelope = Math.max(outLevel, s.outEnvelope * Math.pow(OUT_ENVELOPE_DECAY_PER_MS, dt));
-  const env = s.outEnvelope;
-  const echoFloor = s.echoRatio === null ? Infinity : s.echoRatio * env * BARGE_IN_MARGIN;
+  s.levels.push({ at: now, mic: micLevel, out: outLevel });
+  while (now - s.levels[0].at > LEVELS_MS) s.levels.shift();
+  // The bot starts again after a silence: the volume may have changed since, so its echo is learned afresh.
+  if (outLevel >= BOT_AUDIBLE && s.levels.slice(0, -1).every((l) => l.out < BOT_AUDIBLE)) s.echoRatio = null;
+  const loudestOut = s.levels.reduce((peak, l) => Math.max(peak, l.out), 0);
+  const echoFloor = s.echoRatio === null ? Infinity : s.echoRatio * loudestOut * BARGE_IN_MARGIN;
   const loud = micLevel >= BARGE_IN_MIN_LEVEL && micLevel > echoFloor;
   if (loud) {
     s.loudSince ??= now;
@@ -87,12 +126,11 @@ export function bargeInStep(s: BargeInState, micLevel: number, outLevel: number,
   } else {
     s.loudSince = null;
   }
-  // Learn the echo only while the gate is shut and the bot is clearly audible.
-  if (now >= s.openUntil && env > 0.003 && !loud) {
-    const ratio = micLevel / env;
+  const ratio = echoRatioNow(s.levels, now);
+  if (ratio !== null) {
     s.echoRatio = s.echoRatio === null || ratio < s.echoRatio
       ? ratio
-      : s.echoRatio + (ratio - s.echoRatio) * ECHO_RATIO_RISE;
+      : s.echoRatio + (ratio - s.echoRatio) * (loud || now < s.openUntil ? ECHO_RATIO_RISE_LOUD : ECHO_RATIO_RISE);
   }
   return now < s.openUntil;
 }

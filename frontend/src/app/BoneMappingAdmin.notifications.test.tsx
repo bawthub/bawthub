@@ -33,13 +33,14 @@ const settle = () => act(async () => { await new Promise(resolve => setTimeout(r
 test("bone mapping save success/failure use shared notifications; model load errors stay inline", async t => {
   useNotificationStore.setState({ notifications: [], history: [] });
   let failSave = true;
+  let failRead = false;
   let failureStatus = 409;
   t.mock.method(console, "error", () => {});
   const requests = t.mock.method(globalThis, "fetch", async (_url: unknown, init?: RequestInit) => {
     if (init?.method === "PUT") return new Response(JSON.stringify(failSave
       ? { error: "Fixture save refused" }
       : { id: "fixture", mapping: {} }), { status: failSave ? failureStatus : 200 });
-    return new Response("null");
+    return failRead ? new Response("{}", { status: 500 }) : new Response("null");
   });
   const { default: BoneMappingAdmin } = await import("./BoneMappingAdmin");
   const { createRoot } = await import("react-dom/client");
@@ -74,6 +75,14 @@ test("bone mapping save success/failure use shared notifications; model load err
     await choose("/fixture.glb");
     assert.match(host.textContent!, /Fixture model load failed/);
     assert.equal(useNotificationStore.getState().notifications.length, 2, "load failure never emits a toast");
+    // An unreadable saved mapping must not look like "none saved": the next save would replace it.
+    failLoad = false; failRead = true;
+    await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Retry loading the avatar"]')!.click()); await settle();
+    assert.match(host.textContent!, /Couldn't load this avatar's saved bone mapping/);
+    assert.ok(!button("Save") || button("Save").disabled, "nothing can be saved over it");
+    failRead = false;
+    await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Retry loading the avatar"]')!.click()); await settle();
+    assert.doesNotMatch(host.textContent!, /Couldn't load/);
   } finally {
     await act(async () => root.unmount()); host.remove();
     useNotificationStore.setState({ notifications: [], history: [] }); failLoad = false;

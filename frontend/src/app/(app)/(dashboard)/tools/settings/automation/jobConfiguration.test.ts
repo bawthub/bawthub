@@ -176,7 +176,7 @@ test("bare parameter-model error locations still map to inline parameter fields"
 
 test("save uses job ID, PATCH, and preserves server errors without live writes", async (t) => {
   t.mock.method(globalThis, "fetch", async (url: string | URL | Request, options?: RequestInit) => {
-    assert.equal(url, "/api/llm/jobs/job%2Fid");
+    assert.equal(url, "/api/chat/proxy/v1/jobs/job%2Fid");
     assert.equal(options?.method, "PATCH");
     assert.equal(options?.body, '{"parameters":{"idle_minutes_gt":25}}');
     return Response.json({ detail: "Cannot update this job" }, { status: 422 });

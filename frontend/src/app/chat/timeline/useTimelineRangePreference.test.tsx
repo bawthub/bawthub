@@ -3,6 +3,7 @@ import test, { before, mock } from "node:test";
 import React, { act } from "react";
 import { Window } from "happy-dom";
 import { create } from "zustand";
+import { timelineRangePrefKey } from "@/lib/prefKeys";
 
 const win = new Window({ url: "http://localhost/chat" });
 Object.defineProperties(globalThis, {
@@ -92,7 +93,7 @@ test("a local choice racing legacy import wins, persists only through the shared
   assert.deepEqual(seen.value!.range, { kind: "recent", days: 90 });
   await pastFlush();
   const write = take("PUT");
-  assert.deepEqual(JSON.parse(write.body!), { [ranges.timelineRangePreferenceKey("bot-a")]: { kind: "recent", days: 90 } });
+  assert.deepEqual(JSON.parse(write.body!), { [timelineRangePrefKey("bot-a")]: { kind: "recent", days: 90 } });
   write.resolve({ ok: true }); await settle();
   assert.equal(store.useChatUiStore.getState().byBot["bot-a"].timelineRange, undefined);
   act(() => root.unmount());
@@ -101,7 +102,7 @@ test("a local choice racing legacy import wins, persists only through the shared
 test("switching accounts cannot claim another lazy bot or expose the previous account's saved range", async () => {
   legacy("bot-b", 90);
   const { root, seen } = mount("bot-b");
-  take("GET").resolve({ [ranges.timelineRangePreferenceKey("bot-b")]: { kind: "recent", days: 30 } }); await settle();
+  take("GET").resolve({ [timelineRangePrefKey("bot-b")]: { kind: "recent", days: 30 } }); await settle();
   act(() => useAppStore.setState({ selectedUser: "different-hint" }));
   assert.deepEqual(seen.value!.range, { kind: "recent", days: 7 });
   assert.equal(seen.value!.ready, false);
@@ -144,7 +145,7 @@ test("a hanging bootstrap times out into read-only browsing", { timeout: 8000 },
 test("invalid saved ranges read as7d without rewriting or importing over them", async () => {
   legacy("bot-a", 30);
   const { root, seen } = mount();
-  take("GET").resolve({ [ranges.timelineRangePreferenceKey("bot-a")]: { kind: "recent", days: -1 } }); await settle();
+  take("GET").resolve({ [timelineRangePrefKey("bot-a")]: { kind: "recent", days: -1 } }); await settle();
   assert.deepEqual(seen.value!.range, { kind: "recent", days: 7 });
   assert.equal(requests.length, 0);
   act(() => root.unmount());

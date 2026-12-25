@@ -10,6 +10,10 @@ import { proxyRoutes } from "./proxy";
 // These cases exercise the forwarded-identity path, which is only believed
 // behind a trusted identity proxy (TASK-1337). Read per request.
 process.env.BAWTHUB_IDENTITY_HEADERS = "trusted";
+process.env.BAWTHUB_IDENTITY_PROXY_SECRET = "p".repeat(40);
+const PROXY = { "x-bawthub-proxy-secret": "p".repeat(40) };
+/** The proxy naming a user by id rather than email. */
+const ALICE_ID = { ...PROXY, "x-forwarded-email": "alice" };
 
 const app = new Hono<AppEnv>();
 app.use("*", authMiddleware);
@@ -53,7 +57,7 @@ function mockBackend(t: TestContext) {
   return calls;
 }
 
-const ALICE = { "x-forwarded-email": "alice@example.test", "x-forwarded-user": "raw-alias", "content-type": "application/json" };
+const ALICE = { ...PROXY, "x-forwarded-email": "alice@example.test", "content-type": "application/json" };
 
 for (const [method, suffix] of [
   ["GET", ""], ["GET", "/schedule"], ["GET", "/schedule/runs"],
@@ -113,7 +117,7 @@ test("without a validated selection a schedule request never forwards", async (t
 test("unresolved authenticated identity fails closed instead of using selected user", async (t) => {
   const calls = mockBackend(t);
   for (const subject of [undefined, "selected"]) {
-    const headers: Record<string, string> = { "x-forwarded-email": "missing@example.test" };
+    const headers: Record<string, string> = { ...PROXY, "x-forwarded-email": "missing@example.test" };
     if (subject) headers["x-bawthub-subject"] = subject;
     const response = await app.request("/api/chat/proxy/v1/prompt-schedules", { headers });
     assert.equal(response.status, 401, `subject=${subject}`);
@@ -121,11 +125,11 @@ test("unresolved authenticated identity fails closed instead of using selected u
   assert.equal(calls.length, 0);
 });
 
-test("raw user fallback and bodyless actions use canonical query without injecting fields", async (t) => {
+test("a user id from the proxy and bodyless actions use canonical query without injecting fields", async (t) => {
   const calls = mockBackend(t);
-  assert.equal((await app.request("/api/chat/proxy/v1/prompt-schedules/id/pause?user=victim", { method: "POST", headers: { "remote-user": "alice" }, body: "{}" })).status, 403);
+  assert.equal((await app.request("/api/chat/proxy/v1/prompt-schedules/id/pause?user=victim", { method: "POST", headers: ALICE_ID, body: "{}" })).status, 403);
   assert.equal(calls.length, 0);
-  await app.request("/api/chat/proxy/v1/prompt-schedules/id/pause", { method: "POST", headers: { "remote-user": "alice" }, body: "{}" });
+  await app.request("/api/chat/proxy/v1/prompt-schedules/id/pause", { method: "POST", headers: ALICE_ID, body: "{}" });
   assert.equal(calls[0].url.searchParams.get("user"), "alice");
   assert.equal(calls[0].options?.body, "{}");
 });
@@ -133,7 +137,7 @@ test("raw user fallback and bodyless actions use canonical query without injecti
 test("malformed authenticated schedule bodies never forward", async (t) => {
   const calls = mockBackend(t);
   for (const body of ["{", "null", "[]", '"user=victim"']) {
-    const response = await app.request("/api/chat/proxy/v1/prompt-schedules", { method: "POST", headers: { "remote-user": "alice" }, body });
+    const response = await app.request("/api/chat/proxy/v1/prompt-schedules", { method: "POST", headers: ALICE_ID, body });
     assert.equal(response.status, 400);
   }
   assert.equal(calls.length, 0);
@@ -142,10 +146,10 @@ test("malformed authenticated schedule bodies never forward", async (t) => {
 test("unrelated generic routes keep their body bytes and owner fields", async (t) => {
   const calls = mockBackend(t);
   const body = '{"user":"alice","owner_user_id":"kept"}';
-  assert.equal((await app.request("/api/chat/proxy/v1/history", { method: "POST", headers: { "remote-user": "alice" }, body })).status, 200);
+  assert.equal((await app.request("/api/chat/proxy/v1/history", { method: "POST", headers: ALICE_ID, body })).status, 200);
   assert.equal(calls[0].options?.body, body);
   // A route llm-bawt doesn't declare is unknown, not proxied unbound.
-  const unknown = await app.request("/api/chat/proxy/v1/prompt-schedules-other", { method: "POST", headers: { "remote-user": "alice" }, body });
+  const unknown = await app.request("/api/chat/proxy/v1/prompt-schedules-other", { method: "POST", headers: ALICE_ID, body });
   assert.equal(unknown.status, 404);
   assert.equal(calls.length, 1);
 });
@@ -154,10 +158,10 @@ test("equivalent existing proxy aliases and encoded schedule paths cannot bypass
   const calls = mockBackend(t);
   const paths = ["/api/llm/prompt-schedules", "/api/chat/prompt-schedules", "/api/chat/proxy/v1/%70rompt-schedules"];
   for (const path of paths) {
-    assert.equal((await app.request(`${path}?user=victim`, { headers: { "remote-user": "alice" } })).status, 403, path);
+    assert.equal((await app.request(`${path}?user=victim`, { headers: ALICE_ID })).status, 403, path);
   }
   assert.equal(calls.length, 0);
-  for (const path of paths) await app.request(path, { headers: { "remote-user": "alice" } });
+  for (const path of paths) await app.request(path, { headers: ALICE_ID });
   assert.equal(calls.length, 3);
   assert.ok(calls.every(({ url }) => url.searchParams.get("user") === "alice"));
 });
@@ -174,7 +178,7 @@ test("sessions on: a signed-in user's schedules ignore an unresolved proxy email
   ));
   sessionApp.route("/", proxyRoutes);
   const calls = mockBackend(t);
-  const response = await sessionApp.request("/api/chat/proxy/v1/prompt-schedules", { headers: { "x-forwarded-email": "missing@example.test" } });
+  const response = await sessionApp.request("/api/chat/proxy/v1/prompt-schedules", { headers: { ...PROXY, "x-forwarded-email": "missing@example.test" } });
   assert.equal(response.status, 200);
   assert.equal(calls[0].url.searchParams.get("user"), "session-owner");
 });

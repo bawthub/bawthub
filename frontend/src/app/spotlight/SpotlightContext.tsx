@@ -18,6 +18,9 @@ import {
   type ReactNode,
 } from "react";
 
+/** Whether the search shortcut is ⌘K rather than Ctrl+K. */
+export const isMac = () => /Mac|iPhone|iPad/i.test(navigator.platform);
+
 interface SpotlightContextValue {
   isOpen: boolean;
   open: () => void;

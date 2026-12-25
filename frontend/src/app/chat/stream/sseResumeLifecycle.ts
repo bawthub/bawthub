@@ -1,9 +1,10 @@
 import { HISTORY_RECONCILE_GAP_MS } from "../history/longGapRecovery";
+import type { LiveStream } from "@/lib/liveStream";
 import { emitAppResync, type AppResyncDetail, type AppResyncReason } from "./appResync";
 
 /** Foreground and reconnect signals for the app-level SSE transport. */
 interface ResumeState {
-  es: EventSource | null;
+  es: LiveStream | null;
   reconnectTimer: ReturnType<typeof setTimeout> | null;
   attempt: number;
   wasHidden: boolean;

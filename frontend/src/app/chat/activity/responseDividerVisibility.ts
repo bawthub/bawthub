@@ -1,6 +1,7 @@
 "use client";
 
 import { usePreference } from "@/lib/preferences";
+import { ACCOUNT_PREF_KEYS } from "@/lib/prefKeys";
 
 /**
  * TASK-2124: per-user Show/Hide for the per-call response dividers
@@ -9,7 +10,7 @@ import { usePreference } from "@/lib/preferences";
  */
 export type ResponseDividerMode = "show" | "hide";
 
-export const RESPONSE_DIVIDERS_KEY = "chat-response-dividers";
+export const RESPONSE_DIVIDERS_KEY = ACCOUNT_PREF_KEYS.chatResponseDividers;
 export const DEFAULT_RESPONSE_DIVIDER_MODE: ResponseDividerMode = "show";
 
 export const RESPONSE_DIVIDER_OPTIONS: ReadonlyArray<{

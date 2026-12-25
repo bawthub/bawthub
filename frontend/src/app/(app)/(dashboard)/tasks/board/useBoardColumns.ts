@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
+import { DEVICE_STORE_KEYS } from "@/lib/prefKeys";
 import type { BoardView } from "@/lib/taskBoard";
 import { DEFAULT_HIDDEN_LANES } from "./boardModel";
 
@@ -41,7 +42,7 @@ export const useBoardColumns = create<BoardColumnsStore>()(
       setMinimized: (lane, minimized) => set((state) => ({ minimized: { ...state.minimized, [lane]: minimized } })),
     }),
     {
-      name: "bawthub-board-columns",
+      name: DEVICE_STORE_KEYS.boardColumns,
       version: 1,
       // v0 kept one flat list of hidden statuses: that was the status view.
       migrate: (persisted, version) => {

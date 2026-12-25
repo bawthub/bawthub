@@ -1,5 +1,5 @@
 import type { ApprovalApiRow } from "./approvalHost";
-import type { PendingQuestionApiRow } from "./usePendingQuestionsHydration";
+import { isOpenQuestion, type PendingQuestionApiRow } from "./usePendingQuestionsHydration";
 
 const PAGE_SIZE = 200; // Both llm-bawt queue endpoints cap each response at 200.
 
@@ -46,5 +46,5 @@ export async function fetchPendingQuestions(botIds: readonly string[], userId: s
   }
   const wanted = new Set(botIds);
   return rows.filter((row) => typeof row.tool_use_id === "string" && row.tool_use_id.length > 0 &&
-    row.status === "awaiting" && row.user_id === userId && wanted.has(row.bot_id));
+    isOpenQuestion(row) && row.user_id === userId && wanted.has(row.bot_id));
 }

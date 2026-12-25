@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { Layers, MoreHorizontal, RefreshCw, Trash2 } from "lucide-react";
 import { BotAvatar } from "@/app/chat/BotAvatar";
 import { OpsApproverBadge, useOpsApproverGrant } from "@/app/chat/OpsApproverBadge";
@@ -44,7 +44,8 @@ export function BotEditorMenuItems({ selectedSlug, onInspect, onReload, onReques
 /**
  * Compact bot header: who the bot is at a glance, with every page action in
  * one ⋯ menu. It scrolls with the page (pinning covered the form on phones).
- * Saving is the page's save bar (TASK-3230).
+ * Saving is the page's save bar (TASK-3230). With `tags` (the Context tab) it is
+ * one line on a wide pane; the tags take their own row on a narrow one.
  */
 export function BotEditorHeader({
   activeProfile,
@@ -59,6 +60,8 @@ export function BotEditorHeader({
   onPurged,
   onInspect,
   resolvePalette,
+  tags,
+  action,
 }: {
   activeProfile: HeaderProfile | null;
   /** Resolves a saved colour (hex or preset name) to the chat palette. */
@@ -73,6 +76,10 @@ export function BotEditorHeader({
   deleting: boolean;
   onPurged: (receipt: PurgeReceipt) => void;
   onInspect: () => void;
+  /** `BotEditorTags`: lays itself out as items of this row. */
+  tags?: ReactNode;
+  /** The view's own button, beside the menu. */
+  action?: ReactNode;
 }) {
   const opsApprover = useOpsApproverGrant(selectedSlug);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -102,24 +109,28 @@ export function BotEditorHeader({
 
   return (
     <div className="rounded-2xl border border-white/[0.08] bg-white/[0.03] px-3 py-2.5">
-      <div className="flex min-w-0 items-center gap-3">
+      <div className={`flex min-w-0 items-center gap-3 ${tags ? "flex-wrap gap-y-1.5" : ""}`}>
         <BotAvatar avatar={selectedProfile?.avatar} palette={palette} size="row" />
-        <div className="min-w-0 flex-1">
+        <div className={`min-w-0 flex-1 ${tags ? "@[900px]:flex @[900px]:max-w-[45%] @[900px]:flex-none @[900px]:items-center @[900px]:gap-3" : ""}`}>
           <div className="flex min-w-0 items-center gap-2.5">
             <h2 className="truncate text-body font-semibold text-white">{name}</h2>
             {hasChanges && <span className="shrink-0 rounded border border-amber-400/30 bg-amber-500/15 px-1.5 py-0.5 text-caption text-amber-200">Unsaved</span>}
           </div>
-          <p className="mt-0.5 truncate text-caption text-white/45">Configured model: {selectedProfile?.default_model || "-"}</p>
-          {selectedProfile?.description && (
+          <p title={tags ? selectedProfile?.default_model ?? undefined : undefined}
+            className={`mt-0.5 truncate text-caption ${tags ? "text-white/65 @[900px]:mt-0" : "text-white/45"}`}>
+            <span className={tags ? "sr-only" : undefined}>Configured model: </span>{selectedProfile?.default_model || "-"}</p>
+          {!tags && selectedProfile?.description && (
             <div className="mt-0.5 hidden truncate text-caption text-white/55 @3xl:block">{selectedProfile.description}</div>
           )}
         </div>
+        {tags}
         {palette && (
-          <span className={`hidden max-w-[16rem] shrink truncate px-3 py-1 text-caption font-medium text-white @3xl:block ${getBubbleShapeClass(false)}`}
+          <span className={`hidden max-w-[16rem] shrink truncate px-3 py-1 text-caption font-medium text-white ${tags ? "@[900px]:block" : "@3xl:block"} ${getBubbleShapeClass(false)}`}
             style={bubbleStyle(palette, false)}>
             Hi, I&apos;m {name}.
           </span>
         )}
+        {action}
         <div ref={menuRef} className="relative shrink-0">
           <button
             type="button"
@@ -170,7 +181,7 @@ export function BotEditorHeader({
       )}
       {/* Keyed by slug: switching bots unmounts an open preview and aborts it. */}
       {purgeSlug && purgeSlug === selectedSlug && (
-        <BotPurgePreviewDialog key={purgeSlug} slug={purgeSlug} onClose={() => setPurgeSlug(null)} onDeleted={onPurged} />
+        <BotPurgePreviewDialog key={purgeSlug} slug={purgeSlug} onClose={() => setPurgeSlug(null)} onDone={onPurged} />
       )}
     </div>
   );

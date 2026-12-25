@@ -62,14 +62,13 @@ export function welcomeKind(users: number | null, bots: number | null): WelcomeK
 }
 
 /**
- * Finalize copy for a single custom bot versus the starter lineup. The setup
- * backend picks which lineup bot opens the guided chat, so lineup copy never
- * names or counts bots.
+ * Finalize copy for a single custom bot versus the starter lineup, whose
+ * coordinator opens the guided chat.
  */
 export function finalizeCopy(lineup: boolean): { guide: string; kept: string } {
   return lineup
     ? {
-        guide: "One of your new bots will start the first chat and ask what you want to do. No repo needed.",
+        guide: "Your coordinator will start the first chat and ask what you want to do. No repo needed.",
         kept: "Your bot selection and other choices are kept.",
       }
     : {

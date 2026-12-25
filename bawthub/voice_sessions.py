@@ -8,6 +8,7 @@ must never be used as durable permission to stop Moshi.
 import asyncio
 import hmac
 import logging
+import time
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -33,13 +34,14 @@ class _Connection:
     bot_id: str | None = None
     user_id: str | None = None
     connected_at: str | None = None
+    opened: float | None = None  # epoch seconds, when admitted
     ended: asyncio.Event = field(default_factory=asyncio.Event)
     end_reason: str | None = None
     # TASK-3794: the page running it, as that page names itself.
     page_id: str = ""
     # TASK-3473: speaks a reply the call didn't start (a bot delivery) after
     # whatever the call is saying now.
-    speak: Callable[[str, float, str], None] | None = None
+    speak: Callable[..., None] | None = None
 
 
 class VoiceSessions:
@@ -83,7 +85,8 @@ class VoiceSessions:
     def on_call_end(
         self, user_id: str, listener: Callable[[], None]
     ) -> Callable[[], None]:
-        """Call ``listener`` when one of this user's calls has ended.
+        """Call ``listener`` when one of this user's calls has ended, or has
+        left a reply unspoken (``reply_released``).
 
         Chat voice then speaks what the call left unspoken (TASK-3792).
         Returns the unsubscribe function.
@@ -101,12 +104,16 @@ class VoiceSessions:
 
     def disconnect(self, connection_id: str) -> None:
         connection = self._connections.pop(connection_id, None)
-        if connection is None or not connection.user_id:
-            return
-        for listener in tuple(self._end_listeners.get(connection.user_id, ())):
+        if connection is not None and connection.user_id:
+            self.reply_released(connection.user_id)
+
+    def reply_released(self, user_id: str) -> None:
+        """A call of this user's no longer speaks a reply it had taken: offer
+        it again (TASK-4091)."""
+        for listener in tuple(self._end_listeners.get(user_id, ())):
             try:
                 listener()
-            except Exception:  # pragma: no cover - never break a teardown
+            except Exception:  # pragma: no cover - never break a call
                 logger.exception("call-end listener failed")
 
     def admit(
@@ -126,6 +133,7 @@ class VoiceSessions:
         connection.user_id = user
         if connection.connected_at is None:
             connection.connected_at = datetime.now(UTC).isoformat()
+            connection.opened = time.time()
         if newly_open:
             for listener in tuple(self._call_listeners.get(user, ())):
                 try:
@@ -170,22 +178,29 @@ class VoiceSessions:
         connection = self._connections[connection_id]
         return connection.bot_id is not None and connection.user_id is not None
 
-    def set_speaker(
-        self, connection_id: str, speak: Callable[[str, float, str], None]
-    ) -> None:
+    def set_speaker(self, connection_id: str, speak: Callable[..., None]) -> None:
         connection = self._connections.get(connection_id)
         if connection is not None:
             connection.speak = speak
 
     def speak_in_call(
-        self, user_id: str, bot_id: str, text: str, started_at: float, turn_id: str
+        self,
+        user_id: str,
+        bot_id: str,
+        text: str,
+        started_at: float,
+        turn_id: str,
+        *,
+        before: str = "",
     ) -> bool:
         """Queue ``text`` on the user's live call with ``bot_id`` (TASK-3473).
 
         A reply the call didn't start (another bot's delivery) is spoken by
         the call itself, after what it is saying now, so it is neither cut
         off nor talked over. ``started_at`` is when its turn began, so the call
-        can keep chat order (TASK-3792). False when no such call can speak it.
+        can keep chat order (TASK-3792). ``before`` names the call's message
+        whose reply this leads into, if any (TASK-4091). False when no such
+        call can speak it.
         """
         target = (bot_id or "").strip().lower()
         if not user_id or not target or not text.strip():
@@ -197,9 +212,24 @@ class VoiceSessions:
                 and connection.speak is not None
                 and not connection.ended.is_set()
             ):
-                connection.speak(text, started_at, turn_id)
+                if before:
+                    connection.speak(text, started_at, turn_id, before=before)
+                else:
+                    connection.speak(text, started_at, turn_id)
                 return True
         return False
+
+    def in_call_since(self, user_id: str, bot_id: str) -> float | None:
+        """When the user's live call with ``bot_id`` opened (epoch seconds)."""
+        target = (bot_id or "").strip().lower()
+        opened = [
+            connection.opened
+            for connection in self._connections.values()
+            if connection.user_id == user_id
+            and (connection.bot_id or "").lower() == target
+            and connection.opened is not None
+        ]
+        return min(opened, default=None)
 
     def page_in_call(self, page_id: str) -> bool:
         """True while this page has a realtime socket, admitted or not."""

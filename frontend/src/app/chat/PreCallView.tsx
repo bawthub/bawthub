@@ -7,20 +7,15 @@
  */
 import { useEffect, useRef, useState } from "react";
 import { PopupShell } from "@/lib/ui/PopupShell";
-import { useLocation } from "react-router-dom";
 import { Phone, MessageSquare } from "lucide-react";
-import { useRouter } from "@/lib/routing";
 import { useBots } from "@/lib/useBots";
 import { useVoiceCallControls } from "../voiceCallControls";
 import { callTapBlockedBy } from "../dictation/dictationTapGuard";
 import { callStartNote } from "../callAudioDiagnostics";
-import { preCallBotOf } from "../_components/chatModes";
-import { DESKTOP_AVATAR } from "../avatar/desktopMode";
 import { type DeviceKind, useAudioDeviceView } from "../audioDeviceView";
 import { inNativeShell } from "../nativeShell/nativeShell";
 import { BotAvatar } from "./BotAvatar";
 import { CallDeviceChooser, CallDeviceRows } from "./CallDevices";
-import { useAvatarPreCall } from "./preCall";
 import { useMicTest } from "./useMicTest";
 
 export function PreCallCard({ name, avatar, busyWith, onStart, onText, startRef, embedded = false }: {
@@ -80,22 +75,15 @@ export function PreCallCard({ name, avatar, busyWith, onStart, onText, startRef,
   );
 }
 
-export default function PreCallView() {
-  const location = useLocation();
-  const router = useRouter();
-  const avatarBot = useAvatarPreCall((s) => s.bot);
-  const slug = DESKTOP_AVATAR ? avatarBot : preCallBotOf(location.pathname, location.search);
+/** `slug`: the bot to call; PreCallHost mounts this only while one is asked for. */
+export default function PreCallView({ slug, onClose: close, overlayClassName }: { slug: string; onClose: () => void; overlayClassName: string }) {
   const { bots } = useBots();
   const controls = useVoiceCallControls((s) => s.controls);
   const startRequested = useVoiceCallControls((s) => s.startRequested);
   const requestedBot = useVoiceCallControls((s) => s.requestedBot);
   const requestStart = useVoiceCallControls((s) => s.requestStart);
   const startRef = useRef<HTMLButtonElement>(null);
-  const startedHere = !!slug && ((!!controls?.inCall && controls.callBot === slug) || (startRequested && requestedBot === slug));
-  const close = () => {
-    if (DESKTOP_AVATAR) useAvatarPreCall.setState({ bot: null });
-    else if (slug) router.replace(`/chat/${encodeURIComponent(slug)}`);
-  };
+  const startedHere = (!!controls?.inCall && controls.callBot === slug) || (startRequested && requestedBot === slug);
   const closeRef = useRef(close);
   useEffect(() => { closeRef.current = close; });
 
@@ -104,7 +92,7 @@ export default function PreCallView() {
 
   // Land keyboard focus on the first usable action once the view opens.
   useEffect(() => {
-    if (!slug || startedHere) return;
+    if (startedHere) return;
     const id = requestAnimationFrame(() => {
       const start = startRef.current;
       if (start && !start.disabled) start.focus({ preventScroll: true });
@@ -113,7 +101,7 @@ export default function PreCallView() {
     return () => cancelAnimationFrame(id);
   }, [slug, startedHere]);
 
-  if (!slug || startedHere) return null;
+  if (startedHere) return null;
   const bot = bots.find((b) => b.slug === slug);
   const name = bot?.name || slug;
   const otherCall = controls?.inCall && controls.callBot && controls.callBot !== slug ? controls.callBot : null;
@@ -124,8 +112,7 @@ export default function PreCallView() {
       label={`Voice call with ${name}`}
       onClose={close}
       zClassName="z-40"
-      // The avatar window is see-through: dimming it would draw a box on the desktop.
-      overlayClassName={DESKTOP_AVATAR ? "" : "bg-black/40"}
+      overlayClassName={overlayClassName}
       panelClassName="!w-auto !overflow-visible !border-0 !bg-transparent !shadow-none"
       dataAttribute="pre-call"
     >

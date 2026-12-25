@@ -13,7 +13,3 @@ export const OUTCOME_FIELD_RULE =
 /** Appended to every "Finish → REVIEW" instruction. */
 export const OUTCOME_FINISH_CLAUSE =
   `Also set \`outcome\` to what actually shipped (overwrite any planning draft). ${OUTCOME_FIELD_RULE}`;
-
-/** Appended to spec-mode "→ REFINED" instructions. */
-export const OUTCOME_SPEC_CLAUSE =
-  `Also set \`outcome\` to the intended behavior change. ${OUTCOME_FIELD_RULE}`;

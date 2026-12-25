@@ -18,7 +18,6 @@ export const STATIC_SETTINGS_CONTROLS: Record<string, readonly StaticSettingsCon
   "/settings/appearance": [
     { label: "Show chat timeline", detail: "Show the timeline beside chat." },
     { label: "Chat display", detail: "How chat messages are displayed." },
-    { label: "Call sounds", detail: "Sound set for call status chimes: soft chimes or Material." },
     { label: "Bot colors", detail: "Color for each bot; color picker." },
     { label: "Tool chip colors", detail: "Background and text color of tool-call chips." },
     { label: "Readable text", detail: "Text contrast and readability." },
@@ -65,6 +64,7 @@ export const STATIC_SETTINGS_CONTROLS: Record<string, readonly StaticSettingsCon
     { label: "Download the Android app", detail: "Install BawtHub on your phone from this server." },
     { label: "Phone app version", detail: "Whether the app on this phone is current." },
     { label: "Assistant button", detail: "Which bot the phone's assistant button calls." },
+    { label: "iPhone notifications", detail: "The Apple push key this server signs them with." },
   ],
   "/settings/name-service": [
     { label: "Issued names", detail: "Every install name under your domain, with when it was made and last seen." },

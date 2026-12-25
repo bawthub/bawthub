@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { chatBotSubmenu, chatSlugFromPath } from "./chatBotSubmenu";
+import { chatBotSubmenu } from "./chatBotSubmenu";
 
 const bots = [{ slug: "nova", name: "Nova" }, { slug: "caid", name: "" }, { slug: "a b", name: "Spaced" }];
 const chatPage = { destinationKey: "chat", label: "Conversation" };
@@ -26,12 +26,4 @@ test("marks the current bot and selects the picked one", () => {
   assert.deepEqual(menu.entries.map((e) => e.current), [false, true, false]);
   menu.entries[2]!.onSelect?.();
   assert.deepEqual(picked, ["a b"]);
-});
-
-test("reads the bot slug from chat paths only", () => {
-  assert.equal(chatSlugFromPath("/chat/nova"), "nova");
-  assert.equal(chatSlugFromPath("/chat/a%20b/thread"), "a b");
-  assert.equal(chatSlugFromPath("/chat/"), null);
-  assert.equal(chatSlugFromPath("/tasks"), null);
-  assert.equal(chatSlugFromPath("/chat/%E0"), "%E0");
 });

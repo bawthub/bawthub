@@ -3,6 +3,7 @@ import test from "node:test";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { MemoryRouter } from "react-router-dom";
 import { TurnStats } from "./TurnStats";
 import { UsagePopover } from "./ContextPill";
 import type { TokenUsage, TurnAccessPath } from "./messageTypes";
@@ -22,7 +23,7 @@ const usage: TokenUsage = {
 function render(u: TokenUsage, timeline = false) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
   try {
-    return renderToStaticMarkup(<QueryClientProvider client={client}>
+    return renderToStaticMarkup(<MemoryRouter><QueryClientProvider client={client}>
       {timeline ? <TimelineEntry
         entry={{
           id: "fixture-turn", kind: "turn", botId: "fixture", botName: "Fixture",
@@ -35,7 +36,7 @@ function render(u: TokenUsage, timeline = false) {
         <TurnStats usage={u} model="example@fixture-route" selectedBot="fixture" durationLabel="" />
         <UsagePopover usage={u} selectedBot="fixture" model="example@fixture-route" className="" />
       </>}
-    </QueryClientProvider>);
+    </QueryClientProvider></MemoryRouter>);
   } finally { client.clear(); }
 }
 

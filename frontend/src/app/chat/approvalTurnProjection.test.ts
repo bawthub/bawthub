@@ -58,6 +58,13 @@ test("a late parent reply beside the approval user never counts as the approval 
   // History from before explicit reply links keeps the adjacency fallback.
   assert.deepEqual([...assistantFollowUpUserIds(messages.map((m) => ({ ...m, replyToMessageId: undefined })))], ["approval"]);
 });
+test("a starting reminder brings its origin, and a synthesized start never clears it", () => {
+  reset();
+  const scheduler = { schedule_id: "s", occurrence_id: "r", scheduled_for: "2026-01-01T00:00:00+00:00", for_user: true };
+  handleTurnStart(start({ scheduler }));
+  handleTurnStart(start());
+  assert.deepEqual(useChatStore.getState().getBotState(botId).messages[0].scheduler, scheduler);
+});
 function reset() {
   useChatStore.setState({ bots: {}, activeTurnsByBot: {}, turnCompletions: {} });
   __resetCurrentDisplayedThreadForTests();

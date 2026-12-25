@@ -46,7 +46,7 @@ mock.module("./ComposerMenuCallBar", { namedExports: { ComposerMenuCallBar: Null
 mock.module("./useScheduleShortcut", { namedExports: { useScheduleShortcut: () => () => {} } });
 mock.module("./voice/useSpeakToggle", { namedExports: { useSpeakToggle: () => ({ enabled: false, toggle: () => {} }) } });
 mock.module("@/lib/routing", { namedExports: { useRouter: () => ({ push: () => {} }) } });
-mock.module("./stream/ChatStreamContext", { namedExports: { useChatStream: () => ({ streams: {} }) } });
+mock.module("./stream/chatStreamActions", { namedExports: { useChatStreamActions: () => ({ getStreamsForBot: () => [] }) } });
 mock.module("./turns/busyDiagnostics", { namedExports: { buildBusyDiagnostics: () => ({}) } });
 mock.module("./useChatStore", { namedExports: { useChatStore: Object.assign((fn: (s: typeof store) => unknown) => fn(store), { getState: () => store }) } });
 

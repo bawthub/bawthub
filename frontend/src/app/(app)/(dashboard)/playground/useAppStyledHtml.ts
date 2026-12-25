@@ -9,9 +9,10 @@ import { appStyleHead, rootVariables, wantsAppStyles, withAppStyles } from "./ap
  * An HTML artifact ready for its frame (TASK-3550): unchanged unless it opts
  * into app styles, else with the app stylesheet inserted. Null only while an
  * opted-in artifact waits for the stylesheet; a failure falls back to the
- * plain document. Its `<bh-…>` tags become real app components (TASK-3876).
+ * plain document. Its `<bh-…>` tags become real app components (TASK-3876),
+ * drawn for a phone when the frame is `phone`-wide.
  */
-export function useAppStyledHtml(html: string | null | undefined): string | null {
+export function useAppStyledHtml(html: string | null | undefined, phone = false): string | null {
   const wanted = !!html && wantsAppStyles(html);
   const [app, setApp] = useState<CardAppStyles | null | "failed">(null);
   useEffect(() => {
@@ -26,7 +27,7 @@ export function useAppStyledHtml(html: string | null | undefined): string | null
     );
     return () => { live = false; };
   }, [wanted]);
-  const drawn = useMockupTags(wanted ? html : null);
+  const drawn = useMockupTags(wanted ? html : null, phone);
   return useMemo(() => {
     if (html == null) return null;
     if (!wanted) return html;

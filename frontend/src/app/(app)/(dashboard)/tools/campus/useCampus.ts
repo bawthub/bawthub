@@ -34,7 +34,7 @@ export interface CampusSource {
 }
 
 export async function fetchCampusSnapshot(): Promise<CampusSnapshot | null> {
-  const res = await fetch("/api/llm/campus", { cache: "no-store" });
+  const res = await fetch("/api/chat/proxy/v1/campus", { cache: "no-store" });
   if (res.status === 404) return null;
   if (!res.ok) throw new Error(`Campus snapshot failed (${res.status})`);
   return (await res.json()) as CampusSnapshot;

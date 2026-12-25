@@ -77,7 +77,7 @@ export const NAVIGATION_CATALOG = [
   destination("chat", "/chat", "Chat", "Chat with your bots", "MessageSquare", "💬", "emerald", "chat", ["messages"]),
   destination("chat.bot", "/chat/:bot", "Chat · Bot", "Chat with a specific bot", "MessageSquare", "💬", "emerald", "chat", ["messages"], { bot: { source: "bots", label: "Bot" } }),
   destination("avatar", "/avatar", "Avatar", "3D avatar", "PersonStanding", "🧑‍🎤", "orange", "avatar", ["vrm", "character"]),
-  destination("chat.history", "/chat/history", "History", "Chat history and summaries", "MessagesSquare", "💬", "blue", "chat", ["history", "summaries", "chat data"], undefined, [alias("/tools/chat")]),
+  destination("chat.history", "/chat/history", "History", "Message history", "MessagesSquare", "💬", "blue", "chat", ["history", "chat data"], undefined, [alias("/tools/chat")]),
   destination("voice.voices", "/voice/voices", "Voices", "Text-to-speech voices and playback", "Volume2", "🔊", "pink", "voice", ["speech", "tts"], undefined, [alias("/tools/tts")]),
   destination("voice.mixer", "/voice/voices/mixer", "Voice mixer", "Blend voices into a new one", "SlidersHorizontal", "🎚️", "pink", "voice", ["mix", "blend", "tts"]),
   destination("avatar.animations", "/avatar/animations", "Animations", "Avatar animation controls", "PersonStanding", "🧑‍🎤", "cyan", "avatar", ["vrm"], undefined, [alias("/tools/avatar"), alias("/tools/avatar/animations")]),
@@ -105,7 +105,7 @@ export const NAVIGATION_CATALOG = [
   destination("bots.tags", "/bots/tags", "Tags", "Behaviour and custom tags", "Tags", "🏷️", "orange", "tools", ["roles", "private", "inactive", "bot tags"], undefined, [alias("/tools/bot-tags")]),
   destination("bots.skills", "/bots/skills", "Skills", "Skills and which bots get them", "BookOpen", "📚", "emerald", "tools", ["instructions", "inject", "playbooks"], undefined, [alias("/tools/skills")]),
   destination("bots.prompts", "/bots/prompts", "Prompts", "Prompt configuration", "FileText", "📝", "amber", "tools", ["system prompt"], undefined, [alias("/tools/prompts")]),
-  destination("bots.memory", "/bots/memory", "Memory", "Inspect and manage memories", "Brain", "🧠", "violet", "tools", ["recall"], undefined, [alias("/tools/memory")]),
+  destination("bots.memory", "/bots/memory", "Memory", "Conversation summaries and companion memories", "Brain", "🧠", "violet", "tools", ["recall", "summaries"], undefined, [alias("/tools/memory")]),
   destination("bots.campus", "/bots/campus", "Campus", "Where every bot is right now", "House", "🏡", "teal", "tools", ["houses", "mansion", "map", "location"], undefined, [alias("/tools/campus")]),
   destination("bots.playground", "/bots/playground", "Playground", "Artifacts bots sent you, viewable once", "Gift", "🎁", "pink", "tools", ["artifacts", "one-time", "media", "sent"], undefined, [alias("/chat/playground")]),
   // TASK-2168: Tuning is per-bot, so it lives under Bots; old Settings links redirect.

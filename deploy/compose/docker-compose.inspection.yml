@@ -2,6 +2,13 @@
 # This overlay is for the single app + single frontend tenant topology.
 x-renderer-image: &renderer-image mcp/playwright@sha256:8771dc4666e7c11440bfc6a0c6b00480e9a15b8891b45f29a52d7d995f8d1492
 
+# Container logs are capped at 3 files of 10 MB each (TASK-3985). Every file
+# that defines a service carries this block; tests/test_tenant_dns_isolation.py
+# checks each service has it.
+x-logging: &logging
+  driver: json-file
+  options: {max-size: "10m", max-file: "3"}
+
 services:
   app:
     environment:
@@ -22,6 +29,7 @@ services:
   # The frontend runtime and the renderer share only this socket, under UID 1001.
   inspection-socket-init:
     image: *renderer-image
+    logging: *logging
     network_mode: none
     user: '0:0'
     read_only: true
@@ -37,6 +45,7 @@ services:
 
   inspection-renderer:
     image: *renderer-image
+    logging: *logging
     network_mode: none
     user: '1001:1001'
     init: true

@@ -7,10 +7,11 @@ from unittest.mock import AsyncMock
 import numpy as np
 import pytest
 
+from bawthub.barge_in import UNINTERRUPTIBLE_BY_VAD_TIME_SEC
 from bawthub.constants import SAMPLE_RATE, SAMPLES_PER_FRAME
-from bawthub.handler import UNINTERRUPTIBLE_BY_VAD_TIME_SEC, BawtHubHandler
-from bawthub.timer import Stopwatch
+from bawthub.handler import BawtHubHandler
 from bawthub.tts import TTSAudioChunk
+from tests.call_reply import start_reply
 
 
 def speaking_handler(
@@ -45,9 +46,8 @@ def frame() -> tuple[int, np.ndarray]:
 async def test_pending_agent_reply_survives_vad(monkeypatch: pytest.MonkeyPatch):
     handler, interrupt = speaking_handler(monkeypatch)
     # Request started long ago (slow agent turn); no reply audio yet.
-    handler.bot_response_start_time = 0.0
     handler.n_samples_received = SAMPLE_RATE * 20
-    handler.bot_audio_start_time = None
+    handler.reply.audio_start = None
     await handler.receive(frame())
     interrupt.assert_not_awaited()
 
@@ -58,12 +58,12 @@ async def test_audible_reply_still_interruptible_after_grace(
 ):
     handler, interrupt = speaking_handler(monkeypatch)
     handler.n_samples_received = SAMPLE_RATE * 20
-    handler.bot_audio_start_time = 20 - UNINTERRUPTIBLE_BY_VAD_TIME_SEC - 1
-    handler.bot_audio_end_time = 25.0  # still playing
+    handler.reply.audio_start = 20 - UNINTERRUPTIBLE_BY_VAD_TIME_SEC - 1
+    handler.reply.audio_end = 25.0  # still playing
     await handler.receive(frame())
-    assert handler._vad_cut_task is not None  # pyright: ignore[reportPrivateUsage]
+    assert handler.barge_in._cut_task is not None  # pyright: ignore[reportPrivateUsage]
     # checked off the receive loop (TASK-3782)
-    await handler._vad_cut_task  # pyright: ignore[reportPrivateUsage]
+    await handler.barge_in._cut_task  # pyright: ignore[reportPrivateUsage]
     interrupt.assert_awaited_once()
 
 
@@ -72,8 +72,8 @@ async def test_silent_gap_mid_reply_survives_vad(monkeypatch: pytest.MonkeyPatch
     # First sentence played out; the agent is now running a tool.
     handler, interrupt = speaking_handler(monkeypatch)
     handler.n_samples_received = SAMPLE_RATE * 20
-    handler.bot_audio_start_time = 5.0
-    handler.bot_audio_end_time = 9.0
+    handler.reply.audio_start = 5.0
+    handler.reply.audio_end = 9.0
     await handler.receive(frame())
     interrupt.assert_not_awaited()
 
@@ -99,16 +99,15 @@ async def test_resumed_audio_after_gap_gets_fresh_grace():
     seen: list[tuple[float | None, float | None]] = []
 
     async def record(_item: object) -> None:
-        seen.append((handler.bot_audio_start_time, handler.bot_audio_end_time))
+        seen.append((handler.reply.audio_start, handler.reply.audio_end))
 
     handler.output_queue = cast(Any, SimpleNamespace(put=record))
-    handler.tts_output_stopwatch = Stopwatch(autostart=False)
-    await handler._tts_loop(cast(Any, chunks()), 2)  # pyright: ignore[reportPrivateUsage]
+    await handler._tts_loop(cast(Any, chunks()), start_reply(handler))  # pyright: ignore[reportPrivateUsage]
     # Chunk 2 queues behind chunk 1 (same segment, end 12 s); chunk 3
     # arrives after playback ended and opens a new segment with fresh grace.
     assert (10.0, pytest.approx(12.0)) in seen
-    assert handler.bot_audio_start_time == 30.0
-    assert handler.bot_audio_end_time == pytest.approx(31.0)
+    assert handler.reply.audio_start == 30.0
+    assert handler.reply.audio_end == pytest.approx(31.0)
     assert handler.n_samples_received == 0
 
 
@@ -122,8 +121,8 @@ async def test_tool_gap_while_mic_suppressed_survives_vad(
     handler, interrupt = speaking_handler(monkeypatch)
     clock = [0.0]
     handler.playback_clock = lambda: clock[0]
-    handler.bot_audio_start_time = 0.0
-    handler.bot_audio_end_time = 4.0
+    handler.reply.audio_start = 0.0
+    handler.reply.audio_end = 4.0
     handler.n_samples_received = int(SAMPLE_RATE * 3.5)
     # Same origin: a mic-clock predicate (3.5 s: past grace, inside the
     # 0-4 s segment) would interrupt, so this fails if receive regresses.
@@ -135,8 +134,34 @@ async def test_tool_gap_while_mic_suppressed_survives_vad(
 @pytest.mark.asyncio
 async def test_grace_counts_from_first_reply_audio(monkeypatch: pytest.MonkeyPatch):
     handler, interrupt = speaking_handler(monkeypatch)
-    handler.bot_response_start_time = 0.0
     handler.n_samples_received = SAMPLE_RATE * 20
-    handler.bot_audio_start_time = 19.5  # audio began half a second ago
+    handler.reply.audio_start = 19.5  # audio began half a second ago
     await handler.receive(frame())
+    interrupt.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_a_sound_checked_against_one_reply_never_cuts_the_next(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    handler, interrupt = speaking_handler(monkeypatch)
+
+    def play() -> None:
+        reply = start_reply(handler)
+        reply.audio_start = 20 - UNINTERRUPTIBLE_BY_VAD_TIME_SEC - 1
+        reply.audio_end = 25.0
+
+    async def caller_heard_as_the_next_reply_starts(*_a: Any) -> float:
+        play()
+        return 1.0
+
+    monkeypatch.setattr(
+        handler.voice_filter,
+        "score_over_playback",
+        caller_heard_as_the_next_reply_starts,
+    )
+    play()
+    await handler.receive(frame())
+    assert handler.barge_in._cut_task is not None  # pyright: ignore[reportPrivateUsage]
+    await handler.barge_in._cut_task  # pyright: ignore[reportPrivateUsage]
     interrupt.assert_not_awaited()

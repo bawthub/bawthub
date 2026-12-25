@@ -18,7 +18,7 @@ import { isAgentBot, useBots, type BotRecord } from "@/lib/useBots";
 import { useAppStore } from "@/app/useAppStore";
 import { agentsApi, type AgentTask, type TaskStatus } from "@/app/tasks/api";
 import { useStreamingBotIds } from "@/app/chat/stream/useStreamingBotIds";
-import { useChatStore } from "@/app/chat/useChatStore";
+import { useChatStore, type ResolvedQuestion } from "@/app/chat/useChatStore";
 import { onAppResync } from "@/app/chat/stream/appResync";
 import { useHomeAttentionHydration } from "../../useHomeAttentionHydration";
 import type { BotTurnRow, TurnLogRow } from "./timelineTurnRows";
@@ -26,7 +26,8 @@ import { promptAuthorFrom, type PromptAuthor } from "./promptAuthor";
 import {
   overlayTurnRows, startTimelineTurnFeed, subscribeTimelineTurnFeed, takeMissingTurnBots, timelineTurnFeedRows, timelineTurnFeedVersion,
 } from "./timelineTurnFeed";
-import { parseQuestions, type AskQuestion } from "@/app/chat/questionSchema";
+import type { OpenQuestion } from "@/app/chat/QuestionPicker";
+import { closedWhileOpen, useAskedQuestions } from "./askedQuestions";
 import { modelSlug } from "@/app/chat/modelLabel";
 import { formatDuration } from "@/app/chat/chatTimestamps";
 import type { Message, TokenUsage as ChatTokenUsage } from "@/app/chat/messageTypes";
@@ -78,9 +79,9 @@ export interface TimelineEntry {
 
   // ── Question fields ──
   question?: {
-    toolUseId: string;
-    questions: AskQuestion[];
-    rawArgs: unknown;
+    open: OpenQuestion;
+    /** Set once the user answered or skipped it; the card then shows the record. */
+    closed?: ResolvedQuestion;
   };
 
   // ── Task fields ──
@@ -115,6 +116,8 @@ export interface TimelineData {
     actionItems: number;
   };
   isLoading: boolean;
+  /** A source failed and there is nothing earlier to show in its place. */
+  loadFailed: boolean;
   isFetching: boolean;
   updatedAt: number;
   userId: string;
@@ -135,35 +138,28 @@ function truncate(s: string, n: number): string {
 }
 
 // ── Fetchers ──
+// Both throw on failure: an empty list means there is nothing (TASK-3978).
 
 async function fetchTurnLogs(botId: string, userId: string, limit: number): Promise<BotTurnRow[]> {
-  try {
-    const res = await fetch(
-      `/api/chat/turn-logs?botId=${encodeURIComponent(botId)}&user_id=${encodeURIComponent(userId)}&limit=${limit}`,
-      { cache: "no-store" },
-    );
-    if (!res.ok) return [];
-    const json = (await res.json()) as { turns?: TurnLogRow[] };
-    const turns = Array.isArray(json.turns) ? json.turns : [];
-    return turns.map((t) => ({ ...t, _botId: botId }));
-  } catch {
-    return [];
-  }
+  const res = await fetch(
+    `/api/chat/turn-logs?botId=${encodeURIComponent(botId)}&user_id=${encodeURIComponent(userId)}&limit=${limit}`,
+    { cache: "no-store" },
+  );
+  if (!res.ok) throw new Error(`Turn log read failed (${res.status})`);
+  const json = (await res.json()) as { turns?: TurnLogRow[] };
+  const turns = Array.isArray(json.turns) ? json.turns : [];
+  return turns.map((t) => ({ ...t, _botId: botId }));
 }
 
 async function listByStatus(status: TaskStatus): Promise<AgentTask[]> {
-  try {
-    const r = (await agentsApi.listTasks({ status, limit: 50 })) as { tasks?: AgentTask[] };
-    return Array.isArray(r.tasks) ? r.tasks : [];
-  } catch {
-    return [];
-  }
+  const r = (await agentsApi.listTasks({ status, limit: 50 })) as { tasks?: AgentTask[] };
+  return Array.isArray(r.tasks) ? r.tasks : [];
 }
 
 // ── Hook ──
 
 export function useTimelineData(): TimelineData {
-  const { bots } = useBots();
+  const { bots, initialLookupFailed: botsFailed, invalidateBots } = useBots();
   const selectedUser = useAppStore((s) => s.selectedUser);
   const userId = selectedUser.trim();
   const streamingBotIds = useStreamingBotIds();
@@ -192,6 +188,8 @@ export function useTimelineData(): TimelineData {
   // - task lanes: task_changed invalidates ["relay-timeline"] (useTaskChangedEvents).
   useHomeAttentionHydration(agentSlugs.join("\0"), userId);
   const pendingQuestionsByBot = useChatStore((s) => s.pendingQuestionsByBot);
+  const resolvedQuestionsByBot = useChatStore((s) => s.resolvedQuestionsByBot);
+  const askedQuestions = useAskedQuestions(pendingQuestionsByBot);
   const pendingApprovalsByBot = useChatStore((s) => s.pendingApprovalsByBot);
 
   const turnsKey = useMemo(() => [TIMELINE_TURNS_KEY, fleetKey, userId] as const, [fleetKey, userId]);
@@ -243,9 +241,11 @@ export function useTimelineData(): TimelineData {
   });
 
   const refetch = useCallback(() => {
+    // With no bot list the other two have nothing to ask for yet.
+    if (botsFailed) { void invalidateBots(); return; }
     void query.refetch();
     void turnsQuery.refetch();
-  }, [query, turnsQuery]);
+  }, [botsFailed, invalidateBots, query, turnsQuery]);
 
   // Use the query's fetch timestamp for synthetic idle cards so render stays pure.
   const updatedAt = query.dataUpdatedAt;
@@ -268,14 +268,10 @@ export function useTimelineData(): TimelineData {
     );
 
     // Build a map of bot → pending questions (live chat-store buckets)
-    const questionsByBot = new Map<string, { tool_use_id: string; arguments: unknown; created_at: string }[]>();
-    for (const [botId, bucket] of Object.entries(pendingQuestionsByBot)) {
-      const list = Object.values(bucket).map((q) => ({
-        tool_use_id: q.toolUseId, arguments: q.arguments, created_at: new Date(q.receivedAt).toISOString(),
-      }));
-      if (list.length) questionsByBot.set(botId, list);
-    }
-    const awaitingBotIds = new Set(questionsByBot.keys());
+    const openQuestions = Object.entries(pendingQuestionsByBot).flatMap(([botId, bucket]) =>
+      Object.values(bucket).map((question) => ({ botId, question, resolution: undefined })));
+    const shownQuestions = [...openQuestions, ...closedWhileOpen(askedQuestions, pendingQuestionsByBot, resolvedQuestionsByBot)];
+    const awaitingBotIds = new Set(openQuestions.map((q) => q.botId));
 
     const entries: TimelineEntry[] = [];
 
@@ -338,27 +334,22 @@ export function useTimelineData(): TimelineData {
       });
     }
 
-    // 2) Pending questions — action items that interrupt the timeline
-    for (const [botId, qs] of questionsByBot) {
-      for (const q of qs) {
-        const parsed = parseQuestions(q.arguments);
-        if (parsed.length === 0) continue;
-        const head = parsed[0]?.header || parsed[0]?.question || "Question";
-        entries.push({
-          id: `q:${botId}:${q.tool_use_id}`,
-          kind: "question",
-          botId,
-          botName: nameFor(botId),
-          botSlug: botId,
-          botColor: botBySlug.get(botId)?.color,
-          botAvatar: botBySlug.get(botId)?.avatar,
-          timestamp: toEpoch(q.created_at ?? undefined),
-          isStreaming: false,
-          needsAction: true,
-          question: { toolUseId: q.tool_use_id, questions: parsed, rawArgs: q.arguments },
-          userPrompt: truncate(head, 120),
-        });
-      }
+    // 2) Questions: open ones need the user; one closed while watching keeps its record.
+    for (const { botId, question, resolution } of shownQuestions) {
+      const bot = botBySlug.get(botId);
+      entries.push({
+        id: `q:${botId}:${question.toolUseId}`,
+        kind: "question",
+        botId,
+        botName: nameFor(botId),
+        botSlug: botId,
+        botColor: bot?.color,
+        botAvatar: bot?.avatar,
+        timestamp: question.receivedAt,
+        isStreaming: false,
+        needsAction: !resolution,
+        question: { open: question, closed: resolution },
+      });
     }
 
     // 3) Tasks needing attention. BLOCKED first: only the user can clear it.
@@ -496,8 +487,10 @@ export function useTimelineData(): TimelineData {
 
     // Sort: action items first, then by timestamp desc
     entries.sort((a, b) => {
-      // Pending questions always float to top
-      if (a.needsAction !== b.needsAction) return a.needsAction ? -1 : 1;
+      // Pending questions always float to top; an answered one keeps its place.
+      const aTop = a.needsAction || !!a.question?.closed;
+      const bTop = b.needsAction || !!b.question?.closed;
+      if (aTop !== bTop) return aTop ? -1 : 1;
       // Idle entries sort after action items but before completed turns
       if (a.kind === "idle" !== (b.kind === "idle")) return a.kind === "idle" ? -1 : 1;
       return b.timestamp - a.timestamp;
@@ -506,7 +499,7 @@ export function useTimelineData(): TimelineData {
     // Mark turn cards whose bot is waiting on the user: a pending AskUserQuestion
     // or a pending tool approval. Drives the yellow "waiting" outline.
     const questionBots = new Set(
-      entries.filter((e) => e.kind === "question").map((e) => e.botId),
+      entries.filter((e) => e.kind === "question" && e.needsAction).map((e) => e.botId),
     );
     for (const entry of entries) {
       if (entry.kind !== "turn") continue;
@@ -519,6 +512,7 @@ export function useTimelineData(): TimelineData {
       const awaitingCount = entries.filter(
         (e) =>
           e.botId === bot.slug &&
+          e.needsAction &&
           (e.kind === "question" || e.kind === "review" || e.kind === "blocked" || e.kind === "failed"),
       ).length;
 
@@ -552,11 +546,12 @@ export function useTimelineData(): TimelineData {
         actionItems,
       },
     };
-  }, [query.data, liveTurns, pendingQuestionsByBot, pendingApprovalsByBot, updatedAt, agentBots, botBySlug, nameFor, streamingBotIds]);
+  }, [query.data, liveTurns, pendingQuestionsByBot, resolvedQuestionsByBot, askedQuestions, pendingApprovalsByBot, updatedAt, agentBots, botBySlug, nameFor, streamingBotIds]);
 
   return {
     ...timeline,
     isLoading: query.isLoading || turnsQuery.isLoading,
+    loadFailed: botsFailed || query.isLoadingError || turnsQuery.isLoadingError,
     isFetching: query.isFetching || turnsQuery.isFetching,
     updatedAt: query.dataUpdatedAt,
     userId,

@@ -1,10 +1,16 @@
-// BawtHub avatar window: transparent, undecorated, always on top, showing the
-// server's /avatar page in desktop mode.
+// BawtHub avatar window: transparent, undecorated, showing the server's /avatar
+// page in desktop mode, always on top once the avatar is drawn.
 // The page reports a coarse alpha mask of what it drew; a cursor poller makes
 // the window ignore the mouse wherever that mask is empty, so clicks and
 // scrolling fall through to the app behind.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod control;
+#[cfg(target_os = "macos")]
+mod mac;
+mod page;
+mod place;
+mod signin;
 mod updates;
 
 use std::sync::{Arc, Mutex};
@@ -21,7 +27,10 @@ struct Mask {
 type Shared = Arc<Mutex<Mask>>;
 
 #[tauri::command]
-fn set_mask(cols: usize, rows: usize, bits: Vec<u8>, state: State<'_, Shared>) {
+fn set_mask(cols: usize, rows: usize, bits: Vec<u8>, state: State<'_, Shared>, page: State<'_, page::Shared>) {
+    if let Ok(mut p) = page.lock() {
+        p.drawn(cols > 0 && rows > 0);
+    }
     if let Ok(mut m) = state.lock() {
         *m = Mask { cols, rows, bits };
     }
@@ -59,6 +68,16 @@ fn start_drag(window: tauri::WebviewWindow) {
     diag_line(&format!("start_drag (fallback) -> {r:?}"));
 }
 
+/// The page's fallback where Tauri can't resize by dragging (macOS).
+#[tauri::command]
+fn start_resize(window: tauri::WebviewWindow) {
+    diag_line("start_resize (fallback)");
+    #[cfg(target_os = "macos")]
+    mac::resize(window);
+    #[cfg(not(target_os = "macos"))]
+    let _ = window;
+}
+
 /// Servers this install has used, most recent first; the first is opened at
 /// start. Kept in the app's config folder as servers.json.
 #[derive(Default, serde::Serialize, serde::Deserialize)]
@@ -78,6 +97,18 @@ fn load_servers(app: &tauri::AppHandle) -> Servers {
         .and_then(|p| std::fs::read_to_string(p).ok())
         .and_then(|s| serde_json::from_str(&s).ok())
         .unwrap_or_default()
+}
+
+/// The server being used: the one opened last.
+fn current_server(app: &tauri::AppHandle<impl tauri::Runtime>) -> Option<String> {
+    app.state::<Current>().lock().ok()?.clone()
+}
+
+type Current = Mutex<Option<String>>;
+
+fn open_avatar(window: &tauri::WebviewWindow, origin: &str) -> Result<(), String> {
+    let target = tauri::Url::parse(&format!("{origin}/avatar?desktop=1")).map_err(|e| e.to_string())?;
+    window.navigate(target).map_err(|e| e.to_string())
 }
 
 /// An https origin (scheme + host[:port]), or None.
@@ -129,8 +160,11 @@ fn set_server(url: String, app: tauri::AppHandle, window: tauri::WebviewWindow) 
         }
         let _ = std::fs::write(p, serde_json::to_string(&s).unwrap_or_default());
     }
-    let target = tauri::Url::parse(&format!("{origin}/avatar?desktop=1")).map_err(|e| e.to_string())?;
-    window.navigate(target).map_err(|e| e.to_string())
+    if let Ok(mut c) = app.state::<Current>().lock() {
+        *c = Some(origin.clone());
+    }
+    signin::cancel();
+    open_avatar(&window, &origin)
 }
 
 /// Open this server's chat for a bot in the default browser. Only the
@@ -145,11 +179,14 @@ fn open_chat(bot: String, window: tauri::WebviewWindow) -> Result<(), String> {
     if here.scheme() != "https" {
         return Err("not an https server".into());
     }
-    let url = format!("{}/chat/{bot}", here.origin().ascii_serialization());
+    open_in_browser(&format!("{}/chat/{bot}", here.origin().ascii_serialization()))
+}
+
+fn open_in_browser(url: &str) -> Result<(), String> {
     #[cfg(windows)]
     let mut cmd = std::process::Command::new("rundll32");
     #[cfg(windows)]
-    cmd.args(["url.dll,FileProtocolHandler", &url]);
+    cmd.args(["url.dll,FileProtocolHandler", url]);
     #[cfg(target_os = "macos")]
     let mut cmd = std::process::Command::new("open");
     #[cfg(target_os = "macos")]
@@ -166,43 +203,83 @@ fn quit(app: tauri::AppHandle) {
     app.exit(0);
 }
 
+/// The cursor from the window's top left, and the window's size, in one unit.
 #[cfg(windows)]
-fn cursor_pos() -> Option<(i32, i32)> {
+fn cursor_in_window(win: &tauri::WebviewWindow) -> Option<(i32, i32, u32, u32)> {
     use windows_sys::Win32::Foundation::POINT;
     use windows_sys::Win32::UI::WindowsAndMessaging::GetCursorPos;
     let mut p = POINT { x: 0, y: 0 };
-    if unsafe { GetCursorPos(&mut p) } != 0 { Some((p.x, p.y)) } else { None }
+    if unsafe { GetCursorPos(&mut p) } == 0 {
+        return None;
+    }
+    let (pos, size) = (win.outer_position().ok()?, win.outer_size().ok()?);
+    Some((p.x - pos.x, p.y - pos.y, size.width, size.height))
 }
 
-#[cfg(not(windows))]
-fn cursor_pos() -> Option<(i32, i32)> {
+#[cfg(target_os = "macos")]
+use mac::cursor_in_window;
+
+#[cfg(not(any(windows, target_os = "macos")))]
+fn cursor_in_window(_win: &tauri::WebviewWindow) -> Option<(i32, i32, u32, u32)> {
     None
 }
 
 fn main() {
     let mask: Shared = Arc::new(Mutex::new(Mask::default()));
     tauri::Builder::default()
+        // By default the window library reads the keyboard itself while one of
+        // our windows is in front, and Windows then skips control's key hook:
+        // Esc would not stop a bot.
+        .device_event_filter(tauri::DeviceEventFilter::Always)
         .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(page::watch())
         .manage(mask.clone())
+        .manage(page::Shared::default())
+        .manage(Current::default())
         .manage(updates::Updates::default())
+        .manage(control::Control::default())
         .invoke_handler(tauri::generate_handler![
             set_mask,
             diag,
             start_drag,
+            start_resize,
             quit,
             get_servers,
             server_answers,
             set_server,
             open_chat,
+            page::needs_frame,
+            page::sign_in_here,
+            signin::can_browser_sign_in,
+            signin::browser_sign_in,
             updates::update_status,
             updates::check_update,
             updates::set_update_check,
             updates::skip_update,
-            updates::install_update
+            updates::install_update,
+            control::control_ready,
+            control::control_open,
+            control::control_act,
+            control::control_shown,
+            control::control_start,
+            control::control_stop,
+            control::control_fit
         ])
         .on_page_load({
             let mask = mask.clone();
-            move |_webview, _payload| {
+            move |webview, payload| {
+                if webview.label() != "avatar" {
+                    return;
+                }
+                let started = payload.event() == tauri::webview::PageLoadEvent::Started;
+                control::page_changed(webview.app_handle(), payload.url(), !started);
+                if !started {
+                    return;
+                }
+                let server = current_server(webview.app_handle());
+                if let Ok(mut p) = webview.state::<page::Shared>().lock() {
+                    p.started(payload.url(), server.as_deref());
+                }
                 // A new page has drawn nothing yet: forget the old avatar's
                 // mask until this page reports its own.
                 if let Ok(mut m) = mask.lock() {
@@ -219,18 +296,48 @@ fn main() {
             diag_line(&format!("start v{}", app.package_info().version));
             updates::start(app.handle());
             let win = app.get_webview_window("avatar").expect("avatar window");
+            #[cfg(target_os = "macos")]
+            mac::add_dialogs(&win);
+            if let Ok(mut p) = app.state::<page::Shared>().lock() {
+                p.set_home(win.url().ok());
+            }
+            // The title bar's close button ends the app, as the avatar's ✕ does.
+            let handle = app.handle().clone();
+            win.on_window_event(move |e| {
+                if matches!(e, tauri::WindowEvent::CloseRequested { .. }) {
+                    handle.exit(0);
+                }
+            });
+            let mut place = place::Keeper::restore(&win);
             let mask = mask.clone();
             std::thread::spawn(move || {
                 let mut ignoring: Option<bool> = None;
+                let mut framed = false;
+                let mut floating = false;
                 loop {
                     std::thread::sleep(Duration::from_millis(16));
-                    let (Some((cx, cy)), Ok(pos), Ok(size)) =
-                        (cursor_pos(), win.outer_position(), win.outer_size())
-                    else {
+                    let (want_frame, want_float) =
+                        win.state::<page::Shared>().lock().map(|p| (p.wants_frame(), p.floats())).unwrap_or((framed, floating));
+                    if want_float != floating {
+                        floating = want_float;
+                        let r = win.set_always_on_top(floating);
+                        diag_line(&format!("floating={floating} -> {r:?}"));
+                        // The page has only now drawn the avatar (or stopped):
+                        // tell it again whether the cursor is over it.
+                        ignoring = None;
+                    }
+                    if want_frame != framed {
+                        framed = want_frame;
+                        let r = win.set_decorations(framed);
+                        // Changing the frame takes the keyboard from the page.
+                        let _ = AsRef::<tauri::Webview>::as_ref(&win).set_focus();
+                        diag_line(&format!("frame={framed} -> {r:?}"));
+                    }
+                    place.look(&win, framed);
+                    let Some((lx, ly, width, height)) = cursor_in_window(&win) else {
                         continue;
                     };
-                    let (lx, ly) = (cx - pos.x, cy - pos.y);
-                    let inside = lx >= 0 && ly >= 0 && (lx as u32) < size.width && (ly as u32) < size.height;
+                    let inside = lx >= 0 && ly >= 0 && (lx as u32) < width && (ly as u32) < height;
                     // No mask means the page isn't the avatar (a sign-in
                     // page, an error): the whole window takes the mouse and
                     // keyboard so it can be used.
@@ -239,8 +346,8 @@ fn main() {
                         if m.cols == 0 || m.rows == 0 {
                             true
                         } else {
-                            let c = (lx as usize * m.cols) / size.width as usize;
-                            let r = (ly as usize * m.rows) / size.height as usize;
+                            let c = (lx as usize * m.cols) / width as usize;
+                            let r = (ly as usize * m.rows) / height as usize;
                             m.bits.get(r * m.cols + c).copied().unwrap_or(0) == 1
                         }
                     };

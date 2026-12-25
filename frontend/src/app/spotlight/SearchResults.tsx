@@ -7,7 +7,7 @@ import { getPalette, type BotColorMap } from "@/lib/botColorUtils";
 import { navigationIconFor, type NavigationIconComponent } from "@/app/navigationIconRegistry";
 import type { SearchResult } from "./SearchProvider";
 import type { SearchSection } from "./useSearchResults";
-import { CONTROL } from "./SearchControls";
+import { CONTROL } from "./SearchField";
 import { resultKey } from "./searchState";
 import SessionSearchRow from "./SessionSearchRow";
 import { highlightRange } from "./messageQuery";

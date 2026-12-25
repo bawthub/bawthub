@@ -60,6 +60,20 @@ describe("speaker claims (TASK-3276)", () => {
     assert.ok(sock.frames.some((f) => f.type === "active"));
   });
 
+  it("F073: every pane's socket carries this page's claims, whichever opened last", () => {
+    const dash = recorder();
+    const other = recorder();
+    attachSpeakerClaims("dash", dash.send);
+    const closeOther = attachSpeakerClaims("other", other.send);
+    noteSentMessage("dash", "m1");
+    assert.deepEqual(sentIds(dash.frames), ["m1"]);
+    assert.deepEqual(sentIds(other.frames), []);
+    assert.ok(other.frames.some((f) => f.type === "active"));
+    closeOther();
+    noteSentMessage("dash", "m2");
+    assert.deepEqual(sentIds(dash.frames), ["m1", "m2"]);
+  });
+
   it("reports input at most every few seconds", () => {
     mock.timers.enable({ apis: ["Date"], now: 1_000_000 });
     const sock = recorder();

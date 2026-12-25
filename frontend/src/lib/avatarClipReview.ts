@@ -5,6 +5,7 @@
  */
 
 import { isClipSlot, TUNING_SPEED_MAX, TUNING_SPEED_MIN, type ClipSlot, type ClipTuning } from "./avatarClipTuning";
+import { BOT_SLUG_RE } from "./botSlug";
 
 export { CLIP_SLOTS, isClipSlot, type ClipSlot, type ClipTuning, type NowPlaying } from "./avatarClipTuning";
 
@@ -120,7 +121,7 @@ export function parseVote(body: unknown): ClipVoteInput | string {
   const note = typeof b.note === "string" ? b.note.trim().slice(0, 2000) : "";
   const spoken = typeof b.spokenText === "string" ? b.spokenText.trim().slice(0, 2000) : "";
   const decisionId = typeof b.decisionId === "string" && /^[A-Za-z0-9_-]{1,80}$/.test(b.decisionId) ? b.decisionId : undefined;
-  const bot = typeof b.botSlug === "string" && /^[a-z0-9][a-z0-9_-]{0,63}$/.test(b.botSlug) ? b.botSlug : undefined;
+  const bot = typeof b.botSlug === "string" && BOT_SLUG_RE.test(b.botSlug) ? b.botSlug : undefined;
   const image = typeof b.imageAssetId === "string" && /^ma_[0-9A-Za-z]{10,40}$/.test(b.imageAssetId) ? b.imageAssetId : undefined;
   if (b.verdict === "down" && !reasons.length && !note && !image) return "a thumbs down needs a reason";
   return {

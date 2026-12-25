@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { ChatPaneBotContext } from "@/app/chat/chatPaneBot";
 import CompactAssistantTurn from "@/app/chat/CompactAssistantTurn";
 import { fetchTurnDetailModel } from "@/app/chat/history/turnDetailSnapshot";
 import { useActiveBotStream } from "@/app/chat/useMessageStreamState";
@@ -49,15 +50,19 @@ export default function TurnResponseViewport({
       // which is exactly what a click on the response body should do. Any inner
       // interactive control (tools toggle, tool-call cards) stops propagation
       // on its own click so it doesn't ALSO open the modal.
-      onKeyDown={(event) => event.stopPropagation()}
+      // Escape passes: an overlay opened from a tool card closes on it.
+      onKeyDown={(event) => { if (event.key !== "Escape") event.stopPropagation(); }}
       className={fillContainer ? "flex flex-1 min-h-0 flex-col" : undefined}
     >
-      <CompactAssistantTurn
-        model={model}
-        loading={!streaming && !!requestKey && historical.key !== requestKey}
-        streaming={streaming}
-        fillContainer={fillContainer}
-      />
+      {/* Tool cards look up this bot's open questions and approvals. */}
+      <ChatPaneBotContext.Provider value={botId}>
+        <CompactAssistantTurn
+          model={model}
+          loading={!streaming && !!requestKey && historical.key !== requestKey}
+          streaming={streaming}
+          fillContainer={fillContainer}
+        />
+      </ChatPaneBotContext.Provider>
     </div>
   );
 }

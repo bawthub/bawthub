@@ -5,19 +5,18 @@
 // Recent, the pending-review count, Refresh and New project.
 
 import { useCallback, useMemo, useRef, useState, type ComponentType } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Clock, Eye, GripVertical, LayoutGrid, Plus, RefreshCw, Table2 } from "lucide-react";
 import AnchoredPopover from "@/app/AnchoredPopover";
 import { TaskTag } from "@/app/tasks/TaskTag";
 import { useTaskModalStore } from "@/app/tasks/useTaskModalStore";
-import type { AgentTask } from "@/app/tasks/api";
 import { CONTROL, SearchControl, toolButton } from "../board/BoardViewControls";
 import BotStatusStrip from "./BotStatusStrip";
 import {
-  PROJECTS_QUERY,
   STATUS_FILTERS,
-  UNASSIGNED_QUERY,
+  UNASSIGNED_LIMIT,
+  useProjectTasks,
   useProjectsView,
+  type ProjectTask,
   type TaskSortMode,
   type TaskViewMode,
 } from "./projectsView";
@@ -64,7 +63,7 @@ const SORT_OPTIONS: Option<TaskSortMode>[] = [
   { value: "recent", label: "Recent", Icon: Clock },
 ];
 
-type ReviewItem = AgentTask & { projectName: string | null; projectColor: string | null };
+type ReviewItem = ProjectTask & { projectName: string | null; projectColor: string | null };
 
 /** Tasks waiting in REVIEW; picking one shows all statuses and opens it. */
 function ReviewMenu({ items }: { items: ReviewItem[] }) {
@@ -132,20 +131,18 @@ function ReviewMenu({ items }: { items: ReviewItem[] }) {
 }
 
 export default function ProjectsControls() {
-  const queryClient = useQueryClient();
   const view = useProjectsView();
   const [refreshing, setRefreshing] = useState(false);
-  const { data: projects = [] } = useQuery(PROJECTS_QUERY);
-  const { data: unassigned } = useQuery(UNASSIGNED_QUERY);
+  const { projects, unassigned, refresh: reload } = useProjectTasks();
 
   const reviewItems = useMemo(() => {
     const items: ReviewItem[] = [];
     for (const p of projects) {
-      for (const t of p.tasks ?? []) {
+      for (const t of p.tasks) {
         if (t.status === "REVIEW") items.push({ ...t, projectName: p.name, projectColor: p.color });
       }
     }
-    for (const t of unassigned?.tasks ?? []) {
+    for (const t of unassigned.slice(0, UNASSIGNED_LIMIT)) {
       if (t.status === "REVIEW") items.push({ ...t, projectName: null, projectColor: null });
     }
     return items;
@@ -154,10 +151,7 @@ export default function ProjectsControls() {
   const refresh = async () => {
     setRefreshing(true);
     try {
-      await Promise.all([
-        queryClient.refetchQueries({ queryKey: PROJECTS_QUERY.queryKey }),
-        queryClient.refetchQueries({ queryKey: UNASSIGNED_QUERY.queryKey }),
-      ]);
+      await reload();
     } finally {
       setRefreshing(false);
     }

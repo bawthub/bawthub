@@ -26,6 +26,16 @@ export function newerMigrations(recorded, known = migrationNames()) {
 }
 
 /**
+ * Migrations that started and never finished (an error or a power cut). Prisma
+ * refuses every deploy while one is there, and may have applied part of it.
+ */
+export function assertNoInterruptedMigration(recorded) {
+  const names = recorded.filter((row) => !row.applied && !row.rolledBack).map((row) => row.name);
+  if (!names.length) return;
+  throw new Error(`An earlier database update did not finish (${names.join(", ")}), so this one cannot continue. Nothing was changed. Put back the copy of the databases saved before that update (in deploy/.update/databases), as docs/INSTALL.md describes under "Put back a copy of the databases", then run this again.`);
+}
+
+/**
  * `newer` is newerMigrations() for the frontend database. When it is not
  * empty, tables this image does not know belong to that newer release.
  */
@@ -88,7 +98,8 @@ async function assertUsableByThisVersion(client) {
 async function recordedMigrations(client, tables) {
   if (!tables.includes("_prisma_migrations")) return [];
   const { rows } = await client.query(`
-    SELECT migration_name AS name, finished_at IS NOT NULL AND rolled_back_at IS NULL AS applied
+    SELECT migration_name AS name, finished_at IS NOT NULL AND rolled_back_at IS NULL AS applied,
+      rolled_back_at IS NOT NULL AS "rolledBack"
     FROM ${qualifiedName("_prisma_migrations")}`);
   return rows;
 }
@@ -120,6 +131,8 @@ export async function preflight({ app, frontend, createLocalFrontend }) {
     if (newer.length && migrationNames().every((name) => applied.has(name))) {
       await assertUsableByThisVersion(frontendClient);
       console.log(NOTHING_TO_MIGRATE);
+    } else {
+      assertNoInterruptedMigration(recorded);
     }
   } finally {
     await frontendClient?.end();

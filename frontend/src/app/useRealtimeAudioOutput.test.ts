@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { isSoundBlocked, onSoundBlockedChange, remainingBufferedSeconds, resumeOutputNodes, settleWithin, suspendOutputNodes } from "./useRealtimeAudioOutput";
+import { disposeOutput, isSoundBlocked, onSoundBlockedChange, remainingBufferedSeconds, resumeOutputNodes, settleWithin, suspendOutputNodes } from "./useRealtimeAudioOutput";
 
 // Mimics Chromium: resume()/suspend() resolve later, and `state` only flips
 // when they settle, applied in call order.
@@ -130,4 +130,15 @@ test("our own idle suspend after a resume is not read as an autoplay block", asy
     if (nav) Object.defineProperty(globalThis, "navigator", nav);
     else delete (globalThis as { navigator?: unknown }).navigator;
   }
+});
+
+test("a setup that failed part way closes what it had opened", () => {
+  let closed = 0;
+  const audioContext = { state: "running", close: async () => { closed++; } } as unknown as AudioContext;
+  disposeOutput({ audioContext });
+  assert.equal(closed, 1, "no sink, worklet or decoder yet");
+  let ended = 0;
+  disposeOutput({ audioContext, decoder: { terminate: () => { ended++; } } as unknown as Worker });
+  assert.deepEqual([closed, ended], [2, 1]);
+  disposeOutput({ audioContext: { state: "closed", close: () => { throw new Error("closed twice"); } } as unknown as AudioContext });
 });

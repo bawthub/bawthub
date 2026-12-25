@@ -1,6 +1,6 @@
 "use client";
 
-import { applyReplyHeardEvent } from "./heard/heardReply"; import { handleMessagesRemoved } from "./history/messagesRemoved";
+import { noteDreams } from "./dreams/dreams"; import { applyReplyHeardEvent } from "./heard/heardReply"; import { handleMessagesRemoved } from "./history/messagesRemoved";
 import { useEffect } from "react"; import { noteLiveTurnEvent } from "../avatar/emotes/livePhase";
 import { resumeGapMs } from "./history/longGapRecovery"; import { applyResponseAudioEvent, noteTurnPrompt } from "./responseAudio/responseAudioStore";
 import { createSseResumeLifecycle, firstConnectReplayPending, firstConnectSinceQuery } from "./stream/sseResumeLifecycle";
@@ -15,13 +15,14 @@ import { chatDebug } from "./chatDebug";
 import { commitServerOriginatedTurn, forgetTurnAssistantAuthor, handleTurnStart } from "./commitServerOriginatedTurn";
 import { resolveAndCacheTurnMessageId } from "./resolveTurnMessageId";
 import { applyTurnCompleteMetadata } from "./turns/graftTurnCompleteMetadata";
+import { openLiveStream, type LiveStream } from "@/lib/liveStream";
 import { getSseConsumerId } from "./stream/sseConsumerId";
 import { isServerOutage } from "../notifications/serverOutage";
 import { recordResumeCursor, resumeQuery, seedResumeCursors } from "./stream/resumeCursor";
 import { liteGate, interruptPromotions, onLiteHello, resetLitePromotion } from "./stream/litePromotion";
 import { liteQuery, useLiteStreamKey } from "./stream/useLiteStreamKey";
 import { litePromotionDeps } from "./stream/litePromotionDeps";
-import { admitUnifiedEvent } from "./stream/unifiedEventAdmission";
+import { admitUnifiedEvent, isUnifiedEvent, reportFailedEvent } from "./stream/unifiedEventAdmission";
 import { cleanupCompletedTurnProjection } from "./turnLifecycleCleanup";
 import { clearLiveReasoning, publishLiveReasoning } from "./reasoning/liveReasoningFeed";
 import { completeLiveTurnUsage, publishLiveTurnUsage } from "./usage/liveTurnUsage";
@@ -29,6 +30,7 @@ import { clearLiveUpstreamStatus } from "./status/liveUpstreamStatus";
 import { parseTurnUsageEvent } from "./usage/turnUsageEvent";
 import { publishBalanceUpdate } from "./usage/balanceEvents";
 import { handleSessionResumed } from "./threads/sessionResumptionEvents";
+import { notePrivateSession } from "./threads/privateSessions";
 import { liveTurns } from "./turns/liveTurns";
 import { handleToolEnd, handleToolExecuting, handleToolStart, handleToolAwaitResult, handleLlmResponse } from "./unifiedToolEventHandlers";
 import { handleInterBotDelivery } from "./unifiedInterBotDeliveryHandler";
@@ -242,7 +244,7 @@ export function handleTurnComplete(received: TurnCompleteEvent): void {
   cleanupCompletedTurnProjection(event.bot_id, event.turn_id, mappedUserMessageId);
   // Trigger avatar animation if one was chosen for this turn
   if (event.animation) {
-    useAvatarStore.getState().triggerAnimation(event.animation);
+    useAvatarStore.getState().triggerAnimation(event.animation, event.bot_id);
   }
 }
 
@@ -254,7 +256,7 @@ export function handleTurnComplete(received: TurnCompleteEvent): void {
 const SSE_IDLE_TIMEOUT_MS = 45_000;
 
 interface SseState {
-  es: EventSource | null;
+  es: LiveStream | null;
   reconnectTimer: ReturnType<typeof setTimeout> | null;
   watchdogTimer: ReturnType<typeof setInterval> | null;
   attempt: number;
@@ -383,6 +385,7 @@ export function dispatchUnifiedEvent(rawData: string, userId?: string, opts: { f
   try {
     const data = JSON.parse(rawData);
     parsed = data;
+    if (!isUnifiedEvent(data)) throw new Error("malformed event envelope");
     // TASK-3497 lite mode, before admission so a buffered frame is admitted,
     // deduped and cursor-recorded exactly once, when it drains. A pinned
     // stream's cursor doesn't advance in the finally below.
@@ -395,7 +398,7 @@ export function dispatchUnifiedEvent(rawData: string, userId?: string, opts: { f
     // top-level) so HMR-edited handlers take effect without forcing
     // an SSE reconnect.  See `_liveHandlers` for the rationale.
     if (relayWindowFrame(data)) return;
-    noteLiveTurnEvent(data); noteTurnPrompt(data);
+    notePrivateSession(data); noteLiveTurnEvent(data); noteTurnPrompt(data);
     if (data?._type === "tool_event") {
       chatDebug("sse", data.bot_id ?? "global", { event: data.event, tool: data.tool_name, callId: data.call_id, turnId: data.turn_id });
       if (data.event === "tool_start") _liveHandlers.toolStart(data as ToolStartEvent);
@@ -440,7 +443,7 @@ export function dispatchUnifiedEvent(rawData: string, userId?: string, opts: { f
       if (data.bot_id && data.session && typeof data.session.id === "string") {
         useThreadStore.getState().applySessionUpdate(data.bot_id, evUser, data.session);
       }
-    } else if (data?._type === "messages_removed") handleMessagesRemoved(data); else if (data?._type === "session_resumed") _liveHandlers.sessionResumed(data); else if (data?._type === "response_audio") applyResponseAudioEvent(data); else if (data?._type === "reply_heard") applyReplyHeardEvent(data);
+    } else if (data?._type === "messages_removed") handleMessagesRemoved(data); else if (data?._type === "session_resumed") _liveHandlers.sessionResumed(data); else if (data?._type === "response_audio") applyResponseAudioEvent(data); else if (data?._type === "reply_heard") applyReplyHeardEvent(data); else if (data?._type === "dream") noteDreams([data.dream]);
     else if (data?._type === "session_reset") {
       chatDebug("sse", data.bot_id ?? "global", { event: "session_reset", sessionKey: data.session_key, hadSession: data.had_session, provider: data.provider });
       _liveHandlers.sessionReset(data as SessionResetEvent);
@@ -486,7 +489,7 @@ export function dispatchUnifiedEvent(rawData: string, userId?: string, opts: { f
       _liveHandlers.upstreamStatus(data as UpstreamStatusEvent);
     }
   } catch (error) {
-    console.warn("[chat] unified event dispatch failed", error);
+    reportFailedEvent(parsed, error);
   } finally { recordResumeCursor(parsed); } // Advance even after replay drops or handler failures.
 }
 
@@ -523,13 +526,12 @@ export function useUnifiedEventStream({
     const consumerId = getSseConsumerId();
     const newParamsKey = `${scopeKey}|${consumerId}`;
 
-    // If the connection is alive and params haven't changed, skip (Fast Refresh path)
-    if (st.es && st.es.readyState !== EventSource.CLOSED && st.paramsKey === newParamsKey) {
-      return; // keep existing connection
-    }
+    // Fast Refresh or a re-mount with the same params keeps an open connection,
+    // and this run takes over its reconnects below. One still connecting is
+    // rebuilt: its hello would reach the previous run's cancelled handlers.
+    const kept = st.es && st.es.readyState === EventSource.OPEN && st.paramsKey === newParamsKey ? st.es : null;
 
-    // Params changed or no live connection — tear down old and rebuild
-    st.es?.close(); st.es = null;
+    if (!kept) { st.es?.close(); st.es = null; }
     if (st.reconnectTimer) { clearTimeout(st.reconnectTimer); st.reconnectTimer = null; }
     if (st.watchdogTimer) { clearInterval(st.watchdogTimer); st.watchdogTimer = null; }
     st.paramsKey = newParamsKey;
@@ -567,7 +569,7 @@ export function useUnifiedEventStream({
           `&consumer_id=${encodeURIComponent(consumerId)}` + liteQuery(streamLiteKey) + resumeQuery() + sinceQuery;
 
       markActivity();
-      st.es = new EventSource(url);
+      st.es = openLiveStream(url);
 
       st.es.addEventListener("hello", (e: MessageEvent) => {
         st.attempt = 0;
@@ -603,14 +605,16 @@ export function useUnifiedEventStream({
         markActivity(); dispatchUnifiedEvent(e.data, streamUserId);
       });
 
-      st.es.onerror = (err) => {
-        chatDebug("sse", "global", { action: "error", attempt: st.attempt + 1 });
-        if (!pageHidden) console.warn("[SSE] Connection error, reconnecting (attempt", st.attempt + 1, ")", err); // page exit aborts the stream
-        window.dispatchEvent(new CustomEvent("app:sse-error", { detail: { attempt: st.attempt + 1 } }));
-        if (st.disconnectedAt === null) st.disconnectedAt = Date.now(); noteDropped();
-        st.es?.close(); st.es = null;
-        scheduleReconnect(false);
-      };
+      st.es.onerror = onStreamError;
+    };
+
+    const onStreamError = (err: Event) => {
+      chatDebug("sse", "global", { action: "error", attempt: st.attempt + 1 });
+      if (!pageHidden) console.warn("[SSE] Connection error, reconnecting (attempt", st.attempt + 1, ")", err); // page exit aborts the stream
+      window.dispatchEvent(new CustomEvent("app:sse-error", { detail: { attempt: st.attempt + 1 } }));
+      if (st.disconnectedAt === null) st.disconnectedAt = Date.now(); noteDropped();
+      st.es?.close(); st.es = null;
+      scheduleReconnect(false);
     };
 
     let pageHidden = false; const onPageHide = () => { pageHidden = true; };
@@ -631,7 +635,7 @@ export function useUnifiedEventStream({
       }
     }, 15_000);
 
-    connect();
+    if (kept) kept.onerror = onStreamError; else connect();
 
     return () => {
       cancelled = true;

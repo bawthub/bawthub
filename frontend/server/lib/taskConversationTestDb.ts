@@ -70,7 +70,7 @@ export function createTaskConversationTestDb(): PrismaClient {
       const session = sessions.find((s) => s.id === row.taskSessionId);
       joined.taskSession = { ...session, task: project(tasks.find((t) => t.id === session?.taskId), args.include.taskSession.include?.task ?? {}) };
     }
-    if (args.include?.project) joined.project = null;
+    if (args.include?.project) joined.project = row.project ?? null;
     if (args.include?.steps) joined.steps = [];
     if (args.select) {
       return Object.fromEntries(Object.entries(args.select).filter(([, enabled]) => enabled).map(([key, spec]) => [key,
@@ -167,12 +167,22 @@ export function createTaskConversationTestDb(): PrismaClient {
     agentProject: model([], "task"),
     botReplyNotification: model(notifications, "notification"),
     agentActivity: model(activities, "activity"),
+    agentTaskTextRevision: model([], "activity"),
     $queryRaw: async (strings: TemplateStringsArray, ...values: unknown[]) => {
       if (strings.join("?").includes('FROM "AgentTask"')) {
         const task = tasks.find((t) => t.id === values[0]);
         return task ? [{ ...task, focusRank: task.focusRank ?? null, archivedAt: task.archivedAt ?? null, projectId: task.projectId ?? null }] : [];
       }
       if (strings.join("?").includes("pg_advisory_xact_lock")) return [{ locked: true }];
+      // writePositions: only the cards that move, and no updatedAt stamp.
+      if (strings.join("?").includes('UPDATE "AgentTask" AS t SET "position"')) {
+        return (values[0] as string[]).flatMap((id, position) => {
+          const task = tasks.find((t) => t.id === id);
+          if (!task || (task.position ?? 0) === position) return [];
+          task.position = position;
+          return [{ id }];
+        });
+      }
       throw new Error(`Unexpected SQL in task test: ${strings.join("?")}`);
     },
     $transaction: (fn: (tx: unknown) => Promise<unknown>) => {

@@ -1,10 +1,21 @@
 # Default CPU tenant voice: pinned published images, no host bind mounts.
 # Pocket's non-cloning model and matching published Alba preset download into
 # a writable, persistent named HF cache; failures remain unhealthy (not Moshi).
+# Container logs are capped at 3 files of 10 MB each (TASK-3985). Every file
+# that defines a service carries this block; tests/test_tenant_dns_isolation.py
+# checks each service has it.
+x-logging: &logging
+  driver: json-file
+  options: {max-size: "10m", max-file: "3"}
+
+# Speech goes first (TASK-4107): 4x the default CPU weight for every service in
+# a call's audio path, here and in the cpu-stt, moshi-gpu and whisper-gpu
+# files. It only matters when the machine is busy; without it, other work on
+# the host makes a reply stop and start mid-sentence.
 services:
   app:
     environment:
-      # Same reader group as house previews; frontend retains UID 1001 access.
+      # The voice backend's reader group; frontend retains UID 1001 access.
       # Export atomically as 0640 even when HOUSES=0.
       - BAWTHUB_SERVICE_TOKEN_EXPORT_GID=1000
       # Speech for home speaker announcements (TASK-3818). The bundled backend
@@ -14,6 +25,8 @@ services:
 
   pocket-tts:
     image: ${POCKET_IMAGE_REF:?set published ghcr.io/bawthub/pocket-tts@sha256 digest}
+    logging: *logging
+    cpu_shares: 4096
     dns_search: ["."]  # TASK-1561, see docker-compose.base.yml
     environment:
       # Preset Alba until the owner saves a Hugging Face token in Setup or
@@ -37,6 +50,8 @@ services:
 
   voice-backend:
     image: ${VOICE_BACKEND_IMAGE_REF:?set published ghcr.io/bawthub/voice-backend@sha256 digest}
+    logging: *logging
+    cpu_shares: 4096
     dns_search: ["."]  # TASK-1561, see docker-compose.base.yml
     group_add: ["1000"]  # Read the proxy credential without changing image UID.
     environment:

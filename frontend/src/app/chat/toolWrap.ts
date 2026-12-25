@@ -1,4 +1,5 @@
 import { accountPreferenceDefault } from "@/lib/productDefaults";
+import { ACCOUNT_PREF_KEYS } from "@/lib/prefKeys";
 
 /**
  * Global tool-card output-wrap preference.
@@ -16,7 +17,7 @@ import { accountPreferenceDefault } from "@/lib/productDefaults";
  */
 
 /** Preferences key (persisted via usePreference). */
-export const TOOL_WRAP_KEY = "chat-tool-wrap";
+export const TOOL_WRAP_KEY = ACCOUNT_PREF_KEYS.toolWrap;
 
 /** On by default (TASK-2896): long tool output wraps instead of scrolling sideways. */
 export const DEFAULT_TOOL_WRAP = accountPreferenceDefault(TOOL_WRAP_KEY, true);

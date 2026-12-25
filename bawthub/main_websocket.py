@@ -30,15 +30,13 @@ from pydantic import BaseModel, Field, TypeAdapter, ValidationError, computed_fi
 from starlette.requests import Request
 
 import bawthub.openai_realtime_api_events as ora
-from bawthub import llm_api_key
 from bawthub.call_windows import router as call_windows_router
 from bawthub.connections import (
     ConnectionUnavailable,
-    ServiceTokenError,
     note_legacy_env,
-    read_service_token,
     require_field,
     resolve,
+    service_headers,
 )
 from bawthub.constants import (
     LLM_API_KEY,
@@ -57,12 +55,14 @@ from bawthub.exceptions import (
     make_ora_error,
 )
 from bawthub.handler import BawtHubHandler
+from bawthub.llm_client import client as llm_client
+from bawthub.llm_client import sync_client
 from bawthub.log_format import configure_voice_logging, log_probe_state
 from bawthub.proxy_auth import VOICE_USER_HEADER, ProxyTokenMiddleware
 from bawthub.service_discovery import async_ttl_cached
-from bawthub.stream_types import AdditionalOutputs, CloseStream, audio_to_float32
+from bawthub.stream_types import CloseStream, audio_to_float32
 from bawthub.stt.dictation_route import router as stt_dictation_router
-from bawthub.stt.opus_input import OpusInput
+from bawthub.stt.opus_input import OpusInput, float32_to_pcm16, pcm16_to_float32
 from bawthub.tts import get_registry, initialize_registry
 from bawthub.tts import restart as tts_restart
 from bawthub.tts.base_provider import TTSProviderError
@@ -75,10 +75,12 @@ from bawthub.tts.settings import AzureSettings, AzureVoiceConfig, get_store, mos
 from bawthub.tts.settings.admin_routes import router as tts_settings_router
 from bawthub.tts.settings.models import MAX_SPEED, MIN_SPEED
 from bawthub.tts.utterance import (
+    STREAM_WAIT_S,
     VoiceUnavailableError,
     select_voice_template,
     stream_utterance,
 )
+from bawthub.tts.voice_level import level_clip
 from bawthub.voice_sessions import (
     BOT_GONE_REASON,
     AdmissionDenied,
@@ -87,6 +89,7 @@ from bawthub.voice_sessions import (
 from bawthub.voice_sessions import (
     router as voice_sessions_router,
 )
+from bawthub.websocket_utils import ws_to_http
 
 
 @asynccontextmanager
@@ -133,7 +136,6 @@ async def _lifespan(app: FastAPI):
 
 
 # Every request to llm-bawt carries this service's API key (llm-bawt TASK-2380).
-llm_api_key.install()
 
 app = FastAPI(lifespan=_lifespan)
 # Chat streaming voice — ws /v1/tts/chat (TASK-262).
@@ -203,23 +205,15 @@ if PROFILE_ACTIVE:
             return HTMLResponse(_last_profile.output_html())  # type: ignore
 
 
-def _ws_to_http(ws_url: str) -> str:
-    """Convert a WebSocket URL to an HTTP URL."""
-    return ws_url.replace("ws://", "http://").replace("wss://", "https://")
-
-
 def _check_server_status(server_url: str, headers: dict | None = None) -> bool:
     """Check if the server is up by sending a GET request."""
     try:
-        response = requests.get(
-            server_url,
-            timeout=2,
-            headers=headers or {},
-        )
+        with sync_client(2, follow_redirects=True) as client:
+            response = client.get(server_url, headers=headers or {})
         ok = response.status_code == 200
         log_probe_state(logger, server_url, ok, f"status={response.status_code}")
         return ok
-    except requests.exceptions.RequestException as e:
+    except (httpx.HTTPError, httpx.InvalidURL) as e:
         log_probe_state(logger, server_url, False, f"error={type(e).__name__}")
         return False
 
@@ -516,7 +510,7 @@ async def _run_tts_restart(operation_id: str) -> None:
 
     operation["status"] = "running"
     operation["started_at"] = _now_iso()
-    health_url = _ws_to_http(TTS_SERVER) + "/api/build_info"
+    health_url = ws_to_http(TTS_SERVER) + "/api/build_info"
 
     async def healthy() -> bool:
         return await asyncio.to_thread(_check_server_status, health_url)
@@ -552,9 +546,7 @@ async def check_stt_health() -> bool:
         servers.append(STT_FALLBACK_SERVER)
     results = await asyncio.gather(
         *(
-            asyncio.to_thread(
-                _check_server_status, _ws_to_http(url) + "/api/build_info"
-            )
+            asyncio.to_thread(_check_server_status, ws_to_http(url) + "/api/build_info")
             for url in servers
         )
     )
@@ -577,7 +569,7 @@ async def _get_health(
         llm_up = tg.create_task(
             asyncio.to_thread(
                 _check_server_status,
-                _ws_to_http(LLM_SERVER) + "/v1/models",
+                ws_to_http(LLM_SERVER) + "/v1/models",
                 # The default vLLM server doesn't use auth, but this is needed if you
                 # use OpenAI or another LLM server.
                 headers={"Authorization": f"Bearer {LLM_API_KEY}"},
@@ -918,8 +910,8 @@ async def tts_preview(body: TtsPreviewRequest):
     chat streaming voice — so every provider (Moshi, Azure, Grok, ...) uses
     its real protocol implementation instead of an inline copy. Voice-ID →
     engine-voice resolution (e.g. moshi path_on_server from the admin
-    catalog) also lives there. Preview keeps non-strict resolution: its
-    historical behavior falls back to another provider rather than failing.
+    catalog) also lives there. Non-strict: a voice no catalog knows is tried
+    on the default provider.
     """
     from bawthub.tts.base_provider import TTSAudioChunk
 
@@ -980,12 +972,11 @@ async def tts_preview(body: TtsPreviewRequest):
                 status_code=400, detail="Only Moshi voices can be mixed"
             )
         from bawthub.tts import moshi_mix
-        from bawthub.tts.utterance import resolve_engine_voice
 
         try:
             session_kwargs["voice_embedding"] = await asyncio.to_thread(
                 moshi_mix.blend,
-                [(resolve_engine_voice(template, s.voice), s.weight) for s in body.mix],
+                [(template.resolve_voice(s.voice), s.weight) for s in body.mix],
             )
         except moshi_mix.MixError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -1002,7 +993,8 @@ async def tts_preview(body: TtsPreviewRequest):
     # occupying a worker indefinitely.
     timeout_seconds = min(180.0, max(30.0, len(body.text) / 18.0 + 20.0))
     try:
-        async with asyncio.timeout(timeout_seconds):
+        clock = asyncio.get_running_loop().time
+        async with asyncio.timeout(STREAM_WAIT_S + timeout_seconds) as limit:
             async for msg in stream_utterance(
                 body.voice,
                 body.text,
@@ -1011,6 +1003,7 @@ async def tts_preview(body: TtsPreviewRequest):
                 session_kwargs=session_kwargs,
                 # A preview is for hearing this exact voice: wake Moshi.
                 allow_standin=False,
+                on_open=lambda: limit.reschedule(clock() + timeout_seconds),
             ):
                 if isinstance(msg, TTSAudioChunk):
                     all_pcm.append(np.array(msg.pcm, dtype=np.float32))
@@ -1022,6 +1015,8 @@ async def tts_preview(body: TtsPreviewRequest):
                 f"{timeout_seconds:.0f} seconds"
             ),
         ) from exc
+    except VoiceUnavailableError as exc:
+        raise HTTPException(status_code=503, detail=exc.detail) from exc
     except Exception as exc:
         logger.exception("TTS preview synthesis failed")
         raise HTTPException(status_code=502, detail="TTS synthesis failed") from exc
@@ -1030,6 +1025,8 @@ async def tts_preview(body: TtsPreviewRequest):
         raise HTTPException(status_code=502, detail="TTS returned no audio")
 
     audio = np.concatenate(all_pcm, axis=0)
+    if set(session_kwargs) - {"speed"}:
+        audio = level_clip(audio, SAMPLE_RATE)  # unsaved changes: no level yet
     if body.output_gain <= 1.0:
         amplified_audio = audio * body.output_gain
     else:
@@ -1057,188 +1054,122 @@ async def tts_preview(body: TtsPreviewRequest):
 # =============================================================================
 
 
-def _llm_service_headers() -> dict[str, str | bytes]:
-    """The service bearer llm-bawt requires on history/memory mutations (TASK-2279).
-
-    Empty when no token is configured or it is unusable; llm-bawt then refuses
-    the mutation, which is the correct outcome, so this never raises.
-    """
+async def _proxy_llm(
+    method: str,
+    path: str,
+    params: dict[str, Any],
+    *,
+    body: Any = None,
+    mutation: bool = False,
+) -> JSONResponse:
+    """llm-bawt's own answer and status, or 503 when it gives none."""
     try:
-        token = read_service_token()
-    except ServiceTokenError as exc:
-        logger.error("service token unusable for llm-bawt mutation: %s", exc)
-        return {}
-    return {"Authorization": f"Bearer {token}"} if token else {}
-
-
-def _mutation_params(bot_id: str | None, user_id: str | None) -> dict[str, str]:
-    params: dict[str, str] = {}
-    if bot_id:
-        params["bot_id"] = bot_id
-    if user_id:
-        params["user_id"] = user_id
-    return params
+        async with llm_client(10, follow_redirects=True) as http:
+            response = await http.request(
+                method,
+                f"{LLM_SERVER}{path}",
+                params={k: v for k, v in params.items() if v not in (None, "")},
+                json=body,
+                headers=service_headers() if mutation else {},
+            )
+        return JSONResponse(content=response.json(), status_code=response.status_code)
+    except (httpx.HTTPError, ValueError) as e:
+        logger.warning("LLM server request failed: %s", e)
+        raise HTTPException(status_code=503, detail="LLM server unavailable") from e
 
 
 @app.get("/v1/memory/history")
-def get_memory_history(
+async def get_memory_history(
     bot_id: str | None = None, user_id: str | None = None, limit: int = 50
 ):
-    """Proxy to LLM server's history endpoint."""
-    try:
-        params: dict[str, str | int] = {"limit": limit}
-        if user_id:
-            params["user_id"] = user_id
-        if bot_id:
-            params["bot_id"] = bot_id
-        response = requests.get(f"{LLM_SERVER}/v1/history", params=params, timeout=10)
-        return JSONResponse(content=response.json(), status_code=response.status_code)
-    except requests.RequestException as e:
-        logger.warning("LLM server request failed: %s", e)
-        raise HTTPException(status_code=503, detail="LLM server unavailable") from e
+    return await _proxy_llm(
+        "GET",
+        "/v1/history",
+        {"limit": limit, "user_id": user_id, "bot_id": bot_id},
+    )
 
 
 @app.delete("/v1/memory/history")
-def clear_memory_history(bot_id: str | None = None, user_id: str | None = None):
-    """Proxy to LLM server's clear history endpoint."""
-    try:
-        response = requests.delete(
-            f"{LLM_SERVER}/v1/history",
-            params=_mutation_params(bot_id, user_id),
-            headers=_llm_service_headers(),
-            timeout=10,
-        )
-        return JSONResponse(content=response.json(), status_code=response.status_code)
-    except requests.RequestException as e:
-        logger.warning("LLM server request failed: %s", e)
-        raise HTTPException(status_code=503, detail="LLM server unavailable") from e
+async def clear_memory_history(bot_id: str | None = None, user_id: str | None = None):
+    return await _proxy_llm(
+        "DELETE",
+        "/v1/history",
+        {"bot_id": bot_id, "user_id": user_id},
+        mutation=True,
+    )
 
 
 @app.delete("/v1/memory/history/{message_id}")
-def delete_history_message(
+async def delete_history_message(
     message_id: str, bot_id: str | None = None, user_id: str | None = None
 ):
-    """Proxy to LLM server's delete history message endpoint."""
-    try:
-        response = requests.delete(
-            f"{LLM_SERVER}/v1/history/{message_id}",
-            params=_mutation_params(bot_id, user_id),
-            headers=_llm_service_headers(),
-            timeout=10,
-        )
-        return JSONResponse(content=response.json(), status_code=response.status_code)
-    except requests.RequestException as e:
-        logger.warning("LLM server request failed: %s", e)
-        raise HTTPException(status_code=503, detail="LLM server unavailable") from e
+    return await _proxy_llm(
+        "DELETE",
+        f"/v1/history/{quote(message_id, safe='')}",
+        {"bot_id": bot_id, "user_id": user_id},
+        mutation=True,
+    )
 
 
 @app.get("/v1/profiles")
-def list_profiles(
+async def list_profiles(
     entity_type: str = "user",
     entity_id: str | None = None,
     bot_id: str | None = None,
 ):
-    """Proxy to LLM server's profiles list endpoint."""
-    try:
-        params: dict[str, str] = {"entity_type": entity_type}
-        if entity_id:
-            params["entity_id"] = entity_id
-        if bot_id:
-            params["bot_id"] = bot_id
-        response = requests.get(f"{LLM_SERVER}/v1/profiles", params=params, timeout=10)
-        return JSONResponse(content=response.json(), status_code=response.status_code)
-    except requests.RequestException as e:
-        logger.warning("LLM server request failed: %s", e)
-        raise HTTPException(status_code=503, detail="LLM server unavailable") from e
+    return await _proxy_llm(
+        "GET",
+        "/v1/profiles",
+        {"entity_type": entity_type, "entity_id": entity_id, "bot_id": bot_id},
+    )
 
 
 @app.get("/v1/profiles/{entity_id}")
-def get_profile(entity_id: str, entity_type: str = "user", bot_id: str | None = None):
-    """Proxy to LLM server's profile endpoint for a specific entity."""
-    try:
-        params: dict[str, str] = {"entity_type": entity_type, "entity_id": entity_id}
-        if bot_id:
-            params["bot_id"] = bot_id
-        response = requests.get(f"{LLM_SERVER}/v1/profiles", params=params, timeout=10)
-        return JSONResponse(content=response.json(), status_code=response.status_code)
-    except requests.RequestException as e:
-        logger.warning("LLM server request failed: %s", e)
-        raise HTTPException(status_code=503, detail="LLM server unavailable") from e
+async def get_profile(
+    entity_id: str, entity_type: str = "user", bot_id: str | None = None
+):
+    return await list_profiles(entity_type, entity_id, bot_id)
 
 
 @app.post("/v1/memory/forget")
 async def forget_messages(
     request: Request, bot_id: str | None = None, user_id: str | None = None
 ):
-    """Proxy to LLM server's forget endpoint."""
-    try:
-        body = await request.json()
-        response = await asyncio.to_thread(
-            requests.post,
-            f"{LLM_SERVER}/v1/memory/forget",
-            json=body,
-            params=_mutation_params(bot_id, user_id),
-            headers=_llm_service_headers(),
-            timeout=10,
-        )
-        return JSONResponse(content=response.json(), status_code=response.status_code)
-    except requests.RequestException as e:
-        logger.warning("LLM server request failed: %s", e)
-        raise HTTPException(status_code=503, detail="LLM server unavailable") from e
+    return await _proxy_llm(
+        "POST",
+        "/v1/memory/forget",
+        {"bot_id": bot_id, "user_id": user_id},
+        body=await request.json(),
+        mutation=True,
+    )
 
 
 @app.post("/v1/memory/restore")
-def restore_messages(bot_id: str | None = None, user_id: str | None = None):
-    """Proxy to LLM server's restore endpoint."""
-    try:
-        response = requests.post(
-            f"{LLM_SERVER}/v1/memory/restore",
-            params=_mutation_params(bot_id, user_id),
-            headers=_llm_service_headers(),
-            timeout=10,
-        )
-        return JSONResponse(content=response.json(), status_code=response.status_code)
-    except requests.RequestException as e:
-        logger.warning("LLM server request failed: %s", e)
-        raise HTTPException(status_code=503, detail="LLM server unavailable") from e
+async def restore_messages(bot_id: str | None = None, user_id: str | None = None):
+    return await _proxy_llm(
+        "POST",
+        "/v1/memory/restore",
+        {"bot_id": bot_id, "user_id": user_id},
+        mutation=True,
+    )
 
 
 @app.get("/v1/memory/preview/recent")
-def preview_recent_messages(
+async def preview_recent_messages(
     count: int = 10, bot_id: str | None = None, user_id: str | None = None
 ):
-    """Proxy to LLM server's preview recent messages endpoint."""
-    try:
-        params: dict[str, str | int] = {"count": count}
-        if bot_id:
-            params["bot_id"] = bot_id
-        if user_id:
-            params["user_id"] = user_id
-        response = requests.get(
-            f"{LLM_SERVER}/v1/memory/preview/recent", params=params, timeout=10
-        )
-        return JSONResponse(content=response.json(), status_code=response.status_code)
-    except requests.RequestException as e:
-        logger.warning("LLM server request failed: %s", e)
-        raise HTTPException(status_code=503, detail="LLM server unavailable") from e
+    return await _proxy_llm(
+        "GET",
+        "/v1/memory/preview/recent",
+        {"count": count, "bot_id": bot_id, "user_id": user_id},
+    )
 
 
 @app.get("/v1/memory/stats")
-def get_memory_stats(bot_id: str | None = None, user_id: str | None = None):
-    """Proxy to LLM server's memory stats endpoint."""
-    try:
-        params = {}
-        if bot_id:
-            params["bot_id"] = bot_id
-        if user_id:
-            params["user_id"] = user_id
-        response = requests.get(
-            f"{LLM_SERVER}/v1/memory/stats", params=params, timeout=10
-        )
-        return JSONResponse(content=response.json(), status_code=response.status_code)
-    except requests.RequestException as e:
-        logger.warning("LLM server request failed: %s", e)
-        raise HTTPException(status_code=503, detail="LLM server unavailable") from e
+async def get_memory_stats(bot_id: str | None = None, user_id: str | None = None):
+    return await _proxy_llm(
+        "GET", "/v1/memory/stats", {"bot_id": bot_id, "user_id": user_id}
+    )
 
 
 @app.websocket("/v1/realtime")
@@ -1255,6 +1186,12 @@ async def websocket_route(websocket: WebSocket):
         while frame is not None and frame.f_back:
             frame = frame.f_back
         _current_profile.start(caller_frame=frame)
+
+    if SEMAPHORE.locked():
+        # Waiting in line would leave the caller talking to nobody.
+        await websocket.accept(subprotocol="realtime")
+        await _report_websocket_exception(websocket, MissingServiceAtCapacity("call"))
+        return
 
     async with SEMAPHORE:
         try:
@@ -1293,6 +1230,18 @@ async def websocket_route(websocket: WebSocket):
                 _current_profile = None
 
 
+_SERVICE_LABELS = {
+    "stt": "Speech recognition",
+    "stt-fallback": "Speech recognition",
+    "tts": "The speech server",
+    "llm": "The bots' server",
+}
+
+
+def _service_label(exc: MissingServiceAtCapacity | MissingServiceTimeout) -> str:
+    return _SERVICE_LABELS.get(exc.service, exc.service)
+
+
 async def _report_websocket_exception(websocket: WebSocket, exc: Exception):
     error_message = None
     tts_error_message = None
@@ -1300,17 +1249,20 @@ async def _report_websocket_exception(websocket: WebSocket, exc: Exception):
     for leaf in iter_leaf_exceptions(exc):
         if isinstance(leaf, MissingServiceUnavailable):
             error_message = (
-                f"Service '{leaf.service}' can't be reached right now. "
+                f"{_service_label(leaf)} can't be reached right now. "
                 "Please try again later."
             )
         elif isinstance(leaf, MissingServiceAtCapacity):
             error_message = (
-                f"Too many people are connected to service '{leaf.service}'. "
+                "Too many people are on calls right now. Please try again later."
+                if leaf.service == "call"
+                else f"{_service_label(leaf)} is busy right now. "
                 "Please try again later."
             )
         elif isinstance(leaf, MissingServiceTimeout):
             error_message = (
-                f"Service '{leaf.service}' timed out. Please try again later."
+                f"{_service_label(leaf)} took too long to answer. "
+                "Please try again later."
             )
         elif isinstance(leaf, TTSProviderError):
             tts_error_message = str(leaf)
@@ -1346,13 +1298,11 @@ async def _run_route(websocket: WebSocket, handler: BawtHubHandler, connection_i
     health = await get_health()
     if not health.realtime_ready:
         logger.info("Health check failed, closing WebSocket connection.")
-        await websocket.close(
-            code=status.WS_1011_INTERNAL_ERROR,
-            reason=f"Server is not healthy: {health}",
-        )
-        return
+        raise MissingServiceUnavailable("llm" if health.stt_up else "stt")
 
     emit_queue: asyncio.Queue[ora.ServerEvent] = asyncio.Queue()
+    # TASK-4003: the iPhone app's own call screen sends and plays raw PCM16.
+    pcm16 = websocket.query_params.get("format") == "pcm16"
     # TASK-3317: the server can end the call (its bot was deleted).
     watcher = asyncio.create_task(
         _close_when_ended(websocket, connection_id), name="close_when_ended()"
@@ -1360,18 +1310,20 @@ async def _run_route(websocket: WebSocket, handler: BawtHubHandler, connection_i
     try:
         async with asyncio.TaskGroup() as tg:
             tg.create_task(
-                receive_loop(websocket, handler, emit_queue, connection_id),
+                receive_loop(
+                    websocket, handler, emit_queue, connection_id, pcm16=pcm16
+                ),
                 name="receive_loop()",
             )
             tg.create_task(
-                emit_loop(websocket, handler, emit_queue), name="emit_loop()"
+                emit_loop(websocket, handler, emit_queue, pcm16=pcm16),
+                name="emit_loop()",
             )
             tg.create_task(handler.quest_manager.wait(), name="quest_manager.wait()")
             if logger.isEnabledFor(logging.DEBUG):
                 tg.create_task(debug_running_tasks(), name="debug_running_tasks()")
     finally:
         watcher.cancel()
-        await handler.cleanup()
         logger.info("websocket_route() finished")
 
 
@@ -1388,21 +1340,27 @@ async def _refuse(websocket: WebSocket, reason: str) -> NoReturn:
     raise WebSocketClosedError()
 
 
-async def bot_exists(bot_id: str) -> bool:
-    """Whether llm-bawt still has this bot (TASK-3317).
+async def call_bot_profile(bot_id: str) -> dict[str, Any] | None:
+    """This bot's profile, or None when llm-bawt no longer has it (TASK-3317).
 
-    Only a definite 404 refuses; if llm-bawt can't be asked, the call goes on
-    and llm-bawt still refuses any turn for a missing bot.
+    Only a definite 404 refuses; if llm-bawt can't be asked, the profile is
+    empty, the call goes on and llm-bawt still refuses any turn for a missing bot.
     """
     try:
-        async with httpx.AsyncClient(timeout=3) as client:
-            response = await client.get(
+        async with llm_client(3) as http:
+            response = await http.get(
                 f"{LLM_SERVER}/v1/bots/{quote(bot_id.lower(), safe='')}/profile"
             )
     except httpx.HTTPError as exc:
         logger.warning("Could not check bot %s exists (%s)", bot_id, type(exc).__name__)
-        return True
-    return response.status_code != 404
+        return {}
+    if response.status_code == 404:
+        return None
+    try:
+        profile = response.json() if response.is_success else {}
+    except ValueError:
+        profile = {}
+    return profile if isinstance(profile, dict) else {}
 
 
 async def _close_when_ended(websocket: WebSocket, connection_id: str) -> None:
@@ -1427,12 +1385,14 @@ async def receive_loop(
     handler: BawtHubHandler,
     emit_queue: asyncio.Queue[ora.ServerEvent],
     connection_id: str,
+    *,
+    pcm16: bool = False,
 ):
     """Receive messages from the WebSocket.
 
     Can decide to send messages via `emit_queue`.
     """
-    opus_input = OpusInput()
+    opus_input = None if pcm16 else OpusInput()
     while True:
         try:
             message_raw = await websocket.receive_text()
@@ -1498,15 +1458,22 @@ async def receive_loop(
             # caught by its end-calls signal instead.
             admitted_bot = voice_sessions.bot_of(connection_id)
             if admitted_bot != previous_bot and admitted_bot is not None:
-                if not await bot_exists(admitted_bot):
+                profile = await call_bot_profile(admitted_bot)
+                if profile is None:
                     await _refuse(websocket, BOT_GONE_REASON)
+                handler.agent_bot = bool(profile.get("agent_backend"))
         elif not voice_sessions.is_admitted(connection_id):
             await _refuse(websocket, "Voice session not configured")
 
         message_to_record = message
 
         if isinstance(message, ora.InputAudioBufferAppend):
-            pcm = await opus_input.decode(base64.b64decode(message.audio))
+            data = base64.b64decode(message.audio)
+            pcm = (
+                pcm16_to_float32(data)
+                if opus_input is None
+                else await opus_input.decode(data)
+            )
             if pcm is None:
                 continue
 
@@ -1518,20 +1485,16 @@ async def receive_loop(
                 await handler.receive((SAMPLE_RATE, pcm[np.newaxis, :]))
         elif isinstance(message, ora.SessionUpdate):
             await handler.update_session(message.session)
-            await emit_queue.put(ora.SessionUpdated(session=message.session))
+            await emit_queue.put(
+                ora.SessionUpdated(
+                    session=message.session, audio_format="pcm16" if pcm16 else "opus"
+                )
+            )
             if handler.tts_mode and (
                 "voice" in message.session.model_fields_set
                 or message.session.tts_mode is True
             ):
-                registry = get_registry()
-                voice_id = registry.realtime_voice_id(handler.tts_voice)
-                if await registry.select_template(voice_id) is None:
-                    await emit_queue.put(
-                        make_ora_error(
-                            type="warning",
-                            message="The call voice is unavailable. Replies remain text-only; select an available voice or retry.",
-                        )
-                    )
+                await handler.prepare_voice()
         elif isinstance(message, ora.BawtHubTextPrompt):
             await handler.receive_text_prompt(message.text, message.attachments)
 
@@ -1544,7 +1507,7 @@ async def receive_loop(
             await handler.force_response()
 
         elif isinstance(message, ora.BawtHubCancelPending):
-            await handler.cancel_pending()
+            await handler.review.cancel_pending()
 
         elif isinstance(message, ora.BawtHubStartOver):
             await handler.start_over()
@@ -1581,6 +1544,8 @@ async def emit_loop(
     websocket: WebSocket,
     handler: BawtHubHandler,
     emit_queue: asyncio.Queue[ora.ServerEvent],
+    *,
+    pcm16: bool = False,
 ):
     """Send messages to the WebSocket."""
     emit_debug_logger = EmitDebugLogger()
@@ -1604,11 +1569,6 @@ async def emit_loop(
 
             if emitted_by_handler is None:
                 continue
-            elif isinstance(emitted_by_handler, AdditionalOutputs):
-                assert len(emitted_by_handler.args) == 1
-                to_emit = ora.BawtHubAdditionalOutputs(
-                    args=emitted_by_handler.args[0],
-                )
             elif isinstance(emitted_by_handler, CloseStream):
                 # Close here explicitly so that the receive loop stops too
                 await websocket.close()
@@ -1626,11 +1586,15 @@ async def emit_loop(
                 _sr, audio = emitted_by_handler
                 audio = audio_to_float32(audio)
                 audio_sent_s += audio.shape[-1] / SAMPLE_RATE
-                opus_bytes = await asyncio.to_thread(opus_writer.append_pcm, audio)
+                encoded = (
+                    float32_to_pcm16(audio)
+                    if pcm16
+                    else await asyncio.to_thread(opus_writer.append_pcm, audio)
+                )
                 # Due to buffering/chunking, Opus doesn't necessarily output something on every PCM added
-                if opus_bytes:
+                if encoded:
                     to_emit = ora.ResponseAudioDelta(
-                        delta=base64.b64encode(opus_bytes).decode("utf-8"),
+                        delta=base64.b64encode(encoded).decode("utf-8"),
                     )
                 else:
                     continue

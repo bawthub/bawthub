@@ -131,11 +131,10 @@ By hand, after `git pull`, apply the checkout's newer image pins:
 ./deploy/bootstrap.sh update --pins FILE      # explicit lines: KEY FROM TO (FROM - = absent)
 ```
 
-Without `--pins` it plans every `*_IMAGE_REF` whose example value differs from
-your manifest, including optional parts you turned off (it would add an active
-`CPU_STT_IMAGE_REF`, turning the microphone on). It
-refuses unless each target is digest-pinned and each FROM still matches the
-manifest, then backs the manifest up to `.update/` beside it (owner-only; the
+Without `--pins` it plans every image pin whose example value differs from your
+manifest, custom ones included; parts you turned off stay off. It refuses
+unless each target is digest-pinned, each pin is a plain `KEY=value` line and
+each FROM still matches the manifest, then backs the manifest up to `.update/` beside it (owner-only; the
 backup holds your secrets), rewrites only those lines, and runs `up` (which
 ends with `verify`). Every other byte of the manifest is kept. If `up` fails,
 it restores the backup and runs `up` again. The installer replaces the
@@ -144,38 +143,28 @@ bootstrap then only restores the backup and exits `5`, and the installer puts
 the previous release's files back and starts the previous pins with them (old
 images never start with the new release's compose files).
 
-Disk space: before pulling, the installer logs free
-space where Docker keeps images and estimates what the update needs (new
-compressed layers from the registry × 3.5, plus 1 GB). When short, it first
-removes BawtHub images of older releases, keeping the running one, and stops
-with nothing changed if there's still no room. After a healthy update it keeps
-only the new release's images and the ones it replaced (the rollback target).
-Only `ghcr.io/bawthub/*` images (and a bundle's loopback copies) are removed,
-never one a container uses or another installation pins. Without registry
-access (an offline bundle) or a measurable image store (Docker Desktop), the
-pre-pull check is skipped; the post-update cleanup still runs.
+Disk space: before the manifest changes, `update` logs free space where Docker
+keeps images and estimates what the update needs (new compressed layers from
+the registry × 3.5, plus 1 GB; a target already here, also as a bundle's
+loopback copy, counts as downloaded). If there isn't room it stops with nothing
+changed. Without registry access (an offline bundle) or a measurable image
+store (Docker Desktop), this check is skipped.
 
-`bootstrap.sh update` run by hand (a source checkout with no installer state)
-does the same space check itself, before the manifest changes. Run by hand it
-cannot see every installation on the computer (one it never started, down with
-no containers, may pin the same image and be unable to download it again), so
-it only lists older images it could remove: after a successful update, and in
-its refusal when the disk is short. `BAWTHUB_UPDATE_PRUNE=1` removes them
-(before the pull when short, and after a successful update). It
-removes only BawtHub pins found in this manifest's own `.update/` backups
-(earlier releases this tenant ran), never the running release, this update's
-targets or the release it replaced, nor anything another installation pins, a
-release bundle's loopback copy of a kept pin, an image a kept pin shares, or
-an image any container (running or stopped) uses. Other installations are the
-other manifests in the same folder (they share `.update/`), those Compose
-containers point at, and every manifest bootstrap has run with on this
+`BAWTHUB_UPDATE_PRUNE=1`, which the installer sets, also removes images of
+older releases: before the pull when short, and after a healthy update. It
+removes only BawtHub images named in this manifest's own `.update/` backups and
+receipts (releases this tenant ran or tried) and a bundle's loopback copies of
+them. It keeps the running release, this update's targets, the release it
+replaced, an image any container (running or stopped) uses, and anything
+another installation pins. Other installations are the other manifests in the
+same folder (they share `.update/`), those in the usual install folders, those
+Compose containers point at, and every manifest bootstrap has run with on this
 computer, which it lists in `~/.local/share/bawthub/manifests`
-(`BAWTHUB_KNOWN_MANIFESTS` overrides the path), so a stopped installation with
-no containers keeps its images too. A target already here as a bundle's
-loopback copy counts as downloaded. The installer sets
-`BAWTHUB_UPDATE_IMAGES_MANAGED=1` so these steps don't run twice. The restore
-copy of the manifest is written before the pull, so a rollback is a rename and
-still works on a disk the pull filled.
+(`BAWTHUB_KNOWN_MANIFESTS` overrides the path). Run by hand without it,
+`update` only lists the images it could remove, because an installation outside
+those places would be missed. The restore copy of the manifest is written
+before the pull, so a rollback is a rename and still works on a disk the pull
+filled.
 
 Stdout is one JSON receipt (also saved in `.update/`): the pins, the outcome,
 and what is actually running afterwards (each service's image and health, and
@@ -183,7 +172,17 @@ the frontend's release identity). Exit codes: `0` current or updated; `3` the
 update failed and the previous pins came back healthy; `4` the update failed
 and recovery did not verify (run `verify`, inspect the logs); `1` refused with
 nothing changed. Recovery restores image pins only: database migrations the new
-release applied stay applied, so back up the databases before a major update.
+release applied stay applied. So `up` first saves a copy of both databases in
+`.update/databases/TENANT/` whenever it starts another release on existing data,
+and keeps the newest two once that start succeeds. An external database
+needs its own backups. When the disk has less room than the databases take, the
+update stops before it changes or downloads anything and says how much it needs. See
+[putting one back](../docs/INSTALL.md#put-back-a-copy-of-the-databases).
+
+A bot living in a house that the update replaces stops it before anything is
+downloaded, with the bot's name; have it move out first (`houses --check` asks
+this and whether there is room for the database copies). A lock left by an update that was cut off is
+taken over by the next one.
 `IMAGE_SOURCE=local` tenants repin with `build-local.sh` instead.
 
 ### Updating from Settings (the update runner)
@@ -291,7 +290,7 @@ for f in install.sh release.txt source.tar published-pins; do cosign verify-blob
 
 and an image: `gh attestation verify oci://ghcr.io/bawthub/public-frontend@sha256:<digest> --repo bawthub/bawthub --signer-workflow bawthub/bawthub/.github/workflows/publish-frontend.yml --source-ref refs/heads/main`
 (the voice images are signed by `publish-tenant-voice.yml`, the Moshi server
-by `publish-moshi-server.yml`; the llm-bawt images by
+and Whisper by `publish-gpu-image.yml`; the llm-bawt images by
 `bawthub/llm-bawt/.github/workflows/publish-tenant-app.yml` on `refs/heads/master`,
 checked with `--repo bawthub/llm-bawt`). A public release pins only
 `ghcr.io/bawthub/public-*` images, built by those public workflows; the
@@ -505,10 +504,11 @@ signs in from then on: create the owner account with the printed setup code.
 |---|---|
 | `ACCESS=trusted-lan` | The whole sessionless posture (above). |
 | `PUBLISH_APP_PORTS=1` | Under `signin`, publish 8642 and 8001 on every interface. The app's own authentication still applies. |
-| `BAWTHUB_IDENTITY_HEADERS=trusted` | Trust identity headers again. Only behind an authenticating proxy that strips client-supplied identity headers; bootstrap warns. |
+| `BAWTHUB_IDENTITY_HEADERS=trusted` | Trust your sign-in proxy's identity header again; bootstrap warns. Also needs `BAWTHUB_IDENTITY_PROXY_SECRET` (32 or more characters), which the proxy must send as `X-BawtHub-Proxy-Secret`; without it an install, update or `up` stops before changing anything. `BAWTHUB_IDENTITY_HEADER` names the header (default `X-Forwarded-Email`). |
 | `BAWTHUB_UNAUTHENTICATED_SUBJECT_POLICY=selected-subject` | Let visitors without a session pick a user; bootstrap warns. |
 | `BAWTHUB_AUTH_URL` | Override the sign-in origin (a bare `http(s)://host[:port]`). |
-| `BAWT_HOUSE_PREVIEW_GATE=off` | Leave house preview ports open instead of behind the sign-in gate (signed-in users otherwise open a preview through a one-use link from Campus); bootstrap warns. `trusted-lan` defaults to off. |
+| `BAWTHUB_ALLOWED_ORIGINS` | Other addresses people open BawtHub at, comma-separated (`http(s)://host[:port]`). Without sign-in, BawtHub refuses a domain name it isn't configured with, so a website can't reach it by pointing its own name at this machine. IP addresses, names without dots and local-only names (`.local`, `.lan`, `.internal`, `.home`) always work. |
+| `BAWT_HOUSE_PREVIEW_GATE=off` | Leave house preview ports open instead of behind the sign-in gate (signed-in users otherwise open a preview through a one-use link from Campus); bootstrap warns. Nobody is signed in on an open preview, so it shows nothing personal. `trusted-lan` defaults to off. |
 | `LLM_BAWT_API_AUTH_MODE=log` or `off` | Let callers without a key use the app API (8642). `log` records what enforcement would refuse; bootstrap warns. |
 | `LLM_BAWT_MCP_AUTH_MODE=log` or `off` | The same for MCP (8001). |
 | `PROBE_ALLOW_PORTS=<port>[,<port>…]` | Published ports that `verify`'s exposure probe skips (it warns that they are unprobed). For a port you publish yourself and secure some other way. |
@@ -520,6 +520,10 @@ modes are only defaults while the app has no stored setting, so `verify` reads
 the modes the running app applies and fails when one is weaker than `enforce`
 without its opt-out (for example a setting left from an earlier `trusted-lan`
 run). An opt-out turns that failure into a warning.
+
+**Uploads.** Task images and motion recordings are kept on the
+`frontend-storage` volume (`STORAGE_BACKEND=fs`, the default). `verify` writes,
+reads back and deletes one small file there and fails if it can't.
 
 **Exposure probe.** Once everything is ready, `verify` (and so `up`) calls
 every port Compose publishes beyond loopback, from this host's LAN address
@@ -701,8 +705,14 @@ container health before advertising changes.
   this off on hosts under 6 GiB (the house port then serves nothing);
   `HOUSE_PREVIEW=on` or `off` forces it. The house's port: `h1` publishes
   `HOUSE_PREVIEW_PORT_BASE` (3101), `h2` the next. The origin is
-  `AGENT_ORIGIN`'s scheme and host with that port, and previews require sign-in
-  sessions there (the frontend database and service token are the tenant's).
+  `AGENT_ORIGIN`'s scheme and host with that port. A preview never gets the
+  tenant's own credentials. It has a database login of its own,
+  `<frontend database>_preview`, which every `up` sets up: sign-in data is out
+  of reach, installation-wide settings are read-only, and it writes only what
+  the pages save (`frontend/scripts/tenant-db-preview-role.mjs` lists every
+  table). It has no service token, so administrator actions that need one don't
+  work in a preview. On an external database whose user may not create logins,
+  `up` prints the login to create by hand.
   Browser cookies are not port-isolated, so on one host a preview and the main
   frontend can see each other's session cookie; treat a preview as trusted
   tenant code. Behind a TLS proxy, set `HOUSE_PREVIEW_ORIGIN_TEMPLATE`

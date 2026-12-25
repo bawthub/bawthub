@@ -12,6 +12,7 @@ from starlette.websockets import WebSocketDisconnect
 
 from bawthub.page_place import Place, place_of
 from bawthub.tts import chat_tts_driver as driver
+from bawthub.tts import chat_turn, speaker_choice
 from tests.test_chat_tts_recovery import (
     Session,
     Template,
@@ -26,48 +27,51 @@ IDS: dict[str, Any] = {"bot_id": "b", "user_id": "u"}
 
 @pytest.fixture(autouse=True)
 def fast(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
-    monkeypatch.setattr(driver, "OPENING_HOLD_CHARS", 0)
-    names = ("_SHARED", "_LISTENERS", "_CHOSEN", "_RUNNING")
-    for name in names:
-        vars(driver)[name].clear()
+    monkeypatch.setattr(chat_turn, "OPENING_HOLD_CHARS", 0)
+    registries = (
+        chat_turn.SHARED,
+        speaker_choice.LISTENERS,
+        speaker_choice.CHOSEN,
+        speaker_choice.RUNNING,
+    )
+    for registry in registries:
+        registry.clear()
     yield
     # Pages left registered would pick the speaker in later test modules.
-    for name in names:
-        vars(driver)[name].clear()
+    for registry in registries:
+        registry.clear()
 
 
-def pages(n: int) -> list[tuple[dict[str, Any], Any]]:
+def pages(n: int) -> list[tuple[Any, Any]]:
     session = Session()
     template = Template([session])
     out = []
     for i in range(n):
-        ctx: dict[str, Any] = dict(context([]))
-        ctx["template"] = template
-        listener = driver._Listener(ctx["websocket"], f"p{i}", attached=True)
-        driver._add_listener("u", "b", listener)
+        ctx = context([])
+        ctx.template = template
+        listener = speaker_choice.Listener(ctx.websocket, f"p{i}", attached=True)
+        speaker_choice.add_listener("u", "b", listener)
         out.append((ctx, listener))
     return out
 
 
-async def run_turn(ctxs: list[dict[str, Any]], start: dict[str, Any]) -> None:
+async def run_turn(ctxs: list[Any], start: dict[str, Any]) -> None:
+    for ctx in ctxs:
+        await handle_event({"_type": "turn_start", "turn_id": "t", **start}, ctx, **IDS)
     for ctx in ctxs:
         await handle_event(
-            {"_type": "turn_start", "turn_id": "t", **start}, **ctx, **IDS
+            {"_type": "text_delta", "turn_id": "t", "delta": "Hello."}, ctx, **IDS
         )
     for ctx in ctxs:
         await handle_event(
-            {"_type": "text_delta", "turn_id": "t", "delta": "Hello."}, **ctx, **IDS
+            {"_type": "turn_complete", "turn_id": "t", "status": "ok"}, ctx, **IDS
         )
     for ctx in ctxs:
-        await handle_event(
-            {"_type": "turn_complete", "turn_id": "t", "status": "ok"}, **ctx, **IDS
-        )
-    for ctx in ctxs:
-        await wait_for_turn_end(ctx)  # type: ignore[arg-type]
+        await wait_for_turn_end(ctx)
 
 
-def spoke(ctx: dict[str, Any]) -> bool:
-    return any(m["type"] == "audio" for m in messages(ctx))  # type: ignore[arg-type]
+def spoke(ctx: Any) -> bool:
+    return any(m["type"] == "audio" for m in messages(ctx))
 
 
 @pytest.mark.asyncio
@@ -78,7 +82,7 @@ async def test_sender_page_speaks_its_reply() -> None:
     await run_turn([desk, fold], {"trigger_message_id": "m1"})
     assert spoke(desk)
     assert not spoke(fold)
-    assert not any(m["type"] == "turn_start" for m in messages(fold))  # type: ignore[arg-type]
+    assert not any(m["type"] == "turn_start" for m in messages(fold))
 
 
 @pytest.mark.asyncio
@@ -101,32 +105,34 @@ async def test_no_input_anywhere_speaks_on_newest_page() -> None:
 
 @pytest.mark.asyncio
 async def test_unregistered_connection_keeps_old_behaviour() -> None:
-    ctx: dict[str, Any] = dict(context([Session()]))
+    ctx = context([Session()])
     await run_turn([ctx], {"trigger_message_id": "m"})
     assert spoke(ctx)
 
 
 def test_closed_page_is_forgotten() -> None:
-    ctx: dict[str, Any] = dict(context([]))
-    remove = driver._add_listener("u", "b", driver._Listener(ctx["websocket"], "x"))
+    ctx = context([])
+    remove = speaker_choice.add_listener(
+        "u", "b", speaker_choice.Listener(ctx.websocket, "x")
+    )
     remove()
-    assert driver._speaker_for("u", "b", "m") == (None, "no listeners")
+    assert speaker_choice.speaker_for("u", "b", "m") == (None, "no listeners")
 
 
 @pytest.mark.asyncio
 async def test_choice_is_fixed_once_made() -> None:
     (desk, desk_l), (fold, fold_l) = pages(2)
     desk_l.note_frame({"type": "active", "ago_ms": 0})
-    await handle_event({"_type": "turn_start", "turn_id": "t"}, **desk, **IDS)
+    await handle_event({"_type": "turn_start", "turn_id": "t"}, desk, **IDS)
     fold_l.note_frame({"type": "active", "ago_ms": 0})  # input lands in between
-    await handle_event({"_type": "turn_start", "turn_id": "t"}, **fold, **IDS)
-    assert desk["current"]["synth"] is not None
-    assert fold["current"]["synth"] is None
-    await desk["current"]["synth"].cancel()
+    await handle_event({"_type": "turn_start", "turn_id": "t"}, fold, **IDS)
+    assert desk.speaking is not None
+    assert fold.speaking is None
+    await desk.speaking.cancel()
 
 
 def close(listener: Any) -> None:
-    driver._LISTENERS[("u", "b")].remove(listener)
+    speaker_choice.LISTENERS[("u", "b")].remove(listener)
 
 
 @pytest.mark.asyncio
@@ -145,16 +151,16 @@ async def test_speaker_closed_mid_reply_is_not_moved_to_another_page() -> None:
     (desk, desk_l), (fold, _) = pages(2)
     desk_l.note_frame({"type": "sent", "message_id": "m1"})
     start = {"_type": "turn_start", "turn_id": "t", "trigger_message_id": "m1"}
-    await handle_event(start, **desk, **IDS)
-    await handle_event(start, **fold, **IDS)
+    await handle_event(start, desk, **IDS)
+    await handle_event(start, fold, **IDS)
     close(desk_l)
-    await desk["current"]["synth"].cancel()  # what the route does on disconnect
+    await desk.speaking.cancel()  # what the route does on disconnect
     for event in (
         {"_type": "text_delta", "turn_id": "t", "delta": "Hello."},
         {"_type": "turn_complete", "turn_id": "t", "status": "ok"},
     ):
-        await handle_event(event, **fold, **IDS)
-    await wait_for_turn_end(fold)  # type: ignore[arg-type]
+        await handle_event(event, fold, **IDS)
+    await wait_for_turn_end(fold)
     assert not spoke(fold)
 
 
@@ -184,8 +190,8 @@ class _Page:
 def route(monkeypatch: pytest.MonkeyPatch) -> Any:
     by_ws: dict[int, _Page] = {}
 
-    async def sse_loop(**kwargs: Any) -> None:
-        page = by_ws[id(kwargs["websocket"])]
+    async def sse_loop(conn: Any, **kwargs: Any) -> None:
+        page = by_ws[id(conn.websocket)]
         await page.hello.wait()
         kwargs["on_attached"]()
         try:
@@ -219,7 +225,7 @@ async def settle() -> None:
 
 
 def chosen_ws(trigger: str | None) -> Any:
-    speaker, _ = driver._speaker_for("u", "b", trigger)
+    speaker, _ = speaker_choice.speaker_for("u", "b", trigger)
     return None if speaker is None else speaker.ws
 
 
@@ -275,9 +281,9 @@ async def test_page_attached_after_the_turn_started_cannot_win_it() -> None:
     assert spoke(a)
     assert not spoke(b)
     # A later turn B was attached for still goes to its sender.
-    vars(driver)["_CHOSEN"].clear()
+    speaker_choice.CHOSEN.clear()
     b_l.note_frame({"type": "sent", "message_id": "m2"})
-    assert driver._speaker_for("u", "b", "m2", 250.0, a["websocket"])[0] is b_l
+    assert speaker_choice.speaker_for("u", "b", "m2", 250.0, a.websocket)[0] is b_l
 
 
 @pytest.mark.asyncio
@@ -294,11 +300,11 @@ def test_headless_page_still_speaks_its_own_message() -> None:
     (_, _), (_, bot_l) = pages(2)
     bot_l.automated = True
     bot_l.note_frame({"type": "sent", "message_id": "m9"})
-    assert driver._speaker_for("u", "b", "m9")[0] is bot_l
+    assert speaker_choice.speaker_for("u", "b", "m9")[0] is bot_l
 
 
 def test_playback_report_is_a_claim_frame(caplog: pytest.LogCaptureFixture) -> None:
-    listener = driver._Listener(object(), "p9")
+    listener = speaker_choice.Listener(object(), "p9")
     caplog.set_level(logging.INFO)
     assert listener.note_frame(
         {
@@ -353,22 +359,24 @@ def test_playback_report_is_a_claim_frame(caplog: pytest.LogCaptureFixture) -> N
 
 def _follow_setup(monkeypatch: pytest.MonkeyPatch):
     got: list[tuple[str, str]] = []
-    monkeypatch.setattr(driver.call_windows, "follow", lambda *who: got.append(who))
-    return driver._Listener(object(), "p", bot_id="nyx"), got
+    monkeypatch.setattr(
+        speaker_choice.call_windows, "follow", lambda *who: got.append(who)
+    )
+    return speaker_choice.Listener(object(), "p", bot_id="nyx"), got
 
 
 def test_fresh_input_moves_window(monkeypatch: pytest.MonkeyPatch):
     page, got = _follow_setup(monkeypatch)
-    driver._follow_page("u", page, {"type": "active", "ago_ms": 200})
-    driver._follow_page("u", page, {"type": "sent", "message_id": "m"})
+    speaker_choice.follow_page("u", page, {"type": "active", "ago_ms": 200})
+    speaker_choice.follow_page("u", page, {"type": "sent", "message_id": "m"})
     assert got == [("u", "nyx"), ("u", "nyx")]
 
 
 def test_stale_and_automated_input_ignored(monkeypatch: pytest.MonkeyPatch):
     page, got = _follow_setup(monkeypatch)
-    driver._follow_page("u", page, {"type": "active", "ago_ms": 600_000})
+    speaker_choice.follow_page("u", page, {"type": "active", "ago_ms": 600_000})
     page.automated = True
-    driver._follow_page("u", page, {"type": "sent", "message_id": "m"})
+    speaker_choice.follow_page("u", page, {"type": "sent", "message_id": "m"})
     assert got == []
 
 
@@ -460,9 +468,9 @@ async def test_avatar_on_another_computer_does_not_join_midway() -> None:
     avatar_l.place = DESKTOP
     page_l.place = LAPTOP
     page_l.note_frame({"type": "sent", "message_id": "m1"})
-    speaker, _ = driver._speaker_for_turn("u", "b", "t", "m1")
+    speaker, _ = speaker_choice.speaker_for_turn("u", "b", "t", "m1")
     assert speaker is page_l
-    assert not driver._may_join("u", "b", "t", avatar["websocket"])
+    assert not speaker_choice.may_join("u", "b", "t", avatar.websocket)
 
 
 def test_place_comes_from_the_connection() -> None:

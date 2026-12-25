@@ -11,7 +11,6 @@ dependencies = [
     "aiofiles>=24.1.0",
     "msgpack>=1.1.2",
     "msgpack-types>=0.7.0",
-    "openai>=2.0.0",
     "sphn>=0.2.0",
     "ruamel-yaml>=0.18.10",
     # Azure TTS provider (optional at runtime: AzureTTSProvider only

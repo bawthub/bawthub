@@ -18,8 +18,22 @@ describe("ClipOverrides (TASK-3662)", () => {
     o.set("Talk_2", null);
     assert.deepEqual(calls, [["Talk_2", null], ["Gesture_5", "edited gesture"]]);
     calls.length = 0;
-    o.clear();
+    o.replaceAll("a.vrm", []);
     assert.deepEqual(calls, [["Gesture_5", null]]);
+  });
+
+  it("hands a loaded set over once per clip, and drops it when another model starts loading", () => {
+    const calls: [string, string | null][] = [];
+    const motion = { setClipOverride: (id: string, a: ClipOverride | null) => calls.push([id, a?.name ?? null]) } as unknown as CreatureMotion;
+    const o = new ClipOverrides(() => motion);
+    o.startModel("a.vrm");
+    o.replaceAll("a.vrm", [{ clipId: "Talk_2", animation: anim("talk") }, { clipId: "Idle_1", animation: anim("idle") }]);
+    assert.deepEqual(calls, [["Talk_2", "talk"], ["Idle_1", "idle"]]);
+    o.startModel("a.vrm");
+    assert.ok(o.get("Talk_2"), "a reload of the same model keeps its edits meanwhile");
+    o.startModel("b.vrm");
+    assert.equal(o.get("Talk_2"), undefined);
+    assert.deepEqual(calls.slice(2), [["Talk_2", null], ["Idle_1", null]]);
   });
 });
 

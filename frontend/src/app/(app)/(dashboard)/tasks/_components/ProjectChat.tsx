@@ -8,13 +8,11 @@ import { BotAvatar } from "@/app/chat/BotAvatar";
 import { getPalette } from "@/lib/botColorUtils";
 import ChatBubble from "@/lib/ChatBubble";
 import type { AgentProject } from "@/app/tasks/api";
+import type { ProjectChatPromptProject } from "@/app/tasks/projectChatPrompt";
 import { useProjectChat, type ProjectChatMessage } from "./useProjectChat";
 
 interface ProjectChatProps {
-  project: Pick<
-    AgentProject,
-    "id" | "name" | "description" | "contextPrompt" | "agentBotId" | "tasks"
-  >;
+  project: ProjectChatPromptProject & Pick<AgentProject, "id" | "agentBotId">;
 }
 
 export default function ProjectChat({ project }: ProjectChatProps) {

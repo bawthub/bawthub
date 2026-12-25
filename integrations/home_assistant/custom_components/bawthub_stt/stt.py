@@ -24,9 +24,6 @@ TARGET_CHANNELS = 1
 FRAME_SAMPLES = 1920
 FRAME_BYTES = FRAME_SAMPLES * 2  # s16le
 FRAME_TIME_SEC = FRAME_SAMPLES / TARGET_SAMPLE_RATE
-STT_FLUSH_SEC = 0.12
-STT_FLUSH_FRAMES = int((STT_FLUSH_SEC / FRAME_TIME_SEC) + 1)
-POST_SEND_IDLE_TIMEOUT_S = 0.25
 POST_SEND_MAX_WAIT_S = 15
 API_HEADERS = {"kyutai-api-key": "public_token"}
 
@@ -129,18 +126,10 @@ class BawtHubSTTProvider(stt.Provider):
                         f"Unexpected STT startup message: {ready_message}"
                     )
 
-                send_complete = asyncio.Event()
-
                 async def _reader_loop() -> None:
                     while True:
                         try:
-                            msg_bytes = await asyncio.wait_for(
-                                ws.recv(), timeout=POST_SEND_IDLE_TIMEOUT_S
-                            )
-                        except asyncio.TimeoutError:
-                            if send_complete.is_set():
-                                break
-                            continue
+                            msg_bytes = await ws.recv()
                         except websockets.ConnectionClosed:
                             break
 
@@ -153,6 +142,8 @@ class BawtHubSTTProvider(stt.Provider):
                             text = str(msg.get("text", ""))
                             if text:
                                 chunks.append(text)
+                        elif msg_type == "Marker" and msg.get("id") == marker_id:
+                            break  # every word before it has arrived
                         elif msg_type == "Error":
                             ws_error.append(
                                 str(msg.get("message", "unknown STT error"))
@@ -177,33 +168,36 @@ class BawtHubSTTProvider(stt.Provider):
                             raise RuntimeError("Could not serialize STT audio frame")
                         await ws.send(audio_bytes)
 
-                # The STT pipeline expects a short silence flush to finalize the last words.
-                silence_payload = {
-                    "type": "Audio",
-                    "pcm": np.zeros(FRAME_SAMPLES, dtype=np.float32).tolist(),
-                }
-                silence_bytes = msgpack.packb(
-                    silence_payload, use_bin_type=True, use_single_float=True
-                )
-                if silence_bytes is None:
-                    raise RuntimeError("Could not serialize STT silence frame")
-                for _ in range(STT_FLUSH_FRAMES):
-                    await ws.send(silence_bytes)
-
                 marker_bytes = msgpack.packb(
                     {"type": "Marker", "id": marker_id}, use_bin_type=True
                 )
-                if marker_bytes is None:
-                    raise RuntimeError("Could not serialize STT marker")
+                silence_bytes = msgpack.packb(
+                    {
+                        "type": "Audio",
+                        "pcm": np.zeros(FRAME_SAMPLES, dtype=np.float32).tolist(),
+                    },
+                    use_bin_type=True,
+                    use_single_float=True,
+                )
+                if marker_bytes is None or silence_bytes is None:
+                    raise RuntimeError("Could not serialize STT end of audio")
                 await ws.send(marker_bytes)
-                send_complete.set()
                 audio_sent = True
 
+                # The server answers the marker once it has heard its own
+                # processing delay of audio after it: send silence until then.
                 try:
-                    await asyncio.wait_for(reader_task, timeout=POST_SEND_MAX_WAIT_S)
-                except asyncio.TimeoutError:
-                    reader_task.cancel()
+                    async with asyncio.timeout(POST_SEND_MAX_WAIT_S):
+                        while not reader_task.done():
+                            await ws.send(silence_bytes)
+                            await asyncio.wait(
+                                {reader_task}, timeout=FRAME_TIME_SEC / 4
+                            )
+                        await reader_task
+                except TimeoutError:
                     raise RuntimeError("timeout waiting for STT finalization") from None
+                finally:
+                    reader_task.cancel()
 
                 if ws_error:
                     raise RuntimeError(ws_error[0])

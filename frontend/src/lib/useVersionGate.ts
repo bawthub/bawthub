@@ -7,10 +7,10 @@
  * standalone) can hold onto old HTML/JS in the WebKit HTTP cache and never
  * pick up a deploy — the "delete and reinstall the app" problem.
  *
- * Fix: the build bakes its own id into the bundle (`__BUILD_ID__`) AND emits a
- * matching `/version.json`. This hook polls `version.json` with `cache:
+ * Fix: the build writes its own id into `index.html` (see buildId.ts) AND emits
+ * a matching `/version.json`. This hook polls `version.json` with `cache:
  * 'no-store'` (so it always hits the network, bypassing every cache layer). If
- * the deployed build id differs from the one this bundle was built with, a new
+ * the deployed build id differs from the one this page came from, a new
  * version is live → reload to fetch the fresh `index.html` + hashed assets.
  *
  * Checks run on: first load (after a short delay) and every app:resync
@@ -26,10 +26,11 @@
 
 import { useEffect } from "react";
 import { onAppResync } from "@/app/chat/stream/appResync";
+import { isSpeechPending, onSpeechPendingChange } from "@/app/nativeShell/speechActivity";
 import { useVoiceCallControls } from "@/app/voiceCallControls";
+import { BUILD_ID } from "./buildId";
 
-const CURRENT: string =
-  typeof __BUILD_ID__ !== "undefined" ? __BUILD_ID__ : "dev";
+const CURRENT = BUILD_ID;
 const STORAGE_KEY = "vg:lastReloadTarget";
 const INITIAL_DELAY_MS = 3_000;
 
@@ -84,6 +85,8 @@ export function checkForNewBuild(): Promise<boolean> {
       if (readMarker() === latest) return false;
       // TASK-3076: a reload ends a live call. Hold it; the call's end re-checks.
       if (useVoiceCallControls.getState().controls?.inCall) return false;
+      // TASK-4056: so does a reply being read aloud or waiting to be; its end re-checks.
+      if (isSpeechPending()) return false;
       writeMarker(latest);
       window.location.reload();
       return true;
@@ -106,15 +109,17 @@ export function useVersionGate(): void {
 
     const check = () => void checkForNewBuild();
     const initial = setTimeout(check, INITIAL_DELAY_MS);
-    const offResync = onAppResync(check);
+    const offResync = onAppResync(check, undefined, { spread: true });
     const offCall = useVoiceCallControls.subscribe((state, prev) => {
       if (prev.controls?.inCall && !state.controls?.inCall) check();
     });
+    const offSpeech = onSpeechPendingChange((pending) => { if (!pending) check(); });
 
     return () => {
       clearTimeout(initial);
       offResync();
       offCall();
+      offSpeech();
     };
   }, []);
 }

@@ -1,5 +1,6 @@
 import type { Dispatch, SetStateAction } from "react";
 import Link from "@/lib/AppLink";
+import { SettingSwitch } from "../../settings/context/_components/ContextSettingEditor";
 import { ToggleButton } from "./ToggleButton";
 import type { BotEditorForm } from "../_lib/types";
 
@@ -96,8 +97,19 @@ export function VoiceOutputFlags({ form, onToggle }: { form: BotEditorForm; onTo
   return <FlagToggles form={form} onToggle={onToggle} flags={VOICE_FLAGS} className="flex flex-wrap gap-1" />;
 }
 
+export const CHAT_TOOL_NAMES = CHAT_TOOL_FLAGS.map((flag) => flag.label).join(" · ");
+
 export function ChatToolFlags({ form, onToggle }: { form: BotEditorForm; onToggle: (field: keyof BotEditorForm) => void }) {
-  return <FlagToggles form={form} onToggle={onToggle} flags={CHAT_TOOL_FLAGS} className="flex flex-wrap gap-1" />;
+  return (
+    <div className="flex flex-col gap-x-6 px-[var(--pad)] py-1 @[526px]:flex-row @[526px]:flex-wrap">
+      {CHAT_TOOL_FLAGS.map((flag) => (
+        <label key={flag.field} className="flex cursor-pointer items-center gap-2 text-body text-white/90">
+          {flag.label}
+          <SettingSwitch label={flag.label} on={form[flag.field]} onChange={() => onToggle(flag.field)} />
+        </label>
+      ))}
+    </div>
+  );
 }
 
 /** The combined flags block, used by the new-bot editor. */

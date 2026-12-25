@@ -76,6 +76,18 @@ test("tuneEyeRange swaps up/down limits once when positive pitch turns the eyes 
   }
 });
 
+test("tuneEyeRange reports the model's own up and down reach, swapped or not", () => {
+  for (const [front, sign] of [[1, 1], [-1, 1]]) {
+    const { vrm } = rig(front, sign);
+    for (let call = 0; call < 2; call++) {
+      const { yaw, pitch } = tuneEyeRange(vrm);
+      close(pitch.up, 11 * Math.PI / 180);
+      close(pitch.down, 5 * Math.PI / 180);
+      close(yaw.up, 15 * Math.PI / 180);
+    }
+  }
+});
+
 test("the direction check leaves raw and normalized eyes as they were, even after humanoid.update", () => {
   const { vrm, eye, norm } = rig(1, 1);
   eye.rotation.set(0.05, 0.02, 0);

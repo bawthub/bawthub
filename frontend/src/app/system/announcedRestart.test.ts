@@ -67,7 +67,7 @@ describe("announced restart (TASK-3250)", () => {
     const warning = mock.method(notify, "warning", () => "n");
     updateAnnouncedRestart([job("running")]);
     assert.equal(isServerOutage(), true);
-    enterServerOutage();
+    enterServerOutage("/api/down");
     assert.equal(warning.mock.callCount(), 0);
     updateAnnouncedRestart([job("succeeded", { finished_at: "2026-01-01T00:01:00Z" } as Partial<OpsJob>)]);
     assert.equal(announcedRestart(), null);

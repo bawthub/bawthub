@@ -2,18 +2,16 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { trackResizePointer } from "@/app/chat/resizePointer";
+import { readDevicePreference, writeDevicePreference } from "@/app/devicePreference";
+import { DEVICE_PREF_KEYS } from "@/lib/prefKeys";
 
 const FILE_MIN = 240;
 const FILE_MAX = 420;
 const DIFF_MIN = 520;
 
-function readWidth(key: string, fallback: number): number {
-  try {
-    const value = Number(localStorage.getItem(key));
-    return Number.isFinite(value) && value > 0 ? value : fallback;
-  } catch {
-    return fallback;
-  }
+function savedFileWidth(): number {
+  const value = Number(readDevicePreference(DEVICE_PREF_KEYS.repoFileWidth));
+  return Number.isFinite(value) && value > 0 ? value : 300;
 }
 
 function clamp(value: number, min: number, max: number): number {
@@ -21,14 +19,10 @@ function clamp(value: number, min: number, max: number): number {
 }
 
 export function useRepoPaneWidths(containerWidth: number) {
-  const [fileWidth, setFileWidth] = useState(() => readWidth("repos-workspace-file-width", 300));
+  const [fileWidth, setFileWidth] = useState(savedFileWidth);
 
   useEffect(() => {
-    try {
-      localStorage.setItem("repos-workspace-file-width", String(Math.round(fileWidth)));
-    } catch {
-      // Storage is optional; the in-memory width still works.
-    }
+    writeDevicePreference(DEVICE_PREF_KEYS.repoFileWidth, String(Math.round(fileWidth)));
   }, [fileWidth]);
 
   const resize = useCallback((event: React.PointerEvent) => {

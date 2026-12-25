@@ -9,14 +9,11 @@ from unittest.mock import AsyncMock
 import numpy as np
 import pytest
 
-import bawthub.handler as handler_module
 import bawthub.stt.speech_to_text as stt_module
 from bawthub.constants import FRAME_TIME_SEC, SAMPLE_RATE, SAMPLES_PER_FRAME
-from bawthub.handler import (
-    STT_DEAF_AUDIBLE_SEC,
-    BawtHubHandler,
-)
+from bawthub.handler import BawtHubHandler
 from bawthub.stt.speech_to_text import SpeechToText
+from bawthub.stt_link import STT_DEAF_AUDIBLE_SEC
 
 LOUD = np.full((1, SAMPLES_PER_FRAME), 3000, dtype=np.int16)  # ~0.09 RMS
 QUIET = np.zeros((1, SAMPLES_PER_FRAME), dtype=np.int16)
@@ -48,7 +45,7 @@ def listening_handler(monkeypatch: pytest.MonkeyPatch, stt: Any) -> BawtHubHandl
     )
     monkeypatch.setattr(handler, "determine_pause", lambda: False)
     monkeypatch.setattr(handler, "detect_long_silence", AsyncMock())
-    monkeypatch.setattr(handler, "_hold_review_on_speech", AsyncMock())
+    monkeypatch.setattr(handler.review, "hold_on_speech", AsyncMock())
     return handler
 
 
@@ -64,9 +61,9 @@ async def test_loud_mic_with_no_words_reconnects_stt(
     stt = fake_stt()
     handler = listening_handler(monkeypatch, stt)
     reconnect = AsyncMock()
-    monkeypatch.setattr(handler, "_reconnect_stt", reconnect)
+    monkeypatch.setattr(handler.stt_link, "_reconnect", reconnect)
 
-    with caplog.at_level(logging.WARNING, logger="bawthub.handler"):
+    with caplog.at_level(logging.WARNING, logger="bawthub.stt_link"):
         await feed(handler, LOUD, STT_DEAF_AUDIBLE_SEC - 1)
         await asyncio.sleep(0)
         reconnect.assert_not_awaited()
@@ -85,7 +82,7 @@ async def test_quiet_mic_and_heard_words_never_reconnect(
     stt = fake_stt()
     handler = listening_handler(monkeypatch, stt)
     reconnect = AsyncMock()
-    monkeypatch.setattr(handler, "_reconnect_stt", reconnect)
+    monkeypatch.setattr(handler.stt_link, "_reconnect", reconnect)
 
     # A silent room for a minute is not deafness.
     await feed(handler, QUIET, 60)
@@ -104,7 +101,7 @@ async def test_reconnect_that_hears_nothing_backs_off(
     stt = fake_stt()
     handler = listening_handler(monkeypatch, stt)
     reconnect = AsyncMock()
-    monkeypatch.setattr(handler, "_reconnect_stt", reconnect)
+    monkeypatch.setattr(handler.stt_link, "_reconnect", reconnect)
 
     await feed(handler, LOUD, STT_DEAF_AUDIBLE_SEC + 0.2)
     await asyncio.sleep(0)
@@ -126,28 +123,28 @@ async def test_reconnected_stt_maps_words_onto_the_call_clock(
     old = fake_stt()
     fresh = fake_stt()
     run_loop = AsyncMock()
-    monkeypatch.setattr(handler, "_stt_loop", run_loop)
+    monkeypatch.setattr(handler, "stt_loop", run_loop)
     monkeypatch.setattr(handler, "determine_pause", lambda: False)
     monkeypatch.setattr(handler, "detect_long_silence", AsyncMock())
-    monkeypatch.setattr(handler, "_hold_review_on_speech", AsyncMock())
+    monkeypatch.setattr(handler.review, "hold_on_speech", AsyncMock())
 
     async with handler.quest_manager:
-        monkeypatch.setattr(handler_module, "connect_stt", AsyncMock(return_value=old))
-        await handler.start_up_stt()
+        monkeypatch.setattr("bawthub.stt_link.connect_stt", AsyncMock(return_value=old))
+        await handler.stt_link.start_up()
         await feed(handler, QUIET, 30)
-        handler.stt_padding = [(10.0, 0.64)]
+        handler.stt_link.padding = [(10.0, 0.64)]
 
         monkeypatch.setattr(
-            handler_module, "connect_stt", AsyncMock(return_value=fresh)
+            "bawthub.stt_link.connect_stt", AsyncMock(return_value=fresh)
         )
-        await handler._reconnect_stt()  # pyright: ignore[reportPrivateUsage]
-        assert handler.stt is fresh
+        await handler.stt_link._reconnect()  # pyright: ignore[reportPrivateUsage]
+        assert handler.stt_link.stt is fresh
         old.shutdown.assert_awaited_once()
-        assert handler.stt_padding == []
+        assert handler.stt_link.padding == []
 
         await feed(handler, QUIET, 2)
         # The fresh STT's second 1.0 is 31 s into the call.
-        assert handler.stt_to_input_sec(1.0) == pytest.approx(31.0)
+        assert handler.stt_link.to_input_sec(1.0) == pytest.approx(31.0)
         assert fresh.sent_samples == pytest.approx(
             2 * SAMPLE_RATE, abs=SAMPLES_PER_FRAME
         )
@@ -158,14 +155,14 @@ async def test_hung_voice_filter_lets_the_word_through(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     handler = BawtHubHandler()
-    monkeypatch.setattr(handler_module, "VOICE_FILTER_TIMEOUT_SEC", 0.05)
+    monkeypatch.setattr("bawthub.barge_in.VOICE_FILTER_TIMEOUT_SEC", 0.05)
 
-    async def hang(_sec: float) -> bool:
+    async def hang(_sec: float, sound_end: float | None = None) -> bool:
         await asyncio.sleep(10)
         return False
 
     monkeypatch.setattr(handler.voice_filter, "accept_word", hang)
-    assert await handler._voice_filter_accepts(1.0)  # pyright: ignore[reportPrivateUsage]
+    assert await handler.barge_in._voice_filter_accepts(1.0)  # pyright: ignore[reportPrivateUsage]
 
 
 @pytest.mark.asyncio
@@ -180,18 +177,18 @@ async def test_send_now_during_swap_flushes_the_fresh_stt(
     handler.phase = "listening"
     handler.chatbot.chat_history = [{"role": "user", "content": "hello there"}]
     flush = AsyncMock()
-    monkeypatch.setattr(handler, "_flush_stt", flush)
+    monkeypatch.setattr(handler.stt_link, "flush", flush)
 
     async def swap() -> None:
         await asyncio.sleep(0.05)
         handler.quest_manager.quests["stt"] = cast(
             Any, SimpleNamespace(get_nowait=lambda: fresh, task=None)
         )
-        handler._stt_swapping = False  # pyright: ignore[reportPrivateUsage]
+        handler.stt_link.swapping = False  # pyright: ignore[reportPrivateUsage]
 
-    handler._stt_swapping = True  # pyright: ignore[reportPrivateUsage]
-    handler._stt_reconnect_task = asyncio.create_task(swap())  # pyright: ignore[reportPrivateUsage]
-    assert handler.stt is None  # the closing connection is never handed out
+    handler.stt_link.swapping = True  # pyright: ignore[reportPrivateUsage]
+    handler.stt_link.reconnect_task = asyncio.create_task(swap())  # pyright: ignore[reportPrivateUsage]
+    assert handler.stt_link.stt is None  # the closing connection is never handed out
     await handler.force_response()
     flush.assert_awaited_once_with(fresh)
 
@@ -205,7 +202,7 @@ async def test_hangup_mid_swap_lets_the_swap_finish() -> None:
         await asyncio.sleep(0.05)  # the old socket is still closing
         finished.append(True)
 
-    handler._stt_reconnect_task = asyncio.create_task(swap())  # pyright: ignore[reportPrivateUsage]
+    handler.stt_link.reconnect_task = asyncio.create_task(swap())  # pyright: ignore[reportPrivateUsage]
     await handler.cleanup()
     assert finished == [True]
 

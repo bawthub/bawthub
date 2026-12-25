@@ -190,7 +190,7 @@ export function installLiveRefresh(
   const unsubscribe = systemKinds.length ? onSystemEvent(systemKinds, onEvent) : () => {};
   for (const name of windowEvents) win.addEventListener(name, onWindow);
   if (stateTopics.length) win.addEventListener(STATE_CHANGED_WINDOW_EVENT, onState);
-  const offResync = onAppResync(onResync, win);
+  const offResync = onAppResync(onResync, win, { spread: true });
   return {
     trigger: () => { if (!disposed) schedule(); },
     dispose: () => {

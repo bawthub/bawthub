@@ -155,8 +155,8 @@ test("TASK-3208: resync decides the fallback from the completed health read, not
     </QueryClientProvider>));
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
     assert.equal(requests.includes("/api/v1/tts/providers"), false);
-    // Reconnect; the health read outlasts the 250 ms resync callback.
-    await act(async () => { window.dispatchEvent(new window.CustomEvent("app:resync", { detail: { reason: "reconnect" } })); });
+    // Back to the tab; the health read outlasts the 250 ms resync callback.
+    await act(async () => { window.dispatchEvent(new window.CustomEvent("app:resync", { detail: { reason: "wake" } })); });
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 400)); });
     assert.equal(requests.includes("/api/v1/tts/providers"), false);
     // It completes: recovered, still without provider children.

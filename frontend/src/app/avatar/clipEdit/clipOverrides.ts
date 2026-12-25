@@ -13,6 +13,8 @@ export type ClipOverride = PoseAnimation & { keys: ClipKey[] };
 
 export class ClipOverrides {
   private overrides = new Map<string, ClipOverride>();
+  /** The model the edits belong to. */
+  private modelPath: string | null = null;
   private listeners = new Set<() => void>();
   /** Bumps on every change, for useSyncExternalStore. */
   version = 0;
@@ -27,8 +29,15 @@ export class ClipOverrides {
     this.changed();
   }
 
-  clear(): void {
-    this.overrides.clear();
+  /** Drop another model's edits before this model's load, so a failed load can't leave them playing. */
+  startModel(modelPath: string): void {
+    if (this.modelPath !== modelPath) this.replaceAll(modelPath, []);
+  }
+
+  /** The model's whole saved set, handed to the motion once. */
+  replaceAll(modelPath: string, rows: readonly { clipId: string; animation: ClipOverride }[]): void {
+    this.modelPath = modelPath;
+    this.overrides = new Map(rows.map((r) => [r.clipId, r.animation]));
     this.changed();
   }
 

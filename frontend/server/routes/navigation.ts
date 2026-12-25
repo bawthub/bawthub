@@ -1,6 +1,6 @@
 import { Hono, type Context } from "hono";
 import type { AppEnv } from "../lib/env";
-import { requestUser } from "../lib/identity/requestUser";
+import { guardedUser } from "../lib/identity/requestUser";
 import { isAutomationSession } from "../lib/automationSession";
 import {
   listNavigationRevisions,
@@ -34,16 +34,12 @@ navigationRoutes.use("/api/preferences/navigation/*", async (c, next) => {
   await next();
 });
 
-// The request's user (actor, or the validated picker selection on dev —
-// TASK-1337). No user (prod internal callers) stays "_anonymous": no admin.
-const entityOf = (c: Context<AppEnv>) => requestUser(c) ?? "_anonymous";
-
 /** Single error mapping for every navigation route. */
 async function navigationErrorResponse(c: Context<AppEnv>, error: unknown, route: string, failure: string) {
   if (error instanceof NavigationPermissionError) return c.json({ error: error.message }, 403);
   if (error instanceof NavigationRevisionNotFoundError) return c.json({ error: error.message }, 404);
   if (error instanceof NavigationVersionConflictError) {
-    const current = await loadNavigationPayload(entityOf(c));
+    const current = await loadNavigationPayload(guardedUser(c));
     return c.json({ error: error.message, current }, 409);
   }
   console.error(`${route} error:`, error);
@@ -52,7 +48,7 @@ async function navigationErrorResponse(c: Context<AppEnv>, error: unknown, route
 
 navigationRoutes.get("/api/preferences/navigation", async (c) => {
   try {
-    return c.json(await loadNavigationPayload(entityOf(c)));
+    return c.json(await loadNavigationPayload(guardedUser(c)));
   } catch (error) {
     return navigationErrorResponse(c, error, "GET /api/preferences/navigation", "Failed to load navigation");
   }
@@ -65,7 +61,7 @@ navigationRoutes.put("/api/preferences/navigation/menus/:menuKey", async (c) => 
     const body: unknown = await c.req.json();
     const validation = validateMenuSave(menuKey, body);
     if (!validation.ok) return c.json({ error: "Invalid navigation", details: validation.errors }, 400);
-    return c.json(await saveNavigationMenu(entityOf(c), menuKey, body as NavigationMenuSaveRequest));
+    return c.json(await saveNavigationMenu(guardedUser(c), menuKey, body as NavigationMenuSaveRequest));
   } catch (error) {
     return navigationErrorResponse(c, error, `PUT /api/preferences/navigation/menus/${menuKey}`, `Failed to save ${menuKey} navigation`);
   }
@@ -82,7 +78,7 @@ navigationRoutes.put("/api/preferences/navigation/favorites", async (c) => {
     if (favorites.length !== rawFavorites.length) {
       return c.json({ error: "Favorites contain an invalid or duplicate target" }, 400);
     }
-    return c.json(await saveNavigationFavorites(entityOf(c), favorites));
+    return c.json(await saveNavigationFavorites(guardedUser(c), favorites));
   } catch (error) {
     return navigationErrorResponse(c, error, "PUT /api/preferences/navigation/favorites", "Failed to save navigation favorites");
   }
@@ -91,13 +87,13 @@ navigationRoutes.put("/api/preferences/navigation/favorites", async (c) => {
 navigationRoutes.put("/api/preferences/navigation/shortcuts", async (c) => {
   try {
     const body: unknown = await c.req.json();
-    const current = await loadNavigationPayload(entityOf(c));
+    const current = await loadNavigationPayload(guardedUser(c));
     const validation = validateNavigationShortcuts(isRecord(body) ? body.shortcuts : undefined, current);
     if (!validation.ok) {
       return c.json({ error: "Invalid shortcuts", details: validation.errors }, 400);
     }
     return c.json(await saveNavigationShortcuts(
-      entityOf(c),
+      guardedUser(c),
       validation.shortcuts.map((shortcut) => ({ ...shortcut, source: "USER" as const })),
     ));
   } catch (error) {
@@ -109,7 +105,7 @@ navigationRoutes.get("/api/preferences/navigation/revisions", async (c) => {
   const menuKey = c.req.query("menuKey") ?? "home";
   if (!isNavigationMenuKey(menuKey)) return c.json({ error: "Invalid navigation menu" }, 400);
   try {
-    return c.json({ revisions: await listNavigationRevisions(entityOf(c), menuKey) });
+    return c.json({ revisions: await listNavigationRevisions(guardedUser(c), menuKey) });
   } catch (error) {
     return navigationErrorResponse(c, error, "GET /api/preferences/navigation/revisions", "Failed to load navigation revisions");
   }
@@ -119,7 +115,7 @@ navigationRoutes.post("/api/preferences/navigation/revisions/:id/restore", async
   try {
     const request = revisionMutationRequest(await c.req.json());
     if (!request) return c.json({ error: "menuKey and expectedVersion are required" }, 400);
-    return c.json(await restoreNavigationRevision(entityOf(c), request.menuKey, c.req.param("id"), request.expectedVersion));
+    return c.json(await restoreNavigationRevision(guardedUser(c), request.menuKey, c.req.param("id"), request.expectedVersion));
   } catch (error) {
     return navigationErrorResponse(c, error, "POST /api/preferences/navigation/revisions/:id/restore", "Failed to restore navigation revision");
   }
@@ -129,7 +125,7 @@ navigationRoutes.post("/api/preferences/navigation/reset", async (c) => {
   try {
     const request = revisionMutationRequest(await c.req.json());
     if (!request) return c.json({ error: "menuKey and expectedVersion are required" }, 400);
-    return c.json(await resetNavigationMenu(entityOf(c), request.menuKey, request.expectedVersion));
+    return c.json(await resetNavigationMenu(guardedUser(c), request.menuKey, request.expectedVersion));
   } catch (error) {
     return navigationErrorResponse(c, error, "POST /api/preferences/navigation/reset", "Failed to reset navigation");
   }

@@ -182,3 +182,17 @@ for (const failed of [false, true]) {
     assert.equal(current.dispatchClaimId, null, "settlement consumes the claim");
   });
 }
+
+test("a claim and its finish enter the history, and the text they replace is kept", { skip }, async () => {
+  const id = await task();
+  await db!.raw.query(`UPDATE "AgentTask" SET status='FAILED', response='first answer' WHERE id=$1`, [id]);
+  assert.equal(await finish(id, await claim(id)), true);
+  const { rows: moves } = await db!.raw.query(
+    `SELECT meta->>'from' AS "from", meta->>'to' AS "to" FROM "AgentActivity"
+     WHERE "taskId"=$1 AND type='task.status_changed' ORDER BY "createdAt", id`, [id]);
+  assert.deepEqual(moves.map((m) => `${m.from} ${m.to}`).sort(),
+    ["FAILED IN_PROGRESS", "IN_PROGRESS REVIEW"]);
+  const { rows: kept } = await db!.raw.query(
+    `SELECT value FROM "AgentTaskTextRevision" WHERE "taskId"=$1 AND field='response'`, [id]);
+  assert.deepEqual(kept.map((r) => r.value), ["first answer"]);
+});

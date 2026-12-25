@@ -4,6 +4,7 @@ import { createJSONStorage, persist } from "zustand/middleware";
 import { useAppStore } from "@/app/useAppStore";
 import { usePreferences } from "@/lib/preferences";
 import type { ProviderUsage } from "../useUsage";
+import { ACCOUNT_PREF_KEYS } from "@/lib/prefKeys";
 
 export type QuotaWarningDismissal = { user: string; provider: string; condition: string };
 
@@ -92,7 +93,7 @@ if (typeof window !== "undefined") {
 /** Server preference (per user, every browser and device): provider -> the
  * condition dismissed. TASK-3266: a browser-local dismissal had to be repeated
  * in each browser. The local store above stays as this browser's instant copy. */
-export const QUOTA_DISMISSALS_PREF_KEY = "quota-warning-dismissals";
+export const QUOTA_DISMISSALS_PREF_KEY = ACCOUNT_PREF_KEYS.quotaDismissals;
 type ServerDismissals = Record<string, string>;
 
 export function useQuotaWarningAcknowledgment(report: ProviderUsage) {

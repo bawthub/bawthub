@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useCallback, useRef, useEffect, useMemo } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { usePathname, useRouter, useSearchParams } from "@/lib/routing";
 import {
   Plus,
@@ -19,7 +19,7 @@ import {
 } from "lucide-react";
 import ProjectCreateDialog, { COLOR_PRESETS } from "./ProjectCreateDialog";
 import ProjectDetailsDrawer from "./ProjectDetailsDrawer";
-import { PROJECTS_QUERY, UNASSIGNED_QUERY, unassignedHeading, useProjectsView, type StatusFilter } from "./projectsView";
+import { UNASSIGNED_LIMIT, unassignedHeading, useProjectTasks, useProjectsView, type ProjectTask, type ProjectWithTasks, type StatusFilter } from "./projectsView";
 import ToolsPageShell from "../../tools/_components/ToolsPageShell";
 import DataPanel from "../../tools/_components/DataPanel";
 import ContextPromptEditor from "../_components/ContextPromptEditor";
@@ -32,29 +32,28 @@ import type { TaskSortMode, TaskViewMode } from "./projectsView";
 import InlineEdit from "../_components/InlineEdit";
 import BotSelector from "../_components/BotSelector";
 import ProjectChat from "../_components/ProjectChat";
-import PlanDispatchButton from "../_components/PlanDispatchButton";
+import ProjectPlanButton from "../_components/ProjectPlanButton";
 import HighlightMatch from "../_components/HighlightMatch";
-import {
-  buildProjectPlanPrompt,
-  buildProjectPlanChatMessage,
-  fetchProjectContext,
-} from "@/app/tasks/taskDispatchPrompt";
 import { useMutationFlash } from "../_components/useMutationFlash";
 import { useBotBySlug } from "@/lib/useBots";
 import { useBotColors } from "@/app/chat/useBotColors";
 import { BotAvatar } from "@/app/chat/BotAvatar";
 import { getPalette } from "@/lib/botColorUtils";
-import { agentsApi, type AgentProject, type AgentTask, type TaskListResponse } from "@/app/tasks/api";
-import { OPEN_STATUSES, CLOSED_STATUSES } from "@/app/tasks/taskStatus";
+import { PROJECT_LIST_QUERY, agentsApi, type AgentProject } from "@/app/tasks/api";
+import { useTaskMutation } from "@/app/tasks/taskEdits";
+import { useTaskTextMatches } from "../_components/useTasksGrid";
+import { CLOSED_STATUSES, countByStatus, OPEN_STATUSES, STATUS_META } from "@/app/tasks/taskStatus";
 import { getClientOrigin } from "@/lib/agentOrigin";
 import { copyToClipboard } from "@/lib/clipboard";
 import { notifyRequestFailure } from "@/app/notifications/notifyRequestFailure";
 import { PopupPortal } from "@/lib/ui/ViewportOverlay";
 import { pushOverlayEscape } from "@/lib/ui/overlayStack";
+import { readDevicePreference, writeDevicePreference } from "@/app/devicePreference";
+import { DEVICE_PREF_KEYS } from "@/lib/prefKeys";
 
 type TaskContextMenuState =
   | {
-      task: AgentTask;
+      task: ProjectTask;
       x: number;
       y: number;
     }
@@ -64,9 +63,10 @@ type TaskContextMenuState =
 
 
 
-function taskMatchesQuery(task: AgentTask, query: string): boolean {
+function taskMatchesQuery(task: ProjectTask, query: string): boolean {
   const q = query.toLowerCase();
   return (
+    task.textMatch ||
     task.title.toLowerCase().includes(q) ||
     task.shortId.toLowerCase().includes(q) ||
     task.description?.toLowerCase().includes(q) ||
@@ -74,25 +74,24 @@ function taskMatchesQuery(task: AgentTask, query: string): boolean {
   );
 }
 
-function filterTasksByStatus(tasks: AgentTask[], filter: StatusFilter, exemptTaskId?: string | null): AgentTask[] {
+function filterTasksByStatus(tasks: ProjectTask[], filter: StatusFilter, exemptTaskId?: string | null): ProjectTask[] {
   if (filter === "all") return tasks;
   const allowed = filter === "open" ? OPEN_STATUSES : CLOSED_STATUSES;
   return tasks.filter((task) => task.id === exemptTaskId || allowed.has(task.status));
 }
 
 /** Derive whether a project is visible under a status filter based on its tasks. */
-function projectMatchesStatusFilter(project: AgentProject, filter: StatusFilter, exemptTaskId?: string | null): boolean {
+function projectMatchesStatusFilter(project: ProjectWithTasks, filter: StatusFilter, exemptTaskId?: string | null): boolean {
   if (filter === "all") return true;
-  const allTasks = project.tasks ?? [];
+  const allTasks = project.tasks;
   // If any task in this project is the exempt (deep-linked) task, always show the project
   if (exemptTaskId && allTasks.some((t) => t.id === exemptTaskId)) return true;
-  const totalCount = project._count?.tasks ?? allTasks.length;
-  if (totalCount === 0) return filter === "open"; // new project → show under "open"
+  if (allTasks.length === 0) return filter === "open"; // new project → show under "open"
   const hasOpen = allTasks.some((t) => OPEN_STATUSES.has(t.status));
   return filter === "open" ? hasOpen : !hasOpen;
 }
 
-function filterProjects(projects: AgentProject[], query: string): AgentProject[] {
+function filterProjects(projects: ProjectWithTasks[], query: string): ProjectWithTasks[] {
   if (!query.trim()) return projects;
   const q = query.toLowerCase();
 
@@ -104,26 +103,25 @@ function filterProjects(projects: AgentProject[], query: string): AgentProject[]
 
       if (projectMatches) return project;
 
-      const tasks = project.tasks ?? [];
-      const matchingTasks = tasks.filter((task) => taskMatchesQuery(task, query));
+      const matchingTasks = project.tasks.filter((task) => taskMatchesQuery(task, query));
       if (matchingTasks.length > 0) {
         return { ...project, tasks: matchingTasks };
       }
 
       return null;
     })
-    .filter((proj): proj is AgentProject => proj !== null);
+    .filter((proj): proj is ProjectWithTasks => proj !== null);
 
   // Re-sort by the most recently updated *visible* task so search results
   // reflect activity within the matching task set, not just project-level updatedAt.
   filtered.sort((a, b) => {
     const aLatest = Math.max(
       new Date(a.updatedAt).getTime(),
-      ...(a.tasks ?? []).map((t) => new Date(t.updatedAt).getTime()),
+      ...a.tasks.map((t) => new Date(t.updatedAt).getTime()),
     );
     const bLatest = Math.max(
       new Date(b.updatedAt).getTime(),
-      ...(b.tasks ?? []).map((t) => new Date(t.updatedAt).getTime()),
+      ...b.tasks.map((t) => new Date(t.updatedAt).getTime()),
     );
     return bLatest - aLatest;
   });
@@ -131,7 +129,7 @@ function filterProjects(projects: AgentProject[], query: string): AgentProject[]
   return filtered;
 }
 
-function filterTasks(tasks: AgentTask[], query: string): AgentTask[] {
+function filterTasks(tasks: ProjectTask[], query: string): ProjectTask[] {
   if (!query.trim()) return tasks;
   return tasks.filter((task) => taskMatchesQuery(task, query));
 }
@@ -139,10 +137,8 @@ function filterTasks(tasks: AgentTask[], query: string): AgentTask[] {
 /* ─── Quick-add task input ──────────────────────────────── */
 function QuickAddTask({
   projectId,
-  onCreated,
 }: {
   projectId?: string;
-  onCreated: () => void;
 }) {
   const [value, setValue] = useState("");
   const [saving, setSaving] = useState(false);
@@ -155,7 +151,6 @@ function QuickAddTask({
     try {
       await agentsApi.createTask({ title, projectId, priority: "MEDIUM" });
       setValue("");
-      onCreated();
       inputRef.current?.focus();
     } catch (err) {
       console.error("Failed to create task:", err);
@@ -328,13 +323,13 @@ function ProjectCard({
   sortMode,
   viewMode,
 }: {
-  project: AgentProject;
-  allProjects: AgentProject[];
+  project: ProjectWithTasks;
+  allProjects: ProjectWithTasks[];
   expanded: boolean;
   onToggle: () => void;
   onUpdated: () => void;
   onTaskDropped: (taskId: string, targetProjectId: string) => void;
-  onOpenTaskContextMenu: (task: AgentTask, position: { x: number; y: number }) => void;
+  onOpenTaskContextMenu: (task: ProjectTask, position: { x: number; y: number }) => void;
   targetTaskId?: string | null;
   onTargetReached?: () => void;
   searchQuery?: string;
@@ -368,26 +363,15 @@ function ProjectCard({
   const { bot: projectBot } = useBotBySlug(project.agentBotId);
   const projectBotPalette = projectBot ? getPalette(colorMap, projectBot.color) : null;
 
-  // Memoise the tasks array so the downstream useMemo deps stay referentially
-  // stable across renders (`project.tasks ?? []` would otherwise allocate a
-  // fresh array every render).
-  const tasks = useMemo(() => project.tasks ?? [], [project.tasks]);
+  const { tasks } = project;
   const orderedTasks = useMemo(() => sortMode === "recent"
     ? [...tasks].sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime())
     : tasks, [tasks, sortMode]);
   const taskCount = project._count?.tasks ?? tasks.length;
   const visibleTaskCount = tasks.length;
   const showTotalTaskIndicator = Boolean(statusFilterActive && taskCount > visibleTaskCount);
-  const statusCounts = {
-    active: tasks.filter((t) => t.status === "IN_PROGRESS" || t.status === "PLANNING").length,
-    queued: tasks.filter((t) => t.status === "QUEUED").length,
-    refined: tasks.filter((t) => t.status === "REFINED").length,
-    review: tasks.filter((t) => t.status === "REVIEW").length,
-    completed: tasks.filter((t) => t.status === "COMPLETED").length,
-    failed: tasks.filter((t) => t.status === "FAILED").length,
-    cancelled: tasks.filter((t) => t.status === "CANCELLED").length,
-  };
-  const activeTasks = statusCounts.active;
+  const statusCounts = countByStatus(tasks);
+  const working = tasks.some((t) => t.status === "IN_PROGRESS");
 
   const patchProject = useCallback(async (data: Record<string, unknown>) => {
     setSaving(true);
@@ -395,10 +379,10 @@ function ProjectCard({
     try {
       // Cancel in-flight queries so a stale refetch (e.g. one started by a
       // task_changed event) can't overwrite the optimistic update.
-      await queryClient.cancelQueries({ queryKey: ["agent-projects-detail"] });
+      await queryClient.cancelQueries({ queryKey: PROJECT_LIST_QUERY.queryKey });
       // Optimistic cache update so UI reflects the change immediately
       queryClient.setQueryData<AgentProject[]>(
-        ["agent-projects-detail"],
+        PROJECT_LIST_QUERY.queryKey,
         (old) => old?.map((p) => (p.id === project.id ? { ...p, ...data } : p)),
       );
       await agentsApi.updateProject(project.id, data as Parameters<typeof agentsApi.updateProject>[1]);
@@ -567,41 +551,11 @@ function ProjectCard({
           Tasks {visibleTaskCount}
           {showTotalTaskIndicator ? ` (${taskCount} total)` : ""}
         </span>
-        {statusCounts.active > 0 && (
-          <span className="rounded-full border border-blue-400/20 bg-blue-500/10 px-2.5 py-1 text-blue-200">
-            Active {statusCounts.active}
+        {statusCounts.map(({ status, count }) => (
+          <span key={status} className={`rounded-full border px-2.5 py-1 ${STATUS_META[status].badge}`}>
+            {STATUS_META[status].label} {count}
           </span>
-        )}
-        {statusCounts.refined > 0 && (
-          <span className="rounded-full border border-teal-400/20 bg-teal-500/10 px-2.5 py-1 text-teal-200">
-            Refined {statusCounts.refined}
-          </span>
-        )}
-        {statusCounts.queued > 0 && (
-          <span className="rounded-full border border-white/10 bg-white/[0.03] px-2.5 py-1">
-            Queued {statusCounts.queued}
-          </span>
-        )}
-        {statusCounts.review > 0 && (
-          <span className="rounded-full border border-amber-400/20 bg-amber-500/10 px-2.5 py-1 text-amber-200">
-            Review {statusCounts.review}
-          </span>
-        )}
-        {statusCounts.completed > 0 && (
-          <span className="rounded-full border border-emerald-400/20 bg-emerald-500/10 px-2.5 py-1 text-emerald-200">
-            Done {statusCounts.completed}
-          </span>
-        )}
-        {statusCounts.failed > 0 && (
-          <span className="rounded-full border border-red-400/20 bg-red-500/10 px-2.5 py-1 text-red-200">
-            Failed {statusCounts.failed}
-          </span>
-        )}
-        {statusCounts.cancelled > 0 && (
-          <span className="rounded-full border border-white/8 bg-white/[0.02] px-2.5 py-1 text-white/35">
-            Cancelled {statusCounts.cancelled}
-          </span>
-        )}
+        ))}
       </div>
     </section>
   );
@@ -655,7 +609,7 @@ function ProjectCard({
             {projectBot && (
               <div className="relative" title={`Project bot: ${projectBot.name}`}>
                 <BotAvatar avatar={projectBot.avatar} palette={projectBotPalette} size="sm" />
-                {activeTasks > 0 && (
+                {working && (
                   <span className="absolute -top-0.5 -right-0.5 flex h-2 w-2">
                     <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-blue-400 opacity-75" />
                     <span className="relative inline-flex rounded-full h-2 w-2 bg-blue-400" />
@@ -669,51 +623,19 @@ function ProjectCard({
                   {visibleTaskCount}
                 </span>
               )}
-              {statusCounts.active > 0 && (
-                <span className="inline-flex items-center gap-1 rounded-full bg-blue-500/15 border border-blue-400/25 px-1.5 py-0.5 text-caption font-medium text-blue-300 tabular-nums">
+              {statusCounts.map(({ status, count }) => (
+                <span
+                  key={status}
+                  title={`${STATUS_META[status].label}: ${count}`}
+                  className={`inline-flex items-center gap-1 rounded-full border px-1.5 py-0.5 text-caption font-medium tabular-nums ${STATUS_META[status].badge}`}
+                >
                   <span className="relative flex h-1.5 w-1.5">
-                    <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-blue-400 opacity-75" />
-                    <span className="relative inline-flex rounded-full h-1.5 w-1.5 bg-blue-400" />
+                    {STATUS_META[status].spin && <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-current opacity-75" />}
+                    <span className="relative inline-flex rounded-full h-1.5 w-1.5 bg-current" />
                   </span>
-                  {statusCounts.active}
+                  {count}
                 </span>
-              )}
-              {statusCounts.refined > 0 && (
-                <span className="inline-flex items-center gap-1 rounded-full bg-teal-500/10 border border-teal-400/20 px-1.5 py-0.5 text-caption font-medium text-teal-400/70 tabular-nums">
-                  <span className="h-1.5 w-1.5 rounded-full bg-teal-400" />
-                  {statusCounts.refined}
-                </span>
-              )}
-              {statusCounts.queued > 0 && (
-                <span className="inline-flex items-center gap-1 rounded-full bg-white/5 border border-white/10 px-1.5 py-0.5 text-caption font-medium text-white/40 tabular-nums">
-                  <span className="h-1.5 w-1.5 rounded-full bg-white/40" />
-                  {statusCounts.queued}
-                </span>
-              )}
-              {statusCounts.review > 0 && (
-                <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/10 border border-amber-400/20 px-1.5 py-0.5 text-caption font-medium text-amber-400/70 tabular-nums">
-                  <span className="h-1.5 w-1.5 rounded-full bg-amber-400" />
-                  {statusCounts.review}
-                </span>
-              )}
-              {statusCounts.completed > 0 && (
-                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/10 border border-emerald-400/20 px-1.5 py-0.5 text-caption font-medium text-emerald-400/70 tabular-nums">
-                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
-                  {statusCounts.completed}
-                </span>
-              )}
-              {statusCounts.failed > 0 && (
-                <span className="inline-flex items-center gap-1 rounded-full bg-red-500/10 border border-red-400/20 px-1.5 py-0.5 text-caption font-medium text-red-400/70 tabular-nums">
-                  <span className="h-1.5 w-1.5 rounded-full bg-red-400" />
-                  {statusCounts.failed}
-                </span>
-              )}
-              {statusCounts.cancelled > 0 && (
-                <span className="inline-flex items-center gap-1 rounded-full bg-white/5 border border-white/8 px-1.5 py-0.5 text-caption font-medium text-white/30 tabular-nums">
-                  <span className="h-1.5 w-1.5 rounded-full bg-white/30" />
-                  {statusCounts.cancelled}
-                </span>
-              )}
+              ))}
               {visibleTaskCount === 0 && (
                 <span className="text-caption text-white/25">No tasks</span>
               )}
@@ -795,12 +717,12 @@ function ProjectCard({
                 </div>
               </div>
               <div className="space-y-2.5">
-                <QuickAddTask projectId={project.id} onCreated={onUpdated} />
+                <QuickAddTask projectId={project.id} />
                 {orderedTasks.length > 0 ? (
                   viewMode === "grid" ? (
                     <TaskDataGrid tasks={orderedTasks} searchQuery={searchQuery} showProject={false} maxHeightClass="max-h-[60vh]" />
                   ) : (
-                    <SortableTaskList tasks={orderedTasks} projectId={project.id} onUpdated={onUpdated} targetTaskId={targetTaskId} onTargetReached={onTargetReached} searchQuery={searchQuery} onOpenAppContextMenu={onOpenTaskContextMenu} sortMode={sortMode} />
+                    <SortableTaskList tasks={orderedTasks} projectId={project.id} targetTaskId={targetTaskId} onTargetReached={onTargetReached} searchQuery={searchQuery} onOpenAppContextMenu={onOpenTaskContextMenu} sortMode={sortMode} />
                   )
                 ) : (
                   <div className="rounded-2xl border border-dashed border-white/10 bg-white/[0.02] px-4 py-6 text-center">
@@ -840,16 +762,7 @@ function ProjectCard({
                   <div className="mt-4 border-t border-white/8 pt-4">
                     <p className="text-caption font-semibold uppercase tracking-[0.18em] text-white/35">Project Plan</p>
                     <div className="mt-3">
-                      <PlanDispatchButton
-                        botId={project.agentBotId}
-                        buildMessages={async (origin) => {
-                          const projCtx = await fetchProjectContext(project.id);
-                          return {
-                            systemPrompt: await buildProjectPlanPrompt(project, origin, projCtx),
-                            visibleMessage: buildProjectPlanChatMessage(project),
-                          };
-                        }}
-                      />
+                      <ProjectPlanButton project={project} />
                     </div>
                   </div>
                   <div className="mt-4 border-t border-white/8 pt-4">
@@ -891,7 +804,6 @@ function ProjectCard({
           projects={allProjects}
           defaultProjectId={project.id}
           onClose={() => setShowCreateDialog(false)}
-          onCreated={onUpdated}
         />
       )}
     </>
@@ -950,28 +862,23 @@ export default function AgentsPage() {
   // Persist expanded project across refreshes
   const [expandedProjectId, setExpandedProjectId] = useState<string | null>(null);
 
-  // Restore expanded project from localStorage after hydration. queueMicrotask
+  // Restore the expanded project after hydration. queueMicrotask
   // defers the setState into a callback to satisfy react-hooks/set-state-in-effect.
   useEffect(() => {
-    const stored = window.localStorage.getItem("agents-expanded-project");
+    const stored = readDevicePreference(DEVICE_PREF_KEYS.projectsExpanded);
     if (stored) queueMicrotask(() => setExpandedProjectId(stored));
   }, []);
   const setExpandedProject = useCallback((id: string | null) => {
     setExpandedProjectId(id);
-    if (id) {
-      window.localStorage.setItem("agents-expanded-project", id);
-    } else {
-      window.localStorage.removeItem("agents-expanded-project");
-    }
+    writeDevicePreference(DEVICE_PREF_KEYS.projectsExpanded, id || null);
   }, []);
 
-  // Single query: all projects with tasks. No poll: task_changed (task writes,
-  // TASK-1396) and project_changed (project create/rename/delete, TASK-1402)
-  // events on the unified stream refresh it.
-  const { data: projects = [], isLoading: projectsLoading, error: projectsError } = useQuery(PROJECTS_QUERY);
-  // Unassigned tasks; refreshed by task_changed like the query above.
-  const { data: unassignedData, isLoading: unassignedLoading } = useQuery(UNASSIGNED_QUERY);
-  const unassignedTasks = useMemo(() => unassignedData?.tasks ?? [], [unassignedData?.tasks]);
+  // Projects and every task's light row, both kept current by the unified
+  // stream: task_changed writes changed rows in place (TASK-3987) and
+  // project_changed (TASK-1402) reloads both.
+  const textSearch = useTaskTextMatches(debouncedSearch);
+  const { projects, unassigned, isLoading, isFetching, error, refresh } = useProjectTasks(textSearch.matches);
+  const unassignedTasks = useMemo(() => unassigned.slice(0, UNASSIGNED_LIMIT), [unassigned]);
   const hasSearch = debouncedSearch.length > 0;
   // When a deep link is active, use the user's filter but exempt the target task
   // so it's always visible. This preserves the user's filter preference.
@@ -982,7 +889,7 @@ export default function AgentsPage() {
       .filter((project) => projectMatchesStatusFilter(project, effectiveStatusFilter, exemptTaskId))
       .map((project) => ({
         ...project,
-        tasks: filterTasksByStatus(project.tasks ?? [], effectiveStatusFilter, exemptTaskId),
+        tasks: filterTasksByStatus(project.tasks, effectiveStatusFilter, exemptTaskId),
       })),
     [projects, effectiveStatusFilter, exemptTaskId]
   );
@@ -1002,13 +909,9 @@ export default function AgentsPage() {
   }, [unassignedTasks, effectiveStatusFilter, exemptTaskId, debouncedSearch, taskSortMode]);
 
   const openProject = projects.find((project) => project.id === expandedProjectId) ?? null;
-  const noVisibleTasks = !projectsLoading && !unassignedLoading && filteredProjects.length === 0 && filteredUnassignedTasks.length === 0;
-  const invalidateAll = useCallback(() => {
-    queryClient.invalidateQueries({ queryKey: ["agent-projects-detail"] });
-    queryClient.invalidateQueries({ queryKey: ["agent-tasks-unassigned"] });
-    // Keep the summary view (Agents overview) in sync so navigating away
-    // after a mutation doesn't show stale statuses.
-    queryClient.invalidateQueries({ queryKey: ["agent-summary-tasks"] });
+  const noVisibleTasks = !isLoading && !error && filteredProjects.length === 0 && filteredUnassignedTasks.length === 0;
+  const refreshProjects = useCallback(() => {
+    void queryClient.invalidateQueries({ queryKey: PROJECT_LIST_QUERY.queryKey });
   }, [queryClient]);
 
   // When URL param changes, update local state. queueMicrotask defers the
@@ -1040,7 +943,7 @@ export default function AgentsPage() {
   useEffect(() => {
     if (!pendingShortId) return;
     const allTasks = [
-      ...projects.flatMap((p) => p.tasks ?? []),
+      ...projects.flatMap((p) => p.tasks),
       ...unassignedTasks,
     ];
     const match = allTasks.find((t) => t.shortId === pendingShortId);
@@ -1072,7 +975,7 @@ export default function AgentsPage() {
     setExpandedProject(expandedProjectId === id ? null : id);
   }, [expandedProjectId, setExpandedProject]);
 
-  const handleOpenTaskContextMenu = useCallback((task: AgentTask, position: { x: number; y: number }) => {
+  const handleOpenTaskContextMenu = useCallback((task: ProjectTask, position: { x: number; y: number }) => {
     const menuWidth = 260;
     const menuHeight = 140;
     setTaskContextMenu({
@@ -1089,7 +992,7 @@ export default function AgentsPage() {
     const lookupId = targetTaskId || pendingShortId;
     if (!lookupId || projects.length === 0) return;
     const ownerProject = projects.find((p) =>
-      p.tasks?.some((t) => t.id === lookupId || t.shortId === lookupId),
+      p.tasks.some((t) => t.id === lookupId || t.shortId === lookupId),
     );
     if (ownerProject) {
       queueMicrotask(() => setExpandedProject(ownerProject.id));
@@ -1125,51 +1028,8 @@ export default function AgentsPage() {
   }, [pathname, router, searchParamsString]);
 
 
-  // Move task between projects (optimistic cache update + API call)
-  const handleMoveTask = useCallback(async (taskId: string, targetProjectId: string | null) => {
-    // Optimistic: update project caches
-    queryClient.setQueryData<AgentProject[]>(["agent-projects-detail"], (old) => {
-      if (!old) return old;
-      let movedTask: AgentTask | undefined;
-      const updated = old.map((p) => {
-        const filtered = (p.tasks ?? []).filter((t) => {
-          if (t.id === taskId) { movedTask = t; return false; }
-          return true;
-        });
-        return { ...p, tasks: filtered, _count: { tasks: filtered.length } };
-      });
-      if (movedTask && targetProjectId) {
-        return updated.map((p) =>
-          p.id === targetProjectId
-            ? { ...p, tasks: [{ ...movedTask!, projectId: targetProjectId, project: { id: p.id, name: p.name, color: p.color, icon: p.icon } }, ...(p.tasks ?? [])], _count: { tasks: (p.tasks?.length ?? 0) + 1 } }
-            : p
-        );
-      }
-      return updated;
-    });
-
-    // Optimistic: update unassigned cache
-    queryClient.setQueryData<TaskListResponse>(["agent-tasks-unassigned"], (old) => {
-      if (!old) return old;
-      let movedTask: AgentTask | undefined;
-      const tasks = old.tasks.filter((t) => {
-        if (t.id === taskId) { movedTask = t; return false; }
-        return true;
-      });
-      if (targetProjectId === null && movedTask) {
-        return { tasks: [{ ...movedTask, projectId: null, project: null }, ...tasks], total: tasks.length + 1 };
-      }
-      return { tasks, total: tasks.length };
-    });
-
-    try {
-      await agentsApi.updateTask(taskId, { projectId: targetProjectId });
-    } catch (err) {
-      console.error("Failed to move task:", err);
-      notifyRequestFailure(err, "Couldn't move the task", { source: "Tasks" });
-    }
-    invalidateAll();
-  }, [queryClient, invalidateAll]);
+  const { mutate: editTask } = useTaskMutation((_edit, _message, err) => notifyRequestFailure(err, "Couldn't move the task", { source: "Tasks" }));
+  const handleMoveTask = useCallback((id: string, projectId: string | null) => editTask({ id, projectId }), [editTask]);
 
   const handleUnassignedDragOver = useCallback((e: React.DragEvent) => {
     if (e.dataTransfer.types.includes(TASK_DRAG_TYPE)) {
@@ -1198,7 +1058,7 @@ export default function AgentsPage() {
       setTaskContextMenu(null);
       return;
     }
-    await handleMoveTask(taskContextMenu.task.id, openProject.id);
+    handleMoveTask(taskContextMenu.task.id, openProject.id);
     setTaskContextMenu(null);
   }, [taskContextMenu, openProject, handleMoveTask]);
 
@@ -1209,10 +1069,12 @@ export default function AgentsPage() {
       >
         {/* ── Projects grid ── */}
         <DataPanel
-          title={`Projects (${filteredProjects.length})`}
-          loading={projectsLoading}
-          error={projectsError?.message ?? null}
-          empty={!projectsLoading && !hasSearch && projects.length === 0 && unassignedTasks.length === 0}
+          title={error ? "Projects" : `Projects (${filteredProjects.length})`}
+          loading={isLoading}
+          error={error?.message ?? null}
+          onRetry={() => void refresh()}
+          retrying={isFetching}
+          empty={!isLoading && !hasSearch && projects.length === 0 && unassignedTasks.length === 0}
           emptyTitle="No projects yet"
           emptyDescription="Create a project to organize agent tasks, or add unassigned tasks below"
         >
@@ -1224,7 +1086,7 @@ export default function AgentsPage() {
                 allProjects={projects}
                 expanded={hasSearch || expandedProjectId === project.id}
                 onToggle={() => toggleProject(project.id)}
-                onUpdated={invalidateAll}
+                onUpdated={refreshProjects}
                 onTaskDropped={(taskId, targetId) => handleMoveTask(taskId, targetId)}
                 onOpenTaskContextMenu={handleOpenTaskContextMenu}
                 targetTaskId={targetTaskId}
@@ -1238,7 +1100,14 @@ export default function AgentsPage() {
           </div>
         </DataPanel>
 
-        {hasSearch && filteredProjects.length === 0 && filteredUnassignedTasks.length === 0 && (
+        {textSearch.state === "error" && (
+          <div className="mt-4 flex items-center gap-2 text-caption text-amber-300/80">
+            <span>Couldn&apos;t search full descriptions, so some tasks may be missing.</span>
+            <button type="button" onClick={textSearch.retry} className="underline underline-offset-2 hover:text-amber-200">Retry</button>
+          </div>
+        )}
+
+        {hasSearch && textSearch.state !== "pending" && filteredProjects.length === 0 && filteredUnassignedTasks.length === 0 && (
           <div className="mt-4 rounded-2xl border border-white/10 bg-white/[0.03] px-4 py-6 text-center">
             <p className="text-body font-medium text-white/70">No results for &quot;{searchQuery}&quot;</p>
             <p className="mt-1 text-caption text-white/40">Try searching by project name, task title, short id, description, or status.</p>
@@ -1276,10 +1145,12 @@ export default function AgentsPage() {
           onDrop={handleUnassignedDrop}
         >
           <DataPanel
-            title={unassignedHeading(filteredUnassignedTasks.length, unassignedTasks.length, unassignedData?.total)}
-            loading={unassignedLoading}
-            error={null}
-            empty={!unassignedLoading && filteredUnassignedTasks.length === 0}
+            title={error ? "Unassigned Tasks" : unassignedHeading(filteredUnassignedTasks.length, unassignedTasks.length, unassigned.length)}
+            loading={isLoading}
+            error={error?.message ?? null}
+            onRetry={() => void refresh()}
+            retrying={isFetching}
+            empty={!isLoading && filteredUnassignedTasks.length === 0}
             emptyTitle={
               effectiveStatusFilter === "open"
                 ? "No open unassigned tasks"
@@ -1306,12 +1177,12 @@ export default function AgentsPage() {
                   <Plus className="h-3 w-3" /> New task
                 </button>
               </div>
-              <QuickAddTask onCreated={invalidateAll} />
+              <QuickAddTask />
               {viewMode === "grid" && filteredUnassignedTasks.length > 0 ? (
                 <TaskDataGrid tasks={filteredUnassignedTasks} searchQuery={debouncedSearch} showProject={false} maxHeightClass="max-h-[60vh]" />
               ) : (
                 filteredUnassignedTasks.map((task) => (
-                  <TaskRow key={task.id} task={task} onUpdated={invalidateAll} draggable targetTaskId={targetTaskId} onTargetReached={handleTargetReached} searchQuery={debouncedSearch} onOpenAppContextMenu={handleOpenTaskContextMenu} />
+                  <TaskRow key={task.id} task={task} draggable targetTaskId={targetTaskId} onTargetReached={handleTargetReached} searchQuery={debouncedSearch} onOpenAppContextMenu={handleOpenTaskContextMenu} />
                 ))
               )}
             </div>
@@ -1351,7 +1222,7 @@ export default function AgentsPage() {
       {showCreateProject && (
         <ProjectCreateDialog
           onClose={() => setShowCreateProject(false)}
-          onCreated={invalidateAll}
+          onCreated={refreshProjects}
         />
       )}
 
@@ -1359,7 +1230,6 @@ export default function AgentsPage() {
         <TaskCreateDialog
           projects={projects}
           onClose={() => setShowCreateTask(false)}
-          onCreated={invalidateAll}
         />
       )}
     </>

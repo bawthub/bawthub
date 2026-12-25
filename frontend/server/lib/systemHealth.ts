@@ -12,6 +12,7 @@
  */
 
 import { prisma } from "./prisma";
+import { isHousePreview } from "./isHousePreview";
 import { activityRow } from "./agentActivity";
 import { OpsHealthClient, type OpsContainerState, type OpsServiceDetails, type OpsServiceInstance } from "./opsHealth";
 import { resolveLlmUrl } from "./llmUrl";
@@ -20,6 +21,7 @@ import { opsServicesView } from "./opsServiceProjects";
 import { observeHeartbeat } from "./monitorHeartbeat";
 import { observeAlert } from "./monitorAlert";
 import { forgetMonitorCredential, historyPath, monitorCredential, newestHistoryChange } from "./monitorCredentials";
+import { sweepFeedbackNotices } from "./feedbackNotice";
 import { sendMonitorWakes } from "./monitorWakes";
 import { openEpisodes, monitorSince, monitorsRecentlyWritten, monitorsWriterEnabled, noteProbed, probeDue, recordMonitorRun } from "./monitors";
 import {
@@ -300,6 +302,7 @@ export function isIntroducedDefault(slug: string): boolean {
 
 /** Seed defaults when the table is empty (first use); add missing introduced defaults. */
 export async function ensureHealthChecksSeeded(): Promise<void> {
+  if (isHousePreview()) return;
   if ((await prisma.healthCheck.count()) === 0) {
     await prisma.healthCheck.createMany({ data: seedRows(defaultHealthChecks()), skipDuplicates: true });
     return;
@@ -634,6 +637,7 @@ export async function fetchProviderHealth(timeoutMs = HEALTH_TIMEOUT_DEFAULT_MS)
 
 /** Add a row for each configured provider that has none; never touches existing rows. */
 export async function syncProviderChecks(providers: Map<string, ProviderCheckDetail>): Promise<number> {
+  if (isHousePreview()) return 0;
   // Seed the defaults first: seeding only runs on an empty table, so provider
   // rows landing first on a fresh install would suppress it for good.
   await ensureHealthChecksSeeded();
@@ -920,6 +924,8 @@ function startWakeSweep(definitions: HealthCheckDefinition[]): void {
   if (wakeSweep) return;
   wakeSweep = sendMonitorWakes(definitions)
     .catch((error: unknown) => console.warn("[monitors] wake sweep failed:", error instanceof Error ? error.message : error))
+    .then(() => sweepFeedbackNotices())
+    .catch((error: unknown) => console.warn("[feedback] notice sweep failed:", error instanceof Error ? error.message : error))
     .finally(() => { wakeSweep = null; });
 }
 
@@ -1043,7 +1049,7 @@ export const SYSTEM_HEALTH_INTERVAL_MS = 60_000;
 export const SYSTEM_HEALTH_CACHE_MS = 90_000;
 type HealthCacheState = {
   cached: { at: number; payload: SystemHealthPayload } | null;
-  inflight: { generation: number; promise: Promise<SystemHealthPayload> } | null;
+  inflight: { generation: number; promise: Promise<SystemHealthPayload>; repeat?: Promise<{ payload: SystemHealthPayload; cached: boolean }> } | null;
   generation: number;
 };
 const healthCache: HealthCacheState = { cached: null, inflight: null, generation: 0 };
@@ -1101,7 +1107,13 @@ export async function getSystemHealth(
   if (probe) while (healthCache.inflight) await healthCache.inflight.promise.catch(() => undefined);
   const generation = healthCache.generation;
   const pending = healthCache.inflight;
-  if (!probe && pending && pending.generation === generation) return { payload: await pending.promise, cached: true };
+  if (!probe && pending && pending.generation === generation) {
+    if (!fresh) return { payload: await pending.promise, cached: true };
+    // The run may have read a check before the change that asked for this one:
+    // repeat it once, shared by everyone who asks while it is still going.
+    pending.repeat ??= pending.promise.catch(() => undefined).then(() => getSystemHealth({ fresh: true, run, now }));
+    return pending.repeat;
+  }
   const promise = probe ? run({ probe }) : run();
   healthCache.inflight = { generation, promise };
   try {

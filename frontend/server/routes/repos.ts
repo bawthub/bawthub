@@ -2,8 +2,8 @@
  * Git working-tree viewer routes (TASK-634) — /api/repos.
  *
  * Read-only git status/diff over tracked repos bind-mounted at /repos:ro in
- * the frontend container. All git invocations use execFile (never shell
- * strings), paths after `--`, 10s timeout, 1 MB read cap per side.
+ * the frontend container. Git runs only through lib/git.ts, paths after `--`,
+ * 1 MB read cap per side.
  *
  *   GET    /api/repos                  tracked repos + live summary
  *   GET    /api/repos/tracked          tracked { id, name } only, no Git scan
@@ -15,7 +15,6 @@
  *   GET    /api/repos/:id/diff?file=&staged=  { oldText, newText, binary, truncated }
  */
 
-import { execFile, spawn } from "node:child_process";
 import os from "node:os";
 import path from "node:path";
 import fs from "node:fs/promises";
@@ -24,7 +23,7 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "../lib/prisma";
 import type { AppEnv } from "../lib/env";
 import { cloneWorkspace, WorkspaceCloneError } from "../lib/workspaceClone";
-import { checkoutArgs } from "../lib/checkoutGit";
+import { readBlob, runGit, type GitResult } from "../lib/git";
 import { pathInside, realPathInside } from "../lib/repoFileBoundary";
 import { MAX_FILE_BYTES, readWorktreeFile } from "../lib/readRepoFile";
 import { createRepoFileRoutes } from "./repos-files";
@@ -40,8 +39,6 @@ import {
 export const repoRoutes = new Hono<AppEnv>();
 
 const REPOS_ROOT = process.env.REPOS_ROOT || "/repos";
-const GIT_TIMEOUT_MS = 10_000;
-const MAX_BUFFER = 8 * 1024 * 1024; // generous ceiling; per-file reads are capped separately
 repoRoutes.route("/", createRepoFileRoutes(REPOS_ROOT, async (id) => {
   const resolved = await repoAbsPath(id);
   // Linked worktrees may also have a host-path alias. Reads use only the
@@ -49,38 +46,6 @@ repoRoutes.route("/", createRepoFileRoutes(REPOS_ROOT, async (id) => {
   const abs = resolved ? resolveRepoPath(resolved.repo.path) : null;
   return abs ? { abs } : null;
 }));
-
-type GitResult = { stdout: string; stderr: string; code: number | null };
-
-export function runGit(
-  cwd: string,
-  args: string[],
-  maxBuffer = MAX_BUFFER,
-): Promise<GitResult> {
-  return new Promise((resolve, reject) => {
-    execFile(
-      "git",
-      // Unquoted paths: a quoted "caf\303\251.txt" would name no real file.
-      ["-c", "safe.directory=*", "-c", "core.quotePath=false", ...checkoutArgs(cwd), ...args],
-      {
-        cwd,
-        timeout: GIT_TIMEOUT_MS,
-        maxBuffer,
-        env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" },
-      },
-      (error, stdout, stderr) => {
-        if (error && (error as NodeJS.ErrnoException).code === "ENOENT") {
-          reject(new Error("git is not installed in this container"));
-          return;
-        }
-        // Non-zero exit is often meaningful data (e.g. no upstream); return it.
-        const code =
-          error && typeof error.code === "number" ? error.code : error ? 1 : 0;
-        resolve({ stdout: String(stdout), stderr: String(stderr), code });
-      },
-    );
-  });
-}
 
 /**
  * Host directory bind-mounted at REPOS_ROOT. Compose mounts and passes the same
@@ -378,6 +343,28 @@ export async function dirtyFiles(abs: string): Promise<FileEntry[] | null> {
 /** Untracked files read for a line count; a dumped-in folder must not stall the scan. */
 const MAX_COUNTED_UNTRACKED = 2_000;
 
+/** Line counts of new files by absolute path, so a pass reads only the ones that changed. */
+const lineCounts = new Map<string, { version: string; lines: number | null }>();
+const MAX_LINE_COUNTS = 10_000;
+
+/** Lines in a new file; null when it isn't text or is too big to read whole. */
+async function countLines(root: string, file: string): Promise<number | null> {
+  const abs = path.join(root, file);
+  const stat = await fs.lstat(abs).catch(() => null);
+  const version = stat ? `${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}` : "";
+  const known = lineCounts.get(abs);
+  if (stat && known?.version === version) return known.lines;
+  const read = await readWorktreeFile(root, file);
+  const lines = read.kind !== "text" || read.truncated ? null
+    : read.text.length === 0 ? 0 : read.text.split("\n").length - (read.text.endsWith("\n") ? 1 : 0);
+  lineCounts.delete(abs);
+  if (stat) {
+    lineCounts.set(abs, { version, lines });
+    if (lineCounts.size > MAX_LINE_COUNTS) lineCounts.delete(lineCounts.keys().next().value!);
+  }
+  return lines;
+}
+
 export type RepoStatusData = {
   branch: string;
   head: string | null;
@@ -408,11 +395,9 @@ export async function loadRepoStatus(abs: string): Promise<RepoStatusData> {
       file.added = stats.added;
       file.deleted = stats.deleted;
     } else if (file.status === "?" && counted++ < MAX_COUNTED_UNTRACKED) {
-      const worktree = await readWorktreeFile(abs, file.path);
-      if (worktree.kind === "text" && !worktree.truncated) {
-        file.added = worktree.text.length === 0
-          ? 0
-          : worktree.text.split("\n").length - (worktree.text.endsWith("\n") ? 1 : 0);
+      const lines = await countLines(abs, file.path);
+      if (lines !== null) {
+        file.added = lines;
       }
     }
   }
@@ -432,43 +417,6 @@ export class UnsupportedRepoDiffError extends Error {
     super("symlinks and non-files cannot be diffed");
     this.name = "UnsupportedRepoDiffError";
   }
-}
-
-/**
- * The first MAX_FILE_BYTES of a blob, streamed: reading the whole blob through
- * runGit failed past its 8 MB buffer and the old side read as empty (all-new).
- * A missing ref (e.g. no HEAD version) reads as empty, not truncated.
- */
-function readBlob(abs: string, ref: string): Promise<{ text: string; truncated: boolean }> {
-  return new Promise((resolve) => {
-    const child = spawn("git", ["-c", "safe.directory=*", ...checkoutArgs(abs), "cat-file", "blob", ref], {
-      cwd: abs,
-      timeout: GIT_TIMEOUT_MS,
-      env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" },
-      stdio: ["ignore", "pipe", "ignore"],
-    });
-    const chunks: Buffer[] = [];
-    let size = 0;
-    let truncated = false;
-    child.stdout.on("data", (chunk: Buffer) => {
-      if (truncated) return;
-      chunks.push(chunk);
-      size += chunk.length;
-      if (size > MAX_FILE_BYTES) {
-        truncated = true;
-        child.kill();
-      }
-    });
-    child.on("error", () => resolve({ text: "", truncated: false }));
-    child.on("close", (code) => {
-      if (!truncated && code !== 0) {
-        resolve({ text: "", truncated: false });
-        return;
-      }
-      const bytes = Buffer.concat(chunks);
-      resolve({ text: bytes.subarray(0, MAX_FILE_BYTES).toString("utf8"), truncated });
-    });
-  });
 }
 
 /** The file was committed, staged or reverted after the caller's status scan. */
@@ -509,14 +457,14 @@ export async function loadRepoDiff(
     if (numLine?.startsWith("-\t-")) {
       return { oldText: "", newText: "", binary: true, truncated: false };
     }
-    const blob = await readBlob(abs, staged ? `HEAD:${file}` : `:${file}`);
+    const blob = await readBlob(abs, staged ? `HEAD:${file}` : `:${file}`, MAX_FILE_BYTES);
     oldText = blob.text;
     truncated ||= blob.truncated;
   }
 
   let newText = "";
   if (staged) {
-    const blob = await readBlob(abs, `:${file}`);
+    const blob = await readBlob(abs, `:${file}`, MAX_FILE_BYTES);
     newText = blob.text;
     truncated ||= blob.truncated;
   } else {

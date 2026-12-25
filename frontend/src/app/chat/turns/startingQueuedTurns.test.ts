@@ -4,7 +4,10 @@ import { startingQueuedMessageIds, useStartingOrdinaryTurns, type StartingTurn }
 import { useOrdinaryQueuedDeliveries } from "./ordinaryQueuedDeliveries";
 import { handleInterBotDelivery, resetInterBotDeliveryTracking } from "../unifiedInterBotDeliveryHandler";
 import { notifyOrdinaryQueueReceipt } from "../stream/notifyOrdinaryQueueReceipt";
-import type { InterBotDeliveryEvent } from "../unifiedEventTypes";
+import { handleTurnStart } from "../commitServerOriginatedTurn";
+import type { InterBotDeliveryEvent, TurnStartEvent } from "../unifiedEventTypes";
+import { useChatStore } from "../useChatStore";
+import { isBotBusy } from "./liveTurns";
 import { hydrateOrdinaryQueuedDeliveries } from "./hydrateOrdinaryQueuedDeliveries";
 
 // FAILED/CANCELLED announce app:ordinary-delivery-terminal on window.
@@ -36,7 +39,11 @@ function receipt() {
 const shown = (botBusy = false) =>
   startingQueuedMessageIds(useStartingOrdinaryTurns.getState().messages, BOT, { isAgentBot: true, botBusy }).has(MSG);
 
+const busy = () => isBotBusy(
+  BOT, new Set(), useChatStore.getState().activeTurnsByBot, useStartingOrdinaryTurns.getState().messages);
+
 beforeEach(() => {
+  useChatStore.setState({ bots: {}, activeTurnsByBot: {}, liveTurnInfo: {}, turnCompletions: {} });
   useOrdinaryQueuedDeliveries.setState({ messages: {} });
   resetInterBotDeliveryTracking();
 });
@@ -117,4 +124,37 @@ test("a queued send shows only on an idle agent bot without a system hold", () =
   assert.deepEqual(ids({ m1: entry({ waitReason: { kind: "system_hold", gate: "quiesce" } }) }), []);
   assert.deepEqual(ids({ m1: entry({ botId: "other" }) }), []);
   assert.deepEqual(ids({ m1: entry() }, { isAgentBot: false, botBusy: false }), []);
+});
+
+// TASK-4017: Stop flipped to Send between the receipt and turn_start.
+test("the bot stays busy from the receipt until its turn ends", () => {
+  const seen: boolean[] = [];
+  receipt(); seen.push(busy());
+  handleInterBotDelivery(lifecycle("QUEUED")); seen.push(busy());
+  handleInterBotDelivery(lifecycle("DISPATCHING")); seen.push(busy());
+  // A turn in another thread than the one on screen hands over too.
+  handleTurnStart({ _type: "turn_start", bot_id: BOT, turn_id: "turn-2126", user_id: "operator",
+    session_id: "s1", role: "user", trigger_message_id: MSG, ts: 1 } as TurnStartEvent); seen.push(busy());
+  assert.deepEqual(seen, [true, true, true, true]);
+  assert.deepEqual(useStartingOrdinaryTurns.getState().messages, {}, "the running turn is the only record left");
+  useChatStore.getState().removeActiveTurn(BOT, "turn-2126");
+  assert.equal(busy(), false);
+});
+
+for (const terminal of ["FAILED", "CANCELLED"] as const) {
+  test(`a send that is ${terminal} before it starts leaves the bot idle`, () => {
+    receipt();
+    handleInterBotDelivery(lifecycle(terminal));
+    assert.equal(busy(), false);
+  });
+}
+
+test("a send held by the system or waiting to retry leaves the bot idle until it is dispatched", () => {
+  receipt();
+  handleInterBotDelivery({ ...lifecycle("QUEUED"), wait_reason: { kind: "system_hold", gate: "freeze" } });
+  assert.equal(busy(), false);
+  handleInterBotDelivery({ ...lifecycle("QUEUED"), next_retry_at: new Date(Date.now() + 60_000).toISOString() });
+  assert.equal(busy(), false);
+  handleInterBotDelivery(lifecycle("DISPATCHING"));
+  assert.equal(busy(), true);
 });

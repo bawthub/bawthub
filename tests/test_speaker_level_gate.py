@@ -112,11 +112,11 @@ async def test_handler_ignores_quiet_words_without_interrupting(
     monkeypatch.setattr(handler.chatbot, "conversation_state", lambda: "bot_speaking")
 
     stt = FakeSTT([Word(w, t) for t, w in TV_WORDS])
-    await handler._stt_loop(stt)  # type: ignore[arg-type]
+    await handler.stt_loop(stt)  # type: ignore[arg-type]
     assert deltas == [] and interrupts == []
     assert handler.user_turn_word_count == 0
 
-    await handler._stt_loop(FakeSTT([Word("again", 7.2)]))  # type: ignore[arg-type]
+    await handler.stt_loop(FakeSTT([Word("again", 7.2)]))  # type: ignore[arg-type]
     assert deltas == ["again"] and interrupts == ["x"]
 
 
@@ -198,3 +198,70 @@ def test_sentence_final_word_reported_late_is_kept() -> None:
     # Earlier words, each reported ~0.3 s after it starts.
     assert all(live.word(t) for t in (0.5, 0.8, 1.2))
     assert live.word(1.6 + 0.3), "the sentence's last word was dropped"
+
+
+def _sentence_then(after: np.ndarray, *, fade_db: float = 0.0) -> np.ndarray:
+    """A caller speaking for 2 s over a -65 dB room, then ``after``.
+
+    The last 0.7 s of the sentence is ``fade_db`` quieter than the rest.
+    """
+    voice = 0.14
+    said = _speech_like(2, voice, 1)
+    said[int(1.3 * SR) :] *= 10 ** (fade_db / 20)
+    audio = np.concatenate([said, after]).astype(np.float32)
+    return audio + _speech_like(len(audio) / SR, 10 ** (-65 / 20), 9)
+
+
+QUIET_ROOM = np.zeros(2 * SR, dtype=np.float32)
+
+
+@pytest.mark.parametrize("late", [0.45, 0.65, 1.0])
+def test_last_word_reported_in_the_silence_after_it_is_kept(late: float) -> None:
+    """TASK-2865: "isn't it?" on the live recognizer: "it?" came 0.65 s after its
+    sound ended, so the audio at its time was the empty room, -65 dB."""
+    gate = SpeakerLevelGate(margin_db=15)
+    live = _Live(gate, _sentence_then(QUIET_ROOM))
+    assert all(live.word(t) for t in (0.4, 0.8, 1.2))
+    assert live.word(2.0 + late)
+    assert gate.word_level_db(2.0 + late) < -40, "the word's own time is silent"
+
+
+def test_voice_trailing_off_at_the_end_of_a_sentence_is_kept() -> None:
+    """TASK-2865: "this evening." ended 17 dB under the caller's own level."""
+    gate = SpeakerLevelGate(margin_db=15)
+    live = _Live(gate, _sentence_then(QUIET_ROOM, fade_db=-20))
+    assert all(live.word(t) for t in (0.4, 0.8, 1.2))
+    assert live.word(1.8)
+
+
+def test_tv_after_the_caller_is_still_ignored() -> None:
+    """Its own pauses don't make a TV's words the end of the caller's sentence."""
+    tv = np.zeros(6 * SR, dtype=np.float32)
+    for start, end in ((0.5, 2.0), (2.4, 4.0), (4.5, 5.2)):
+        a, b = int(start * SR), int(end * SR)
+        tv[a:b] = _speech_like((b - a) / SR, 0.014, 5)
+    gate = SpeakerLevelGate(margin_db=15)
+    live = _Live(gate, _sentence_then(tv))
+    assert all(live.word(t) for t in (0.4, 0.8, 1.2))
+    # Including each stretch's last word, reported in the silence after it.
+    assert not any(live.word(2 + t) for t in (0.9, 1.5, 2.1, 3.0, 4.1, 5.0, 5.4))
+
+
+@pytest.mark.asyncio
+async def test_last_word_is_scored_on_its_sound_not_the_silence_after() -> None:
+    """TASK-2865: the voice filter dropped last words at 0.34 against 0.35."""
+    handler = BawtHubHandler()
+    handler.speaker_gate = SpeakerLevelGate(margin_db=15)
+    live = _Live(handler.speaker_gate, _sentence_then(QUIET_ROOM))
+    assert all(live.word(t) for t in (0.4, 0.8, 1.2))
+    live.word(2.5)
+    ends: list[float | None] = []
+
+    async def accept_word(_word_sec: float, sound_end: float | None = None) -> bool:
+        ends.append(sound_end)
+        return True
+
+    handler.voice_filter.accept_word = accept_word  # type: ignore[method-assign]
+    assert await handler.barge_in.heard_is_caller("word", 2.5)
+    assert await handler.barge_in.heard_is_caller("word", 1.0)
+    assert ends == [pytest.approx(2.0, abs=0.1), None]

@@ -86,7 +86,6 @@ export function releaseState(state: string): { label: string; tone: string; note
     case "build_failed_safe": return { label: "Build failed safely", tone: "text-red-300 bg-red-500/15", note: "No deployable image was verified." };
     case "build_partial": return { label: "Partial build", tone: "text-amber-300 bg-amber-500/15", note: "Do not redispatch: inspect this run and its receipt." };
     case "build_complete": return { label: "Build verified", tone: "text-emerald-300 bg-emerald-500/15", note: "Verified image is not yet deployed." };
-    case "awaiting_deploy_approval": return { label: "Awaiting deploy approval", tone: "text-amber-300 bg-amber-500/15", note: "This build is waiting for deploy approval. Review the existing approval in Approvals; it is not actively deploying." };
     case "deploying": return { label: "Deploying", tone: "text-sky-300 bg-sky-500/15", note: "Deployment is in progress; wait for production verification." };
     case "deployed": return { label: "Deployed", tone: "text-emerald-300 bg-emerald-500/15", note: "Production identity was verified when this release finished; this is not a live health check." };
     case "deploy_failed_restored": return { label: "Previous image restored", tone: "text-red-300 bg-red-500/15", note: "Deployment failed and the previous image was restored." };

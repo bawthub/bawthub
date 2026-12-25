@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { useNotificationStore } from "@/app/notifications/useNotificationStore";
 import test, { before, mock } from "node:test";
 import React, { act } from "react";
 import { Window } from "happy-dom";
@@ -18,11 +19,12 @@ mock.module("@/app/tools/api", {
     toolsApi: {
       // Never resolves: the settings query stays loading (cold cache).
       getRuntimeSettings: () => new Promise(() => {}),
-      setRuntimeSetting: async (_scope: string, key: string, value: unknown) => { writes.push([key, value]); },
+      setRuntimeSetting: async (_scope: string, key: string, value: unknown) => { if (refuse) throw new Error("settings unavailable"); writes.push([key, value]); },
     },
   },
 });
 
+let refuse = false;
 let useContinuitySetting: typeof import("./useContinuitySetting").useContinuitySetting;
 
 before(async () => {
@@ -51,7 +53,7 @@ test("TASK-851: toggles are inert until the bot's settings load", async () => {
 test("TASK-851: once loaded, a toggle preserves the other bit", async () => {
   writes.length = 0;
   const qc = new QueryClient();
-  qc.setQueryData(["runtime-settings", "bot", "snark"], { history_scope: "summaries" });
+  qc.setQueryData(["runtime-settings", "bot", "snark"], { settings: [{ key: "history_scope", value: "summaries" }] });
   const view = mount(qc);
   await act(async () => { view.get().setHistory(true); await view.get().flushWrite(); });
   assert.deepEqual(writes, [["history_scope", "inline+summaries"], ["session_memory_continuity", true]]);
@@ -65,6 +67,23 @@ test("toggleHistoryShortcut is inert until the bot's settings load", async () =>
   const view = mount(qc);
   await act(async () => { view.get().toggleHistoryShortcut(); });
   assert.deepEqual(writes, [], "a cold-cache shortcut must not overwrite the other scope bit");
+  view.unmount();
+  qc.clear();
+});
+
+test("a refused change is reported and stops the /new waiting on it", async () => {
+  writes.length = 0;
+  refuse = true;
+  const qc = new QueryClient();
+  qc.setQueryData(["runtime-settings", "bot", "snark"], { settings: [{ key: "history_scope", value: "none" }] });
+  const view = mount(qc);
+  await act(async () => {
+    view.get().setHistory(true);
+    await assert.rejects(view.get().flushWrite(), /settings unavailable/);
+  });
+  assert.equal(useNotificationStore.getState().notifications[0]?.message, "settings unavailable");
+  await view.get().flushWrite();
+  refuse = false;
   view.unmount();
   qc.clear();
 });

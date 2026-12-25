@@ -12,6 +12,8 @@ export class RequestError extends Error {
   constructor(
     message: string,
     readonly status: number,
+    /** The server's name for the failure, to branch on; `message` is for people. */
+    readonly code: string | null = null,
   ) {
     super(message);
     this.name = "RequestError";

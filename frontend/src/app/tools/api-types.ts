@@ -5,6 +5,7 @@ export interface ApiErrorShape {
   error?: unknown;
   detail?: unknown;
   message?: unknown;
+  code?: unknown;
 }
 
 export interface HistoryMessage {
@@ -31,6 +32,9 @@ export interface SummaryItem {
   message_count?: number;
   method?: string;
 }
+
+/** A 200 with `success: false` is a refusal, not a deletion. */
+export type DeleteSummaryResponse = { success?: boolean; messages_restored?: number; detail?: string | null };
 
 export interface SummariesResponse {
   bot_id: string;
@@ -409,10 +413,10 @@ export interface TurnEgressRequest {
 export interface SettingsResponse {
   settings: Array<{
     scope_type: string;
-    scope_id?: string;
+    scope_id: string;
     key: string;
     value: unknown;
-    updated_at?: string;
+    updated_at?: string | null;
   }>;
   total_count: number;
 }

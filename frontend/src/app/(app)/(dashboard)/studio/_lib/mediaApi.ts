@@ -153,8 +153,8 @@ export const FALLBACK_MEDIA_PROVIDERS: MediaProviderCapabilities[] = [
     provider: "grok",
     label: "Grok",
     media_types: ["image", "video"],
-    default_models: { image: "grok-imagine-image", video: "grok-imagine-video" },
-    models: { image: ["grok-imagine-image"], video: ["grok-imagine-video"] },
+    default_models: { image: "grok-imagine-image-2.0", video: "grok-imagine-video" },
+    models: { image: ["grok-imagine-image-2.0", "grok-imagine-image"], video: ["grok-imagine-video"] },
     image_input: true,
     aspect_ratios: {
       image: ["1:1", "2:3", "3:2", "9:16", "16:9", "4:3", "3:4"],
@@ -169,7 +169,7 @@ export const FALLBACK_MEDIA_PROVIDERS: MediaProviderCapabilities[] = [
     label: "OpenAI",
     media_types: ["image"],
     default_models: { image: "gpt-image-2" },
-    models: { image: ["gpt-image-2", "gpt-image-1.5", "gpt-image-1"] },
+    models: { image: ["gpt-image-2", "gpt-image-2.6-sunburst", "gpt-image-2.6-flare"] },
     image_input: true,
     aspect_ratios: { image: ["1:1", "2:3", "3:2"] },
     resolutions: { image: ["1k"] },
@@ -249,22 +249,8 @@ export const mediaApi = {
   get: (id: string): Promise<MediaGeneration> =>
     fetch(`/api/media/generations/${id}`).then(responseJson<MediaGeneration>),
 
-  providers: async (mediaType?: "image" | "video"): Promise<MediaProviderList> => {
-    // Rolling-deploy compatibility: older app processes do not expose the
-    // capability endpoint yet. Feature-detect through the existing OpenAPI
-    // surface instead of producing a noisy 404, then use the bundled catalog.
-    const openApi = await fetch("/api/chat/proxy/openapi.json")
-      .then((response) => (response.ok ? response.json() : null))
-      .catch(() => null) as { paths?: Record<string, unknown> } | null;
-    if (!openApi?.paths?.["/v1/media/providers"]) {
-      const providers = mediaType
-        ? FALLBACK_MEDIA_PROVIDERS.filter((item) => item.media_types.includes(mediaType))
-        : FALLBACK_MEDIA_PROVIDERS;
-      return { providers, default_provider: "grok" };
-    }
-    const query = mediaType ? `?media_type=${encodeURIComponent(mediaType)}` : "";
-    return fetch(`/api/media/providers${query}`).then(responseJson<MediaProviderList>);
-  },
+  providers: (): Promise<MediaProviderList> =>
+    fetch("/api/media/providers").then(responseJson<MediaProviderList>),
 
   list: (params?: {
     media_type?: string;

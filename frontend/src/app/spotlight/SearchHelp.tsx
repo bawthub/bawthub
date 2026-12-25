@@ -1,6 +1,6 @@
 import { useEffect, useRef, type ReactNode } from "react";
 import { Info } from "lucide-react";
-import { CONTROL } from "./SearchControls";
+import { CONTROL } from "./SearchField";
 
 /** "closed", opened by mouse hover (closes on leave), or pinned by click/tap/key. */
 export type HelpState = "closed" | "hover" | "pinned";

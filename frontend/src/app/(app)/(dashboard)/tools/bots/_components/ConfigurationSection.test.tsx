@@ -3,6 +3,7 @@ import test, { type TestContext } from "node:test";
 import React, { act, useState } from "react";
 import { Window } from "happy-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { MemoryRouter } from "react-router-dom";
 import { toolsApi, type ModelEndpoint, type ModelHarness } from "@/app/tools/api";
 import { modelEndpointsQueryKey } from "@/lib/ui/useModelEndpoints";
 import { blankBotDraft } from "../_lib/createDraft";
@@ -81,7 +82,7 @@ async function mount(t: TestContext, lookup: typeof toolsApi.getModelEndpoints) 
   const host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host);
-  await act(async () => root.render(<QueryClientProvider client={query}><Editor /></QueryClientProvider>));
+  await act(async () => root.render(<MemoryRouter><QueryClientProvider client={query}><Editor /></QueryClientProvider></MemoryRouter>));
   return {
     host, query, requests,
     get form() { return current; },

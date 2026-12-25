@@ -1,4 +1,4 @@
-import { chatSlugFromPath } from "./chatBotSubmenu";
+import { botRoute, chatRouteBot } from "@/lib/botRoute";
 
 export type ChatMode = "text" | "call" | "avatar" | "history" | "turns";
 
@@ -11,7 +11,7 @@ export const PRE_CALL_PARAM = "call";
 
 /** The bot whose pre-call view the route shows, or null. */
 export function preCallBotOf(pathname: string, search: string): string | null {
-  const slug = chatSlugFromPath(pathname);
+  const slug = chatRouteBot(pathname);
   return slug && new URLSearchParams(search).get(PRE_CALL_PARAM) === "ready" ? slug : null;
 }
 
@@ -19,20 +19,15 @@ export function chatModeOf(pathname: string, callBot: string | null, search = ""
   if (pathname === "/chat/history" || pathname.startsWith("/chat/history/")) return "history";
   if (pathname === "/ops/turn-logs" || pathname.startsWith("/ops/turn-logs/")) return "turns";
   if (isBotAvatarRoute(pathname)) return "avatar";
-  const slug = chatSlugFromPath(pathname);
+  const slug = chatRouteBot(pathname);
   if (!slug) return null;
   if (callBot && slug === callBot) return "call";
   return preCallBotOf(pathname, search) ? "call" : "text";
 }
 
-/** Avatar tool sub-pages under /avatar that are not a bot's avatar. */
-const AVATAR_TOOL_PAGES = new Set(["animations", "bones"]);
-
 /** /avatar or /avatar/<bot> (not its tool pages). */
 function isBotAvatarRoute(pathname: string): boolean {
-  if (pathname === "/avatar") return true;
-  const rest = pathname.startsWith("/avatar/") ? pathname.slice(8).split("/")[0] : "";
-  return !!rest && !AVATAR_TOOL_PAGES.has(rest);
+  return pathname === "/avatar" || botRoute(pathname)?.surface === "avatar";
 }
 
 const enc = encodeURIComponent;

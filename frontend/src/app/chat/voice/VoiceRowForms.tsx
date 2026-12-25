@@ -3,6 +3,7 @@
 /** The shared voice row's Rename form, Delete confirmation and Speed (TASK-2138, TASK-3829, TASK-3838). */
 import { useRef, useState } from "react";
 import { providerLabel } from "@/lib/ttsProviders";
+import { isBuiltInPocketVoice } from "@/lib/voiceCloning/bawthubVoices";
 
 const FOCUS = "focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-300";
 const PLAIN = `min-h-11 rounded-md px-3 text-label text-white/75 hover:bg-white/10 disabled:opacity-40 ${FOCUS}`;
@@ -117,6 +118,11 @@ export function DeleteVoicePanel({ name, savedId, provider, blocked, onDelete, o
         <p className="text-label text-white/85">
           Delete {name} from saved voices for all bots? Chats using it will switch to their default voice.
         </p>
+        {provider === "pocket" && !isBuiltInPocketVoice(opened) && (
+          <p className="mt-1 text-caption text-white/65">
+            This permanently deletes its recording too. To add this voice again, you&apos;ll need the original file.
+          </p>
+        )}
         {(provider === "azure" || provider === "grok") && (
           <p className="mt-1 text-caption text-white/65">
             If it&apos;s your last added {providerLabel(provider)} voice, the chat voice list goes back to showing every {providerLabel(provider)} voice, this one included.

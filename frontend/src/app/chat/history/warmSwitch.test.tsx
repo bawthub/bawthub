@@ -22,12 +22,14 @@ test("warm switches reuse fresh history, preserve active turns, and still repair
   const { createRoot } = await import("react-dom/client");
   useChatStore.setState({ bots: {} });
   const requests: URL[] = [];
+  const failing = new Set<string>();
   let now = Date.now();
   t.mock.method(Date, "now", () => now);
   t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
     const url = new URL(String(input), "http://localhost");
     if (url.pathname === "/api/chat/history") {
       requests.push(url);
+      if (failing.has(url.searchParams.get("botId")!)) return new Response("{}", { status: 503 });
       return Response.json({
         messages: [{ id: `${url.searchParams.get("botId")}-row`, role: "user", content: "fixture", timestamp: 1700000000 }],
         has_more: false,
@@ -60,6 +62,18 @@ test("warm switches reuse fresh history, preserve active turns, and still repair
   };
   const a = "warm-fixture-a", b = "warm-fixture-b";
   try {
+    // A first load that fails is reported for that conversation only, and a retry clears it.
+    const broken = "warm-fixture-broken", mock = t.mock.method(console, "error", noop);
+    failing.add(broken);
+    await show(broken);
+    assert.equal(api.historyFailed, true);
+    await show("warm-fixture-c");
+    assert.equal(api.historyFailed, false, "another conversation doesn't show the failure");
+    failing.clear();
+    await show(broken);
+    assert.equal(api.historyFailed, false);
+    mock.mock.restore(); requests.length = 0;
+
     await show(a); await show(b);
     assert.equal(requests.length, 2, "Cold histories load once each");
     const aRows = useChatStore.getState().getBotState(a).messages;

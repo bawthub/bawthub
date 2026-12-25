@@ -34,6 +34,23 @@ const PAYLOAD_KEYS = [
   "result",
 ] as const;
 
+/** Keys that only describe the wrapper. Any other key beside a payload is part of the answer. */
+const WRAPPER_KEYS = new Set(["type", "media_type", "mime_type", "mimeType", "annotations", "_meta"]);
+const SUCCESS_FLAGS = new Set(["success", "ok"]);
+const FAILURE_FLAGS = new Set(["is_error", "isError"]);
+
+/** True when `payloadKey` is all the record says, so unwrapping it hides nothing. */
+function isOnlyPayload(record: Record<string, unknown>, payloadKey: string): boolean {
+  return Object.entries(record).every(([key, value]) =>
+    key === payloadKey || WRAPPER_KEYS.has(key)
+    || value === undefined || value === null || value === ""
+    || (SUCCESS_FLAGS.has(key) && value === true)
+    || (FAILURE_FLAGS.has(key) && value === false)
+    || (key === "exit_code" && value === 0)
+    // `aggregated` already holds both streams.
+    || (payloadKey === "aggregated" && (key === "stdout" || key === "stderr")));
+}
+
 function asRecord(value: unknown): Record<string, unknown> | null {
   return value && typeof value === "object" && !Array.isArray(value)
     ? (value as Record<string, unknown>)
@@ -200,6 +217,7 @@ export function senseToolResult(value: unknown, meta?: ToolResultMeta): SensedTo
     for (const key of PAYLOAD_KEYS) {
       const payload = record[key];
       if (payload === undefined || payload === null) continue;
+      if (!isOnlyPayload(record, key)) continue;
       if (typeof payload === "string") {
         if (payload.length === 0) continue;
         const parsed = parseJson(payload);

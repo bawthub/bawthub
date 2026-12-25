@@ -14,6 +14,7 @@ import bawthub.openai_realtime_api_events as ora
 from bawthub.constants import SAMPLE_RATE
 from bawthub.handler import BawtHubHandler
 from bawthub.tts.base_provider import TTSAudioChunk, TTSWordTiming
+from tests.call_reply import start_reply
 
 
 @pytest.mark.asyncio
@@ -31,7 +32,7 @@ async def test_handler_places_a_word_against_the_audio_queued(
         yield TTSWordTiming(text="hello", start_s=0.25, stop_s=0.5)
 
     loop = cast(Any, handler)._tts_loop
-    await loop(tts(), len(handler.chatbot.chat_history) + 1)
+    await loop(tts(), start_reply(handler))
     events = []
     while not handler.output_queue.empty():
         events.append(handler.output_queue.get_nowait())

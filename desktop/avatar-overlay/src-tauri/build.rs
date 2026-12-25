@@ -2,8 +2,9 @@ fn main() {
     // Remote pages (the BawtHub server's /avatar) may only call app commands
     // a capability grants, so declare them here to get allow-* permissions.
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(
-        tauri_build::AppManifest::new().commands(&["set_mask", "diag", "start_drag", "quit", "get_servers", "set_server", "open_chat",
-            "server_answers", "update_status", "check_update", "set_update_check", "skip_update", "install_update"]),
+        tauri_build::AppManifest::new().commands(&["set_mask", "diag", "start_drag", "start_resize", "quit", "get_servers", "set_server", "open_chat",
+            "server_answers", "needs_frame", "sign_in_here", "can_browser_sign_in", "browser_sign_in", "update_status", "check_update", "set_update_check", "skip_update", "install_update",
+            "control_ready", "control_open", "control_act", "control_shown", "control_start", "control_stop", "control_fit"]),
     ))
     .expect("tauri build");
 }

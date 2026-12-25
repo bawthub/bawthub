@@ -9,9 +9,12 @@
  * on its own, until the caller sends or clears the draft, or the call ends.
  * Exactly one owner at a time: the server before Edit, the composer after.
  */
-import { joinWord } from "./dictation/dictationText";
+import { appendToDraft } from "./chat/appendToDraft";
+import { queuedEditHears, queuedEditHearsDropped } from "./chat/queuedEdit";
 import { getChatDraft, useChatUiStore } from "./chat/useChatUiStore";
 import { create } from "zustand";
+import { unsentCallWords } from "./callUnsentWords";
+import { takeEndKeyword } from "./spokenKeyword";
 import { useVoiceCallControls } from "./voiceCallControls";
 
 /** The bot whose composer owns the caller's words after Edit, or null. */
@@ -25,13 +28,6 @@ function setHeld(bot: string | null) {
 
 const setDraft = (bot: string, text: string) => useChatUiStore.getState().setDraft(bot, text);
 
-function appendToDraft(bot: string, text: string) {
-  const t = text.trim();
-  if (!t) return;
-  const draft = getChatDraft(bot);
-  setDraft(bot, draft + joinWord(draft.slice(-1), t));
-}
-
 /** True while the composer owns the caller's words for [bot]. */
 export function callComposerHolds(bot: string | null | undefined): boolean {
   return !!bot && held === bot;
@@ -43,9 +39,22 @@ export function callComposerHolds(bot: string | null | undefined): boolean {
  * otherwise the bar shows the server's review as usual (returns false).
  */
 export function callComposerFinal(bot: string, text: string): boolean {
+  if (queuedEditHears(bot, text)) return true; // TASK-4093: an open queued message takes them
   if (held !== bot) return false;
-  appendToDraft(bot, text);
+  const { sendOnKeyword, sendKeyword } = useVoiceCallControls.getState();
+  // TASK-4094: the keyword sends the draft too, once the caller of this has
+  // dropped the server's copy of the utterance.
+  const said = sendOnKeyword ? takeEndKeyword(text, sendKeyword) : { text, matched: false };
+  appendToDraft(bot, said.text);
+  if (said.matched) queueMicrotask(() => void callComposerSendDraft());
   return true;
+}
+
+/** The voice cleanup threw words away as noise; a lone keyword still counts. */
+export function callComposerHearsDropped(bot: string, text: string): boolean {
+  if (queuedEditHearsDropped(bot, text)) return true;
+  const { sendOnKeyword, sendKeyword } = useVoiceCallControls.getState();
+  return sendOnKeyword && held === bot && takeEndKeyword(text, sendKeyword).matched && callComposerFinal(bot, text);
 }
 
 /** Edit: stop the countdown and move the reviewed words into the bot's composer. */
@@ -100,18 +109,20 @@ export function callComposerClearDraft() {
 }
 
 /**
- * TASK-3074: the caller hung up while an utterance was in review. The socket
- * closes before the countdown can send it, so the words would be lost; keep
- * them as a draft in the call bot's composer instead (the server is told to
- * drop its copy, so nothing is sent twice).
+ * TASK-3074: the call ended while an utterance was in review, or still building
+ * up to the send keyword (TASK-4094). The socket closes before anything can
+ * send it, so the words would be lost; keep them as a draft in the call bot's
+ * composer instead (the server is told to drop its copy, so nothing is sent twice).
  */
 export function callComposerKeepOnHangUp(): string | null {
   const state = useVoiceCallControls.getState();
-  const pending = state.pendingSubmit;
+  const text = unsentCallWords(state);
   const bot = state.controls?.callBot;
-  if (!bot || !pending?.text.trim()) return null;
-  state.controls?.cancelPending();
+  if (!bot || !text) return null;
+  if (state.pendingSubmit) state.controls?.cancelPending();
+  else state.controls?.startOver();
   state.setPendingSubmit(null);
-  appendToDraft(bot, pending.text);
+  state.clearLiveUserText();
+  if (!queuedEditHears(bot, text, { finish: false })) appendToDraft(bot, text);
   return bot;
 }

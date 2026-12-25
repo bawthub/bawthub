@@ -1,6 +1,5 @@
 "use client";
 
-import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowRight, Pin } from "lucide-react";
 import Link from "@/lib/AppLink";
@@ -8,6 +7,7 @@ import { TaskTag, TaskStatusBadge } from "@/app/tasks/TaskTag";
 import { useTaskModalStore } from "@/app/tasks/useTaskModalStore";
 import { useAppStore } from "@/app/useAppStore";
 import { timeAgo } from "@/lib/timeAgo";
+import { useMinuteNow } from "@/lib/useMinuteNow";
 import { HOME_BOARD_HREF, TASK_HOME_QUERY_KEY, type TaskHomeReply } from "@/lib/taskHome";
 
 const action = "focus-visible:outline-2 focus-visible:outline-sky-300 hover:bg-white/[0.05] transition-colors";
@@ -106,12 +106,7 @@ export default function HomeTaskActivity() {
     staleTime: 30_000, retry: false,
   });
   const openTask = useTaskModalStore((state) => state.openTask);
-  const [now, setNow] = useState(() => Date.now());
-  // Clock labels only; data refreshes through task_changed/reconnect, never polling.
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 60_000);
-    return () => clearInterval(timer);
-  }, []);
+  const now = useMinuteNow();
   return <HomeTaskActivityCard data={query.data} pending={query.isPending} error={query.isError}
     refreshing={query.isFetching} retry={() => void query.refetch()} openTask={openTask}
     now={now} />;

@@ -5,10 +5,8 @@ import {
   ArrowRight,
   ArrowUpRight,
   Check,
-  CornerDownLeft,
   Loader2,
   Send,
-  SkipForward,
   AlertCircle,
   Eye,
   Wrench,
@@ -27,14 +25,17 @@ import {
   getBubbleShapeClass,
   type BotColorMap,
 } from "@/lib/botColorUtils";
-import { buildResponses } from "@/app/chat/questionSchema";
+import { QuestionAnswers } from "@/app/chat/InlineQuestion";
+import { QuestionForm } from "@/app/chat/QuestionPicker";
 import { useTaskModalStore } from "@/app/tasks/useTaskModalStore";
 import { agentsApi, type AgentTask } from "@/app/tasks/api";
 import { useBots } from "@/lib/useBots";
+import { asBotSlug } from "@/lib/botSlug";
 import { useAppStore } from "@/app/useAppStore";
+import { useNavigateToBot } from "@/app/useNavigateToBot";
 import PromptHoverPreview from "./PromptHoverPreview";
 import { promptBot, promptLabel } from "./promptAuthor";
-import { runRelayDispatch, sendRelayDirective, submitRelayAnswer } from "./relayActions";
+import { runRelayDispatch, sendRelayDirective } from "./relayActions";
 import ReviewPanel from "./ReviewPanel";
 import { BlockedReason } from "./BlockedReasonDialog";
 import {
@@ -270,6 +271,7 @@ function TimelineEntryContent({
   const { bots } = useBots();
   const botIcon = useBotIcon();
   const viewerId = useAppStore((s) => s.selectedUser);
+  const navigateToBot = useNavigateToBot();
   const openTaskModal = useTaskModalStore((s) => s.openTask);
   const openTaskByShortId = useCallback(
     (shortId: string) => openTaskModal(shortId),
@@ -279,12 +281,9 @@ function TimelineEntryContent({
   const [busy, setBusy] = useState(false);
   const [resolved, setResolved] = useState(false);
 
-  // Question answering state
-  const [picks, setPicks] = useState<Record<number, Set<string>>>({});
-  const [freeText, setFreeText] = useState<Record<number, string>>({});
   // Idle directive state
   const [directive, setDirective] = useState("");
-  // Failure from the last card action (answer / dispatch / directive).
+  // Failure from the last card action (dispatch / directive).
   const [actionError, setActionError] = useState<string | null>(null);
 
   const run = async (fn: () => Promise<void>) => {
@@ -297,53 +296,13 @@ function TimelineEntryContent({
     }
   };
 
-  const togglePick = (qi: number, label: string, multi: boolean) => {
-    setPicks((prev) => {
-      const next = { ...prev };
-      const cur = new Set(next[qi] ?? []);
-      if (multi) {
-        if (cur.has(label)) cur.delete(label);
-        else cur.add(label);
-      } else {
-        cur.clear();
-        cur.add(label);
-      }
-      next[qi] = cur;
-      return next;
-    });
-  };
-
-  const hasAnswer =
-    entry.kind === "question" &&
-    (Object.values(picks).some((s) => s.size > 0) ||
-      Object.values(freeText).some((t) => t.trim().length > 0));
-
   // ── Action handlers ──
-
-  const handleAnswer = async (skip: boolean) => {
-    if (!entry.question?.toolUseId || !entry.botId) return;
-    setActionError(null);
-    const result = await submitRelayAnswer({
-      questionId: entry.question.toolUseId,
-      botId: entry.botId,
-      userId,
-      skip,
-      responses: skip ? [] : buildResponses(entry.question.questions, picks, freeText),
-    });
-    // Keep the card (and the user's picks) on failure so they can retry.
-    if (!result.ok) {
-      setActionError(result.error);
-      return;
-    }
-    setResolved(true);
-    onAdvance();
-  };
 
   const handleDispatch = async (botId: string) => {
     if (!entry.task) return;
     setActionError(null);
     const taskId = entry.task.id;
-    const result = await runRelayDispatch(() => agentsApi.dispatchTask(taskId, botId, userId));
+    const result = await runRelayDispatch(() => agentsApi.dispatchTask(taskId, { botId, userId }));
     if (!result.ok) {
       setActionError(result.error);
       return;
@@ -404,7 +363,8 @@ function TimelineEntryContent({
         onToggleReply(entry.botSlug);
         return;
       }
-      if (entry.botSlug) window.location.href = `/chat/${entry.botSlug}`;
+      const slug = asBotSlug(entry.botSlug, bots);
+      if (slug) navigateToBot(slug, { surface: "chat" });
     };
     return (
       <div
@@ -483,14 +443,14 @@ function TimelineEntryContent({
 
         {/* Response-first chat surface. Prompt stays one compact context line;
             no second title bar or divider before the answer. */}
-        {((cardPrompt !== "—" && cardPromptLabel) || hasCardResponse) && (
+        {((cardPrompt !== "—" && cardPromptLabel) || hasCardResponse || entry.hasQuestion) && (
           <div className={fillContainer ? "flex min-h-0 flex-1 flex-col" : undefined}>
             {cardPrompt !== "—" && cardPromptLabel && (
               <PromptHoverPreview prompt={cardPrompt} label={cardPromptLabel}
                 fullLabel={isReplying && cardPromptBot ? <>{botIcon(cardPromptBot)}<span className="min-w-0 break-words">{cardPromptLabel}</span></> : null}
                 onTaskReference={openTaskByShortId} />
             )}
-            {hasCardResponse && (
+            {(hasCardResponse || entry.hasQuestion) && (
               <TurnResponseViewport
                 botId={entry.botId}
                 turnId={entry.turnId}
@@ -546,13 +506,18 @@ function TimelineEntryContent({
   const steps = entry.task?.steps ?? [];
   const dispatchable = entry.kind === "queued" && !!entry.task?.agentBotId;
 
+  const closedQuestion = entry.question?.closed;
+
   return (
-    <TaskCardFrame waiting={entry.kind === "question"}>
+    <TaskCardFrame waiting={entry.kind === "question" && !closedQuestion}>
       <TaskCardHeader
         shortId={entry.task?.shortId}
-        title={entry.userPrompt || ""}
+        // The question itself leads the card's body, in full.
+        title={entry.kind === "question" ? undefined : entry.userPrompt || ""}
         palette={palette}
-        badge={<TaskCardRgbBadge rgb={config.rgb} label={config.label} icon={IconComponent} />}
+        badge={closedQuestion
+          ? <TaskCardRgbBadge rgb="52 211 153" label={closedQuestion.status} icon={Check} />
+          : <TaskCardRgbBadge rgb={config.rgb} label={config.label} icon={IconComponent} />}
         bot={entry.botId ? { name: entry.botName, avatar: entry.botAvatar } : null}
         timestamp={entry.timestamp}
         now={now}
@@ -574,178 +539,62 @@ function TimelineEntryContent({
         </TaskCardDetail>
       )}
 
-      {/* Inline content — questions, idle */}
-      {(entry.kind === "question" || entry.kind === "idle") && (
-        <div className="border-t border-white/[0.06] px-4 pb-3 pt-3">
-          {/* ── QUESTION: inline answering ── */}
-          {entry.kind === "question" && entry.question && (
-            <div className="flex flex-col gap-3">
-              {entry.question.questions.map((q, qi) => {
-                const chosen = picks[qi] ?? new Set<string>();
-                const multi = q.multiSelect === true;
-                return (
-                  <div key={qi} className="flex flex-col gap-2">
-                    {entry.question!.questions.length > 1 && (
-                      <p className="text-body font-medium text-white/80">
-                        {q.question}
-                      </p>
-                    )}
-                    <div className="grid gap-1.5 sm:grid-cols-2">
-                      {q.options.map((opt) => {
-                        const on = chosen.has(opt.label);
-                        return (
-                          <button
-                            key={opt.label}
-                            type="button"
-                            disabled={busy}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              togglePick(qi, opt.label, multi);
-                            }}
-                            className={`rounded-lg border px-3 py-2 text-left transition-all ${
-                              on
-                                ? "border-amber-400/50 bg-amber-500/[0.12] shadow-[0_0_0_1px_rgba(245,158,11,0.25)]"
-                                : "border-white/10 bg-white/[0.02] hover:border-white/20 hover:bg-white/[0.04]"
-                            }`}
-                          >
-                            <div className="flex items-center gap-2">
-                              <span
-                                className={`grid h-3.5 w-3.5 shrink-0 place-items-center border ${
-                                  multi ? "rounded-[4px]" : "rounded-full"
-                                } ${
-                                  on
-                                    ? "border-amber-300 bg-amber-400 text-black"
-                                    : "border-white/30"
-                                }`}
-                              >
-                                {on && (
-                                  <Check className="h-2.5 w-2.5" strokeWidth={3} />
-                                )}
-                              </span>
-                              <span
-                                className={`text-label font-medium ${
-                                  on ? "text-amber-100" : "text-white/85"
-                                }`}
-                              >
-                                {opt.label}
-                              </span>
-                            </div>
-                            {opt.description && (
-                              <p className="mt-1 pl-5.5 text-caption leading-snug text-white/45">
-                                {opt.description}
-                              </p>
-                            )}
-                          </button>
-                        );
-                      })}
-                    </div>
-                    <input
-                      value={freeText[qi] ?? ""}
-                      disabled={busy}
-                      onClick={(e) => e.stopPropagation()}
-                      onChange={(e) =>
-                        setFreeText((p) => ({ ...p, [qi]: e.target.value }))
-                      }
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
-                          e.preventDefault();
-                          e.stopPropagation();
-                          if (hasAnswer) void run(() => handleAnswer(false));
-                        }
-                      }}
-                      placeholder="…or type a custom answer (⌘↵ to send)"
-                      className="rounded-lg border border-white/10 bg-black/20 px-3 py-1.5 text-caption text-white/85 outline-none transition-colors placeholder:text-white/25 focus:border-amber-400/35"
-                    />
-                  </div>
-                );
-              })}
-            </div>
-          )}
+      {entry.question && (
+        <div className="border-t border-white/[0.06] px-4 pb-4 pt-3">
+          {closedQuestion
+            ? <QuestionAnswers question={{ ...closedQuestion, arguments: entry.question.open.arguments }} />
+            : <QuestionForm question={entry.question.open} botId={entry.botId} />}
+        </div>
+      )}
 
+      {/* Inline content — idle */}
+      {entry.kind === "idle" && (
+        <div className="border-t border-white/[0.06] px-4 pb-3 pt-3">
           {/* ── IDLE: directive input ── */}
-          {entry.kind === "idle" && (
-            <div className="flex flex-col gap-1.5">
-              <textarea
-                value={directive}
-                disabled={busy}
-                onClick={(e) => e.stopPropagation()}
-                onChange={(e) => setDirective(e.target.value)}
-                onKeyDown={(e) => {
-                  if (
-                    e.key === "Enter" &&
-                    (e.metaKey || e.ctrlKey) &&
-                    directive.trim()
-                  ) {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    void run(handleDirective);
-                  }
-                }}
-                rows={1}
-                placeholder={`Tell ${entry.botName} what to do next… (⌘↵)`}
-                className="resize-y rounded-lg border border-white/10 bg-black/20 px-3 py-1.5 text-label text-white/85 outline-none transition-colors placeholder:text-white/30 focus:border-sky-400/35"
-              />
-            </div>
-          )}
+          <div className="flex flex-col gap-1.5">
+            <textarea
+              value={directive}
+              disabled={busy}
+              onClick={(e) => e.stopPropagation()}
+              onChange={(e) => setDirective(e.target.value)}
+              onKeyDown={(e) => {
+                if (
+                  e.key === "Enter" &&
+                  (e.metaKey || e.ctrlKey) &&
+                  directive.trim()
+                ) {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  void run(handleDirective);
+                }
+              }}
+              rows={1}
+              placeholder={`Tell ${entry.botName} what to do next… (⌘↵)`}
+              className="resize-y rounded-lg border border-white/10 bg-black/20 px-3 py-1.5 text-label text-white/85 outline-none transition-colors placeholder:text-white/30 focus:border-sky-400/35"
+            />
+          </div>
 
           {/* ── Action buttons ── */}
           <div className="mt-2 flex items-center gap-2">
             {/* Idle: dispatch directive */}
-            {entry.kind === "idle" && (
-              <button
-                disabled={busy || !directive.trim()}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  run(handleDirective);
-                }}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-sky-400/30 bg-sky-500/20 px-3 py-1.5 text-caption font-semibold text-sky-300 backdrop-blur-sm transition-all hover:bg-sky-500/30 hover:border-sky-400/50 disabled:cursor-not-allowed disabled:opacity-30"
-              >
-                {busy ? (
-                  <Loader2 className="h-3 w-3 animate-spin" />
-                ) : (
-                  <Send className="h-3 w-3" />
-                )}
-                Send
-                <kbd className="hidden items-center gap-0.5 rounded bg-black/20 px-1 text-caption sm:inline-flex">
-                  ⌘↵
-                </kbd>
-              </button>
-            )}
-
-            {/* Question: send answer */}
-            {entry.kind === "question" && (
-              <>
-                <button
-                  disabled={busy || !hasAnswer}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    run(() => handleAnswer(false));
-                  }}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-amber-400/30 bg-amber-500/20 px-3 py-1.5 text-caption font-semibold text-amber-300 backdrop-blur-sm transition-all hover:bg-amber-500/30 hover:border-amber-400/50 disabled:cursor-not-allowed disabled:opacity-30"
-                >
-                  {busy ? (
-                    <Loader2 className="h-3 w-3 animate-spin" />
-                  ) : (
-                    <Send className="h-3 w-3" />
-                  )}
-                  Send
-                  <kbd className="hidden items-center gap-0.5 rounded bg-black/20 px-1 text-caption sm:inline-flex">
-                    <CornerDownLeft className="h-2 w-2" />
-                  </kbd>
-                </button>
-                <button
-                  disabled={busy}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    run(() => handleAnswer(true));
-                  }}
-                  className="inline-flex items-center gap-1 rounded-lg border border-white/10 px-2.5 py-1.5 text-caption text-white/50 hover:border-white/25 hover:text-white/80"
-                >
-                  <SkipForward className="h-3 w-3" />
-                  Skip
-                </button>
-              </>
-            )}
+            <button
+              disabled={busy || !directive.trim()}
+              onClick={(e) => {
+                e.stopPropagation();
+                run(handleDirective);
+              }}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-sky-400/30 bg-sky-500/20 px-3 py-1.5 text-caption font-semibold text-sky-300 backdrop-blur-sm transition-all hover:bg-sky-500/30 hover:border-sky-400/50 disabled:cursor-not-allowed disabled:opacity-30"
+            >
+              {busy ? (
+                <Loader2 className="h-3 w-3 animate-spin" />
+              ) : (
+                <Send className="h-3 w-3" />
+              )}
+              Send
+              <kbd className="hidden items-center gap-0.5 rounded bg-black/20 px-1 text-caption sm:inline-flex">
+                ⌘↵
+              </kbd>
+            </button>
           </div>
         </div>
       )}
@@ -783,7 +632,7 @@ function TimelineEntryContent({
                 <ReviewPanel
                   task={entry.task}
                   variant="inline"
-                  onUpdated={() => {
+                  onDone={() => {
                     setResolved(true);
                     onAdvance();
                   }}

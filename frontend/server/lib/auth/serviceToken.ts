@@ -53,7 +53,17 @@ export function readServiceToken(env: NodeJS.ProcessEnv = process.env): string |
   return token;
 }
 
+/** Whether a token is set, usable or not. */
+export function serviceTokenConfigured(env: NodeJS.ProcessEnv = process.env): boolean {
+  return Boolean(env.BAWTHUB_SERVICE_TOKEN_FILE?.trim() || env.BAWTHUB_SERVICE_TOKEN?.trim());
+}
+
 const digest = (value: string) => createHash("sha256").update(value, "utf8").digest();
+
+/** Constant-time equality over fixed-length digests. */
+export function secretsEqual(a: string, b: string): boolean {
+  return timingSafeEqual(digest(a), digest(b));
+}
 
 /** The token presented in an `Authorization: Bearer …` header, or null. */
 export function bearerToken(header: string | undefined | null): string | null {
@@ -62,8 +72,8 @@ export function bearerToken(header: string | undefined | null): string | null {
 }
 
 /**
- * True only when `presented` equals the configured token. Constant-time over
- * fixed-length digests; false when no usable token is configured.
+ * True only when `presented` equals the configured token; false when no usable
+ * token is configured.
  */
 export function serviceTokenMatches(presented: string | null, env: NodeJS.ProcessEnv = process.env): boolean {
   if (!presented) return false;
@@ -75,5 +85,5 @@ export function serviceTokenMatches(presented: string | null, env: NodeJS.Proces
     return false;
   }
   if (!expected) return false;
-  return timingSafeEqual(digest(presented), digest(expected));
+  return secretsEqual(presented, expected);
 }

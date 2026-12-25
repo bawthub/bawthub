@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>A bot can use this computer</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #8f2435; overflow: hidden; }
+  body { box-sizing: border-box; display: flex; align-items: center; gap: 10px; padding: 0 6px 0 14px;
+    font: 13px/1 "Segoe UI", system-ui, sans-serif; color: #fff; user-select: none; cursor: default; }
+  #who { flex: 1; min-width: 0; line-height: 1.3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+  #left { font-variant-numeric: tabular-nums; white-space: nowrap; }
+  button { height: 28px; padding: 0 16px; border: 0; border-radius: 7px; font: inherit; font-weight: 700; color: #8f2435; background: #fff; cursor: pointer; }
+  button:focus-visible { outline: 2px solid #ffd0d6; outline-offset: 2px; }
+</style>
+</head>
+<body>
+<span id="who" role="status">Bots can use this computer</span>
+<span id="left"></span>
+<button id="stop" type="button" title="Or press Esc twice">Stop</button>
+<script>
+  const { invoke } = window.__TAURI__.core;
+  const $ = (id) => document.getElementById(id);
+  let until = 0;
+  const clock = () => {
+    const s = Math.max(0, Math.round((until - Date.now()) / 1000));
+    $("left").textContent = s >= 60 ? `${Math.ceil(s / 60)} min left` : `${s} s left`;
+  };
+  const show = (s) => {
+    until = Date.now() + s.seconds_left * 1000;
+    $("who").textContent = $("who").title = s.bot ? `In control: ${s.bot}` : "Bots can use this computer";
+    clock();
+  };
+  $("stop").addEventListener("click", () => invoke("control_stop"));
+  window.__TAURI__.event.listen("control", (e) => show(e.payload));
+  invoke("control_shown").then(show);
+  setInterval(clock, 1000);
+</script>
+</body>
+</html>

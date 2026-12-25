@@ -11,21 +11,18 @@ import { loadRoutePref, preferredRoute, selectCallRoute, useCallRoute, type Call
 import { callRouteNote, callStopNote } from "../callAudioDiagnostics";
 import { callComposerKeepOnHangUp } from "../callComposer";
 import { notify } from "../notifications";
-import { createEarconPlayer } from "./earcons";
+import { refreshAppDevice } from "../notifications/webPush";
+import { connectCallSounds } from "./callSounds";
 import { watchSoundMode } from "./soundMode";
 import { callNotificationKey, callNotificationStatus } from "./callNotification";
 import { applyShellShare, type ShellShare } from "./shellShare";
 import { isSpeechPlaying, onSpeechPlayingChange } from "./speechActivity";
+import { readDevicePreference } from "@/app/devicePreference";
+import { DEVICE_PREF_KEYS } from "@/lib/prefKeys";
 
 /** Bot the phone's assistant button calls; unset means the bot last used. */
-export const ASSISTANT_BOT_KEY = "bawthub.shell.assistantBot";
-
 export function assistantBot(): string | null {
-  try {
-    return globalThis.localStorage?.getItem(ASSISTANT_BOT_KEY) || null;
-  } catch {
-    return null;
-  }
+  return readDevicePreference(DEVICE_PREF_KEYS.assistantBot) || null;
 }
 
 /**
@@ -35,12 +32,12 @@ export function assistantBot(): string | null {
  *   system's call controls see it; hanging up there ends the BawtHub call.
  * - The phone's assistant button starts a call with the chosen bot.
  * - Other apps' music pauses while a spoken reply plays outside a call.
- * - Short sounds mark the call's progress for someone who can't look (earcons.ts).
+ * - A tapped notification opens its bot's chat (TASK-4005).
  * - Shares from other apps, and each bot's Direct Share entry, open that bot's
  *   chat with the shared text and files (shellShare.ts).
  *
  * Renders nothing but the viewer for files the shell kept from replacing the
- * app, and does nothing in a browser.
+ * app. In a browser it only plays the call's sounds (callSounds.ts).
  */
 export default function NativeShellBridge() {
   const navigate = useNavigate();
@@ -53,6 +50,7 @@ export default function NativeShellBridge() {
     () => connectNativeShell({ navigate: (path) => live.current.navigate(path), lastBot: () => live.current.lastBot }),
     [],
   );
+  useEffect(() => connectCallSounds(), []);
   useShareTargets(lastBot);
   return <ShellResourceViewer />;
 }
@@ -103,6 +101,15 @@ export interface ShellConnectOptions {
   navigate?: (path: string) => void;
   /** Bot a share without a chosen bot goes to. */
   lastBot?: () => string | null;
+}
+
+/** What the shell asks the page to do, live or once it has loaded. */
+interface AssistAction {
+  action?: string | null;
+  bot?: string | null;
+  muted?: boolean;
+  /** With "open": the app path a tapped notification leads to. */
+  url?: string | null;
 }
 
 /** Wires the shell to the app; returns the disconnect. A no-op in a browser. */
@@ -167,15 +174,19 @@ export function connectNativeShell(options: ShellConnectOptions = {}): () => voi
     void shellCall("callStatus", { status, muted }).catch(() => {});
   };
 
-  const earcons = createEarconPlayer();
-  const syncEarcons = () => {
-    const c = useVoiceCallControls.getState().controls;
-    earcons.update({ inCall: Boolean(c?.inCall), isStarting: Boolean(c?.isStarting), phase: c?.conversationPhase ?? null });
+  // The native assistant sheet's call button names the bot it was talking to;
+  // the iPhone's call screen also says whether that call was muted.
+  const startAssist = (d: AssistAction, source: string) => {
+    const s = useVoiceCallControls.getState();
+    if (d.muted && !s.startRequested && !s.controls?.inCall) {
+      useVoiceCallControls.setState({ resume: { seconds: 0, muted: true, paused: false } });
+    }
+    s.requestStart(d.bot || assistantBot(), source);
   };
-  syncEarcons();
-
-  // The native assistant sheet's call button names the bot it was talking to.
-  const startAssist = (bot: string | null | undefined, source: string) => useVoiceCallControls.getState().requestStart(bot || assistantBot(), source);
+  const open = (url: unknown) => {
+    // Our own server wrote it, but Apple carried it: an app path, never an address.
+    if (typeof url === "string" && /^\/(?![/\\])[^\\\s]*$/.test(url)) navigate(url);
+  };
   const takeShare = () => {
     void shellCall<ShellShare>("takePendingShare")
       .then((share) => {
@@ -195,12 +206,14 @@ export function connectNativeShell(options: ShellConnectOptions = {}): () => voi
     // paused until the next reply; a fresh page states its focus once.
     syncFocus(true);
     syncNotification();
+    if (hasCapability(info, "push")) void refreshAppDevice().catch(() => {});
     if (hasCapability(info, "assist")) {
-      void shellCall<{ action?: string | null; bot?: string | null }>("takePendingAction")
+      void shellCall<AssistAction>("takePendingAction")
         .then((r) => {
           if (cancelled) return;
-          if (r?.action === "assist") startAssist(r.bot, "assist-pending");
+          if (r?.action === "assist") startAssist(r, "assist-pending");
           if (r?.action === "share") takeShare();
+          if (r?.action === "open") open(r.url);
         })
         .catch(() => {});
     }
@@ -210,7 +223,6 @@ export function connectNativeShell(options: ShellConnectOptions = {}): () => voi
     useVoiceCallControls.subscribe((s) => {
       syncCall(Boolean(s.controls?.inCall), s.controls?.botLabel ?? "");
       syncFocus();
-      syncEarcons();
       syncNotification();
     }),
     onSpeechPlayingChange(() => syncFocus()),
@@ -277,16 +289,16 @@ export function connectNativeShell(options: ShellConnectOptions = {}): () => voi
         syncNotification();
       }
     }),
-    onShellEvent("action", (d: { action?: string; bot?: string | null }) => {
-      if (d?.action === "assist") startAssist(d.bot, "assist-event");
+    onShellEvent("action", (d: AssistAction) => {
+      if (d?.action === "assist") startAssist(d, "assist-event");
       if (d?.action === "share") takeShare();
+      if (d?.action === "open") open(d.url);
     }),
   );
 
   return () => {
     cancelled = true;
     for (const u of unsubs) u();
-    earcons.stop();
     useCallRoute.getState().reset();
     if (focusHeld) void shellCall("audioFocus", { mode: "release" }).catch(() => {});
   };

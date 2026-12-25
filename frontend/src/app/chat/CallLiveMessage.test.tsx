@@ -76,7 +76,7 @@ function reset() {
   calls.length = 0;
   resetCallComposer();
   useChatUiStore.getState().setDraft(BOT, "");
-  useVoiceCallControls.setState({ controls: controls(), liveUserText: "", pendingSubmit: null, botReply: "" });
+  useVoiceCallControls.setState({ controls: controls(), liveUserText: "", pendingSubmit: null, botReply: "", sendOnKeyword: false });
 }
 
 test("live words show as the last item while speaking, with Send now and the equaliser", async () => {
@@ -391,4 +391,75 @@ test("TASK-3081: an utterance saved as a mid-reply interrupt hands off, so it sh
   assert.equal(s?.kind, "sent");
   s = nextLiveSlot(s, { here: true, live: "so it just needs to be indented more", pending: null, phase: "waiting_llm", lastUser: newestUserMessage(raw, "viewer") });
   assert.equal(s?.kind, "done", "the interrupt row replaces the live bubble");
+});
+
+test("TASK-4094: words waiting for the keyword say so from the first word, with no countdown", async () => {
+  reset();
+  useVoiceCallControls.setState({ sendOnKeyword: true, sendKeyword: "over and out" });
+  const { host, unmount } = await mount(null);
+  const unsent = () => host.querySelector("[data-testid=call-live-unsent]")?.textContent;
+  await act(async () => useVoiceCallControls.setState({ liveUserText: "buy milk" }));
+  assert.equal(unsent(), "Not sent yet. Say “over and out” to send.");
+  await act(async () => setPhase("review", { pendingSubmit: { text: "Buy milk.", seconds: 0, deadline: Date.now(), keyword: "over and out" } }));
+  assert.equal(unsent(), "Not sent yet. Say “over and out” to send.");
+  assert.equal(q(host, "[data-testid=call-live-countdown]").length, 0);
+  assert.match(host.querySelector("[data-testid=call-live-message]")!.className, /waiting/);
+  assert.equal(q(host, '[title="Cancel"]').length, 0, "one name for discarding, in both states");
+  await act(async () => useVoiceCallControls.setState({ controls: { ...useVoiceCallControls.getState().controls!, isPaused: true, sendNow: () => { setPhase("captured", { pendingSubmit: null }); return true; } } }));
+  assert.match(unsent() ?? "", /Auto-reply is paused, so press Send now\./);
+  await click(host, "Send now");
+  assert.equal(unsent(), undefined, "sent: the line goes");
+  await unmount();
+});
+
+test("TASK-4094: waiting for the keyword, each button keeps its place while talking comes and goes", async () => {
+  reset();
+  useVoiceCallControls.setState({ sendOnKeyword: true, sendKeyword: "over and out" });
+  const { host, unmount } = await mount(null);
+  const row = () => Array.from(q(host, ".call-live-acts button"), (b) => `${b.closest(".invisible") ? "-" : "+"}${b.getAttribute("title")}`);
+  const pendingSubmit = { text: "Buy milk.", seconds: 0, deadline: Date.now(), keyword: "over and out" };
+  await act(async () => useVoiceCallControls.setState({ liveUserText: "buy milk" }));
+  const talking = ["+Start over", "-Edit", "+Send now"];
+  assert.deepEqual(row(), talking);
+  const discard = host.querySelector('[title="Start over"]');
+  await act(async () => setPhase("captured", { liveUserText: "" }));
+  assert.deepEqual(row(), ["+Start over", "-Edit", "-Send now"]);
+  await act(async () => setPhase("review", { pendingSubmit }));
+  assert.deepEqual(row(), ["+Start over", "+Edit", "+Send now"]);
+  await act(async () => setPhase("listening", { pendingSubmit: null, liveUserText: "buy milk and eggs" }));
+  assert.deepEqual(row(), talking);
+  assert.ok(host.querySelector('[title="Start over"]') === discard,"the same button, not a new one under the thumb");
+  await click(host, "Start over");
+  await act(async () => setPhase("review", { pendingSubmit }));
+  await click(host, "Start over");
+  assert.deepEqual(calls, ["startOver", "cancel"]);
+  assert.equal(q(host, "[data-testid=call-live-message]").length, 0);
+  await unmount();
+});
+
+test("TASK-4094: a typed keyword is kept when the menu closes with the field still focused", async () => {
+  reset();
+  const { CallSettingRows } = await import("./callSettings");
+  useVoiceCallControls.setState({ sendOnKeyword: true, sendKeyword: "send it" });
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  const root = createRoot(host as unknown as Element);
+  await act(async () => root.render(<QueryClientProvider client={queryClient}><CallSettingRows controls={controls()} /></QueryClientProvider>));
+  const field = host.querySelector('[aria-label="Keyword"]') as HTMLInputElement;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), "value")!.set!.call(field, "over and out");
+    field.dispatchEvent(new win.Event("input", { bubbles: true }) as unknown as Event);
+  });
+  assert.equal(useVoiceCallControls.getState().sendKeyword, "send it", "not saved mid-word");
+  await act(async () => root.unmount());
+  assert.equal(useVoiceCallControls.getState().sendKeyword, "over and out");
+  useVoiceCallControls.getState().setSendKeyword("");
+});
+
+test("TASK-4094: with the setting off nothing changes", async () => {
+  reset();
+  const { host, unmount } = await mount(null);
+  await act(async () => useVoiceCallControls.setState({ liveUserText: "buy milk" }));
+  assert.equal(q(host, "[data-testid=call-live-unsent]").length, 0);
+  await unmount();
 });

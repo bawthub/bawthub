@@ -22,6 +22,7 @@ import {
 } from "../voiceCallControls";
 import { emitCallAttachmentEvent, onCallAttachmentEvent, type CallAttachmentEvent, type CallAttachmentReport } from "../callAttachments";
 import { callComposerFinal, startCallComposer } from "../callComposer";
+import { recoverUnsentCallWords } from "../callUnsentWords";
 
 export type Frame = Record<string, unknown>;
 type Store = ReturnType<typeof useVoiceCallControls.getState>;
@@ -45,6 +46,7 @@ interface SharedCall {
   voices: VoiceCallControls["voices"];
   voiceId: string | null;
   callSession?: string | null;
+  callThread?: string | null;
   liveUserText: string;
   heardUserText: string;
   liveUserPartial: string;
@@ -60,7 +62,7 @@ const NO_WORDS = {
   pendingSubmit: null, droppedUtterance: null,
 };
 
-const SETTINGS = ["reviewSeconds", "quietCheckSeconds", "voiceFilter", "speechRate", "volume"] as const;
+const SETTINGS = ["reviewSeconds", "sendOnKeyword", "sendKeyword", "quietCheckSeconds", "voiceFilter", "speechRate", "volume", "callThread"] as const;
 
 function sharedCall(s: Store): SharedCall | null {
   const c = s.localControls;
@@ -69,6 +71,7 @@ function sharedCall(s: Store): SharedCall | null {
     botLabel: c.botLabel, callDuration: c.callDuration, isMuted: c.isMuted, isPaused: c.isPaused,
     conversationPhase: c.conversationPhase, voices: c.voices, voiceId: c.voiceId,
     callSession: c.callSession ?? null,
+    callThread: s.callThread,
     liveUserText: s.liveUserText, heardUserText: s.heardUserText, liveUserPartial: s.liveUserPartial,
     botSentence: s.botSentence, botReply: s.botReply, botHeard: s.botHeard, pendingSubmit: s.pendingSubmit, droppedUtterance: s.droppedUtterance,
   };
@@ -79,9 +82,12 @@ const settingsOf = (s: Store): Frame => Object.fromEntries(SETTINGS.map((key) =>
 function applySettings(settings: Frame, avatar: boolean): void {
   const s = useVoiceCallControls.getState();
   if (typeof settings.reviewSeconds === "number") s.setReviewSeconds(settings.reviewSeconds);
+  if (typeof settings.sendOnKeyword === "boolean") s.setSendOnKeyword(settings.sendOnKeyword);
+  if (typeof settings.sendKeyword === "string") s.setSendKeyword(settings.sendKeyword);
   if (typeof settings.quietCheckSeconds === "number") s.setQuietCheckSeconds(settings.quietCheckSeconds);
   if (typeof settings.voiceFilter === "boolean") s.setVoiceFilter(settings.voiceFilter);
   if (typeof settings.speechRate === "number") s.setSpeechRate(settings.speechRate);
+  if ("callThread" in settings) useVoiceCallControls.setState({ callThread: (settings.callThread as string | null) || null });
   if (typeof settings.volume === "number") {
     if (avatar) useVoiceCallControls.setState({ volumeShared: true });
     s.setVolume(settings.volume);
@@ -237,6 +243,10 @@ export function createCallWindowLink({ avatar, send, chooseBot, notice, silence 
       command("cancel_pending");
       words.pendingSubmit = null;
     }
+    if ("callThread" in state) {
+      sentSettings = { ...sentSettings, callThread: state.callThread ?? null };
+      store.setState({ callThread: state.callThread ?? null });
+    }
     store.setState(words);
   };
 
@@ -264,6 +274,7 @@ export function createCallWindowLink({ avatar, send, chooseBot, notice, silence 
     store.setState(NO_WORDS);
     stopComposer?.();
     stopComposer = null;
+    recoverUnsentCallWords(); // when the window running it closed with words unsent
   };
 
   // -- running the call here ----------------------------------------------
@@ -422,6 +433,8 @@ export function createCallWindowLink({ avatar, send, chooseBot, notice, silence 
       case "call":
         if (role === "stopping") showAfterStop = msg;
         else if (role === "idle" || role === "watching") {
+          // Another window's call: forget the conversation of the last one here.
+          if (role === "idle") store.setState({ callThread: null });
           sentSettings = settingsOf(store.getState());
           watch(String(msg.bot_id ?? ""), !!msg.running, (msg.state ?? {}) as Partial<SharedCall>);
         }

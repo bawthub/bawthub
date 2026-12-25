@@ -17,9 +17,9 @@ test("tenant voice WebSocket upgrade strips /api and preserves the path", async 
   const address = upstream.address();
   assert(address && typeof address !== "string");
   process.env.BAWTHUB_VOICE_BACKEND_URL = `http://127.0.0.1:${address.port}`;
-  const { forwardVoiceUpgrade } = await import("./voice-proxy");
+  const { createVoiceUpgradeHandler } = await import("./voice-proxy");
   const frontend = createServer();
-  frontend.on("upgrade", forwardVoiceUpgrade);
+  frontend.on("upgrade", createVoiceUpgradeHandler(async () => true));
   frontend.listen(0, "127.0.0.1");
   await once(frontend, "listening");
   const publicAddress = frontend.address();

@@ -182,6 +182,8 @@ async function openCase(testCase) {
   };
   const pageErrors = [];
   // The avatar's model files aren't in the repository; a missing model is expected.
+  // A checkout that has them would finish loading one in the middle of the typing.
+  await page.route(/\/models\/.*\.vrm(\?|$)/, (route) => route.fulfill({ status: 404, body: "" }));
   page.on("pageerror", (error) => { if (!/Could not load \/models\//.test(error.message)) pageErrors.push(error.message); });
 
   await page.goto(origin + testCase.path);

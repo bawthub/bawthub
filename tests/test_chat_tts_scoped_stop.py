@@ -20,16 +20,23 @@ class _Socket:
 
 def _run(frames: list[dict[str, Any]], current_turn: str | None) -> int:
     cancels = [0]
-    current: dict[str, Any] = {
-        "synth": SimpleNamespace(turn_id=current_turn) if current_turn else None
-    }
 
     async def cancel() -> None:
         cancels[0] += 1
 
+    conn: Any = SimpleNamespace(
+        websocket=_Socket(frames),
+        user_id="u",
+        bot_id="b",
+        speaking=SimpleNamespace(turn_id=current_turn, synth=SimpleNamespace())
+        if current_turn
+        else None,
+        cancel_current=cancel,
+    )
+
     async def main() -> None:
         try:
-            await chat_tts_driver._receive_loop(_Socket(frames), current, cancel)  # pyright: ignore[reportPrivateUsage, reportArgumentType]
+            await chat_tts_driver._receive_loop(conn)  # pyright: ignore[reportPrivateUsage]
         except asyncio.CancelledError:
             pass
 

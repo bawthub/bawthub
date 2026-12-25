@@ -173,7 +173,7 @@ test("Anthropic API turn shows spend, never Claude subscription windows", () => 
   client.setQueryData(usageQueryOptions("caid", null, "anthropic-api").queryKey, {
     provider: "anthropic_api", display_name: "Anthropic API", kind: "spend", available: true,
     status: "ok", fetched_at: 1_760_000_000, cached: true, limits: [],
-    balance_supported: true,
+    balance_supported: true, manual_balance_supported: true,
     balance: { amount_usd: 157, remaining_usd: 154.75, used_usd: 2.25,
       as_of: 1_760_000_000, source: "bawt_recorded_estimate" },
     spend: { today_usd: 0.75, seven_day_usd: 2.25, month_usd: 12.5,
@@ -196,7 +196,7 @@ test("frozen API route wins over an OAuth model ref in both usage panels", () =>
   client.setQueryData(usageQueryOptions("caid", null, "anthropic-api").queryKey, {
     provider: "anthropic_api", display_name: "Anthropic API", kind: "spend", available: true,
     status: "ok", fetched_at: 1_760_000_000, cached: true, limits: [],
-    balance_supported: true,
+    balance_supported: true, manual_balance_supported: true,
     balance: { amount_usd: 157, remaining_usd: 153, used_usd: 4, as_of: 1_760_000_000, source: "bawt_recorded_estimate" },
     spend: { today_usd: 0.75, seven_day_usd: 2.25, month_usd: 12.5, source: "anthropic_reported" },
   });
@@ -235,7 +235,7 @@ test("no anchor prompts to set balance instead of showing monthly spend", () => 
   const client = new QueryClient();
   client.setQueryData(usageQueryOptions("caid", null, "anthropic-api").queryKey, {
     provider: "anthropic_api", display_name: "Anthropic API", kind: "spend", available: true,
-    status: "ok", fetched_at: 1_760_000_000, cached: false, limits: [], balance_supported: true,
+    status: "ok", fetched_at: 1_760_000_000, cached: false, limits: [], balance_supported: true, manual_balance_supported: true,
     spend: { today_usd: 1, seven_day_usd: 10, month_usd: 2970, source: "bawt_recorded_estimate" },
   });
   const html = renderToStaticMarkup(<QueryClientProvider client={client}>
@@ -265,7 +265,7 @@ test("missing Admin report never invents a balance or subscription quota", () =>
   const client = new QueryClient();
   client.setQueryData(usageQueryOptions("caid", null, "anthropic-api").queryKey, {
     provider: "anthropic_api", display_name: "Anthropic API", kind: "spend", available: false,
-    status: "unauthorized", fetched_at: null, cached: false, spend: null, balance_supported: true, balance: null, limits: [],
+    status: "unauthorized", fetched_at: null, cached: false, spend: null, balance_supported: true, manual_balance_supported: true, balance: null, limits: [],
   });
   const html = renderToStaticMarkup(
     <QueryClientProvider client={client}>

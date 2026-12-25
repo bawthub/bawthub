@@ -1,3 +1,5 @@
+"""Reply audio is released ahead of playback, by the session's lead."""
+
 import asyncio
 from collections.abc import Callable
 
@@ -47,3 +49,16 @@ def test_advancing_clock_releases_due_items_without_sleeping():
     out, sleeps = _drain(clock, [0.1, 0.2, 0.3])
     assert len(out) == 3
     assert sleeps == []
+
+
+def test_a_lead_releases_audio_that_far_before_it_plays():
+    now = [100.0]
+    q: RealtimeQueue[int] = RealtimeQueue(get_time=lambda: now[0], lead_s=5.0)
+    q.start_if_not_started()
+    for i in range(100):
+        q.put(i, i * 0.08)
+    # Up to 5 s waits on the phone, so a stall that long leaves no gap.
+    assert len(list(q.get_nowait())) == 63
+    assert abs((q.seconds_until_next() or 0) - 0.04) < 1e-6
+    now[0] += 1.0
+    assert len(list(q.get_nowait())) == 13

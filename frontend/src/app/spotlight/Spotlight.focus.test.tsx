@@ -92,6 +92,15 @@ test("Spotlight selects the old query on reopen but not when closing filters", a
     assert.ok(document.activeElement === query, "closing filters refocuses the query");
     assert.deepEqual([query.selectionStart, query.selectionEnd], [2, 2]);
     assert.equal(openModalOverlays(), 1, "closing filters keeps search (and its cover) open");
+
+    // Text typed while search was loading: the next key continues it.
+    const Late = () => useSpotlight().isOpen ? <Spotlight startQuery="col" /> : null;
+    await act(async () => root.render(<SpotlightProvider key="late"><Trigger /><Late /></SpotlightProvider>));
+    await act(async () => host.querySelector("button")!.click());
+    assert.ok(document.activeElement === input(), "focused at once, not a frame later");
+    await flushFrames();
+    assert.equal(input().value, "col");
+    assert.deepEqual([input().selectionStart, input().selectionEnd], [3, 3]);
   } finally {
     await act(async () => root.unmount());
     await window.close();

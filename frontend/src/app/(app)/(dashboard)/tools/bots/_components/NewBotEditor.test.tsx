@@ -5,6 +5,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 import type { ModelEndpoint } from "@/app/tools/api";
+import { NEW_BOT_SLUG_RULE } from "@/lib/botSlug";
 import { modelEndpointsQueryKey } from "@/lib/ui/useModelEndpoints";
 import { blankBotDraft } from "../_lib/createDraft";
 import { NewBotEditor } from "./NewBotEditor";
@@ -65,7 +66,7 @@ test("TASK-3849: a fresh draft marks every required field and says what is still
   }
   assert.match(html, /Enter a name\./);
   assert.match(html, /Filled in from the name/);
-  assert.doesNotMatch(html, /Enter an ID/);
+  assert.ok(!html.includes(NEW_BOT_SLUG_RULE));
   assert.match(html, /You are a friendly, helpful assistant/);
 });
 
@@ -76,4 +77,6 @@ test("TASK-3849: the form says where the bot ID comes from", () => {
   const typed = render({ valid: true, typedSlug: "garden" });
   assert.match(typed, /value="garden"/);
   assert.doesNotMatch(typed, /Filled in from the name/);
+  for (const html of [following, typed]) assert.match(html, /Up to 42 characters/);
+  assert.ok(render({ valid: true, typedSlug: "g".repeat(43) }).includes(NEW_BOT_SLUG_RULE));
 });

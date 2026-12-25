@@ -1,13 +1,5 @@
-/**
- * Shared TTS text utilities.
- *
- * Single home for "make LLM text speakable" string logic, used by the
- * /api/chat/tts-prepare server route (regex stage of its pipeline).
- *
- * Pure string code, no React/Next imports — safe on both sides.
- */
-
-/** Strip code blocks, markdown formatting, and HTML deterministically. */
+/** Message text as one plain line, for a folded reply's preview. What is read
+ *  aloud is cleaned by the voice service (`speech_text`), not here. */
 export function stripMarkdownAndCode(text: string): string {
   let out = text;
 
@@ -68,45 +60,4 @@ export function stripMarkdownAndCode(text: string): string {
   out = out.replace(/([!?])\./g, "$1");
 
   return out.trim();
-}
-
-/** Split text into sentence-sized chunks (~200 chars) for streaming TTS. */
-export function splitIntoSpeechChunks(text: string, maxChunkLen = 200): string[] {
-  if (text.length <= maxChunkLen) return [text];
-
-  const chunks: string[] = [];
-  const sentences = text.split(/(?<=[.!?])\s+/);
-  let current = "";
-
-  for (const sentence of sentences) {
-    if (current && (current.length + sentence.length + 1) > maxChunkLen) {
-      chunks.push(current.trim());
-      current = sentence;
-    } else {
-      current = current ? `${current} ${sentence}` : sentence;
-    }
-  }
-  if (current.trim()) chunks.push(current.trim());
-
-  // Force-split oversized chunks at clause boundaries
-  const result: string[] = [];
-  for (const chunk of chunks) {
-    if (chunk.length <= maxChunkLen * 1.5) {
-      result.push(chunk);
-    } else {
-      const parts = chunk.split(/(?<=[,;:])\s+/);
-      let sub = "";
-      for (const part of parts) {
-        if (sub && (sub.length + part.length + 1) > maxChunkLen) {
-          result.push(sub.trim());
-          sub = part;
-        } else {
-          sub = sub ? `${sub} ${part}` : part;
-        }
-      }
-      if (sub.trim()) result.push(sub.trim());
-    }
-  }
-
-  return result.filter(Boolean);
 }

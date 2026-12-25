@@ -11,14 +11,15 @@ import {
   sizesKey,
   type SplitOrientation,
 } from "./splitPanes";
+import { readDevicePreference, writeDevicePreference } from "@/app/devicePreference";
 
 function loadSizes(orientation: SplitOrientation, n: number): number[] {
   try {
-    const raw = localStorage.getItem(sizesKey(orientation, n));
+    const raw = readDevicePreference(sizesKey(orientation, n));
     if (raw) return normalizeSizes(JSON.parse(raw), n);
     // Carry the old 2-pane ratio over so an existing split keeps its shape.
     if (orientation === "columns" && n === 2) {
-      const legacy = sizesFromLegacyRatio(localStorage.getItem(LEGACY_RATIO_KEY));
+      const legacy = sizesFromLegacyRatio(readDevicePreference(LEGACY_RATIO_KEY));
       if (legacy) return legacy;
     }
   } catch {
@@ -28,11 +29,7 @@ function loadSizes(orientation: SplitOrientation, n: number): number[] {
 }
 
 function saveSizes(orientation: SplitOrientation, sizes: number[]) {
-  try {
-    localStorage.setItem(sizesKey(orientation, sizes.length), JSON.stringify(sizes.map((x) => Math.round(x * 100) / 100)));
-  } catch {
-    /* ignore */
-  }
+  writeDevicePreference(sizesKey(orientation, sizes.length), JSON.stringify(sizes.map((x) => Math.round(x * 100) / 100)));
 }
 
 /**
@@ -112,11 +109,11 @@ export function useMultiResize(n: number, orientation: SplitOrientation) {
     stopPointerRef.current?.();
   }, []);
 
-  const dividerProps = (i: number) => ({
+  const dividerProps = useCallback((i: number) => ({
     onPointerDown: onPointerDown(i),
     onKeyDown: onKeyDown(i),
     tabIndex: 0,
-  });
+  }), [onPointerDown, onKeyDown]);
 
   return { containerRef, sizes, dragging, dividerProps };
 }

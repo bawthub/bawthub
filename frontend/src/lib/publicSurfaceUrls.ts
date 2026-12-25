@@ -22,7 +22,7 @@ export function productionUrlFromSettings(payload: unknown): string | null {
 /** Exact-key read: no bot overrides or unrelated settings are needed by the UI. */
 export async function fetchProductionUrl(): Promise<string | null> {
   const params = new URLSearchParams({ scope_type: "global", scope_id: "*", key: PRODUCTION_URL_KEY });
-  const res = await fetch(`/api/llm/settings/all?${params}`, { cache: "no-store" });
+  const res = await fetch(`/api/chat/proxy/v1/settings/all?${params}`, { cache: "no-store" });
   if (!res.ok) throw new Error(`Couldn't load production URL (${res.status})`);
   return productionUrlFromSettings(await res.json());
 }

@@ -23,10 +23,10 @@ test("TASK-3183: only app:resync reloads the feed; no event (turn_complete, refr
   }
   win.dispatchEvent(new CustomEvent("app:state-changed", { detail: { topics: ["notifications"] } }));
   assert.equal(reloads, 0);
-  win.dispatchEvent(new Event("app:resync"));
+  win.dispatchEvent(new CustomEvent("app:resync", { detail: { reason: "wake", gapMs: 0 } }));
   assert.equal(reloads, 1);
   off();
-  win.dispatchEvent(new Event("app:resync"));
+  win.dispatchEvent(new CustomEvent("app:resync", { detail: { reason: "wake", gapMs: 0 } }));
   assert.equal(reloads, 1, "uninstall removes the listener");
 });
 

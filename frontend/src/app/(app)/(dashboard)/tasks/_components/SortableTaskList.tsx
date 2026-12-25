@@ -20,16 +20,17 @@ import {
   arrayMove,
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
+import { useQueryClient } from "@tanstack/react-query";
 import { GripVertical } from "lucide-react";
 import TaskRow from "./TaskRow";
-import type { AgentTask } from "@/app/tasks/api";
 import { agentsApi } from "@/app/tasks/api";
+import { notifyRequestFailure } from "@/app/notifications/notifyRequestFailure";
+import { changeCachedTasks } from "@/app/tasks/taskEdits";
 import { createReorderReconciler } from "./reorderReconciler";
-import type { TaskSortMode } from "../projects/projectsView";
+import type { ProjectTask, TaskSortMode } from "../projects/projectsView";
 
 function SortableTaskItem({
   task,
-  onUpdated,
   targetTaskId,
   onTargetReached,
   searchQuery,
@@ -39,12 +40,11 @@ function SortableTaskItem({
   allowDrag,
   dependencyWarning,
 }: {
-  task: AgentTask;
-  onUpdated: () => void;
+  task: ProjectTask;
   targetTaskId?: string | null;
   onTargetReached?: () => void;
   searchQuery?: string;
-  onOpenAppContextMenu?: (task: AgentTask, position: { x: number; y: number }) => void;
+  onOpenAppContextMenu?: (task: ProjectTask, position: { x: number; y: number }) => void;
   expanded: boolean;
   onExpandChange: (expanded: boolean) => void;
   allowDrag: boolean;
@@ -67,7 +67,6 @@ function SortableTaskItem({
     >
       <TaskRow
         task={task}
-        onUpdated={onUpdated}
         draggable={false}
         targetTaskId={targetTaskId}
         onTargetReached={onTargetReached}
@@ -102,22 +101,21 @@ function SortableTaskItem({
 export default function SortableTaskList({
   tasks,
   projectId,
-  onUpdated,
   targetTaskId,
   onTargetReached,
   searchQuery,
   onOpenAppContextMenu,
   sortMode = "manual",
 }: {
-  tasks: AgentTask[];
+  tasks: ProjectTask[];
   projectId: string;
-  onUpdated: () => void;
   targetTaskId?: string | null;
   onTargetReached?: () => void;
   searchQuery?: string;
-  onOpenAppContextMenu?: (task: AgentTask, position: { x: number; y: number }) => void;
+  onOpenAppContextMenu?: (task: ProjectTask, position: { x: number; y: number }) => void;
   sortMode?: TaskSortMode;
 }) {
+  const queryClient = useQueryClient();
   const allowDrag = sortMode === "manual";
   const [items, setItems] = useState(tasks);
   const [expandedTaskId, setExpandedTaskId] = useState<string | null>(
@@ -125,7 +123,7 @@ export default function SortableTaskList({
   );
   const [activeTaskId, setActiveTaskId] = useState<string | null>(null);
   const [overTaskId, setOverTaskId] = useState<string | null>(null);
-  const [reorders] = useState(() => createReorderReconciler<AgentTask[]>());
+  const [reorders] = useState(() => createReorderReconciler<ProjectTask[]>());
 
   // Mirror the `tasks` prop into local state during render (the recommended
   // React pattern for resetting state when a prop changes). useEffect →
@@ -150,7 +148,7 @@ export default function SortableTaskList({
 
     const activeTask = items[oldIndex];
     if (!activeTask) return null;
-    const dependsOnIds = new Set((activeTask.dependsOn ?? []).map((dep) => dep.id));
+    const dependsOnIds = new Set(activeTask.dependsOn.map((dep) => dep.id));
     if (!dependsOnIds.has(overTaskId)) return null;
 
     return activeTaskId;
@@ -178,12 +176,15 @@ export default function SortableTaskList({
     setItems(reordered);
 
     reorders.begin(items, reordered);
+    // The grid holds the new order too, so another task's change arriving
+    // before the server answers doesn't put the old order back.
+    const positions = new Map(reordered.map((task, i) => [task.id, items[i].position]));
+    const undoOrder = changeCachedTasks(queryClient, ({ id }) => positions.has(id) ? { position: positions.get(id) } : null);
 
     const settle = (ok: boolean) => {
       const done = reorders.settle(ok);
       if (!done) return; // other reorders still outstanding
       if (done.restore) setItems(done.restore);
-      onUpdated();
     };
     void agentsApi
       .reorderTasks(projectId, reordered.map((task) => task.id))
@@ -191,10 +192,12 @@ export default function SortableTaskList({
         () => settle(true),
         (err) => {
           console.error("Failed to reorder tasks:", err);
+          notifyRequestFailure(err, "Couldn't save the new order", { source: "Tasks" });
+          undoOrder();
           settle(false);
         },
       );
-  }, [allowDrag, items, projectId, onUpdated, reorders]);
+  }, [allowDrag, items, projectId, queryClient, reorders]);
 
   if (!allowDrag) {
     return (
@@ -203,7 +206,6 @@ export default function SortableTaskList({
           <TaskRow
             key={task.id}
             task={task}
-            onUpdated={onUpdated}
             draggable={false}
             targetTaskId={targetTaskId}
             onTargetReached={onTargetReached}
@@ -238,7 +240,6 @@ export default function SortableTaskList({
             <SortableTaskItem
               key={task.id}
               task={task}
-              onUpdated={onUpdated}
               targetTaskId={targetTaskId}
               onTargetReached={onTargetReached}
               searchQuery={searchQuery}

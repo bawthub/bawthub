@@ -11,6 +11,8 @@ const win = new EventTarget();
 
 const receipt = (kind: string, id = "1") => ({ id, kind, source: "ops", summary: "s", tone: "info", created_at: "2026-11-06T00:00:00Z" });
 const emit = (kind: string, id?: string) => win.dispatchEvent(new CustomEvent(SYSTEM_EVENT_WINDOW_EVENT, { detail: receipt(kind, id) }));
+// A reconnect's random delay (onAppResync spread) is its own test's business.
+Math.random = () => 0;
 const tick = (ms = 5) => new Promise((resolve) => setTimeout(resolve, ms));
 
 test("TASK-2107: onSystemEvent routes by kind, supports *, and unsubscribes", () => {
@@ -56,7 +58,7 @@ test("TASK-2107: installLiveRefresh coalesces a burst into one refresh", async (
   emit("ops_job");
   emit("ops_job");
   win.dispatchEvent(new Event("app:turn-complete"));
-  resync("reconnect");
+  resync();
   handle.trigger();
   await tick();
   assert.equal(n, 1);
@@ -77,7 +79,7 @@ test("TASK-1184: every app:resync refreshes by default; resync:false opts out", 
   const off = installLiveRefresh(() => { m += 1; }, { delayMs: 1, resync: false }, { win, isVisible: () => true });
   for (const reason of ["connect", "reconnect", "wake", "online"]) {
     resync(reason);
-    await tick();
+    await tick(25);
   }
   assert.equal(n, 4, "one refresh per resync");
   assert.equal(m, 0, "opted out, and nothing was pending");

@@ -11,7 +11,6 @@ import numpy as np
 import pytest
 from websockets.protocol import State
 
-import bawthub.handler as handler_mod
 from bawthub.constants import SAMPLE_RATE, SAMPLES_PER_FRAME
 from bawthub.handler import BawtHubHandler
 from bawthub.stt.speech_to_text import SpeechToText
@@ -105,11 +104,11 @@ def silence() -> tuple[int, np.ndarray]:
 async def test_flush_commits_tail_before_generation(
     monkeypatch: pytest.MonkeyPatch, mode: str, existing_words: bool, provider: str
 ):
-    monkeypatch.setattr(handler_mod, "STT_PROVIDER", provider)
+    monkeypatch.setattr("bawthub.stt_link.STT_PROVIDER", provider)
     handler = BawtHubHandler()
     handler.paused = mode == "paused"
     # Flush order only; review before send is covered in test_review_before_send.
-    handler.review_seconds = 0
+    handler.review.seconds = 0
     if existing_words:
         handler.chatbot.chat_history = [{"role": "user", "content": "earlier"}]
     stt = wire_stt(handler, provider)
@@ -123,9 +122,9 @@ async def test_flush_commits_tail_before_generation(
     async def generate():
         generated.append(handler.chatbot.chat_history[-1]["content"].strip())
         handler.chatbot.chat_history.append({"role": "assistant", "content": ""})
-        handler.turn_in_flight = True
+        handler.reply.over = False
 
-    monkeypatch.setattr(handler, "_generate_response", generate)
+    monkeypatch.setattr(handler, "generate_response", generate)
     interrupt = AsyncMock()
     monkeypatch.setattr(handler, "interrupt_bot", interrupt)
     if mode == "natural":
@@ -136,16 +135,16 @@ async def test_flush_commits_tail_before_generation(
         await handler.force_response()
         await handler.force_response()  # A second tap must not flush twice.
     assert [m["type"] for m in stt.sent].count("Marker") == 1
-    assert handler.stt_end_of_flush_time is not None
-    assert handler.stt_end_of_flush_time >= 2.0
+    assert handler.stt_link.end_of_flush_time is not None
+    assert handler.stt_link.end_of_flush_time >= 2.0
     assert generated == []
-    reader = asyncio.create_task(handler._stt_loop(stt))  # pyright: ignore[reportPrivateUsage]
+    reader = asyncio.create_task(handler.stt_loop(stt))  # pyright: ignore[reportPrivateUsage]
     try:
         await asyncio.wait_for(stt.socket.idle.wait(), 2)
         await handler.receive(silence())
         # TASK-3031: the flushed turn is submitted off the receive loop.
-        if handler._submit_task is not None:  # pyright: ignore[reportPrivateUsage]
-            await handler._submit_task  # pyright: ignore[reportPrivateUsage]
+        if handler.review.submit_task is not None:  # pyright: ignore[reportPrivateUsage]
+            await handler.review.submit_task  # pyright: ignore[reportPrivateUsage]
         assert generated == ["earlier tail" if existing_words else "tail"]
         # Further silence cannot release late words into an assistant turn.
         await asyncio.wait_for(stt.socket.idle.wait(), 2)
@@ -163,21 +162,21 @@ async def test_flush_commits_tail_before_generation(
 async def test_empty_cpu_send_resets_without_generation(
     monkeypatch: pytest.MonkeyPatch, paused: bool, provider: str
 ):
-    monkeypatch.setattr(handler_mod, "STT_PROVIDER", provider)
+    monkeypatch.setattr("bawthub.stt_link.STT_PROVIDER", provider)
     handler = BawtHubHandler()
     handler.paused = paused
     stt = wire_stt(handler, provider)
     generate = AsyncMock()
-    monkeypatch.setattr(handler, "_generate_response", generate)
+    monkeypatch.setattr(handler, "generate_response", generate)
     await handler.force_response()
-    reader = asyncio.create_task(handler._stt_loop(stt))  # pyright: ignore[reportPrivateUsage]
+    reader = asyncio.create_task(handler.stt_loop(stt))  # pyright: ignore[reportPrivateUsage]
     try:
         await asyncio.wait_for(stt.socket.idle.wait(), 2)
         await handler.receive(silence())
         generate.assert_not_awaited()
         assert handler.phase == "listening"
         assert not handler.force_response_pending
-        assert handler.stt_end_of_flush_time is None
+        assert handler.stt_link.end_of_flush_time is None
     finally:
         reader.cancel()
         with pytest.raises(asyncio.CancelledError):
@@ -186,7 +185,7 @@ async def test_empty_cpu_send_resets_without_generation(
 
 @pytest.mark.asyncio
 async def test_moshi_flush_stays_silence_only(monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setattr(handler_mod, "STT_PROVIDER", "moshi")
+    monkeypatch.setattr("bawthub.stt_link.STT_PROVIDER", "moshi")
     handler = BawtHubHandler()
     stt = wire_stt(handler)
     await handler.force_response()
@@ -202,8 +201,8 @@ async def test_moshi_flush_stays_silence_only(monkeypatch: pytest.MonkeyPatch):
 async def test_reply_prompt_reaches_only_whisper(provider: str, sent: int):
     handler = BawtHubHandler()
     stt = wire_stt(handler, provider)
-    await handler._prompt_stt("Try the Kestrel route.")  # pyright: ignore[reportPrivateUsage]
-    await handler._prompt_stt("  ")  # pyright: ignore[reportPrivateUsage]
+    await handler.stt_link.prompt("Try the Kestrel route.")  # pyright: ignore[reportPrivateUsage]
+    await handler.stt_link.prompt("  ")  # pyright: ignore[reportPrivateUsage]
     prompts = [m for m in stt.sent if m["type"] == "Prompt"]
     assert prompts == [{"type": "Prompt", "text": "Try the Kestrel route."}] * sent
 
@@ -218,4 +217,4 @@ async def test_reply_prompt_failure_never_breaks_the_turn(
         raise RuntimeError("STT quest failed")
 
     handler.quest_manager.quests["stt"] = cast(Any, SimpleNamespace(get_nowait=broken))
-    await handler._prompt_stt("reply")  # pyright: ignore[reportPrivateUsage]
+    await handler.stt_link.prompt("reply")  # pyright: ignore[reportPrivateUsage]

@@ -1,6 +1,7 @@
 package com.bawthub.app
 
 import android.Manifest
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -22,15 +23,27 @@ import org.json.JSONObject
 
 class MainActivity : BridgeActivity() {
     companion object {
-        const val EXTRA_ACTION = "com.bawthub.app.ACTION"
-        /** With the "assist" action: the bot the assistant sheet was talking to. */
-        const val EXTRA_BOT = "com.bawthub.app.BOT"
         /** The web app's assistant bot setting (Settings › Phone app), in its storage. */
         private const val ASSISTANT_BOT_KEY = "bawthub.shell.assistantBot"
         /** The app icon's "Switch server" shortcut. */
         const val ACTION_SWITCH_SERVER = "com.bawthub.app.SWITCH_SERVER"
         /** The app icon's "Update app" shortcut. */
         const val ACTION_UPDATE_APP = "com.bawthub.app.UPDATE_APP"
+
+        /**
+         * The assistant sheet's Call button: the main app starts a call with
+         * [bot] once it is on screen. Held here, never in the intent, which
+         * any app on the phone can send to this exported activity.
+         */
+        fun continueAsCall(from: Context, bot: String?) {
+            callFromSheet = { ShellPlugin.deliverAction("assist", bot) }
+            from.startActivity(
+                Intent(from, MainActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            )
+        }
+
+        private var callFromSheet: (() -> Unit)? = null
     }
 
     /** Browser sign-in; registered in onCreate, as activity-result launchers must be. */
@@ -130,11 +143,9 @@ class MainActivity : BridgeActivity() {
             setIntent(Intent(this, MainActivity::class.java))
             return
         }
-        val action = intent?.getStringExtra(EXTRA_ACTION) ?: return
-        val bot = intent.getStringExtra(EXTRA_BOT)
-        intent.removeExtra(EXTRA_ACTION)
-        intent.removeExtra(EXTRA_BOT)
-        ShellPlugin.deliverAction(action, bot)
+        val call = callFromSheet ?: return
+        callFromSheet = null
+        call()
     }
 
     /**

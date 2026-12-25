@@ -22,12 +22,15 @@
 import React, { useEffect, useLayoutEffect, useRef, useCallback, useMemo } from "react";
 import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual";
 import { completionRows } from "./viewport/completionRows";
+import { rowLanding } from "./viewport/rowLanding";
 import { configureChatVirtualizer } from "./viewport/configureChatVirtualizer";
 import { useSameFrameRowResize } from "./viewport/sameFrameRowResize";
 import { useHeardReplies, wholeReply } from "./heard/heardReply";
 import { NATURAL_CONTENT_STYLE } from "./viewport/contentFloor";
 import { turnScrollKeys, type TurnScrollKey } from "./viewport/turnScrollKeys";
 import { Bot, RefreshCw } from "lucide-react";
+import ErrorState from "@/app/(app)/(dashboard)/tools/_components/ErrorState";
+import RetryButton from "@/app/(app)/(dashboard)/tasks/_components/RetryButton";
 import { AssistantTurn } from "./AssistantTurn";
 import CredentialErrorCard, { detectCredentialError, credentialErrorProvider } from "./CredentialErrorCard";
 import ModelFailureCard from "./ModelFailureCard";
@@ -57,11 +60,14 @@ import { usePromptJump } from "./viewport/usePromptJump";
 import type { PromptJumpRequest } from "./viewport/usePromptNavigation";
 import type { TurnInterrupt } from "./interruptTimeline";
 import { UserMessage } from "./UserMessage";
+import { isHiddenPrompt } from "./hiddenPrompt";
 import { SessionDivider } from "./threads/SessionDivider";
 import { sessionDividers } from "./threads/sessionDividers";
 import { liveMessageSession, useMessageSessions } from "./threads/messageSessions";
 import { useSideTimeline } from "./sideChat/useSideTimeline";
 import { SideChatRow } from "./sideChat/SideChatRow";
+import { DreamLine } from "./dreams/DreamLine";
+import { placeDreams, useDreams } from "./dreams/dreams";
 import { SideRowContext } from "./sideChat/sideChatContext";
 import { useInterruptTimeline } from "./useInterruptTimeline";
 // TASK-705: link a specific user turn to a task via the shared modal store.
@@ -86,6 +92,8 @@ import { AutoNewChip, CompactionChip, messageAutoNewPercent, messageCompactionOu
 import PersonaChangeDivider, { personaChangeOf } from "./PersonaChangeDivider";
 import { useVoiceCallControls } from "../voiceCallControls";
 import { useCallSpokenWordHighlight } from "./voice/callSpokenWord";
+import { QueuedMessageEditor } from "./QueuedMessageEditor";
+import { useQueuedEdit } from "./queuedEdit";
 import { CallLiveMessage, newestUserMessage } from "./CallLiveMessage";
 import { useViewerAuthor } from "./useViewerAuthor";
 
@@ -204,7 +212,7 @@ const MessageItem = React.memo(({
   }
 
   // Keep the durable turn anchor, but only the bot's reply is chat content.
-  if (author.entityType === "system" && author.entityId === "setup-orientation") return null;
+  if (isHiddenPrompt(message)) return null;
 
   // Approval continuation messages are internal plumbing, not authored chat.
   const approvalContinuation = parseApprovalContinuation(message.content);
@@ -280,6 +288,8 @@ export interface MessageListProps {
   /** A send is in progress or its reply is streaming to this window. */
   isLoading: boolean;
   isLoadingHistory: boolean;
+  /** Set when this conversation's history failed to load; loads it again. */
+  onRetryHistory?: () => void;
   isLoadingOlder: boolean;
   isLoadingActivity: boolean;
   historyPrimed: boolean;
@@ -351,12 +361,13 @@ export interface MessageListProps {
 
 function MessageList(props: MessageListProps): React.ReactElement {
   const {
-    messages: rawMessages,
+    messages: allMessages,
     activityForMessage,
     selectedBotPendingTurns,
     hasMore,
     isLoading,
     isLoadingHistory,
+    onRetryHistory,
     isLoadingOlder,
     isLoadingActivity,
     historyPrimed,
@@ -390,6 +401,16 @@ function MessageList(props: MessageListProps): React.ReactElement {
     openLightbox,
     sessionId,
   } = props;
+  // TASK-4093: an open queued message is its edit box, not also its old row.
+  const queuedEdit = useQueuedEdit(selectedBot, selectedUser);
+  const editedHere = queuedEdit && queuedEdit.phase !== "holding" && (queuedEdit.sessionId || null) === (sessionId || null) ? queuedEdit : null;
+  const editedId = editedHere?.messageId;
+  const rawMessages = useMemo(
+    () => (editedId && allMessages.some((m) => m.id === editedId) ? allMessages.filter((m) => m.id !== editedId) : allMessages),
+    [allMessages, editedId],
+  );
+  // A send outside a call paints its own bubble while it is on its way.
+  const editorShown = editedHere && !(editedHere.phase === "sending" && editedHere.attempt?.id) ? editedHere : null;
 
   // TASK-705: build a Link-to-task-per-turn handler out of what MessageList
   // already knows. The button only exists on isSelf user turns (gated inside
@@ -553,9 +574,10 @@ function MessageList(props: MessageListProps): React.ReactElement {
   // The live bubble renders with the author and palette the sent message will
   // have: the viewer's last own message, else the viewer's profile, through
   // the same presentation the user row uses.
-  const viewerAuthor = useViewerAuthor(inCallHere ? selectedUser : null);
+  const presentsLive = inCallHere || !!editorShown;
+  const viewerAuthor = useViewerAuthor(presentsLive ? selectedUser : null);
   const livePresentation = useMemo(() => {
-    if (!inCallHere) return null;
+    if (!presentsLive) return null;
     let author: MessageAuthor | null = null;
     for (let i = messages.length - 1; i >= 0 && !author; i--) {
       const m = messages[i]!;
@@ -563,12 +585,14 @@ function MessageList(props: MessageListProps): React.ReactElement {
     }
     const p = chatAuthorPresentation(author ?? viewerAuthor, undefined, presentationState);
     return p ? { ...p, isOutgoing: isMessageAuthorOutgoing(p.author, selectedUser, selectedBot) } : null;
-  }, [inCallHere, messages, viewerAuthor, presentationState, selectedUser, selectedBot]);
+  }, [presentsLive, messages, viewerAuthor, presentationState, selectedUser, selectedBot]);
   // TASK-2749: computed on the post-fold transcript, never on the live reply
   // placeholder, so a streaming tail can't flash a divider that then vanishes.
   const liveSessions = useMessageSessions((store) => store.byKey);
   // TASK-3888: which rows belong to a side chat, and where it started and ended.
   const sideRows = useSideTimeline(messages, selectedBot, selectedUser, { hasOlder: hasMore, hasNewer: hasMoreNewer });
+  const dreamsById = useDreams((s) => s.byId);
+  const dreams = useMemo(() => placeDreams(dreamsById, rawMessages, messages, hasMoreNewer), [dreamsById, rawMessages, messages, hasMoreNewer]);
   const dividerSessions = useMemo(
     () => sessionDividers(messages, (message) => liveMessageSession(liveSessions, selectedBot, message.id), (_, index) => !!sideRows.sessions[index]),
     [messages, liveSessions, selectedBot, sideRows],
@@ -716,10 +740,6 @@ function MessageList(props: MessageListProps): React.ReactElement {
       onAnchorReady?.();
     };
 
-    // Gap below the container top when top-aligning a tall anchor, so its first
-    // line and the ring's top edge don't sit flush against the header.
-    const TALL_TOP_MARGIN = 16;
-
     // Probe the anchor's real rendered position. Returns the signed scrollTop
     // delta that would land it (positive ⇒ scroll down), whether it's already
     // landed within tolerance, and its measured height (so the caller can wait
@@ -731,26 +751,11 @@ function MessageList(props: MessageListProps): React.ReactElement {
       if (!el) return null;
       const row = el.querySelector<HTMLElement>(`[data-msg-id="${CSS.escape(anchorMessageId)}"]`);
       if (!row) return null;
-      const rowRect = row.getBoundingClientRect();
-      const containerRect = el.getBoundingClientRect();
-      // "Tall" = can't be centered without hiding its top. Compare against the
-      // viewport height; 0.9 leaves a little slack so near-full rows still
-      // top-align (a centered near-full row buries its start too).
-      const tall = rowRect.height > el.clientHeight * 0.9;
-      if (tall) {
-        const delta = rowRect.top - (containerRect.top + TALL_TOP_MARGIN);
-        return { aligned: Math.abs(delta) <= 8, delta, height: rowRect.height };
-      }
-      const rowMid = (rowRect.top + rowRect.bottom) / 2;
-      const containerMid = (containerRect.top + containerRect.bottom) / 2;
-      const delta = rowMid - containerMid;
+      const { tall, delta, height } = rowLanding(el, row);
       // 200px tolerance so a partial off-center is forgiven — exact pixel
       // landing isn't necessary for "I've arrived."
-      return {
-        aligned: Math.abs(delta) <= Math.max(200, rowRect.height * 0.25),
-        delta,
-        height: rowRect.height,
-      };
+      const tolerance = tall ? 8 : Math.max(200, height * 0.25);
+      return { aligned: Math.abs(delta) <= tolerance, delta, height };
     };
 
     let cancelled = false;
@@ -967,7 +972,7 @@ function MessageList(props: MessageListProps): React.ReactElement {
               </div>
             </div>
           )}
-          {messages.length === 0 && heldTail.length === 0 && !isLoadingHistory && (
+          {messages.length === 0 && heldTail.length === 0 && !editorShown && !isLoadingHistory && (
             // Self-centering empty state. Lives inside the message wrapper
             // but uses min-h + flex to vertically center without making the
             // wrapper itself change padding (which used to cause a flash
@@ -976,9 +981,17 @@ function MessageList(props: MessageListProps): React.ReactElement {
               className="flex flex-col items-center justify-center text-center text-white/40"
               style={{ minHeight: 'calc(100vh - var(--app-nav-height, 56px) - var(--ops-chat-top-room, 0px) - 12rem)' }}
             >
-              <Bot className="w-12 h-12 mb-4 opacity-50" />
-              <p className="text-title font-medium">Start a conversation</p>
-              <p className="text-body">Send a message to begin chatting</p>
+              {onRetryHistory ? (
+                <div className="w-full max-w-sm text-left">
+                  <ErrorState title="This conversation couldn't be loaded." message="Nothing was lost." action={<RetryButton onRetry={onRetryHistory} />} />
+                </div>
+              ) : (
+                <>
+                  <Bot className="w-12 h-12 mb-4 opacity-50" />
+                  <p className="text-title font-medium">Start a conversation</p>
+                  <p className="text-body">Send a message to begin chatting</p>
+                </>
+              )}
             </div>
           )}
 
@@ -1084,6 +1097,7 @@ function MessageList(props: MessageListProps): React.ReactElement {
                         : ""
                     }`}
                   >
+                    {!livePrompt && dreams.before[index]?.map((dream) => <DreamLine key={dream.id} dream={dream} />)}
                     {!livePrompt && sideRows.before[index]?.map((marker) => (
                       <SideChatRow key={`${marker.kind}:${marker.sessionId}`} marker={marker} />
                     ))}
@@ -1161,6 +1175,7 @@ function MessageList(props: MessageListProps): React.ReactElement {
             </div>
           )}
 
+          {dreams.after.map((dream) => <DreamLine key={dream.id} dream={dream} />)}
           {/* TASK-3660: sends held for the next turn, below the running turn. */}
           {heldTail.length > 0 && (
             <div data-held-sends style={{ paddingTop: messages.length > 0 ? "22px" : 0 }}>
@@ -1189,7 +1204,15 @@ function MessageList(props: MessageListProps): React.ReactElement {
             </div>
           )}
 
-          {livePresentation && (
+          {editorShown && livePresentation && (
+            <QueuedMessageEditor
+              edit={editorShown}
+              author={livePresentation.author}
+              palette={livePresentation.palette}
+              isOutgoing={livePresentation.isOutgoing}
+            />
+          )}
+          {inCallHere && livePresentation && (
             <CallLiveMessage
               botId={selectedBot}
               lastUser={lastUserMessage}

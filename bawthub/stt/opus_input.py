@@ -1,8 +1,9 @@
-"""Browser mic opus → PCM decoding shared by every inbound-audio socket.
+"""Call and dictation audio on the wire, shared by every audio socket.
 
 Both the realtime voice call (`/v1/realtime`) and dictation
 (`/v1/stt/dictate`, TASK-1003) receive Ogg/opus pages from the browser's
-opus-recorder. This is the single place that knows how to turn them into PCM.
+opus-recorder. Phone apps ask for `?format=pcm16` instead: raw little-endian
+int16 mono at SAMPLE_RATE. This is the single place that converts either.
 """
 
 import asyncio
@@ -11,6 +12,15 @@ import numpy as np
 import sphn
 
 from bawthub.constants import SAMPLE_RATE
+
+
+def pcm16_to_float32(data: bytes) -> np.ndarray:
+    usable = len(data) - (len(data) % 2)
+    return np.frombuffer(data[:usable], dtype="<i2").astype(np.float32) / 32768.0
+
+
+def float32_to_pcm16(audio: np.ndarray) -> bytes:
+    return (np.clip(audio, -1.0, 1.0) * 32767.0).astype("<i2").tobytes()
 
 
 class OpusInput:

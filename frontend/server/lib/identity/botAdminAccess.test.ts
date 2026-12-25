@@ -5,8 +5,7 @@ import test from "node:test";
 import { Hono } from "hono";
 import type { AppEnv } from "../env";
 import { createServiceAuth } from "../../middleware/serviceAuth";
-import { signedInOwner } from "../../routes/updates";
-import { verifiedPerson } from "../systemRoutes";
+import { mayUse } from "../../middleware/routeGuard";
 import { requestUser, requestUserIsAdmin } from "./requestUser";
 import { createUserGuard } from "./userGuard";
 import type { UserDirectory } from "./userDirectory";
@@ -20,7 +19,8 @@ function app(signIn: boolean) {
   a.use("/api/*", createServiceAuth({ sessions: signIn, env: { BAWTHUB_SERVICE_TOKEN: TOKEN } as unknown as NodeJS.ProcessEnv }));
   a.use("/api/*", createUserGuard(directory, {} as NodeJS.ProcessEnv, sessions));
   a.get("/api/who", (c) => c.json({
-    user: requestUser(c), admin: requestUserIsAdmin(c), owner: signedInOwner(c), person: verifiedPerson(c),
+    user: requestUser(c), admin: requestUserIsAdmin(c), updates: mayUse(c, "POST", "/api/system/updates/check"),
+    freeze: mayUse(c, "POST", "/api/system/freeze"), approve: mayUse(c, "POST", "/api/chat/approvals/1/resolve"),
   }));
   return a;
 }
@@ -31,7 +31,7 @@ const auth = { authorization: `Bearer ${TOKEN}` };
 for (const signIn of [true, false]) {
   test(`sign-in ${signIn ? "on" : "off"}: an admitted bot acts for its turn's user as an admin`, async () => {
     const res = await app(signIn).request("/api/who", { headers: { ...auth, ...acting } });
-    assert.deepEqual(await res.json(), { user: "alice", admin: true, owner: true, person: "alice" });
+    assert.deepEqual(await res.json(), { user: "alice", admin: true, updates: true, freeze: true, approve: false });
   });
 }
 
@@ -39,10 +39,10 @@ test("the acting user means nothing without the service token or a bot", async (
   assert.equal((await app(true).request("/api/who", { headers: acting })).status, 401);
   assert.equal((await app(false).request("/api/who", { headers: acting })).ok, false);
   const job = await app(true).request("/api/who", { headers: { ...auth, "x-agent-cron": "job", "x-agent-turn-user": "alice" } });
-  assert.deepEqual(await job.json(), { user: null, admin: false, owner: false, person: null });
+  assert.deepEqual(await job.json(), { user: null, admin: false, updates: false, freeze: false, approve: false });
 });
 
 test("a bot the relay did not admit is still no person and no admin", async () => {
   const res = await app(true).request("/api/who", { headers: { ...auth, "x-agent-bot-id": "examplebot" } });
-  assert.deepEqual(await res.json(), { user: null, admin: false, owner: false, person: null });
+  assert.deepEqual(await res.json(), { user: null, admin: false, updates: false, freeze: false, approve: false });
 });

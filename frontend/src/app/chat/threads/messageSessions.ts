@@ -1,4 +1,8 @@
 import { create } from "zustand";
+import { capEntries } from "@/lib/capEntries";
+
+/** Shared by every bot, so well above the messages a window shows live before a history load. */
+const MAX_SESSIONS = 2_000;
 
 /**
  * TASK-2749: session ids learned from live turn events, keyed by exact message
@@ -25,7 +29,7 @@ export const useMessageSessions = create<MessageSessionsStore>((set, get) => ({
       next ??= { ...current };
       next[key(botId, id)] = sessionId;
     }
-    if (next) set({ byKey: next });
+    if (next) set({ byKey: capEntries(next, MAX_SESSIONS) });
   },
 }));
 

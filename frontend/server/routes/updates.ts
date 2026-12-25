@@ -2,13 +2,12 @@
  * Settings › Updates (TASK-2532): which BawtHub release this install runs,
  * the newest one on its channel, and the skills packaged in its images.
  *
- * Reading is open to any user; changing the channel or checking now needs the
- * operator (requestUserIsAdmin). Updating only asks the host update runner
+ * Updating only asks the host update runner
  * (TASK-2924) to run the installer; nothing here installs anything itself.
  */
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import type { AppEnv } from "../lib/env";
-import { requestUserIsAdmin, verifiedUser } from "../lib/identity/requestUser";
+import { mayUse } from "../middleware/routeGuard";
 import { createLlmServiceCall, defaultLlmServiceDeps } from "../lib/auth/llmServiceClient";
 import { isUpdateChannel } from "../lib/updates/releaseFeed";
 import {
@@ -18,6 +17,7 @@ import {
 import {
   checkName, readNameService, readUpdateRunner, requestRename, requestUpgrade, UpgradeRefused,
 } from "../lib/updates/updateRunner";
+import { liveCallCount } from "./voice-proxy";
 import { parseSkillBundles, type SkillBundles } from "../lib/updates/skillBundles";
 
 export const updatesRoutes = new Hono<AppEnv>();
@@ -54,7 +54,7 @@ export type AddressView = {
 export function addressView(
   origin: string | undefined, nameService: string | null, canManage: boolean, runnerAvailable: boolean,
 ): AddressView {
-  let url: URL | null = null;
+  let url: URL | null;
   try { url = origin ? new URL(origin) : null; } catch { url = null; }
   if (!url) return { origin: null, managed: false, suffix: null, label: null, canRename: false };
   const dot = url.hostname.indexOf(".");
@@ -68,30 +68,21 @@ export function addressView(
   };
 }
 
-type Ctx = Parameters<typeof requestUserIsAdmin>[0];
-
-/**
- * TASK-3040: renaming changes the address everyone uses, so it needs the
- * owner signed in. With sign-in off anyone on the network counts as the
- * owner, so there the rename stays with the installer on the computer.
- */
-export function signedInOwner(c: Ctx): boolean {
-  const user = verifiedUser(c);
-  return user?.via === "bot" || (user?.via === "session" && user.role === "admin");
-}
-
-async function view(c: Ctx, check: UpdateCheck) {
-  const canManage = requestUserIsAdmin(c);
+async function view(c: Context<AppEnv>, check: UpdateCheck) {
+  const canManage = mayUse(c, "POST", "/api/system/updates/upgrade");
+  const canRename = mayUse(c, "POST", "/api/system/address/rename");
   const upgrade = await readUpdateRunner().catch(() => ({ available: false, pending: false, last: null }));
   return {
     ...check,
     canManage,
+    // Only for who may update: call activity is nobody else's business.
+    ...(canManage ? { liveCalls: liveCallCount() } : {}),
     skills: await readSkillBundles(),
     upgrade,
     address: {
-      ...addressView(process.env.AGENT_ORIGIN, await readNameService(), signedInOwner(c), upgrade.available),
+      ...addressView(process.env.AGENT_ORIGIN, await readNameService(), canRename, upgrade.available),
       // The owner without sign-in learns where renaming happens instead.
-      renameNeedsSignIn: canManage && !signedInOwner(c),
+      renameNeedsSignIn: canManage && !canRename,
     },
   };
 }
@@ -107,7 +98,6 @@ updatesRoutes.get("/api/system/updates", async (c) => {
 });
 
 updatesRoutes.post("/api/system/updates/check", async (c) => {
-  if (!requestUserIsAdmin(c)) return c.json({ error: "Only the owner can check for updates" }, 403);
   try {
     return c.json(await view(c, await checkForUpdates()));
   } catch (err) {
@@ -119,7 +109,6 @@ updatesRoutes.post("/api/system/updates/check", async (c) => {
 // TASK-2924: start the host update runner on the newer release this install's
 // channel offers. The version comes from the server's own check, never the body.
 updatesRoutes.post("/api/system/updates/upgrade", async (c) => {
-  if (!requestUserIsAdmin(c)) return c.json({ error: "Only the owner can update BawtHub" }, 403);
   try {
     const check = await checkForUpdates();
     if (check.status !== "update_available" || !check.latest) {
@@ -143,7 +132,6 @@ updatesRoutes.post("/api/system/updates/upgrade", async (c) => {
 // TASK-3040: is LABEL free as this install's new address? Owner only; the
 // name service is asked server-side so the browser needs no other origin.
 updatesRoutes.get("/api/system/address/name", async (c) => {
-  if (!signedInOwner(c)) return c.json({ error: "Only the owner, signed in, can rename this install" }, 403);
   const api = await readNameService();
   if (!api) return c.json({ error: "This install's address isn't a managed BawtHub name." }, 409);
   return c.json(await checkName((c.req.query("label") ?? "").trim().toLowerCase(), api));
@@ -152,7 +140,6 @@ updatesRoutes.get("/api/system/address/name", async (c) => {
 // TASK-3040: ask the host runner to rename this install; the old address
 // keeps redirecting. Progress arrives as an update-runner status.
 updatesRoutes.post("/api/system/address/rename", async (c) => {
-  if (!signedInOwner(c)) return c.json({ error: "Only the owner, signed in, can rename this install" }, 403);
   const body = await c.req.json().catch(() => null) as { label?: unknown } | null;
   const label = typeof body?.label === "string" ? body.label.trim().toLowerCase() : "";
   const current = addressView(process.env.AGENT_ORIGIN, "managed", true, true).label;
@@ -169,7 +156,6 @@ updatesRoutes.post("/api/system/address/rename", async (c) => {
 });
 
 updatesRoutes.put("/api/system/updates/channel", async (c) => {
-  if (!requestUserIsAdmin(c)) return c.json({ error: "Only the owner can change the update channel" }, 403);
   const body = await c.req.json().catch(() => null) as { channel?: unknown } | null;
   if (!isUpdateChannel(body?.channel)) return c.json({ error: "channel must be stable or preview" }, 400);
   try {
@@ -184,7 +170,6 @@ updatesRoutes.put("/api/system/updates/channel", async (c) => {
 
 // TASK-3945: whether the server asks GitHub once a day by itself.
 updatesRoutes.put("/api/system/updates/auto-check", async (c) => {
-  if (!requestUserIsAdmin(c)) return c.json({ error: "Only the owner can change the automatic check" }, 403);
   const body = await c.req.json().catch(() => null) as { enabled?: unknown } | null;
   if (typeof body?.enabled !== "boolean") return c.json({ error: "enabled must be true or false" }, 400);
   try {

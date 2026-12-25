@@ -5,7 +5,10 @@
 // database and no real bots. Unknown GETs answer an empty object and are
 // recorded in `misses`, so a new boot request shows up in the report instead
 // of breaking the run. The app stream (/api/chat/proxy/v1/ws) is held open,
-// and `emit()` pushes events into it so a case can stream a reply.
+// as an event stream or over a WebSocket like the real server's, and `emit()`
+// pushes events into it so a case can stream a reply.
+
+import { WebSocketServer } from "ws";
 
 export const USER = "tester";
 export const BOTS = [
@@ -74,7 +77,7 @@ const routes = {
   "GET /api/bot-colors": () => ({ colors: [], asOf: Date.now() }),
   "GET /api/preferences/tool-chip-colors": () => ({ colors: {} }),
   "GET /api/preferences/tool-header-outline": () => ({ enabled: true }),
-  "GET /api/llm/system/events": () => ({ capability: "ready", events: [], has_more: false }),
+  "GET /api/chat/proxy/v1/system/events": () => ({ capability: "ready", events: [], has_more: false }),
   "GET /api/tasks/agent-origin": () => ({ origin: "http://127.0.0.1" }),
   "GET /api/preferences/navigation": (_q, server) => navigation(server),
 };
@@ -103,7 +106,15 @@ async function navigation(server) {
 export function createFixtureBackend(overrides = {}) {
   const misses = new Map();
   const streams = new Set();
-  const send = (res, event, data) => res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+  const send = (write, event, data) => write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+  const isStream = (url) => url.pathname === "/api/chat/proxy/v1/ws";
+  /** `closed` is whatever emits "close" when the reader leaves. */
+  const openStream = (url, write, closed) => {
+    send(write, "hello", { consumer_id: url.searchParams.get("consumer_id"), replay: "none", server_time: Date.now() / 1000 });
+    if (url.searchParams.get("config_only") === "true") return;
+    streams.add(write);
+    closed.on("close", () => streams.delete(write));
+  };
 
   const plugin = {
     name: "keystroke-budget-fixtures",
@@ -113,17 +124,18 @@ export function createFixtureBackend(overrides = {}) {
       config.server = { ...config.server, watch: null, hmr: false };
     },
     configureServer(server) {
+      const sockets = new WebSocketServer({ noServer: true });
+      server.httpServer?.on("upgrade", (req, socket, head) => {
+        const url = new URL(req.url, "http://fixture");
+        if (!isStream(url)) return;
+        sockets.handleUpgrade(req, socket, head, (ws) => openStream(url, (text) => ws.send(text), ws));
+      });
       server.middlewares.use((req, res, next) => {
         if (!req.url.startsWith("/api/")) return next();
         const url = new URL(req.url, "http://fixture");
-        if (url.pathname === "/api/chat/proxy/v1/ws") {
+        if (isStream(url)) {
           res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store", connection: "keep-alive" });
-          send(res, "hello", { consumer_id: url.searchParams.get("consumer_id"), replay: "none", server_time: Date.now() / 1000 });
-          if (url.searchParams.get("config_only") !== "true") {
-            const entry = { res, bots: url.searchParams.getAll("bot_id") };
-            streams.add(entry);
-            req.on("close", () => streams.delete(entry));
-          }
+          openStream(url, (text) => res.write(text), req);
           return;
         }
         const key = `${req.method} ${url.pathname}`.replace(/\/bots\/[^/]+\/queue-hold$/, "/bots/*/queue-hold");
@@ -143,7 +155,7 @@ export function createFixtureBackend(overrides = {}) {
 
   /** Push one unified event (`{_type, ...}`) to every open app stream. */
   function emit(event) {
-    for (const { res } of streams) send(res, "event", event);
+    for (const write of streams) send(write, "event", event);
   }
 
   return { plugin, emit, misses, streamCount: () => streams.size };

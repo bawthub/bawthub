@@ -61,7 +61,7 @@ export async function openCallMic(
     // Unplugged. Our own stop() doesn't fire this.
     track?.addEventListener?.("ended", () => { if (stream === next) swapIf(() => stream === next); });
     onHeadset(isHeadsetInput(track?.label));
-    meter.opened(track?.label ?? "");
+    meter.opened(track);
   };
 
   let last: Promise<void> = Promise.resolve();

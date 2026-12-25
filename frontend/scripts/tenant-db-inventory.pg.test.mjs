@@ -127,7 +127,7 @@ test("mixed layout from the 10-17 baseline is compatible, and the dry run change
     "AuthOAuthAccessToken", "AuthOAuthClient", "AuthOAuthClientAssertion", "AuthOAuthClientResource",
     "AuthOAuthConsent", "AuthOAuthRefreshToken", "AuthOAuthResource",
     "AuthPasskey", "AuthPersonalToken", "AuthSession", "AuthSettings", "AuthUser", "AuthVerification",
-    "AvatarClipOverride", "AvatarClipTuning", "AvatarClipVote", "AvatarMotionDecision", "AvatarPoseAnimation", "BotInspectionSession", "Feedback",
+    "AvatarClipOverride", "AvatarClipTuning", "AvatarClipVote", "AvatarMotionDecision", "AvatarPoseAnimation", "BotInspectionSession", "CallLogEntry", "Feedback",
     "HealthCheck", "ManagedWorkspace",
     "MonitorEpisode", "MonitorHeartbeat", "MonitorState", "Release", "ReleaseComponent", "TaskRelease",
     "VoiceProfile", "WebPushSubscription",

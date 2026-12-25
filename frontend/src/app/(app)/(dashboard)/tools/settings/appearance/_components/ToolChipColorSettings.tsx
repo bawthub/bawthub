@@ -28,8 +28,8 @@ import {
   setToolHeaderOutline,
   subscribeToolChipSaveStatus,
   TOOL_CHIP_COLORS_QUERY_KEY,
-  useToolChipColors,
-  useToolHeaderOutline,
+  useToolLook,
+  type ToolLook,
   type ToolChipSaveStatus,
 } from "@/lib/useToolChipColors";
 import { rememberForUndo, useUndoStep } from "@/lib/useUndoStep";
@@ -468,11 +468,10 @@ function SpecificToolStates({ auto, onChange }: {
  */
 export default function ToolChipColorSettings() {
   const queryClient = useQueryClient();
-  const { colors, loaded } = useToolChipColors();
+  const { colors, outline, loaded } = useToolLook();
   const [saveState, setSaveState] = useState<SaveState>("idle");
   const [error, setError] = useState<string | null>(null);
   const [confirmReset, setConfirmReset] = useState(false);
-  const outline = useToolHeaderOutline();
   const [outlineError, setOutlineError] = useState<string | null>(null);
 
   useEffect(() => subscribeToolChipSaveStatus(({ state, error: message }) => {
@@ -486,7 +485,7 @@ export default function ToolChipColorSettings() {
   const commit = (next: ToolChipColors) => queueToolChipColorSave(queryClient, next);
 
   const change = (family: ToolColorKey, part: ChipPart, color: string | null) => {
-    const current = queryClient.getQueryData<ToolChipColors>(TOOL_CHIP_COLORS_QUERY_KEY) ?? colors;
+    const current = queryClient.getQueryData<ToolLook>(TOOL_CHIP_COLORS_QUERY_KEY)?.colors ?? colors;
     const entry: ToolChipColor = { ...current[family] };
     // A color equal to its default (or a cleared one) stores nothing.
     const fallback = family === TOOL_PANE_KEY ? PANE_PART_DEFAULTS[part] : part === "text" ? TOOL_CHIP_DEFAULTS[family] : null;
@@ -504,7 +503,7 @@ export default function ToolChipColorSettings() {
 
   /** Pane or frame opacity in whole percent; 100 (the default) stores nothing. */
   const changePaneOpacity = (part: OpacityPart, percent: number) => {
-    const current = queryClient.getQueryData<ToolChipColors>(TOOL_CHIP_COLORS_QUERY_KEY) ?? colors;
+    const current = queryClient.getQueryData<ToolLook>(TOOL_CHIP_COLORS_QUERY_KEY)?.colors ?? colors;
     const entry: ToolChipColor = { ...current[TOOL_PANE_KEY] };
     if (percent < 100) entry[part] = percent;
     else delete entry[part];
@@ -557,8 +556,8 @@ export default function ToolChipColorSettings() {
         <input
           type="checkbox"
           className="h-4 w-4 accent-cyan-400"
-          checked={outline.enabled}
-          disabled={!outline.loaded}
+          checked={outline}
+          disabled={!loaded}
           onChange={(event) => {
             setOutlineError(null);
             setToolHeaderOutline(queryClient, event.target.checked)

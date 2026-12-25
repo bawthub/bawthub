@@ -272,6 +272,7 @@ test("in-flight turn synthesizes its user row under the canonical trigger id", a
         response_preview: "partial",
         status: "streaming",
         created_at: "2026-10-28T10:00:00Z",
+        trigger_author: { entity_type: "system", entity_id: "approval-continuation:mcp", display_name: "Tool result", status: "canonical" },
       }],
     }), { status: 200, headers: { "Content-Type": "application/json" } });
   };
@@ -288,6 +289,7 @@ test("in-flight turn synthesizes its user row under the canonical trigger id", a
 
     const users = result.mappedMessages.filter((m) => m.role === "user");
     assert.deepEqual(users.map((m) => m.id), ["user-visible", triggerId]);
+    assert.equal(users[1].author?.displayName, "Tool result", "never credited to the viewer or left unknown");
     assert.ok(!result.mappedMessages.some((m) => m.id?.endsWith("-user")), "no turn-id synthetic");
     const assistant = result.mappedMessages.find((m) => m.id === "turn-approval-cont-1-assistant");
     assert.equal(assistant?.replyToMessageId, triggerId, "assistant pairs with the canonical row");

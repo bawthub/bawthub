@@ -149,6 +149,12 @@ const HARNESS_NAMES: Record<string, string> = {
   chat: "Chat",
 };
 
+/** The program a bot runs in, in plain words. */
+export function harnessName(bot: { harness?: string | null; agent_backend?: string | null }): string {
+  const key = bot.harness || bot.agent_backend || "chat";
+  return HARNESS_NAMES[key] ?? key;
+}
+
 const LOCAL_ENGINES: Record<string, string> = { "llama-cpp": "llama.cpp", vllm: "vLLM", ollama: "Ollama" };
 
 /**
@@ -168,8 +174,7 @@ export function botRouteSummary(
   /** Which subscription account the route signs in as, when there can be several (TASK-3103). */
   accountLabel?: string,
 ): { label: string; metered: boolean } {
-  const harnessKey = bot.harness || bot.agent_backend || "chat";
-  const harness = HARNESS_NAMES[harnessKey] ?? harnessKey;
+  const harness = harnessName(bot);
   if (!route) return { label: harness, metered: false };
   const provider = providerDisplayName(route.access_vendor);
   let credential: string;

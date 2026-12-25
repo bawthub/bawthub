@@ -74,7 +74,7 @@ test("legacy initialization is create-if-absent and cannot overwrite a newer exp
   assert.equal((await request({ kind: "all" }, "another-user")).status, 409);
 });
 
-test("concurrent initializers keep one choice and initialization refuses anonymous owners", async () => {
+test("concurrent initializers keep one choice", async () => {
   const key = "chat-timeline-range-v1:bot-concurrent";
   const initialize = (value: unknown) => app.request("/api/preferences/initialize", {
     method: "POST", headers: { "content-type": "application/json" },
@@ -83,12 +83,63 @@ test("concurrent initializers keep one choice and initialization refuses anonymo
   const results = await Promise.all([initialize({ kind: "recent", days: 7 }), initialize({ kind: "all" })]);
   assert.deepEqual(await results[0].json(), await results[1].json());
   assert.equal(rows.filter((r) => r.key === key).length, 1);
-  const { remainingRoutes } = await import("./remaining");
-  const anonymous = new Hono<AppEnv>().route("/", remainingRoutes);
-  assert.equal((await anonymous.request("/api/preferences/initialize", {
-    method: "POST", headers: { "content-type": "application/json" },
-    body: JSON.stringify({ key, value: { kind: "all" }, owner: "_anonymous" }),
-  })).status, 409);
+});
+
+test("a page's late save never undoes its newer one, whichever arrives or finishes first", async () => {
+  const put = (order: string, body: Record<string, unknown>) => app.request("/api/preferences", {
+    method: "PUT", headers: { "content-type": "application/json", "X-BawtHub-Preference-Order": order }, body: JSON.stringify(body),
+  });
+  const stored = (key: string) => rows.find((row) => row.entityId === "preference-test-user" && row.key === key)?.value;
+
+  // The newer save lands first: only the setting it changed is protected.
+  await put("page-1:2", { "order-voice": "B" });
+  assert.equal((await put("page-1:1", { "order-voice": "A", "order-other": 1 })).status, 200);
+  assert.equal(stored("order-voice"), '"B"');
+  assert.equal(stored("order-other"), "1");
+
+  // A late save can't bring back a removed setting.
+  await app.request("/api/preferences?key=order-voice", { method: "DELETE", headers: { "X-BawtHub-Preference-Order": "page-1:4" } });
+  await put("page-1:3", { "order-voice": "C" });
+  assert.equal(stored("order-voice"), undefined);
+
+  // The older save arrives first but its write is slow.
+  const { prisma } = await import("../lib/prisma");
+  const real = prisma.$transaction;
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  let calls = 0;
+  const upserts: string[] = [];
+  const upsert = prisma.userPreference.upsert;
+  Object.assign(prisma.userPreference, { upsert: (args: { create: Row }) => async () => { upserts.push(args.create.value); return upsert(args as never); } });
+  Object.assign(prisma, { $transaction: async (writes: (() => Promise<unknown>)[]) => {
+    if (calls++ === 0) await held;
+    return Promise.all(writes.map((write) => write()));
+  } });
+  try {
+    const older = put("page-2:1", { "order-slow": "old" });
+    const newer = put("page-2:2", { "order-slow": "new" });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    release();
+    await Promise.all([older, newer]);
+  } finally {
+    Object.assign(prisma, { $transaction: real });
+    Object.assign(prisma.userPreference, { upsert });
+  }
+  assert.deepEqual(upserts, ['"old"', '"new"']);
+  assert.equal(stored("order-slow"), '"new"');
+
+  // Another page's or an unstamped save is unaffected.
+  await put("page-3:1", { "order-slow": "other page" });
+  assert.equal(stored("order-slow"), '"other page"');
+});
+
+test("a failed save doesn't block the ones after it", async () => {
+  const { writeInOrder } = await import("../lib/preferenceOrder");
+  const seen: string[][] = [];
+  await assert.rejects(writeInOrder("u", "p:2", ["k"], async () => { throw new Error("down"); }));
+  await writeInOrder("u", "p:1", ["k"], async (keys) => { seen.push(keys); });
+  await writeInOrder("u", undefined, ["k"], async (keys) => { seen.push(keys); });
+  assert.deepEqual(seen, [["k"], ["k"]]);
 });
 
 test("preference endpoint keeps rejecting malformed non-object bodies", async () => {

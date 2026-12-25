@@ -11,7 +11,7 @@ import numpy as np
 import pytest
 import sphn
 
-from bawthub.tts import chat_tts_driver as driver
+from bawthub.tts import chat_turn
 from bawthub.tts.base_provider import TTSAudioChunk, TTSProviderError
 
 
@@ -23,7 +23,7 @@ class Turn(Protocol):
     async def cancel(self) -> None: ...
 
 
-turn_synth = cast(Callable[..., Turn], vars(driver)["_TurnSynth"])
+turn_synth = cast(Callable[..., Turn], chat_turn.TurnSynth)
 
 
 @pytest.mark.asyncio

@@ -1,0 +1,6 @@
+## Call sounds (CC0 1.0)
+
+The sounds a call makes (/sounds/call/) were made for BawtHub from recordings
+in the Versilian Community Sample Library by Versilian Studios
+(https://github.com/sgossner/VCSL), dedicated to the public domain under
+CC0 1.0: https://creativecommons.org/publicdomain/zero/1.0/

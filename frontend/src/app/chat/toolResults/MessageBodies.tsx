@@ -31,12 +31,15 @@ export function FindResultView({ view, expanded }: { view: FindView; expanded: b
           ))}
         </div>
       )}
-      {view.best.length === 0 && latest.length === 0 && <p className="text-caption text-white/50">No messages found.</p>}
+      {view.best.length === 0 && latest.length === 0 && view.dreams.length === 0 && <p className="text-caption text-white/50">No messages found.</p>}
       {view.best.length > 0 && (
         <section className="min-w-0 space-y-0.5"><h4 className={LABEL}>Best matches</h4><Rows rows={view.best} expanded={expanded} /></section>
       )}
       {latest.length > 0 && (
         <section className="min-w-0 space-y-0.5"><h4 className={LABEL}>Latest</h4><Rows rows={latest} expanded={expanded} /></section>
+      )}
+      {view.dreams.length > 0 && (
+        <section className="min-w-0 space-y-0.5"><h4 className={LABEL}>Dreams</h4><Rows rows={view.dreams} expanded={expanded} /></section>
       )}
     </>
   );

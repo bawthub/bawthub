@@ -156,9 +156,10 @@ export interface ComposerProps {
    * (never carries a selected thread's session_id — TASK-255 Gavel fix). */
   onNewThread: () => void;
   handleAbortAgent: (provenance?: StopProvenance) => void | Promise<void>;
-  loadRecentHistory: (showLoading?: boolean) => Promise<void>;
-  openSystemPromptEditor: () => void;
-  openPersonaSwitcher: () => void;
+  /** The next three are left out by pages without the chat; their menu items are then hidden. */
+  loadRecentHistory?: (showLoading?: boolean) => Promise<void>;
+  openSystemPromptEditor?: () => void;
+  openPersonaSwitcher?: () => void;
   hasActivePersona: boolean;
 }
 

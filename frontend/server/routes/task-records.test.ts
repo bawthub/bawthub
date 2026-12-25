@@ -27,7 +27,9 @@ before(async () => {
   // is tested on the handler (taskWrites/handler.test.ts) and against
   // Postgres (taskFocus.pg.test.ts, taskBlocked.pg.test.ts).
   const { FocusConflictError } = await import("../lib/taskWrites/focus");
-  const { TaskWriteConflictError } = await import("../lib/taskWrites/records");
+  const { assertBugLock, BugLockedError, TaskWriteConflictError } = await import("../lib/taskWrites/records");
+  // The real rule, which the write applies under the row lock.
+  const bugLock = (to: unknown) => assertBugLock({ actorType, actorId: "fixture" } as Parameters<typeof assertBugLock>[0], String(current.status), to as string);
   const save = (operation: string, data: Record<string, unknown>) => {
     writes.push({ operation, data });
     return { ...current, ...Object.fromEntries(Object.entries(data).filter(([, value]) => value !== undefined)) };
@@ -35,11 +37,12 @@ before(async () => {
   const ctx = {
     createTask: async (data: Record<string, unknown>) => save("createTask", data),
     patchTask: async ({ fields, focus, reviewOwnerFallback }: { fields: Record<string, unknown>; focus?: unknown; reviewOwnerFallback?: unknown }) => {
+      bugLock(fields.status);
       if (patchConflict) throw new TaskWriteConflictError(patchConflict);
       if (focusConflict) throw new FocusConflictError("focus.anchorId is not a focused task", focusConflict);
       return { task: save("patchTask", { ...fields, focus, reviewOwnerFallback }), fromStatus: current.status, fromProjectId: current.projectId, fromAgentBotId: current.agentBotId ?? null };
     },
-    softDeleteTask: async (id: string) => { save("softDelete", { id }); return true; },
+    softDeleteTask: async (id: string) => { bugLock("DELETED"); save("softDelete", { id }); return true; },
     createSteps: async (_id: string, steps: unknown[]) => { save("createSteps", { steps }); return steps; },
     replaceSteps: async (_id: string, steps: unknown[]) => { save("replaceSteps", { steps }); return steps; },
     updateSteps: async (_id: string, updates: unknown[]) => { save("patchSteps", { updates }); return updates; },
@@ -49,8 +52,10 @@ before(async () => {
   };
   mock.module("../lib/taskWrites/handler", {
     namedExports: {
+      BugLockedError,
       FocusConflictError,
       TaskWriteConflictError,
+      onTaskMoved: () => () => {},
       TaskUpdateHandler: {
         run: async (actor: unknown, fn: (c: typeof ctx) => Promise<unknown>) => { runActors.push(actor); return fn(ctx); },
       },
@@ -68,7 +73,6 @@ before(async () => {
       },
       markClaimedByAssignee: async () => {},
       pumpHandoffs: async () => null,
-      pumpHandoffsLater: () => {},
     },
   });
   mock.module("../lib/taskStore", {
@@ -298,8 +302,9 @@ test("BUG exit remains human-only after normalization; invalid enum has 400 prec
   current.status = "BUG";
   for (actorType of ["bot", "cron"]) {
     for (const status of ["review", "DELETED", "queued"]) {
-      assert.equal((await request("PATCH", "/TASK-1", { status })).status, 403);
+      assert.equal((await request("PATCH", "/TASK-1", { status, checkLinks: CHECK_LINKS })).status, 403);
     }
+    assert.equal((await request("DELETE", "/TASK-1")).status, 403);
     await assertStatusError(await request("PATCH", "/TASK-1", { status: "TODO" }), "status", TASK_STATUSES);
   }
   assertNoWrites();

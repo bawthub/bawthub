@@ -121,6 +121,19 @@ test("a live fleet start stores a bot author independently of its user role", ()
   assert.deepEqual(messages()[0].author, fleetHistory()[0].author);
 });
 
+test("a resync names the sender of a message that loaded without one", async (t) => {
+  seed();
+  __resetCurrentDisplayedThreadForTests();
+  setCurrentDisplayedThread(botId, null);
+  t.after(__resetCurrentDisplayedThreadForTests);
+  t.mock.method(globalThis, "fetch", async () => Response.json({ turns: [{
+    id: turnId, bot_id: botId, trigger_message_id: trigger, user_prompt: "hello", trigger_author: fleetAuthor,
+    user_id: "operator", created_at: new Date(100_000).toISOString(), ended_at: null,
+  }] }));
+  await hydrateActiveTurnsForDisplayedThreads();
+  assert.deepEqual(messages()[0].author, fleetHistory()[0].author);
+});
+
 function unseenTriggerFixture(t: test.TestContext, turnExtra: Record<string, unknown>) {
   seed();
   useChatStore.getState().setMessages(botId, []);

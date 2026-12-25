@@ -4,18 +4,10 @@ import { useId, useState, type FormEvent } from "react";
 import { canSetManualBalance, type ProviderUsage } from "@/app/chat/useUsage";
 import { formatUsd, uncountedTurnsNote } from "@/app/chat/usage/providerQuota";
 import { forgetRecentBalanceUpdate } from "@/app/chat/usage/balanceEvents";
-import { toolsApi } from "@/app/tools/api";
 
 const BASE = "/api/chat/proxy/v1/usage";
 
 export async function balanceRequest(provider: ProviderUsage, amount: number | null): Promise<void> {
-  // Compatibility with the anchored Anthropic report on the preceding service
-  // version. Once that service is replaced, every provider uses the same API.
-  if (provider.kind === "spend" && provider.provider === "anthropic_api") {
-    if (amount == null) await toolsApi.deleteRuntimeSetting("global", "anthropic_api_balance_anchor");
-    else await toolsApi.setRuntimeSetting("global", "anthropic_api_balance_anchor", { amount_usd: amount });
-    return;
-  }
   const response = await fetch(`${BASE}/${encodeURIComponent(provider.provider)}/balance`, {
     method: amount == null ? "DELETE" : "PUT",
     headers: amount == null ? undefined : { "Content-Type": "application/json" },

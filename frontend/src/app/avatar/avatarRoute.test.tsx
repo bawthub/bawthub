@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import test, { mock } from "node:test";
 import React, { act, useEffect } from "react";
 import { Window } from "happy-dom";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryRouter, Outlet, RouterProvider } from "react-router-dom";
 
 const window = new Window({ url: "http://localhost/avatar" });
@@ -39,7 +40,9 @@ test("switching bots from /avatar changes the address and keeps the loaded avata
   );
   useAppStore.setState({ selectedBot: "ada" });
   const root = createRoot(document.createElement("div"));
-  await act(async () => root.render(<RouterProvider router={router} />));
+  await act(async () => root.render(
+    <QueryClientProvider client={new QueryClient()}><RouterProvider router={router} /></QueryClientProvider>,
+  ));
   assert.equal(useAppStore.getState().selectedBot, "ada", "plain /avatar keeps the selected bot");
   for (const bot of ["bob", "cam"]) {
     await act(async () => go(bot as Parameters<typeof go>[0]));

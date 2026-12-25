@@ -222,3 +222,25 @@ test("speech played by a live avatar is followed too", (t) => {
   t.mock.timers.tick(40);
   assert.deepEqual(shown, ["word"]);
 });
+
+test("the bot counts as speaking only while its audio plays, so not in a pause mid-reply", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let pending = 0;
+  const speaking: boolean[] = [];
+  const { clock } = make({ avatarPending: () => pending, onSpeaking: (s) => speaking.push(s) });
+  clock.frame(1, false);
+  clock.add("Checking.", 0.2);
+  clock.played(0.6);
+  assert.deepEqual(speaking, [true]);
+  clock.played(1);
+  assert.deepEqual(speaking, [true, false]);
+  // Audio after a cut is dropped unplayed; it still counts as decoded.
+  clock.frame(1, true);
+  assert.deepEqual(speaking, [true, false]);
+  pending = 0.4;
+  clock.frame(1, true);
+  assert.deepEqual(speaking, [true, false, true]);
+  pending = 0;
+  t.mock.timers.tick(40);
+  assert.deepEqual(speaking, [true, false, true, false]);
+});

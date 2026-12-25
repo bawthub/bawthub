@@ -2,15 +2,17 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createElement } from "react";
 import { renderToString } from "react-dom/server";
-import { useAbortTurns, type AbortTurnsApi, type UseAbortTurnsArgs } from "./useAbortTurns";
+import { useAbortTurns, useStopReply, type AbortTurnsApi, type UseAbortTurnsArgs } from "./useAbortTurns";
 import { useChatStore } from "../useChatStore";
 import { useNotificationStore } from "../../notifications/useNotificationStore";
+import { useStartingOrdinaryTurns } from "./startingQueuedTurns";
 import type { ActiveStream } from "../stream/ChatStreamContext";
 
 const botId = "abort-tests";
 const noop = () => {};
 function setup(overrides: Partial<UseAbortTurnsArgs> = {}) {
   useChatStore.setState({ bots: {}, activeTurnsByBot: {}, turnCompletions: {} });
+  useStartingOrdinaryTurns.getState().clear();
   useNotificationStore.getState().clear();
   let api!: AbortTurnsApi;
   function Capture() {
@@ -175,4 +177,56 @@ test("failed discovery with no identified turn does not silently report success"
   t.mock.method(globalThis, "fetch", async () => new Response("unavailable", { status: 503 }));
   await api.handleAbortAgent();
   assert.match(useNotificationStore.getState().notifications[0].message, /Nothing was stopped/);
+});
+
+for (const running of [false, true]) {
+  test(running ? "Stop leaves a send queued behind the running turn alone" : "Stop ends a send whose turn hasn't started", async (t) => {
+    const { api } = setup({ sessionId: null });
+    const store = useChatStore.getState();
+    store.setMessages(botId, [{ id: "user-a", role: "user", content: "running" }, { id: "user-b", role: "user", content: "next" }]);
+    if (running) {
+      store.addActiveTurn(botId, "turn-a", { userMessageId: "user-a" });
+      store.setActiveStreamMessageId(botId, "user-a");
+    }
+    useStartingOrdinaryTurns.getState().queued("user-b", botId, "delivery-b", null, "turn-b");
+    const aborted: string[] = [];
+    t.mock.method(globalThis, "fetch", async (_url: unknown, init?: RequestInit) => {
+      if (init?.method !== "POST") return Response.json({ turns: [] }); // reservations aren't listed
+      aborted.push(JSON.parse(String(init.body)).turn_id);
+      return Response.json({ detail: "aborted:cancelled" });
+    });
+    await api.handleAbortAgent();
+    assert.deepEqual(aborted, [running ? "turn-a" : "turn-b"]);
+  });
+}
+
+test("a page with only the composer stops an agent's turn on the server, and a plain bot's stream", async (t) => {
+  setup();
+  const store = useChatStore.getState();
+  store.setMessages(botId, [{ id: "user-a", role: "user", content: "go" }]);
+  store.addActiveTurn(botId, "turn-a", { userMessageId: "user-a" });
+  store.setTurnMessageMapping(botId, "turn-a", "user-a");
+  const stopped: string[] = [], cancelled: string[] = [];
+  t.mock.method(globalThis, "fetch", async (_url: unknown, init?: RequestInit) => {
+    if (init?.method === "POST") stopped.push(JSON.parse(String(init.body)).turn_id);
+    return Response.json(init?.method === "POST" ? { status: "cancelling" } : { turns: [] });
+  });
+  const chatStream = {
+    // Sent in a thread, which a page without one can only learn from the send.
+    getStreamsForBot: () => [
+      { userMessageId: "user-old", userId: "operator", status: "idle", startedAt: 1, sessionId: "thread-old" },
+      { userMessageId: "user-a", userId: "operator", status: "streaming", startedAt: 2, sessionId: "thread-a" },
+    ] as ActiveStream[],
+    cancelStream: (id?: string) => { cancelled.push(id ?? ""); },
+  };
+  const stopFor = (isAgentBot: boolean) => {
+    let stop!: ReturnType<typeof useStopReply>;
+    function Capture() { stop = useStopReply({ selectedBot: botId, selectedUser: "operator", isAgentBot, chatStream }); return null; }
+    renderToString(createElement(Capture));
+    return stop;
+  };
+  await stopFor(true)();
+  assert.deepEqual([stopped, cancelled], [["turn-a"], []]);
+  await stopFor(false)();
+  assert.deepEqual([stopped, cancelled], [["turn-a"], [botId]]);
 });

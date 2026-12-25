@@ -28,6 +28,7 @@ const CHECKS = [
   { name: "offscreen-thoughts", module: "/src/app/chat/viewport/offscreenThoughts.browser.tsx", run: "verifyOffscreenThoughts" },
   { name: "compaction-markers", module: "/src/app/chat/status/inlineCompaction.browser.tsx", run: "verifyCompactionMarkers" },
   { name: "deferred-tool-cards", module: "/src/app/chat/viewport/deferredToolCards.browser.tsx", run: "verifyDeferredToolCards" },
+  { name: "pills-clear-pointer", module: "/src/app/notifications/pillsClearPointer.browser.tsx", run: "verifyPillsClearPointer" },
 ];
 
 const names = process.argv.slice(2);
@@ -66,6 +67,8 @@ process.exit(failures.length ? 1 : 0);
 
 async function runCheck({ name, module, run }, viewport) {
   const page = await browser.newPage({ viewport });
+  // The real mouse, for checks where what is under a resting pointer matters.
+  await page.exposeFunction("__movePointer", (x, y) => page.mouse.move(x, y));
   const began = Date.now();
   const took = () => `${((Date.now() - began) / 1000).toFixed(1)}s`;
   try {

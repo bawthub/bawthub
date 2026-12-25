@@ -6,7 +6,6 @@ import { createOpusStartupBuffer } from "./opusStartupBuffer";
 import { avatarSpeechPending, interruptAvatarSpeech, pushAvatarSpeech } from "./avatar/live/liveAvatarSink";
 import { DECODER_RESAMPLE_QUALITY } from "./useRealtimeAudioOutput";
 import { useVoiceCallControls } from "./voiceCallControls";
-import { captureCallReplyFrame, setCallReplayVolume } from "./chat/callReplay";
 import { startCallAudioDiagnostics, type CallAudioDiagnostics } from "./callAudioDiagnostics";
 import { openCallMic, type CallMic } from "./callMic";
 import { followSpeaker } from "./audioDevices";
@@ -60,6 +59,7 @@ export interface AudioProcessor {
 
 async function disposeAudio(processor: Partial<AudioProcessor>) {
   useVoiceCallControls.getState().setHeadsetMic(false);
+  useVoiceCallControls.setState({ botSpeaking: false });
   processor.stopKeepAlive?.();
   processor.words?.clear();
   processor.diagnostics?.stop();
@@ -118,11 +118,10 @@ export const useAudioProcessor = (
         outputGain.connect(audioContext.destination);
         resources.stopVolume = useVoiceCallControls.subscribe((s) => {
           outputGain.gain.setValueAtTime(s.volume, audioContext.currentTime);
-          setCallReplayVolume(s.volume);
         });
-        setCallReplayVolume(useVoiceCallControls.getState().volume);
         const outputAnalyser = resources.outputAnalyser = audioContext.createAnalyser();
-        outputAnalyser.fftSize = mobileOptimized ? 256 : 1024;
+        // Hands-free compares both levels once per 80 ms mic page, so it needs the whole page.
+        outputAnalyser.fftSize = handsFree ? 4096 : mobileOptimized ? 256 : 1024;
         outputWorklet.connect(outputAnalyser);
         resources.inputAnalyser = outputAnalyser;
         const diagnostics = resources.diagnostics = startCallAudioDiagnostics({
@@ -135,6 +134,7 @@ export const useAudioProcessor = (
         const words = resources.words = new CallWordClock({
           onWord: (text) => useVoiceCallControls.getState().appendBotSpeech(text),
           onHeard: (hearing) => useVoiceCallControls.getState().setBotHeard(hearing),
+          onSpeaking: (botSpeaking) => useVoiceCallControls.setState({ botSpeaking }),
           outputLatency: () => (audioContext.baseLatency || 0) + (audioContext.outputLatency || 0),
           avatarPending: avatarSpeechPending,
         });
@@ -162,7 +162,6 @@ export const useAudioProcessor = (
             words.frame(payload[0].length / audioContext.sampleRate, true);
             return;
           }
-          if (payload[0] instanceof Float32Array) captureCallReplyFrame(payload[0], audioContext.sampleRate);
           // Live avatar (TASK-2825): it plays this speech in sync with the face.
           if (payload[0] instanceof Float32Array && pushAvatarSpeech(payload[0], audioContext.sampleRate)) {
             diagnostics.frameDecoded(payload[0], true);
@@ -187,6 +186,8 @@ export const useAudioProcessor = (
         if (handsFree) {
           // TASK-3383: the phone's own mic, read natively; Android stays out of call mode.
           await audioContext.resume();
+          // First: as a phone call (TASK-4083), opening the mic interrupts this context.
+          resources.stopKeepAlive = keepCallAudioRunning([audioContext]);
           const nativeMic = resources.nativeMic = await startNativeMicSource(audioContext);
           if (attempt.cancelled) throw new Error("Voice startup cancelled");
           const opusRecorder = resources.opusRecorder = createMicOpusRecorder(audioContext.sampleRate, mobileOptimized, nativeMic.node);
@@ -199,9 +200,8 @@ export const useAudioProcessor = (
           if (attempt.cancelled) throw new Error("Voice startup cancelled");
           diagnostics.note({ handsFree: true });
           const micAnalyser = resources.micAnalyser = audioContext.createAnalyser();
-          micAnalyser.fftSize = 256;
+          micAnalyser.fftSize = 4096;
           nativeMic.node.connect(micAnalyser);
-          resources.stopKeepAlive = keepCallAudioRunning([audioContext]);
           const processor: AudioProcessor = {
             audioContext, opusRecorder, decoder, outputWorklet,
             inputAnalyser: outputAnalyser, outputAnalyser, micAnalyser, inputBuffer,

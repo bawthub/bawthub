@@ -897,10 +897,11 @@ select optgroup {
 .relay[data-phase="stopped"] .relay-arrows > * { color: rgb(252 211 77); }
 .relay-toast.event-toast-enter { animation: none; }
 /* Dismiss appears on hover/keyboard focus; touch screens can't hover, so it
-   stays visible there. */
+   stays visible there. Its target hangs over the pill's corner, so while unseen
+   it takes no clicks from the button beneath. */
 .relay-dismiss { opacity: 1; transition: opacity 120ms ease-out; }
 @media (hover: hover) {
-  .relay-toast:not(:hover):not(:focus-within) .relay-dismiss { opacity: 0; }
+  .relay-toast:not(:hover):not(:focus-within) .relay-dismiss { opacity: 0; pointer-events: none; }
 }
 /* Touch dismisses by swiping up; the X stays only for keyboard/AT focus. */
 @media (pointer: coarse) {

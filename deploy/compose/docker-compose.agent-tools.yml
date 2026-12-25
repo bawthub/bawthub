@@ -13,6 +13,13 @@
 #
 # Neither service publishes a port; agents reach them on the tenant network.
 
+# Container logs are capped at 3 files of 10 MB each (TASK-3985). Every file
+# that defines a service carries this block; tests/test_tenant_dns_isolation.py
+# checks each service has it.
+x-logging: &logging
+  driver: json-file
+  options: {max-size: "10m", max-file: "3"}
+
 services:
   app:
     environment:
@@ -37,6 +44,7 @@ services:
 
   playwright-mcp:
     image: ${PLAYWRIGHT_MCP_IMAGE_REF:?set a digest-pinned mcp/playwright image}
+    logging: *logging
     container_name: ${TENANT_NAME:-bawthub}-playwright-mcp
     dns_search: ["."]
     # Reaps orphaned Chrome children.
@@ -45,7 +53,7 @@ services:
     # result (agents call browser_snapshot when they want it); the viewport
     # caps screenshot size. --allowed-hosts: callers use the service name.
     command: ["--headless", "--no-sandbox", "--isolated", "--port", "8931", "--host", "0.0.0.0",
-              "--allowed-hosts", "*", "--snapshot-mode", "none", "--viewport-size", "1280x720"]
+              "--allowed-hosts", "playwright-mcp:8931", "--snapshot-mode", "none", "--viewport-size", "1280x720"]
     # A default install opens at http://localhost:<port>, which inside this
     # container is the container itself. The preload forwards that one port to
     # the frontend, so bots can open the UI at its real address (TASK-3813).
@@ -69,6 +77,7 @@ services:
 
   crawl4ai:
     image: ${CRAWL4AI_IMAGE_REF:?set a digest-pinned unclecode/crawl4ai image}
+    logging: *logging
     container_name: ${TENANT_NAME:-bawthub}-crawl4ai
     dns_search: ["."]
     # The image's entrypoint reads its bearer from /run/secrets/api_token.

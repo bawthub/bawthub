@@ -1,7 +1,8 @@
 /**
  * TASK-3794: this page's connection to the other windows on its computer, so
  * the browser and the desktop avatar share one call. Mounted once by the app
- * layout; it renders nothing. The rules are in callWindowLink.ts.
+ * layout; it renders nothing. The rules are in callWindowLink.ts. The windows
+ * also take turns reading replies aloud over it (speechTurn.ts).
  */
 import { useEffect } from "react";
 import { DESKTOP_AVATAR, desktopChooseBot } from "../avatar/desktopMode";
@@ -17,6 +18,7 @@ import { cancelCappedFrame, requestCappedFrame } from "@/lib/cappedFrame";
 import { reportBotInUse } from "./botInUse";
 import { PAGE_ID } from "./pageId";
 import { CLIENT_SILENCE_MS, createCallWindowLink, type Frame } from "./callWindowLink";
+import { openSpeechTurn } from "./speechTurn";
 
 const RETRY_MIN_MS = 1_000;
 const RETRY_MAX_MS = 30_000;
@@ -34,11 +36,13 @@ function connect(url: string): () => void {
   let retryMs = RETRY_MIN_MS;
   let closed = false;
 
+  const send = (frame: Frame) => {
+    if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(frame));
+  };
+  const speech = openSpeechTurn(send);
   const link = createCallWindowLink({
     avatar: DESKTOP_AVATAR,
-    send: (frame) => {
-      if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(frame));
-    },
+    send,
     chooseBot: desktopChooseBot,
     notice: (message) => notify.warning(message, { durationMs: 30_000, source: "voice" }),
     silence: stopPlaybackForCall,
@@ -50,6 +54,7 @@ function connect(url: string): () => void {
     clearTimeout(silence);
     ws.close();
     link.disconnected();
+    speech.offline();
     if (closed) return;
     retry = setTimeout(open, retryMs);
     retryMs = Math.min(retryMs * 2, RETRY_MAX_MS);
@@ -72,7 +77,7 @@ function connect(url: string): () => void {
       heard();
       const msg = JSON.parse(String(event.data)) as Frame;
       if (msg.type === "ping") ws.send('{"type":"pong"}');
-      else link.receive(msg);
+      else if (!speech.receive(msg)) link.receive(msg);
     };
     ws.onclose = () => lost(ws);
   }
@@ -89,12 +94,10 @@ function connect(url: string): () => void {
     const level = Math.round((useVoiceCallControls.getState().localControls?.micLevel() ?? 0) * 20) / 20;
     if (level === sentLevel) return;
     sentLevel = level;
-    if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: "level", level }));
+    send({ type: "level", level });
   };
   if (DESKTOP_AVATAR) frame = requestCappedFrame(reportLevel);
-  const stopReporting = DESKTOP_AVATAR ? null : reportBotInUse((bot) => {
-    if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: "using", bot_id: bot }));
-  });
+  const stopReporting = DESKTOP_AVATAR ? null : reportBotInUse((bot) => send({ type: "using", bot_id: bot }));
 
   return () => {
     closed = true;
@@ -103,6 +106,7 @@ function connect(url: string): () => void {
     clearTimeout(silence);
     cancelCappedFrame(frame);
     link.dispose();
+    speech.close();
     socket?.close();
     socket = null;
   };

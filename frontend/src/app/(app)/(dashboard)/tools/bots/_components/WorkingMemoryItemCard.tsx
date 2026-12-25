@@ -41,11 +41,14 @@ interface Conflict {
 
 export function WorkingMemoryItemCard({
   item,
+  flat = false,
   onUpdate,
   onAccept,
   onRemove,
 }: {
   item: WorkingMemoryItem;
+  /** A plain row in a divided list instead of a card of its own. */
+  flat?: boolean;
   onUpdate: (item: WorkingMemoryItem, expectedRevision: number, changes: WorkingMemoryChanges) =>
     Promise<WorkingMemoryResult<WorkingMemoryUpdate>>;
   onAccept: (item: WorkingMemoryItem) => void;
@@ -59,6 +62,8 @@ export function WorkingMemoryItemCard({
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const removed = Boolean(item.removed_at);
+  const quiet = flat ? "text-white/60" : "text-white/30";
+  const actionSize = flat ? "h-11 w-11" : undefined;
 
   const startEdit = () => {
     setBase(item);
@@ -129,33 +134,34 @@ export function WorkingMemoryItemCard({
   };
 
   return (
-    <li className="rounded-lg border border-white/10 bg-white/[0.02] p-2.5 space-y-1.5">
+    <li className={flat ? "space-y-1.5 py-2" : "rounded-lg border border-white/10 bg-white/[0.02] p-2.5 space-y-1.5"}>
       <div className="flex items-start gap-2">
         <div className="min-w-0 flex-1 space-y-1">
           <p className="text-label leading-snug text-white/90 break-words">{item.objective}</p>
           <div className="flex flex-wrap items-center gap-1.5 text-caption">
-            <span className={`rounded-md border px-1.5 py-px ${STATUS_TONE[item.status]}`}>{item.status}</span>
+            <span className={`${flat ? "capitalize" : "rounded-md border px-1.5 py-px"} ${STATUS_TONE[item.status]}`}>{item.status}</span>
             {item.priority !== null && <span className="text-white/45">P{item.priority}</span>}
             {isLinkItem(item) && (
               <span className="rounded-md border border-violet-300/30 px-1.5 py-px text-violet-200">
                 {item.task_short_id || item.initiative_task_id}
               </span>
             )}
-            <span className="text-white/30">r{item.revision}</span>
-            <span className="text-white/30">updated {formatTime(item.updated_at)}</span>
+            <span className={quiet}>r{item.revision}</span>
+            <span className={quiet}>updated {formatTime(item.updated_at)}</span>
             {removed && <span className="text-red-300/70">removed {formatTime(item.removed_at)}</span>}
           </div>
         </div>
         {mode === "view" && (
           <div className="flex shrink-0 gap-1">
             {!removed && (
-              <Button variant="icon" size="sm" title="Edit" aria-label="Edit item" onClick={startEdit}>
+              <Button variant="icon" size="sm" title="Edit" aria-label="Edit item" className={actionSize} onClick={startEdit}>
                 <Pencil className="h-3.5 w-3.5" />
               </Button>
             )}
             <Button
               variant="icon"
               size="sm"
+              className={actionSize}
               title={removed ? "Purge" : "Delete"}
               aria-label={removed ? "Purge item" : "Delete item"}
               onClick={() => { setError(null); setMode(removed ? "confirm-purge" : "confirm-delete"); }}

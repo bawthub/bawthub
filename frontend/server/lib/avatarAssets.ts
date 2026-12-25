@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { Readable } from "node:stream";
-import type { Context } from "hono";
+import type { Context, MiddlewareHandler } from "hono";
 
 /**
  * TASK-3094: the operator's avatar files (models, animations, model photos and
@@ -15,7 +15,30 @@ export function avatarAssetsDir(): string {
 
 export const avatarModelsDir = () => path.join(avatarAssetsDir(), "models");
 export const avatarPhotosDir = () => path.join(avatarAssetsDir(), "model-photos");
-export const avatarNamesFile = () => path.join(avatarAssetsDir(), "model-names.json");
+const avatarNamesFile = () => path.join(avatarAssetsDir(), "model-names.json");
+
+/** Avatar display names by model path. Only a missing file means "none yet"; an
+ * unreadable one throws, so a rename can't replace every other name. */
+export function readAvatarNames(): Record<string, string> {
+  let text: string;
+  try {
+    text = fs.readFileSync(avatarNamesFile(), "utf8");
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return {};
+    throw err;
+  }
+  const names = JSON.parse(text);
+  if (!names || typeof names !== "object" || Array.isArray(names)) throw new Error("model-names.json is not a list of names");
+  return names;
+}
+
+/** Written beside the file and renamed over it, so a crash never leaves half a file. */
+export function writeAvatarNames(names: Record<string, string>): void {
+  const file = avatarNamesFile();
+  const tmp = `${file}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(names, null, 2));
+  fs.renameSync(tmp, file);
+}
 
 /**
  * TASK-3409: the BawtHub starter avatars (models, their motion files and
@@ -175,6 +198,11 @@ function isInside(dir: string, file: string): boolean {
 function publicBoundary(file: string, root: string): string {
   const top = path.relative(root, file).split(path.sep)[0];
   return top === NAMES_URL.slice(1) ? root : path.join(root, top);
+}
+
+/** Runs a check on requests for avatar files only, however the path is spelled. */
+export function onAvatarFiles(check: MiddlewareHandler): MiddlewareHandler {
+  return (c, next) => resolveAvatarAssetPath(c.req.path) ? check(c, next) : next();
 }
 
 /**

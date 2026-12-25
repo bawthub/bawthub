@@ -2,108 +2,39 @@
 
 import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, Check, ChevronRight, Trash2, Wrench, X } from "lucide-react";
+import { ChevronRight, Trash2, Wrench } from "lucide-react";
 import clsx from "clsx";
 import type { ReactNode } from "react";
 
 import ImpactNotice from "../_components/ImpactNotice";
 import ConfirmDialog from "../_components/ConfirmDialog";
 import OrphanManifestSummary from "../../_components/OrphanManifestSummary";
-import { parseOrphanPreview, parseOrphanExecution, formatOrphanExecutionNotice, type OrphanCleanupResult } from "@/app/tools/api";
+import { BotPurgePreviewDialog } from "../../bots/_components/BotPurgePreviewDialog";
+import type { PurgeReceipt } from "../../bots/_lib/purgePreview";
+import { useOrphanCleanup, type OrphanCleanup } from "../../bots/_lib/useOrphanCleanup";
+import { requestJson } from "@/app/tools/api";
+import { notify } from "@/app/notifications";
+import { notifyRequestFailure } from "@/app/notifications/notifyRequestFailure";
 import { Button } from "@/lib/ui";
 import { BotSelect } from "@/app/chat/BotSelect";
 import { useBots, type BotRecord } from "@/lib/useBots";
 
-/* ── Notice ─────────────────────────────────────────────────────── */
-
-type NoticeTone = "success" | "error";
-
-function Notice({
-  tone,
-  message,
-  onDismiss,
-}: {
-  tone: NoticeTone;
-  message: string;
-  onDismiss?: () => void;
-}) {
-  const cls =
-    tone === "success"
-      ? "border-emerald-300/20 bg-emerald-400/10 text-emerald-200"
-      : "border-red-300/20 bg-red-400/10 text-red-200";
-  return (
-    <div className={`flex items-center gap-2 rounded-xl border px-3 py-1.5 text-caption ${cls}`}>
-      {tone === "success" ? (
-        <Check className="h-3 w-3 shrink-0" />
-      ) : (
-        <X className="h-3 w-3 shrink-0" />
-      )}
-      <span className="flex-1">{message}</span>
-      {onDismiss ? (
-        <button
-          type="button"
-          onClick={onDismiss}
-          className="ml-auto shrink-0 opacity-60 hover:opacity-100"
-          aria-label="Dismiss"
-        >
-          <X className="h-3 w-3" />
-        </button>
-      ) : null}
-    </div>
-  );
-}
-
-/* ── Fetcher ────────────────────────────────────────────────────── */
-
-async function postJson<T>(url: string, body?: unknown): Promise<T> {
-  const res = await fetch(url, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: body !== undefined ? JSON.stringify(body) : undefined,
-    cache: "no-store",
-  });
-  if (!res.ok) {
-    const text = await res.text().catch(() => "");
-    throw new Error(text || `${url} failed (${res.status})`);
-  }
-  return (await res.json()) as T;
-}
-
 /* ── Maintenance (TASK-3140: one folded section at the bottom) ──── */
 
 export default function MaintenanceSection() {
-  const queryClient = useQueryClient();
   const [open, setOpen] = useState(false);
-  const [notice, setNotice] = useState<{ tone: NoticeTone; message: string } | null>(null);
   const { bots, invalidateBots } = useBots();
+  const queryClient = useQueryClient();
+  const orphans = useOrphanCleanup();
 
-  /* Mutations */
   const reloadBotsMutation = useMutation({
-    mutationFn: () => postJson<{ ok?: boolean; reloaded?: number }>("/api/llm/admin/reload-bots"),
+    mutationFn: () => requestJson<{ ok?: boolean; reloaded?: number }>("/api/chat/proxy/v1/admin/reload-bots", { method: "POST" }),
     onSuccess: () => {
-      setNotice({ tone: "success", message: "Bots reloaded." });
+      notify.success("Bots reloaded.");
       void queryClient.invalidateQueries({ queryKey: ["settings-system"] });
       void invalidateBots();
     },
-    onError: (err) =>
-      setNotice({
-        tone: "error",
-        message: err instanceof Error ? err.message : "Reload failed.",
-      }),
-  });
-
-  const [orphanPreview, setOrphanPreview] = useState<OrphanCleanupResult | null>(null);
-  const cleanupMutation = useMutation({
-    mutationFn: ({ dryRun, digest }: { dryRun: boolean; digest?: string }) =>
-      postJson<unknown>(
-        `/api/llm/bots/cleanup-orphans?dry_run=${dryRun}` +
-          (digest ? `&manifest_digest=${encodeURIComponent(digest)}` : "")
-      ),
-  });
-
-  const purgeMutation = useMutation({
-    mutationFn: (slug: string) =>
-      postJson<Record<string, unknown>>(`/api/llm/bots/${encodeURIComponent(slug)}/purge-data`),
+    onError: (err) => notifyRequestFailure(err, "Reload failed."),
   });
 
   return (
@@ -119,7 +50,6 @@ export default function MaintenanceSection() {
       </button>
       {open ? (
         <div className="space-y-3 border-t border-white/[0.08] p-3 @[28rem]:p-4">
-          {notice ? <Notice tone={notice.tone} message={notice.message} onDismiss={() => setNotice(null)} /> : null}
           <ImpactNotice tone="warn">
             These actions are operational. Some are destructive — read carefully and use the
             confirmation prompt.
@@ -130,61 +60,14 @@ export default function MaintenanceSection() {
             working={reloadBotsMutation.isPending}
           />
 
-          <CleanupOrphansCard
-            previewing={cleanupMutation.isPending && cleanupMutation.variables?.dryRun === true}
-            cleaning={cleanupMutation.isPending && cleanupMutation.variables?.dryRun === false}
-            preview={orphanPreview}
-            error={cleanupMutation.isError ? cleanupMutation.error : null}
-            onPreview={async () => {
-              setOrphanPreview(null);
-              try {
-                const res = parseOrphanPreview(await cleanupMutation.mutateAsync({ dryRun: true }));
-                setOrphanPreview(res);
-                setNotice({ tone: "success", message: `Preview: ${res.manifest.counts.proposed} partitions proposed, ${res.manifest.counts.nonempty} nonempty.` });
-              } catch (err) {
-                setNotice({ tone: "error", message: err instanceof Error ? err.message : "Preview failed." });
-              }
-            }}
-            onCleanup={async () => {
-              if (!orphanPreview || orphanPreview.manifest.counts.proposed === 0) return;
-              try {
-                const current = parseOrphanPreview(await cleanupMutation.mutateAsync({ dryRun: true }));
-                if (current.manifest.sha256 !== orphanPreview.manifest.sha256) {
-                  throw new Error("Cleanup preview changed; inspect and confirm again.");
-                }
-                const res = parseOrphanExecution(await cleanupMutation.mutateAsync({
-                  dryRun: false, digest: current.manifest.sha256,
-                }));
-                setOrphanPreview(null);
-                setNotice(formatOrphanExecutionNotice(res));
-              } catch (err) {
-                setOrphanPreview(null);
-                setNotice({ tone: "error", message: `${err instanceof Error ? err.message : "Cleanup failed."} If execution was sent, inspect the server journal before retrying.` });
-              }
-            }}
-          />
+          <CleanupOrphansCard cleanup={orphans} />
 
           <PurgeBotCard
             bots={bots}
-            working={purgeMutation.isPending}
-            onPurge={async (slug) => {
-              try {
-                const res = await purgeMutation.mutateAsync(slug);
-                const counts = Object.entries(res)
-                  .filter(([, v]) => typeof v === "number")
-                  .map(([k, v]) => `${k}: ${v as number}`)
-                  .join(", ");
-                setNotice({
-                  tone: "success",
-                  message: `Purged ${slug}.${counts ? ` ${counts}` : ""}`,
-                });
-                void queryClient.invalidateQueries({ queryKey: ["settings-system"] });
-              } catch (err) {
-                setNotice({
-                  tone: "error",
-                  message: err instanceof Error ? err.message : "Purge failed.",
-                });
-              }
+            onPurged={(receipt) => {
+              const rows = Object.values(receipt.deleted_rows).reduce((sum, n) => sum + n, 0);
+              notify.success(`Purged ${rows.toLocaleString()} data rows for ${receipt.slug}. The bot was kept.`);
+              void queryClient.invalidateQueries({ queryKey: ["settings-system"] });
             }}
           />
         </div>
@@ -252,21 +135,8 @@ function ReloadBotsCard({
 
 /* ── Cleanup orphans ────────────────────────────────────────────── */
 
-function CleanupOrphansCard({
-  previewing,
-  cleaning,
-  preview,
-  error,
-  onPreview,
-  onCleanup,
-}: {
-  previewing: boolean;
-  cleaning: boolean;
-  preview: OrphanCleanupResult | null;
-  error: unknown;
-  onPreview: () => void;
-  onCleanup: () => void;
-}) {
+function CleanupOrphansCard({ cleanup }: { cleanup: OrphanCleanup }) {
+  const { preview, previewing, cleaning, scan, clean } = cleanup;
   const [confirmOpen, setConfirmOpen] = useState(false);
 
   return (
@@ -279,7 +149,7 @@ function CleanupOrphansCard({
           <Button
             variant="secondary"
             size="lg"
-            onClick={onPreview}
+            onClick={() => void scan()}
             disabled={previewing || cleaning}
             loading={previewing}
             className="w-full @[28rem]:w-auto"
@@ -301,12 +171,6 @@ function CleanupOrphansCard({
 
         {preview && <OrphanManifestSummary preview={preview} />}
 
-        {error ? (
-          <div className="mt-3 rounded-lg border border-red-400/30 bg-red-500/10 px-2.5 py-1.5 text-caption text-red-200">
-            <AlertTriangle className="mr-1 inline h-3 w-3" />
-            {error instanceof Error ? error.message : String(error)}
-          </div>
-        ) : null}
       </AdminCard>
 
       <ConfirmDialog
@@ -324,7 +188,7 @@ function CleanupOrphansCard({
         working={cleaning}
         onConfirm={() => {
           setConfirmOpen(false);
-          onCleanup();
+          void clean();
         }}
         onCancel={() => setConfirmOpen(false)}
       />
@@ -334,17 +198,9 @@ function CleanupOrphansCard({
 
 /* ── Purge bot data ─────────────────────────────────────────────── */
 
-function PurgeBotCard({
-  bots,
-  working,
-  onPurge,
-}: {
-  bots: BotRecord[];
-  working: boolean;
-  onPurge: (slug: string) => Promise<void> | void;
-}) {
+function PurgeBotCard({ bots, onPurged }: { bots: BotRecord[]; onPurged: (receipt: PurgeReceipt) => void }) {
   const [slug, setSlug] = useState<string>("");
-  const [confirmOpen, setConfirmOpen] = useState(false);
+  const [previewOpen, setPreviewOpen] = useState(false);
 
   return (
     <>
@@ -372,9 +228,8 @@ function PurgeBotCard({
           <Button
             variant="danger"
             size="lg"
-            disabled={!slug || working}
-            loading={working}
-            onClick={() => setConfirmOpen(true)}
+            disabled={!slug}
+            onClick={() => setPreviewOpen(true)}
             className="@[28rem]:shrink-0"
           >
             <Trash2 className="h-3.5 w-3.5" />
@@ -383,28 +238,9 @@ function PurgeBotCard({
         </div>
       </AdminCard>
 
-      <ConfirmDialog
-        open={confirmOpen}
-        title={`Purge data for "${slug}"`}
-        description={
-          <p>
-            This deletes all messages, memories, settings, jobs, and profile attributes for{" "}
-            <code className="rounded bg-white/10 px-1 py-0.5 font-mono text-caption text-white">
-              {slug}
-            </code>
-            . The bot definition itself is preserved. This cannot be undone.
-          </p>
-        }
-        confirmPhrase={slug}
-        confirmLabel="Purge data"
-        tone="danger"
-        working={working}
-        onConfirm={async () => {
-          setConfirmOpen(false);
-          await onPurge(slug);
-        }}
-        onCancel={() => setConfirmOpen(false)}
-      />
+      {previewOpen ? (
+        <BotPurgePreviewDialog slug={slug} scope="purge_data" onClose={() => setPreviewOpen(false)} onDone={onPurged} />
+      ) : null}
     </>
   );
 }

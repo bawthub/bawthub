@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdir, mkdtemp, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test, { after, before, mock } from "node:test";
@@ -231,4 +231,23 @@ test("after a restart the saved copy shows at once, marked as updating", async (
     assert.deepEqual(holding(frame, "owned.txt").bots, ["al"]);
     assert.equal((await read(next)).updating, false);
   } finally { next.stop(); }
+});
+
+test("someone who stopped opening the page is no longer kept ready, and still gets it when they return", async () => {
+  const file = path.join(root, "idle-snapshot.json");
+  const idle = new Service({ snapshotFile: file, reconcileMs: 3_600_000, idleUserMs: 0 });
+  const savedUsers = async () => {
+    await idle.save();
+    return (JSON.parse(await readFile(file, "utf8")) as { users: Array<{ id: string }> }).users.map((user) => user.id);
+  };
+  try {
+    const stop = await idle.subscribe(USER, () => {});
+    await idle.settled(USER);
+    assert.deepEqual(await savedUsers(), [USER], "kept while the page is open");
+    stop();
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    await idle.refresh();
+    assert.deepEqual(await savedUsers(), []);
+    assert.ok(holding(frameSender()(await idle.current(USER))!, "owned.txt"));
+  } finally { idle.stop(); }
 });

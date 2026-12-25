@@ -6,9 +6,19 @@
 # dangling dependency. depends_on maps MERGE across files, so app keeps its
 # base redis dependency and gains postgres here.
 
+# Container logs are capped at 3 files of 10 MB each (TASK-3985). Every file
+# that defines a service carries this block; tests/test_tenant_dns_isolation.py
+# checks each service has it.
+x-logging: &logging
+  driver: json-file
+  options: {max-size: "10m", max-file: "3"}
+
 services:
   postgres:
-    image: pgvector/pgvector:pg16
+    # Pinned like every other image: a moving tag could swap the database under
+    # existing data on an ordinary start, which going back can't undo.
+    image: pgvector/pgvector:pg16@sha256:e6d8e5e37ceb25639628e11ca011b90ff6f2b7beb9c2698b2575f3b0038a4c30
+    logging: *logging
     container_name: ${TENANT_NAME:-bawthub}-postgres
     dns_search: ["."]  # TASK-1561, see docker-compose.base.yml
     environment:

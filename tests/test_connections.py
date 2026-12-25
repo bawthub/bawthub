@@ -23,8 +23,8 @@ from bawthub.connections import (
     ConnectionSource,
     ConnectionUnavailable,
     ServiceTokenError,
-    boot_credentials,
     note_legacy_env,
+    read_credentials,
     read_service_token,
     refresh_credentials,
     reset_legacy_env_warnings,
@@ -296,13 +296,13 @@ def test_note_legacy_env_names_each_var_once_never_the_value(
     assert "XAI_API_KEY" in messages[0] and SECRET not in messages[0]
 
 
-def test_boot_and_refresh_credentials_fail_closed():
+def test_read_and_refresh_credentials_fail_closed():
     def broken():
         raise ConnectionUnavailable("provider/xai", "unreadable")
 
-    assert boot_credentials(broken) == (True, None)
-    assert boot_credentials(lambda: None) == (False, None)
-    assert boot_credentials(lambda: "k") == (True, "k")
+    assert read_credentials(broken) is None
+    assert read_credentials(lambda: None) is None
+    assert read_credentials(lambda: "k") == "k"
     assert asyncio.run(refresh_credentials(broken)) is None
     assert asyncio.run(refresh_credentials(lambda: "k")) == "k"
 
@@ -329,7 +329,7 @@ def test_grok_reads_the_xai_connection(monkeypatch: pytest.MonkeyPatch):
     provider = GrokTTSProvider.from_settings(
         client=_fixed(Connection(meta={}, secret={"api_key": "conn-key"}))
     )
-    assert provider is not None and provider.api_key == "conn-key"
+    assert provider.api_key == "conn-key"
 
 
 def test_grok_falls_back_to_env_only_when_not_configured(
@@ -338,10 +338,11 @@ def test_grok_falls_back_to_env_only_when_not_configured(
     from bawthub.tts.grok_provider import GrokTTSProvider
 
     monkeypatch.delenv("XAI_API_KEY", raising=False)
-    assert GrokTTSProvider.from_settings(client=_fixed(None)) is None
+    provider = GrokTTSProvider.from_settings(client=_fixed(None))
+    assert provider.api_key is None and not provider.describe_status().configured
     monkeypatch.setenv("XAI_API_KEY", "env-key")
     provider = GrokTTSProvider.from_settings(client=_fixed(None))
-    assert provider is not None and provider.api_key == "env-key"
+    assert provider.api_key == "env-key"
 
 
 def test_grok_registers_unavailable_and_recovers(monkeypatch: pytest.MonkeyPatch):
@@ -359,7 +360,7 @@ def test_grok_registers_unavailable_and_recovers(monkeypatch: pytest.MonkeyPatch
             return state["result"]
 
     provider = GrokTTSProvider.from_settings(client=Switchable())
-    assert provider is not None and provider.api_key is None  # no env fallback
+    assert provider.api_key is None  # no env fallback
 
     async def offline(
         *_a: object, **_k: object
@@ -386,7 +387,6 @@ def test_azure_reads_the_connection_and_requires_region_or_endpoint(
     provider = AzureTTSProvider.from_settings(
         client=_fixed(Connection(meta={"region": "eastus"}, secret={"key": "k"}))
     )
-    assert provider is not None
     assert (provider.speech_key, provider.speech_region, provider.speech_endpoint) == (
         "k",
         "eastus",
@@ -400,12 +400,13 @@ def test_azure_reads_the_connection_and_requires_region_or_endpoint(
     broken = AzureTTSProvider.from_settings(
         client=_fixed(Connection(meta={}, secret={"key": "k"}))
     )
-    assert broken is not None and broken.speech_key is None
+    assert broken.speech_key is None
 
     from_env = AzureTTSProvider.from_settings(client=_fixed(None))
-    assert from_env is not None and from_env.speech_key == "env-key"
+    assert from_env.speech_key == "env-key"
     monkeypatch.delenv("AZURE_SPEECH_KEY")
-    assert AzureTTSProvider.from_settings(client=_fixed(None)) is None
+    unset = AzureTTSProvider.from_settings(client=_fixed(None))
+    assert unset.speech_key is None and not unset.describe_status().configured
 
 
 def test_azure_credentials_repr_hides_the_key():

@@ -12,11 +12,11 @@ import { asBotSlug } from "@/lib/botSlug";
 import { BotAvatar } from "@/app/chat/BotAvatar";
 import { getPalette } from "@/lib/botColorUtils";
 import { useStreamingBotIds } from "@/app/chat/stream/useStreamingBotIds";
-import type { AgentProject, AgentTask } from "@/app/tasks/api";
+import type { ProjectTask, ProjectWithTasks } from "./projectsView";
 
-type BotTaskInfo = { active: number; total: number; streaming: boolean; activeTasks: AgentTask[] };
+type BotTaskInfo = { active: number; total: number; streaming: boolean; activeTasks: ProjectTask[] };
 
-export default function BotStatusStrip({ projects }: { projects: AgentProject[] }) {
+export default function BotStatusStrip({ projects }: { projects: ProjectWithTasks[] }) {
   const { bots } = useBots();
   const colorMap = useBotColors();
   const streamingBotIds = useStreamingBotIds();
@@ -26,7 +26,7 @@ export default function BotStatusStrip({ projects }: { projects: AgentProject[] 
     const botIds = new Set<string>();
     for (const p of projects) {
       if (p.agentBotId) botIds.add(p.agentBotId);
-      for (const t of p.tasks ?? []) {
+      for (const t of p.tasks) {
         if (t.agentBotId) botIds.add(t.agentBotId);
       }
     }
@@ -40,7 +40,7 @@ export default function BotStatusStrip({ projects }: { projects: AgentProject[] 
       map.set(bot.slug, { active: 0, total: 0, streaming: false, activeTasks: [] });
     }
     for (const p of projects) {
-      for (const t of p.tasks ?? []) {
+      for (const t of p.tasks) {
         const bid = t.agentBotId ?? p.agentBotId;
         if (!bid) continue;
         const entry = map.get(bid);

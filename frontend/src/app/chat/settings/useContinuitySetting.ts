@@ -1,8 +1,13 @@
 "use client";
 
-import { useCallback, useRef } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useCallback, useMemo, useRef } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { toolsApi } from "@/app/tools/api";
+import type { RuntimeSettingsResponse } from "@/app/tools/api-types";
+import {
+  ALL_SETTINGS_KEY, patchRuntimeSetting, runtimeSetting, runtimeSettingsKey, useRuntimeSettings,
+} from "@/app/tools/runtimeSettings";
+import { notifyRequestFailure } from "@/app/notifications/notifyRequestFailure";
 import { toggleHistoryShortcutScope } from "./continuityShortcut";
 
 /**
@@ -34,31 +39,25 @@ function composeScope(history: boolean, summaries: boolean): HistoryScope {
   return "none";
 }
 
-export function settingsKey(slug: string | null | undefined) {
-  return ["runtime-settings", "bot", slug] as const;
+/** The stored scope, or both halves on when settings loaded without one; undefined before they load. */
+function storedScope(settings: RuntimeSettingsResponse | undefined): HistoryScope | undefined {
+  if (!settings) return undefined;
+  const value = runtimeSetting(settings, HISTORY_SCOPE_KEY);
+  return typeof value === "string" ? (value as HistoryScope) : "inline+summaries";
 }
 
 export function useContinuitySetting(selectedBot: string | null | undefined) {
   const qc = useQueryClient();
 
-  const { data, isLoading } = useQuery({
-    queryKey: settingsKey(selectedBot),
-    enabled: !!selectedBot,
-    staleTime: 5 * 60_000,
-    queryFn: async () => {
-      const resp = await toolsApi.getRuntimeSettings("bot", selectedBot as string);
-      const map: Record<string, unknown> = {};
-      for (const s of resp.settings || []) map[s.key] = s.value;
-      return map;
-    },
-  });
+  const bot = useMemo(() => (selectedBot ? { type: "bot" as const, slug: selectedBot } : null), [selectedBot]);
+  const { data, isLoading } = useRuntimeSettings(bot, { staleTime: 5 * 60_000 });
 
   // When data hasn't loaded yet (undefined — cache GC'd or first render),
   // default to "none" so the toggles show OFF rather than the old default of
   // "inline+summaries" which showed both as ON. The wrong default caused
   // clicks to invert intent: user sees "on", clicks to toggle, sends !true =
   // false — the opposite of what they wanted.
-  const rawScope = typeof data?.[HISTORY_SCOPE_KEY] === "string" ? (data[HISTORY_SCOPE_KEY] as string) : (data ? "inline+summaries" : "none");
+  const rawScope = storedScope(data) ?? "none";
   const historyOn = rawScope.includes("inline");
   const summariesOn = rawScope.includes("summaries");
 
@@ -68,74 +67,64 @@ export function useContinuitySetting(selectedBot: string | null | undefined) {
 
   const writeScope = useCallback(
     (history: boolean, summaries: boolean) => {
-      if (!selectedBot) return;
-      const scope = composeScope(history, summaries);
-      const continuity = scope !== "none";
-      const qk = settingsKey(selectedBot);
-      // Optimistic: patch both keys in the cached settings map immediately.
-      qc.setQueryData<Record<string, unknown>>(qk, (prev) => ({
-        ...(prev || {}),
-        [HISTORY_SCOPE_KEY]: scope,
-        [CONTINUITY_KEY]: continuity,
-      }));
+      if (!bot) return;
+      const next = composeScope(history, summaries);
+      const continuity = next !== "none";
+      // Optimistic: both keys change in the shared cache at once.
+      patchRuntimeSetting(qc, bot, HISTORY_SCOPE_KEY, next);
+      patchRuntimeSetting(qc, bot, CONTINUITY_KEY, continuity);
       const writePromise: Promise<void> = (async () => {
         try {
-          await toolsApi.setRuntimeSetting("bot", HISTORY_SCOPE_KEY, scope, selectedBot);
-          await toolsApi.setRuntimeSetting("bot", CONTINUITY_KEY, continuity, selectedBot);
+          await toolsApi.setRuntimeSetting("bot", HISTORY_SCOPE_KEY, next, bot.slug);
+          await toolsApi.setRuntimeSetting("bot", CONTINUITY_KEY, continuity, bot.slug);
         } catch (error) {
-          console.error("Failed to save session-memory scope:", error);
+          notifyRequestFailure(error, "Couldn't save which messages carry over.");
+          // Show what the server really holds.
+          void qc.invalidateQueries({ queryKey: runtimeSettingsKey(bot) });
+          void qc.invalidateQueries({ queryKey: ALL_SETTINGS_KEY });
+          // A /new waiting on this must not start with the old setting.
+          throw error;
         }
       })();
       pendingWriteRef.current = writePromise;
-      void writePromise.finally(() => {
-        qc.invalidateQueries({ queryKey: qk });
-        if (pendingWriteRef.current === writePromise) {
-          pendingWriteRef.current = null;
-        }
-      });
+      const settled = () => {
+        if (pendingWriteRef.current === writePromise) pendingWriteRef.current = null;
+      };
+      writePromise.then(settled, settled);
     },
-    [qc, selectedBot],
+    [qc, bot],
   );
 
-  // Read the CURRENT values from the query cache at call time rather than
+  // Read the CURRENT scope from the query cache at call time rather than
   // capturing stale closure values. Fixes Bug 3: a stale `summariesOn` in
   // the `setHistory` closure could clobber the other toggle's live value.
-  const setHistory = useCallback(
-    (value: boolean) => {
-      const cached = qc.getQueryData<Record<string, unknown>>(settingsKey(selectedBot));
-      // TASK-851: no loaded settings means no known other bit to preserve.
-      if (!cached) return;
-      const currentScope = typeof cached?.[HISTORY_SCOPE_KEY] === "string" ? (cached[HISTORY_SCOPE_KEY] as string) : rawScope;
-      const currentSummaries = currentScope.includes("summaries");
-      writeScope(value, currentSummaries);
-    },
-    [qc, selectedBot, writeScope, rawScope],
+  // TASK-851: undefined while no settings are loaded, when there is no known
+  // other bit to preserve, so every control below does nothing.
+  const currentScope = useCallback(
+    () => (bot ? storedScope(qc.getQueryData<RuntimeSettingsResponse>(runtimeSettingsKey(bot))) : undefined),
+    [qc, bot],
   );
 
-  const setSummaries = useCallback(
-    (value: boolean) => {
-      const cached = qc.getQueryData<Record<string, unknown>>(settingsKey(selectedBot));
-      // TASK-851: no loaded settings means no known other bit to preserve.
-      if (!cached) return;
-      const currentScope = typeof cached?.[HISTORY_SCOPE_KEY] === "string" ? (cached[HISTORY_SCOPE_KEY] as string) : rawScope;
-      const currentHistory = currentScope.includes("inline");
-      writeScope(currentHistory, value);
-    },
-    [qc, selectedBot, writeScope, rawScope],
-  );
+  const setHistory = useCallback((value: boolean) => {
+    const current = currentScope();
+    if (current) writeScope(value, current.includes("summaries"));
+  }, [currentScope, writeScope]);
+
+  const setSummaries = useCallback((value: boolean) => {
+    const current = currentScope();
+    if (current) writeScope(current.includes("inline"), value);
+  }, [currentScope, writeScope]);
 
   const toggleHistoryShortcut = useCallback(() => {
-    const cached = qc.getQueryData<Record<string, unknown>>(settingsKey(selectedBot));
-    // TASK-851: no loaded settings means no known other bit to preserve.
-    if (!cached) return;
-    const currentScope = typeof cached?.[HISTORY_SCOPE_KEY] === "string" ? (cached[HISTORY_SCOPE_KEY] as HistoryScope) : (rawScope as HistoryScope);
-    const next = toggleHistoryShortcutScope(currentScope);
+    const current = currentScope();
+    if (!current) return;
+    const next = toggleHistoryShortcutScope(current);
     writeScope(next.includes("inline"), next.includes("summaries"));
-  }, [qc, selectedBot, rawScope, writeScope]);
+  }, [currentScope, writeScope]);
 
   /**
    * Wait for any in-flight scope write to complete. Call before sending /new
-   * so the backend sees the updated settings.
+   * so the backend sees the updated settings. Rejects when that write failed.
    */
   const flushWrite = useCallback(() => pendingWriteRef.current ?? Promise.resolve(), []);
 

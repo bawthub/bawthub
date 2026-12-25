@@ -1,10 +1,12 @@
 "use client";
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Loader2, Timer } from "lucide-react";
 import React from "react";
 
-import { toolsApi, type RuntimeSettingsResponse } from "@/app/tools/api";
+import {
+  GLOBAL_SETTINGS, clearRuntimeSetting, fetchRuntimeSettings, saveRuntimeSetting, useRuntimeSettings, type SettingsScope,
+} from "@/app/tools/runtimeSettings";
 import {
   PROMPT_CACHE_TTL_KEY,
   TTL_INHERIT,
@@ -37,44 +39,24 @@ export function defaultTtlLabel(global: StoredSettingRow): string {
   return resolved.value ? `Default (${resolved.value})` : "Default";
 }
 
-const rowsOf = (data: RuntimeSettingsResponse | undefined) => data?.settings;
-
 /** Per-bot Claude prompt cache TTL (runtime setting prompt_cache_ttl), shown
  * only for claude-code bots. Uses the same settings API as the Bots page. */
 function PromptCacheTtlControl({ botSlug }: { botSlug: string }): React.ReactElement | null {
   const { bot } = useBotBySlug(botSlug);
   const queryClient = useQueryClient();
   const isClaudeCode = (bot?.agent_backend ?? "").toLowerCase() === "claude-code";
-  // Own keys: useContinuitySetting and the settings pages cache a different
-  // shape under ["runtime-settings", ...], so sharing those keys reads garbage.
-  const botKey = ["runtime-settings-rows", "bot", botSlug] as const;
-  const globalKey = ["runtime-settings-rows", "global"] as const;
-  const botQuery = useQuery({
-    queryKey: botKey,
-    queryFn: () => toolsApi.getRuntimeSettings("bot", botSlug),
-    enabled: isClaudeCode,
-    staleTime: 60_000,
-  });
-  const globalQuery = useQuery({
-    queryKey: globalKey,
-    queryFn: () => toolsApi.getRuntimeSettings("global"),
-    enabled: isClaudeCode,
-    staleTime: 60_000,
-  });
+  const scope: SettingsScope = { type: "bot", slug: botSlug };
+  const botQuery = useRuntimeSettings(scope, { enabled: isClaudeCode, staleTime: 60_000 });
+  const globalQuery = useRuntimeSettings(GLOBAL_SETTINGS, { enabled: isClaudeCode, staleTime: 60_000 });
   const saveMutation = useMutation({
     mutationFn: async (choice: string) => {
       // Refetch before deciding, so a stale cache never rewrites a newer row.
-      const fresh = await queryClient.fetchQuery({
-        queryKey: botKey,
-        queryFn: () => toolsApi.getRuntimeSettings("bot", botSlug),
-        staleTime: 0,
-      });
-      const plan = planCacheTtlSave(storedRow(rowsOf(fresh), PROMPT_CACHE_TTL_KEY), choice);
-      if (plan.action === "delete") await toolsApi.deleteRuntimeSetting("bot", PROMPT_CACHE_TTL_KEY, botSlug);
-      if (plan.action === "set") await toolsApi.setRuntimeSetting("bot", PROMPT_CACHE_TTL_KEY, plan.value, botSlug);
+      const fresh = await fetchRuntimeSettings(queryClient, scope);
+      const plan = planCacheTtlSave(storedRow(fresh.settings, PROMPT_CACHE_TTL_KEY), choice);
+      if (plan.action === "delete") await clearRuntimeSetting(queryClient, scope, PROMPT_CACHE_TTL_KEY);
+      if (plan.action === "set") await saveRuntimeSetting(queryClient, scope, PROMPT_CACHE_TTL_KEY, plan.value);
       return plan;
     },
-    onSettled: () => queryClient.invalidateQueries({ queryKey: botKey }),
     onSuccess: (plan) => {
       if (plan.action !== "none") window.dispatchEvent(new CustomEvent("app:bots-updated"));
     },
@@ -82,8 +64,8 @@ function PromptCacheTtlControl({ botSlug }: { botSlug: string }): React.ReactEle
 
   if (!isClaudeCode) return null;
 
-  const botRow = storedRow(rowsOf(botQuery.data), PROMPT_CACHE_TTL_KEY);
-  const globalRow = storedRow(rowsOf(globalQuery.data), PROMPT_CACHE_TTL_KEY);
+  const botRow = storedRow(botQuery.data?.settings, PROMPT_CACHE_TTL_KEY);
+  const globalRow = storedRow(globalQuery.data?.settings, PROMPT_CACHE_TTL_KEY);
   const current = saveMutation.isPending && saveMutation.variables ? saveMutation.variables : ttlSelectValue(botRow);
   const options = [
     { value: TTL_INHERIT, label: defaultTtlLabel(globalRow) },

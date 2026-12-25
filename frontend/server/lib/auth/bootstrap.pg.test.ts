@@ -136,6 +136,26 @@ test("a reboot while pending rotates the code; the old code is refused", { skip 
   assert.equal(entityId, "ada-owner");
 });
 
+test("a claim before boot reached the database says setup isn't ready, and boot retries until it does", { skip }, async () => {
+  const h = harness();
+  const notReady = (e: Bootstrap.SetupError) => e.status === 503 && e.code === "setup_not_ready";
+  await assert.rejects(B.claimOwner(h.deps, { ...CLAIM, code: "ANY-CODE" }), notReady);
+  let failures = 2;
+  const table = h.deps.db.authBootstrap;
+  const down = { ...h.deps, db: { ...h.deps.db, authBootstrap: {
+    createMany: table.createMany.bind(table),
+    findUnique: async (args: never) => {
+      if (failures > 0) { failures -= 1; throw new Error("connection refused"); }
+      return table.findUnique(args);
+    },
+  } } as unknown as typeof h.deps.db };
+  const waits: number[] = [];
+  const { printed } = await B.prepareOwnerSetup(down, async (ms) => { waits.push(ms); });
+  assert.deepEqual(waits, [2_000, 4_000]);
+  assert.equal(h.logs.filter((l) => l.includes("can't reach the database")).length, 1);
+  assert.equal((await B.claimOwner(h.deps, { ...CLAIM, code: printed! })).entityId, "ada-owner");
+});
+
 test("concurrent claims with the code make exactly one owner, profile and AuthUser", { skip }, async () => {
   const h = harness();
   const code = (await B.bootOwnerSetup(h.deps)).printed!;

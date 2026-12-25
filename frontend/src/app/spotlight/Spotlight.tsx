@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { createPortal } from "react-dom";
-import { ArrowRight, Search, X } from "lucide-react";
+import { ArrowRight, Search } from "lucide-react";
 import { useRouter } from "@/lib/routing";
 import { usePreferences } from "@/lib/preferences";
 import { useNavigationQuery } from "@/lib/navigation/client";
@@ -19,24 +19,27 @@ import { useAppStore } from "@/app/useAppStore";
 import { useBots } from "@/lib/useBots";
 import { asBotSlug } from "@/lib/botSlug";
 import { useNavigateToBot } from "@/app/useNavigateToBot";
-import { useSpotlight } from "./SpotlightContext";
+import { isMac, useSpotlight } from "./SpotlightContext";
 import { useProviderResults } from "./useSearchResults";
 import { resolveSources, resultKey, SOURCES_PREF, SOURCE_IDS, PREVIOUS_SOURCES_PREF } from "./searchState";
 import { DEFAULT_MATCH_MODE, DEFAULT_SORT_BY, DEFAULT_TIME_RANGE, SPOTLIGHT_PREF_KEYS, spotlightDefaultsMigration } from "./searchDefaults";
 import { TIME_RANGES } from "./facets";
-import SearchControls, { CONTROL } from "./SearchControls";
+import SearchControls from "./SearchControls";
+import SearchField, { CONTROL, SEARCH_BACKDROP, SEARCH_PANEL, trapTab } from "./SearchField";
 import SearchResults from "./SearchResults";
 import { useRowExpansion } from "./useRowExpansion";
 import { pushOverlayEscape } from "@/lib/ui/overlayStack";
 import { arrowExpansion, arrowRowKey } from "./messageExpansion";
 import type { SearchResult } from "./SearchProvider";
-
-const isMac = () => /Mac|iPhone|iPad/i.test(navigator.platform);
+import { ACCOUNT_PREF_KEYS } from "@/lib/prefKeys";
 
 /** Command-search shell. Source lifecycles, navigation indexing and result
  * presentation live in independent modules so new formats don't grow this modal. */
-export default function Spotlight() {
-  const { isOpen, open, close: closeSpotlight, toggle } = useSpotlight();
+export default function Spotlight({ startQuery = "" }: {
+  /** Text typed while search was still loading. */
+  startQuery?: string;
+}) {
+  const { isOpen, open, close: closeSpotlight } = useSpotlight();
   const router = useRouter();
   const userId = useAppStore((state) => state.selectedUser);
   const { bots } = useBots();
@@ -53,7 +56,8 @@ export default function Spotlight() {
   }
   const prefs = usePreferences();
   const navigation = useNavigationQuery();
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useState(startQuery);
+  const continueTyping = useRef(isOpen && startQuery !== "");
   const [deferred, setDeferred] = useState(() => ({ query: "", now: Date.now() }));
   const debounced = deferred.query;
   const [scope, setScope] = useState("all");
@@ -70,7 +74,7 @@ export default function Spotlight() {
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const locations = useMemo(() => createLocationsProvider(navigation.data), [navigation.data]);
-  const rawStatus = prefs.get<string>("spotlight-session-status", "all");
+  const rawStatus = prefs.get<string>(ACCOUNT_PREF_KEYS.spotlightSessionStatus, "all");
   const sessionStatus: SessionStatusFilter = rawStatus === "active" || rawStatus === "archived" ? rawStatus : "all";
   const sessions = useMemo(() => createSessionsProvider(userId, sessionStatus), [userId, sessionStatus]);
   const botSlugKey = bots.map((bot) => bot.slug).join("\n");
@@ -137,25 +141,17 @@ export default function Spotlight() {
   ].filter(Boolean).join(" · ");
 
   useEffect(() => {
-    const listener = (event: globalThis.KeyboardEvent) => {
-      if ((isMac() ? event.metaKey : event.ctrlKey) && event.key.toLowerCase() === "k") {
-        event.preventDefault();
-        openRequest.current?.abort();
-        setActionError(undefined);
-        setDetails(undefined);
-        toggle();
-      }
-    };
-    window.addEventListener("keydown", listener);
-    return () => window.removeEventListener("keydown", listener);
-  }, [toggle]);
-
-  useEffect(() => {
     if (!isOpen) return;
     const previous = document.activeElement as HTMLElement | null;
     const overflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
+    // Focus now, so no key reaches the page behind; select once it has painted.
+    inputRef.current?.focus();
+    const typing = continueTyping.current;
+    continueTyping.current = false;
+    if (typing) inputRef.current?.setSelectionRange(startQuery.length, startQuery.length);
     const frame = requestAnimationFrame(() => {
+      if (typing) return;
       const input = inputRef.current;
       input?.focus();
       input?.select();
@@ -165,7 +161,7 @@ export default function Spotlight() {
       document.body.style.overflow = overflow;
       if (previous?.isConnected) previous.focus();
     };
-  }, [isOpen]);
+  }, [isOpen]); // eslint-disable-line react-hooks/exhaustive-deps -- startQuery only matters on the first open
 
   useEffect(() => {
     if (!isOpen || !selected) return;
@@ -173,9 +169,14 @@ export default function Spotlight() {
     row?.scrollIntoView({ block: "nearest" });
   }, [isOpen, selected?.key]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  useEffect(() => {
-    if (!isOpen) { setFiltersOpen(false); setHelp("closed"); }
-  }, [isOpen]);
+  // The shortcut (SpotlightHost) opens and closes search without going through close().
+  const [wasOpen, setWasOpen] = useState(isOpen);
+  if (wasOpen !== isOpen) {
+    setWasOpen(isOpen);
+    setActionError(undefined);
+    if (isOpen) setDetails(undefined);
+    else { setFiltersOpen(false); setHelp("closed"); }
+  }
 
   useEffect(() => {
     if (!isOpen || !filtersOpen) return;
@@ -230,13 +231,7 @@ export default function Spotlight() {
       else close();
       return;
     }
-    if (event.key === "Tab") {
-      const controls = Array.from(panelRef.current?.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), select:not(:disabled), [tabindex="0"]') ?? []).filter((element) => element.getClientRects().length);
-      const first = controls[0]; const last = controls.at(-1);
-      if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
-      else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
-      return;
-    }
+    if (event.key === "Tab") { trapTab(event, panelRef.current); return; }
     // Don't steal Enter/arrow keys from filter controls, retry, copy or load more.
     const target = event.target as HTMLElement;
     if (target !== inputRef.current && !target.dataset.resultKey) return;
@@ -276,7 +271,7 @@ export default function Spotlight() {
   function resetFilters() {
     setQuery((value) => setMessageFilter(setMessageFilter(value, "from", null), "in", null));
     prefs.set(SOURCES_PREF, SOURCE_IDS);
-    prefs.set("spotlight-session-status", "all");
+    prefs.set(ACCOUNT_PREF_KEYS.spotlightSessionStatus, "all");
     prefs.set(SPOTLIGHT_PREF_KEYS.matchMode, DEFAULT_MATCH_MODE);
     prefs.set(SPOTLIGHT_PREF_KEYS.sortBy, DEFAULT_SORT_BY);
     prefs.set(SPOTLIGHT_PREF_KEYS.timeRange, DEFAULT_TIME_RANGE);
@@ -287,24 +282,17 @@ export default function Spotlight() {
     onClose={(reason) => { setDetails(undefined); if (reason !== "navigate") open(); }} />;
   if (!isOpen || typeof document === "undefined") return null;
   return createPortal(<div role="dialog" aria-modal="true" aria-labelledby="spotlight-title"
-    className="fixed inset-0 z-[2000] flex items-start justify-center bg-slate-950/75 px-2 pt-[max(0.5rem,env(safe-area-inset-top))] pb-2 sm:px-6 sm:pt-[8dvh]"
+    className={SEARCH_BACKDROP}
     onKeyDown={onKeyDown} onMouseDown={(event) => { if (event.target === event.currentTarget) close(); }}>
-    <div ref={panelRef} className={`floating-glass-surface relative flex max-h-[calc(100dvh-1rem)] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border sm:max-h-[82dvh] ${filtersOpen ? "min-h-[min(80dvh,30rem)] lg:max-w-5xl" : help !== "closed" ? "min-h-[min(calc(100dvh-1rem),46rem)] sm:min-h-[min(82dvh,46rem)]" : ""}`}>
-      <div className="shrink-0 px-3 pt-1 sm:px-4 sm:pt-2">
-        <h1 id="spotlight-title" className="sr-only">Spotlight</h1>
-        <div className="flex items-center gap-2 pb-1">
-          <Search className="h-5 w-5 shrink-0 text-sky-200/80" aria-hidden />
-          <input ref={inputRef} type="search" value={query} onChange={(event) => { setQuery(event.target.value); setActionError(undefined); setFiltersOpen(false); }} aria-label="Search BawtHub" aria-describedby="spotlight-help"
-            placeholder="Where do you want to go?" className="min-h-11 min-w-0 flex-1 rounded-none border-0 border-b border-transparent bg-transparent text-reading text-white/90 caret-[var(--text-primary)] placeholder:text-white/50 focus:border-[var(--focus-border)] focus:outline-none focus:shadow-[0_1px_0_var(--focus-ring)]"
-            spellCheck={false} autoComplete="off" autoCorrect="off" />
-          <SearchHelp state={help} onState={changeHelp} onInsert={insertFilter} shortcut={isMac() ? "⌘K" : "Ctrl+K"}
-            exampleBot={bots.find(isSearchableBot)?.slug} />
-          <button type="button" onClick={close} aria-label="Close search" className={`${CONTROL} !px-3`}><X className="h-5 w-5" /></button>
-        </div>
-      </div>
+    <div ref={panelRef} className={`${SEARCH_PANEL} ${filtersOpen ? "min-h-[min(80dvh,30rem)] lg:max-w-5xl" : help !== "closed" ? "min-h-[min(calc(100dvh-1rem),46rem)] sm:min-h-[min(82dvh,46rem)]" : ""}`}>
+      <SearchField inputRef={inputRef} value={query} onChange={(value) => { setQuery(value); setActionError(undefined); setFiltersOpen(false); }}
+        onClose={close} describedBy="spotlight-help">
+        <SearchHelp state={help} onState={changeHelp} onInsert={insertFilter} shortcut={isMac() ? "⌘K" : "Ctrl+K"}
+          exampleBot={bots.find(isSearchableBot)?.slug} />
+      </SearchField>
       <SearchControls providers={providers} sections={sections} scope={scope} onScope={changeScope} sources={sources} onSources={(value) => prefs.set(SOURCES_PREF, value)}
         expanded={filtersOpen} onExpanded={() => setFiltersOpen((value) => !value)} matchMode={matchMode} sortBy={sortBy} timeRange={timeRange}
-        onMatchMode={(value) => prefs.set(SPOTLIGHT_PREF_KEYS.matchMode, value)} onSort={(value) => prefs.set(SPOTLIGHT_PREF_KEYS.sortBy, value)} onTimeRange={(value) => prefs.set(SPOTLIGHT_PREF_KEYS.timeRange, value)} onReset={resetFilters} filtered={filtered} sessionStatus={sessionStatus} onSessionStatus={(value) => prefs.set("spotlight-session-status", value)}
+        onMatchMode={(value) => prefs.set(SPOTLIGHT_PREF_KEYS.matchMode, value)} onSort={(value) => prefs.set(SPOTLIGHT_PREF_KEYS.sortBy, value)} onTimeRange={(value) => prefs.set(SPOTLIGHT_PREF_KEYS.timeRange, value)} onReset={resetFilters} filtered={filtered} sessionStatus={sessionStatus} onSessionStatus={(value) => prefs.set(ACCOUNT_PREF_KEYS.spotlightSessionStatus, value)}
         messageFilters={<MessageFilterControls bots={bots} parsed={parsedMessages} query={query} userId={userId} onQuery={(value) => { setQuery(value); setActionError(undefined); }} />} />
       {!filtersOpen && filterSummary && <p className="shrink-0 truncate px-3 pb-1 text-caption text-white/65" title={filterSummary}>{filterSummary}</p>}
       <div ref={listRef} className={`min-h-0 flex-1 overflow-y-auto overscroll-contain p-2 [overflow-anchor:none] sm:p-3 ${filtersOpen ? "lg:mr-[23rem]" : ""}`}>
@@ -326,5 +314,3 @@ export default function Spotlight() {
     </div>
   </div>, document.body);
 }
-
-export { useSpotlight } from "./SpotlightContext";

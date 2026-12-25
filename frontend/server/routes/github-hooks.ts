@@ -24,9 +24,9 @@ import { resolveLlmUrl } from "../lib/llmUrl";
 import { wakeTriggerId } from "../lib/monitorWakes";
 import { submitTaskDispatchDelivery, type TaskDispatchDeliveryRequest, type TaskDispatchSubmission } from "../lib/taskDispatchDelivery";
 import { failureKey, failureMessage, githubHookSecret, githubSignatureValid, parseJobFailure } from "../lib/githubHook";
+import { BOT_SLUG_RE } from "../../src/lib/botSlug";
 
 const USER_ID = /^[A-Za-z0-9_.@:-]{1,128}$/;
-const BOT_ID = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 /** GitHub caps webhook payloads at 25 MB; job events are a few KB. */
 const MAX_BODY = 1024 * 1024;
 
@@ -46,7 +46,7 @@ export function githubHookRoutes(deps: Deps = {}) {
       const env = deps.env ?? process.env;
       const userId = env.BAWTHUB_GITHUB_HOOK_USER?.trim() ?? "";
       const botId = env.BAWTHUB_GITHUB_HOOK_BOT?.trim() ?? "";
-      if (!secret || !USER_ID.test(userId) || !BOT_ID.test(botId)) {
+      if (!secret || !USER_ID.test(userId) || !BOT_SLUG_RE.test(botId)) {
         return c.json({ error: "github hook not configured" }, 503);
       }
       const raw = Buffer.from(await c.req.arrayBuffer());

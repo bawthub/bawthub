@@ -12,6 +12,8 @@ import { queueActiveTurnMessage } from "./stream/queueActiveTurnMessage";
 import { notifyOrdinaryQueueReceipt } from "./stream/notifyOrdinaryQueueReceipt";
 import { resetInterBotDeliveryTracking } from "./unifiedInterBotDeliveryHandler";
 
+/** The words a wide screen shows; a phone shows a shorter form beside them. */
+const label = (button: Element) => (button.querySelector(".hidden") ?? button).textContent;
 const window = new Window({ url: "http://localhost/" });
 Object.defineProperties(globalThis, {
   window: { configurable: true, value: window },
@@ -103,7 +105,7 @@ test("idle send paints its optimistic message immediately, but its admission lab
     assertWaiting(ui.host);
     await act(async () => t.mock.timers.tick(1));
     assert.match(ui.host.querySelector('[role="status"]')?.textContent ?? "", /Held|freeze/);
-    assert.deepEqual(Array.from(ui.host.querySelectorAll("button"), button => button.textContent), ["Send now · runs during hold", "Cancel delivery"]);
+    assert.deepEqual(Array.from(ui.host.querySelectorAll("button"), label), ["Cancel delivery", "Send now · runs during hold"]);
     assert.equal(requests.length, 1, "no model send, action or live API is needed by the fixture");
   } finally { await ui.cleanup(); }
 });
@@ -119,7 +121,7 @@ test("ordinary reason/state updates retain the deadline and existing eligibility
     assertWaiting(ui.host);
     await act(async () => t.mock.timers.tick(1));
     // TASK-3718: behind the bot's own running turn, Send now joins that turn.
-    assert.deepEqual(Array.from(ui.host.querySelectorAll("button"), button => button.textContent), ["Send now", "Cancel delivery"]);
+    assert.deepEqual(Array.from(ui.host.querySelectorAll("button"), label), ["Cancel delivery", "Send now"]);
     await ui.update({ ...queued, state: "cancelling" });
     assert.match(ui.host.textContent ?? "", /Cancelling/);
     assert.equal(ui.host.querySelector("button")?.disabled, true);

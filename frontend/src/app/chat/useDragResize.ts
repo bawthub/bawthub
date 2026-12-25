@@ -2,6 +2,8 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { trackResizePointer } from "./resizePointer";
+import { readDevicePreference, writeDevicePreference } from "@/app/devicePreference";
+import type { DevicePrefKey } from "@/lib/prefKeys";
 
 const CLAMP_MIN = 30; // % — never let either pane collapse past this
 const CLAMP_MAX = 70;
@@ -12,20 +14,14 @@ const CLAMP_MAX = 70;
  * and touch (touch fires pointer events too); the moving value is coalesced to
  * one `requestAnimationFrame` per frame so a fast drag doesn't thrash React.
  *
- * The ratio is clamped to [30, 70]% and persisted to `localStorage[storageKey]`
+ * The ratio is clamped to [30, 70]% and saved in this browser
  * on pointer-up (not per move — one write per gesture).
  */
-export function useDragResize(storageKey: string, defaultPct = 55) {
+export function useDragResize(storageKey: DevicePrefKey, defaultPct = 55) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [leftPct, setLeftPct] = useState<number>(() => {
-    try {
-      const raw = localStorage.getItem(storageKey);
-      const n = raw ? parseFloat(raw) : NaN;
-      if (!Number.isNaN(n)) return Math.min(CLAMP_MAX, Math.max(CLAMP_MIN, n));
-    } catch {
-      /* ignore */
-    }
-    return defaultPct;
+    const n = parseFloat(readDevicePreference(storageKey) ?? "");
+    return Number.isNaN(n) ? defaultPct : Math.min(CLAMP_MAX, Math.max(CLAMP_MIN, n));
   });
   const [isDragging, setIsDragging] = useState(false);
   const stopPointerRef = useRef<(() => void) | null>(null);
@@ -50,11 +46,7 @@ export function useDragResize(storageKey: string, defaultPct = 55) {
           setIsDragging(false);
           // Preserve the workspace ratio's existing persistence contract.
           setLeftPct((cur) => {
-            try {
-              localStorage.setItem(storageKey, String(Math.round(cur * 100) / 100));
-            } catch {
-              /* ignore */
-            }
+            writeDevicePreference(storageKey, String(Math.round(cur * 100) / 100));
             return cur;
           });
         },
@@ -75,11 +67,7 @@ export function useDragResize(storageKey: string, defaultPct = 55) {
       event.preventDefault();
       const clamped = Math.min(CLAMP_MAX, Math.max(CLAMP_MIN, next));
       setLeftPct(clamped);
-      try {
-        localStorage.setItem(storageKey, String(clamped));
-      } catch {
-        /* ignore */
-      }
+      writeDevicePreference(storageKey, String(clamped));
     },
     [leftPct, storageKey],
   );

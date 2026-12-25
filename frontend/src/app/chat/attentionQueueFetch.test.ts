@@ -54,3 +54,10 @@ test("questions fetch once normally and fall back per bot at the global cap", as
     globalThis.fetch = original;
   }
 });
+
+test("a question held live inside its turn is still open after a reload", async (t) => {
+  t.mock.method(globalThis, "fetch", async () => json({ data: ["awaiting", "awaiting_live", "answered"].map((status) => (
+    { tool_use_id: status, bot_id: "alpha", user_id: "operator", status })) }));
+  const rows = await fetchPendingQuestions(["alpha"], "operator");
+  assert.deepEqual(rows.map((row) => row.status), ["awaiting", "awaiting_live"]);
+});

@@ -50,7 +50,7 @@ console.warn = (...a: unknown[]) => { if (!String(a[0]).includes("Multiple insta
 
 const THREE = await import("three");
 const { GLTFLoader } = await import("three/examples/jsm/loaders/GLTFLoader.js");
-const { VRMLoaderPlugin } = await import("@pixiv/three-vrm");
+const { configureModelReader } = await import("../src/app/avatar/loaderSetup.ts");
 const { buildClips, isVrm0 } = await import("../src/app/avatar/creature/motionData.ts");
 const { decodeIdles } = await import("../src/app/avatar/creature/privateIdles.ts");
 type VRM = import("@pixiv/three-vrm").VRM;
@@ -817,7 +817,7 @@ function fixPack(opt: ReturnType<typeof parseArgs>, vrm: VRM, body: BodyModel, r
 async function loadVrm(file: string): Promise<{ vrm: VRM; json: unknown }> {
   const buf = fs.readFileSync(file);
   const loader = new GLTFLoader();
-  loader.register((p) => new VRMLoaderPlugin(p));
+  configureModelReader(loader);
   const quiet = console.warn;
   console.warn = () => {};
   try {

@@ -72,3 +72,7 @@ test("a failed remote bot-disable is reported as incomplete", () => {
   assert.equal(failed.complete, false);
   assert.match(failed.text, /still enabled in Nextcloud.*unreachable.*occ talk:bot:remove 12 room123/);
 });
+test("the app server's own refusal shows its sentence", async (t) => {
+  t.mock.method(globalThis, "fetch", async () => Response.json({ error: "Only an admin can do this", code: "admin_required", detail: "Only an admin can do this" }, { status: 403 }));
+  await assert.rejects(nextcloudApi.bots(), (e: unknown) => e instanceof TalkError && e.code === "admin_required" && e.message === "Only an admin can do this");
+});

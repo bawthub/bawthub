@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { createSpeechTurn } from "../../callWindows/speechTurn";
 import { OutputArbiter, type ArbiterDeps } from "./outputArbiter";
 import { STUCK_WAIT_MS, queueView } from "./playbackQueueModel";
 
@@ -10,9 +11,11 @@ function rig() {
   const deps: ArbiterDeps = {
     acquire: () => Promise.resolve(token++),
     release: () => {},
+    turn: createSpeechTurn().gate,
     sendStop: (socket, turnId) => stops.push(`${socket}:${turnId}`),
     decode: (_socket, tag) => queueMicrotask(() => arbiter.decoded(tag)),
     flushOutput: () => {},
+    suspendOutput: () => {},
     play: () => {},
     sinkIdle: () => true,
     now: () => clock,

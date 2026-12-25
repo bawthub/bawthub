@@ -8,7 +8,7 @@ from typing import Any
 
 import pytest
 
-from bawthub.tts import chat_tts_driver as driver
+from bawthub.tts import chat_turn, speaker_choice
 from bawthub.tts.call_turns import (
     mark_call_turn,
     note_chat_moved_on,
@@ -16,7 +16,6 @@ from bawthub.tts.call_turns import (
 )
 from bawthub.voice_sessions import voice_sessions
 from tests.test_chat_tts_recovery import (
-    Context,
     Session,
     context,
     handle_event,
@@ -29,7 +28,7 @@ _ids = itertools.count()
 
 @pytest.fixture(autouse=True)
 def no_opening_hold(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(driver, "OPENING_HOLD_CHARS", 0)
+    monkeypatch.setattr(chat_turn, "OPENING_HOLD_CHARS", 0)
 
 
 class Chat:
@@ -40,11 +39,11 @@ class Chat:
         self.user, self.msg, self.turn = f"caller-{n}", f"msg-{n}", f"turn-{n}"
         self.began = time.time()
         self.sessions = [Session() for _ in range(pages)]
-        self.pages: list[Context] = [context([s]) for s in self.sessions]
+        self.pages: list[Any] = [context([s]) for s in self.sessions]
         self.removers = []
         for page in self.pages:
-            listener = driver._Listener(page["websocket"], "page", attached=True)  # pyright: ignore[reportPrivateUsage]
-            self.removers.append(driver._add_listener(self.user, BOT, listener))  # pyright: ignore[reportPrivateUsage]
+            listener = speaker_choice.Listener(page.websocket, "page", attached=True)
+            self.removers.append(speaker_choice.add_listener(self.user, BOT, listener))
         self.call: str | None = None
         self.in_call: list[tuple[str, str]] = []
 
@@ -53,7 +52,10 @@ class Chat:
         assert task is not None
         self.call = voice_sessions.connect(task)
         voice_sessions.set_speaker(
-            self.call, lambda text, _at, turn: self.in_call.append((text, turn))
+            self.call,
+            lambda text, _at, turn, before="": self.in_call.append(
+                (text, f"before {before}" if before else turn)
+            ),
         )
         voice_sessions.admit(self.call, BOT, self.user)
 
@@ -71,7 +73,7 @@ class Chat:
     async def send(self, *events: dict[str, Any]) -> None:
         for event in events:
             for page in self.pages:
-                await handle_event(event, **page, bot_id=BOT, user_id=self.user)
+                await handle_event(event, page, bot_id=BOT, user_id=self.user)
 
     def start(self, **extra: Any) -> dict[str, Any]:
         return {
@@ -154,6 +156,20 @@ async def test_reply_already_playing_stays_stopped(chat: Chat) -> None:
 
 
 @pytest.mark.asyncio
+async def test_the_rest_of_a_working_reply_is_read_in_chat_after_hanging_up(
+    chat: Chat,
+) -> None:
+    chat.dial()
+    await chat.send(chat.start(), chat.text("Checking. ", 0))
+    await asyncio.sleep(0.01)
+    release_from_call(chat.msg, time.time(), time.time())
+    await chat.hang_up()
+    await asyncio.sleep(0.01)
+    await chat.send(chat.text("All good.", 10), chat.complete("Checking. All good."))
+    assert chat.spoken == ["All good."]
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("started_before_hangup", [False, True])
 async def test_calling_again_before_the_reply_moves_it_to_that_call(
     chat: Chat, started_before_hangup: bool
@@ -175,18 +191,123 @@ async def test_calling_again_before_the_reply_moves_it_to_that_call(
 
 
 @pytest.mark.asyncio
-async def test_calling_again_and_asking_more_leaves_the_old_reply_unspoken(
+@pytest.mark.parametrize("finished_before_call", [False, True])
+async def test_calling_again_and_asking_more(
+    chat: Chat, finished_before_call: bool
+) -> None:
+    # TASK-4091: a reply finishing during the call is still heard in it. One
+    # finished before the call opened, with the chat moved on, stays text.
+    chat.dial()
+    await chat.send(chat.start())
+    if finished_before_call:
+        await chat.send(chat.complete("Old news."))
+        await asyncio.sleep(0.01)
+    assert chat.call is not None
+    release_from_call(chat.msg, time.time())
+    voice_sessions.disconnect(chat.call)
+    note_chat_moved_on(chat.user, BOT, time.time() + 1)
+    chat.dial()
+    await chat.changed()
+    if not finished_before_call:
+        await chat.send(chat.complete("Late news."))
+    assert chat.in_call == ([] if finished_before_call else [("Late news.", chat.turn)])
+    await chat.hang_up()
+    assert chat.spoken == []
+
+
+def steer(chat: Chat, message: str) -> dict[str, Any]:
+    return {
+        "_type": "steer_lifecycle",
+        "turn_id": chat.turn,
+        "state": "started",
+        "message_id": message,
+    }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("talked_over_at", [0, 1, 2, 3])
+async def test_answer_talked_over_before_a_word_comes_back_to_the_call_once(
+    chat: Chat, talked_over_at: int
+) -> None:
+    # TASK-4091: the caller spoke again while the agent was still working, and
+    # their newer question was answered first.
+    events = [
+        chat.start(),
+        chat.text("It is done.", 0),
+        chat.complete("It is done."),
+    ]
+    chat.dial()
+    await chat.send(*events[:talked_over_at])
+    assert chat.in_call == []
+    release_from_call(chat.msg, time.time())
+    note_chat_moved_on(chat.user, BOT, time.time() + 1)
+    await chat.changed()
+    await chat.send(*events[talked_over_at:])
+    await chat.changed()
+    assert chat.in_call == [("It is done.", chat.turn)]
+
+
+@pytest.mark.asyncio
+async def test_only_the_unheard_rest_of_a_working_reply_comes_back(chat: Chat) -> None:
+    chat.dial()
+    await chat.send(chat.start(), chat.text("Checking. ", 0))
+    await asyncio.sleep(0.01)
+    release_from_call(chat.msg, time.time(), time.time())
+    await chat.changed()
+    await asyncio.sleep(0.01)
+    await chat.send(chat.text("All good.", 10), chat.complete("Checking. All good."))
+    assert chat.in_call == [("All good.", chat.turn)]
+
+
+@pytest.mark.asyncio
+async def test_unheard_text_leads_into_the_answer_of_the_words_that_joined(
+    chat: Chat,
+) -> None:
+    # The caller's next words join the turn still working on the first ones.
+    chat.dial()
+    await chat.send(chat.start())
+    release_from_call(chat.msg, time.time())
+    mark_call_turn("second")
+    await chat.send(
+        chat.text("Yes, it shipped. ", 0),
+        steer(chat, "second"),
+        chat.text("And the other too.", 17),
+        chat.complete("Yes, it shipped. And the other too."),
+    )
+    # The call streams what follows itself.
+    assert chat.in_call == [("Yes, it shipped. ", "before second")]
+    # Talked over again: only the rest is still owed.
+    release_from_call("second", time.time())
+    await chat.changed()
+    assert chat.in_call[1:] == [("And the other too.", chat.turn)]
+
+
+@pytest.mark.asyncio
+async def test_words_talked_over_before_they_joined_are_still_answered(
     chat: Chat,
 ) -> None:
     chat.dial()
-    await chat.send(chat.start())
-    await chat.hang_up(chat.msg)
+    await chat.send(chat.start(), chat.text("Heard part. ", 0))
+    release_from_call("second", time.time())  # the first answer was cut mid-word
+    await chat.send(
+        steer(chat, "second"),
+        chat.text("The answer.", 12),
+        chat.complete("Heard part. The answer."),
+    )
+    assert chat.in_call == [("The answer.", chat.turn)]
+
+
+@pytest.mark.asyncio
+async def test_news_the_callers_words_joined_leads_into_the_answer(
+    chat: Chat,
+) -> None:
     chat.dial()
-    note_chat_moved_on(chat.user, BOT, time.time() + 1)
-    await chat.send(chat.complete("Old news."))
-    assert chat.in_call == []
-    await chat.hang_up()
-    assert chat.spoken == []
+    await chat.send(
+        chat.start(trigger_message_id="from-a-bot"),
+        chat.text("Loopy is done. ", 0),
+        steer(chat, chat.msg),
+    )
+    assert chat.in_call == [("Loopy is done. ", f"before {chat.msg}")]
 
 
 @pytest.mark.asyncio

@@ -35,32 +35,6 @@ export function taskImageEditPatch(edit: TaskImageEdit): TaskImageEditPatch {
   return patch;
 }
 
-const sameValue = (a: unknown, b: unknown) =>
-  a === b || (Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((v, i) => v === b[i]));
-
-/**
- * The optimistic overrides still needed after the server task changed, or
- * null to keep them as they are.
- *
- * - Every override equal to the server's value (arrays by content): all drop.
- * - A saved image edit (`imageSavedAt` = the task object current when its
- *   PATCH returned): any newer task from the server already includes it, plus
- *   whatever others added since, so the image override drops even when the
- *   lists differ. Otherwise a later concurrent add would stay hidden.
- */
-export function settleOptimistic<T extends object>(task: T, optimistic: Partial<T>, imageSavedAt: T | null): Partial<T> | null {
-  const keys = Object.keys(optimistic) as Array<keyof T>;
-  if (keys.length === 0) return null;
-  if (keys.every((k) => sameValue(task[k], optimistic[k]))) return {};
-  if (("imageUrls" in optimistic || "imageLabels" in optimistic) && imageSavedAt !== null && task !== imageSavedAt) {
-    const rest = { ...optimistic } as Partial<T> & { imageUrls?: unknown; imageLabels?: unknown };
-    delete rest.imageUrls;
-    delete rest.imageLabels;
-    return rest;
-  }
-  return null;
-}
-
 /** The list this tab expects after the edit, for optimistic display. Mirrors the server's rule. */
 export function applyTaskImageEdit(current: readonly string[], edit: TaskImageEdit): string[] {
   const remove = new Set(edit.remove ?? []);

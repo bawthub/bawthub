@@ -148,8 +148,14 @@ async def test_pocket_audition_rejects_malformed_audio(
 
 
 class FakeTemplate:
-    def __init__(self, available: bool):
+    def __init__(self, available: bool, problem: str | None = None):
         self.available = available
+        self.problem = problem
+        self.checked: list[str] = []
+
+    async def voice_problem(self, engine_voice: str) -> str | None:
+        self.checked.append(engine_voice)
+        return self.problem
 
     async def probe_availability(self) -> bool:
         return self.available
@@ -183,34 +189,23 @@ def engine(monkeypatch: pytest.MonkeyPatch, templates: dict[str, FakeTemplate]):
 async def test_audition_renders_the_named_engine_voice(
     api: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
 ):
-    calls = engine(monkeypatch, {"moshi": FakeTemplate(True)})
-    checked: list[str] = []
-
-    async def has_embedding(voice_id: str, engine_voice: str):
-        checked.append(engine_voice)
-
-    monkeypatch.setattr(voice_add_route, "require_moshi_embedding", has_embedding)
+    moshi = FakeTemplate(True)
+    calls = engine(monkeypatch, {"moshi": moshi})
     response = await api.post(
         "/v1/tts/audition",
         json={"provider": "moshi", "voice": "vctk/p233_023.wav", "text": "Hi."},
     )
     assert response.status_code == 200, response.text
     assert calls == [("vctk/p233_023.wav", "Hi.")]
-    assert checked == ["vctk/p233_023.wav"]
+    assert moshi.checked == ["vctk/p233_023.wav"]
 
 
 @pytest.mark.anyio
 async def test_audition_never_substitutes_a_voice(
     api: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
 ):
-    calls = engine(
-        monkeypatch, {"moshi": FakeTemplate(True), "azure": FakeTemplate(False)}
-    )
-
-    async def missing(voice_id: str, engine_voice: str):
-        raise VoiceUnavailableError(voice_id, "no embedding for this recording")
-
-    monkeypatch.setattr(voice_add_route, "require_moshi_embedding", missing)
+    moshi = FakeTemplate(True, "no embedding for this recording")
+    calls = engine(monkeypatch, {"moshi": moshi, "azure": FakeTemplate(False)})
     no_embedding = await api.post(
         "/v1/tts/audition", json={"provider": "moshi", "voice": "x.wav", "text": "Hi."}
     )

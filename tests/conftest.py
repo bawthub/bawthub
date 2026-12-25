@@ -83,13 +83,12 @@ def no_transcript_cleanup(monkeypatch: pytest.MonkeyPatch) -> None:
 
     Tests of the cleanup itself set their own fake over this one.
     """
-    from bawthub import handler as handler_module
     from bawthub.transcript_cleanup import Cleanup
 
     async def as_heard(text: str, *_args: object, **_kwargs: object) -> Cleanup:
         return Cleanup(text)
 
-    monkeypatch.setattr(handler_module, "clean_transcript", as_heard)
+    monkeypatch.setattr("bawthub.utterance_review.clean_transcript", as_heard)
 
 
 @pytest.fixture(autouse=True)
@@ -100,7 +99,7 @@ def bots_exist(monkeypatch: pytest.MonkeyPatch) -> None:
     """
     from bawthub import main_websocket
 
-    async def known(_bot_id: str) -> bool:
-        return True
+    async def known(_bot_id: str) -> dict[str, str]:
+        return {}
 
-    monkeypatch.setattr(main_websocket, "bot_exists", known)
+    monkeypatch.setattr(main_websocket, "call_bot_profile", known)

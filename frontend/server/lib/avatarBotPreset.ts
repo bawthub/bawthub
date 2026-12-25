@@ -8,10 +8,9 @@
  * settings (locks live on the device) and saves the result.
  */
 import type { AvatarSettingsPreset, Prisma } from "@prisma/client";
+import { AVATAR_MODEL_PREF_KEY } from "@/lib/avatarModelLive";
 import { prisma } from "./prisma";
 import { publishAvatarPresetChanged } from "./taskWrites/publish";
-
-export const AVATAR_MODEL_PREF_KEY = "avatar-model-path";
 
 export class AvatarPresetError extends Error {
   constructor(message: string, readonly status: 400 | 404) { super(message); }

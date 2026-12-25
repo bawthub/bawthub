@@ -68,8 +68,8 @@ export const ProjectsProvider: SearchProvider = {
     const q = query.trim().toLowerCase();
     if (!q) return { results: [], totalCount: 0 };
 
-    // `detail: true` is what attaches `_count.tasks`. One fetch, abortable.
-    const projects = await agentsApi.listProjects({ detail: true, signal: opts.signal });
+    // The plain list carries `_count.tasks`. One fetch, abortable.
+    const projects = await agentsApi.listProjects({ signal: opts.signal });
     if (!Array.isArray(projects)) {
       throw new Error("Projects search returned an invalid payload");
     }

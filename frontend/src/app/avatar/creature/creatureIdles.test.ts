@@ -263,3 +263,31 @@ test("a human avatar's pack still fades out and back in to the same frame", (t) 
   assert.ok(r.idles.clock!.t > left.t);
   r.motion.dispose();
 });
+
+test("a hand the clip carries across the body passes in front of it, without a snap (TASK-4052)", () => {
+  const r = limbRig();
+  const front = 0.12, width = 0.2;
+  const m = r.motion as unknown as { hipWidth: number; packCross: { left: number; right: number }; clearRestingHands(sil: unknown, dt: number): void };
+  m.hipWidth = width;
+  // Beside the body there is room; only its front matters here.
+  const sil = { at: () => -1, front: () => front };
+  const frame = (cross: number) => {
+    for (const [s, z] of [["left", -1.5], ["right", 1.5]] as const) r.get(`${s}UpperArm`)!.quaternion.setFromAxisAngle(new THREE.Vector3(0, 0, 1), z);
+    m.packCross.left = cross;
+    m.clearRestingHands(sil, 1 / 60);
+    return { left: r.world("leftHand").z, right: r.world("rightHand").z };
+  };
+  const beside = frame(0);
+  assert.ok(Math.abs(beside.left) < 1e-6, "a hand beside the body stays there");
+  let last = beside.left, fastest = 0;
+  for (const cross of [1, 0]) for (let i = 0; i < 60; i++) {
+    const now = frame(cross);
+    fastest = Math.max(fastest, Math.abs(now.left - last));
+    last = now.left;
+    assert.ok(Math.abs(now.right) < 1e-6, "the other hand is left alone");
+    if (cross && i > 20) assert.ok(now.left > front, `the hand is at ${now.left}, behind the body's front`);
+  }
+  assert.ok(Math.abs(last) < 0.002, `the hand settled at ${last}`);
+  assert.ok(fastest < 0.05, `the hand moved ${fastest} m in one frame`);
+  r.motion.dispose();
+});

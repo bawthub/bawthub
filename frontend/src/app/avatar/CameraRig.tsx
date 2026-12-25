@@ -4,13 +4,12 @@ import { useFrame, useThree } from "@react-three/fiber";
 import { OrbitControls } from "@react-three/drei";
 // @ts-expect-error — three-stdlib types not published separately
 import type { OrbitControls as OrbitControlsImpl } from "three-stdlib";
-import { readView, rememberView } from "./rememberedView";
 import type { Preset } from "./types";
 
-export default function CameraRig({ preset, snap, onMove, onPlaced, rememberKey }: {
+export default function CameraRig({ preset, snap, onMove, onPlaced, onUserView }: {
   preset: Preset;
-  /** Save the user's zoom/pan/orbit here and start from it after a reload. */
-  rememberKey?: string;
+  /** The user zoomed, panned or turned to this view. */
+  onUserView?: (pos: Preset["pos"], tgt: Preset["tgt"]) => void;
   /** When this value changes (or on first mount), snap to the preset instantly instead of lerping. */
   snap?: number;
   onMove?: (pos: THREE.Vector3, tgt: THREE.Vector3) => void;
@@ -24,31 +23,33 @@ export default function CameraRig({ preset, snap, onMove, onPlaced, rememberKey 
   const animating = useRef(false);
   const firstMount = useRef(true);
   const prevSnap = useRef(snap);
+  /** Views reported to onUserView and not yet handed back as the preset. */
+  const reported = useRef(new WeakSet<Preset["pos"]>());
+  /** Where a press or wheel step began; null if it stopped a glide halfway. */
+  const from = useRef<THREE.Vector3[] | null>(null);
 
   useEffect(() => {
-    // A remembered view wins over a preset the page sets by itself (the model's
-    // settings load one just after mount, which used to throw the view away).
-    // A preset the user picks is remembered first, so it wins too.
-    const goal = readView(rememberKey) ?? preset;
-    goalPos.current.set(...goal.pos);
-    goalTgt.current.set(...goal.tgt);
+    // Our own report coming back: the camera is there, or already further on
+    // in a quick run of wheel steps, so don't pull it back.
+    if (reported.current.delete(preset.pos)) return;
+    goalPos.current.set(...preset.pos);
+    goalTgt.current.set(...preset.tgt);
 
     const shouldSnap = firstMount.current || (snap !== undefined && snap !== prevSnap.current);
     prevSnap.current = snap;
 
     if (shouldSnap) {
-      const start = goal;
       firstMount.current = false;
-      camera.position.set(...start.pos);
+      camera.position.set(...preset.pos);
       if (ctrlRef.current) {
-        ctrlRef.current.target.set(...start.tgt);
+        ctrlRef.current.target.set(...preset.tgt);
         ctrlRef.current.update();
       }
       animating.current = false;
     } else {
       animating.current = true;
     }
-  }, [preset, snap, camera, rememberKey]);
+  }, [preset, snap, camera]);
 
   // After the effect above, so the camera is already at its starting view.
   useEffect(() => {
@@ -77,10 +78,18 @@ export default function CameraRig({ preset, snap, onMove, onPlaced, rememberKey 
       minDistance={0.5}
       maxDistance={8}
       maxPolarAngle={Math.PI * 0.82}
-      onStart={() => { animating.current = false; }}
+      onStart={() => {
+        from.current = animating.current || !ctrlRef.current ? null : [camera.position.clone(), ctrlRef.current.target.clone()];
+        animating.current = false;
+      }}
       onEnd={() => {
         const c = ctrlRef.current;
-        if (c) rememberView(rememberKey, { pos: camera.position.toArray(), tgt: c.target.toArray() });
+        if (!c || !onUserView) return;
+        // A click that moved nothing leaves the picked framing alone.
+        if (from.current?.[0].equals(camera.position) && from.current[1].equals(c.target)) return;
+        const pos = camera.position.toArray();
+        reported.current.add(pos);
+        onUserView(pos, c.target.toArray());
       }}
       onChange={() => { if (ctrlRef.current) onMove?.(camera.position, ctrlRef.current.target); }}
       mouseButtons={{

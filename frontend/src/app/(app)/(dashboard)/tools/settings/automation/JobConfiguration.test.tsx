@@ -175,7 +175,7 @@ test("partial PATCH uses stable edit baseline and encoded ID, preserves unknown 
     await ui.poll({ ...job, interval_minutes: 30, parameters: { threshold: 900 } });
     await ui.submit(); await settle();
     assert.equal(writes.length, 1);
-    assert.equal(writes[0].url, "/api/llm/jobs/fixture%2Fjob%20one");
+    assert.equal(writes[0].url, "/api/chat/proxy/v1/jobs/fixture%2Fjob%20one");
     assert.equal(writes[0].options?.method, "PATCH");
     assert.deepEqual(JSON.parse(String(writes[0].options?.body)), { parameters: { threshold: 250 } });
     assert.deepEqual(ui.invalidations, [["settings-automation", "jobs"]]);

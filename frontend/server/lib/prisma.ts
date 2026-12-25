@@ -25,7 +25,13 @@ const shouldCreateClient =
   globalForPrisma.__hono_prisma_url !== resolvedDbUrl;
 
 if (shouldCreateClient) {
-  const adapter = new PrismaPg({ connectionString: nodePgConnectionString(resolvedDbUrl) || undefined });
+  const adapter = new PrismaPg({
+    connectionString: nodePgConnectionString(resolvedDbUrl) || undefined,
+    // Without these, a few stuck queries hold the whole pool and every request waits forever.
+    // Work that needs longer raises its own limit with SET LOCAL statement_timeout.
+    connectionTimeoutMillis: 10_000,
+    statement_timeout: 60_000,
+  });
   globalForPrisma.__hono_prisma = new PrismaClient({
     adapter,
     log:

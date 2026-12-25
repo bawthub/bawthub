@@ -13,15 +13,19 @@ import { useCallback, useState, type MouseEvent } from "react";
 import { agentsApi, type AgentTask } from "@/app/tasks/api";
 import { getClientOrigin } from "@/lib/agentOrigin";
 import { copyToClipboard, copyToClipboardDeferred } from "@/lib/clipboard";
+import { notifyRequestFailure } from "@/app/notifications/notifyRequestFailure";
 import { buildAgentPrompt, renderTaskCopyPolicy } from "./taskAgentPrompt";
 
 /**
  * Snapshot the task at copy time (the row/modal copy may be stale) plus its
  * project briefing, then render the MCP-first agent prompt. Each fetch falls
- * back independently so a copy never fails outright.
+ * back independently, so a copy only fails when the full task was never loaded.
  */
-async function buildAgentPromptForCopy(task: AgentTask): Promise<string> {
-  const fresh = await agentsApi.getTask(task.id).catch(() => task);
+async function buildAgentPromptForCopy({ id, loaded }: { id: string; loaded?: AgentTask }): Promise<string> {
+  const fresh = await agentsApi.getTask(id).catch((err) => {
+    if (loaded) return loaded;
+    throw err;
+  });
   const projectContext = fresh.project
     ? await agentsApi.getProjectContext(fresh.project.id).catch(() => null)
     : null;
@@ -29,29 +33,33 @@ async function buildAgentPromptForCopy(task: AgentTask): Promise<string> {
   return buildAgentPrompt(fresh, { projectContext, policy, copiedAt: new Date() });
 }
 
-export function useTaskCopyActions(task: AgentTask) {
+/** `loaded` is the full task when the caller has it: a list row holds only excerpts. */
+export function useTaskCopyActions({ id, shortId }: Pick<AgentTask, "id" | "shortId">, loaded?: AgentTask) {
   const [copied, setCopied] = useState(false);
   const [linkCopied, setLinkCopied] = useState(false);
 
   const handleCopyLink = useCallback(async (e?: MouseEvent) => {
     e?.stopPropagation();
     const origin = getClientOrigin();
-    const url = `${origin}/tasks/tasks/${encodeURIComponent(task.shortId)}`;
+    const url = `${origin}/tasks/tasks/${encodeURIComponent(shortId)}`;
     if (await copyToClipboard(url)) {
       setLinkCopied(true);
       setTimeout(() => setLinkCopied(false), 2000);
     }
-  }, [task.shortId]);
+  }, [shortId]);
 
   const handleCopy = useCallback(async (e?: MouseEvent) => {
     e?.stopPropagation();
     // Start the write inside the click gesture; the prompt resolves after the
     // fresh-task fetch. Only flash "copied" when the write actually succeeded.
-    if (await copyToClipboardDeferred(buildAgentPromptForCopy(task))) {
+    try {
+      if (!(await copyToClipboardDeferred(buildAgentPromptForCopy({ id, loaded })))) return;
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
+    } catch (err) {
+      notifyRequestFailure(err, "Couldn't load the task to copy", { source: "Tasks" });
     }
-  }, [task]);
+  }, [id, loaded]);
 
   return { copied, linkCopied, handleCopy, handleCopyLink };
 }

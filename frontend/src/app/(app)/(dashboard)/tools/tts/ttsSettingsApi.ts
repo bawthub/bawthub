@@ -37,7 +37,6 @@ export type GrokSettings = {
 export type PocketSettings = {
   enabled: boolean;
   service_url: string;
-  first_segment_chars: number;
   segment_chars: number;
   flush_after_ms: number;
   /** Folder of local reference WAVs inside the voice backend (TASK-2133). */

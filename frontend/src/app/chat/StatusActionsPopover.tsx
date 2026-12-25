@@ -50,9 +50,10 @@ import { WorkingMemoryDialog, useWorkingMemoryApplies } from "./WorkingMemoryDia
 import { useSpeakToggle } from "./voice/useSpeakToggle";
 import { useRouter } from "@/lib/routing";
 import type { SendMessageOptions } from "./stream/useSendMessage";
-import { useChatStream } from "./stream/ChatStreamContext";
+import { useChatStreamActions } from "./stream/chatStreamActions";
 import { useChatStore } from "./useChatStore";
 import { buildBusyDiagnostics } from "./turns/busyDiagnostics";
+import { useStartingOrdinaryTurns } from "./turns/startingQueuedTurns";
 import { ToolCardDisplayControls, ToolCardQuickSegment } from "./ToolCardDisplayControls";
 import { useToolCardShortcut } from "./toolCardShortcut";
 import BubbleSizeControl from "./BubbleSizeControl";
@@ -126,9 +127,10 @@ export interface StatusActionsPopoverProps {
 
   // Imperative callbacks back into ChatUI
   handleSend: (overrideText?: string | null, options?: SendMessageOptions) => void | Promise<void>;
-  loadRecentHistory: (showLoading?: boolean) => Promise<void>;
-  openSystemPromptEditor: () => void;
-  openPersonaSwitcher: () => void;
+  /** The next three are left out by pages without the chat; their menu items are then hidden. */
+  loadRecentHistory?: (showLoading?: boolean) => Promise<void>;
+  openSystemPromptEditor?: () => void;
+  openPersonaSwitcher?: () => void;
   hasActivePersona: boolean;
   /** Opens the conversation switcher modal (ThreadSwitcher, TASK-255). */
   openThreadSwitcher: () => void;
@@ -214,7 +216,7 @@ function StatusActionsPopover(props: StatusActionsPopoverProps): React.ReactElem
   const closeWorkingMemory = useCallback(() => setWorkingMemoryOpen(false), []);
   const workingMemoryApplies = useWorkingMemoryApplies(isAgentBot);
 
-  const { streams } = useChatStream();
+  const { getStreamsForBot } = useChatStreamActions();
   const [busyCopied, setBusyCopied] = useState(false);
   const copyBusyState = () => {
     const chat = useChatStore.getState();
@@ -223,7 +225,8 @@ function StatusActionsPopover(props: StatusActionsPopoverProps): React.ReactElem
       sending: isLoading,
       activeTurnsByBot: chat.activeTurnsByBot,
       turnCompletions: chat.turnCompletions,
-      streams,
+      streams: getStreamsForBot(selectedBot),
+      starting: useStartingOrdinaryTurns.getState().messages,
     });
     void navigator.clipboard?.writeText(JSON.stringify(snapshot, null, 2))
       .then(() => setBusyCopied(true), () => {});
@@ -412,15 +415,15 @@ function StatusActionsPopover(props: StatusActionsPopoverProps): React.ReactElem
             <ChatModelSelect botSlug={selectedBot} />
             <ReasoningEffortControl botSlug={selectedBot} />
             <PromptCacheTtlControl botSlug={selectedBot} />
-            <MenuActionRow icon={FilePenLine} iconClassName="text-violet-400" label="System message" popup
+            {openSystemPromptEditor && <MenuActionRow icon={FilePenLine} iconClassName="text-violet-400" label="System message" popup
               title={isAgentBot
                 ? "Quick edit the system message. Reset the agent session after saving if you need the new prompt to apply immediately."
                 : "Quick edit the system message"}
-              onClick={() => { close(); openSystemPromptEditor(); }} />
-            <MenuActionRow icon={Users} iconClassName="text-cyan-300" label="Persona" popup
+              onClick={() => { close(); openSystemPromptEditor(); }} />}
+            {openPersonaSwitcher && <MenuActionRow icon={Users} iconClassName="text-cyan-300" label="Persona" popup
               value={hasActivePersona ? "Active" : "None"}
               title="Switch, edit, or create personas (system-prompt overrides)"
-              onClick={() => { close(); openPersonaSwitcher(); }} />
+              onClick={() => { close(); openPersonaSwitcher(); }} />}
             <MenuGroupHeading>Context</MenuGroupHeading>
             {/* History and Summaries are independent (TASK-518). */}
             <MenuSwitchRow icon={HistoryIcon} label="Carry recent messages" checked={historyOn}
@@ -450,14 +453,7 @@ function StatusActionsPopover(props: StatusActionsPopoverProps): React.ReactElem
 
         const debugGroup = <>
           <MenuGroupHeading>Debug</MenuGroupHeading>
-          <MenuSwitchRow icon={DebugIcon} label="Debug logging" checked={chatDebugOn}
-            onChange={(next) => {
-              setChatDebugOn(next);
-              try {
-                if (next) localStorage.setItem("debug:chat", "1");
-                else localStorage.removeItem("debug:chat");
-              } catch { /* Storage may be unavailable in private browsing. */ }
-            }} />
+          <MenuSwitchRow icon={DebugIcon} label="Debug logging" checked={chatDebugOn} onChange={setChatDebugOn} />
           <MenuSwitchRow icon={AgentPrefixIcon} label="Agent prefix" checked={isAgentBot && injectUserPrefix}
             disabled={!isAgentBot} onChange={setInjectUserPrefix}
             hint={isAgentBot ? "Adds the agent prefix to every message you send" : "Only for agent bots"}
@@ -501,7 +497,7 @@ function StatusActionsPopover(props: StatusActionsPopoverProps): React.ReactElem
         // TASK-3131/3149: Refresh and Settings share the bar under the quick
         // tiles; the expanded menu has no bar (Call lives in the message box).
         const refreshBar = <ComposerMenuCallBar botId={selectedBot} showCall={false}
-          refreshing={isLoadingHistory} onRefresh={() => void loadRecentHistory(true)} onClose={close}
+          refreshing={isLoadingHistory} onRefresh={loadRecentHistory && (() => void loadRecentHistory(true))} onClose={close}
           onSettings={() => openFullMenu("main")} />;
         const header = <ComposerMenuStatusHeader status={sseStatus} statusSlot={statusSlot} quick={<ToolCardQuickSegment />} />;
         const layout = (wide: boolean) => (

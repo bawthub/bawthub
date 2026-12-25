@@ -2,6 +2,8 @@ export interface ScheduledMessageOrigin {
   schedule_id: string;
   occurrence_id: string;
   scheduled_for: string;
+  /** A reminder the user asked for: its prompt is hidden and its reply is theirs. */
+  for_user?: true;
 }
 
 /** Only normalize the backend's dedicated envelope, never prompt text or meta. */
@@ -17,5 +19,6 @@ export function normalizeSchedulerOrigin(raw: unknown): ScheduledMessageOrigin |
     schedule_id: value.schedule_id,
     occurrence_id: value.occurrence_id,
     scheduled_for: value.scheduled_for,
+    ...(value.for_user === true ? { for_user: true as const } : {}),
   };
 }

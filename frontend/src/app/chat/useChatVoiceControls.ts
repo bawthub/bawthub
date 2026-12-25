@@ -32,8 +32,9 @@ import { useSystemHealth } from "@/lib/useSystemHealth";
 import type { SystemHealthPayload } from "@/lib/systemHealth";
 import type { MultiProviderVoice } from "../BawtHubConfigurator";
 import { selectedVoiceProviderUp, selectedVoiceUnavailableReason, type CatalogVoice } from "./voiceProviderAvailability";
+import { ACCOUNT_PREF_KEYS } from "@/lib/prefKeys";
 
-export const VOICE_OVERRIDE_PREF_KEY = "chat-voice-override";
+export const VOICE_OVERRIDE_PREF_KEY = ACCOUNT_PREF_KEYS.voiceOverrides;
 
 const NO_VOICES: CatalogVoice[] = [];
 const NO_CATALOG: MultiProviderVoice[] = [];

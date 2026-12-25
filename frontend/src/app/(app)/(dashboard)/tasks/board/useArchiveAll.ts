@@ -3,11 +3,11 @@
 import { useCallback, useState } from "react";
 import { useMutation, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { agentsApi } from "@/app/tasks/api";
+import { invalidateTaskQueries } from "@/app/tasks/taskChangedEvents";
+import { changeCachedTasks } from "@/app/tasks/taskEdits";
 import type { BoardScope } from "@/lib/taskBoard";
-import { TASKS_GRID_QUERY_KEY, type AllTasksRow } from "../_components/useTasksGrid";
+import { TASKS_GRID_QUERY_KEY } from "../_components/useTasksGrid";
 import { withArchived } from "./boardModel";
-
-type Grid = { tasks: AllTasksRow[]; total: number };
 
 /** The last Archive all, for its Undo: exactly the tasks the server archived. */
 export interface ArchivedBatch {
@@ -17,26 +17,23 @@ export interface ArchivedBatch {
   archivedAt: string;
 }
 
-/** Set the grid's archive state for `ids` now; returns the grid to roll back to. */
-async function optimistic(queryClient: QueryClient, ids: ReadonlySet<string>, at: string | null): Promise<Grid | undefined> {
+/** Show `ids` archived (or not) in every open view now; returns the undo. */
+async function optimistic(queryClient: QueryClient, ids: ReadonlySet<string>, at: string | null): Promise<() => void> {
   await queryClient.cancelQueries({ queryKey: TASKS_GRID_QUERY_KEY });
-  const previous = queryClient.getQueryData<Grid>(TASKS_GRID_QUERY_KEY);
-  if (previous) queryClient.setQueryData<Grid>(TASKS_GRID_QUERY_KEY, { ...previous, tasks: withArchived(previous.tasks, ids, at) });
-  return previous;
-}
-
-function settle(queryClient: QueryClient) {
-  void queryClient.invalidateQueries({ queryKey: TASKS_GRID_QUERY_KEY });
-  void queryClient.invalidateQueries({ queryKey: ["task"] });
+  return changeCachedTasks(queryClient, (task) => {
+    const [next] = withArchived([task], ids, at);
+    return next === task ? null : { archivedAt: next.archivedAt };
+  });
 }
 
 /**
  * TASK-1679: the Done lane's Archive all and its Undo. Archive all sends
  * `targets`, the cards the page counted and the person confirmed, with the
  * board scope; the server archives only those it still finds in Done, and
- * the grid clears them at once. Undo unarchives the ids the server returned,
- * only while they still hold its archivedAt. Failures roll the grid back and report through
- * `onError`; other tabs follow through the task_changed event.
+ * the board clears them at once. Undo unarchives the ids the server returned,
+ * only while they still hold its archivedAt. Failures roll back and report
+ * through `onError`. The refetch after either way covers the cards the server
+ * passed over, which its task_changed event does not name.
  */
 export function useArchiveAll(onError: (message: string) => void) {
   const queryClient = useQueryClient();
@@ -51,22 +48,22 @@ export function useArchiveAll(onError: (message: string) => void) {
     onSuccess: (result) => setBatch(result.count > 0 && result.archivedAt
       ? { ids: result.tasks.map((t) => t.id), count: result.count, archivedAt: result.archivedAt }
       : null),
-    onError: (error, _vars, previous) => {
-      if (previous) queryClient.setQueryData(TASKS_GRID_QUERY_KEY, previous);
+    onError: (error, _vars, undoArchive) => {
+      undoArchive?.();
       fail(error);
     },
-    onSettled: () => settle(queryClient),
+    onSettled: (_result, _error, { targets }) => invalidateTaskQueries(queryClient, new Set(targets)),
   });
 
   const undo = useMutation({
     mutationFn: (b: ArchivedBatch) => agentsApi.unarchiveTasks(b.ids, b.archivedAt),
     onMutate: (b) => optimistic(queryClient, new Set(b.ids), null),
     onSuccess: () => setBatch(null),
-    onError: (error, _batch, previous) => {
-      if (previous) queryClient.setQueryData(TASKS_GRID_QUERY_KEY, previous);
+    onError: (error, _batch, undoUnarchive) => {
+      undoUnarchive?.();
       fail(error);
     },
-    onSettled: () => settle(queryClient),
+    onSettled: (_result, _error, b) => invalidateTaskQueries(queryClient, new Set(b.ids)),
   });
 
   const dismiss = useCallback(() => setBatch(null), []);

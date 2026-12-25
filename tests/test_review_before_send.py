@@ -22,9 +22,9 @@ def _handler(text: str = "turn on the lights") -> tuple[BawtHubHandler, list[str
     async def generate() -> None:
         sent.append(handler.chatbot.chat_history[-1]["content"])
         handler.force_response_pending = False
-        await handler._set_phase("waiting_llm")
+        await handler.set_phase("waiting_llm")
 
-    handler._generate_response = generate  # type: ignore[method-assign]
+    handler.generate_response = generate  # type: ignore[method-assign]
     return handler, sent
 
 
@@ -38,8 +38,8 @@ def _events(handler: BawtHubHandler) -> list[object]:
 @pytest.mark.asyncio
 async def test_utterance_waits_in_review_then_sends() -> None:
     handler, sent = _handler()
-    handler.review_seconds = 0.05
-    await handler._submit_or_review()
+    handler.review.seconds = 0.05
+    await handler.review.submit_or_review()
 
     assert handler.phase == "review"
     pending = [e for e in _events(handler) if isinstance(e, ora.BawtHubPendingSubmit)]
@@ -54,9 +54,9 @@ async def test_utterance_waits_in_review_then_sends() -> None:
 @pytest.mark.asyncio
 async def test_cancel_discards_the_utterance() -> None:
     handler, sent = _handler()
-    handler.review_seconds = 0.05
-    await handler._submit_or_review()
-    await handler.cancel_pending()
+    handler.review.seconds = 0.05
+    await handler.review.submit_or_review()
+    await handler.review.cancel_pending()
     await asyncio.sleep(0.1)
 
     assert sent == []
@@ -70,10 +70,10 @@ async def test_cancel_discards_the_utterance() -> None:
 @pytest.mark.asyncio
 async def test_cancel_tells_the_client_to_drop_the_line() -> None:
     handler, _ = _handler()
-    handler.review_seconds = 5
-    await handler._submit_or_review()
+    handler.review.seconds = 5
+    await handler.review.submit_or_review()
     _events(handler)
-    await handler.cancel_pending()
+    await handler.review.cancel_pending()
     kinds = [type(e) for e in _events(handler)]
     assert ora.BawtHubUtteranceDiscarded in kinds
 
@@ -81,22 +81,22 @@ async def test_cancel_tells_the_client_to_drop_the_line() -> None:
 @pytest.mark.asyncio
 async def test_long_silence_nudge_skips_review() -> None:
     handler, sent = _handler(USER_SILENCE_MARKER)
-    handler.review_seconds = 5
-    await handler._submit_or_review()
+    handler.review.seconds = 5
+    await handler.review.submit_or_review()
 
     assert sent == [USER_SILENCE_MARKER]
-    assert handler._review_task is None
+    assert handler.review._timer_task is None
     assert not any(isinstance(e, ora.BawtHubPendingSubmit) for e in _events(handler))
 
 
 @pytest.mark.asyncio
 async def test_cancel_restarts_the_long_silence_clock() -> None:
     handler, _ = _handler()
-    handler.review_seconds = 5
+    handler.review.seconds = 5
     handler.waiting_for_user_start_time = 0.0
     handler.n_samples_received = handler.input_sample_rate * 100  # 100 s in
-    await handler._submit_or_review()
-    await handler.cancel_pending()
+    await handler.review.submit_or_review()
+    await handler.review.cancel_pending()
 
     assert handler.waiting_for_user_start_time == pytest.approx(100.0)
     await handler.detect_long_silence()
@@ -107,34 +107,34 @@ async def test_cancel_restarts_the_long_silence_clock() -> None:
 @pytest.mark.asyncio
 async def test_send_now_skips_the_countdown() -> None:
     handler, sent = _handler()
-    handler.review_seconds = 5
-    await handler._submit_or_review()
+    handler.review.seconds = 5
+    await handler.review.submit_or_review()
     await handler.force_response()
 
     assert sent == ["turn on the lights"]
-    assert handler._review_task is None
+    assert handler.review._timer_task is None
 
 
 @pytest.mark.asyncio
 async def test_forced_or_review_off_sends_at_once() -> None:
     handler, sent = _handler()
     handler.force_response_pending = True
-    await handler._submit_or_review()
+    await handler.review.submit_or_review()
     assert sent == ["turn on the lights"]
 
     handler, sent = _handler()
-    handler.review_seconds = 0
-    await handler._submit_or_review()
+    handler.review.seconds = 0
+    await handler.review.submit_or_review()
     assert sent == ["turn on the lights"]
 
 
 @pytest.mark.asyncio
 async def test_pause_is_not_detected_again_during_review() -> None:
     handler, _ = _handler()
-    handler.review_seconds = 5
-    await handler._submit_or_review()
+    handler.review.seconds = 5
+    await handler.review.submit_or_review()
     assert handler.determine_pause() is False
-    handler._stop_review_timer()
+    handler.review.stop_timer()
 
 
 class _Stt:
@@ -146,9 +146,9 @@ class _Stt:
 async def test_voice_activity_during_review_holds_the_send() -> None:
     """TASK-3030: talking again stops the countdown before the first word."""
     handler, sent = _handler()
-    handler.review_seconds = 0.05
-    await handler._submit_or_review()
-    await handler._hold_review_on_speech(_Stt(0.1))  # type: ignore[arg-type]
+    handler.review.seconds = 0.05
+    await handler.review.submit_or_review()
+    await handler.review.hold_on_speech(_Stt(0.1))  # type: ignore[arg-type]
     await asyncio.sleep(0.1)
 
     assert sent == []
@@ -163,9 +163,9 @@ async def test_voice_activity_during_review_holds_the_send() -> None:
 @pytest.mark.asyncio
 async def test_silence_during_review_keeps_the_countdown() -> None:
     handler, sent = _handler()
-    handler.review_seconds = 0.05
-    await handler._submit_or_review()
-    await handler._hold_review_on_speech(_Stt(0.9))  # type: ignore[arg-type]
+    handler.review.seconds = 0.05
+    await handler.review.submit_or_review()
+    await handler.review.hold_on_speech(_Stt(0.9))  # type: ignore[arg-type]
     await asyncio.sleep(0.1)
 
     assert sent == ["turn on the lights"]
@@ -176,16 +176,15 @@ async def test_voice_at_countdown_end_waits_for_the_pause_score(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """TASK-3074: resuming in the countdown's last second still joins up."""
-    import bawthub.handler as handler_module
 
-    monkeypatch.setattr(handler_module, "REVIEW_RESUME_GRACE_SEC", 0.1)
+    monkeypatch.setattr("bawthub.utterance_review.REVIEW_RESUME_GRACE_SEC", 0.1)
     handler, sent = _handler()
-    handler.review_seconds = 0.05
-    handler._caller_voice_in_last = lambda _s: True  # type: ignore[method-assign]
-    await handler._submit_or_review()
+    handler.review.seconds = 0.05
+    handler.review._caller_voice_in_last = lambda _s: True  # type: ignore[method-assign]
+    await handler.review.submit_or_review()
     await asyncio.sleep(0.08)  # countdown over, grace running
     assert sent == []
-    await handler._hold_review_on_speech(_Stt(0.1))  # type: ignore[arg-type]
+    await handler.review.hold_on_speech(_Stt(0.1))  # type: ignore[arg-type]
     await asyncio.sleep(0.15)
 
     assert sent == []
@@ -196,13 +195,11 @@ async def test_voice_at_countdown_end_waits_for_the_pause_score(
 async def test_quiet_countdown_end_sends_without_grace(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    import bawthub.handler as handler_module
-
-    monkeypatch.setattr(handler_module, "REVIEW_RESUME_GRACE_SEC", 5.0)
+    monkeypatch.setattr("bawthub.utterance_review.REVIEW_RESUME_GRACE_SEC", 5.0)
     handler, sent = _handler()
-    handler.review_seconds = 0.05
-    handler._caller_voice_in_last = lambda _s: False  # type: ignore[method-assign]
-    await handler._submit_or_review()
+    handler.review.seconds = 0.05
+    handler.review._caller_voice_in_last = lambda _s: False  # type: ignore[method-assign]
+    await handler.review.submit_or_review()
     await asyncio.sleep(0.1)
 
     assert sent == ["turn on the lights"]
@@ -210,14 +207,14 @@ async def test_quiet_countdown_end_sends_without_grace(
 
 def test_caller_voice_needs_a_level_reference() -> None:
     handler = BawtHubHandler()
-    assert handler._caller_voice_in_last(1.0) is False
+    assert handler.review._caller_voice_in_last(1.0) is False
 
 
 @pytest.mark.asyncio
 async def test_cancel_outside_review_is_ignored() -> None:
     handler, sent = _handler()
     handler.phase = "listening"
-    await handler.cancel_pending()
+    await handler.review.cancel_pending()
     assert handler.chatbot.chat_history[-1]["content"] == "turn on the lights"
     assert sent == []
 
@@ -228,7 +225,7 @@ async def test_session_sets_review_seconds() -> None:
     await handler.update_session(
         ora.SessionConfig(allow_recording=False, review_seconds=0)
     )
-    assert handler.review_seconds == 0
+    assert handler.review.seconds == 0
 
 
 @pytest.mark.asyncio
@@ -237,14 +234,14 @@ async def test_stop_talking_needs_a_reply_in_flight() -> None:
     handler.chatbot.chat_history.append({"role": "assistant", "content": "Sure"})
     calls: list[str] = []
 
-    async def interrupt() -> None:
+    async def interrupt(**_: object) -> None:
         calls.append("interrupt")
 
     handler.interrupt_bot = interrupt  # type: ignore[method-assign]
     await handler.stop_talking()
     assert calls == []
 
-    handler.turn_in_flight = True
+    handler.reply.over = False
     await handler.stop_talking()
     assert calls == ["interrupt"]
 
@@ -253,27 +250,26 @@ async def test_stop_talking_needs_a_reply_in_flight() -> None:
 async def test_voice_filter_learns_only_a_sent_turn() -> None:
     """TASK-2957: a cancelled review (maybe a bystander) teaches nothing."""
     handler, _ = _handler()
-    handler.review_seconds = 5
-    await handler._submit_or_review()
-    assert handler._pending_learn is not None
-    await handler.cancel_pending()
-    assert handler._pending_learn is None
+    handler.review.seconds = 5
+    await handler.review.submit_or_review()
+    assert handler.review.pending_learn is not None
+    await handler.review.cancel_pending()
+    assert handler.review.pending_learn is None
 
     spawned: list[tuple[float, float]] = []
     real = BawtHubHandler()
-    real._spawn_learn = lambda a, b: spawned.append((a, b))  # type: ignore[method-assign]
-    real._pending_learn = (1.0, 4.0)
-    real.turn_in_flight = True  # stop right after the learning step
-    await real._generate_response()
+    real.review._spawn_learn = lambda a, b: spawned.append((a, b))  # type: ignore[method-assign]
+    real.review.pending_learn = (1.0, 4.0)
+    real.reply.over = False  # stop right after the learning step
+    await real.generate_response()
     assert spawned == [(1.0, 4.0)]
-    assert real._pending_learn is None
+    assert real.review.pending_learn is None
 
 
 # --- TASK-3031: transcript cleanup before review -----------------------------
 
 
 def _cleanup(monkeypatch: pytest.MonkeyPatch, text: str, drop: bool = False) -> list:
-    from bawthub import handler as handler_module
     from bawthub.transcript_cleanup import Cleanup
 
     calls: list = []
@@ -282,7 +278,7 @@ def _cleanup(monkeypatch: pytest.MonkeyPatch, text: str, drop: bool = False) -> 
         calls.append((raw, recent))
         return Cleanup(raw if drop else text, drop=drop)
 
-    monkeypatch.setattr(handler_module, "clean_transcript", fake)
+    monkeypatch.setattr("bawthub.utterance_review.clean_transcript", fake)
     return calls
 
 
@@ -292,8 +288,8 @@ async def test_review_shows_and_sends_the_cleaned_text(
 ) -> None:
     calls = _cleanup(monkeypatch, "Turn on the lights.")
     handler, sent = _handler("turn of the lights")
-    handler.review_seconds = 0.05
-    await handler._submit_or_review()
+    handler.review.seconds = 0.05
+    await handler.review.submit_or_review()
     pending = [e for e in _events(handler) if isinstance(e, ora.BawtHubPendingSubmit)]
     assert [p.text for p in pending] == ["Turn on the lights."]
     await asyncio.sleep(0.1)
@@ -318,8 +314,8 @@ async def test_cleanup_keeps_the_vocabulary_spelling(
     monkeypatch.setattr(stt_final_pass, "configured", lambda: True)
     monkeypatch.setattr(stt_final_pass, "settings", settings)
     handler, sent = _handler("tell Caid and Rivet to ship it")
-    handler.review_seconds = 0.05
-    await handler._submit_or_review()
+    handler.review.seconds = 0.05
+    await handler.review.submit_or_review()
     await asyncio.sleep(0.1)
     assert sent == ["Tell Caid and Rivet to ship it."]
 
@@ -344,11 +340,11 @@ async def test_words_heard_during_vocabulary_fetch_win(
     monkeypatch.setattr(stt_final_pass, "settings", settings)
     handler, sent = _handler("tell Caid to ship it")
     last = handler.chatbot.chat_history[-1]
-    handler._final_speech_pass = (  # type: ignore[method-assign]
+    handler.review._final_speech_pass = (  # type: ignore[method-assign]
         lambda _last, text: asyncio.sleep(0, text)
     )
-    handler.review_seconds = 0
-    task = asyncio.create_task(handler._submit_or_review())
+    handler.review.seconds = 0
+    task = asyncio.create_task(handler.review.submit_or_review())
     await entered.wait()
     last["content"] += " tomorrow"
     release.set()
@@ -361,8 +357,8 @@ async def test_words_heard_during_vocabulary_fetch_win(
 async def test_noise_is_dropped_not_sent(monkeypatch: pytest.MonkeyPatch) -> None:
     _cleanup(monkeypatch, "", drop=True)
     handler, sent = _handler("and")
-    handler.review_seconds = 0.05
-    await handler._submit_or_review()
+    handler.review.seconds = 0.05
+    await handler.review.submit_or_review()
     await asyncio.sleep(0.1)
     events = _events(handler)
     assert sent == []
@@ -378,14 +374,13 @@ async def test_send_now_is_never_dropped(monkeypatch: pytest.MonkeyPatch) -> Non
     _cleanup(monkeypatch, "", drop=True)
     handler, sent = _handler("and")
     handler.force_response_pending = True
-    await handler._submit_or_review()
+    await handler.review.submit_or_review()
     assert sent == ["and"]
 
 
 def _slow_cleanup(
     monkeypatch: pytest.MonkeyPatch, text: str, drop: bool = False
 ) -> asyncio.Event:
-    from bawthub import handler as handler_module
     from bawthub.transcript_cleanup import Cleanup
 
     release = asyncio.Event()
@@ -394,7 +389,7 @@ def _slow_cleanup(
         await release.wait()
         return Cleanup(raw if drop else text, drop=drop)
 
-    monkeypatch.setattr(handler_module, "clean_transcript", fake)
+    monkeypatch.setattr("bawthub.utterance_review.clean_transcript", fake)
     return release
 
 
@@ -404,13 +399,13 @@ async def test_send_now_during_cleanup_sends_when_it_returns(
 ) -> None:
     release = _slow_cleanup(monkeypatch, "", drop=True)
     handler, sent = _handler("and the fan")
-    handler.review_seconds = 5
-    handler._submit_task = asyncio.create_task(handler._submit_or_review())
+    handler.review.seconds = 5
+    handler.review.submit_task = asyncio.create_task(handler.review.submit_or_review())
     await asyncio.sleep(0)
     assert handler.determine_pause() is False
     await handler.force_response()
     release.set()
-    await handler._submit_task
+    await handler.review.submit_task
     assert sent == ["and the fan"]
 
 
@@ -418,12 +413,12 @@ async def test_send_now_during_cleanup_sends_when_it_returns(
 async def test_words_heard_during_cleanup_win(monkeypatch: pytest.MonkeyPatch) -> None:
     release = _slow_cleanup(monkeypatch, "Turn on the lights.")
     handler, sent = _handler("turn of the lights")
-    handler.review_seconds = 0
-    handler._submit_task = asyncio.create_task(handler._submit_or_review())
+    handler.review.seconds = 0
+    handler.review.submit_task = asyncio.create_task(handler.review.submit_or_review())
     await asyncio.sleep(0)
     handler.chatbot.chat_history[-1]["content"] += " and the fan"
     release.set()
-    await handler._submit_task
+    await handler.review.submit_task
     assert sent == []
     assert (
         handler.chatbot.chat_history[-1]["content"] == "turn of the lights and the fan"

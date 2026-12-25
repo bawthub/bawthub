@@ -66,6 +66,13 @@ describe("assistantTurnOrigin", () => {
     }
   });
 
+  it("is user for a reminder the user asked for, whoever wrote its prompt", () => {
+    const origin = { schedule_id: "s", occurrence_id: "r", scheduled_for: "2026-01-01T00:00:00Z" };
+    const wake = from("w1", "bot", "nova");
+    assert.equal(assistantTurnOrigin([{ ...wake, scheduler: { ...origin, for_user: true } }, reply("a1", "w1")], 1), "user");
+    assert.equal(assistantTurnOrigin([{ ...wake, scheduler: origin }, reply("a1", "w1")], 1), "other");
+  });
+
   it("follows replyToMessageId past a later message from someone else", () => {
     const messages = [from("u1", "user", "operator"), from("d1", "bot", "gavel"), reply("a1", "u1")];
     assert.equal(assistantTurnOrigin(messages, 2), "user");

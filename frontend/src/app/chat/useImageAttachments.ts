@@ -12,6 +12,7 @@ import {
 import { UNREADABLE_IMAGE_MESSAGE, readImageFile } from "../../lib/readImageFile";
 import { notify } from "../notifications/notify";
 import { useChatImages } from "./useChatUiStore";
+import { forgetSaved, keepWhileSending } from "./savedAttachments";
 import { forgetSharedFiles } from "./sharedImages";
 import { rememberLocalPreview, measureLocalImage } from "./localAttachmentPreview";
 import type { MessageAttachment } from "./messageTypes";
@@ -81,6 +82,23 @@ export function attachmentKindFor(
   return "file";
 }
 
+/** What to tell the user about files that couldn't be attached; null when all could. */
+export function skippedFilesMessage(skipped: Pick<File, "name" | "size">[], overLimit: number, maxImages: number): string | null {
+  const lines: string[] = [];
+  if (skipped.length > 0) {
+    const names = skipped.length > 3
+      ? `${skipped.slice(0, 3).map((f) => f.name).join(", ")} and ${skipped.length - 3} more`
+      : skipped.map((f) => f.name).join(", ");
+    const why = skipped.every((f) => f.size <= 0) ? "empty"
+      : skipped.every((f) => f.size > MAX_IMAGE_SIZE) ? "too large" : "the wrong type, empty or too large";
+    lines.push(`Not attached: ${names} (${why}).`);
+  }
+  if (overLimit > 0) {
+    lines.push(`A message holds ${maxImages} attachments, so ${overLimit} ${overLimit === 1 ? "was" : "were"} left out.`);
+  }
+  return lines.length > 0 ? lines.join(" ") : null;
+}
+
 /** The sent message's attachment for one upload; files keep name and size for the chip. */
 export function uploadResultToAttachment(r: ChatUploadResult): MessageAttachment {
   return {
@@ -126,9 +144,10 @@ export function splitClaimed(images: ImageAttachment[]): { free: ImageAttachment
   return { free: images.filter((i) => !isClaimed(i)), claimed: images.filter(isClaimed) };
 }
 
-/** Drop attachments for good: free their previews and cached shares. */
+/** Drop attachments for good: free their previews, saved copies and cached shares. */
 export function releaseAttachments(sent: readonly ImageAttachment[]): void {
   sent.forEach(revokePreview);
+  forgetSaved(sent);
   const shareKeys = sent.flatMap((i) => (i.shareKey ? [i.shareKey] : []));
   if (shareKeys.length > 0) void forgetSharedFiles(shareKeys);
 }
@@ -305,17 +324,23 @@ export function useImageAttachments(
   /** Process an array of Files, validate & convert, append to state */
   const addFiles = useCallback(async (files: File[], shareKeys?: string[]) => {
     const attached = new Set(imagesRef.current.map((i) => i.shareKey).filter(Boolean));
+    const skipped: File[] = [];
+    let overLimit = 0;
+    const reportSkipped = () => {
+      const message = skippedFilesMessage(skipped, overLimit, maxImages);
+      if (message) notify.warning(message, { dedupeKey: "attachments-skipped" });
+    };
     const valid = files.flatMap((f, index) => {
       const shareKey = shareKeys?.[index];
       if (shareKey && attached.has(shareKey)) return [];
       const kind = attachmentKindFor(f, allowFiles);
       if (!kind) {
-        console.warn(`[ImageAttach] Skipped unsupported file: ${f.name} (${f.type || "unknown type"}, ${f.size} B)`);
+        skipped.push(f);
         return [];
       }
       return [{ file: f, kind, shareKey }];
     });
-    if (valid.length === 0) return;
+    if (valid.length === 0) return reportSkipped();
 
     let unreadable = false;
     const processed = await Promise.all(
@@ -328,10 +353,7 @@ export function useImageAttachments(
         const file = await downscaleImageFile(original);
         // Only unshrinkable types (animated GIF) can still be over the cap.
         if (file.size > MAX_IMAGE_SIZE) {
-          console.warn(
-            `[ImageAttach] Skipped oversized (cannot resize ${file.type}): ` +
-              `${file.name} (${(file.size / 1024 / 1024).toFixed(1)} MB)`,
-          );
+          skipped.push(file);
           return null;
         }
         const dataUrl = await readImageFile(file).catch(() => null);
@@ -351,7 +373,7 @@ export function useImageAttachments(
     );
     if (unreadable) notify.error(UNREADABLE_IMAGE_MESSAGE, { dedupeKey: "unreadable-image" });
     const results = processed.filter((r): r is ImageAttachment => r !== null);
-    if (results.length === 0) return;
+    if (results.length === 0) return reportSkipped();
 
     setImages((prev) => {
       // Single-slot mode: a new attach REPLACES the current one. Revoke the
@@ -361,8 +383,13 @@ export function useImageAttachments(
         prev.forEach(revokePreview);
         return results.slice(-1);
       }
-      const combined = [...prev, ...results];
+      // A reload may have put the same shared file back while this one was read.
+      const inBox = new Set(prev.flatMap((i) => (i.shareKey ? [i.shareKey] : [])));
+      const isRepeat = (i: ImageAttachment) => !!i.shareKey && inBox.has(i.shareKey);
+      results.filter(isRepeat).forEach(revokePreview);
+      const combined = [...prev, ...results.filter((i) => !isRepeat(i))];
       if (combined.length > maxImages) {
+        overLimit = combined.length - maxImages;
         // Release surplus previews
         combined.slice(maxImages).forEach(revokePreview);
         const dropped = combined.slice(maxImages).flatMap((i) => (i.shareKey ? [i.shareKey] : []));
@@ -371,6 +398,7 @@ export function useImageAttachments(
       }
       return combined;
     });
+    reportSkipped();
   }, [allowFiles, maxImages, setImages]);
 
   /** Remove a single attachment by id */
@@ -398,6 +426,7 @@ export function useImageAttachments(
     setImages((prev) => {
       const { free, claimed } = splitClaimed(prev);
       taken = free;
+      keepWhileSending(free);
       return claimed;
     });
     return taken;

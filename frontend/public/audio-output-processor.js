@@ -52,8 +52,6 @@ class AudioOutputProcessor extends AudioWorkletProcessor {
     // increments
     this.partialBufferIncrement = asSamples(5);
     this.maxPartialWithIncrements = asSamples(80);
-    this.maxBufferSamplesIncrement = asSamples(5);
-    this.maxMaxBufferWithIncrements = asSamples(80);
 
     // TASK-3870: calls light each word as it plays, so they ask how much of
     // everything received has left the queue. Counted across resets.
@@ -113,12 +111,6 @@ class AudioOutputProcessor extends AudioWorkletProcessor {
           }
         }
         debug(this.timestamp(), "Packet dropped", asMs(this.currentSamples()));
-        this.maxBufferSamples += this.maxBufferSamplesIncrement;
-        this.maxBufferSamples = Math.min(
-          this.maxMaxBufferWithIncrements,
-          this.maxBufferSamples
-        );
-        debug("Increased maxBuffer to", asMs(this.maxBufferSamples));
       }
       this.port.postMessage({
         totalAudioPlayed: this.totalAudioPlayed,
@@ -147,10 +139,11 @@ class AudioOutputProcessor extends AudioWorkletProcessor {
     this.minDelay = 2000;
     // Debug
     this.pidx = 0;
+    // Samples since the audio ran out while the voice was sounding; -1 when it didn't.
+    this.drySamples = -1;
 
     // For now let's reset the buffer params.
     this.partialBufferSamples = asSamples(40);
-    this.maxBufferSamples = asSamples(this.configuredMaxBufferMs);
   }
 
   totalMaxBufferSamples() {
@@ -218,6 +211,7 @@ class AudioOutputProcessor extends AudioWorkletProcessor {
       this.minDelay = Math.min(this.minDelay, delay);
     }
     const output = outputs[0][0];
+    if (this.drySamples >= 0 && !this.canPlay()) this.drySamples += output.length;
     // A short reply/tail may never reach the normal 240ms prebuffer. Give it
     // the same bounded wait, counted only while audio is queued (not while
     // idle), then drain it rather than stranding it until the next reply.
@@ -239,6 +233,11 @@ class AudioOutputProcessor extends AudioWorkletProcessor {
         asMs(this.currentSamples()),
         this.remainingPartialBufferSamples
       );
+    }
+    // TASK-4083: a reply that broke off and went on. A longer one is the next reply.
+    if (this.drySamples >= 0) {
+      if (this.drySamples < 5 * sampleRate) this.port.postMessage({ gapMs: Math.round((this.drySamples * 1000) / sampleRate) });
+      this.drySamples = -1;
     }
     let out_idx = 0;
     let anyAudio = false;
@@ -288,6 +287,7 @@ class AudioOutputProcessor extends AudioWorkletProcessor {
           this.maxPartialWithIncrements
         );
       }
+      if (anyAudio) this.drySamples = 0;
       this.resetStart();
       // Ramp to exactly zero before the idle output, including exact-quantum
       // exhaustion. On resume, firstOut applies the matching fade-in.

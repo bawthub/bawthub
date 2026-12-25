@@ -1,5 +1,5 @@
-// TASK-2206: with sign-in sessions on, a voice WebSocket upgrade must pass the
-// same identity guard as Hono's /api/* routes before it reaches the backend.
+// TASK-2206: a voice WebSocket upgrade must pass the same guards as Hono's
+// /api/* routes before it reaches the backend.
 import assert from "node:assert/strict";
 import { createServer, type Server } from "node:http";
 import { connect } from "node:net";
@@ -9,10 +9,11 @@ import { Hono } from "hono";
 import type { AppEnv } from "../lib/env";
 import { createUserGuard, type SessionSource } from "../lib/identity/userGuard";
 import type { UserDirectory } from "../lib/identity/userDirectory";
+import { routeGuard } from "../middleware/routeGuard";
 import { createServiceAuth } from "../middleware/serviceAuth";
 
 const directory: UserDirectory = {
-  has: async () => false, size: async () => 0, list: async () => [], invalidate: () => {},
+  has: async (id) => id === "alice", size: async () => 1, list: async () => [], invalidate: () => {},
 };
 // The fake session store: a "session=good" cookie is a signed-in user.
 const sessions: SessionSource = {
@@ -25,6 +26,7 @@ const sessions: SessionSource = {
 let upstream: Server;
 let upstreamHits = 0;
 let upstreamUser: string | undefined;
+let upstreamCookie: string | undefined;
 let mod: typeof import("./voice-proxy");
 
 before(async () => {
@@ -32,7 +34,8 @@ before(async () => {
   upstream.on("upgrade", (request, socket) => {
     upstreamHits += 1;
     upstreamUser = request.headers["x-bawthub-voice-user"] as string | undefined;
-    socket.write("HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n");
+    upstreamCookie = request.headers.cookie;
+    socket.write("HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSet-Cookie: session=other\r\n\r\n");
     socket.end();
   });
   upstream.listen(0, "127.0.0.1");
@@ -49,10 +52,11 @@ after(() => {
   delete process.env.BAWTHUB_VOICE_BACKEND_URL;
 });
 
-function gate(pin?: string) {
+function gate(pin?: string, signIn = true) {
   const app = new Hono<AppEnv>();
-  app.use("*", createServiceAuth({ sessions: true }));
-  app.use("*", createUserGuard(directory, { NODE_ENV: "development" }, sessions));
+  app.use("*", createServiceAuth({ sessions: signIn }));
+  app.use("*", createUserGuard(directory, { NODE_ENV: "development" }, signIn ? sessions : null, () => ["10.1.2.3"]));
+  app.use("*", routeGuard);
   app.all("*", (c) => {
     if (pin) c.header("x-bawthub-voice-user", pin);
     return c.body(null, 204);
@@ -67,9 +71,7 @@ async function upgrade(
   override?: ReturnType<typeof mod.createVoiceUpgradeHandler>,
   extra = "",
 ): Promise<string> {
-  const handler = override ?? (sessionsOn
-    ? mod.createVoiceUpgradeHandler(mod.honoGateAdmission(gate()))
-    : mod.forwardVoiceUpgrade);
+  const handler = override ?? mod.createVoiceUpgradeHandler(mod.honoGateAdmission(gate(undefined, sessionsOn)));
   const frontend = createServer();
   frontend.on("upgrade", handler);
   frontend.listen(0, "127.0.0.1");
@@ -102,8 +104,12 @@ test("sessions on: an unauthenticated upgrade is refused with 401 and never reac
 
 test("sessions on: an upgrade with a valid session is proxied", async () => {
   const before = upstreamHits;
-  assert.match(await upgrade(true, "session=good"), /101 Switching Protocols/);
+  const response = await upgrade(true, "session=good");
+  assert.match(response, /101 Switching Protocols/);
   assert.equal(upstreamHits, before + 1);
+  // The sign-in cookie stays here, and the voice backend can't set one (F157).
+  assert.equal(upstreamCookie, undefined);
+  assert.doesNotMatch(response, /set-cookie/i);
 });
 
 test("sessions on: a malformed Host is refused with 401 instead of crashing", async () => {
@@ -117,8 +123,12 @@ test("sessions on: a synchronously throwing admission fails closed", async () =>
   assert.match(await upgrade(true, null, "tenant.example", handler), /^HTTP\/1\.1 401/);
 });
 
-test("sessions off: upgrades are forwarded unchecked, as before", async () => {
-  assert.match(await upgrade(false, null), /101 Switching Protocols/);
+test("sessions off: an upgrade needs a chosen user, as every other voice route does", async () => {
+  const before = upstreamHits;
+  assert.match(await upgrade(false, null), /^HTTP\/1\.1 401/);
+  assert.match(await upgrade(false, "bawthub-subject=nobody"), /^HTTP\/1\.1 401/);
+  assert.equal(upstreamHits, before);
+  assert.match(await upgrade(false, "bawthub-subject=alice"), /101 Switching Protocols/);
 });
 
 test("the pinned voice user comes only from the gate, never the caller (TASK-2373)", async () => {
@@ -128,6 +138,6 @@ test("the pinned voice user comes only from the gate, never the caller (TASK-237
   assert.equal(upstreamUser, "alice");
   assert.match(await upgrade(true, "session=good", "tenant.example", undefined, spoof), /101 Switching Protocols/);
   assert.equal(upstreamUser, undefined);
-  assert.match(await upgrade(false, null, "tenant.example", undefined, spoof), /101 Switching Protocols/);
+  assert.match(await upgrade(false, "bawthub-subject=alice", "tenant.example", undefined, spoof), /101 Switching Protocols/);
   assert.equal(upstreamUser, undefined);
 });

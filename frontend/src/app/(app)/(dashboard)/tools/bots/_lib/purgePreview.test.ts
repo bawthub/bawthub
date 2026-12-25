@@ -2,7 +2,7 @@ import { strict as assert } from "node:assert";
 import { test } from "node:test";
 import { setImmediate } from "node:timers/promises";
 import { ApiError } from "@/app/tools/api";
-import { deleteAndPurgeBot, parsePurgePreview, purgeRefusal, startPreviewObservation, type PreviewObservation } from "./purgePreview";
+import { confirmPurge, parsePurgePreview, purgeRefusal, startPreviewObservation, type PreviewObservation } from "./purgePreview";
 import { purgePreviewFixture } from "./purgePreview.fixture";
 
 const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status, headers: { "Content-Type": "application/json" } });
@@ -122,12 +122,12 @@ test("a failed BawtHub cleanup reaches the page with its retry (TASK-3403)", asy
   const answer = (cleanup: unknown) => t.mock.method(globalThis, "fetch", async () =>
     json({ success: true, slug: "fixture-alpha", purge: receipt, bawthub_cleanup: cleanup }));
   answer({ status: "failed", error: "HTTP 503", retry: "POST /v1/bots/fixture-alpha/bawthub-cleanup?before=t" });
-  assert.deepEqual((await deleteAndPurgeBot(purgePreviewFixture())).bawthub_cleanup,
+  assert.deepEqual((await confirmPurge(purgePreviewFixture())).bawthub_cleanup,
     { status: "failed", retry: "POST /v1/bots/fixture-alpha/bawthub-cleanup?before=t" });
   answer({ status: "done", removed: {} });
-  assert.deepEqual((await deleteAndPurgeBot(purgePreviewFixture())).bawthub_cleanup, { status: "done" });
+  assert.deepEqual((await confirmPurge(purgePreviewFixture())).bawthub_cleanup, { status: "done" });
   answer({ status: "weird" });
-  assert.deepEqual((await deleteAndPurgeBot(purgePreviewFixture())).bawthub_cleanup, { status: "failed" });
+  assert.deepEqual((await confirmPurge(purgePreviewFixture())).bawthub_cleanup, { status: "failed" });
 });
 
 test("delete confirms the exact previewed digest with one DELETE", async (t) => {
@@ -135,7 +135,7 @@ test("delete confirms the exact previewed digest with one DELETE", async (t) => 
   const receipt = { slug: "fixture-alpha", action: "delete_profile_and_purge_data", manifest_digest: "d".repeat(64), profile_deleted: true, deleted_rows: { sessions: 2 }, retained: [] };
   // The route's real envelope (settings.delete_bot_profile).
   t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => { calls.push({ url, init }); return json({ success: true, slug: "fixture-alpha", purge: receipt }); });
-  assert.deepEqual(await deleteAndPurgeBot(purgePreviewFixture()), { ...receipt, bawthub_cleanup: null });
+  assert.deepEqual(await confirmPurge(purgePreviewFixture()), { ...receipt, bawthub_cleanup: null });
   assert.equal(calls.length, 1);
   assert.equal(calls[0].init.method, "DELETE");
   assert.equal(calls[0].url, `/api/chat/proxy/v1/bots/fixture-alpha/profile?purge=true&manifest_digest=${"d".repeat(64)}`);
@@ -148,8 +148,8 @@ for (const [label, body] of [
 ] as const) {
   test(`a 2xx with ${label} is an unknown outcome, never "nothing was deleted"`, async (t) => {
     t.mock.method(globalThis, "fetch", async () => json(body));
-    const error = await deleteAndPurgeBot(purgePreviewFixture()).then(() => null, (e: unknown) => e);
-    const why = purgeRefusal(error);
+    const error = await confirmPurge(purgePreviewFixture()).then(() => null, (e: unknown) => e);
+    const why = purgeRefusal(error, "delete_profile_and_purge_data");
     assert.equal(why.code, "unknown");
     assert.doesNotMatch(why.message, /Nothing was deleted/);
     assert.match(why.message, /may or may not have been deleted/);
@@ -157,11 +157,48 @@ for (const [label, body] of [
 }
 
 test("typed refusals keep the server's code and reason; lost replies are unknown outcomes", () => {
-  assert.deepEqual(purgeRefusal(new ApiError("x", 423, { code: "active", message: "fixture-alpha has 1 running turn(s). Nothing was deleted." })),
+  assert.deepEqual(purgeRefusal(new ApiError("x", 423, { code: "active", message: "fixture-alpha has 1 running turn(s). Nothing was deleted." }), "purge_data"),
     { status: 423, code: "active", message: "fixture-alpha has 1 running turn(s). Nothing was deleted." });
   for (const error of [new Error("network"), new ApiError("x", 500, "Internal Server Error")]) {
-    const unknown = purgeRefusal(error);
+    const unknown = purgeRefusal(error, "delete_profile_and_purge_data");
     assert.equal(unknown.code, "unknown");
     assert.doesNotMatch(unknown.message, /Nothing was deleted/);
   }
+});
+
+test("a non-admin is told nothing was deleted, not that the outcome is unknown", async (t) => {
+  t.mock.method(globalThis, "fetch", async () => json({ error: "Only an admin can do this", code: "admin_required", detail: "Only an admin can do this" }, 403));
+  for (const preview of [purgePreviewFixture(), purgeOnly()]) {
+    const error = await confirmPurge(preview).then(() => null, (e: unknown) => e);
+    assert.deepEqual(purgeRefusal(error, preview.scope),
+      { status: 403, code: "admin_required", message: "Only an admin can do this. Nothing was deleted." });
+  }
+});
+
+const purgeOnly = () => ({ ...purgePreviewFixture(), scope: "purge_data" as const });
+const bareReceipt = { slug: "fixture-alpha", action: "purge_data", manifest_digest: "d".repeat(64), profile_deleted: false, deleted_rows: { sessions: 2 }, retained: [] };
+
+test("keeping the bot previews and confirms the data-only purge, never the delete route", async (t) => {
+  const calls: Array<{ url: string; method?: string }> = [];
+  t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+    calls.push({ url, method: init.method });
+    return json(init.method === "GET" ? purgeOnly() : bareReceipt);
+  });
+  const states: PreviewObservation[] = [];
+  const stop = startPreviewObservation("fixture-alpha", (s) => states.push(s), "purge_data");
+  await setImmediate();
+  stop();
+  const ready = states.at(-1);
+  assert.equal(ready?.phase, "ready");
+  assert.deepEqual(await confirmPurge((ready as { preview: ReturnType<typeof purgeOnly> }).preview), { ...bareReceipt, bawthub_cleanup: null });
+  assert.deepEqual(calls, [
+    { url: "/api/chat/proxy/v1/bots/fixture-alpha/purge-preview", method: "GET" },
+    { url: `/api/chat/proxy/v1/bots/fixture-alpha/purge-data?manifest_digest=${"d".repeat(64)}`, method: "POST" },
+  ]);
+});
+
+test("a data-only purge that reports the bot deleted is an unknown outcome about the data", async (t) => {
+  t.mock.method(globalThis, "fetch", async () => json({ ...bareReceipt, profile_deleted: true }));
+  const error = await confirmPurge(purgeOnly()).then(() => null, (e: unknown) => e);
+  assert.match(purgeRefusal(error, "purge_data").message, /data may or may not have been purged/);
 });

@@ -44,7 +44,7 @@ import {
 } from "@/app/tools/api";
 import { selectProviderAccessPath } from "@/app/tools/modelCatalogSelection";
 import { parseCompactThreshold, parseContextWindow, parsePricingThreshold } from "@/app/tools/modelCatalogValidation";
-import { accessLaneKind, accessLaneKindText, isProviderExpanded, loadProviderExpansion, prioritizePopulatedProviders, providersWithPendingLogin, saveProviderExpansion } from "@/app/tools/modelCatalogPresentation";
+import { accessLaneKind, accessLaneKindText, harnessName, isProviderExpanded, loadProviderExpansion, prioritizePopulatedProviders, providersWithPendingLogin, saveProviderExpansion } from "@/app/tools/modelCatalogPresentation";
 import { readPendingBrowserLogin } from "@/app/providers/browserOauthPending";
 import { type BotDropTarget, BotModelDragProvider } from "@/app/tools/botModelDrag";
 import { type MovableBot, useBotModelMove } from "@/app/tools/useBotModelMove";
@@ -329,9 +329,15 @@ export default function ModelCatalogAdmin() {
   };
   // A drop names one exact route and moves straight away; the notice names where it went.
   const requestDrop = (bot: MovableBot, target: BotDropTarget) => {
-    if (target.endpointId != null && target.endpointId === bot.endpoint_id) return;
+    const label = dropTargetLabel(target, models, endpoints, laneLabels);
+    if (target.endpointId != null && target.endpointId === bot.endpoint_id) {
+      // Two "Who runs what" rows can differ only in the program the bots run in, which a drop doesn't change.
+      const harness = harnessName(bot);
+      if (target.harness && target.harness !== harness) notify.info(`${bot.name} already runs ${label}, through ${harness}. A drop doesn't switch it to ${target.harness}.`);
+      return;
+    }
     const note = target.endpointId == null ? undefined : billingNote(bot, target.endpointId);
-    void move.dropOnModel(bot, target, dropTargetLabel(target, models, endpoints, laneLabels), note);
+    void move.dropOnModel(bot, target, label, note);
   };
 
   const editCombined = (model: CatalogModel, routes: ModelEndpoint[]) => {
@@ -520,7 +526,7 @@ export default function ModelCatalogAdmin() {
       ) : (<BotModelDragProvider bots={bots} onDrop={requestDrop}>
         <section aria-labelledby="bot-map-heading">
           <div className="mb-2 flex items-end justify-between gap-3 px-1">
-            <div className="min-w-0"><h2 id="bot-map-heading" className="text-caption font-medium uppercase tracking-[0.14em] text-white/35">Who runs what</h2><p className="mt-1 text-caption text-white/45">Each bot, its model and how it connects, then what background jobs use. <span className="pointer-coarse:hidden">Drag a bot onto a model below, or click it to pick one.</span><span className="hidden pointer-coarse:inline">Tap a bot to change its model, or hold and drag it onto a model below.</span></p></div>
+            <div className="min-w-0"><h2 id="bot-map-heading" className="text-caption font-medium uppercase tracking-[0.14em] text-white/35">Who runs what</h2><p className="mt-1 text-caption text-white/45">Each bot, its model and how it connects, then what background jobs use. <span className="pointer-coarse:hidden">Drag a bot onto another row or a model below, or click it to pick one.</span><span className="hidden pointer-coarse:inline">Tap a bot to change its model, or hold and drag it onto another row or a model below.</span></p></div>
             <span className="shrink-0 whitespace-nowrap text-caption text-white/30">{bots.length} bots</span>
           </div>
           <BotRouteMap bots={bots} endpoints={endpoints} accessPaths={accessPaths} models={models} accounts={accountConnections ?? undefined} movingSlug={move.movingSlug} onMoveBot={move.openMoveMenu} jobs={jobs} onMoveJobs={(endpoint) => void moveJobs(endpoint)} />

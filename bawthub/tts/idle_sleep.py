@@ -28,7 +28,7 @@ from typing import Literal
 
 import httpx
 
-from bawthub.constants import LLM_SERVER
+from bawthub.llm_client import FAILURES, request_json
 from bawthub.tts.moshi_server import current_moshi_server
 from bawthub.tts.restart import RestartClient, RestartRefused, RestartUnreachable
 
@@ -82,14 +82,10 @@ async def moshi_listening() -> bool:
 async def gpu_handoff() -> dict | None:
     """llm-bawt's GPU handoff status, or None when unreadable."""
     try:
-        async with httpx.AsyncClient(timeout=10.0) as http:
-            response = await http.get(LLM_SERVER.rstrip("/") + GPU_STATUS_ROUTE)
-        if response.status_code != 200:
-            return None
-        payload = response.json()
-        return payload if isinstance(payload, dict) else None
-    except (httpx.HTTPError, ValueError):
+        payload = await request_json("GET", GPU_STATUS_ROUTE, deadline=10.0)
+    except FAILURES:
         return None
+    return payload if isinstance(payload, dict) else None
 
 
 def _open_power_request(handoff: dict) -> tuple[str, str] | None:

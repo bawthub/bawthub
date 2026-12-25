@@ -9,8 +9,7 @@ import { frameDrivers, motionRecorder, RECORD_SECONDS, type MotionRecordingDump 
 import { DESKTOP_AVATAR } from "./desktopMode";
 import { getActiveMotion } from "./clipReview/activeMotion";
 import { notify } from "@/app/notifications";
-
-declare const __BUILD_ID__: string;
+import { BUILD_ID } from "@/lib/buildId";
 
 declare global {
   interface Window {
@@ -34,7 +33,7 @@ export function useMotionRecorder(vrm: VRM, modelPath: string): void {
 function surface(): Record<string, unknown> {
   return {
     kind: DESKTOP_AVATAR ? "desktop-overlay" : "browser",
-    build: typeof __BUILD_ID__ !== "undefined" ? __BUILD_ID__ : "dev",
+    build: BUILD_ID,
     page: window.location.pathname + window.location.search,
     userAgent: navigator.userAgent,
     viewport: [window.innerWidth, window.innerHeight],

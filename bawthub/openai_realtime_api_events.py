@@ -83,6 +83,9 @@ class SessionConfig(BaseModel):
     # TASK-2785: seconds a finished utterance waits on screen before it is
     # sent, so the caller can cancel or edit a bad transcription. 0 = off.
     review_seconds: float | None = Field(default=None, ge=0, le=15)
+    # TASK-4094: only this phrase (or Send now) sends; a pause just holds the
+    # words. "" = off, None = unchanged.
+    send_keyword: str | None = Field(default=None, max_length=60)
     # TASK-2788: reply speech speed (1.0 = normal) for voices that support it.
     speech_rate: float | None = Field(default=None, ge=0.5, le=2.0)
     # TASK-2863: seconds of caller silence before the bot checks in. 0 = off.
@@ -103,10 +106,12 @@ class SessionUpdate(BaseEvent[Literal["session.update"]]):
 
 class SessionUpdated(BaseEvent[Literal["session.updated"]]):
     session: SessionConfig
+    # TASK-4003: tells the iPhone app that this server knows `?format=pcm16`.
+    audio_format: Literal["opus", "pcm16"] = "opus"
 
 
 class InputAudioBufferAppend(BaseEvent[Literal["input_audio_buffer.append"]]):
-    audio: str  # Base64-encoded Opus data
+    audio: str  # Base64-encoded Opus, or int16 PCM on a `?format=pcm16` call
 
 
 class BawtHubTextPrompt(BaseEvent[Literal["bawthub.text_prompt"]]):
@@ -192,7 +197,6 @@ class Response(BaseModel):
     # We currently only use in_progress
     status: Literal["in_progress", "completed", "cancelled", "failed", "incomplete"]
     voice: str
-    chat_history: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class ResponseCreated(BaseEvent[Literal["response.created"]]):
@@ -212,7 +216,7 @@ class ResponseTextDone(BaseEvent[Literal["response.text.done"]]):
 
 
 class ResponseAudioDelta(BaseEvent[Literal["response.audio.delta"]]):
-    delta: str  # Base64-encoded Opus audio data
+    delta: str  # Base64-encoded Opus, or int16 PCM on a `?format=pcm16` call
 
 
 class ResponseAudioDone(BaseEvent[Literal["response.audio.done"]]):
@@ -232,10 +236,6 @@ class ConversationItemInputAudioTranscriptionDelta(
     start_time: float  # BawtHub extension
 
 
-class BawtHubAdditionalOutputs(BaseEvent[Literal["bawthub.additional_outputs"]]):
-    args: Any
-
-
 class BawtHubResponseTextDeltaReady(
     BaseEvent[Literal["bawthub.response.text.delta.ready"]]
 ):
@@ -253,16 +253,13 @@ class BawtHubInterruptedByVAD(BaseEvent[Literal["bawthub.interrupted_by_vad"]]):
 
 
 class BawtHubVoiceNotice(BaseEvent[Literal["bawthub.voice_notice"]]):
-    """Local spoken service status, never a canonical assistant answer."""
+    """Local service status, shown on screen; never an assistant answer."""
 
     text: str
     # True only when llm-bawt definitely refused the turn before admission
     # (HTTP 429/503 on the request itself), so the client may offer the
     # typed text back. Queued, accepted or uncertain outcomes stay False.
     refused: bool = False
-    kind: Literal["service", "acknowledgement", "progress"] = "service"
-    user_message_id: str | None = None
-    assistant_message_id: str | None = None
 
 
 class ServiceAnimation(BaseEvent[Literal["service.animation"]]):
@@ -308,10 +305,13 @@ class BawtHubPendingSubmit(BaseEvent[Literal["bawthub.pending_submit"]]):
     """TASK-2785: the utterance now in review and how long until it is sent.
 
     Sent as the phase becomes ``review``; leaving that phase ends the review.
+    With ``keyword`` there is no countdown: it waits for that phrase or Send now
+    (TASK-4094).
     """
 
     text: str
     seconds: float
+    keyword: str | None = None
 
 
 class BawtHubAttachmentsClaimed(BaseEvent[Literal["bawthub.attachments_claimed"]]):
@@ -372,7 +372,6 @@ ServerEvent = Union[
     ConversationItemInputAudioTranscriptionDelta,
     InputAudioBufferSpeechStarted,
     InputAudioBufferSpeechStopped,
-    BawtHubAdditionalOutputs,
     BawtHubResponseTextDeltaReady,
     BawtHubResponseAudioDeltaReady,
     BawtHubInterruptedByVAD,

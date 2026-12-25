@@ -33,6 +33,16 @@ test("a valid saved bot is left alone, an unknown one falls back", () => {
   assert.equal(repairedSelection("", listed, listed), "fixture-other");
 });
 
+test("with no valid saved bot, a coordinator opens before the first bot; a saved choice wins (TASK-4069)", () => {
+  const bots = [{ slug: "fixture-reviewer", aliases: [], capabilities: ["review"] },
+    { slug: "fixture-desk", aliases: [], capabilities: ["coordinate"] }];
+  assert.equal(repairedSelection("", bots, bots), "fixture-desk");
+  assert.equal(repairedSelection("fixture-gone", bots, bots), "fixture-desk");
+  assert.equal(repairedSelection("fixture-reviewer", bots, bots), null);
+  const unread = bots.map((b) => ({ ...b, capabilities: null }));
+  assert.equal(repairedSelection("", unread, unread), "fixture-reviewer");
+});
+
 test("unreadable aliases leave a saved unmatched slug untouched", () => {
   const unread = listed.map((b) => ({ ...b, aliases: null }));
   assert.equal(repairedSelection("fixture_old", unread, unread), null);

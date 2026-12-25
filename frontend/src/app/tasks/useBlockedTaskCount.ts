@@ -2,11 +2,10 @@
 
 // TASK-1368: how many tasks are BLOCKED on the user, across every row (the list
 // endpoint's `total` is a COUNT over the filter, not one page). Drives the
-// Tasks nav badge. No polling: it refreshes on mount, on window focus, when a
-// status changes in this tab (invalidateBlockedTaskCount), and on every
-// task_changed event from any tab or bot (TASK-1396, useTaskChangedEvents).
+// Tasks nav badge. No polling: it refreshes on mount, on window focus, and
+// on every task_changed event from any tab or bot (TASK-1396, useTaskChangedEvents).
 
-import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { agentsApi } from "./api";
 
 export const BLOCKED_TASK_COUNT_QUERY_KEY = ["tasks-blocked-count"] as const;
@@ -39,9 +38,4 @@ export function useBlockedTaskCount(enabled = true): number {
     refetchOnWindowFocus: true,
   });
   return data?.count ?? 0;
-}
-
-/** Call after any write that may have changed a task's status. */
-export function invalidateBlockedTaskCount(queryClient: QueryClient) {
-  void queryClient.invalidateQueries({ queryKey: BLOCKED_TASK_COUNT_QUERY_KEY });
 }

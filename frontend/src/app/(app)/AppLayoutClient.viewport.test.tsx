@@ -16,8 +16,9 @@ Object.defineProperties(globalThis, {
   cancelAnimationFrame: { configurable: true, value: (id: number) => frames.delete(id) },
 });
 const Wrapper = ({ children }: { children?: React.ReactNode }) => <>{children}</>;
-for (const path of ["../AppMainNav", "../system/SystemStatusBanners", "../AppPreferencesSync", "../PageTitle", "../AppEventStream", "../PerformanceOverlay", "../ClientConsoleBoot", "../DebugLogPanel", "../spotlight/Spotlight", "../tasks/GlobalTaskModal", "../chat/GlobalApprovalModal", "../notifications/PendingApprovalsSync", "../NavigationShortcutDispatcher", "../appActions/AppActionHost", "../chat/AutopilotNavigator", "../nativeShell/NativeShellBridge", "../chat/PreCallView", "../chat/directMessage/DirectReplyPopups"]) mock.module(path, { defaultExport: () => null });
-mock.module("@/lib/lazyImport", { defaultExport: () => () => null });
+for (const path of ["../AppMainNav", "../system/SystemStatusBanners", "../AppPreferencesSync", "../PageTitle", "../AppEventStream", "../PerformanceOverlay", "../ClientConsoleBoot", "../DebugLogPanel", "../spotlight/SpotlightHost","../tasks/GlobalTaskModal", "../chat/GlobalApprovalModal", "../notifications/PendingApprovalsSync", "../NavigationShortcutDispatcher", "../appActions/AppActionHost", "../chat/AutopilotNavigator", "../nativeShell/NativeShellBridge", "../chat/PreCallHost","../chat/directMessage/DirectReplyPopups"]) mock.module(path, { defaultExport: () => null });
+// Real lazy loading, but the browser never goes idle, so nothing preloads.
+Object.assign(win, { requestIdleCallback: () => 0 });
 mock.module("@/lib/routing", { namedExports: { usePathname: () => "/chat" } });
 mock.module("@/lib/preferences", { namedExports: { PreferencesProvider: Wrapper } });
 mock.module("@/lib/dismissStartupSplash", { namedExports: { dismissStartupSplash: () => {} } });

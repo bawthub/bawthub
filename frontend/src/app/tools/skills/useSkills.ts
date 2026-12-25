@@ -1,15 +1,13 @@
 "use client";
 
-import { type Mutation, useMutation, useMutationState, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useMemo } from "react";
+import { type Mutation, useMutation, useMutationState, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useCallback } from "react";
 import {
   GLOBAL_SCOPE_ID,
   skillsApi,
   skillSourcesApi,
   type NewSkillSource,
   type SkillCatalogEntry,
-  type BotSkillSummary,
-  type BotSkillsView,
   type ScopeType,
   type SkillMode,
 } from "./api";
@@ -61,35 +59,6 @@ export function useBotSkills(slug: string | null) {
     enabled: !!slug,
     staleTime: STALE,
   });
-}
-
-/**
- * Every unlocked bot's effective view. Per-skill rows read `origin` and
- * `mode` straight from these, so no precedence rule is repeated client-side.
- */
-export function useAllBotSkills(bots: readonly BotSkillSummary[]) {
-  const results = useQueries({
-    queries: bots.map((bot) => ({
-      queryKey: [...SKILLS_QUERY_KEY, "bot", bot.slug],
-      queryFn: () => skillsApi.bot(bot.slug),
-      staleTime: STALE,
-    })),
-  });
-  const views = useMemo(
-    () => results.map((result) => result.data).filter((view): view is BotSkillsView => !!view),
-    [results],
-  );
-  // Bots whose view failed. Their state is unknown, never "off".
-  const failed = useMemo(
-    () => new Set(bots.filter((_, index) => results[index]?.error && !results[index]?.data).map((bot) => bot.slug)),
-    [bots, results],
-  );
-  return {
-    views,
-    failed,
-    isLoading: results.some((result) => result.isLoading),
-    error: results.find((result) => result.error)?.error ?? null,
-  };
 }
 
 /** Every skills write carries this key, so pending state is read from one place. */

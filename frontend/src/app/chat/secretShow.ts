@@ -86,9 +86,8 @@ export type SecretIssue = "expired" | "missing" | "signedOut" | "signInOff" | "n
 export function secretIssue(error: unknown, expiresAt: string | null): SecretIssue | null {
   if (!(error instanceof RequestError)) return null;
   if (error.status === 401) return "signedOut";
-  // The server answers a refusal with its code as the message.
-  if (error.message === "sign_in_required") return "signInOff";
-  if (error.message === "admin_required" || error.message === "operator_required") return "notAdmin";
+  if (error.code === "sign_in_required") return "signInOff";
+  if (error.code === "admin_required" || error.code === "operator_required") return "notAdmin";
   if (error.status === 404) return expiresAt ? "expired" : "missing";
   return null;
 }

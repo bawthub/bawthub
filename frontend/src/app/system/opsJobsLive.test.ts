@@ -27,7 +27,7 @@ test("TASK-3183: malformed frames are ignored", () => {
 test("TASK-3183: the live jobs query reloads only on resync, never per system event or topic", () => {
   const src = readFileSync(new URL("./useLiveOpsJobs.ts", import.meta.url), "utf8");
   assert.doesNotMatch(src, /useLiveRefresh|systemKinds|stateTopics|approvals:refresh|ops-jobs:refresh|refetchInterval/);
-  assert.match(src, /onAppResync\(reload\)/);
+  assert.match(src, /onAppResync\(reload[,)]/);
 });
 
 test("codex r1 blocker 2: a read older than a cached frame keeps the frame", () => {

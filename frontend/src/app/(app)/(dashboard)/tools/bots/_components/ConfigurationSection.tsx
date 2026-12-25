@@ -18,6 +18,7 @@ import type { EndpointScope, SelectOption } from "@/lib/ui";
 import { endpointForRuntime, isSelectable } from "@/lib/ui/endpointOptions";
 import { backendLabel } from "@/lib/ui/modelGrouping";
 import type { ModelRecord } from "@/lib/useModels";
+import { useRouter } from "@/lib/routing";
 import { toolsApi, type ModelEndpoint } from "@/app/tools/api";
 import { missingModel, supportsQuotaFallback } from "../_lib/modelRule";
 import { useBackendServerUrl } from "@/app/useBackendServerUrl";
@@ -77,6 +78,7 @@ export function ConfigurationSection({
   modelIssue?: string;
 }) {
   const queryClient = useQueryClient();
+  const router = useRouter();
   // TASK-2616: hear a voice before picking it, in the list and for the pick.
   const voicePreview = useVoicePreview(useBackendServerUrl());
   const voiceOff = useVoiceCapability() === "off";
@@ -215,9 +217,7 @@ export function ConfigurationSection({
             <span className="text-caption text-white/50">Model{modelRequired && <span aria-hidden="true"> *</span>}</span>
             <button
               type="button"
-              onClick={() => {
-                window.location.href = "/settings/models";
-              }}
+              onClick={() => router.push("/settings/models")}
               className="text-caption uppercase tracking-[0.12em] text-white/35 hover:text-white/60"
             >
               Manage

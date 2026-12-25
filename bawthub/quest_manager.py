@@ -107,6 +107,12 @@ class QuestManager:
         self.quests: dict[str, Quest] = {}
         self._in_context = False
         self._future: asyncio.Future | None = None
+        self._closed = False
+
+    def fail(self, exc: Exception) -> None:
+        """End `wait()` with this error, as a failed Quest would."""
+        if self._future is not None and not self._future.done():
+            self._future.set_exception(exc)
 
     async def wait(self):
         assert self._future is not None
@@ -114,6 +120,9 @@ class QuestManager:
 
     async def add(self, quest: Quest[T]) -> Quest[T]:
         assert self._future is not None
+        if self._closed:
+            # Nothing would ever cancel it, so late work would outlive the call.
+            raise WebSocketClosedError()
         name = quest.name
         try:
             old = self.quests[name]
@@ -161,6 +170,7 @@ class QuestManager:
     ) -> None:
         assert self._future is not None
         logger.debug("Quest manager exiting...")
+        self._closed = True
         for name, value in self.quests.items():
             try:
                 await value.remove()

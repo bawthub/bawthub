@@ -411,6 +411,16 @@ def create_app(
                 runtime.slot.release()
             await reference.close()
 
+    @app.delete("/v1/voices/{voice_id}")
+    def remove_voice(voice_id: str):
+        try:
+            box.runtime.remove(voice_id)
+        except InvalidReference as exc:
+            raise HTTPException(422, str(exc)) from exc
+        except OSError as exc:
+            raise HTTPException(500, "Voice files could not be deleted") from exc
+        return {"voice_id": voice_id, "deleted": True}
+
     @app.post("/v1/synthesize")
     async def synthesize(body: SynthesisRequest, request: Request):
         runtime = box.runtime

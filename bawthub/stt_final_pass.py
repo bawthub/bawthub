@@ -34,8 +34,8 @@ import httpx
 import msgpack
 import numpy as np
 
-from bawthub.connections import ServiceTokenError, read_service_token
-from bawthub.constants import LLM_SERVER
+from bawthub.connections import service_headers
+from bawthub.llm_client import FAILURES, request_json
 
 logger = logging.getLogger(__name__)
 
@@ -572,18 +572,12 @@ async def settings() -> Settings:
     if _settings is not None and now - _settings[0] < SETTINGS_TTL_SEC:
         return _settings[1]
     try:
-        token = read_service_token()
-    except ServiceTokenError:
-        token = None
-    try:
-        async with asyncio.timeout(SETTINGS_TIMEOUT_SEC):
-            async with httpx.AsyncClient(timeout=SETTINGS_TIMEOUT_SEC) as client:
-                res = await client.get(
-                    f"{LLM_SERVER}{SETTINGS_ROUTE}",
-                    headers={"Authorization": f"Bearer {token}"} if token else {},
-                )
-        res.raise_for_status()
-        data = res.json()
+        data = await request_json(
+            "GET",
+            SETTINGS_ROUTE,
+            deadline=SETTINGS_TIMEOUT_SEC,
+            headers=service_headers(),
+        )
         raw = data.get("words")
         words = (
             tuple(w for w in raw if isinstance(w, str) and w)
@@ -591,7 +585,7 @@ async def settings() -> Settings:
             else ()
         )
         current = Settings(enabled=data.get("enabled") is not False, words=words)
-    except (httpx.HTTPError, ValueError, TimeoutError, AttributeError) as exc:
+    except (*FAILURES, AttributeError) as exc:
         logger.info("speech final-pass settings unavailable: %s", type(exc).__name__)
         current = _settings[1] if _settings is not None else Settings(True, ())
         # Ask again soon, not on every utterance.
@@ -677,12 +671,12 @@ async def reread(
     aliased = apply_aliases(final or live_text, current.words)
     if aliased != (final or live_text):
         final = aliased
-    # TASK-3252 acceptance: real speech, side by side. Text only, no audio.
+    better = final if final and final != live_text else None
+    # Never the words: the call may be in a private conversation (TASK-4030).
     logger.info(
-        "Final speech pass (%s, %.2fs): live=%r final=%r",
+        "Final speech pass (%s, %.2fs): %s",
         source,
         time.monotonic() - started,
-        live_text,
-        final if final is not None else "(kept live)",
+        "changed the words" if better else "kept the live words",
     )
-    return final if final and final != live_text else None
+    return better

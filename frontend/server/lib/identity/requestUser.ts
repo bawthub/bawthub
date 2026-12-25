@@ -34,6 +34,8 @@ export interface ProxyIdentity {
   email: string | null;
   /** A trusted identity header was present on the request. */
   presented: boolean;
+  /** Who it names couldn't be looked up just now: not the same as "nobody". */
+  unavailable?: boolean;
 }
 
 /**
@@ -98,19 +100,32 @@ export function requestUser(c: Context): string | null {
   return userInfo(c)?.id ?? null;
 }
 
+/** How the request's user was established, or null when it has none. */
+export function requestUserVia(c: Context): UserVia | null {
+  return userInfo(c)?.via ?? null;
+}
+
+/** The user on a route that is only reached with one (a guard has already refused the rest). */
+export function guardedUser(c: Context): string {
+  const user = requestUser(c);
+  if (!user) throw new Error("this route was reached without a user");
+  return user;
+}
+
 /**
- * Operator authority for this request (TASK-2264). A bot admitted to an admin
- * route by llm-bawt (via "bot", TASK-3840) has it. Sessions off keeps today's
- * single-operator trust: every resolved user is the operator. Sessions on
- * requires a signed-in account with the admin role. Service callers are
- * checked by the caller, not here.
+ * Operator authority for this request (TASK-2264). It always needs a user. A
+ * bot admitted to an admin route by llm-bawt (via "bot", TASK-3840) has it.
+ * Sessions off keeps today's single-operator trust: every resolved user is
+ * the operator. Sessions on requires a signed-in account with the admin role.
+ * Routes don't ask this: middleware/routeGuard.ts does, from the route's rule.
  */
 export function requestUserIsAdmin(c: Context): boolean {
+  const user = userInfo(c);
+  if (!user) return false;
   // enroll keeps sessions-off identity, so it keeps sessions-off authority too.
   const status = signInStatus(c);
   if (status === "off" || status === "enroll") return true;
-  const user = userInfo(c);
-  return user?.via === "bot" || (user?.via === "session" && user.role === "admin");
+  return user.via === "bot" || (user.via === "session" && user.role === "admin");
 }
 
 /** The request user only when an identity proved it (not a picker selection). */

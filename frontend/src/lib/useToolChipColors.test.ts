@@ -5,6 +5,7 @@ import {
   flushToolChipColorSave,
   queueToolChipColorSave,
   TOOL_CHIP_COLORS_QUERY_KEY,
+  type ToolLook,
 } from "./useToolChipColors";
 
 test("a save left in flight by a previous page visit never overwrites a newer edit (TASK-1999)", async () => {
@@ -31,7 +32,7 @@ test("a save left in flight by a previous page visit never overwrites a newer ed
 
     responders.shift()!();
     await first;
-    assert.deepEqual(client.getQueryData(TOOL_CHIP_COLORS_QUERY_KEY), { tasks: { text: "#222222" } }, "A's late response must not repaint over B");
+    assert.deepEqual(client.getQueryData<ToolLook>(TOOL_CHIP_COLORS_QUERY_KEY)?.colors, { tasks: { text: "#222222" } }, "A's late response must not repaint over B");
 
     // B's PUT is sent only after A's, so the DB also ends at B.
     await new Promise((r) => setImmediate(r));
@@ -39,7 +40,7 @@ test("a save left in flight by a previous page visit never overwrites a newer ed
     assert.match(puts[1], /#222222/);
     responders.shift()!();
     await second;
-    assert.deepEqual(client.getQueryData(TOOL_CHIP_COLORS_QUERY_KEY), { tasks: { text: "#222222" } });
+    assert.deepEqual(client.getQueryData<ToolLook>(TOOL_CHIP_COLORS_QUERY_KEY)?.colors, { tasks: { text: "#222222" } });
   } finally {
     globalThis.fetch = originalFetch;
     client.clear();

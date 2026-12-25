@@ -58,3 +58,28 @@ export async function copyToClipboardDeferred(text: Promise<string>, signal?: Ab
   }
   return copyToClipboard(await text, signal);
 }
+
+/**
+ * Copy a PNG that is still being made; call it straight from the click, for
+ * the same reason as above. "unsupported" means this browser won't take
+ * pictures; "refused" that the page wasn't in front when the picture was ready.
+ * Rejects only when `png` does.
+ */
+export async function copyImageDeferred(png: Promise<Blob>): Promise<"copied" | "refused" | "unsupported"> {
+  const supported = typeof ClipboardItem !== "undefined" && !!navigator.clipboard?.write
+    && ClipboardItem.supports?.("image/png") !== false;
+  if (supported) {
+    try {
+      await navigator.clipboard.write([new ClipboardItem({ "image/png": png })]);
+      return "copied";
+    } catch { /* the picture failed, or the browser wants it finished first */ }
+  }
+  const blob = await png;
+  if (!supported) return "unsupported";
+  try {
+    await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
+    return "copied";
+  } catch {
+    return document.hasFocus() ? "unsupported" : "refused";
+  }
+}

@@ -3,10 +3,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toolsApi, type PromptRecord, type PromptScopeType, type PromptTemplateValidateResponse, type PromptVersionsResponse } from "@/app/tools/api";
 import {
-  createEditorState, DEFAULT_UPDATED_BY, UPDATED_BY_STORAGE_KEY, getErrorMessage,
+  createEditorState, DEFAULT_UPDATED_BY, getErrorMessage,
   isRetiredPrompt, parseDelimitedList, parseMetadataInput, parseVariablesInput,
   type EditorState, type EditorTab, type PromptNoticeState,
 } from "./promptEditor";
+import { readDevicePreference, writeDevicePreference } from "@/app/devicePreference";
+import { DEVICE_PREF_KEYS } from "@/lib/prefKeys";
 
 export type PromptEditorScope = { scopeType: PromptScopeType; scopeId?: string };
 
@@ -85,11 +87,11 @@ export function usePromptEditor({
   }, [promptKey, scopeType, scopeId, loadVersions]);
 
   useEffect(() => {
-    const stored = localStorage.getItem(UPDATED_BY_STORAGE_KEY);
+    const stored = readDevicePreference(DEVICE_PREF_KEYS.promptsUpdatedBy);
     if (stored?.trim()) queueMicrotask(() => setUpdatedBy(stored.trim()));
   }, []);
   useEffect(() => {
-    if (updatedBy.trim()) localStorage.setItem(UPDATED_BY_STORAGE_KEY, updatedBy.trim());
+    if (updatedBy.trim()) writeDevicePreference(DEVICE_PREF_KEYS.promptsUpdatedBy, updatedBy.trim());
   }, [updatedBy]);
 
   const hasUnsavedChanges = Boolean(selectedPrompt && editor &&

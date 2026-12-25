@@ -8,15 +8,12 @@ import type { BotInfo } from "../lib/botInfo";
 // TASK-1329: manual dispatch refuses inactive and unknown bots before it reads or claims the task.
 const roster = new Map<string, BotInfo>([
   ["byte", { slug: "byte", tags: [], agent_backend: "claude-code" }],
-  ["chat", { slug: "chat", tags: [], agent_backend: "default" }],
   ["dormant", { slug: "dormant", tags: ["coder", "inactive"] }],
   ["blind", { slug: "blind", tags: null }],
 ]);
 const lookups: Array<{ slug: string; fresh?: boolean }> = [];
 const taskReads: string[] = [];
 const claims: string[] = [];
-const busyReads: string[] = [];
-let outage = false;
 let app: Hono<AppEnv>;
 
 before(async () => {
@@ -41,7 +38,7 @@ before(async () => {
         return roster.get(slug) ?? null;
       },
       getBotDefaultModel: async () => null,
-      listBots: async () => outage ? [] : [...roster.values()],
+      listBots: async () => [...roster.values()],
     },
   });
   const realTaskStore = await import("../lib/taskStore");
@@ -55,10 +52,6 @@ before(async () => {
       },
       claimTaskForDispatch: async (id: string) => {
         claims.push(id);
-      },
-      findTaskBotIds: async () => { throw new Error("task assignments cannot prove an agent backend"); },
-      findActiveDispatchTask: async (botId: string) => {
-        busyReads.push(botId); return { id: "already-working" };
       },
     },
   });
@@ -93,20 +86,4 @@ test("an active bot passes the gate and reaches the task read", async () => {
   assert.equal(res.status, 404);
   assert.deepEqual(taskReads, ["t1"]);
   assert.deepEqual(claims, []);
-});
-
-test("cron considers only verified agents, never non-agent fallback assignments", async () => {
-  const response = await app.request("/api/tasks/cron/project-manager", { method: "POST" });
-  assert.equal(response.status, 200);
-  assert.deepEqual((await response.json() as { errors: string[] }).errors, []);
-  assert.deepEqual(busyReads, ["byte"]);
-});
-
-test("a roster outage does not fall back to task assignments", async () => {
-  outage = true;
-  busyReads.length = 0;
-  const response = await app.request("/api/tasks/cron/project-manager", { method: "POST" });
-  assert.equal(response.status, 200);
-  assert.deepEqual((await response.json() as { errors: string[] }).errors, []);
-  assert.deepEqual(busyReads, []);
 });

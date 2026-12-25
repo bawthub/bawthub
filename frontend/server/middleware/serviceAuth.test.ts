@@ -1,6 +1,6 @@
 // TASK-1467 §7: with sessions on, only the service token makes a request a
 // bot/cron caller; a forged header earns nothing and a wrong token is 401.
-// With sessions off, today's header attribution is unchanged.
+// With sessions off, headers without the token are believed but unverified.
 import assert from "node:assert/strict";
 import test from "node:test";
 import { Hono } from "hono";
@@ -79,14 +79,15 @@ test("sessions off: headers are believed as today, and any bearer is ignored rat
   });
 });
 
-test("sessions off: a bearer with no caller header leaves attribution to the request user; a malformed one is ignored", async () => {
-  const picked = app({ sessions: false, signedIn: "picked-user" });
-  const cases: Record<string, string>[] = [{}, { authorization: `Bearer ${TOKEN}` }, { authorization: `Bearer ${TOKEN}`, "x-agent-bot-id": "bad id!" }];
-  for (const headers of cases) {
-    assert.deepEqual(await who(picked, headers), {
-      status: 200, body: { actor: { actorType: "user", actorId: "picked-user" }, verified: false },
-    }, JSON.stringify(headers));
-  }
+test("sessions off: the valid token alone is the service; a malformed caller name is refused", async () => {
+  const auth = { authorization: `Bearer ${TOKEN}` };
+  assert.deepEqual((await who(app({ sessions: false }), auth)).body, {
+    actor: { actorType: "system", actorId: "service" }, verified: true,
+  });
+  assert.equal((await who(app({ sessions: false }), { ...auth, "x-agent-bot-id": "bad id!" })).status, 400);
+  assert.deepEqual((await who(app({ sessions: false, signedIn: "picked-user" }), {})).body, {
+    actor: { actorType: "user", actorId: "picked-user" }, verified: false,
+  });
 });
 
 test("sessions on: a personal token passes to the session lookup, never as a service caller; refused on the internal port", async () => {

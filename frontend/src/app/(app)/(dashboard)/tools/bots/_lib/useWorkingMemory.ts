@@ -1,8 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { toolsApi } from "@/app/tools/api";
-import { settingValue } from "./botForm";
+import { useQueryClient } from "@tanstack/react-query";
+import { runtimeSetting, saveRuntimeSetting, useRuntimeSettings } from "@/app/tools/runtimeSettings";
 import { mergeItem, type WorkingMemoryChanges, type WorkingMemoryItem, type WorkingMemoryList } from "./workingMemory";
 import {
   WORKING_MEMORY_SETTING,
@@ -17,7 +17,6 @@ export interface WorkingMemoryState {
   list: WorkingMemoryList | null;
   refusal: WorkingMemoryRefusal | null;
   loading: boolean;
-  enabled: boolean | null;
   enabledError: string | null;
   savingEnabled: boolean;
 }
@@ -26,7 +25,6 @@ const EMPTY: WorkingMemoryState = {
   list: null,
   refusal: null,
   loading: true,
-  enabled: null,
   enabledError: null,
   savingEnabled: false,
 };
@@ -37,6 +35,10 @@ const EMPTY: WorkingMemoryState = {
  */
 export function useWorkingMemory(botId: string, userId: string) {
   const [state, setState] = useState<WorkingMemoryState>(EMPTY);
+  const queryClient = useQueryClient();
+  const { data: settings, refetch: refetchSettings } = useRuntimeSettings(botId ? { type: "bot", slug: botId } : null);
+  /** Null until the bot's settings have been read. */
+  const enabled = settings ? runtimeSetting(settings, WORKING_MEMORY_SETTING) === true : null;
   // The selected bot/user pair; set by the selection effect below.
   const keyRef = useRef("");
 
@@ -48,17 +50,13 @@ export function useWorkingMemory(botId: string, userId: string) {
   const reload = useCallback(async () => {
     const forKey = `${botId}\u0000${userId}`;
     patch(forKey, { loading: true });
-    const [result, settings] = await Promise.all([
-      workingMemoryApi.list(botId, userId),
-      toolsApi.getRuntimeSettings("bot", botId).catch(() => null),
-    ]);
+    const [result] = await Promise.all([workingMemoryApi.list(botId, userId), refetchSettings()]);
     patch(forKey, {
       loading: false,
       list: result.ok ? result.data : null,
       refusal: result.ok ? null : result.refusal,
-      enabled: settings ? settingValue(settings.settings, WORKING_MEMORY_SETTING) === true : null,
     });
-  }, [botId, userId, patch]);
+  }, [botId, userId, patch, refetchSettings]);
 
   useEffect(() => {
     keyRef.current = `${botId}\u0000${userId}`;
@@ -72,15 +70,15 @@ export function useWorkingMemory(botId: string, userId: string) {
     const forKey = `${botId}\u0000${userId}`;
     patch(forKey, { savingEnabled: true, enabledError: null });
     try {
-      await toolsApi.setRuntimeSetting("bot", WORKING_MEMORY_SETTING, enabled, botId);
-      patch(forKey, { savingEnabled: false, enabled });
+      await saveRuntimeSetting(queryClient, { type: "bot", slug: botId }, WORKING_MEMORY_SETTING, enabled);
+      patch(forKey, { savingEnabled: false });
     } catch (error) {
       patch(forKey, {
         savingEnabled: false,
         enabledError: error instanceof Error ? error.message : "Could not change the setting.",
       });
     }
-  }, [botId, userId, patch]);
+  }, [botId, userId, patch, queryClient]);
 
   /** Replace one item in the list with the server's copy, unless the list already holds a newer revision. */
   const applyItem = useCallback((forKey: string, item: WorkingMemoryItem) => {
@@ -114,5 +112,5 @@ export function useWorkingMemory(botId: string, userId: string) {
     return result;
   }, [botId, userId, reload]);
 
-  return { ...state, reload, setEnabled, update, accept, remove };
+  return { ...state, enabled, reload, setEnabled, update, accept, remove };
 }

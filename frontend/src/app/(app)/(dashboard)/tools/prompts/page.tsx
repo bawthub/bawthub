@@ -10,13 +10,15 @@ import PageHeader from "@/app/(app)/(dashboard)/tools/_components/PageHeader";
 import ToolsPageShell from "@/app/(app)/(dashboard)/tools/_components/ToolsPageShell";
 import StatusBadge from "@/app/(app)/(dashboard)/tools/_components/StatusBadge";
 import {
-  DEFAULT_UPDATED_BY, UPDATED_BY_STORAGE_KEY, getErrorMessage, inputClass,
+  DEFAULT_UPDATED_BY, getErrorMessage, inputClass,
   isRetiredPrompt, matchesPrompt, newPromptKeyError, panelClass, promptSourceLabel, promptSourceTone, sortPrompts,
   type EditorTab, type PromptNoticeState,
 } from "./_lib/promptEditor";
 import { Btn, Notice } from "./_components/PromptControls";
 import ScopedPromptEditor from "./_components/ScopedPromptEditor";
 import PromptModal from "./_components/PromptModal";
+import { readDevicePreference } from "@/app/devicePreference";
+import { DEVICE_PREF_KEYS } from "@/lib/prefKeys";
 
 export default function ToolsPromptsPage() {
   return <Suspense fallback={<div className="p-4 text-body text-white/55">Loading…</div>}>
@@ -102,7 +104,7 @@ function ToolsPromptsPageInner() {
     try {
       await toolsApi.savePrompt(key, {
         body: `# ${title}\n\nEdit this prompt body.`, title, scope_type: "global", scope_id: null,
-        metadata: {}, updated_by: localStorage.getItem(UPDATED_BY_STORAGE_KEY)?.trim() || DEFAULT_UPDATED_BY,
+        metadata: {}, updated_by: readDevicePreference(DEVICE_PREF_KEYS.promptsUpdatedBy)?.trim() || DEFAULT_UPDATED_BY,
         change_note: "Created from UI",
       }, "PUT");
       setShowCreateNew(false); setNewKey(""); setNewTitle("");

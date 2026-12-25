@@ -19,6 +19,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, Response
 
 from bawthub.constants import LLM_SERVER
+from bawthub.llm_client import client
 from bawthub.tts import pocket_admin
 from bawthub.tts.render_route import pcm_to_wav
 
@@ -88,8 +89,8 @@ async def pocket_status() -> dict | None:
 async def mark_changed() -> None:
     """Never fails the caller: the UI also refetches on resync."""
     try:
-        async with httpx.AsyncClient(base_url=LLM_SERVER, timeout=5) as client:
-            await client.post("/v1/state/voice-cloning")
+        async with client(5, base_url=LLM_SERVER) as http:
+            await http.post("/v1/state/voice-cloning")
     except httpx.HTTPError:
         log.debug("voice_cloning mark failed", exc_info=True)
 

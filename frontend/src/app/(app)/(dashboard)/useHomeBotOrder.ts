@@ -5,6 +5,7 @@ import { usePreferences } from "@/lib/preferences";
 import { useBots } from "@/lib/useBots";
 import { HOME_PINNED_BOTS_KEY, pinnedFirst, readHomePins, sortBotsByRecentActivity, visibleHomeBots } from "./homeBotGroups";
 import { useHomeBotActivity } from "./useHomeBotActivity";
+import { ACCOUNT_PREF_KEYS } from "@/lib/prefKeys";
 
 /**
  * Home's bot order, shared with the phone app's share and launcher shortcuts:
@@ -15,7 +16,7 @@ import { useHomeBotActivity } from "./useHomeBotActivity";
 export function useHomeBotOrder({ enabled = true }: { enabled?: boolean } = {}) {
   const { bots, isLoading } = useBots();
   const prefs = usePreferences();
-  const hiddenBots = prefs.get<unknown>("bawthub-hidden-bots", []);
+  const hiddenBots = prefs.get<unknown>(ACCOUNT_PREF_KEYS.hiddenBots, []);
   const visibleBots = useMemo(() => visibleHomeBots(bots, hiddenBots), [bots, hiddenBots]);
   const order = useBotOrder();
   const activity = useHomeBotActivity(enabled ? bots : []);

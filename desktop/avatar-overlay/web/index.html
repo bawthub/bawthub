@@ -5,7 +5,7 @@
 <title>BawtHub Avatar</title>
 <style>
   html, body { margin: 0; height: 100%; background: transparent; }
-  body { display: grid; place-items: center; font: 14px/1.5 "Segoe UI", system-ui, sans-serif; color: #dfe3ff; }
+  body { display: grid; place-items: center; font: 14px/1.5 system-ui, "Segoe UI", sans-serif; color: #dfe3ff; }
   [hidden] { display: none !important; }
   main { box-sizing: border-box; width: min(360px, calc(100vw - 24px)); padding: 0 20px 20px; border-radius: 14px;
     background: #101430; border: 1px solid rgba(138,124,255,.55); user-select: none; }
@@ -24,6 +24,10 @@
   .row button { flex: 1 1 auto; height: 38px; padding: 0 14px; }
   #connect { background: #6d5cff; color: #fff; font-weight: 600; }
   #connect:disabled { opacity: .6; cursor: default; }
+  .go { background: #6d5cff; color: #fff; font-weight: 600; }
+  #here { background: rgba(138,124,255,.2); }
+  #other { display: block; margin: 12px auto 0; padding: 4px 8px; opacity: .85; text-decoration: underline; }
+  #signin p[role] { min-height: 42px; margin: 10px 0 0; }
   #anyway { background: rgba(138,124,255,.2); }
   input:focus-visible, button:focus-visible { outline: 2px solid #b3aaff; outline-offset: 2px; }
 </style>
@@ -31,6 +35,17 @@
 <body>
 <main hidden>
   <header><span>BawtHub Avatar</span><button id="close" type="button" aria-label="Close" title="Close">✕</button></header>
+  <section id="signin" hidden>
+    <h1>Sign in to your BawtHub</h1>
+    <p><b id="site"></b> asks you to sign in. Your browser can do that, with Google or a passkey too, and then sign in this app.</p>
+    <div class="row">
+      <button id="browser" class="go" type="button">Sign in with your browser</button>
+      <button id="here" type="button">Use this window instead</button>
+    </div>
+    <p id="signin-status" role="status"></p>
+    <button id="other" type="button">Use another address</button>
+  </section>
+  <section id="setup">
   <h1>Connect to your BawtHub</h1>
   <p>Your bot appears here once the app knows where your BawtHub is.</p>
   <form>
@@ -42,6 +57,7 @@
       <button id="anyway" type="button" hidden>Open it anyway</button>
     </div>
   </form>
+  </section>
 </main>
 <script>
   // The avatar is BawtHub's own /avatar page in desktop mode (just the model
@@ -51,10 +67,14 @@
   const invoke = window.__TAURI__.core.invoke;
   const $ = (id) => document.getElementById(id);
   const main = document.querySelector("main");
+  // macOS asks about the local network on the first try and fails it meanwhile.
+  const mac = /Mac/.test(navigator.platform) ? " If your Mac asked about devices on your local network, choose Allow and try again." : "";
   const shown = (url) => url.replace(/^https:\/\//, "");
 
   const show = (url, message) => {
     main.hidden = false;
+    $("signin").hidden = true;
+    $("setup").hidden = false;
     if (url) $("address").value = shown(url);
     $("error").textContent = message || "";
     $("anyway").hidden = !(url && message);
@@ -66,7 +86,7 @@
   const connect = async (url) => {
     try {
       if (await invoke("server_answers", { url })) return open(url);
-      show(url, `${shown(url)} isn't answering. Check the address, and that BawtHub is running.`);
+      show(url, `${shown(url)} isn't answering. Check the address, and that BawtHub is running.${mac}`);
     } catch (e) {
       show("", String(e));
     }
@@ -90,7 +110,28 @@
     if (e.button === 0 && e.target.id !== "close") void invoke("start_drag");
   });
 
-  invoke("get_servers").then((servers) => (servers[0] ? connect(servers[0]) : show()), () => show());
+  // The app comes back here when the server sends visitors to another site to
+  // sign in, since Google and others refuse to do that inside an app.
+  const askSignIn = (server) => {
+    main.hidden = false;
+    $("signin").hidden = false;
+    $("setup").hidden = true;
+    $("site").textContent = shown(server);
+    $("browser").focus();
+  };
+  let tries = 0;
+  $("browser").addEventListener("click", async () => {
+    const mine = ++tries;
+    $("browser").textContent = "Open the browser again";
+    $("signin-status").textContent = "Finish in your browser. This window continues by itself.";
+    const problem = await invoke("browser_sign_in").then(() => "", String);
+    if (mine === tries) $("signin-status").textContent = problem;
+  });
+  $("here").addEventListener("click", () => void invoke("sign_in_here").catch((e) => { $("signin-status").textContent = String(e); }));
+  $("other").addEventListener("click", () => show());
+
+  const signIn = location.search === "?sign-in";
+  invoke("get_servers").then((servers) => (servers[0] && signIn ? askSignIn(servers[0]) : servers[0] ? connect(servers[0]) : show()), () => show());
 </script>
 </body>
 </html>

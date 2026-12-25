@@ -1,7 +1,9 @@
 "use client";
-import { APP_RESYNC_EVENT } from "@/app/chat/stream/appResync";
+import { onAppResync } from "@/app/chat/stream/appResync";
 
 import { useEffect } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { watchPersistedToasts } from "./notificationFeed";
 import {
   MAX_CATCH_UP_PAGES,
   SYSTEM_EVENT_WINDOW_EVENT,
@@ -9,7 +11,7 @@ import {
   fetchSystemEvents,
   parseSystemEvent,
 } from "./systemEvents";
-import { useNotificationStore, type PersistedToastRow } from "./useNotificationStore";
+import { useNotificationStore } from "./useNotificationStore";
 import type { SystemEventReceipt } from "./systemEvents";
 
 /**
@@ -35,21 +37,6 @@ export async function catchUpSystemEvents(
   }
 }
 
-/** TASK-3708: persisted toast notices (bell rows with metadata.type "toast")
- * have no ledger row; read them so Events still shows them after a reload. */
-export async function loadPersistedToasts(userId: string, signal?: AbortSignal,
-  fetcher: typeof fetch = fetch): Promise<PersistedToastRow[]> {
-  try {
-    const res = await fetcher(`/api/notifications?user_id=${encodeURIComponent(userId)}&limit=100`,
-      { credentials: "same-origin", cache: "no-store", signal });
-    if (!res.ok) return [];
-    const body = (await res.json()) as { items?: PersistedToastRow[] };
-    return (body.items ?? []).filter((row) => row?.metadata?.type === "toast");
-  } catch {
-    return [];
-  }
-}
-
 /**
  * TASK-1745: keep the Events log on the durable system ledger.
  *
@@ -58,6 +45,7 @@ export async function loadPersistedToasts(userId: string, signal?: AbortSignal,
  * 404/503 marks the ledger unsupported, so TASK-1743's poll history stays.
  */
 export function useSystemEventHistory(userId: string | null | undefined): void {
+  const queryClient = useQueryClient();
   useEffect(() => {
     const store = useNotificationStore.getState;
     if (!userId) {
@@ -98,16 +86,15 @@ export function useSystemEventHistory(userId: string | null | undefined): void {
       const receipt = parseSystemEvent((event as CustomEvent).detail);
       if (receipt) store().ingestSystemEvents([receipt], { live: true });
     };
-    void loadPersistedToasts(userId, controller.signal).then((rows) => {
-      if (!controller.signal.aborted && rows.length) store().ingestPersistedToasts(rows);
-    });
+    const offToasts = watchPersistedToasts(queryClient, userId, (rows) => store().ingestPersistedToasts(rows));
     window.addEventListener(SYSTEM_EVENT_WINDOW_EVENT, onLive);
-    window.addEventListener(APP_RESYNC_EVENT, schedule);
+    const offResync = onAppResync(schedule, undefined, { spread: true });
     schedule();
     return () => {
       controller.abort();
       window.removeEventListener(SYSTEM_EVENT_WINDOW_EVENT, onLive);
-      window.removeEventListener(APP_RESYNC_EVENT, schedule);
+      offResync();
+      offToasts();
     };
-  }, [userId]);
+  }, [userId, queryClient]);
 }

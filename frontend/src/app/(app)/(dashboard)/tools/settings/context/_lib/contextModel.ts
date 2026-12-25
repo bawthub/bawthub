@@ -237,6 +237,39 @@ export const CONTEXT_GROUPS: readonly ContextGroup[] = [
   },
 ] as const;
 
+const metaOf = (key: ContextKey): ContextKeyMeta =>
+  CONTEXT_GROUPS.flatMap((group) => group.keys).find((meta) => meta.key === key)!;
+
+/**
+ * The same settings on a bot's own page, in the order someone sets up a bot.
+ * The global budget section splits in two: what fits, and when to start fresh.
+ */
+export const BOT_CONTEXT_GROUPS: readonly ContextGroup[] = [
+  ...CONTEXT_GROUPS.filter((group) => group.id === "scope" || group.id === "raw"),
+  ...CONTEXT_GROUPS.filter((group) => group.id === "summaries")
+    .map((group) => ({ ...group, keys: [...group.keys, metaOf("summarization_job")] })),
+  {
+    id: "budget",
+    title: "Context budget",
+    blurb: "The model window minus the reply reserve is the space available for the prompt.",
+    column: "right",
+    keys: [metaOf("request_output_reserve"), metaOf("model_context_window_default")],
+  },
+  {
+    id: "fresh",
+    title: "Start fresh",
+    blurb: "When to start a new session instead of compacting the current one.",
+    column: "right",
+    keys: [
+      metaOf("agent_compact_threshold"),
+      metaOf("agent_auto_new"),
+      metaOf("agent_auto_new_percent"),
+      metaOf("agent_auto_new_cache_expired"),
+      metaOf("agent_auto_new_cache_min_tokens"),
+    ],
+  },
+];
+
 export const ALL_CONTEXT_KEYS: readonly ContextKey[] = CONTEXT_GROUPS.flatMap(
   (g) => g.keys.map((k) => k.key)
 );
@@ -264,13 +297,13 @@ export function rowValue(meta: ContextKeyMeta, setting: ResolvedSetting | undefi
 
 /** What is stored globally for an object setting. Built-in defaults aren't stored, so a save never pins them. */
 export function storedObject(setting: ResolvedSetting | undefined): Record<string, unknown> {
-  return setting?.source === "global" || setting?.source === "global_override" ? asObject(setting.value) : {};
+  return sourceKind(setting?.source) === "global" ? asObject(setting?.value) : {};
 }
 
 /** Whether a row's own value is set globally: a field row only when that field is stored. */
 export function isSetGlobally(meta: ContextKeyMeta, setting: ResolvedSetting | undefined): boolean {
   if (meta.field) return Object.hasOwn(storedObject(setting), meta.field);
-  return setting?.source === "global" || setting?.source === "global_override";
+  return sourceKind(setting?.source) === "global";
 }
 
 /** The value to save for a row: a field row keeps every other stored field. */
@@ -295,25 +328,13 @@ export function objectProblem(meta: ContextKeyMeta, value: unknown): string | nu
   return null;
 }
 
-/** Source-provenance → badge presentation. Mirrors EffectiveConfigDrawer. */
-export const SOURCE_STYLES: Record<string, { cls: string; label: string }> = {
-  code_default: { cls: "border-white/15 bg-white/5 text-white/50", label: "default" },
-  default: { cls: "border-white/15 bg-white/5 text-white/50", label: "default" },
-  global: { cls: "border-sky-400/30 bg-sky-500/10 text-sky-200/80", label: "global" },
-  global_override: { cls: "border-sky-400/30 bg-sky-500/10 text-sky-200/80", label: "global" },
-  bot: { cls: "border-emerald-400/30 bg-emerald-500/10 text-emerald-200/80", label: "bot override" },
-  bot_override: { cls: "border-emerald-400/30 bg-emerald-500/10 text-emerald-200/80", label: "bot override" },
-  request_flag: { cls: "border-amber-400/30 bg-amber-500/10 text-amber-200/80", label: "per-turn" },
-  agent_backend_config: { cls: "border-fuchsia-400/30 bg-fuchsia-500/10 text-fuchsia-200/80", label: "legacy" },
-};
+/** Who set a value: nobody, the global defaults, or this bot. */
+export type SourceKind = "default" | "global" | "bot";
 
-export function sourceStyle(source: string | undefined) {
-  return (
-    SOURCE_STYLES[source ?? ""] ?? {
-      cls: "border-white/15 bg-white/5 text-white/50",
-      label: source || "default",
-    }
-  );
+export function sourceKind(source: string | undefined): SourceKind {
+  // An older per-bot value (agent_backend_config) is still the bot's own.
+  if (isOverride(source) || source === "agent_backend_config") return "bot";
+  return source === "global" || source === "global_override" ? "global" : "default";
 }
 
 /** True when the resolved value came from a bot override (highest precedence). */
@@ -324,6 +345,7 @@ export function isOverride(source: string | undefined): boolean {
 export function formatContextValue(value: unknown): string {
   if (value === null || value === undefined) return "—";
   if (typeof value === "boolean") return value ? "on" : "off";
+  if (typeof value === "number") return value.toLocaleString();
   if (typeof value === "object") return JSON.stringify(value);
   return String(value);
 }

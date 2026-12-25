@@ -2,6 +2,7 @@
 
 import clsx from "clsx";
 import type { ReactNode } from "react";
+import RetryButton from "../../tasks/_components/RetryButton";
 import EmptyState from "./EmptyState";
 import ErrorState from "./ErrorState";
 import LoadingState from "./LoadingState";
@@ -13,6 +14,8 @@ export default function DataPanel({
   children,
   loading = false,
   error,
+  onRetry,
+  retrying = false,
   empty = false,
   emptyTitle,
   emptyDescription,
@@ -26,6 +29,9 @@ export default function DataPanel({
   children?: ReactNode;
   loading?: boolean;
   error?: string | null;
+  /** Shown as a Retry button inside the error. */
+  onRetry?: () => void;
+  retrying?: boolean;
   empty?: boolean;
   emptyTitle?: string;
   emptyDescription?: string;
@@ -47,7 +53,8 @@ export default function DataPanel({
 
       <div className={clsx("mt-4", bodyClassName)}>
         {loading ? <LoadingState label={typeof title === "string" ? `Loading ${title.toLowerCase()}...` : "Loading..."} /> : null}
-        {!loading && error ? <ErrorState title={typeof title === "string" ? `${title} unavailable` : "Unavailable"} message={error} /> : null}
+        {!loading && error ? <ErrorState title={typeof title === "string" ? `${title} unavailable` : "Unavailable"} message={error}
+          action={onRetry ? <RetryButton onRetry={onRetry} retrying={retrying} /> : undefined} /> : null}
         {!loading && !error && empty ? (
           <EmptyState title={emptyTitle} description={emptyDescription} />
         ) : null}

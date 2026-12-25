@@ -136,7 +136,6 @@ class LocalRuntimeGuardTests(unittest.TestCase):
             "pull_policy": "never",
             "environment": {
                 "LLM_BAWT_OPS_WORKER_IMAGE": self.ids["ops-worker"],
-                "LLM_BAWT_OPS_RECONCILER_IMAGE": self.ids["app"],
             },
         }
         for name, ref in self.descriptor["database_images"].items():
@@ -194,15 +193,6 @@ class LocalRuntimeGuardTests(unittest.TestCase):
         with self.assertRaisesRegex(InstallInputError, "verified local worker"):
             self.check()
         self.assertEqual(self.inspects, [])
-
-    def test_rejects_ops_reconciler_tag_or_wrong_image_id(self):
-        service = self.services["ops-reconciler"]
-        for wrong in (service["image"], self.ids["ops-worker"]):
-            with self.subTest(wrong=wrong):
-                service["environment"]["LLM_BAWT_OPS_RECONCILER_IMAGE"] = wrong
-                with self.assertRaisesRegex(InstallInputError, "reconciler image IDs"):
-                    self.check()
-                self.assertEqual(self.inspects, [])
 
     def test_rejects_missing_image_or_retagged_local_image(self):
         ref = self.services["local-model-bridge"]["image"]

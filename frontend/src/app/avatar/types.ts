@@ -95,6 +95,12 @@ export interface OrigMaterialProps {
   depthWrite: boolean;
 }
 
+/** Which of a model's shapes drive lip sync and blinking, as "MeshName::MorphName". */
+export interface MorphTargetMappings {
+  mouthOpen?: string;
+  blink?: string;
+}
+
 export interface MorphRef {
   mesh: THREE.Mesh;
   index: number;

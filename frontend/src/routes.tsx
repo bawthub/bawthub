@@ -2,6 +2,7 @@ import { lazy, Suspense } from "react";
 import type { RouteObject } from "react-router-dom";
 import { Navigate, Outlet, useLocation, useParams } from "react-router-dom";
 import { legacyRedirectTarget } from "@/lib/navigation/catalog";
+import { loadOpeningChat } from "@/app/chat/LazyChatUI";
 import ChatBotPage from "@/app/(app)/(fullscreen)/chat/[bot]/page";
 import ChatBotLayout from "@/app/(app)/(fullscreen)/chat/[bot]/layout";
 
@@ -9,8 +10,9 @@ import ChatBotLayout from "@/app/(app)/(fullscreen)/chat/[bot]/layout";
 // AppLayoutClient provides the full provider tree + nav + shell.
 // Imported via React.lazy so the heavy components (Three.js, etc)
 // don't block the initial route render.
+// A page that opens with a chat on screen fetches the chat with the shell.
 const AppLayoutClient = lazy(
-  () => import("@/app/(app)/AppLayoutClient"),
+  () => Promise.all([import("@/app/(app)/AppLayoutClient"), loadOpeningChat()]).then(([shell]) => shell),
 );
 const SetupPage = lazy(() => import("@/app/setup/page"));
 const OAuthConsentPage = lazy(() => import("@/app/oauth/consent/page"));

@@ -2,6 +2,7 @@
 
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
+import { DEVICE_STORE_KEYS } from "@/lib/prefKeys";
 
 /** Per-bot "Live avatar" toggle (TASK-2825), kept in this browser's localStorage. */
 interface LiveAvatarPrefs {
@@ -29,7 +30,7 @@ export const useLiveAvatarPrefs = create<LiveAvatarPrefs>()(
         return { enabledByBot: next };
       }),
     }),
-    { name: "bawthub-live-avatar", version: 1 },
+    { name: DEVICE_STORE_KEYS.liveAvatar, version: 1 },
   ),
 );
 

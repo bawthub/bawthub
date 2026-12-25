@@ -2,33 +2,16 @@
 
 import { useState, useCallback } from "react";
 import { GitBranch, Loader2, Check } from "lucide-react";
-import { useChatStream } from "@/app/chat/stream/ChatStreamContext";
-import { dispatchTaskMessage } from "@/app/tasks/dispatchTaskMessage";
-import { buildDispatchRequestContent } from "@/app/tasks/taskDispatchPrompt";
-import { admitChatCommand } from "@/app/tasks/admitChatCommand";
-import { useBots } from "@/lib/useBots";
-import { makeMessageId } from "@/app/chat/makeMessageId";
-import { resolvedAuthorOr } from "@/app/chat/messageAuthor";
-import { useViewerAuthor } from "@/app/chat/useViewerAuthor";
 import { useAppStore } from "@/app/useAppStore";
-import { getClientOrigin } from "@/lib/agentOrigin";
 import DispatchNoteDialog from "@/app/_components/DispatchNoteDialog";
+
+export type PlanDispatch = (input: { botId: string; userId: string; note?: string; clearContext: boolean }) => Promise<void>;
 
 interface PlanDispatchButtonProps {
   /** Bot slug to dispatch to */
   botId: string | null;
-  /**
-   * Called on click with the resolved origin, optional note, and optional bot override slug.
-   * Return the system prompt and user-visible message.
-   * May be async (e.g. to fetch project context or update task status before dispatch).
-   */
-  buildMessages: (origin: string, note?: string, botOverride?: string) =>
-    | { systemPrompt: string; visibleMessage: string }
-    | Promise<{ systemPrompt: string; visibleMessage: string }>;
-  /** Called after the stream starts successfully */
-  onDispatched?: () => void;
-  /** Called on error so the caller can do cleanup (e.g. mark task as failed) */
-  onError?: (error: string) => void;
+  /** Send the plan request; reject with the reason when it wasn't sent. */
+  dispatch: PlanDispatch;
   /** Called when dispatching state changes — lets parent disable sibling buttons */
   onDispatchingChange?: (dispatching: boolean) => void;
   /** Task short ID for the note dialog title */
@@ -39,18 +22,13 @@ interface PlanDispatchButtonProps {
 
 export default function PlanDispatchButton({
   botId,
-  buildMessages,
-  onDispatched,
-  onError,
+  dispatch,
   onDispatchingChange,
   taskShortId,
   label = "Plan",
   disabled,
 }: PlanDispatchButtonProps) {
-  const chatStream = useChatStream();
-  const { bots } = useBots();
   const selectedUser = useAppStore((s) => s.selectedUser);
-  const viewerAuthor = useViewerAuthor(selectedUser);
   const [dispatching, setDispatching] = useState(false);
   const [sent, setSent] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -70,53 +48,16 @@ export default function PlanDispatchButton({
     setError(null);
 
     try {
-      // Reset bot context before dispatch if requested. Wait only for the
-      // reset's admission: it is queued ahead of the dispatch, and a busy bot
-      // can take minutes to finish it. Best-effort — a failure doesn't block.
-      if (clearContext && effectiveBotId) {
-        await admitChatCommand({ botId: effectiveBotId, userId: dispatchUser, content: "/new" });
-      }
-
-      const origin = getClientOrigin();
-
-      const { systemPrompt, visibleMessage } = await buildMessages(origin, note, botOverride);
-
-      console.info("[agents.dispatch] plan", { dispatchSource: "agents.plan", userId: dispatchUser, botId: effectiveBotId, botOverride: !!botOverride, clearContext: !!clearContext });
-
-      const localUserMessageId = makeMessageId();
-      const localTimestamp = new Date().toISOString();
-      const userAuthor = resolvedAuthorOr("user", dispatchUser, viewerAuthor);
-
-      await dispatchTaskMessage(chatStream, bots, {
-        botId: effectiveBotId,
-        userId: dispatchUser,
-        isAgentBot: true,
-        userMessage: {
-          id: localUserMessageId,
-          role: "user",
-          content: visibleMessage,
-          author: userAuthor,
-          timestamp: localTimestamp,
-        },
-        requestMessages: [
-          { role: "user", content: buildDispatchRequestContent(systemPrompt, note) },
-        ],
-        forwardFullMessageList: true,
-        augmentMemory: false,
-      });
-
+      await dispatch({ botId: effectiveBotId, userId: dispatchUser, note, clearContext: !!clearContext });
       setSent(true);
       setTimeout(() => setSent(false), 4000);
-      onDispatched?.();
     } catch (err) {
-      const message = err instanceof Error ? err.message : "Dispatch failed";
-      setError(message);
-      onError?.(message);
+      setError(err instanceof Error ? err.message : "Dispatch failed");
     } finally {
       setDispatching(false);
       onDispatchingChange?.(false);
     }
-  }, [botId, dispatching, sent, selectedUser, viewerAuthor, chatStream, bots, buildMessages, onDispatched, onError, onDispatchingChange]);
+  }, [botId, dispatching, sent, selectedUser, dispatch, onDispatchingChange]);
 
   return (
     <>

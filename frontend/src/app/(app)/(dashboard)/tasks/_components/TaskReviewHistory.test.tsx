@@ -27,7 +27,7 @@ test("shows imported reviewer identity, verdict, stage, revision, date and sourc
 
 test("closed tasks show the total review count but mount no review bodies until expanded", () => {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
-  client.setQueryData(["task-review-availability"], { ready: true, canWrite: false });
+  client.setQueryData(["task-review-availability"], { canWrite: false });
   client.setQueryData(["task-reviews", "task-1"], {
     pages: [{ reviews: [review], total: 31, nextCursor: "older" }], pageParams: [""],
   });

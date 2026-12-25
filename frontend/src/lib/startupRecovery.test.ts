@@ -242,14 +242,14 @@ test("failed main module yields readable diagnostics without main ever running",
 test("entry scheduling and route Suspense cannot intentionally hand off to null", () => {
   const main = readFileSync(new URL("../main.tsx", import.meta.url), "utf8");
   const routes = readFileSync(new URL("../routes.tsx", import.meta.url), "utf8");
-  const chatLayout = readFileSync(new URL("../app/(app)/(fullscreen)/chat/layout.tsx", import.meta.url), "utf8");
+  const chatLayout = readFileSync(new URL("../app/chat/WorkspaceSplitLayout.tsx", import.meta.url), "utf8");
   assert.doesNotMatch(main, /requestAnimationFrame\(dismissStartupSplash\)/);
   assert.doesNotMatch(routes, /fallback=\{null\}/);
   assert.match(routes, /RootErrorBoundary resetKey=\{location.key\}/);
   assert.doesNotMatch(routes, /const ChatBot(?:Page|Layout) = lazy/);
   assert.match(routes, /import ChatBotPage from/);
   // A compact notice only makes sense when a conversation can remain usable.
-  assert.match(chatLayout, /activeBot \? \{ returnToChat \} : null/);
+  assert.match(chatLayout, /onChat && urlBot \? \{ returnToChat \} : null/);
 });
 
 test("recovery belongs to pre-navigation routes and nested chat, not ordinary pages", () => {

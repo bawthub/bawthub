@@ -3,6 +3,7 @@
 import asyncio
 import json
 from collections.abc import Awaitable, Callable
+from contextlib import nullcontext
 from types import SimpleNamespace
 from typing import cast
 from unittest.mock import AsyncMock
@@ -10,10 +11,13 @@ from unittest.mock import AsyncMock
 import pytest
 from fastapi import WebSocket
 
+from bawthub import handler as handler_mod
 from bawthub import main_websocket as ws
 from bawthub import openai_realtime_api_events as ora
+from bawthub.exceptions import MissingServiceUnavailable
 from bawthub.llm.chatbot import Chatbot
 from bawthub.tts.base_provider import TTSProviderError
+from tests.call_reply import start_reply
 
 
 @pytest.mark.parametrize(
@@ -50,16 +54,18 @@ async def test_realtime_route_not_gated_by_moshi_tts(
     handler = SimpleNamespace(
         quest_manager=SimpleNamespace(wait=AsyncMock()), cleanup=AsyncMock()
     )
-    socket = SimpleNamespace(close=AsyncMock())
+    socket = SimpleNamespace(close=AsyncMock(), query_params={})
     run_route = cast(
         Callable[[WebSocket, ws.BawtHubHandler, str], Awaitable[None]],
         vars(ws)["_run_route"],
     )
-    await run_route(
-        cast(WebSocket, socket), cast(ws.BawtHubHandler, handler), "test-connection"
-    )
+    # A refusal raises, so the route's caller tells the page why.
+    refusal = nullcontext() if admitted else pytest.raises(MissingServiceUnavailable)
+    with refusal:
+        await run_route(
+            cast(WebSocket, socket), cast(ws.BawtHubHandler, handler), "test-connection"
+        )
     assert receive.await_count == int(admitted)
-    assert socket.close.await_count == int(not admitted)
 
 
 @pytest.mark.asyncio
@@ -101,59 +107,31 @@ async def test_voice_change_or_disable_uses_existing_barge_in(
 
 
 @pytest.mark.asyncio
-async def test_selected_unavailable_clone_reports_text_only_warning(
+async def test_a_voice_that_cannot_speak_is_named_once(
     monkeypatch: pytest.MonkeyPatch,
 ):
-    from fastapi import WebSocketDisconnect
-
-    from bawthub.exceptions import WebSocketClosedError
-    from bawthub.voice_sessions import VoiceSessions
-
-    sessions = VoiceSessions()
-    current_task = asyncio.current_task()
-    assert current_task is not None
-    connection = sessions.connect(current_task)
-    monkeypatch.setattr(ws, "voice_sessions", sessions)
+    select = AsyncMock(return_value=None)
     registry = SimpleNamespace(
-        select_template=AsyncMock(return_value=None), realtime_voice_id=lambda v: v
+        select_template=select,
+        realtime_voice_id=lambda v: v,
+        unavailable_reason=lambda v: "Pocket isn't reachable right now",
+        owns_voice=lambda v: True,
     )
-    monkeypatch.setattr(ws, "get_registry", lambda: registry)
-    socket = SimpleNamespace(
-        headers={},
-        receive_text=AsyncMock(
-            side_effect=[
-                json.dumps(
-                    {
-                        "type": "session.update",
-                        "session": {
-                            "allow_recording": False,
-                            "bot_id": "test",
-                            "user_id": "operator",
-                            "voice": "pocket:missing",
-                        },
-                    }
-                ),
-                WebSocketDisconnect(),
-            ]
-        ),
-    )
-    handler = SimpleNamespace(
-        update_session=AsyncMock(),
-        tts_mode=True,
-        tts_voice="pocket:missing",
-        recorder=None,
-    )
-    queue: asyncio.Queue[ora.ServerEvent] = asyncio.Queue()
-    with pytest.raises(WebSocketClosedError):
-        await ws.receive_loop(
-            cast(WebSocket, socket), cast(ws.BawtHubHandler, handler), queue, connection
-        )
-    assert (await queue.get()).type == "session.updated"
-    warning = await queue.get()
+    monkeypatch.setattr(handler_mod, "get_registry", lambda: registry)
+    handler = ws.BawtHubHandler()
+    handler.tts_voice = "pocket:missing"
+
+    await handler.prepare_voice()
+    warning = handler.output_queue.get_nowait()
     assert isinstance(warning, ora.Error)
     assert warning.error.type == "warning"
-    assert "text-only" in warning.error.message
-    registry.select_template.assert_awaited_once_with("pocket:missing")
+    assert warning.error.message == (
+        "Pocket isn't reachable right now. Replies are text-only for now."
+    )
+    # The replies that follow stay silent about it.
+    assert await handler.start_up_tts(start_reply(handler)) is None
+    assert handler.output_queue.empty()
+    assert all(call.args == ("pocket:missing",) for call in select.await_args_list)
 
 
 @pytest.mark.asyncio
@@ -239,7 +217,11 @@ async def test_realtime_session_user_pinned_by_proxy_header(
         ),
     )
     handler = SimpleNamespace(
-        update_session=AsyncMock(), tts_mode=True, tts_voice="unmute", recorder=None
+        update_session=AsyncMock(),
+        prepare_voice=AsyncMock(),
+        tts_mode=True,
+        tts_voice="unmute",
+        recorder=None,
     )
     queue: asyncio.Queue[ora.ServerEvent] = asyncio.Queue()
     if closed:

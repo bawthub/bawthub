@@ -1,6 +1,7 @@
 """OpenAI-compatible /v1/audio/speech; fake provider, no live synthesis."""
 
 import io
+import threading
 import wave
 from typing import Any, cast
 
@@ -156,3 +157,23 @@ def test_route_is_mounted_on_the_backend():
     from bawthub.main_websocket import app
 
     assert "/v1/audio/speech" in {getattr(r, "path", "") for r in app.routes}
+
+
+def test_encoding_runs_off_the_call_loop(
+    client: SpeechClient, monkeypatch: pytest.MonkeyPatch
+):
+    ran_on: dict[str, int] = {}
+    pcm, encode = route.buffered_pcm, route.encode
+
+    async def on_loop(stream: Any):
+        ran_on["loop"] = threading.get_ident()
+        return await pcm(stream)
+
+    def in_thread(*args: Any):
+        ran_on["encode"] = threading.get_ident()
+        return encode(*args)
+
+    monkeypatch.setattr(route, "buffered_pcm", on_loop)
+    monkeypatch.setattr(route, "encode", in_thread)
+    assert speak(client, response_format="wav").status_code == 200
+    assert ran_on["encode"] != ran_on["loop"]

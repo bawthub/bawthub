@@ -21,8 +21,14 @@ let failCommit = false;
 
 function makeTx() {
   return {
-    $queryRaw: async (strings: TemplateStringsArray) => {
+    $queryRaw: async (strings: TemplateStringsArray, ...values: unknown[]) => {
       const sql = strings.join("?");
+      if (sql.includes("WITH ORDINALITY")) {
+        // The one-statement position write; here every listed task moves.
+        const ids = values[0] as string[];
+        events.push(...ids.map((id) => `tx:task.update:${id}`));
+        return ids.map((id) => ({ id }));
+      }
       if (sql.includes("pg_advisory_xact_lock")) { events.push("tx:focusLock"); return [{ locked: true }]; }
       if (sql.includes("FOR UPDATE")) {
         events.push("tx:lock");
@@ -369,6 +375,30 @@ test("TASK-1422: under the row lock a bot needs check links to enter REVIEW; the
   assert.equal("checkLinks" in updates[1], false);
 });
 
+test("only a person moves or deletes a task the row lock finds in BUG", async () => {
+  prismaFake.$transaction = wrapTx((t) => {
+    const read = t.$queryRaw;
+    t.$queryRaw = async (strings: TemplateStringsArray, ...values: unknown[]) =>
+      (await read(strings, ...values) as Array<Record<string, unknown>>).map((row) => "status" in row ? { ...row, status: "BUG" } : row) as any;
+    return t;
+  });
+  const move = (actor: Parameters<typeof handler.TaskUpdateHandler.run>[0]) =>
+    handler.TaskUpdateHandler.run(actor, (ctx) => ctx.patchTask({ taskId: "t1", fields: { status: "QUEUED" } }));
+  try {
+    for (const actor of [
+      { actorType: "bot", actorId: "b1" }, { actorType: "cron", actorId: "job" }, { actorType: "user", actorId: "browser-check" },
+    ] as const) {
+      await assert.rejects(move(actor), handler.BugLockedError);
+      await assert.rejects(handler.TaskUpdateHandler.run(actor, (ctx) => ctx.softDeleteTask("t1")), handler.BugLockedError);
+      await handler.TaskUpdateHandler.run(actor, (ctx) => ctx.patchTask({ taskId: "t1", fields: { title: "Note" } }));
+    }
+    await move(USER);
+    await handler.TaskUpdateHandler.run(USER, (ctx) => ctx.softDeleteTask("t1"));
+  } finally {
+    prismaFake.$transaction = baseTransaction;
+  }
+});
+
 // ── afterTaskWrite (embedding) contract ──────────────────────────────────
 
 test("content writes fire their op once each, after the commit", async () => {
@@ -389,7 +419,6 @@ test("status, position, focus-free and step writes fire no hook", async () => {
   on(() => { fired += 1; });
   await handler.TaskUpdateHandler.run(USER, async (ctx) => {
     await ctx.writeStatus({ taskId: "t1", data: { status: "IN_PROGRESS", agentBotId: "byte", response: null } });
-    await ctx.writeStatuses([{ taskId: "t1", data: { status: "PLANNING" } }]);
     await ctx.reorderTasks(["t1", "t2"]);
     await ctx.replaceSteps("t1", [{ title: "a" }]);
     await ctx.reorderSteps("t1", ["s1"]);
@@ -411,11 +440,3 @@ test("a throwing hook is isolated: later hooks run and the writer resolves", asy
 });
 
 // ── Status invariants on every task row write ────────────────────────────
-
-test("writeStatuses takes the focus lock before any row lock", async () => {
-  await handler.TaskUpdateHandler.run(USER, (ctx) => ctx.writeStatuses([
-    { taskId: "t1", data: { status: "QUEUED" } },
-    { taskId: "t2", data: { status: "QUEUED" } },
-  ]));
-  assert.equal(events[0], "tx:focusLock");
-});

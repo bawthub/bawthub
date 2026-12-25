@@ -95,37 +95,37 @@ def ensure_moshi_mixes(store: Any) -> list[str]:
 async def ensure_default_voice() -> bool:
     """Set the global ``default_voice`` to BawtHub Female when it is unset,
     so a fresh install speaks before the owner picks. Never raises."""
-    import httpx
+    from bawthub.connections import service_headers
+    from bawthub.llm_client import request_json
 
-    from bawthub.connections import read_service_token
-    from bawthub.constants import LLM_SERVER
-
-    url = f"{LLM_SERVER}/v1/settings"
+    headers = service_headers()
     try:
-        token = read_service_token()
-        headers = {"Authorization": f"Bearer {token}"} if token else {}
-        async with httpx.AsyncClient(timeout=10, headers=headers) as client:
-            res = await client.get(
-                url, params={"scope_type": "global", "key": "default_voice"}
-            )
-            res.raise_for_status()
-            for row in res.json().get("settings") or []:
-                value = row.get("value")
-                if (
-                    row.get("key") == "default_voice"
-                    and isinstance(value, str)
-                    and value.strip()
-                ):
-                    return False
-            res = await client.put(
-                url,
-                json={
-                    "scope_type": "global",
-                    "key": "default_voice",
-                    "value": FALLBACK_DEFAULT,
-                },
-            )
-            res.raise_for_status()
+        saved = await request_json(
+            "GET",
+            "/v1/settings",
+            deadline=10,
+            params={"scope_type": "global", "key": "default_voice"},
+            headers=headers,
+        )
+        for row in saved.get("settings") or []:
+            value = row.get("value")
+            if (
+                row.get("key") == "default_voice"
+                and isinstance(value, str)
+                and value.strip()
+            ):
+                return False
+        await request_json(
+            "PUT",
+            "/v1/settings",
+            deadline=10,
+            json={
+                "scope_type": "global",
+                "key": "default_voice",
+                "value": FALLBACK_DEFAULT,
+            },
+            headers=headers,
+        )
     except Exception:
         log.warning("Could not set the fallback default voice", exc_info=True)
         return False

@@ -6,7 +6,8 @@ import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import { Hono } from "hono";
 import type { AppEnv } from "../lib/env";
-import { setRequestUser } from "../lib/identity/requestUser";
+import { setRequestUser, type UserVia } from "../lib/identity/requestUser";
+import { withToken } from "../lib/auth/serviceTokenFixture";
 import { proxyRoutes } from "./proxy";
 
 const json = (schema: unknown) => ({ content: { "application/json": { schema } } });
@@ -28,6 +29,8 @@ const OPENAPI = {
     "/v1/setup/first-bot": { post: { parameters: [{ name: "user_id", in: "query" }] } },
     "/v1/setup/bot-presets": { post: { parameters: [{ name: "user_id", in: "query" }] } },
     "/v1/turn-logs": { get: { parameters: [{ name: "user_id", in: "query" }, { name: "active_only", in: "query" }] } },
+    "/v1/history": { get: { parameters: [{ name: "user_id", in: "query" }] } },
+    "/v1/turn-logs/{turn_id}": { get: { parameters: [{ name: "turn_id", in: "path", required: true }] } },
     "/v1/turn-logs/{turn_id}/response": {
       get: { parameters: [{ name: "user_id", in: "query", required: true }, { name: "bot_id", in: "query", required: true }] },
     },
@@ -53,6 +56,7 @@ function mockBackend(t: TestContext, result: () => Response = () => Response.jso
 const origin = "https://dev.bawthub.com";
 
 test("integration binding is bound before the integration proxy and forwards the bound bytes", async (t) => {
+  withToken(t);
   const calls = mockBackend(t);
   const headers = { host: "dev.bawthub.com", origin, "content-type": "application/json" };
   const refused = await app.request(`${origin}/api/chat/proxy/v1/integrations/nextcloud-talk/bindings`, {
@@ -104,6 +108,24 @@ test("query-scoped reads get the request user and keep other params", async (t) 
   assert.equal((await app.request("/api/chat/proxy/v1/turn-logs?userId=operator")).status, 403, "camelCase alias is checked too");
   await app.request("/api/chat/proxy/v1/turn-logs?active_only=true");
   assert.equal(calls[0].url.pathname + calls[0].url.search, "/v1/turn-logs?active_only=true&user_id=alice");
+});
+
+test("llm-bawt is told only a signed-in person, never a pick, a bot or a client's header", async (t) => {
+  const calls = mockBackend(t);
+  const expected = { session: "alice", proxy: "alice", picker: null, bot: null, none: null };
+  for (const [via, named] of Object.entries(expected)) {
+    const caller = new Hono<AppEnv>();
+    caller.use("*", async (c, next) => {
+      if (via !== "none") setRequestUser(c, { id: "alice", email: null, via: via as UserVia });
+      await next();
+    });
+    caller.route("/", proxyRoutes);
+    for (const path of ["history", "turn-logs/turn"]) {
+      await caller.request(`/api/chat/proxy/v1/${path}`, { headers: { "X-BawtHub-User": "operator" } });
+      assert.equal(new Headers(calls.at(-1)?.options?.headers).get("X-BawtHub-User"), named, `${via} ${path}`);
+    }
+  }
+  assert.equal(calls.length, 10);
 });
 
 test("turn response projection binds identity, forwards raw JSON, and disables caching", async (t) => {

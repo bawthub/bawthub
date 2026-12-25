@@ -1,13 +1,13 @@
 import clsx from "clsx";
 import { KeyRound } from "lucide-react";
-import { useMemo } from "react";
+import { type ReactNode, useMemo } from "react";
 import ProviderIcon from "@/app/chat/ProviderIcon";
-import { MovableBotChip } from "@/app/tools/botModelDrag";
+import { DROP_HIGHLIGHT, DroppableRouteRow, MovableBotChip } from "@/app/tools/botModelDrag";
 import { providerDisplayName } from "@/lib/ui";
 import { JobModelChip } from "@/app/tools/JobModelChip";
 import type { JobModel } from "@/app/tools/jobModel";
 import type { CatalogModel, ModelAccessPath, ModelEndpoint } from "@/app/tools/api";
-import { botRouteSummary } from "@/app/tools/modelCatalogPresentation";
+import { botRouteSummary, harnessName } from "@/app/tools/modelCatalogPresentation";
 import type { MovableBot } from "@/app/tools/useBotModelMove";
 import { claudeAccountLabel, type ProviderDescriptor } from "@/app/providers/useProviders";
 
@@ -18,7 +18,16 @@ interface MapGroup {
   model: string | null;
   provider: string | null;
   route: { label: string; metered: boolean };
+  /** What a bot dropped on the row moves to; null when the row names no route. */
+  target: { modelKey: string; endpointId: number; harness: string } | null;
   bots: MovableBot[];
+}
+
+function GroupRow({ group, children }: { group: MapGroup; children: ReactNode }) {
+  const { target } = group;
+  if (!target) return <li className={ROW}>{children}</li>;
+  return <DroppableRouteRow as="li" scope={`route-map/${target.harness}`} {...target}
+    className={(isOver) => clsx(ROW, "transition-colors", isOver && DROP_HIGHLIGHT)}>{children}</DroppableRouteRow>;
 }
 
 function ModelAndRoute({ group, warning }: { group: Pick<MapGroup, "model" | "provider" | "route">; warning?: string | null }) {
@@ -41,8 +50,8 @@ function ModelAndRoute({ group, warning }: { group: Pick<MapGroup, "model" | "pr
  * Who runs what (TASK-2594): one row per model + connection, with the bots on
  * it, so the whole fleet reads at a glance. The connection is in plain words
  * ("Codex subscription", "Claude Code · OpenRouter API key"). Tapping a bot
- * opens the same model picker as the library, and its chips drag onto the
- * library's models like the library's own (render inside BotModelDragProvider).
+ * opens the same model picker as the library. Bots drag between these rows and
+ * the library's models in any direction (render inside BotModelDragProvider).
  */
 export function BotRouteMap({ bots, endpoints, accessPaths, models, accounts = [], movingSlug, onMoveBot, jobs, onMoveJobs }: {
   bots: MovableBot[];
@@ -72,6 +81,7 @@ export function BotRouteMap({ bots, endpoints, accessPaths, models, accounts = [
         model: endpoint ? modelByKey.get(endpoint.model_key)?.display_name || endpoint.display_name || endpoint.model_key : null,
         provider: endpoint?.access_vendor ?? null,
         route: endpoint ? route : { label: "Not assigned", metered: false },
+        target: endpoint ? { modelKey: endpoint.model_key, endpointId: endpoint.id, harness: harnessName(bot) } : null,
         bots: [],
       };
       group.bots.push(bot);
@@ -107,13 +117,12 @@ export function BotRouteMap({ bots, endpoints, accessPaths, models, accounts = [
   if (!groups.length) return <p className="rounded-xl border border-white/[0.08] bg-white/[0.025] px-3 py-4 text-caption text-white/45">No bots yet.</p>;
 
   return <ul className="@container divide-y divide-white/[0.06] overflow-hidden rounded-xl border border-white/[0.08] bg-white/[0.025]" aria-label="Bots by model and connection">
-    {groups.map((group) => <li key={group.key}
-      className={ROW}>
+    {groups.map((group) => <GroupRow key={group.key} group={group}>
       <ModelAndRoute group={group} />
       <div className="flex min-w-0 flex-wrap items-center gap-1.5 pointer-coarse:gap-2">
         {group.bots.map((bot) => <MovableBotChip key={bot.slug} scope="route-map" bot={bot} moving={movingSlug === bot.slug} onMove={onMoveBot} />)}
       </div>
-    </li>)}
+    </GroupRow>)}
     {jobs ? <li className={ROW}>
       <div className="min-w-0">
         {jobsRow ? <ModelAndRoute group={jobsRow.group} warning={jobsRow.warning} />

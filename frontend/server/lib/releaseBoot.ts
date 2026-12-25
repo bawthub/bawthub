@@ -1,5 +1,8 @@
 /**
  * TASK-2717: a production server records its own release when it boots.
+ * Off unless the install turns on `recordUpdates` (PUT
+ * /api/tasks/releases/settings): it is for people who build BawtHub with
+ * BawtHub, and everyone else's Releases page holds their own releases.
  *
  * Every prod release (daily or off-cycle) ends with this server starting on a
  * new baked `release.json`, so boot is the one point every path shares. Dev/HMR
@@ -20,6 +23,17 @@ import type { ReleaseInfo } from "./releaseInfo";
 /** When nothing was released before, look back this far for landed cards. */
 const FIRST_RELEASE_LOOKBACK_MS = 24 * 60 * 60 * 1000;
 
+const SETTING = { entityId_key: { entityId: "_global", key: "releases.recordUpdates" } };
+
+export async function readRecordUpdates(db: PrismaClient = prisma): Promise<boolean> {
+  return (await db.userPreference.findUnique({ where: SETTING }))?.value === "true";
+}
+
+export async function writeRecordUpdates(on: boolean, db: PrismaClient = prisma): Promise<void> {
+  const value = String(on);
+  await db.userPreference.upsert({ where: SETTING, create: { ...SETTING.entityId_key, value }, update: { value } });
+}
+
 export function releaseName(version: string): string | null {
   const v = version.trim().replace(/^v/i, "");
   return /^\d+\.\d+\.\d+$/.test(v) ? `v${v}` : null;
@@ -34,7 +48,7 @@ export async function recordBootRelease(
   info: ReleaseInfo | null, now = new Date(), db: PrismaClient = prisma, ship = shipRelease,
 ): Promise<{ shipped: ReleaseView; next: ReleaseView | null } | null> {
   const name = info ? releaseName(info.version) : null;
-  if (!name) return null;
+  if (!name || !(await readRecordUpdates(db))) return null;
   const existing = await db.release.findUnique({ where: { name } });
   if (existing?.status === "RELEASED") return null;
 

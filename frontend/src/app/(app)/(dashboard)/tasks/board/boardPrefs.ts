@@ -9,6 +9,7 @@
 
 import type { TaskRowFilters } from "@/lib/taskRowFilters";
 import { DEFAULT_BOARD_VIEW } from "@/lib/taskBoard";
+import { ACCOUNT_PREF_KEYS } from "@/lib/prefKeys";
 
 export type BoardParamKey = "q" | "view" | "updated" | "lane" | keyof TaskRowFilters;
 
@@ -32,7 +33,7 @@ type SavedKey = (typeof SAVED_BOARD_PARAMS)[number];
 export type BoardPrefs = Partial<Record<SavedKey, string>>;
 
 /** The server preference key. */
-export const BOARD_PREFS_KEY = "tasks-board";
+export const BOARD_PREFS_KEY = ACCOUNT_PREF_KEYS.boardView;
 
 /** This browser's copy, read before the server preferences load (per user). */
 export function localBoardPrefsKey(user: string): string {

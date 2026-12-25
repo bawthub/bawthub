@@ -15,6 +15,7 @@ import type { UseSendMessageArgs } from "./useSendMessage";
 import { useSendMessage } from "./useSendMessage";
 import { useResumeTurn } from "../turns/useResumeTurn";
 import { useLatestCallback } from "../useLatestCallback";
+import { registerQueuedEditSender } from "../queuedEdit";
 import { useSideChats } from "../sideChat/sideChatStore";
 import { composerSubmitMode, resolveSteerCaps } from "./steerCaps";
 
@@ -105,6 +106,8 @@ export function useChatSenders({
   const stableSend = useLatestCallback(send);
   const stableSendContinuous = useLatestCallback(sendContinuous);
   const stableSendSide = useLatestCallback(sendSide);
+  // TASK-4093: an edited queued message goes out as this chat's own send would.
+  useEffect(() => registerQueuedEditSender(common.selectedBot, stableSend), [common.selectedBot, stableSend]);
   /** Advance the durable commit boundary and refresh the aggregate. */
   const acknowledgeChangedFiles = useCallback(async (
     summary: ChangedFilesSummary,

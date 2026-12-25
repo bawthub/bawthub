@@ -37,14 +37,25 @@ test("versions need a known component once each", () => {
   assert.throws(() => parseVersions([{ component: "app", version: "" }]), ReleaseInputError);
 });
 
-function appWith(calls: unknown[][]) {
+function appWith(calls: unknown[][], recordUpdates = false) {
   const rec = (name: string) => async (...args: unknown[]) => { calls.push([name, ...args]); return { ok: name } as never; };
   return createReleaseRoutes({
     listReleases: rec("list"), createRelease: rec("create"), updateRelease: rec("update"),
     deleteRelease: async (...args: unknown[]) => { calls.push(["delete", ...args]); if (args[0] === "0.1.1") throw new ReleaseInputError("shipped", 409); },
     tagTasks: rec("tag"), untagTask: rec("untag"), shipRelease: rec("ship"), releasesForTask: async () => [],
+    readRecordUpdates: async () => recordUpdates, writeRecordUpdates: async (on) => { calls.push(["recordUpdates", on]); },
   });
 }
+
+test("recording BawtHub's own versions is a setting that takes only true or false (TASK-3985)", async () => {
+  const calls: unknown[][] = [];
+  const app = appWith(calls);
+  const put = (body: unknown) => app.request("/api/tasks/releases/settings", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  assert.deepEqual(await (await app.request("/api/tasks/releases/settings")).json(), { recordUpdates: false });
+  assert.equal((await put({ recordUpdates: "yes" })).status, 400);
+  assert.deepEqual(await (await put({ recordUpdates: true })).json(), { recordUpdates: true });
+  assert.deepEqual(calls, [["recordUpdates", true]]);
+});
 
 test("ship parses versions, cards and the next planned release", async () => {
   const calls: unknown[][] = [];

@@ -7,7 +7,7 @@ import type {
   MoshiFieldMeta, MoshiSettings, MoshiVoiceConfig, ProviderSection, TtsSettingsApi, TtsVoice,
 } from "./ttsSettingsApi";
 import { useSettingsDraft, type SettingsDraft } from "./useSettingsDraft";
-import type { VoicePreview } from "./useVoicePreview";
+import type { VoiceAudition } from "@/lib/voiceCatalog/useVoiceAudition";
 import { Link } from "react-router-dom";
 import { Blend } from "lucide-react";
 import type { AddProvider } from "@/lib/voiceCatalog/addableVoices";
@@ -23,7 +23,7 @@ type Props = {
   /** Re-reads the saved voices after a rename or delete. */
   onReloadVoices: () => Promise<unknown>;
   onVoicesChange: VoicesChange;
-  preview: VoicePreview;
+  preview: VoiceAudition;
   onStudio: (voiceId: string) => void;
   onBrowseVoices: (provider: AddProvider) => void;
   /** False when this install has no Moshi server to add voices to (TASK-2658);
@@ -182,7 +182,7 @@ function MoshiVoiceRow({ item, busy, onSave, preview, onStudio }: {
   item: SavedVoiceItem<MoshiVoiceConfig>;
   busy: boolean;
   onSave: (voice: TtsVoice<MoshiVoiceConfig>) => Promise<boolean>;
-  preview: VoicePreview;
+  preview: VoiceAudition;
   onStudio: (voiceId: string) => void;
 }) {
   const { voice } = item;

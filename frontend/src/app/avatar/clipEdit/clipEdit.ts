@@ -43,13 +43,14 @@ export function poseEdits(original: ClipKey[], edited: PoseKey[], duration: numb
 
 /** The model's saved overrides, so they play in this window (page load and resync). */
 export async function loadClipOverrides(modelPath: string, signal?: AbortSignal): Promise<void> {
+  clipOverrides.startModel(modelPath);
   try {
     const res = await fetch(`/api/avatar/clip-overrides?model=${encodeURIComponent(modelPath)}`, { credentials: "same-origin", signal });
     if (!res.ok) return;
     const body = (await res.json()) as { overrides?: { clipId: string; animation: ClipOverride }[] };
     // The GET is the whole set for the model: replace, so a revert in another window drops here too.
-    clipOverrides.clear();
-    for (const o of body.overrides ?? []) clipOverrides.set(o.clipId, o.animation);
+    if (signal?.aborted) return;
+    clipOverrides.replaceAll(modelPath, body.overrides ?? []);
   } catch { /* optional: clips play as recorded */ }
 }
 

@@ -1,3 +1,4 @@
+import { viewerTimeZone } from "@/lib/viewerTimeZone";
 import { scheduleRequest, type PromptSchedule, type ScheduleTiming, type TimingKind } from "./api";
 
 export interface TimingDraft {
@@ -11,7 +12,6 @@ export interface TimingDraft {
   ends: string;
   offsets: Record<string, string>;
 }
-export const browserTimezone = () => Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
 export function zonedLocal(instant: string, timezone: string): string {
   const parts = new Intl.DateTimeFormat("en-CA", { timeZone: timezone, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(new Date(instant));
   const part = (key: string) => parts.find((p) => p.type === key)?.value ?? "";
@@ -19,7 +19,7 @@ export function zonedLocal(instant: string, timezone: string): string {
 }
 export function initialTiming(schedule?: PromptSchedule): TimingDraft {
   const t = schedule?.timing;
-  const timezone = t?.timezone ?? browserTimezone();
+  const timezone = t?.timezone ?? viewerTimeZone();
   const seconds = t?.interval_seconds ?? 3600;
   const unit = seconds % 86400 === 0 ? "days" : seconds % 3600 === 0 ? "hours" : "minutes";
   return {

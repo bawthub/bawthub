@@ -1,4 +1,4 @@
-import type { BotPresetRow } from "./api";
+import type { BotPresetRow, BotPresetsResult } from "./api";
 
 /**
  * One lineup save at a time, always sending the newest choice (TASK-2516).
@@ -151,16 +151,16 @@ export function selectionAfterLoad(pending: PendingLineup | null, loaded: { stor
 /**
  * Adds the lineup and clears the pending record once nothing needs the user.
  * A recorded pending snapshot is what gets added; `current` is used only when
- * there is none. Returns the rows and whether the lineup is still open.
+ * there is none. Returns the result and whether the lineup is still open.
  */
 export async function addLineup(
   storage: Pick<Storage, "getItem" | "removeItem">,
   current: string[],
-  apply: (selection: string[]) => Promise<BotPresetRow[]>,
-): Promise<{ rows: BotPresetRow[]; open: boolean }> {
+  apply: (selection: string[]) => Promise<BotPresetsResult>,
+): Promise<BotPresetsResult & { open: boolean }> {
   const selection = readPendingLineup(storage)?.selection ?? current;
-  const rows = await apply(selection);
-  const open = lineupNeedsAttention(rows);
+  const result = await apply(selection);
+  const open = lineupNeedsAttention(result.rows);
   if (!open) storage.removeItem(PENDING_LINEUP_STORAGE_KEY);
-  return { rows, open };
+  return { ...result, open };
 }

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { assertFrontendOwnership, incompatibleChanges, newerMigrations } from "./tenant-db-init.mjs";
+import { assertFrontendOwnership, assertNoInterruptedMigration, incompatibleChanges, newerMigrations } from "./tenant-db-init.mjs";
 
 test("empty app and frontend databases are safe", () => {
   assert.doesNotThrow(() => assertFrontendOwnership([], []));
@@ -33,6 +33,12 @@ test("a newer release's tables are accepted only when its migrations are recorde
   assert.throws(() => assertFrontendOwnership([], ["_prisma_migrations", "Future"], newerMigrations(["1_base"], ["1_base"])), /unmanaged tables/);
   assert.throws(() => assertFrontendOwnership(["AgentTask"], ["_prisma_migrations", "Future"], newer), /shared-DB tenants/);
   assert.throws(() => assertFrontendOwnership([], ["Future"]), /unmanaged tables/);
+});
+
+test("an interrupted migration names the way out; a finished or rolled-back one doesn't stop anything", () => {
+  const row = (name, applied, rolledBack = false) => ({ name, applied, rolledBack });
+  assert.doesNotThrow(() => assertNoInterruptedMigration([row("1_base", true), row("2_next", false, true), row("2_next", true)]));
+  assert.throws(() => assertNoInterruptedMigration([row("1_base", true), row("2_next", false)]), /did not finish \(2_next\).*Put back a copy of the databases/);
 });
 
 test("going back is refused for what a newer release removed or tightened, not for what it added", () => {

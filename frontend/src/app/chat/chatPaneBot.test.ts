@@ -38,7 +38,7 @@ test("tool-record readers take the pane bot, never the global selection", () => 
 });
 
 test("every ChatUI pane provides its own bot", () => {
-  // The pane body moved to ChatUIBody.tsx (TASK-1816); ChatUI.tsx re-exports it.
-  assert.match(source("./ChatUI.tsx"), /export default ChatUIBody;/);
+  // The pane body moved to ChatUIBody.tsx (TASK-1816); ChatUI.tsx mounts it.
+  assert.match(source("./ChatUI.tsx"), /<ChatUIBody \{\.\.\.props\} \/>/);
   assert.match(source("./ChatUIBody.tsx"), /<ChatPaneBotContext\.Provider value=\{selectedBot \|\| null\}>/);
 });

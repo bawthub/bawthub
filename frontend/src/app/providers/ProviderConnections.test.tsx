@@ -145,6 +145,22 @@ test("GitHub PAT reuses masked credentials and never displays inference credit",
   assert.match(form, /Contents: Read/);
 });
 
+test("every saved login can be disconnected, a broken one too; a never-connected row can't", () => {
+  const render = (status: string, health: ProviderDescriptor["health"]) => renderToStaticMarkup(
+    <QueryClientProvider client={new QueryClient()}><ProviderAccountCard descriptor={{
+      ...descriptor, label: "Sample app", category: undefined, auth_methods: ["browser_oauth"], health,
+      connection: { ...descriptor.connection, status, connected: status === "connected" },
+    }} /></QueryClientProvider>);
+  const broken = { state: "broken" as const, detail: "Reconnect this account.", expires_at: null, last_refresh_at: null, fix: "reconnect" };
+  for (const status of ["connected", "plan_disabled", "error"]) {
+    assert.match(render(status, broken), /aria-label="Disconnect Sample app"/, status);
+  }
+  const none = render("disconnected", { ...broken, state: "unconfigured", detail: "not connected", fix: null });
+  assert.doesNotMatch(none, /aria-label="Disconnect/);
+  assert.match(none, />not connected</);
+  assert.doesNotMatch(none, /connection error|Reconnect this account/);
+});
+
 test("X saves and disconnects using the canonical provider API", async (t) => {
   const calls: Array<[RequestInfo | URL, RequestInit | undefined]> = [];
   t.mock.method(globalThis, "fetch", async (url: RequestInfo | URL, init?: RequestInit) => {

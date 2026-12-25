@@ -8,14 +8,11 @@ the history can't be read in time, dictation works without context.
 
 from __future__ import annotations
 
-import asyncio
 import logging
 from dataclasses import dataclass, field
 
-import httpx
-
-from bawthub.connections import ServiceTokenError, read_service_token
-from bawthub.constants import LLM_SERVER
+from bawthub.connections import service_headers
+from bawthub.llm_client import FAILURES, request_json
 
 logger = logging.getLogger(__name__)
 
@@ -53,25 +50,20 @@ async def load(
 ) -> ChatContext:
     if not bot_id:
         return ChatContext()
-    try:
-        token = read_service_token()
-    except ServiceTokenError:
-        token = None
     params: dict[str, str | int] = {"bot_id": bot_id, "limit": HISTORY_LIMIT}
     if user_id:
         params["user_id"] = user_id
     if session_id:
         params["session_id"] = session_id
     try:
-        async with asyncio.timeout(TIMEOUT_SEC):
-            async with httpx.AsyncClient(timeout=TIMEOUT_SEC) as client:
-                res = await client.get(
-                    f"{LLM_SERVER}{HISTORY_ROUTE}",
-                    params=params,
-                    headers={"Authorization": f"Bearer {token}"} if token else {},
-                )
-        res.raise_for_status()
-        return from_messages(bot_id, res.json().get("messages"))
-    except (httpx.HTTPError, ValueError, TimeoutError, AttributeError) as exc:
+        data = await request_json(
+            "GET",
+            HISTORY_ROUTE,
+            deadline=TIMEOUT_SEC,
+            params=params,
+            headers=service_headers(),
+        )
+        return from_messages(bot_id, data.get("messages"))
+    except (*FAILURES, AttributeError) as exc:
         logger.info("dictation context unavailable: %s", type(exc).__name__)
         return ChatContext(bot_id)

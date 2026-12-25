@@ -9,17 +9,13 @@ import { HEALTH_CHANGED_WINDOW_EVENT } from "@/lib/systemHealthApi";
 import { engineLabel } from "@/lib/ttsProviders";
 import { Button } from "@/lib/ui";
 import { BOTS_QUERY_KEY } from "@/lib/useBots";
-import type { RuntimeSettingsResponse } from "@/app/tools/api";
+import { GLOBAL_SETTINGS, saveRuntimeSetting, useRuntimeSettings } from "@/app/tools/runtimeSettings";
 import VoiceRow, { previewPlay } from "@/app/chat/voice/VoiceRow";
 import { useVoicePreview } from "@/lib/voiceCatalog/VoicePreviewButton";
 import {
   bawthubVoiceGroups, currentDefaultVoice, describeVoice,
   type CatalogVoice, type EngineStatus, type VoiceGroup,
 } from "./bawthubVoices";
-
-const SETTINGS_URL = "/api/chat/proxy/v1/settings";
-// Shared with Settings → Voice's Default voice section, so both stay in step.
-const SETTINGS_QUERY_KEY = ["runtime-settings", "global"] as const;
 
 async function fetchJson<T>(url: string): Promise<T> {
   const res = await fetch(url, { cache: "no-store" });
@@ -67,10 +63,7 @@ export function DefaultVoicePicker({ pocketSettling = false }: {
     enabled: !!backendServerUrl,
     queryFn: async () => (await fetchJson<{ providers?: EngineStatus[] }>(`${backendServerUrl}/v1/tts/providers`)).providers ?? [],
   });
-  const settings = useQuery<RuntimeSettingsResponse>({
-    queryKey: SETTINGS_QUERY_KEY,
-    queryFn: () => fetchJson<RuntimeSettingsResponse>(`${SETTINGS_URL}?scope_type=global`),
-  });
+  const settings = useRuntimeSettings(GLOBAL_SETTINGS);
   const { refetch: refetchCatalog } = catalog;
   const { refetch: refetchEngines } = engines;
   useLiveRefresh(() => { void refetchCatalog(); void refetchEngines(); }, {
@@ -78,16 +71,7 @@ export function DefaultVoicePicker({ pocketSettling = false }: {
   });
 
   const save = useMutation({
-    mutationFn: async (voiceId: string) => {
-      const res = await fetch(SETTINGS_URL, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ scope_type: "global", key: "default_voice", value: voiceId }),
-      });
-      if (!res.ok) throw new Error(`Save failed (${res.status})`);
-      // Settled only once re-read, so the mark never flicks back to the old voice.
-      await queryClient.invalidateQueries({ queryKey: SETTINGS_QUERY_KEY });
-    },
+    mutationFn: (voiceId: string) => saveRuntimeSetting(queryClient, GLOBAL_SETTINGS, "default_voice", voiceId),
     onMutate: () => setError(null),
     onSuccess: () => { void queryClient.invalidateQueries({ queryKey: BOTS_QUERY_KEY }); },
     onError: () => setError("The default voice couldn't be saved. Try again."),

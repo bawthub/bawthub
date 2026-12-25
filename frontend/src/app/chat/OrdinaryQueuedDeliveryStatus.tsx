@@ -7,20 +7,24 @@ import { sendQueuedDeliveryNow } from "./sendQueuedDeliveryNow";
 import { useSideChats } from "./sideChat/sideChatStore";
 import { retrySender } from "./stream/sendAnyway";
 import { useChatStore } from "./useChatStore";
+import type { Message } from "./messageTypes";
+import { useAppStore } from "../useAppStore";
+import { QueuedButton, QueuedButtons } from "./QueuedButtons";
+import { canEditQueued, startQueuedEdit, useQueuedEdit } from "./queuedEdit";
 import { useCachedLiveOpsJobs } from "../system/useLiveOpsJobs";
 import { holdingJobForBot, operationLabel } from "../system/liveOpsJobs";
 
-type Props = { messageId: string; entry: QueuedDelivery; /** The bubble's side. */ align?: "start" | "end" };
+type Props = { messageId: string; entry: QueuedDelivery; /** Its content; with it the row offers Edit. */ message?: Message; /** The bubble's side. */ align?: "start" | "end" };
 
 /** Idle sends use ordinary admission, not QueuedSteerStatus. Suppress its whole
  * transient row for the same second, without delaying authoritative state.
  * Unmount/identity changes cancel the timer; no stale Cancel control survives. */
-export function SettledOrdinaryQueuedDeliveryStatus({ messageId, entry, text, align }: Props & { text?: string }) {
+export function SettledOrdinaryQueuedDeliveryStatus({ messageId, entry, message, align }: Props) {
   const { bot } = useBotBySlug(entry.botId);
-  if (entry.state === "failed") return <FailedDeliveryStatus messageId={messageId} entry={entry} text={text ?? ""} />;
+  if (entry.state === "failed") return <FailedDeliveryStatus messageId={messageId} entry={entry} text={message?.content ?? ""} />;
   if (entry.state === "cancelled") return <CancelledDeliveryStatus messageId={messageId} entry={entry} />;
   return <DelayedOrdinaryQueuedDeliveryStatus key={JSON.stringify([messageId, entry.botId, entry.deliveryId])}
-    messageId={messageId} entry={entry} botName={bot?.name} botBackend={bot?.agent_backend} align={align} />;
+    messageId={messageId} entry={entry} message={message} botName={bot?.name} botBackend={bot?.agent_backend} align={align} />;
 }
 
 const ROW_BUTTON = "min-h-11 rounded-lg px-3 ring-1 transition-colors hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/80";
@@ -79,10 +83,12 @@ function DelayedOrdinaryQueuedDeliveryStatus(props: Parameters<typeof OrdinaryQu
  * can't take a steer) or for a system hold (TASK-1676: a restart or freeze,
  * not the bot), so the label says when it goes, not just that it waits. */
 export function OrdinaryQueuedDeliveryStatus(
-  { messageId, entry, botName, botBackend, align }: Props & { botName?: string; botBackend?: string | null },
+  { messageId, entry, message, botName, botBackend, align }: Props & { botName?: string; botBackend?: string | null },
 ) {
 
   const jobs = useCachedLiveOpsJobs();
+  const user = useAppStore((s) => s.selectedUser);
+  const edit = useQueuedEdit(entry.botId, user);
   const steerRefusal = useOrdinaryQueuedDeliveries((s) => s.steerRefusals[messageId]);
   const holdingJob = entry.waitReason?.kind === "system_hold" && entry.waitReason.gate === "quiesce"
     ? holdingJobForBot(jobs, entry.botId, botBackend) : null;
@@ -116,18 +122,14 @@ export function OrdinaryQueuedDeliveryStatus(
 
   return (
     <div className="mt-1 flex flex-wrap items-center justify-end gap-2 text-caption text-white/80" role="status">
-      <span>{entry.state === "cancelling" ? "Cancelling…" : isSending ? "Sending now…" : label}</span>
-      {sendNow && (
-        <button type="button" onClick={() => void forceSend()} disabled={isSending}
-          title={sendNow.cost} aria-label={sendNow.cost}
-          className="min-h-11 rounded-lg px-3 text-white ring-1 ring-white/50 transition-colors hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/80 disabled:cursor-not-allowed disabled:opacity-50">
-          {sendNow.label}
-        </button>
-      )}
-      <button type="button" onClick={() => void cancel()} disabled={entry.state === "cancelling"}
-        className="min-h-11 rounded-lg px-3 text-white/80 ring-1 ring-white/30 transition-colors hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/80 disabled:cursor-not-allowed disabled:opacity-50">
-        Cancel delivery
-      </button>
+      <span>{entry.state === "cancelling" ? (edit?.messageId === messageId ? "Opening to edit…" : "Cancelling…") : isSending ? "Sending now…" : label}</span>
+      <QueuedButtons>
+        {entry.state === "queued" && !isSending && message && !edit && canEditQueued(message) && (
+          <QueuedButton label="Edit" onClick={() => void startQueuedEdit(message, entry.botId, user, { kind: "delivery", deliveryId: entry.deliveryId })} />
+        )}
+        <QueuedButton label="Cancel delivery" short="Cancel" onClick={() => void cancel()} disabled={entry.state === "cancelling"} />
+        {sendNow && <QueuedButton tone="strong" label={sendNow.label} short="Send now" hint={sendNow.cost} onClick={() => void forceSend()} disabled={isSending} />}
+      </QueuedButtons>
     </div>
   );
 }

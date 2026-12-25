@@ -1,10 +1,9 @@
+import { isHiddenPrompt } from "../hiddenPrompt";
 import type { Message } from "../messageTypes";
 
 /** Rows the timeline never shows as chat content; they neither divide nor break. */
 function isTransparent(message: Message): boolean {
-  if (message.localNotice) return true;
-  const author = message.author;
-  return author?.entityType === "system" && author.entityId === "setup-orientation";
+  return Boolean(message.localNotice) || isHiddenPrompt(message);
 }
 
 /**

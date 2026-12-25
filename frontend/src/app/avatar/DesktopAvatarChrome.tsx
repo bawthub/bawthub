@@ -7,6 +7,7 @@ import { Select, type SelectOption } from "@/lib/ui/Select";
 import type { BotRecord } from "@/lib/useBots";
 import { ClipFeedbackHistory } from "../AvatarToolbar";
 import { desktopChooseBot, desktopCommand, desktopOpenChat, desktopServers, desktopSetServer } from "./desktopMode";
+import { computerReady, openComputerSwitch, type ComputerReady } from "./computerUse";
 import { saveMotionRecordingFromUi, SAVE_MOTION_HOTKEY } from "./useMotionRecorder";
 
 /**
@@ -92,6 +93,8 @@ export default function DesktopAvatarChrome<P extends { id: string; name: string
 }) {
   const [hover, setHover] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  /** TASK-3790: bot control of this computer; null in apps without it. */
+  const [computer, setComputer] = useState<ComputerReady | null>(null);
   // The window widths below which the Avatar/Preset pickers, then the buttons,
   // fold into the ⋯ menu: what the bar needed when it last overflowed, measured
   // because names and buttons vary. They only count for the contents
@@ -135,7 +138,9 @@ export default function DesktopAvatarChrome<P extends { id: string; name: string
 
   const [servers, setServers] = useState<string[]>([]);
   useEffect(() => {
-    if (menuOpen) void desktopServers().then(setServers);
+    if (!menuOpen) return;
+    void desktopServers().then(setServers);
+    void computerReady().then(setComputer);
   }, [menuOpen]);
 
   // A press outside ⋯ and its menu, or Escape, closes the menu.
@@ -363,8 +368,12 @@ export default function DesktopAvatarChrome<P extends { id: string; name: string
           {app && (<>
             {divider}
             <div style={{ padding: "6px 10px 2px", opacity: 0.55 }}>Version {app.version}</div>
-            <div role="menuitemcheckbox" aria-checked={app.auto} style={item} onClick={() => app.onAuto(!app.auto)}>{app.auto ? "✓ " : "\u00a0\u00a0\u00a0"}Check for updates when it opens</div>
+            <div role="menuitemcheckbox" aria-checked={app.auto} style={item} onClick={() => app.onAuto(!app.auto)}>{app.auto ? "✓ " : "\u00a0\u00a0\u00a0"}Check on launch</div>
             <div role="menuitem" aria-disabled={!app.onCheck} style={{ ...item, opacity: app.onCheck ? 1 : 0.4, cursor: app.onCheck ? "pointer" : "default" }} onClick={app.onCheck}>{"\u00a0\u00a0\u00a0"}Check now</div>
+          </>)}
+          {computer && (<>
+            {divider}
+            <div role="menuitemcheckbox" aria-checked={computer.on} style={item} onClick={openComputerSwitch}>{computer.on ? "✓ " : "\u00a0\u00a0\u00a0"}Let bots use this computer…</div>
           </>)}
           <div style={{ height: 1, margin: "4px 0", background: "rgba(138,124,255,.25)" }} />
           <div style={{ padding: "6px 10px", opacity: 0.45 }}>Mute voice (coming)</div>

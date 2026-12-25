@@ -138,6 +138,23 @@ export class BodySilhouette {
     return m;
   }
 
+  /**
+   * How far forward the outline reaches around height `y`, in the root's frame
+   * (`below` and `above` in bins), or null. `ahead` is the sign of forward z.
+   */
+  front(y: number, below: number, above: number, ahead: number): number | null {
+    const r = this.result;
+    if (!r) return null;
+    const b = Math.floor(y / r.bin);
+    for (let d = DEPTH - 1; d >= 0; d--) {
+      const row = ahead > 0 ? d : DEPTH - 1 - d;
+      for (let i = Math.max(0, b - below); i <= b + above && i < BINS; i++) {
+        if (r.slices.left[i * DEPTH + row] >= 0 || r.slices.right[i * DEPTH + row] >= 0) return (d + 1 - DEPTH / 2) * r.bin;
+      }
+    }
+    return null;
+  }
+
   /** No outline yet, or the shown meshes changed and the new one isn't done. */
   get pending(): boolean {
     return !this.result || !!this.scanJob || !this.prep;

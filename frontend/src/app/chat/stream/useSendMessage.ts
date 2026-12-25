@@ -12,7 +12,7 @@
  */
 import { useEffect, useRef, type Dispatch, type RefObject, type SetStateAction } from "react";
 import { getChatDraft } from "../useChatUiStore";
-import { giveBackSideSend, refuseNewChat } from "./sideSend";
+import { giveBackSideSend, refusedBeforeRun, refuseNewChat } from "./sideSend";
 import { laneKey, useSideChats, type ChatLane } from "../sideChat/sideChatStore";
 import { notify } from "../../notifications/notify";
 import { emojiizeText } from "@/lib/chatUtils";
@@ -32,8 +32,9 @@ import { restoreRefusedSteer, settleRefusedSteer } from "./gateNotice";
 import { showHeldSend, upsertSendNotice, useResendRegistrations } from "./useResendRegistrations";
 import { SteerRequestError, type SteerPriority } from "./steerRequest";
 import { SelectedSessionUnavailableError } from "./streamFailure";
-import { refusalFromError } from "@/lib/systemGate";
+import { gateRefusalNotice, refusalFromError } from "@/lib/systemGate";
 import type { ChatStreamContextValue } from "./ChatStreamContext";
+import type { DeliveryOutcome } from "./deliveryOutcome";
 import { attachmentsBeforeUpload, uploadAttachmentsForSend, uploadResultToAttachment, type ImageAttachment, type useImageAttachments } from "../useImageAttachments";
 import type { SteerCaps } from "./steerCaps";
 import { resolvedAuthorOr, type MessageAuthor } from "../messageAuthor";
@@ -59,6 +60,8 @@ export interface SendMessageOptions {
    * if the app is still down it throws {@link AppStillDownError} instead of
    * holding a second copy. */
   held?: HeldSend;
+  /** With `held`: a failed send leaves nothing here, the caller keeps the words. `definite`: it can't have arrived. */
+  onNotSent?: (reason: string, definite: boolean) => void;
   afterTurn?: boolean; steerPriority?: SteerPriority; // TASK-3514: afterTurn queues a new turn; priority default `next`
 }
 
@@ -215,7 +218,7 @@ export function useSendMessage({
 
   const sendNow = async (
     overrideText: string | null | undefined,
-    { attachments: givenAttachments = [], sendPastFreeze = false, held, afterTurn = false, steerPriority }: SendMessageOptions,
+    { attachments: givenAttachments = [], sendPastFreeze = false, held, onNotSent, afterTurn = false, steerPriority }: SendMessageOptions,
     reset: NewConversationSubmit | null = null,
   ) => {
     // TASK-3316: a held send only goes out from its own bot's chat. Checked
@@ -482,6 +485,12 @@ export function useSendMessage({
         // A freeze or hold refused the steer: a plain state, not a ❌ (TASK-1233).
         // The steer never reached the transcript, so the text goes back in the composer.
         const refusal = refusalFromError(error);
+        if (onNotSent && !failedBeforeAppReached(error)) {
+          setIsLoading(false); withdrawUnsentSend(selectedBot, localUserMessageId, !isAgentBot);
+          onNotSent(refusal ? gateRefusalNotice(refusal) : error instanceof Error ? error.message : String(error),
+            !!refusal || (error instanceof SteerRequestError && error.outcome !== "uncertain"));
+          return;
+        }
         if (refusal) {
           settleRefusedSteer(selectedBot, localUserMessageId, normalizedInput, refusal, { restoreDraft: !usingOverride });
           setIsLoading(false);
@@ -562,6 +571,16 @@ export function useSendMessage({
       restoreDraft(rawText);
       if (taken.length) void imageAttach.addFiles(taken.map((img) => img.file));
     });
+    let delivered: (outcome: DeliveryOutcome) => void = () => {}, gaveBack = false;
+    const delivery = new Promise<DeliveryOutcome>((resolve) => { delivered = resolve; });
+    const giveBackHeld = (error: unknown) => {
+      if (!onNotSent || chatPostFailedBeforeAppReached(error)) return false;
+      gaveBack = true;
+      chatStream.clearStream(selectedBot, localUserMessageId); setIsLoading(false);
+      withdrawUnsentSend(selectedBot, localUserMessageId, !isAgentBot);
+      onNotSent(error instanceof Error ? error.message : String(error), refusedBeforeRun(error));
+      return true;
+    };
     const started = chatStream.startStream({
       botId: selectedBot,
       userId: selectedUser,
@@ -584,11 +603,11 @@ export function useSendMessage({
       ...(side ? { lane } : {}),
       ...(sendPastFreeze ? { sendPastFreeze } : {}),
       ...(afterTurn ? { afterTurn } : {}),
-      onDelivery: reset?.onDelivery,
+      onDelivery: onNotSent ? delivered : reset?.onDelivery,
       onStreamEnd: (outcome) => { streamEnded(); reset?.onDelivery?.(outcome); },
-      onRefused: giveBackSide,
+      onRefused: (error) => giveBackSide(error) || giveBackHeld(error),
     }).catch(async (error: unknown) => {
-      if (giveBackSide(error)) return;
+      if (giveBackSide(error) || giveBackHeld(error)) return;
       // TASK-3316: nothing reached the app (or the server drops a duplicate
       // of this id): hold it instead of showing the failure.
       if (!reset && !startsNewConversation && chatPostFailedBeforeAppReached(error)) {
@@ -625,7 +644,9 @@ export function useSendMessage({
     // A held re-send finishes when the app accepted it (or still refuses).
     if (held) {
       await started;
-      if (!isAgentBot) await ended;
+      const outcome = onNotSent && await delivery;
+      if (outcome && !outcome.ok && !gaveBack) giveBackHeld(new Error(outcome.error));
+      if (!onNotSent && !isAgentBot) await ended;
     }
   };
 

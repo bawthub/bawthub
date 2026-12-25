@@ -35,10 +35,10 @@ fly using a self-calibrating characters-per-second model:
 Pacing
 ------
 
-Both audio chunks and word timings ride the same ``RealtimeQueue`` heap
+Both audio chunks and word timings ride the same ``PacedOutput``
 that `AzureTTSProvider` uses, so the consumer sees them at wall-clock
 playback rate even when xAI bursts a large chunk of PCM at once. Audio is
-buffered ``_AUDIO_BUFFER_SEC`` ahead of "now" for jitter margin; word
+released a lead ahead of "now" for jitter margin; word
 events release with the audio they are estimated to belong to.
 
 Optional dependencies
@@ -54,7 +54,6 @@ from __future__ import annotations
 
 import asyncio
 import base64
-import heapq
 import json
 import logging
 import os
@@ -67,13 +66,13 @@ import websockets
 
 from bawthub.connections import (
     ConnectionSource,
-    boot_credentials,
     note_legacy_env,
+    read_credentials,
     refresh_credentials,
     require_field,
     resolve,
 )
-from bawthub.constants import FRAME_TIME_SEC, SAMPLE_RATE
+from bawthub.constants import SAMPLE_RATE
 from bawthub.timer import Stopwatch
 from bawthub.tts.base_provider import (
     BaseTTSProvider,
@@ -84,7 +83,7 @@ from bawthub.tts.base_provider import (
     TTSWordTiming,
     VoiceInfo,
 )
-from bawthub.tts.realtime_queue import RealtimeQueue
+from bawthub.tts.realtime_queue import DEFAULT_LEAD_S, PacedOutput
 
 logger = logging.getLogger(__name__)
 
@@ -100,16 +99,10 @@ assert SAMPLE_RATE == _GROK_SAMPLE_RATE, (
 _GROK_WS_URL = "wss://api.x.ai/v1/tts"
 _GROK_VOICES_URL = "https://api.x.ai/v1/tts/voices"
 
-# Real-time pacing buffer (matches AzureTTSProvider). Audio chunks are
-# released this far ahead of "now" so WebRTC has a small jitter margin
-# while still tracking real time. xAI delivers chunks bursty; without
-# pacing the audio plays back-to-back and the transcript outruns playback.
-_AUDIO_BUFFER_SEC = FRAME_TIME_SEC * 4
-
 # Default conservative speech rate used until audio has flowed long enough
 # to calibrate. ~165 wpm × ~5 chars/word ÷ 60 = ~13.7 cps. We use 14 cps
 # as a baseline that's slightly faster than typical so word timings emit
-# *just* before audio rather than well after — RealtimeQueue will hold
+# *just* before audio rather than well after — PacedOutput will hold
 # them at the right release time anyway.
 _DEFAULT_CHARS_PER_SEC = 14.0
 
@@ -207,6 +200,7 @@ class GrokTTSProvider(BaseTTSProvider):
         # paced=False drains the heap as fast as audio arrives (buffered
         # render/utterance consumers); True releases at wall-clock pace.
         paced: bool = True,
+        lead_s: float = DEFAULT_LEAD_S,
         # latency_mode: 0 = quality (clean first chunk, ~310ms speech onset),
         # 1 = low latency (~250ms onset but the first ~20ms chunk is shipped
         # before xAI's decoder finishes smoothing — audible as crackle/static
@@ -270,17 +264,11 @@ class GrokTTSProvider(BaseTTSProvider):
         # at wall-clock pace.
         self._get_time = get_time
         self.paced = paced
-        self._paced_queue: RealtimeQueue[TTSMessage] = RealtimeQueue(get_time=get_time)
-        self._notify: asyncio.Event = asyncio.Event()
-        self._eos_signaled: bool = False
-        # Set when synthesis fails; __aiter__ raises it after draining so
-        # an engine failure never ends the stream as silent success.
-        self._error: str | None = None
+        self._output = PacedOutput(paced=paced, get_time=get_time, lead_s=lead_s)
 
         # Telemetry counters mirroring MoshiTTSProvider so the handler's
         # debug dashboard works without provider-specific branches.
         self.received_samples = 0
-        self.received_samples_yielded = 0
         self.time_since_first_text_sent = Stopwatch(autostart=False)
         self.waiting_first_audio = True
         # Wall-clock anchor (monotonic) for thread-safe TTFT computation.
@@ -289,6 +277,8 @@ class GrokTTSProvider(BaseTTSProvider):
     # ------------------------------------------------------------------
     # Identity / catalog
     # ------------------------------------------------------------------
+
+    connection_needed = "xAI connected"
 
     @property
     def provider_name(self) -> str:
@@ -457,16 +447,13 @@ class GrokTTSProvider(BaseTTSProvider):
     # ------------------------------------------------------------------
 
     @classmethod
-    def from_settings(
-        cls, client: ConnectionSource | None = None
-    ) -> "GrokTTSProvider | None":
-        """Build the registry template, or return None when xAI is not
-        configured anywhere.
+    def from_settings(cls, client: ConnectionSource | None = None) -> "GrokTTSProvider":
+        """Build the registry template, connected or not.
 
         The key comes from llm-bawt's ``provider/xai`` connection (TASK-1476);
         ``XAI_API_KEY`` is a deprecated fallback used only when llm-bawt has
-        no such connection. A connection that exists but cannot be read
-        registers the provider unavailable; the health probe retries it.
+        no such connection. Without a usable key the provider reads
+        unavailable; the health probe looks for one again.
 
         Optional env (non-secret tuning):
           ``GROK_TTS_LANGUAGE``           (default ``en``)
@@ -490,9 +477,7 @@ class GrokTTSProvider(BaseTTSProvider):
                 from_env=legacy_key,
             )
 
-        configured, key = boot_credentials(credentials)
-        if not configured:
-            return None
+        key = read_credentials(credentials)
         language = os.environ.get("GROK_TTS_LANGUAGE", "en")
         voice = os.environ.get("GROK_TTS_DEFAULT_VOICE", DEFAULT_GROK_VOICE)
         try:
@@ -571,6 +556,7 @@ class GrokTTSProvider(BaseTTSProvider):
         recorder: Any = None,  # noqa: ARG002 - registry contract
         get_time: Callable[[], float] | None = None,
         paced: bool = True,
+        lead_s: float = DEFAULT_LEAD_S,
         **_unused: Any,
     ) -> "GrokTTSProvider":
         return GrokTTSProvider(
@@ -581,6 +567,7 @@ class GrokTTSProvider(BaseTTSProvider):
             voice_catalog=self._voice_catalog,
             get_time=get_time,
             paced=paced,
+            lead_s=lead_s,
             latency_mode=self.latency_mode,
             text_normalization=self.text_normalization,
         )
@@ -624,6 +611,8 @@ class GrokTTSProvider(BaseTTSProvider):
                 # interval so a wedged connection drops within ~30s.
                 ping_interval=20,
                 ping_timeout=10,
+                # A server still generating may never answer our close.
+                close_timeout=1,
                 # Unbounded message size — audio payloads are JSON+base64
                 # which can be hundreds of KB per chunk.
                 max_size=None,
@@ -647,24 +636,12 @@ class GrokTTSProvider(BaseTTSProvider):
             return
         self._closed = True
 
-        # If the user never sent EOS, do it now so xAI flushes whatever's
-        # in flight and closes politely.
-        if self._ws is not None and self._ws.state == websockets.protocol.State.OPEN:
-            try:
-                await self._ws.send(json.dumps({"type": "text.done"}))
-            except Exception:
-                logger.debug(
-                    "Grok TTS: best-effort text.done on shutdown failed",
-                    exc_info=True,
-                )
-
+        # Interrupted or done, nothing more is wanted: hang up now rather than
+        # let the engine speak, and bill, the rest into nothing.
         if self._receiver_task is not None:
-            try:
-                async with asyncio.timeout(5.0):
-                    await self._receiver_task
-            except (TimeoutError, asyncio.CancelledError):
-                self._receiver_task.cancel()
+            self._receiver_task.cancel()
         self._receiver_task = None
+        self._output.finish()
 
         if self._ws is not None:
             try:
@@ -764,14 +741,10 @@ class GrokTTSProvider(BaseTTSProvider):
             # Final word-timing reconciliation — emit anything still pending
             # using the precise char/audio ratio we now have.
             self._flush_pending_words(final=True)
-            self._eos_signaled = True
-            self._notify.set()
+            self._output.finish()
 
     def _fail(self, message: str) -> None:
-        if self._error is None and not self._closed:
-            self._error = message
-        self._eos_signaled = True
-        self._notify.set()
+        self._output.finish(None if self._closed else message)
 
     def _handle_audio_delta(self, event: dict[str, Any]) -> None:
         b64 = event.get("delta")
@@ -804,10 +777,10 @@ class GrokTTSProvider(BaseTTSProvider):
             ramp = 0.5 - 0.5 * np.cos(np.linspace(0.0, np.pi, fade_n, dtype=np.float32))
             arr[:fade_n] *= ramp
 
-        # Audio-time release point: cumulative samples-so-far / SR - jitter
-        # buffer. xAI delivers chunks faster than 1× when its scheduler
-        # has headroom; the heap drainer paces them back to playback rate.
-        release_time_s = self.received_samples / SAMPLE_RATE - _AUDIO_BUFFER_SEC
+        # Its place in the reply's audio. xAI delivers chunks faster than 1×
+        # when its scheduler has headroom; the heap drainer paces them back to
+        # playback rate.
+        audio_time_s = self.received_samples / SAMPLE_RATE
         self.received_samples += n
 
         if self.waiting_first_audio and self._first_text_sent_monotonic is not None:
@@ -816,7 +789,7 @@ class GrokTTSProvider(BaseTTSProvider):
             logger.info("Grok TTFT %.1f ms (voice=%s)", ttft * 1000, self.voice)
 
         chunk = TTSAudioChunk(pcm=arr.tolist(), sample_rate=SAMPLE_RATE)
-        self._enqueue_paced(chunk, release_time_s)
+        self._output.put(chunk, audio_time_s)
 
         # Each new audio chunk is a chance to flush more word timings.
         self._flush_pending_words(final=False)
@@ -892,60 +865,15 @@ class GrokTTSProvider(BaseTTSProvider):
             self._next_word_start_s = est_stop
             timing = TTSWordTiming(text=word, start_s=est_start, stop_s=est_stop)
             # With its own audio, so a network stall can't part them (TASK-3870).
-            self._enqueue_paced(timing, est_start - _AUDIO_BUFFER_SEC)
-
-    def _enqueue_paced(self, item: TTSMessage, release_time_s: float) -> None:
-        """Push an item into the heap and wake `__aiter__`."""
-        self._paced_queue.start_if_not_started()
-        self._paced_queue.put(item, release_time_s)
-        self._notify.set()
+            self._output.put(timing, est_start)
 
     # ------------------------------------------------------------------
     # Output
     # ------------------------------------------------------------------
 
-    def _drain_due(self) -> list[TTSMessage]:
-        """Pop items due for release: past-due ones when paced, all when not."""
-        if self.paced:
-            return [msg for _, msg in self._paced_queue.get_nowait()]
-        queue = self._paced_queue.queue
-        return [heapq.heappop(queue).item for _ in range(len(queue))]
-
-    async def __aiter__(self) -> AsyncIterator[TTSMessage]:
-        """Yield audio + estimated word_timing events at real-time pace.
-
-        Same drain pattern as `AzureTTSProvider.__aiter__` — see that
-        method for the rationale (Event-based wake-up, heap-keyed by audio
-        time, terminate when EOS-signalled and heap empty).
-        """
-        while True:
-            # 1. Drain past-due items in heap order.
-            for msg in self._drain_due():
-                if isinstance(msg, TTSAudioChunk):
-                    self.received_samples_yielded += len(msg.pcm)
-                yield msg
-
-            # 2. Termination condition.
-            if self._eos_signaled and self._paced_queue.empty():
-                if self._error is not None:
-                    raise TTSProviderError(self._error)
-                return
-
-            # 3. Wait for the next event — fresh arrival or wall-clock
-            #    catching up to next due item.
-            self._notify.clear()
-            if not self._paced_queue.empty():
-                start = self._paced_queue.start_time
-                assert start is not None
-                next_release = self._paced_queue.queue[0].time
-                now = self._paced_queue.get_time() - start
-                wait_s = max(0.0, next_release - now)
-                try:
-                    await asyncio.wait_for(self._notify.wait(), timeout=wait_s)
-                except asyncio.TimeoutError:
-                    pass
-            else:
-                await self._notify.wait()
+    def __aiter__(self) -> AsyncIterator[TTSMessage]:
+        """Audio and word timings at playback pace, then any engine failure."""
+        return aiter(self._output)
 
 
 __all__ = [

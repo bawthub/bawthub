@@ -26,9 +26,8 @@ export interface Actor {
   actorId: string | null;
 }
 
-/** Server-side writers with no request actor: task dispatch (its failure paths) and the project-manager cron. */
+/** The server-side writer with no request actor: task dispatch (its failure paths). */
 export const DISPATCH_ACTOR: Actor = { actorType: "system", actorId: "task-dispatch" };
-export const CRON_PM_ACTOR: Actor = { actorType: "cron", actorId: "project-manager" };
 
 /**
  * The request's actor: the service caller serviceAuth admitted (a bot or

@@ -14,7 +14,7 @@ function rig(statuses: Record<string, number | null>) {
     vapid: async () => ({ publicKey: "pub", privateKey: "priv" }),
     list: async (users) => Object.keys(statuses)
       .filter(() => users.includes("user-a"))
-      .map((id) => ({ id, endpoint: `https://fcm.googleapis.com/fcm/send/${id}`, p256dh: "k", auth: "a" })),
+      .map((id) => ({ id, endpoint: `https://fcm.googleapis.com/fcm/send/${id}`, p256dh: "k", auth: "a", apnsTopic: null, appServer: null })),
     remove: async (ids) => void removed.push(...ids),
     markSent: async (ids) => void marked.push(...ids),
     send: async (sub, payload, options) => {
@@ -24,6 +24,8 @@ function rig(statuses: Record<string, number | null>) {
       sent.push({ endpoint: sub.endpoint, payload, urgency: options.urgency });
     },
     subject: () => "https://example.test",
+    appleKey: async () => { throw new Error("must not load the Apple key"); },
+    sendApple: async () => { throw new Error("no Apple device"); },
   };
   return { deps, sent, removed, marked };
 }
@@ -50,7 +52,7 @@ test("a stored endpoint that isn't a push service is dropped, never sent to", as
   const r = rig({ one: null });
   const list = r.deps.list;
   r.deps.list = async (users) => [...await list(users),
-    { id: "rogue", endpoint: "https://internal.example.test/hook", p256dh: "k", auth: "a" }];
+    { id: "rogue", endpoint: "https://internal.example.test/hook", p256dh: "k", auth: "a", apnsTopic: null, appServer: null }];
   assert.deepEqual(await pushToUsers(["user-a"], MESSAGE, r.deps), { devices: 1, sent: 1, failed: 0, pruned: 1 });
   assert.deepEqual(r.removed, ["rogue"]);
   assert.equal(r.sent.length, 1);
@@ -68,7 +70,7 @@ test("stored VAPID pair must be complete", () => {
 
 test("subscription bodies need an https endpoint and both keys", () => {
   const good = { endpoint: "https://fcm.googleapis.com/fcm/send/abc", keys: { p256dh: "BNcR_abcdefgh", auth: "tBHI_abcdefg" } };
-  assert.deepEqual(parseSubscription(good), { endpoint: good.endpoint, p256dh: "BNcR_abcdefgh", auth: "tBHI_abcdefg" });
+  assert.deepEqual(parseSubscription(good), { endpoint: good.endpoint, p256dh: "BNcR_abcdefgh", auth: "tBHI_abcdefg", apnsTopic: null, appServer: null });
   assert.ok("error" in parseSubscription({ ...good, endpoint: "http://fcm.googleapis.com/fcm/send/abc" }));
   for (const endpoint of [
     "https://internal.example.test/hook", "https://fcm.googleapis.com.evil.example/x",

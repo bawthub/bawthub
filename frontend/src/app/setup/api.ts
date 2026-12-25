@@ -1,4 +1,5 @@
 import { backgroundRequest } from "@/lib/backgroundRequest";
+import { isNewBotSlug, NEW_BOT_SLUG_RULE } from "@/lib/botSlug";
 import type { ModelAccessPath, ModelEndpoint } from "../tools/api-types";
 
 export interface TenantSeedReport {
@@ -298,21 +299,10 @@ export async function createInitialAdmin(
   return payload;
 }
 
-export const BOT_SLUG_RE = /^[a-z0-9][a-z0-9_-]{1,63}$/;
-
-export function slugify(value: string): string {
-  return value
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9_-]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 64);
-}
-
 export async function createFirstBot(input: FirstBotInput, fetcher: typeof fetch = fetch): Promise<FirstBotResult> {
   const slug = input.slug.trim().toLowerCase();
-  if (!BOT_SLUG_RE.test(slug)) {
-    throw new Error("Bot ID must be 2–64 lowercase letters, numbers, underscores, or hyphens");
+  if (!isNewBotSlug(slug)) {
+    throw new Error(NEW_BOT_SLUG_RULE);
   }
   if (!input.name.trim()) throw new Error("Bot name is required");
   if (!Number.isInteger(input.endpointId) || (input.endpointId ?? 0) <= 0) {
@@ -455,6 +445,8 @@ export interface BotPreset {
   provider_preference: string[];
   /** Capability tags the preset's bot is created with (its role in a team). */
   tags?: string[];
+  /** Its bot will be a coordinator, by capability. */
+  coordinates?: boolean;
 }
 
 export interface BotPresetPack {
@@ -473,7 +465,9 @@ export interface BotPresetRow {
   /** `failed`: the writer refused this bot (for example its model route); a retry may succeed. */
   action: "create" | "created" | "skip" | "blocked" | "failed";
   reason?: string;
-  /** `no_chat_model`: nothing in the library may be this bot's model automatically. */
+  /** `no_chat_model`: nothing in the library may be this bot's model automatically.
+   *  `needs_coordinator`: waits for the install's first coordinator.
+   *  `name_taken`: another bot, not a coordinator, has the coordinator's ID. */
   code?: string;
   endpoint_id?: number;
   endpoint?: string;
@@ -485,7 +479,18 @@ export interface BotPresetsState {
   /** The stored choice, or the recommended one when nothing is stored. */
   selection: string[];
   stored: boolean;
+  /** A new install without a coordinator: one is always part of the lineup (TASK-4069). */
+  coordinator_required: boolean;
   plan: BotPresetRow[];
+}
+
+/** What creating the lineup did, and the bot Setup hands you to. */
+export interface BotPresetsResult {
+  rows: BotPresetRow[];
+  /** The coordinator on a new install; null when there is no bot to open. */
+  openBot: string | null;
+  /** The install's first coordinator couldn't be created, so no other bot was. */
+  coordinatorMissing: boolean;
 }
 
 const PRESETS_PATH = "/api/chat/proxy/v1/setup/bot-presets";
@@ -526,7 +531,7 @@ export async function applyBotPresets(
   guideMe?: boolean,
   identities?: Record<string, { name?: string; avatar?: string }>,
   endpoints?: PresetEndpoints,
-): Promise<BotPresetRow[]> {
+): Promise<BotPresetsResult> {
   const response = await fetcher(PRESETS_PATH, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -539,5 +544,9 @@ export async function applyBotPresets(
   });
   const payload = await responsePayload(response);
   if (!response.ok) throw new Error(detailOf(payload, `Adding the lineup bots failed (${response.status})`));
-  return (payload.results ?? []) as BotPresetRow[];
+  return {
+    rows: (payload.results ?? []) as BotPresetRow[],
+    openBot: typeof payload.open_bot === "string" ? payload.open_bot : null,
+    coordinatorMissing: payload.coordinator_missing === true,
+  };
 }

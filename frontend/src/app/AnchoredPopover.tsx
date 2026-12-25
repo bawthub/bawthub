@@ -43,6 +43,8 @@ export interface AnchoredPopoverProps {
   shieldOutsideClicks?: boolean;
   /** The trigger's own document when it can live in another window (the call pop-out). Default `document`. */
   ownerDocument?: Document | null;
+  /** Focused once the panel is placed. `autoFocus` can't: the panel mounts hidden to be measured. */
+  initialFocusRef?: RefObject<HTMLElement | null>;
   /** Panel contents. */
   children: React.ReactNode;
 }
@@ -58,6 +60,7 @@ export default function AnchoredPopover({
   className,
   shieldOutsideClicks = false,
   ownerDocument,
+  initialFocusRef,
   children,
 }: AnchoredPopoverProps) {
   const doc = ownerDocument ?? (typeof document === "undefined" ? null : document);
@@ -98,6 +101,12 @@ export default function AnchoredPopover({
     });
     return () => cancelAnimationFrame(frame);
   }, [open, direction, align, offset, anchorRef, boundsRef]);
+
+  // Runs inside the opening tap, so a phone raises its keyboard.
+  const placed = pos !== null;
+  useLayoutEffect(() => {
+    if (open && placed) initialFocusRef?.current?.focus({ preventScroll: true });
+  }, [open, placed, initialFocusRef]);
 
   // Shielded popovers dismiss on the completed click instead: removing the
   // shield on pointerdown would let the subsequent touch/click hit the page.

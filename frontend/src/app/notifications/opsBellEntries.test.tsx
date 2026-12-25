@@ -70,22 +70,19 @@ test("same-state quiesce progress updates the bell but not Events; stale ordinar
   assert.equal(store().history.length, 0);
 });
 
-test("release approval remains active despite successful parent; bell links Review approval then terminal Details", () => {
+test("a release stays active despite its successful parent until it is deployed", () => {
   store().clear(); store().setSystemHistoryStatus("ready");
   store().ingestSystemEvents([receipt("2", "parent build succeeded", "success")]);
   const seen = new Map<string, ObservedOpsJob>();
   const parent = { ...base, state: "succeeded", terminal: true };
-  recordOpsJobEvents([{ ...parent, release: { id: "r1", state: "awaiting_deploy_approval", terminal: false } }], seen);
+  recordOpsJobEvents([{ ...parent, release: { id: "r1", state: "deploying", terminal: false } }], seen);
   assert.equal(entries().length, 1);
   assert.equal(entries()[0].active, true);
-  assert.match(entries()[0].summary, /awaiting deploy approval/);
-  assert.match(markup(), /href="\/ops\/approvals\?tab=pending"/);
-  assert.match(markup(), /Review approval/);
+  assert.match(entries()[0].summary, /deploying/);
   recordOpsJobEvents([{ ...parent, release: { id: "r1", state: "deployed", terminal: true } }], seen);
   assert.equal(entries()[0].tone, "success");
   assert.match(entries()[0].summary, /deployed/);
   assert.equal(entries()[0].action.label, "Details");
-  assert.doesNotMatch(markup(), /Review approval/);
 });
 
 test("history-only reload deduplicates durable identities, finds Details, and ignores non-ops subjects", () => {

@@ -14,13 +14,13 @@ Object.defineProperties(globalThis, {
 const useAppStore = create<{ selectedUser: string }>(() => ({ selectedUser: "a" }));
 mock.module("@/app/useAppStore", { namedExports: { useAppStore } });
 
-type Pending = { subject: string; method: string; body?: string; resolve: (data: unknown) => void };
+type Pending = { subject: string; method: string; body?: string; keepalive?: boolean; order?: string; resolve: (data: unknown, status?: number) => void };
 const requests: Pending[] = [];
 globalThis.fetch = ((_url: string, init?: RequestInit) => new Promise((resolveFetch) => {
   const headers = (init?.headers ?? {}) as Record<string, string>;
   requests.push({
     subject: headers["X-BawtHub-Subject"], method: init?.method ?? "GET", body: init?.body as string | undefined,
-    resolve: (data) => resolveFetch(new Response(JSON.stringify(data), { status: 200 })),
+    keepalive: init?.keepalive, order: headers["X-BawtHub-Preference-Order"], resolve: (data, status = 200) => resolveFetch(new Response(JSON.stringify(data), { status })),
   });
 })) as typeof fetch;
 const take = (method: string, subject: string) => {
@@ -96,5 +96,102 @@ test("switching back to a user never keeps the other user's value for a key that
   put.resolve({ ok: true }); await settle();
   get.resolve({ voice: "C-voice" }); await settle();
   assert.equal(seen.voice, "C-voice"); assert.equal(seen.loading, false);
+  act(() => root.unmount());
+});
+
+const leavePage = () => act(() => { win.dispatchEvent(new win.Event("pagehide")); });
+const loaded = async () => {
+  requests.length = 0; useAppStore.setState({ selectedUser: "a" });
+  const view = mount();
+  take("GET", "a").resolve({}); await settle();
+  return view;
+};
+
+test("a change made just before the page closes is sent at once and outlives the page", { timeout: 5000 }, async () => {
+  const { seen, root } = await loaded();
+  act(() => seen.api!.set("voice", "new"));
+  assert.equal(requests.length, 0);
+  leavePage();
+  const put = take("PUT", "a");
+  assert.deepEqual(JSON.parse(put.body!), { voice: "new" });
+  assert.equal(put.keepalive, true);
+  put.resolve({ ok: true });
+  await pastFlush();
+  assert.equal(requests.length, 0, "the cancelled timer does not send it twice");
+  act(() => root.unmount());
+});
+
+test("closing the page sends a change waiting behind an unfinished save", { timeout: 5000 }, async () => {
+  const { seen, root } = await loaded();
+  act(() => seen.api!.set("voice", "first"));
+  await pastFlush();
+  const first = take("PUT", "a"); // held
+  act(() => seen.api!.set("new-choice", "second"));
+  leavePage();
+  const second = take("PUT", "a");
+  assert.deepEqual(JSON.parse(second.body!), { "new-choice": "second" });
+  first.resolve({ ok: true }); second.resolve({ ok: true }); await settle();
+  act(() => root.unmount());
+});
+
+test("a save sent on closing is stamped later than the unfinished save of the same setting", { timeout: 5000 }, async () => {
+  const { seen, root } = await loaded();
+  act(() => { seen.api!.set("voice", "A"); seen.api!.set("new-choice", "x"); });
+  await pastFlush();
+  const first = take("PUT", "a"); // held
+  act(() => seen.api!.set("voice", "B"));
+  act(() => seen.api!.set("new-choice", null));
+  leavePage();
+  const second = take("PUT", "a");
+  assert.equal(JSON.parse(second.body!).voice, "B");
+  const [[page, a], [samePage, b]] = [first.order!.split(":"), second.order!.split(":")];
+  assert.equal(page, samePage);
+  assert.ok(Number(b) > Number(a));
+  second.resolve({ ok: true }); first.resolve({ ok: true }); await settle();
+  assert.equal(seen.voice, "B");
+  act(() => root.unmount());
+});
+
+test("a failed save is retried without resending the ones that worked", { timeout: 5000 }, async () => {
+  const { seen, root } = await loaded();
+  act(() => seen.api!.set("voice", "kept"));
+  await pastFlush();
+  const held = take("PUT", "a");
+  act(() => { seen.api!.set("new-choice", "x"); seen.api!.remove("old-choice"); });
+  held.resolve({ ok: true }); await settle();
+  take("PUT", "a").resolve({ ok: true });
+  take("DELETE", "a").resolve({ error: "busy" }, 503);
+  await settle();
+  await act(async () => { await new Promise((r) => setTimeout(r, 1100)); });
+  assert.deepEqual(requests.map((r) => r.method), ["DELETE"]);
+  take("DELETE", "a").resolve({ ok: true }); await settle();
+  act(() => root.unmount());
+});
+
+test("a save too large to outlive the page is still sent normally", { timeout: 5000 }, async () => {
+  const { seen, root } = await loaded();
+  act(() => seen.api!.set("voice", "x".repeat(70_000)));
+  leavePage();
+  const put = take("PUT", "a");
+  assert.equal(put.keepalive, false);
+  put.resolve({ ok: true }); await settle();
+  act(() => root.unmount());
+});
+
+test("a refused entry goes back to the last saved value, and only its newest write decides", { timeout: 5000 }, async () => {
+  const { seen, root } = await loaded();
+  const entry = () => (seen.voice as Record<string, unknown> | null)?.a ?? null;
+  act(() => seen.api!.setEntry("voice", "a", 1));
+  await settle();
+  take("PATCH", "a").resolve({ value: { a: 1 } }); await settle();
+  assert.equal(entry(), 1);
+
+  act(() => seen.api!.setEntry("voice", "a", 2));
+  act(() => seen.api!.setEntry("voice", "a", 3));
+  await settle();
+  take("PATCH", "a").resolve({}, 400); await settle();
+  assert.equal(entry(), 3, "the newer write is still on its way");
+  take("PATCH", "a").resolve({}, 400); await settle();
+  assert.equal(entry(), 1);
   act(() => root.unmount());
 });

@@ -54,17 +54,18 @@ test("the overlay row clears the top-right controls only where a centred row sti
   assert.equal(eventLaneInset(390, 8, 2000), 8);
 });
 
-test("overlay pills stay on the bar; hovering the menu drops them below it, still reachable", () => {
+test("overlay pills stay on the bar and move off whatever the mouse is on", () => {
   // Only the explicit below-bar preference leaves the bar, so a crowded bar
   // never pushes chat content down.
   assert.match(host, /const below = placement === "below";/);
-  assert.match(host, /z-\[9995\] \$\{open \|\| below \? "" : "\[transition:top_0s_linear_600ms\] \[html\[data-primary-nav-hover\]_&\]:top-\[var\(--app-nav-height,56px\)\] hover:top-\[var\(--app-nav-height,56px\)\] /);
+  assert.match(host, /clearTop != null \? "top-\[var\(--event-row-clear\)\]"/);
   // TASK-2846: the return waits so the pointer can cross the gap onto a pill;
-  // the drop itself (either hover state) has no delay.
-  assert.match(host, /\[html\[data-primary-nav-hover\]_&\]:\[transition-delay:0s\] hover:\[transition-delay:0s\]"\} /);
-  assert.doesNotMatch(host, /primary-nav-hover\]_&\]:invisible/);
-  // TASK-3290: the hover state is an attribute AppMainNav sets, not a :has()
-  // rule that would restyle the whole page per keystroke.
+  // moving down has no delay.
+  assert.match(host, /\$\{open \|\| below \|\| clearTop != null \? "" : "\[transition:top_0s_linear_600ms\]"\}/);
+  // TASK-4111: never by the row's own hover, which moving the row ends. The
+  // behaviour is in pillsClearPointer.browser.tsx.
+  assert.doesNotMatch(host, /hover:top-/);
+  // TASK-3290: nor a :has() rule, which restyled the whole page per keystroke.
   assert.doesNotMatch(host, /html:has\(/);
   assert.match(host, /chromeBottom != null \? \{ "--event-row-top": `\$\{chromeBottom\}px` \}/);
 });
@@ -93,7 +94,7 @@ test("relay dismissal reveals on hover/focus only where hover exists", () => {
   assert.match(css, /\.relay-dismiss \{ opacity: 1;[^}]*\}/);
   const hoverOnly = css.match(/@media \(hover: hover\) \{([^}]+\})/)?.[1];
   assert.ok(hoverOnly, "hide rule is scoped to hover-capable pointers");
-  assert.match(hoverOnly, /\.relay-toast:not\(:hover\):not\(:focus-within\) \.relay-dismiss \{ opacity: 0; \}/);
+  assert.match(hoverOnly, /\.relay-toast:not\(:hover\):not\(:focus-within\) \.relay-dismiss \{ opacity: 0; pointer-events: none; \}/);
   // Outside that media query the control must stay visible (touch has no hover).
   const unscoped = css.replace(/@media \(hover: hover\) \{[^}]+\}\s*\}/g, "");
   assert.doesNotMatch(unscoped, /\.relay-dismiss\s*\{[^}]*opacity:\s*0/);
@@ -130,7 +131,7 @@ test("phone-width PopupShell keeps its header clear while notices stay visible",
   // full-screen shell is invisible) and docks to the bottom so the shell's
   // header/close at the top stays usable. TASK-2735: from sm up, popups win;
   // the host drops under the PopupShell layer so relay pills never cover one.
-  assert.match(host, /z-\[9995\] \$\{open \|\| below \? "" : "[^"]*"\} sm:\[html\[data-popup-shell-open\]_&\]:z-\[900\] max-sm:\[html\[data-popup-shell-open\]_&\]:top-auto max-sm:\[html\[data-popup-shell-open\]_&\]:bottom-\[env\(safe-area-inset-bottom,0px\)\] /);
+  assert.match(host, /z-\[9995\] \$\{open \|\| below \|\| clearTop != null \? "" : "[^"]*"\} sm:\[html\[data-popup-shell-open\]_&\]:z-\[900\] max-sm:\[html\[data-popup-shell-open\]_&\]:top-auto max-sm:\[html\[data-popup-shell-open\]_&\]:bottom-\[env\(safe-area-inset-bottom,0px\)\] /);
   assert.doesNotMatch(host, /max-sm:\[html\[data-popup-shell-open\]_&\]:z-/);
   // The docked ticker sizes to its toast: a two-line pill is taller than the
   // nav-height host and would be clipped below the viewport edge. TASK-3299:

@@ -72,7 +72,7 @@ export function checkOwnerOrigin(origin: string | undefined, signInOrigin: strin
   const expectedUrl = new URL(signInOrigin);
   const expected = expectedUrl.origin;
   if (actual === expected) return;
-  let actualUrl: URL | null = null;
+  let actualUrl: URL | null;
   try {
     actualUrl = new URL(actual);
   } catch {
@@ -157,6 +157,32 @@ export function presetSetupCode(raw: string | undefined): string | undefined {
 }
 
 const PRESET_NOTICE = "[auth] owner setup is waiting; the installer shows the setup link (BAWTHUB_OWNER_SETUP_CODE).";
+
+const RETRY_FIRST_MS = 2_000;
+const RETRY_MAX_MS = 60_000;
+
+const pause = (ms: number) => new Promise<void>((resolve) => { setTimeout(resolve, ms).unref(); });
+
+/** Boot work whose service may still be starting: tries until it succeeds, reporting the first failure. */
+async function untilDone<T>(work: () => Promise<T>, onFirstFailure: (err: Error) => void, wait: (ms: number) => Promise<void>): Promise<T> {
+  for (let delay = RETRY_FIRST_MS, attempt = 1; ; delay = Math.min(delay * 2, RETRY_MAX_MS), attempt++) {
+    try {
+      return await work();
+    } catch (err) {
+      if (attempt === 1) onFirstFailure(err as Error);
+      await wait(delay);
+    }
+  }
+}
+
+/** The boot step as the server runs it: a database that is still down only delays it. */
+export function prepareOwnerSetup(deps: BootstrapDeps, wait: (ms: number) => Promise<void> = pause) {
+  const log = deps.log ?? ((m: string) => console.log(m));
+  return untilDone(() => bootOwnerSetup(deps),
+    (err) => log(`[auth] owner setup can't reach the database; retrying (${err.name})`), wait);
+}
+
+const setupNotReady = () => new SetupError(503, "setup_not_ready", "Setup isn't ready yet: BawtHub is still starting. Try again in a minute.");
 
 /** Boot step. Returns the code this process printed, or null. */
 export async function bootOwnerSetup(deps: BootstrapDeps): Promise<{ state: BootstrapState; printed: string | null }> {
@@ -294,11 +320,6 @@ async function provision(deps: BootstrapDeps, entityId: string, claim: OwnerClai
   deps.directory.invalidate();
 }
 
-const PUBLISH_FIRST_RETRY_MS = 2_000;
-const PUBLISH_MAX_RETRY_MS = 60_000;
-
-const pause = (ms: number) => new Promise<void>((resolve) => { setTimeout(resolve, ms).unref(); });
-
 /**
  * Boot step: repeat the finished owner to llm-bawt, retrying until it takes it,
  * because the two services start together and llm-bawt is often still down.
@@ -310,16 +331,11 @@ export async function publishOwner(
 ): Promise<string | null> {
   const log = deps.log ?? ((m: string) => console.log(m));
   const row = await deps.db.authBootstrap.findUnique({ where: { id: OWNER_ROW } });
-  if (row?.state !== "done" || !row.entityId) return null;
-  for (let delay = PUBLISH_FIRST_RETRY_MS, attempt = 1; ; delay = Math.min(delay * 2, PUBLISH_MAX_RETRY_MS), attempt++) {
-    try {
-      await deps.profiles.recordOwner(row.entityId);
-      return row.entityId;
-    } catch (err) {
-      if (attempt === 1) log(`[auth] could not tell llm-bawt who owns this install; retrying (${(err as Error).message})`);
-      await wait(delay);
-    }
-  }
+  const owner = row?.state === "done" ? row.entityId : null;
+  if (!owner) return null;
+  await untilDone(() => deps.profiles.recordOwner(owner),
+    (err) => log(`[auth] could not tell llm-bawt who owns this install; retrying (${err.message})`), wait);
+  return owner;
 }
 
 /** POST /api/setup/owner. Returns the owner's entityId, or throws SetupError. */
@@ -328,9 +344,11 @@ export async function claimOwner(deps: BootstrapDeps, claim: OwnerClaim): Promis
   const codeHash = hashSetupCode(claim.code);
   const table = deps.db.authBootstrap;
 
-  const row = await table.findUnique({ where: { id: OWNER_ROW } });
-  if (row?.state === "done") throw new SetupError(409, "setup_done", "Setup is already complete");
-  if (!row || row.codeHash !== codeHash) throw new SetupError(403, "invalid_code", "That setup code is not valid");
+  // No row yet means boot hasn't reached the database, so no code can be right.
+  const row = await table.findUnique({ where: { id: OWNER_ROW } }).catch(() => { throw setupNotReady(); });
+  if (!row) throw setupNotReady();
+  if (row.state === "done") throw new SetupError(409, "setup_done", "Setup is already complete");
+  if (row.codeHash !== codeHash) throw new SetupError(403, "invalid_code", "That setup code is not valid");
 
   if (row.state === "pending") {
     let fresh: string;

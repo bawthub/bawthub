@@ -1,4 +1,5 @@
 import { parseApprovalContinuation } from "../approvalContinuation";
+import { isHiddenPrompt } from "../hiddenPrompt";
 import type { Message } from "../useChatStore";
 
 /**
@@ -59,10 +60,10 @@ export function isNavigationTarget(message: Message, filter: MessageNavigationFi
   if (filter === "prompts") return isHumanPrompt(message);
   if (filter === "turns") {
     // Start inputs share the user role, including rows without author metadata
-    // (e.g. turn-log backfill). Skip ops cards and the hidden setup trigger.
+    // (e.g. turn-log backfill). Skip ops cards and hidden prompts.
     return Boolean(message.id) && message.role === "user"
       && !message.interruptSourceMessageId && !message.steerTurnId
-      && !(message.author?.entityType === "system" && message.author.entityId === "setup-orientation")
+      && !isHiddenPrompt(message)
       && !message.approvalNotice
       && !parseApprovalContinuation(message.content);
   }

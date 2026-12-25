@@ -6,6 +6,7 @@
  * locked by ./normalize.test.ts — change tests first if you must change
  * behavior here.
  */
+import { noteDreams } from "../dreams/dreams";
 import { noteHeardHistory } from "../heard/heardReply";
 import { parseResponseAudio } from "../responseAudio/responseAudioStore";
 import type { Message, MessageAttachment, TokenUsage } from "../useChatStore";
@@ -249,10 +250,12 @@ export function normalizeHistoryPayload(payload: unknown, direction: "older" | "
   if (payload && typeof payload === "object") {
     const record = payload as {
       messages?: unknown;
+      dreams?: unknown;
       has_more?: unknown;
       has_newer?: unknown;
       oldest_timestamp?: unknown;
     };
+    noteDreams(record.dreams);
     const parsedOldest =
       typeof record.oldest_timestamp === "number"
         ? record.oldest_timestamp

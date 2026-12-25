@@ -6,9 +6,10 @@ import type { AppEnv } from "../lib/env";
 import { setRequestUser, setSignInStatus } from "../lib/identity/requestUser";
 import { setServiceCaller } from "../lib/identity/serviceCaller";
 import { llmOrigins, withLlmApiKey } from "../lib/auth/llmApiKey";
+import { TOKEN, withToken } from "../lib/auth/serviceTokenFixture";
 import { proxyRoutes } from "./proxy";
+import { routeGuard } from "./routeGuard";
 
-const TOKEN = "s".repeat(40);
 const MUTATIONS = [
   ["DELETE", "/v1/history", "own"],
   ["DELETE", "/v1/history/m1", "own"],
@@ -56,6 +57,7 @@ function appAs(identity: "person" | "bot" | "cron" | "nobody" | "member" | "admi
     if (identity === "cron") setServiceCaller(c, { kind: "cron", job: "fixture", verified: true });
     await next();
   });
+  app.use("/api/*", routeGuard);
   app.route("/", proxyRoutes);
   return app;
 }
@@ -78,19 +80,6 @@ function mockBackend(t: TestContext) {
 
 const origin = "https://dev.bawthub.com";
 const headers = { host: "dev.bawthub.com", origin, "content-type": "application/json" };
-
-function withToken(t: TestContext) {
-  const previous = process.env.BAWTHUB_SERVICE_TOKEN;
-  const previousFile = process.env.BAWTHUB_SERVICE_TOKEN_FILE;
-  delete process.env.BAWTHUB_SERVICE_TOKEN_FILE;
-  process.env.BAWTHUB_SERVICE_TOKEN = TOKEN;
-  t.after(() => {
-    if (previous === undefined) delete process.env.BAWTHUB_SERVICE_TOKEN;
-    else process.env.BAWTHUB_SERVICE_TOKEN = previous;
-    if (previousFile === undefined) delete process.env.BAWTHUB_SERVICE_TOKEN_FILE;
-    else process.env.BAWTHUB_SERVICE_TOKEN_FILE = previousFile;
-  });
-}
 
 test("a person's operator write carries the bearer; ordinary routes never do", async (t) => {
   withToken(t);
@@ -220,7 +209,7 @@ test("no mutation bearer is lent to bots, jobs or anonymous callers", async (t) 
         method, headers: { ...headers, authorization: "Bearer client-chosen" },
         body: method === "DELETE" ? undefined : "{}",
       });
-      assert.equal(response.status, 403, `${identity}: ${method} ${path}`);
+      assert.equal(response.status, identity === "nobody" ? 401 : 403, `${identity}: ${method} ${path}`);
     }
   }
   assert.equal(calls.length, 0);
@@ -243,7 +232,7 @@ test("a secret reveal names the signed-in admin and is refused to everyone else"
   const calls = mockBackend(t);
   const url = `${origin}/api/chat/proxy/v1/internal/bot-secrets/api-key/reveal`;
   for (const identity of ["person", "bot", "cron", "nobody", "member"] as const) {
-    assert.equal((await appAs(identity).request(url, { method: "POST", headers })).status, 403, identity);
+    assert.equal((await appAs(identity).request(url, { method: "POST", headers })).status, identity === "nobody" ? 401 : 403, identity);
   }
   assert.equal((await appAs("admin").request(`${url}?user_id=bob`, { method: "POST", headers })).status, 403);
   assert.equal(calls.length, 0);

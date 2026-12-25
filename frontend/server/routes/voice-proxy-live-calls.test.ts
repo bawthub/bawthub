@@ -18,9 +18,9 @@ test("an open realtime socket counts as a live call until it closes; other voice
   const address = upstream.address();
   assert(address && typeof address !== "string");
   process.env.BAWTHUB_VOICE_BACKEND_URL = `http://127.0.0.1:${address.port}`;
-  const { forwardVoiceUpgrade, liveCallCount } = await import("./voice-proxy");
+  const { createVoiceUpgradeHandler, liveCallCount } = await import("./voice-proxy");
   const frontend = createServer();
-  frontend.on("upgrade", forwardVoiceUpgrade);
+  frontend.on("upgrade", createVoiceUpgradeHandler(async () => true));
   frontend.listen(0, "127.0.0.1");
   await once(frontend, "listening");
   const publicAddress = frontend.address();

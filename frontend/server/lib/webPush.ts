@@ -1,5 +1,6 @@
 /**
- * Web push to the devices a user enabled (TASK-2812).
+ * Push to the devices a user enabled (TASK-2812): browsers over web push, and
+ * the iPhone app through Apple (TASK-4005, applePush.ts).
  *
  * The VAPID key pair is generated once and kept in llm-bawt's named-secret
  * store (`web-push/vapid`, create-only), never in source or env. Each device
@@ -12,6 +13,7 @@
 import webpush from "web-push";
 import { prisma } from "./prisma";
 import { secretStore } from "./auth/secrets";
+import { isAppleDevice, readAppleKey, sendApplePush, type AppleKey, type ApplePush } from "./applePush";
 
 export const VAPID_SECRET_NAME = "web-push/vapid";
 /** The push services' contact for this sender. A product URL, not a person. */
@@ -71,6 +73,8 @@ interface SubscriptionRow {
   endpoint: string;
   p256dh: string;
   auth: string;
+  apnsTopic: string | null;
+  appServer: string | null;
 }
 
 export interface WebPushDeps {
@@ -84,6 +88,8 @@ export interface WebPushDeps {
     options: webpush.RequestOptions,
   ) => Promise<unknown>;
   subject: () => string;
+  appleKey: () => Promise<AppleKey | null>;
+  sendApple: (key: AppleKey, push: ApplePush) => Promise<void>;
 }
 
 export function parseVapid(raw: string): VapidKeys {
@@ -116,7 +122,7 @@ const defaultDeps: WebPushDeps = {
   vapid: loadVapid,
   list: (userIds) => prisma.webPushSubscription.findMany({
     where: { entityId: { in: userIds } },
-    select: { id: true, endpoint: true, p256dh: true, auth: true },
+    select: { id: true, endpoint: true, p256dh: true, auth: true, apnsTopic: true, appServer: true },
   }),
   remove: async (ids) => {
     if (ids.length) await prisma.webPushSubscription.deleteMany({ where: { id: { in: ids } } });
@@ -128,11 +134,18 @@ const defaultDeps: WebPushDeps = {
   },
   send: (subscription, payload, options) => webpush.sendNotification(subscription, payload, options),
   subject: () => process.env.WEB_PUSH_SUBJECT?.trim() || DEFAULT_SUBJECT,
+  appleKey: readAppleKey,
+  sendApple: sendApplePush,
 };
 
 function statusOf(err: unknown): number | null {
   const code = (err as { statusCode?: unknown } | null)?.statusCode;
   return typeof code === "number" ? code : null;
+}
+
+function once<T>(make: () => Promise<T>): () => Promise<T> {
+  let made: Promise<T> | null = null;
+  return () => (made ??= make());
 }
 
 /** Push one message to every enabled device of the given users. */
@@ -147,22 +160,40 @@ export async function pushToUsers(
   if (foreign.length) await deps.remove(foreign);
   const rows = listed.filter((row) => isPushServiceEndpoint(row.endpoint));
   if (rows.length === 0) return { devices: 0, sent: 0, failed: 0, pruned: foreign.length };
-  const keys = await deps.vapid();
-  const payload = JSON.stringify({
-    title: message.title, body: message.body, url: message.url, tag: message.tag ?? null,
+  // Only what these devices need; a missing Apple key must not stop the browsers.
+  const web = once(async () => {
+    const keys = await deps.vapid();
+    const payload = JSON.stringify({
+      title: message.title, body: message.body, url: message.url, tag: message.tag ?? null,
+    });
+    const options: webpush.RequestOptions = {
+      TTL: TTL_SECONDS,
+      urgency: message.urgency === "high" ? "high" : "normal",
+      vapidDetails: { subject: deps.subject(), publicKey: keys.publicKey, privateKey: keys.privateKey },
+      timeout: 10_000,
+    };
+    return { payload, options };
   });
-  const options: webpush.RequestOptions = {
-    TTL: TTL_SECONDS,
-    urgency: message.urgency === "high" ? "high" : "normal",
-    vapidDetails: { subject: deps.subject(), publicKey: keys.publicKey, privateKey: keys.privateKey },
-    timeout: 10_000,
+  const apple = once(async () => {
+    const key = await deps.appleKey();
+    if (!key) throw new Error("no Apple push key");
+    return key;
+  });
+  const sendTo = async (row: SubscriptionRow) => {
+    if (isAppleDevice(row.endpoint)) {
+      const { title, body, url, tag } = message;
+      await deps.sendApple(await apple(), { endpoint: row.endpoint, topic: row.apnsTopic ?? "", server: row.appServer ?? "", title, body, url, tag, ttl: TTL_SECONDS });
+      return;
+    }
+    const { payload, options } = await web();
+    await deps.send({ endpoint: row.endpoint, keys: { p256dh: row.p256dh, auth: row.auth } }, payload, options);
   };
   const sentIds: string[] = [];
   const goneIds: string[] = [];
   let failed = 0;
   await Promise.all(rows.map(async (row) => {
     try {
-      await deps.send({ endpoint: row.endpoint, keys: { p256dh: row.p256dh, auth: row.auth } }, payload, options);
+      await sendTo(row);
       sentIds.push(row.id);
     } catch (err) {
       const status = statusOf(err);
@@ -170,7 +201,8 @@ export async function pushToUsers(
         goneIds.push(row.id);
       } else {
         failed += 1;
-        console.warn(`[web-push] send failed: ${status ?? (err instanceof Error ? err.name : "error")}`);
+        const reason = (err as { reason?: unknown } | null)?.reason;
+        console.warn(`[web-push] send failed: ${status ?? (err instanceof Error ? err.name : "error")}${typeof reason === "string" && reason ? ` ${reason}` : ""}`);
       }
     }
   }));

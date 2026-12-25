@@ -123,3 +123,23 @@ test("keeps a response prompt when it differs from the request", () => {
   const result = { asset_id: "ma_1", prompt: "different prompt" };
   assert.equal(omitRedundantPrompt(result, { prompt: "request prompt" }), result);
 });
+
+test("a payload with a meaningful sibling is shown whole", () => {
+  for (const value of [
+    { success: false, error: "disk full", message: "Upload finished" },
+    { output: "partial", exit_code: 2 },
+    { data: [1], total: 40 },
+  ]) {
+    assert.deepEqual(senseToolResult(value), { kind: "json", value, text: JSON.stringify(value, null, 2) });
+  }
+});
+
+test("a payload beside only wrapper details is still unwrapped", () => {
+  for (const value of [
+    { success: true, message: "Saved" },
+    { type: "text", text: "Saved", annotations: null },
+    { stdout: "Saved", stderr: "", exit_code: 0 },
+  ]) {
+    assert.deepEqual(senseToolResult(value), { kind: "text", text: "Saved" });
+  }
+});

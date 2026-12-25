@@ -300,10 +300,12 @@ class PocketSettings(_Settings):
 
     enabled: bool = False
     service_url: str = "http://pocket-tts:8091"
-    # A short first phrase starts promptly; later segments have more context.
-    first_segment_chars: int = Field(default=40, ge=12, le=200)
-    segment_chars: int = Field(default=160, ge=40, le=500)
-    flush_after_ms: int = Field(default=180, ge=50, le=2000)
+    # Most text spoken in one go. Past about 200 characters Pocket splits it
+    # itself, with an audible gap.
+    segment_chars: int = Field(default=180, ge=40, le=500)
+    # How long an unfinished sentence may hold up speech before it is cut at a
+    # comma instead.
+    flush_after_ms: int = Field(default=600, ge=50, le=2000)
     # Local reference WAVs Add Voice can browse by folder (TASK-2133), as seen
     # inside the voice backend. A missing folder just means "no local library".
     library_root: str = Field(default="/voice-library", min_length=1, max_length=512)

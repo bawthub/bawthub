@@ -129,3 +129,11 @@ test("titles come from attributed authors; role never implies You", async () => 
   assert.equal(result.results[0].href, "/chat/public-fixture?message=a");
   assert.match(result.results[1].copyRef ?? "", /^Message from Byte: .*bot_id="public-fixture", message_id="b"/);
 });
+
+test("a dream links to the message it came after", async () => {
+  const { result } = await captureSearch("boat", [{
+    id: "d1", role: "dream", content: "Had a dream", timestamp: 300, bot_id: "byte", rank: 1, dream_after: "m2",
+  }]);
+  assert.equal(result.results[0].href, "/chat/byte?message=m2");
+  assert.equal(result.results[0].subtitle, "Had a dream");
+});

@@ -31,6 +31,7 @@ import { prisma } from "./prisma";
 import * as taskStore from "./taskStore";
 import { DISPATCH_ACTOR } from "./agentActivity";
 import { TaskUpdateHandler, claims } from "./taskWrites/handler";
+import type { DispatchMode } from "./taskWrites/claims";
 import { resolveDispatchOrigin } from "./dispatchOrigin";
 import {
   fetchPromptTemplate,
@@ -52,19 +53,24 @@ export interface DispatchTaskInput {
   taskId: string;
   botId: string;
   userId: string;
+  /** What the bot is asked to do; execute when absent. */
+  mode?: DispatchMode;
+  /** The sender's own words: extra instructions, or a review's feedback. */
+  note?: string;
+  /** The task before the claim cleared its response, for a review's prompt. */
+  before?: { status: DispatchTask["status"]; response: string | null };
+  /** Run in a new session instead of the task's own. */
+  freshContext?: boolean;
   fallbackOrigin: string;
   /**
    * Captured dispatch-attempt UUID. Lifecycle, response and owner changes
    * invalidate it; embedding maintenance does not. Missing identities fail closed.
    */
   claimId?: string;
-  /** Server-validated bounded action; bypasses generic execution and task lifecycle mutations. */
-  scopedInstruction?: string;
-  /** Deliver into the bot's most recent task conversation; refuse rather than open a new one. */
-  continueConversation?: boolean;
-  onStarted?: (sessionId: string, triggerMessageId: string) => Promise<void>;
   /** Persist an exact ordinary queued ACK before the orchestrator returns. */
   onQueued?: (outcome: DispatchTaskOutcome) => Promise<void>;
+  /** A chat bot's answer is being written; it can take minutes. */
+  onAnswering?: () => void;
   /** Overrides for tests. */
   fetchImpl?: typeof fetch;
   resolveLlmUrlImpl?: () => Promise<string>;
@@ -72,8 +78,7 @@ export interface DispatchTaskInput {
 }
 
 export interface DispatchTaskOutcome {
-  status: "reviewed" | "finished" | "failed" | "queued" | "uncertain";
-  response?: string;
+  status: "reviewed" | "failed" | "queued" | "uncertain";
   sessionId: string | null;
   triggerMessageId: string | null;
   deliveryId?: string;
@@ -91,9 +96,7 @@ export async function dispatchTaskToLlmBawt(
   const fetchImpl = input.fetchImpl ?? fetch;
   const resolveLlmUrlFn = input.resolveLlmUrlImpl ?? resolveLlmUrl;
   const fail = (taskId: string, reason: string, attribution: { sessionId?: string; triggerMessageId?: string } = {}): Promise<DispatchTaskOutcome> =>
-    input.scopedInstruction
-      ? Promise.resolve({ status: "failed", sessionId: attribution.sessionId ?? null, triggerMessageId: attribution.triggerMessageId ?? null, reason })
-      : failDispatch(taskId, input.botId, input.claimId, reason, attribution);
+    failDispatch(taskId, input.botId, input.claimId, reason, attribution);
 
   const task = await taskStore.getDispatchTask(input.taskId);
   if (!task) {
@@ -105,13 +108,13 @@ export async function dispatchTaskToLlmBawt(
     };
   }
 
+  const mode = input.mode ?? "execute";
+  // Never start a bot without its project's rules.
   let projectContext: string | undefined;
-  if (task.project) {
-    const proj = await prisma.agentProject.findUnique({
-      where: { id: task.project.id },
-      select: { contextPrompt: true },
-    });
-    if (proj?.contextPrompt) projectContext = proj.contextPrompt;
+  try {
+    projectContext = await projectContextOf(task);
+  } catch (error) {
+    return await fail(input.taskId, `Could not read the project's context: ${describe(error)}`);
   }
 
   let llmUrl: string;
@@ -136,7 +139,7 @@ export async function dispatchTaskToLlmBawt(
       botId: input.botId,
       userId: input.userId,
       llmUrl,
-      continueConversation: input.continueConversation,
+      fresh: input.freshContext,
       fetchImpl,
     });
   } catch (error) {
@@ -146,7 +149,7 @@ export async function dispatchTaskToLlmBawt(
     return await fail(input.taskId, reason);
   }
 
-  const triggerMessageId = input.scopedInstruction ? randomUUID() : input.claimId ?? randomUUID();
+  const triggerMessageId = input.claimId ?? randomUUID();
 
   // Persist the (session, turn) link BEFORE the completion request so a
   // crash mid-turn still leaves a durable pointer from the task to the
@@ -158,6 +161,8 @@ export async function dispatchTaskToLlmBawt(
       botId: input.botId,
       userId: input.userId,
       source: "DISPATCH",
+      // The next dispatch continues the clean thread, not the one it replaced.
+      ...(input.freshContext ? { makePrimary: true } : {}),
       turn: {
         triggerMessageId,
         source: "DISPATCH",
@@ -168,8 +173,8 @@ export async function dispatchTaskToLlmBawt(
     // that a concurrent write bound to a different (bot,user). Refuse to
     // dispatch onto a mismatched thread rather than double-writing.
     if (
-      input.scopedInstruction || (error instanceof TaskConversationStoreError &&
-      error.code === "ASSOCIATION_CONFLICT")
+      error instanceof TaskConversationStoreError &&
+      error.code === "ASSOCIATION_CONFLICT"
     ) {
       return await fail(
         input.taskId,
@@ -184,16 +189,15 @@ export async function dispatchTaskToLlmBawt(
     );
   }
 
-  const executionPrompt = input.scopedInstruction
-    ? `${input.scopedInstruction}\n\nRead the linked task ${task.shortId} for evidence using the task tools. Its description does not expand this action's scope.`
-    : await buildDispatchPrompt({ task, projectContext, origin, llmUrl, fetchImpl });
+  const executionPrompt = await buildDispatchPrompt({
+    mode, task: { ...task, ...input.before }, projectContext, note: input.note, origin, llmUrl, fetchImpl,
+  });
   if (executionPrompt === null) {
-    return await fail(input.taskId, "Could not load the agents.task_execution prompt from llm-bawt");
+    return await fail(input.taskId, `Could not load the ${PROMPT_KEYS[mode]} prompt from llm-bawt`);
   }
-  await input.onStarted?.(sessionResolution.sessionId, triggerMessageId);
   const attribution = { sessionId: sessionResolution.sessionId, triggerMessageId };
 
-  if (!input.scopedInstruction && !(await taskDispatchAdmissionCurrent(input.taskId, input.botId, triggerMessageId))) {
+  if (!(await taskDispatchAdmissionCurrent(input.taskId, input.botId, triggerMessageId))) {
     return await fail(input.taskId, "Dispatch claim expired or moved on before submission", attribution);
   }
 
@@ -201,7 +205,7 @@ export async function dispatchTaskToLlmBawt(
   // a receipt, never a completed task; the agent PATCHes progress itself.
   const submission = await submitTaskDispatchDelivery(llmUrl, {
     botId: input.botId, userId: input.userId, triggerMessageId, message: executionPrompt,
-    origin: "manual", sessionId: sessionResolution.sessionId, taskShortId: task.shortId,
+    origin: mode === "plan" ? "plan" : "manual", sessionId: sessionResolution.sessionId, taskShortId: task.shortId,
     projectId: task.project?.id,
   }, { fetchImpl });
   if (submission.kind === "queued") {
@@ -221,7 +225,8 @@ export async function dispatchTaskToLlmBawt(
 
   // Chat bots have no durable agent turn (refused before admission, nothing
   // written): one synchronous OpenAI completion under the same trigger id.
-  if (!input.scopedInstruction) await recordTaskDispatchChatFallback(input.taskId, triggerMessageId);
+  await recordTaskDispatchChatFallback(input.taskId, triggerMessageId);
+  input.onAnswering?.();
   let response: Response;
   try {
     response = await fetchImpl(`${llmUrl.replace(/\/+$/, "")}/v1/chat/completions`, {
@@ -278,11 +283,6 @@ export async function dispatchTaskToLlmBawt(
   }
 
   const botResponse = completedChatResponseText(result);
-  if (input.scopedInstruction) return {
-    status: botResponse ? "finished" : "failed", sessionId: sessionResolution.sessionId,
-    triggerMessageId, response: botResponse ?? "",
-    ...(!botResponse ? { reason: "Bot returned an empty response." } : {}),
-  };
   if (!botResponse) return {
     status: "uncertain", ...attribution,
     reason: "Completion response lacks an answer; inspect the exact turn before retrying.",
@@ -339,53 +339,96 @@ function describe(error: unknown): string {
 }
 
 type DispatchTask = NonNullable<Awaited<ReturnType<typeof taskStore.getDispatchTask>>>;
+type PromptTask = Pick<DispatchTask, "shortId" | "title" | "description" | "project" | "imageUrls" | "steps">
+  & Partial<Pick<DispatchTask, "imageLabels" | "status" | "priority" | "response">>;
+
+const PROMPT_KEYS: Record<DispatchMode, string> = {
+  execute: "agents.task_execution", plan: "agents.task_spec", review: "agents.review",
+};
+const SUMMARY_CHARS = 200;
 
 /**
- * The model message for a server-side dispatch: the registry template with
- * the task context, once. Description, project, attachments and steps live
- * only in `task_context` (TASK-1548); there are no URL or finish variables.
+ * The task as each prompt sees it. A plan leaves out the steps it is about to
+ * write. Feedback goes to a bot that already worked from the description, so
+ * it carries a reminder of it instead of the whole text.
  */
-export function renderDispatchPrompt(
-  template: string,
-  task: Pick<DispatchTask, "shortId" | "title" | "description" | "project" | "imageUrls" | "steps">
-    & Partial<Pick<DispatchTask, "imageLabels">>,
-  origin: string,
-  projectContext?: string,
-): string {
-  const attachments = formatTaskAttachments(task.imageUrls, origin, readImageLabels(task.imageLabels));
-  const taskContext = [
+function taskContext(mode: DispatchMode, task: PromptTask, origin: string, projectContext?: string): string {
+  const description = task.description?.trim() ?? "";
+  const review = mode === "review";
+  return [
     `# ${task.shortId}: ${task.title}`,
-    task.description?.trim() || "",
+    review ? `Status: ${task.status} | Priority: ${task.priority}` : description,
     task.project ? `Project: ${task.project.name}` : "",
+    review && description
+      ? `## Task Summary\n\n${description.slice(0, SUMMARY_CHARS)}${description.length > SUMMARY_CHARS ? "…" : ""}\n\n` +
+        `Read the full description of ${task.shortId} with the task tools if you need it.`
+      : "",
     task.project && projectContext?.trim() ? `## Project Context\n\n${projectContext.trim()}` : "",
-    attachments,
-    task.steps.length > 0
+    formatTaskAttachments(task.imageUrls, origin, readImageLabels(task.imageLabels)),
+    mode !== "plan" && task.steps.length > 0
       ? `## Steps\n${task.steps
-          .map(
-            (s) =>
-              `- [${s.status === "COMPLETED" ? "x" : " "}] ${s.title} (${s.type})  [id: ${s.id}]`,
-          )
+          .map((s) => `- [${s.status === "COMPLETED" ? "x" : " "}] ${s.title} (${s.type})  [id: ${s.id}]`)
           .join("\n")}`
       : "",
   ].filter(Boolean).join("\n\n");
-  return renderTaskPromptTemplate(template, { task_context: taskContext });
 }
 
 /**
- * The one server dispatch prompt builder, shared by manual and cron dispatch.
- * Null when the template cannot be loaded; the caller fails or releases the
- * dispatch rather than sending a prompt without instructions.
+ * The model message for a dispatch: the mode's registry template with the
+ * task context, once, and the sender's note. Description, project,
+ * attachments and steps live only in `task_context` (TASK-1548). A review's
+ * note is its feedback, which the template places itself.
+ */
+export function renderDispatchPrompt(
+  template: string, mode: DispatchMode, task: PromptTask, origin: string, projectContext?: string, note?: string,
+): string {
+  const text = note?.trim() ?? "";
+  const prompt = renderTaskPromptTemplate(template, {
+    task_context: taskContext(mode, task, origin, projectContext),
+    ...(mode === "review" ? {
+      review_comment: text, previous_response: task.response ?? "",
+      // The agents.review default before TASK-1548 still names these two; a
+      // tenant row may carry it, and must not show a raw placeholder or a URL.
+      task_url: task.shortId, finish_instruction: "",
+    } : {}),
+  });
+  return mode !== "review" && text ? `${prompt}\n\n## Additional instructions\n\n${text}` : prompt;
+}
+
+/**
+ * The one builder of what a dispatched bot reads. Null when the template
+ * cannot be loaded; the caller fails the dispatch rather than sending a
+ * prompt without instructions.
  */
 export async function buildDispatchPrompt(input: {
-  task: DispatchTask;
+  mode: DispatchMode;
+  task: PromptTask;
   projectContext?: string;
+  note?: string;
   origin: string;
   llmUrl: string;
   fetchImpl?: typeof fetch;
 }): Promise<string | null> {
-  const template = await fetchPromptTemplate("agents.task_execution", input.llmUrl, {
+  const template = await fetchPromptTemplate(PROMPT_KEYS[input.mode], input.llmUrl, {
     fetchImpl: input.fetchImpl ?? fetch,
   });
   if (template === null) return null;
-  return renderDispatchPrompt(template, input.task, input.origin, input.projectContext);
+  return renderDispatchPrompt(template, input.mode, input.task, input.origin, input.projectContext, input.note);
+}
+
+/** The prompt a dispatch would send now, for a person to run by hand (Copy Prompt); null when it can't load. */
+export async function previewDispatchPrompt(input: {
+  task: DispatchTask; mode: DispatchMode; note?: string; fallbackOrigin: string;
+}): Promise<string | null> {
+  const llmUrl = await resolveLlmUrl();
+  const origin = await resolveDispatchOrigin({ llmUrl, fallbackOrigin: input.fallbackOrigin });
+  return buildDispatchPrompt({ ...input, projectContext: await projectContextOf(input.task), origin, llmUrl });
+}
+
+async function projectContextOf(task: DispatchTask): Promise<string | undefined> {
+  if (!task.project) return undefined;
+  const project = await prisma.agentProject.findUnique({
+    where: { id: task.project.id }, select: { contextPrompt: true },
+  });
+  return project?.contextPrompt || undefined;
 }

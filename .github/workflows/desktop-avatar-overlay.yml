@@ -7,9 +7,13 @@ on:
       - "desktop/avatar-overlay/**"
       - ".github/workflows/desktop-avatar-overlay.yml"
 
+permissions:
+  contents: read
+
 jobs:
   windows:
     runs-on: windows-latest
+    timeout-minutes: 60
     defaults:
       run:
         working-directory: desktop/avatar-overlay
@@ -24,9 +28,10 @@ jobs:
           node-version: 22
       - name: Test
         working-directory: desktop/avatar-overlay/src-tauri
-        run: cargo test --release
+        run: cargo test --locked --release
       - name: Build
-        run: npx --yes @tauri-apps/cli@2.13.1 build
+        shell: bash
+        run: npx --yes @tauri-apps/cli@2.13.1 build -- --locked
       - uses: actions/upload-artifact@v4
         with:
           name: bawthub-avatar-overlay-windows
@@ -51,14 +56,13 @@ jobs:
               console.log(JSON.stringify({
                 version: `99.0.${process.env.N}`,
                 app: { windows: [w] },
-                bundle: { createUpdaterArtifacts: true },
                 plugins: { updater: { pubkey: process.env.PUB, endpoints: ["http://localhost:8377/avatar-update.json"], dangerousInsecureTransportProtocol: true } },
               }));' > "$dir/config.json"
             rm -rf src-tauri/target/release/bundle
-            npx --yes @tauri-apps/cli@2.13.1 build --config "$dir/config.json"
+            npx --yes @tauri-apps/cli@2.13.1 build --config "$dir/config.json" -- --locked
             mkdir -p "$dir/v$n"
             cp src-tauri/target/release/bundle/nsis/*-setup.exe "$dir/v$n/setup.exe"
-            cp src-tauri/target/release/bundle/nsis/*-setup.exe.sig "$dir/v$n/setup.exe.sig"
+            bash sign-update.sh "99.0.$n" "$dir/v$n/setup.exe"
           done
           MSYS_NO_PATHCONV=1 openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=localhost -keyout "$dir/key.pem" -out "$dir/cert.pem"
           curl -fsSL -o "$dir/released.exe" https://github.com/bawthub/bawthub/releases/latest/download/BawtHub-Avatar-Setup.exe

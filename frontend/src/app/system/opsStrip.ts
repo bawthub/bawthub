@@ -20,15 +20,14 @@ export type OpsStripRow = {
   /** What went wrong, on a finished job that failed. */
   error: string | null;
   tone: OpsStripTone;
-  /** Why a "waiting" row isn't running: a release awaiting its deploy
-   * approval, or a job queued for a free slot (never dispatched yet). */
-  waitingFor: "approval" | "slot" | null;
+  /** Why a "waiting" row isn't running: it is queued for a free slot (never
+   * dispatched yet). */
+  waitingFor: "slot" | null;
   requester: string;
   card: string | null;
   /** Repo plus the job's own args (suite, short commit, target, version). */
   detail: string[];
   href: string;
-  action: "Details" | "Review";
 };
 
 function requesterOf(job: OpsJob): string {
@@ -59,14 +58,13 @@ export function opsJobDetail(job: OpsJob): string[] {
   return parts;
 }
 
-export function opsJobHref(job: OpsJob, waiting: boolean): string {
-  return waiting ? "/ops/approvals?tab=pending" : `/ops/approvals?tab=operations&job=${encodeURIComponent(job.id)}`;
+export function opsJobHref(job: OpsJob): string {
+  return `/ops/approvals?tab=operations&job=${encodeURIComponent(job.id)}`;
 }
 
 export function opsStripRow(job: OpsJob): OpsStripRow {
   const terminal = operationTerminal(job);
-  const waiting = !terminal && job.release?.state === "awaiting_deploy_approval";
-  const waitingFor = waiting ? "approval" : !terminal && !job.release && job.state === "queued" ? "slot" : null;
+  const waitingFor = !terminal && !job.release && job.state === "queued" ? "slot" : null;
   const error = job.release ? job.release.error_text || job.release.error_code : job.error_text;
   const phase = operationPhase(job);
   // TASK-3250: the restart announces itself in plain words.
@@ -81,8 +79,7 @@ export function opsStripRow(job: OpsJob): OpsStripRow {
     requester: requesterOf(job),
     card: cardOf(job),
     detail: opsJobDetail(job),
-    href: opsJobHref(job, waiting),
-    action: waiting ? "Review" : "Details",
+    href: opsJobHref(job),
   };
 }
 

@@ -86,6 +86,7 @@ COPY --from=builder --chown=hono:nodejs /app/prisma.config.ts ./prisma.config.ts
 COPY --from=builder --chown=hono:nodejs /app/scripts/tenant-db-catalog.mjs ./scripts/tenant-db-catalog.mjs
 COPY --from=builder --chown=hono:nodejs /app/scripts/tenant-db-init.mjs ./scripts/tenant-db-init.mjs
 COPY --from=builder --chown=hono:nodejs /app/scripts/tenant-db-inventory.mjs ./scripts/tenant-db-inventory.mjs
+COPY --from=builder --chown=hono:nodejs /app/scripts/tenant-db-preview-role.mjs ./scripts/tenant-db-preview-role.mjs
 
 # Copy package.json + tsconfig for tsx resolution. tsconfig.json is REQUIRED:
 # tsx auto-discovers ./tsconfig.json from cwd to resolve the "@/*" -> "./src/*"
@@ -112,9 +113,10 @@ COPY --from=builder --chown=hono:nodejs /app/starter-avatars ./starter-avatars
 # Entrypoint: optional self-serve Prisma schema sync for tenants (TASK-376).
 COPY --chmod=755 docker-entrypoint.sh ./docker-entrypoint.sh
 
-# Avatar models/photos live outside the image (they are user content, not
-# source). A fresh named volume mounted here inherits this ownership.
-RUN mkdir -p /app/avatar-assets && chown hono:nodejs /app/avatar-assets
+# Avatar models/photos and uploads (/app/storage, STORAGE_BACKEND=fs) live
+# outside the image (they are user content, not source). A fresh named volume
+# mounted here inherits this ownership.
+RUN mkdir -p /app/avatar-assets /app/storage && chown hono:nodejs /app/avatar-assets /app/storage
 
 USER hono
 
@@ -132,4 +134,6 @@ HEALTHCHECK --start-period=60s --start-interval=2s --interval=30s --timeout=3s \
 
 # Run Hono server via tsx (resolves TypeScript + @/ aliases at runtime)
 ENTRYPOINT ["/app/docker-entrypoint.sh"]
-CMD ["node_modules/.bin/tsx", "server/index.ts"]
+# Node itself is PID 1: the tsx launcher kills the server 60 ms after a stop
+# signal, which would cut every request the shutdown gives time to finish.
+CMD ["node", "--import", "tsx", "server/index.ts"]

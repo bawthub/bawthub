@@ -26,7 +26,7 @@ model SlashCommand {
   args        Json?
   sortOrder   Int      @default(0)
   createdAt   DateTime @default(now())
-  // DB default kept for raw-SQL writers; without it `db push` drops it.
+  // DB default kept for raw-SQL writers.
   updatedAt   DateTime @default(now()) @updatedAt
 
   @@index([sortOrder])
@@ -337,9 +337,8 @@ model AvatarMotionDecision {
   @@index([at])
 }
 
-/// TASK-3589: one thumbs up/down on an avatar animation clip, kept as review
-/// and training data for the motion selector. Vocabulary: src/lib/avatarClipReview.ts.
-/// Retired by Feedback (TASK-3646): kept until its rows are copied, then dropped.
+/// Retired by Feedback (TASK-3646). lib/oldClipVotes.ts empties it at startup;
+/// a later release drops it.
 /// TASK-3589: one thumbs up/down on an avatar animation clip, kept as review
 /// and training data for the motion selector. Vocabulary: src/lib/avatarClipReview.ts.
 model AvatarClipVote {
@@ -373,8 +372,8 @@ model AvatarClipVote {
 model Feedback {
   id           String    @id @default(cuid())
   text         String    @default("")
-  /// open -> fixed (a bot says it's fixed, with fixNote) -> done (the user verified).
-  /// The user can send a fixed item back to open.
+  /// open -> done: ticked by the user, or fixed by a bot (with fixNote, TASK-4007).
+  /// The user can reopen a done item.
   status       String    @default("open")
   /// What changed and where, set by whoever marked it fixed.
   fixNote      String?
@@ -406,6 +405,22 @@ model Feedback {
   @@index([subjectKind, subjectScope, subjectId])
 }
 
+/// TASK-4083: what a phone or browser reported about a call's audio (tags in
+/// server/lib/callLog.ts), kept 14 days so a bad call can be looked into after
+/// the web server was replaced. Measurements and event names, never words.
+model CallLogEntry {
+  id         BigInt   @id @default(autoincrement())
+  receivedAt DateTime @default(now())
+  /// The reporter's own clock.
+  at         DateTime
+  userId     String
+  tag        String
+  text       String
+  ua         String?
+
+  @@index([receivedAt])
+}
+
 model BotReplyNotification {
   id        String   @id @default(cuid())
   entityId  String
@@ -430,12 +445,17 @@ model BotReplyNotification {
 /// TASK-2812: one browser push subscription per device that enabled
 /// notifications. The endpoint is the push service URL; p256dh/auth are the
 /// browser's public encryption keys (not secrets of ours).
+/// TASK-4005: for the iPhone app the endpoint is Apple's address for its
+/// device token, apnsTopic the app's bundle ID, appServer the web origin the
+/// app opened this server at, and the keys are empty.
 model WebPushSubscription {
   id          String    @id @default(cuid())
   entityId    String
   endpoint    String    @unique
   p256dh      String
   auth        String
+  apnsTopic   String?
+  appServer   String?
   userAgent   String?
   createdAt   DateTime  @default(now())
   lastSentAt  DateTime?
@@ -443,7 +463,7 @@ model WebPushSubscription {
   @@index([entityId])
 }
 
-/// TASK-2066. bot_reply: chat.ts; push: phone pushes; approval / agent_task:
+/// TASK-2066. bot_reply: older rows only, no longer written; push: phone pushes; approval / agent_task:
 /// POST /api/notifications by metadata.type; alert: Grafana; other: the rest.
 enum NotificationKind {
   bot_reply
@@ -601,9 +621,8 @@ model AgentTask {
 
   // TASK-417: pgvector semantic search. The tenant baseline migration creates
   // the extension, columns and HNSW indexes, so new DDL belongs in a migration.
-  // prisma/sql/2026_07_08_task_embeddings.sql only re-applies the indexes after
-  // `make db-push-ui`, because db push drops them. Declared here (Unsupported)
-  // so the client and introspection know the columns exist.
+  // Declared here (Unsupported) so the client and introspection know the
+  // columns exist.
   embedding          Unsupported("vector(384)")?
   responseEmbedding  Unsupported("vector(384)")?
   embeddingTextHash  String?
@@ -654,7 +673,7 @@ model AgentInitiativeState {
   runStartedAt          DateTime?
   runStartEvidenceCount Int      @default(0)
   createdAt             DateTime @default(now())
-  // DB default kept for raw-SQL inserts (prisma/sql/2026_09_20_*.sql).
+  // DB default kept for raw-SQL inserts.
   updatedAt             DateTime @default(now()) @updatedAt
 
   task AgentTask @relation(fields: [taskId], references: [id], onDelete: Cascade)
@@ -705,7 +724,7 @@ model AgentConversationIdentity {
 // Durable task ↔ llm-bawt conversation navigation. `sessionId`, `botId`, and
 // `userId` are logical cross-database identifiers; BawtHub intentionally owns no
 // foreign keys to llm-bawt. The partial unique primary-session invariant lives in
-// prisma/sql/2026_08_02_task_conversation_associations.sql because Prisma cannot
+// the baseline migration (AgentTaskSession_one_primary_per_task) because Prisma cannot
 // express a filtered unique index.
 model AgentTaskSession {
   id         String                @id @default(cuid())

@@ -1,6 +1,6 @@
 import { Hono } from "hono";
-import { bodyLimit } from "hono/body-limit";
 import { CSP_REPORT_PATH } from "../lib/contentSecurity";
+import { ANONYMOUS_REPORTS, limitReports } from "../lib/reportSink";
 
 /** Never log attacker-controlled URLs, original-policy, script samples, user
  * identifiers or arbitrary strings. Browsers send reports without picker headers,
@@ -11,22 +11,8 @@ export function createCspReportRoutes(
 ): Hono {
   const routes = new Hono();
   const surface = process.env.NODE_ENV === "production" ? "built" : "vite";
-  let windowStart = now();
-  let requests = 0;
-  routes.use(CSP_REPORT_PATH, async (c, next) => {
-    const time = now();
-    if (time - windowStart >= 60_000) {
-      windowStart = time;
-      requests = 0;
-    }
-    if (++requests > 60) {
-      if (requests === 61) log(`[csp-report] ${surface} rate-limited; this window is not zero-violation evidence`);
-      c.header("Retry-After", "60");
-      return c.body(null, 429);
-    }
-    await next();
-  });
-  routes.use(CSP_REPORT_PATH, bodyLimit({ maxSize: 16_384 }));
+  routes.use(CSP_REPORT_PATH, limitReports(ANONYMOUS_REPORTS,
+    () => log(`[csp-report] ${surface} rate-limited; this window is not zero-violation evidence`), now));
   routes.post(CSP_REPORT_PATH, async (c) => {
     const body: unknown = await c.req.json().catch(() => null);
     if (!body || typeof body !== "object" || Array.isArray(body)) return c.body(null, 400);

@@ -5,8 +5,9 @@
  */
 import { useCallback } from "react";
 import { usePreferences } from "./preferences";
+import { ACCOUNT_PREF_KEYS } from "@/lib/prefKeys";
 
-export const HOME_WIDGETS_PREF_KEY = "home.widgets";
+export const HOME_WIDGETS_PREF_KEY = ACCOUNT_PREF_KEYS.homeWidgets;
 
 export type HomeWidgetId = "bots" | "needsYou" | "lookAt" | "taskActivity" | "quotas";
 

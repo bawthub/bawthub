@@ -2,6 +2,7 @@
 
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
+import { DEVICE_STORE_KEYS } from "@/lib/prefKeys";
 
 /**
  * Per-bot speaker mute (TASK-3490), kept in THIS browser's localStorage only:
@@ -24,7 +25,7 @@ export const useSpeakerMuteStore = create<SpeakerMuteState>()(
         return { mutedByBot: next };
       }),
     }),
-    { name: "bawthub-speaker-mute", version: 1 },
+    { name: DEVICE_STORE_KEYS.speakerMute, version: 1 },
   ),
 );
 

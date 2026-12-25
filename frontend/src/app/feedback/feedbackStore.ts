@@ -51,5 +51,5 @@ function wire() {
   });
   onAppResync(({ reason }) => {
     if (reason !== "connect" && useFeedbackStore.getState().items) useFeedbackStore.getState().load(true);
-  });
+  }, undefined, { spread: true });
 }

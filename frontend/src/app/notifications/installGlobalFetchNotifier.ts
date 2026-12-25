@@ -5,7 +5,7 @@ import { isBackgroundRequest } from "@/lib/backgroundRequest";
 import { refusalFromHttp } from "@/lib/systemGate";
 import { markFailureReported } from "@/lib/requestError";
 import { announcedRestart } from "../system/announcedRestart";
-import { clearServerOutage, enterServerOutage, isOutageStatus } from "./serverOutage";
+import { enterServerOutage, isAppReply, isOutageStatus, notePathHealthy } from "./serverOutage";
 
 /**
  * Surface API failures that call sites swallow — universally (TASK-524, slice 3).
@@ -131,13 +131,14 @@ export function installGlobalFetchNotifier(): void {
     } catch (err) {
       // Safari reports a cross-origin login redirect as a network/CORS error.
       // Probe our auth endpoint before classifying it as a connectivity issue.
-      if ((err as { name?: string })?.name !== "AbortError" && appPath(urlOf(input))) {
+      const failed = appPath(urlOf(input));
+      if ((err as { name?: string })?.name !== "AbortError" && failed) {
         if (await handleSso()) {
           markFailureReported(err); // The SSO redirect or notice replaces any caller toast.
         } else {
           // TASK-2772: one "Reconnecting…" notice, not a toast per request.
           // Background polls show their own failure, so they never raise it.
-          if (!background) enterServerOutage();
+          if (!background) enterServerOutage(failed);
           markFailureReported(err);
         }
       }
@@ -145,7 +146,7 @@ export function installGlobalFetchNotifier(): void {
     }
 
     const path = appPath(urlOf(input) || res.url);
-    if (path && res.status < 500) clearServerOutage();
+    if (path && res.status < 500) notePathHealthy(path, res.ok);
     // TASK-1337: the user guard rejected our selected user (deleted, or no
     // longer valid) — drop it so UserGate asks again. Not an SSO problem.
     if (path && isUserRequiredResponse(res)) {
@@ -165,7 +166,7 @@ export function installGlobalFetchNotifier(): void {
         // Without its body a 503 can't be told from one feature's own refusal.
         if (text === null && res.status === 503) return;
         if (isOutageStatus(res.status, text ?? "")) {
-          enterServerOutage();
+          enterServerOutage(path, isAppReply(text ?? ""));
           return;
         }
         const message = messageFromBody(res.status, text ?? "");

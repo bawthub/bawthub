@@ -8,7 +8,7 @@ import pytest
 
 from bawthub import stt_final_pass
 from bawthub.stt import dictation_route
-from bawthub.stt.dictation_route import pcm16_to_float32
+from bawthub.stt.opus_input import float32_to_pcm16, pcm16_to_float32
 from bawthub.transcript_cleanup import Cleanup
 
 
@@ -21,6 +21,11 @@ def test_pcm16_scales_to_float32():
 
 def test_pcm16_drops_a_trailing_odd_byte():
     assert pcm16_to_float32(struct.pack("<h", 100) + b"\x01").size == 1
+
+
+def test_float32_clips_to_pcm16():
+    out = float32_to_pcm16(np.array([0.0, 1.0, -1.0, 2.0], np.float32))
+    assert struct.unpack("<4h", out) == (0, 32767, -32767, 32767)
 
 
 # --- TASK-3252: dictation gets the name-aware re-read before cleanup --------

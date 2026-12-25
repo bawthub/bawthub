@@ -1,4 +1,4 @@
-import { APP_RESYNC_EVENT } from "../chat/stream/appResync";
+import { onAppResync } from "../chat/stream/appResync";
 import type { UnreadByBot } from "@/lib/notificationSeverity";
 
 type Listen = Pick<EventTarget, "addEventListener" | "removeEventListener">;
@@ -170,10 +170,10 @@ export function installFeedRefreshTriggers(
     const parsed = parseNotificationChanged((event as CustomEvent).detail);
     if (parsed) patch(parsed);
   };
-  win.addEventListener(APP_RESYNC_EVENT, refresh);
+  const offResync = onAppResync(() => refresh(), win, { spread: true });
   win.addEventListener(NOTIFICATION_CHANGED_WINDOW_EVENT, onChange);
   return () => {
-    win.removeEventListener(APP_RESYNC_EVENT, refresh);
+    offResync();
     win.removeEventListener(NOTIFICATION_CHANGED_WINDOW_EVENT, onChange);
   };
 }

@@ -1,21 +1,23 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Check, Loader2, X } from "lucide-react";
 
 import { ModelSelect } from "@/lib/ui";
-import { useModels } from "@/lib/useModels";
-import { fetchJson } from "../../_lib/fetchJson";
-import type {
-  ConfigSchemaEntry,
-  ConfigSchemaResponse,
-  RuntimeSettingsResponse,
-} from "@/app/tools/api";
+import type { ConfigSchemaEntry, ModelEndpoint } from "@/app/tools/api-types";
+import { jobModelEndpoint, useJobEndpoints } from "@/app/tools/jobModel";
+import { endpointRef } from "@/app/tools/routing/api";
+import {
+  GLOBAL_SETTINGS, clearRuntimeSetting, saveRuntimeSetting, useConfigSchema, useRuntimeSettings,
+} from "@/app/tools/runtimeSettings";
+import RetryButton from "../../../tasks/_components/RetryButton";
+import ErrorState from "../../_components/ErrorState";
 
 /* Global model selection for the background jobs that call an LLM (TASK-522).
  * Driven by the typed setting registry: every setting whose ui_widget ===
  * "model" gets a row, read from / written to the GLOBAL runtime-settings scope.
+ * Picks are saved pinned to one connection (model@path), as on Settings › Models.
  *
  * Model: maintenance_model is the base "default job model" (always has a value);
  * summarization / extraction / profile-maintenance each override it per-job, and
@@ -25,7 +27,6 @@ import type {
  * The backup model (TASK-1704) is a model setting that does NOT inherit: unset
  * means "no backup", so it shows None rather than "inherits default". */
 
-const PROXY = "/api/chat/proxy/v1";
 const BASE_KEY = "maintenance_model";
 const BACKUP_KEY = "maintenance_model_fallback";
 // Model settings whose unset value means "use the default job model".
@@ -44,21 +45,12 @@ type NoticeTone = "success" | "error";
 
 export default function JobModelsSection() {
   const queryClient = useQueryClient();
-  const { models, isLoading: modelsLoading } = useModels();
   const [notice, setNotice] = useState<{ tone: NoticeTone; message: string } | null>(null);
 
-  const schemaQuery = useQuery<ConfigSchemaResponse>({
-    queryKey: ["config-schema"],
-    queryFn: () => fetchJson<ConfigSchemaResponse>(`${PROXY}/config/schema`),
-    staleTime: 5 * 60_000,
-  });
-
-  const settingsQuery = useQuery<RuntimeSettingsResponse>({
-    queryKey: ["runtime-settings", "global"],
-    queryFn: () =>
-      fetchJson<RuntimeSettingsResponse>(`${PROXY}/settings?scope_type=global`),
-    staleTime: 10_000,
-  });
+  const schemaQuery = useConfigSchema();
+  const settingsQuery = useRuntimeSettings(GLOBAL_SETTINGS);
+  const endpointsQuery = useJobEndpoints();
+  const endpoints = endpointsQuery.data;
 
   // Overrides stored at global scope, keyed by setting key (string values only).
   const overrides = useMemo(() => {
@@ -91,22 +83,10 @@ export default function JobModelsSection() {
 
   // Upsert (value) or clear (empty -> inherit) a global setting.
   const saveMutation = useMutation({
-    mutationFn: async ({ key, value }: { key: string; value: string }) => {
-      const res = value
-        ? await fetch(`${PROXY}/settings`, {
-            method: "PUT",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ scope_type: "global", key, value }),
-          })
-        : await fetch(
-            `${PROXY}/settings?scope_type=global&key=${encodeURIComponent(key)}`,
-            { method: "DELETE" }
-          );
-      if (!res.ok) {
-        const text = await res.text().catch(() => "");
-        throw new Error(text || `Save failed (${res.status})`);
-      }
-      return { key, cleared: !value };
+    mutationFn: async ({ key, endpoint }: { key: string; endpoint: ModelEndpoint | null }) => {
+      if (endpoint) await saveRuntimeSetting(queryClient, GLOBAL_SETTINGS, key, endpointRef(endpoint));
+      else await clearRuntimeSetting(queryClient, GLOBAL_SETTINGS, key);
+      return { key, cleared: !endpoint };
     },
     onSuccess: ({ key, cleared }) => {
       setNotice({
@@ -115,7 +95,6 @@ export default function JobModelsSection() {
           ? `Saved ${key}.`
           : INHERITS_BASE.has(key) ? `${key} now inherits the default.` : `${key} cleared.`,
       });
-      void queryClient.invalidateQueries({ queryKey: ["runtime-settings", "global"] });
     },
     onError: (err) => {
       setNotice({
@@ -169,8 +148,10 @@ export default function JobModelsSection() {
           Loading model settings…
         </div>
       ) : schemaQuery.isError || settingsQuery.isError ? (
-        <div className="mt-3 rounded-lg border border-red-400/20 bg-red-500/5 px-3 py-2 text-caption text-red-200">
-          Failed to load model settings.
+        <div className="mt-3">
+          <ErrorState title="Job models couldn't be loaded." action={<RetryButton label="Retry loading job models"
+            retrying={schemaQuery.isFetching || settingsQuery.isFetching}
+            onRetry={() => { for (const query of [schemaQuery, settingsQuery]) if (query.isError) void query.refetch(); }} />} />
         </div>
       ) : modelSettings.length === 0 ? (
         <div className="mt-3 text-caption text-[var(--text-muted)]">
@@ -185,9 +166,9 @@ export default function JobModelsSection() {
             // Base always shows an effective value; jobs show "" (inherit) when unset.
             const value = isBase ? maintValue : stored ?? "";
             const inheriting = !hasOverride && INHERITS_BASE.has(key);
-            const providerOf = (id: string) => models.find((m) => m.id === id)?.provider_hint || null;
-            const sameProvider = key === BACKUP_KEY && !!value && !!providerOf(value)
-              && providerOf(value) === providerOf(maintValue);
+            const endpoint = value ? jobModelEndpoint(value, endpoints ?? []) : undefined;
+            const base = maintValue ? jobModelEndpoint(maintValue, endpoints ?? []) : undefined;
+            const sameProvider = key === BACKUP_KEY && !!endpoint && endpoint.access_vendor === base?.access_vendor;
             const isSaving =
               saveMutation.isPending && saveMutation.variables?.key === key;
             return (
@@ -217,12 +198,17 @@ export default function JobModelsSection() {
                   ) : null}
                 </div>
                 <ModelSelect
-                  value={value}
-                  onChange={(id) => saveMutation.mutate({ key, value: id })}
-                  models={models}
+                  mode="endpoint"
+                  // -1: a saved model this list can't match still shows by name.
+                  value={endpoint?.id ?? (value ? -1 : null)}
+                  currentLabel={value || null}
+                  onChange={(picked) => saveMutation.mutate({ key, endpoint: picked })}
+                  endpoints={endpoints}
+                  loading={endpointsQuery.isLoading}
+                  error={endpointsQuery.error?.message ?? null}
                   includeNone={!isBase}
                   size="sm"
-                  disabled={modelsLoading || isSaving}
+                  disabled={isSaving}
                   placeholder={
                     isBase
                       ? "Select model…"

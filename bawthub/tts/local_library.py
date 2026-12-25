@@ -4,6 +4,7 @@ Add Voice browses it by folder next to the kyutai/tts-voices samples, and a
 chosen file goes through the existing Pocket audition and registration, the
 same as any other reference recording. The root is the ``pocket.library_root``
 setting; every request path is relative to it and must resolve inside it.
+The routes are plain functions so their disk reads run off the call loop.
 """
 
 from __future__ import annotations
@@ -53,7 +54,7 @@ def _visible(entry: Path) -> bool:
 
 
 @router.get("/v1/tts/library/local")
-async def list_folder(path: str = Query("", max_length=MAX_PATH_CHARS)) -> dict:
+def list_folder(path: str = Query("", max_length=MAX_PATH_CHARS)) -> dict:
     """One folder: its subfolders and WAV files, names sorted case-insensitively."""
     root = library_root()
     if root is None or not root.is_dir():
@@ -89,7 +90,7 @@ async def list_folder(path: str = Query("", max_length=MAX_PATH_CHARS)) -> dict:
 
 
 @router.get("/v1/tts/library/local/file")
-async def get_file(
+def get_file(
     path: str = Query(..., min_length=1, max_length=MAX_PATH_CHARS),
 ) -> Response:
     """A library WAV as a Pocket reference (same 10 MiB bound as uploads)."""

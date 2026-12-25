@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { runRelayDispatch, sendRelayDirective, submitRelayAnswer } from "./relayActions";
+import { runRelayDispatch, sendRelayDirective } from "./relayActions";
 
 type Call = { url: string; body: Record<string, unknown> };
 
@@ -13,40 +13,6 @@ function fakeFetch(responses: Array<Response | Error>, calls: Call[]): typeof fe
     return next;
   }) as typeof fetch;
 }
-
-const json = (status: number, body: unknown) =>
-  new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
-
-const answer = { questionId: "tu_1", botId: "nova", userId: "operator", skip: false, responses: [{ a: 1 }] };
-
-test("answer: non-2xx is reported with the server detail and no continuation is sent", async () => {
-  const calls: Call[] = [];
-  const result = await submitRelayAnswer(answer, fakeFetch([json(409, { ok: false, detail: "already answered" })], calls));
-  assert.deepEqual(result, { ok: false, error: "already answered" });
-  assert.equal(calls.length, 1);
-});
-
-test("answer: 2xx without ok:true is a failure", async () => {
-  const result = await submitRelayAnswer(answer, fakeFetch([json(200, {})], []));
-  assert.equal(result.ok, false);
-});
-
-test("answer: network error is reported, not swallowed", async () => {
-  const result = await submitRelayAnswer(answer, fakeFetch([new Error("offline")], []));
-  assert.deepEqual(result, { ok: false, error: "offline" });
-});
-
-test("answer: success dispatches the continuation for the same user", async () => {
-  const calls: Call[] = [];
-  const result = await submitRelayAnswer(
-    answer,
-    fakeFetch([json(200, { ok: true, continuation_prompt: "go", parent_turn_id: "t1" }), new Response("")], calls),
-  );
-  assert.deepEqual(result, { ok: true });
-  assert.equal(calls[1].url, "/api/chat");
-  assert.equal(calls[1].body.user, "operator");
-  assert.equal(calls[1].body.parent_turn_id, "t1");
-});
 
 test("directive: non-2xx and network errors are failures; 2xx succeeds", async () => {
   const input = { botId: "nova", userId: "operator", content: "do it" };

@@ -1,0 +1,16 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "control",
+  "description": "The app's own switch and banner for bot control. Bundled pages only: a server's page must never switch it on.",
+  "windows": [
+    "control",
+    "control-banner"
+  ],
+  "permissions": [
+    "core:event:default",
+    "allow-control-shown",
+    "allow-control-start",
+    "allow-control-stop",
+    "allow-control-fit"
+  ]
+}

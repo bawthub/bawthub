@@ -5,7 +5,7 @@
  *   Tasks:        GET/POST /api/tasks/tasks, GET/PATCH/DELETE /api/tasks/tasks/:id
  *   Steps:        POST /api/tasks/tasks/:id/steps, PATCH/DELETE .../steps/:stepId
  *                 PUT/PATCH/DELETE /api/tasks/tasks/:id/steps (bulk replace/update/delete)
- *   Dispatch:     POST /api/tasks/tasks/:id/dispatch
+ *   Dispatch:     POST /api/tasks/tasks/:id/dispatch, .../dispatch/prompt
  *   Dependencies: POST/DELETE /api/tasks/tasks/:id/dependencies
  *   Promote:      POST /api/tasks/tasks/:id/promote
  *   Regenerate:   POST /api/tasks/tasks/:id/regenerate
@@ -18,7 +18,6 @@
  *   Grid:         GET /api/tasks/grid
  *   Board:        GET /api/tasks/board
  *   Activity:     GET /api/tasks/activity
- *   Cron:         GET/POST /api/tasks/cron/project-manager
  *   Docs:         GET /api/tasks/docs
  *   Fleet:        GET /api/tasks/fleet, GET /api/tasks/refs (task-fleet)
  */
@@ -28,40 +27,36 @@ import { Hono, type Context } from "hono";
 import { Prisma } from "@prisma/client";
 import { prisma } from "../lib/prisma";
 import { resolveLlmUrl } from "../lib/llmUrl";
-import { activityRow, CRON_PM_ACTOR, resolveActor } from "../lib/agentActivity";
+import { activityRow, resolveActor } from "../lib/agentActivity";
 import { verifiedServiceCaller } from "../lib/identity/serviceCaller";
 import { boundUser } from "../lib/identity/requestUser";
 import * as taskStore from "../lib/taskStore";
 import { mergeReorder } from "../lib/taskReorder";
-import { gridRowOf } from "../lib/taskGridRows";
+import { readGridRows } from "../lib/taskGridRows";
+import { readClock } from "../lib/taskWrites/taskChange";
 import { TaskUpdateHandler, claims } from "../lib/taskWrites/handler";
 import { publishProjectChanged } from "../lib/taskWrites/publish";
 // Importing taskEmbeddings at boot registers nudgeTaskEmbeddings() on the
 // afterTaskWrite hook (TASK-417 join point) as a module-load side effect.
 import { searchTasksSemantic, backfillTaskEmbeddings, reconcileTaskEmbeddings } from "../lib/taskEmbeddings";
 import {
-  dependencySelect,
   ensureDependencyTargetsExist,
   hasDependencyCycle,
 } from "../lib/dependencyUtils";
-import { getBotDefaultModel, listBots } from "../lib/botInfo";
-import { canDispatchTo, cronAgentBots, dispatchableBots, INACTIVE_DISPATCH_ERROR } from "../lib/dispatchEligibility";
-import { buildDispatchUrl, normalizeDispatchOrigin, resolveDispatchOrigin } from "../lib/dispatchOrigin";
+import { getBotDefaultModel } from "../lib/botInfo";
+import { canDispatchTo, INACTIVE_DISPATCH_ERROR } from "../lib/dispatchEligibility";
+import { normalizeDispatchOrigin, resolveDispatchOrigin } from "../lib/dispatchOrigin";
 import {
   fetchPromptTemplate,
   renderTaskPromptTemplate,
 } from "../lib/taskPromptTemplate";
-import { loadPlanningTemplate, PLANNING_PROMPT_KEY, renderPlanningMessage } from "../lib/planningPrompt";
-import { buildDispatchPrompt, dispatchTaskToLlmBawt } from "../lib/taskDispatchService";
-import { isAmbiguousCompletionStatus, recordCronAdmissionIntent, recordQueuedTaskDispatch, reconcileTaskDispatchDelivery, recordTaskDispatchChatFallback, submitTaskDispatchDelivery, taskDispatchAdmissionCurrent } from "../lib/taskDispatchDelivery";
-import { resolveTaskDispatchSession } from "../lib/taskDispatchSession";
-import { TaskConversationStoreError, upsertTaskAssociation } from "../lib/taskConversationStore";
+import { dispatchTaskToLlmBawt, previewDispatchPrompt } from "../lib/taskDispatchService";
+import { settlePendingHandoff, withdrawStaleDelivery } from "../lib/taskHandoff";
+import type { DispatchMode } from "../lib/taskWrites/claims";
+import { recordQueuedTaskDispatch } from "../lib/taskDispatchDelivery";
 import { boardQueryOf, buildBoardView, buildFinishedView, finishedCursorOf } from "../lib/taskBoardView";
-// resolveLlmUrl is used only by the cron auto-dispatch and planner blocks
-// below — the explicit dispatch handler delegates that resolution to
-// `dispatchTaskToLlmBawt`. Keep the import for clarity.
 import { formatTaskAttachments } from "@/lib/taskAttachmentUrls";
-import { completeTaskRegeneration, TaskRegenerationError } from "../lib/taskRegeneration";
+import { completeTaskRegeneration, parseTaskPlan, TaskRegenerationError } from "../lib/taskRegeneration";
 import { OUTCOME_FIELD_RULE } from "@/lib/taskOutcome";
 import type { AppEnv } from "../lib/env";
 import { registerTaskRecordRoutes } from "./task-records";
@@ -90,12 +85,34 @@ registerTaskHomeRoutes(taskRoutes);
 // DISPATCH
 // ═══════════════════════════════════════════════════════════════════════
 
+/** The mode and note of a dispatch body, or what is wrong with them. */
+function dispatchRequest(body: Record<string, unknown>): { mode: DispatchMode; note?: string } | { error: string } {
+  const mode = body.mode === undefined ? "execute" : body.mode;
+  if (!claims.DISPATCH_MODES.includes(mode as DispatchMode)) return { error: `mode must be one of ${claims.DISPATCH_MODES.join(", ")}` };
+  if (body.note !== undefined && typeof body.note !== "string") return { error: "note must be text" };
+  const note = (body.note as string | undefined)?.trim() || undefined;
+  if (mode === "review" && !note) return { error: "A review needs a note with the feedback" };
+  return { mode: mode as DispatchMode, note };
+}
+
+const dispatchFallbackOrigin = (c: Context) =>
+  process.env.AGENT_ORIGIN || c.req.header("origin") || "http://localhost:3000";
+
+/**
+ * Start a bot on a task: { botId, mode: execute|plan|review, note,
+ * freshContext, reopen }. The one way in for every button. Answers once the
+ * bot has the message; a send that definitely failed is a 502 with the
+ * reason, and the task already reads FAILED.
+ */
 taskRoutes.post("/api/tasks/tasks/:id/dispatch", async (c) => {
   const id = c.req.param("id");
-  const body = await c.req.json();
+  const body = await c.req.json() as Record<string, unknown>;
   const { botId, userId } = body as { botId: string; userId?: string };
 
   if (!botId) return c.json({ error: "botId is required" }, 400);
+  const request = dispatchRequest(body);
+  if ("error" in request) return c.json({ error: request.error }, 400);
+  const { mode, note } = request;
 
   // TASK-1337: dispatch runs as the request's user; a body userId may only confirm it.
   const dispatchUserId = boundUser(c, userId);
@@ -110,53 +127,81 @@ taskRoutes.post("/api/tasks/tasks/:id/dispatch", async (c) => {
   const dispatchedModel = await getBotDefaultModel(botId).catch(() => null);
 
   // The claim and its task.dispatched audit commit together; the project is
-  // bumped after the commit, before the publish. Finished work is not
-  // reopened, and only a human may dispatch a BUG task (the PATCH BUG lock).
+  // bumped after the commit, before the publish. Only a person may run
+  // finished work again or dispatch a BUG task (the PATCH BUG lock).
   const actor = resolveActor(c);
+  const byPerson = actor.actorType === "user";
   // Carry this attempt's identity, not a clock or physical row version.
   // Re-dispatch and lifecycle edits invalidate it; embedding maintenance does not.
-  const claimId = await TaskUpdateHandler.run(actor, async (ctx) => {
-    if (!(await ctx.writeStatus(claims.dispatchClaim(id, botId, dispatchedModel, { allowBug: actor.actorType === "user" })))) return null;
-    const claimed = await ctx.tx.agentTask.findUniqueOrThrow({ where: { id }, select: { dispatchClaimId: true } });
+  const claimed = await TaskUpdateHandler.run(actor, async (ctx) => {
+    const before = await ctx.tx.agentTask.findUniqueOrThrow({ where: { id }, select: { status: true, response: true } });
+    if (!(await ctx.writeStatus(claims.dispatchClaim(id, botId, dispatchedModel, {
+      mode, allowBug: byPerson, reopen: byPerson && body.reopen === true,
+    })))) return null;
+    const { dispatchClaimId } = await ctx.tx.agentTask.findUniqueOrThrow({ where: { id }, select: { dispatchClaimId: true } });
     await ctx.record({
       type: "task.dispatched", taskId: id, projectId: existing.projectId,
-      meta: { botId, userId: dispatchUserId, triggerMessageId: claimed.dispatchClaimId },
+      meta: { botId, userId: dispatchUserId, mode, triggerMessageId: dispatchClaimId },
     });
+    // This message is the bot's one message (TASK-3969): no waiting handoff follows it.
+    await settlePendingHandoff(ctx, id, botId);
     ctx.touchProjects(existing.projectId);
-    return claimed.dispatchClaimId;
+    return dispatchClaimId ? { claimId: dispatchClaimId, before } : null;
   });
-  if (!claimId) {
+  if (!claimed) {
     return c.json({ error: `Task is ${existing.status} and cannot be dispatched`, code: "task_not_dispatchable" }, 409);
   }
+  const { claimId, before } = claimed;
+  // Nor does one already sent that the bot hasn't started.
+  await withdrawStaleDelivery(id, botId).catch((err) => {
+    console.error("[dispatch] earlier delivery withdrawal failed", { taskId: id, botId, err });
+  });
 
-  const fallbackOrigin = process.env.AGENT_ORIGIN || c.req.header("origin") || "http://localhost:3000";
-
-  // TASK-702: fire-and-forget the dispatch orchestrator. All session/turn
-  // resolution, prompt assembly, association writes, and status
-  // transitions live in `lib/taskDispatchService.ts` — this route stays a
-  // thin coordinator (validate + claim + activity + delegate). Errors are
-  // logged there and reflected in the task's REVIEW/FAILED status.
-  void dispatchTaskToLlmBawt({
+  // TASK-702: session/turn resolution, prompt assembly, association writes
+  // and status transitions live in `lib/taskDispatchService.ts`; this route
+  // validates, claims, delegates and reports.
+  let answering!: () => void;
+  const answerStarted = new Promise<null>((resolve) => { answering = () => resolve(null); });
+  const run = dispatchTaskToLlmBawt({
     taskId: id,
     botId,
     claimId,
     userId: dispatchUserId,
-    fallbackOrigin,
+    mode,
+    note,
+    before,
+    freshContext: body.freshContext === true,
+    fallbackOrigin: dispatchFallbackOrigin(c),
+    onAnswering: answering,
     onQueued: async (outcome) => {
       if (!outcome.deliveryId || !outcome.triggerMessageId) throw new Error("Queued dispatch lacks exact identity");
       await recordQueuedTaskDispatch(id, {
         deliveryId: outcome.deliveryId, triggerMessageId: outcome.triggerMessageId,
-        botId, userId: dispatchUserId, status: "queued", origin: "manual", claimId,
+        botId, userId: dispatchUserId, status: "queued", origin: mode === "plan" ? "plan" : "manual", claimId,
       });
     },
-  }).catch((err) => {
-    // Any uncaught exception here (the service already handles the known
-    // failure modes by marking the task FAILED) is truly unexpected and
-    // must not be silent.
+  }).catch((err): null => {
+    // The service handles the known failures by marking the task FAILED. After
+    // anything else the send's outcome is unknown; reading the card settles it.
     console.error("[dispatch] Unhandled dispatch orchestrator failure:", err);
+    return null;
   });
-
+  const outcome = await Promise.race([run, answerStarted]);
+  if (outcome?.status === "failed") {
+    return c.json({ error: outcome.reason ?? "Dispatch failed", code: "dispatch_failed" }, 502);
+  }
   return c.json({ ok: true, status: "dispatched" });
+});
+
+// The prompt that dispatch would send, unsent: { mode, note }.
+taskRoutes.post("/api/tasks/tasks/:id/dispatch/prompt", async (c) => {
+  const request = dispatchRequest(await c.req.json() as Record<string, unknown>);
+  if ("error" in request) return c.json({ error: request.error }, 400);
+  const task = await taskStore.getDispatchTask(c.req.param("id"));
+  if (!task) return c.json({ error: "Task not found" }, 404);
+  const prompt = await previewDispatchPrompt({ task, ...request, fallbackOrigin: dispatchFallbackOrigin(c) });
+  if (prompt === null) return c.json({ error: "Could not load the prompt from llm-bawt" }, 502);
+  return c.json({ prompt });
 });
 
 // ═══════════════════════════════════════════════════════════════════════
@@ -236,16 +281,10 @@ taskRoutes.post("/api/tasks/tasks/:id/regenerate", async (c) => {
       origin: process.env.AGENT_ORIGIN || "http://localhost:3000",
     });
 
-    const cleaned = text.replace(/```json\s*/g, "").replace(/```\s*/g, "").trim();
-    const plan = JSON.parse(cleaned);
-
-    const newTitle = plan.title || task.title;
-    const newSteps = (plan.steps || []).map((s: { title: string; type?: string }) => ({
-      title: s.title, type: s.type || "PLAN",
-    }));
+    const plan = parseTaskPlan(text);
 
     // Audited as task.regenerated.
-    const updated = await TaskUpdateHandler.run(resolveActor(c), (ctx) => ctx.regenerateTask(taskId, newTitle, newSteps));
+    const updated = await TaskUpdateHandler.run(resolveActor(c), (ctx) => ctx.regenerateTask(taskId, plan.title ?? task.title, plan.steps));
 
     return c.json(updated);
   } catch (err) {
@@ -343,22 +382,9 @@ taskRoutes.post("/api/tasks/tasks/embeddings/reconcile", async (c) => {
 // ═══════════════════════════════════════════════════════════════════════
 
 taskRoutes.get("/api/tasks/projects", async (c) => {
-  const detail = c.req.query("detail") === "true";
   const projects = await prisma.agentProject.findMany({
     orderBy: { updatedAt: "desc" },
-    include: detail
-      ? {
-          _count: { select: { tasks: true } },
-          tasks: {
-            orderBy: [{ position: "asc" }, { createdAt: "desc" }],
-            include: {
-              project: { select: { id: true, name: true, color: true, icon: true } },
-              steps: { orderBy: { orderIndex: "asc" } },
-              dependsOn: { select: dependencySelect },
-            },
-          },
-        }
-      : { _count: { select: { tasks: true } } },
+    include: { _count: { select: { tasks: true } } },
   });
   return c.json(projects);
 });
@@ -435,9 +461,11 @@ taskRoutes.get("/api/tasks/projects/:id/context", async (c) => {
 
 taskRoutes.get("/api/tasks/grid", async (c) => {
   const includeDeleted = c.req.query("includeDeleted") === "1";
-  const tasks = await taskStore.listGridTasks(includeDeleted);
-  const rows = tasks.map(gridRowOf);
-  return c.json({ tasks: rows, total: rows.length });
+  // Stamped before the read: a task_changed event stamped later may hold a
+  // newer row than this snapshot, and the client then keeps the event's.
+  const at = await readClock();
+  const tasks = await readGridRows(prisma, { includeDeleted });
+  return c.json({ tasks, total: tasks.length, at });
 });
 
 // TASK-1346: grid rows carry only excerpts of description/response, so All
@@ -460,10 +488,10 @@ taskRoutes.get("/api/tasks/board", async (c) => {
     // TASK-3929: everything finished in the window, grouped by bot, paged by cursor.
     const cursor = finishedCursorOf(c.req.query("cursor"));
     if (cursor && "error" in cursor) return c.json(cursor, 400);
-    const finished = buildFinishedView(await taskStore.listGridTasks(false), parsed.scope, Date.now(), parsed.limit, cursor);
+    const finished = buildFinishedView(await readGridRows(prisma), parsed.scope, Date.now(), parsed.limit, cursor);
     return "error" in finished ? c.json(finished, 409) : c.json(finished);
   }
-  const tasks = await taskStore.listGridTasks(false);
+  const tasks = await readGridRows(prisma);
   return c.json(buildBoardView(tasks, parsed.scope, Date.now(), parsed.limit, parsed.rows));
 });
 
@@ -629,257 +657,4 @@ taskRoutes.get("/api/tasks/docs", async (c) => {
   });
 
   return new Response(body, { headers: { "Content-Type": "text/plain; charset=utf-8" } });
-});
-
-// ═══════════════════════════════════════════════════════════════════════
-// CRON
-// ═══════════════════════════════════════════════════════════════════════
-
-let cronRunning = false;
-const MAX_DISPATCHES_PER_RUN = 3;
-const MAX_PLANNING_NUDGES_PER_RUN = 2;
-const PLANNING_COOLDOWN_MS = 30 * 60 * 1000;
-
-const PRIORITY_ORDER: Record<string, number> = { URGENT: 0, HIGH: 1, MEDIUM: 2, LOW: 3, NONE: 4 };
-
-taskRoutes.get("/api/tasks/cron/project-manager", (c) => {
-  return c.json({
-    status: cronRunning ? "running" : "idle",
-    config: { maxDispatches: MAX_DISPATCHES_PER_RUN, maxPlanningNudges: MAX_PLANNING_NUDGES_PER_RUN, planningCooldownMs: PLANNING_COOLDOWN_MS },
-  });
-});
-
-taskRoutes.post("/api/tasks/cron/project-manager", async (c) => {
-  if (cronRunning) return c.json({ ok: false, error: "Cron already running" }, 409);
-  cronRunning = true;
-
-  try {
-    const llmUrl = await resolveLlmUrl();
-    const origin = await resolveDispatchOrigin({
-      llmUrl,
-      fallbackOrigin: process.env.AGENT_ORIGIN || "http://localhost:3000",
-    });
-    const result = { ok: true, actions: [] as unknown[], skipped: [] as unknown[], errors: [] as string[] };
-
-    // Planning check
-    const projects = await prisma.agentProject.findMany({
-      where: { agentBotId: { not: null } },
-      select: { id: true, name: true, contextPrompt: true, agentBotId: true },
-    });
-
-    // TASK-1329: one fresh roster read decides both phases; inactive bots get neither.
-    const roster = await listBots({ fresh: true });
-    const isDispatchable = dispatchableBots(roster);
-
-    // Loaded before any claim, so a registry outage claims nothing (TASK-1433).
-    const planningTemplate = projects.length ? await loadPlanningTemplate(llmUrl) : null;
-    if (projects.length && !planningTemplate) result.errors.push(`Planning skipped: could not load the ${PLANNING_PROMPT_KEY} prompt`);
-
-    let nudgeCount = 0;
-    for (const project of projects) {
-      if (!planningTemplate) break;
-      if (nudgeCount >= MAX_PLANNING_NUDGES_PER_RUN || !project.agentBotId) continue;
-      if (!isDispatchable(project.agentBotId)) { result.skipped.push({ botId: project.agentBotId, reason: "inactive" }); continue; }
-      try {
-        let activePm = await taskStore.findActivePlanningTask(project.agentBotId);
-        if (activePm && await reconcileTaskDispatchDelivery(activePm.id)) {
-          activePm = await taskStore.findActivePlanningTask(project.agentBotId);
-        }
-        if (activePm) { result.skipped.push({ botId: project.agentBotId, reason: "already_working", activeTaskId: activePm.id }); continue; }
-
-        const recentNudge = await taskStore.findRecentPlanningNudge(project.id, new Date(Date.now() - PLANNING_COOLDOWN_MS));
-        if (recentNudge) { result.skipped.push({ botId: project.agentBotId, reason: "cooldown" }); continue; }
-
-        const candidates = await taskStore.findUnplannedTasks(project.id);
-        if (candidates.length === 0) continue;
-
-        const planningTriggerMessageId = await recordCronAdmissionIntent({
-          mode: "planning", botId: project.agentBotId, userId: "cron-project-manager",
-          projectId: project.id, taskIds: candidates.map((t) => t.id),
-        });
-        // Claim under each row lock, all or none: a task someone moved on
-        // since the read (no longer awaiting a spec here) is skipped.
-        const planner = project.agentBotId;
-        const claimed = new Set(await TaskUpdateHandler.run(CRON_PM_ACTOR, (ctx) => ctx.writeStatuses(candidates.map((t) => claims.planningClaim(t.id, project.id, planner, planningTriggerMessageId)))));
-        const unplannedTasks = candidates.filter((t) => claimed.has(t.id));
-        if (unplannedTasks.length === 0) { result.skipped.push({ botId: project.agentBotId, reason: "moved_on" }); continue; }
-
-        const taskLines = unplannedTasks.map((t, i) =>
-          `${i + 1}. ${t.shortId}: ${t.title} — PATCH ${buildDispatchUrl(origin, `/api/tasks/tasks/${t.id}`)}\n   Description: ${t.description?.trim() || "(none)"}`,
-        ).join("\n");
-
-        const planningMessage = renderPlanningMessage(planningTemplate, {
-          projectName: project.name, taskLines, projectContext: project.contextPrompt,
-        });
-        const releasePlanning = () => TaskUpdateHandler.run(CRON_PM_ACTOR, (ctx) => ctx.writeStatuses(unplannedTasks.map((t) => ({
-          ...claims.planningRelease(t.id, planner),
-          guard: { status: "PLANNING", agentBotId: planner, dispatchClaimId: planningTriggerMessageId },
-        }))));
-        if (!(await taskDispatchAdmissionCurrent(unplannedTasks[0].id, planner, planningTriggerMessageId))) {
-          await releasePlanning();
-          continue;
-        }
-        const submission = await submitTaskDispatchDelivery(llmUrl, {
-          botId: planner, userId: "cron-project-manager", triggerMessageId: planningTriggerMessageId,
-          message: planningMessage, origin: "cron-planning", projectId: project.id,
-        });
-        if (submission.kind === "queued") {
-          for (const task of unplannedTasks) await recordQueuedTaskDispatch(task.id, { ...submission.receipt, claimId: planningTriggerMessageId });
-        } else if (submission.kind === "uncertain") {
-          result.errors.push(`Planning nudge outcome uncertain for ${project.name}: ${submission.reason}; inspect intent ${planningTriggerMessageId} before retrying.`);
-          continue;
-        } else if (submission.kind === "rejected") {
-          result.errors.push(`Planning nudge failed for ${project.name}: ${submission.reason}`);
-          await releasePlanning(); // Undo the claims still held; anything done since stands.
-          continue;
-        } else {
-          // A chat-bot planner: one synchronous completion under the same trigger.
-          for (const task of unplannedTasks) await recordTaskDispatchChatFallback(task.id, planningTriggerMessageId);
-          const res = await fetch(`${llmUrl}/v1/chat/completions`, {
-            method: "POST", headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              messages: [{ role: "user", content: planningMessage }],
-              bot_id: planner, user: "cron-project-manager", stream: false,
-              user_message_id: planningTriggerMessageId,
-              augment_memory: false, include_summaries: false,
-            }),
-            signal: AbortSignal.timeout(120_000),
-          });
-          if (res.status !== 200) {
-            if (res.ok || isAmbiguousCompletionStatus(res.status)) {
-              result.errors.push(`Planning nudge outcome uncertain for ${project.name}: ${res.status}; inspect before retrying.`);
-            } else {
-              result.errors.push(`Planning nudge failed for ${project.name}: ${res.status}`);
-              await releasePlanning();
-            }
-            continue;
-          }
-        }
-        result.actions.push({ type: "planning_nudge", projectId: project.id, botId: project.agentBotId, taskCount: unplannedTasks.length });
-        nudgeCount++;
-      } catch (err) {
-        result.errors.push(`Planning error for ${project.name}: ${publicErrorText(err, "pm-cron planning", String(err))}`);
-      }
-    }
-
-    // Auto-dispatch
-    const agentBots = cronAgentBots(roster).map((bot) => ({ id: bot.slug, name: bot.name || bot.slug }));
-
-    let dispatchCount = 0;
-    for (const bot of agentBots) {
-      if (dispatchCount >= MAX_DISPATCHES_PER_RUN) break;
-      if (!isDispatchable(bot.id)) { result.skipped.push({ botId: bot.id, reason: "inactive" }); continue; }
-      try {
-        let activeTask = await taskStore.findActiveDispatchTask(bot.id);
-        // A queued dispatch whose delivery died must not pin the bot forever.
-        if (activeTask && await reconcileTaskDispatchDelivery(activeTask.id)) {
-          activeTask = await taskStore.findActiveDispatchTask(bot.id);
-        }
-        if (activeTask) { result.skipped.push({ botId: bot.id, reason: "already_working", activeTaskId: activeTask.id }); continue; }
-
-        const candidates = await taskStore.findDispatchCandidates();
-        if (candidates.length === 0) break;
-
-        candidates.sort((a, b) => {
-          const pa = PRIORITY_ORDER[a.priority] ?? 99;
-          const pb = PRIORITY_ORDER[b.priority] ?? 99;
-          if (pa !== pb) return pa - pb;
-          return a.updatedAt.getTime() - b.updatedAt.getTime();
-        });
-
-        const pmProject = await prisma.agentProject.findFirst({ where: { agentBotId: bot.id }, select: { id: true } });
-        let chosen = candidates[0];
-        if (pmProject) {
-          const sameProject = candidates.find((c_) => c_.projectId === pmProject.id);
-          if (sameProject) chosen = sameProject;
-        }
-
-        const dispatchTriggerMessageId = await recordCronAdmissionIntent({
-          mode: "dispatch", botId: bot.id, userId: "cron-project-manager",
-          taskId: chosen.id, projectId: chosen.projectId ?? undefined, taskIds: [chosen.id],
-        });
-        // Skip a candidate someone changed since it was listed.
-        const claimed = await TaskUpdateHandler.run(CRON_PM_ACTOR, (ctx) => ctx.writeStatus(claims.cronDispatchClaim(chosen.id, bot.id, dispatchTriggerMessageId)));
-        if (!claimed) continue;
-
-        const task = await taskStore.getDispatchTask(chosen.id);
-        if (!task) continue;
-
-        let projectContext: string | undefined;
-        if (task.project) {
-          const proj = await prisma.agentProject.findUnique({ where: { id: task.project.id }, select: { contextPrompt: true } });
-          if (proj) projectContext = proj.contextPrompt || undefined;
-        }
-
-        const releaseDispatch = () => TaskUpdateHandler.run(CRON_PM_ACTOR, (ctx) => ctx.writeStatus({
-          ...claims.dispatchRelease(chosen.id),
-          guard: { status: "IN_PROGRESS", agentBotId: bot.id, dispatchClaimId: dispatchTriggerMessageId },
-        }));
-        const message = await buildDispatchPrompt({ task, projectContext, origin, llmUrl });
-        if (message === null) {
-          // No template, no dispatch: release the claim so the next run retries.
-          result.errors.push(`Auto-dispatch for ${chosen.shortId} → ${bot.id}: could not load the agents.task_execution prompt`);
-          await releaseDispatch();
-          continue;
-        }
-        // The task's own thread, as manual dispatch uses: reused or born archived.
-        let sessionId: string;
-        try {
-          ({ sessionId } = await resolveTaskDispatchSession({ taskId: chosen.id, botId: bot.id, userId: "cron-project-manager", llmUrl }));
-        } catch (err) {
-          result.errors.push(`Auto-dispatch for ${chosen.shortId} → ${bot.id}: task session unavailable: ${err instanceof Error ? err.message : String(err)}`);
-          await releaseDispatch();
-          continue;
-        }
-        try {
-          await upsertTaskAssociation({
-            taskRef: chosen.id, sessionId, botId: bot.id, userId: "cron-project-manager", source: "DISPATCH",
-            turn: { triggerMessageId: dispatchTriggerMessageId, source: "DISPATCH" },
-          });
-        } catch (err) {
-          // A thread bound to another (bot, user) must never take the turn.
-          if (err instanceof TaskConversationStoreError && err.code === "ASSOCIATION_CONFLICT") {
-            result.errors.push(`Auto-dispatch for ${chosen.shortId} → ${bot.id}: task session association conflict: ${err.message}`);
-            await releaseDispatch();
-            continue;
-          }
-          console.warn("[cron] Failed to persist DISPATCH association (continuing without it):", err);
-        }
-
-        if (!(await taskDispatchAdmissionCurrent(chosen.id, bot.id, dispatchTriggerMessageId))) {
-          await releaseDispatch();
-          continue;
-        }
-        // One user turn: agent turns never see role=system (TASK-1423).
-        const submission = await submitTaskDispatchDelivery(llmUrl, {
-          botId: bot.id, userId: "cron-project-manager", triggerMessageId: dispatchTriggerMessageId,
-          message, origin: "cron-dispatch", sessionId,
-          taskShortId: chosen.shortId, projectId: chosen.projectId ?? undefined,
-        });
-        if (submission.kind === "uncertain") {
-          result.errors.push(`Auto-dispatch outcome uncertain for ${chosen.shortId} → ${bot.id}: ${submission.reason}; inspect intent ${dispatchTriggerMessageId} before retrying.`);
-          continue;
-        }
-        if (submission.kind !== "queued") {
-          // Cron dispatches agent bots only; a chat bot here is refused, not run.
-          const reason = submission.kind === "rejected" ? submission.reason : "not an agent bot";
-          result.errors.push(`Auto-dispatch failed for ${chosen.shortId} → ${bot.id}: ${reason}`);
-          await releaseDispatch();
-          continue;
-        }
-        await recordQueuedTaskDispatch(chosen.id, { ...submission.receipt, claimId: dispatchTriggerMessageId });
-        result.actions.push({ type: "auto_dispatch_queued", taskId: chosen.id, taskShortId: chosen.shortId, botId: bot.id });
-        dispatchCount++;
-      } catch (err) {
-        result.errors.push(`Auto-dispatch error for ${bot.id}: ${publicErrorText(err, "pm-cron dispatch", String(err))}`);
-      }
-    }
-
-    if (result.errors.length > 0) result.ok = false;
-    return c.json(result);
-  } catch (err) {
-    return c.json({ ok: false, error: publicErrorText(err, "pm-cron", String(err)) }, 500);
-  } finally {
-    cronRunning = false;
-  }
 });

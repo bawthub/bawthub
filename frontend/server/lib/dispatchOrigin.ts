@@ -52,8 +52,3 @@ export async function resolveDispatchOrigin({
     return normalizedFallback;
   }
 }
-
-export function buildDispatchUrl(origin: string, path: string): string {
-  const normalizedOrigin = normalizeDispatchOrigin(origin) ?? origin.replace(/\/+$/, "");
-  return `${normalizedOrigin}/${path.replace(/^\/+/, "")}`;
-}

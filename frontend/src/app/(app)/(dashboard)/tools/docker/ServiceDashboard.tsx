@@ -83,7 +83,6 @@ export default function ServiceDashboard() {
         throw new Error(typeof failure === "string" ? failure : "Service inventory unavailable");
       }
       if (!isInventory(body)) throw new Error("Malformed service inventory");
-      if (Date.now() - Date.parse(body.inventoryObservedAt) > 30_000) throw new Error("Service inventory is stale");
       if (request.signal.aborted) return;
       setInventory(body);
       setError(null);

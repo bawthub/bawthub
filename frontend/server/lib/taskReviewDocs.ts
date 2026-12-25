@@ -3,7 +3,7 @@
 // Also served independently at /api/tasks/reviews/docs.
 export const TASK_REVIEW_DOCS = `# Task review history
 
-GET /api/tasks/reviews/availability — {ready, canWrite}; ready requires the schema and generated Prisma client, canWrite also requires a verified browser reviewer identity.
+GET /api/tasks/reviews/availability — {canWrite}; true with a verified browser reviewer identity.
 GET /api/tasks/tasks/{id}/reviews?limit=20&cursor={opaque}
 POST /api/tasks/tasks/{id}/reviews
 Content-Type: application/json

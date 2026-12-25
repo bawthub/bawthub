@@ -16,6 +16,8 @@ const internalApp = new Hono();
 
 before(async () => {
   mock.module("../lib/prisma", { namedExports: { prisma } });
+  // Link writes publish after commit; that must not reach a live llm-bawt.
+  mock.module("../lib/taskWrites/publish", { namedExports: { publishTaskChanged: async () => {} } });
   const { internalTaskConversationRoutes, taskConversationPublicDenialRoutes } =
     await import("./task-conversations");
   // Match production order: denial routes precede CORS so OPTIONS cannot bypass

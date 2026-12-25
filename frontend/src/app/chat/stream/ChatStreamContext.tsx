@@ -1,6 +1,7 @@
 "use client";
 
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
+import { viewerTimeZone } from "@/lib/viewerTimeZone";
 import { upsertStreamingToolCall } from "../activity/agentActivity";
 import type { ReasoningSegment } from "../interleave";
 import { chatDebug } from "../chatDebug";
@@ -349,6 +350,8 @@ export function ChatStreamProvider({ children }: { children: React.ReactNode }) 
             messages: messagesToSend,
             botId,
             user: userId,
+            // llm-bawt keeps it as this user's zone: reminders and bots go by it.
+            time_zone: viewerTimeZone(),
             inject_user_prefix: injectUserPrefix,
             // True when "Speak responses" is on for this bot (TASK-2428), for
             // every bot. llm-bawt then asks for speak-friendly prose; for
@@ -492,6 +495,8 @@ export function ChatStreamProvider({ children }: { children: React.ReactNode }) 
             // TASK-2767: only a protocol terminal ([DONE] or a final
             // finish_reason) proves the reply arrived whole; a bare EOF doesn't.
             let sawProtocolTerminal = false;
+            // A chunk that couldn't be read or applied: the reply here has a gap.
+            let lostChunk = false;
             let chunkCount = 0;
             let totalBytes = 0;
             let lastChunkLogAt = 0;
@@ -522,8 +527,16 @@ export function ChatStreamProvider({ children }: { children: React.ReactNode }) 
                 const data = trimmed.slice(6);
                 if (data === "[DONE]") { sawProtocolTerminal = true; continue; }
 
+                let parsed;
                 try {
-                  const parsed = JSON.parse(data);
+                  parsed = JSON.parse(data);
+                } catch (error) {
+                  lostChunk = true;
+                  console.error("[ChatStreamContext] Unreadable stream chunk", { userMessageId: userMessage.id }, error);
+                  continue;
+                }
+
+                try {
                   if (parsed?.object === "chat.completion.queued" ||
                       parsed?.object === "chat.completion.in_flight") {
                     try {
@@ -836,8 +849,12 @@ export function ChatStreamProvider({ children }: { children: React.ReactNode }) 
                     );
                     scheduleContentFlush();
                   }
-                } catch {
-                  // Ignore malformed JSON chunks
+                } catch (error) {
+                  // One bad chunk must not end the reply; turn end reloads it.
+                  lostChunk = true;
+                  console.error("[ChatStreamContext] Stream chunk failed", {
+                    type: parsed?.object, turnId: parsed?.turn_id ?? null, userMessageId: userMessage.id,
+                  }, error);
                 }
               }
             }
@@ -853,7 +870,7 @@ export function ChatStreamProvider({ children }: { children: React.ReactNode }) 
               protocolComplete: sawProtocolTerminal,
             }));
             // TASK-2767: the whole reply arrived here; turn end needn't reload history.
-            if (isCurrent() && sawProtocolTerminal) markStreamDelivered(botId, assistantMessageId, accumulatedContent);
+            if (isCurrent() && sawProtocolTerminal && !lostChunk) markStreamDelivered(botId, assistantMessageId, accumulatedContent);
             settle({ ok: true, kind: "complete" });
             finish({ ok: true, kind: "complete" });
           } catch (err: unknown) {
@@ -896,23 +913,20 @@ export function ChatStreamProvider({ children }: { children: React.ReactNode }) 
   const cancelStream = useCallback((botId?: string) => {
     if (botId) {
       // Cancel all streams belonging to this bot
-      // (stream keys may be botId for non-agent bots or userMessageId for agent bots)
+      // (stream keys may be botId for non-agent bots or userMessageId for agent bots).
+      // Abort and save now: React may run a state updater later, or twice.
+      const cancelled = Object.entries(streamRefs.current)
+        .filter(([key, stream]) => stream.botId === botId || key === botId);
+      for (const [key, stream] of cancelled) {
+        abortRefs.current[key]?.abort();
+        commitPartialOnCancel(stream);
+        delete streamRefs.current[key];
+        delete flushRefs.current[key];
+        delete abortRefs.current[key];
+      }
       setStreams((prev) => {
         const next = { ...prev };
-        for (const [key, stream] of Object.entries(prev)) {
-          if (stream.botId === botId || key === botId) {
-            const controller = abortRefs.current[key];
-            if (controller) {
-              controller.abort();
-              delete abortRefs.current[key];
-            }
-            commitPartialOnCancel(stream);
-            delete streamRefs.current[key];
-            delete flushRefs.current[key];
-            delete abortRefs.current[key];
-            delete next[key];
-          }
-        }
+        for (const [key] of cancelled) delete next[key];
         return next;
       });
     } else {

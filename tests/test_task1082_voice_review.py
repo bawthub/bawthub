@@ -4,10 +4,10 @@ import json
 
 import httpx
 import pytest
-from openai import AsyncOpenAI
 
 from bawthub.llm import llm_utils
 from bawthub.llm.llm_utils import StatelessLLMStream
+from bawthub.llm_client import LLMEndpoint
 
 
 @pytest.mark.asyncio
@@ -51,7 +51,7 @@ async def test_default_bot_voice_preserves_resolved_identity_for_reply(
     http = httpx.AsyncClient(transport=httpx.MockTransport(respond))
     monkeypatch.setattr(llm_utils.httpx, "AsyncClient", lambda **_kwargs: http)
     llm = StatelessLLMStream(
-        AsyncOpenAI(api_key="test", base_url="http://review.invalid/v1"),
+        LLMEndpoint("http://review.invalid/v1", "test"),
         bot=None,
         user_id="review-user",
     )

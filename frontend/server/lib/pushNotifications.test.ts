@@ -24,6 +24,12 @@ test("normal urgency is INFO, partial delivery counts, link is optional", () => 
   assert.equal(row.metadata.link, null);
 });
 
+test("a reminder is recorded before its push", () => {
+  const row = parsePushNotification({ ...valid, result: "reminder" });
+  assert.ok(!("error" in row));
+  assert.equal(row.metadata.result, "reminder");
+});
+
 test("undelivered, malformed or off-origin pushes are refused", () => {
   for (const patch of [
     { result: "ha_error:503" }, { result: "suppressed:quiet_hours" }, { result: "refused:private_bot" },

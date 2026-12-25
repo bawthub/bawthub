@@ -180,6 +180,14 @@ class BaseTTSProvider(abc.ABC):
     def owns_voice(self, voice_id: str) -> bool:
         return any(v.id == voice_id for v in self.available_voices)
 
+    def resolve_voice(self, voice_id: str) -> str:
+        """The value the engine expects for a listed voice; its id by default."""
+        return voice_id
+
+    async def voice_problem(self, engine_voice: str) -> str | None:
+        """Why the engine can't speak this voice, or None if it can."""
+        return None
+
     # ------------------------------------------------------------------
     # Health / availability
     # ------------------------------------------------------------------

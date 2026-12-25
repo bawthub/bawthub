@@ -271,3 +271,19 @@ test("unconfigured utility returns 503 without changing the task", async () => {
   assert.equal(utilityCalls().length, 1);
   assert.deepEqual(writes, []);
 });
+
+test("a reply with no usable plan is refused and the steps stay", async () => {
+  for (const content of ['{"title":"New plan"}', '{"title":"New plan","steps":[]}', '{"steps":[{"title":"  "},null]}', "null", "Sorry, I can't."]) {
+    utilityReply = () => Response.json({ content });
+    const response = await regenerate();
+    assert.equal(response.status, 502, content);
+    assert.match((await response.json() as { error: string }).error, /steps are unchanged/);
+  }
+  assert.deepEqual(writes, []);
+});
+
+test("an unknown step type becomes a plain step, and a missing title keeps the old one", async () => {
+  utilityReply = () => Response.json({ content: '{"steps":[{"title":"Look","type":"SEARCH"},{"title":"Do it","type":"THINK"}]}' });
+  assert.equal((await regenerate()).status, 200);
+  assert.deepEqual(writes, [["t1", "Original", [{ title: "Look", type: "SEARCH" }, { title: "Do it", type: "PLAN" }]]]);
+});

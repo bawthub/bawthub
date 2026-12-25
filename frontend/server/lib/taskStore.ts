@@ -152,32 +152,6 @@ export function getDispatchTask(id: string) {
   });
 }
 
-/** Grid rows: task scalars + counts + step statuses. */
-/** What a grid/board row includes; TASK-1679's archive-all rereads locked rows with it. */
-export const GRID_TASK_INCLUDE = {
-  project: true,
-  steps: { select: { status: true } },
-  _count: {
-    select: { steps: true, dependsOn: true, dependedOnBy: true, activities: true, uploads: true },
-  },
-} satisfies Prisma.AgentTaskInclude;
-
-export function listGridTasks(includeDeleted: boolean) {
-  return prisma.agentTask.findMany({
-    where: includeDeleted ? {} : { status: { not: "DELETED" } },
-    orderBy: [{ updatedAt: "desc" }],
-    include: {
-      ...GRID_TASK_INCLUDE,
-      activities: {
-        where: { type: "task.status_changed" },
-        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-        take: 1,
-        select: { createdAt: true, meta: true },
-      },
-    },
-  });
-}
-
 /**
  * TASK-1346: ids of non-deleted tasks whose full description or response
  * contains `query` (case-insensitive). Grid rows carry only excerpts of those
@@ -207,69 +181,6 @@ export function getDocsTask(taskId: string) {
       project: { select: { name: true, contextPrompt: true } },
       steps: { orderBy: { orderIndex: "asc" } },
     },
-  });
-}
-
-// ── Cron reads ──
-
-/** A bot's currently-active planning/in-progress task, if any. */
-export function findActivePlanningTask(agentBotId: string) {
-  return prisma.agentTask.findFirst({
-    where: { agentBotId, status: { in: ["PLANNING", "IN_PROGRESS"] } },
-    select: { id: true },
-  });
-}
-
-/** A recent PLANNING nudge for a project inside the cooldown window. */
-export function findRecentPlanningNudge(projectId: string, since: Date) {
-  return prisma.agentTask.findFirst({
-    where: { projectId, status: "PLANNING", updatedAt: { gte: since } },
-    select: { id: true },
-  });
-}
-
-/**
- * A project's tasks awaiting a planning spec: what the cron planning nudge reads and claims.
- * A Google import still waiting on its route is not plannable yet (its bot/project may change).
- */
-export function unplannedWhere(projectId: string): Prisma.AgentTaskWhereInput {
-  return {
-    projectId, planned: false, status: { in: ["QUEUED", "PLANNING"] },
-  };
-}
-
-export function findUnplannedTasks(projectId: string) {
-  return prisma.agentTask.findMany({
-    where: unplannedWhere(projectId),
-    select: { id: true, shortId: true, title: true, description: true },
-    orderBy: { createdAt: "asc" },
-  });
-}
-
-/** Distinct bot ids that own non-deleted tasks (dispatch fallback pool). */
-export function findTaskBotIds() {
-  return prisma.agentTask.findMany({
-    where: { agentBotId: { not: null }, status: { not: "DELETED" } },
-    select: { agentBotId: true },
-    distinct: ["agentBotId"],
-  });
-}
-
-/** A bot's active in-progress/planning task (cron auto-dispatch guard). */
-export function findActiveDispatchTask(agentBotId: string) {
-  return prisma.agentTask.findFirst({
-    where: { agentBotId, status: { in: ["IN_PROGRESS", "PLANNING"] } },
-    select: { id: true },
-  });
-}
-
-/** Planned, queued candidates for auto-dispatch (cron). */
-export function findDispatchCandidates() {
-  return prisma.agentTask.findMany({
-    where: { status: "QUEUED", planned: true },
-    select: { id: true, shortId: true, title: true, priority: true, updatedAt: true, projectId: true },
-    orderBy: [{ updatedAt: "asc" }],
-    take: 20,
   });
 }
 

@@ -1,6 +1,8 @@
 import { Prisma, type TaskAssociationSource } from "@prisma/client";
 import { prisma } from "./prisma";
 import { taskWhere } from "./taskLookup";
+import { publishTaskChanged } from "./taskWrites/publish";
+import { readTaskChange } from "./taskWrites/taskChange";
 import { MAX_TASK_CONTEXT_TURNS, TaskConversationContextError } from "./taskConversationContextLimits";
 
 const sessionInclude = {
@@ -124,6 +126,27 @@ async function lockTask(
   return task;
 }
 
+/**
+ * Run a write to one task's conversation links, then publish the same
+ * task_changed event every other task write sends, so open cards show it
+ * (TASK-4034). A rollback publishes nothing; the caller never waits on it.
+ */
+async function writeTaskLinks<T>(
+  taskRef: string,
+  write: (tx: Prisma.TransactionClient, task: { id: string; shortId: string }) => Promise<T>,
+  changed: (result: T) => boolean = () => true,
+): Promise<T> {
+  const { taskId, result } = await prisma.$transaction(async (tx) => {
+    const task = await lockTask(tx, taskRef);
+    return { taskId: task.id, result: await write(tx, task) };
+  });
+  if (changed(result)) {
+    const ids = new Set([taskId]);
+    void readTaskChange(ids).then((change) => publishTaskChanged(ids, change));
+  }
+  return result;
+}
+
 async function selectPrimary(
   tx: Prisma.TransactionClient,
   taskId: string,
@@ -149,7 +172,7 @@ async function selectPrimary(
 export function upsertTaskAssociation(
   input: UpsertTaskAssociationInput,
 ): Promise<TaskConversationSession> {
-  return prisma.$transaction(async (tx) => linkTaskSessionInTx(tx, await lockTask(tx, input.taskRef), input));
+  return writeTaskLinks(input.taskRef, (tx, task) => linkTaskSessionInTx(tx, task, input));
 }
 
 /**
@@ -413,8 +436,7 @@ export function setPrimaryTaskSession(
   owner?: { userId: string },
 ): Promise<TaskConversationSession> {
   const normalizedSessionId = sessionId.toLowerCase();
-  return prisma.$transaction(async (tx) => {
-    const task = await lockTask(tx, taskRef);
+  return writeTaskLinks(taskRef, async (tx, task) => {
     const session = await tx.agentTaskSession.findUnique({
       where: { taskId_sessionId: { taskId: task.id, sessionId: normalizedSessionId } },
       select: { id: true, userId: true },
@@ -443,8 +465,7 @@ export function unlinkTaskTurn(
 ): Promise<{ deleted: boolean }> {
   const normalizedSessionId = sessionId.toLowerCase();
   const normalizedTriggerMessageId = triggerMessageId.toLowerCase();
-  return prisma.$transaction(async (tx) => {
-    const task = await lockTask(tx, taskRef);
+  return writeTaskLinks(taskRef, async (tx, task) => {
     const session = await tx.agentTaskSession.findUnique({
       where: { taskId_sessionId: { taskId: task.id, sessionId: normalizedSessionId } },
       select: { id: true, userId: true },
@@ -463,7 +484,7 @@ export function unlinkTaskTurn(
       },
     });
     return { deleted: result.count > 0 };
-  });
+  }, (result) => result.deleted);
 }
 
 /**
@@ -476,8 +497,7 @@ export function unlinkTaskSession(
   owner?: { userId: string },
 ): Promise<{ deleted: boolean; promotedSessionId: string | null }> {
   const normalizedSessionId = sessionId.toLowerCase();
-  return prisma.$transaction(async (tx) => {
-    const task = await lockTask(tx, taskRef);
+  return writeTaskLinks(taskRef, async (tx, task) => {
     const session = await tx.agentTaskSession.findUnique({
       where: { taskId_sessionId: { taskId: task.id, sessionId: normalizedSessionId } },
       select: { id: true, isPrimary: true, userId: true },
@@ -499,5 +519,5 @@ export function unlinkTaskSession(
       deleted: true,
       promotedSessionId: replacement?.sessionId ?? null,
     };
-  });
+  }, (result) => result.deleted);
 }

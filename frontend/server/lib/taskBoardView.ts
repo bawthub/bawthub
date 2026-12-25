@@ -19,9 +19,8 @@
 
 import { ARCHIVED_LANE, archiveAllTargets, boardLayout, boardScopeOf, isClosedLane, updatedWindow, type BoardRow, type BoardScope, type LaneSlice, type UpdatedWindow } from "@/lib/taskBoard";
 import type { TaskPriority, TaskStatus } from "@/lib/taskStatuses";
-import { statusSinceOf } from "./taskGridRows";
 
-/** The task fields the board reads, as listGridTasks returns them. */
+/** The task fields the board reads, as readGridRows returns them. */
 export interface BoardSourceTask {
   id: string;
   shortId: string;
@@ -37,7 +36,7 @@ export interface BoardSourceTask {
   waitingOn: string | null;
   waitingReason: string | null;
   waitingSince: Date | null;
-  activities?: readonly { createdAt: Date | string; meta: unknown }[];
+  statusSince: Date | null;
   project: { id: string; name: string } | null;
 }
 
@@ -153,7 +152,7 @@ function sourceRow(t: BoardSourceTask): SourceRow {
     focusedAt: iso(t.focusedAt),
     archivedAt: iso(t.archivedAt),
     updatedAt: t.updatedAt.toISOString(),
-    statusSince: statusSinceOf(t),
+    statusSince: iso(t.statusSince),
     // TASK-2115: the "Waiting on" filter reads it.
     waitingOn: t.waitingOn,
     source: t,

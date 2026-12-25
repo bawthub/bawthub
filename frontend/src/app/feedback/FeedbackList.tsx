@@ -8,9 +8,9 @@ import { clipVoteImageUrl } from "../avatar/clipReview/clipShot";
 import { useFeedbackStore } from "./feedbackStore";
 
 /**
- * TASK-3646: the feedback list (approved mockup r3). Chips filter it: Look
- * again (bots marked these fixed), This clip (avatar), This page, All. Items
- * about where you are come first. Tick = done, hidden unless Show done.
+ * TASK-3646: the feedback list (approved mockup r3). Chips filter it: This
+ * clip (avatar), This page, All. Items about where you are come first. Tick =
+ * done, hidden unless Show done; a bot's fix ticks it with a note (TASK-4007).
  */
 export interface FeedbackClip {
   modelPath: string;
@@ -18,7 +18,7 @@ export interface FeedbackClip {
   label: string;
 }
 
-type Filter = "look" | "clip" | "page" | "all";
+type Filter = "clip" | "page" | "all";
 
 const CLIP_KIND = "avatar_clip";
 
@@ -47,39 +47,36 @@ export default function FeedbackList({ page, clip, onLoop }: {
   const all = useMemo(() => items ?? [], [items]);
   const visible = useMemo(() => (showDone ? all : all.filter((i) => i.status !== "done")), [all, showDone]);
   const counts = useMemo(() => ({
-    look: all.filter((i) => i.status === "fixed").length,
     clip: visible.filter((i) => isClipItem(i, clip)).length,
     page: visible.filter((i) => onPage(i, page)).length,
     all: visible.length,
-  }), [all, visible, clip, page]);
+  }), [visible, clip, page]);
   // Opens on the narrowest view that has something: this clip, else this page, else all.
   const filter: Filter = picked ?? (clip && counts.clip ? "clip" : counts.page || !counts.all ? "page" : "all");
 
   const shown = useMemo(() => {
-    if (filter === "look") return all.filter((i) => i.status === "fixed");
     if (filter === "clip") return visible.filter((i) => isClipItem(i, clip));
     if (filter === "page") return visible.filter((i) => onPage(i, page));
     return visible;
-  }, [filter, all, visible, clip, page]);
+  }, [filter, visible, clip, page]);
   // What you're looking at comes first: the playing clip, else this page.
   const here = (i: FeedbackItem) => (clip ? isClipItem(i, clip) : onPage(i, page));
   const first = filter === "all" || filter === "page" ? shown.filter(here) : [];
   const rest = first.length ? shown.filter((i) => !here(i)) : shown;
   const hereLabel = clip ? `${clip.label} · playing now` : "This page";
 
-  const chip = (f: Filter, label: string, n: number, look = false) => (
+  const chip = (f: Filter, label: string, n: number) => (
     <button key={f} type="button" aria-pressed={filter === f} onClick={() => setPicked(f)}
       className={`min-h-8 rounded-full border px-3 text-caption transition ${filter === f
-        ? (look ? "border-amber-300/70 bg-amber-500/15 text-amber-200" : "border-cyan-300/50 bg-cyan-500/15 text-cyan-100")
-        : (look ? "border-amber-300/50 text-amber-200 hover:bg-amber-500/10" : "border-white/15 text-white/75 hover:bg-white/5")}`}>
-      {look ? "👀 " : ""}{label} · {n}
+        ? "border-cyan-300/50 bg-cyan-500/15 text-cyan-100"
+        : "border-white/15 text-white/75 hover:bg-white/5"}`}>
+      {label} · {n}
     </button>
   );
 
   return (
     <div className="flex min-h-0 flex-col gap-2" data-testid="feedback-list">
       <div className="flex flex-wrap items-center gap-1.5">
-        {counts.look > 0 && chip("look", "Look again", counts.look, true)}
         {clip && chip("clip", "This clip", counts.clip)}
         {chip("page", "This page", counts.page)}
         {chip("all", "All", counts.all)}
@@ -108,7 +105,6 @@ function Row({ item, current, onLoop }: { item: FeedbackItem; current: boolean; 
   const drop = useFeedbackStore((s) => s.drop);
   const [busy, setBusy] = useState(false);
   const done = item.status === "done";
-  const fixed = item.status === "fixed";
   const thumb = clipVoteImageUrl(item.imageAssetId);
   const rating = item.rating === "down" ? "👎 " : item.rating === "up" ? "👍 " : "";
   const text = item.text || item.subjectLabel || "(screenshot)";
@@ -122,9 +118,7 @@ function Row({ item, current, onLoop }: { item: FeedbackItem; current: boolean; 
   const remove = () => run(async () => { await feedbackApi.remove(item.id); drop(item.id); });
 
   return (
-    <div className={`flex items-start gap-2 rounded-xl border p-2 ${fixed
-      ? "border-amber-300/55 bg-amber-900/20"
-      : current ? "border-cyan-300/45 bg-black/30" : "border-white/10 bg-black/30"}`}>
+    <div className={`flex items-start gap-2 rounded-xl border bg-black/30 p-2 ${current ? "border-cyan-300/45" : "border-white/10"}`}>
       <button type="button" role="checkbox" aria-checked={done} aria-label={done ? "Mark not done" : "Mark done"}
         disabled={busy} onClick={() => void setStatus(done ? "open" : "done")}
         className="-m-1.5 flex h-8 w-8 flex-none items-center justify-center">
@@ -135,7 +129,6 @@ function Row({ item, current, onLoop }: { item: FeedbackItem; current: boolean; 
       <div className="min-w-0 flex-1">
         <div className={`break-words text-body ${done ? "text-white/45 line-through" : "text-white"}`}>
           {rating}{text}
-          {fixed && <span className="ml-1.5 inline-block rounded-full bg-amber-400/20 px-1.5 text-caption text-amber-200">Fixed · look again</span>}
         </div>
         <div className="mt-0.5 text-caption text-white/45">
           {feedbackWhere(item)}
@@ -144,17 +137,9 @@ function Row({ item, current, onLoop }: { item: FeedbackItem; current: boolean; 
           )}
           {" · "}{when(item.createdAt)}{done ? " · done" : ""}
         </div>
-        {item.fixNote && (fixed || item.status === "open") && (
-          <div className={`mt-1.5 rounded-md px-2 py-1 text-caption ${fixed ? "bg-amber-400/10 text-amber-100" : "bg-white/5 text-white/55"}`}>
+        {item.fixNote && (
+          <div className="mt-1.5 rounded-md bg-white/5 px-2 py-1 text-caption text-white/55">
             {item.fixedBy ? `${item.fixedBy}: ` : ""}{item.fixNote}
-          </div>
-        )}
-        {fixed && (
-          <div className="mt-1.5 flex gap-1.5">
-            <button type="button" disabled={busy} onClick={() => void setStatus("done")}
-              className="min-h-9 rounded-lg bg-indigo-500 px-3 text-caption font-medium text-white hover:bg-indigo-400">✓ Looks good</button>
-            <button type="button" disabled={busy} onClick={() => void setStatus("open")}
-              className="min-h-9 rounded-lg border border-white/15 px-3 text-caption text-white/80 hover:bg-white/5">Still wrong</button>
           </div>
         )}
       </div>

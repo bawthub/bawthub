@@ -71,7 +71,7 @@ function connect(): () => void {
   const load = () => { void request(BASE, {}, "Couldn't read the downloads").catch(() => {}); };
   const onChanged = (event: Event) => noteOllamaPulls((event as CustomEvent).detail);
   window.addEventListener(OLLAMA_PULLS_CHANGED_WINDOW_EVENT, onChanged);
-  const offResync = onAppResync(load);
+  const offResync = onAppResync(load, undefined, { spread: true });
   load();
   return () => { window.removeEventListener(OLLAMA_PULLS_CHANGED_WINDOW_EVENT, onChanged); offResync(); };
 }

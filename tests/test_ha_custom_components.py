@@ -252,6 +252,58 @@ def test_server_error_after_a_partial_word_is_an_error(
     assert result.text is None
 
 
+def test_a_late_last_word_before_the_marker_is_kept(
+    ha: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The server answers the marker only after hearing enough audio after it."""
+    stt = _load("bawthub_stt")
+
+    async def frames(*_a: Any) -> AsyncGenerator[np.ndarray]:
+        yield np.zeros(stt.FRAME_SAMPLES, dtype=np.int16)
+
+    class FakeWS:
+        def __init__(self) -> None:
+            self.replies: asyncio.Queue[bytes | None] = asyncio.Queue()
+            self.reply({"type": "Ready"})
+            self.reply({"type": "Word", "text": "lights"})
+            self.marker: int | None = None
+            self.silence = 0
+
+        def reply(self, message: dict[str, Any]) -> None:
+            self.replies.put_nowait(msgpack.packb(message))
+
+        async def __aenter__(self) -> FakeWS:
+            return self
+
+        async def __aexit__(self, *_a: object) -> None:
+            return None
+
+        async def recv(self) -> bytes | None:
+            return await self.replies.get()
+
+        async def send(self, data: bytes) -> None:
+            message = msgpack.unpackb(data)
+            if message["type"] == "Marker":
+                self.marker = message["id"]
+            elif self.marker is not None:
+                self.silence += 1
+                if self.silence == 20:  # past the old 0.25 s idle cut-off
+                    self.reply({"type": "Word", "text": "off"})
+                    self.reply({"type": "Marker", "id": self.marker})
+
+    monkeypatch.setattr(stt, "_audio_to_pcm_frames", frames)
+    monkeypatch.setattr(stt.websockets, "connect", lambda *_a, **_k: FakeWS())
+    provider = stt.BawtHubSTTProvider("ws://h", "en-US")
+
+    async def no_audio() -> AsyncGenerator[bytes]:
+        if False:
+            yield b""
+
+    result = asyncio.run(provider.async_process_audio_stream(MagicMock(), no_audio()))
+    assert result.result is _State.SUCCESS
+    assert result.text == "lights off"
+
+
 def test_abandoned_converter_with_paused_stdout_still_cleans_up(
     ha: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:

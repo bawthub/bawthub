@@ -6,6 +6,7 @@
 
 import type { LucideIcon } from "lucide-react";
 import type { TaskStatus } from "@/app/tasks/api";
+import type { TaskWaitingOn } from "@/lib/taskStatuses";
 import { STATUS_META } from "@/app/tasks/taskStatus";
 import { clearsFocus, placeFocused, type FocusOp } from "@/lib/taskFocus";
 import { isArchivable, isArchived } from "@/lib/taskArchive";
@@ -114,19 +115,43 @@ export function applyMove(
   let next = rows;
   const task = rows[i];
   const status = intent.status ?? task.status;
-  const archivedAt = movedArchivedAt(task, status, intent.archived, at);
-  if (status !== task.status || archivedAt !== (task.archivedAt ?? null)) {
+  const fields = movedFields(task, intent, at, { blockedReason });
+  if (fields) {
     const moved = rows.slice();
-    moved[i] = {
-      ...task,
-      archivedAt,
-      ...(status !== task.status && { status, updatedAt: at, statusSince: at, blockedReason: status === "BLOCKED" ? blockedReason ?? null : null }),
-    };
+    moved[i] = { ...task, ...fields };
     next = moved;
   }
   const op: FocusOp | undefined = clearsFocus(status) ? (isFocused(task) ? { on: false } : undefined) : intent.focus;
   const placed = op ? placeFocused(focusOrder(next), id, op) : null;
   return placed ? rerank(next, placed, at) : next;
+}
+
+/**
+ * What a move changes on the task itself, null when nothing: the status with
+ * its time and reasons (BLOCKED and WAITING carry theirs only while in them),
+ * and archivedAt.
+ */
+export function movedFields(
+  task: { status: TaskStatus; archivedAt?: string | null },
+  intent: MoveIntent,
+  at: string,
+  reasons: { blockedReason?: string | null; waitingOn?: TaskWaitingOn | null; waitingReason?: string | null } = {},
+) {
+  const status = intent.status ?? task.status;
+  const archivedAt = movedArchivedAt(task, status, intent.archived, at);
+  const moves = status !== task.status;
+  if (!moves && archivedAt === (task.archivedAt ?? null)) return null;
+  const waiting = status === "WAITING";
+  return {
+    archivedAt,
+    ...(moves && {
+      status, updatedAt: at, statusSince: at,
+      blockedReason: status === "BLOCKED" ? reasons.blockedReason ?? null : null,
+      waitingOn: waiting ? reasons.waitingOn ?? null : null,
+      waitingReason: waiting ? reasons.waitingReason ?? null : null,
+      waitingSince: waiting ? at : null,
+    }),
+  };
 }
 
 /**

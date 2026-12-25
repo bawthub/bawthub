@@ -30,6 +30,9 @@ const EXT_MAP: Record<string, string> = {
 /** Skip highlighting above this — avoids blocking the main thread on huge dumps. */
 export const MAX_HIGHLIGHT_CHARS = 200_000;
 
+/** Detection tries every language, so it reads only the start; the whole text is then highlighted once. */
+const DETECT_CHARS = 4_000;
+
 export function langFromPath(filePath: string | undefined): string | undefined {
   if (!filePath) return undefined;
   const base = filePath.split("/").pop()?.toLowerCase();
@@ -58,13 +61,15 @@ export default function HighlightedCode({
 }: Props) {
   const html = useMemo(() => {
     if (drafting || !code || code.length > MAX_HIGHLIGHT_CHARS) return null;
-    const lang = language ?? langFromPath(filePath);
     try {
+      let lang = language ?? langFromPath(filePath);
+      if (autoDetect && !(lang && hljs.getLanguage(lang))) {
+        const detected = hljs.highlightAuto(code.slice(0, DETECT_CHARS));
+        if (code.length <= DETECT_CHARS) return detected.value;
+        lang = detected.language;
+      }
       if (lang && hljs.getLanguage(lang)) {
         return hljs.highlight(code, { language: lang, ignoreIllegals: true }).value;
-      }
-      if (autoDetect) {
-        return hljs.highlightAuto(code).value;
       }
     } catch {
       // fall through to plain text

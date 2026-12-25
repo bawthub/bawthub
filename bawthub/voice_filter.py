@@ -51,6 +51,10 @@ ENROLL_SEC = 20.0
 MAX_WEIGHT_SEC = 300.0
 WORD_BEFORE_SEC = 1.0
 WORD_AFTER_SEC = 1.0
+# TASK-2865: a sentence's last word is scored on this much sound up to where the
+# silence starts. Half a window of silence cost 1.3% of last words (26 speakers
+# reading, live recognizer); this kept them all and let no more strangers in.
+LAST_WORD_SOUND_SEC = 1.5
 MIN_TURN_SEC = 2.0
 TURN_MAX_SEC = 20.0
 CHUNK_SEC = 3.0
@@ -218,7 +222,7 @@ class VoiceFilter:
         # True once a word in this call scores as clearly the caller.
         self.confirmed = False
         self._chunks: list[tuple[float, np.ndarray]] = []  # (end_sec, samples)
-        self._scores: dict[int, tuple[float, np.ndarray]] = {}
+        self._scores: dict[tuple[int, int], tuple[float, np.ndarray]] = {}
         # TASK-3074: sum of this call's clearly-the-caller word embeddings.
         self._call_sum: np.ndarray | None = None
         self._call_words = 0
@@ -253,10 +257,6 @@ class VoiceFilter:
         self.profile = None
         self.confirmed = False
         self._reset_call_print()
-        if self._embedder is None:
-            self._embedder = default_embedder()
-        if self._embedder is None:
-            return
         self._load_task = asyncio.create_task(self._load(user_id))
 
     @property
@@ -268,6 +268,11 @@ class VoiceFilter:
             await self._load_task
 
     async def _load(self, user_id: str) -> None:
+        if self._embedder is None:
+            # The model is read from disk; other calls share this loop.
+            self._embedder = await asyncio.to_thread(default_embedder)
+        if self._embedder is None:
+            return
         try:
             profile = await asyncio.to_thread(self._store.load, user_id)
         except Exception as exc:
@@ -369,24 +374,16 @@ class VoiceFilter:
         self._bot_sum = weighted if self._bot_sum is None else self._bot_sum + weighted
         self._bot_sec += seconds
 
-    async def score_word(self, word_sec: float) -> float | None:
-        """The word's best match: the stored profile or this call's voiceprint."""
-        scored = await self._score_word(word_sec)
-        if scored is None:
-            return None
-        profile_score, vec = scored
-        call = self.call_print
-        call_score = float(vec @ call) if call is not None else -1.0
-        return max(profile_score, call_score)
-
-    async def _score_word(self, word_sec: float) -> tuple[float, np.ndarray] | None:
+    async def _score_audio(
+        self, start_sec: float, end_sec: float
+    ) -> tuple[float, np.ndarray] | None:
+        """How much this audio sounds like the stored profile, and its voiceprint."""
         if not self.active:
             return None
-        key = int(round(word_sec * 4))  # words a quarter second apart share
+        # Windows a quarter second apart share a score.
+        key = (int(round(start_sec * 4)), int(round(end_sec * 4)))
         if key not in self._scores:
-            audio = self.audio_between(
-                word_sec - WORD_BEFORE_SEC, word_sec + WORD_AFTER_SEC
-            )
+            audio = self.audio_between(start_sec, end_sec)
             if audio.size < SAMPLE_RATE // 2:
                 return None
             profile = self.profile
@@ -471,14 +468,24 @@ class VoiceFilter:
             return 0.0
         return score
 
-    async def accept_word(self, word_sec: float) -> bool:
-        score = await self.score_word(word_sec)
-        if score is None:
+    async def accept_word(
+        self, word_sec: float, sound_end: float | None = None
+    ) -> bool:
+        """Whether a word is the caller's; ``sound_end`` when silence followed it."""
+        if sound_end is None:
+            window = (word_sec - WORD_BEFORE_SEC, word_sec + WORD_AFTER_SEC)
+        else:
+            window = (sound_end - LAST_WORD_SOUND_SEC, sound_end)
+        scored = await self._score_audio(*window)
+        if scored is None:
             return True
+        # The best match: the stored profile or this call's voiceprint.
+        score, vec = scored
+        call = self.call_print
+        if call is not None:
+            score = max(score, float(vec @ call))
         if score >= LEARN_THRESHOLD:
-            key = int(round(word_sec * 4))
-            if key in self._scores:
-                self._learn_call_print(self._scores[key][1])
+            self._learn_call_print(vec)
         if score >= LEARN_THRESHOLD and not self.confirmed:
             self.confirmed = True
             logger.info("Voice filter: caller confirmed (score %.2f)", score)

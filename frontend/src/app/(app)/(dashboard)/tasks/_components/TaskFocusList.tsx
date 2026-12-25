@@ -12,7 +12,7 @@
  * list reorders at once and snaps back if the server refuses.
  */
 
-import { useEffect, useMemo, useState, type KeyboardEvent, type RefObject } from "react";
+import { useMemo, type KeyboardEvent, type RefObject } from "react";
 import { ArrowDownToLine, ArrowUpToLine, ChevronDown, ChevronUp, Loader2, X } from "lucide-react";
 import AnchoredPopover from "@/app/AnchoredPopover";
 import { BotAvatar } from "@/app/chat/BotAvatar";
@@ -25,22 +25,12 @@ import type { FocusOp } from "@/lib/taskFocus";
 import { ViewportOverlay } from "@/lib/ui";
 import { useTopmostEscape } from "@/lib/ui/topmostEscape";
 import { useBots } from "@/lib/useBots";
+import { useMediaQuery } from "@/lib/useMediaQuery";
 import TaskStatusIcon, { taskStatusLabel } from "./TaskStatusIcon";
 import { focusListEntries, focusOpForSlot, focusStep } from "./taskFocusChip";
 import { useTasksGrid, type AllTasksRow } from "./useTasksGrid";
 
 const WIDE = "(min-width: 640px)";
-
-function useWide() {
-  const [wide, setWide] = useState(() => typeof window !== "undefined" && window.matchMedia(WIDE).matches);
-  useEffect(() => {
-    const mq = window.matchMedia(WIDE);
-    const onChange = () => setWide(mq.matches);
-    mq.addEventListener("change", onChange);
-    return () => mq.removeEventListener("change", onChange);
-  }, []);
-  return wide;
-}
 
 interface Props {
   open: boolean;
@@ -55,7 +45,7 @@ interface Props {
 }
 
 export default function TaskFocusList(props: Props) {
-  const wide = useWide();
+  const wide = useMediaQuery(WIDE);
   const { open, onClose, zClassName = "z-[1100]" } = props;
   // The list sits over TaskModal, whose window Escape listener would close the
   // whole popup too. Claim Escape so it closes only the list (popover and sheet).

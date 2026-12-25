@@ -20,6 +20,7 @@ from bawthub.tts.moshi_embeddings import (
     missing_reason,
     snapshot_repo,
 )
+from bawthub.tts.pocket_admin import delete_recording
 from bawthub.tts.pocket_admin import router as pocket_router
 from bawthub.tts.settings import moshi_toml
 from bawthub.tts.settings.models import (
@@ -195,9 +196,11 @@ async def put_voice(provider: str, voice_id: str, body: VoiceUpsert):
 
 
 @router.delete("/voices/{provider}/{voice_id}", status_code=204)
-def delete_voice(provider: str, voice_id: str):
+async def delete_voice(provider: str, voice_id: str):
+    if provider == "pocket":
+        await delete_recording(voice_id)
     try:
-        deleted = get_store().delete_voice(provider, voice_id)
+        deleted = await run_in_threadpool(get_store().delete_voice, provider, voice_id)
     except UnknownProvider as exc:
         raise HTTPException(
             status_code=404, detail=f"Provider has no voice list: {exc}"

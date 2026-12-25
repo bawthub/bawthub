@@ -6,8 +6,8 @@
  *
  * Compares the schema with the copy Prisma writes next to the generated
  * client, so it runs before `@prisma/client` is imported. Generates the
- * client only; it never touches the database (schema changes there stay a
- * deliberate `make db-push-ui`). Production's client is baked into its
+ * client only; it never touches the database (committed migrations are applied
+ * separately, with `prisma migrate deploy`). Production's client is baked into its
  * image, so the strict drift gate still applies there.
  */
 

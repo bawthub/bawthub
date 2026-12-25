@@ -32,15 +32,13 @@ type Rule = "interval" | "refetchInterval" | "wakeListener" | "helloListener" | 
 
 const ALLOW: Record<Rule, Record<string, string>> = {
   interval: {
-    "app/(app)/(dashboard)/HomeTaskActivity.tsx": "UI clock: relative ages",
     "app/(app)/(dashboard)/repos/RepoScanProgress.tsx": "UI clock: scan elapsed time",
-    "app/(app)/(dashboard)/repos/work/useMinute.ts": "UI clock: how long ago a change was made",
     "app/(app)/(dashboard)/tools/_components/FreshnessIndicator.tsx": "UI clock: 'updated N ago'",
     "app/(app)/(dashboard)/tools/approvals/page.tsx": "UI clock: relative times on the governance page",
     "app/useVoiceCallEngine.ts": "UI clock: voice call duration",
     "app/PerformanceOverlay.tsx": "UI: dev performance overlay sampling",
     "app/avatar/automationFrameloop.tsx": "animation: 1 fps avatar render clock in bot-driven browsers",
-    "app/callAudioDiagnostics.ts": "audio: call-audio diagnostics sampler and report tick during a call",
+    "app/callAudioDiagnostics.ts": "audio: call-audio diagnostics level sampler and silence check during a call",
     "app/micSignal.ts": "audio: checks whether the open mic delivers sound, during a call or a mic test",
     "app/chat/ActiveTurnTimer.tsx": "UI clock: turn elapsed time on the composer's Stop button",
     "app/chat/ComposerTurnStatus.tsx": "UI clock: current status's elapsed time in the composer's status chip",
@@ -56,10 +54,9 @@ const ALLOW: Record<Rule, Record<string, string>> = {
     "app/chat/useQuestionCountdown.ts": "UI clock: question countdown",
     "app/chat/useStreamingVoice.ts": "audio: streaming voice scheduler",
     "app/chat/useUnifiedEventStream.ts": "transport: the stream's idle watchdog, the owner of reconnect detection",
-    "app/providers/ProviderHealthIndicator.tsx": "UI clock: relative ages",
     "app/setup/page.tsx": "exception: first-run setup renders before the app event stream exists (no user, no AppLayout); its readiness checks have no event source",
-    "app/spotlight/useMinuteNow.ts": "UI clock: shared minute tick",
     "app/system/SystemStatusBanners.tsx": "UI clock: banner countdowns",
+    "lib/useMinuteNow.ts": "UI clock: shared minute tick",
     "lib/htmlCard/document.ts": "UI: sandboxed card resize fallback when ResizeObserver is missing",
   },
   refetchInterval: {

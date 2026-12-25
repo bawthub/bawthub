@@ -15,15 +15,11 @@ import { Check, Code2, Copy, Maximize2, Play, Square, X } from "lucide-react";
 import { HtmlSandboxFrame } from "./HtmlSandboxFrame";
 import { HTML_CARD_MAX_BYTES, utf8ByteLength, type CardAppStyles, type CardStyles } from "./document";
 import { getAppStyles } from "./appStyles";
+import { HTML_CARD_OVERLAY_ATTR } from "./overlay";
 import { pushOverlayEscape } from "@/lib/ui/overlayStack";
 
 export type HtmlCardPresentation = "inline" | "compact";
 export type HtmlCardReadiness = "ready" | "receiving";
-
-/** Marks the body-portaled full-screen card. Hosts with document-level
- * outside-click/Escape dismissal must treat it as inside themselves. */
-export const HTML_CARD_OVERLAY_ATTR = "data-html-card-overlay";
-export const HTML_CARD_OVERLAY_SELECTOR = `[${HTML_CARD_OVERLAY_ATTR}]`;
 
 /* ── one running card per tab ─────────────────────────────── */
 let runningId: string | null = null;

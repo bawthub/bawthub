@@ -146,8 +146,9 @@ pub async fn check_update(manual: bool, app: tauri::AppHandle, state: State<'_, 
     Ok(s.found.as_ref().map(|u| u.version.clone()).filter(|v| s.saved.offers(v, manual)))
 }
 
-/// Download, verify and run the new setup. On success Windows closes this app
-/// and setup reopens it, so an answer means it did not install.
+/// Download, verify and install. On Windows setup closes and reopens this app;
+/// on a Mac the app is swapped in place and restarts itself. Either way, an
+/// answer means it did not install.
 #[tauri::command]
 pub async fn install_update(app: tauri::AppHandle, state: State<'_, Updates>) -> Result<(), String> {
     let _one_at_a_time = state.1.lock().await;
@@ -169,6 +170,10 @@ pub async fn install_update(app: tauri::AppHandle, state: State<'_, Updates>) ->
     mark(Some(update.version.clone()));
     crate::diag_line(&format!("installing update {}", update.version));
     let result = update.install(bytes).map_err(fail);
+    #[cfg(target_os = "macos")]
+    if result.is_ok() {
+        app.restart(); // the mark stays, for the new version to check
+    }
     mark(None);
     result
 }

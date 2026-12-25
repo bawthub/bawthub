@@ -124,26 +124,35 @@ export function startPreviewObservation(
  * committed before the reply was lost or unreadable). */
 export type PurgeRefusal = { status: number; code: string; message: string };
 
-const UNKNOWN_OUTCOME = "The server didn't confirm the result, so the bot may or may not have been deleted. "
-  + "Reload the Bots page to check before trying again.";
+const UNKNOWN_OUTCOME: Record<PurgeScope, string> = {
+  delete_profile_and_purge_data: "The server didn't confirm the result, so the bot may or may not have been deleted. "
+    + "Reload the Bots page to check before trying again.",
+  purge_data: "The server didn't confirm the result, so the data may or may not have been purged. "
+    + "Refresh the preview to check before trying again.",
+};
 
 class OutcomeUnknown extends Error {}
 
-export function purgeRefusal(error: unknown): PurgeRefusal {
+export function purgeRefusal(error: unknown, scope: PurgeScope): PurgeRefusal {
   if (error instanceof ApiError && record(error.detail) && nonblank(error.detail.code) && nonblank(error.detail.message)) {
     return { status: error.status, code: error.detail.code, message: error.detail.message };
   }
-  return { status: error instanceof ApiError ? error.status : 0, code: "unknown", message: UNKNOWN_OUTCOME };
+  // Turned away by the route guard, before the purge route ran.
+  if (error instanceof ApiError && error.code && (error.status === 401 || error.status === 403)) {
+    return { status: error.status, code: error.code, message: `${error.message}. Nothing was deleted.` };
+  }
+  return { status: error instanceof ApiError ? error.status : 0, code: "unknown", message: UNKNOWN_OUTCOME[scope] };
 }
 
-/** The receipt inside the route's `{success, slug, purge}` envelope; anything else is an unknown outcome. */
+/** The delete route wraps the receipt in `{success, slug, purge}`, the purge route returns it bare. Anything else is an unknown outcome. */
 export function parsePurgeReceipt(value: unknown, preview: BotPurgePreview): PurgeReceipt {
-  const receipt = record(value) ? value.purge : undefined;
+  const deletes = preview.scope === "delete_profile_and_purge_data";
+  const receipt = deletes && record(value) ? value.purge : value;
   const ok = record(receipt) && receipt.slug === preview.slug && receipt.action === preview.scope
-    && receipt.manifest_digest === preview.manifest_digest && typeof receipt.profile_deleted === "boolean"
+    && receipt.manifest_digest === preview.manifest_digest && receipt.profile_deleted === deletes
     && record(receipt.deleted_rows) && Object.values(receipt.deleted_rows).every(count)
     && Array.isArray(receipt.retained) && receipt.retained.every((row) => record(row) && nonblank(row.key));
-  if (!ok) throw new OutcomeUnknown(UNKNOWN_OUTCOME);
+  if (!ok) throw new OutcomeUnknown(UNKNOWN_OUTCOME[preview.scope]);
   const cleanup = record(value) && record(value.bawthub_cleanup) ? value.bawthub_cleanup : null;
   const bawthub_cleanup = !cleanup ? null
     : cleanup.status === "done" ? { status: "done" as const }
@@ -152,12 +161,12 @@ export function parsePurgeReceipt(value: unknown, preview: BotPurgePreview): Pur
   return { ...(receipt as unknown as Omit<PurgeReceipt, "bawthub_cleanup">), bawthub_cleanup };
 }
 
-/** Delete the profile, its tags and its data in one server transaction, confirming this exact preview. */
-export async function deleteAndPurgeBot(preview: BotPurgePreview): Promise<PurgeReceipt> {
+/** Run exactly what this preview showed, in one server transaction: delete the bot and its data, or only its data. */
+export async function confirmPurge(preview: BotPurgePreview): Promise<PurgeReceipt> {
+  const bot = `/api/chat/proxy/v1/bots/${encodeURIComponent(preview.slug)}`;
   const digest = encodeURIComponent(preview.manifest_digest);
-  const raw = await requestJson<unknown>(
-    `/api/chat/proxy/v1/bots/${encodeURIComponent(preview.slug)}/profile?purge=true&manifest_digest=${digest}`,
-    { method: "DELETE" },
-  );
+  const raw = preview.scope === "purge_data"
+    ? await requestJson<unknown>(`${bot}/purge-data?manifest_digest=${digest}`, { method: "POST" })
+    : await requestJson<unknown>(`${bot}/profile?purge=true&manifest_digest=${digest}`, { method: "DELETE" });
   return parsePurgeReceipt(raw, preview);
 }

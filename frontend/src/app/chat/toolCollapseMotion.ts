@@ -1,11 +1,12 @@
 import { useLayoutEffect, type RefObject } from "react";
 import { usePreference } from "@/lib/preferences";
 import { hasFollowRoom, type FollowRoomHold } from "./viewport/contentFloor";
+import { ACCOUNT_PREF_KEYS } from "@/lib/prefKeys";
 
 export const DEFAULT_TOOL_COLLAPSE_MOTION = true;
 
 export function useToolCollapseMotion() {
-  return usePreference<boolean>("chat-tool-collapse-motion", DEFAULT_TOOL_COLLAPSE_MOTION);
+  return usePreference<boolean>(ACCOUNT_PREF_KEYS.toolCollapseMotion, DEFAULT_TOOL_COLLAPSE_MOTION);
 }
 
 /** Keep already queued frames on the stable scroll callback, with the latest setting. */

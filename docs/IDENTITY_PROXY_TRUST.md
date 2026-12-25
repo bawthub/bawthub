@@ -5,6 +5,19 @@ Forwarded identity headers are **untrusted by default**, including in production
 authenticated reverse proxy strips and replaces identity headers should opt into
 `BAWTHUB_IDENTITY_HEADERS=trusted`. Prefer sign-in sessions for new installations.
 
+An identity header is believed only when the request also carries the proxy's
+shared secret, so a container or LAN client that reaches the frontend without
+going through the proxy can't claim to be someone:
+
+| Setting | Meaning |
+|---|---|
+| `BAWTHUB_IDENTITY_PROXY_SECRET_FILE` or `BAWTHUB_IDENTITY_PROXY_SECRET` | The secret, 32 or more characters (`openssl rand -hex 32`). Missing or unusable: identity headers are ignored and the server says so at startup. |
+| `X-BawtHub-Proxy-Secret` | The request header the proxy sets to that secret, on every `/api/` request it has authenticated (WebSocket upgrades included). It must replace any value the client sent. |
+| `BAWTHUB_IDENTITY_HEADER` | The one header that names the person: an email address, or the user id itself. Default `X-Forwarded-Email`. No other header is read. |
+
+To rotate the secret, change the file and the proxy together; the file is read
+on every request.
+
 The repository-root `frontend-prod` service explicitly retains its existing
 legacy opt-in. That is compatibility for an existing proxy-backed installation,
 not the default for the tenant installer or application code. Migrating an

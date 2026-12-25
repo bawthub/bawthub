@@ -25,7 +25,7 @@ test("the unmodelled-index list is exactly the HNSW indexes the migrations creat
 test("the runtime image carries the tenant DB tools, their local imports and the expected catalog", () => {
   const dockerfile = readFileSync(new URL("../Dockerfile.vite", import.meta.url), "utf8");
   const copied = new Set([...dockerfile.matchAll(/^COPY --from=builder \S+ \/app\/scripts\/([\w.-]+) \.\/scripts\/\1$/gm)].map((m) => m[1]));
-  for (const tool of ["tenant-db-init.mjs", "tenant-db-inventory.mjs"]) assert.ok(copied.has(tool), `${tool} is copied`);
+  for (const tool of ["tenant-db-init.mjs", "tenant-db-inventory.mjs", "tenant-db-preview-role.mjs"]) assert.ok(copied.has(tool), `${tool} is copied`);
   for (const script of copied) {
     const source = readFileSync(new URL(script, import.meta.url), "utf8");
     for (const [, local] of source.matchAll(/from "\.\/([\w.-]+)"/g)) assert.ok(copied.has(local), `${script} imports ${local}, which must be copied`);

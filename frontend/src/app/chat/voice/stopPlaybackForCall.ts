@@ -5,7 +5,7 @@
  * holds the route, and the mic gets no input until playback is stopped by
  * hand (TASK-2937).
  */
-import { pauseCallReplay } from "../callReplay";
+import { stopAuditions } from "@/lib/voiceCatalog/useVoiceAudition";
 import { releaseResponseAudio } from "../responseAudio/responseAudioStore";
 import { useVoicePlaybackStore } from "./voicePlaybackStore";
 
@@ -15,5 +15,5 @@ export function stopPlaybackForCall(): void {
     if (player.active) player.stop();
   }
   releaseResponseAudio();
-  pauseCallReplay();
+  stopAuditions();
 }

@@ -33,8 +33,8 @@ export function installProbes() {
     }
     return names.join(" < ");
   };
-  // Why a component rendered: changed props, changed hook state, or neither
-  // (context or a parent that re-rendered it).
+  // Why a component rendered: changed props, changed hook state, changed context
+  // (with the fields that changed), or a parent that re-rendered it.
   const why = (fiber) => {
     const prev = fiber.alternate;
     if (!prev) return " [mounted]";
@@ -49,7 +49,13 @@ export function installProbes() {
       if (h.memoizedState !== p.memoizedState && typeof h.memoizedState !== "object") { reasons.push(`hook ${hook}`); break; }
       if (h.queue && h.memoizedState !== p.memoizedState) { reasons.push(`state hook ${hook}`); break; }
     }
-    return ` [${reasons.join("; ") || "context/parent"}]`;
+    for (let c = fiber.dependencies?.firstContext, p = prev.dependencies?.firstContext; c && p; c = c.next, p = p.next) {
+      if (c.context !== p.context || Object.is(c.memoizedValue, p.memoizedValue)) continue;
+      const a = Object(p.memoizedValue), b = Object(c.memoizedValue);
+      const keys = [...new Set([...Object.keys(a), ...Object.keys(b)])].filter((k) => !Object.is(a[k], b[k]));
+      reasons.push(`context ${c.context.displayName || ""}{${keys.slice(0, 4).join(",")}}`);
+    }
+    return ` [${reasons.join("; ") || "parent"}]`;
   };
   const inAllowed = (node) => {
     const el = node && node.nodeType === 1 ? node : node?.parentElement;

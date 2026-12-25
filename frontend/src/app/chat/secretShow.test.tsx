@@ -121,8 +121,8 @@ test("server refusals map to what the person can do about them", () => {
   assert.equal(secretIssue(new RequestError("not_found", 404), LATER), "expired");
   assert.equal(secretIssue(new RequestError("not_found", 404), null), "missing");
   assert.equal(secretIssue(new RequestError("x", 401), null), "signedOut");
-  assert.equal(secretIssue(new RequestError("sign_in_required", 403), null), "signInOff");
-  assert.equal(secretIssue(new RequestError("admin_required", 403), null), "notAdmin");
+  assert.equal(secretIssue(new RequestError("x", 403, "sign_in_required"), null), "signInOff");
+  assert.equal(secretIssue(new RequestError("x", 403, "admin_required"), null), "notAdmin");
   assert.equal(secretIssue(new RequestError("boom", 503), LATER), null);
   assert.equal(secretExpired("2020-01-01T00:00:00Z"), true);
   assert.equal(secretExpired(null), false);
@@ -260,7 +260,7 @@ test("a refused fetch behind a refused clipboard write shows only the card's own
     write: async () => { throw new Error("denied"); }, writeText: async () => { throw new Error("denied"); },
   } });
   globalThis.ClipboardItem = class { constructor(public items: unknown) {} } as unknown as typeof ClipboardItem;
-  reply = () => Response.json({ error: "x", code: "admin_required", detail: "admin_required" }, { status: 403 });
+  reply = () => Response.json({ error: "x", code: "admin_required", detail: "x" }, { status: 403 });
   try {
     const view = await mount(call());
     await view.tap("Copy password");
@@ -299,7 +299,7 @@ test("expired, missing and refused cards replace the rows and fetch nothing more
   await missing.done();
   assert.equal(requests.length, 0);
 
-  reply = () => Response.json({ error: "x", code: "sign_in_required", detail: "sign_in_required" }, { status: 403 });
+  reply = () => Response.json({ error: "x", code: "sign_in_required", detail: "x" }, { status: 403 });
   const refused = await mount(call());
   await refused.tap("Show password");
   assert.match(refused.text(), /Turn on sign-in/);

@@ -8,9 +8,10 @@
  *  - Quick reply opens the bot bar's quick chat beside the button, prefilled;
  *    the user types, sends and stays where he is.
  *  - Reply in chat puts the reference in that bot's chat draft and goes there.
- *  - Approve (TASK-3801) sends "Approved: …" at once, with nothing to fill in.
+ *  - Approve (TASK-3801) opens a small popup for an optional comment
+ *    (TASK-4112) and sends "Approved: …" with it.
  */
-import { useState, type CSSProperties, type MouseEvent } from "react";
+import { useRef, useState, type CSSProperties, type MouseEvent } from "react";
 import { createPortal } from "react-dom";
 import { Check, MessageSquareShare, Reply, ThumbsUp } from "lucide-react";
 import { QuickBotChat } from "@/app/(app)/FloatingBotList";
@@ -29,14 +30,15 @@ import { sendsInlineAttachments } from "@/app/chat/stream/privateAttachments";
 import { useViewerAuthor } from "@/app/chat/useViewerAuthor";
 import { STREAMING_VOICE_PREF_KEY } from "@/app/chat/voice/voicePrefs";
 import { recordApproval, revisionOf, type PlaygroundArtifact } from "./api";
-import { approvalOf, approveArtifact, useApprovals } from "./approveArtifact";
+import { ApprovePopup } from "./ApprovePopup";
+import { approvalOf, approveArtifact, keyOf, setComment, useApprovals } from "./approveArtifact";
 import { artifactReference, draftWithReference } from "./artifactReply";
 import { useMailbox } from "./mailbox";
 
 type Anchor = { left: number; top: number; width: number; height: number };
 type Artifact = Pick<PlaygroundArtifact, "id" | "title" | "revision" | "sender_bot_id" | "task_id" | "approved_revisions">;
 
-/** Thumbs up: one tap tells the bot this revision is approved, then stays "Approved". */
+/** Thumbs up: tells the bot this revision is approved, with an optional comment, then stays "Approved". */
 export function ApproveButton({ artifact, bot, variant, className, style }: {
   artifact: Artifact;
   bot: BotRecord;
@@ -54,9 +56,26 @@ export function ApproveButton({ artifact, bot, variant, className, style }: {
   const step = useApprovals((s) => approvalOf(artifact, s.steps));
   const approved = step === "approved";
   const inert = approved || step === "busy";
+  const button = useRef<HTMLButtonElement>(null);
+  const popup = useRef<HTMLDivElement>(null);
+  const key = keyOf(artifact);
+  // The revision being commented on, so another version never inherits an open popup.
+  const [commenting, setCommenting] = useState<string | null>(null);
+  const comment = useApprovals((s) => s.comments[key] ?? "");
+  const open = commenting === key && !approved;
 
-  const approve = async (event: MouseEvent<HTMLButtonElement>) => {
+  const close = () => {
+    setCommenting(null);
+    button.current?.focus({ preventScroll: true });
+  };
+  const press = (event: MouseEvent<HTMLButtonElement>) => {
     event.stopPropagation();
+    if (inert) return;
+    // Already delivered: only saving it is left, so there is nothing to add.
+    if (step === "sent") { void approve(); return; }
+    setCommenting(key);
+  };
+  const approve = async () => {
     if (inert) return;
     const error = await approveArtifact(artifact, {
       send: (body) => sendDirectMessage({
@@ -65,6 +84,10 @@ export function ApproveButton({ artifact, bot, variant, className, style }: {
       }),
       record: recordApproval,
     });
+    // Not sent: the popup keeps the comment (and comes back if it was closed meanwhile).
+    if (!approvalOf(artifact, useApprovals.getState().steps)) setCommenting(key);
+    else if (popup.current?.contains(document.activeElement)) close();
+    else setCommenting(null); // focus has moved on; leave it there
     if (error) notify.error(error, { source: "Playground", dedupeKey: `playground-approve-${artifact.id}` });
     refresh();
   };
@@ -75,8 +98,9 @@ export function ApproveButton({ artifact, bot, variant, className, style }: {
   const approvedLook = `!text-emerald-300 cursor-default ${variant === "tool" ? "!border-emerald-400/40 !bg-emerald-800/40" : ""}`;
   const iconSize = variant === "tool" ? "h-5 w-5" : variant === "icons" ? "h-4 w-4" : "h-3.5 w-3.5";
   return (
-    // aria-disabled, not disabled: focus stays put and the tap never falls through to the row.
-    <button type="button" onClick={(event) => void approve(event)} aria-disabled={inert} style={style}
+    <>
+    {/* aria-disabled, not disabled: focus stays put and the tap never falls through to the row. */}
+    <button ref={button} type="button" onClick={press} aria-disabled={inert} aria-haspopup={approved ? undefined : "dialog"} aria-expanded={approved ? undefined : open} style={style}
       className={`${className} ${approved ? approvedLook : step === "busy" ? "opacity-60" : ""}`}
       aria-label={approved ? `Approved ${version}` : `Approve ${version} and tell ${bot.name || bot.slug}`}
       title={word} data-testid="playground-approve" data-approval={step}>
@@ -87,6 +111,9 @@ export function ApproveButton({ artifact, bot, variant, className, style }: {
       {variant === "links" ? word
         : variant === "tool" && <span className="text-caption leading-none whitespace-nowrap" aria-hidden>{word}</span>}
     </button>
+    <ApprovePopup open={open} anchorRef={button} popupRef={popup} label={`Approve ${version}`} comment={comment} sending={step === "busy"}
+      onComment={(text) => setComment(key, text)} onApprove={() => void approve()} onClose={close} />
+    </>
   );
 }
 

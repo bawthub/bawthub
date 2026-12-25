@@ -121,32 +121,38 @@ test("TASK-2166 Enter uses blur once, Escape cancels, and explicit zero remains 
   assert.deepEqual(calls, [25000, 0]);
 });
 
-test("TASK-2166 Bounded by shares list save/reset, displays errors, and does not infer permissions from GLOBAL provenance", async (t) => {
+test("a bot row saves and resets its own override, and shows why a save failed", async (t) => {
   const h = await harness(t);
-  const seed = { budget_tokens: 100000, sizing: {
-    history_tokens: { value: 30000, source: "bot" },
-    history_scope: { value: "inline", source: "bot" },
-    history_max_age_hours: { value: 0, source: "default" },
-    summary_count: { value: 5, source: "global" },
-    seed_message_max_chars: { value: 3000, source: "default" },
-  } } as ContextSeedResponse;
   let saved = 0;
-  const resolved = new Map<string, ResolvedSetting>(Object.entries(seed.sizing!));
-  await h.render(<Budget seed={seed} editor={{ scope: { type: "bot", slug: "fixture" }, resolved, onSaved: () => { saved++; } }} />);
-  await enter(h.input("raw cap"), "25000");
-  await blur(h.input("raw cap"));
+  await h.render(<List scope={{ type: "bot", slug: "fixture" }} schema={{}} onSaved={() => { saved++; }} resolved={new Map<string, ResolvedSetting>([
+    ["history_tokens", { value: 30000, source: "bot" }], ["summary_count", { value: 5, source: "global" }],
+  ])} />);
+  const raw = "History tokens (raw cap)";
+  await enter(h.input(raw), "25000");
+  await blur(h.input(raw));
   assert.deepEqual(writes, [["save", "bot", "history_tokens", 25000, "fixture"]]);
   assert.equal(saved, 1);
-  await act(async () => (h.host.querySelector('[aria-label="Reset raw cap to default"]') as HTMLButtonElement).click());
+  await act(async () => (h.host.querySelector('[data-context-key="history_tokens"] [aria-label^="Reset "]') as HTMLButtonElement).click());
   assert.deepEqual(writes[1], ["reset", "bot", "history_tokens", "fixture"]);
   assert.equal(saved, 2);
-  assert.equal(h.input("summaries").disabled, false); // registry allows per-bot overrides
+  // An inherited value can be overridden, but there is nothing to reset.
+  assert.ok(h.host.querySelector('[data-context-key="summary_count"] [aria-label^="Reset "]') === null);
   failWrite = true;
-  await enter(h.input("raw cap"), "22000");
-  await blur(h.input("raw cap"));
-  assert.equal(h.host.querySelector('[role="alert"]')?.textContent, "Fixture save failed");
+  await enter(h.input(raw), "22000");
+  await blur(h.input(raw));
+  assert.match(h.host.querySelector('[role="alert"]')?.textContent ?? "", /Fixture save failed/);
   assert.equal(saved, 2);
-  assert.equal(h.input("raw cap").value, "30000");
+  assert.equal(h.input(raw).value, "30000");
+});
+
+test("the budget states the window, the reply reserve and what the next /new uses, with nothing to edit", async (t) => {
+  const h = await harness(t);
+  const seed = {
+    model: "sample-model", budget: { context_window: 200000, effective_reserve: 4096, prompt_budget: 195904 }, stats: { approx_tokens: 5976 },
+  } as unknown as ContextSeedResponse;
+  await h.render(<Budget seed={seed} />);
+  for (const text of ["200,000", "4,096", "195,904", "5,976", "3%"]) assert.ok(h.host.textContent!.includes(text), text);
+  assert.equal(h.host.querySelectorAll("input, select").length, 0);
 });
 
 test("TASK-2166 global-only list settings stay read-only in bot scope", async (t) => {
@@ -154,7 +160,7 @@ test("TASK-2166 global-only list settings stay read-only in bot scope", async (t
   await h.render(<List scope={{ type: "bot", slug: "fixture" }} schema={{}}
     resolved={new Map([["request_output_reserve", { value: 4096, source: "global" }]])} onSaved={() => {}} />);
   assert.ok(h.host.querySelector('[aria-label="Output reserve"]') === null);
-  assert.ok(h.host.textContent?.includes("4096"));
+  assert.ok(h.host.textContent?.includes("4,096"));
   assert.deepEqual(writes, []);
 });
 
@@ -217,7 +223,7 @@ test("TASK-3717 fractional hours are kept, other numbers stay whole, and out-of-
   assert.deepEqual(calls, [0.75, 12]);
 });
 
-test("TASK-3717 the global list marks each source and offers the job editor; a bot list keeps its badges", async (t) => {
+test("TASK-3717 the global list marks each source and offers the job editor; a bot list shows its minimum read-only", async (t) => {
   const h = await harness(t);
   await h.render(<List scope={{ type: "global" }} schema={jobSchema} onSaved={() => {}} resolved={new Map<string, ResolvedSetting>([
     ["history_tokens", { value: 8000, source: "global" }], ["summary_count", { value: 5, source: "code_default" }],
@@ -229,8 +235,9 @@ test("TASK-3717 the global list marks each source and offers the job editor; a b
   await h.render(<List scope={{ type: "bot", slug: "fixture" }} schema={jobSchema} onSaved={() => {}} resolved={new Map([
     ["history_tokens", { value: 8000, source: "bot" }],
   ])} />);
-  assert.ok(h.host.querySelector('[role="img"]') === null);
-  assert.match(h.host.textContent!, /bot override/);
+  assert.equal(mark("history_tokens"), "Set for this bot");
+  assert.ok(h.host.querySelector('[data-context-key="summarization_job"]'));
+  assert.ok(h.host.querySelector('[data-context-key="summarization_job"] input') === null);
   assert.doesNotMatch(h.host.textContent!, /Advanced job parameters/);
 });
 

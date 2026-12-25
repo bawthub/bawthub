@@ -9,7 +9,7 @@ import pytest
 
 from bawthub.tts.base_provider import TTSAudioChunk, TTSWordTiming
 from bawthub.tts.pocket_provider import PocketTTSProvider
-from bawthub.tts.pocket_segments import PocketTextBuffer
+from bawthub.tts.pocket_segments import SENTENCE_PAUSE_S, PocketTextBuffer
 from bawthub.tts.registry import TTSProviderRegistry
 from bawthub.tts.settings.models import PocketSettings, VoiceUpsert
 from bawthub.tts.settings.store import MemoryRepository, TtsSettingsStore, set_store
@@ -53,6 +53,12 @@ class NamedProvider(PocketTTSProvider):
         return self._name
 
 
+async def wait_for(ready: Callable[[], Any]) -> None:
+    async with asyncio.timeout(2):
+        while not ready():
+            await asyncio.sleep(0.005)
+
+
 def provider(
     handler: Callable[[httpx.Request], httpx.Response], *, name: str = "pocket"
 ) -> PocketTTSProvider:
@@ -63,6 +69,16 @@ def provider(
         paced=False,
         transport=httpx.MockTransport(handler),
     )
+
+
+def pieces(text: str, **kwargs: Any) -> list[str]:
+    buffer = PocketTextBuffer(**kwargs)
+    buffer.add(text)
+    out = []
+    while piece := buffer.pop(final=True):
+        out.append(piece)
+    assert "".join(out) == text
+    return out
 
 
 def test_fragment_boundaries_and_eos():
@@ -76,16 +92,59 @@ def test_fragment_boundaries_and_eos():
     assert buffer.pop(final=True) is None
 
 
-def test_bounded_long_and_blank_text():
-    buffer = PocketTextBuffer(12, 40)
-    buffer.add("hello world " * 10)
-    segments = []
-    while segment := buffer.pop(final=True):
-        segments.append(segment)
-    assert "".join(segments) == "hello world " * 10
-    assert max(map(len, segments)) <= 41
+REPORTED = "Yes, Byte's on it, and this one looks like a new version of it."
+
+
+def test_a_sentence_is_never_split_between_words_while_it_is_written():
+    # "...and this one looks" / "like a new version of it." was heard as two.
+    assert pieces(REPORTED) == [REPORTED]
+    buffer = PocketTextBuffer()
+    heard = []
+    for word in REPORTED.split(" "):
+        buffer.add(word + " ")
+        if piece := buffer.pop(timed=True):
+            heard.append(piece)
+    assert heard == [
+        "Yes, Byte's on it, ",
+        "and this one looks like a new version of it. ",
+    ]
+    buffer.add("No comma in these words ")
+    assert buffer.pop(timed=True) is None
+
+
+def test_long_sentences_split_at_commas_or_stay_whole():
+    listed = (
+        "The release goes out tonight, and once it is live I will rebase both "
+        "branches, rerun the focused tests, hand the two commits over for merging, "
+        "and then check the settings page on a phone, so you have nothing to do."
+    )
+    split = pieces(listed)
+    assert len(split) == 2 and split[0].endswith("for merging, ")
+    plain = "somebody wrote this without any pause " * 8 + "at all."
+    assert len(plain) > 160 and pieces(plain) == [plain]
+
+
+def test_short_sentences_share_a_request():
+    text = "Good morning. How are you? " + "This one is much longer. " * 7
+    split = pieces(text)
+    assert split[0].startswith("Good morning. How are you? This")
+    assert all(len(p) <= 180 and p.rstrip().endswith(".") for p in split)
+
+
+@pytest.mark.parametrize(
+    "text", ["Ask Dr. ", "Use it, e.g. ", "1. ", "Done. 2. ", "It is at v0."]
+)
+def test_a_full_stop_inside_a_sentence_does_not_end_it(text: str):
+    buffer = PocketTextBuffer()
+    buffer.add(text)
+    assert buffer.pop(timed=True) in (None, "Done. ")
+
+
+def test_text_with_no_break_is_cut_only_past_the_request_limit():
+    split = pieces("hello world " * 100)
+    assert all(400 < len(p) <= 500 for p in split[:-1])
     with pytest.raises(ValueError):
-        buffer.add("x" * 16001)
+        PocketTextBuffer().add("x" * 16001)
 
 
 def test_oversized_token_rejected_without_splitting():
@@ -135,9 +194,11 @@ async def test_each_pocket_worker_segment_drops_only_its_two_ms_startup_tick(
     # The pinned Pocket model emits the same isolated first-2ms impulse for
     # unrelated clones. A long leading silence makes it audible as a click in
     # chat, and every new /v1/synthesize segment starts with a fresh impulse.
-    segment = np.full(2400, 0.0001, dtype="<f4")
+    # Each also ends in silence: a join keeps a natural pause, not all of it.
+    segment = np.full(6240, 0.0001, dtype="<f4")
     segment[:48] = np.linspace(0.001, 0.008, 48, dtype="<f4")
-    segment[1200:] = 0.4  # genuine speech must survive untouched
+    segment[4800:] = 0.4  # genuine speech must survive untouched
+    segment = np.concatenate([segment, np.zeros(12000, dtype="<f4")])
     payload = segment.tobytes()
     requests: list[str] = []
 
@@ -154,6 +215,7 @@ async def test_each_pocket_worker_segment_drops_only_its_two_ms_startup_tick(
     session = provider(handler)
     async with session:
         await session.send("Good morning. ")
+        await wait_for(lambda: requests)
         await session.send("The trail is quiet today.")
         await session.send_eos()
         messages = [message async for message in session]
@@ -165,12 +227,13 @@ async def test_each_pocket_worker_segment_drops_only_its_two_ms_startup_tick(
         ]
     )
     assert requests == ["Good morning.", "The trail is quiet today."]
-    assert len(actual) == 2 * len(segment)
-    for start in (0, len(segment)):
-        np.testing.assert_array_equal(actual[start : start + 48], 0)
-        np.testing.assert_array_equal(
-            actual[start + 48 : start + len(segment)], segment[48:]
-        )
+    speech = np.flatnonzero(actual > 0.3)
+    np.testing.assert_array_equal(actual[speech], np.float32(0.4))
+    assert len(speech) == 2 * 1440
+    assert speech[0] == 960  # 40 ms before the first word, not the whole lead
+    pauses = np.diff(speech)
+    assert pauses[pauses > 1].tolist() == [round(SENTENCE_PAUSE_S * 24000) + 1]
+    assert np.abs(np.delete(actual, speech)).max() < 0.005
     assert session.received_samples == len(actual)
 
 
@@ -236,19 +299,29 @@ async def test_finite_decoder_overshoot_clipped_without_dropping_audio_or_changi
 
 
 @pytest.mark.asyncio
-async def test_timer_flush_before_eos(store: TtsSettingsStore):
-    called = asyncio.Event()
+async def test_slow_text_is_spoken_at_a_comma_and_waits_while_speech_plays(
+    store: TtsSettingsStore,
+):
+    requests: list[str] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
-        called.set()
+        requests.append(json.loads(request.content)["text"])
         return httpx.Response(
-            200, headers=HEADERS, content=np.zeros(240, dtype="<f4").tobytes()
+            200, headers=HEADERS, content=np.full(36000, 0.05, "<f4").tobytes()
         )
 
     session = provider(handler)
     async with session:
-        await session.send("Hello ")
-        await asyncio.wait_for(called.wait(), 0.5)
+        await session.send("Yes, Byte's on it, and this ")
+        await wait_for(lambda: requests)
+        assert requests == ["Yes, Byte's on it,"]
+        # 1.5 s of speech is playing, so the next comma waits for more text.
+        await session.send("one looks like new, or ")
+        await asyncio.sleep(0.2)
+        assert len(requests) == 1
+        await session.send("nearly. ")
+        await wait_for(lambda: len(requests) > 1)
+        assert requests[1] == "and this one looks like new, or nearly."
         await session.send_eos()
         assert [m async for m in session]
 
@@ -356,7 +429,7 @@ async def test_partial_transport_failure_is_actionable_not_success(
 
     class BrokenStream(httpx.AsyncByteStream):
         async def __aiter__(self):
-            yield np.zeros(240, dtype="<f4").tobytes()
+            yield np.full(480, 0.05, dtype="<f4").tobytes()
             raise httpx.RemoteProtocolError("private transport detail")
 
     session = provider(

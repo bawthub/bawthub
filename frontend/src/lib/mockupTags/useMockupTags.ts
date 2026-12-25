@@ -7,8 +7,9 @@ import { expandPage, hasMockupTags, type RenderTag } from "./expand";
  * App-styled HTML with its `<bh-…>` tags drawn (TASK-3876). HTML without tags
  * comes back as is; null only while the components load. If they can't load,
  * every tag shows a note instead of blank space.
+ * `phone`: the page's frame is phone-wide (see `expandPage`).
  */
-export function useMockupTags(html: string | null | undefined): string | null {
+export function useMockupTags(html: string | null | undefined, phone = false): string | null {
   const client = useQueryClient();
   // Read once when the components load: a later preference edit mustn't reload the page's frames.
   const preferences = useRef(useContext(PreferencesContext));
@@ -29,6 +30,6 @@ export function useMockupTags(html: string | null | undefined): string | null {
   return useMemo(() => {
     if (html == null) return null;
     if (!wanted) return html;
-    return render ? expandPage(html, render) : null;
-  }, [html, wanted, render]);
+    return render ? expandPage(html, render, phone) : null;
+  }, [html, wanted, render, phone]);
 }

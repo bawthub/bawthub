@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
   attachmentKindFor,
+  skippedFilesMessage,
   MAX_ATTACHED_FILE_SIZE,
   uploadResultToAttachment,
 } from "./useImageAttachments";
@@ -94,8 +95,17 @@ test("chat surfaces opt in to files; task forms stay image-only", () => {
   const read = (p: string) => readFileSync(new URL(p, import.meta.url), "utf8");
   assert.match(read("./ChatUIBody.tsx"), /useImageAttachments\(selectedBot, \{ allowFiles: true \}\)/);
   assert.match(read("./StandaloneComposer.tsx"), /useImageAttachments\(selectedBot, \{ allowFiles: true \}\)/);
-  assert.match(read("../(app)/(fullscreen)/chat/[bot]/BotFromRoute.tsx"), /allowFiles: true/);
+  assert.match(read("../(app)/(fullscreen)/chat/[bot]/RouteSharedImages.tsx"), /allowFiles: true/);
   assert.doesNotMatch(read("../(app)/(dashboard)/tasks/_components/TaskCreateDialog.tsx"), /allowFiles/);
   const manifest = JSON.parse(read("../../../public/manifest.json"));
   assert.ok(manifest.share_target.params.files[0].accept.includes("application/*"));
+});
+
+test("files that can't be attached are named, and extras over the limit counted", () => {
+  const file = (name: string, size: number) => ({ name, size });
+  assert.equal(skippedFilesMessage([], 0, 10), null);
+  assert.equal(skippedFilesMessage([file("a.txt", 0)], 0, 10), "Not attached: a.txt (empty).");
+  assert.equal(skippedFilesMessage([file("big.gif", 9e6)], 2, 10),
+    "Not attached: big.gif (too large). A message holds 10 attachments, so 2 were left out.");
+  assert.match(skippedFilesMessage(["a", "b", "c", "d", "e"].map((n) => file(n, 1)), 0, 10)!, /a, b, c and 2 more/);
 });

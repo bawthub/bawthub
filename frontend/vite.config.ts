@@ -3,6 +3,8 @@ import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import fs from "node:fs";
 import path from "node:path";
+import { promisify } from "node:util";
+import zlib from "node:zlib";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { appCspHeaders, cspMode } from "./server/lib/contentSecurity";
 
@@ -13,13 +15,17 @@ import { appCspHeaders, cspMode } from "./server/lib/contentSecurity";
 const BUILD_ID = process.env.SOURCE_VERSION || "dev";
 
 // Emit /version.json into the build so a running (possibly stale) client can
-// poll the deployed build id and self-reload. Same BUILD_ID that's baked into
-// the bundle via `define` below — so they match within an image and differ
-// across deploys. Served with `no-store` by the Hono server.
-function emitVersionJson(): Plugin {
+// poll the deployed build id and self-reload, and put the same id in index.html
+// for the page to know its own (src/lib/buildId.ts). Never `define` it into the
+// bundle: that renames nearly every file on every release. Both are served
+// uncached by the Hono server.
+function buildIdentity(): Plugin {
   return {
-    name: "emit-version-json",
+    name: "build-identity",
     apply: "build",
+    transformIndexHtml: () => [
+      { tag: "meta", attrs: { name: "build-id", content: BUILD_ID }, injectTo: "head" },
+    ],
     generateBundle() {
       this.emitFile({
         type: "asset",
@@ -27,6 +33,36 @@ function emitVersionJson(): Plugin {
         source: JSON.stringify({ buildId: BUILD_ID }),
       });
     },
+  };
+}
+
+/** Text-like build output worth compressing; source maps are left alone. */
+const PRECOMPRESS = /\.(?:js|mjs|css|html|json|svg|wasm|txt)$/;
+
+/**
+ * Write .br and .gz beside each text file, which the server sends instead of
+ * compressing the same bytes on every visit (`precompressed` in server/app.ts).
+ */
+export async function precompressDir(dir: string): Promise<void> {
+  const files = fs.readdirSync(dir, { recursive: true, encoding: "utf8" })
+    .map((name) => path.join(dir, name))
+    .filter((file) => PRECOMPRESS.test(file) && fs.statSync(file).isFile() && fs.statSync(file).size >= 1024);
+  // One at a time per format keeps a build from taking every core.
+  for (const file of files) {
+    const body = await fs.promises.readFile(file);
+    const [br, gz] = await Promise.all([promisify(zlib.brotliCompress)(body), promisify(zlib.gzip)(body, { level: 9 })]);
+    await Promise.all([fs.promises.writeFile(`${file}.br`, br), fs.promises.writeFile(`${file}.gz`, gz)]);
+  }
+}
+
+function precompress(): Plugin {
+  let outDir = "";
+  return {
+    name: "precompress",
+    apply: "build",
+    configResolved(config) { outDir = path.resolve(config.root, config.build.outDir); },
+    // Last, so index.html and the copied public files are there.
+    closeBundle: { order: "post", sequential: true, handler: () => precompressDir(outDir) },
   };
 }
 
@@ -181,14 +217,8 @@ export default defineConfig({
   plugins: [
     denyInternalPaths(),
     { name: "app-document-security", apply: "serve", configureServer: appDocumentSecurity },
-    sitePreview(), react(), tailwindcss(), emitVersionJson(),
+    sitePreview(), react(), tailwindcss(), buildIdentity(), precompress(),
   ],
-
-  // Bake the deploy id into the client bundle so the version gate knows which
-  // build it is running.
-  define: {
-    __BUILD_ID__: JSON.stringify(BUILD_ID),
-  },
 
   resolve: {
     alias: [
@@ -223,20 +253,13 @@ export default defineConfig({
     },
     // Proxy API requests to Hono dev server during development
     proxy: {
-      // Voice routes (/api/v1/*) carry WebSocket upgrades; Traefik sends
-      // them here so Hono's sign-in gate sees them (TASK-2235). Listed
-      // before "/api" so this entry, with ws enabled, wins.
-      "/api/v1": {
+      // ws: calls (/api/v1/*) and live streams on plain HTTP arrive as WebSockets;
+      // Hono's sign-in gate sees them all (TASK-2235, TASK-4022).
+      "/api": {
         target: "http://localhost:3001",
         // Preserve the real Host; forwarded metadata needs explicit proxy trust.
         changeOrigin: false,
         ws: true,
-        xfwd: true,
-        configure: propagateUpstreamAbort,
-      },
-      "/api": {
-        target: "http://localhost:3001",
-        changeOrigin: false,
         // Append this hop's real client to X-Forwarded-For so Hono sees who
         // reached Vite, not just loopback (TASK-1653 subject source gate).
         xfwd: true,

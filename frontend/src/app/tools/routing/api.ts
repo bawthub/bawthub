@@ -57,7 +57,8 @@ export function setRoutingEligibility(user: string, bot: string, enabled: boolea
     method: "PUT", body: JSON.stringify({ user_id: user, bot_id: bot, enabled }),
   });
 }
-export const endpointRef = (endpoint: ModelEndpoint) => `${endpoint.model_key}@${endpoint.access_path_key}`;
+/** How a model setting is stored: the model, pinned to one connection. */
+export const endpointRef = (endpoint: Pick<ModelEndpoint, "model_key" | "access_path_key">) => `${endpoint.model_key}@${endpoint.access_path_key}`;
 export function routingModels(endpoints: ModelEndpoint[]): ModelRecord[] {
   return endpoints.map((endpoint) => ({
     id: endpointRef(endpoint), type: endpoint.legacy_type,

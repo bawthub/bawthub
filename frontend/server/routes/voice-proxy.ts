@@ -6,6 +6,7 @@ import type { AppEnv } from "../lib/env";
 import { voiceProxyToken } from "../lib/auth/voiceProxyToken";
 import { requestUser, requestUserIsAdmin } from "../lib/identity/requestUser";
 import { verifiedServiceCaller } from "../lib/identity/serviceCaller";
+import { refuseUpgrade, upgradeRequest } from "../lib/streamSocket";
 
 export { voiceProxyToken };
 
@@ -39,6 +40,22 @@ const HOP_BY_HOP = ["connection", "keep-alive", "proxy-connection", "te", "trail
 export function stripHopByHop(headers: Headers): void {
   const named = (headers.get("connection") ?? "").split(",").map((name) => name.trim().toLowerCase());
   for (const name of [...HOP_BY_HOP, ...named]) if (name) headers.delete(name);
+}
+
+/**
+ * The caller's credentials and identity (sign-in cookie, bearer, the identity
+ * proxy's headers, our own caller headers) are for BawtHub only. The voice
+ * backend may be external, so none of them are forwarded; it learns the caller
+ * from what this proxy sets itself.
+ */
+const PRIVATE_HEADER = new RegExp(
+  "^(cookie|authorization|proxy-authorization|x-forwarded-(email|user|groups|preferred-username|access-token)" +
+    "|(x-auth-request|remote|x-agent|x-entity|x-llm-bawt|x-bawthub)-.*)$",
+  "i",
+);
+
+export function isPrivateHeader(name: string): boolean {
+  return PRIVATE_HEADER.test(name);
 }
 
 /** Tenant-only upstream; no ambient fallback to a LAN or production host. */
@@ -82,16 +99,16 @@ function under(path: string, prefix: string): boolean {
 }
 
 /**
- * Role policy for proxied voice-backend routes (TASK-2264). `path` is the
- * normalized upstream path (/v1/...). Admins pass unchanged. Others: operator
- * routes are refused; supported memory reads and user-profile lists are pinned
- * to the caller. Bot reads require the exact list or an explicitly bot-typed
- * detail path; a query selector cannot override an ambiguous/user path.
- * Other profile subroutes, unscoped memory reads, and writes remain refused.
+ * Whose records a proxied voice-backend request may read (TASK-2264); who may
+ * use the route at all is VOICE_RULES in lib/auth/routeRules.ts. `path` is the
+ * normalized upstream path (/v1/...). Admins pass unchanged. Others: supported
+ * memory reads and user-profile lists are pinned to the caller. Bot reads
+ * require the exact list or an explicitly bot-typed detail path; a query
+ * selector cannot override an ambiguous/user path. Other profile subroutes and
+ * unscoped memory reads are refused.
  * Returns the query to forward, or null to refuse with 403.
  */
 export function voiceRoutePolicy(
-  method: string,
   path: string,
   search: URLSearchParams,
   caller: VoiceCaller,
@@ -112,7 +129,6 @@ export function voiceRoutePolicy(
   for (const key of ["user_id", "entity_type", "entity_id", "bot_id"]) {
     if (search.getAll(key).length > 1) return null;
   }
-  if (under(path, "/v1/internal") || under(path, "/v1/tts/admin")) return null;
   // TASK-2373: per-user voice sockets speak only as the signed-in caller.
   if (path === "/v1/tts/chat/turns" || path === "/v1/realtime" || path === "/v1/calls/windows") {
     if (!caller.user) return null;
@@ -126,7 +142,6 @@ export function voiceRoutePolicy(
   if (!memory && !profiles) return search;
   if (!caller.user) return null;
   const pinned = new URLSearchParams(search);
-  if (method !== "GET" && method !== "HEAD") return null;
   if (memory) {
     if (!MEMORY_READS.has(path)) return null;
     pinned.set("user_id", caller.user);
@@ -155,11 +170,25 @@ export function voiceRoutePolicy(
 voiceProxyRoutes.all("/api/v1/*", async (c) => {
   if (!upstream) return c.json({ error: "Voice backend not configured" }, 503);
   const url = new URL(c.req.path.slice(4) + new URL(c.req.url).search, upstream);
-  const search = voiceRoutePolicy(c.req.method, url.pathname, url.searchParams, voiceCaller(c));
+  const search = voiceRoutePolicy(url.pathname, url.searchParams, voiceCaller(c));
   if (!search) return c.json({ error: "Admin role required", code: "admin_required" }, 403);
   url.search = search.toString();
-  return forwardToVoice(c, url);
+  const response = await forwardToVoice(c, url);
+  // Open before anyone is signed in, for first-run setup: say only what works.
+  const signedOut = !requestUser(c) && !verifiedServiceCaller(c);
+  return url.pathname === "/v1/tts/providers" && signedOut && response.ok ? providerHealth(response) : response;
 });
+
+/** Which voice providers work, without their addresses, keys or errors. */
+async function providerHealth(response: Response): Promise<Response> {
+  const status = await response.json().catch(() => null) as
+    { default_provider?: unknown; providers?: { name?: unknown; healthy?: unknown; configured?: unknown }[] } | null;
+  const providers = Array.isArray(status?.providers) ? status.providers : [];
+  return Response.json({
+    default_provider: status?.default_provider,
+    providers: providers.map(({ name, healthy, configured }) => ({ name, healthy, configured })),
+  }, { headers: { "Cache-Control": "no-store" } });
+}
 
 async function forwardToVoice(c: Context<AppEnv>, url: URL) {
   try {
@@ -167,19 +196,16 @@ async function forwardToVoice(c: Context<AppEnv>, url: URL) {
     // references or audio. The voice backend owns these /v1/ routes.
     const forwarded = new Request(url, c.req.raw);
     stripHopByHop(forwarded.headers);
-    forwarded.headers.delete(VOICE_PROXY_TOKEN_HEADER);
-    forwarded.headers.delete(VOICE_USER_HEADER);
-    // The caller's bearer (the shared service token on llm-bawt's hang-up
-    // POST) authenticates to BawtHub only; never hand it to a voice backend,
-    // which may be external. The proxy credential below is its own header.
-    forwarded.headers.delete("authorization");
+    for (const name of [...forwarded.headers.keys()]) if (isPrivateHeader(name)) forwarded.headers.delete(name);
     const token = voiceProxyToken();
     if (token) forwarded.headers.set(VOICE_PROXY_TOKEN_HEADER, token);
     const upstreamResponse = await fetch(forwarded, { redirect: "manual" });
     // fetch() responses have immutable headers, and Hono merges headers set by
     // earlier middleware (CORS, auth) into the handler response. Re-wrap the
     // still-streaming body with mutable headers or every proxied call 500s.
-    return new Response(upstreamResponse.body, upstreamResponse);
+    const response = new Response(upstreamResponse.body, upstreamResponse);
+    response.headers.delete("set-cookie"); // the voice backend sets nothing on BawtHub's own origin
+    return response;
   } catch {
     return c.json({ error: "Voice backend unavailable" }, 503);
   }
@@ -198,15 +224,8 @@ export type UpgradeAdmission = (request: IncomingMessage) => Promise<boolean>;
 export function honoGateAdmission(gate: { fetch: Hono["fetch"] }): UpgradeAdmission {
   return async (request) => {
     try {
-      // Malformed headers or Host (e.g. "bad host") throw here: refuse.
-      const headers = new Headers();
-      for (const [name, value] of Object.entries(request.headers)) {
-        if (value === undefined) continue;
-        for (const v of Array.isArray(value) ? value : [value]) headers.append(name, v);
-      }
-      const url = new URL(request.url ?? "/", `http://${request.headers.host || "localhost"}`);
       const response = await gate.fetch(
-        new Request(url, { method: request.method || "GET", headers }),
+        upgradeRequest(request), // throws on malformed headers or Host: refused
         { incoming: request, outgoing: undefined },
       );
       if (response.status < 200 || response.status >= 300) return false;
@@ -264,18 +283,11 @@ export function liveCallRoutes() {
   return routes;
 }
 
-function refuse(socket: Duplex, status: string): void {
-  if (socket.writable) {
-    socket.write(`HTTP/1.1 ${status}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
-  }
-  socket.destroy();
-}
-
 /**
- * The public server's upgrade listener. `admit` null keeps the sessions-off
- * behavior (no check, as before); otherwise a refused upgrade gets 401.
+ * The public server's upgrade listener. `admit` decides whether the request
+ * may pass; a refused upgrade gets 401.
  */
-export function createVoiceUpgradeHandler(admit: UpgradeAdmission | null) {
+export function createVoiceUpgradeHandler(admit: UpgradeAdmission) {
   return (request: IncomingMessage, socket: Duplex, head: Buffer): void => {
     if (!request.url?.startsWith("/api/v1/") || !voiceProxy) {
       socket.destroy();
@@ -283,12 +295,15 @@ export function createVoiceUpgradeHandler(admit: UpgradeAdmission | null) {
     }
     const forward = () => {
       request.url = request.url!.slice(4);
-      delete request.headers[VOICE_PROXY_TOKEN_HEADER];
+      for (const name of Object.keys(request.headers)) {
+        // The pinned user was set by the gate; a caller's copy is gone by now.
+        if (name !== VOICE_USER_HEADER && isPrivateHeader(name)) delete request.headers[name];
+      }
       let token: string | null;
       try {
         token = voiceProxyToken();
       } catch {
-        refuse(socket, "503 Service Unavailable");
+        refuseUpgrade(socket, "503 Service Unavailable");
         return;
       }
       if (token) request.headers[VOICE_PROXY_TOKEN_HEADER] = token;
@@ -296,10 +311,6 @@ export function createVoiceUpgradeHandler(admit: UpgradeAdmission | null) {
       voiceProxy.ws(request, socket, head);
     };
     delete request.headers[VOICE_USER_HEADER];
-    if (!admit) {
-      forward();
-      return;
-    }
     const swallow = () => {};
     socket.on("error", swallow);
     // Promise.resolve().then: even a synchronously throwing admit fails closed.
@@ -308,15 +319,12 @@ export function createVoiceUpgradeHandler(admit: UpgradeAdmission | null) {
         socket.off("error", swallow);
         if (socket.destroyed) return;
         if (ok) forward();
-        else refuse(socket, "401 Unauthorized");
+        else refuseUpgrade(socket, "401 Unauthorized");
       },
-      () => refuse(socket, "401 Unauthorized"),
+      () => refuseUpgrade(socket, "401 Unauthorized"),
     );
   };
 }
-
-/** Unchecked forwarding: sessions-off installs (and the existing tests). */
-export const forwardVoiceUpgrade = createVoiceUpgradeHandler(null);
 
 voiceProxy?.on("error", (_error, _request, target) => {
   if ("destroy" in target) target.destroy();
@@ -327,5 +335,8 @@ voiceProxy?.on("error", (_error, _request, target) => {
 voiceProxy?.on("proxyReqWs", (proxyReq, _request, socket) => {
   const abandon = () => proxyReq.destroy();
   socket.once("close", abandon);
-  proxyReq.once("upgrade", () => socket.off("close", abandon));
+  proxyReq.once("upgrade", (response) => {
+    socket.off("close", abandon);
+    delete response.headers["set-cookie"];
+  });
 });

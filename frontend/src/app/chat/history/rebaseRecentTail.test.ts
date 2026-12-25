@@ -77,3 +77,13 @@ test("background sync that adds nothing keeps the existing array (TASK-3013)", (
   assert.notEqual(grown, existing);
   assert.deepEqual(grown.map(m => m.id), ["a", "b", "c"]);
 });
+
+test("a background sync keeps the scroll-up position of the older pages it keeps", () => {
+  const sync = (scopeMatches: boolean) => resolveRecentHistory({
+    existing: [msg("older", 10)], tail: [msg("new", 20)],
+    authoritativeTail: false, showLoading: false,
+    scopeMatches, hasMore: true, oldest: 20, previousHasMore: false, previousOldest: 10,
+  });
+  assert.deepEqual([sync(true).hasMore, sync(true).oldest], [false, 10]);
+  assert.deepEqual([sync(false).hasMore, sync(false).oldest], [true, 20]);
+});

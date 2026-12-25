@@ -17,6 +17,12 @@ export interface TaskWriteEvent {
   op: TaskWriteOp;
 }
 
+/** Whose card it is and where it stands. */
+export interface TaskStanding { status: string; botId: string | null }
+
+/** A committed write that changed a card's status or owner, as onTaskMoved hooks receive it. */
+export interface TaskMove { taskId: string; before: TaskStanding; after: TaskStanding }
+
 /** An audit row before the scope's actor is filled in. */
 export type ScopedActivity = Omit<ActivityInput, "actorType" | "actorId">;
 
@@ -28,6 +34,8 @@ export interface WriteScope {
   touch(...taskIds: string[]): void;
   /** Record a content write for the afterTaskWrite hooks; also touches the task. */
   content(event: TaskWriteEvent): void;
+  /** Record a status or owner write for the onTaskMoved hooks; one that changed neither is dropped. */
+  moved(move: TaskMove): void;
   /** Write audit rows naming the scope's actor, in this transaction, in the order given; touches their tasks. */
   record(...activities: ScopedActivity[]): Promise<void>;
 }

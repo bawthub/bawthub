@@ -6,14 +6,22 @@
  * the complete task (steps / dependsOn) since list payloads omit them.
  */
 
-import { useCallback, useEffect, useId } from "react";
-import { PopupShell } from "@/lib/ui";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useId } from "react";
+import { PopupShell } from "@/lib/ui/PopupShell";
+import { useQuery } from "@tanstack/react-query";
 import { Loader2, X } from "lucide-react";
+import dynamic from "@/lib/lazyImport";
 import { agentsApi, type AgentTask } from "@/app/tasks/api";
-import TaskDetailView from "./TaskDetailView";
-import { TASKS_GRID_QUERY_KEY } from "./useTasksGrid";
-import { invalidateBlockedTaskCount } from "@/app/tasks/useBlockedTaskCount";
+
+function LoadingTask() {
+  return (
+    <div className="flex items-center justify-center gap-2 py-16 text-body text-white/40">
+      <Loader2 className="h-4 w-4 animate-spin" /> Loading task…
+    </div>
+  );
+}
+
+const TaskDetailView = dynamic(() => import("./TaskDetailView"), { preload: true, loading: () => <LoadingTask /> });
 
 export default function TaskModal({
   taskId,
@@ -25,7 +33,6 @@ export default function TaskModal({
   /** Reports the loaded task's ids, e.g. so the URL can show its TASK-N. */
   onLoaded?: (task: { id: string; shortId: string }) => void;
 }) {
-  const queryClient = useQueryClient();
   const titleId = useId();
 
   const { data: task, isLoading, isError } = useQuery<AgentTask>({
@@ -38,13 +45,6 @@ export default function TaskModal({
   useEffect(() => {
     if (loadedId && loadedShortId) onLoaded?.({ id: loadedId, shortId: loadedShortId });
   }, [loadedId, loadedShortId, onLoaded]);
-
-  const handleUpdated = useCallback(() => {
-    void queryClient.invalidateQueries({ queryKey: ["task", taskId] });
-    void queryClient.invalidateQueries({ queryKey: TASKS_GRID_QUERY_KEY });
-    invalidateBlockedTaskCount(queryClient);
-    void queryClient.invalidateQueries({ queryKey: ["relay-timeline"] });
-  }, [queryClient, taskId]);
 
   // The route owner still clears ?task= on close/back. The shared shell owns
   // focus trapping, topmost Escape, scroll lock, portal and focus return.
@@ -75,13 +75,11 @@ export default function TaskModal({
           <X className="h-4 w-4" />
         </button>
         {isLoading ? (
-          <div className="flex items-center justify-center gap-2 py-16 text-body text-white/40">
-            <Loader2 className="h-4 w-4 animate-spin" /> Loading task…
-          </div>
+          <LoadingTask />
         ) : isError || !task ? (
           <div className="py-16 text-center text-body text-white/40">Failed to load this task.</div>
         ) : (
-          <TaskDetailView task={task} editable variant="modal" onUpdated={handleUpdated} />
+          <TaskDetailView task={task} editable variant="modal" />
         )}
       </div>
     </PopupShell>

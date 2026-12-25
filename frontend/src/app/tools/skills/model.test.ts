@@ -167,13 +167,11 @@ test("usage counts applied injects and disables; an enable is not an exception",
   assert.equal(matchesFilter(usage.get("z"), "all"), true);
 });
 
-test("counts over partial data read as a lower bound, never as none", () => {
-  assert.equal(botCountLabel(1, 0), "1 bot");
-  assert.equal(botCountLabel(0, 0), "0 bots");
-  assert.equal(botCountLabel(0, 1), "0+ bots");
-  assert.equal(botCountLabel(2, 3), "2+ bots");
-  assert.equal(emptyUsageLabel(0), "On for every bot");
-  assert.equal(emptyUsageLabel(1), "No exceptions on any readable bot");
+test("bot counts are plain, and unreadable bots never read as on", () => {
+  assert.equal(botCountLabel(1), "1 bot");
+  assert.equal(botCountLabel(0), "0 bots");
+  assert.equal(emptyUsageLabel(false), "On for every bot");
+  assert.equal(emptyUsageLabel(true), "Bots couldn't be read");
 });
 
 test("search matches ref, name and description", () => {

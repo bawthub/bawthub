@@ -5,6 +5,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { BotPresetsPanel, presetRowNote } from "./BotPresetsPanel";
 import type { BotPresetsState } from "./api";
 import { automaticLabel } from "./TeamPanel";
+import { LOCKED_COORDINATOR_NOTE } from "./teamPlan";
 
 const state: BotPresetsState = {
   packs: [{
@@ -19,6 +20,7 @@ const state: BotPresetsState = {
   }],
   selection: ["stock/critic"],
   stored: true,
+  coordinator_required: false,
   plan: [{ ref: "stock/critic", slug: "critic", name: "Critic", action: "skip",
     reason: "A bot named 'critic' already exists; it is left unchanged." }],
 };
@@ -87,4 +89,20 @@ test("Automatic names the model it resolves to, or asks for one (TASK-3524)", ()
   assert.equal(automaticLabel({ ref: "stock/a", slug: "a", name: "A", action: "blocked", code: "no_chat_model" }, models),
     "Automatic: choose a model");
   assert.equal(automaticLabel({ ref: "stock/a", slug: "a", name: "A", action: "skip", reason: "exists" }, models), "Automatic");
+});
+
+test("a new install's only checked coordinator can't be unchecked and says why (TASK-4069)", () => {
+  const [helper, critic] = state.packs[0].presets;
+  const packs = [{ ...state.packs[0], presets: [
+    { ...helper, tags: ["coordinator"], coordinates: true },
+    { ...critic, tags: ["coordinator"], coordinates: true },
+  ] }];
+  const locked = (selection: string[], coordinator_required = true) => {
+    const html = renderToStaticMarkup(createElement(BotPresetsPanel, {
+      state: { ...state, packs, coordinator_required }, selection, onToggle: () => undefined }));
+    return [(html.match(/<input[^>]*type="checkbox"[^>]*disabled=""/g) ?? []).length, html.includes(LOCKED_COORDINATOR_NOTE)];
+  };
+  assert.deepEqual(locked(["stock/helper"]), [1, true]);
+  assert.deepEqual(locked(["stock/helper", "stock/critic"]), [0, false]);
+  assert.deepEqual(locked(["stock/helper"], false), [0, false]);
 });

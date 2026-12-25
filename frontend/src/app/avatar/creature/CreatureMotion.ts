@@ -11,7 +11,7 @@ import { BodySilhouette } from "./bodySilhouette";
 import { HandClearance } from "./handClearance";
 import { HipRest } from "./hipRest";
 import { HangingHands } from "./hangingHands";
-import { BodyFollow, poseGaze } from "../glance";
+import { BodyFollow, clipHeadCue, poseHead } from "../glance";
 import { tuneEyeRange } from "../eyeRange";
 import { MotionSelector, normalizeMovement, type Candidate } from "./motionSelector";
 import { MixinPlayer, mixinCandidates, type MixinOffsets } from "./mixins";
@@ -20,6 +20,8 @@ import { STATE_CODES, type MotionSample } from "../motionRecorder";
 
 /** Head + neck lift toward a camera above the face, radians (~46°). */
 const HEAD_UP_LIMIT = 0.8;
+/** How far a clip may drop the face below the camera, radians (~3°). Past that the raised eyes show white underneath. */
+const HEAD_DROP_LIMIT = 0.05;
 
 /**
  * Motion for BawtHub's own creatures (TASK-3153). Four layers, in the order
@@ -175,9 +177,20 @@ const HANG_PITCH = { forearm: 0.05, max: 0.7, upper: 0.12, upperMax: 0.25, upper
  * forearms are swung back, which used to cancel it and leave the elbows locked.
  */
 const ELBOW_BEND = { left: 0.14, right: 0.1 };
-/** clearRestingHands: most shoulder swing it may add (rad), and how fast it may open (rad/s). */
+/** clearRestingHands: most shoulder swing it may add (rad). */
 const CLEAR_MAX = 0.8;
-const CLEAR_RATE = 6;
+/**
+ * How quickly an arm follows a clearance (1/s). Away from the body or head it
+ * must arrive before the hand touches; coming back there is no hurry, unless
+ * the hand has lifted out of the cleared band: a swing it still carried then
+ * would drag it through the belly as it crosses in front (Idle 11).
+ */
+const CLEAR_FOLLOW = { body: 36, head: 90, back: 18, lift: 60 };
+/** Seconds ahead a rising hand's height is read. It covers the spring's own lag:
+ * without it a quickly lifted hand still carries the swing into the waist. */
+const CLEAR_LEAD = 0.05;
+/** A hand crossing in front of the body passes this far ahead of it (× hip width), by at most this much shoulder swing (rad). */
+const CROSS_FRONT = { gap: 0.3, max: 0.5 };
 /** A weight transfer starts a loose pendulum; occasionally the arms settle
  * behind the hips instead. Never try to land a palm on the clothes. */
 const SWING_SECONDS = 2.65;
@@ -292,21 +305,22 @@ const MAX_TUCK = 0.8;
 /** How fast the tuck follows its target (1/s, per smoothing stage). */
 const TUCK_RATE = 14;
 
-/** Critically damped spring toward 0, driven by impulses. */
+/** Critically damped spring toward `target` (0 by default), also driven by impulses. */
 export class Spring {
   x = 0;
   v = 0;
   constructor(private readonly k: number) {}
   kick(v: number): void { this.v += v; }
-  step(dt: number): number {
+  /** `w` is the rate for this step; position and speed carry over when it changes. */
+  step(dt: number, target = 0, w = this.k): number {
     // Exact critically damped solution: stable at any frame time. (A plain
     // Euler step blows up once k*dt nears 1, e.g. at 10 fps, and the growing
     // nod spun the head round.)
-    const w = this.k;
     const e = Math.exp(-w * dt);
-    const c = this.v + w * this.x;
+    const off = this.x - target;
+    const c = this.v + w * off;
     this.v = (this.v - w * c * dt) * e;
-    this.x = (this.x + c * dt) * e;
+    this.x = target + (off + c * dt) * e;
     return this.x;
   }
 }
@@ -1123,6 +1137,7 @@ export class CreatureMotion {
       if (k > 0.001) this.uprightPackTorso(k);
     }
     const reach = this.privateIdlesValue?.playing && !asPosed ? this.notePackReach(dt) : null;
+    if (reach === null) this.packCross.left = this.packCross.right = 0;
     this.hipRest.note(this.hipWidth, dt, reach !== null);
 
     const b = this.bones;
@@ -1192,7 +1207,7 @@ export class CreatureMotion {
     this.tickBlink(now);
     this.tickGaze(now, input.camera, dt);
     // Last, once the head has its final turn and tilt.
-    if (reach) this.keepHandsOutOfHead();
+    if (reach) this.keepHandsOutOfHead(dt);
   }
 
   // ── internals ──────────────────────────────────────────────────────────
@@ -1513,6 +1528,8 @@ export class CreatureMotion {
   private readonly packReach = { left: 0, right: 0 };
   /** The raised part of packReach (hand at belt height or above, not behind the thigh). */
   private readonly packRaised = { left: 0, right: 0 };
+  /** How far the clip has a raised hand in across the front of the body (0-1). */
+  private readonly packCross = { left: 0, right: 0 };
   private readonly packArm: Record<"left" | "right", THREE.Quaternion[]> = {
     left: [0, 1, 2, 3].map(() => new THREE.Quaternion()),
     right: [0, 1, 2, 3].map(() => new THREE.Quaternion()),
@@ -1590,7 +1607,8 @@ export class CreatureMotion {
       const hand = bones[3], leg = h.getNormalizedBoneNode(`${s}UpperLeg`);
       if (!hand || !leg || !this.hipWidth) continue;
       const p = hand.getWorldPosition(_hA).applyMatrix4(_hInv);
-      const up = (p.y - leg.getWorldPosition(_hB).applyMatrix4(_hInv).y) / this.hipWidth;
+      const legAt = leg.getWorldPosition(_hB).applyMatrix4(_hInv);
+      const up = (p.y - legAt.y) / this.hipWidth;
       const behind = (hz - p.dot(this.forward)) / this.hipWidth;
       // Behind counts only at belt height: a hand resting behind the thigh
       // still needs the clearance that keeps it out of the leg. A raised hand
@@ -1607,6 +1625,9 @@ export class CreatureMotion {
       // fidget half on while a fast-rising hand passes the hips (Idle 11 at 7.6 s).
       const raised = THREE.MathUtils.smoothstep(up, 0.35, 1.1);
       this.packRaised[s] += (raised - this.packRaised[s]) * (raised > this.packRaised[s] ? 1 : k);
+      const other = h.getNormalizedBoneNode(`${s === "left" ? "right" : "left"}UpperLeg`);
+      const mid = other ? (legAt.x + other.getWorldPosition(_hOut).applyMatrix4(_hInv).x) / 2 : 0;
+      this.packCross[s] = raised * THREE.MathUtils.smoothstep(front, 0, 0.3) * THREE.MathUtils.smoothstep((Math.sign(legAt.x - mid) * (legAt.x - p.x)) / this.hipWidth, 0.1, 0.5);
       if (this.packReach[s] > 1e-3) any = true;
     }
     return any;
@@ -1708,6 +1729,10 @@ export class CreatureMotion {
   /** Sets a hand the pack holds on the hip onto this body's own hip. */
   private readonly hipRest: HipRest;
   private readonly handClearance = { left: 0, right: 0 };
+  /** The shoulder swing actually applied for it. */
+  private readonly clearSwing = { left: new Spring(CLEAR_FOLLOW.back), right: new Spring(CLEAR_FOLLOW.back) };
+  private readonly headSwing = { left: new Spring(CLEAR_FOLLOW.back), right: new Spring(CLEAR_FOLLOW.back) };
+  private readonly frontSwing = { left: new Spring(CLEAR_FOLLOW.body), right: new Spring(CLEAR_FOLLOW.body) };
   private readonly handHeight = { left: 0, right: 0 };
 
   /** The elbow and wrist can reach their turn limits during a weight shift.
@@ -1733,7 +1758,8 @@ export class CreatureMotion {
       const rise = dt > 0 ? (height - this.handHeight[s]) / dt : 0;
       this.handHeight[s] = height;
       const raised = THREE.MathUtils.smoothstep(this.packRaised[s], 0, 0.3) * (1 - THREE.MathUtils.smoothstep(rise, 2, 4)) * (1 - THREE.MathUtils.smoothstep(height, 1.8, 2.4));
-      const hanging = 1 - THREE.MathUtils.smoothstep(height, 0.7, 1.25);
+      // A rising hand is judged where it is about to be, so the arm has let go by then.
+      const hanging = 1 - THREE.MathUtils.smoothstep(height + Math.max(0, rise) * CLEAR_LEAD, 0.7, 1.25);
       const rest = Math.max(hanging, raised);
       const onHip = raised > hanging;
       let angle = 0;
@@ -1754,12 +1780,31 @@ export class CreatureMotion {
       }
       // Move out quickly but ease inward across changing clothing bands. A hand
       // sweeping from behind to in front of the hip (Idle 27→28) needs up to
-      // ~0.7 rad of arc around it; the outward rate keeps that an arc, not a pop.
-      const prev = this.handClearance[s];
-      const turn = Math.min(CLEAR_MAX, prev + CLEAR_RATE * dt, Math.max(angle, prev * Math.exp(-dt * HANG.rate)));
+      // ~0.7 rad of arc around it.
+      const turn = Math.min(CLEAR_MAX, Math.max(angle, this.handClearance[s] * Math.exp(-dt * HANG.rate)));
       this.handClearance[s] = turn;
+      // The arm follows on a spring: the outline, the gap and `rest` can all
+      // change within a frame, and none of that may show as a jolt (TASK-4015).
+      const clear = this.clearSwing[s], goal = turn * rest;
+      const swing = clear.step(dt, goal, goal > clear.x ? CLEAR_FOLLOW.body : THREE.MathUtils.lerp(CLEAR_FOLLOW.lift, CLEAR_FOLLOW.back, rest));
       // A hand settling on the hip (HipRest) touches it on purpose.
-      this.rollJoint(arm, out * turn * rest * (1 - this.hipRest.weight[s]));
+      this.rollJoint(arm, out * swing * (1 - this.hipRest.weight[s]));
+      // The resting corrections draw the arm back beside the thigh. A hand the
+      // clip carries in across the body would then pass through the waist, so
+      // it goes ahead of it instead. (The clip's own reach is no guide: it
+      // crosses at the waist, the lowered hand at the wider hips.)
+      let ahead = 0;
+      if (this.packCross[s] > 0) {
+        const p = hand.getWorldPosition(_hB).applyMatrix4(_hInv);
+        const front = sil.front(p.y, 4, 4, this.forward.z);
+        const drop = arm.getWorldPosition(_v).applyMatrix4(_hInv).y - p.y;
+        if (front !== null && drop > width) {
+          const short = front + CROSS_FRONT.gap * width - p.dot(this.forward);
+          ahead = THREE.MathUtils.clamp(Math.atan2(short, drop), 0, CROSS_FRONT.max) * this.packCross[s];
+        }
+      }
+      const forward = this.frontSwing[s].step(dt, ahead);
+      if (forward > 1e-4) this.turnAbout(arm, _hAxis.set(0, -1, 0).cross(this.forward).normalize(), forward * (1 - this.hipRest.weight[s]));
     }
   }
 
@@ -1833,12 +1878,15 @@ export class CreatureMotion {
         // upper arm in to the torso; hangArms still clears the silhouette after.
         r.updateWorldMatrix(true, true);
         const other = this.bones[`${s === "left" ? "right" : "left"}UpperArm`];
-        const out = Math.sign(other ? sh.x - other.getWorldPosition(_hOut).applyMatrix4(_hInv).x : sh.x) || 1;
+        // Out along the line of the shoulders, so it holds while the body turns side-on.
+        const out = other ? other.getWorldPosition(_hOut).applyMatrix4(_hInv).sub(sh).negate().setY(0) : _hOut.set(sh.x, 0, 0);
+        if (out.lengthSq() < 1e-8) out.set(1, 0, 0);
+        out.normalize();
         const ub = lower.getWorldPosition(_hB).applyMatrix4(_hInv).sub(sh);
-        const spread = Math.atan2(ub.x * out, -ub.y);
+        const spread = Math.atan2(ub.dot(out), -ub.y);
         const tuck = THREE.MathUtils.clamp(spread - HANG_PITCH.spread, 0, HANG_PITCH.spreadMax) * (1 - busy);
         this.upperTuck[s] += (tuck - this.upperTuck[s]) * k;
-        this.turnAbout(upper, _hOut.set(0, 0, out), -this.upperTuck[s]);
+        this.turnAbout(upper, out.set(-out.z, 0, out.x), -this.upperTuck[s]);
         r.updateWorldMatrix(true, true);
       }
       const e = lower.getWorldPosition(_hA).applyMatrix4(_hInv);
@@ -1867,9 +1915,11 @@ export class CreatureMotion {
     for (const s of ["left", "right"] as const) {
       const sh = this.bones[`${s}Shoulder`], arm = this.bones[`${s}UpperArm`];
       if (!sh || !arm) continue;
-      const out = Math.sign(arm.getWorldPosition(_hB).applyMatrix4(_hInv).x - sh.getWorldPosition(_hA).applyMatrix4(_hInv).x) || 1;
-      // +a about the forward axis lifts a joint that sits out along +x.
-      this.turnAboutForward(sh, -out * SHOULDER_DROP[s] * (1 - busy));
+      // About the level axis square to the shoulder, so it sinks whichever way
+      // the body is turned; a left/right sign flipped as it turned side-on.
+      const reach = arm.getWorldPosition(_hB).applyMatrix4(_hInv).sub(sh.getWorldPosition(_hA).applyMatrix4(_hInv));
+      if (Math.hypot(reach.x, reach.z) < 1e-5) continue;
+      this.turnAbout(sh, _hAxis.set(reach.z, 0, -reach.x).normalize(), SHOULDER_DROP[s] * (1 - busy));
     }
   }
 
@@ -1979,7 +2029,7 @@ export class CreatureMotion {
    * out sideways just enough that the palm and fingers stay on the surface.
    * The head is taken as a sphere sized from the hip width.
    */
-  private keepHandsOutOfHead(): void {
+  private keepHandsOutOfHead(dt: number): void {
     const h = this.vrm.humanoid, head = h.getNormalizedBoneNode("head"), w = this.hipWidth;
     if (!head || w < 1e-4) return;
     const r = root(this.vrm);
@@ -1991,6 +2041,7 @@ export class CreatureMotion {
     for (const s of ["left", "right"] as const) {
       const arm = this.bones[`${s}UpperArm`];
       if (!arm) continue;
+      let turned = 0;
       for (let pass = 0; pass < 3; pass++) {
         const shoulder = arm.getWorldPosition(_v).applyMatrix4(_hInv);
         let angle = 0, side = 0;
@@ -2013,8 +2064,14 @@ export class CreatureMotion {
           if (Math.atan2(short, reach) > angle) { angle = Math.atan2(short, reach); side = (Math.sign(shoulder.x - c.x) || 1) * (dy > 0 ? -1 : 1); }
         }
         if (angle < 1e-3) break;
-        this.rollJoint(arm, side * Math.min(0.35, angle));
+        const turn = side * Math.min(0.35, angle);
+        this.rollJoint(arm, turn);
+        turned += turn;
       }
+      // Follow it on a spring, or a hand passing the head is thrown aside in one frame.
+      const swing = this.headSwing[s];
+      const follow = Math.abs(turned) > Math.abs(swing.x) ? CLEAR_FOLLOW.head : CLEAR_FOLLOW.back;
+      this.rollJoint(arm, swing.step(dt, turned, follow) - turned);
     }
   }
 
@@ -2023,8 +2080,11 @@ export class CreatureMotion {
     if (!node || Math.abs(angle) < 1e-4) return;
     _v.copy(restDir).applyQuaternion(node.quaternion);
     _axis.crossVectors(_v, this.forward);
-    if (_axis.lengthSq() < 1e-6) return;
-    node.quaternion.premultiply(_q.setFromAxisAngle(_axis.normalize(), angle));
+    // Pointing nearly straight ahead there is nothing left to swing, and the
+    // axis would flip as the segment passes it: fade out on the way there.
+    const across = _axis.length();
+    if (across < 1e-3) return;
+    node.quaternion.premultiply(_q.setFromAxisAngle(_axis.divideScalar(across), angle * THREE.MathUtils.smoothstep(across, 0, 0.5)));
   }
 
   private tickBlink(now: number): void {
@@ -2059,54 +2119,49 @@ export class CreatureMotion {
     return this.relaxed && !!this.bones.head && !!(this.bones.neck ?? this.bones.head).parent && !!this.vrm.lookAt;
   }
 
+  /** Turn the head toward the camera, leaving it where the eyes can still reach (TASK-3454). */
+  private turnFace(eye: THREE.Vector3, camera: THREE.Camera, dt: number): void {
+    const { neck } = this.bones;
+    const head = this.bones.head!;
+    // Use this frame's torso, not the raw neck (which still carries the
+    // preceding camera correction). Measure from eye level, not the skull pivot.
+    (neck ?? head).parent!.getWorldQuaternion(_hP);
+    const dir = camera.getWorldPosition(_v).sub(eye).applyQuaternion(_hQ.copy(_hP).invert());
+    const f = this.forward.z;
+    const m = this.mixin;
+    const reach = tuneEyeRange(this.vrm);
+    // When the clip turns the body, the face goes with it and then settles
+    // back on the viewer, rather than staying locked on the camera (TASK-3596).
+    root(this.vrm).getWorldQuaternion(_hR).invert().multiply(_hP);
+    const follow = this.bodyFollow.update(2 * Math.atan2(_hR.y, _hR.w), dt);
+    const yaw = poseHead(Math.atan2(f * dir.x, f * dir.z), clipHeadCue(head.rotation.y + (neck?.rotation.y ?? 0)) + follow,
+      m.yaw, this.faceAim.x, dt, 0.74, reach.yaw);
+    // A camera above the face is followed by lifting the head further than
+    // a lowered one (TASK-3454): rolling the eyes up instead bares the
+    // sclera under the iris and reads as a stare.
+    const camPitch = Math.atan2(dir.y, Math.hypot(dir.x, dir.z));
+    const nodded = Math.max(-HEAD_DROP_LIMIT, clipHeadCue(-f * (head.rotation.x + (neck?.rotation.x ?? 0))));
+    const pitch = poseHead(camPitch, nodded, m.pitch, this.faceAim.y, dt, camPitch > 0 ? HEAD_UP_LIMIT : 0.59, reach.pitch);
+    this.faceAim.set(yaw, pitch);
+    const roll = head.rotation.z + (neck?.rotation.z ?? 0);
+    // Split a single rotation so combined yaw and pitch don't introduce roll.
+    head.quaternion.setFromEuler(this.faceRotation.set(-f * pitch, yaw, roll, "YXZ"));
+    if (neck) {
+      neck.quaternion.identity().slerp(head.quaternion, 0.3);
+      head.quaternion.premultiply(_hQ.copy(neck.quaternion).invert());
+    }
+  }
+
+  /** The eyes aim at the camera, with small natural shifts and the glance mix-ins, on every rig. */
   private tickGaze(now: number, camera: THREE.Camera, dt: number): void {
-    const { head, neck } = this.bones;
     const look = this.vrm.lookAt;
-    if (this.tracksFace && head && look) {
-      tuneEyeRange(this.vrm);
-      // Use this frame's torso, not the raw neck (which still carries the
-      // preceding camera correction). Measure from eye level, not the skull pivot.
-      const parent = (neck ?? head).parent!;
-      parent.getWorldQuaternion(_hP);
+    const eye = this.tracksFace ? _hA : null;
+    if (eye) {
       const l = this.vrm.humanoid.getRawBoneNode("leftEye");
       const r = this.vrm.humanoid.getRawBoneNode("rightEye");
-      if (l && r) l.getWorldPosition(_hA).lerp(r.getWorldPosition(_hB), 0.5);
-      else look.getLookAtWorldPosition(_hA);
-      const dir = camera.getWorldPosition(_v).sub(_hA).applyQuaternion(_hQ.copy(_hP).invert());
-      const f = this.forward.z;
-      // A look-away or glance mix-in moves where the face aims, eyes leading.
-      const m = this.mixin;
-      // When the clip turns the body, the face goes with it and then settles
-      // back on the viewer, rather than staying locked on the camera (TASK-3596).
-      root(this.vrm).getWorldQuaternion(_hR).invert().multiply(_hP);
-      const follow = this.bodyFollow.update(2 * Math.atan2(_hR.y, _hR.w), dt);
-      const yaw = poseGaze(Math.atan2(f * dir.x, f * dir.z) + follow + m.yaw, head.rotation.y + (neck?.rotation.y ?? 0), this.faceAim.x, dt, 0.74);
-      // A camera above the face is followed by lifting the head further than
-      // a lowered one (TASK-3454): rolling the eyes up instead bares the
-      // sclera under the iris and reads as a stare.
-      const camPitch = Math.atan2(dir.y, Math.hypot(dir.x, dir.z));
-      const pitch = poseGaze(camPitch + m.pitch, -f * (head.rotation.x + (neck?.rotation.x ?? 0)), this.faceAim.y, dt, camPitch > 0 ? HEAD_UP_LIMIT : 0.59);
-      yaw.eyes += m.eyeYaw;
-      pitch.eyes += m.eyePitch;
-      this.faceAim.set(yaw.head, pitch.head);
-      const roll = head.rotation.z + (neck?.rotation.z ?? 0);
-      // Split a single rotation so combined yaw and pitch don't introduce roll.
-      head.quaternion.setFromEuler(this.faceRotation.set(-f * pitch.head, yaw.head, roll, "YXZ"));
-      if (neck) {
-        neck.quaternion.identity().slerp(head.quaternion, 0.3);
-        head.quaternion.premultiply(_hQ.copy(neck.quaternion).invert());
-      }
-      // three-vrm's lookAt reads raw head.matrixWorld directly. Refresh just
-      // that chain before it compares this frame's target to the head pose.
-      this.vrm.humanoid.update();
-      this.vrm.humanoid.getRawBoneNode("head")?.updateWorldMatrix(true, false);
-      const cos = Math.cos(pitch.eyes);
-      dir.set(f * Math.sin(yaw.eyes) * cos, Math.sin(pitch.eyes), f * Math.cos(yaw.eyes) * cos).applyQuaternion(_hP);
-      // A distant target encodes a direction independently of the rig's lookAt offset.
-      look.getLookAtWorldPosition(this.gazeTarget.position).addScaledVector(dir, 10);
-      this.gazeTarget.updateMatrixWorld();
-      look.target = this.gazeTarget;
-      return;
+      if (l && r) l.getWorldPosition(eye).lerp(r.getWorldPosition(_hB), 0.5);
+      else look!.getLookAtWorldPosition(eye);
+      this.turnFace(eye, camera, dt);
     }
     if (now >= this.nextSaccadeAt) {
       const thinking = this.state === "thinking";
@@ -2116,16 +2171,23 @@ export class CreatureMotion {
       // A big gaze shift often comes with a blink.
       if (!thinking && Math.random() < 0.15 && this.blinkStart < 0) this.blinkAt = now;
     }
-    camera.getWorldPosition(this.gazeTarget.position);
-    const dist = this.gazeTarget.position.length() || 1;
-    // Mix-ins turn the eyes with the head (camera-space x is the viewer's right).
-    const x = this.saccade.x - (this.mixin.yaw + this.mixin.eyeYaw) * this.forward.z * 0.9;
-    const y = this.saccade.y + (this.mixin.pitch + this.mixin.eyePitch) * 0.9;
-    _v.set(x, y, 0)
-      .multiplyScalar(dist)
-      .applyQuaternion(camera.quaternion);
-    this.gazeTarget.position.add(_v);
+    const target = camera.getWorldPosition(this.gazeTarget.position);
+    const dist = (eye ? target.distanceTo(eye) : target.length()) || 1;
+    // A followed face turns its eyes the whole glance (the model's left is the
+    // viewer's right). Creatures keep their own tuned amount and side.
+    const x = this.saccade.x + (this.mixin.yaw + this.mixin.eyeYaw) * (eye ? 1 : -0.9 * this.forward.z);
+    const y = this.saccade.y + (this.mixin.pitch + this.mixin.eyePitch) * (eye ? 1 : 0.9);
+    target.add(_v.set(x, y, 0).multiplyScalar(dist).applyQuaternion(camera.quaternion));
+    if (eye) {
+      // three-vrm's lookAt reads raw head.matrixWorld directly. Refresh just
+      // that chain before it compares this frame's target to the head pose.
+      this.vrm.humanoid.update();
+      this.vrm.humanoid.getRawBoneNode("head")?.updateWorldMatrix(true, false);
+      // A distant target encodes a direction independently of the rig's lookAt offset.
+      const dir = _v.copy(target).sub(eye).normalize();
+      look!.getLookAtWorldPosition(target).addScaledVector(dir, 10);
+    }
     this.gazeTarget.updateMatrixWorld();
-    if (this.vrm.lookAt && this.vrm.lookAt.target !== this.gazeTarget) this.vrm.lookAt.target = this.gazeTarget;
+    if (look && look.target !== this.gazeTarget) look.target = this.gazeTarget;
   }
 }

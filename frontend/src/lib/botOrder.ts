@@ -1,5 +1,6 @@
 import { useMemo } from "react";
 import { usePreferences } from "@/lib/preferences";
+import { ACCOUNT_PREF_KEYS } from "@/lib/prefKeys";
 
 /**
  * Preference key holding the user's custom bot order. Shared single source of
@@ -7,7 +8,7 @@ import { usePreferences } from "@/lib/preferences";
  * (FloatingBotList), the bot dropdown (BotDropdown), and the task Assign-Bot
  * picker (BotSelector).
  */
-export const BOT_ORDER_KEY = "bawthub-bot-order";
+export const BOT_ORDER_KEY = ACCOUNT_PREF_KEYS.botOrder;
 
 /**
  * Sort bots by the user's saved botbar order. Bots absent from the saved order

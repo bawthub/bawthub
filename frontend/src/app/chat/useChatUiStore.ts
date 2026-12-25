@@ -8,7 +8,7 @@
  * switches:
  *
  *   - `draft`         — the composer textarea contents
- *   - `images`        — image attachments queued to send (in-memory only)
+ *   - `images`        — attachments queued to send (saved by savedAttachments.ts)
  *   - `scrollOffset`  — last known scroll position of the message list
  *   - `stickToBottom` — whether new content should auto-scroll into view
  *   - `timelineRange` — the Chat Timeline rail's date range (TASK-971)
@@ -23,9 +23,9 @@
  * Persistence:
  *   - `draft`, `scrollOffset`, `stickToBottom` are persisted to localStorage
  *     so a reload restores them.
- *   - `images` is *not* persisted because `File` handles and object URLs
- *     don't survive serialization, and re-uploading transient blobs across
- *     reloads is not a behaviour we want to encourage anyway.
+ *   - `images` can't go to localStorage (it holds no `File`), so this store
+ *     writes it out empty. For chats, `savedAttachments.ts` keeps the unsent
+ *     files in IndexedDB under the same key and puts them back after a reload.
  */
 
 import { createContext, useCallback, useContext } from "react";
@@ -166,8 +166,8 @@ export const useChatUiStore = create<ChatUiStore>()(
       // Debounced writes — a synchronous localStorage.setItem on every keystroke
       // (draft is persisted) was the chat-input lag. See createDebouncedLocalStorage.
       storage: createJSONStorage(() => createDebouncedLocalStorage()),
-      // Strip transient fields from the persisted blob. File handles and
-      // object URLs don't survive serialization.
+      // Files and object URLs can't be written to localStorage; chats save
+      // their attachments through savedAttachments.ts instead.
       partialize: (state) => ({
         byBot: Object.fromEntries(
           Object.entries(state.byBot).map(([bot, s]) => [

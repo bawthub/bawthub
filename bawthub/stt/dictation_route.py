@@ -38,7 +38,7 @@ from bawthub.constants import FRAME_TIME_SEC, SAMPLE_RATE, SAMPLES_PER_FRAME
 from bawthub.exceptions import MissingServiceAtCapacity, MissingServiceTimeout
 from bawthub.stt import dictation_context
 from bawthub.stt.dictation_context import ChatContext
-from bawthub.stt.opus_input import OpusInput
+from bawthub.stt.opus_input import OpusInput, pcm16_to_float32
 from bawthub.stt.speech_to_text import (
     SpeechToText,
     STTMarkerMessage,
@@ -89,12 +89,6 @@ async def _flush(stt: SpeechToText) -> None:
     silence = np.zeros(SAMPLES_PER_FRAME, dtype=np.float32)
     for _ in range(frames):
         await stt.send_audio(silence)
-
-
-def pcm16_to_float32(data: bytes) -> np.ndarray:
-    """Little-endian int16 mono at SAMPLE_RATE (the Android app, TASK-3255)."""
-    usable = len(data) - (len(data) % 2)
-    return np.frombuffer(data[:usable], dtype="<i2").astype(np.float32) / 32768.0
 
 
 class DictationClip:

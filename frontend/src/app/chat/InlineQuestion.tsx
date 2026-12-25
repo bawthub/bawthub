@@ -24,8 +24,8 @@
  */
 
 import React, { useMemo } from "react";
-import { useChatStore } from "./useChatStore";
-import { parseQuestions, type AskQuestion } from "./questionSchema";
+import { useChatStore, type ResolvedQuestion } from "./useChatStore";
+import { answersFromText, parseQuestions } from "./questionSchema";
 import { questionForCall, questionStatusLabel } from "./questionResolution";
 import { isAskUserQuestionCall, toolReaderKey } from "./toolIdentity";
 import type { ToolActivityCall } from "./activity/agentActivity";
@@ -54,8 +54,6 @@ export function QuestionRecord({ askCall, selectedBot, allowTurnFallback, frame 
 }) {
   const bucket = useChatStore((s) => s.pendingQuestionsByBot[selectedBot]);
   const resolvedBucket = useChatStore((s) => s.resolvedQuestionsByBot[selectedBot]);
-  const questions = useMemo(() => parseQuestions(askCall.arguments), [askCall.arguments]);
-
   const pending = useMemo(
     () => questionForCall(askCall, bucket, allowTurnFallback),
     [askCall, allowTurnFallback, bucket],
@@ -65,23 +63,6 @@ export function QuestionRecord({ askCall, selectedBot, allowTurnFallback, frame 
     [askCall, allowTurnFallback, resolvedBucket],
   );
 
-  // Index the structured answer (`[{question_id, selected, other}]`) by the
-  // same key the picker wrote (`header || question`), with positional fallback,
-  // so each question can highlight exactly what the user picked.
-  const responseFor = useMemo(() => {
-    const byKey = new Map<string, { selected?: string[]; other?: string }>();
-    const byIdx: Array<{ selected?: string[]; other?: string }> = [];
-    (resolved?.answerJson ?? []).forEach((r) => {
-      if (r.question_id) byKey.set(r.question_id, r);
-      byIdx.push(r);
-    });
-    return (q: AskQuestion, idx: number) =>
-      byKey.get(q.header || q.question) ?? byIdx[idx] ?? null;
-  }, [resolved]);
-
-  // Without the question schema there's nothing to render.
-  if (!questions.length) return null;
-
   // Awaiting → the live interactive picker is rendered in the DOCKED bar above
   // the composer (DockedQuestion.tsx), NOT inline, so the agent's follow-up
   // text can't push it off-screen.  Inline we only ever show the read-only
@@ -90,25 +71,37 @@ export function QuestionRecord({ askCall, selectedBot, allowTurnFallback, frame 
   if (pending) return null;
   if (!resolved) return null;
 
-  const statusLabel = questionStatusLabel(resolved.status);
+  if (!parseQuestions(askCall.arguments).length) return null;
+  return frame(<QuestionAnswers question={{ ...resolved, arguments: askCall.arguments }} />);
+}
 
-  return frame(
+export type ClosedQuestion = Pick<ResolvedQuestion, "status" | "arguments" | "answer" | "answerJson">;
+
+/** The one read-only record of a closed question: what was asked and exactly
+ *  what the user picked. Chat, Relay and tool cards all show it. */
+export function QuestionAnswers({ question }: { question: ClosedQuestion }) {
+  const questions = useMemo(() => parseQuestions(question.arguments), [question.arguments]);
+  const statusLabel = questionStatusLabel(question.status);
+  // Another window's answer arrives as text only; read the picks back out of it.
+  const responses = question.answerJson ?? answersFromText(questions, question.answer);
+  return (
     <div className="space-y-2">
       {questions.map((q, qIdx) => {
-        const resp = responseFor(q, qIdx);
+        // The key the picker wrote, with positional fallback.
+        const resp = responses?.find((r) => r.question_id === (q.header || q.question)) ?? responses?.[qIdx];
         const selected = new Set(resp?.selected ?? []);
         const other = (resp?.other ?? "").trim();
         return (
           <div key={qIdx} className="space-y-1.5">
             <div className="flex items-center gap-2">
               {q.header && (
-                <span className="inline-block rounded bg-white/10 px-1.5 py-0.5 text-caption font-semibold uppercase tracking-wider text-white/45">
+                <span className="inline-block rounded bg-white/10 px-1.5 py-0.5 text-caption font-semibold uppercase tracking-wider text-white/60">
                   {q.header}
                 </span>
               )}
-              <span className="text-caption uppercase tracking-wider text-white/30">{statusLabel}</span>
+              <span className="text-caption uppercase tracking-wider text-white/50">{statusLabel}</span>
             </div>
-            <p className="text-label leading-snug text-white/65">{q.question}</p>
+            <p className="text-label leading-snug text-white/75">{q.question}</p>
             <div className="flex flex-wrap gap-1.5">
               {q.options.map((opt) => {
                 const picked = selected.has(opt.label);
@@ -118,7 +111,7 @@ export function QuestionRecord({ askCall, selectedBot, allowTurnFallback, frame 
                     className={`rounded-md border px-2.5 py-1 text-caption ${
                       picked
                         ? "border-emerald-400/40 bg-emerald-500/10 font-semibold text-emerald-100/90"
-                        : "border-white/10 bg-white/[0.03] text-white/40"
+                        : "border-white/10 bg-white/[0.03] text-white/50"
                     }`}
                   >
                     {picked && <span className="mr-1 text-emerald-300/90">✓</span>}

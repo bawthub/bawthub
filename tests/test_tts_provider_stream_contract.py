@@ -9,11 +9,14 @@ import msgpack
 import pytest
 
 import bawthub.tts.settings as tts_settings
-from bawthub.tts.azure_provider import AzureTTSProvider
+from bawthub.tts.azure_provider import (
+    AzureTTSProvider,
+    _build_ssml,  # pyright: ignore[reportPrivateUsage]
+)
 from bawthub.tts.base_provider import TTSAudioChunk, TTSProviderError
 from bawthub.tts.grok_provider import GrokTTSProvider
 from bawthub.tts.moshi_provider import MoshiTTSProvider
-from bawthub.tts.settings.models import GrokSettings
+from bawthub.tts.settings.models import AzureSettings, GrokSettings
 
 
 @pytest.fixture(autouse=True)
@@ -51,11 +54,9 @@ async def test_unpaced_session_releases_future_audio_immediately(
     template = factory()
     session = template.new_session(paced=False)
     assert session.paced is False
-    session._enqueue_paced(
-        _chunk(), 30.0
-    )  # 30 s in the future  # pyright: ignore[reportPrivateUsage]
-    session._enqueue_paced(_chunk(), 60.0)  # pyright: ignore[reportPrivateUsage]
-    session._eos_signaled = True
+    session._output.put(_chunk(), 30.0)  # pyright: ignore[reportPrivateUsage]
+    session._output.put(_chunk(), 60.0)  # pyright: ignore[reportPrivateUsage]
+    session._output.finish()  # pyright: ignore[reportPrivateUsage]
     out = await asyncio.wait_for(_collect(session), 1)
     assert len(out) == 2
 
@@ -66,8 +67,8 @@ async def test_paced_session_still_gates_future_audio(
     factory: Callable[..., Any],
 ) -> None:
     session = factory().new_session()
-    session._enqueue_paced(_chunk(), 30.0)  # pyright: ignore[reportPrivateUsage]
-    session._eos_signaled = True
+    session._output.put(_chunk(), 30.0)  # pyright: ignore[reportPrivateUsage]
+    session._output.finish()  # pyright: ignore[reportPrivateUsage]
     with pytest.raises(TimeoutError):
         await asyncio.wait_for(_collect(session), 0.2)
 
@@ -75,8 +76,8 @@ async def test_paced_session_still_gates_future_audio(
 @pytest.mark.asyncio
 async def test_azure_cancellation_raises_after_draining_audio() -> None:
     session = _azure()
-    session._enqueue_paced(_chunk(), 0.0)  # pyright: ignore[reportPrivateUsage]
-    session._fail_and_signal_eos()  # pyright: ignore[reportPrivateUsage]
+    session._output.put(_chunk(), 0.0)  # pyright: ignore[reportPrivateUsage]
+    session._fail("Azure speech synthesis was canceled.")  # pyright: ignore[reportPrivateUsage]
     seen: list[object] = []
     with pytest.raises(TTSProviderError):
         async for msg in session:
@@ -160,3 +161,51 @@ async def test_moshi_error_frame_raises() -> None:
     )
     with pytest.raises(TTSProviderError):
         await _collect(session)
+
+
+@pytest.mark.asyncio
+async def test_interrupting_grok_hangs_up_without_waiting() -> None:
+    closed: list[bool] = []
+
+    class Generating(_FakeWS):
+        async def _gen(self):
+            await asyncio.Event().wait()  # never says audio.done
+            yield ""
+
+        async def close(self) -> None:
+            closed.append(True)
+
+    session = _grok()
+    session._ws = Generating([])  # pyright: ignore[reportPrivateUsage, reportAttributeAccessIssue]
+    session._receiver_task = asyncio.create_task(session._receive_loop())  # pyright: ignore[reportPrivateUsage]
+    await asyncio.sleep(0)
+    await asyncio.wait_for(session.__aexit__(None, None, None), 0.5)
+    assert closed == [True]
+    assert await asyncio.wait_for(_collect(session), 0.5) == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("done,stops", [(False, 1), (True, 0)])
+async def test_interrupting_azure_stops_the_engine(done: bool, stops: int) -> None:
+    calls: list[str] = []
+    session = _azure()
+    session._synthesizer = SimpleNamespace(  # pyright: ignore[reportPrivateUsage]
+        stop_speaking_async=lambda: calls.append("stop")
+    )
+    session._speak_drain_task = asyncio.create_task(asyncio.sleep(60))  # pyright: ignore[reportPrivateUsage]
+    if done:
+        session._output.finish()  # pyright: ignore[reportPrivateUsage]
+    await asyncio.wait_for(session.__aexit__(None, None, None), 0.5)
+    assert len(calls) == stops
+    assert await asyncio.wait_for(_collect(session), 0.5) == []
+
+
+def test_azure_break_is_a_pause_between_sentences() -> None:
+    ssml = _build_ssml(
+        'She said "stop." Then 3.5 miles on, he left.',
+        "voice",
+        None,
+        AzureSettings(break_strength="strong"),
+    )
+    assert ssml.count('<break strength="strong"/>') == 1
+    assert '&quot;<break strength="strong"/> Then 3.5 miles on, he left.' in ssml

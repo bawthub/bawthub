@@ -10,7 +10,13 @@ export function PopupPortal({ children, doc }: { children: ReactNode; doc?: Docu
   return d ? createPortal(children, d.body) : null;
 }
 
-type ViewportOverlayProps = Omit<HTMLAttributes<HTMLDivElement>, "onClick" | "onMouseDown" | "children"> & {
+/**
+ * What each overlay returns focus to. An overlay that opened from inside another
+ * one now gone (a loading popup its real popup replaced) returns to that one's trigger.
+ */
+const overlayTriggers = new WeakMap<Node, HTMLElement | null>();
+
+type ViewportOverlayProps =Omit<HTMLAttributes<HTMLDivElement>, "onClick" | "onMouseDown" | "children"> & {
   /** Called on Escape and on a backdrop click. Put unsaved-changes guards here. */
   onClose: () => void;
   /**
@@ -68,10 +74,14 @@ export function ViewportOverlay({ onClose, closeDisabled = false, ownerDocument,
   useEffect(() => (win ? pushOverlayEscape(win, () => onCloseRef.current(), { modal: covers }) : undefined), [win, covers]);
 
   useEffect(() => {
+    const overlay = ref.current;
+    if (overlay) overlayTriggers.set(overlay, trigger);
     // Children's autofocus effects run first; only claim focus if none did.
-    if (ref.current && !ref.current.contains(ref.current.ownerDocument.activeElement)) ref.current.focus({ preventScroll: true });
+    if (overlay && !overlay.contains(overlay.ownerDocument.activeElement)) overlay.focus({ preventScroll: true });
     return () => {
-      if (trigger?.isConnected) trigger.focus({ preventScroll: true });
+      let target = trigger;
+      while (target && !target.isConnected) target = overlayTriggers.get(target.getRootNode()) ?? null;
+      target?.focus({ preventScroll: true });
     };
   }, [trigger]);
 

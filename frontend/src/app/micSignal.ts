@@ -2,8 +2,9 @@
  * TASK-3798: whether the open microphone delivers any sound.
  *
  * A mic that is off, muted on the device or picked by mistake sends exact
- * zeros while everything else looks fine. Real mics always send a little
- * noise, so a quiet room never counts as silence here.
+ * zeros while everything else looks fine. But a phone's echo canceller also
+ * sends exact zeros whenever nobody talks (TASK-4142), so a mic that was heard
+ * is only reported when the device says it stopped.
  */
 import { create } from "zustand";
 
@@ -11,10 +12,8 @@ export type MicSignal = "waiting" | "sound" | "silent";
 
 /** Anything above this is a working mic; one 16-bit step is 3e-5. */
 const ZERO = 1e-5;
-/** A mic that has never been heard is reported after this long. */
-const NEVER_HEARD_MS = 4_000;
-/** One that worked may send zeros in a pause (its own noise gate), so it gets longer. */
-const WENT_QUIET_MS = 15_000;
+/** A mic never heard, or one the device muted or ended, is reported after this long without sound. */
+const SILENT_MS = 10_000;
 const SAMPLE_MS = 250;
 
 /** The mic a call or a mic test has open now; `label` is null when none is. */
@@ -28,15 +27,15 @@ export interface SignalWatch {
 
 export const newSignalWatch = (now: number): SignalWatch => ({ signal: "waiting", heard: false, zeroSince: now });
 
-export function watchSignal(watch: SignalWatch, peak: number, now: number): SignalWatch {
-  if (peak > ZERO) return { signal: "sound", heard: true, zeroSince: now };
-  const limit = watch.heard ? WENT_QUIET_MS : NEVER_HEARD_MS;
-  return now - watch.zeroSince >= limit ? { ...watch, signal: "silent" } : watch;
+/** `delivering`: the device says the mic is open and not muted. */
+export function watchSignal(watch: SignalWatch, peak: number, now: number, delivering: boolean): SignalWatch {
+  if (peak > ZERO || (watch.heard && delivering)) return { signal: "sound", heard: true, zeroSince: now };
+  return now - watch.zeroSince >= SILENT_MS ? { ...watch, signal: "silent" } : watch;
 }
 
 export interface MicMeter {
   /** Report the mic now behind the meter; its signal is judged afresh. */
-  opened(label: string): void;
+  opened(track: MediaStreamTrack | undefined): void;
   /** The mic's level now, 0–1. */
   level(): number;
   stop(): void;
@@ -55,6 +54,7 @@ export function startMicMeter(audioContext: AudioContext, node: AudioNode): MicM
   const samples = new Float32Array(2048);
   const read = () => { analyser?.getFloatTimeDomainData(samples); };
   let watch = newSignalWatch(performance.now());
+  let mic: MediaStreamTrack | undefined;
 
   const sample = () => {
     // A context that isn't running delivers nothing to judge.
@@ -62,15 +62,16 @@ export function startMicMeter(audioContext: AudioContext, node: AudioNode): MicM
     read();
     let peak = 0;
     for (const v of samples) peak = Math.max(peak, Math.abs(v));
-    watch = watchSignal(watch, peak, performance.now());
+    watch = watchSignal(watch, peak, performance.now(), mic?.readyState === "live" && !mic.muted);
     if (current === me && useOpenMic.getState().signal !== watch.signal) useOpenMic.setState({ signal: watch.signal });
   };
   const timer = analyser ? setInterval(sample, SAMPLE_MS) : undefined;
 
   return {
-    opened(label) {
+    opened(track) {
+      mic = track;
       watch = newSignalWatch(performance.now());
-      if (current === me) useOpenMic.setState({ label, signal: watch.signal });
+      if (current === me) useOpenMic.setState({ label: track?.label ?? "", signal: watch.signal });
     },
     level() {
       read();

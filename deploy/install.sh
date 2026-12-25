@@ -11,11 +11,12 @@
 #   4. runs deploy/bootstrap.sh up (generate the database password on first
 #      run, pull pinned images, migrate, start, verify),
 #   5. prints the URL; a fresh tenant opens on /setup.
-# Re-running it is safe: same manifest, secrets and settings, newer
-# installer/compose/migrations from REF. When the new release has newer image
-# pins, an interactive run offers to update (`update` applies them without
-# asking). Only pins this repository published move; custom pins are kept and
-# turned-off components stay off. A failed update restores the previous pins.
+# Re-running it is safe: same manifest, secrets and settings. When the new
+# release has newer image pins, an interactive run offers to update (`update`
+# applies them without asking). Only pins this repository published move; custom
+# pins are kept and turned-off components stay off. The release's own files
+# (installer, compose, migrations) change only together with its pins: an update
+# that is declined, refused, failed or interrupted puts the previous ones back.
 #
 # Env: BAWTHUB_DIR (default ~/bawthub), BAWTHUB_REF (default main),
 #      BAWTHUB_REPO (default https://github.com/bawthub/bawthub.git).
@@ -64,6 +65,7 @@ SETTINGS=()
 PASSKEY_HOST_CHANGED=0
 CORE_ONLY=0
 BOT_PACK=""
+ALLOW_OLDER=0
 FIRST_INSTALL=0
 # A first install that never finished: rerunning the same command resumes it.
 RESUME_FIRST=0
@@ -76,6 +78,7 @@ SHORT_MEMORY=0
 SHORT_VOICE=0
 BUNDLE="${BAWTHUB_BUNDLE:-}"
 REGISTRY_CONTAINER=""
+SWAPPING=0
 # Serves the bundle's images; pulled anonymously from Docker Hub by digest.
 BUNDLE_REGISTRY_IMAGE="docker.io/library/registry:2@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373"
 # Signed release (TASK-2589): `make-release-bundle.sh --signer OWNER/REPO`
@@ -94,8 +97,6 @@ RELEASE_TAG=""
 RELEASE_COSIGN_VERSION=v3.1.6
 RELEASE_WORKFLOW=.github/workflows/export-release-bundle.yml
 RELEASE_FILES=(install.sh release.txt source.tar published-pins)
-# Image pin keys: every *_IMAGE_REF plus EMBED_IMAGE, which predates the suffix.
-PIN_KEY_RE='([A-Z][A-Z0-9_]*_IMAGE_REF|EMBED_IMAGE)'
 # $1 = release folder, $2 = OWNER/REPO that must have signed it, $3 = empty
 # private scratch folder (cosign's log is left in $3/cosign.log). Prints one
 # plain reason and returns non-zero unless every release file is a subject of
@@ -120,7 +121,10 @@ release_verify() {
   if command -v sha256sum >/dev/null 2>&1; then hash="$(sha256sum "$work/cosign")"; else hash="$(shasum -a 256 "$work/cosign")"; fi
   [[ "${hash%% *}" == "$sum" ]] || { echo "the downloaded signature checker does not match its pinned checksum"; return 1; }
   chmod 700 "$work/cosign"
-  for file in "${RELEASE_FILES[@]}"; do
+  # The Windows launcher, when this release lists one (tagged public releases).
+  local files=("${RELEASE_FILES[@]}")
+  ! grep -qE '^[0-9a-f]{64}  \*?install\.ps1$' "$folder/SHA256SUMS" 2>/dev/null || files+=(install.ps1)
+  for file in "${files[@]}"; do
     HOME="$work" TUF_ROOT="$work/tuf" "$work/cosign" verify-blob-attestation --new-bundle-format \
       --bundle "$folder/release.sigstore.json" --type slsaprovenance1 \
       --certificate-oidc-issuer "$issuer" --certificate-identity "$identity" \
@@ -129,6 +133,75 @@ release_verify() {
   done
 }
 # <<< release-verify
+
+# >>> shared with bootstrap.sh
+# Rules both scripts follow, written once. This file also runs on its own
+# (curl | bash), so they live here and bootstrap.sh loads this block. The
+# manifest is $env_file, read as data and never evaluated.
+# Image pin keys: every *_IMAGE_REF plus EMBED_IMAGE, which predates the suffix.
+PIN_KEY_RE='([A-Z][A-Z0-9_]*_IMAGE_REF|EMBED_IMAGE)'
+# Pocket voice on top of the idle stack fails readiness below about 4 GB: a
+# 3.5 GB host was OOM-killed loading the model (TASK-3263), 4 GB and up pass.
+# A nominal 4 GB machine reports a little less (the kernel keeps some), so the
+# floor is 3840 MiB. Below it voice starts off.
+VOICE_MIN_MIB=3840
+gib() { awk -v b="$1" 'BEGIN { printf "%.1f GB", b / 1073741824 }'; }
+# The last plain KEY=value line's value, quotes stripped; empty when absent.
+manifest_value() {
+  local value
+  value="$(sed -n "s/^$1=//p" "$env_file" | tail -n 1)"
+  value="${value%$'\r'}"
+  if [[ "$value" == \"*\" || "$value" == \'*\' ]]; then
+    value="${value:1:${#value}-2}"
+  fi
+  printf '%s' "$value"
+}
+# Every image the manifest pins, turned-off (commented-out) parts included.
+manifest_images() {
+  grep -E "^(#[[:space:]]*)?${PIN_KEY_RE}=" "$env_file" 2>/dev/null \
+    | tr -d '\r' | sed -E "s/^[^=]*=//; s/^[\"'](.*)[\"']\$/\1/" \
+    | grep -E '^[^-[:space:]][^[:space:]]*$' || true
+}
+# Is KEY set in any way other than a plain KEY=value line (export, +=, a
+# reference)? Such a pin can't be read safely, so no update touches it.
+unusual_pin() {
+  grep -vE '^[[:space:]]*#' "$env_file" | grep -E "(^|[^A-Za-z0-9_])$1([^A-Za-z0-9_]|$)" | grep -qvE "^$1="
+}
+# Is KEY's part turned off? Commented out or empty means off; the microphone
+# and embeddings are optional, so for them a missing line does too. Any other
+# missing pin is one this release added.
+pin_turned_off() {
+  [[ -z "$(manifest_value "$1")" ]] || return 1
+  case "$1" in CPU_STT_IMAGE_REF|EMBED_IMAGE) return 0 ;; esac
+  grep -qE "^(#[[:space:]]*)?$1=" "$env_file"
+}
+# Sets DOCKER_ROOT and DOCKER_FREE (KB) when Docker's image storage is a known
+# local directory: a Linux engine on a local socket. Docker Desktop, remote
+# engines and other storage drivers leave both empty.
+docker_storage() {
+  local endpoint root
+  DOCKER_ROOT=""; DOCKER_FREE=""
+  [[ "$(uname -s)" == Linux ]] || return 0
+  # Locality comes from the effective endpoint, never a context's name.
+  endpoint="${DOCKER_HOST:-}"
+  [[ -n "$endpoint" ]] || endpoint="$(docker context inspect --format '{{.Endpoints.docker.Host}}' 2>/dev/null || true)"
+  case "$endpoint" in unix://*) ;; *) return 0 ;; esac
+  case "$(docker info --format '{{.OperatingSystem}}' 2>/dev/null || true)" in *"Docker Desktop"*) return 0 ;; esac
+  # The classic overlay2 driver keeps images under DockerRootDir. The
+  # containerd image store (the default on new Docker Engine 29 installs)
+  # keeps them in containerd's own root, which Docker doesn't report; its
+  # standard location is measured when present (TASK-3233).
+  case "$(docker info --format '{{.DriverStatus}}' 2>/dev/null || true)" in
+    *containerd*) root="${BAWTHUB_CONTAINERD_ROOT:-/var/lib/containerd}" ;;
+    *)
+      [[ "$(docker info --format '{{.Driver}}' 2>/dev/null || true)" == overlay2 ]] || return 0
+      root="$(docker info --format '{{.DockerRootDir}}' 2>/dev/null || true)" ;;
+  esac
+  [[ "$root" == /* && -d "$root" ]] || return 0
+  DOCKER_FREE="$(df -Pk "$root" 2>/dev/null | awk 'END {print $4}')"
+  if [[ "$DOCKER_FREE" =~ ^[0-9]+$ ]]; then DOCKER_ROOT="$root"; else DOCKER_FREE=""; fi
+}
+# <<< shared with bootstrap.sh
 
 # A signed installer run without its folder (the one-line install,
 # `curl -fsSL .../releases/latest/download/install.sh | bash`): download the
@@ -188,6 +261,14 @@ die() {
   exit 1
 }
 cleanup() {
+  # Nothing past this point keeps a half-applied release.
+  if (( SWAPPING )); then
+    if ! settle_source; then
+      printf 'install: could not put the previous release files back in %s; run the installer again to finish that.\n' "$DIR" >&2
+    elif [[ -e "$DIR/$SWAP/applying" ]]; then
+      printf 'install: the update was cut short, so some services may be stopped or on the new version. Run the installer again to start the version you had.\n' >&2
+    fi
+  fi
   [[ -z "$REGISTRY_CONTAINER" ]] || docker rm -f "$REGISTRY_CONTAINER" >/dev/null 2>&1 || true
   [[ -z "$AUTH_CONFIG" ]] || rm -rf -- "$AUTH_CONFIG"
   [[ -z "$TEMP_DIR" ]] || rm -rf -- "$TEMP_DIR"
@@ -240,6 +321,7 @@ usage() {
   printf '%s\n' '  install --core-only: first install with chat and bots only (no voice or agent tools)'
   printf '%s\n' '  install --bot-pack FILE: add the bots in a pack exported from another install'
   printf '%s\n' '  update: install, applying newer published image pins without asking'
+  printf '%s\n' '  install|update --allow-older: go back to an older release than the one installed'
   printf '%s\n' '  install --tenant-name NAME: set a unique project name on a first install'
   printf '%s\n' '  first install or configure: --voice pocket|off --microphone on|off --agent-tools on|off'
   printf '%s\n' '             --gpu on|off (Moshi on this computer'"'"'s NVIDIA GPU; a first install offers it when the GPU can run it)'
@@ -343,35 +425,6 @@ hardware_report "$os" "$disk" "$memory"
 #   agent tools (browser, crawler)  0.7 GB idle, 11 GB of images
 #   dictation (CPU)  capped at 0.75 GB; not yet verified on Apple Silicon
 #   coding previews  each house may use up to half of Docker's memory
-gib() { awk -v b="$1" 'BEGIN { printf "%.1f GB", b / 1073741824 }'; }
-
-# Sets DOCKER_ROOT and DOCKER_FREE (KB) when Docker's image storage is a known
-# local directory: a Linux engine on a local socket using overlay2. Docker
-# Desktop, remote engines and the containerd image store leave both empty.
-docker_storage() {
-  local endpoint root
-  DOCKER_ROOT=""; DOCKER_FREE=""
-  [[ "$(uname -s)" == Linux ]] || return 0
-  # Locality comes from the effective endpoint, never a context's name.
-  endpoint="${DOCKER_HOST:-}"
-  [[ -n "$endpoint" ]] || endpoint="$(docker context inspect --format '{{.Endpoints.docker.Host}}' 2>/dev/null || true)"
-  case "$endpoint" in unix://*) ;; *) return 0 ;; esac
-  case "$(docker info --format '{{.OperatingSystem}}' 2>/dev/null || true)" in *"Docker Desktop"*) return 0 ;; esac
-  # The classic overlay2 driver keeps images under DockerRootDir. The
-  # containerd image store (the default on new Docker Engine 29 installs)
-  # keeps them in containerd's own root, which Docker doesn't report; its
-  # standard location is measured when present (TASK-3233).
-  case "$(docker info --format '{{.DriverStatus}}' 2>/dev/null || true)" in
-    *containerd*) root="${BAWTHUB_CONTAINERD_ROOT:-/var/lib/containerd}" ;;
-    *)
-      [[ "$(docker info --format '{{.Driver}}' 2>/dev/null || true)" == overlay2 ]] || return 0
-      root="$(docker info --format '{{.DockerRootDir}}' 2>/dev/null || true)" ;;
-  esac
-  [[ "$root" == /* && -d "$root" ]] || return 0
-  DOCKER_FREE="$(df -Pk "$root" 2>/dev/null | awk 'END {print $4}')"
-  if [[ "$DOCKER_FREE" =~ ^[0-9]+$ ]]; then DOCKER_ROOT="$root"; else DOCKER_FREE=""; fi
-}
-
 capability() { # NAME STATUS DETAIL; notes any part that is not fully available
   case "$2" in constrained|"not recommended") SHORT_ON_DOCKER=1 ;; esac
   case "$1:$2" in "Voice replies:not recommended"|"Agent web tools:not recommended") SHORT_MEMORY=1 ;; esac
@@ -460,14 +513,13 @@ hardware_report() {
   # Voice replies: core plus 1.3 GB peak and about 3 CPUs while speaking.
   if (( memory < 3 * gb )); then
     voice="not recommended:give Docker 4 GB or more in $resources, or turn voice off in Change settings"
-  elif (( memory < 4 * gb )) || [[ -n "$cpus" && "$cpus" -lt 4 ]]; then
+  elif (( memory < VOICE_MIN_MIB * 1048576 )) || [[ -n "$cpus" && "$cpus" -lt 4 ]]; then
     voice="constrained:may speak slower than real time; 4 GB and 4 CPUs for Docker recommended in $resources"
   else
     voice="available:"
   fi
   capability "Voice replies" "${voice%%:*}" "${voice#*:}"
-  # Under 4 GB, pocket voice fails readiness (seen at 3.4 GB), so it starts off.
-  (( memory >= 4 * gb )) || SHORT_VOICE=1
+  (( memory >= VOICE_MIN_MIB * 1048576 )) || SHORT_VOICE=1
   # Dictation: the CPU recognizer is not yet verified on ARM (Apple Silicon).
   if [[ "$engine" == aarch64 || "$engine" == arm64 ]]; then
     dictation="experimental:not yet verified on ARM; turn it off in Change settings if it doesn't work"
@@ -606,59 +658,140 @@ fi
 }
 
 # ── 2. Source (installer + compose overlays only; images are prebuilt) ────
-# TASK-2917: a failed update must start the previous images with the previous
-# release's compose files and bootstrap, so keep a copy of the installed
-# release's own files before the new one replaces them. Only release files are
-# copied (the bundle's list, else the clone's tracked files); settings, data
-# and untracked files are never in it.
-PREVIOUS_SOURCE="" PREVIOUS_HEAD=""
-release_owned() { # files the release installed in $DIR owns, sorted
-  if [[ -f "$DIR/$SOURCE_MARK" ]]; then sed -E 's/^[0-9a-f]{64}  \*?//' "$DIR/$SOURCE_MARK" | sort -u
-  elif [[ -d "$DIR/.git" ]]; then git -C "$DIR" ls-files | sort -u
-  fi
+# The installed release's own files and its image pins belong together
+# (TASK-2917), so before a newer release's files replace them they are kept in
+# $DIR/$SWAP. keep_source drops that copy once the release is applied;
+# undo_source puts it back. Leaving the installer any other way undoes it
+# (cleanup), and after a power cut the next run does (recover_source). Only
+# release files are copied, never settings, data or untracked files.
+# $SWAP/applying marks an update that may have changed what is running: going
+# back then also means starting the previous release, so the copy stays until
+# that release is running.
+SWAP=.bawthub-swap
+release_files() { # files the installed release put in $DIR, sorted
+  if [[ -f "$DIR/$SOURCE_MARK" ]]; then sed -E 's/^[0-9a-f]{64}  \*?//' "$DIR/$SOURCE_MARK"
+  elif [[ -d "$DIR/.git" ]]; then git -C "$DIR" -c core.quotePath=false ls-files
+  fi | sort -u
 }
-snapshot_source() {
-  [[ -f "$env_file" && ( -f "$DIR/$SOURCE_MARK" || -d "$DIR/.git" ) ]] || return 0
-  local list="$TEMP_DIR/previous-files" path
-  release_owned | while IFS= read -r path; do
-    case "/$path/" in */../*) continue ;; esac
-    if [[ -f "$DIR/$path" || -L "$DIR/$path" ]]; then echo "$path"; fi
-  done > "$list"
-  local f; for f in "$SOURCE_MARK" "$SOURCE_RELEASE"; do [[ ! -f "$DIR/$f" ]] || echo "$f" >> "$list"; done
-  [[ -s "$list" ]] || return 0
-  tar -cf "$TEMP_DIR/previous-source.tar" -C "$DIR" -T "$list" >> "$LOG_FILE" 2>&1 || die "Could not keep a copy of the installed release before updating; nothing changed."
-  [[ ! -d "$DIR/.git" ]] || PREVIOUS_HEAD="$(git -C "$DIR" rev-parse -q --verify HEAD 2>> "$LOG_FILE")" || PREVIOUS_HEAD=""
-  PREVIOUS_SOURCE="$TEMP_DIR/previous-source.tar"
-}
-# Put the installed release's files back exactly as snapshot_source found them.
-restore_source() {
-  # Called in an `if`, where errexit is off: every step checks its own result.
-  local path added="$TEMP_DIR/added-files"
-  # Files only the new release shipped, listed before HEAD moves.
-  release_owned > "$TEMP_DIR/now-files" || return 1
-  sort -u "$TEMP_DIR/previous-files" | comm -13 - "$TEMP_DIR/now-files" > "$added" || return 1
-  if [[ -n "$PREVIOUS_HEAD" ]]; then
-    if grep -qxF "$SOURCE_MARK" "$TEMP_DIR/previous-files"; then
-      # A bundle release was applied over this clone: its files, not the
-      # clone's stale HEAD, are the release. Move only HEAD and the index
-      # back; the working files come from the snapshot below.
-      git -C "$DIR" reset -q --mixed "$PREVIOUS_HEAD" >> "$LOG_FILE" 2>&1 || return 1
-    else
-      git -C "$DIR" reset -q --hard "$PREVIOUS_HEAD" >> "$LOG_FILE" 2>&1 || return 1
-    fi
-  fi
+drop_files() { # $1 = list of release files to remove, with the folders that empties
+  local path
   while IFS= read -r path; do
     case "/$path/" in */../*) continue ;; esac
+    # The other release may ship a folder where this one had a file.
     [[ -d "$DIR/$path" && ! -L "$DIR/$path" ]] && continue
     rm -f -- "$DIR/$path" || return 1
-  done < "$added"
-  if ! grep -qxF "$SOURCE_MARK" "$TEMP_DIR/previous-files"; then rm -f -- "$DIR/$SOURCE_MARK" || return 1; fi
-  if ! grep -qxF "$SOURCE_RELEASE" "$TEMP_DIR/previous-files"; then rm -f -- "$DIR/$SOURCE_RELEASE" || return 1; fi
-  tar -xf "$PREVIOUS_SOURCE" -C "$DIR" >> "$LOG_FILE" 2>&1 || return 1
+  done < "$1"
+  sed -n 's#/[^/]*$##p' "$1" | sort -ru | while IFS= read -r path; do
+    case "/$path/" in */../*) continue ;; esac
+    (cd "$DIR" && rmdir -p -- "$path") 2>/dev/null || true
+  done
+}
+live_pins() { grep -E "^${PIN_KEY_RE}=" "$env_file" 2>/dev/null || true; }
+begin_swap() { # $1 = files the installed release owns, $2 = files the new one ships
+  local work="$DIR/$SWAP.new" path
+  mkdir -p "$DIR"
+  rm -rf -- "$work"
+  (umask 077; mkdir "$work") || die "Could not write to $DIR; nothing changed."
+  { cat "$1"; printf '%s\n' "$SOURCE_MARK" "$SOURCE_RELEASE"; } | while IFS= read -r path; do
+    case "/$path/" in */../*) continue ;; esac
+    if [[ -f "$DIR/$path" || -L "$DIR/$path" ]]; then echo "$path"; fi
+  done | sort -u > "$work/previous-files"
+  { cat "$2"; printf '%s\n' "$SOURCE_MARK" "$SOURCE_RELEASE"; } | sort -u > "$work/incoming-files"
+  if [[ -s "$work/previous-files" ]]; then
+    tar -cf "$work/previous.tar" -C "$DIR" -T "$work/previous-files" >> "$LOG_FILE" 2>&1 \
+      || { rm -rf -- "$work"; die "Could not keep a copy of the installed release before updating; nothing changed."; }
+  fi
+  [[ ! -d "$DIR/.git" ]] || git -C "$DIR" rev-parse -q --verify HEAD > "$work/head" 2>> "$LOG_FILE" || rm -f -- "$work/head"
+  live_pins > "$work/pins"
+  echo "$$" > "$work/pid"
+  sync 2>/dev/null || true
+  SWAPPING=1
+  mv "$work" "$DIR/$SWAP"
+}
+keep_source() {
+  SWAPPING=0
+  [[ -d "$DIR/$SWAP" ]] || return 0
+  sync 2>/dev/null || true
+  # Renamed first: a half-deleted copy must never be restored from.
+  rm -rf -- "$DIR/$SWAP.new" && mv "$DIR/$SWAP" "$DIR/$SWAP.new" && rm -rf -- "$DIR/$SWAP.new"
+}
+# Put the installed release's files back exactly as begin_swap found them. The
+# copy stays, so a run cut off here can do it again.
+restore_files() {
+  # Called where errexit is off: every step checks its own result.
+  local work="$DIR/$SWAP" mode=--hard
+  [[ -d "$work" ]] || return 0
+  [[ ! -s "$work/previous-files" || -f "$work/previous.tar" ]] || return 1
+  if [[ -f "$work/head" ]]; then
+    # A bundle release was applied over this clone: its files, not the clone's
+    # stale HEAD, are the release. Move only HEAD and the index back; the
+    # working files come from the copy below.
+    ! grep -qxF "$SOURCE_MARK" "$work/previous-files" || mode=--mixed
+    git -C "$DIR" reset -q "$mode" "$(cat "$work/head")" >> "$LOG_FILE" 2>&1 || return 1
+  fi
+  # Files only the new release shipped.
+  comm -13 "$work/previous-files" "$work/incoming-files" > "$work/added-files" || return 1
+  drop_files "$work/added-files" || return 1
+  if [[ -s "$work/previous-files" ]]; then
+    tar -xf "$work/previous.tar" -C "$DIR" >> "$LOG_FILE" 2>&1 || return 1
+  fi
+}
+undo_source() {
+  restore_files && keep_source || return 1
+  # Nothing was installed here before.
+  rmdir "$DIR" 2>/dev/null || true
+}
+restore_pins() { # $1 = the pin lines to go back to; every other setting stays
+  local tmp="$env_file.install-$$"
+  (umask 077; awk -v re="^${PIN_KEY_RE}=" '
+    {key = $0; sub(/=.*/, "", key)}
+    NR == FNR {want[key] = $0; order[++n] = key; next}
+    $0 ~ re {if (key in want && !(key in seen)) print want[key]; seen[key] = 1; next}
+    {print}
+    END {for (i = 1; i <= n; i++) if (!(order[i] in seen)) {print want[order[i]]; seen[order[i]] = 1}}
+  ' "$1" "$env_file" > "$tmp") && mv -f "$tmp" "$env_file"
+}
+# An update cut off before it was confirmed running goes back whole: the pins
+# first, then the files, so a run cut off in between still finds both to undo.
+# The next update then starts from the release you had, and can return to it.
+settle_source() {
+  [[ -d "$DIR/$SWAP" ]] || return 0
+  if [[ "$(live_pins)" != "$(cat "$DIR/$SWAP/pins")" ]]; then
+    # No pins were recorded: there is no release to go back to.
+    [[ -s "$DIR/$SWAP/pins" ]] || { keep_source; return; }
+    restore_pins "$DIR/$SWAP/pins" || return 1
+  fi
+  if [[ -e "$DIR/$SWAP/applying" ]]; then restore_files || return 1
+  else undo_source || return 1; fi
+  log "The files of the release you had are back in place."
+}
+# Start the release whose files are back. The copy goes only once it runs, so
+# after a failed start the next run tries again.
+start_previous() {
+  SWAPPING=0
+  BAWTHUB_GOING_BACK=1 bootstrap_call up || return 1
+  keep_source
+}
+recover_source() { # $1 = stopped: leave the previous release's services alone
+  local pid
+  [[ -d "$DIR/$SWAP" ]] || return 0
+  pid="$(cat "$DIR/$SWAP/pid" 2>/dev/null)" || pid=""
+  if [[ "$pid" =~ ^[0-9]+$ && "$pid" != "$$" ]] && ps -p "$pid" -o args= 2>/dev/null | grep -q bash; then
+    die "Another BawtHub install or update is running for $DIR (process $pid). Wait for it to finish. If that process is something else, delete $DIR/$SWAP/pid."
+  fi
+  log "An earlier update was interrupted; finishing that first."
+  # git leaves its lock behind when it is cut off.
+  rm -f -- "$DIR/.git/index.lock"
+  settle_source || die "Could not put the previous release's files back in $DIR."
+  [[ -e "$DIR/$SWAP/applying" ]] || return 0
+  if [[ "${1:-}" == stopped ]]; then keep_source; return; fi
+  # Before anything that can fail, such as a download: the interrupted update
+  # may have left some of the new release's services running.
+  log "Starting the version you had."
+  start_previous || die "The version you had did not start, so nothing newer was installed. If it keeps failing, delete the folder $DIR/$SWAP and run the installer again to go on without it."
 }
 
-prepare_source() {
-snapshot_source
+fetch_source() {
 if [[ -n "$BUNDLE" ]]; then bundle_source; return 0; fi
 if [[ ! -d "$DIR/.git" && -f "$DIR/$SOURCE_MARK" ]]; then
   # Installed from a bundle without git: repair with the installed release.
@@ -666,16 +799,23 @@ if [[ ! -d "$DIR/.git" && -f "$DIR/$SOURCE_MARK" ]]; then
   log "keeping the release installed from a bundle; to update, run install.sh from a newer bundle"
   return 0
 fi
-git_auth=()
-[[ -n "${GH_TOKEN:-}" ]] && git_auth=(-c "http.extraHeader=Authorization: Basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')")
+local git=(git) owned="$TEMP_DIR/owned-files" incoming="$TEMP_DIR/incoming-files" stale="$TEMP_DIR/stale-files" path
+if [[ -n "${GH_TOKEN:-}" ]]; then
+  # From a private file, so the token never shows in the process list.
+  (umask 077; printf '[http]\n\textraHeader = Authorization: Basic %s\n' \
+    "$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')" > "$TEMP_DIR/git-login")
+  git+=(-c "include.path=$TEMP_DIR/git-login")
+fi
 if [[ -d "$DIR/.git" ]]; then
   log "updating $DIR to $REF"
-  if ! git ${git_auth[@]+"${git_auth[@]}"} -C "$DIR" fetch -q origin "$REF" >> "$LOG_FILE" 2>&1; then
+  if ! "${git[@]}" -C "$DIR" fetch -q origin "$REF" >> "$LOG_FILE" 2>&1; then
     [[ -f "$DIR/$SOURCE_MARK" ]] || die "Could not download the update. Check your internet connection and repository address."
     source_unchanged "Files in $DIR changed since the last release was applied"
     log "could not download a newer release; keeping the release installed from a bundle"
     return 0
   fi
+  release_files > "$owned"
+  git -C "$DIR" -c core.quotePath=false ls-tree -r --name-only FETCH_HEAD | sort > "$incoming" || die "Could not read the downloaded release."
   if [[ -f "$DIR/$SOURCE_MARK" ]]; then
     # A bundle release was applied over this clone. Move the clone to the
     # downloaded release only when it contains that release and none of the
@@ -687,36 +827,42 @@ if [[ -d "$DIR/.git" ]]; then
     # lists the release before the bundle. The reset must not overwrite or
     # delete anything else, so refuse new paths that already exist and paths
     # only that stale index lists that are present again.
-    local owned="$TEMP_DIR/owned-files" incoming="$TEMP_DIR/incoming-files" stale="$TEMP_DIR/stale-files" path
-    sed -E 's/^[0-9a-f]{64}  \*?//' "$DIR/$SOURCE_MARK" | sort -u > "$owned"
-    git -C "$DIR" ls-tree -r --name-only FETCH_HEAD | sort > "$incoming" || die "Could not read the downloaded release."
     release_collisions "$owned" "$incoming"
-    git -C "$DIR" ls-files | sort -u | comm -23 - "$owned" | while IFS= read -r path; do
+    git -C "$DIR" -c core.quotePath=false ls-files | sort -u | comm -23 - "$owned" | while IFS= read -r path; do
       [[ ! -e "$DIR/$path" && ! -L "$DIR/$path" ]] || echo "$path"
     done > "$stale"
     if [[ -s "$stale" ]]; then
       head -n 5 "$stale" | sed 's/^/  /' >&2
       die "Files in $DIR (listed above) were not installed by the current release and the update would replace or delete them. Move them elsewhere, then retry."
     fi
+    begin_swap "$owned" "$incoming"
     git -C "$DIR" reset -q --hard FETCH_HEAD >> "$LOG_FILE" 2>&1 || die "Could not move $DIR to the downloaded release."
     # Bundle files the downloaded release no longer ships (the reset only
     # reconciles files the clone tracked).
-    comm -23 "$owned" "$incoming" | while IFS= read -r path; do
-      case "/$path/" in */../*) continue ;; esac
-      # The downloaded release may ship a folder where the bundle had a file.
-      [[ -d "$DIR/$path" && ! -L "$DIR/$path" ]] && continue
-      rm -f -- "$DIR/$path"
-    done
+    comm -23 "$owned" "$incoming" > "$TEMP_DIR/dropped-files"
+    drop_files "$TEMP_DIR/dropped-files"
     rm -f -- "$DIR/$SOURCE_MARK" "$DIR/$SOURCE_RELEASE"
     return 0
   fi
-  git -C "$DIR" merge -q --ff-only FETCH_HEAD >> "$LOG_FILE" 2>&1 || die "$DIR has local changes or commits; preserve them before retrying."
+  # Already there, or ahead with commits of its own.
+  ! git -C "$DIR" merge-base --is-ancestor FETCH_HEAD HEAD >> "$LOG_FILE" 2>&1 || return 0
+  # Ask git first whether it can move without losing anything here.
+  git -C "$DIR" update-index -q --refresh >> "$LOG_FILE" 2>&1 || true
+  { git -C "$DIR" merge-base --is-ancestor HEAD FETCH_HEAD && git -C "$DIR" read-tree -n -m -u HEAD FETCH_HEAD; } >> "$LOG_FILE" 2>&1 \
+    || die "$DIR has local changes or commits; preserve them before retrying."
+  begin_swap "$owned" "$incoming"
+  git -C "$DIR" merge -q --ff-only FETCH_HEAD >> "$LOG_FILE" 2>&1 || die "Could not move $DIR to the downloaded release."
 elif [[ -e "$DIR" ]]; then
   die "$DIR exists but is not a BawtHub clone; set BAWTHUB_DIR to another path"
 else
   log "cloning $REPO ($REF) into $DIR"
-  git ${git_auth[@]+"${git_auth[@]}"} clone -q --branch "$REF" "$REPO" "$DIR" >> "$LOG_FILE" 2>&1 || die "Could not download BawtHub. Check your internet connection and repository address."
+  "${git[@]}" clone -q --branch "$REF" "$REPO" "$DIR" >> "$LOG_FILE" 2>&1 || die "Could not download BawtHub. Check your internet connection and repository address."
 fi
+}
+prepare_source() {
+  fetch_source
+  # With no settings yet there is no running release to go back to.
+  [[ -f "$env_file" ]] || keep_source
 }
 
 # ── 2b. Release bundle (no GitHub or registry login) ──────────────────────
@@ -728,7 +874,7 @@ fi
 # public release has no registry/ (--no-images): its images are pulled from
 # the registry by the digests the signed source pins (bundle_pins_check).
 SOURCE_MARK=.bawthub-source       # sha256 and path of every file the snapshot wrote
-SOURCE_RELEASE=.bawthub-release   # SOURCE_COMMIT of the applied snapshot
+SOURCE_RELEASE=.bawthub-release   # SOURCE_COMMIT and SOURCE_DATE (commit time) of the applied snapshot
 
 sha256_check() { # $1 = "hash  path" list, relative to the current directory
   # No --status: BusyBox sha256sum (Alpine) lacks it. The exit code alone decides.
@@ -829,8 +975,23 @@ bundle_verify() {
   log "Using release bundle ${BUNDLE_COMMIT:0:12} from $BUNDLE"
 }
 
+# When the bundle's release was committed: git archive stamps it on every file.
+bundle_date() {
+  mkdir -p "$TEMP_DIR/dated" && tar -xf "$BUNDLE/source.tar" -C "$TEMP_DIR/dated" deploy/tenant.env.example 2>> "$LOG_FILE" || return 0
+  stat -c %Y "$TEMP_DIR/dated/deploy/tenant.env.example" 2>/dev/null || stat -f %m "$TEMP_DIR/dated/deploy/tenant.env.example" 2>/dev/null || true
+}
+# An old install line would put old files under newer images and data.
+refuse_older() { # $1 = commit time of the incoming release
+  local have=""
+  (( ! ALLOW_OLDER )) || return 0
+  if [[ -f "$DIR/$SOURCE_RELEASE" ]]; then have="$(sed -n 's/^SOURCE_DATE=//p' "$DIR/$SOURCE_RELEASE" | head -n 1)"
+  elif [[ -d "$DIR/.git" ]]; then have="$(git -C "$DIR" log -1 --format=%ct 2>> "$LOG_FILE")" || have=""
+  fi
+  [[ "$have" =~ ^[0-9]+$ && "$1" =~ ^[0-9]+$ ]] || return 0
+  (( $1 >= have )) || die "This installer is for an older BawtHub release than the one in $DIR. Nothing was changed. Use the newest release's installer, or add --allow-older to go back on purpose."
+}
 bundle_source() {
-  local entry path old_list="$TEMP_DIR/old-files" new_list="$TEMP_DIR/new-files"
+  local entry date old_list="$TEMP_DIR/old-files" new_list="$TEMP_DIR/new-files"
   tar -tf "$BUNDLE/source.tar" > "$TEMP_DIR/tar-list" 2>> "$LOG_FILE" || die "The release bundle's source snapshot cannot be read."
   while IFS= read -r entry; do
     case "/$entry/" in //*|*/../*) die "The release bundle's source snapshot has an unsafe path: $entry" ;; esac
@@ -841,27 +1002,26 @@ bundle_source() {
   done
   if [[ -f "$DIR/$SOURCE_MARK" ]]; then
     source_unchanged "Files in $DIR changed since the last release was applied"
-    sed -E 's/^[0-9a-f]{64}  \*?//' "$DIR/$SOURCE_MARK" | sort > "$old_list"
   elif [[ -d "$DIR/.git" ]]; then
     git -C "$DIR" diff --quiet HEAD -- >> "$LOG_FILE" 2>&1 || die "$DIR has local changes; preserve them before retrying."
-    git -C "$DIR" ls-files | sort > "$old_list"
   elif [[ -e "$DIR" ]]; then
     die "$DIR exists but is not a BawtHub installation; set BAWTHUB_DIR to another path"
-  else
-    mkdir -p "$DIR"; : > "$old_list"
   fi
+  date="$(bundle_date)"
+  refuse_older "$date"
+  release_files > "$old_list"
   release_collisions "$old_list" "$new_list"
   log "installing release ${BUNDLE_COMMIT:0:12} into $DIR from the bundle"
+  begin_swap "$old_list" "$new_list"
   # Files the previous release had and this one dropped. Only release files
   # are listed, so settings, data and other untracked files are never touched.
-  comm -23 "$old_list" "$new_list" | while IFS= read -r path; do
-    case "/$path/" in */../*) continue ;; esac
-    rm -f -- "$DIR/$path"
-  done
+  comm -23 "$old_list" "$new_list" > "$TEMP_DIR/dropped-files"
+  drop_files "$TEMP_DIR/dropped-files"
   tar -xf "$BUNDLE/source.tar" -C "$DIR" >> "$LOG_FILE" 2>&1 || die "Could not unpack the release into $DIR."
   (cd "$DIR" && sha256_list < "$new_list" > "$SOURCE_MARK.tmp" && mv -f "$SOURCE_MARK.tmp" "$SOURCE_MARK") || die "Could not record the installed release files."
   # The signer lets `bh update` fetch the next signed release (TASK-3538).
-  printf 'SOURCE_COMMIT=%s\n%s' "$BUNDLE_COMMIT" "${RELEASE_SIGNER:+RELEASE_SIGNER=$RELEASE_SIGNER
+  printf 'SOURCE_COMMIT=%s\n%s%s' "$BUNDLE_COMMIT" "${date:+SOURCE_DATE=$date
+}" "${RELEASE_SIGNER:+RELEASE_SIGNER=$RELEASE_SIGNER
 }" > "$DIR/$SOURCE_RELEASE"
 }
 
@@ -1067,6 +1227,8 @@ prepare_manifest() {
     (umask 077; manifest_value TENANT_NAME > "$DIR/deploy/.first-install-pending") || \
       die "Could not record the first install in $DIR/deploy."
     if (( RESUME_FIRST )); then
+      cp -p "$target" "$target.before-settings" && chmod 600 "$target.before-settings" || die "Could not keep a copy of $target; it was not changed."
+      log "the settings from the earlier try are kept in $target.before-settings"
       (umask 077; cat "$env_file" > "$target") || die "Could not update $target."
     else
       (umask 077; set -o noclobber; cat "$env_file" > "$target") || die "Could not create $target without replacing an existing manifest."
@@ -1086,19 +1248,15 @@ prepare_manifest() {
 # release; any other value is a custom pin and is kept. A commented-out or
 # empty pin is a turned-off component and stays off (an absent microphone pin
 # also means off); other absent pins are required and get added. The
-# manifest is never evaluated: a pin written any other way than a plain
-# KEY=value line (export, +=, a reference) cannot be planned safely, so no
-# update is offered until it is rewritten.
+# manifest is never evaluated: no update is offered while a pin is written any
+# other way than a plain KEY=value line (unusual_pin).
 pin_name() { local n="${1%_IMAGE_REF}"; n="${n%_IMAGE}"; n="${n//_/ }"; printf '%s' "$n" | tr '[:upper:]' '[:lower:]'; }
 published_pin() { grep -qxF "$1=$2" "$TEMP_DIR/published-pins"; }
-unusual_pin() {
-  grep -vE '^[[:space:]]*#' "$env_file" | grep -E "(^|[^A-Za-z0-9_])$1([^A-Za-z0-9_]|$)" | grep -qvE "^$1="
-}
 plan_update() {
-  local key want cur off
+  local key want cur
   local unusual=()
   UPDATE_PLAN="$TEMP_DIR/update-pins"; : > "$UPDATE_PLAN"
-  UPDATE_NAMES=(); CUSTOM_PINS=(); OFF_PINS=(); REFRESH_OFF=()
+  UPDATE_NAMES=(); CUSTOM_PINS=(); OFF_PINS=(); REFRESH_OFF=(); UPDATE_BLOCKED=0
   if [[ "$(manifest_value IMAGE_SOURCE)" == local ]]; then
     log "this installation uses locally built images; image pins are left as they are"
     return 0
@@ -1107,17 +1265,19 @@ plan_update() {
     | sed -n -E "s/^[-+ ]?#?(${PIN_KEY_RE}=[^[:space:]]+).*\$/\\1/p" > "$TEMP_DIR/published-pins"
   # A bundle install has no (or older) git history; the bundle lists them all.
   [[ -z "$BUNDLE" ]] || cat "$BUNDLE/published-pins" >> "$TEMP_DIR/published-pins"
+  # The installed release's own pins, which an older bundle (--allow-older)
+  # does not list.
+  if [[ -f "$DIR/$SWAP/previous.tar" ]]; then
+    tar -xOf "$DIR/$SWAP/previous.tar" deploy/tenant.env.example 2>> "$LOG_FILE" \
+      | grep -E "^${PIN_KEY_RE}=" >> "$TEMP_DIR/published-pins" || true
+  fi
   while IFS='=' read -r key want; do
     if unusual_pin "$key"; then unusual+=("$key"); continue; fi
     # A release whose pins are not published yet is not installable.
     [[ -n "$want" ]] || die "This release does not pin the $(pin_name "$key") image yet, so it cannot be installed. $env_file was not changed."
     cur="$(manifest_value "$key")"
     if [[ -z "$cur" ]]; then
-      off=0
-      grep -qE "^#[[:space:]]*$key=|^$key=" "$env_file" && off=1
-      # Optional parts: an absent line means off, never "add it".
-      [[ "$key" != CPU_STT_IMAGE_REF && "$key" != EMBED_IMAGE ]] || off=1
-      if (( off )); then
+      if pin_turned_off "$key"; then
         OFF_PINS+=("$(pin_name "$key")")
         cur="$(sed -n -E "s/^#[[:space:]]*$key=([^[:space:]]+).*/\1/p" "$env_file" | tail -n 1)"
         if [[ -n "$cur" && "$cur" != "$want" ]] && published_pin "$key" "$cur"; then REFRESH_OFF+=("$key"); fi
@@ -1135,7 +1295,7 @@ plan_update() {
     UPDATE_NAMES+=("$(pin_name "$key")")
   done < <(grep -E "^${PIN_KEY_RE}=" "$DIR/deploy/tenant.env.example")
   if (( ${#unusual[@]} )); then
-    : > "$UPDATE_PLAN"; UPDATE_NAMES=(); REFRESH_OFF=()
+    : > "$UPDATE_PLAN"; UPDATE_NAMES=(); REFRESH_OFF=(); UPDATE_BLOCKED=1
     log "cannot update automatically: $env_file sets ${unusual[*]} other than as a plain KEY=value line"
     log "rewrite each as KEY=value (no export), then run the installer again; your current images are kept"
     [[ "$ACTION" != update ]] || die "No update was applied. Rewrite ${unusual[*]} in $env_file as plain KEY=value lines, then run the update again."
@@ -1160,120 +1320,22 @@ choose_update() {
   return 1
 }
 
-# TASK-3233: each update pulls the new images beside the current ones, and
-# nothing removed older releases' images, so a small disk filled after a few
-# updates. These touch only BawtHub's own images (ghcr.io/bawthub/*, or a
-# release bundle's loopback copies of them); third-party images are left alone.
-
-# Logs free space for Docker images; returns 1 when it can't be measured.
-log_image_space() {
-  docker_storage
-  if [[ -z "$DOCKER_FREE" ]]; then
-    log "${1:-Free space for Docker images}: not visible from here"
-    return 1
-  fi
-  log "${1:-Free space for Docker images}: $(gib $((DOCKER_FREE * 1024))) in $DOCKER_ROOT"
-}
-
-# Removes BawtHub images of other releases. Kept: the refs given (one per line),
-# anything a container uses, and every image another installation pins.
-prune_bawthub_images() {
-  local keep_refs="$1" ref id repo tag digest name keep_ids="" keep_names="" protected rows removed=0 target
-  target="$(cd "$DIR" && pwd -P)"
-  protected="$(protected_image_ids "$target")"
-  # Other installations' pins get the same name-and-digest match below: a
-  # stopped bundle install may hold only its loopback copy of a GHCR pin.
-  keep_refs+=$'\n'"$(other_install_pins "$target")"
-  while IFS= read -r ref; do
-    [[ -n "$ref" ]] || continue
-    id="$(docker image inspect --format '{{.Id}}' "$ref" 2>/dev/null || true)"
-    [[ -z "$id" ]] || keep_ids+="$id"$'\n'
-    if [[ "$ref" =~ ^ghcr\.io/bawthub/([a-z0-9._-]+)@(sha256:[0-9a-f]{64})$ ]]; then
-      keep_names+="${BASH_REMATCH[1]}@${BASH_REMATCH[2]}"$'\n'
-    fi
-  done <<< "$keep_refs"
-  rows="$(docker image ls --digests --no-trunc --format '{{.Repository}} {{.Tag}} {{.Digest}} {{.ID}}' 2>/dev/null || true)"
-  # A kept pin may be here only as a bundle's loopback copy (same name and digest).
-  while read -r repo tag digest id; do
-    [[ "$repo" =~ ^(ghcr\.io|127\.0\.0\.1:[0-9]{1,5}|localhost:[0-9]{1,5})/bawthub/([a-z0-9._-]+)$ ]] || continue
-    ! grep -qxF "${BASH_REMATCH[2]}@$digest" <<< "$keep_names" || keep_ids+="$id"$'\n'
-  done <<< "$rows"
-  while read -r repo tag digest id; do
-    [[ "$repo" =~ ^(ghcr\.io|127\.0\.0\.1:[0-9]{1,5}|localhost:[0-9]{1,5})/bawthub/[a-z0-9._-]+$ ]] || continue
-    if grep -qxF "$id" <<< "$keep_ids$protected"; then continue; fi
-    # Remove by this repository's own reference, so an image the user also
-    # tagged under another name only loses BawtHub's name.
-    if [[ "$digest" == sha256:* ]]; then ref="$repo@$digest"
-    elif [[ -n "$tag" && "$tag" != "<none>" ]]; then ref="$repo:$tag"
-    else continue
-    fi
-    if docker image rm "$ref" >> "$LOG_FILE" 2>&1; then
-      removed=$((removed + 1)); detail "Removed old BawtHub image $ref"
-    else
-      detail "Image kept (shared or in use): $ref"
-    fi
-  done <<< "$rows"
-  (( removed == 0 )) || log "Removed $removed image(s) from older BawtHub releases"
-}
-
-# Before pulling: is there room for this update's new layers? If not, remove
-# older releases' images (the running release stays, so rollback still works)
-# and stop with a plain message when that still isn't enough.
-check_update_space() {
-  local need key from to rows missing=""
-  log_image_space || { log "Updating without a free-space check"; return 0; }
-  # Targets already here (an earlier, interrupted update) need no download;
-  # a bundle may hold one only as its loopback copy (same name and digest).
-  rows="$(docker image ls --digests --no-trunc --format '{{.Repository}} {{.Tag}} {{.Digest}} {{.ID}}' 2>/dev/null \
-    | awk '{ print $1 "@" $3 }' \
-    | sed -nE 's#^(ghcr\.io|127\.0\.0\.1:[0-9]{1,5}|localhost:[0-9]{1,5})/bawthub/##p' || true)"
-  while read -r key from to; do
-    [[ -n "$key" ]] || continue
-    if [[ -n "$(docker image inspect --format '{{.Id}}' "$to" 2>/dev/null || true)" ]]; then continue; fi
-    if [[ "$to" =~ ^ghcr\.io/bawthub/([a-z0-9._-]+@sha256:[0-9a-f]{64})$ ]] \
-      && grep -qxF "${BASH_REMATCH[1]}" <<< "$rows"; then continue; fi
-    missing+="$key $from $to"$'\n'
-  done < "$UPDATE_PLAN"
-  if [[ -z "$missing" ]]; then
-    log "This update's images are already here"
-    return 0
-  fi
-  need="$(printf '%s' "$missing" | python3 -I "$DIR/deploy/pull_progress.py" --estimate 2>> "$LOG_FILE")" || need=""
-  if [[ ! "$need" =~ ^[0-9]+$ ]]; then
-    log "Could not read this update's download size; updating without a free-space check"
-    return 0
-  fi
-  need=$((need / 1024))
-  log "This update needs about $(gib $((need * 1024))) free for Docker images"
-  (( DOCKER_FREE < need )) || return 0
-  log "Not enough room; removing images from older BawtHub releases first"
-  # Keep the running release and this update's targets.
-  prune_bawthub_images "$(manifest_images; awk '{ print $3 }' "$UPDATE_PLAN")"
-  log_image_space "Free space for Docker images now" || return 0
-  (( DOCKER_FREE < need )) || return 0
-  # The new release's files are already in place; the current pins must keep
-  # starting with their own release (TASK-2917).
-  if [[ -n "$PREVIOUS_SOURCE" ]] && ! restore_source; then
-    die "This update needs about $(gib $((need * 1024))) free for Docker images, and $DOCKER_ROOT has $(gib $((DOCKER_FREE * 1024))). Could not put the current release's files back in $DIR; run the update again once there is room."
-  fi
-  die "This update needs about $(gib $((need * 1024))) free for Docker images, and $DOCKER_ROOT has $(gib $((DOCKER_FREE * 1024))). Free up disk space there and run the update again. Nothing was changed; your current version keeps running."
-}
-
 apply_update() {
-  local rc=0
+  local rc=0 recovery="" reason
   log "Updating BawtHub: ${UPDATE_NAMES[*]}"
-  check_update_space
-  # The space check and image cleanup are done here, so bootstrap skips its own.
-  if [[ -n "$PREVIOUS_SOURCE" ]]; then
-    BAWTHUB_UPDATE_IMAGES_MANAGED=1 BAWTHUB_UPDATE_RECOVERY=caller bootstrap_call update --pins "$UPDATE_PLAN" || rc=$?
-  else
-    BAWTHUB_UPDATE_IMAGES_MANAGED=1 bootstrap_call update --pins "$UPDATE_PLAN" || rc=$?
+  # bootstrap checks for room first and removes older releases' images.
+  # With the previous release's files at hand, going back is this script's job.
+  if [[ -d "$DIR/$SWAP" ]]; then
+    recovery=caller
+    : > "$DIR/$SWAP/applying"
+    sync 2>/dev/null || true
   fi
+  BAWTHUB_UPDATE_PRUNE=1 BAWTHUB_UPDATE_RECOVERY="$recovery" bootstrap_call update --pins "$UPDATE_PLAN" || rc=$?
   if (( rc == 5 )); then
     # bootstrap restored the previous pins; start them with their own release.
     log "The update did not start; going back to the version you had."
-    if restore_source; then
-      bootstrap_call up && rc=3 || rc=4
+    if restore_files; then
+      start_previous && rc=3 || rc=4
     else
       log "Could not put the previous release's files back in $DIR."
       rc=4
@@ -1288,13 +1350,14 @@ apply_update() {
       printf '\nUpdate failed; your previous version is running. Details: %s\n' "$LOG_FILE" >&2
       exit 3 ;;
     4) die "The update failed and the previous version did not come back healthy. Your previous settings are saved in $(dirname "$env_file")/.update/." ;;
-    1) die "The update was refused before anything changed. The reason is in the details below." ;;
+    1)
+      rm -f -- "$DIR/$SWAP/applying"
+      reason="$(sed -n 's/^bootstrap: //p' "$LOG_FILE" | tail -n 1)"
+      die "The update was refused before anything changed. ${reason:-The reason is in the details below.}" ;;
     *) die "The update stopped unexpectedly. Check the details below before running it again." ;;
   esac
+  keep_source
   refresh_off_pins
-  # Keep this release and the one it replaced (the rollback target).
-  prune_bawthub_images "$(manifest_images; awk '$2 != "-" { print $2 }' "$UPDATE_PLAN")"
-  log_image_space || true
   log "BawtHub updated: ${UPDATE_NAMES[*]}"
 }
 
@@ -1316,14 +1379,26 @@ run_bootstrap() {
   bootstrap_call "$@" || die "BawtHub could not complete '$*'. Check Docker and the last error below."
 }
 
+# One start for first_up. When bootstrap says BawtHub's own core failed, no
+# choice of the user's is to blame, so start once more with the same settings
+# (once per install: a core that keeps failing goes on to the fallbacks).
+try_up() {
+  bootstrap_call up && return 0
+  [[ -f "$TEMP_DIR/core-failed" ]] && (( core_retry )) || return 1
+  core_retry=0
+  detail "Core failed to start ($(< "$TEMP_DIR/core-failed")); retrying with the same settings."
+  step_note "BawtHub did not start properly; trying again with the same settings"
+  bootstrap_call up
+}
+
 # A first install whose optional parts fail (an image that will not download,
 # voices that will not set up) still finishes with chat and bots, and says
 # what is off. A free HTTPS name taken by default is optional the same way
 # (its certificate or HTTPS images may not arrive). Each part is dropped only
 # when starting without it is what works. Anything else stops as before.
 first_up() {
-  local off=() note
-  bootstrap_call up && return 0
+  local off=() note core_retry=1
+  try_up && return 0
   (( FIRST_INSTALL )) || die "BawtHub could not complete 'up'. Check Docker and the last error below."
   cp -p "$env_file" "$TEMP_DIR/settings-before"
   note="The free HTTPS name could not start (its certificate or HTTPS images did not arrive), so HTTPS is off for now. To try again later, run: $(configure_command --managed-https)"
@@ -1331,7 +1406,7 @@ first_up() {
     detail "First start failed with the free HTTPS name on; retrying without HTTPS."
     step_note "Something did not start; trying again without the free HTTPS name"
     put_setting HTTPS_DOMAIN ""
-    bootstrap_call up && { MANAGED_NOTE="$note"; return 0; }
+    try_up && { MANAGED_NOTE="$note"; return 0; }
     cp -p "$TEMP_DIR/settings-before" "$env_file"
   fi
   if [[ "$(manifest_value GPU)" == 1 ]]; then
@@ -1342,7 +1417,7 @@ first_up() {
     put_setting GPU 0
     # Moshi was the microphone; keep one on the CPU unless --microphone off.
     [[ " ${SETTINGS[*]-} " == *" MICROPHONE=off "* ]] || set_microphone on
-    bootstrap_call up && { GPU_FALLBACK=1; return 0; }
+    try_up && { GPU_FALLBACK=1; return 0; }
   fi
   [[ "$(manifest_value VOICE)" == off ]] || off+=("voice replies")
   [[ "$(manifest_value AGENT_TOOLS)" == 0 ]] || off+=("agent tools")
@@ -1352,11 +1427,11 @@ first_up() {
     step_note "Something optional did not start; trying again with chat and bots only"
     put_setting VOICE off
     put_setting AGENT_TOOLS 0
-    bootstrap_call up && return 0
+    try_up && return 0
     if (( MANAGED_DEFAULT )); then
       detail "Retrying with chat and bots only and without the free HTTPS name."
       put_setting HTTPS_DOMAIN ""
-      bootstrap_call up && { MANAGED_NOTE="$note"; return 0; }
+      try_up && { MANAGED_NOTE="$note"; return 0; }
     fi
   fi
   # The core failed too: keep the chosen parts for the rerun.
@@ -1407,18 +1482,23 @@ mac_https_forward_rules() {
     printf 'rdr pass on %s inet proto tcp from any to (%s) port 443 -> (%s) port 8443\n' "$iface" "$iface" "$iface"
   done
 }
+remove_mac_https_forward() {
+  local sudo_cmd=(sudo)
+  [[ "$(uname -s)" == Darwin && ( -e "$MAC_PF_DAEMON" || -e "$MAC_PF_ANCHOR_FILE" ) ]] || return 0
+  # The forward is host-wide; only the installation that added it removes it.
+  [[ "$(head -n 1 "$MAC_PF_ANCHOR_FILE" 2>/dev/null)" == "# owner: $DIR" ]] || return 0
+  (( INTERACTIVE )) || sudo_cmd=(sudo -n)
+  printf '  Removing the port 443 forward (asks for your Mac password).\n' >&3
+  "${sudo_cmd[@]}" sh -c "launchctl bootout system '$MAC_PF_DAEMON' 2>/dev/null; pfctl -a '$MAC_PF_ANCHOR_NAME' -F all 2>/dev/null; rm -f '$MAC_PF_DAEMON' '$MAC_PF_ANCHOR_FILE'" || \
+    log "Could not remove the port 443 forward; remove $MAC_PF_DAEMON and $MAC_PF_ANCHOR_FILE yourself."
+}
 mac_https_forward() {
   [[ "$(uname -s)" == Darwin ]] || return 0
   local domain port rules plist sudo_cmd=(sudo)
   domain="$(manifest_value HTTPS_DOMAIN)"; port="$(manifest_value HTTPS_PORT)"
   (( INTERACTIVE )) || sudo_cmd=(sudo -n)
   if [[ -z "$domain" || "$domain" == off ]] || (( 10#${port:-443} != 443 )); then
-    [[ -e "$MAC_PF_DAEMON" || -e "$MAC_PF_ANCHOR_FILE" ]] || return 0
-    # The forward is host-wide; only the installation that added it removes it.
-    [[ "$(head -n 1 "$MAC_PF_ANCHOR_FILE" 2>/dev/null)" == "# owner: $DIR" ]] || return 0
-    printf '  Removing the port 443 forward (asks for your Mac password).\n' >&3
-    "${sudo_cmd[@]}" sh -c "launchctl bootout system '$MAC_PF_DAEMON' 2>/dev/null; pfctl -a '$MAC_PF_ANCHOR_NAME' -F all 2>/dev/null; rm -f '$MAC_PF_DAEMON' '$MAC_PF_ANCHOR_FILE'" || \
-      log "Could not remove the port 443 forward; remove $MAC_PF_DAEMON and $MAC_PF_ANCHOR_FILE yourself."
+    remove_mac_https_forward
     return 0
   fi
   rules="# owner: $DIR
@@ -1446,11 +1526,12 @@ $(mac_https_forward_rules)"
 bootstrap_call() {
   # update runs up inside bootstrap, so both need the forward first.
   case "${1:-}" in up|update) mac_https_forward ;; esac
-  rm -f "$TEMP_DIR/ready" "$TEMP_DIR/code-file" "$TEMP_DIR/access" "$TEMP_DIR/sessions"
-  if BAWTHUB_PROGRESS_INTERVAL=2 "$DIR/deploy/bootstrap.sh" "$@" </dev/null 2>&1 | { while IFS= read -r line || [[ -n "$line" ]]; do
+  rm -f "$TEMP_DIR/core-failed" "$TEMP_DIR/ready" "$TEMP_DIR/code-file" "$TEMP_DIR/access" "$TEMP_DIR/sessions"
+  if BAWTHUB_PROGRESS_INTERVAL=2 BAWTHUB_FIRST_INSTALL="$FIRST_INSTALL" "$DIR/deploy/bootstrap.sh" "$@" </dev/null 2>&1 | { while IFS= read -r line || [[ -n "$line" ]]; do
     case "$line" in
       'bootstrap: @progress'*) text="${line#bootstrap: @progress}"; progress_show "${text# }" ;;
       'bootstrap: @step '*) progress_clear; PROGRESS_LAST=-30; printf '  %s\n' "${line#bootstrap: @step }" >&2 ;;
+      'bootstrap: @core-failed '*) printf '%s\n' "${line#bootstrap: @core-failed }" > "$TEMP_DIR/core-failed" ;;
       'bootstrap: @access '*) printf '%s\n' "${line#bootstrap: @access }" > "$TEMP_DIR/access" ;;
       'bootstrap: @sessions '*) printf '%s\n' "${line#bootstrap: @sessions }" > "$TEMP_DIR/sessions" ;;
       'bootstrap: @ready '*) printf '%s\n' "${line#bootstrap: @ready }" > "$TEMP_DIR/ready" ;;
@@ -1651,10 +1732,53 @@ remove_tenant_images() {
   done
 }
 
+# What BawtHub set up on this computer outside its folder and containers: the
+# bots' SSH key, the update service and, on a Mac, the port 443 forward. The
+# next install or repair sets them up again. Done here, not by the
+# installation's own scripts, which may be older; bootstrap.sh names the same
+# files (revoke_host_access, update_runner_files). Runs while the containers
+# still exist: the key is read from the agents' container, running or not.
+remove_host_setup() {
+  local tenant="$1" bridge key="" keys="$HOME/.ssh/authorized_keys" file ssh_used=0
+  bridge="$(docker ps -aq --filter "label=com.docker.compose.project=$tenant" --filter "label=com.docker.compose.service=agent-bridge" 2>/dev/null | head -n 1)"
+  [[ -z "$bridge" ]] || key="$(docker cp "$bridge:/home/bridge/.ssh/id_ed25519.pub" - 2>/dev/null | tar -xOf - 2>/dev/null | awk 'NR == 1 { print $2 }' || true)"
+  if [[ -n "$key" && -f "$keys" ]] && grep -qF -- "$key" "$keys"; then
+    # Written through the same file, so its owner and permissions stay.
+    { grep -vF -- "$key" "$keys" || true; } > "$TEMP_DIR/authorized-keys"
+    if cat "$TEMP_DIR/authorized-keys" > "$keys"; then
+      ssh_used=1
+      detail "Removed the bots' key from $keys"
+    else
+      log "Could not remove the bots' SSH key from $keys; delete the line containing $key yourself."
+    fi
+  fi
+  if [[ "$(uname -s)" == Darwin ]]; then
+    launchctl bootout "gui/$(id -u)/com.bawthub.update-runner.$tenant" >/dev/null 2>&1 || true
+    rm -f -- "$HOME/Library/LaunchAgents/com.bawthub.update-runner.$tenant.plist"
+  else
+    file="$HOME/.config/systemd/user/bawthub-update-runner-$tenant"
+    if [[ -f "$file.path" || -f "$file.service" ]]; then
+      systemctl --user disable --now "${file##*/}.path" >/dev/null 2>&1 || true
+      rm -f -- "$file.path" "$file.service"
+      systemctl --user daemon-reload >/dev/null 2>&1 || true
+    fi
+  fi
+  remove_mac_https_forward
+  (( ssh_used )) || return 0
+  if [[ "$(uname -s)" == Darwin ]]; then
+    log "Left on: Remote Login, which the bots used to reach this Mac. If you don't use it yourself, turn it off in System Settings > General > Sharing."
+  elif [[ -f /etc/ssh/sshd_config.d/bawthub-wsl.conf ]]; then
+    log "Left on: the SSH server, which the bots used to reach this computer, and its extra port in /etc/ssh/sshd_config.d/bawthub-wsl.conf. If you don't use it yourself, delete that file and turn the server off."
+  else
+    log "Left on: the SSH server, which the bots used to reach this computer. If you don't use it yourself, turn it off."
+  fi
+}
+
 uninstall() {
   local paths key value target secret_target deploy_target refs ref state_dir left
   local TENANT_NAME="" PROJECT="" SECRETS_DIR="" MANIFEST="" DEPLOY_DIR=""
   choose_install || return 0
+  env_file="$DIR/deploy/tenant.env" recover_source stopped
   [[ ( -d "$DIR/.git" || -f "$DIR/$SOURCE_MARK" ) && -f "$DIR/deploy/bootstrap.sh" ]] || die "No BawtHub installation found at $DIR. Set BAWTHUB_DIR to its location."
   paths="$("$DIR/deploy/bootstrap.sh" paths </dev/null 2>> "$LOG_FILE")" || die "Cannot read this installation's paths. Repair the installer before uninstalling."
   while IFS='=' read -r key value; do
@@ -1671,6 +1795,7 @@ uninstall() {
     case "${REPLY:-1}" in 1) WIPE=0 ;; 2) WIPE=1 ;; 3) return 0 ;; *) die "Choose 1, 2 or 3." ;; esac
   fi
   if (( ! WIPE )); then
+    remove_host_setup "$TENANT_NAME"
     run_bootstrap down
     remove_managed_https_job "$TENANT_NAME"
     remove_native_stt remove "$TENANT_NAME"
@@ -1717,6 +1842,7 @@ uninstall() {
     fi
   fi
   remove_native_stt purge "$TENANT_NAME"
+  remove_host_setup "$TENANT_NAME"
   # Label inventory also covers houses and works after a partially finished
   # wipe, when bootstrap's normal secret/database preconditions no longer hold.
   project_resources container
@@ -1738,19 +1864,6 @@ uninstall() {
   log "Removed $TENANT_NAME completely: containers, data, folder, secrets and its images. Other installations were left alone."
 }
 
-manifest_images() {
-  local key ref
-  while IFS='=' read -r key ref; do
-    case "$key" in
-      *_IMAGE_REF|EMBED_IMAGE)
-        ref="$(manifest_value "$key")"
-        [[ -n "$ref" && "$ref" != -* && "$ref" != *[[:space:]]* ]] || continue
-        printf '%s\n' "$ref"
-        ;;
-    esac
-  done < "$env_file"
-}
-
 # Parse the whole program before running it: prompts never consume curl|bash.
 main() {
   local explicit=0 option value self item handoff
@@ -1765,6 +1878,7 @@ main() {
     case "$option" in
       --wipe) WIPE=1; continue ;;
       --core-only) CORE_ONLY=1; continue ;;
+      --allow-older) ALLOW_OLDER=1; continue ;;
       --cli-only) CLI_ONLY=1; continue ;;
       --managed-https) MANAGED_HTTPS=1; continue ;;
       --no-managed-https) NO_MANAGED_HTTPS=1; continue ;;
@@ -1865,6 +1979,7 @@ main() {
     return 0
   fi
   (( WIPE == 0 )) || [[ "$ACTION" == uninstall ]] || die "--wipe is only for uninstall."
+  (( ALLOW_OLDER == 0 )) || [[ "$ACTION" == install || "$ACTION" == update ]] || die "--allow-older is only for install or update."
   (( CORE_ONLY == 0 )) || [[ "$ACTION" == install ]] || die "--core-only is only for install."
   (( MANAGED_HTTPS == 0 )) || [[ "$ACTION" == install || "$ACTION" == configure ]] || die "--managed-https requires install or configure."
   (( ! (MANAGED_HTTPS && NO_MANAGED_HTTPS) )) || die "Choose --managed-https or --no-managed-https, not both."
@@ -1920,7 +2035,9 @@ main() {
   env_file="${TENANT_ENV:-$DIR/deploy/tenant.env}"
   case "$ACTION" in
     install|update)
-      UPDATE_PLAN=""; REFRESH_OFF=()
+      UPDATE_PLAN=""; REFRESH_OFF=(); UPDATE_BLOCKED=0
+      recover_source
+      check_identity_proxy
       [[ -z "$BUNDLE" ]] || bundle_verify
       prepare_source
       prepare_manifest
@@ -1930,6 +2047,12 @@ main() {
       if choose_update; then
         apply_update
       else
+        # An update that is not applied leaves the release you had.
+        if [[ -s "$UPDATE_PLAN" ]] || (( UPDATE_BLOCKED )); then
+          undo_source || die "Could not put the previous release's files back in $DIR."
+        else
+          keep_source
+        fi
         # Saved pins of turned-off parts change only on an explicit update.
         [[ "$ACTION" != update ]] || refresh_off_pins
         first_up
@@ -1939,20 +2062,25 @@ main() {
       import_bot_pack
       refresh_windows_side
       finish ;;
-    configure) configure ;;
+    configure) recover_source; configure ;;
     uninstall) uninstall ;;
   esac
 }
 
-manifest_value() {
-  # Manifest values are read as data, never sourced/evaluated by the installer.
-  local value
-  value="$(sed -n "s/^$1=//p" "$env_file" | tail -n 1)"
-  value="${value%$'\r'}"
-  if [[ "$value" == \"*\" || "$value" == \'*\' ]]; then
-    value="${value:1:${#value}-2}"
-  fi
-  printf '%s' "$value"
+# An install whose own proxy signs people in needs the proxy's shared secret
+# from this release on (TASK-3986). Without it everyone would be signed out, so
+# stop while the running version and its files are still untouched.
+check_identity_proxy() {
+  local secret
+  [[ -f "$env_file" && "$(manifest_value BAWTHUB_IDENTITY_HEADERS)" == trusted ]] || return 0
+  secret="$(manifest_value BAWTHUB_IDENTITY_PROXY_SECRET)"
+  (( ${#secret} < 32 )) || return 0
+  die "Your own sign-in proxy signs people in here, and this version needs a secret shared with it. Without one, everyone would be signed out.
+  1. Make a secret: openssl rand -hex 32
+  2. In your proxy, set the request header X-BawtHub-Proxy-Secret to it on every /api/ request it has signed in (WebSockets too).
+  3. Add BAWTHUB_IDENTITY_PROXY_SECRET=<the secret> to $env_file
+     If your proxy names the person in a header other than X-Forwarded-Email, also add BAWTHUB_IDENTITY_HEADER=<that header>.
+  Then run the update again. Nothing was changed; your current version keeps running."
 }
 
 put_setting() {
@@ -2674,7 +2802,7 @@ check_passkey_host() {
 }
 
 configure() {
-  local key current label value item origin previous_dns
+  local key current label value item origin previous_dns previous_access why
   [[ -f "$env_file" ]] || die "Install BawtHub first, then choose Change settings."
   previous_dns="$(manifest_value HTTPS_DNS_PROVIDER)"
   if (( INTERACTIVE )); then
@@ -2741,6 +2869,7 @@ configure() {
   check_passkey_host
   cp -p "$env_file" "$env_file.before-settings"
   chmod 600 "$env_file.before-settings"
+  previous_access="$(current_access)"
   for item in ${SETTINGS[@]+"${SETTINGS[@]}"}; do
     key="${item%%=*}"; value="${item#*=}"
     current="$(manifest_value FRONTEND_HOST)"
@@ -2759,7 +2888,18 @@ configure() {
   if [[ -n "$origin" || -n "$(manifest_value LLM_BAWT_PUBLIC_ORIGIN)" ]]; then
     log "Custom sign-in origins were kept. Check AGENT_ORIGIN and LLM_BAWT_PUBLIC_ORIGIN if changing address or port."
   fi
-  run_bootstrap up
+  if ! bootstrap_call up; then
+    why="$(tail -n 12 "$LOG_FILE")"
+    log "BawtHub did not start with the new settings; going back to the ones you had."
+    cp -p "$env_file.before-settings" "$env_file"
+    # Without a mode in its settings, bootstrap would keep the one just tried.
+    [[ -n "$(manifest_value ACCESS)" || -z "$previous_access" ]] || put_setting ACCESS "$previous_access"
+    item="Your previous settings are back and running."
+    bootstrap_call up || item="Your previous settings are back, but BawtHub did not start with those either; check Docker."
+    printf '%s\n' "$why" >> "$LOG_FILE"
+    die "BawtHub could not start with the new settings. $item"
+  fi
+  rm -f -- "$DIR/deploy/.first-install-pending"
   refresh_managed_https "$previous_dns"
   finish
 }
@@ -3006,6 +3146,7 @@ cli_only() {
   detail "BawtHub installer: CLI-only $ACTION in $DIR started $(date '+%Y-%m-%d %H:%M:%S %z')"
   TEMP_DIR="$(mktemp -d)"
   env_file="$DIR/deploy/tenant.env"
+  recover_source
   if cli_recorded; then owned="$(cli_value "$CLI_RECORD" OWNED)"; elif [[ ! -e "$DIR" && ! -L "$DIR" ]]; then owned=1; fi
   [[ -z "$BUNDLE" ]] || bundle_verify
   prepare_source
@@ -3065,7 +3206,7 @@ finish() {
   printf '  Log: %s\n  +-----------------------------------------------+\n' "$LOG_FILE"
   [[ -z "$CLI_NOTE" ]] || printf '\n  Note: %s\n' "$CLI_NOTE"
   (( ! GPU_FALLBACK )) || printf '\n  Note: Moshi could not start on the GPU, so voice runs on the CPU for now.\n  What went wrong is in the log named above; retry with the configure action and --gpu on.\n'
-  [[ -z "$OPTIONAL_OFF" ]] || printf '\n  Note: an optional part could not start, so %s are off for now.\n  Turn them on later with Change settings (run the install command again).\n  What went wrong is in the log named above.\n' "$OPTIONAL_OFF"
+  [[ -z "$OPTIONAL_OFF" ]] || printf '\n  Note: BawtHub did not start with everything on, so %s are off for now.\n  Turn them on later with Change settings (run the install command again).\n  What went wrong is in the log named above.\n' "$OPTIONAL_OFF"
   [[ -z "$MANAGED_NOTE" ]] || printf '\n  Note: %s\n  Phones and other computers need HTTPS for the microphone and passkeys.\n' "$MANAGED_NOTE"
   if (( INTERACTIVE )); then
     if [[ "$(uname -s)" == Darwin ]]; then open "$link" >/dev/null 2>&1 || true

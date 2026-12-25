@@ -1,7 +1,13 @@
 "use client";
 
-import { useRef, type ReactNode } from "react";
-import ChatUI from "./ChatUI";
+import { Fragment, memo, useCallback, useMemo, useRef, useState, type ReactNode } from "react";
+import { useNavigate } from "react-router-dom";
+import { Columns2, Rows2, X } from "lucide-react";
+import LazyChatUI from "./LazyChatUI";
+import { ChatPaneDivider } from "./ChatPaneDivider";
+import { PaneRow } from "./PaneRow";
+import { useChatSplitState } from "./chatSplit";
+import { assignPaneKeys, NO_PANE_KEYS } from "./splitPanes";
 import { useDragResize } from "./useDragResize";
 import { useSplitView } from "./useSplitView";
 import { useBots } from "@/lib/useBots";
@@ -9,12 +15,33 @@ import { useRoutePaneNavDock } from "./useRoutePaneNavDock";
 import PinnedPaneUnpinButton from "./PinnedPaneUnpinButton";
 import AutopilotToggle from "./AutopilotToggle";
 import { useAvatarChatSide, useWorkspaceChatPane } from "./workspaceChatPane";
-import { X } from "lucide-react";
+import { DEVICE_PREF_KEYS } from "@/lib/prefKeys";
+import { ChatRecoveryContext } from "@/lib/RecoverySurface";
+
+/** Layout changes (a resize, the page beside it) never re-render the chat. */
+const ChatUI = memo(LazyChatUI);
+
+const paneButton =
+  "flex h-11 w-11 items-center justify-center rounded-full border border-white/15 bg-slate-950/55 text-white/70 shadow-lg shadow-black/25 backdrop-blur-md transition-colors hover:bg-white/15 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300/80";
+
+/** A corner button's place in the pane the menus lie over: under the top menu
+ *  and its rows (jobs, notices), clear of the bot rail on the right. The menu
+ *  stays put over an iOS keyboard, so this doesn't use --app-content-top-inset. */
+const UNDER_MENU_TOP =
+  "calc(var(--app-nav-height, 56px) + var(--event-row-offset, 0px) + var(--chat-strip-offset, 0px) + 0.75rem)";
+const UNDER_MENU_RIGHT = "calc(var(--app-bot-rail-width, 0px) + 0.75rem)";
 
 /**
- * Keeps a pinned chat mounted beside URL-driven dashboard content. Chat routes
- * deliberately bypass this wrapper because ChatSplitLayout already owns their
- * pinned-chat semantics; voice/avatar remain fullscreen surfaces.
+ * Every chat pane in the app, and the page beside them (TASK-155, TASK-498,
+ * TASK-969). A chat stays mounted for as long as it is on screen, so a reply it
+ * is speaking and a half-written draft survive panes being added, closed,
+ * pinned, turned or navigated (TASK-4056).
+ *
+ * To hold that, every state below renders one tree: the chats as one keyed
+ * list, a divider, the route, with only attributes and styles changing. On chat
+ * routes the list is the split (useChatSplitState) and the route is hidden
+ * unless it has something of its own to show; on other pages the list is the
+ * pin, or the avatar page's chats, beside the route.
  */
 export default function WorkspaceSplitLayout({
   children,
@@ -28,117 +55,176 @@ export default function WorkspaceSplitLayout({
   const shownPin = split && !avatarOnly ? pinnedBot : null;
   const setPinnedBot = useSplitView((state) => state.setPinnedBot);
   const removeExtraPane = useSplitView((state) => state.removeExtraPane);
+  const setOrientation = useSplitView((state) => state.setOrientation);
   // TASK-3654: the bot rail's extra panes open on the avatar page's chat side.
   const avatarSide = useAvatarChatSide(pathname);
   const sidePanes = avatarSide.panes;
   const { bots } = useBots();
+  const chatSplit = useChatSplitState(pathname);
+  const { onChat, urlBot, lead, sizes } = chatSplit;
   const { containerRef, leftPct, isDragging, handleProps } = useDragResize(
-    "chat-split-ratio",
+    DEVICE_PREF_KEYS.chatSplitRatio,
     55,
   );
   const routePaneRef = useRef<HTMLElement>(null);
+  const lastPaneRef = useRef<HTMLDivElement>(null);
+
+  // A chat that failed to open offers the way back to its bot's main chat.
+  const navigate = useNavigate();
+  const returnToChat = useCallback(() => {
+    if (urlBot) navigate(`/chat/${encodeURIComponent(urlBot)}`, { replace: true });
+  }, [urlBot, navigate]);
+  const recovery = useMemo(() => (onChat && urlBot ? { returnToChat } : null), [onChat, urlBot, returnToChat]);
+
+  const chats = onChat ? chatSplit.panes : sidePanes.length > 0 ? sidePanes : split && pinnedBot ? [pinnedBot] : [];
+  const [paneKeys, setPaneKeys] = useState(NO_PANE_KEYS);
+  const keys = assignPaneKeys(paneKeys, chats, urlBot);
+  if (keys !== paneKeys) setPaneKeys(keys);
+
+  const workspaceSplit = !onChat && chats.length > 0;
+  const chatBeside = onChat && chats.length > 1;
+  const columns = chatSplit.orientation === "columns";
+  const rows = chatBeside && !columns;
+  // A chat route's own page takes the place of the chats, except a pin's.
+  const { page } = chatSplit;
+  const besidePage = page && !!lead && lead !== urlBot;
+  const dragging = isDragging || chatSplit.dragging != null;
+  // The avatar page's list of panes; a lone pin or conversation needs no frame.
+  const framed = sidePanes.length > 1 || (sidePanes.length === 1 && sidePanes[0] !== avatarSide.lead);
 
   useRoutePaneNavDock({
-    active: split,
-    isDragging,
+    active: split || (chatBeside && columns && (!page || besidePage)),
+    isDragging: dragging,
     owner: "workspace-split",
-    routePaneRef,
+    routePaneRef: onChat && !page ? lastPaneRef : routePaneRef,
+    // Retarget when the last pane changes (pane added/removed or reordered).
+    targetKey: `${chatSplit.orientation}:${page}:${chats.join(",")}`,
   });
 
-  // One tree for both layouts: the route pane keeps its position, so opening or
-  // closing the chat pane never remounts the page (the avatar's WebGL scene).
-  if (sidePanes.length === 0 && (!split || !pinnedBot)) {
-    return (
-      <div className="absolute inset-0 flex min-h-0 w-full overflow-hidden">
-        {null}
-        {null}
-        <section className="absolute inset-0 overflow-y-auto overflow-x-hidden app-scroll-container">
-          {children}
-        </section>
-      </div>
-    );
-  }
+  const nameOf = (slug: string) => bots.find((bot) => bot.slug === slug)?.name ?? slug;
 
   return (
+    <ChatRecoveryContext.Provider value={recovery}>
     <div
-      ref={containerRef}
-      className={`absolute inset-0 flex min-h-0 w-full overflow-hidden ${
-        isDragging ? "select-none" : ""
-      }`}
-      data-workspace-split="true"
+      ref={onChat ? chatSplit.containerRef : containerRef}
+      className={`absolute inset-0 flex min-h-0 w-full overflow-hidden ${rows ? "flex-col" : ""} ${dragging ? "select-none" : ""}`}
+      data-workspace-split={workspaceSplit || undefined}
+      data-split-orientation={chatBeside ? chatSplit.orientation : undefined}
     >
-      <section
-        data-workspace-pane="chat"
-        className="workspace-chat-pane relative h-full min-h-0 min-w-0 overflow-hidden"
-        data-lead-pane={!!shownPin || undefined}
-        style={{ width: `${leftPct}%` }}
-        aria-label={sidePanes.length > 1 ? "Chat panes" : avatarOnly ? `${pinnedBot} chat` : `Pinned ${pinnedBot} chat`}
-      >
-        {sidePanes.length > 1 || (sidePanes.length === 1 && sidePanes[0] !== avatarSide.lead) ? (
-          <div className="flex h-full min-h-0 w-full flex-row">
-            {sidePanes.map((slug, i) => (
-              <div
-                key={slug}
-                data-chat-pane={slug}
-                data-lead-pane={slug === shownPin || undefined}
-                className={`relative h-full min-h-0 min-w-0 flex-1 overflow-hidden ${i > 0 ? "border-l border-white/10" : ""}`}
-              >
-                <ChatUI botId={slug} isPrimary={i === 0} />
-                {slug !== avatarSide.lead && (
-                  <button
-                    type="button"
-                    onClick={() => removeExtraPane(slug)}
-                    data-pane-corner-control=""
-                    className="absolute left-3 top-3 z-[70] flex h-11 w-11 items-center justify-center rounded-full border border-white/15 bg-slate-950/55 text-white/70 shadow-lg shadow-black/25 backdrop-blur-md transition-colors hover:bg-white/15 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300/80"
-                    aria-label={`Close ${bots.find((bot) => bot.slug === slug)?.name ?? slug} pane`}
-                    title={`Close ${bots.find((bot) => bot.slug === slug)?.name ?? slug} pane`}
+      {chats.length > 0 ? (
+        <section
+          data-workspace-pane={workspaceSplit ? "chat" : undefined}
+          data-lead-pane={(workspaceSplit && !!shownPin) || undefined}
+          className={`${workspaceSplit ? "workspace-chat-pane" : ""} relative min-h-0 min-w-0 overflow-hidden ${rows ? "w-full" : "h-full"} ${page && !besidePage ? "hidden" : ""}`}
+          style={workspaceSplit ? { width: `${leftPct}%` } : { flex: `${besidePage ? sizes[0]! : 100} 1 0%` }}
+          aria-label={onChat ? undefined : sidePanes.length > 1 ? "Chat panes" : avatarOnly ? `${pinnedBot} chat` : `Pinned ${pinnedBot} chat`}
+        >
+          <PaneRow order={chats.map((slug) => keys.byBot[slug]).join()} className={`flex h-full min-h-0 w-full ${rows ? "flex-col" : "flex-row"}`}>
+            {chats.map((slug, i) => {
+              const isLead = onChat ? slug === lead : slug === avatarSide.lead;
+              const last = i === chats.length - 1;
+              const canSwitch = chatBeside && last && chatSplit.canSwitch;
+              const canClose = !isLead && (onChat ? chatBeside && slug !== urlBot : framed);
+              // The menus dock over the last column, or lie across the top row.
+              const underMenu = chatBeside && (columns ? last : i === 0);
+              const covered = page && !(besidePage && isLead);
+              return (
+                <Fragment key={keys.byBot[slug]}>
+                  {i > 0 && onChat && !covered && <ChatPaneDivider index={i - 1} split={chatSplit} />}
+                  <div
+                    ref={last ? lastPaneRef : undefined}
+                    data-chat-pane={chatBeside || framed ? slug : undefined}
+                    data-lead-pane={(isLead && (chatBeside || (framed && slug === shownPin))) || undefined}
+                    className={`relative min-h-0 min-w-0 overflow-hidden ${rows ? "w-full" : "h-full"} ${isLead ? "z-0" : ""} ${workspaceSplit && i > 0 ? "border-l border-white/10" : ""} ${covered ? "hidden" : ""}`}
+                    style={{ flex: `${onChat ? sizes[i]! : 1} 1 0%` }}
                   >
-                    <X className="h-4 w-4" />
-                  </button>
-                )}
-              </div>
-            ))}
-          </div>
-        ) : pinnedBot ? <ChatUI botId={pinnedBot} isPrimary /> : null}
-        {/* The avatar toolbar's conversation button closes its own pane. */}
-        {pinnedBot && !avatarOnly && <PinnedPaneUnpinButton
-          botName={bots.find((bot) => bot.slug === pinnedBot)?.name ?? pinnedBot}
-          onUnpin={() => setPinnedBot(null)}
-        />}
-        {pinnedBot && sidePanes.length <= 1 && <AutopilotToggle
-          botId={pinnedBot}
-          botName={bots.find((bot) => bot.slug === pinnedBot)?.name ?? pinnedBot}
-        />}
-      </section>
+                    <ChatUI botId={slug} isPrimary={i === 0} />
+                    {(canSwitch || canClose) && (
+                      <div
+                        // Top-left: the floating bot rail covers every pane's right
+                        // edge.
+                        data-pane-corner-control=""
+                        className="absolute left-3 top-3 z-[70] flex gap-2"
+                        style={underMenu ? { top: UNDER_MENU_TOP } : undefined}
+                      >
+                        {canSwitch && (
+                          <button
+                            type="button"
+                            onClick={() => setOrientation(columns ? "rows" : "columns")}
+                            className={paneButton}
+                            aria-label={columns ? "Stack panes in rows" : "Place panes side by side"}
+                            title={columns ? "Stack panes in rows" : "Place panes side by side"}
+                          >
+                            {columns ? <Rows2 className="h-4 w-4" /> : <Columns2 className="h-4 w-4" />}
+                          </button>
+                        )}
+                        {canClose && (
+                          <button
+                            type="button"
+                            onClick={() => removeExtraPane(slug)}
+                            className={paneButton}
+                            aria-label={`Close ${nameOf(slug)} pane`}
+                            title={`Close ${nameOf(slug)} pane`}
+                          >
+                            <X className="h-4 w-4" />
+                          </button>
+                        )}
+                      </div>
+                    )}
+                    {onChat && isLead && (
+                      <PinnedPaneUnpinButton
+                        botName={nameOf(slug)}
+                        onUnpin={() => setPinnedBot(null)}
+                        style={underMenu ? { top: UNDER_MENU_TOP, right: UNDER_MENU_RIGHT } : undefined}
+                      />
+                    )}
+                  </div>
+                </Fragment>
+              );
+            })}
+          </PaneRow>
+          {/* The avatar toolbar's conversation button closes its own pane. */}
+          {workspaceSplit && !avatarOnly && pinnedBot && <PinnedPaneUnpinButton botName={nameOf(pinnedBot)} onUnpin={() => setPinnedBot(null)} />}
+          {workspaceSplit && pinnedBot && sidePanes.length <= 1 && <AutopilotToggle botId={pinnedBot} botName={nameOf(pinnedBot)} />}
+        </section>
+      ) : null}
 
-      <div
-        {...handleProps}
-        role="separator"
-        aria-orientation="vertical"
-        aria-label="Resize pinned chat and app panes"
-        aria-valuemin={30}
-        aria-valuemax={70}
-        aria-valuenow={Math.round(leftPct)}
-        className={`group relative z-30 flex w-1.5 shrink-0 cursor-col-resize items-stretch focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300/80 ${
-          isDragging ? "bg-cyan-500/40" : "bg-white/5 hover:bg-cyan-500/25"
-        }`}
-        style={{ touchAction: "none" }}
-      >
-        <span
-          className="pointer-events-none absolute inset-y-0 left-1/2 w-8 -translate-x-1/2 [@media(pointer:coarse)]:pointer-events-auto"
-          aria-hidden="true"
-        />
-        <span className="pointer-events-none absolute inset-y-0 left-1/2 w-px -translate-x-1/2 bg-white/15 group-hover:bg-cyan-300/40" />
-      </div>
+      {besidePage ? <ChatPaneDivider index={0} split={chatSplit} /> : workspaceSplit ? (
+        <div
+          {...handleProps}
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="Resize pinned chat and app panes"
+          aria-valuemin={30}
+          aria-valuemax={70}
+          aria-valuenow={Math.round(leftPct)}
+          className={`group relative z-30 flex w-1.5 shrink-0 cursor-col-resize items-stretch focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300/80 ${
+            isDragging ? "bg-cyan-500/40" : "bg-white/5 hover:bg-cyan-500/25"
+          }`}
+          style={{ touchAction: "none" }}
+        >
+          <span
+            className="pointer-events-none absolute inset-y-0 left-1/2 w-8 -translate-x-1/2 [@media(pointer:coarse)]:pointer-events-auto"
+            aria-hidden="true"
+          />
+          <span className="pointer-events-none absolute inset-y-0 left-1/2 w-px -translate-x-1/2 bg-white/15 group-hover:bg-cyan-300/40" />
+        </div>
+      ) : null}
 
+      {/* The route keeps its position too, so opening or closing the chat pane
+          never remounts the page (the avatar's WebGL scene). */}
       <section
         ref={routePaneRef}
-        data-workspace-pane="route"
-        className="workspace-route-pane app-scroll-container relative h-full min-h-0 min-w-0 flex-1 overflow-y-auto overflow-x-hidden"
-        aria-label="Current app page"
+        data-workspace-pane={workspaceSplit ? "route" : undefined}
+        className={`${workspaceSplit ? "workspace-route-pane" : ""} app-scroll-container overflow-y-auto overflow-x-hidden ${
+          onChat && !page ? "hidden" : workspaceSplit || besidePage ? `relative min-h-0 min-w-0 flex-1 ${rows ? "w-full" : "h-full"}` : "absolute inset-0"
+        }`}
+        style={besidePage ? { flex: `${100 - sizes[0]!} 1 0%` } : undefined}
+        aria-label={workspaceSplit ? "Current app page" : undefined}
       >
         {children}
       </section>
     </div>
+    </ChatRecoveryContext.Provider>
   );
 }

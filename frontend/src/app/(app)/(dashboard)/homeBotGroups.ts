@@ -1,4 +1,5 @@
 /** Respect the shared hidden-bot preference without trusting persisted data's shape. */
+import { ACCOUNT_PREF_KEYS } from "@/lib/prefKeys";
 export function visibleHomeBots<T extends { slug: string }>(bots: T[], hidden: unknown): T[] {
   const hiddenSlugs = new Set(Array.isArray(hidden) ? hidden : []);
   return bots.filter((bot) => !hiddenSlugs.has(bot.slug));
@@ -29,7 +30,7 @@ export function sortBotsByRecentActivity<T extends { slug: string }>(
  * front of Home's activity order. Not the bot bar's saved order, and not the
  * split-view chat-pane pin.
  */
-export const HOME_PINNED_BOTS_KEY = "bawthub-home-pinned-bots";
+export const HOME_PINNED_BOTS_KEY = ACCOUNT_PREF_KEYS.homePinnedBots;
 
 /** Saved pins as unique non-empty slugs; anything malformed reads as none. */
 export function readHomePins(raw: unknown): string[] {

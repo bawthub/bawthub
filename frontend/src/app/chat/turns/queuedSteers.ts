@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { capEntries } from "@/lib/capEntries";
 
 type State = "sending" | "submitted" | "queued" | "cancelling" | "cancelled" | "interrupting" | "started" | "completed" | "failed" | "uncertain";
 export interface QueuedSteer {
@@ -21,6 +22,11 @@ export interface QueuedSteer {
 /** States still waiting on their target turn's run; "sending" is owned by its HTTP request. */
 const AWAITING_RUN: ReadonlySet<State> = new Set(["submitted", "queued", "interrupting", "cancelling"]);
 export const TURN_ENDED_UNSETTLED = "the turn ended before it was confirmed delivered";
+
+const MAX_STEERS = 200;
+/** Oldest finished rows go first; one still on its way stays until it settles. */
+const capSettled = (messages: Record<string, QueuedSteer>) => capEntries(messages, MAX_STEERS,
+  (entry) => entry.state === "sending" || entry.state === "started" || AWAITING_RUN.has(entry.state));
 
 /** The app stream's `steer_lifecycle` event. */
 export interface SteerLifecycleEvent {
@@ -63,7 +69,7 @@ interface QueuedSteersState {
 export const useQueuedSteers = create<QueuedSteersState>((set) => ({
   messages: {},
   left: {},
-  begin: (id, entry) => set((store) => ({ messages: { ...store.messages, [id]: { ...entry, state: "sending", canEscalate: false, canCancel: false } } })),
+  begin: (id, entry) => set((store) => ({ messages: capSettled({ ...store.messages, [id]: { ...entry, state: "sending", canEscalate: false, canCancel: false } }) })),
   accepted: (id, canEscalate, canCancel = false, separateTurn = false) => set((store) => {
     const prior = store.messages[id];
     if (!prior) return store;
@@ -83,10 +89,10 @@ export const useQueuedSteers = create<QueuedSteersState>((set) => ({
     // another window) waits here with the same row and controls as a typed one.
     if (!prior && state === "queued" && user_authored && turn_id) {
       if (store.left[id] === turn_id) return store;
-      return { messages: { ...store.messages, [id]: {
+      return { messages: capSettled({ ...store.messages, [id]: {
         botId: bot_id, userId: user_id, turnId: turn_id, state: "queued",
         canEscalate: can_escalate === true, canCancel: can_cancel === true,
-      } } };
+      } }) };
     }
     if (!prior || prior.botId !== bot_id || prior.userId !== user_id) return store;
     // A durable delivery's own status says what happens next (cancelled, sent as
@@ -96,7 +102,7 @@ export const useQueuedSteers = create<QueuedSteersState>((set) => ({
     if ((origin === "bot" && NOT_READ.has(state)) || (state === "cancelled" && proof === "stop_sweep")) {
       const messages = { ...store.messages };
       delete messages[id];
-      return { messages, left: { ...store.left, [id]: prior.turnId } };
+      return { messages, left: capEntries({ ...store.left, [id]: prior.turnId }, MAX_STEERS) };
     }
     const next: State | null = state === "queued" ? "queued"
       : state === "started" ? "started"

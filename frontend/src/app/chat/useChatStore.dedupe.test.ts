@@ -190,3 +190,22 @@ test("identical author refresh keeps the transcript array referentially equal", 
   store.refreshAuthorPresentation("bot", "tab-return-bot", { ...author! });
   assert.equal(useChatStore.getState().getBotState(botId).messages, before);
 });
+
+test("a reply cut off by a lost connection takes the saved text and keeps local reasoning", () => {
+  const local: Message = { id: "cut", role: "assistant", content: "The first ha", reasoning: "thinking", timestamp: iso(NOW_S) };
+  const server: Message = { id: "cut", role: "assistant", content: "The first half and the rest.", timestamp: iso(NOW_S) };
+  const [merged] = deduplicateMessages([local, server]);
+  assert.equal(merged.content, "The first half and the rest.");
+  assert.equal(merged.reasoning, "thinking");
+});
+
+test("a reply that differs only in added line breaks keeps its local text", () => {
+  const local: Message = { id: "breaks", role: "assistant", content: "One.\n\nTwo.", timestamp: iso(NOW_S) };
+  const server: Message = { id: "breaks", role: "assistant", content: "One.Two.", timestamp: iso(NOW_S) };
+  assert.equal(deduplicateMessages([local, server])[0], local);
+});
+
+test("an empty saved copy never blanks a reply", () => {
+  const local: Message = { id: "blank", role: "assistant", content: "Kept", timestamp: iso(NOW_S) };
+  assert.equal(deduplicateMessages([local, { ...local, content: "" }])[0].content, "Kept");
+});

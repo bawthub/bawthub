@@ -14,7 +14,6 @@ export type EditorState = {
   changeNote: string;
 };
 
-export const UPDATED_BY_STORAGE_KEY = "bawthub-prompts-updated-by";
 export const DEFAULT_UPDATED_BY = "ui:bawthub";
 export const FORMAT_HINTS = ["plain_text", "json_instruction"] as const;
 export const panelClass = "min-w-0 overflow-hidden";

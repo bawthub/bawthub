@@ -4,14 +4,6 @@ import type { NavSubmenu } from "./NavSectionMenu";
 
 type SubmenuBot = { slug: string; name?: string | null };
 
-/** The bot slug of a `/chat/<slug>` path, or null elsewhere. */
-export function chatSlugFromPath(pathname: string): string | null {
-  if (!pathname.startsWith("/chat/")) return null;
-  const segment = pathname.slice("/chat/".length).split("/")[0] ?? "";
-  if (!segment) return null;
-  try { return decodeURIComponent(segment); } catch { return segment; }
-}
-
 /**
  * Chat › Conversation › a bot (TASK-2397): only the chat page gets a submenu,
  * listing the given bots in the order passed (the rail's order).

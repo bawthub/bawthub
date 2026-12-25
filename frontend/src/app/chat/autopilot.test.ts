@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { ackUiNavigate, committedForm, decideAutopilot, isFresh, isUiNavigateEvent, routeOf, runAutopilot, showsChat, showsTaskPopup, taskOf, type AutopilotView } from "./autopilot";
-import { chatRouteBot } from "./workspaceRoutes";
+import { chatRouteBot } from "@/lib/botRoute";
 
 const view = (over: Partial<AutopilotView> = {}): AutopilotView => ({
   pathname: "/tasks",

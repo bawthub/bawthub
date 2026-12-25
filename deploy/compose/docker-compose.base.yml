@@ -20,16 +20,24 @@
 # qualified name. Overlays that add a service set it too, and
 # tests/test_tenant_dns_isolation.py checks every service in every mode.
 
+# Container logs are capped at 3 files of 10 MB each (TASK-3985). Every file
+# that defines a service carries this block; tests/test_tenant_dns_isolation.py
+# checks each service has it.
+x-logging: &logging
+  driver: json-file
+  options: {max-size: "10m", max-file: "3"}
+
 services:
   redis:
-    image: redis:7-alpine
+    image: redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+    logging: *logging
     container_name: ${TENANT_NAME:-bawthub}-redis
     dns_search: ["."]
     # TASK-3002: transport only, never persisted (private session content
     # crosses these streams; PG owns delivery state).
     command: ["redis-server", "--maxmemory", "128mb", "--maxmemory-policy", "allkeys-lru", "--save", "", "--appendonly", "no"]
-    volumes:
-      - redis-data:/data
+    tmpfs:
+      - /data
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 10s
@@ -39,6 +47,7 @@ services:
 
   app:
     image: ${APP_IMAGE_REF:?set published ghcr.io/bawthub/app@sha256 digest}
+    logging: *logging
     container_name: ${TENANT_NAME:-bawthub}-app
     dns_search: ["."]
     # Reaches model servers on this computer (e.g. Ollama); Linux has no
@@ -75,6 +84,10 @@ services:
       # Inline env beats env_file, so this empties it. Only bootstrap's
       # `import-vault` uses the key, as a read-only file mount on a one-shot.
       - BAWTHUB_MASTER_KEY=
+      # Same for an external database's password and URL: the app gets its
+      # connection below, with the password as a file.
+      - EXTERNAL_POSTGRES_PASSWORD=
+      - EXTERNAL_FRONTEND_DATABASE_URL=
       # Provider-credential encryption key (Fernet) for the encrypted
       # CredentialStore that holds OAuth bundles and API keys. bootstrap's
       # provision_app_secret_key resolves the ACTIVE key (adopting an existing
@@ -180,6 +193,7 @@ services:
 
   frontend:
     image: ${TENANT_FRONTEND_IMAGE_REF:?set published ghcr.io/bawthub/frontend@sha256 digest (legacy tenant-frontend pins also work)}
+    logging: *logging
     container_name: ${TENANT_NAME:-bawthub}-frontend
     dns_search: ["."]
     environment:
@@ -203,7 +217,13 @@ services:
       # (sessionless, trusted network only) behavior.
       - BAWTHUB_AUTH_SESSIONS=${BAWTHUB_AUTH_SESSIONS:-off}
       - BAWTHUB_AUTH_URL=${BAWTHUB_AUTH_URL:-}
+      # Without sign-in the frontend answers only to the addresses it knows:
+      # these, AGENT_ORIGIN, IP addresses and local-only names.
+      - LLM_BAWT_PUBLIC_ORIGIN=${LLM_BAWT_PUBLIC_ORIGIN:-}
+      - BAWTHUB_ALLOWED_ORIGINS=${BAWTHUB_ALLOWED_ORIGINS:-}
       - BAWTHUB_IDENTITY_HEADERS=${BAWTHUB_IDENTITY_HEADERS:-}
+      - BAWTHUB_IDENTITY_HEADER=${BAWTHUB_IDENTITY_HEADER:-}
+      - BAWTHUB_IDENTITY_PROXY_SECRET=${BAWTHUB_IDENTITY_PROXY_SECRET:-}
       # One passkey across this install's sibling sites (TASK-2544): a shared
       # parent domain as the relying party id. Empty = the sign-in host only.
       - BAWTHUB_AUTH_PASSKEY_DOMAIN=${BAWTHUB_AUTH_PASSKEY_DOMAIN:-}
@@ -224,16 +244,29 @@ services:
       # The token the app exported (read on every call). Only the token is
       # shared, never the master key.
       - BAWTHUB_SERVICE_TOKEN_FILE=/run/bawthub-service-token/token
+      # Opens a house's preview gate, nothing else (TASK-4024).
+      - BAWTHUB_PREVIEW_TOKEN_FILE=/run/secrets/PREVIEW_TOKEN
       # This caller's llm-bawt API key (TASK-2380), read on every call.
       - LLM_BAWT_API_KEY_FILE=/run/llm-bawt-api-key/api-key
+      # Shared with a self-built live avatar service (docker-compose.avatar.yml);
+      # its address is saved in Settings.
+      - AVATAR_SERVICE_TOKEN=${AVATAR_SERVICE_TOKEN:-}
       # TASK-3094: avatar models/photos are user content kept outside the image.
       - AVATAR_ASSETS_DIR=/app/avatar-assets
     volumes:
       - avatar-assets:/app/avatar-assets
+      # Task images and motion recordings with STORAGE_BACKEND=fs (default).
+      - frontend-storage:/app/storage
       # TASK-2842: raw secret files; the env holds only NAME_FILE.
       - type: bind
         source: ${TENANT_SECRET_FILES_DIR:?set by the installer}/DATABASE_URL
         target: /run/secrets/DATABASE_URL
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${TENANT_SECRET_FILES_DIR:?set by the installer}/PREVIEW_TOKEN
+        target: /run/secrets/PREVIEW_TOKEN
         read_only: true
         bind:
           create_host_path: false
@@ -261,6 +294,7 @@ services:
   # app's skill-sources volume (image bundle as fallback); no host paths.
   agent-bridge:
     image: ${AGENT_BRIDGE_IMAGE_REF:?set published ghcr.io/bawthub/agent-bridge@sha256 digest}
+    logging: *logging
     container_name: ${TENANT_NAME:-bawthub}-agent-bridge
     dns_search: ["."]
     # The bots' own host, over SSH (TASK-2895). Docker Desktop provides this
@@ -333,9 +367,10 @@ services:
 
 
 volumes:
-  redis-data:
   # TASK-3094: avatar models, photos and names (frontend writes and serves).
   avatar-assets:
+  # TASK-3970: uploaded files (frontend writes and serves).
+  frontend-storage:
   # TASK-2534: installed skill sources; the app writes, bridges and houses read.
   skill-sources:
   app-config:

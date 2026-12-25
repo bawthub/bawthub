@@ -10,7 +10,7 @@ function isBridge(env = process.env) {
 }
 
 const VALUE_OPTIONS = new Set([
-  "--node-arg", "--file-wall-ms", "--import", "--require", "-r", "--loader", "--experimental-loader",
+  "--node-arg", "--file-linger-ms", "--import", "--require", "-r", "--loader", "--experimental-loader",
   "--test-name-pattern", "--test-skip-pattern", "--test-reporter", "--test-reporter-destination",
   "--test-concurrency", "--test-timeout", "--test-shard", "--test-isolation",
   "--conditions", "-C", "--inspect-port", "--env-file", "--env-file-if-exists",
@@ -159,16 +159,14 @@ function shellQuote(value) {
 
 /** Throw before main; the image preload or repo entrypoint owns error presentation. */
 function check({ argv = process.argv, execArgv = process.execArgv, cwd = process.cwd(), env = process.env } = {}) {
-  // BAWT_HEAVY_QUEUE is not a bridge bypass, even when both markers are set.
   if (!isBridge(env)) return null;
   const operation = classify({ argv, execArgv, cwd });
   if (!operation) return null;
   const command = [argv[0] || "node", ...execArgv, ...argv.slice(1)].map(shellQuote).join(" ");
   const error = new Error(
     `TASK-2074: refusing ${operation} inside the agent bridge before workers start.\n` +
-    `Run it in the capped heavy queue instead:\n` +
-    `  heavy-queue submit --cwd "$PWD" --image <test-image> ` +
-    `--notify-url <service-url> --notify-bot <requester> -- ${command}\n` +
+    `Refused command: ${command}\n` +
+    `Run it as the bawthub.test-run operation instead (ops_run).\n` +
     `Use an explicit focused test/source file for local bridge checks.`
   );
   error.code = "BAWT_HEAVY_CHECK_REFUSED";

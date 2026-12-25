@@ -3,8 +3,9 @@
  *
  * One POST per committed TaskUpdateHandler.run to llm-bawt's
  * /v1/events/task-changed, which publishes {_type:"task_changed", task_ids}
- * on the unified event stream every window already reads. The body carries
- * task ids only, no content; clients refetch what they show.
+ * on the unified event stream every window already reads. TASK-3987: it also
+ * carries the changed tasks' board rows, so open boards update those rows in
+ * place instead of reloading every task.
  *
  * Best effort by design: the write has already committed, so a slow, missing
  * or failing endpoint is logged and dropped, never retried and never surfaced
@@ -14,6 +15,7 @@
 
 import { resolveLlmUrl } from "../llmUrl";
 import { WORKSPACE_SERVER } from "../workspaceServer";
+import type { TaskChange } from "./taskChange";
 
 /** The endpoints' cap per call; a larger set is sent as null ("refetch all task views"). */
 export const TASK_CHANGED_MAX_IDS = 100;
@@ -24,11 +26,12 @@ const PUBLISH_TIMEOUT_MS = 2000;
 /** The request body for a set of changed task ids; null when nothing changed. */
 export function taskChangedBody(
   ids: ReadonlySet<string>,
-  blocked?: { count: number; at: number } | null,
-): { _type: "task_changed"; task_ids: string[] | null; blocked_count?: number; blocked_count_at?: number } | null {
+  change?: TaskChange | null,
+): { _type: "task_changed"; task_ids: string[] | null; blocked_count?: number; blocked_count_at?: number; rows?: TaskChange["rows"] } | null {
   if (ids.size === 0) return null;
   const body = { _type: "task_changed" as const, task_ids: ids.size > TASK_CHANGED_MAX_IDS ? null : [...ids] };
-  return blocked ? { ...body, blocked_count: blocked.count, blocked_count_at: blocked.at } : body;
+  if (!change) return body;
+  return { ...body, blocked_count: change.count, blocked_count_at: change.at, ...(change.rows && { rows: change.rows }) };
 }
 
 /** The request body for a set of changed project ids (TASK-1402); null when nothing changed. */
@@ -37,13 +40,14 @@ export function projectChangedBody(ids: ReadonlySet<string>): { _type: "project_
   return { _type: "project_changed", project_ids: ids.size > TASK_CHANGED_MAX_IDS ? null : [...ids] };
 }
 
-/** Publish `ids`; resolves once it has been sent or given up on, and never rejects. */
 /**
- * TASK-3180: `blocked` is the BLOCKED total read after the commit, with its
- * read stamp, so the Tasks nav badge updates in place instead of re-counting.
+ * Publish `ids`; resolves once it has been sent or given up on, and never
+ * rejects. `change` is what readTaskChange read after the commit: the BLOCKED
+ * total (TASK-3180) and the changed rows, under one stamp, so the Tasks badge
+ * and open boards update in place.
  */
-export async function publishTaskChanged(ids: ReadonlySet<string>, blocked?: { count: number; at: number } | null): Promise<void> {
-  await publishEvent("task-changed", taskChangedBody(ids, blocked));
+export async function publishTaskChanged(ids: ReadonlySet<string>, change?: TaskChange | null): Promise<void> {
+  await publishEvent("task-changed", taskChangedBody(ids, change));
 }
 
 /**

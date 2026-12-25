@@ -33,7 +33,7 @@ const row = (over: Record<string, unknown>) => ({
 });
 const ITEMS = [
   row({ id: "fb-1", text: "Board column too narrow", page: "/tasks/TASK-12" }),
-  row({ id: "fb-2", text: "Fixed thing", page: "/tasks", status: "fixed", fixNote: "Widened it", fixedBy: "examplebot" }),
+  row({ id: "fb-2", text: "Fixed thing", page: "/tasks", status: "done", fixNote: "Widened it", fixedBy: "examplebot" }),
   row({ id: "fb-3", text: "Chat item", page: "/chat" }),
   row({ id: "fb-4", text: "Old one", page: "/tasks", status: "done" }),
 ];
@@ -69,7 +69,6 @@ async function mount(t: TestContext) {
     requests.push({ url, method, body });
     if (url === "/api/feedback" && method === "GET") return Response.json({ items: ITEMS });
     if (url === "/api/feedback" && method === "POST") return Response.json({ item: row({ id: "fb-new", text: body?.text, page: body?.page, createdAt: "2026-12-21T10:00:00.000Z" }) }, { status: 201 });
-    if (url === "/api/feedback/fb-2" && method === "PATCH") return Response.json({ item: { ...ITEMS[1], status: body?.status } });
     throw new Error(`Unmocked request: ${method} ${url}`);
   });
   const host = document.createElement("div"); document.body.append(host);
@@ -98,17 +97,15 @@ test("Save posts one line with the page, no task", async (t) => {
   assert.equal(store.useFeedbackStore.getState().items?.[0].id, "fb-new", "the new item is in the list");
 });
 
-test("See list counts open items on this page and shows Look again", async (t) => {
+test("See list counts open items; a fixed one shows its note only under Show done", async (t) => {
   await mount(t);
-  // fb-1 on this page; fb-2 is on /tasks, a parent, so not "here".
   await act(async () => button("See list (1 here)").click());
-  assert.ok(button("👀 Look again · 1"));
   assert.ok(button("This page · 1"));
-  assert.ok(button("All · 3"), "done items hidden");
-  await act(async () => button("👀 Look again · 1").click());
+  await act(async () => button("All · 2").click());
+  assert.ok(!document.body.textContent?.includes("Fixed thing"), "a fixed item is closed");
+  await act(async () => button("Show done").click());
+  assert.ok(button("All · 4"));
   assert.ok(document.body.textContent?.includes("examplebot: Widened it"));
-  await act(async () => button("✓ Looks good").click()); await flush();
-  assert.equal(store.useFeedbackStore.getState().items?.find((i) => i.id === "fb-2")?.status, "done");
 });
 
 test("page labels", () => {

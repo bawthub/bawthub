@@ -8,6 +8,8 @@
 import type { ImageLabels } from "@/lib/taskImageLabels";
 import type { SpecArtifact } from "@/lib/taskSpecArtifacts";
 import type { Prisma } from "@prisma/client";
+import type { Actor } from "../agentActivity";
+import { BROWSER_CHECK_ENTITY_ID } from "../auth/browserCheck";
 import { taskFullArgs, type TaskFull } from "../taskShapes";
 import { resolveStatusEntry } from "../taskStatusValidation";
 import { createTaskRow, updateTaskRow } from "./rows";
@@ -17,6 +19,18 @@ import { writeStatus } from "./status";
 
 /** A write the request was valid for but the task's current state refuses (HTTP 409). */
 export class TaskWriteConflictError extends Error {}
+
+/** A task in BUG is a person's to resolve; no one else may move or delete it (HTTP 403). */
+export class BugLockedError extends Error {}
+
+/** Called with the status read under the row lock. A bot's browser-check session is not a person. */
+export function assertBugLock(actor: Actor, from: string, to: string | undefined): void {
+  if (from !== "BUG" || to === undefined || to === "BUG") return;
+  if (actor.actorType === "user" && actor.actorId !== BROWSER_CHECK_ENTITY_ID) return;
+  throw new BugLockedError(
+    `This task is in BUG status and is locked for human review. Agents cannot ${to === "DELETED" ? "delete it" : "change its status"}.`,
+  );
+}
 
 /** Advisory-lock key for TASK-N allocation. */
 const SHORT_ID_LOCK = [907, 2] as const;
@@ -113,6 +127,7 @@ export async function softDeleteTask(s: WriteScope, taskId: string): Promise<boo
   const [task] = await s.tx.$queryRaw<Array<{ shortId: string; title: string; projectId: string | null; status: string }>>`
     SELECT "shortId", "title", "projectId", "status"::text AS "status" FROM "AgentTask" WHERE "id" = ${taskId} FOR UPDATE`;
   if (!task) return false;
+  assertBugLock(s.actor, task.status, "DELETED");
   if (task.status !== "DELETED") {
     await writeStatus(s, { taskId, data: { status: "DELETED" } });
     s.content({ taskId, projectId: task.projectId, op: "delete" });
@@ -160,11 +175,6 @@ export async function regenerateTask(s: WriteScope, taskId: string, title: strin
   await s.record({ type: "task.regenerated", taskId, projectId, meta: { newTitle: updated.title, stepCount: updated.steps.length } });
   s.content({ taskId, projectId, op: "regenerate" });
   return updated;
-}
-
-/** Give the listed tasks positions 0..n in the order given (a project's order). */
-export async function reorderTasks(s: WriteScope, orderedIds: readonly string[]): Promise<void> {
-  for (const [index, taskId] of orderedIds.entries()) await updateTaskRow(s, taskId, { position: index });
 }
 
 /** Add (connect) or remove a dependency edge; returns the full task. Both ends' views change. */

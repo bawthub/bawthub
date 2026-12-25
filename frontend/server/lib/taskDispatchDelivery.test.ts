@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { acceptedDispatchDelivery, completedChatResponseText, isAmbiguousCompletionStatus, submitTaskDispatchDelivery, taskDispatchDeliveryBody, terminalTaskDispatchDelivery, type TaskDispatchDeliveryReceipt } from "./taskDispatchDelivery";
+import { acceptedDispatchDelivery, completedChatResponseText, isAmbiguousCompletionStatus, submitTaskDispatchDelivery, taskDispatchDeliveryBody, progressedTaskDispatchDelivery, type TaskDispatchDeliveryReceipt } from "./taskDispatchDelivery";
 
 const receipt: TaskDispatchDeliveryReceipt = {
   deliveryId: "delivery-1", triggerMessageId: "message-1", botId: "snark", userId: "operator", status: "queued",
@@ -25,30 +25,31 @@ test("proxy and timeout responses cannot safely release an accepted dispatch", (
 });
 
 test("only the exact terminal delivery settles a task dispatch receipt", () => {
-  assert.equal(terminalTaskDispatchDelivery(receipt, { ...delivery, status: "DISPATCHING" }), null);
-  assert.deepEqual(terminalTaskDispatchDelivery(receipt, delivery), { ...receipt, status: "delivered" });
+  assert.equal(progressedTaskDispatchDelivery(receipt, { ...delivery, status: "QUEUED" }), null);
+  assert.deepEqual(progressedTaskDispatchDelivery(receipt, { ...delivery, status: "DISPATCHING" }), { ...receipt, status: "started" });
+  assert.deepEqual(progressedTaskDispatchDelivery(receipt, delivery), { ...receipt, status: "delivered" });
   for (const mismatch of [
     { delivery_id: "delivery-2" }, { user_message_id: "message-2" },
     { target_bot_id: "loopy" }, { author: { entity_type: "user", entity_id: "other" } },
     { author: { entity_type: "bot", entity_id: "operator" } },
-  ]) assert.equal(terminalTaskDispatchDelivery(receipt, { ...delivery, ...mismatch }), null);
-  assert.equal(terminalTaskDispatchDelivery({ ...receipt, status: "delivered" }, delivery), null);
+  ]) assert.equal(progressedTaskDispatchDelivery(receipt, { ...delivery, ...mismatch }), null);
+  assert.equal(progressedTaskDispatchDelivery({ ...receipt, status: "delivered" }, delivery), null);
 });
 
 test("one validator: a 202 delivery is only a receipt bound to its trigger, bot and user", () => {
-  const ack = { ...delivery, status: "QUEUED", success: true, author: { entity_type: "user", entity_id: "cron-project-manager" } };
-  const cron = (status: number, body: unknown, trigger = "message-1") =>
-    acceptedDispatchDelivery(status, body, "snark", "cron-project-manager", trigger, "cron-dispatch");
-  assert.deepEqual(cron(202, ack), { ...receipt, userId: "cron-project-manager", origin: "cron-dispatch" });
-  assert.equal(cron(202, { ...ack, user_message_id: undefined }), null);
-  assert.equal(cron(202, { ...ack, delivery_id: 7 }), null);
-  assert.equal(cron(202, { ...ack, success: false }), null);
-  assert.equal(cron(202, { ...ack, target_bot_id: "loopy" }), null);
-  assert.equal(cron(202, { ...ack, author: { entity_type: "bot", entity_id: "cron-project-manager" } }), null);
-  assert.equal(cron(200, ack), null);
-  assert.equal(cron(202, ack, "another-message"), null);
+  const ack = { ...delivery, status: "QUEUED", success: true, author: { entity_type: "user", entity_id: "picked-user" } };
+  const accept = (status: number, body: unknown, trigger = "message-1") =>
+    acceptedDispatchDelivery(status, body, "snark", "picked-user", trigger, "manual");
+  assert.deepEqual(accept(202, ack), { ...receipt, userId: "picked-user", origin: "manual" });
+  assert.equal(accept(202, { ...ack, user_message_id: undefined }), null);
+  assert.equal(accept(202, { ...ack, delivery_id: 7 }), null);
+  assert.equal(accept(202, { ...ack, success: false }), null);
+  assert.equal(accept(202, { ...ack, target_bot_id: "loopy" }), null);
+  assert.equal(accept(202, { ...ack, author: { entity_type: "bot", entity_id: "picked-user" } }), null);
+  assert.equal(accept(200, ack), null);
+  assert.equal(accept(202, ack, "another-message"), null);
   // The retired chat-completions receipt is not a delivery.
-  assert.equal(cron(202, { object: "chat.completion.queued", delivery_id: "delivery-1", user_message_id: "message-1", turn_id: "t" }), null);
+  assert.equal(accept(202, { object: "chat.completion.queued", delivery_id: "delivery-1", user_message_id: "message-1", turn_id: "t" }), null);
 });
 
 test("a dispatch delivery pins its trigger and thread and never steers", () => {
@@ -61,7 +62,7 @@ test("a dispatch delivery pins its trigger and thread and never steers", () => {
     message: "do it", raw_message: true, augment_memory: false, user_message_id: "message-1",
     prefer_steer: false, session_policy: "continue", session_id: "session-1", task_id: "TASK-1", project_id: "project-1",
   });
-  const bare = taskDispatchDeliveryBody({ botId: "snark", userId: "operator", triggerMessageId: "m", message: "x", origin: "cron-planning" });
+  const bare = taskDispatchDeliveryBody({ botId: "snark", userId: "operator", triggerMessageId: "m", message: "x", origin: "manual" });
   for (const key of ["session_id", "task_id", "project_id", "idempotency_key"]) assert.equal(key in bare, false, key);
 });
 
@@ -80,9 +81,9 @@ test("submission outcomes: only a pre-admission refusal is definite or a chat-bo
 });
 
 test("failure and cancellation record the delivery result, not a fabricated task outcome", () => {
-  assert.deepEqual(terminalTaskDispatchDelivery(receipt, { ...delivery, status: "FAILED", last_error: "Bridge stopped" }),
+  assert.deepEqual(progressedTaskDispatchDelivery(receipt, { ...delivery, status: "FAILED", last_error: "Bridge stopped" }),
     { ...receipt, status: "failed", reason: "Bridge stopped" });
-  assert.deepEqual(terminalTaskDispatchDelivery(receipt, { ...delivery, status: "CANCELLED" }),
+  assert.deepEqual(progressedTaskDispatchDelivery(receipt, { ...delivery, status: "CANCELLED" }),
     { ...receipt, status: "cancelled", reason: "Delivery cancelled." });
 });
 

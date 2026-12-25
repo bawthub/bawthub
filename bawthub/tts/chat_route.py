@@ -12,15 +12,15 @@ pipeline):
   - Voice is strict-resolved at connect and per utterance. If the owning
     provider is unhealthy the client gets an explicit error event — never a
     fallback provider speaking in a different voice.
-  - Each utterance has a first-audio deadline and an overall deadline, plus
-    one retry if it failed before any audio was emitted. Nothing spins
+  - Each utterance has a first-audio deadline and a limit on silence between
+    chunks, plus one retry if it failed before any audio was emitted. Nothing spins
     silently.
   - Utterances are synthesized sequentially (one moshi batch slot), as fast
     as the engine runs (~3.7x realtime, unpaced) — the browser buffers
     ahead, so playback is immune to later hiccups.
 
 Client → server frames (JSON text):
-  {"type": "speak", "seq": 3, "text": "One complete sentence."}
+  {"type": "speak", "seq": 3, "text": "Markdown; code and links aren't read."}
   {"type": "stop"}                  # cancel current + clear pending
 
 Server → client frames (JSON text):
@@ -43,6 +43,7 @@ import sphn
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect, status
 
 from bawthub.constants import SAMPLE_RATE, SAMPLES_PER_FRAME
+from bawthub.llm.llm_utils import speech_text
 from bawthub.tts.base_provider import TTSAudioChunk
 from bawthub.tts.local_library import router as local_library_router
 from bawthub.tts.openai_speech_route import router as openai_speech_router
@@ -50,6 +51,7 @@ from bawthub.tts.render_route import router as render_router
 from bawthub.tts.settings import PlaybackSettings, get_store
 from bawthub.tts.stream_route import router as stream_router
 from bawthub.tts.utterance import (
+    STREAM_WAIT_S,
     VoiceUnavailableError,
     select_voice_template,
     stream_utterance,
@@ -70,8 +72,9 @@ router.include_router(local_library_router)
 # Deadline to the first audio chunk of an utterance. Measured time on the
 # live container is ~160ms; 10s means "the engine is wedged", not "slow".
 FIRST_AUDIO_TIMEOUT_S = 10.0
-# Overall deadline per utterance, rescheduled once audio starts flowing.
-UTTERANCE_TIMEOUT_S = 60.0
+# Longest silence between two chunks. Never a limit on the whole utterance:
+# a long message is minutes of audio.
+CHUNK_GAP_TIMEOUT_S = 20.0
 # One retry, only if the failed attempt emitted no audio (a replay after
 # partial audio would duplicate speech).
 MAX_ATTEMPTS = 2
@@ -197,7 +200,7 @@ async def _synth_loop(
         while not state.queue.empty():
             try:
                 extra = state.queue.get_nowait()
-                combined_text += " " + extra["text"]
+                combined_text += "\n" + extra["text"]  # keeps markdown line starts
                 extra_seqs.append(extra["seq"])
             except asyncio.QueueEmpty:
                 break
@@ -244,20 +247,30 @@ async def _synthesize_one(
     opus_writer: sphn.OpusStreamWriter,
 ) -> None:
     seq: int = item["seq"]
-    text: str = item["text"]
+    text = await speech_text(item["text"])
+    if not text:  # nothing but code or links
+        await _send_json(websocket, {"type": "done", "seq": seq})
+        return
 
+    clock = asyncio.get_running_loop().time
     for attempt in range(MAX_ATTEMPTS):
         emitted_audio = False
         try:
-            async with asyncio.timeout(FIRST_AUDIO_TIMEOUT_S) as deadline:
-                async for msg in stream_utterance(voice, text, strict=True):
+            async with asyncio.timeout(
+                STREAM_WAIT_S + FIRST_AUDIO_TIMEOUT_S
+            ) as deadline:
+                async for msg in stream_utterance(
+                    voice,
+                    text,
+                    strict=True,
+                    on_open=lambda limit=deadline: limit.reschedule(
+                        clock() + FIRST_AUDIO_TIMEOUT_S
+                    ),
+                ):
                     if not isinstance(msg, TTSAudioChunk):
                         continue  # word timings unused until phase 2
-                    if not emitted_audio:
-                        emitted_audio = True
-                        deadline.reschedule(
-                            asyncio.get_running_loop().time() + UTTERANCE_TIMEOUT_S
-                        )
+                    emitted_audio = True
+                    deadline.reschedule(clock() + CHUNK_GAP_TIMEOUT_S)
                     # append_pcm returns whatever opus bytes the encoder has
                     # ready (possibly empty due to frame buffering).
                     encoded = opus_writer.append_pcm(

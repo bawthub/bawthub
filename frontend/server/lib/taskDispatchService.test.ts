@@ -205,49 +205,6 @@ for (const scenario of ["unchanged", "same-bot", "aba", "cancel-reopen", "owner-
   }
 }
 
-test("scoped checks preserve exact instruction, task state and attribution without the execution template", async () => {
-  const task = await createFixtureTask("read-only");
-  const sessionId = randomUUID();
-  const instruction = "READ-ONLY CHECK. Inspect prerequisites; report evidence, then stop. Do not implement.";
-  let started = false;
-  const stub = stubFetch({
-    "/v1/settings": () => jsonBody({ settings: [] }),
-    "/v1/sessions": () => jsonBody({ session_id: sessionId, bot_id: "bot-a", user_id: "user-a", status: "archived", rotated: false }),
-    "/v1/chat/completions": (req) => {
-      assert.equal(started, true);
-      const messages = req.body?.messages as Array<{ content: string }>;
-      assert.ok(messages[0].content.startsWith(instruction));
-      assert.doesNotMatch(messages[0].content, /Set task status|Please work on task|Per step/);
-      assert.equal(req.body?.session_id, sessionId);
-      return jsonBody({ choices: [{ message: { content: "Prerequisite not yet verified." } }] });
-    },
-  });
-  try {
-    const outcome = await dispatchTaskToLlmBawt({ taskId: task.id, botId: "bot-a", userId: "user-a", fallbackOrigin: "http://origin", scopedInstruction: instruction,
-      onStarted: async (session) => { assert.equal(session, sessionId); started = true; }, fetchImpl: stub.fetchImpl, resolveLlmUrlImpl: async () => "http://llm-bawt" });
-    assert.equal(outcome.status, "finished");
-    assert.equal(outcome.response, "Prerequisite not yet verified.");
-    const unchanged = await prisma.agentTask.findUnique({ where: { id: task.id } });
-    assert.equal(unchanged?.status, "QUEUED");
-  } finally { await cleanupTask(task.id); }
-});
-
-test("denied scoped checks report failure without failing the underlying task", async () => {
-  const task = await createFixtureTask("denied-check");
-  const stub = stubFetch({
-    "/v1/settings": () => jsonBody({ settings: [] }),
-    "/v1/sessions": () => jsonBody({ session_id: randomUUID(), bot_id: "bot-a", user_id: "user-a", status: "archived", rotated: false }),
-    "/v1/chat/completions": () => jsonBody({ error: "approval denied" }, 403),
-  });
-  try {
-    const outcome = await dispatchTaskToLlmBawt({ taskId: task.id, botId: "bot-a", userId: "user-a", fallbackOrigin: "http://origin", scopedInstruction: "READ-ONLY CHECK; stop after reporting.", fetchImpl: stub.fetchImpl, resolveLlmUrlImpl: async () => "http://llm-bawt" });
-    assert.equal(outcome.status, "failed");
-    assert.match(outcome.reason ?? "", /403/);
-    const unchanged = await prisma.agentTask.findUnique({ where: { id: task.id } });
-    assert.equal(unchanged?.status, "QUEUED");
-  } finally { await cleanupTask(task.id); }
-});
-
 test("first dispatch mints a non-activating session, associates DISPATCH, and marks REVIEW", async () => {
   const task = await createFixtureTask("first");
   await claimTaskForDispatch(task.id, "bot-a", { actorType: "user", actorId: "u1" });
@@ -433,6 +390,24 @@ test("delivery refusals: a definite 4xx fails the task, a conflict or 5xx stays 
       assert.equal(current?.status, expected, String(status));
     } finally { await cleanupTask(task.id); }
   }
+});
+
+test("a project whose rules can't be read fails the dispatch before anything is sent", async () => {
+  const task = await createFixtureTask("project-context");
+  await claimTaskForDispatch(task.id, "bot-a", { actorType: "user", actorId: "u1" });
+  await prisma.agentTask.update({ where: { id: task.id }, data: { project: { id: "p1", name: "Garden" } } as never });
+  const read = mock.method(prisma.agentProject, "findUnique", async () => { throw new Error("connection lost"); });
+  const stub = stubFetch({});
+  try {
+    const outcome = await dispatchTaskToLlmBawt({
+      taskId: task.id, botId: "bot-a", userId: "user-a", fallbackOrigin: "http://origin",
+      fetchImpl: stub.fetchImpl, resolveLlmUrlImpl: async () => "http://llm-bawt",
+    });
+    assert.equal(outcome.status, "failed");
+    assert.match(outcome.reason ?? "", /project's context: connection lost/);
+    assert.equal(stub.requests.length, 0);
+    assert.equal((await prisma.agentTask.findUnique({ where: { id: task.id } }))?.status, "FAILED");
+  } finally { read.mock.restore(); await cleanupTask(task.id); }
 });
 
 test("a chat bot's 202 completion is not an answer and never settles the task", async () => {
@@ -828,47 +803,4 @@ test("dispatch never asks llm-bawt for an activating session (activate=false alw
   } finally {
     await cleanupTask(task.id);
   }
-});
-
-test("continuation delivers into the owner's latest task conversation without opening a session", async () => {
-  const task = await createFixtureTask("continue");
-  const primary = randomUUID();
-  const latest = randomUUID();
-  await upsertTaskAssociation({ taskRef: task.id, sessionId: primary, botId: "bot-a", userId: "user-a", source: "DISPATCH", makePrimary: true });
-  await new Promise((resolve) => setTimeout(resolve, 5));
-  await upsertTaskAssociation({ taskRef: task.id, sessionId: latest, botId: "bot-a", userId: "user-a", source: "AGENT" });
-  const stub = stubFetch({
-    "/v1/settings": () => jsonBody({ settings: [] }),
-    "/v1/inter-bot-deliveries": (req) => {
-      assert.equal(req.body?.session_id, latest.toLowerCase());
-      assert.equal(req.body?.prefer_steer, false, "a busy owner finishes its turn first; never a second concurrent turn");
-      assert.ok(String(req.body?.message).startsWith("CONTINUE IN-FLIGHT WORK"));
-      return acceptedDelivery(req);
-    },
-  });
-  try {
-    const outcome = await dispatchTaskToLlmBawt({ taskId: task.id, botId: "bot-a", userId: "user-a", fallbackOrigin: "http://origin",
-      scopedInstruction: "CONTINUE IN-FLIGHT WORK. Next step only.", continueConversation: true,
-      fetchImpl: stub.fetchImpl, resolveLlmUrlImpl: async () => "http://llm-bawt" });
-    assert.equal(outcome.status, "queued");
-    assert.equal(outcome.sessionId, latest.toLowerCase());
-    assert.equal(stub.requests.some((req) => new URL(req.url).pathname === "/v1/sessions"), false);
-    const unchanged = await prisma.agentTask.findUnique({ where: { id: task.id } });
-    assert.equal(unchanged?.status, "QUEUED", "continuation never touches lifecycle");
-  } finally { await cleanupTask(task.id); }
-});
-
-test("continuation with no task conversation fails without delivering or failing the task", async () => {
-  const task = await createFixtureTask("continue-none");
-  const stub = stubFetch({ "/v1/settings": () => jsonBody({ settings: [] }) });
-  try {
-    const outcome = await dispatchTaskToLlmBawt({ taskId: task.id, botId: "bot-a", userId: "user-a", fallbackOrigin: "http://origin",
-      scopedInstruction: "CONTINUE IN-FLIGHT WORK.", continueConversation: true,
-      fetchImpl: stub.fetchImpl, resolveLlmUrlImpl: async () => "http://llm-bawt" });
-    assert.equal(outcome.status, "failed");
-    assert.match(outcome.reason ?? "", /NO_TASK_CONVERSATION/);
-    assert.deepEqual(stub.requests.map((req) => new URL(req.url).pathname).filter((path) => path !== "/v1/settings"), []);
-    const unchanged = await prisma.agentTask.findUnique({ where: { id: task.id } });
-    assert.equal(unchanged?.status, "QUEUED");
-  } finally { await cleanupTask(task.id); }
 });

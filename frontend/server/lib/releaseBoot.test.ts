@@ -10,9 +10,10 @@ const info = (version: string): ReleaseInfo =>
 
 type Row = { id: string; name: string; status: "PLANNED" | "RELEASED"; releasedAt: Date | null };
 
-function fakeDb(rows: Row[], landed: string[]) {
+function fakeDb(rows: Row[], landed: string[], setting: string | null = "true") {
   const calls: unknown[] = [];
   const db = {
+    userPreference: { findUnique: async () => (setting === null ? null : { value: setting }) },
     release: {
       findUnique: async ({ where }: { where: { name: string } }) => rows.find((r) => r.name === where.name) ?? null,
       findFirst: async ({ where }: { where: { status: string } }) => {
@@ -54,6 +55,15 @@ test("dev (no release.json) and an already recorded release do nothing", async (
   assert.deepEqual(f.shipped, []);
 });
 
+test("an install that never turned it on, or turned it off, records nothing (TASK-3985)", async () => {
+  for (const setting of [null, "false"]) {
+    const f = fakeDb([{ id: "mine", name: "Spring cleaning", status: "PLANNED", releasedAt: null }], ["task-7"], setting);
+    assert.equal(await recordBootRelease(info("0.1.144"), NOW, f.db, f.ship), null);
+    assert.deepEqual(f.calls, []);
+    assert.deepEqual(f.shipped, []);
+  }
+});
+
 test("the planned release becomes this one, landed cards are tagged and the next is planned", async () => {
   const prev = new Date("2026-12-01T20:00:00Z");
   const f = fakeDb([
@@ -81,7 +91,7 @@ test("the landed-card queries validate against the real Prisma schema (TASK-2743
       where.status === "RELEASED" ? { id: "o", name: "v0.1.1", status: "RELEASED", releasedAt: prev } : null,
     create: async () => ({}),
   };
-  const db = new Proxy(real, { get: (t, k) => (k === "release" ? release : Reflect.get(t, k)) }) as PrismaClient;
+  const db = new Proxy(real, { get: (t, k) => (k === "release" ? release : k === "userPreference" ? { findUnique: async () => ({ value: "true" }) } : Reflect.get(t, k)) }) as PrismaClient;
   const err = await recordBootRelease(info("0.1.2"), NOW, db, (async () => null) as never).then(() => null, (e: Error) => e);
   try {
     assert.ok(err, "expected the unreachable database to fail");

@@ -17,7 +17,7 @@
  * - Results are cached by (repo, branch tips, task), so reopening the popup does
  *   not rerun `git log` for every tracked repo.
  */
-import { execFile } from "node:child_process";
+import { readGit } from "./git";
 
 export const TASK_REF_PATTERN = /^TASK-\d+$/;
 const MAX_COMMITS = 200;
@@ -90,14 +90,7 @@ export function subjectTaskRef(subject: string): string | null {
   return /^(TASK-\d+)(?![0-9])/.exec(subject)?.[1] ?? null;
 }
 
-function git(cwd: string, args: string[], timeout = 5000): Promise<Buffer> {
-  return new Promise((resolve, reject) => {
-    execFile("git", ["-c", "safe.directory=*", "--literal-pathspecs", ...args], {
-      cwd, encoding: "buffer", timeout, maxBuffer: MAX_BYTES * 4,
-      env: { ...process.env, GIT_OPTIONAL_LOCKS: "0", GIT_NO_REPLACE_OBJECTS: "1" },
-    }, (error, stdout) => error ? reject(error) : resolve(stdout));
-  });
-}
+const git = (cwd: string, args: string[]) => readGit(cwd, args, { timeout: 5000, maxBuffer: MAX_BYTES * 4 });
 
 async function gitText(cwd: string, args: string[]): Promise<string> {
   return (await git(cwd, args)).toString("utf8");

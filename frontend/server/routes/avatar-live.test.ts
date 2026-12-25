@@ -55,6 +55,27 @@ test("health reports unconfigured when the saved setting is empty, even with env
   assert.equal(warm.status, 503);
 });
 
+test("calls carry the shared token, and a refused token is not a lost sign-in", async (t) => {
+  const seen: Array<string | null> = [];
+  const realFetch = globalThis.fetch;
+  const prev = process.env.AVATAR_SERVICE_TOKEN;
+  process.env.AVATAR_SERVICE_TOKEN = "shared";
+  globalThis.fetch = (async (_input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+    seen.push(new Headers(init?.headers).get("authorization"));
+    return Response.json({ detail: "unauthorized" }, { status: 401 });
+  }) as typeof fetch;
+  setServiceUrlResolverForTest(createServiceUrlResolver(async () => "http://setting.example.test"));
+  t.after(() => {
+    globalThis.fetch = realFetch;
+    setServiceUrlResolverForTest(null);
+    if (prev === undefined) delete process.env.AVATAR_SERVICE_TOKEN; else process.env.AVATAR_SERVICE_TOKEN = prev;
+  });
+  const res = await app().request("/api/avatar-live/warm", { method: "POST" });
+  assert.equal(res.status, 503);
+  assert.deepEqual(await res.json(), { detail: "avatar_service_token_rejected" });
+  assert.deepEqual(seen, ["Bearer shared"]);
+});
+
 test("health uses the saved setting's URL over env", async (t) => {
   const seen: string[] = [];
   const realFetch = globalThis.fetch;

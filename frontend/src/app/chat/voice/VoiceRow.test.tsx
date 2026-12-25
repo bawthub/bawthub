@@ -84,6 +84,16 @@ test("one row: picking, playing, starring, renaming and deleting stay separate, 
   await act(async () => root.unmount());
 });
 
+test("deleting a cloned voice says its recording goes too; built-in voices don't", async () => {
+  const { DeleteVoicePanel } = await import("./VoiceRowForms");
+  const { renderToStaticMarkup } = await import("react-dom/server");
+  const panel = (savedId: string, provider: string) => renderToStaticMarkup(
+    <DeleteVoicePanel name="Kim" savedId={savedId} provider={provider} blocked={null} onDelete={async () => {}} onClose={() => {}} />);
+  assert.match(panel("pocket:kim", "pocket"), /permanently deletes its recording too.*need the original file/);
+  for (const id of ["alba", "pocket:alba", "pocket:bawthub-male"]) assert.doesNotMatch(panel(id, "pocket"), /recording/);
+  assert.doesNotMatch(panel("kim", "moshi"), /recording/);
+});
+
 test("a speed save that fails after its panel closed still says so on its row", async () => {
   const { default: VoiceRow, useVoicePanels } = await import("./VoiceRow");
   const { createRoot } = await import("react-dom/client");

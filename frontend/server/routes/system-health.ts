@@ -9,9 +9,6 @@
  * POST   /api/system/health/checks/restore-defaults — re-add missing defaults
  * GET    /api/system/health/services                — observed Compose service ids (form suggestions)
  * POST   /api/system/health/checks/:id/heartbeat-token — new heartbeat ping token, shown once (TASK-1712)
- *
- * `/api/system` must stay in BOTH Traefik frontend-api label lists
- * (docker-compose.yml) or the Python backend's /api catch-all swallows it.
  */
 
 import { Hono, type Context } from "hono";

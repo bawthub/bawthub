@@ -99,3 +99,26 @@ test("history filters by kind, returns compact rows and never marks read", { ski
   assert.equal(await prisma.botReplyNotification.count({ where: { entityId: "test-user", readAt: null, kind: "bot_reply" } }), 1);
   assert.equal((await app.request("/internal/notifications?user=test-user&kind=bogus")).status, 400);
 });
+
+test("one push is looked up by its id, for its own user only", { skip }, async () => {
+  await prisma.botReplyNotification.create({
+    data: { entityId: "test-user", botId: "nova", turnId: "push-reminder-1", kind: "push", title: "nova", body: "hi", readAt: new Date() },
+  });
+  const items = async (user: string) => (await (await app.request(`/internal/notifications?user=${user}&push_id=reminder-1`)).json() as
+    { items: Array<{ read: boolean }> }).items;
+  assert.deepEqual((await items("test-user")).map((item) => item.read), [true]);
+  assert.deepEqual(await items("other-user"), []);
+});
+
+test("excluded bots' entries are left out before the limit applies", { skip }, async () => {
+  const entityId = "exclude-user";
+  for (const [i, botId] of ["nova", "hidden-a", "hidden-b"].entries()) {
+    await prisma.botReplyNotification.create({
+      data: { entityId, botId, turnId: `turn-${botId}`, title: botId, body: "hi", createdAt: new Date(Date.UTC(2026, 0, 1, i)) },
+    });
+  }
+  const bots = async (query: string) => (await (await app.request(`/internal/notifications?user=${entityId}&${query}`)).json() as
+    { items: Array<{ bot: string }> }).items.map((item) => item.bot);
+  assert.deepEqual(await bots("limit=1&exclude_bot=hidden-a&exclude_bot=hidden-b"), ["nova"]);
+  assert.deepEqual(await bots("limit=5"), ["hidden-b", "hidden-a", "nova"]);
+});

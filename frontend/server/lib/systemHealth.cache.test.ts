@@ -64,3 +64,17 @@ test("fresh and invalidation bypass the cached result", async () => {
   f.release();
   assert.equal((await after).payload.checkedAt, "run-3");
 });
+
+test("a fresh request during a run repeats it once, shared by everyone who asks", async () => {
+  const f = fakeRun();
+  const now = () => 5_000;
+  const running = getSystemHealth({ run: f.run, now });
+  const a = getSystemHealth({ fresh: true, run: f.run, now });
+  const b = getSystemHealth({ fresh: true, run: f.run, now });
+  f.release();
+  assert.equal((await running).payload.checkedAt, "run-1");
+  while (f.runs() < 2) await new Promise((r) => setTimeout(r, 0));
+  f.release();
+  assert.deepEqual((await Promise.all([a, b])).map((r) => r.payload.checkedAt), ["run-2", "run-2"]);
+  assert.equal(f.runs(), 2);
+});

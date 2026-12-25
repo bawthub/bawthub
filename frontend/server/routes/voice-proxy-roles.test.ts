@@ -4,6 +4,7 @@ import { Hono } from "hono";
 import { setRequestUser, setSignInStatus } from "../lib/identity/requestUser";
 import { setServiceCaller } from "../lib/identity/serviceCaller";
 import type { AppEnv } from "../lib/env";
+import { routeGuard } from "../middleware/routeGuard";
 
 // TASK-2264: role policy for the /api/v1/* voice proxy.
 
@@ -33,6 +34,7 @@ async function app(who: Who) {
     }
     await next();
   });
+  a.use("/api/*", routeGuard);
   a.route("/", voiceProxyRoutes);
   return a;
 }
@@ -226,7 +228,7 @@ test("no resolved user gets no memory or profile access", async () => {
     "/api/v1/profiles?entity_type=user&entity_id=bob",
   ]) {
     const r = await call("no-user", "GET", path);
-    assert.equal(r.status, 403, path);
+    assert.equal(r.status, 401, path);
     assert.deepEqual(r.forwarded, []);
   }
 });
@@ -234,23 +236,23 @@ test("no resolved user gets no memory or profile access", async () => {
 test("the policy refuses before contacting the backend for WebSocket-style paths", async () => {
   const { voiceRoutePolicy } = await import("./voice-proxy");
   const member = { admin: false, user: "alice" };
-  assert.equal(voiceRoutePolicy("GET", "/v1/internal/voice/sessions", new URLSearchParams(), member), null);
-  assert.equal(voiceRoutePolicy("GET", "/v1/realtime", new URLSearchParams("bot_id=x"), member)?.toString(), "bot_id=x");
+  assert.equal(voiceRoutePolicy("/v1/memory", new URLSearchParams(), member), null);
+  assert.equal(voiceRoutePolicy("/v1/realtime", new URLSearchParams("bot_id=x"), member)?.toString(), "bot_id=x");
 });
 
 test("per-user voice sockets are pinned to the signed-in caller (TASK-2373)", async () => {
   const { voiceRoutePolicy } = await import("./voice-proxy");
-  type Caller = Parameters<typeof voiceRoutePolicy>[3];
+  type Caller = Parameters<typeof voiceRoutePolicy>[2];
   const member = { admin: false, user: "alice" };
-  const turns = (q: string, who: Caller = member) => voiceRoutePolicy("GET", "/v1/tts/chat/turns", new URLSearchParams(q), who)?.toString();
+  const turns = (q: string, who: Caller = member) => voiceRoutePolicy("/v1/tts/chat/turns", new URLSearchParams(q), who)?.toString();
   assert.equal(turns("bot_id=b&user_id=alice&voice=v"), "bot_id=b&user_id=alice&voice=v");
   // A different user is rewritten, which the upgrade gate refuses as a change.
   assert.equal(turns("bot_id=b&user_id=bob"), "bot_id=b&user_id=alice");
   assert.equal(turns("bot_id=b", { admin: false, user: null }), undefined);
-  assert.equal(voiceRoutePolicy("GET", "/v1/realtime", new URLSearchParams(), { admin: false, user: null }), null);
+  assert.equal(voiceRoutePolicy("/v1/realtime", new URLSearchParams(), { admin: false, user: null }), null);
   assert.equal(turns("user_id=bob", { admin: true, user: null }), "user_id=bob");
   // TASK-3794: a call window joins only its own user's computer.
-  const windows = (q: string, who: Caller = member) => voiceRoutePolicy("GET", "/v1/calls/windows", new URLSearchParams(q), who)?.toString();
+  const windows = (q: string, who: Caller = member) => voiceRoutePolicy("/v1/calls/windows", new URLSearchParams(q), who)?.toString();
   assert.equal(windows("user_id=alice&stage=1"), "user_id=alice&stage=1");
   assert.equal(windows("user_id=bob"), "user_id=alice");
   assert.equal(windows("", { admin: false, user: null }), undefined);
@@ -272,7 +274,7 @@ test("cloning setup routes are admin-only through /api/v1", async () => {
     }
     for (const who of ["member", "no-user"] as const) {
       const denied = await call(who, method, path);
-      assert.equal(denied.status, 403, `${who} ${path}`);
+      assert.equal(denied.status, who === "member" ? 403 : 401, `${who} ${path}`);
       assert.deepEqual(denied.forwarded, []);
     }
   }

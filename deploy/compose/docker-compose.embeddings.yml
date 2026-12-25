@@ -14,9 +14,17 @@
 # start), or
 # localhost/bawthub/embed:<sha> from build-local.sh --only embed.
 
+# Container logs are capped at 3 files of 10 MB each (TASK-3985). Every file
+# that defines a service carries this block; tests/test_tenant_dns_isolation.py
+# checks each service has it.
+x-logging: &logging
+  driver: json-file
+  options: {max-size: "10m", max-file: "3"}
+
 services:
   local-model-bridge:
     image: ${EMBED_IMAGE:?set EMBED_IMAGE to the published ghcr.io/bawthub/embed digest}
+    logging: *logging
     container_name: ${TENANT_NAME:-bawthub}-embed
     dns_search: ["."]  # TASK-1561, see docker-compose.base.yml
     command: ["python", "-m", "local_model_bridge"]

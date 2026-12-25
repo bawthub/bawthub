@@ -1,16 +1,13 @@
 "use client";
 
-import { useState } from "react";
+import type { ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Loader2, Eye, Layers } from "lucide-react";
-import {
-  toolsApi,
-  type ConfigSchemaResponse,
-  type ContextSeedResponse,
-} from "@/app/tools/api";
+import { Loader2 } from "lucide-react";
+import { toolsApi, type ConfigSchemaResponse } from "@/app/tools/api";
 import ContextSettingsList from "./_components/ContextSettingsList";
-import BudgetBreakdown, { BOUNDED_CONTEXT_KEYS } from "./_components/BudgetBreakdown";
-import SeedPreviewModal from "./_components/SeedPreviewModal";
+import BudgetBreakdown from "./_components/BudgetBreakdown";
+import { CONTEXT_SIZES } from "./_components/ContextSection";
+import { ProvenanceLegend } from "./_components/ProvenanceMark";
 import { buildResolvedFromBot, type ResolvedSetting } from "./_lib/contextModel";
 import { loadContextSeed } from "./_lib/contextSeed";
 
@@ -22,16 +19,18 @@ interface SchemaEntry {
 }
 
 /**
- * Embeddable per-bot context panel (TASK-620). Drop-in for the bots page: the
- * comprehensive, clearly-marked context surface for ONE bot — every setting's
- * effective value with a default-vs-override badge, inline override/reset, the
- * calculated budget picture, and a one-click "/new" seed preview.
- *
- * Self-contained (own fetches + refetch) so it adds only a single render call
- * to the bots-page monolith rather than landing feature logic in it.
+ * Everything one bot carries into a conversation (TASK-620): every setting's
+ * effective value and where it comes from, with inline override and reset, and
+ * the calculated budget. `included` is the page's own rows for section 1, which
+ * save with the bot form; every other row here saves at once.
  */
-export default function BotContextPanel({ slug, hideKeys }: { slug: string; hideKeys?: readonly string[] }) {
-  const [previewOpen, setPreviewOpen] = useState(false);
+export default function BotContextPanel({ slug, name, included, children }: {
+  slug: string;
+  name: string;
+  included: ReactNode;
+  /** Full-width sections below the settings. */
+  children?: ReactNode;
+}) {
   const { data, isFetching: loading, error, refetch } = useQuery({
     queryKey: ["bot-context", slug],
     enabled: Boolean(slug),
@@ -49,64 +48,46 @@ export default function BotContextPanel({ slug, hideKeys }: { slug: string; hide
       };
     },
   });
-  const schema = data?.schema ?? {};
   const resolved = data?.resolved ?? new Map<string, ResolvedSetting>();
-  const seed: ContextSeedResponse | null = data?.seed ?? null;
-  const seedError = data?.seedError ?? null;
+  const seed = data?.seed;
+  const problem = data?.seedError ? `Context budget unavailable: ${data.seedError}`
+    : seed?.unavailable ? seed.reason || "This bot's model can't be resolved, so there is no budget to show." : null;
 
   if (!slug) return null;
 
   return (
-    <section className="rounded-2xl border border-white/10 bg-white/[0.02] p-3 sm:p-4">
-      <header className="mb-3 flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <Layers className="h-4 w-4 text-cyan-300" />
-          <div>
-            <h2 className="text-body font-semibold text-white/90">Context management</h2>
-            <p className="text-caption text-white/45">
-              What this bot carries into every turn — defaults, overrides, and budget.
-            </p>
+    <section aria-labelledby="bot-context-title" className="@container">
+      <div className={`flex flex-col gap-[var(--gap)] ${CONTEXT_SIZES}`}>
+        <div className="flex min-h-11 flex-wrap items-center justify-between gap-x-4 gap-y-1.5">
+          <div className="flex items-center gap-2">
+            <h2 id="bot-context-title" className="text-title font-semibold text-white">Context</h2>
+            {loading ? <Loader2 aria-label="Loading context" className="h-4 w-4 animate-spin text-white/50" /> : null}
           </div>
+          <ProvenanceLegend botName={name} />
         </div>
-        <div className="flex items-center gap-2">
-          {loading ? <Loader2 className="h-4 w-4 animate-spin text-white/50" /> : null}
-          <button
-            type="button"
-            onClick={() => setPreviewOpen(true)}
-            className="flex items-center gap-1.5 rounded-lg border border-cyan-300/30 bg-cyan-400/10 px-3 py-1.5 text-caption font-medium text-cyan-100 transition hover:bg-cyan-400/15"
-          >
-            <Eye className="h-3.5 w-3.5" /> Preview /new
-          </button>
-        </div>
-      </header>
 
-      {error ? (
-        <div className="mb-3 rounded-xl border border-red-400/25 bg-red-500/10 px-3 py-2 text-caption text-red-100">
-          {error.message}
-        </div>
-      ) : null}
+        {error ? (
+          <div role="alert" className="rounded-xl border border-red-400/25 bg-red-500/10 px-3 py-2 text-caption text-red-100">
+            {error.message}
+          </div>
+        ) : null}
 
-      {seedError ? (
-        <div className="mb-3 rounded-xl border border-red-400/25 bg-red-500/10 px-3 py-2 text-caption text-red-100">
-          Context seed unavailable: {seedError}
-        </div>
-      ) : null}
+        <ContextSettingsList
+          scope={{ type: "bot", slug }}
+          botName={name}
+          schema={data?.schema ?? {}}
+          resolved={resolved}
+          onSaved={refetch}
+          included={included}
+          // The calculated budget already shows the reply reserve.
+          hideKeys={seed && !problem ? ["request_output_reserve"] : undefined}
+          budget={problem
+            ? <p role="alert" className="bg-amber-500/10 px-[var(--pad)] py-3 text-caption text-amber-100">{problem}</p>
+            : seed ? <BudgetBreakdown seed={seed} reserve={resolved.get("request_output_reserve")} /> : null}
+        />
 
-      {seed ? (
-        <div className="mb-3">
-          <BudgetBreakdown key={slug} seed={seed} editor={{ scope: { type: "bot", slug }, resolved, onSaved: refetch }} />
-        </div>
-      ) : null}
-
-      <ContextSettingsList
-        scope={{ type: "bot", slug }}
-        schema={schema}
-        resolved={resolved}
-        onSaved={refetch}
-        hideKeys={seed?.sizing ? [...(hideKeys ?? []), ...BOUNDED_CONTEXT_KEYS] : hideKeys}
-      />
-
-      <SeedPreviewModal slug={slug} open={previewOpen} onClose={() => setPreviewOpen(false)} />
+        {children}
+      </div>
     </section>
   );
 }

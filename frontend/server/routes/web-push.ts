@@ -1,5 +1,5 @@
 /**
- * Web push (TASK-2812).
+ * Push to a user's devices: browsers (TASK-2812) and the iPhone app (TASK-4005).
  *
  * Public port, signed-in user (under /api/notifications, which the edge
  * router already sends to BawtHub):
@@ -7,6 +7,8 @@
  * - POST   /api/notifications/web-push/subscriptions   save this device's subscription (upsert by endpoint)
  * - DELETE /api/notifications/web-push/subscriptions   forget this device ({endpoint})
  * - POST   /api/notifications/web-push/test            push a test notification to the user's devices
+ * - GET    /api/notifications/apple-push               can this server push to the iPhone app?
+ * - PUT    /api/notifications/apple-push               the owner's Apple push key ({keyId, teamId, key}); never sent back
  *
  * Internal port, service-authenticated:
  * - POST /internal/web-push/send         llm-bawt's notify_user channel; returns counts
@@ -17,11 +19,14 @@ import { Hono } from "hono";
 import type { AppEnv } from "../lib/env";
 import { prisma } from "../lib/prisma";
 import { boundUser } from "../lib/identity/requestUser";
+import { mayUse } from "../middleware/routeGuard";
 import { defaultNotificationRecipients } from "../lib/notificationRecipients";
+import { isAppleDevice, parseAppleKey, readAppleKey, writeAppleKey } from "../lib/applePush";
 import { isPushServiceEndpoint, loadVapid, pushToUsers, type PushMessage } from "../lib/webPush";
 
 const USER_ID = /^[A-Za-z0-9_.@:-]{1,128}$/;
 const KEY = /^[A-Za-z0-9_-]{8,256}={0,2}$/;
+const TOPIC = /^[A-Za-z0-9.-]{1,155}$/;
 const TAG = /^[A-Za-z0-9_.:-]{1,80}$/;
 
 export function isAppPath(value: unknown): value is string {
@@ -29,18 +34,41 @@ export function isAppPath(value: unknown): value is string {
     && !value.startsWith("//") && !/[\\\u0000-\u001f\u007f]/.test(value);
 }
 
+function isWebOrigin(value: string): boolean {
+  return value.length <= 300 && /^https?:/.test(value) && URL.canParse(value) && new URL(value).origin === value;
+}
+
 export function parseSubscription(raw: unknown):
-  { endpoint: string; p256dh: string; auth: string } | { error: string } {
-  const body = raw as { endpoint?: unknown; keys?: { p256dh?: unknown; auth?: unknown } } | null;
+  { endpoint: string; p256dh: string; auth: string; apnsTopic: string | null; appServer: string | null } | { error: string } {
+  const body = raw as { endpoint?: unknown; topic?: unknown; server?: unknown; keys?: { p256dh?: unknown; auth?: unknown } } | null;
   const endpoint = body?.endpoint;
   if (typeof endpoint !== "string" || endpoint.length > 2048) return { error: "endpoint is required" };
   if (!isPushServiceEndpoint(endpoint)) return { error: "endpoint must be a browser push service" };
+  if (isAppleDevice(endpoint)) {
+    const topic = body?.topic;
+    if (typeof topic !== "string" || !TOPIC.test(topic)) return { error: "topic is required" };
+    const server = body?.server;
+    if (typeof server !== "string" || !isWebOrigin(server)) return { error: "server is required" };
+    return { endpoint, p256dh: "", auth: "", apnsTopic: topic, appServer: server };
+  }
   const p256dh = body?.keys?.p256dh;
   const auth = body?.keys?.auth;
   if (typeof p256dh !== "string" || !KEY.test(p256dh) || typeof auth !== "string" || !KEY.test(auth)) {
     return { error: "keys.p256dh and keys.auth are required" };
   }
-  return { endpoint, p256dh, auth };
+  return { endpoint, p256dh, auth, apnsTopic: null, appServer: null };
+}
+
+/**
+ * The same iPhone's other way in: the app, or the Home Screen web app. The two
+ * can't see each other, so turning one on turns the other off and a phone never
+ * gets a notification twice. Apple's token doesn't name the phone, so this goes
+ * by account: with two iPhones, use the same way on both.
+ */
+export function replacedOnIphone(userAgent: string | null, endpoint: string): { startsWith: string } | null {
+  if (!userAgent?.includes("iPhone")) return null;
+  if (isAppleDevice(endpoint)) return { startsWith: "https://web.push.apple.com/" };
+  return endpoint.startsWith("https://web.push.apple.com/") ? { startsWith: "https://api." } : null;
 }
 
 export function parseSend(raw: unknown): { userId: string | null; message: PushMessage } | { error: string } {
@@ -83,11 +111,19 @@ webPushRoutes.post("/api/notifications/web-push/subscriptions", async (c) => {
   const userAgent = (c.req.header("user-agent") ?? "").slice(0, 300) || null;
   // Upsert by endpoint: a device re-enabling (or another user signing in on
   // it) moves the one subscription rather than adding a second.
-  await prisma.webPushSubscription.upsert({
-    where: { endpoint: parsed.endpoint },
-    create: { entityId: user, ...parsed, userAgent },
-    update: { entityId: user, p256dh: parsed.p256dh, auth: parsed.auth, userAgent },
-  });
+  const replaced = replacedOnIphone(userAgent, parsed.endpoint);
+  await prisma.$transaction([
+    prisma.webPushSubscription.upsert({
+      where: { endpoint: parsed.endpoint },
+      create: { entityId: user, ...parsed, userAgent },
+      update: { entityId: user, ...parsed, userAgent },
+    }),
+    ...(replaced
+      ? [prisma.webPushSubscription.deleteMany({
+          where: { entityId: user, endpoint: replaced, userAgent: { contains: "iPhone" } },
+        })]
+      : []),
+  ]);
   return c.json({ ok: true });
 });
 
@@ -122,6 +158,31 @@ webPushRoutes.post("/api/notifications/web-push/test", async (c) => {
   } catch (err) {
     console.error("POST /api/notifications/web-push/test:", err instanceof Error ? err.message : "unknown");
     return c.json({ error: "push unavailable" }, 503);
+  }
+});
+
+webPushRoutes.get("/api/notifications/apple-push", async (c) => {
+  const user = boundUser(c);
+  if (user instanceof Response) return user;
+  try {
+    const key = await readAppleKey();
+    if (!mayUse(c, "PUT", "/api/notifications/apple-push")) return c.json({ ready: !!key });
+    return c.json({ ready: !!key, owner: true, keyId: key?.keyId ?? null, teamId: key?.teamId ?? null });
+  } catch (err) {
+    console.error("GET /api/notifications/apple-push:", err instanceof Error ? err.name : "unknown");
+    return c.json({ error: "push keys unavailable" }, 503);
+  }
+});
+
+webPushRoutes.put("/api/notifications/apple-push", async (c) => {
+  const key = parseAppleKey(await c.req.json().catch(() => null));
+  if (!key) return c.json({ error: "Check the key ID and team ID (10 characters each) and choose the .p8 file Apple gave you" }, 400);
+  try {
+    await writeAppleKey(key);
+    return c.json({ ok: true });
+  } catch (err) {
+    console.error("PUT /api/notifications/apple-push:", err instanceof Error ? err.name : "unknown");
+    return c.json({ error: "Couldn't save the key" }, 503);
   }
 });
 

@@ -11,6 +11,7 @@ import { useEffect, useState } from "react";
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import { inNativeShell } from "./nativeShell/nativeShell";
+import { DEVICE_STORE_KEYS } from "@/lib/prefKeys";
 
 export interface AudioDevice {
   id: string;
@@ -32,7 +33,7 @@ export const useAudioDeviceChoice = create<AudioDeviceChoice>()(
       setMic: (mic) => set({ mic }),
       setSpeaker: (speaker) => set({ speaker }),
     }),
-    { name: "bawthub-audio-devices", version: 1 },
+    { name: DEVICE_STORE_KEYS.audioDevices, version: 1 },
   ),
 );
 

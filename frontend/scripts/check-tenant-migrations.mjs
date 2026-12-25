@@ -1,10 +1,9 @@
 #!/usr/bin/env node
 // Tenant migration drift guard.
 //
-// Production applies schema.prisma with `db push`; tenants apply only the
-// committed migrations (`prisma migrate deploy` in deploy/bootstrap.sh). If a
-// schema change lands without a migration, a fresh tenant boots with missing
-// tables and broken screens while every prod check stays green. This applies
+// Every database, ours included, changes only through the committed migrations
+// (`prisma migrate deploy`). If a schema change lands without a migration, the
+// app starts with missing tables and broken screens. This applies
 // all migrations to an EMPTY throwaway database (DATABASE_URL), diffs it against
 // schema.prisma and fails on anything except known, intentional drift.
 //

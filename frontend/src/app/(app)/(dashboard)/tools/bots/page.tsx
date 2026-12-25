@@ -1,5 +1,6 @@
 "use client";
 
+import { useQueryClient } from "@tanstack/react-query";
 import { usePathname, useRouter, useSearchParams } from "@/lib/routing";
 import { type ReactNode, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Plus, Users } from "lucide-react";
@@ -7,9 +8,6 @@ import { useToolsPageControls } from "@/app/tools/toolsPageControls";
 import {
   ApiError,
   toolsApi,
-  parseOrphanPreview,
-  parseOrphanExecution,
-  formatOrphanExecutionNotice,
   type BotProfileDetail,
   type BotCreateRequest,
   type BotProfileResponse,
@@ -17,15 +15,21 @@ import {
   type ConfigSchemaResponse,
   type ModelEndpoint,
   type ModelsResponse,
-  type OrphanCleanupResult,
 } from "@/app/tools/api";
 import EffectiveConfigDrawer from "./_components/EffectiveConfigDrawer";
 import BotContextPanel from "../settings/context/BotContextPanel";
+import SeedPreviewModal from "../settings/context/_components/SeedPreviewModal";
+import { ContextFold } from "../settings/context/_components/ContextSection";
+import { Button } from "@/lib/ui";
 import { useToolsContext } from "@/app/tools/useToolsContext";
 import { settingAppliesTo } from "@/app/tools/configSchema";
+import {
+  GLOBAL_SETTINGS, clearRuntimeSetting, fetchRuntimeSettings, saveRuntimeSetting, type SettingsScope,
+} from "@/app/tools/runtimeSettings";
 import { useBotColors } from "@/app/chat/useBotColors";
 import { getPalette, type BotColorRecord } from "@/lib/botColorUtils";
 import { useSetSelectedBot } from "@/app/useSetSelectedBot";
+import { useBots } from "@/lib/useBots";
 import { proxyProviderPrefix } from "@/lib/agentHarness";
 import ToolsPageShell from "../_components/ToolsPageShell";
 import { BotEditorHeader } from "./_components/BotEditorHeader";
@@ -43,12 +47,13 @@ import { BOT_EDITOR_VIEWS_ID, BotEditorTabPanel, botEditorViewOptions } from "./
 import { ViewTabPanel } from "@/lib/ui/ViewTabs";
 import { SaveBarScope, useSaveSection, useUnsavedChanges } from "@/lib/ui/SaveBar";
 import { ConfigurationSection } from "./_components/ConfigurationSection";
-import { ChatToolFlags, SessionContinuityControls, VoiceOutputFlags } from "./_components/FeatureFlagsSection";
-import { ToggleButton } from "./_components/ToggleButton";
+import { CHAT_TOOL_NAMES, ChatToolFlags, VoiceOutputFlags } from "./_components/FeatureFlagsSection";
+import { ContextIncludedRows } from "./_components/ContextIncludedRows";
 import { parseBotEditorTab, searchWithTab, type BotEditorTab } from "./_lib/editorTabs";
 import { SystemPromptSection } from "./_components/SystemPromptSection";
 import { PromptFullscreenModal } from "./_components/PromptFullscreenModal";
 import { MaintenancePanel } from "./_components/MaintenancePanel";
+import { useOrphanCleanup } from "./_lib/useOrphanCleanup";
 import { SettingsGroup } from "./_components/SettingsGroup";
 import { WorkingMemorySection } from "./_components/WorkingMemorySection";
 import { BotSkillsSection } from "./_components/BotSkillsSection";
@@ -64,6 +69,7 @@ import { profilePayload } from "./_lib/botPayload";
 import { useBotVoiceList } from "./_lib/useBotVoiceList";
 import { buildVoiceSelectOptions } from "./_lib/voiceOptions";
 import { PROMPT_CACHE_TTL_KEY, storedRow, type StoredSettingRow } from "./_lib/promptCacheTtl";
+import RetryButton from "../../tasks/_components/RetryButton";
 import { missingModel } from "./_lib/modelRule";
 import { persistRevisions, readRevisions } from "./_lib/revisions";
 import { isSelectionCurrent } from "./_lib/selectionGuard";
@@ -80,7 +86,7 @@ export default function ToolsBotsPage() {
 /** llm-bawt's maximum `/v1/bots/profiles` page size (TASK-2228). */
 const BOT_ROSTER_LIMIT = 1000;
 
-/** Session continuity keys edited by the Context tab's toggles, hidden from its context list. */
+/** Part of the bot form, so the /new preview must not save them behind it. */
 const CONTINUITY_KEYS = ["history_scope", "session_memory_continuity"] as const;
 
 function EditorCard({ title, children }: { title: string; children: ReactNode }) {
@@ -93,6 +99,7 @@ function EditorCard({ title, children }: { title: string; children: ReactNode })
 }
 
 function ToolsBotsPageInner() {
+  const queryClient = useQueryClient();
   const searchParams = useSearchParams();
   const pathname = usePathname();
   const router = useRouter();
@@ -101,6 +108,7 @@ function ToolsBotsPageInner() {
   const activeTab = parseBotEditorTab(searchParams.get("tab"), legacyHash);
   const setActiveTab = (tab: BotEditorTab) => router.replace(`${pathname}${searchWithTab(searchParams, tab)}`);
   const setSelectedBot = useSetSelectedBot();
+  const { invalidateBots } = useBots();
   const { selectedBot: navbarSelectedBot, selectedUser } = useToolsContext();
   const requestedSlug = searchParams.get("bot")?.trim() || "";
   const sharedSelectedSlug = navbarSelectedBot.trim();
@@ -109,7 +117,10 @@ function ToolsBotsPageInner() {
   const [profiles, setProfiles] = useState<BotProfileResponse | null>(null);
   const [selectedSlug, setSelectedSlug] = useState("");
   const [activeProfile, setActiveProfile] = useState<BotProfileDetail | null>(null);
-  const [form, setForm] = useState<BotEditorForm | null>(null);
+  const [editorForm, setForm] = useState<BotEditorForm | null>(null);
+  // The form belongs to the bot it was loaded from. While another bot is
+  // selected and still loading (or failed to load), there is nothing to edit.
+  const form = activeProfile?.slug === selectedSlug ? editorForm : null;
   const [models, setModels] = useState<ModelsResponse | null>(null);
   const [routeEndpoints, setRouteEndpoints] = useState<ModelEndpoint[]>([]);
   const [revisions, setRevisions] = useState<PromptRevision[]>([]);
@@ -142,10 +153,9 @@ function ToolsBotsPageInner() {
   useEffect(() => {
     createOwnerRef.current = { user: selectedUser || "" };
   }, [selectedUser]);
-  const [orphanScan, setOrphanScan] = useState<OrphanCleanupResult | null>(null);
-  const [orphanScanning, setOrphanScanning] = useState(false);
-  const [orphanCleaning, setOrphanCleaning] = useState(false);
+  const orphans = useOrphanCleanup();
   const [error, setError] = useState<string | null>(null);
+  const [loadFailed, setLoadFailed] = useState(false);
   // Page-load notices (side-load failures, roster truncation). Kept apart from
   // `error` because selecting a bot clears that, which hid these immediately.
   const [loadNotices, setLoadNotices] = useState<string[]>([]);
@@ -163,6 +173,7 @@ function ToolsBotsPageInner() {
   const [baselineForm, setBaselineForm] = useState<BotEditorForm | null>(null);
   const [configSchema, setConfigSchema] = useState<ConfigSchemaResponse["settings"] | null>(null);
   const [inspectorOpen, setInspectorOpen] = useState(false);
+  const [seedPreviewOpen, setSeedPreviewOpen] = useState(false);
   const promptRef = useRef<HTMLTextAreaElement | null>(null);
   const latestProfileRequestRef = useRef(0);
   const rosterRevisionRef = useRef(0);
@@ -227,12 +238,13 @@ function ToolsBotsPageInner() {
       const requestId = latestProfileRequestRef.current + 1;
       latestProfileRequestRef.current = requestId;
       setError(null);
+      setLoadFailed(false);
 
       try {
         const [detail, botSettings, globalSettings] = await Promise.all([
           toolsApi.getBotProfile(slug),
-          toolsApi.getRuntimeSettings("bot", slug),
-          toolsApi.getRuntimeSettings("global"),
+          fetchRuntimeSettings(queryClient, { type: "bot", slug }),
+          fetchRuntimeSettings(queryClient, GLOBAL_SETTINGS),
         ]);
         if (requestId !== latestProfileRequestRef.current) return;
 
@@ -252,10 +264,11 @@ function ToolsBotsPageInner() {
         }
       } catch (err) {
         if (requestId !== latestProfileRequestRef.current) return;
+        setLoadFailed(true);
         setError(err instanceof Error ? err.message : "Failed to load bot profile");
       }
     },
-    []
+    [queryClient]
   );
 
   // Load profiles/models ONCE on mount. This must not depend on
@@ -358,6 +371,7 @@ function ToolsBotsPageInner() {
   const onSave = async (): Promise<boolean> => {
     if (!selectedSlug || !form) return false;
     const slug = selectedSlug;
+    const scope: SettingsScope = { type: "bot", slug };
     // Every runtime runs a catalog endpoint; a runtime change that the bot's
     // endpoint can't follow leaves it without one until a new pick.
     const noModel = missingModel(form);
@@ -368,48 +382,47 @@ function ToolsBotsPageInner() {
     setSaving(true);
     setError(null);
     try {
-      // PATCH preserves backend-owned fields such as persona and bridge state;
-      // Identity changes are saved only by the shared Profile editor.
-      const payload = profilePayload(form, activeProfile, baselineForm, selectedUser || null);
+      // Only edited fields are sent, merged onto the bot as it is now. Identity
+      // changes are saved only by the shared Profile editor.
+      const payload = profilePayload(form, await toolsApi.getBotProfile(slug), baselineForm, selectedUser || null);
       const tags = payload.tags;
-      const defaultVoiceValue = form.default_voice.trim();
-      const updated = await toolsApi.patchBotProfile(slug, payload);
-      // prompt_cache_ttl (TASK-1636): null (explicit Inherit or no row) deletes the
-      // bot row; a present row is written back with its value as is (even null,
-      // "" or something outside 5m|1h), so an unrelated Save never changes it.
+      if (Object.keys(payload).length > 0) await toolsApi.patchBotProfile(slug, payload);
+      // The profile is saved even if a settings write below fails: a retry must
+      // not send it again, or its own tags would come back as a conflict.
+      if (isSelectionCurrent(slug, selectedSlugRef.current)) setBaselineForm((current) => current && {
+        ...form,
+        agent_prompt_cache_ttl: current.agent_prompt_cache_ttl,
+        history_scope: current.history_scope,
+        history_scope_override: current.history_scope_override,
+      });
+      // prompt_cache_ttl (TASK-1636): null (explicit Inherit) deletes the bot row;
+      // a present row is written with its value as is.
       const ttlOverride = form.agent_prompt_cache_ttl;
-      if (ttlOverride === null) {
-        await toolsApi.deleteRuntimeSetting("bot", PROMPT_CACHE_TTL_KEY, slug);
-      } else {
-        await toolsApi.setRuntimeSetting("bot", PROMPT_CACHE_TTL_KEY, ttlOverride.value, slug);
+      if (JSON.stringify(ttlOverride) !== JSON.stringify(baselineForm?.agent_prompt_cache_ttl ?? null)) {
+        if (ttlOverride === null) await clearRuntimeSetting(queryClient, scope, PROMPT_CACHE_TTL_KEY);
+        else await saveRuntimeSetting(queryClient, scope, PROMPT_CACHE_TTL_KEY, ttlOverride.value);
       }
-      // Session-memory continuity family (applies to chat AND agent). Persist
-      // explicitly — these are deliberate per-bot intents, same runtime_settings
-      // store the chat composer writes. continuity is a MIRROR of scope (TASK-518):
-      // true iff scope carries anything. Derive it here so the two can't drift.
-      // Without an override (TASK-2092) the bot inherits: delete both rows.
-      const continuityMirror = form.history_scope !== "none";
-      const continuityOverride = Boolean(form.history_scope_override);
-      if (continuityOverride) {
-        await toolsApi.setRuntimeSetting("bot", "session_memory_continuity", continuityMirror, slug);
-        await toolsApi.setRuntimeSetting("bot", "history_scope", form.history_scope, slug);
-      } else if (baselineForm?.history_scope_override) {
-        await toolsApi.deleteRuntimeSetting("bot", "session_memory_continuity", slug);
-        await toolsApi.deleteRuntimeSetting("bot", "history_scope", slug);
+      // Session-memory continuity family (applies to chat AND agent), the same
+      // runtime_settings the chat composer writes. continuity is a MIRROR of
+      // scope (TASK-518): true iff scope carries anything. Derive it here so the
+      // two can't drift. Without an override (TASK-2092) the bot inherits.
+      const hadOverride = Boolean(baselineForm?.history_scope_override);
+      if (form.history_scope_override && (!hadOverride || form.history_scope !== baselineForm?.history_scope)) {
+        await saveRuntimeSetting(queryClient, scope, "session_memory_continuity", form.history_scope !== "none");
+        await saveRuntimeSetting(queryClient, scope, "history_scope", form.history_scope);
+      } else if (!form.history_scope_override && hadOverride) {
+        await clearRuntimeSetting(queryClient, scope, "session_memory_continuity");
+        await clearRuntimeSetting(queryClient, scope, "history_scope");
       }
-      const refreshed = await toolsApi.getBotProfile(slug);
+      const [refreshed, savedSettings] = await Promise.all([
+        toolsApi.getBotProfile(slug),
+        fetchRuntimeSettings(queryClient, scope),
+      ]);
       // The user picked another bot mid-save: don't load A's data into B's editor.
       if (!isSelectionCurrent(slug, selectedSlugRef.current)) return false;
 
-      const savedRuntimeSettings: Array<{ key: string; value: unknown }> = [];
-      if (ttlOverride !== null) savedRuntimeSettings.push({ key: PROMPT_CACHE_TTL_KEY, value: ttlOverride.value });
-      if (continuityOverride) {
-        savedRuntimeSettings.push({ key: "session_memory_continuity", value: continuityMirror });
-        savedRuntimeSettings.push({ key: "history_scope", value: form.history_scope });
-      }
-
       setActiveProfile(refreshed);
-      const savedForm = toForm(refreshed, defaultVoiceValue, savedRuntimeSettings);
+      const savedForm = toForm(refreshed, refreshed.default_voice || "", savedSettings.settings);
       setForm(savedForm);
       setBaselineForm(savedForm);
       onSaveRevision("Saved to server", refreshed.system_prompt);
@@ -427,7 +440,7 @@ function ToolsBotsPageInner() {
         return {
           ...prev,
           profiles: prev.profiles.map((profile) =>
-            profile.slug === updated.slug
+            profile.slug === refreshed.slug
               ? { ...profile, ...refreshed }
               : profile
           ),
@@ -488,7 +501,10 @@ function ToolsBotsPageInner() {
     setRevisions([]);
     setRevisionsSlug(created.slug);
     setSelectedSlug(created.slug);
-    setSelectedBot(created.slug);
+    // The selection writer ignores a bot its list doesn't have, so refresh first.
+    void invalidateBots().then(() => {
+      if (selectedSlugRef.current === created.slug) setSelectedBot(created.slug);
+    });
     // An already-running model/runtime lookup may finish despite the disabled
     // fieldset. Never discard a newer draft that arrived while POST was pending.
     if (latestDraftRef.current.form && sameBotDraft(
@@ -578,47 +594,6 @@ function ToolsBotsPageInner() {
       notifyRequestFailure(err, "Failed to delete bot");
     } finally {
       setDeleting(false);
-    }
-  };
-
-  const onScanOrphans = async () => {
-    setOrphanScanning(true);
-    setOrphanScan(null);
-    setError(null);
-    try {
-      setOrphanScan(parseOrphanPreview(await toolsApi.cleanupOrphans(true)));
-    } catch (err) {
-      notifyRequestFailure(err, "Scan failed");
-    } finally {
-      setOrphanScanning(false);
-    }
-  };
-
-  const onCleanOrphans = async () => {
-    if (!orphanScan || orphanScan.manifest.counts.proposed === 0) return;
-    setOrphanCleaning(true);
-    setError(null);
-    try {
-      // Re-preview before the destructive request so a rolled-back/legacy API
-      // cannot be used with a stale digest or digestless response.
-      const current = parseOrphanPreview(await toolsApi.cleanupOrphans(true));
-      if (current.manifest.sha256 !== orphanScan.manifest.sha256) {
-        throw new Error("Cleanup preview changed; inspect and confirm again.");
-      }
-      const result = parseOrphanExecution(await toolsApi.cleanupOrphans(false, current.manifest.sha256));
-      setOrphanScan(null);
-      const notice = formatOrphanExecutionNotice(result);
-      notify[notice.tone](notice.message);
-    } catch (err) {
-      setOrphanScan(null);
-      if (serverErrorAlreadyShown(err)) {
-        // A global transport/server toast cannot say whether execution committed.
-        notify.warning("If cleanup execution was sent, inspect the server journal before retrying.");
-      } else {
-        notify.error(`${err instanceof Error ? err.message : "Cleanup failed."} If execution was sent, inspect the server journal before retrying.`);
-      }
-    } finally {
-      setOrphanCleaning(false);
     }
   };
 
@@ -714,7 +689,10 @@ function ToolsBotsPageInner() {
 
 
   // The bot form (prompt, context, model views) is one section of the page's save bar.
-  useSaveSection({ dirty: hasChanges, save: onSave, discard: () => setForm(baselineForm) });
+  useSaveSection({
+    dirty: hasChanges, save: onSave, discard: () => setForm(baselineForm),
+    leavesOn: (params) => { const bot = params.get("bot"); return !!bot && bot !== selectedSlug; },
+  });
   const unsaved = useUnsavedChanges();
 
   const selectBot = (slug: string) => {
@@ -729,7 +707,7 @@ function ToolsBotsPageInner() {
   // row, replacing the roster strip and the in-page tab row.
   useToolsPageControls("/bots", {
     bot: { value: selectedSlug, onChange: selectBot, includeInactive: true },
-    choices: form && !newBotOpen ? [{
+    choices: selectedSlug && !newBotOpen ? [{
       label: "Bot settings", value: activeTab, view: true, panelIdBase: BOT_EDITOR_VIEWS_ID,
       options: botEditorViewOptions, onChange: (tab) => setActiveTab(parseBotEditorTab(tab)),
     }] : undefined,
@@ -740,6 +718,18 @@ function ToolsBotsPageInner() {
       onClick: () => { setNewBotOpen((prev) => !prev); setConfirmDelete(false); },
     }],
   });
+
+  // Folds under the Context tab's five sections, numbered on from them.
+  const contextFolds: Array<(number: number) => ReactNode> = form ? [
+    ...(settingApplies("working_memory_enabled")
+      ? [(number: number) => <WorkingMemorySection key="memory" number={number} botId={selectedSlug} user={selectedUser} />] : []),
+    (number) => (
+      <ContextFold key="chat" number={number} title="Chat bots only" end={CHAT_TOOL_NAMES}>
+        <ChatToolFlags form={form} onToggle={onToggle} />
+      </ContextFold>
+    ),
+    (number) => <BotSkillsSection key="skills" number={number} slug={selectedSlug} actor={selectedUser || null} />,
+  ] : [];
 
   return (
     <ToolsPageShell
@@ -786,6 +776,10 @@ function ToolsBotsPageInner() {
               onPurged={onPurged}
               onInspect={() => setInspectorOpen(true)}
               resolvePalette={(color) => getPalette(colorMap, color)}
+              tags={activeTab === "context" ? <BotEditorTags key={selectedSlug} form={form} setForm={setForm} /> : undefined}
+              action={activeTab === "context"
+                ? <Button variant="accent" size="sm" className="min-h-11 shrink-0" onClick={() => setSeedPreviewOpen(true)}>Preview /new</Button>
+                : undefined}
             />
           )}
 
@@ -798,6 +792,13 @@ function ToolsBotsPageInner() {
             open={inspectorOpen}
             onClose={() => setInspectorOpen(false)}
           />
+
+          <SeedPreviewModal slug={selectedSlug} open={seedPreviewOpen} hideKeys={CONTINUITY_KEYS}
+            onClose={() => {
+              setSeedPreviewOpen(false);
+              // The preview edits this bot's overrides too.
+              void queryClient.invalidateQueries({ queryKey: ["bot-context", selectedSlug] });
+            }} />
 
           {/* Main Editor */}
           {form ? (
@@ -829,41 +830,17 @@ function ToolsBotsPageInner() {
             } />
           </BotEditorTabPanel>
 
-          {/* TASK-2800 Context: what the bot gets. Tags lead (they decide context),
-              then toggles in the narrow column and the long lists in the wide one. */}
+          {/* TASK-3963 Context: what the bot gets. Scope, long-term memory and the chat
+              tools are part of the form (Save); every other control saves at once. */}
           <BotEditorTabPanel tab="context" active={activeTab}>
-              <BotEditorTags key={selectedSlug} form={form} setForm={setForm} />
-              <DesktopColumns split="aside">
-              <div className="min-w-0 space-y-3">
-              {/* History/summaries carry-bits live only here; the context list omits its
-                  duplicate rows. Unchecking the override returns the bot to inherited settings. */}
-              <EditorCard title="Memory & continuity">
-                {settingApplies("session_memory_continuity") && (
-                  <SessionContinuityControls form={form} setForm={setForm} botType={botType} inheritable />
-                )}
-                <div className="space-y-1">
-                  <p className="text-caption uppercase tracking-[0.12em] text-white/25">Long-term memory</p>
-                  <div className="flex flex-wrap gap-1">
-                    <ToggleButton label="Memory" active={form.requires_memory} onClick={() => onToggle("requires_memory")} />
-                  </div>
-                </div>
-              </EditorCard>
-              <EditorCard title="Chat bots only">
-                <ChatToolFlags form={form} onToggle={onToggle} />
-              </EditorCard>
-              {/* TASK-1281: working memory saves on its own, outside Save. */}
-              {settingApplies("working_memory_enabled") && <WorkingMemorySection key={selectedSlug} botId={selectedSlug} user={selectedUser} />}
-              </div>
-              <div className="min-w-0 space-y-3">
-              {/* TASK-620: per-bot context surface; its rows save on their own. */}
-              <BotContextPanel
-                slug={selectedSlug}
-                hideKeys={settingApplies("session_memory_continuity") ? CONTINUITY_KEYS : undefined}
-              />
-              {/* Skills (TASK-1309): saves immediately, outside the page's Save */}
-              <BotSkillsSection key={selectedSlug} slug={selectedSlug} actor={selectedUser || null} />
-              </div>
-              </DesktopColumns>
+            <BotContextPanel
+              key={selectedSlug}
+              slug={selectedSlug}
+              name={activeProfile?.name || selectedSlug}
+              included={<ContextIncludedRows form={form} setForm={setForm} botName={activeProfile?.name || selectedSlug} isAgent={botType === "agent"} />}
+            >
+              {contextFolds.map((fold, index) => fold(index + 6))}
+            </BotContextPanel>
           </BotEditorTabPanel>
 
           {/* TASK-2800 Model: how the bot runs. Model/runtime on the left; voice output
@@ -900,20 +877,18 @@ function ToolsBotsPageInner() {
         </div></ViewTabPanel>
         </>
       ) : (
-        <div className="p-4 text-body text-white/55">Select a bot to edit.</div>
+        <div className="p-4 text-body text-white/55">
+          {!selectedSlug ? "Select a bot to edit." : loadFailed
+            ? <RetryButton onRetry={() => void loadSelectedBotFromServer(selectedSlug)} label={`Retry loading ${selectedSlug}`} />
+            : "Loading…"}
+        </div>
       )}
       </section>}
 
       {!newBotOpen && (activeTab === "model" || !form) && (
         <details className="group min-w-0">
           <summary className="inline-flex min-h-11 cursor-pointer items-center px-1 text-caption uppercase tracking-[0.14em] text-white/45 hover:text-white/70">Maintenance</summary>
-          <MaintenancePanel
-            onScanOrphans={() => void onScanOrphans()}
-            orphanScanning={orphanScanning}
-            orphanScan={orphanScan}
-            onCleanOrphans={() => void onCleanOrphans()}
-            orphanCleaning={orphanCleaning}
-          />
+          <MaintenancePanel cleanup={orphans} />
         </details>
       )}
 

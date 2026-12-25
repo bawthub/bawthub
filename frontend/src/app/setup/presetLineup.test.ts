@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { BotPresetRow } from "./api";
+import type { BotPresetRow, BotPresetsResult } from "./api";
 import { addLineup, lineupNeedsAttention, PENDING_LINEUP_STORAGE_KEY, readPendingLineup, selectionAfterLoad, serialSaver, writePendingLineup } from "./presetLineup";
+
+const result = (rows: unknown[], over: Partial<BotPresetsResult> = {}): BotPresetsResult =>
+  ({ rows: rows as BotPresetRow[], openBot: null, coordinatorMissing: false, ...over });
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -87,15 +90,17 @@ test("after a reload, the lineup GET doesn't replace the pending snapshot and Re
   const row = { ref: "starter/critic", slug: "critic", name: "Critic" };
   const failed = await addLineup(storage, [], async (selection) => {
     posted.push(selection);
-    return [{ ...row, action: "failed", reason: "Not created" }] as BotPresetRow[];
+    return result([{ ...row, action: "failed", reason: "Not created" }], { coordinatorMissing: true });
   });
   assert.equal(failed.open, true);
+  assert.deepEqual([failed.openBot, failed.coordinatorMissing], [null, true]);
   assert.notEqual(readPendingLineup(storage), null); // still pending after a failed row
   const done = await addLineup(storage, [], async (selection) => {
     posted.push(selection);
-    return [{ ...row, action: "created" }, { ...row, ref: "starter/scout", action: "skip" }] as BotPresetRow[];
+    return result([{ ...row, action: "created" }, { ...row, ref: "starter/scout", action: "skip" }], { openBot: "scout" });
   });
   assert.equal(done.open, false);
+  assert.equal(done.openBot, "scout", "the server names the bot to open, not the first created one");
   assert.deepEqual(posted, [["starter/critic", "starter/scout"], ["starter/critic", "starter/scout"]]);
   assert.equal(readPendingLineup(storage), null); // cleared once nothing needs attention
 });
@@ -105,7 +110,7 @@ test("without a pending lineup, only a stored choice starts checked and the curr
   assert.deepEqual(selectionAfterLoad(null, { stored: true, selection: ["starter/critic"] }), ["starter/critic"]);
   const posted: string[][] = [];
   const storage = { getItem: () => null, removeItem: () => undefined };
-  await addLineup(storage, ["starter/scout"], async (selection) => { posted.push(selection); return []; });
+  await addLineup(storage, ["starter/scout"], async (selection) => { posted.push(selection); return result([]); });
   assert.deepEqual(posted, [["starter/scout"]]);
 });
 
@@ -125,6 +130,16 @@ test("custom names and icons travel with the create request, so the name sets th
   }) as typeof fetch;
   await applyBotPresets(["stock/a"], fetcher, false, { "stock/a": { name: "Cool Guy" } });
   assert.deepEqual(sent, { selection: ["stock/a"], guide_me: false, identities: { "stock/a": { name: "Cool Guy" } } });
+});
+
+test("the create reply says which bot to open, and when the coordinator is missing (TASK-4069)", async () => {
+  const { applyBotPresets } = await import("./api");
+  const reply = (body: unknown) => (async () => Response.json(body)) as unknown as typeof fetch;
+  const rows = [{ ref: "stock/a", slug: "a", name: "A", action: "created" }];
+  assert.deepEqual(await applyBotPresets(["stock/a"], reply({ results: rows, open_bot: "a", coordinator_missing: false }), false),
+    { rows, openBot: "a", coordinatorMissing: false });
+  assert.deepEqual(await applyBotPresets(["stock/a"], reply({ results: [], open_bot: null, coordinator_missing: true }), false),
+    { rows: [], openBot: null, coordinatorMissing: true });
 });
 
 test("the pending lineup keeps identities for selected presets only", () => {

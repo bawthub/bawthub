@@ -81,7 +81,7 @@ export async function fetchSystemEvents(
 ): Promise<SystemEventPage> {
   const params = new URLSearchParams({ user_id: userId, limit: String(limit) });
   if (after) params.set("after", after);
-  const res = await fetch(`/api/llm/system/events?${params.toString()}`, { cache: "no-store", signal });
+  const res = await fetch(`/api/chat/proxy/v1/system/events?${params.toString()}`, { cache: "no-store", signal });
   if (res.status === 404 || res.status === 503) throw new SystemEventsUnsupported(`system events: ${res.status}`);
   if (!res.ok) throw new Error(`system events: ${res.status}`);
   const body = await res.json() as Partial<SystemEventPage>;

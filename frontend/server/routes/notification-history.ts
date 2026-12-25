@@ -8,7 +8,8 @@
  *   place (TASK-3774). Read state and position never change, and a late or
  *   repeated firing changes nothing.
  * - GET /internal/notifications (internal port, service-authenticated): what
- *   was sent and when, for the MCP tool. Never marks anything read.
+ *   was sent and when, for the MCP tool. Never marks anything read. The tool
+ *   names the private bots its caller may not see in `exclude_bot` (TASK-4104).
  */
 import { Hono } from "hono";
 import type { Prisma } from "@prisma/client";
@@ -67,10 +68,14 @@ internalNotificationHistoryRoutes.get("/internal/notifications", async (c) => {
   const until = time(c.req.query("until"));
   if (since === "bad" || until === "bad") return c.json({ error: "since/until must be ISO time or Unix seconds" }, 400);
   const limit = Math.min(Math.max(parseInt(c.req.query("limit") || "20", 10) || 20, 1), 100);
+  const pushId = c.req.query("push_id");
+  const excludeBots = c.req.queries("exclude_bot") ?? [];
 
   const where: Prisma.BotReplyNotificationWhereInput = {
     entityId,
+    ...(pushId ? { turnId: `push-${pushId}` } : {}),
     ...(kind ? { kind } : {}),
+    ...(excludeBots.length ? { botId: { notIn: excludeBots } } : {}),
     ...(since || until ? { createdAt: { ...(since ? { gte: since } : {}), ...(until ? { lte: until } : {}) } } : {}),
   };
   try {

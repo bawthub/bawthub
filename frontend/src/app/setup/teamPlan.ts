@@ -3,9 +3,9 @@
  * Setup proposes a team from the preset catalog with a plain chain of who
  * answers to whom.
  *
- * Roles come from the presets' tags only (never bot names): `lead`,
- * `coordinator`, `coder`, `reviewer`, `arbiter`; a preset without tags is an
- * assistant. Pure: the panel renders what this returns.
+ * Roles never come from bot names: `lead`, `coder`, `reviewer` and `arbiter`
+ * are the presets' tags, a coordinator is one the server says coordinates, and
+ * a preset without tags is an assistant. Pure: the panel renders what this returns.
  */
 
 export type TeamPurpose = "software" | "everyday";
@@ -17,6 +17,8 @@ export interface TeamPreset {
   ref: string;
   name: string;
   tags?: string[];
+  /** The server's word that its bot will be a coordinator (from capabilities, not the name). */
+  coordinates?: boolean;
   recommended?: boolean;
 }
 
@@ -29,7 +31,7 @@ export interface TeamMember {
 
 export const PURPOSES: { id: TeamPurpose; icon: string; title: string; detail: string }[] = [
   { id: "software", icon: "💻", title: "Building software", detail: "A team that plans, codes, reviews and merges" },
-  { id: "everyday", icon: "🏠", title: "Everyday help", detail: "One assistant for home, research and writing" },
+  { id: "everyday", icon: "🏠", title: "Everyday help", detail: "A coordinator and an assistant for home, research and writing" },
 ];
 
 /** Plain words for each role: a short label and its job in one line. */
@@ -58,18 +60,41 @@ const SHAPES: Record<TeamPurpose, Record<TeamSize, Partial<Record<TeamRole, numb
     small: { lead: 0, coordinator: 1, coder: 1, reviewer: 1, arbiter: 0 },
   },
   everyday: {
-    full: { assistant: 1, coordinator: 0 },
-    small: { assistant: 1, coordinator: 0 },
+    full: { assistant: 1, coordinator: 1 },
+    small: { assistant: 1, coordinator: 1 },
   },
 };
 
 /** A preset's role from its tags, highest layer first; null when it has no team role. */
-export function roleOf(preset: Pick<TeamPreset, "tags">): TeamRole | null {
+export function roleOf(preset: Pick<TeamPreset, "tags" | "coordinates">): TeamRole | null {
   const tags = preset.tags ?? [];
   if (!tags.length) return "assistant";
-  for (const role of ORDER) if (role !== "assistant" && tags.includes(role)) return role;
+  for (const role of ORDER) {
+    if (role === "coordinator" ? preset.coordinates : role !== "assistant" && tags.includes(role)) return role;
+  }
   return null;
 }
+
+/** Recommended first, otherwise catalog order; the server picks its coordinator the same way. */
+function ranked<T extends TeamPreset>(presets: readonly T[]): T[] {
+  return [...presets].sort((a, b) => Number(!!b.recommended) - Number(!!a.recommended));
+}
+
+/** A selection for a new install always has a coordinator (TASK-4069). */
+export function withCoordinator(selection: string[], presets: readonly TeamPreset[], required: boolean): string[] {
+  const offered = ranked(presets.filter((preset) => preset.coordinates));
+  if (!required || !offered.length || offered.some((preset) => selection.includes(preset.ref))) return selection;
+  return [...selection, offered[0].ref];
+}
+
+/** The one checked coordinator a new install can't drop, or null when it may be unchecked. */
+export function lockedCoordinator(selection: readonly string[], presets: readonly TeamPreset[], required: boolean): string | null {
+  const checked = presets.filter((preset) => preset.coordinates && selection.includes(preset.ref));
+  return required && checked.length === 1 ? checked[0].ref : null;
+}
+
+/** Shown on the locked row. */
+export const LOCKED_COORDINATOR_NOTE = "Always included: this is the bot you start with. To swap it, check another coordinator first.";
 
 /**
  * The team for a purpose: every preset whose role the purpose uses, in layer
@@ -82,11 +107,7 @@ export function proposeTeam(presets: readonly TeamPreset[], purpose: TeamPurpose
   for (const role of ORDER) {
     const want = shape[role];
     if (want === undefined) continue;
-    const matching = presets
-      .map((preset, index) => ({ preset, index }))
-      .filter(({ preset }) => roleOf(preset) === role)
-      .sort((a, b) => Number(!!b.preset.recommended) - Number(!!a.preset.recommended) || a.index - b.index);
-    matching.forEach(({ preset }, i) => members.push({ ref: preset.ref, role, proposed: i < want }));
+    ranked(presets.filter((preset) => roleOf(preset) === role)).forEach((preset, i) => members.push({ ref: preset.ref, role, proposed: i < want }));
   }
   return members;
 }
@@ -166,5 +187,7 @@ export function teamFlow(members: readonly TeamMember[], checked: ReadonlySet<st
   if (rest.length) text += ` ${list(rest)}.`;
   const lead = on.find((m) => m.role === "lead" && m.ref !== contact.ref);
   if (lead) text += ` ${nameOf(lead.ref)} sets direction and checks quality.`;
+  const assistants = names("assistant");
+  if (assistants.length) text += ` ${list(assistants)} ${assistants.length > 1 ? "are" : "is"} there for everyday questions and writing.`;
   return text;
 }

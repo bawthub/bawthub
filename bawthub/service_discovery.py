@@ -11,8 +11,14 @@ from collections.abc import Awaitable
 from functools import partial, wraps
 from urllib.parse import urlsplit
 
+from websockets.exceptions import WebSocketException
+
 from bawthub.constants import STT_FALLBACK_SERVER, STT_SERVER, TTS_SERVER
-from bawthub.exceptions import MissingServiceAtCapacity, MissingServiceTimeout
+from bawthub.exceptions import (
+    MissingServiceAtCapacity,
+    MissingServiceTimeout,
+    MissingServiceUnavailable,
+)
 from bawthub.timer import Stopwatch
 
 logger = logging.getLogger(__name__)
@@ -82,7 +88,10 @@ async def find_instance(
     max_trials: int = 3,
 ) -> S:
     stopwatch = Stopwatch()
-    instances = await get_instances(service_name)
+    try:
+        instances = await get_instances(service_name)
+    except OSError as exc:  # its name doesn't resolve while it is down
+        raise MissingServiceUnavailable(service_name) from exc
     max_trials = min(len(instances), max_trials)
     for instance in instances:
         client = client_factory(instance)
@@ -115,6 +124,8 @@ async def find_instance(
                 else:
                     if isinstance(exc, TimeoutError):
                         raise MissingServiceTimeout(service_name) from exc
+                    elif isinstance(exc, (OSError, WebSocketException)):
+                        raise MissingServiceUnavailable(service_name) from exc
                     else:
                         raise  # Let internal errors propagate
         elapsed = pingwatch.time()

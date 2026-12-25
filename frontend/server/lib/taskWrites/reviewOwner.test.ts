@@ -37,6 +37,7 @@ async function run(owner: string | null, fields: PatchTaskInput["fields"] = {}, 
     },
     touch: () => {},
     content: () => {},
+    moved: () => {},
     record: async (...entries: ScopedActivity[]) => { audits.push(...entries); },
   } as unknown as WriteScope;
   const result = await patchTask(scope, {

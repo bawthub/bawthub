@@ -17,6 +17,7 @@ class _Owner:
     def __init__(self, results: list[bool]):
         self._results = list(results)
         self.probes = 0
+        self.catalog_reads = 0
         self.is_available = False
 
     def owns_voice(self, voice_id: str) -> bool:
@@ -34,6 +35,9 @@ class _Owner:
         self.probes += 1
         self.is_available = self._results.pop(0) if self._results else False
         return self.is_available
+
+    async def refresh_catalog(self) -> None:
+        self.catalog_reads += 1
 
 
 def _registry(
@@ -84,3 +88,36 @@ def test_unavailable_reason_says_what_the_voice_needs(
     owner.connection_needed = "a Moshi voice server"
     assert reg.unavailable_reason("blend-x") == "This voice needs a Moshi voice server"
     assert reg.unavailable_reason("nope") == "This voice isn't available here"
+
+
+class _Other(_Owner):
+    provider_name = "other"
+
+    def owns_voice(self, voice_id: str) -> bool:
+        return False
+
+
+@pytest.mark.asyncio
+async def test_a_chosen_voice_never_moves_to_another_engine(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    owner, other = _Owner([False]), _Other([True, True])
+    reg = _registry(owner, monkeypatch)
+    reg._providers[other.provider_name] = other  # type: ignore[assignment]
+    assert await reg.select_template("blend-x") is None
+    # With no voice chosen, any engine that works will do.
+    assert await reg.select_template(None) is other
+
+
+@pytest.mark.asyncio
+async def test_an_engine_connected_later_loads_its_voices(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    owner = _Owner([False, True, True])
+    reg = _registry(owner, monkeypatch)
+    monkeypatch.setattr(registry_mod, "HEALTH_TTL_SEC", 0.0)
+    assert await reg.select_template("blend-x") is None
+    assert owner.catalog_reads == 0
+    assert await reg.select_template("blend-x") is owner
+    assert await reg.select_template("blend-x") is owner
+    assert owner.catalog_reads == 1

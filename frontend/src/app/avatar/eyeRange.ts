@@ -1,7 +1,14 @@
 import { Quaternion, Vector3 } from "three";
 import { VRMLookAtBoneApplier, type VRM } from "@pixiv/three-vrm";
+import type { EyeReach } from "./glance";
 
-const tuned = new WeakSet<object>();
+/** How far a model's eyes can turn to either side and up/down (radians). */
+export interface EyeRange { yaw: EyeReach; pitch: EyeReach }
+
+/** Blendshape eyes have weights for limits, not angles: assume an ordinary human range. */
+const DEFAULT_RANGE: EyeRange = { yaw: { down: 0.2, up: 0.2 }, pitch: { down: 0.15, up: 0.15 } };
+
+const tuned = new WeakMap<object, EyeRange>();
 
 /**
  * Let bone-driven eyes turn 1:1 toward their target, up to the model's own
@@ -18,11 +25,19 @@ const tuned = new WeakSet<object>();
  * On some rigs a positive pitch physically turns the eyes down, so looking up
  * was clamped by the model's (usually smaller) look-down limit. The actual
  * bone response is checked once and the vertical limits swapped to match.
+ * Returns the range the eyes really have.
  */
-export function tuneEyeRange(vrm: VRM): void {
+export function tuneEyeRange(vrm: VRM): EyeRange {
   const applier = vrm.lookAt?.applier;
-  if (!(applier instanceof VRMLookAtBoneApplier) || tuned.has(applier)) return;
-  tuned.add(applier);
+  if (!(applier instanceof VRMLookAtBoneApplier)) return DEFAULT_RANGE;
+  const done = tuned.get(applier);
+  if (done) return done;
+  const rad = Math.PI / 180;
+  const side = Math.min(applier.rangeMapHorizontalInner.outputScale, applier.rangeMapHorizontalOuter.outputScale) * rad;
+  // Read before the swap below, while up and down still mean what the model says.
+  const range: EyeRange = { yaw: { down: side, up: side }, pitch: {
+    down: applier.rangeMapVerticalDown.outputScale * rad, up: applier.rangeMapVerticalUp.outputScale * rad } };
+  tuned.set(applier, range);
   for (const map of [applier.rangeMapHorizontalInner, applier.rangeMapHorizontalOuter,
     applier.rangeMapVerticalDown, applier.rangeMapVerticalUp]) {
     if (map.outputScale > 0 && map.outputScale < map.inputMaxValue) map.inputMaxValue = map.outputScale;
@@ -32,6 +47,7 @@ export function tuneEyeRange(vrm: VRM): void {
     applier.rangeMapVerticalUp = applier.rangeMapVerticalDown;
     applier.rangeMapVerticalDown = up;
   }
+  return range;
 }
 
 const _q0 = new Quaternion();

@@ -9,7 +9,7 @@ import {
   type ContextSeedResponse,
   type ConfigSchemaResponse,
 } from "@/app/tools/api";
-import BudgetBreakdown, { BOUNDED_CONTEXT_KEYS } from "./BudgetBreakdown";
+import BudgetBreakdown from "./BudgetBreakdown";
 import ContextSettingsList from "./ContextSettingsList";
 import { buildResolvedFromBot, type ResolvedSetting } from "../_lib/contextModel";
 import { loadContextSeed } from "../_lib/contextSeed";
@@ -57,8 +57,11 @@ export default function SeedPreviewModal({
   slug,
   open,
   onClose,
+  hideKeys = [],
 }: {
   slug: string;
+  /** Settings the page underneath edits itself. */
+  hideKeys?: readonly string[];
   open: boolean;
   onClose: () => void;
 }) {
@@ -148,7 +151,9 @@ export default function SeedPreviewModal({
                   </p>
                 </div>
               ) : data ? (
-                <BudgetBreakdown seed={data} editor={{ scope: { type: "bot", slug }, resolved, onSaved: refetch }} />
+                <div className="@container overflow-hidden rounded-xl border border-white/10">
+                  <BudgetBreakdown seed={data} reserve={resolved.get("request_output_reserve")} />
+                </div>
               ) : null}
 
               {/* Editable per-bot overrides — saving re-runs the seed so the
@@ -165,7 +170,7 @@ export default function SeedPreviewModal({
                   schema={schema}
                   resolved={resolved}
                   onSaved={refetch}
-                  hideKeys={data && !data.unavailable && data.sizing ? BOUNDED_CONTEXT_KEYS : undefined}
+                  hideKeys={data && !data.unavailable ? [...hideKeys, "request_output_reserve"] : hideKeys}
                 />
               </div>
 

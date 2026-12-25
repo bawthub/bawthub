@@ -16,16 +16,19 @@ export function refuseNewChat(botId: string, side: boolean): boolean {
   return true;
 }
 
+/** The server refused the send before running anything, so it never arrived. */
+export const refusedBeforeRun = (error: unknown): boolean => error instanceof SelectedSessionUnavailableError
+  || error instanceof SideChatRefusedError || error instanceof GateRefusedError;
+
 /**
  * TASK-3888: a side message that wasn't accepted goes back in the side's box
  * (`giveBack`). Holding it could send it after the side ended. False when the
  * failure isn't a refusal, so the ordinary failure handling shows it.
  */
 export function giveBackSideSend(botId: string, sessionId: string | null | undefined, error: unknown, giveBack: () => void): boolean {
+  if (!refusedBeforeRun(error) && !chatPostFailedBeforeAppReached(error)) return false;
   const ended = error instanceof SelectedSessionUnavailableError
     || (error instanceof SideChatRefusedError && error.code === "side_ended");
-  if (!ended && !(error instanceof SideChatRefusedError) && !(error instanceof GateRefusedError)
-    && !chatPostFailedBeforeAppReached(error)) return false;
   giveBack();
   if (sessionId && ended) useSideChats.getState().markEnded(botId, sessionId);
   notify.warning(`${error instanceof Error ? error.message : String(error)} Your message is back in the box.`, {

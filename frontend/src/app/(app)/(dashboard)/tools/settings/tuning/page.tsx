@@ -3,7 +3,7 @@
 // Settings › Tuning (TASK-3195 v2): every runtime setting, grouped by topic,
 // with its source shown as words and a coloured edge, edited in place.
 
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { Loader2, Search } from "lucide-react";
 import { useCallback, useMemo, useState } from "react";
 import { Input, Select } from "@/lib/ui";
@@ -12,55 +12,31 @@ import { useBots } from "@/lib/useBots";
 import { useBotIcon } from "@/app/chat/useBotIcon";
 import SectionHeader from "../_components/SectionHeader";
 import { CURATED_KEYS } from "../_lib/tuningCuratedKeys";
-import type { ConfigSchemaResponse } from "@/app/tools/api-types";
 import {
-  applyRecordChange,
+  GLOBAL_SETTINGS, clearRuntimeSetting, saveRuntimeSetting, useAllRuntimeSettings, useConfigSchema, type SettingsScope,
+} from "@/app/tools/runtimeSettings";
+import {
   buildSettings,
   filterCounts,
   filterSettings,
   groupSettings,
   visibleSettings,
-  type SettingRecord,
   type TuningFilter,
 } from "./tuningModel";
 import { TuningRow, type RowActions, type Scope } from "./TuningRow";
 
-interface SettingsListResponse {
-  settings: SettingRecord[];
-  total_count: number;
-}
-
-const SETTINGS_KEY = ["llm-settings", "all"] as const;
 const ALL = "__all__";
 
-async function check(res: Response, what: string) {
-  if (!res.ok) throw new Error(`${what} failed (${res.status}): ${await res.text()}`);
-}
+const settingsScope = (scope: Scope): SettingsScope =>
+  scope.type === "bot" ? { type: "bot", slug: scope.bot } : GLOBAL_SETTINGS;
 
 export default function TuningSettingsPage() {
   const queryClient = useQueryClient();
   const { bots } = useBots();
   const botIcon = useBotIcon();
 
-  const settingsQuery = useQuery<SettingsListResponse>({
-    queryKey: SETTINGS_KEY,
-    queryFn: async () => {
-      const res = await fetch("/api/llm/settings/all?limit=1000", { cache: "no-store" });
-      await check(res, "Loading settings");
-      return (await res.json()) as SettingsListResponse;
-    },
-    staleTime: 10_000,
-  });
-
-  const schemaQuery = useQuery<ConfigSchemaResponse>({
-    queryKey: ["config-schema"],
-    queryFn: async () => {
-      const res = await fetch("/api/chat/proxy/v1/config/schema", { cache: "no-store" });
-      await check(res, "Loading the settings list");
-      return (await res.json()) as ConfigSchemaResponse;
-    },
-    staleTime: 5 * 60_000,
-  });
+  const settingsQuery = useAllRuntimeSettings();
+  const schemaQuery = useConfigSchema();
 
   const [viewKey, setViewKey] = useState<string>(ALL);
   const viewBot = viewKey === ALL ? null : viewKey;
@@ -82,36 +58,12 @@ export default function TuningSettingsPage() {
   const botList = useMemo(() => bots.map((b) => ({ slug: b.slug, name: b.name || b.slug })), [bots]);
   const botName = useCallback((slug: string) => botList.find((b) => b.slug === slug)?.name ?? slug, [botList]);
 
-  // Writes patch the cached list with what the server now holds (no refetch).
-  const patch = useCallback(
-    (change: Parameters<typeof applyRecordChange>[1]) =>
-      queryClient.setQueryData<SettingsListResponse>(SETTINGS_KEY, (old) =>
-        old ? { ...old, settings: applyRecordChange(old.settings, change) } : old,
-      ),
-    [queryClient],
-  );
-
   const actions: RowActions = useMemo(
     () => ({
-      save: async (setting, scope: Scope, value) => {
-        const scope_id = scope.type === "bot" ? scope.bot : null;
-        const res = await fetch("/api/llm/settings", {
-          method: "PUT",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ scope_type: scope.type, scope_id, key: setting.key, value }),
-        });
-        await check(res, "Save");
-        patch({ scope_type: scope.type, scope_id: scope_id ?? "*", key: setting.key, value });
-      },
-      remove: async (setting, scope: Scope) => {
-        const params = new URLSearchParams({ scope_type: scope.type, key: setting.key });
-        if (scope.type === "bot") params.set("scope_id", scope.bot);
-        const res = await fetch(`/api/llm/settings?${params.toString()}`, { method: "DELETE" });
-        await check(res, "Remove");
-        patch({ scope_type: scope.type, scope_id: scope.type === "bot" ? scope.bot : "*", key: setting.key, removed: true });
-      },
+      save: (setting, scope: Scope, value) => saveRuntimeSetting(queryClient, settingsScope(scope), setting.key, value),
+      remove: (setting, scope: Scope) => clearRuntimeSetting(queryClient, settingsScope(scope), setting.key),
     }),
-    [patch],
+    [queryClient],
   );
 
   const viewOptions = useMemo(

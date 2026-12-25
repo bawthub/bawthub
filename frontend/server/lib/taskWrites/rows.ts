@@ -27,6 +27,21 @@ export async function updateTaskRow(s: WriteScope, taskId: string, data: TaskRow
 }
 
 /**
+ * Give the tasks positions 0..n in the order given, writing and touching only
+ * the ones that move. Raw SQL so a card shifted by another one's move does not
+ * bump updatedAt and read as edited (TASK-3987).
+ */
+export async function writePositions(s: WriteScope, orderedIds: readonly string[]): Promise<void> {
+  if (orderedIds.length === 0) return;
+  const moved = await s.tx.$queryRaw<Array<{ id: string }>>`
+    UPDATE "AgentTask" AS t SET "position" = u.ord::int - 1
+    FROM unnest(${[...orderedIds]}::text[]) WITH ORDINALITY AS u(id, ord)
+    WHERE t."id" = u.id AND t."position" <> u.ord::int - 1
+    RETURNING t."id"`;
+  s.touch(...moved.map((t) => t.id));
+}
+
+/**
  * Bot deletion: unassign one card only while it still has this owner and
  * status (a card reassigned meanwhile is left alone), invariants applied.
  * Runs in the caller's transaction, outside a handler run. Returns rows moved.

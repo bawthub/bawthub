@@ -8,7 +8,7 @@ import { OllamaPullRow } from "@/lib/ui/OllamaPullRow";
 import { sameOllamaModel } from "@/lib/ui/ollamaPull";
 import type { OllamaPull } from "@/lib/ui/ollamaPullsLive";
 import type { BotProfileResponse, CatalogModel, ModelAccessPath, ModelEndpoint } from "@/app/tools/api";
-import { DroppableRouteRow, MovableBotChip } from "@/app/tools/botModelDrag";
+import { DROP_HIGHLIGHT, DroppableRouteRow, MovableBotChip } from "@/app/tools/botModelDrag";
 import { accessLaneKind, accessLaneKindText, accessLaneLabel } from "@/app/tools/modelCatalogPresentation";
 import type { MovableBot } from "@/app/tools/useBotModelMove";
 
@@ -111,7 +111,7 @@ export function ProviderAccessLanes({ lanes, movingSlug, onMoveBot, onAddToLane,
         const name = row.model.display_name || row.model.key;
         return <DroppableRouteRow key={row.route.id} modelKey={row.model.key} endpointId={row.route.id}
           title={`${name}: drop a bot here to run it on ${lane.label}`}
-          className={(isOver) => clsx("min-w-0 pl-3 pr-1 transition-colors", isOver ? "bg-cyan-400/[0.14] ring-2 ring-inset ring-cyan-300/60" : "hover:bg-white/[0.02]")}>
+          className={(isOver) => clsx("min-w-0 pl-3 pr-1 transition-colors", isOver ? DROP_HIGHLIGHT : "hover:bg-white/[0.02]")}>
           <div className="flex min-h-11 items-center gap-1">
             <h4 className="min-w-0 flex-1 truncate text-body font-medium text-white/85" title={row.model.description || row.model.key}>{name}</h4>
             <button type="button" onClick={() => onManage(lane, row)} aria-label={`Manage ${name} on ${lane.label}`} title="Model options" className="grid h-10 w-10 shrink-0 place-items-center rounded-md text-white/45 hover:bg-white/[0.07] hover:text-white">

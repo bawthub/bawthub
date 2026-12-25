@@ -125,7 +125,6 @@ export default function TaskReviewHistory({ taskId, description, editable = fals
   const retryRef = useRef<{ text: string; stage: TaskReviewStage; key: string; targetRevision?: string } | null>(null);
   const availability = useQuery({ queryKey: ["task-review-availability"], queryFn: agentsApi.getTaskReviewAvailability, staleTime: 15_000 });
   const reviewsQuery = useInfiniteQuery({
-    enabled: availability.data?.ready === true,
     queryKey: ["task-reviews", taskId],
     queryFn: ({ pageParam }) => agentsApi.listTaskReviews(taskId, pageParam),
     initialPageParam: "" as string,
@@ -171,10 +170,7 @@ export default function TaskReviewHistory({ taskId, description, editable = fals
       <h4 className="text-caption font-semibold uppercase tracking-[0.14em] text-white/55">
         Review history{total > 0 && <span className="normal-case tracking-normal text-white/50"> · {total} review{total === 1 ? "" : "s"}</span>}
       </h4>
-      {availability.isPending ? <p className="text-caption text-white/55">Checking review history…</p> :
-        availability.isError ? <div role="alert" className="text-caption text-red-300">Review availability unknown. <button type="button" onClick={() => void availability.refetch()} className="underline focus-visible:ring-2 focus-visible:ring-white/70">Retry</button></div> :
-        !availability.data?.ready ? <p className="text-caption text-white/55">Review history awaits schema setup; existing task actions remain available.</p> :
-        reviewsQuery.isPending ? <p className="text-caption text-white/55">Loading reviews…</p> :
+      {reviewsQuery.isPending ? <p className="text-caption text-white/55">Loading reviews…</p> :
         reviewsQuery.isError ? <div role="alert" className="text-caption text-red-300">Reviews unavailable. <button type="button" onClick={() => void reviewsQuery.refetch()} className="underline focus-visible:ring-2 focus-visible:ring-white/70">Retry</button></div> :
         reviews.length === 0 ? <p className="text-caption text-white/50">No recorded reviews yet. Older task responses are not automatically classified as reviews.</p> : (
           <>
@@ -191,7 +187,7 @@ export default function TaskReviewHistory({ taskId, description, editable = fals
             )}
           </>
         )}
-      {editable && availability.data?.ready && !availability.data.canWrite && (
+      {editable && availability.data?.canWrite === false && (
         <p className="text-caption text-white/55">Review comments can be added from a signed-in reviewer session, not this one.</p>
       )}
       {editable && availability.data?.canWrite && (
@@ -213,7 +209,6 @@ export default function TaskReviewHistory({ taskId, description, editable = fals
   // Fetch the first page for the count, but do not mount review bodies/editors
   // until the user opens the archive. Unknown counts must not masquerade as 0.
   const count = reviewsQuery.data ? String(Math.max(total, reviews.length)) :
-    availability.isError || reviewsQuery.isError ? "unavailable" :
-    availability.data && !availability.data.ready ? "not set up" : "loading…";
+    reviewsQuery.isError ? "unavailable" : "loading…";
   return closedTask ? <TaskHistoryDisclosure label={`Reviews: ${count}`}>{content}</TaskHistoryDisclosure> : content;
 }

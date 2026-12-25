@@ -7,16 +7,15 @@
  * to move it between real neighbours, to the top or bottom, or out. Finished
  * tasks show nothing (finishing clears focus). Read-only views show the rank.
  *
- * Writes go through useMoveTask, the board's own move: the board, the open
- * popup and the lists update at once, roll back if the server refuses, and
- * refetch after.
+ * Writes go through useTaskMutation, the one task edit: the board, the open
+ * popup and the lists update at once and roll back if the server refuses.
  */
 
 import { useRef, useState } from "react";
 import { ChevronDown, Target } from "lucide-react";
 import type { AgentTask } from "@/app/tasks/api";
 import type { FocusOp } from "@/lib/taskFocus";
-import { useMoveTask } from "../board/useMoveTask";
+import { useTaskMutation } from "@/app/tasks/taskEdits";
 import TaskFocusList from "./TaskFocusList";
 import { CHIP, focusChipState } from "./taskFocusChip";
 
@@ -27,7 +26,7 @@ export default function TaskFocusChip({ task, editable }: { task: AgentTask; edi
   const [error, setError] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
   const anchorRef = useRef<HTMLButtonElement>(null);
-  const move = useMoveTask((_move, message) => setError(message));
+  const move = useTaskMutation((_edit, message) => setError(message));
   const state = focusChipState(task.status, task.focusRank, editable);
   if (state.kind === "none") return null;
 

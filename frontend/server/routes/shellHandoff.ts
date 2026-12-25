@@ -51,7 +51,7 @@ import { Hono, type Context } from "hono";
 import { serialize as serializeCookie } from "hono/utils/cookie";
 import { desktopHandoffPerson, type HandoffPerson } from "../lib/auth/desktopSession";
 import type { AuthRuntime } from "../lib/auth/runtime";
-import { identityHeadersTrusted } from "../lib/identity/headerTrust";
+import { provenProxyIdentity } from "../lib/identity/headerTrust";
 
 export const SHELL_HANDOFF_DONE_PATH = "/api/shell/handoff/done";
 const DESKTOP_PATH = "/api/shell/handoff/desktop";
@@ -155,14 +155,14 @@ export function createShellHandoffRoutes(opts: ShellHandoffOptions = {}) {
     for (const [code, p] of pending) if (p.expires <= t) pending.delete(code);
   };
 
-  /** The proxy-signed-in person's email and session cookies, or why not. */
-  const signedIn = (c: { req: { header: (n: string) => string | undefined } }) => {
-    const email = c.req.header("x-forwarded-email") || c.req.header("x-auth-request-email");
-    if (!identityHeadersTrusted(env) || !email) return { error: "This server has no sign-in proxy to hand over from." } as const;
+  /** The proxy-signed-in person and their session cookies, or why not. */
+  const signedIn = (c: Context) => {
+    const label = provenProxyIdentity(c, env);
+    if (!label) return { error: "This server has no sign-in proxy to hand over from." } as const;
     const bases = cookieNames(env);
     const cookies = parseCookieHeader(c.req.header("cookie")).filter(([n]) => matches(n, bases));
     if (cookies.length === 0) return { error: "No sign-in session was found to hand over." } as const;
-    return { email, cookies } as const;
+    return { label, cookies } as const;
   };
 
   const issue = (entry: Omit<Pending, "expires">): string => {
@@ -177,7 +177,7 @@ export function createShellHandoffRoutes(opts: ShellHandoffOptions = {}) {
   const handoffPerson = async (c: Context) => {
     const proxy = signedIn(c);
     const cookies = "error" in proxy ? [] : [...proxy.cookies];
-    if (!opts.person) return "error" in proxy ? { error: proxy.error } : { label: proxy.email, cookies };
+    if (!opts.person) return "error" in proxy ? { error: proxy.error } : { label: proxy.label, cookies };
     const person = await opts.person(c).catch(() => "down" as const);
     if (person === "down") return { error: "Sign-in isn't available right now. Try again in a moment." };
     return person ? { label: person.label, cookies, mint: person.mint } : "sign-in" as const;

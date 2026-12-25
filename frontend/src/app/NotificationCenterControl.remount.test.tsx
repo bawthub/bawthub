@@ -106,7 +106,7 @@ test("a resync while the bell is away makes it read again, even if a frame follo
     await bell.show(false);
     // The stream dropped: rows changed that no frame told us about.
     Object.assign(bell.state, { unread: 3, asOf: 4_000 });
-    await act(async () => { globalThis.window.dispatchEvent(new Event("app:resync")); });
+    await act(async () => { globalThis.window.dispatchEvent(new CustomEvent("app:resync", { detail: { reason: "wake", gapMs: 0 } })); });
     await push(3_500, 9);
     await bell.show(true);
     assert.equal(bell.badge(), "3");

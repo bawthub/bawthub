@@ -1,26 +1,26 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Trash2 } from "lucide-react";
+import { Eraser, Trash2 } from "lucide-react";
 import { PopupShell } from "@/lib/ui/PopupShell";
 import {
-  deleteAndPurgeBot, purgeRefusal, startPreviewObservation,
-  type BotPurgePreview, type PreviewObservation, type PurgeReceipt, type PurgeRefusal,
+  confirmPurge, purgeRefusal, startPreviewObservation,
+  type BotPurgePreview, type PreviewObservation, type PurgeReceipt, type PurgeRefusal, type PurgeScope,
 } from "../_lib/purgePreview";
 
 const button = "min-h-11 rounded-lg border border-white/15 bg-white/5 px-3 py-2 text-body text-white/90 hover:bg-white/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-300 disabled:cursor-not-allowed disabled:opacity-50";
-const danger = "inline-flex min-h-11 items-center gap-2 rounded-lg border border-red-400/40 bg-red-500/25 px-3 py-2 text-body font-medium text-red-100 hover:bg-red-500/35 focus-visible:outline focus-visible:outline-2 focus-visible:outline-red-300 disabled:cursor-not-allowed disabled:opacity-50";
+const danger = "inline-flex min-h-11 min-w-0 max-w-full items-center gap-2 rounded-lg border border-red-400/40 bg-red-500/25 px-3 py-2 text-body font-medium text-red-100 hover:bg-red-500/35 focus-visible:outline focus-visible:outline-2 focus-visible:outline-red-300 disabled:cursor-not-allowed disabled:opacity-50";
 
 const GROUPS = [
   { key: "deleted", label: "Will be deleted", note: "Removed together in one step. If anything here changes before you confirm, nothing is deleted and the preview refreshes." },
-  { key: "retained", label: "Kept", note: "Records this delete leaves in place, such as audit history and messages exchanged with other bots." },
+  { key: "retained", label: "Kept", note: "Records left in place, such as audit history and messages exchanged with other bots." },
   { key: "unknown", label: "Not checked", note: "Stores this preview can't count, such as media files, backups and other services. They are not touched. Not checked never means zero." },
 ] as const;
 
 export function PurgePreviewReport({ preview }: { preview: BotPurgePreview }) {
   return (
     <div className="min-w-0 space-y-5">
-      <p className="text-reading leading-relaxed text-white/80">
+      <p className="text-reading leading-relaxed text-white/80 [overflow-wrap:anywhere]">
         {preview.scope === "delete_profile_and_purge_data"
           ? <>Deletes the bot <code>{preview.slug}</code>, its tags and the data below. This can't be undone.</>
           : <>Deletes the data below and keeps the bot <code>{preview.slug}</code>. This can't be undone.</>}
@@ -86,18 +86,31 @@ export function BotPurgePreviewControl({ slug, onDeleted }: { slug: string; onDe
       <Trash2 className="h-3.5 w-3.5" />
       Delete and purge data…
     </button>
-    {open && <BotPurgePreviewDialog slug={slug} onClose={() => setOpen(false)} onDeleted={onDeleted} />}
+    {open && <BotPurgePreviewDialog slug={slug} onClose={() => setOpen(false)} onDone={onDeleted} />}
   </>;
 }
 
-export function BotPurgePreviewDialog({ slug, onClose, onDeleted }: {
-  slug: string; onClose: () => void; onDeleted: (receipt: PurgeReceipt) => void;
+/** What each action is called; keeping the bot must never read like deleting it. */
+const COPY = {
+  delete_profile_and_purge_data: {
+    title: () => "Delete and purge data", subtitle: (slug: string) => slug,
+    confirm: (slug: string) => `Delete ${slug} and its data`, working: "Deleting…", Icon: Trash2,
+  },
+  purge_data: {
+    title: (slug: string) => `Purge ${slug}'s data`, subtitle: () => "The bot itself and its tags stay.",
+    confirm: (slug: string) => `Purge ${slug}'s data, keep the bot`, working: "Purging…", Icon: Eraser,
+  },
+} as const;
+
+export function BotPurgePreviewDialog({ slug, scope = "delete_profile_and_purge_data", onClose, onDone }: {
+  slug: string; scope?: PurgeScope; onClose: () => void; onDone: (receipt: PurgeReceipt) => void;
 }) {
+  const copy = COPY[scope];
   const [observation, setObservation] = useState<PreviewObservation | null>(null);
   const [revision, setRevision] = useState(0);
   const [executing, setExecuting] = useState(false);
   const [refusal, setRefusal] = useState<PurgeRefusal | null>(null);
-  useEffect(() => startPreviewObservation(slug, setObservation), [slug, revision]);
+  useEffect(() => startPreviewObservation(slug, setObservation, scope), [slug, scope, revision]);
   const current = observation?.slug === slug.trim().toLowerCase() ? observation : null;
   const loading = !current || current.phase === "loading";
   const refresh = () => { setObservation(null); setRevision((v) => v + 1); };
@@ -107,9 +120,9 @@ export function BotPurgePreviewDialog({ slug, onClose, onDeleted }: {
     setRefusal(null);
     let receipt: PurgeReceipt;
     try {
-      receipt = await deleteAndPurgeBot(preview);
+      receipt = await confirmPurge(preview);
     } catch (error) {
-      const why = purgeRefusal(error);
+      const why = purgeRefusal(error, scope);
       setRefusal(why);
       // A stale preview is replaced so the next confirm uses what is there now.
       if (why.code === "stale_preview") refresh();
@@ -119,15 +132,15 @@ export function BotPurgePreviewDialog({ slug, onClose, onDeleted }: {
     // Committed: page bookkeeping after this point can't turn into a refusal.
     setExecuting(false);
     onClose();
-    onDeleted(receipt);
+    onDone(receipt);
   };
 
   return (
-    <PopupShell onClose={onClose} closeDisabled={executing} label="Delete and purge data"
+    <PopupShell onClose={onClose} closeDisabled={executing} label={copy.title(slug)}
       overlayClassName="bg-slate-950/80 backdrop-blur-sm"
       panelClassName="min-w-0" dataAttribute="bot-purge-preview">
         <header className="flex shrink-0 items-start justify-between gap-3 border-b border-white/10 p-4">
-          <div className="min-w-0"><h2 className="text-title font-semibold text-white">Delete and purge data</h2><p className="mt-1 break-all font-mono text-body text-white/70">{slug}</p></div>
+          <div className="min-w-0"><h2 className="break-words text-title font-semibold text-white">{copy.title(slug)}</h2><p className={scope === "purge_data" ? "mt-1 text-body text-white/70" : "mt-1 break-all font-mono text-body text-white/70"}>{copy.subtitle(slug)}</p></div>
           <button type="button" onClick={onClose} disabled={executing} className={button} autoFocus>Cancel</button>
         </header>
         <div className="min-h-0 min-w-0 flex-1 overflow-y-auto p-4" aria-busy={loading}>
@@ -138,7 +151,8 @@ export function BotPurgePreviewDialog({ slug, onClose, onDeleted }: {
         <footer className="shrink-0 space-y-3 border-t border-white/10 p-4">
           {refusal && (
             <p role="alert" className="rounded-xl border border-red-300/30 bg-red-500/10 p-3 text-body leading-relaxed text-red-100">
-              {refusal.code === "stale_preview" ? "This bot's data changed since the preview. Nothing was deleted. The preview below is fresh; check it and confirm again." : refusal.message}
+              {refusal.code !== "stale_preview" ? refusal.message
+                : `The bot's data changed. Nothing was deleted.${current?.phase === "ready" ? " Review the updated counts before confirming again." : ""}`}
             </p>
           )}
           <div className="flex flex-wrap gap-2">
@@ -149,8 +163,9 @@ export function BotPurgePreviewDialog({ slug, onClose, onDeleted }: {
               disabled={current?.phase !== "ready" || executing}
               onClick={() => { if (current?.phase === "ready") void confirm(current.preview); }}
             >
-              <Trash2 className="h-4 w-4" />
-              {executing ? "Deleting…" : `Delete ${slug} and its data`}
+              <copy.Icon className="h-4 w-4 shrink-0" />
+              {/* The whole ID stays readable: two bots can differ only at the end. */}
+              <span className="min-w-0 text-left [overflow-wrap:anywhere]">{executing ? copy.working : copy.confirm(slug)}</span>
             </button>
           </div>
         </footer>

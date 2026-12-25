@@ -19,6 +19,12 @@ export const BAWTHUB_VOICES: readonly BawthubVoice[] = [
   { id: "pocket:bawthub-male", label: "BawtHub Male", engine: "pocket" },
 ];
 
+/** Pocket voices that ship with BawtHub or the engine: no recording of the owner's behind them. */
+export function isBuiltInPocketVoice(id: string): boolean {
+  const own = id.replace(/^pocket:/, "");
+  return own === "alba" || BAWTHUB_VOICES.some((voice) => voice.id === `pocket:${own}`);
+}
+
 export interface CatalogVoice {
   id: string;
   name?: string | null;

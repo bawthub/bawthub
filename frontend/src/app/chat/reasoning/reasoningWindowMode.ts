@@ -1,6 +1,7 @@
 "use client";
 
 import { usePreference } from "@/lib/preferences";
+import { ACCOUNT_PREF_KEYS } from "@/lib/prefKeys";
 
 /**
  * How live reasoning shows (TASK-3118 r2):
@@ -15,7 +16,7 @@ import { usePreference } from "@/lib/preferences";
  */
 export type ReasoningWindowMode = "auto" | "min" | "show" | "popout" | "hidden";
 
-export const REASONING_WINDOW_MODE_KEY = "chat-reasoning-window-mode";
+export const REASONING_WINDOW_MODE_KEY = ACCOUNT_PREF_KEYS.reasoningWindowMode;
 export const DEFAULT_REASONING_WINDOW_MODE: ReasoningWindowMode = "auto";
 
 export const REASONING_WINDOW_MODE_OPTIONS: ReadonlyArray<{
@@ -47,7 +48,7 @@ export function thoughtsShownByDefault(mode: ReasoningWindowMode): boolean {
 
 /** TASK-3150: one quick-menu lightbulb. On, thoughts never tuck away, on
  *  every turn (live and reloaded); off, the mode's auto-hide applies. */
-export const REASONING_KEEP_OPEN_KEY = "chat-reasoning-keep-open";
+export const REASONING_KEEP_OPEN_KEY = ACCOUNT_PREF_KEYS.reasoningKeepOpen;
 
 export function useReasoningKeepOpen(): [boolean, (value: boolean) => void] {
   return usePreference<boolean>(REASONING_KEEP_OPEN_KEY, false);

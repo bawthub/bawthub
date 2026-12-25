@@ -2,16 +2,10 @@
 // value comes from (default, changed for all bots, a bot's own), grouped by
 // topic. Pure: the page renders it, tests cover it.
 
-import type { ConfigSchemaEntry } from "@/app/tools/api-types";
+import type { ConfigSchemaEntry, SettingsResponse } from "@/app/tools/api-types";
 import type { CuratedKey } from "../_lib/tuningCuratedKeys";
 
-export interface SettingRecord {
-  scope_type: string;
-  scope_id: string;
-  key: string;
-  value: unknown;
-  updated_at?: string | null;
-}
+export type SettingRecord = SettingsResponse["settings"][number];
 
 /** How a value is edited. */
 export type SettingKind = "bool" | "number" | "text" | "list" | "json";
@@ -173,20 +167,6 @@ export function groupSettings(settings: readonly TuningSetting[]): { group: stri
     else groups.push({ group: s.group, settings: [s] });
   }
   return groups;
-}
-
-/** Apply a saved or removed value to the cached records, as the server now holds them. */
-export function applyRecordChange(
-  records: readonly SettingRecord[],
-  change: { scope_type: "global" | "bot"; scope_id: string; key: string; value?: unknown; removed?: boolean },
-): SettingRecord[] {
-  const same = (r: SettingRecord) =>
-    r.key === change.key &&
-    r.scope_type === change.scope_type &&
-    (change.scope_type === "global" || r.scope_id === change.scope_id);
-  const rest = records.filter((r) => !same(r));
-  if (change.removed) return rest;
-  return [...rest, { scope_type: change.scope_type, scope_id: change.scope_id, key: change.key, value: change.value }];
 }
 
 /** Short one-line display of a value. */

@@ -21,7 +21,6 @@ import {
   type ServiceTokenFailure,
 } from "../lib/auth/llmServiceClient";
 import { removeDeletedBotRows } from "../lib/deletedBotRows";
-import { verifiedServiceCaller } from "../lib/identity/serviceCaller";
 import { noStore, refuse } from "../lib/systemRoutes";
 
 /** llm-bawt's `is_canonical_bot_slug`: stripped, lower-case, bounded. */
@@ -60,9 +59,6 @@ export function llmProfileExists(deps: LlmServiceDeps = defaultLlmServiceDeps) {
 export function createDeletedBotRoutes(deps: DeletedBotDeps) {
   const routes = new Hono<AppEnv>();
   routes.post("/api/system/bots/:slug/deleted", async (c) => {
-    if (!verifiedServiceCaller(c)) {
-      return refuse(c, 403, "service_caller_required", "Only llm-bawt, with the service token, reports a deleted bot");
-    }
     const slug = c.req.param("slug");
     if (!isBotSlug(slug)) return refuse(c, 422, "invalid_slug", "Not a bot slug");
     // When the delete began: only older rows are the deleted bot's (a bot

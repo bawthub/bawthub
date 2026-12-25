@@ -5,36 +5,42 @@ import { newSignalWatch, startMicMeter, useOpenMic, watchSignal } from "./micSig
 const QUIET_ROOM = 0.0002;
 
 /** Feed one peak every 250 ms for `ms`. */
-function feed(watch: ReturnType<typeof newSignalWatch>, peak: number, from: number, ms: number) {
-  for (let t = from; t <= from + ms; t += 250) watch = watchSignal(watch, peak, t);
+function feed(watch: ReturnType<typeof newSignalWatch>, peak: number, from: number, ms: number, delivering = true) {
+  for (let t = from; t <= from + ms; t += 250) watch = watchSignal(watch, peak, t, delivering);
   return watch;
 }
 
-test("a mic that never delivers anything is reported after four seconds", () => {
+test("a mic that never delivers anything is reported after ten seconds", () => {
   const watch = newSignalWatch(0);
-  assert.equal(feed(watch, 0, 0, 3_750).signal, "waiting");
-  assert.equal(feed(watch, 0, 0, 4_000).signal, "silent");
+  assert.equal(feed(watch, 0, 0, 9_750).signal, "waiting");
+  assert.equal(feed(watch, 0, 0, 10_000).signal, "silent");
 });
 
 test("a quiet room is not silence", () => {
   assert.equal(feed(newSignalWatch(0), QUIET_ROOM, 0, 60_000).signal, "sound");
 });
 
-test("a working mic that gates its pauses to zero is given longer, and sound clears the warning", () => {
+test("a mic that was heard may send zeros for as long as nobody talks", () => {
+  const heard = feed(newSignalWatch(0), 0.2, 0, 1_000);
+  assert.equal(feed(heard, 0, 1_250, 600_000).signal, "sound");
+});
+
+test("a mic that was heard and then muted or ended by the device is reported, and sound clears it", () => {
   let watch = feed(newSignalWatch(0), 0.2, 0, 1_000);
-  watch = feed(watch, 0, 1_250, 14_000);
+  watch = feed(watch, 0, 1_250, 60_000);
+  watch = feed(watch, 0, 61_500, 9_000, false);
   assert.equal(watch.signal, "sound");
-  watch = feed(watch, 0, 15_250, 1_000);
+  watch = feed(watch, 0, 70_750, 1_000, false);
   assert.equal(watch.signal, "silent");
-  assert.equal(watchSignal(watch, 0.1, 17_000).signal, "sound");
+  assert.equal(watchSignal(watch, 0.1, 72_000, true).signal, "sound");
 });
 
 test("a closing mic doesn't clear the one that took over", () => {
   const context = {} as AudioContext;
   const first = startMicMeter(context, {} as AudioNode);
-  first.opened("Desk mic");
+  first.opened({ label: "Desk mic" } as MediaStreamTrack);
   const second = startMicMeter(context, {} as AudioNode);
-  second.opened("Headset");
+  second.opened({ label: "Headset" } as MediaStreamTrack);
   first.stop();
   assert.equal(useOpenMic.getState().label, "Headset");
   second.stop();

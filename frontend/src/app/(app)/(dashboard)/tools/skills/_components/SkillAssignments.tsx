@@ -77,9 +77,8 @@ export function SkillAssignments({
     .filter((bot): bot is BotSkillSummary => !bot.locked)
     .sort((a, b) => nameOf(a.slug).localeCompare(nameOf(b.slug)));
   const lockedCount = overview.bots.length - unlocked.length;
-  const unreadable = unlocked.filter((bot) => !views.has(bot.slug)).length;
   const botsWithTag = (slug: string) =>
-    botCountLabel(unlocked.filter((bot) => views.get(bot.slug)?.tags.includes(slug)).length, unreadable);
+    botCountLabel(unlocked.filter((bot) => views.get(bot.slug)?.tags.includes(slug)).length);
   const addable = tags.filter((tag) => tag.kind === "role" && !tagRules.some((rule) => rule.scope_id === tag.slug));
 
   const run = async (key: string, action: () => Promise<unknown>) => {

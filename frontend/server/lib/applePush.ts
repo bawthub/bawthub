@@ -1,0 +1,150 @@
+/**
+ * Push to the iPhone app through Apple's push service (TASK-4005).
+ *
+ * The app's devices are WebPushSubscription rows like any other, so quiet
+ * hours, limits, dedupe and pruning are shared (webPush.ts). Their endpoint is
+ * Apple's address for the device token, and `apnsTopic` the app's bundle ID.
+ *
+ * Apple only takes pushes signed with a key from the developer account that
+ * signed the app. The owner enters it in Settings › Phone app; it is kept in
+ * the secret store and never sent back.
+ */
+import { createPrivateKey, sign } from "node:crypto";
+import { connect, constants } from "node:http2";
+import { secretStore } from "./auth/secrets";
+
+export const APPLE_KEY_SECRET = "apple-push";
+const DEVICE = /^https:\/\/api\.(?:sandbox\.)?push\.apple\.com\/3\/device\/[0-9a-f]{64,200}$/;
+const ID = /^[A-Z0-9]{10}$/;
+/** Apple refuses a larger payload. */
+const MAX_PAYLOAD = 4096;
+const TIMEOUT_MS = 10_000;
+/** Apple wants a token reused for 20 to 60 minutes. */
+const TOKEN_MS = 40 * 60_000;
+
+export interface AppleKey {
+  keyId: string;
+  teamId: string;
+  /** The .p8 file's text. */
+  key: string;
+}
+
+export interface ApplePush {
+  endpoint: string;
+  topic: string;
+  /** The web origin the app knows this server by; a tap opens `url` there. */
+  server: string;
+  title: string;
+  body: string;
+  url: string;
+  tag?: string;
+  /** Seconds Apple keeps it for a phone that is off. */
+  ttl: number;
+}
+
+/** A device of the iPhone app, not a browser. */
+export function isAppleDevice(endpoint: string): boolean {
+  return DEVICE.test(endpoint);
+}
+
+export function parseAppleKey(raw: unknown): AppleKey | null {
+  const value = raw as Partial<Record<keyof AppleKey, unknown>> | null;
+  const text = (field: unknown) => (typeof field === "string" ? field.trim() : "");
+  const [keyId, teamId, key] = [text(value?.keyId), text(value?.teamId), text(value?.key)];
+  if (!ID.test(keyId) || !ID.test(teamId) || key.length > 4096) return null;
+  try {
+    const parsed = createPrivateKey(key);
+    if (parsed.asymmetricKeyType !== "ec" || parsed.asymmetricKeyDetails?.namedCurve !== "prime256v1") return null;
+  } catch {
+    return null;
+  }
+  return { keyId, teamId, key };
+}
+
+/** Null when the owner hasn't added one. */
+export async function readAppleKey(): Promise<AppleKey | null> {
+  const raw = await secretStore.readService(APPLE_KEY_SECRET);
+  if (!raw) return null;
+  try {
+    return parseAppleKey(JSON.parse(raw));
+  } catch {
+    return null;
+  }
+}
+
+export async function writeAppleKey(key: AppleKey): Promise<void> {
+  await secretStore.writeService(APPLE_KEY_SECRET, JSON.stringify(key));
+}
+
+let token: { for: string; at: number; value: string } | null = null;
+
+export function appleToken(key: AppleKey, now = Date.now()): string {
+  const owner = `${key.teamId}/${key.keyId}/${key.key}`;
+  if (token?.for === owner && now - token.at < TOKEN_MS) return token.value;
+  const part = (value: object) => Buffer.from(JSON.stringify(value)).toString("base64url");
+  const head = `${part({ alg: "ES256", kid: key.keyId })}.${part({ iss: key.teamId, iat: Math.floor(now / 1000) })}`;
+  const signature = sign("sha256", Buffer.from(head), { key: createPrivateKey(key.key), dsaEncoding: "ieee-p1363" });
+  token = { for: owner, at: now, value: `${head}.${signature.toString("base64url")}` };
+  return token.value;
+}
+
+export function applePayload(push: Pick<ApplePush, "title" | "body" | "url" | "server" | "tag">): string {
+  const build = (body: string) => JSON.stringify({
+    aps: { alert: { title: push.title, body }, sound: "default", ...(push.tag ? { "thread-id": push.tag } : {}) },
+    url: push.url,
+    server: push.server,
+  });
+  let body = push.body;
+  let payload = build(body);
+  while (Buffer.byteLength(payload) > MAX_PAYLOAD && body) {
+    // Whole characters, so an emoji is never cut in half.
+    body = Array.from(body).slice(0, -20).join("");
+    payload = build(body && `${body}…`);
+  }
+  return payload;
+}
+
+/** Resolves once Apple took it. Rejects with `statusCode`; 410 means the device is gone. */
+export function sendApplePush(key: AppleKey, push: ApplePush): Promise<void> {
+  const url = new URL(push.endpoint);
+  return new Promise((resolve, reject) => {
+    const session = connect(url.origin);
+    const finish = (err?: Error) => {
+      clearTimeout(timer);
+      session.destroy();
+      if (err) reject(err);
+      else resolve();
+    };
+    const timer = setTimeout(() => finish(new Error("Apple push timed out")), TIMEOUT_MS);
+    session.on("error", finish);
+    const request = session.request({
+      [constants.HTTP2_HEADER_METHOD]: "POST",
+      [constants.HTTP2_HEADER_PATH]: url.pathname,
+      authorization: `bearer ${appleToken(key)}`,
+      "apns-topic": push.topic,
+      "apns-push-type": "alert",
+      "apns-priority": "10",
+      "apns-expiration": String(Math.floor(Date.now() / 1000) + push.ttl),
+      // A newer one from the same bot replaces it, as on the web. Apple's limit is 64 bytes.
+      ...(push.tag && push.tag.length <= 64 ? { "apns-collapse-id": push.tag } : {}),
+    });
+    let status = 0;
+    let answer = "";
+    request.setEncoding("utf8");
+    request.on("response", (headers) => { status = Number(headers[constants.HTTP2_HEADER_STATUS]); });
+    request.on("data", (chunk: string) => { answer += chunk; });
+    request.on("error", finish);
+    request.on("end", () => {
+      if (status === 200) return finish();
+      let reason = "";
+      try {
+        reason = String((JSON.parse(answer) as { reason?: unknown }).reason ?? "");
+      } catch {
+        // The status says enough.
+      }
+      // A token Apple doesn't know is as gone as one it retired.
+      finish(Object.assign(new Error(reason || "Apple push failed"), { statusCode: reason === "BadDeviceToken" ? 410 : status, reason }));
+    });
+    request.end(applePayload(push));
+  });
+}

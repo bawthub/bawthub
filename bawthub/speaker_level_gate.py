@@ -20,13 +20,26 @@ import numpy as np
 DEFAULT_MARGIN_DB = 15.0
 ENV_MARGIN_DB = "VOICE_SPEAKER_GATE_DB"
 SILENCE_DB = -100.0
-# How much audio around a word's start counts as that word.
-# TASK-2865: the STT reports a word's start up to ~0.35 s after its sound
-# begins. With a short look-back the window held only the tail of a sentence's
-# last word (falling, then silence), so the gate dropped it as background.
+# How much audio around a word's start counts as that word. The STT reports a
+# start up to ~0.35 s after the word's sound begins.
 WORD_WINDOW_BEFORE_SEC = 0.4
 WORD_WINDOW_AFTER_SEC = 0.6
 HISTORY_SEC = 10.0
+# TASK-2865: the STT's word time is really when it wrote the word, less its
+# fixed delay. It can hesitate over a sentence's last word until the silence
+# after it (0.65 s past the end of the sound, measured), and a voice often
+# trails off there. So a word followed by silence is judged by the sound that
+# silence ended: at most this long, ending at most this long before the word.
+ENDED_SOUND_SEC = 1.0
+MAX_WORD_LATE_SEC = 1.5
+# A gap this long after a word means the sound ended.
+SILENCE_GAP_SEC = 0.2
+# Looking back, sounds no further apart than this are one phrase ("my friend").
+PHRASE_GAP_SEC = 0.5
+# Silence is this far under the caller, or barely over the room's steady noise.
+SILENCE_BELOW_CALLER_DB = 25.0
+SILENCE_OVER_ROOM_DB = 6.0
+ROOM_PERCENTILE = 10
 # TASK-2786: the reference is the median of the caller's recent accepted
 # words, so one loud moment (a laugh, a bump, echo) can't set it.
 REFERENCE_WORDS = 5
@@ -100,6 +113,39 @@ class SpeakerLevelGate:
             word_start_sec + WORD_WINDOW_AFTER_SEC,
         )
 
+    def ended_sound(self, word_start_sec: float) -> tuple[float, float] | None:
+        """The sound a word came from, when silence has followed it.
+
+        None while sound goes on after the word (more speech, or a TV), or
+        before the caller's level is known; the word's own time is used then.
+        """
+        reference = self.reference_db
+        if reference is None:
+            return None
+        room = float(np.percentile([lvl for _, lvl in self._frames], ROOM_PERCENTILE))
+        silence = max(reference - SILENCE_BELOW_CALLER_DB, room + SILENCE_OVER_ROOM_DB)
+        audible = [t for t, lvl in self._frames if lvl > silence]
+        before = [t for t in audible if t <= word_start_sec + WORD_WINDOW_AFTER_SEC]
+        if not before or before[-1] < word_start_sec - MAX_WORD_LATE_SEC:
+            return None
+        end = before[-1]
+        # What came next: another sound, or the newest audio we have.
+        after = audible[len(before)] if len(audible) > len(before) else None
+        if (self._frames[-1][0] if after is None else after) - end < SILENCE_GAP_SEC:
+            return None
+        start = end
+        for t in reversed(before):
+            if start - t > PHRASE_GAP_SEC or end - t > ENDED_SOUND_SEC:
+                break
+            start = t
+        return start, end
+
+    def judged_level_db(self, word_start_sec: float) -> float:
+        """The level a word is judged by."""
+        level = self.word_level_db(word_start_sec)
+        sound = self.ended_sound(word_start_sec)
+        return level if sound is None else max(level, self.peak_db(*sound))
+
     def accept_word(self, word_start_sec: float) -> bool:
         """Decide whether a transcribed word is the caller; learn if it is."""
         if not any(
@@ -111,7 +157,7 @@ class SpeakerLevelGate:
             # TASK-2826: no input recorded around this word means its time
             # doesn't line up with ours; with no level to judge, let it in.
             return True
-        level = self.word_level_db(word_start_sec)
+        level = self.judged_level_db(word_start_sec)
         threshold = self.threshold_db(word_start_sec)
         if threshold is not None and level < threshold:
             return False

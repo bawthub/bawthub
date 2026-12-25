@@ -23,7 +23,6 @@ const payload = { stage: "DESIGN", verdict: "REQUEST_CHANGES", body: "Please adj
 function fixture(options: {
   entityId?: string;
   pickedUser?: string;
-  ready?: boolean;
   getTask?: (ref: string) => Promise<typeof task | null>;
   append?: (input: ReviewInput, actor: { actorType: string; actorId: string }) => Promise<{ review: typeof entry; replayed: boolean }>;
   list?: (limit: number, cursor?: { taskId: string }) => Promise<{ reviews: typeof entry[]; total: number; nextCursor: string | null }>;
@@ -39,13 +38,13 @@ function fixture(options: {
     await next();
   });
   app.route("/", createTaskReviewRoutes({
-    ready: async () => options.ready ?? true,
     getTask: options.getTask ?? (async () => task),
     append: async (_task, actor, input) => options.append
       ? options.append(input, actor as { actorType: string; actorId: string })
       : { review: entry, replayed: false },
     list: async (_id, limit, cursor) => options.list
       ? options.list(limit, cursor) : { reviews: [entry], total: 1, nextCursor: null },
+    announce: async () => {},
   }));
   app.get("/api/tasks/docs", (c) => c.text("Active agents.docs prompt"));
   return app;
@@ -109,38 +108,11 @@ test("GET bounds the page, verifies task-scoped opaque cursor and returns ordere
   assert.equal((await fixture({ getTask: async () => null }).request("/api/tasks/tasks/TASK-1147/reviews")).status, 404);
 });
 
-test("schema readiness and trusted browser identity gate review writes without changing task actions", async () => {
-  const missing = fixture({ ready: false });
-  assert.deepEqual(await (await missing.request("/api/tasks/reviews/availability")).json(), { ready: false, canWrite: false });
-  assert.equal((await missing.request("/api/tasks/tasks/TASK-1147/reviews")).status, 503);
-  assert.equal((await post(missing, payload)).status, 503);
-
+test("trusted browser identity gates review writes without changing task actions", async () => {
   const anonymous = fixture({ entityId: "_anonymous" });
-  assert.deepEqual(await (await anonymous.request("/api/tasks/reviews/availability")).json(), { ready: true, canWrite: false });
+  assert.deepEqual(await (await anonymous.request("/api/tasks/reviews/availability")).json(), { canWrite: false });
   assert.equal((await post(anonymous, payload)).status, 401);
-  assert.deepEqual(await (await fixture().request("/api/tasks/reviews/availability")).json(), { ready: true, canWrite: true });
-});
-
-test("TASK-1499: availability names the missing columns when the schema is not ready", async () => {
-  const status = { ready: false, missing: ["AgentTaskReview.reviewerModel"] };
-  const app = new Hono<AppEnv>();
-  app.route("/", createTaskReviewRoutes({
-    ready: async () => status.ready, status: async () => status,
-    getTask: async () => task, list: async () => ({ reviews: [], total: 0, nextCursor: null }),
-    append: async () => ({ review: entry, replayed: false }),
-  }));
-  assert.deepEqual(await (await app.request("/api/tasks/reviews/availability")).json(),
-    { ready: false, canWrite: false, missing: ["AgentTaskReview.reviewerModel"] });
-  assert.equal((await app.request("/api/tasks/tasks/TASK-1147/reviews")).status, 503, "reads fail closed, not P2022");
-  const failed = { ready: false, missing: [] as string[], error: "Review schema check failed" };
-  const broken = new Hono<AppEnv>();
-  broken.route("/", createTaskReviewRoutes({
-    ready: async () => false, status: async () => failed,
-    getTask: async () => task, list: async () => ({ reviews: [], total: 0, nextCursor: null }),
-    append: async () => ({ review: entry, replayed: false }),
-  }));
-  assert.deepEqual(await (await broken.request("/api/tasks/reviews/availability")).json(),
-    { ready: false, canWrite: false, error: "Review schema check failed" });
+  assert.deepEqual(await (await fixture().request("/api/tasks/reviews/availability")).json(), { canWrite: true });
 });
 
 test("standalone docs include API contract even when generic docs prompt is DB-owned", async () => {
@@ -157,7 +129,7 @@ test("standalone docs include API contract even when generic docs prompt is DB-o
 test("TASK-1413: an unauthenticated picked user (LAN dev) cannot write a review; a bot header still can", async () => {
   let appended = false;
   const picked = fixture({ entityId: "_anonymous", pickedUser: "picked-user", append: async () => { appended = true; return { review: entry, replayed: false }; } });
-  assert.deepEqual(await (await picked.request("/api/tasks/reviews/availability")).json(), { ready: true, canWrite: false });
+  assert.deepEqual(await (await picked.request("/api/tasks/reviews/availability")).json(), { canWrite: false });
   assert.equal((await post(picked, payload)).status, 401);
   assert.equal(appended, false, "nothing appended for the picked user");
   let actor: { actorType: string; actorId: string } | null = null;

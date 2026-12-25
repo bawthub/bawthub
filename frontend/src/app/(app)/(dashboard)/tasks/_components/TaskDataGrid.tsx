@@ -15,7 +15,8 @@
 import { useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { ArrowDown, ArrowUp, ChevronsUpDown, GitBranch } from "lucide-react";
-import type { AgentTask, TaskPriority } from "@/app/tasks/api";
+import { priorityOrder } from "@/lib/taskStatuses";
+import type { AllTasksRow } from "./useTasksGrid";
 import { useBots } from "@/lib/useBots";
 import { useBotColors } from "@/app/chat/useBotColors";
 import { getPalette } from "@/lib/botColorUtils";
@@ -26,11 +27,6 @@ import PriorityBadge from "./PriorityBadge";
 import ProjectBadge from "./ProjectBadge";
 import HighlightMatch from "./HighlightMatch";
 import { useTaskModalStore } from "@/app/tasks/useTaskModalStore";
-
-/* Sort weight — severity order for priority (status order lives in taskStatus.ts). */
-const PRIORITY_ORDER: Record<TaskPriority, number> = {
-  URGENT: 0, HIGH: 1, MEDIUM: 2, LOW: 3, NONE: 4,
-};
 
 type SortKey = "status" | "title" | "project" | "bot" | "priority" | "steps" | "updated";
 
@@ -54,14 +50,8 @@ function timeAgo(dateStr: string): string {
   return `${Math.floor(days / 30)}mo`;
 }
 
-function stepProgress(task: AgentTask): { done: number; total: number } {
-  const steps = task.steps ?? [];
-  const done = steps.filter((s) => s.status === "COMPLETED").length;
-  return { done, total: steps.length };
-}
-
 export interface TaskDataGridProps {
-  tasks: AgentTask[];
+  tasks: AllTasksRow[];
   searchQuery?: string;
   /** When false, hides the Project column (e.g. inside a single project). */
   showProject?: boolean;
@@ -93,13 +83,12 @@ export default function TaskDataGrid({
       let cmp = 0;
       switch (sortKey) {
         case "status": cmp = STATUS_ORDER[a.status] - STATUS_ORDER[b.status]; break;
-        case "priority": cmp = PRIORITY_ORDER[a.priority] - PRIORITY_ORDER[b.priority]; break;
+        case "priority": cmp = priorityOrder(a.priority) - priorityOrder(b.priority); break;
         case "title": cmp = a.title.localeCompare(b.title); break;
         case "project": cmp = (a.project?.name ?? "~").localeCompare(b.project?.name ?? "~"); break;
         case "bot": cmp = (a.agentBotId ?? "~").localeCompare(b.agentBotId ?? "~"); break;
         case "steps": {
-          const pa = stepProgress(a); const pb = stepProgress(b);
-          cmp = (pa.total ? pa.done / pa.total : -1) - (pb.total ? pb.done / pb.total : -1);
+          cmp = (a.stepsTotal ? a.stepsDone / a.stepsTotal : -1) - (b.stepsTotal ? b.stepsDone / b.stepsTotal : -1);
           break;
         }
         case "updated": cmp = new Date(a.updatedAt).getTime() - new Date(b.updatedAt).getTime(); break;
@@ -130,7 +119,7 @@ export default function TaskDataGrid({
     }
   }
 
-  function openTask(task: AgentTask) {
+  function openTask(task: AllTasksRow) {
     openTaskModal(task.id);
   }
 
@@ -179,7 +168,7 @@ export default function TaskDataGrid({
             const task = sorted[vi.index];
             const bot = task.agentBotId ? botBySlug.get(task.agentBotId) : undefined;
             const palette = bot ? getPalette(colorMap, bot.color) : null;
-            const { done, total } = stepProgress(task);
+            const { stepsDone: done, stepsTotal: total } = task;
             const pct = total ? Math.round((done / total) * 100) : 0;
             const live = task.status === "IN_PROGRESS";
             return (
@@ -206,13 +195,13 @@ export default function TaskDataGrid({
                   <span className="truncate text-white/90">
                     <HighlightMatch text={task.title} query={searchQuery} />
                   </span>
-                  {task.dependsOn?.length > 0 && (
+                  {task.dependsOnIds.length > 0 && (
                     <span
                       className="inline-flex shrink-0 items-center gap-0.5 rounded-full border border-white/10 bg-white/[0.04] px-1.5 py-0.5 text-caption text-white/45"
-                      title={`Depends on ${task.dependsOn.length} task${task.dependsOn.length === 1 ? "" : "s"}`}
+                      title={`Depends on ${task.dependsOnIds.length} task${task.dependsOnIds.length === 1 ? "" : "s"}`}
                     >
                       <GitBranch size={9} />
-                      {task.dependsOn.length}
+                      {task.dependsOnIds.length}
                     </span>
                   )}
                 </div>

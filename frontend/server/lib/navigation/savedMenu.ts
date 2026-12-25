@@ -1,5 +1,4 @@
-// A stored menu as the app shows it. Pure: shared by the store and by
-// scripts/sync-product-defaults.ts, which reads a reference install's rows.
+// A stored menu as the app shows it. Pure, so it can be tested without a database.
 
 import { DEFAULT_HOME_MENU } from "@/lib/navigation/home";
 import { DEFAULT_MAIN_MENU } from "@/lib/navigation/main";

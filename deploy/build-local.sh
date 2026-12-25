@@ -74,6 +74,8 @@ build() {
   local -a extra=("$@")
   [[ -d "$repo/.git" || -f "$repo/.git" ]] || die "$name: $repo is not a git checkout (set ${name^^}_DIR)"
   sha="$(git -C "$repo" rev-parse --verify --short=12 "$ref^{commit}")" || die "unknown ref $ref in $repo"
+  # The ops service reads this commit back and stays unhealthy without it.
+  extra+=(--build-arg "SOURCE_SHA=$(git -C "$repo" rev-parse --verify "$sha^{commit}")")
   tag="$sha"
   if (( worktree )) && [[ -n "$(git -C "$repo" status --porcelain -- "$path")" ]]; then
     ctx="$(mktemp "${TMPDIR:-/tmp}/build-local-$name.XXXXXX.tar")"

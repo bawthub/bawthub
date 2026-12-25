@@ -55,6 +55,8 @@ async function request<T>(path: string, method = "GET", body?: unknown): Promise
     if (detail && typeof detail === "object" && typeof detail.code === "string" && typeof detail.message === "string") {
       throw new TalkError(detail.code, detail.message);
     }
+    // Turned away by the app server, before the setup routes ran.
+    if (typeof payload?.code === "string" && typeof payload.error === "string") throw new TalkError(payload.code, payload.error);
     throw new TalkError(response.status === 404 ? "backend_not_ready" : "request_failed", response.status === 404
       ? "Nextcloud setup is not active on the backend yet. Your existing rooms have not changed."
       : "The Nextcloud setup request failed. Check backend availability and try again.");

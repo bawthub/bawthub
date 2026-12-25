@@ -1,9 +1,9 @@
 "use client";
 
 import { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
 import { Loader2 } from "lucide-react";
-import { toolsApi, type ConfigSchemaResponse, type RuntimeSettingsResponse } from "@/app/tools/api";
+import type { RuntimeSettingsResponse } from "@/app/tools/api-types";
+import { GLOBAL_SETTINGS, useConfigSchema, useRuntimeSettings } from "@/app/tools/runtimeSettings";
 import SectionHeader from "../_components/SectionHeader";
 import BotPreviewStrip from "./_components/BotPreviewStrip";
 import ContextSettingsList, { type ResolvedSetting } from "./_components/ContextSettingsList";
@@ -26,18 +26,12 @@ interface SchemaEntry {
  * preview. Per-bot overrides + budget live embedded on each bot's page.
  */
 export default function ContextSettingsPage() {
-  const { data, isPending: loading, error, refetch } = useQuery({
-    queryKey: ["global-context-settings"],
-    queryFn: async () => {
-      const [schemaRes, globalRes] = await Promise.all([
-        toolsApi.getConfigSchema(), toolsApi.getRuntimeSettings("global"),
-      ]);
-      const schema = ((schemaRes as ConfigSchemaResponse).settings ?? {}) as Record<string, SchemaEntry>;
-      return { schema, resolved: buildGlobalResolved(schema, globalRes) };
-    },
-  });
-  const schema = data?.schema ?? {};
-  const resolved = data?.resolved ?? new Map<string, ResolvedSetting>();
+  const schemaQuery = useConfigSchema();
+  const settingsQuery = useRuntimeSettings(GLOBAL_SETTINGS);
+  const loading = schemaQuery.isPending || settingsQuery.isPending;
+  const error = schemaQuery.error ?? settingsQuery.error;
+  const schema = (schemaQuery.data?.settings ?? {}) as Record<string, SchemaEntry>;
+  const resolved = settingsQuery.data ? buildGlobalResolved(schema, settingsQuery.data) : new Map<string, ResolvedSetting>();
 
   // Bot picker for the live preview.
   const [previewSlug, setPreviewSlug] = useState<string | null>(null);
@@ -75,7 +69,6 @@ export default function ContextSettingsPage() {
               scope={{ type: "global" }}
               schema={schema}
               resolved={resolved}
-              onSaved={refetch}
             />
           </div>
         )}

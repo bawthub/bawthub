@@ -4,7 +4,7 @@ import type { InterBotDeliveryEvent } from "../unifiedEventTypes";
 import { useChatStore } from "../useChatStore";
 import { useOrdinaryQueuedDeliveries } from "./ordinaryQueuedDeliveries";
 import type { WaitReason } from "./queuedWaitReason";
-import { useStartingOrdinaryTurns } from "./startingQueuedTurns";
+import { useStartingOrdinaryTurns, waitsForRetry } from "./startingQueuedTurns";
 
 /**
  * TASK-4004: messages from bots and the system that their bot hasn't got yet.
@@ -66,8 +66,6 @@ export function dropHeldMessage(botId: string, messageId: string, deliveryId: st
   removeUnsentMessage(botId, messageId);
 }
 
-const isFuture = (iso: string | null | undefined) => !!iso && Date.parse(iso) > Date.now();
-
 /** Apply one lifecycle event of a delivery that isn't the user's own chat. */
 export function applyHeldLifecycle(event: InterBotDeliveryEvent, waitReason: WaitReason | null): void {
   const { delivery_id: deliveryId, target_bot_id: botId, status } = event;
@@ -79,8 +77,7 @@ export function applyHeldLifecycle(event: InterBotDeliveryEvent, waitReason: Wai
     queued.held(held.messageId, botId, deliveryId, status === "STEERING", waitReason ?? undefined);
     if (status === "QUEUED") drawHeldMessage(botId, held, event.ts || Date.now() / 1000);
     // The same marker as the user's own send keeps an idle bot's row in place.
-    // A retry waiting for its time isn't about to start.
-    if (status === "QUEUED" && !isFuture(event.next_retry_at) && findMessage(botId, held.messageId)) {
+    if (status === "QUEUED" && !waitsForRetry(event.next_retry_at) && findMessage(botId, held.messageId)) {
       starting.queued(held.messageId, botId, deliveryId, waitReason ?? undefined);
     } else starting.end(held.messageId, deliveryId);
     return;

@@ -100,6 +100,8 @@ class BootstrapTests(unittest.TestCase):
             "    and os.environ.get('APP_IMAGE_REF') == os.environ['FAKE_DOCKER_FAIL_APP_REF']: sys.exit(9)\n"
             "if sys.argv[1:3] == ['ps', '-a'] and any('com.docker.compose.service' in a for a in sys.argv):\n"
             "  print(os.environ.get('FAKE_DOCKER_OBSERVED', '')); sys.exit(0)\n"
+            "if any('lib/storage.ts' in a for a in sys.argv) and os.environ.get('FAKE_DOCKER_STORAGE_ERROR'):\n"
+            "  print(os.environ['FAKE_DOCKER_STORAGE_ERROR'], file=sys.stderr); sys.exit(1)\n"
             "if 'logs' in sys.argv and sys.argv[-1] == 'frontend':\n"
             "  print(os.environ.get('FAKE_DOCKER_FRONTEND_LOGS', '')); sys.exit(0)\n"
             "if os.environ.get('FAKE_DOCKER_FAIL_EXEC') == '1' and 'exec' in sys.argv: sys.exit(9)\n"
@@ -113,7 +115,13 @@ class BootstrapTests(unittest.TestCase):
             "  mount = next(line for line in overlay.splitlines() if '/run/llm-bawt-house-pool:ro' in line)\n"
             "  advertised = pathlib.Path(mount.split('\"')[1].split(':/run/')[0]) / 'houses.json'\n"
             "  (rendered / 'pool-at-core-start.json').write_text(advertised.read_text())\n"
+            "states = json.loads(os.environ.get('FAKE_DOCKER_CORE_STATES', '{}'))\n"
+            "if sys.argv[1] == 'compose' and sys.argv[-3:-1] == ['ps', '-aq']:\n"
+            "  print('id-' + sys.argv[-1] if sys.argv[-1] in states else ''); sys.exit(0)\n"
+            "if sys.argv[1:3] == ['inspect', '--format'] and sys.argv[-1][3:] in states:\n"
+            "  print(states[sys.argv[-1][3:]]); sys.exit(0)\n"
             "if 'ps' in sys.argv and '--status' in sys.argv:\n"
+            "  if os.environ.get('FAKE_DOCKER_RUNNING_FAILS') == '1' and '--services' in sys.argv: sys.exit(42)\n"
             "  print(os.environ.get('FAKE_DOCKER_RUNNING', '')); sys.exit(0)\n"
             "if 'ps' in sys.argv and any('.Publishers' in a for a in sys.argv):\n"
             "  print(os.environ.get('FAKE_DOCKER_PUBLISHERS', '')); sys.exit(0)\n"
@@ -127,6 +135,8 @@ class BootstrapTests(unittest.TestCase):
             "if os.environ.get('FAKE_DOCKER_NO_IMAGE') == '1' and sys.argv[1:3] == ['image', 'inspect']: sys.exit(1)\n"
             "if sys.argv[-1] == 'scripts/tenant-db-init.mjs':\n"
             "  print(os.environ.get('FAKE_DOCKER_DB_PREFLIGHT', '')); sys.exit(int(os.environ.get('FAKE_DOCKER_DB_PREFLIGHT_RC', '0')))\n"
+            "if sys.argv[-1] == 'scripts/tenant-db-preview-role.mjs':\n"
+            "  sys.exit(int(os.environ.get('FAKE_DOCKER_PREVIEW_LOGIN_RC', '0')))\n"
             "if 'import llm_bawt.vault_import' in sys.argv:\n"
             "  sys.exit(int(os.environ.get('FAKE_DOCKER_VAULT_PREFLIGHT_RC', '0')))\n"
             "if sys.argv[-2:] == ['-m', 'llm_bawt.vault_import']:\n"
@@ -273,7 +283,7 @@ class BootstrapTests(unittest.TestCase):
             env=env,
             text=True,
             capture_output=True,
-            timeout=10,
+            timeout=60,
         )
 
     def docker_calls(self):
@@ -525,6 +535,127 @@ class BootstrapTests(unittest.TestCase):
                 )
                 self.assertIn(output, result.stderr)
 
+    PREVIEW_LOGIN = "scripts/tenant-db-preview-role.mjs"
+
+    def preview_file(self, name: str) -> str:
+        return (self.secrets_dir() / "files" / name).read_text()
+
+    def test_up_gives_previews_their_own_login_after_the_migrations(self):
+        """TASK-4024: nothing a house is given opens the installation itself."""
+        manifest = self.TENANT + "HOUSE_PREVIEW=on\n"
+        self.run_bootstrap(manifest, "up")
+        calls = [call["args"] for call in self.docker_calls()]
+        migrate = next(i for i, a in enumerate(calls) if "migrate" in a)
+        login = next(i for i, a in enumerate(calls) if a[-1] == self.PREVIEW_LOGIN)
+        app = next(i for i, a in enumerate(calls) if "up" in a and "app" in a)
+        self.assertLess(migrate, login)
+        self.assertLess(login, app)
+        password = self.preview_file("PREVIEW_DATABASE_PASSWORD")
+        token = self.preview_file("PREVIEW_TOKEN")
+        self.assertRegex(password, r"^[0-9a-f]{64}$")
+        self.assertRegex(token, r"^[0-9a-f]{64}$")
+        self.assertNotEqual(password, token)
+        # A house gets the fingerprint of its own gate token (housePreviewGate.ts).
+        for house in ("h1", "h2"):
+            gate_token = hashlib.sha256(f"{token}:{house}".encode()).hexdigest()
+            self.assertEqual(
+                self.preview_file(f"PREVIEW_GATE_{house}"),
+                hashlib.sha256(gate_token.encode()).hexdigest(),
+            )
+        self.assertEqual(
+            self.preview_file("PREVIEW_DATABASE_URL"),
+            f"postgresql://bawthub_frontend_preview:{password}@postgres:5432/bawthub_frontend?schema=public",
+        )
+        self.assertNotIn(password, json.dumps(calls))
+        # Kept on the next run: running houses hold them.
+        self.run_bootstrap(manifest, "up")
+        self.assertEqual(self.preview_file("PREVIEW_DATABASE_PASSWORD"), password)
+        self.assertEqual(self.preview_file("PREVIEW_TOKEN"), token)
+
+    def test_a_preview_login_that_cannot_be_made_only_warns(self):
+        for code, said in (
+            ("3", "Have a database administrator create the login"),
+            ("1", "previews load no data"),
+        ):
+            with self.subTest(code=code):
+                # A login that worked before is withheld again.
+                self.env["FAKE_DOCKER_PREVIEW_LOGIN_RC"] = "0"
+                self.run_bootstrap(self.TENANT + "HOUSE_PREVIEW=on\n", "up")
+                self.assertTrue(self.preview_file("PREVIEW_DATABASE_URL"))
+                self.calls.unlink(missing_ok=True)
+                self.env["FAKE_DOCKER_PREVIEW_LOGIN_RC"] = code
+                result = self.run_bootstrap(self.TENANT + "HOUSE_PREVIEW=on\n", "up")
+                self.assertIn(said, result.stderr)
+                self.assertEqual(self.preview_file("PREVIEW_DATABASE_URL"), "")
+                self.assertNotIn(
+                    self.preview_file("PREVIEW_DATABASE_PASSWORD"), result.stderr
+                )
+                self.assertTrue(
+                    any(
+                        "up" in c["args"] and "app" in c["args"]
+                        for c in self.docker_calls()
+                    )
+                )
+
+    def test_a_refused_login_still_in_use_restarts_the_houses(self):
+        """The URL is withheld first, so a restarted preview can't use it."""
+        self.env["FAKE_DOCKER_PREVIEW_LOGIN_RC"] = "4"
+        self.env["FAKE_DOCKER_RUNNING"] = "app\nhouse-h1\nhouse-h2"
+        result = self.run_bootstrap(self.TENANT + "HOUSE_PREVIEW=on\n", "up")
+        self.assertIn("previews load no data", result.stderr)
+        self.assertEqual(self.preview_file("PREVIEW_DATABASE_URL"), "")
+        calls = [c["args"] for c in self.docker_calls()]
+        houses = ["house-h1", "house-h2"]
+        restart = next(i for i, a in enumerate(calls) if "restart" in a)
+        self.assertEqual(calls[restart][-2:], houses)
+        # The house step refuses houses that are still starting.
+        self.assertIn("--wait", calls[restart + 1])
+        self.assertEqual(calls[restart + 1][-2:], houses)
+        # Not knowing which houses run is no reason to leave them connected.
+        self.env["FAKE_DOCKER_RUNNING_FAILS"] = "1"
+        result = self.run_bootstrap(self.TENANT + "HOUSE_PREVIEW=on\n", "up")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("could not list the houses", result.stderr)
+
+    def test_no_preview_login_without_previews(self):
+        self.run_bootstrap(self.TENANT + "HOUSE_PREVIEW=off\n", "up")
+        self.assertFalse(
+            any(c["args"][-1] == self.PREVIEW_LOGIN for c in self.docker_calls())
+        )
+
+    def test_external_database_preview_url_never_carries_the_real_login(self):
+        external = (
+            "MODE=prod\nTENANT_NAME=agenttenant\nHOUSE_PREVIEW=on\nEXTERNAL_POSTGRES_HOST=db.example.test\n"
+            "EXTERNAL_POSTGRES_USER=app\nEXTERNAL_POSTGRES_PASSWORD=sample\n"
+            "EXTERNAL_POSTGRES_DATABASE=app\nEXTERNAL_FRONTEND_DATABASE_URL="
+        )
+        for url, expected in (
+            (
+                "postgresql://web:realpw@db.example.test:6432/web?sslmode=require",
+                "postgresql://web_preview:{}@db.example.test:6432/web?sslmode=require",
+            ),
+            (
+                "postgres://web@db.example.test/web",
+                "postgres://web_preview:{}@db.example.test/web",
+            ),
+            ("postgresql://db.example.test/web?user=web&password=realpw", ""),
+        ):
+            with self.subTest(url=url):
+                result = self.run_bootstrap(f"{external}'{url}'\n", "up")
+                self.assertEqual(
+                    self.preview_file("PREVIEW_DATABASE_URL"),
+                    expected.format(self.preview_file("PREVIEW_DATABASE_PASSWORD")),
+                    result.stderr,
+                )
+                self.assertEqual(
+                    "previews get no database" in result.stderr, not expected
+                )
+        long = "w" * 60
+        self.run_bootstrap(
+            f"{external}'postgresql://web:realpw@db.example.test/{long}'\n", "up"
+        )
+        self.assertRegex(self.preview_file("PREVIEW_DATABASE_URL"), r"://preview_\d+:")
+
     def test_dev_frontend_reload_syncs_only_when_inputs_changed_or_stopped(self):
         manifest = self._dev_frontend_manifest()
         self.write_curl('{"ready": true, "backend": "claude-code"}')
@@ -563,7 +694,8 @@ class BootstrapTests(unittest.TestCase):
                 "deploy",
             ],
         )
-        self.assertEqual(calls[2][-5:], ["up", "-d", "--no-deps", "--wait", "frontend"])
+        self.assertEqual(calls[2][-1], self.PREVIEW_LOGIN)
+        self.assertEqual(calls[3][-5:], ["up", "-d", "--no-deps", "--wait", "frontend"])
         self.calls.unlink()
         # A stopped frontend (first enable) also syncs before starting.
         self.env.update(
@@ -637,7 +769,7 @@ class BootstrapTests(unittest.TestCase):
             (self.root / ".config/bawthub/secondtenant/.master-key").exists()
         )
         flat = json.dumps(self.docker_calls())
-        self.assertNotIn("psql", flat)
+        self.assertNotIn("pgcrypto", flat)
         self.assertNotIn("vault", flat)
 
     POCKET_REFS = (
@@ -1384,24 +1516,29 @@ class BootstrapTests(unittest.TestCase):
         text = overlay.read_text()
         self.assertIn('"3101:5173"', text)
         # The house supervises its own preview (on/off by host memory, tested
-        # below); tenants keep sign-in sessions.
+        # below). It can't check sign-ins: that needs the session table.
         self.assertEqual(text.count("BAWT_HOUSE_PREVIEW="), 2)
-        self.assertEqual(text.count("BAWTHUB_AUTH_SESSIONS=on"), 2)
-        self.assertIn("BAWTHUB_AUTH_URL=http://tenant.example.test:3102", text)
+        self.assertEqual(text.count("BAWTHUB_AUTH_SESSIONS=off"), 2)
+        self.assertNotIn("BAWTHUB_AUTH_URL", text)
         # TASK-2842: the URL arrives as a secret file, never an env value.
         self.assertEqual(text.count("DATABASE_URL_FILE=/run/secrets/DATABASE_URL"), 2)
-        self.assertEqual(text.count("/files/DATABASE_URL\n"), 2)
+        # TASK-4024: the preview's own login and token, never the real ones.
+        self.assertEqual(text.count("/files/PREVIEW_DATABASE_URL\n"), 2)
         self.assertEqual(text.count("target: /run/secrets/DATABASE_URL"), 2)
-        # Per house: the DATABASE_URL secret plus the two source checkouts
-        # (TASK-2902).
-        self.assertEqual(text.count("create_host_path: false"), 6)
+        for house in ("h1", "h2"):
+            self.assertEqual(text.count(f"/files/PREVIEW_GATE_{house}\n"), 1)
+        self.assertNotIn("PREVIEW_TOKEN", text)
+        self.assertNotIn("/files/DATABASE_URL", text)
+        self.assertNotIn("service-token", text)
+        self.assertNotIn("BAWTHUB_SERVICE_TOKEN", text)
+        # Per house: two secrets plus the two source checkouts (TASK-2902).
+        self.assertEqual(text.count("create_host_path: false"), 8)
         self.assertEqual(text.count("target: /home/bridge/dev/bawthub\n"), 2)
         self.assertEqual(text.count("target: /home/bridge/dev/llm-bawt\n"), 2)
         self.assertNotIn("DATABASE_URL=", text.replace("DATABASE_URL_FILE=", ""))
         # Read-only root: scratch is the image's bridge user, pnpm off ~/.local.
         self.assertIn("/home/bridge/.cache:size=512m,uid=1000,gid=1000", text)
         self.assertIn("npm_config_store_dir=/home/bridge/dev/.pnpm-store", text)
-        self.assertIn("BAWTHUB_SERVICE_TOKEN_EXPORT_GID=1000", text)
         self.assertNotIn("sample", text)  # secrets stay Compose references
         for echo_only in ("bawthub.com", "agents.slice", "cgroup_parent", "traefik"):
             self.assertNotIn(echo_only, text)
@@ -1442,6 +1579,9 @@ class BootstrapTests(unittest.TestCase):
         result, text, pool = self.run_with_host_memory(3411)
         self.assertEqual(text.count("BAWT_HOUSE_PREVIEW=off"), 2)
         self.assertNotIn("BAWT_HOUSE_PREVIEW=on", text)
+        # No preview, so nothing in the house needs the frontend's credentials.
+        self.assertNotIn("DATABASE_URL", text)
+        self.assertNotIn("PREVIEW_", text.replace("HOUSE_PREVIEW", ""))
         self.assertIn("previews off, host has 3411 MiB", result.stderr)
         self.assertEqual({h["memory"] for h in pool}, {"2048m"})
 
@@ -1492,6 +1632,7 @@ class BootstrapTests(unittest.TestCase):
     def test_preview_threshold_and_override(self):
         _, text, pool = self.run_with_host_memory(7940)
         self.assertEqual(text.count("BAWT_HOUSE_PREVIEW=on"), 2)
+        self.assertEqual(text.count("target: /run/secrets/PREVIEW_GATE"), 2)
         self.assertEqual({h["memory"] for h in pool}, {"3970m"})
         _, text, _ = self.run_with_host_memory(3411, "HOUSE_PREVIEW=on\n")
         self.assertEqual(text.count("BAWT_HOUSE_PREVIEW=on"), 2)
@@ -1555,6 +1696,43 @@ class BootstrapTests(unittest.TestCase):
             "app-media:/var/lib/llm-bawt/media", doc["services"]["app"]["volumes"]
         )
         self.assertIn("app-media", doc["volumes"])
+
+    def test_frontend_uploads_live_on_a_writable_named_volume(self):
+        # TASK-3970: with no volume and a root-owned /app, every task image
+        # upload failed. The volume inherits the image directory's owner.
+        import yaml
+
+        doc = yaml.safe_load(
+            (DEPLOY / "compose" / "docker-compose.base.yml").read_text()
+        )
+        self.assertIn(
+            "frontend-storage:/app/storage", doc["services"]["frontend"]["volumes"]
+        )
+        self.assertIn("frontend-storage", doc["volumes"])
+        dockerfile = (DEPLOY.parent / "frontend/Dockerfile.vite").read_text()
+        self.assertRegex(dockerfile, r"chown hono:nodejs [^\n]*/app/storage\b")
+
+    def test_up_hands_the_uploads_volume_to_the_frontend_user(self):
+        # An older frontend image mounts the new volume as root's.
+        self.run_bootstrap(self.TENANT, "up")
+        calls = [c["args"] for c in self.docker_calls()]
+        chown = next(i for i, a in enumerate(calls) if "chown" in a)
+        self.assertEqual(calls[chown][-3:], ["frontend", "hono:nodejs", "/app/storage"])
+        start = next(i for i, a in enumerate(calls) if "--wait" in a and "app" in a)
+        self.assertLess(chown, start)
+
+    def test_verify_fails_when_uploads_cannot_be_saved(self):
+        self.write_curl('{"ready": true, "backend": "claude-code"}')
+        self.env["FAKE_DOCKER_STORAGE_ERROR"] = "EACCES: permission denied"
+        result = self.run_bootstrap(self.TENANT, "verify")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(
+            "uploads : FAIL (the frontend cannot save files: EACCES", result.stderr
+        )
+        del self.env["FAKE_DOCKER_STORAGE_ERROR"]
+        result = self.run_bootstrap(self.TENANT, "verify")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("uploads : OK", result.stderr)
 
     def test_app_and_bots_can_reach_a_model_server_on_this_computer(self):
         import yaml
@@ -1782,6 +1960,46 @@ class BootstrapTests(unittest.TestCase):
         self.assertIn("core services did not become healthy", result.stderr)
         self.assertEqual(self.driver_calls(), [])
 
+    def core_failure(self, first: str = "1", **states: str):
+        """`up` whose core wait fails with these docker inspect states."""
+        self.calls.unlink(missing_ok=True)
+        self.env["FAKE_DOCKER_CORE_DOWN"] = "1"
+        self.env["BAWTHUB_FIRST_INSTALL"] = first
+        self.env["FAKE_DOCKER_CORE_STATES"] = json.dumps(states)
+        result = self.run_bootstrap(self.TENANT, "up")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("core services did not become healthy", result.stderr)
+        restarts = [
+            c["args"][c["args"].index("restart") + 1 :]
+            for c in self.docker_calls()
+            if "restart" in c["args"]
+        ]
+        return result.stderr, restarts
+
+    def test_first_install_names_a_failed_core_and_restarts_an_unhealthy_one(self):
+        ok = "running|healthy|0|0"
+        err, restarts = self.core_failure(app="running|unhealthy|0|0", redis=ok)
+        self.assertIn("bootstrap: @core-failed app\n", err)
+        self.assertEqual(restarts, [["app"]])
+        # Crashed or restarting by itself: named, and the next start handles it.
+        for state in ("exited||0|1", "restarting||3|1", "running|starting|1|0"):
+            with self.subTest(state):
+                err, restarts = self.core_failure(app=state, redis=ok)
+                self.assertIn("bootstrap: @core-failed app\n", err)
+                self.assertEqual(restarts, [])
+
+    def test_a_waiting_core_is_not_blamed_for_an_optional_part(self):
+        err, restarts = self.core_failure(
+            app="running|starting|0|0", frontend="created||0|0"
+        )
+        self.assertNotIn("@core-failed", err)
+        self.assertEqual(restarts, [])
+
+    def test_only_a_first_install_restarts_a_failed_core(self):
+        err, restarts = self.core_failure("0", app="running|unhealthy|0|0")
+        self.assertNotIn("@core-failed", err)
+        self.assertEqual(restarts, [])
+
     def test_explicit_house_apply_and_bounds_use_same_driver(self):
         for count in ("0", "16"):
             with self.subTest(count=count):
@@ -1802,7 +2020,7 @@ class BootstrapTests(unittest.TestCase):
         for action in ("houses --force", "houses --apply extra"):
             result = self.run_bootstrap(self.TENANT, action)
             self.assertNotEqual(result.returncode, 0)
-            self.assertIn("use: houses [--apply]", result.stderr)
+            self.assertIn("use: houses [--apply | --check]", result.stderr)
 
     def test_down_uses_published_services_without_bare_compose_down(self):
         canonical = self.root / "deploy/.generated/agenttenant"
@@ -2617,15 +2835,26 @@ class BootstrapTests(unittest.TestCase):
 
     def test_signin_gates_house_previews_and_trusted_lan_does_not(self):
         overlay, _ = self.houses_files()
+
+        def identity(headers: str, policy: str) -> None:
+            text = overlay.read_text()
+            self.assertEqual(text.count(f"BAWTHUB_IDENTITY_HEADERS={headers}\n"), 2)
+            self.assertEqual(
+                text.count(f"BAWTHUB_UNAUTHENTICATED_SUBJECT_POLICY={policy}\n"), 2
+            )
+
         # trusted-lan (the fixture's ACCESS) keeps the earlier open preview.
         result = self.run_bootstrap(self.TENANT)
         self.assertEqual(result.returncode, 0, result.stderr)
+        identity("untrusted", "selected-subject")
         self.assertEqual(overlay.read_text().count("BAWT_HOUSE_PREVIEW_GATE=off"), 2)
         self.env.pop("ACCESS")
         result = self.run_bootstrap(self.TENANT)
         self.assertEqual(result.returncode, 0, result.stderr)
         text = overlay.read_text()
         self.assertEqual(text.count("BAWT_HOUSE_PREVIEW_GATE=on"), 2)
+        # Only behind the gate, which alone sets the header, is it believed.
+        identity("trusted", "anonymous")
         self.assertNotIn("BAWT_HOUSE_PREVIEW_GATE=off", text)
         # The opt-out stays the operator's choice but is called out.
         result = self.run_bootstrap(self.TENANT + "BAWT_HOUSE_PREVIEW_GATE=off\n")
@@ -2634,6 +2863,7 @@ class BootstrapTests(unittest.TestCase):
         self.assertIn(
             "WARNING ACCESS=signin but BAWT_HOUSE_PREVIEW_GATE=off", result.stderr
         )
+        identity("untrusted", "anonymous")
         result = self.run_bootstrap(self.TENANT + "BAWT_HOUSE_PREVIEW_GATE=yes\n")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("BAWT_HOUSE_PREVIEW_GATE must be on or off", result.stderr)
@@ -3104,6 +3334,7 @@ class BootstrapTests(unittest.TestCase):
         result = self.run_bootstrap(
             self.TENANT
             + "ACCESS=signin\nBAWTHUB_IDENTITY_HEADERS=trusted\n"
+            + f"BAWTHUB_IDENTITY_PROXY_SECRET={'s' * 32}\n"
             + "BAWTHUB_UNAUTHENTICATED_SUBJECT_POLICY=selected-subject\n"
         )
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -3114,6 +3345,18 @@ class BootstrapTests(unittest.TestCase):
         )
         self.assertIn("WARNING BAWTHUB_IDENTITY_HEADERS=trusted", result.stderr)
         self.assertIn("WARNING BAWTHUB_UNAUTHENTICATED_SUBJECT_POLICY", result.stderr)
+
+    def test_up_refuses_a_trusted_proxy_without_its_secret(self):
+        for access in ("signin", "trusted-lan"):
+            for secret in ("", "BAWTHUB_IDENTITY_PROXY_SECRET=short\n"):
+                result = self.run_bootstrap(
+                    self.TENANT
+                    + f"ACCESS={access}\nBAWTHUB_IDENTITY_HEADERS=trusted\n{secret}",
+                    "up",
+                )
+                self.assertNotEqual(result.returncode, 0, access)
+                self.assertIn("X-BawtHub-Proxy-Secret", result.stderr)
+                self.assertIn("Nothing was changed", result.stderr)
 
     def test_app_ports_publish_widely_only_on_opt_out(self):
         for extra, prefix in (
@@ -3747,18 +3990,41 @@ class BootstrapTests(unittest.TestCase):
         self.assertEqual((store / "removed").read_text(), "")
         self.assertEqual(self.changing_docker_calls(), [])
 
-    def test_update_from_the_installer_leaves_images_to_it(self):
+    def test_update_removes_a_failed_updates_images_and_loopback_copies(self):
+        self.env["BAWTHUB_UPDATE_PRUNE"] = "1"
         self.write_update_curl()
         before = self.update_manifest()
         self.earlier_update_backup(self.TENANT, [self.OLDER_APP])
-        store = self.fake_image_store(
-            free_kb=1024, present=[self.OLDER_APP, self.OLD_APP, self.OLD_FE]
+        # A failed update's target is in its receipt only.
+        (self.root / ".update/receipt-20260101T000000Z-1.json").write_text(
+            json.dumps({"pins": [{"key": "APP_IMAGE_REF", "to": self.OTHER_APP}]})
         )
-        self.env["BAWTHUB_UPDATE_IMAGES_MANAGED"] = "1"
+        digest = self.OLDER_APP.split("@")[1]
+        copy = f"127.0.0.1:5999/bawthub/{self.OLDER_APP.split('/')[-1]}"
+        store = self.fake_image_store(
+            free_kb=50 * 1048576,
+            present=[copy, self.OTHER_APP, self.OLD_APP, self.OLD_FE],
+        )
+        (store / "ls").write_text(f"{copy.split('@')[0]} {digest} {digest}\n")
         result, _ = self.run_update(before, self.both_pins())
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual((store / "removed").read_text(), "")
-        self.assertNotIn("free space", result.stderr)
+        self.assertEqual(
+            sorted((store / "removed").read_text().split()),
+            sorted([copy, self.OTHER_APP]),
+        )
+
+    def test_update_refuses_a_pin_that_is_not_a_plain_line(self):
+        before = self.update_manifest() + f"export APP_IMAGE_REF={self.OTHER_APP}\n"
+        result, path = self.run_update(before, self.both_pins())
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("other than as a plain KEY=value line", result.stderr)
+        self.assertEqual(path.read_text(), before)
+
+    def test_missing_installer_file_is_reported(self):
+        (self.root / "deploy/install.sh").unlink()
+        result, _ = self.run_update(self.update_manifest(), self.both_pins())
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("install.sh is missing or incomplete", result.stderr)
 
     def test_update_rollback_restores_the_manifest_on_a_full_disk(self):
         self.write_update_curl()
@@ -3946,6 +4212,110 @@ class BootstrapTests(unittest.TestCase):
         self.assertEqual(path.read_text(), before)
         self.assertTrue((self.root / ".update/lock").exists())
 
+    def test_update_takes_over_the_lock_of_an_update_that_died(self):
+        self.write_update_curl()
+        lock = self.root / ".update/lock"
+        lock.mkdir(parents=True)
+        gone = subprocess.Popen(["true"])
+        gone.wait()
+        (lock / "pid").write_text(f"{gone.pid}\n")
+        result, _ = self.run_update(self.update_manifest(), self.both_pins())
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("clearing the lock an interrupted update left", result.stderr)
+        self.assertFalse(lock.exists())
+
+    def test_update_refuses_while_the_locks_process_runs(self):
+        lock = self.root / ".update/lock"
+        lock.mkdir(parents=True)
+        running = subprocess.Popen(["bash", "-c", "exec -a bootstrap.sh sleep 60"])
+        self.addCleanup(running.wait)
+        self.addCleanup(running.kill)
+        (lock / "pid").write_text(f"{running.pid}\n")
+        result, _ = self.run_update(self.update_manifest(), self.both_pins())
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("another update holds", result.stderr)
+
+    def fake_databases(self, size_kb: int = 1048576, dump_rc: int = 0):
+        """A running local database server holding both databases."""
+        real = self.bin / "docker"
+        inner = self.bin / "docker-no-db"
+        real.rename(inner)
+        real.write_text(
+            "#!/bin/bash\n"
+            'case "$*" in\n'
+            "  *'SELECT datname'*) printf 'llm_bawt\\nbawthub_frontend\\n'; exit 0;;\n"
+            f"  *pg_database_size*) echo {size_kb}; exit 0;;\n"
+            f'  *"pg_dump -U"*) echo "dump of ${{@: -1}}"; exit {dump_rc};;\n'
+            "esac\n"
+            f'exec "{inner}" "$@"\n'
+        )
+        real.chmod(0o755)
+        return self.root / ".update/databases/agenttenant"
+
+    def test_update_saves_a_copy_of_the_databases_and_keeps_two(self):
+        self.write_update_curl()
+        copies = self.fake_databases()
+        # A save that was cut off is not a copy and must not displace one.
+        for old in ("20250101T000000Z", "20250102T000000Z", "20250103T000000Z.part"):
+            (copies / old).mkdir(parents=True)
+        result, _ = self.run_update(self.update_manifest(), self.both_pins())
+        self.assertEqual(result.returncode, 0, result.stderr)
+        kept = sorted(p.name for p in copies.iterdir())
+        self.assertEqual(len(kept), 2)
+        self.assertEqual(kept[0], "20250102T000000Z")
+        new = copies / kept[1]
+        self.assertEqual((new / "app.dump").read_text(), "dump of llm_bawt\n")
+        self.assertEqual(
+            (new / "frontend.dump").read_text(), "dump of bawthub_frontend\n"
+        )
+        self.assertEqual(new.stat().st_mode & 0o077, 0)
+
+    def test_update_stops_early_when_a_bot_lives_in_a_house_it_replaces(self):
+        self.write_update_curl()
+        houses = self.root / "deploy/.generated/agenttenant"
+        houses.mkdir(parents=True)
+        (houses / "houses.json").write_text("{}")
+        self.env["FAKE_DOCKER_RUNNING"] = "container"
+        (self.root / "deploy/house_reconcile_host.py").write_text(
+            "import json\n"
+            "print(json.dumps({'changes': [{'house': 'h1', 'action': 'refuse',"
+            " 'reason': 'changed house has a tenant; move it out, then rerun'}]}))\n"
+        )
+        before = self.update_manifest()
+        result, path = self.run_update(before, self.both_pins())
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("this needs to replace h1, where a bot lives", result.stderr)
+        self.assertEqual(path.read_text(), before)
+        self.assertFalse([c for c in self.docker_calls() if "up" in c["args"]])
+
+    def test_update_without_room_for_the_copy_changes_nothing(self):
+        self.write_update_curl()
+        self.env["FAKE_DOCKER_RUNNING"] = "container"
+        self.fake_databases(size_kb=1024**4)
+        before = self.update_manifest()
+        result, path = self.run_update(before, self.both_pins())
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("not enough room to save a copy of your data", result.stderr)
+        self.assertEqual(path.read_text(), before)
+        self.assertFalse([c for c in self.docker_calls() if "up" in c["args"]])
+
+    def test_update_that_cannot_save_the_copy_leaves_no_partial_one(self):
+        self.write_update_curl()
+        copies = self.fake_databases(dump_rc=1)
+        result, _ = self.run_update(self.update_manifest(), self.both_pins())
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("could not save a copy of the databases", result.stderr)
+        self.assertEqual(list(copies.iterdir()), [])
+
+    def test_going_back_makes_no_copy(self):
+        self.write_update_curl()
+        copies = self.fake_databases()
+        self.env["FAKE_DOCKER_FAIL_APP_REF"] = self.NEW_APP
+        result, _ = self.run_update(self.update_manifest(), self.both_pins())
+        self.assertEqual(result.returncode, 3, result.stderr)
+        # One copy, from before the attempt; the recovery start added none.
+        self.assertEqual(len(list(copies.iterdir())), 1)
+
     def test_update_defaults_to_the_checkouts_example_pins(self):
         example = (self.root / "deploy/tenant.env.example").read_text()
         pins = dict(
@@ -3953,6 +4323,7 @@ class BootstrapTests(unittest.TestCase):
             for line in example.splitlines()
             if line.split("=", 1)[0].endswith("_IMAGE_REF") and not line.startswith("#")
         )
+        pins.pop("CPU_STT_IMAGE_REF", None)  # no line for it means off
         self.write_update_curl()
         result, path = self.run_update(self.update_manifest())
         self.assertEqual(result.returncode, 0, result.stderr)

@@ -13,12 +13,13 @@ import type { AppEnv } from "../lib/env";
 import { prisma } from "../lib/prisma";
 import { boundUser } from "../lib/identity/requestUser";
 import { publishAvatarClipTuningChanged, publishFeedbackChanged } from "../lib/taskWrites/publish";
+import { feedbackIsNews, feedbackNotice, newFeedbackNotice, sendFeedbackNotice, type FeedbackNotice } from "../lib/feedbackNotice";
 import { upsertClipTuning } from "./avatar-motion";
 import { applyVoteEdit, isClipSlot, parseVote, SPEED_MAX, SPEED_MIN, type ClipTuning } from "../../src/lib/avatarClipReview";
 
 const CLIP = "avatar_clip";
 type FeedbackRow = Awaited<ReturnType<typeof prisma.feedback.create>>;
-interface ClipDetails { slot?: string; speed?: number; reasons?: string[]; spokenText?: string; decisionId?: string; speedStepped?: boolean }
+interface ClipDetails { slot?: string; speed?: number; reasons?: string[]; spokenText?: string; decisionId?: string; speedStepped?: boolean; notice?: FeedbackNotice }
 
 /** A clip Feedback row in the old vote shape. */
 export function feedbackToVote(r: FeedbackRow) {
@@ -44,15 +45,25 @@ avatarClipVoteRoutes.post("/api/avatar/clip-votes", async (c) => {
     // Serialize one person's votes on one clip, so two tabs can't both insert a first vote.
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`clip-vote:${user}:${vote.modelPath}:${vote.clipId}`}))`;
     // TASK-3639: one vote per person per clip; voting again edits it.
+    // Rated rows only: the pose editor logs its saves on the same clip.
     const prevRow = await tx.feedback.findFirst({
-      where: { userId: user, subjectKind: CLIP, subjectScope: vote.modelPath, subjectId: vote.clipId }, orderBy: { createdAt: "desc" },
+      where: { userId: user, subjectKind: CLIP, subjectScope: vote.modelPath, subjectId: vote.clipId, rating: { not: null } }, orderBy: { createdAt: "desc" },
     });
     const prev = prevRow && feedbackToVote(prevRow);
+    // TASK-4007: tell a coordinator what's new. Saving the same vote again keeps a notice still owed.
+    const said = { text: vote.note ?? "", rating: vote.verdict, reasons: vote.reasons, imageAssetId: vote.imageAssetId ?? null };
+    const lastSaid = prev && { text: prev.note ?? "", rating: prev.verdict, reasons: prev.reasons, imageAssetId: prev.imageAssetId };
+    const news = feedbackIsNews(user, said, lastSaid);
+    const same = !!lastSaid && !news && feedbackIsNews(user, said);
+    const notice = news ? newFeedbackNotice() : same ? feedbackNotice(prevRow?.details) : null;
     const details: ClipDetails = {
       slot: vote.slot, speed: vote.speed, reasons: vote.reasons, speedStepped: prev?.speedStepped ?? false,
       ...(vote.spokenText ? { spokenText: vote.spokenText } : {}), ...(vote.decisionId ? { decisionId: vote.decisionId } : {}),
+      ...(notice ? { notice } : {}),
     };
     const data = {
+      // Something new about a clip already marked done is open again.
+      ...(news ? { status: "open", doneAt: null } : {}),
       subjectLabel: vote.clipLabel, rating: vote.verdict, text: vote.note ?? "",
       botSlug: vote.botSlug ?? null, imageAssetId: vote.imageAssetId ?? null,
     };
@@ -79,6 +90,7 @@ avatarClipVoteRoutes.post("/api/avatar/clip-votes", async (c) => {
     return { row: feedbackToVote(row), raw: row, tuning: after, changed };
   });
   void publishFeedbackChanged(user, { item: raw });
+  void sendFeedbackNotice(raw.id);
   if (changed) {
     void publishAvatarClipTuningChanged({
       _type: "avatar_clip_tuning_changed", user_id: user, at: Date.now(),

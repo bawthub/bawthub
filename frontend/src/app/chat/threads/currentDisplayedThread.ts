@@ -27,6 +27,7 @@
  */
 
 import { isLiteMode } from "../stream/liteMode";
+import { isPrivateSession, threadShowsSession } from "./privateSessions";
 
 // TASK-3497: owner-keyed. Each mounted pane owns its own entry, so closing
 // one pane (or switching it A→B) removes only that pane's claim. A bot with no
@@ -74,8 +75,9 @@ export function getCurrentDisplayedThread(botId: string | null | undefined): str
  *  thread currently on screen. Adoption rule:
  *    - event has no session_id → true (backward-compat: adopt as-is)
  *    - no pane mounted for the bot → true, unless lite mode is on (then the
- *      bot gets metadata only, TASK-3497)
- *    - a pane for the bot is on continuous view (`null`) → true
+ *      bot gets metadata only, TASK-3497) or the session is private
+ *    - a pane for the bot is on continuous view (`null`) → true, unless the
+ *      session is private (TASK-4075)
  *    - a pane displays exactly that thread → true
  *  Otherwise false. */
 export function eventTargetsDisplayedThread(
@@ -84,9 +86,8 @@ export function eventTargetsDisplayedThread(
 ): boolean {
   if (!botId) return true;
   const owners = currentByBot.get(botId);
-  if (!owners) return !isLiteMode();
-  if (!eventSessionId) return true;
-  for (const v of owners.values()) if (v == null || v === eventSessionId) return true;
+  if (!owners) return !isLiteMode() && !isPrivateSession(eventSessionId);
+  for (const v of owners.values()) if (threadShowsSession(v, eventSessionId)) return true;
   return false;
 }
 

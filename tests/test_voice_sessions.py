@@ -465,11 +465,10 @@ async def test_call_on_a_deleted_bot_is_refused_at_admission(
     monkeypatch.setattr(ws, "voice_sessions", registry)
     asked = []
 
-    async def missing(bot_id: str) -> bool:
+    async def missing(bot_id: str) -> None:
         asked.append(bot_id)
-        return False
 
-    monkeypatch.setattr(ws, "bot_exists", missing)
+    monkeypatch.setattr(ws, "call_bot_profile", missing)
     task = asyncio.current_task()
     assert task is not None
     connection = registry.connect(task)
@@ -494,11 +493,11 @@ async def test_delete_during_the_admission_check_still_ends_the_call(
     registry = VoiceSessions()
     monkeypatch.setattr(ws, "voice_sessions", registry)
 
-    async def deleted_meanwhile(_bot_id: str) -> bool:
+    async def deleted_meanwhile(_bot_id: str) -> dict[str, str]:
         assert registry.end_calls_for_bot("gone") == 1
-        return True  # the check read the row just before the delete
+        return {}  # the check read the row just before the delete
 
-    monkeypatch.setattr(ws, "bot_exists", deleted_meanwhile)
+    monkeypatch.setattr(ws, "call_bot_profile", deleted_meanwhile)
     task = asyncio.current_task()
     assert task is not None
     connection = registry.connect(task)
@@ -522,11 +521,11 @@ async def test_existence_is_checked_once_per_bot_not_per_update(
     monkeypatch.setattr(ws, "voice_sessions", registry)
     asked = []
 
-    async def known(bot_id: str) -> bool:
+    async def known(bot_id: str) -> dict[str, str]:
         asked.append(bot_id)
-        return True
+        return {}
 
-    monkeypatch.setattr(ws, "bot_exists", known)
+    monkeypatch.setattr(ws, "call_bot_profile", known)
     task = asyncio.current_task()
     assert task is not None
     connection = registry.connect(task)

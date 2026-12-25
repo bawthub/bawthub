@@ -19,7 +19,7 @@
 import { useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import { useBesideBotStrip } from "@/app/(app)/botStrip";
-import { useVoiceCallControls } from "../voiceCallControls";
+import { useLiveCallBot, useVoiceCallControls } from "../voiceCallControls";
 import { useBotBySlug } from "@/lib/useBots";
 import { getPalette } from "@/lib/botColorUtils";
 import { BotAvatar } from "./BotAvatar";
@@ -27,18 +27,9 @@ import { CallCapsule } from "./CallCapsule";
 import { CallBotColor, useCallLight } from "./callLight";
 import { useCallPopout } from "./callPopout";
 import { composerOnScreen, useComposerPresence } from "./callComposerPresence";
-import { followerPlacement, followerStateWord, useCallerBubble } from "./CallFollowerCard";
+import { followerPlacement, followerStateWord, NOT_SENT, useCallerBubble } from "./CallFollowerCard";
 import { CallLiveMessage, reviewCountdownStyle, useReviewCountdown } from "./CallLiveMessage";
 import { useBotColors } from "./useBotColors";
-
-/** The bot of a live call, or null when there is none. */
-function useLiveCallBot(): string | null {
-  const controls = useVoiceCallControls((s) => s.controls);
-  const requestedBot = useVoiceCallControls((s) => (s.startRequested ? s.requestedBot : null));
-  const bot = controls?.callBot ?? requestedBot ?? null;
-  const live = !!controls && (controls.inCall || controls.isStarting || !!requestedBot);
-  return live ? bot : null;
-}
 
 export function CallTopBarPill({ variant }: { variant: "pill" | "row" }) {
   const bot = useLiveCallBot();
@@ -85,9 +76,10 @@ function PillBody({ bot, variant }: { bot: string; variant: "pill" | "row" }) {
   const { bot: profile } = useBotBySlug(bot);
   const botPalette = getPalette(useBotColors(), profile?.color);
   const name = controls.botLabel || profile?.name || bot;
-  const word = followerStateWord(light);
   const pendingSubmit = useVoiceCallControls((s) => s.pendingSubmit);
-  const pending = light === "review" ? pendingSubmit : null;
+  const waiting = light === "review" && !!pendingSubmit?.keyword;
+  const pending = light === "review" && !waiting ? pendingSubmit : null;
+  const word = waiting ? NOT_SENT : followerStateWord(light);
   const stateRef = useRef<HTMLSpanElement>(null);
   useReviewCountdown(stateRef, pending);
   useBesideBotStrip("menu", variant === "row");

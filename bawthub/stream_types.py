@@ -15,13 +15,6 @@ import numpy as np
 from numpy.typing import NDArray
 
 
-class AdditionalOutputs:
-    """Non-audio output emitted by a handler alongside the audio stream."""
-
-    def __init__(self, *args: Any) -> None:
-        self.args = args
-
-
 class CloseStream:
     """Emitted by a handler to ask the transport to close the stream."""
 

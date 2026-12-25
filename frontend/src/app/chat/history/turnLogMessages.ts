@@ -6,7 +6,7 @@
  * Extracted verbatim from ChatUI.tsx (TASK-193 phase 1).
  */
 import type { Message } from "../useChatStore";
-import { terminalTurnStatus, type TurnLogRecord } from "../turnLogs";
+import { terminalTurnStatus, turnTriggerAuthor, type TurnLogRecord } from "../turnLogs";
 import { provisionalReplyId } from "../turns/settleTurn";
 
 export interface TurnLogScope {
@@ -180,6 +180,7 @@ export async function mapTurnLogsToMessages(turns: TurnLogRecord[], scope: TurnL
         id: userId,
         role: "user",
         content: userPrompt,
+        author: turnTriggerAuthor(turn),
         timestamp: createdAt,
         animate: false,
       });

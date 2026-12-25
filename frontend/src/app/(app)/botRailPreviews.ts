@@ -46,6 +46,7 @@ export function previewSnippet(content: string): string {
  * user author counts as user-started; bot and system authors (deliveries,
  * wake-ups, dispatch, approval continuations) do not, unless a person steered
  * that exact turn (a user row whose interruptSourceMessageId is the trigger).
+ * A reminder the user asked for is theirs, whoever wrote its prompt (TASK-4087).
  */
 export function assistantTurnOrigin(messages: Message[], index: number): PreviewOrigin {
   const replyTo = messages[index]?.replyToMessageId;
@@ -59,6 +60,7 @@ export function assistantTurnOrigin(messages: Message[], index: number): Preview
   }
   if (!trigger && replyTo) trigger = messages.find((message) => message.id === replyTo);
   const entityType = trigger?.author?.entityType;
+  if (trigger?.scheduler?.for_user) return "user";
   if (!trigger || !entityType || trigger.author?.status === "unknown") return "unknown";
   if (entityType === "user") return "user";
   const triggerId = trigger.id;

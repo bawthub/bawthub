@@ -3,6 +3,7 @@
 import { useCallback, type ReactNode, type RefObject } from "react";
 import { notify } from "../../notifications";
 import { useChatDraftSetter } from "../useChatUiStore";
+import { useSavedAttachments } from "../savedAttachments";
 import { useImageAttachments } from "../useImageAttachments";
 import { laneKey, startSide } from "./sideChatStore";
 import { SideChatStrip } from "./SideChatStrip";
@@ -23,6 +24,7 @@ export function useSideComposer({ botId, userId, enabled, imageAttach, textareaR
   const view = useSideChat(botId, userId || null, enabled);
   const sideKey = laneKey(botId, "side");
   const sideImageAttach = useImageAttachments(sideKey, { allowFiles: true });
+  useSavedAttachments(botId && sideKey, userId);
   const setInputValue = useChatDraftSetter(sideKey);
   const onSide = view.lane === "side";
   const start = useCallback(() => {

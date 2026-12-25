@@ -1,27 +1,24 @@
 /**
  * Grant tags (TASK-1609).
  *
- * GET /api/system/bot-grants                  — every current grant, with who granted it and when;
- *                                              any request user. An llm-bawt without the route (404)
- *                                              has no grants.
+ * GET /api/system/bot-grants                  — every current grant, with who granted it and when.
+ *                                              An llm-bawt without the route (404) has no grants.
  * PUT /api/system/bot-grants/:tag/bots/:bot   — grant or revoke: {granted, reason}
  *
- * Granting and revoking need a verified person (a signed-in session or a
- * trusted identity proxy); a picked user, a bot or a cron job gets 403. The
- * actor llm-bawt records is that verified user id; the client never names one.
+ * The actor llm-bawt records is the request's user, whose identity the route's
+ * rule requires to be proven; the client never names one.
  * llm-bawt is called with the service token (lib/auth/botGrants.ts) and
  * decides whether the write is allowed: its 403/409 refusals come back with
  * their code. Bots grant through the `bots_grant_set` MCP tool, not here.
- *
- * `/api/system` is in both Traefik frontend-api label lists.
  */
 
 import { Hono, type Context } from "hono";
 import type { AppEnv } from "../lib/env";
 import { botGrants, GrantsUnavailable, type BotGrantsClient } from "../lib/auth/botGrants";
 import type { LlmServiceReply } from "../lib/auth/llmServiceClient";
-import { requestUser, userRequired } from "../lib/identity/requestUser";
-import { isRecord, noStore, readJsonBody, refuse, verifiedPerson } from "../lib/systemRoutes";
+import { guardedUser } from "../lib/identity/requestUser";
+import { mayUse } from "../middleware/routeGuard";
+import { isRecord, noStore, readJsonBody, refuse } from "../lib/systemRoutes";
 import { validateGrantWrite, type BotGrant } from "@/lib/botGrants";
 
 export interface BotGrantsDeps {
@@ -82,8 +79,7 @@ export function createBotGrantsRoutes(deps: BotGrantsDeps = { grants: botGrants 
   const routes = new Hono<AppEnv>();
 
   routes.get("/api/system/bot-grants", async (c) => {
-    if (!requestUser(c)) return userRequired(c);
-    const canManage = verifiedPerson(c) !== null;
+    const canManage = mayUse(c, "PUT", "/api/system/bot-grants/tag/bots/bot");
     return guarded(c, "list", async () => {
       const reply = await deps.grants.list();
       if (reply.status === 404) {
@@ -105,8 +101,7 @@ export function createBotGrantsRoutes(deps: BotGrantsDeps = { grants: botGrants 
   });
 
   routes.put("/api/system/bot-grants/:tag/bots/:bot", async (c) => {
-    const actor = verifiedPerson(c);
-    if (!actor) return refuse(c, 403, "sign_in_required", "Sign in to grant or revoke");
+    const actor = guardedUser(c);
     const tag = c.req.param("tag");
     const bot = c.req.param("bot");
     if (!TAG_SLUG_RE.test(tag) || !isBotSlug(bot)) return refuse(c, 404, "not_found", "No such bot or grant tag");

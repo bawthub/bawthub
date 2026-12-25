@@ -59,9 +59,9 @@ only: add methods, events and capabilities; never change an existing meaning.
 |---|---|
 | `info()` | `{ shellApi, appVersion, platform, capabilities[], callSupported }` |
 | `startCall({ label })` / `endCall()` | registers or ends the phone call |
-| `selectRoute({ id })` | asks Telecom for another audio route |
+| `selectRoute({ id })` | `{ ok }`: asks the phone (Telecom on Android) for another audio route |
 | `audioFocus({ mode: "pause" \| "duck" \| "release" })` | other apps' music around a reply |
-| `takePendingAction()` | `{ action: "assist" \| "share" \| null, bot? }` that arrived before the page listened (`bot`: the assistant sheet's, for its call button) |
+| `takePendingAction()` | `{ action: "assist" \| "share" \| "open" \| null, bot?, muted?, url? }` that arrived before the page listened (`bot`, `muted`: of the native call or sheet it goes on from; `url`: the app path a tapped notification opens) |
 | `signIn()` | starts the browser sign-in handoff |
 | `takePendingShare()` | `{ bot?, text?, files?: [{ name, type, data }] }` shared into the app (data is base64) |
 | `setShareTargets({ bots: [{ id, name }] })` | the per-bot Direct Share entries, most used first |
@@ -71,12 +71,14 @@ only: add methods, events and capabilities; never change an existing meaning.
 | `soundMode()` | `{ ringer: "normal" \| "vibrate" \| "silent", privateOutput }` (capability `soundMode`) |
 | `haptic({ pattern })` | one vibration, `[off, on, off, on, …]` in ms (capability `haptic`) |
 | `callStatus({ status, muted })` | the ongoing-call notification's one-word state (`Listening`, `Talking`, `Muted`) and its Mute/Unmute button (capability `callStatus`) |
+| `pushState()` / `pushEnable()` | `{ permission: "granted" \| "denied" \| "prompt", endpoint?, topic? }`: Apple's address for this phone and the app's ID, once notifications are allowed; only `pushEnable` asks (capability `push`, iPhone) |
+| `pushDisable()` | stops Apple's notifications to this phone (capability `push`) |
 | `setFullscreen({ on })` / `fullscreen()` | `{ on }`: hides or shows the status and navigation bars, the app's full screen (WebView has no page full screen) (capability `fullscreen`) |
 
 Events: `callState { state }`, `hangupRequested { source }`, `muted { muted }`,
 `muteRequested { muted, source }` (the notification's Mute button; the web call
 engine applies it and answers with `callStatus`), `route { current }`,
-`routes { available[] }`, `action { action, bot? }`, `soundMode { ringer, privateOutput }`, `fullscreen { on }`,
+`routes { available[] }`, `action { action, bot?, muted?, url? }`, `soundMode { ringer, privateOutput }`, `fullscreen { on }`,
 `openResource { url }` (a link to an uploaded file, `/api/chat/uploads/…`, that
 the shell kept from loading in place of the app; the page shows it in its viewer).
 

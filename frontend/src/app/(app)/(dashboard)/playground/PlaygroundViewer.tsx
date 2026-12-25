@@ -18,6 +18,7 @@ import { createPortal } from "react-dom";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Check, ChevronDown, Download, History, Loader2, ThumbsUp } from "lucide-react";
+import { CAPTURE_LISTENER } from "@/lib/pageCapture/listener";
 import { RichMarkdown } from "@/lib/MarkdownRenderer";
 import { useBots } from "@/lib/useBots";
 import { useBotIcon } from "@/app/chat/useBotIcon";
@@ -32,6 +33,7 @@ import { useFocusTrap } from "@/app/diffs/useFocusTrap";
 import { useMailbox } from "./mailbox";
 import { usePlaygroundLive } from "./usePlaygroundLive";
 import { useAppStyledHtml } from "./useAppStyledHtml";
+import { useCopyScreenshot } from "./useCopyScreenshot";
 import { useDescriptionRoom } from "./useDescriptionRoom";
 import { TOOL_SHAPE, ViewerToolbar } from "./ViewerToolbar";
 import { TaskLink } from "@/app/tasks/TaskLink";
@@ -105,6 +107,8 @@ export function PlaygroundViewer({ opened, senderName, onClosed, anchor = routeP
   const { hidden: descriptionHidden, show: showDescription } = useDescriptionRoom(scroller, description);
   const { zoom, reset: resetZoom } = usePinchZoom(scroller, zoomBox, { enabled: zoomable, fill: artifact.kind === "image" });
 
+  const screenshot = useCopyScreenshot(zoomBox, older?.kind ?? artifact.kind, artifact.title);
+
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       // Already used by a menu in the chat beside it, or by a viewer opened over this one.
@@ -151,7 +155,7 @@ export function PlaygroundViewer({ opened, senderName, onClosed, anchor = routeP
           <VersionPicker artifact={artifact} viewing={older?.revision ?? revision} width={width}
             onPick={(choice) => { setPicked(choice.latest ? null : choice); showDescription(); }} />
         ) : null}
-        zoomed={zoom > 1} full={full} archived={archived}
+        zoomed={zoom > 1} full={full} archived={archived} screenshot={screenshot}
         moreOpen={overlay === "more"} setMoreOpen={setMoreOpen}
         onFit={resetZoom} onFull={() => setFull((on) => !on)} onAct={run} onClose={onClosed}
       />
@@ -430,16 +434,31 @@ function TextBody({ kind, src, revision, title }: {
 
 /** Opt-in app styles (TASK-3550) wait for the stylesheet; plain artifacts go straight in. */
 function StyledHtmlFrame({ html, title }: { html: string; title: string }) {
-  const styled = useAppStyledHtml(html);
-  if (styled === null) {
-    return <div className="flex h-full items-center justify-center"><Loader2 className="h-6 w-6 animate-spin text-white/50" /></div>;
-  }
-  return <HtmlFrame html={styled} title={title} />;
+  // The frame's own width, not the window's: beside a pinned chat it can be phone-wide on a desktop.
+  const box = useRef<HTMLDivElement>(null);
+  const [phone, setPhone] = useState(false);
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const measure = () => { if (el.clientWidth) setPhone(el.clientWidth < 640); };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+  const styled = useAppStyledHtml(html, phone);
+  return (
+    <div ref={box} className="h-full w-full">
+      {styled === null
+        ? <div className="flex h-full items-center justify-center"><Loader2 className="h-6 w-6 animate-spin text-white/50" /></div>
+        : <HtmlFrame html={styled} title={title} />}
+    </div>
+  );
 }
 
 function frameDocument(html: string, scroll: FrameScroll | null): { doc: string; paths: Set<string> } {
   const bridged = withMediaBridge(html);
-  return { doc: withScrollBridge(bridged.html, scroll), paths: bridged.paths };
+  return { doc: withScrollBridge(bridged.html, scroll) + CAPTURE_LISTENER, paths: bridged.paths };
 }
 
 /**

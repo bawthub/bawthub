@@ -1,7 +1,9 @@
 import asyncio
+import json
 from types import SimpleNamespace
 from typing import Any
 
+import httpx
 import pytest
 
 from bawthub.tts import cloning_setup, house_voices, pocket_admin
@@ -130,43 +132,22 @@ def test_mix_rows_validate_as_moshi_config() -> None:
         )
 
 
-class _Res:
-    def __init__(self, body: dict[str, Any]) -> None:
-        self.body = body
-
-    def raise_for_status(self) -> None:
-        pass
-
-    def json(self) -> dict[str, Any]:
-        return self.body
-
-
 def _default_run(monkeypatch: pytest.MonkeyPatch, current: Any) -> list[Any]:
-    import httpx
-
     puts: list[Any] = []
 
-    class FakeClient:
-        def __init__(self, **_: Any) -> None:
-            pass
+    def answer(request: httpx.Request) -> httpx.Response:
+        if request.method == "PUT":
+            puts.append(json.loads(request.content))
+            return httpx.Response(200, json={})
+        rows = [] if current is None else [{"key": "default_voice", "value": current}]
+        return httpx.Response(200, json={"settings": rows})
 
-        async def __aenter__(self) -> "FakeClient":
-            return self
-
-        async def __aexit__(self, *_: Any) -> None:
-            pass
-
-        async def get(self, url: str, params: Any) -> _Res:
-            rows = (
-                [] if current is None else [{"key": "default_voice", "value": current}]
-            )
-            return _Res({"settings": rows})
-
-        async def put(self, url: str, json: Any) -> _Res:
-            puts.append(json)
-            return _Res({})
-
-    monkeypatch.setattr(httpx, "AsyncClient", FakeClient)
+    real = httpx.AsyncClient
+    monkeypatch.setattr(
+        httpx,
+        "AsyncClient",
+        lambda **kw: real(transport=httpx.MockTransport(answer), **kw),
+    )
     asyncio.run(house_voices.ensure_default_voice())
     return puts
 

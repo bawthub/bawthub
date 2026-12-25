@@ -7,6 +7,7 @@ import {
   type WorkspaceRepo,
 } from "../lib/managedWorkspaceIdentity";
 import { repoAbsPath } from "./repos";
+import { BOT_SLUG_RE } from "../../src/lib/botSlug";
 
 /** TASK-1275 S1: internal registry, not a second repository catalog. */
 export const internalManagedWorkspaceRoutes = new Hono();
@@ -47,7 +48,7 @@ internalManagedWorkspaceRoutes.post("/internal/repo-workspaces/reserve", async (
   const repoId = body?.repoId;
   const ownerBotId = body?.ownerBotId;
   if (typeof repoId !== "string" || !repoId.trim() || typeof ownerBotId !== "string"
-      || !/^[a-z][a-z0-9_-]{0,63}$/.test(ownerBotId)) {
+      || !BOT_SLUG_RE.test(ownerBotId)) {
     return c.json({ error: "repoId and a valid ownerBotId are required" }, 400);
   }
   const repo = await repoAbsPath(repoId);

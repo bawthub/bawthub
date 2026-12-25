@@ -37,7 +37,7 @@ function button(host: HTMLElement, text: string) {
 
 test("a failed quota refresh remains visible alongside the last balance and retry recovers", async (t) => {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
-  client.setQueryData(["inactive-usage-providers"], { inactive_usage_providers: [] });
+  client.setQueryData(["runtime-settings", "global"], { settings: [{ key: "inactive_usage_providers", value: [] }] });
   let usageRequests = 0;
   const calls: Array<{ url: string; method: string }> = [];
   t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {

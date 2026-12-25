@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { mainContact, proposeTeam, reportsTo, roleOf, suggestedEndpoints, teamFlow, type TeamPreset } from "./teamPlan";
+import { lockedCoordinator, mainContact, proposeTeam, reportsTo, roleOf, suggestedEndpoints, teamFlow, withCoordinator, type TeamPreset } from "./teamPlan";
 
 // A catalog shaped like the stock pack: alphabetical, roles only in tags.
 const catalog: TeamPreset[] = [
@@ -13,8 +13,8 @@ const catalog: TeamPreset[] = [
   { ref: "p/gus", name: "Gus", tags: ["arbiter"] },
   { ref: "p/hal", name: "Hal", tags: ["reviewer"] },
   { ref: "p/ivy", name: "Ivy", tags: ["lead"] },
-  { ref: "p/jo", name: "Jo", tags: ["coordinator"] },
-  { ref: "p/kit", name: "Kit", tags: ["coordinator"] },
+  { ref: "p/jo", name: "Jo", tags: ["coordinator"], coordinates: true },
+  { ref: "p/kit", name: "Kit", tags: ["coordinator"], coordinates: true },
   { ref: "p/lu", name: "Lu", tags: ["voice"] },
 ];
 const nameOf = (ref: string) => catalog.find((p) => p.ref === ref)?.name ?? ref;
@@ -26,6 +26,8 @@ test("roleOf reads tags by layer; no tags is an assistant, unrelated tags no rol
   assert.equal(roleOf({ tags: [] }), "assistant");
   assert.equal(roleOf({}), "assistant");
   assert.equal(roleOf({ tags: ["voice"] }), null);
+  // A coordinator is what the server says coordinates, whatever its tag is called.
+  assert.equal(roleOf({ tags: ["front-desk"], coordinates: true }), "coordinator");
 });
 
 test("software (full) proposes lead, coordinator, three coders, a reviewer and a merger", () => {
@@ -42,13 +44,14 @@ test("software (small) proposes coordinator, one coder and a reviewer", () => {
   assert.ok(team.some((m) => m.role === "lead" && !m.proposed));
 });
 
-test("everyday proposes one assistant and offers a coordinator", () => {
-  const team = proposeTeam(catalog, "everyday");
-  assert.deepEqual(team.map((m) => [nameOf(m.ref), m.role, m.proposed]), [
-    ["Jo", "coordinator", false],
-    ["Kit", "coordinator", false],
-    ["Ed", "assistant", true],
-  ]);
+test("everyday proposes a coordinator and one assistant, in both sizes", () => {
+  for (const size of ["full", "small"] as const) {
+    assert.deepEqual(proposeTeam(catalog, "everyday", size).map((m) => [nameOf(m.ref), m.role, m.proposed]), [
+      ["Jo", "coordinator", true],
+      ["Kit", "coordinator", false],
+      ["Ed", "assistant", true],
+    ]);
+  }
 });
 
 test("recommended presets rank first within their role", () => {
@@ -88,6 +91,17 @@ test("teamFlow describes the chain in plain words", () => {
   const small = proposeTeam(catalog, "software", "small");
   assert.equal(teamFlow(small, proposed(small), nameOf), "You tell Jo what you want. Jo hands work to Ada. Di reviews each change.");
   const everyday = proposeTeam(catalog, "everyday");
-  assert.equal(teamFlow(everyday, proposed(everyday), nameOf), "You tell Ed what you want.");
+  assert.equal(teamFlow(everyday, proposed(everyday), nameOf), "You tell Jo what you want. Ed is there for everyday questions and writing.");
   assert.equal(teamFlow(team, new Set(), nameOf), "Pick at least one bot.");
+});
+
+test("a new install's selection always has a coordinator, and the last one is locked (TASK-4069)", () => {
+  assert.deepEqual(withCoordinator([], catalog, true), ["p/jo"]);
+  assert.deepEqual(withCoordinator(["p/kit"], catalog, true), ["p/kit"], "any coordinator will do");
+  assert.deepEqual(withCoordinator(["p/ed"], [...catalog, { ref: "p/zed", name: "Zed", tags: ["coordinator"], coordinates: true, recommended: true }], true),
+    ["p/ed", "p/zed"]);
+  assert.deepEqual(withCoordinator(["p/ed"], catalog, false), ["p/ed"], "an existing install keeps its own choice");
+  assert.equal(lockedCoordinator(["p/jo", "p/ed"], catalog, true), "p/jo");
+  assert.equal(lockedCoordinator(["p/jo", "p/kit"], catalog, true), null, "with two, either may go");
+  assert.equal(lockedCoordinator(["p/jo"], catalog, false), null);
 });

@@ -5,9 +5,10 @@ import { createPortal } from "react-dom";
 import { useLocation } from "react-router-dom";
 import Link from "@/lib/AppLink";
 import { usePathname, useRouter } from "@/lib/routing";
-import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useBots } from "@/lib/useBots";
+import { useMediaQuery } from "@/lib/useMediaQuery";
 import { getNavPageConfig } from "@/lib/navPageConfig";
 import { attachWheelScrollsSideways } from "@/lib/ui/wheelScrollsSideways";
 import { observeMotionVisibility } from "@/lib/motion";
@@ -40,6 +41,7 @@ import {
   type SecondaryNavTone,
 } from "./SecondaryNav";
 import { useVoiceCall } from "./VoiceCallContext";
+import dynamic from "@/lib/lazyImport";
 import { useStreamingBotIds } from "./chat/stream/useStreamingBotIds";
 import NavBadge from "./NavBadge";
 import { useBlockedTaskCount } from "./tasks/useBlockedTaskCount";
@@ -59,6 +61,7 @@ import {
 } from "@/lib/selectedUser";
 import { sessionsEnabled } from "@/lib/auth/signInState";
 import { signOut } from "@/lib/auth/authClient";
+import { dropDeviceSubscription } from "@/app/notifications/webPush";
 import { notify } from "./notifications/notify";import NotificationCenterControl from "./NotificationCenterControl";
 import ApprovalCountChip from "./notifications/ApprovalCountChip";
 import { usePendingApprovalCount } from "./notifications/PendingApprovalsSync";
@@ -86,16 +89,22 @@ import { useAvatarChatSide, useWorkspaceChatPane } from "./chat/workspaceChatPan
 import { useSplitView } from "./chat/useSplitView";
 import { chatLayoutOf, planLayout, type ChatLayout } from "./_components/chatLayouts";
 import { arrangeAvatarPage, isAvatarRoute, useAvatarPane, useAvatarSplitWide } from "./avatar/avatarPane";
-import { CallTopBarPill, CallTopBarWords } from "./chat/CallTopBarPill";
+import { useLiveCallBot } from "./voiceCallControls";
 import { attachCallPillCompaction } from "./chat/callPillNavCompaction";
-import { chatBotSubmenu, chatSlugFromPath } from "./_components/chatBotSubmenu";
+import { chatBotSubmenu } from "./_components/chatBotSubmenu";
+import { chatRouteBot } from "@/lib/botRoute";
 import { withTrackedRepoRows, type TrackedRepoRef } from "@/lib/navigation/trackedRepoRows";
 import { navigationIconFor, type NavigationIconComponent } from "./navigationIconRegistry";
-import { LAST_BOT_PREF_KEY } from "./prefKeys";
 import PhoneNavMore, { type PhoneNavMoreLink } from "./_components/PhoneNavMore";
 import { DevSurfaceBadge } from "./devSurface";
 import { isDrawnAsPhone } from "@/lib/drawAsPhone";
 import { botStripNeighbour, useBotStrip, useBotStripRoom } from "./(app)/botStrip";
+import { ACCOUNT_PREF_KEYS, DEVICE_PREF_KEYS } from "@/lib/prefKeys";
+import { readDevicePreference, writeDevicePreference } from "@/app/devicePreference";
+
+const loadCallTopBar = () => import("./chat/CallTopBarPill");
+const CallTopBarPill = dynamic(async () => ({ default: (await loadCallTopBar()).CallTopBarPill }), { preload: true, loading: () => null });
+const CallTopBarWords = dynamic(async () => ({ default: (await loadCallTopBar()).CallTopBarWords }), { preload: true, loading: () => null });
 
 type NavItem = ResolvedMainMenuItem;
 
@@ -103,12 +112,6 @@ type NavItem = ResolvedMainMenuItem;
 // sideways when they don't fit; favorite icons follow (TASK-2497), and More at the end
 // holds the bookmark.
 const PHONE_NAV_QUERY = "(max-width: 639px)";
-function subscribePhoneNav(onChange: () => void) {
-  const query = window.matchMedia(PHONE_NAV_QUERY);
-  query.addEventListener("change", onChange);
-  return () => query.removeEventListener("change", onChange);
-}
-const isPhoneNav = () => window.matchMedia(PHONE_NAV_QUERY).matches;
 /** A phone slot cell: a fixed 56 px, so the row scrolls rather than squeezing labels. */
 const PHONE_SLOT_CELL = "flex w-14 shrink-0";
 const NO_PHONE_MORE_LINKS: PhoneNavMoreLink[] = [];
@@ -240,12 +243,13 @@ export default function AppMainNav() {
   );
   // One section is lit: the one whose rows own this page (TASK-2174).
   const activeSectionId = activeMainSection(pathname, mainNavItems)?.id;
-  const phoneNav = useSyncExternalStore(subscribePhoneNav, isPhoneNav, isDrawnAsPhone);
+  const phoneNav = useMediaQuery(PHONE_NAV_QUERY, isDrawnAsPhone);
   const favoriteLinks = useMemo(
     () => resolveNavigationFavorites(navigation.data.favorites, navigation.data),
     [navigation.data],
   );
   const { isInCall, callBot } = useVoiceCall();
+  const callLive = !!useLiveCallBot();
   // Unified set of bots currently mid-turn — same shared source the bot rail
   // reads (no extra API call). Drives the badge on the Chat nav icon AND the
   // in-chat click that cycles through bots mid-turn.
@@ -270,7 +274,7 @@ export default function AppMainNav() {
   );
   // Chat › Conversation › a bot (TASK-2397): the rail's live bot list, in rail order.
   const railOrderedBots = useMemo(() => sortBySavedOrder(bots, botOrder), [bots, botOrder]);
-  const currentChatSlug = chatSlugFromPath(pathname);
+  const currentChatSlug = chatRouteBot(pathname);
   const chatBotSubmenuFor = useCallback((page: ResolvedMainMenuItem): NavSubmenu | null => chatBotSubmenu(
     page,
     railOrderedBots,
@@ -351,7 +355,6 @@ export default function AppMainNav() {
   const [pendingNavHref, setPendingNavHref] = useState<string | null>(null);
   const [hoveredNavKey, setHoveredNavKey] = useState<string | null>(null);
   const [leftHidden, setLeftHidden] = useState(false);
-  const RIGHT_HIDDEN_KEY = "bawthub-right-panel-hidden";
   const [rightHidden, setRightHidden] = useState(isDrawnAsPhone);
   const hiddenApprovalCount = usePendingApprovalCount();
   // TASK-1368: tasks only the user can unblock, counted across all rows.
@@ -543,12 +546,12 @@ export default function AppMainNav() {
   // retired — see globals.css). On phones an always-open rail overlays and clips
   // edge-to-edge cards, so narrow viewports default to the reopen handle, giving
   // content the full width; tap the handle to slide the rail open. An explicit
-  // user choice persisted in localStorage always wins over this default.
+  // user choice saved in this browser always wins over this default.
   // Persisted user preference (mobile defaults collapsed when unset). This is
   // the "default" the panel returns to when no page override applies.
   const computeDefaultRightHidden = useCallback(() => {
     if (typeof window === "undefined") return false;
-    const stored = localStorage.getItem(RIGHT_HIDDEN_KEY);
+    const stored = readDevicePreference(DEVICE_PREF_KEYS.rightPanelHidden);
     if (stored === "true") return true;
     if (stored === null && window.matchMedia("(max-width: 767px)").matches) return true;
     return false;
@@ -691,25 +694,6 @@ export default function AppMainNav() {
       ro.disconnect();
       document.documentElement.style.removeProperty("--app-nav-height");
       document.documentElement.style.removeProperty("--app-top-bar-height");
-    };
-  }, [navRendered]);
-
-  // TASK-3290: the notification row drops below the nav while it is hovered.
-  // Publish the hover as an attribute on <html> instead of the row asking
-  // `html:has([data-app-primary-nav]:hover)`, which made Chrome restyle the
-  // whole page on every keystroke wherever the row used it (the avatar page).
-  useEffect(() => {
-    const panel = leftPanelRef.current;
-    if (!panel) return;
-    const root = document.documentElement;
-    const enter = () => root.setAttribute("data-primary-nav-hover", "");
-    const leave = () => root.removeAttribute("data-primary-nav-hover");
-    panel.addEventListener("pointerenter", enter);
-    panel.addEventListener("pointerleave", leave);
-    return () => {
-      panel.removeEventListener("pointerenter", enter);
-      panel.removeEventListener("pointerleave", leave);
-      leave();
     };
   }, [navRendered]);
 
@@ -918,15 +902,19 @@ export default function AppMainNav() {
   const handleLogout = useCallback(() => {
     setUserMenuOpen(false);
 
-    prefs.remove(LAST_BOT_PREF_KEY);
-    clearSelection();
-    setSelectedBotStore("");
-    setAuthDisplayName(null);
-    setAuthEmail(null);
+    const proxied = isAuthenticatedSession();
+    prefs.remove(ACCOUNT_PREF_KEYS.selectedBot);
+    const forgetUser = () => {
+      clearSelection();
+      setSelectedBotStore("");
+      setAuthDisplayName(null);
+      setAuthEmail(null);
+    };
 
     const homeUrl = `${window.location.origin}/`;
     // BawtHub's own sign-in (TASK-1467): end the session, back to sign-in.
     if (sessionsEnabled()) {
+      forgetUser();
       // A failed sign-out leaves the session alive; reloading would just show
       // the app again, so report it and stay put.
       void signOut().then(
@@ -935,13 +923,20 @@ export default function AppMainNav() {
       );
       return;
     }
+    // Notifications belong to this user, so they go while the server still knows who it is.
+    const letGo = dropDeviceSubscription().catch(() => undefined).then(forgetUser);
+    // No sign-in on this install: the user was picked, so the page reopens on the picker.
+    if (!proxied) {
+      void letGo.then(() => window.location.assign(homeUrl));
+      return;
+    }
     const hostParts = window.location.hostname.split(".");
     const authHostname =
       hostParts.length >= 2
         ? ["auth", ...hostParts.slice(1)].join(".")
         : window.location.hostname;
     const oauthBase = `${window.location.protocol}//${authHostname}`;
-    window.location.assign(`${oauthBase}/oauth2/sign_out?rd=${encodeURIComponent(homeUrl)}`);
+    void letGo.then(() => window.location.assign(`${oauthBase}/oauth2/sign_out?rd=${encodeURIComponent(homeUrl)}`));
   }, [prefs, setSelectedBotStore]);
 
   const renderNavLink = (
@@ -1454,15 +1449,15 @@ export default function AppMainNav() {
               <ChevronLeft size={14} />
             </button>
             {/* TASK-3047: the live call, in the bar's free space before the right-hand controls. */}
-            <span className="call-bar-slot-pill" data-controls-handle={callControlsHandle}><CallTopBarPill variant="pill" /></span>
+            <span className="call-bar-slot-pill" data-controls-handle={callControlsHandle}>{callLive && <CallTopBarPill variant="pill" />}</span>
           </div>
           )}
         </div>
         {/* TASK-3047: a live call outside its chat, where the bar has no room
             for the pill: one slim row in flow under the bar, never over the page. */}
-        <div className="call-bar-slot-row pointer-events-auto"><CallTopBarPill variant="row" /></div>
+        <div className="call-bar-slot-row pointer-events-auto">{callLive && <CallTopBarPill variant="row" />}</div>
         {/* TASK-3779: the caller's words, floating just under the call controls. */}
-        <div className="call-words" data-controls-handle={callControlsHandle}><CallTopBarWords /></div>
+        <div className="call-words" data-controls-handle={callControlsHandle}>{callLive && <CallTopBarWords />}</div>
         </div>
         {/* Secondary nav portal — injected by sub-layouts (e.g. ToolsSubNav).
             The dock passes taps through; only the menus themselves take them,
@@ -1513,7 +1508,7 @@ export default function AppMainNav() {
           {!rightHidden && (
             <button
               type="button"
-              onClick={() => { setRightHidden(true); localStorage.setItem(RIGHT_HIDDEN_KEY, "true"); }}
+              onClick={() => { setRightHidden(true); writeDevicePreference(DEVICE_PREF_KEYS.rightPanelHidden, "true"); }}
               className={`${rightPanelHideHandleClass} pointer-events-auto`}
               aria-label="Hide controls"
             >
@@ -1560,7 +1555,7 @@ export default function AppMainNav() {
           type="button"
           ref={rightExpandHandleRef}
           data-app-header-controls=""
-          onClick={() => { setRightHidden(false); localStorage.setItem(RIGHT_HIDDEN_KEY, "false"); }}
+          onClick={() => { setRightHidden(false); writeDevicePreference(DEVICE_PREF_KEYS.rightPanelHidden, "false"); }}
           data-approval-pending={hiddenApprovalCount > 0 ? "true" : undefined}
           className={`fixed top-0 right-0 z-[96] flex min-h-[48px] sm:min-h-[49px] flex-shrink-0 flex-col items-center justify-center gap-0.5 rounded-bl-md backdrop-blur-sm border-l border-b transition-colors ${
             // TASK-1363: the bell is off-screen while the panel is hidden, so the

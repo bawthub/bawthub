@@ -12,9 +12,17 @@
 # The app reaches it at http://docconv:8690, its default; app does NOT
 # depends_on it, so a slow or stopped converter never holds up the stack.
 
+# Container logs are capped at 3 files of 10 MB each (TASK-3985). Every file
+# that defines a service carries this block; tests/test_tenant_dns_isolation.py
+# checks each service has it.
+x-logging: &logging
+  driver: json-file
+  options: {max-size: "10m", max-file: "3"}
+
 services:
   docconv:
     image: ${DOCCONV_IMAGE_REF:?set DOCCONV_IMAGE_REF to the published ghcr.io/bawthub/docconv digest}
+    logging: *logging
     container_name: ${TENANT_NAME:-bawthub}-docconv
     dns_search: ["."]  # TASK-1561, see docker-compose.base.yml
     # Docling uses every CPU it can see; keep a conversion from starving the rest.

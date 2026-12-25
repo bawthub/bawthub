@@ -1,5 +1,5 @@
 import { formatResultTime } from "./resultTime";
-import { useMinuteNow } from "./useMinuteNow";
+import { useMinuteNow } from "@/lib/useMinuteNow";
 
 /** "Oct 24 · 12:19 PM · 8m ago" in the user's locale/timezone; the relative part ticks each minute. */
 export default function ResultTime({ value, titlePrefix, className = "" }: { value: number | string | null | undefined; titlePrefix?: string; className?: string }) {

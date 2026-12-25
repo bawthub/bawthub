@@ -20,25 +20,28 @@
  * scroll/refs/status props, so its INP-critical behavior is unchanged.
  */
 
-import React, { useCallback, useRef, useState } from "react";
-import { usePreference } from "@/lib/preferences";
+import React, { useRef, useState } from "react";
 import { useInjectUserPrefix } from "./chatPreferences";
 import { useChatVoicePrefs } from "./voice/useChatVoicePrefs";
 import { useTouchDevice } from "./viewport/useTouchDevice";
 import { useImageAttachments } from "./useImageAttachments";
+import { useSavedAttachments } from "./savedAttachments";
 import { useChatDraftSetter } from "./useChatUiStore";
 import { useChatStore } from "./useChatStore";
 import { useChatStream } from "./stream/ChatStreamContext";
 import { useSendMessage } from "./stream/useSendMessage";
+import { useStopReply } from "./turns/useAbortTurns";
 import Composer from "./Composer";
 import type { Message } from "./useChatStore";
 import { isAgentBot, useBotBySlug } from "@/lib/useBots";
+import { useDevicePreference } from "@/app/devicePreference";
+import { DEVICE_PREF_KEYS } from "@/lib/prefKeys";
+import { CHAT_DEBUG_FORMAT } from "./chatDebug";
 
 // Stable empty references so the memoized Composer doesn't re-render on
 // identity churn from inline literals.
 const EMPTY_MESSAGES: Message[] = [];
 const noop = () => {};
-const asyncNoop = async () => {};
 
 export interface StandaloneComposerProps {
   selectedBot: string;
@@ -75,16 +78,14 @@ export default function StandaloneComposer({
   const isTouchDevice = useTouchDevice();
   const chatStream = useChatStream();
   const imageAttach = useImageAttachments(selectedBot, { allowFiles: true });
+  useSavedAttachments(selectedBot, selectedUser);
   const setInputValue = useChatDraftSetter(selectedBot);
 
   // Settings toggles — share the same preference keys as the chat composer so
   // a user's choices carry across surfaces.
   const [injectUserPrefix, setInjectUserPrefix] = useInjectUserPrefix();
   const { enabled: ttsMode } = useChatVoicePrefs(selectedBot);
-  const [chatDebugOn, setChatDebugOn] = usePreference<boolean>(
-    "chat-debug",
-    false,
-  );
+  const [chatDebugOn, setChatDebugOn] = useDevicePreference(DEVICE_PREF_KEYS.chatDebug, CHAT_DEBUG_FORMAT);
 
   // Real SSE connection status from the shared store (defaults "connected");
   // hardcoding it would make the status dot falsely read "Connection lost".
@@ -114,9 +115,9 @@ export default function StandaloneComposer({
     textareaRef,
   });
 
-  const handleAbortAgent = useCallback(() => {
-    chatStream.cancelStream(selectedBot);
-  }, [chatStream, selectedBot]);
+  const handleAbortAgent = useStopReply({
+    selectedBot, selectedUser: selectedUser ?? "", isAgentBot: isAgent, chatStream,
+  });
 
   return (
     <Composer
@@ -154,9 +155,6 @@ export default function StandaloneComposer({
       // to useSendMessage above), so plain handleSend IS the continuous path.
       onNewThread={() => void handleSend("/new")}
       handleAbortAgent={handleAbortAgent}
-      loadRecentHistory={asyncNoop}
-      openSystemPromptEditor={noop}
-      openPersonaSwitcher={noop}
       hasActivePersona={false}
     />
   );

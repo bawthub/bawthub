@@ -2,6 +2,7 @@ import { type Dispatch, type SetStateAction, useId, useMemo, useRef, useState } 
 import type { BotColorRecord } from "@/lib/botColorUtils";
 import type { useBotColors } from "@/app/chat/useBotColors";
 import type { BotCreateRequest, ModelEndpoint } from "@/app/tools/api";
+import { NEW_BOT_SLUG_MAX } from "@/lib/botSlug";
 import type { ModelRecord } from "@/lib/useModels";
 import type { MultiProviderVoice } from "@/app/BawtHubConfigurator";
 import { endpointScopeFor, useModelEndpoints, type SelectOption } from "@/lib/ui";
@@ -93,7 +94,7 @@ export function NewBotEditor({
               placeholder="garden-helper" autoComplete="off"
               className="selection-focus-yellow mt-1 block min-h-11 w-full rounded-lg border border-white/20 bg-black/30 px-3 py-2 font-mono text-reading text-white focus:outline-none" />
           </label>
-          <p id={slugId} className={`text-caption ${slugIssue ? "text-amber-200" : "text-white/65"}`}>{slugIssue ?? (typedSlug === null ? "Filled in from the name. Used in links and commands." : "Used in links and commands. Clear it to use the name again.")}</p>
+          <p id={slugId} className={`text-caption ${slugIssue ? "text-amber-200" : "text-white/65"}`}>{slugIssue ?? (typedSlug === null ? `Filled in from the name. Used in links and commands. Up to ${NEW_BOT_SLUG_MAX} characters.` : `Used in links and commands. Up to ${NEW_BOT_SLUG_MAX} characters. Clear it to use the name again.`)}</p>
         </div>
         <div className="flex max-w-full flex-wrap items-center gap-2">
           <button type="button" disabled={!payload || creating} aria-describedby={createReasonId}

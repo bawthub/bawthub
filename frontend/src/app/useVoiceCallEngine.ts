@@ -1,9 +1,9 @@
-import { callComposerFinal } from "./callComposer";
+import { callComposerFinal, callComposerHearsDropped, callComposerKeepOnHangUp, useCallComposerHeld } from "./callComposer";
+import { useCallEditsQueued } from "./chat/queuedEdit";
 import useWebSocket, { ReadyState } from "react-use-websocket";
 import { setCallActive as setResponseAudioCallActive } from "./chat/responseAudio/responseAudioStore";
-import { callReplyStarted, resetCallReplay } from "./chat/callReplay";
 import { stopPlaybackForCall } from "./chat/voice/stopPlaybackForCall";
-import { restoreTypedTextOnRefusal, settleTypedTextAdmitted, useVoiceCallControls } from "./voiceCallControls";
+import { DEFAULT_REVIEW_SECONDS, restoreTypedTextOnRefusal, settleTypedTextAdmitted, useVoiceCallControls } from "./voiceCallControls";
 import { emitCallAttachmentEvent, type CallAttachmentEvent, type CallAttachmentReport } from "./callAttachments";
 import { randomUuid } from "@/lib/randomUuid";
 import { useCallback, useEffect, useEffectEvent, useState, useMemo, useRef } from "react";
@@ -22,12 +22,13 @@ import { toWsUrl } from "./useBackendServerUrl";
 import { voiceDisconnectMessage, voiceStartupMessage } from "./voiceCallErrors";
 import { isOpusHeaderPage } from "./opusStartupBuffer";
 import { useChatStore } from "./chat/useChatStore";
+import { getCurrentDisplayedThread } from "./chat/threads/currentDisplayedThread";
 import { fetchTurnLogs, type TurnLogRecord } from "./chat/turnLogs";
 import { useVoiceCall } from "./VoiceCallContext";
 import { interruptAvatarSpeech } from "./avatar/live/liveAvatarSink";
 import { useCallRoute } from "./nativeShell/callRoute";
-import { analyserPeak, BARGE_IN_PREROLL_MS, type BargeInState, bargeInStep, handsFreeForThisCall, micGated, newBargeInState } from "./nativeShell/handsFree";
-import { callSocketNote } from "./callAudioDiagnostics";
+import { analyserPeak, BARGE_IN_PREROLL_MS, type BargeInState, bargeInStep, handsFreeForThisCall, heldToSend, micGated, newBargeInState } from "./nativeShell/handsFree";
+import { type CallAudioDiagnostics, callSocketNote } from "./callAudioDiagnostics";
 import { isLikelyMobile as likelyMobile } from "./likelyMobile";
 
 /** TASK-3461: how long a started call waits for its socket before dialling again, and how often. */
@@ -116,6 +117,10 @@ function mapTurnLogsToChatMessages(turns: TurnLogRecord[]): ChatMessage[] {
  * function rather than an effect-owned timer, so hangup can start it and the
  * call host unmounting can't cancel it (TASK-2428). The voice transcript's
  * in-flight bubble refs are untouched: history can arrive between spoken words.
+ *
+ * A call repaints from the conversation it speaks in (null: the ordinary chat),
+ * and only while that one is on screen, so neither chat's words are drawn into
+ * the other, even when the reply arrives after a switch.
  */
 export async function syncCanonicalTimeline(
   bot: string,
@@ -123,15 +128,18 @@ export async function syncCanonicalTimeline(
   fetchImpl: typeof fetch = fetch,
 ): Promise<boolean> {
   try {
-    const params = new URLSearchParams({ botId: bot, limit: "120" });
+    const thread = useVoiceCallControls.getState().callThread;
+    const params = new URLSearchParams({ botId: bot, limit: "120", ...(thread && { session_id: thread }) });
+    const anyUser = params.toString();
     if (userId) params.set("user_id", userId);
     let response = await fetchImpl(`/api/chat/history?${params.toString()}`, { cache: "no-store" });
     if (!response.ok && userId) {
-      response = await fetchImpl(`/api/chat/history?${new URLSearchParams({ botId: bot, limit: "120" })}`, { cache: "no-store" });
+      response = await fetchImpl(`/api/chat/history?${anyUser}`, { cache: "no-store" });
     }
     if (!response.ok) return false;
     const messages = extractStoreMessagesFromHistoryPayload(await response.json());
     if (messages.length === 0) return false;
+    if (getCurrentDisplayedThread(bot) !== thread) return false;
     useChatStore.getState().setMessages(bot, messages);
     return true;
   } catch {
@@ -143,7 +151,6 @@ export function useVoiceCallEngine({ activeCallBot, selectedBot, userId, voice, 
   const { setIsInCall, setCallBot, isAvatarVisible, outputAnalyserRef, aiSpeakingRef } = useVoiceCall();
   const bawthubConfig = { userId, voice, voiceName };
   const [rawChatHistory, setRawChatHistory] = useState<ChatMessage[]>([]);
-  const [voiceNotice, setVoiceNotice] = useState<string | null>(null);
   const voiceNoticeRef = useRef(false);
   const chatHistory = compressChatHistory(rawChatHistory);
   // Never relabel the previous bot's transcript while the next history loads.
@@ -152,6 +159,7 @@ export function useVoiceCallEngine({ activeCallBot, selectedBot, userId, voice, 
     setHistoryBot(activeCallBot);
     setRawChatHistory([]);
   }
+  const callThread = useVoiceCallControls((st) => st.callThread);
   // Latest selectedBot, read without re-capturing the pin mid-call.
   const selectedBotRef = useRef(selectedBot);
   useEffect(() => { selectedBotRef.current = selectedBot; }, [selectedBot]);
@@ -211,14 +219,24 @@ export function useVoiceCallEngine({ activeCallBot, selectedBot, userId, voice, 
   const [shouldConnect, setShouldConnect] = useState(false);
   const [isPaused, setIsPaused] = useState(false);
   const [isMuted, setIsMuted] = useState(false);
-  const reviewSeconds = useVoiceCallControls((st) => st.reviewSeconds);
+  const savedReviewSeconds = useVoiceCallControls((st) => st.reviewSeconds);
+  // TASK-4093: with review off the server sends at once; while a queued message
+  // or a draft in the composer takes the words, a review gives them to this
+  // window first, which listens for the send keyword itself (TASK-4094).
+  const editingQueued = useCallEditsQueued(activeCallBot);
+  const heldByComposer = useCallComposerHeld((st) => !!st.bot);
+  const wordsGoHere = editingQueued || heldByComposer;
+  const reviewSeconds = savedReviewSeconds || (wordsGoHere ? DEFAULT_REVIEW_SECONDS : 0);
+  const sendKeyword = useVoiceCallControls((st) => (st.sendOnKeyword && !wordsGoHere ? st.sendKeyword : ""));
   const quietCheckSeconds = useVoiceCallControls((st) => st.quietCheckSeconds);
   // TASK-2951: a Bluetooth call mic (headset, car) carries narrowband call audio,
   // so the caller's own voice scores as "another voice"; skip the filter there.
   const voiceFilterSetting = useVoiceCallControls((st) => st.voiceFilter);
   const headsetMic = useVoiceCallControls((st) => st.headsetMic);
   const bluetoothRoute = useCallRoute((st) => st.current?.type === "bluetooth");
-  const voiceFilter = voiceFilterSetting && !headsetMic && !bluetoothRoute;
+  // Hands-free keeps the phone's own mic, whatever the reply plays on.
+  const phoneMic = useVoiceCallControls((st) => st.handsFree);
+  const voiceFilter = voiceFilterSetting && !headsetMic && (!bluetoothRoute || phoneMic);
   const speechRate = useVoiceCallControls((st) => st.speechRate);
   // TASK-300 — explicit conversation phase from the server's state machine
   // (the `bawthub.conversation_state` event). This is the authoritative
@@ -317,7 +335,7 @@ export function useVoiceCallEngine({ activeCallBot, selectedBot, userId, voice, 
           setRawChatHistory(mappedMessages);
           const storeReady = useChatStore.getState().bots[selectedBot]?.messages;
           const canonicalStoreMessages = extractStoreMessagesFromHistoryPayload(historyPayload);
-          if ((!storeReady || storeReady.length === 0) && canonicalStoreMessages.length > 0) {
+          if (!getCurrentDisplayedThread(selectedBot) && !storeReady?.length && canonicalStoreMessages.length > 0) {
             useChatStore.getState().setMessages(selectedBot, canonicalStoreMessages);
           }
         }
@@ -445,7 +463,7 @@ export function useVoiceCallEngine({ activeCallBot, selectedBot, userId, voice, 
   // TASK-3461: a fresh socket per stuck-open retry (a new URL makes the hook dial again).
   const [socketAttempt, setSocketAttempt] = useState(0);
   const onConnectButtonPressRef = useRef<() => Promise<boolean>>(async () => false);
-  const { sendMessage: rawSendMessage, lastMessage, readyState } = useWebSocket(
+  const { sendMessage: rawSendMessage, lastMessage, readyState, getWebSocket } = useWebSocket(
     webSocketUrl ? (socketAttempt ? `${webSocketUrl}&attempt=${socketAttempt}` : webSocketUrl) : null,
     {
       protocols: ["realtime"],
@@ -456,8 +474,12 @@ export function useVoiceCallEngine({ activeCallBot, selectedBot, userId, voice, 
       },
       onClose: (event) => {
         if (!callRequestedRef.current) return; // Intentional hangup, not a failure.
+        // A retry (or a new call) already replaced this socket; its close says
+        // nothing about the one now dialling.
+        if (event.target !== getWebSocket()) return;
         callRequestedRef.current = false;
         console.warn("[voice] WebSocket disconnected", { code: event.code, reason: event.reason });
+        callComposerKeepOnHangUp(); // the call dropped; what wasn't sent stays in the message box
         useVoiceCallControls.setState({ callError: voiceDisconnectMessage(event) });
         notify.error(voiceDisconnectMessage(event), { durationMs: 30_000, source: "voice" });
         setShouldConnect(false);
@@ -523,7 +545,7 @@ export function useVoiceCallEngine({ activeCallBot, selectedBot, userId, voice, 
   const micSuppressedUntilRef = useRef<number>(0);
   const isMutedRef = useRef(false);
   useEffect(() => { isMutedRef.current = isMuted; }, [isMuted]);
-  // TASK-3383: hands-free has no echo cancelling, so the mic is gated while the bot is heard;
+  // TASK-3383: hands-free has no echo cancelling (or only the iPhone's, which can leave some), so the mic is gated while the bot is heard;
   // TASK-3668: speech well above the learned echo opens it (barge-in) instead of being dropped.
   const phaseRef = useRef<ConversationPhase>("listening");
   useEffect(() => { phaseRef.current = conversationPhase; }, [conversationPhase]);
@@ -532,6 +554,8 @@ export function useVoiceCallEngine({ activeCallBot, selectedBot, userId, voice, 
   const micAnalyserRef = useRef<AnalyserNode | null>(null);
   const micLevelBufRef = useRef<Float32Array<ArrayBuffer> | null>(null);
   const bargeInRef = useRef<BargeInState>(newBargeInState());
+  const bargeInRouteRef = useRef<string | null>(null);
+  const callDiagnosticsRef = useRef<CallAudioDiagnostics | null>(null);
   const prerollRef = useRef<{ at: number; opus: Uint8Array }[]>([]);
   /** Hands-free gate: "open" (not gated), "gated" (drop/hold), or "barge" (caller talking over the bot; TASK-3668). */
   const handsFreeGate = useCallback((): "open" | "gated" | "barge" => {
@@ -552,7 +576,18 @@ export function useVoiceCallEngine({ activeCallBot, selectedBot, userId, voice, 
     const mic = micAnalyserRef.current;
     if (!mic) return "gated";
     if (micLevelBufRef.current?.length !== mic.fftSize) micLevelBufRef.current = new Float32Array(mic.fftSize);
-    return bargeInStep(bargeInRef.current, analyserPeak(mic, micLevelBufRef.current), outLevel, now) ? "barge" : "gated";
+    const route = useCallRoute.getState().current?.id ?? null;
+    if (route !== bargeInRouteRef.current) {
+      // The speaker, the earpiece and a headset each echo differently.
+      bargeInRouteRef.current = route;
+      bargeInRef.current = newBargeInState();
+    }
+    const s = bargeInRef.current;
+    const micLevel = analyserPeak(mic, micLevelBufRef.current);
+    const wasOpen = now < s.openUntil;
+    const open = bargeInStep(s, micLevel, outLevel, now);
+    if (open && !wasOpen) callDiagnosticsRef.current?.note({ talkOver: true, micLevel, outLevel, echoRatio: s.echoRatio });
+    return open ? "barge" : "gated";
   }, [outputAnalyserRef]);
 
   const onOpusRecorded = useCallback(
@@ -576,7 +611,7 @@ export function useVoiceCallEngine({ activeCallBot, selectedBot, userId, voice, 
         while (held.length && now - held[0].at > BARGE_IN_PREROLL_MS) held.shift();
         return;
       }
-      for (const page of prerollRef.current) send(page.opus);
+      for (const page of heldToSend(prerollRef.current, gate, lastBotAudioAtRef.current)) send(page.opus);
       prerollRef.current = [];
       send(opus);
     },
@@ -639,7 +674,6 @@ export function useVoiceCallEngine({ activeCallBot, selectedBot, userId, voice, 
       return false;
     }
     voiceNoticeRef.current = false;
-    setVoiceNotice(null);
 
     if (!shouldConnect) {
       if (callStartingRef.current) return false;
@@ -663,6 +697,7 @@ export function useVoiceCallEngine({ activeCallBot, selectedBot, userId, voice, 
         useVoiceCallControls.getState().setHandsFree(handsFree);
         outputAnalyserRef.current = audioProcessor.current?.outputAnalyser ?? null;
         micAnalyserRef.current = handsFree ? audioProcessor.current?.micAnalyser ?? null : null;
+        callDiagnosticsRef.current = audioProcessor.current?.diagnostics ?? null;
         bargeInRef.current = newBargeInState();
         prerollRef.current = [];
         callRequestedRef.current = true;
@@ -727,7 +762,6 @@ export function useVoiceCallEngine({ activeCallBot, selectedBot, userId, voice, 
     setIsInCall(shouldConnect);
     setResponseAudioCallActive(shouldConnect);
     if (!shouldConnect) {
-      resetCallReplay();
       useVoiceCallControls.getState().clearBotSpeech();
       useVoiceCallControls.getState().setDroppedUtterance(null);
       useVoiceCallControls.getState().setHandsFree(false);
@@ -806,12 +840,10 @@ export function useVoiceCallEngine({ activeCallBot, selectedBot, userId, voice, 
       // The caller's turn is captured; the server sends no transcription
       // .completed, so the live line clears here.
       useVoiceCallControls.getState().clearLiveUserText();
-      // TASK-2863: a new reply replaces the spoken line and the held replay.
+      // TASK-2863: a new reply replaces the spoken line.
       audioProcessor.current?.replyStarted?.();
       useVoiceCallControls.getState().clearBotSpeech();
-      callReplyStarted();
       voiceNoticeRef.current = false;
-      queueMicrotask(() => setVoiceNotice(null));
     } else if (data.type === "bawthub.interrupted_by_vad") {
       // Talked over: the voice stops at once, the light on the last word heard.
       audioProcessor.current?.cutReply?.();
@@ -821,7 +853,7 @@ export function useVoiceCallEngine({ activeCallBot, selectedBot, userId, voice, 
       if (data.refused === true) restoreTypedTextOnRefusal();
       else settleTypedTextAdmitted();
       voiceNoticeRef.current = true;
-      queueMicrotask(() => setVoiceNotice(data.text));
+      notify.warning(String(data.text), { source: "voice" });
     } else if (data.type === "bawthub.attachments_sent" || data.type === "bawthub.attachments_claimed") {
       emitCallAttachmentEvent(data as CallAttachmentEvent);
     } else if (data.type === "bawthub.conversation_state") {
@@ -847,10 +879,12 @@ export function useVoiceCallEngine({ activeCallBot, selectedBot, userId, voice, 
         text: String(data.text ?? ""),
         seconds,
         deadline: Date.now() + seconds * 1000,
+        ...(typeof data.keyword === "string" && data.keyword ? { keyword: data.keyword } : {}),
       });
     } else if (data.type === "bawthub.utterance_dropped") {
       // TASK-3031: cleanup judged the words noise. They stay on the bar with
       // Send anyway until the next utterance is heard or the call ends.
+      if (activeCallBot && callComposerHearsDropped(activeCallBot, String(data.text ?? ""))) return;
       useVoiceCallControls.getState().setDroppedUtterance(String(data.text ?? "") || null);
     } else if (data.type === "bawthub.utterance_discarded") {
       // TASK-2785: the server dropped the caller's utterance (cancelled, or
@@ -910,9 +944,11 @@ export function useVoiceCallEngine({ activeCallBot, selectedBot, userId, voice, 
           voice_name: bawthubConfig.voiceName,
           user_id: bawthubConfig.userId,
           bot_id: activeCallBot,
+          session_id: callThread,
           allow_recording: false,
           paused: isPaused,
           review_seconds: reviewSeconds,
+          send_keyword: sendKeyword,
           quiet_check_seconds: quietCheckSeconds,
           voice_filter: voiceFilter,
           speech_rate: speechRate,
@@ -1031,6 +1067,22 @@ export function useVoiceCallEngine({ activeCallBot, selectedBot, userId, voice, 
     pushReviewSeconds();
   }, [reviewSeconds]);
 
+  // TASK-4094: the send keyword ("" sends after a pause), pushed live. After
+  // the review seconds, which apply to words it lets go.
+  const prevSendKeywordRef = useRef(sendKeyword);
+  const pushSendKeyword = useEffectEvent(() => {
+    if (prevSendKeywordRef.current === sendKeyword) return;
+    prevSendKeywordRef.current = sendKeyword;
+    if (readyState !== ReadyState.OPEN) return;
+    sendMessage(JSON.stringify({
+      type: "session.update",
+      session: { allow_recording: false, send_keyword: sendKeyword },
+    }));
+  });
+  useEffect(() => {
+    pushSendKeyword();
+  }, [sendKeyword]);
+
   // TASK-2863: silence check-in, saved per browser and pushed live.
   const prevQuietRef = useRef(quietCheckSeconds);
   const pushQuietCheck = useEffectEvent(() => {
@@ -1075,6 +1127,22 @@ export function useVoiceCallEngine({ activeCallBot, selectedBot, userId, voice, 
   useEffect(() => {
     pushSpeechRate();
   }, [speechRate]);
+
+  // The caller went private during the call: everything from here on belongs to
+  // that conversation, which is never saved.
+  const pushCallThread = useEffectEvent(() => {
+    if (readyState !== ReadyState.OPEN) return;
+    sendMessage(JSON.stringify({
+      type: "session.update",
+      session: { allow_recording: false, session_id: callThread },
+    }));
+  });
+  const prevCallThreadRef = useRef(callThread);
+  useEffect(() => {
+    if (prevCallThreadRef.current === callThread) return;
+    prevCallThreadRef.current = callThread;
+    pushCallThread();
+  }, [callThread]);
 
   // Live VOICE switch — debounce into a single session.update when the voice
   // changes mid-call (via the voice selector). The BOT is PINNED: it's keyed off
@@ -1198,7 +1266,6 @@ export function useVoiceCallEngine({ activeCallBot, selectedBot, userId, voice, 
 
   return {
     rawChatHistory,
-    voiceNotice,
     speakingState,
     isLikelyMobile,
     useLiteRendering,

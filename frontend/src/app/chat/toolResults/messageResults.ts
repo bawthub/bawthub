@@ -28,6 +28,8 @@ export interface FindView {
   bots: [string, number][];
   best: MessageRow[];
   latest: MessageRow[];
+  /** Bots' matching dreams, apart from the messages (TASK-4061). */
+  dreams: MessageRow[];
   /** Why a `no_match` came back empty (`exhausted`, `page_limit`, ...). */
   noMatchReason?: string;
 }
@@ -96,7 +98,7 @@ function findShape(value: unknown): FindView | null {
   const raw = asRecord(value);
   // TASK-3342: an empty search, or a `handle` page past the end, is a normal empty result.
   if (raw?.status === "no_match" && raw.error == null) {
-    return { total: 0, bots: [], best: [], latest: [], noMatchReason: str(raw.reason) };
+    return { total: 0, bots: [], best: [], latest: [], dreams: messageRows(raw.dreams), noMatchReason: str(raw.reason) };
   }
   if (!raw || !(Array.isArray(raw.best) || Array.isArray(raw.latest)) || !("rung" in raw || "facets" in raw)) return null;
   const facet = asRecord(asRecord(raw.facets)?.bot) ?? {};
@@ -105,7 +107,7 @@ function findShape(value: unknown): FindView | null {
     .sort((a, b) => b[1] - a[1]);
   const best = messageRows(raw.best);
   const latest = messageRows(raw.latest);
-  return { total: num(raw.total) ?? best.length + latest.length, rung: str(raw.rung), bots, best, latest };
+  return { total: num(raw.total) ?? best.length + latest.length, rung: str(raw.rung), bots, best, latest, dreams: messageRows(raw.dreams) };
 }
 
 function contextShape(value: unknown): ThreadView | null {
@@ -137,6 +139,9 @@ function byIdShape(bot?: string) {
     return { anchor, before: messageRows(raw.before, bot), after: messageRows(raw.after, bot), moreBefore: false, moreAfter: false };
   };
 }
+
+/** A message as a closed card names it. A dream's text shows only once opened. */
+const quoted = (row: MessageRow) => row.speaker === "dream" ? "a dream" : row.text ? `“${clip(row.text, 60)}”` : null;
 
 export const parseMessagesFind = (raw: unknown) => unwrapToolResult(raw, findShape);
 export const parseMessagesContext = (raw: unknown) => unwrapToolResult(raw, contextShape);
@@ -171,8 +176,7 @@ type Call = { status?: string; error?: boolean; result?: unknown; arguments?: un
 export function messageListSummary(call: Call): string | null {
   const rows = finishedResult(call, (raw) => parseMessageList(raw, call.arguments));
   if (!rows) return null;
-  if (rows.length === 1 && rows[0].text) return `“${clip(rows[0].text, 60)}”`;
-  return plural(rows.length, "message");
+  return (rows.length === 1 && quoted(rows[0])) || plural(rows.length, "message");
 }
 
 export function messagesFindSummary(call: Call): string | null {
@@ -185,7 +189,7 @@ export function messagesFindSummary(call: Call): string | null {
 function threadSummary(view: ThreadView | null): string | null {
   if (!view) return null;
   const around = view.before.length + view.after.length;
-  const text = view.anchor.text ? `“${clip(view.anchor.text, 60)}”` : view.anchor.id;
+  const text = quoted(view.anchor) ?? view.anchor.id;
   return around > 0 ? `${text} · +${around} around` : text;
 }
 

@@ -27,6 +27,7 @@ import {
   Pencil,
 } from "lucide-react";
 import { useAvatarStore } from "./useAvatarStore";
+import { CameraReadoutText } from "./avatar/cameraReadout";
 import { onBackButton } from "./nativeShell/backButton";
 import type {
   ModelDiscovery,
@@ -35,10 +36,14 @@ import type {
 import type { ModelSettingsPreset } from "./AvatarSettingsPanel";
 import { PresetBar } from "./AvatarSettingsPanel";
 import { BodySettings, ClothingSettings, MoreShapes } from "./avatar/StudioSettings";
+import RetryButton from "./(app)/(dashboard)/tasks/_components/RetryButton";
+import type { MorphTargetMappings } from "./avatar/types";
+import { fetchBoneMapping } from "./avatar/persistence";
 import AnimationTriggersAdmin from "./AnimationTriggersAdmin";
 import type { SceneSettings } from "./SceneLighting";
 import { DEFAULT_SCENE_SETTINGS } from "./SceneLighting";
 import { ENVIRONMENT_PRESETS } from "./avatar/environments";
+import { FrameRateRow } from "./avatar/frameRate";
 import { Select } from "@/lib/ui";
 import { ViewTabs } from "@/lib/ui/ViewTabs";
 import type { SelectOption } from "@/lib/ui";
@@ -62,6 +67,8 @@ import {
   type ModelBoneData,
   type MorphTargetEntry,
 } from "@/lib/modelBoneExtractor";
+import { choiceFormat, useDevicePreference } from "@/app/devicePreference";
+import { DEVICE_PREF_KEYS } from "@/lib/prefKeys";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -81,6 +88,8 @@ const OTHER_VIEWS: { id: OtherView; icon: typeof Camera; label: string; hint: st
   { id: "bones", icon: Bone, label: "Debug", hint: "Bones, mapping, live readout" },
 ];
 const PANEL_TABS: PanelTab[] = ["clothing", "body", "other", ...OTHER_VIEWS.map((v) => v.id)];
+/** The model picker never reopens by itself, nor Debug, which holds the avatar still. */
+const PANEL_TAB_FORMAT = choiceFormat<PanelTab>(PANEL_TABS.filter((tab) => tab !== "model" && tab !== "bones"), "clothing");
 
 interface Preset {
   id: string;
@@ -311,11 +320,6 @@ const BLINK_MORPH_NAMES = [
 ];
 const BLINK_PATTERNS = [/blink/i, /eye.?close/i];
 
-interface MorphTargetMappings {
-  mouthOpen?: string;
-  blink?: string;
-}
-
 function autoDetectMorphs(morphs: MorphTargetEntry[]): MorphTargetMappings {
   const result: MorphTargetMappings = {};
   const lowerMap = new Map(morphs.map((m) => [m.morphName.toLowerCase(), m.key]));
@@ -360,7 +364,7 @@ function BonesTab({
   onBoneTest: (boneName: string, active: boolean) => void;
 }) {
   const [boneData, setBoneData] = useState<ModelBoneData | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(!!modelPath);
   const [boneMapping, setBoneMapping] = useState<Record<string, string>>({});
   const [morphTargets, setMorphTargets] = useState<MorphTargetMappings>({});
   const [saving, setSaving] = useState(false);
@@ -370,25 +374,23 @@ function BonesTab({
   const [previewKey, setPreviewKey] = useState<string | null>(null);
   const [testingBone, setTestingBone] = useState<string | null>(null);
   const [expandedGroup, setExpandedGroup] = useState<string | null>(null);
-  const loadedPathRef = useRef("");
+  const [loadTry, setLoadTry] = useState(0);
 
-  // Load bone data + saved mapping when model changes
+  // Load bone data + saved mapping. The tab is keyed by model, so a new model starts fresh.
   useEffect(() => {
-    if (!modelPath || loadedPathRef.current === modelPath) return;
-    loadedPathRef.current = modelPath;
-    setLoading(true);
-    setError(null);
-    setBoneData(null);
-    setSaved(false);
-    setDirty(false);
+    if (!modelPath) return;
+    let cancelled = false;
 
     (async () => {
       try {
         const [savedRes, extracted] = await Promise.all([
-          fetch(`/api/avatar/bone-mapping?modelPath=${encodeURIComponent(modelPath)}`)
-            .then((r) => r.ok ? r.json() : null).catch(() => null),
+          fetchBoneMapping(modelPath).catch((err: unknown) => {
+            console.error("Couldn't load the saved bone mapping:", err);
+            throw new Error("Couldn't load this avatar's saved bone mapping.");
+          }),
           extractModelBones(modelPath),
         ]);
+        if (cancelled) return;
         setBoneData(extracted);
 
         // Bone mapping
@@ -413,17 +415,13 @@ function BonesTab({
           setMorphTargets(autoDetectMorphs(extracted.allMorphTargets));
         }
       } catch (err) {
-        setError(err instanceof Error ? err.message : "Failed to load");
+        if (!cancelled) setError(err instanceof Error ? err.message : "Failed to load");
       } finally {
-        setLoading(false);
+        if (!cancelled) setLoading(false);
       }
     })();
-  }, [modelPath]);
-
-  // Reset when model path changes externally
-  useEffect(() => {
-    loadedPathRef.current = "";
-  }, [modelPath]);
+    return () => { cancelled = true; };
+  }, [modelPath, loadTry]);
 
   const handleSave = async () => {
     if (!boneData) return;
@@ -551,7 +549,13 @@ function BonesTab({
       {error && (
         <div className="rounded-lg border border-red-400/20 bg-red-950/40 px-2 py-1.5 text-caption text-red-200 flex items-center justify-between">
           <span>{error}</span>
-          <button onClick={() => setError(null)}><X className="h-3 w-3" /></button>
+          {boneData
+            ? <button onClick={() => setError(null)}><X className="h-3 w-3" /></button>
+            : <RetryButton label="Retry loading the bones" onRetry={() => {
+                setLoading(true);
+                setError(null);
+                setLoadTry((n) => n + 1);
+              }} />}
         </div>
       )}
 
@@ -943,7 +947,7 @@ export default function AvatarControlPanel({
   cameraPresets,
   onSaveCameraPreset,
   onDeleteCameraPreset,
-  camInfo,
+  hasCameraView,
   // Animations
   availableClips,
   activeClipName,
@@ -1003,7 +1007,7 @@ export default function AvatarControlPanel({
   cameraPresets: Preset[];
   onSaveCameraPreset: (name: string) => void;
   onDeleteCameraPreset: (id: string) => void;
-  camInfo: string;
+  hasCameraView: boolean;
   // Animations
   availableClips: string[];
   activeClipName: string | null;
@@ -1056,13 +1060,7 @@ export default function AvatarControlPanel({
   showFrame?: boolean;
   onToggleFrame?: () => void;
 }) {
-  const [activeTab, setActiveTab] = useState<PanelTab>(() => {
-    if (typeof window !== "undefined") {
-      const saved = localStorage.getItem("avatar-panel-tab") as PanelTab | null;
-      return saved && PANEL_TABS.includes(saved) && saved !== "model" ? saved : "clothing";
-    }
-    return "clothing";
-  });
+  const [activeTab, setActiveTab] = useDevicePreference(DEVICE_PREF_KEYS.avatarPanelTab, PANEL_TAB_FORMAT);
   const topTab: TopTab = activeTab === "clothing" || activeTab === "body" ? activeTab : "other";
   const [changedOnly, setChangedOnly] = useState(false);
   const [animationMode, setAnimationMode] = useState<"play" | "triggers" | "votes">("play");
@@ -1253,17 +1251,17 @@ export default function AvatarControlPanel({
     const onDebug = () => setActiveTab("bones");
     window.addEventListener("bawthub:avatar-studio-debug", onDebug);
     return () => window.removeEventListener("bawthub:avatar-studio-debug", onDebug);
-  }, []);
+  }, [setActiveTab]);
 
-  // Persist active tab
+  // Debug holds the avatar still, so it only counts while Studio is open.
+  const bonesOpen = show && activeTab === "bones";
   useEffect(() => {
-    localStorage.setItem("avatar-panel-tab", activeTab);
-    onBonesTabChange?.(activeTab === "bones");
-  }, [activeTab, onBonesTabChange]);
+    onBonesTabChange?.(bonesOpen);
+  }, [bonesOpen, onBonesTabChange]);
   // Mount the Bones tab (and its bone-mapping fetch) on first visit, then keep
   // it mounted so unsaved mapping edits survive tab switches.
-  const [bonesVisited, setBonesVisited] = useState(activeTab === "bones");
-  if (activeTab === "bones" && !bonesVisited) setBonesVisited(true);
+  const [bonesVisited, setBonesVisited] = useState(bonesOpen);
+  if (bonesOpen && !bonesVisited) setBonesVisited(true);
 
   return (
     <>
@@ -1450,6 +1448,7 @@ export default function AvatarControlPanel({
                   <ChevronRight className="h-4 w-4 shrink-0 text-white/30" />
                 </button>
               ))}
+              <FrameRateRow />
             </div>
           )}
 
@@ -1551,7 +1550,7 @@ export default function AvatarControlPanel({
                     value={newCamName}
                     onChange={(e) => setNewCamName(e.target.value)}
                     onKeyDown={(e) => {
-                      if (e.key === "Enter" && camInfo) {
+                      if (e.key === "Enter" && hasCameraView) {
                         onSaveCameraPreset(newCamName.trim() || `Angle ${cameraPresets.length + 1}`);
                         setNewCamName("");
                       }
@@ -1564,7 +1563,7 @@ export default function AvatarControlPanel({
                       onSaveCameraPreset(newCamName.trim() || `Angle ${cameraPresets.length + 1}`);
                       setNewCamName("");
                     }}
-                    disabled={!camInfo}
+                    disabled={!hasCameraView}
                     className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-caption font-medium border border-cyan-500/40 bg-cyan-500/20 text-cyan-200 hover:bg-cyan-500/30 disabled:opacity-40 disabled:cursor-not-allowed"
                     title="Save current view as a custom angle"
                   >
@@ -1767,10 +1766,10 @@ export default function AvatarControlPanel({
           {/* ── Bones tab ── */}
           <div style={{ display: activeTab === "bones" ? undefined : "none" }}>
             {debugReadout && <div className="mb-4">{debugReadout}</div>}
-            {camInfo && (
+            {hasCameraView && (
               <div className="mb-4">
                 <p className="text-caption font-semibold text-white/50 mb-1">Current View</p>
-                <p className="text-cyan-300/60 text-caption font-mono break-all">{camInfo}</p>
+                <p className="text-cyan-300/60 text-caption font-mono break-all"><CameraReadoutText /></p>
               </div>
             )}
             <div className="mb-4">
@@ -1796,6 +1795,7 @@ export default function AvatarControlPanel({
               />
             </div>
             {bonesVisited && <BonesTab
+              key={modelPath}
               modelPath={modelPath}
               isVrm={isVrm}
               discovery={discovery}

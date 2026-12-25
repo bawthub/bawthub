@@ -129,9 +129,9 @@ function withinBudget(type: string, turnKey: string, now: number): boolean {
 }
 
 /**
- * TASK-3178: turns that lost any event to the breaker. Their terminal text
- * alone can't prove the reply whole (reasoning or tool rows may be missing),
- * so turn end recovers them from history. Bounded, oldest first out.
+ * TASK-3178: turns that lost any event, to the breaker or to a failed handler.
+ * Their terminal text alone can't prove the reply whole (reasoning or tool rows
+ * may be missing), so turn end recovers them from history. Bounded, oldest first out.
  */
 const SHED_TURNS_MAX = 256;
 const shedTurns = new Set<string>();
@@ -142,9 +142,29 @@ function rememberShedTurn(turnKey: string): void {
   if (shedTurns.size > SHED_TURNS_MAX) shedTurns.delete(shedTurns.values().next().value as string);
 }
 
-/** Whether the breaker shed any live event of this turn. */
+/** Whether this turn lost any live event. */
 export function turnWasShed(botId: string, turnId: string): boolean {
   return shedTurns.has(`${botId}:${turnId}`);
+}
+
+/** An event of this turn failed to apply: log it, and reload the turn at its end. */
+export function reportFailedEvent(data: unknown, error: unknown): void {
+  const rec = (data && typeof data === "object" ? data : {}) as Rec;
+  const botId = str(rec.bot_id);
+  const turnId = str(rec.turn_id);
+  console.error("[chat] live event failed", { type: str(rec._type) || "unknown", turnId: turnId || null }, error);
+  if (botId && turnId) rememberShedTurn(`${botId}:${turnId}`);
+}
+
+const optionalText = (v: unknown) => v == null || typeof v === "string";
+
+/** The envelope every live event shares; handlers read these fields unchecked. */
+export function isUnifiedEvent(data: unknown): boolean {
+  if (!data || typeof data !== "object" || Array.isArray(data)) return false;
+  const rec = data as Rec;
+  return typeof rec._type === "string" && rec._type !== ""
+    && optionalText(rec.bot_id) && optionalText(rec.turn_id)
+    && (optionalText(rec.ts) || Number.isFinite(rec.ts));
 }
 
 /**

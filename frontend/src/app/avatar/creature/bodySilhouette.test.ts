@@ -57,6 +57,19 @@ test("a flare behind the palm does not hold it off the thigh", () => {
   assert.equal(edge(0.32), at(s)); // sparse slice: conservative fallback
 });
 
+test("the front of the body is its foremost point near a height, whichever way it faces (TASK-4052)", () => {
+  const { mesh, body, frame } = avatar();
+  mesh.geometry.attributes.position.setZ(0, 0.12);
+  mesh.geometry.attributes.position.setZ(1, -0.08);
+  const s = new BodySilhouette([mesh], body);
+  assert.equal(s.front(0.5, 1, 1, 1), null); // not measured yet
+  settle(s, frame);
+  const near = (ahead: number, z: number) => { const f = s.front(0.5, 1, 1, ahead)!; assert.ok(f >= z - 1e-6 && f < z + 0.05, `${f} for ${z}`); };
+  near(1, 0.12);
+  near(-1, 0.08);
+  assert.equal(s.front(1.2, 1, 1, 1), null); // nothing at this height
+});
+
 test("a moving hand anticipates a wider clothing band without losing clearance", () => {
   const { mesh, body, frame } = avatar();
   const position = mesh.geometry.attributes.position;

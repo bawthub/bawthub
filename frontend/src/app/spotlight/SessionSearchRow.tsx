@@ -3,7 +3,7 @@ import { BotChip } from "@/app/chat/BotChip";
 import { getPalette, type BotColorMap } from "@/lib/botColorUtils";
 import type { BotRecord } from "@/lib/useBots";
 import type { SearchResult } from "./SearchProvider";
-import { CONTROL } from "./SearchControls";
+import { CONTROL } from "./SearchField";
 import ResultTime from "./ResultTime";
 
 export default function SessionSearchRow({ result, selected, rowKey, bot, colors, onSelect, onDetails }: {

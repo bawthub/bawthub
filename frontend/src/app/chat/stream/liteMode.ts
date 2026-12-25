@@ -7,26 +7,21 @@
  * without a rebuild.
  */
 import { useSyncExternalStore } from "react";
+import { readDevicePreference, writeDevicePreference } from "@/app/devicePreference";
+import { DEVICE_PREF_KEYS } from "@/lib/prefKeys";
 
-export const LITE_MODE_KEY = "bawthub-lite-mode";
 const listeners = new Set<() => void>();
-
-function storage(): Storage | null {
-  try { return typeof window !== "undefined" ? window.localStorage : null; } catch { return null; }
-}
 
 export function isLiteMode(): boolean {
   if (typeof window === "undefined") return false;
   const search = window.location?.search ?? "";
   if (/[?&]lite=1(&|$)/.test(search)) return true;
   if (window.location?.pathname === "/avatar" && /[?&]desktop=1(&|$)/.test(search)) return true;
-  return storage()?.getItem(LITE_MODE_KEY) === "1";
+  return readDevicePreference(DEVICE_PREF_KEYS.liteMode) === "1";
 }
 
 export function setLiteMode(on: boolean): void {
-  const s = storage();
-  if (on) s?.setItem(LITE_MODE_KEY, "1");
-  else s?.removeItem(LITE_MODE_KEY);
+  writeDevicePreference(DEVICE_PREF_KEYS.liteMode, on ? "1" : null);
   for (const fn of listeners) fn();
 }
 

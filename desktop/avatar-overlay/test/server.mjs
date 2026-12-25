@@ -2,14 +2,16 @@
 //   node server.mjs serve <dir>  serves <dir> (update manifest, setup file) on
 //                                http://localhost:8377, and a stand-in BawtHub
 //                                on https://localhost:8443 (cert.pem, key.pem)
-//   node server.mjs eval <js>    runs <js> in the app's window over its
-//                                debugging port and prints the result as JSON
+//   node server.mjs eval <js> [control|control-banner]
+//                                runs <js> in the avatar window, or in one of
+//                                the app's own, over its debugging port and
+//                                prints the result as JSON
 import { readFileSync } from "node:fs";
 import http from "node:http";
 import https from "node:https";
 import { join } from "node:path";
 
-const [mode, arg] = process.argv.slice(2);
+const [mode, arg, page] = process.argv.slice(2);
 
 if (mode === "serve") {
   http.createServer((req, res) => {
@@ -22,16 +24,21 @@ if (mode === "serve") {
   const tls = { cert: readFileSync(join(arg, "cert.pem")), key: readFileSync(join(arg, "key.pem")) };
   https.createServer(tls, (_req, res) => {
     res.writeHead(200, { "content-type": "text/html" });
-    res.end("<!doctype html><title>avatar</title><body style='background:#101430;color:#fff'>stand-in avatar page");
+    // It reports a drawn avatar, as the real page does: only then does the
+    // window lose its title bar and stay on top.
+    res.end("<!doctype html><title>avatar</title><body style='background:#101430;color:#fff'>stand-in avatar page<script>window.__TAURI__?.core.invoke('set_mask', { cols: 1, rows: 1, bits: [1] })</script>");
   }).listen(8443);
 } else {
   const pages = await (await fetch("http://127.0.0.1:9222/json")).json();
-  const ws = new WebSocket(pages.find((p) => p.type === "page").webSocketDebuggerUrl);
+  const ws = new WebSocket(pages.find((p) => p.type === "page" && (page ? p.url.includes(`/${page}.html`) : !p.url.includes("/control"))).webSocketDebuggerUrl);
   const timer = setTimeout(() => { console.error("no answer"); process.exit(1); }, 40_000);
   ws.onopen = () => ws.send(JSON.stringify({
     id: 1, method: "Runtime.evaluate",
     params: { expression: `(async () => { const invoke = window.__TAURI__.core.invoke; ${arg} })()`, awaitPromise: true, returnByValue: true, userGesture: true },
   }));
+  // A click can close its own window, and the answer goes with it. That reads
+  // as null; what the click did is for the next check to say.
+  ws.onclose = () => { console.log("null"); process.exit(0); };
   ws.onmessage = (m) => {
     const { result } = JSON.parse(m.data);
     clearTimeout(timer);

@@ -40,7 +40,7 @@ class _Stream:
 class _Client:
     lines: list[str] = []
 
-    def __init__(self, **_: Any) -> None:
+    def __init__(self, *_: Any) -> None:
         pass
 
     async def __aenter__(self):
@@ -64,29 +64,15 @@ def _run(
         sent.append(payload)
 
     _Client.lines = _sse(*events)
-    monkeypatch.setattr(driver.httpx, "AsyncClient", _Client)
+    monkeypatch.setattr(driver, "client", _Client)
     monkeypatch.setattr(driver, "_send_json", send_json)
     monkeypatch.setattr(driver, "_handle_event", handle)
-    current: dict[str, Any] = {"synth": None}
+    conn = driver.Connection(
+        cast(Any, None), cast(Any, None), "v", cast(Any, None), "snark", "u"
+    )
 
     async def main() -> None:
-        sse_loop = cast(
-            Callable[..., Coroutine[Any, Any, None]], vars(driver)["_sse_loop"]
-        )
-        await sse_loop(
-            websocket=None,
-            send_lock=asyncio.Lock(),
-            bot_id="snark",
-            user_id="u",
-            voice="v",
-            chat_gain=1.0,
-            template=None,
-            engine_voice="v",
-            opus_writer=None,
-            seq_box=[0],
-            current=current,
-            cancel_current=lambda: asyncio.sleep(0),
-        )
+        await vars(driver)["_sse_loop"](conn, voice="v", chat_gain=1.0)
 
     asyncio.run(main())
     return [p for p in sent if p["type"] != "ready"]
@@ -95,18 +81,15 @@ def _run(
 def test_turns_behind_the_spoken_reply_are_announced_then_withdrawn(
     monkeypatch: pytest.MonkeyPatch,
 ):
-    async def handle(event: dict, **kw: Any) -> None:
-        current = kw["current"]
+    async def handle(event: dict, conn: Any) -> None:
         if event["_type"] == "turn_start":
             if event["turn_id"] == "t1":
-                current["synth"] = SimpleNamespace(
-                    turn_id="t1", waiting_for_stream=False
-                )
+                conn.speaking = SimpleNamespace(turn_id="t1", waiting_for_stream=False)
                 await asyncio.sleep(0.05)  # speaking: later events queue up
             elif event["turn_id"] == "t2":
-                current["synth"] = SimpleNamespace(turn_id="t2")
+                conn.speaking = SimpleNamespace(turn_id="t2")
             else:
-                current["synth"] = None  # t3 went to another page
+                conn.speaking = None  # t3 went to another page
 
     sent = _run(
         monkeypatch,
@@ -126,15 +109,15 @@ def test_turns_behind_the_spoken_reply_are_announced_then_withdrawn(
 
 
 def test_an_idle_connection_announces_nothing(monkeypatch: pytest.MonkeyPatch):
-    async def handle(event: dict, **kw: Any) -> None:
-        kw["current"]["synth"] = None
+    async def handle(event: dict, conn: Any) -> None:
+        conn.speaking = None
 
     sent = _run(monkeypatch, [{"_type": "turn_start", "turn_id": "t1"}], handle)
     assert sent == []
 
 
 def test_a_handler_failure_still_ends_the_loop(monkeypatch: pytest.MonkeyPatch):
-    async def handle(event: dict, **kw: Any) -> None:
+    async def handle(event: dict, conn: Any) -> None:
         raise RuntimeError("socket gone")
 
     with pytest.raises(RuntimeError, match="socket gone"):

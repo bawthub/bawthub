@@ -34,6 +34,8 @@ from bawthub.tts.settings.models import (
 logger = logging.getLogger(__name__)
 
 CACHE_TTL_SEC = 60.0
+# TtsSetting rows under this provider hold measured voice levels, not settings.
+VOICE_LEVEL = "voice-level"
 _FAILURE_RETRY_SEC = 5.0
 
 S = TypeVar("S", bound=BaseModel)
@@ -200,6 +202,8 @@ class MemoryRepository:
 class Snapshot:
     settings: dict[str, BaseModel]
     voices: tuple[TtsVoice, ...]
+    # Measured loudness per voice (TASK-4108): (summed power, blocks).
+    levels: dict[str, tuple[float, int]] = field(default_factory=dict)
 
     def voices_for(self, provider: str) -> list[TtsVoice]:
         return [v for v in self.voices if v.provider == provider]
@@ -207,6 +211,12 @@ class Snapshot:
 
 def _build_snapshot(repo: Repository) -> Snapshot:
     rows = repo.load_settings()
+    levels = {
+        key: (float(v["power"]), int(v["blocks"]))
+        for (p, key), v in rows.items()
+        if p == VOICE_LEVEL and isinstance(v, dict) and {"power", "blocks"} <= v.keys()
+    }
+    rows = {k: v for k, v in rows.items() if k[0] != VOICE_LEVEL}
     settings: dict[str, BaseModel] = {}
     for provider, model in PROVIDER_SETTINGS.items():
         overrides = {
@@ -232,7 +242,7 @@ def _build_snapshot(repo: Repository) -> Snapshot:
         logger.warning(
             "Ignoring unknown TTS setting rows: %s", ", ".join(sorted(stale))
         )
-    return Snapshot(settings=settings, voices=tuple(repo.load_voices()))
+    return Snapshot(settings=settings, voices=tuple(repo.load_voices()), levels=levels)
 
 
 def _validate_field_by_field(
@@ -345,14 +355,24 @@ class TtsSettingsStore:
     def voices(self, provider: str) -> list[TtsVoice]:
         return self.snapshot().voices_for(provider)
 
+    def voice_level(self, key: str) -> tuple[float, int] | None:
+        return self.snapshot().levels.get(key)
+
     def is_empty(self) -> bool:
-        return not self._repo.load_settings() and not self._repo.load_voices()
+        chosen = [p for p, _ in self._repo.load_settings() if p != VOICE_LEVEL]
+        return not chosen and not self._repo.load_voices()
 
     def has_setting_override(self, provider: str, key: str) -> bool:
         """True when an operator has explicitly persisted this setting."""
         return (provider, key) in self._repo.load_settings()
 
     # -- writes -------------------------------------------------------------
+
+    def save_voice_level(self, key: str, power: float, blocks: int) -> None:
+        self._repo.write_settings(
+            VOICE_LEVEL, {key: {"power": power, "blocks": blocks}}, []
+        )
+        self._invalidate()
 
     def _invalidate(self) -> None:
         # Reload on the writer's thread (it already did blocking DB work), so

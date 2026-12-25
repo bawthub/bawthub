@@ -95,12 +95,33 @@ test("a low inside finger clears clothing without constraining a raised hand", (
   camera.position.z = 4;
   camera.updateMatrixWorld();
   motion.silhouette = { measured: true, at: () => 0.5, update: () => {} } as unknown as NonNullable<typeof motion.silhouette>;
-  const frame = () => motion.update({ camera, delta: 1 / 60, speaking: false, open: 0, energy: 0 });
-  frame();
+  // The swing settles over several frames and never jumps in one (TASK-4015).
+  let last = leftUpperArm.rotation.z;
+  const settle = (frames: number) => {
+    for (let i = 0; i < frames; i++) {
+      motion.update({ camera, delta: 1 / 60, speaking: false, open: 0, energy: 0 });
+      const step = Math.abs(leftUpperArm.rotation.z - last);
+      assert.ok(step < 0.1, `arm turned ${step} rad in frame ${i}`);
+      last = leftUpperArm.rotation.z;
+    }
+  };
+  settle(30);
   assert.ok(finger.getWorldPosition(new THREE.Vector3()).x > 0.2);
   hand.position.y = 0.1;
-  frame();
-  assert.ok(Math.abs(leftUpperArm.rotation.z) < 1e-4);
+  // Out of the band it lets go at once: a leftover swing pulls the hand into the belly.
+  settle(12);
+  assert.ok(Math.abs(leftUpperArm.rotation.z) < 1e-2);
+  settle(48);
+  assert.ok(Math.abs(leftUpperArm.rotation.z) < 1e-3);
+  // A hand lifting quickly has let go by the time it leaves the band (Idle 11).
+  hand.position.y = -0.44;
+  settle(60);
+  assert.ok(Math.abs(leftUpperArm.rotation.z) > 0.1);
+  for (let y = -0.44; y < -0.15; y += 1.5 / 60) {
+    hand.position.y = y;
+    settle(1);
+  }
+  assert.ok(Math.abs(leftUpperArm.rotation.z) < 0.03);
   motion.dispose();
 });
 

@@ -90,6 +90,7 @@ const PROVIDER_GLYPHS: Record<string, (p: GlyphProps) => React.ReactElement> = {
   anthropic_api: AnthropicGlyph,
   // OpenAI + its products. Live usage key is "openai_chatgpt"; Codex is OpenAI.
   openai_chatgpt: OpenAIGlyph,
+  openai_api: OpenAIGlyph,
   openai: OpenAIGlyph,
   chatgpt: OpenAIGlyph,
   codex: OpenAIGlyph,

@@ -19,21 +19,14 @@ import {
   type LogEntry,
   type LogLevel,
 } from "@/lib/clientConsoleLog";
+import { choiceFormat, useDevicePreference } from "@/app/devicePreference";
+import { DEVICE_PREF_KEYS } from "@/lib/prefKeys";
 
 /** "issues" = warn + error; the default, so chatty log/info traces (the chat
  *  debug-log SSE stream) don't bury real problems. */
 type LevelFilter = LogLevel | "all" | "issues";
 
-const LEVEL_FILTER_KEY = "debugLogPanel:levelFilter";
 const DEFAULT_LEVEL_FILTER: LevelFilter = "issues";
-
-function readLevelFilter(): LevelFilter {
-  try {
-    const saved = localStorage.getItem(LEVEL_FILTER_KEY);
-    if (saved && LEVEL_OPTIONS.some((o) => o.value === saved)) return saved as LevelFilter;
-  } catch { /* Storage may be unavailable in private browsing. */ }
-  return DEFAULT_LEVEL_FILTER;
-}
 
 function matchesLevel(filter: LevelFilter, level: LogLevel): boolean {
   if (filter === "all") return true;
@@ -108,6 +101,7 @@ const LEVEL_OPTIONS: { value: LevelFilter; label: string }[] = [
   { value: "error", label: "Error" },
   { value: "debug", label: "Debug" },
 ];
+const LEVEL_FORMAT = choiceFormat(LEVEL_OPTIONS.map((o) => o.value), DEFAULT_LEVEL_FILTER);
 
 const CONSOLE_STYLE_PROPS: Record<string, keyof CSSProperties> = {
   background: "background",
@@ -175,11 +169,7 @@ export default function DebugLogPanel() {
   const entries = useDebugLogStore((s) => (s.panelOpen ? s.entries : EMPTY_ENTRIES));
   const clear = useDebugLogStore((s) => s.clear);
 
-  const [filter, setFilterState] = useState<LevelFilter>(readLevelFilter);
-  const setFilter = useCallback((next: LevelFilter) => {
-    setFilterState(next);
-    try { localStorage.setItem(LEVEL_FILTER_KEY, next); } catch { /* private browsing */ }
-  }, []);
+  const [filter, setFilter] = useDevicePreference(DEVICE_PREF_KEYS.debugLogLevel, LEVEL_FORMAT);
   const [query, setQuery] = useState("");
   const [paused, setPaused] = useState(false);
   const [forwarding, setForwarding] = useState(false);

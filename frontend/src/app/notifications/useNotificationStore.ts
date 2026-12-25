@@ -83,6 +83,8 @@ export interface Notification {
 export interface PersistedToastRow {
   id: string;
   botId: string;
+  /** `toast-<dedupeKey or notice id>`: names the notice that wrote the row. */
+  turnId?: string;
   title: string;
   body: string | null;
   createdAt: string;
@@ -245,14 +247,18 @@ export const useNotificationStore = create<NotificationStore>((set, get) => ({
   }),
 
   ingestPersistedToasts: (rows) => set((s) => {
-    const ids = new Set(s.history.map((event) => event.persistedRowId ?? event.id));
-    const keys = new Set(s.history.map((event) => event.dedupeKey).filter(Boolean));
-    const fresh = rows.map(persistedToastNotification).filter((n): n is Notification => !!n
-      && !ids.has(n.persistedRowId!) && !(n.dedupeKey && keys.has(n.dedupeKey)));
-    if (fresh.length === 0) return s;
-    const merged = [...s.history, ...fresh.map((n) => ({ ...n, sequence: ++eventSeq }))];
-    merged.sort((a, b) => a.createdAt - b.createdAt || a.sequence - b.sequence);
-    return { history: merged.slice(-MAX_NOTIFICATION_HISTORY) };
+    let history = s.history;
+    for (const row of rows) {
+      const saved = persistedToastNotification(row);
+      if (!saved) continue;
+      const known = history.findLast((e) => e.persistedRowId === row.id || (!!saved.dedupeKey && e.dedupeKey === saved.dedupeKey)
+        || row.turnId === `toast-${e.id}`);
+      if (known && known.createdAt >= saved.createdAt) continue;
+      // A repeat this tab missed moves its one row; it stays the same entry.
+      history = [...history.filter((e) => e !== known), { ...known, ...saved, id: known?.id ?? saved.id, sequence: ++eventSeq }];
+    }
+    if (history === s.history) return s;
+    return { history: [...history].sort((a, b) => a.createdAt - b.createdAt || a.sequence - b.sequence).slice(-MAX_NOTIFICATION_HISTORY) };
   }),
 
   resetSystemScope: (userId) => set((s) => ({

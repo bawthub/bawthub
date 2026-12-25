@@ -4,25 +4,14 @@ import { useState, useCallback, useRef } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, RotateCcw, Copy, Check, Loader2, Eye, ImagePlus } from "lucide-react";
 import { Textarea } from "@/lib/ui";
-import { useChatStream } from "@/app/chat/stream/ChatStreamContext";
-import { dispatchTaskMessage } from "@/app/tasks/dispatchTaskMessage";
-import { makeMessageId } from "@/app/chat/makeMessageId";
-import { resolvedAuthorOr } from "@/app/chat/messageAuthor";
-import { useViewerAuthor } from "@/app/chat/useViewerAuthor";
 import { useAppStore } from "@/app/useAppStore";
 import { isAgentBot, useBots } from "@/lib/useBots";
 import { BotSelect } from "@/app/chat/BotSelect";
 import { agentsApi, type AgentTask } from "@/app/tasks/api";
-import { taskImageEditPatch } from "@/app/tasks/taskImageEdit";
+import { isTaskEditPending, useTaskMutation } from "@/app/tasks/taskEdits";
 import { readPendingReviewFeedback, savePendingReviewFeedback, clearPendingReviewFeedback, matchesPendingReviewFeedback, reviewImagesMissingAfterReload, type PendingReviewFeedback } from "@/app/tasks/reviewFeedbackDraft";
 import { descriptionReviewRevision } from "@/app/tasks/reviewRevision";
-import {
-  buildReviewDispatchPrompt,
-  buildTaskChatMessage,
-  buildDispatchRequestContent,
-  fetchProjectContext,
-} from "@/app/tasks/taskDispatchPrompt";
-import { getClientOrigin } from "@/lib/agentOrigin";
+import { admitChatCommand } from "@/app/tasks/admitChatCommand";
 import { useImageAttachments } from "@/app/chat/useImageAttachments";
 import { useBotIcon } from "@/app/chat/useBotIcon";
 import ImagePreviewStrip from "@/app/chat/ImagePreviewStrip";
@@ -30,9 +19,8 @@ import { randomUuid } from "@/lib/randomUuid";
 
 interface ReviewPanelProps {
   task: AgentTask;
-  onUpdated: () => void;
-  /** Locally selected bot that may still be persisting to the task API. */
-  botIdOverride?: string | null;
+  /** Called once an approval or a change request went through. */
+  onDone?: () => void;
   /** Called after a successful approve — used by the modal to close itself. */
   onApproved?: () => void;
   /** Compact treatment for an existing card footer; behavior stays identical. */
@@ -41,8 +29,7 @@ interface ReviewPanelProps {
 
 export default function ReviewPanel({
   task,
-  onUpdated,
-  botIdOverride,
+  onDone,
   onApproved,
   variant = "panel",
 }: ReviewPanelProps) {
@@ -64,19 +51,14 @@ export default function ReviewPanel({
   // The key changes only when the reviewer actually changes the comment.
   const pendingFeedback = useRef<PendingReviewFeedback | null>(readPendingReviewFeedback(task.id));
   const pendingApproval = useRef<{ body: string; key: string; targetRevision?: string } | null>(null);
-  const chatStream = useChatStream();
   const selectedUser = useAppStore((s) => s.selectedUser);
-  const viewerAuthor = useViewerAuthor(selectedUser);
   const { bots } = useBots();
   const botIcon = useBotIcon();
   // Agent bots only (the shared isAgentBot rule) — the eligible feedback targets.
   const agentBots = bots.filter(isAgentBot);
-  // The bot feedback will be dispatched to: an in-flight local reassignment,
-  // the persisted assignee, or the inline pick for an unassigned task. Treat
-  // explicit null as "unassigned" rather than falling through to the old prop.
-  const effectiveBotId = botIdOverride !== undefined
-    ? botIdOverride || pickedBot
-    : task.agentBotId || pickedBot;
+  // The bot feedback will be dispatched to: the card's bot, or the inline pick.
+  const effectiveBotId = task.agentBotId || pickedBot;
+  const { mutateAsync: editTask } = useTaskMutation();
   // Reviewer comment + attachments live in a slot keyed by the task being
   // reviewed so two review dialogs (rare, but possible) don't share state.
   const imageAttach = useImageAttachments(`__agents:review:${task.id}`);
@@ -105,14 +87,12 @@ export default function ReviewPanel({
         });
         await queryClient.invalidateQueries({ queryKey: ["task-reviews", task.id] });
       } else {
-        setReviewNotice(availability.ready
-          ? "No verified reviewer identity here; approval continues without a saved review."
-          : "Review history awaits schema setup; approval continues without a saved review.");
+        setReviewNotice("No verified reviewer identity here; approval continues without a saved review.");
       }
-      await agentsApi.updateTask(task.id, { status: "COMPLETED" });
+      await editTask({ id: task.id, status: "COMPLETED" });
       pendingApproval.current = null;
       setComment("");
-      onUpdated();
+      onDone?.();
       onApproved?.();
       setResetBotContext(false);
 
@@ -133,18 +113,7 @@ export default function ReviewPanel({
             const userId = dispatchedUserId || selectedUser?.trim() || "";
             if (!userId) return;
 
-            await fetch("/api/chat/proxy/v1/chat/completions", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({
-                messages: [{ role: "user", content: "/new" }],
-                bot_id: task.agentBotId,
-                user: userId,
-                stream: false,
-                augment_memory: false,
-                include_summaries: false,
-              }),
-            });
+            await admitChatCommand({ botId: task.agentBotId!, userId, content: "/new" });
           } catch {
             // Best-effort only — ignore reset failures.
           }
@@ -155,7 +124,7 @@ export default function ReviewPanel({
     } finally {
       setApproving(false);
     }
-  }, [task.id, task.agentBotId, task.description, comment, onUpdated, onApproved, resetBotContext, selectedUser, queryClient]);
+  }, [task.id, task.agentBotId, task.description, comment, onDone, onApproved, resetBotContext, selectedUser, queryClient, editTask]);
 
   const handleRequestChanges = useCallback(async () => {
     if (!comment.trim()) {
@@ -177,7 +146,6 @@ export default function ReviewPanel({
     setError(null);
     setReviewNotice(null);
 
-    let taskMovedToInProgress = false;
     try {
       const draft = comment.trim();
       const imageIds = imageAttach.images.map((image) => image.id);
@@ -201,32 +169,19 @@ export default function ReviewPanel({
       }
       const { text: reviewText, urls: attachedUrls } = pending;
 
-      const origin = getClientOrigin();
-      const projectContext = await fetchProjectContext(task.project?.id);
-
       // Re-read the task at click time. The popup can stay open while another
       // task surface changes its assignee, so its rendered task prop may lag the
       // database even though the picker already shows the new bot elsewhere.
+      // A bot just picked here may still be saving, so then the card's own wins.
+      const reassigning = isTaskEditPending(queryClient, task.id);
       const currentTask = await agentsApi.getTask(task.id);
-      const dispatchBotId = botIdOverride !== undefined
-        ? botIdOverride || pickedBot
-        : currentTask.agentBotId || pickedBot;
+      const dispatchBotId = (reassigning ? task : currentTask).agentBotId || pickedBot;
       if (!dispatchBotId) {
         throw new Error("This task no longer has an assigned bot. Pick a bot and try again.");
       }
 
-      const systemPrompt = await buildReviewDispatchPrompt(currentTask, reviewText, origin, projectContext);
-      const visibleMessage = buildTaskChatMessage(currentTask, reviewText);
-
-      const localUserMessageId = makeMessageId();
-      const localTimestamp = new Date().toISOString();
-      const userAuthor = resolvedAuthorOr("user", selectedUser, viewerAuthor);
-
-      // Add attached URLs to the task's images without replacing the list (TASK-1543).
-      const imageEdit = taskImageEditPatch({ add: attachedUrls });
-
-      // Do not make existing task actions depend on a table/client that has not
-      // been installed, or on an identity dev's anonymous proxy cannot attest.
+      // Existing task actions never depend on an identity dev's anonymous proxy
+      // cannot attest.
       const availability = await agentsApi.getTaskReviewAvailability();
       if (availability.canWrite) {
         // Persist before clearing the executor summary or starting another turn.
@@ -241,43 +196,18 @@ export default function ReviewPanel({
         savePendingReviewFeedback(task.id, pending);
         setPendingReviewRecorded(true);
         await queryClient.invalidateQueries({ queryKey: ["task-reviews", task.id] });
-        onUpdated();
       } else if (!pending.reviewRecorded) {
-        setReviewNotice(availability.ready
-          ? "No verified reviewer identity here; feedback sends without a saved review."
-          : "Review history awaits schema setup; feedback sends without a saved review.");
+        setReviewNotice("No verified reviewer identity here; feedback sends without a saved review.");
       }
 
-      await agentsApi.updateTask(task.id, {
-        status: "IN_PROGRESS",
-        response: null,
-        // Stamp the exact recipient used below. Besides assigning an inline pick,
-        // this keeps task state and dispatch routing atomic when a stale popup
-        // discovers that another surface changed the assignee.
-        agentBotId: dispatchBotId,
-        ...imageEdit,
-      });
-      taskMovedToInProgress = true;
+      // Add attached URLs to the task's images without replacing the list
+      // (TASK-1543), before the bot reads the card.
+      if (attachedUrls.length) await editTask({ id: task.id, imageUrlsAdd: attachedUrls });
 
-      onUpdated();
-
-      await dispatchTaskMessage(chatStream, bots, {
-        botId: dispatchBotId,
-        userId: selectedUser,
-        taskId: task.id,
-        isAgentBot: true,
-        userMessage: {
-          id: localUserMessageId,
-          role: "user",
-          content: visibleMessage,
-          author: userAuthor,
-          timestamp: localTimestamp,
-        },
-        requestMessages: [
-          { role: "user", content: buildDispatchRequestContent(systemPrompt) },
-        ],
-        forwardFullMessageList: true,
-        augmentMemory: false,
+      // Names the exact recipient: a stale popup may have just learned that
+      // another surface changed the assignee, or the reviewer picked one here.
+      await agentsApi.dispatchTask(task.id, {
+        botId: dispatchBotId, userId: selectedUser, mode: "review", note: reviewText, freshContext: resetBotContext,
       });
 
       pendingFeedback.current = null;
@@ -286,21 +216,15 @@ export default function ReviewPanel({
       setPendingReviewRecorded(false);
       setComment("");
       imageAttach.clearImages();
+      setResetBotContext(false);
+      onDone?.();
     } catch (err) {
-      const message = err instanceof Error ? err.message : "Dispatch failed";
-      setError(message);
-      if (taskMovedToInProgress) {
-        try {
-          await agentsApi.updateTask(task.id, { status: "FAILED" });
-          onUpdated();
-        } catch {
-          // Ignore follow-up failures
-        }
-      }
+      // The server failed the card if the bot couldn't be reached; the draft stays for a retry.
+      setError(err instanceof Error ? err.message : "Dispatch failed");
     } finally {
       setRequesting(false);
     }
-  }, [task, effectiveBotId, botIdOverride, pickedBot, comment, imageAttach, selectedUser, viewerAuthor, chatStream, bots, onUpdated, queryClient]);
+  }, [task, effectiveBotId, pickedBot, comment, imageAttach, selectedUser, resetBotContext, onDone, queryClient, editTask]);
 
   const handleCopyPrompt = useCallback(async () => {
     if (!comment.trim()) {
@@ -314,16 +238,13 @@ export default function ReviewPanel({
         attachedUrls = results.map((r) => r.url);
       }
 
-      const origin = getClientOrigin();
-      const projectContext = await fetchProjectContext(task.project?.id);
-
       let reviewText = comment.trim();
       if (attachedUrls.length > 0) {
         reviewText += "\n\n## Attached Screenshots\n";
         reviewText += attachedUrls.map((url, i) => `- Screenshot ${i + 1}: ${url}`).join("\n");
       }
 
-      const prompt = await buildReviewDispatchPrompt(task, reviewText, origin, projectContext);
+      const { prompt } = await agentsApi.getDispatchPrompt(task.id, { mode: "review", note: reviewText });
       await navigator.clipboard.writeText(prompt);
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);

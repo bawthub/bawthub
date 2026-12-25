@@ -4,10 +4,11 @@ import { useMemo } from "react";
 import { usePreference } from "@/lib/preferences";
 import { useMinimumTextSize } from "@/lib/minimumTextSize";
 import { toolHeaderFontSize } from "./toolHeaderTypography";
+import { ACCOUNT_PREF_KEYS } from "@/lib/prefKeys";
 
 export type ChatBubbleSizeOffset = -1 | 0 | 1 | 2;
 
-export const CHAT_BUBBLE_SIZE_KEY = "chat-bubble-size-offset";
+export const CHAT_BUBBLE_SIZE_KEY = ACCOUNT_PREF_KEYS.chatBubbleSize;
 export const DEFAULT_CHAT_BUBBLE_SIZE_OFFSET: ChatBubbleSizeOffset = 0;
 
 export const CHAT_BUBBLE_SIZE_OPTIONS: ReadonlyArray<{

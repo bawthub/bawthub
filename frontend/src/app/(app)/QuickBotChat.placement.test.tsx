@@ -48,6 +48,8 @@ let composeQuickTranscript: typeof import("./FloatingBotList").composeQuickTrans
 let shouldDismissOnScroll: typeof import("./FloatingBotList").shouldDismissOnScroll;
 before(async () => {
   ({ QuickBotChat, isQuickChatOutsidePointer, composeQuickTranscript, shouldDismissOnScroll } = await import("./FloatingBotList"));
+  // The formatter loads on demand in the app; these tests are about what it renders.
+  await (await import("@/lib/LazyMarkdown")).LazyRichMarkdown.load();
 });
 
 const g = globalThis as { window?: unknown };

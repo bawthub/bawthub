@@ -3,7 +3,7 @@ import { parseNumberInput } from "../_lib/numberInput";
 import { SaveControls, SectionCard } from "./SectionCard";
 import type { PocketSettings, PocketVoiceConfig, PocketWorkerVoice, ProviderSection, TtsSettingsApi } from "./ttsSettingsApi";
 import { useSettingsDraft } from "./useSettingsDraft";
-import type { VoicePreview } from "./useVoicePreview";
+import type { VoiceAudition } from "@/lib/voiceCatalog/useVoiceAudition";
 import { SavedVoiceList, SavedVoiceRow, useSavedVoiceList, useVoiceMutations, type VoicesChange } from "./voiceRows";
 
 const input = "min-h-11 w-full min-w-0 rounded-lg border border-white/20 bg-slate-950/70 px-3 text-reading text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-300";
@@ -15,7 +15,7 @@ type Props = {
   backendServerUrl: string;
   /** Re-reads the saved voices after a rename or delete. */
   onReloadVoices: () => Promise<unknown>;
-  preview: VoicePreview;
+  preview: VoiceAudition;
   onStudio: (id: string) => void;
   onVoicesChange: VoicesChange;
 };
@@ -77,16 +77,15 @@ export default function PocketSection({ section, api, backendServerUrl, onReload
       <input className={input} value={s.draft.library_root ?? ""} onChange={(e) => s.set("library_root", e.target.value)} placeholder="/voice-library" />
       <span className="block text-caption text-white/55">Reference WAVs Add Voice can browse by folder, as a path inside the voice backend.</span>
     </label>
-    <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+    <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
       {([
-        ["first_segment_chars", "First phrase characters", 12, 200],
-        ["segment_chars", "Following phrase characters", 40, 500],
-        ["flush_after_ms", "Text wait limit (ms)", 50, 2000],
+        ["segment_chars", "Longest phrase (characters)", 40, 500],
+        ["flush_after_ms", "Wait for a full sentence (ms)", 50, 2000],
       ] as const).map(([key, label, min, max]) => <label key={key} className="space-y-1 text-body text-white/80">{label}
         <input className={input} type="number" min={min} max={max} value={s.draft[key]} onChange={(e) => s.set(key, parseNumberInput(e.target.value) ?? s.baseline[key])} />
       </label>)}
     </div>
-    <p className="text-body text-white/60">Pocket needs complete phrases. Shorter buffers start sooner but may reduce phrasing quality; these controls do not guarantee Moshi-level latency.</p>
+    <p className="text-body text-white/60">Pocket speaks a whole sentence at a time. If the bot is still writing one when the wait is up, it speaks up to the last comma. A shorter wait starts sooner but pauses more.</p>
     {workerError && <p role="status" className="text-body text-amber-200">{workerError}</p>}
     {voices.error && <p role="alert" className="text-body text-rose-300">{voices.error}</p>}
     <SavedVoiceList>
@@ -121,7 +120,7 @@ export default function PocketSection({ section, api, backendServerUrl, onReload
         <label className="block space-y-1 text-body text-white/80">Reference source<input className={input} name="source_label" required maxLength={256} placeholder="Approved recording / collection" /></label>
         <label className="block space-y-1 text-body text-white/80">Reference WAV · up to 10 MiB<input className={`${input} py-2`} name="reference" type="file" accept="audio/wav,.wav" required /></label>
         <label className="flex min-h-11 items-center gap-3 text-body text-white/80"><input className="h-5 w-5 shrink-0 accent-cyan-400" name="consent_attested" type="checkbox" value="true" required />I have permission to clone and use this voice.</label>
-        <p className="text-body text-white/60">Original audio is preserved. Voice IDs are immutable; use a new ID for a different recording. Removing a catalog entry does not delete its source.</p>
+        <p className="text-body text-white/60">Voice IDs can&apos;t be changed; use a new ID for a different recording. Deleting a voice also deletes its recording, so keep your original file.</p>
         <button className={button} disabled={busy} type="submit">{busy ? "Preparing voice…" : "Register cloned voice"}</button>
       </fieldset>
       {error && <p role="alert" className="text-body text-rose-300">{error}</p>}

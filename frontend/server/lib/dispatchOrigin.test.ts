@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
-  buildDispatchUrl,
   DISPATCH_URL_OVERRIDE_KEY,
   normalizeDispatchOrigin,
   resolveDispatchOrigin,
@@ -82,11 +81,4 @@ test("resolveDispatchOrigin preserves current fallback when settings cannot be r
     },
   });
   assert.equal(failed, "https://app.bawthub.com");
-});
-
-test("buildDispatchUrl safely joins normalized origins and paths", () => {
-  assert.equal(
-    buildDispatchUrl("https://dev.bawthub.com/", "/api/tasks/tasks/abc"),
-    "https://dev.bawthub.com/api/tasks/tasks/abc",
-  );
 });

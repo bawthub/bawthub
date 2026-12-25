@@ -24,6 +24,7 @@ jobs:
   build:
     if: github.ref == 'refs/heads/main'
     runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    timeout-minutes: 90
     permissions:
       contents: read
       packages: write
@@ -68,9 +69,14 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+      # GitHub evicts layers once a repository's Actions cache passes 10 GB, and
+      # a build whose cache index still lists an evicted layer fails. The cache
+      # is only a speed-up, so a failed build runs once more without it.
       - name: Build linux/${{ matrix.arch }}
+        id: cached
+        continue-on-error: true
         uses: docker/build-push-action@v7
-        with:
+        with: &build
           context: ${{ matrix.image.context }}
           file: ${{ matrix.image.dockerfile }}
           platforms: linux/${{ matrix.arch }}
@@ -92,13 +98,24 @@ jobs:
             org.opencontainers.image.revision=${{ inputs.sha }}
             org.opencontainers.image.version=sha-${{ inputs.sha }}
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
-          cache-from: type=gha,scope=tenant-${{ matrix.image.name }}-${{ matrix.arch }}
-          cache-to: type=gha,scope=tenant-${{ matrix.image.name }}-${{ matrix.arch }},mode=max
+          cache-from: ${{ !env.UNCACHED && format('type=gha,scope=tenant-{0}-{1}', matrix.image.name, matrix.arch) || '' }}
+          cache-to: type=gha,scope=tenant-${{ matrix.image.name }}-${{ matrix.arch }},mode=max,ignore-error=true
+      - name: Forget the cached layers
+        if: steps.cached.outcome == 'failure'
+        run: |
+          echo "::warning::The build failed; building once more without the Actions cache"
+          docker buildx prune --all --force
+          echo "UNCACHED=1" >> "$GITHUB_ENV"
+      - name: Build again without the cache
+        if: steps.cached.outcome == 'failure'
+        uses: docker/build-push-action@v7
+        with: *build
 
   publish:
     if: github.ref == 'refs/heads/main'
     needs: build
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     permissions:
       packages: write
       # TASK-2589: Sigstore attestation of the index (public repository only).

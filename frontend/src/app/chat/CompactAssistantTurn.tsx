@@ -8,6 +8,9 @@ import ClaudeToolCallCard from "./ClaudeToolCallCard";
 import { GroupedToolCards } from "./GroupedToolCards";
 import { ResponseBoundary } from "./ResponseDivider";
 import { ChildToolCallsContext } from "./toolMeta";
+import { useChatPaneBot } from "./chatPaneBot";
+import { pendingQuestionForCall } from "./questionResolution";
+import { useChatStore } from "./useChatStore";
 import type { TurnRenderItem, TurnModel } from "./turnModel";
 import type { ResponseScope } from "./activity/llmResponses";
 
@@ -46,7 +49,7 @@ function CompactTurnItem({ item, streaming = false, followed = false, responseSc
   }
 
   if (item.kind === "question") {
-    // Compact cards keep the ask as its tool card (interactive inline picker).
+    // Compact cards keep the ask as its tool card, whose bar opens the picker.
     return (
       <>
         <ResponseBoundary call={item.call} scope={responseScope} minimal />
@@ -88,12 +91,14 @@ export default function CompactAssistantTurn({
       count + (item.kind === "toolrun" ? item.calls.length : item.kind === "question" ? 1 : 0), 0),
     [items],
   );
+  const paneBot = useChatPaneBot() ?? "";
+  const openQuestions = useChatStore((s) => s.pendingQuestionsByBot[paneBot]);
   const visibleItems = useMemo(
     // Agent reports and compactions are a full-chat surface; compact cards keep the Agent
-    // card's own response cap instead.
+    // card's own response cap instead. An open question shows even with tools off.
     () => items.filter((item) => item.kind !== "agentReport" && item.kind !== "compaction" &&
-      (showTools || (item.kind !== "toolrun" && item.kind !== "question"))),
-    [items, showTools],
+      (showTools || (item.kind === "question" ? !!pendingQuestionForCall(item.call, openQuestions) : item.kind !== "toolrun"))),
+    [items, showTools, openQuestions],
   );
   const hasModel = !!model && items.length > 0;
 

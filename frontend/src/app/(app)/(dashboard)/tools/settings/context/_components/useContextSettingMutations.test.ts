@@ -5,13 +5,13 @@ import test from "node:test";
 import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import { invalidateContextQueries } from "./useContextSettingMutations";
 
-test("invalidates the bot panel, /new preview and global settings queries", async () => {
+test("invalidates the bot panel and /new preview queries", async () => {
   const client = new QueryClient();
-  const keys = [["bot-context", "a"], ["context-seed-preview", "a"], ["global-context-settings"], ["unrelated"]];
+  const keys = [["bot-context", "a"], ["context-seed-preview", "a"], ["unrelated"]];
   for (const key of keys) client.setQueryData(key, 1);
   await invalidateContextQueries(client);
   const invalid = keys.filter((key) => client.getQueryState(key)?.isInvalidated).map((key) => key[0]);
-  assert.deepEqual(invalid, ["bot-context", "context-seed-preview", "global-context-settings"]);
+  assert.deepEqual(invalid, ["bot-context", "context-seed-preview"]);
 });
 
 test("a read in flight before the save does not satisfy the post-save refresh", async () => {

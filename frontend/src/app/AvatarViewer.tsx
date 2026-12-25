@@ -1,11 +1,12 @@
 "use client";
+/* eslint-disable react-hooks/preserve-manual-memoization -- it asks for stable state setters in every callback; the build has no React Compiler. */
 
 import { avatarVoiceOwner } from "./avatar/pinnedVoice";
 import { openAvatarView } from "./chat/voice/speakerClaims";
 import { withControlsBase } from "./avatar/modelControls";
 import { Canvas } from "@react-three/fiber";
 import { AutomationFrameTicker, isAutomatedBrowser } from "./avatar/automationFrameloop";
-import { FrameRateTicker, isTouchDevice, TOUCH_FPS } from "./avatar/frameRate";
+import { FrameRateTicker, useFrameRate } from "./avatar/frameRate";
 import React, { Suspense, useEffect, useRef, useState, useCallback, useMemo, useSyncExternalStore } from "react";
 import * as THREE from "three";
 import { type ModelSettingsPreset } from "./AvatarSettingsPanel";
@@ -17,9 +18,8 @@ import { useVoiceCallControls } from "./voiceCallControls";
 import { SENT_PHASES } from "./chat/CallLiveMessage";
 import { useAppStore } from "./useAppStore";
 import { useAvatarStore, DEFAULT_AVATAR_MODEL } from "./useAvatarStore";
-import { useBackendServerUrl } from "./useBackendServerUrl";
+import { useStopReply } from "./chat/turns/useAbortTurns";
 import { useVoiceListWanted } from "./VoiceCapability";
-import { getVoiceDisplayName, type MultiProviderVoice } from "./BawtHubConfigurator";
 import { usePreferences } from "@/lib/preferences";
 import { useChatStream } from "./chat/stream/ChatStreamContext";
 import { useFocusSurface } from "./chat/stream/focusRegistry";
@@ -27,11 +27,12 @@ import { useVoicePlaybackStore } from "./chat/voice/voicePlaybackStore";
 import { useChatVoicePrefs } from "./chat/voice/useChatVoicePrefs";
 import { useChatVoiceControls } from "./chat/useChatVoiceControls";
 import { botVoice } from "./chat/voice/botVoice";
-import { useBots } from "@/lib/useBots";
+import { isAgentBot, useBots } from "@/lib/useBots";
 import StandaloneComposer from "./chat/StandaloneComposer";
 import DesktopAvatarChrome from "./avatar/DesktopAvatarChrome";
 import DesktopUpdateNotice from "./avatar/DesktopUpdateNotice";
 import { useDesktopUpdate } from "./avatar/desktopUpdate";
+import { useComputerUse } from "./avatar/computerUse";
 import { DESKTOP_AVATAR, getDesktopAvatarBot, startDesktopShellReporter, subscribeDesktopAvatarBot } from "./avatar/desktopMode";
 import { useSplitView } from "./chat/useSplitView";
 import { avatarChatRemembered, rememberAvatarChat, STUDIO_SIDE_SHIFT, useAvatarPane, useAvatarSplitWide, useStudioSide } from "./avatar/avatarPane";
@@ -55,7 +56,7 @@ import { morphKeysFor, withMorphPreview } from "./avatar/morphPreview";
 import { FALLBACK_PRESETS, DEFAULT_MATERIAL_OVERRIDES, mergeCameraPresets } from "./avatar/constants";
 import { detectModelType } from "./avatar/utils";
 import {
-  fetchSettings, saveSettingsToApi, fetchPresets,
+  fetchSettings, saveSettingsToApi, fetchPresets, fetchBoneMapping,
   createPresetApi, updatePresetApi, deletePresetApi, expandLinkedMaterials,
 } from "./avatar/persistence";
 import { AVATAR_PRESET_CHANGED_WINDOW_EVENT, parseAvatarPresetChanged } from "@/lib/avatarPresetLive";
@@ -63,7 +64,8 @@ import { keepLocked, loadLocks, lockedDiffers, saveLocks, type LookState } from 
 import { TEMP_PRESET_PREFIX, persistablePresetId, shouldAdoptCreatedPreset } from "./avatar/presetIds";
 import AvatarModel, { clearAvatarModelCache } from "./avatar/AvatarModel";
 import CameraRig from "./avatar/CameraRig";
-import { rememberView } from "./avatar/rememberedView";
+import { CameraReadoutText, clearCamera, showCamera, useHasCameraView } from "./avatar/cameraReadout";
+import { ownView, rememberView, startingView, startsAtSavedView, viewKeyFor } from "./avatar/rememberedView";
 import RendererCleanup from "./avatar/RendererCleanup";
 import { getActiveMotion, subscribeActiveMotion } from "./avatar/clipReview/activeMotion";
 import PoseLayer from "./avatar/pose/PoseLayer";
@@ -96,6 +98,8 @@ import "./avatar/constants";
 import { AvatarEmoteMark, EmoteAnchor } from "./avatar/emotes/AvatarEmote";
 import { useStreamingBotIds } from "./chat/stream/useStreamingBotIds";
 import type { EmoteKind } from "./avatar/emotes/emoteState";
+import { writeDevicePreference } from "@/app/devicePreference";
+import { DEVICE_PREF_KEYS } from "@/lib/prefKeys";
 
 // Material visibility groups that should be toggled together (defined at
 // module scope so handleMaterialChange's useCallback doesn't need it as a
@@ -147,7 +151,6 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
   // Review shows the server's final transcript, as the chat's live bubble does.
   const callHeardAll = useVoiceCallControls((s) => s.pendingSubmit?.text || s.liveUserText || "");
   const callHeardSent = useVoiceCallControls((s) => SENT_PHASES.has(s.controls?.conversationPhase ?? ""));
-  const backendServerUrl = useBackendServerUrl();
   const chatStream = useChatStream();
   const prefs = usePreferences();
   const selectedBot = useAppStore((s) => s.selectedBot);
@@ -177,6 +180,7 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
   // TASK-3500: the desktop window runs in lite mode, so its bot must be on
   // the stream's focus list to keep full transcript frames (voice, lip-sync).
   const desktopUpdate = useDesktopUpdate();
+  useComputerUse();
   useFocusSurface(DESKTOP_AVATAR ? activeBot : null);
   // TASK-3300: the desktop chat bar stays shown while a call runs.
   const inCall = useVoiceCallControls((s) => !!s.controls?.inCall);
@@ -265,12 +269,12 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
   }, [availableModels, modelsLoaded, modelPath]);
   const [presets, setPresets] = useState<Preset[]>(FALLBACK_PRESETS);
   const [activePreset, setActivePreset] = useState<Preset>(FALLBACK_PRESETS[0]);
-  const [camInfo, setCamInfo] = useState("");
+  const hasCameraView = useHasCameraView();
+  useEffect(() => clearCamera, []);
   const camVecRef = useRef<{ pos: [number, number, number]; tgt: [number, number, number] } | null>(null);
   // Latest saved camera angles, mirrored into a ref so handleModelDiscovered
   // (a stable callback) can pick a saved override for the initial default snap.
   const cameraPresetsRef = useRef<Preset[]>([]);
-  const [voicesById, setVoicesById] = useState<Record<string, MultiProviderVoice>>({});
   const avatarAnalyserRef = useRef<AnalyserNode | null>(null);
   // Measured height of the shared Composer bottom bar, published as a CSS var
   // so the control panel can inset itself and not collide with it (TASK-426).
@@ -284,6 +288,7 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
   const [loadError, setLoadError] = useState<string | null>(null);
   const [retryKey, setRetryKey] = useState(0);
   const [settingsLoaded, setSettingsLoaded] = useState(false);
+  const [settingsTry, setSettingsTry] = useState(0);
   // Incremented when the camera should snap (not lerp) to the active preset
   const [cameraSnapKey, setCameraSnapKey] = useState(0);
   const [canvasKey, setCanvasKey] = useState(0);
@@ -364,6 +369,7 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
 
   // TASK-3889: mark the load while it runs; see loadGuard.
   const drawing = settingsLoaded && !loadHeld && !waitingForSavedModel;
+  const frameRate = useFrameRate();
   // The canvas closes with it, and the renderer drops that context a moment
   // later; let go now so the drop isn't taken for a crash.
   useEffect(() => { if (!drawing) releaseGl(); }, [drawing, releaseGl]);
@@ -382,39 +388,8 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
   }, [modelLoaded, loadError]);
   useEffect(() => () => endLoadRef.current?.(), []);
 
-  const voiceListWanted = useVoiceListWanted();
-  useEffect(() => {
-    if (!backendServerUrl || !voiceListWanted) return;
-
-    let cancelled = false;
-    void (async () => {
-      try {
-        const response = await fetch(`${backendServerUrl}/v1/tts/voices?provider=moshi`, {
-          cache: "no-store",
-        });
-        if (!response.ok) return;
-        const data = ((await response.json()) as { voices?: MultiProviderVoice[] }).voices;
-        if (!Array.isArray(data) || cancelled) return;
-        setVoicesById(
-          data.reduce<Record<string, MultiProviderVoice>>((acc, voice) => {
-            acc[voice.id] = voice;
-            return acc;
-          }, {})
-        );
-      } catch {
-        // noop
-      }
-    })();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [backendServerUrl, voiceListWanted]);
-
-  const selectedVoice =useMemo(
-    () => voicesById[selectedVoiceId] ?? null,
-    [selectedVoiceId, voicesById]
-  );
+  // An install without voice never plays a reply, whatever voice the bot has.
+  const voiceOffered = useVoiceListWanted();
   // Newest active stream for the selected bot (agent bots can have several
   // keyed by user message) — feeds the shared streaming voice + the toolbar.
   const activeStream = useMemo(() => {
@@ -580,10 +555,13 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
 
   // Stop button: cancel the in-flight turn if one is streaming, and silence
   // any voice audio already playing.
+  const stopReply = useStopReply({
+    selectedBot: activeBot, selectedUser: selectedUser ?? "", isAgentBot: isAgentBot(activeBotRecord), chatStream,
+  });
   const stopAvatarAudio = useCallback(() => {
-    if (isStreaming && activeBot) chatStream.cancelStream(activeBot);
+    if (isStreaming && activeBot) void stopReply();
     stopVoice();
-  }, [isStreaming, activeBot, chatStream, stopVoice]);
+  }, [isStreaming, activeBot, stopReply, stopVoice]);
 
   // Animation state — all model types share the universal clip list
   const configuredClips = useMemo<AnimationClipConfig[]>(
@@ -629,17 +607,19 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
   }, [talkingPool, pickTalkingClip]);
   useEffect(() => { fireSentenceGestureRef.current = fireSentenceGesture; }, [fireSentenceGesture]);
 
-  // Consume animation queued by LLM response via event stream. queueMicrotask
+  // Consume animation queued by LLM response via event stream; another bot's
+  // reply never moves this avatar. queueMicrotask
   // wraps the setState so react-hooks/set-state-in-effect doesn't fire.
   useEffect(() => {
     if (!pendingAnimation) return;
     queueMicrotask(() => {
+      clearPendingAnimation();
+      if (pendingAnimation.botId !== activeBot) return;
       lastSpeechClipRef.current = null; // LLM clip takes over — sentence onsets won't interrupt it
       setActiveClipSource("classifier");
-      setActiveClipName(pendingAnimation);
-      clearPendingAnimation();
+      setActiveClipName(pendingAnimation.name);
     });
-  }, [pendingAnimation, clearPendingAnimation]);
+  }, [pendingAnimation, clearPendingAnimation, activeBot]);
 
   // A one-shot clip finished → drop to loose procedural (null) and start the loose
   // beat. The cadence loop re-arms after LOOSE_GAP and, if still speaking, fires
@@ -772,7 +752,7 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
     setPresets(FALLBACK_PRESETS);
     setActivePreset(FALLBACK_PRESETS[0]);
     camVecRef.current = null;
-    setCamInfo("");
+    clearCamera();
     setSettingsLoaded(false);
     setAvailableClips(storeAnimationClips.map((c) => c.name));
     setModelPath(newPath);
@@ -796,7 +776,7 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
   useEffect(() => {
     if (initialModelPath || !modelsLoaded || !savedModel || savedModel === followedModel || modelToFollow || relistedFor.current === savedModel) return;
     relistedFor.current = savedModel;
-    void fetchModels();
+    void fetchModels(true);
   }, [initialModelPath, modelsLoaded, savedModel, followedModel, modelToFollow, fetchModels]);
 
   const handleModelDeleted = useCallback((deletedPath: string) => {
@@ -821,7 +801,7 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
       const key = event.key.toLowerCase();
       if ((event.ctrlKey || event.metaKey) && event.shiftKey && key === "d") {
         event.preventDefault();
-        localStorage.setItem("avatar-panel-tab", "bones");
+        writeDevicePreference(DEVICE_PREF_KEYS.avatarPanelTab, "bones");
         window.dispatchEvent(new Event("bawthub:avatar-studio-debug"));
         setPanelOpen(true);
       }
@@ -833,7 +813,7 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
   // Snap — capture current canvas composited over a dark background, save to disk
   const handleSnap = useCallback(async (): Promise<string | null> => {
     const renderer = glRef.current;
-    if (!renderer) return null;
+    if (!renderer || !settingsLoaded) return null;
     try {
       const src = renderer.domElement;
       const dpr = window.devicePixelRatio || 1;
@@ -897,6 +877,7 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
     modelPath,
     morphOverrides,
     sceneSettings,
+    settingsLoaded,
   ]);
 
   // Frame guide overlay
@@ -971,13 +952,20 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
     });
     queueMicrotask(() => setMorphTargetOverride(null));
     (async () => {
-      const [settings, modelPresetsList, boneMappingRes] = await Promise.all([
-        fetchSettings(modelPath),
-        fetchPresets(modelPath),
-        fetch(`/api/avatar/bone-mapping?modelPath=${encodeURIComponent(modelPath)}`)
-          .then((r) => r.ok ? r.json() : null)
-          .catch(() => null),
-      ]);
+      let settings, modelPresetsList, boneMappingRes;
+      try {
+        [settings, modelPresetsList, boneMappingRes] = await Promise.all([
+          fetchSettings(modelPath),
+          fetchPresets(modelPath),
+          fetchBoneMapping(modelPath),
+        ]);
+      } catch (err) {
+        if (cancelled) return;
+        // Settings stay "not loaded", so nothing is drawn or saved until Try again works.
+        console.error("Couldn't load the avatar's saved settings:", err);
+        setLoadError("Couldn't load this avatar's saved settings. Nothing has been changed.");
+        return;
+      }
       if (cancelled) return;
       if (boneMappingRes?.mapping && typeof boneMappingRes.mapping === "object" && Object.keys(boneMappingRes.mapping).length > 0) {
         setBoneMappingOverride(new Map(Object.entries(boneMappingRes.mapping)));
@@ -1008,7 +996,7 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
       setSettingsLoaded(true);
     })();
     return () => { cancelled = true; };
-  }, [modelPath]);
+  }, [modelPath, settingsTry]);
 
   // Persist settings to DB after a user edit (debounced, skip until loaded)
   useEffect(() => {
@@ -1038,21 +1026,16 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
   // its menu controls change, carrying the same autoPresets array; that must
   // not yank the camera back to the default view (TASK-3450).
   const snappedAutoPresetsRef = useRef<ModelDiscovery["autoPresets"] | null>(null);
+  const viewKey = viewKeyFor(modelPath);
   const handleModelDiscovered = useCallback((info: ModelDiscovery) => {
     setModelDiscovery(info);
-    // Apply auto-computed presets and snap camera. Default to the hip→head
-    // "Upper Body" crop (the portrait view that maximizes viewport fill),
-    // falling back to the first preset if it isn't present.
+    // Apply auto-computed presets and snap the camera to where it was left.
     if (info.autoPresets.length > 0 && info.autoPresets !== snappedAutoPresetsRef.current) {
       snappedAutoPresetsRef.current = info.autoPresets;
       setPresets(info.autoPresets);
-      // Merge in any saved overrides so the default view honors a saved
+      // Merge in any saved overrides so the starting view honors a saved
       // "Upper Body" angle instead of the auto-computed one.
-      const eff = mergeCameraPresets(info.autoPresets, cameraPresetsRef.current);
-      const defaultPreset =
-        eff.find(p => p.name.trim().toLowerCase() === "upper body") ??
-        eff.find(p => p.id === "auto-upper") ?? eff[0];
-      setActivePreset(defaultPreset);
+      setActivePreset(startingView(viewKey, mergeCameraPresets(info.autoPresets, cameraPresetsRef.current)));
       setCameraSnapKey(k => k + 1);
     }
     setModelLoaded(true);
@@ -1069,7 +1052,7 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
     if (embedded.length > 0) {
       setAvailableClips(prev => [...new Set([...prev, ...embedded])]);
     }
-  }, []);
+  }, [viewKey]);
 
   const handleMeshToggle = useCallback((name: string, visible: boolean) => {
     setMeshVisibility(prev => {
@@ -1218,7 +1201,12 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
     setActiveModelPresetId(tempId);
     setPresetModified(false);
     createPresetApi(modelPath, { name, meshVisibility, morphOverrides, materialOverrides }).then(created => {
-      if (!created) return;
+      if (!created) {
+        // Refused: it was never saved, so it leaves the list again.
+        if (shouldAdoptCreatedPreset(presetSelectionRef.current, { modelPath, tempId })) setActiveModelPresetId(null);
+        setModelPresets(prev => prev.filter(p => p.id !== tempId));
+        return;
+      }
       // Only a preset still on this model's list gets its server id.
       if (presetSelectionRef.current.modelPath === modelPath) {
         setModelPresets(prev => prev.map(p => p.id === tempId ? { ...p, id: created.id } : p));
@@ -1234,18 +1222,26 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
   }, [meshVisibility, morphOverrides, materialOverrides, modelPath]);
 
   const handleDeletePreset = useCallback((id: string) => {
+    const at = modelPresets.findIndex(p => p.id === id);
     setModelPresets(prev => prev.filter(p => p.id !== id));
     if (activeModelPresetId === id) {
       userEditedRef.current = true;
       setActiveModelPresetId(null);
     }
-    deletePresetApi(id);
-  }, [activeModelPresetId]);
+    void deletePresetApi(id).then((deleted) => {
+      if (deleted || at < 0 || presetSelectionRef.current.modelPath !== modelPath) return;
+      setModelPresets(prev => [...prev.slice(0, at), modelPresets[at], ...prev.slice(at)]);
+    });
+  }, [activeModelPresetId, modelPresets, modelPath]);
 
   const handleRenamePreset = useCallback((id: string, name: string, description: string) => {
     setModelPresets(prev => prev.map(p => p.id === id ? { ...p, name, description: description || null } : p));
-    updatePresetApi(id, { name, description });
-  }, []);
+    const before = modelPresets.find(p => p.id === id);
+    void updatePresetApi(id, { name, description }).then((saved) => {
+      if (saved || !before) return;
+      setModelPresets(prev => prev.map(p => p.id === id ? { ...p, name: before.name, description: before.description } : p));
+    });
+  }, [modelPresets]);
 
   // ── Custom camera angles ──
   // Snapshot the live orbit state (camVecRef, kept fresh by CameraRig.onMove)
@@ -1260,13 +1256,18 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
   );
   useEffect(() => { cameraPresetsRef.current = cameraPresets; }, [cameraPresets]);
 
-  // The desktop avatar window reopens at the view it was left at.
-  const viewKey = DESKTOP_AVATAR ? `bawthub.desktopAvatar.view.${modelPath}` : undefined;
   /** The user chose a camera angle. A new object, so picking the same one again returns to it. */
   const pickCamera = useCallback((preset: Preset) => {
     rememberView(viewKey, preset);
     setActivePreset({ ...preset });
   }, [viewKey]);
+  /** The user zoomed, panned or turned the camera to a view of their own. */
+  const handleOwnView = useCallback((pos: Preset["pos"], tgt: Preset["tgt"]) => {
+    const view = ownView(pos, tgt);
+    rememberView(viewKey, view);
+    setActivePreset(view);
+  }, [viewKey]);
+  const viewSaved = useMemo(() => startsAtSavedView(viewKey, cameraPresets), [viewKey, cameraPresets]);
 
   const handleSaveCameraPreset = useCallback((name: string) => {
     const cur = camVecRef.current;
@@ -1325,7 +1326,8 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
             setCanvasKey(k => k + 1);
           }
           clearAvatarModelCache(modelPath);
-          void fetchModels();
+          void fetchModels(true);
+          if (!settingsLoaded) setSettingsTry(k => k + 1);
           setRetryKey(k => k + 1);
         }}
       />
@@ -1339,7 +1341,7 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
           gl={{ antialias: true, alpha: true, preserveDrawingBuffer: true, powerPreference: "high-performance" }}
           // TASK-3645: with Studio beside the model, centre her in what's left.
           style={{ background: "transparent", transform: panelOpen && studioSide ? `translateX(-${STUDIO_SIDE_SHIFT}px)` : undefined, transition: "transform 200ms ease-out" }}
-          frameloop={isAutomatedBrowser() || isTouchDevice() ? "demand" : "always"}
+          frameloop={isAutomatedBrowser() || frameRate !== "full" ? "demand" : "always"}
           onCreated={({ gl, scene }) => {
             glRef.current = gl;
             sceneRef.current = scene;
@@ -1385,7 +1387,7 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
             }, { capture: true, signal: listeners.signal });
           }}
         >
-          {isAutomatedBrowser() ? <AutomationFrameTicker /> : isTouchDevice() && <FrameRateTicker fps={TOUCH_FPS} />}
+          {isAutomatedBrowser() ? <AutomationFrameTicker /> : frameRate !== "full" && <FrameRateTicker fps={Number(frameRate)} />}
           <RendererCleanup />
           <SceneLighting settings={sceneSettings} />
 
@@ -1428,7 +1430,7 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
                 morphTargetOverride={morphTargetOverride}
                 conversation={creatureConversation}
                 poseDriver={pose.driver}
-                viewSaved={cameraPresets.some((p) => p.name.trim().toLowerCase() === "upper body")}
+                viewSaved={viewSaved}
               />
             </Suspense>
           </ModelErrorBoundary>
@@ -1453,9 +1455,9 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
             </Suspense>
           )}
           {modelLoaded && (
-            <CameraRig preset={cameraPreset} onPlaced={handleCameraPlaced} rememberKey={pose.framing ? undefined : viewKey} snap={cameraSnapKey > 0 ? cameraSnapKey : undefined} onMove={(p, t) => {
+            <CameraRig preset={cameraPreset} onPlaced={handleCameraPlaced} onUserView={pose.framing ? undefined : handleOwnView} snap={cameraSnapKey > 0 ? cameraSnapKey : undefined} onMove={(p, t) => {
               camVecRef.current = { pos: [p.x, p.y, p.z], tgt: [t.x, t.y, t.z] };
-              setCamInfo(`pos [${p.x.toFixed(2)}, ${p.y.toFixed(2)}, ${p.z.toFixed(2)}]  tgt [${t.x.toFixed(2)}, ${t.y.toFixed(2)}, ${t.z.toFixed(2)}]`);
+              showCamera(p, t);
             }} />
           )}
         </Canvas>
@@ -1607,7 +1609,7 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
             <AvatarSubtitles
               stream={activeStream}
               speaking={voiceSpeaking}
-              voiceOn={Boolean(selectedVoice?.id) && (isInCall ? voiceTurnActive : speakResponses)}
+              voiceOn={voiceOffered && Boolean(selectedVoiceId) && (isInCall ? voiceTurnActive : speakResponses)}
               botName={activeBotRecord?.name ?? activeBot}
               inCall={isInCall}
               callReply={isInCall && callBot === activeBot ? callBotReply : ""}
@@ -1651,7 +1653,7 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
         cameraPresets={cameraPresets}
         onSaveCameraPreset={handleSaveCameraPreset}
         onDeleteCameraPreset={handleDeleteCameraPreset}
-        camInfo={camInfo}
+        hasCameraView={hasCameraView}
         availableClips={clipChoices}
         activeClipName={activeClipName}
         onClipSelect={(name) => { if (pose.posing) setPosing(false); lastSpeechClipRef.current = null; setActiveClipSource("user"); setActiveClipName(name); }}
@@ -1693,14 +1695,14 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
         debugReadout={
           <div className="space-y-1 rounded-lg border border-cyan-300/20 bg-black/30 p-2 font-mono text-caption leading-4 text-cyan-50/90">
             <p><span className="text-cyan-300/70">bot:</span> {activeBot || "unset"}</p>
-            <p><span className="text-cyan-300/70">voice:</span> {selectedVoice ? getVoiceDisplayName(selectedVoice) : "No voice selected"}</p>
+            <p><span className="text-cyan-300/70">voice:</span> {selectedVoiceId || "No voice selected"}</p>
             <p><span className="text-cyan-300/70">model:</span> {modelPath}</p>
             <p><span className="text-cyan-300/70">activePreset:</span> {activePreset.name} ({activePreset.id})</p>
             <p><span className="text-cyan-300/70">fov:</span> {sceneSettings.fov}</p>
             <p><span className="text-cyan-300/70">presets:</span> {presets.length}</p>
             <p><span className="text-cyan-300/70">modelLoaded:</span> {String(modelLoaded)}</p>
             {activeClipName ? <p><span className="text-cyan-300/70">clip:</span> {activeClipName}</p> : null}
-            {camInfo ? <p className="break-words"><span className="text-cyan-300/70">camera:</span> {camInfo}</p> : null}
+            {hasCameraView ? <p className="break-words"><span className="text-cyan-300/70">camera:</span> <CameraReadoutText /></p> : null}
           </div>
         }
         onSnap={handleSnap}

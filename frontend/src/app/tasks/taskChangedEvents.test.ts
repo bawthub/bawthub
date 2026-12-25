@@ -5,10 +5,12 @@ import { QueryClient } from "@tanstack/react-query";
 import { dispatchUnifiedEvent } from "../chat/useUnifiedEventStream";
 import {
   TASK_CHANGED_WINDOW_EVENT, TASK_COLLECTION_QUERY_KEYS, createTaskChangeCoalescer, invalidateTaskQueries,
-  applyBlockedCount, isChangedTaskDetail, taskChangedBlockedCount, taskChangedIds, TASK_HISTORY_ROOT,
+  applyBlockedCount, applyDispatchDelivery, isChangedTaskDetail, taskChangedBlockedCount, taskChangedIds, taskChangedRows, TASK_HISTORY_ROOT,
 } from "./taskChangedEvents";
 import { BLOCKED_TASK_COUNT_QUERY_KEY, newerBlockedCount } from "./useBlockedTaskCount";
-import { TASKS_GRID_QUERY_KEY } from "@/app/(app)/(dashboard)/tasks/_components/useTasksGrid";
+import {
+  TASKS_GRID_QUERY_KEY, TASKS_TEXT_QUERY_KEY, applyGridChanges, reconcileGrid, type AllTasksRow, type TasksGrid,
+} from "@/app/(app)/(dashboard)/tasks/_components/useTasksGrid";
 import { TASK_HOME_QUERY_KEY } from "@/lib/taskHome";
 
 test("home user-scoped queries refresh on fleet changes and reconnect", () => {
@@ -94,7 +96,7 @@ test("invalidateTaskQueries: every collection view plus only the changed detail"
   const { client, invalid } = seededClient();
   invalidateTaskQueries(client, new Set(["cuid-1"]));
   const got = invalid();
-  for (const k of [BLOCKED_TASK_COUNT_QUERY_KEY, TASKS_GRID_QUERY_KEY, ["agent-projects-detail"], ["agent-tasks-unassigned"]]) {
+  for (const k of [BLOCKED_TASK_COUNT_QUERY_KEY, TASKS_GRID_QUERY_KEY]) {
     assert.ok(got.includes(JSON.stringify(k)), `expected ${JSON.stringify(k)} invalidated`);
   }
   assert.ok(got.includes(JSON.stringify(["relay-timeline", "al,byte", "u1"])));
@@ -109,8 +111,12 @@ test("invalidateTaskQueries: every collection view plus only the changed detail"
 
 test("invalidateTaskQueries(null) refreshes every task detail too", () => {
   const { client, invalid } = seededClient();
+  client.setQueryData(["agent-projects"], []);
+  invalidateTaskQueries(client, new Set(["cuid-1"]));
+  assert.ok(!invalid().includes(JSON.stringify(["agent-projects"])), "a task edit leaves the project list alone");
   invalidateTaskQueries(client, null);
   const got = invalid();
+  assert.ok(got.includes(JSON.stringify(["agent-projects"])));
   assert.ok(got.includes(JSON.stringify(["task", "cuid-2"])));
   assert.ok(!got.includes(JSON.stringify(["bots"])));
 });
@@ -178,7 +184,7 @@ test("TASK-3180: a stamped BLOCKED total skips the badge re-count", () => {
   assert.equal(taskChangedBlockedCount({ blocked_count: -1, blocked_count_at: 5 }), null);
   assert.equal(taskChangedBlockedCount({ blocked_count: "3", blocked_count_at: 5 }), null);
   const { client, invalid } = seededClient();
-  invalidateTaskQueries(client, new Set(["cuid-1"]), true);
+  invalidateTaskQueries(client, new Set(["cuid-1"]), { blockedCount: true });
   const got = invalid();
   assert.ok(!got.includes(JSON.stringify(BLOCKED_TASK_COUNT_QUERY_KEY)), "badge already current");
   assert.ok(got.includes(JSON.stringify(TASKS_GRID_QUERY_KEY)), "other task views still refresh");
@@ -220,4 +226,107 @@ test("TASK-3180: a delayed older event neither cancels nor beats a fresher in-fl
   resolveRead({ count: 0, at: 300 });
   await fetching;
   assert.deepEqual(client.getQueryData(BLOCKED_TASK_COUNT_QUERY_KEY), { count: 0, at: 300 }, "fresher recount wins");
+});
+
+test("TASK-3976: an open card's start line follows its own delivery, and never goes back", () => {
+  const client = new QueryClient();
+  const card = (deliveryId: string) => ({ id: `id-${deliveryId}`, shortId: `TASK-${deliveryId}`, dispatchDelivery: { deliveryId, botId: "b", status: "queued" } });
+  client.setQueryData(["task", "TASK-1"], card("1"));
+  client.setQueryData(["task", "id-2"], card("2"));
+  const status = (key: string) => client.getQueryData<ReturnType<typeof card>>(["task", key])?.dispatchDelivery.status;
+  const send = (delivery_id: string, state: string) => applyDispatchDelivery(client, { delivery_id, status: state, task_id: `TASK-${delivery_id}` });
+
+  send("1", "DISPATCHING");
+  assert.equal(status("TASK-1"), "started");
+  assert.equal(status("id-2"), "queued", "another card's delivery is not this one's");
+  send("1", "DELIVERED");
+  send("1", "DISPATCHING");
+  assert.equal(status("TASK-1"), "delivered");
+  assert.equal(client.getQueryState(["task", "TASK-1"])?.isInvalidated, false, "no refetch");
+
+  send("2", "FAILED");
+  assert.equal(client.getQueryState(["task", "id-2"])?.isInvalidated, true, "the read releases the claim");
+  applyDispatchDelivery(client, null);
+  client.clear();
+});
+
+test("TASK-3976: a card read that predates the start is read again", async () => {
+  const client = new QueryClient();
+  const key = ["task", "TASK-1"];
+  client.setQueryData(key, { id: "c1", shortId: "TASK-1", dispatchDelivery: null });
+  const reads: Array<(status: string) => void> = [];
+  const { QueryObserver } = await import("@tanstack/react-query");
+  const stop = new QueryObserver(client, {
+    queryKey: key, staleTime: Infinity,
+    queryFn: () => new Promise((resolve) => reads.push((status) => resolve({ id: "c1", shortId: "TASK-1", dispatchDelivery: { deliveryId: "d1", botId: "b", status } }))),
+  }).subscribe(() => {});
+  void client.invalidateQueries({ queryKey: key });
+  assert.equal(reads.length, 1);
+  applyDispatchDelivery(client, { delivery_id: "d1", status: "DISPATCHING", task_id: "TASK-1" });
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(reads.length, 2);
+  reads[1]("started");
+  reads[0]("queued");
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(client.getQueryData<{ dispatchDelivery: { status: string } }>(key)?.dispatchDelivery.status, "started");
+  stop();
+  client.clear();
+});
+
+const gridRow = (id: string, updatedAt: string, title = id) => ({ id, updatedAt, title }) as unknown as AllTasksRow;
+const titles = (grid: TasksGrid | undefined) => grid?.tasks.map((t) => t.title);
+
+test("TASK-3987: rows on the event keep the grid; only an open text search asks again", () => {
+  const change = taskChangedRows({ _type: "task_changed", task_ids: ["a"], rows: [gridRow("a", "3")], blocked_count: 0, blocked_count_at: 5 });
+  assert.deepEqual([change?.ids, change?.at], [["a"], 5]);
+  assert.equal(taskChangedRows({ _type: "task_changed", task_ids: ["a"], blocked_count: 0, blocked_count_at: 5 }), null, "no rows");
+  assert.equal(taskChangedRows({ _type: "task_changed", task_ids: null, rows: [], blocked_count_at: 5 }), null);
+  assert.equal(taskChangedRows({ _type: "task_changed", task_ids: ["a"], rows: [] }), null, "unstamped");
+
+  const { client, invalid } = seededClient();
+  client.setQueryData([...TASKS_TEXT_QUERY_KEY, "words"], new Set());
+  invalidateTaskQueries(client, new Set(["cuid-1"]), { gridRows: true });
+  assert.ok(!invalid().includes(JSON.stringify(TASKS_GRID_QUERY_KEY)));
+  assert.ok(invalid().includes(JSON.stringify([...TASKS_TEXT_QUERY_KEY, "words"])));
+  assert.ok(invalid().includes(JSON.stringify(["tasks-fleet", "al,byte"])));
+});
+
+test("TASK-3987: streamed rows replace, add and remove cards, newest update first", () => {
+  const client = new QueryClient();
+  applyGridChanges(client, [{ ids: ["z"], rows: [gridRow("z", "9")], at: 1 }]);
+  assert.equal(client.getQueryData(TASKS_GRID_QUERY_KEY), undefined, "nothing loaded, nothing invented");
+  client.setQueryData<TasksGrid>(TASKS_GRID_QUERY_KEY, { tasks: [gridRow("b", "2"), gridRow("a", "1"), gridRow("gone", "0")], total: 3, at: 10 });
+  applyGridChanges(client, [{ ids: ["a", "new", "gone"], rows: [gridRow("a", "4", "a edited"), gridRow("new", "3")], at: 20 }]);
+  const grid = client.getQueryData<TasksGrid>(TASKS_GRID_QUERY_KEY);
+  assert.deepEqual(titles(grid), ["a edited", "new", "b"]);
+  assert.equal(grid?.total, 3);
+});
+
+test("TASK-3987: a late event or a slow full read never brings back an older row", () => {
+  const client = new QueryClient();
+  client.setQueryData<TasksGrid>(TASKS_GRID_QUERY_KEY, { tasks: [gridRow("a", "1", "loaded")], total: 1, at: 100 });
+  const shown = () => titles(client.getQueryData<TasksGrid>(TASKS_GRID_QUERY_KEY));
+  applyGridChanges(client, [{ ids: ["a"], rows: [gridRow("a", "0", "before the load")], at: 50 }]);
+  assert.deepEqual(shown(), ["loaded"]);
+  applyGridChanges(client, [{ ids: ["a"], rows: [gridRow("a", "3", "newest")], at: 300 }]);
+  applyGridChanges(client, [{ ids: ["a"], rows: [gridRow("a", "2", "late")], at: 200 }]);
+  assert.deepEqual(shown(), ["newest"]);
+  // A reload the server read at 250 lands after the event stamped 300; one read at 400 has everything.
+  assert.deepEqual(titles(reconcileGrid(client, { tasks: [gridRow("a", "2", "reload")], total: 1, at: 250 })), ["newest"]);
+  assert.deepEqual(titles(reconcileGrid(client, { tasks: [gridRow("a", "3", "full")], total: 1, at: 400 })), ["full"]);
+});
+
+test("an open card's reviews, commits and conversations refresh with their own task", () => {
+  const client = new QueryClient();
+  client.setQueryData(["task", "TASK-7"], { id: "cuid-1", shortId: "TASK-7" });
+  client.setQueryData(["task", "cuid-2"], { id: "cuid-2", shortId: "TASK-8" });
+  const mine = [["task-reviews", "cuid-1"], ["task-commits", "TASK-7"], ["task-commits", "cuid-1"],
+    ["task-commits-foreign", "TASK-7", ["abc"]], ["task-conversation-context", "TASK-7", "u1"], ["task-commits", "TASK-9"]]; // TASK-9: not known to be another task
+  const others = [["task-reviews", "cuid-2"], ["task-commits", "TASK-8"], ["task-review-availability"],
+    ["task-conversation-context", "TASK-8", "u1"], ["task-conversation-context", "TASK-9", "u1"]];
+  for (const key of [...mine, ...others]) client.setQueryData(key, {});
+  invalidateTaskQueries(client, new Set(["cuid-1"]));
+  for (const key of mine) assert.equal(client.getQueryState(key)?.isInvalidated, true, JSON.stringify(key));
+  for (const key of others) assert.equal(client.getQueryState(key)?.isInvalidated, false, JSON.stringify(key));
+  client.clear();
 });

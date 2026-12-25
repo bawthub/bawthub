@@ -2,6 +2,8 @@
 
 import { useEffect, useLayoutEffect, useState, type RefObject } from "react";
 import { create } from "zustand";
+import { readDevicePreference, writeDevicePreference } from "@/app/devicePreference";
+import { DEVICE_PREF_KEYS } from "@/lib/prefKeys";
 
 /**
  * TASK-3272: the avatar page's conversation is the real chat (ChatUI), not a
@@ -39,14 +41,8 @@ interface AvatarPaneState {
   setAside: (aside: boolean) => void;
 }
 
-const ASIDE_KEY = "bawthub:avatar-chats-aside";
-
 function readAside(): boolean {
-  try {
-    return localStorage.getItem(ASIDE_KEY) === "1";
-  } catch {
-    return false;
-  }
+  return readDevicePreference(DEVICE_PREF_KEYS.avatarChatsAside) === "1";
 }
 
 export const useAvatarPane = create<AvatarPaneState>()((set) => ({
@@ -58,12 +54,7 @@ export const useAvatarPane = create<AvatarPaneState>()((set) => ({
   requestOpen: () => set((state) => ({ openSeq: state.openSeq + 1 })),
   aside: readAside(),
   setAside: (aside) => {
-    try {
-      if (aside) localStorage.setItem(ASIDE_KEY, "1");
-      else localStorage.removeItem(ASIDE_KEY);
-    } catch {
-      // Storage unavailable (private mode): the choice lasts this visit only.
-    }
+    writeDevicePreference(DEVICE_PREF_KEYS.avatarChatsAside, aside ? "1" : null);
     set({ aside });
   },
 }));
@@ -73,23 +64,12 @@ export const useAvatarPane = create<AvatarPaneState>()((set) => ({
  * choice per device, whichever bot is showing (TASK-3941), so /avatar reopens
  * the way it was left and switching bots never changes it.
  */
-const CHAT_OPEN_KEY = "bawthub:avatar-chat-open";
-
 export function avatarChatRemembered(): boolean {
-  try {
-    return localStorage.getItem(CHAT_OPEN_KEY) === "1";
-  } catch {
-    return false;
-  }
+  return readDevicePreference(DEVICE_PREF_KEYS.avatarChatOpen) === "1";
 }
 
 export function rememberAvatarChat(open: boolean): void {
-  try {
-    if (open) localStorage.setItem(CHAT_OPEN_KEY, "1");
-    else localStorage.removeItem(CHAT_OPEN_KEY);
-  } catch {
-    // Storage unavailable (private mode): the choice lasts this visit only.
-  }
+  writeDevicePreference(DEVICE_PREF_KEYS.avatarChatOpen, open ? "1" : null);
 }
 
 /** Arrange the avatar page (TASK-3927), whether it is open now or about to be. */
@@ -164,11 +144,8 @@ export function avatarChatSidePanes(windowWidth: number, chatPct: number): numbe
 }
 
 function readChatPct(): number {
-  try {
-    const n = parseFloat(localStorage.getItem("chat-split-ratio") ?? "");
-    if (!Number.isNaN(n)) return Math.min(70, Math.max(30, n));
-  } catch { /* ignore */ }
-  return 55;
+  const n = parseFloat(readDevicePreference(DEVICE_PREF_KEYS.chatSplitRatio) ?? "");
+  return Number.isNaN(n) ? 55 : Math.min(70, Math.max(30, n));
 }
 
 /** Live avatarChatSidePanes for this window; `pct` overrides the stored ratio. */

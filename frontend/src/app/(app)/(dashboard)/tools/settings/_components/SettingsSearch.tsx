@@ -1,13 +1,12 @@
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
 import { useMemo } from "react";
 import { ChevronRight } from "lucide-react";
 import { useToolsOption, useToolsPageControls } from "@/app/tools/toolsPageControls";
 import Link from "@/lib/AppLink";
 import { useNavigationQuery } from "@/lib/navigation/client";
 import { findMainMenuItem, resolveMainMenu } from "@/lib/navigation/main";
-import type { ConfigSchemaResponse } from "@/app/tools/api-types";
+import { useConfigSchema } from "@/app/tools/runtimeSettings";
 import {
   buildSettingsIndex,
   searchSettings,
@@ -16,17 +15,11 @@ import {
 import { CURATED_KEYS } from "../_lib/tuningCuratedKeys";
 import { STATIC_SETTINGS_CONTROLS } from "../_lib/staticSettingsKeywords";
 
-async function fetchSchema(): Promise<ConfigSchemaResponse> {
-  const res = await fetch("/api/chat/proxy/v1/config/schema", { cache: "no-store" });
-  if (!res.ok) throw new Error(`config schema failed (${res.status})`);
-  return (await res.json()) as ConfigSchemaResponse;
-}
-
 /** Search box over every indexed setting (TASK-921). Client-side only. */
 export default function SettingsSearch() {
   const [query, setQuery] = useToolsOption<string>("/settings", "query", "");
   const navigation = useNavigationQuery();
-  const schema = useQuery({ queryKey: ["config-schema"], queryFn: fetchSchema, staleTime: 5 * 60_000 });
+  const schema = useConfigSchema();
 
   const sections = useMemo(() => {
     const main = resolveMainMenu(navigation.data);

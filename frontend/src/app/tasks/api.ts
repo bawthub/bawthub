@@ -18,7 +18,6 @@ export interface AgentProject {
   createdAt: string;
   updatedAt: string;
   _count?: { tasks: number };
-  tasks?: AgentTask[];
 }
 
 export interface TaskDependencySummary {
@@ -58,7 +57,7 @@ export interface AgentTask {
   archivedAt?: string | null;
   response: string | null;
   /** Exact ordinary dispatch delivery; not proof that the task itself finished. */
-  dispatchDelivery?: { deliveryId: string; status: "queued" | "delivered" | "failed" | "cancelled"; reason?: string } | null;
+  dispatchDelivery?: { deliveryId: string; botId: string; origin?: "manual" | "plan" | "handoff"; status: "queued" | "started" | "delivered" | "failed" | "cancelled"; reason?: string } | null;
   modelId: string | null;
   planned: boolean;
   projectId: string | null;
@@ -149,11 +148,7 @@ export interface TaskReviewPage {
 }
 
 export interface TaskReviewAvailability {
-  ready: boolean;
   canWrite: boolean;
-  /** When not ready: the missing tables or columns, e.g. `AgentTaskReview.reviewerModel`. */
-  missing?: string[];
-  error?: string;
 }
 
 export interface AgentStep {
@@ -261,6 +256,8 @@ export interface BulkArchiveResult {
   archivedAt: string | null;
 }
 
+export type DispatchMode = "execute" | "plan" | "review";
+
 async function requestJson<T>(input: string, init?: RequestInit): Promise<T> {
   const response = await fetch(input, {
     cache: "no-store",
@@ -299,11 +296,18 @@ function qs(params: Record<string, string | number | boolean | null | undefined>
   return str ? `?${str}` : "";
 }
 
+/** Every project with its task count, no tasks: pickers and create dialogs. */
+export const PROJECT_LIST_QUERY = {
+  queryKey: ["agent-projects"] as const,
+  queryFn: () => agentsApi.listProjects(),
+  staleTime: 30_000,
+};
+
 export const agentsApi = {
   // ─── Projects ────────────────────────────
-  listProjects: (opts?: { detail?: boolean; signal?: AbortSignal }) =>
+  listProjects: (opts?: { signal?: AbortSignal }) =>
     requestJson<AgentProject[]>(
-      `/api/tasks/projects${opts?.detail ? "?detail=true" : ""}`,
+      "/api/tasks/projects",
       opts?.signal ? { signal: opts.signal } : undefined,
     ),
 
@@ -380,7 +384,8 @@ export const agentsApi = {
       body: JSON.stringify(data),
     }),
 
-  updateTask: (id: string, data: Partial<Pick<AgentTask, "title" | "description" | "status" | "priority" | "response" | "modelId" | "projectId" | "agentBotId" | "imageUrls" | "planned" | "blockedReason" | "waitingOn" | "waitingReason">> & { imageUrlsAdd?: string[]; imageUrlsRemove?: string[]; imageLabelsSet?: Record<string, ImageLabelChange>; replaceResults?: boolean; dependsOnIds?: string[]; position?: number; focus?: FocusOp; archived?: boolean }) =>
+  /** `hold`: the server doesn't message the bot this write gives the card to; the caller does. */
+  updateTask: (id: string, data: Partial<Pick<AgentTask, "title" | "description" | "outcome" | "status" | "priority" | "response" | "modelId" | "projectId" | "agentBotId" | "imageUrls" | "planned" | "blockedReason" | "waitingOn" | "waitingReason">> & { hold?: boolean; imageUrlsAdd?: string[]; imageUrlsRemove?: string[]; imageLabelsSet?: Record<string, ImageLabelChange>; replaceResults?: boolean; dependsOnIds?: string[]; position?: number; focus?: FocusOp; archived?: boolean }) =>
     requestJson<AgentTask>(`/api/tasks/tasks/${id}`, {
       method: "PATCH",
       body: JSON.stringify(data),
@@ -452,10 +457,28 @@ export const agentsApi = {
     }),
 
   // ─── Dispatch ───────────────────────────
-  dispatchTask: (taskId: string, botId: string, userId?: string) =>
+  /** Start a bot on a task: the one way in. Rejects with the reason when the bot didn't get it. */
+  dispatchTask: (taskId: string, input: {
+    botId: string;
+    userId?: string;
+    mode?: DispatchMode;
+    /** The person's own words: extra instructions, or a review's feedback. */
+    note?: string;
+    /** Start in a new session instead of the task's own. */
+    freshContext?: boolean;
+    /** Run finished work again. */
+    reopen?: boolean;
+  }) =>
     requestJson<{ ok: boolean; status: string }>(`/api/tasks/tasks/${taskId}/dispatch`, {
       method: "POST",
-      body: JSON.stringify({ botId, userId }),
+      body: JSON.stringify(input),
+    }),
+
+  /** The prompt that dispatch would send, unsent. */
+  getDispatchPrompt: (taskId: string, input: { mode: DispatchMode; note?: string }) =>
+    requestJson<{ prompt: string }>(`/api/tasks/tasks/${taskId}/dispatch/prompt`, {
+      method: "POST",
+      body: JSON.stringify(input),
     }),
 
   // ─── Activity ─────────────────────────

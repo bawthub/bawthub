@@ -8,8 +8,10 @@
  */
 import { useShallow } from "zustand/react/shallow";
 import { noteTurnLane } from "../sideChat/sideChatStore";
+import { threadShowsSession } from "../threads/privateSessions";
 import type { RunningTurnRow, TurnLogRecord } from "../turnLogs";
 import { useChatStore, type LiveTurnInfo } from "../useChatStore";
+import { startingQueuedMessageIds, useStartingOrdinaryTurns, type StartingTurn } from "./startingQueuedTurns";
 
 type LiveTurnState = Pick<ReturnType<typeof useChatStore.getState>, "activeTurnsByBot" | "liveTurnInfo">;
 
@@ -25,23 +27,27 @@ export function liveTurns(botId: string, state: LiveTurnState = useChatStore.get
   }));
 }
 
-/** The one rule for "is this bot busy": a running turn on record, or a reply
- *  this window is receiving itself (`streamingBotIds` of the chat stream). */
+/** The one rule for "is this bot busy": a running turn on record, a reply this
+ *  window is receiving itself (`streamingBotIds` of the chat stream), or an
+ *  accepted message whose turn is about to start (`useStartingOrdinaryTurns`).
+ *  One held by the system or waiting to retry isn't about to start. */
 export function isBotBusy(
   botId: string, streamingBotIds: ReadonlySet<string>, activeTurnsByBot: LiveTurnState["activeTurnsByBot"],
+  starting: Record<string, StartingTurn>,
 ): boolean {
-  return streamingBotIds.has(botId) || (activeTurnsByBot[botId]?.length ?? 0) > 0;
+  return streamingBotIds.has(botId) || (activeTurnsByBot[botId]?.length ?? 0) > 0
+    || startingQueuedMessageIds(starting, botId, { isAgentBot: true, botBusy: false }).size > 0;
 }
 
 /** Turn id → the user message it answers, for the turns this thread shows. No
- *  thread is the continuous chat, which shows them all; a turn whose session
- *  is unknown can't be ruled out, so it shows too. */
+ *  thread is the continuous chat, which shows all but the private ones; a turn
+ *  whose session is unknown can't be ruled out, so it shows too. */
 export function liveTurnMessages(
   botId: string, threadId: string | null, state: LiveTurnState = useChatStore.getState(),
 ): Map<string, string> {
   const shown = new Map<string, string>();
   for (const turn of liveTurns(botId, state)) {
-    if (threadId && turn.sessionId && turn.sessionId !== threadId) continue;
+    if (!threadShowsSession(threadId, turn.sessionId)) continue;
     if (turn.userMessageId) shown.set(turn.turnId, turn.userMessageId);
   }
   return shown;
@@ -60,7 +66,10 @@ export function trackRunningTurn(botId: string, turn: TurnLogRecord & { id: stri
   store.addActiveTurn(botId, turn.id, {
     sessionId: turn.session_id, userMessageId, assistantMessageId: turn.assistant_message_id,
   });
-  if (userMessageId) store.setTurnMessageMapping(botId, turn.id, userMessageId);
+  if (userMessageId) {
+    store.setTurnMessageMapping(botId, turn.id, userMessageId);
+    useStartingOrdinaryTurns.getState().end(userMessageId); // as turn_start does
+  }
 }
 
 /** Record every turn the server listed as running, whichever bot it is on. A

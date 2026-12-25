@@ -6,6 +6,7 @@ import android.media.MediaPlayer
 import android.os.Handler
 import android.os.Looper
 import java.io.File
+import java.util.UUID
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
 
@@ -32,6 +33,8 @@ class AssistVoice(
     private var stopped = false
     private var speaking = false
     private var done = false
+    /** This reply's audio only: a cancelled download can't land on the next reply's. */
+    private val dir = File(context.cacheDir, "assist-voice-${UUID.randomUUID()}").apply { mkdirs() }
     private var serial = 0
 
     /** More reply text. */
@@ -57,6 +60,7 @@ class AssistVoice(
         player?.release()
         player = null
         fetcher.shutdownNow()
+        dir.deleteRecursively()
         if (speaking) {
             speaking = false
             onSpeaking(false)
@@ -67,7 +71,7 @@ class AssistVoice(
         val n = serial++
         queue.addLast(fetcher.submit<File?> {
             val bytes = client.speech(text, voice)
-            File(context.cacheDir, "assist-voice-$n.mp3").apply { writeBytes(bytes) }
+            File(dir, "$n.mp3").apply { writeBytes(bytes) }
         })
         if (player == null) playNext()
     }
@@ -129,6 +133,7 @@ class AssistVoice(
         speaking = false
         onSpeaking(false)
         fetcher.shutdown()
+        dir.deleteRecursively()
     }
 }
 

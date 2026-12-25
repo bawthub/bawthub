@@ -118,7 +118,7 @@ export const INTEGRATION_ERRORS: Record<string, string> = {
   invalid_url: "Use a full http:// or https:// URL without a username or password in it.",
   secret_reentry_required: "Changing the address clears the saved keys and tokens. Enter them again for the new address. Nothing was saved.",
   invalid_region: "Use a region name only, like eastus: letters, numbers and dashes. Nothing was saved.",
-  // Operator bearer refusals (server/lib/auth/operatorBearer.ts, TASK-2370).
+  // Operator bearer refusals (server/middleware/routeGuard.ts).
   sign_in_required: "Choose or sign in as a user to change integrations. Nothing was saved.",
   admin_required: "Only an admin can change integrations. Nothing was saved.",
   operator_required: "Integration changes must be made by a person in BawtHub. Nothing was saved.",
@@ -140,8 +140,9 @@ export const INTEGRATION_ERRORS: Record<string, string> = {
   https_required: "Connecting an account needs HTTPS: browsers refuse its sign-in cookie over plain HTTP. Open BawtHub over HTTPS and try again.",
 };
 
-export function integrationError(code: string): string {
-  return INTEGRATION_ERRORS[code] || "The integration request failed. Try again or check backend availability.";
+/** `sentence` is the server's own, for a code this list has no better words for. */
+export function integrationError(code: string, sentence?: string): string {
+  return INTEGRATION_ERRORS[code] || sentence || "The integration request failed. Try again or check backend availability.";
 }
 
 async function request(path = "", method = "GET", body?: unknown) {
@@ -150,7 +151,8 @@ async function request(path = "", method = "GET", body?: unknown) {
     ...(body ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {}),
   });
   const json = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(integrationError(json.detail));
+  // The app server's own refusals name their code in `code`; llm-bawt's in `detail`.
+  if (!response.ok) throw new Error(json.code ? integrationError(json.code, json.error) : integrationError(json.detail));
   return json;
 }
 

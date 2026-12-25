@@ -46,3 +46,9 @@ test("TASK-3046: the capsule has Mute, the time that opens the menu, and End", (
   const paused = renderToStaticMarkup(createElement(CallCapsule, { controls: { ...controls, isPaused: true } }));
   assert.match(paused, /aria-label="Auto-reply paused"/);
 });
+
+test("TASK-4094: words held for the keyword never read as about to send", () => {
+  assert.equal(callPlaceholder("review", "Ada"), "Sending in a moment…");
+  assert.equal(callPlaceholder("review", "Ada", "over and out"), "Not sent. Say “over and out”");
+  assert.equal(callPlaceholder("review", "Ada", "over and out", true), "Not sent. Press Send now", "paused, the keyword doesn't send");
+});

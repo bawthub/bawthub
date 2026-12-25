@@ -16,8 +16,8 @@ import { useSetSelectedBot } from "./useSetSelectedBot";
 import { useNavigateToBot } from "./useNavigateToBot";
 import { useSplitView } from "./chat/useSplitView";
 import type { BotSlug } from "@/lib/botSlug";
+import { ACCOUNT_PREF_KEYS } from "@/lib/prefKeys";
 
-const HIDDEN_BOTS_KEY = "bawthub-hidden-bots";
 
 interface BotDropdownProps {
   selectedBot: string;
@@ -57,7 +57,7 @@ function BotDropdown({
   const panelRef = useRef<HTMLDivElement>(null);
 
   // Hidden bots preference
-  const hiddenBotsRaw = prefs.get<string[]>(HIDDEN_BOTS_KEY, []);
+  const hiddenBotsRaw = prefs.get<string[]>(ACCOUNT_PREF_KEYS.hiddenBots, []);
   const hiddenBots = useMemo(() => new Set(Array.isArray(hiddenBotsRaw) ? hiddenBotsRaw : []), [hiddenBotsRaw]);
   const hiddenCount = useMemo(() => bots.filter((b) => hiddenBots.has(b.slug)).length, [bots, hiddenBots]);
 
@@ -72,7 +72,7 @@ function BotDropdown({
     } else {
       next.add(slug);
     }
-    prefs.set(HIDDEN_BOTS_KEY, Array.from(next));
+    prefs.set(ACCOUNT_PREF_KEYS.hiddenBots, Array.from(next));
   }, [hiddenBots, prefs]);
 
   const moveBotInGroup = useCallback((slug: string, direction: "up" | "down", groupItems: BotRecord[]) => {
@@ -110,7 +110,7 @@ function BotDropdown({
     }
     // On the chat surface, switch bots exactly like a sidebar rail click. A
     // plain switch closes a manual split; with an active pin, the URL drives the
-    // unpinned pane and ChatSplitLayout resolves the split from there.
+    // unpinned pane and useChatSplitState resolves the split from there.
     if (pathname === "/chat" || pathname.startsWith("/chat/")) {
       if (!pinnedBot) clearExtraPanes();
       navigate(botId as BotSlug);

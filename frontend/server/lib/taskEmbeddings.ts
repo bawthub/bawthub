@@ -11,11 +11,14 @@
  *   responseEmbedding = embed(response)                     — completed-task write-ups
  *   embeddingTextHash = sha256(title \n description \x1f response)   — staleness key
  *
- * The nudge (wired into TASK-433's afterTaskWrite hook) is a pure, stateless,
- * fire-and-forget "wake up" — it never blocks the task write and carries no
- * state. Concurrency is bounded two ways: an in-process guard avoids spawning
- * redundant passes under write bursts, and a Postgres advisory xact-lock makes
- * concurrent reconciles across processes a no-op (the loser skips immediately).
+ * The nudge (wired into TASK-433's afterTaskWrite hook) names the task that
+ * changed and is fire-and-forget: it never blocks the task write. Only those
+ * tasks are checked, except on the first run after boot, which checks them all
+ * and so picks up whatever an earlier process left undone.
+ *
+ * Vectors are computed with no transaction or lock held. Each row is written
+ * only if its text is still the text that was embedded, so two processes, or
+ * an edit made meanwhile, can never leave a vector for the wrong text.
  */
 
 import { createHash } from "node:crypto";
@@ -25,17 +28,12 @@ import { embedTexts } from "./embeddings";
 import { onAfterTaskWrite, type TaskWriteEvent } from "./taskWrites/handler";
 import { taskTextSearchOr } from "./taskTextSearch";
 
-// Advisory-lock key for the reconciler (namespaced to TASK-417). Any bigint
-// works as long as it's unique across advisory-lock users in this DB.
-const RECONCILE_LOCK_KEY = 417_000_417n;
-
 // Field separator between description and response in the hash input. \x1f
 // (unit separator) is a valid text byte that won't appear in task prose — NOT
 // \x00, which Postgres text cannot hold (so it stays comparable in SQL).
 const SEP = "\x1f";
 
-// Max rows a single reconcile pass will (re)embed. Bounds the transaction so it
-// never holds a connection unreasonably long; the caller loops for backfill.
+// Max rows a single reconcile pass will (re)embed; callers loop for more.
 const DEFAULT_BATCH = 200;
 
 // ── Text + hash derivation (JS side — must byte-match the SQL expression) ──
@@ -76,129 +74,112 @@ interface StaleRow {
 }
 
 export interface ReconcileResult {
-  /** false = another reconcile holds the lock; we did nothing. */
-  locked: boolean;
-  /** rows successfully (re)embedded this pass. */
+  /** rows (re)embedded this pass. */
   processed: number;
-  /** stale rows that remain (caller may loop). */
-  remaining: number;
+  /** stale rows may remain: the pass was full, or the embed service is down. */
+  more: boolean;
 }
 
-let inProcessReconciling = false;
-
 /**
- * Run one bounded reconcile pass: (re)embed up to `limit` stale tasks. Guarded
- * by a Postgres advisory xact-lock (cross-process) and an in-process flag.
- * Returns counts; the admin/backfill caller loops until `remaining === 0`.
+ * Run one bounded reconcile pass: (re)embed up to `limit` stale tasks, looking
+ * only at `ids` when given and at every task otherwise.
  */
 export async function reconcileTaskEmbeddings(
-  { limit = DEFAULT_BATCH }: { limit?: number } = {},
+  { limit = DEFAULT_BATCH, ids }: { limit?: number; ids?: string[] } = {},
 ): Promise<ReconcileResult> {
-  if (inProcessReconciling) return { locked: false, processed: 0, remaining: 0 };
-  inProcessReconciling = true;
+  const only = ids ? Prisma.sql`AND "id" = ANY(${ids}::text[])` : Prisma.empty;
+  const rows = await prisma.$queryRaw<StaleRow[]>`
+    SELECT "id", "title", "description", "response"
+    FROM "AgentTask"
+    WHERE "status" <> 'DELETED' ${only}
+      AND "embeddingTextHash" IS DISTINCT FROM ${SQL_HASH_EXPR}
+    ORDER BY "updatedAt" DESC
+    LIMIT ${limit}`;
+  if (rows.length === 0) return { processed: 0, more: false };
+
+  // Batch the embed calls: one for all content vectors, one for the subset
+  // with a non-empty response. Null means the embed service is down: leave the
+  // rows stale for a later pass.
+  const contentVecs = await embedTexts(rows.map((r) => contentText(r.title, r.description)));
+  if (!contentVecs) return { processed: 0, more: true };
+  const withResponse = rows.filter((r) => r.response?.trim());
+  const respVecs = withResponse.length ? await embedTexts(withResponse.map((r) => r.response!)) : [];
+  if (!respVecs) return { processed: 0, more: true };
+  const respVecById = new Map(withResponse.map((r, i) => [r.id, respVecs[i]]));
+
+  let processed = 0;
+  for (const [i, r] of rows.entries()) {
+    const rvec = respVecById.get(r.id);
+    const response = rvec ? toVectorLiteral(rvec) : null;
+    const hash = sha256Hex(hashInput(r.title, r.description, r.response));
+    processed += await prisma.$executeRaw`
+      UPDATE "AgentTask"
+      SET "embedding" = ${toVectorLiteral(contentVecs[i])}::vector,
+          "responseEmbedding" = ${response}::vector,
+          "embeddingTextHash" = ${hash},
+          "embeddingUpdatedAt" = now()
+      WHERE "id" = ${r.id} AND ${SQL_HASH_EXPR} = ${hash}`;
+  }
+  return { processed, more: rows.length === limit };
+}
+
+/** Run passes over every task until no stale rows remain. `more` = gave up early. */
+export async function backfillTaskEmbeddings(): Promise<ReconcileResult & { passes: number }> {
+  let processed = 0;
+  for (let passes = 1; ; passes++) {
+    const pass = await reconcileTaskEmbeddings();
+    processed += pass.processed;
+    if (!pass.more || pass.processed === 0) return { processed, passes, more: pass.more };
+  }
+}
+
+// ── Nudge ─────────────────────────────────────────────────────────────────
+
+const pendingIds = new Set<string>();
+let fullPassDue = true;
+let draining = false;
+
+async function drainPending(): Promise<void> {
+  draining = true;
   try {
-    return await prisma.$transaction(
-      async (tx) => {
-        const [{ locked }] = await tx.$queryRaw<{ locked: boolean }[]>`
-          SELECT pg_try_advisory_xact_lock(${RECONCILE_LOCK_KEY}) AS locked`;
-        if (!locked) return { locked: false, processed: 0, remaining: 0 };
-
-        const rows = await tx.$queryRaw<StaleRow[]>`
-          SELECT "id", "title", "description", "response"
-          FROM "AgentTask"
-          WHERE "status" <> 'DELETED'
-            AND "embeddingTextHash" IS DISTINCT FROM ${SQL_HASH_EXPR}
-          ORDER BY "updatedAt" DESC
-          LIMIT ${limit}`;
-
-        if (rows.length === 0) return { locked: true, processed: 0, remaining: 0 };
-
-        // Batch the embed calls: one for all content vectors, one for the
-        // subset with a non-empty response.
-        const contentVecs = await embedTexts(rows.map((r) => contentText(r.title, r.description)));
-        if (!contentVecs) {
-          // Embed service down — leave rows stale, retry next pass.
-          return { locked: true, processed: 0, remaining: rows.length };
-        }
-
-        const respIdx: number[] = [];
-        const respTexts: string[] = [];
-        rows.forEach((r, i) => {
-          if (r.response && r.response.trim()) {
-            respIdx.push(i);
-            respTexts.push(r.response);
-          }
-        });
-        const respVecs = respTexts.length ? await embedTexts(respTexts) : [];
-        if (respVecs === null) return { locked: true, processed: 0, remaining: rows.length };
-
-        const respVecByRow = new Map<number, number[]>();
-        respIdx.forEach((rowI, k) => respVecByRow.set(rowI, respVecs[k]));
-
-        let processed = 0;
-        for (let i = 0; i < rows.length; i++) {
-          const r = rows[i];
-          const emb = toVectorLiteral(contentVecs[i]);
-          const rvec = respVecByRow.get(i);
-          const hash = sha256Hex(hashInput(r.title, r.description, r.response));
-          const respAssign = rvec
-            ? Prisma.sql`${toVectorLiteral(rvec)}::vector`
-            : Prisma.sql`NULL`;
-          await tx.$executeRaw`
-            UPDATE "AgentTask"
-            SET "embedding" = ${emb}::vector,
-                "responseEmbedding" = ${respAssign},
-                "embeddingTextHash" = ${hash},
-                "embeddingUpdatedAt" = now()
-            WHERE "id" = ${r.id}`;
-          processed++;
-        }
-
-        // Cheap remaining-count so the backfill loop knows to continue.
-        const [{ remaining }] = await tx.$queryRaw<{ remaining: bigint }[]>`
-          SELECT count(*)::bigint AS remaining
-          FROM "AgentTask"
-          WHERE "status" <> 'DELETED'
-            AND "embeddingTextHash" IS DISTINCT FROM ${SQL_HASH_EXPR}`;
-
-        return { locked: true, processed, remaining: Number(remaining) };
-      },
-      { timeout: 120_000, maxWait: 10_000 },
-    );
+    if (fullPassDue) {
+      fullPassDue = (await backfillTaskEmbeddings()).more;
+      if (fullPassDue) return;
+    }
+    while (pendingIds.size > 0) {
+      // Taken out before reading the rows, so a write landing mid-pass puts its
+      // id back and is checked again. Put back here if the pass didn't finish.
+      const ids = [...pendingIds].slice(0, DEFAULT_BATCH);
+      ids.forEach((id) => pendingIds.delete(id));
+      let done = false;
+      try {
+        const { processed, more } = await reconcileTaskEmbeddings({ ids });
+        done = processed > 0 || !more;
+      } finally {
+        if (!done) ids.forEach((id) => pendingIds.add(id));
+      }
+      if (!done) return;
+    }
   } finally {
-    inProcessReconciling = false;
+    draining = false;
   }
 }
 
 /**
- * Stateless "wake up" wired into TASK-433's afterTaskWrite hook. Fire-and-forget
- * so the task write is never blocked by embedding work; correctness comes from
- * the reconciler's hash check, not from anything this call passes.
+ * afterTaskWrite hook: check this task's vectors soon. Fire-and-forget. If the
+ * embed service is down the ids stay pending and the next write retries them.
  */
-export function nudgeTaskEmbeddings(_event: TaskWriteEvent): void {
-  void reconcileTaskEmbeddings().catch((err) => {
+export function nudgeTaskEmbeddings({ taskId }: TaskWriteEvent): void {
+  pendingIds.add(taskId);
+  if (draining) return;
+  void drainPending().catch((err) => {
     console.error("[taskEmbeddings] nudge reconcile failed", err);
   });
 }
 
-// Wire the nudge into TASK-433's post-commit hook. Registered once at module
-// load; the task routes import this module at server boot, so any task
-// create/patch/regenerate/soft-delete triggers a reconcile pass.
+// Registered once at module load; the task routes import this module at server
+// boot, so every task create/patch/regenerate/soft-delete nudges.
 onAfterTaskWrite(nudgeTaskEmbeddings);
-
-/** Run reconcile passes until no stale rows remain (admin backfill). */
-export async function backfillTaskEmbeddings(): Promise<{ processed: number; passes: number }> {
-  let processed = 0;
-  let passes = 0;
-  for (;;) {
-    const r = await reconcileTaskEmbeddings();
-    passes++;
-    processed += r.processed;
-    if (!r.locked) break; // someone else is reconciling
-    if (r.remaining === 0 || r.processed === 0) break;
-  }
-  return { processed, passes };
-}
 
 // ── Semantic search ─────────────────────────────────────────────────────────
 

@@ -5,6 +5,7 @@
  */
 
 import { backgroundRequest } from "@/lib/backgroundRequest";
+import { fetchAlbaPreview } from "@/lib/voiceCloning/cloningApi";
 import { fetchReference, type VoiceEntry } from "./moshiVoiceLibrary";
 
 /** Editable default line; the UI lets the user change it before playing. */
@@ -19,7 +20,17 @@ export type AuditionSource =
   /** A personal WAV auditioned in memory before registration. */
   | { kind: "pocket-file"; file: File }
   /** TASK-2616: a listed voice (picker id); blank text means the server's fixed preview line. */
-  | { kind: "listed"; voice: string };
+  | { kind: "listed"; voice: string }
+  /** A saved voice with unsaved tuning, or a mix; blank text means the server's
+   *  preview line. `keep` when the body says everything the clip depends on. */
+  | { kind: "preview"; key: string; body: PreviewBody; keep?: boolean }
+  /** Alba, spoken by Pocket whether or not she is in the voice list. */
+  | { kind: "alba" };
+
+export type PreviewBody = {
+  voice: string; text?: string; mix?: { voice: string; weight: number }[]; speed?: number;
+  [tuning: string]: unknown;
+};
 
 const fileKeys = new WeakMap<File, string>();
 let nextFileKey = 0;
@@ -30,9 +41,17 @@ export function auditionKey(source: AuditionSource): string {
     return key;
   }
   if (source.kind === "listed") return `listed:${source.voice}`;
+  if (source.kind === "preview") return source.key;
+  if (source.kind === "alba") return "alba";
   return source.kind === "pocket"
     ? `pocket:${source.entry.referenceUrl ?? source.entry.path}`
     : `${source.provider}:${source.voice}`;
+}
+
+/** What a rendered clip is kept under; null when it must be rendered afresh. */
+export function clipCacheKey(source: AuditionSource, text: string): string | null {
+  if (source.kind === "preview") return source.keep ? JSON.stringify(source.body) : null;
+  return `${auditionKey(source)}\n${text}`;
 }
 
 async function detailOf(response: Response): Promise<string> {
@@ -48,6 +67,8 @@ export async function fetchAudition(
   signal?: AbortSignal,
   fetchFn: typeof fetch = fetch,
 ): Promise<Blob> {
+  if (source.kind === "alba") return fetchAlbaPreview(signal, fetchFn);
+  if (!backendServerUrl) throw new Error("The voice service isn't ready yet. Try again in a moment.");
   // The voice's own row says why it couldn't play, so the app-wide notice stays quiet.
   const post = (path: string, init: RequestInit) =>
     fetchFn(`${backendServerUrl}${path}`, backgroundRequest({ method: "POST", signal, ...init }));
@@ -55,6 +76,8 @@ export async function fetchAudition(
   let response: Response;
   if (source.kind === "listed") {
     response = await post("/v1/tts/voice-sample", json({ voice: source.voice, ...(text.trim() ? { text } : {}) }));
+  } else if (source.kind === "preview") {
+    response = await post("/v1/tts/preview", json(source.body));
   } else if (source.kind === "pocket" || source.kind === "pocket-file") {
     const form = new FormData();
     form.set("text", text);

@@ -1,8 +1,9 @@
 import { accountPreferenceDefault } from "@/lib/productDefaults";
+import { ACCOUNT_PREF_KEYS } from "@/lib/prefKeys";
 
 // Keep the persisted preference key stable when moving the label from the
 // author badge to the turn footer.
-export const SHOW_CHAT_MODEL_KEY = "chat-show-author-model";
+export const SHOW_CHAT_MODEL_KEY = ACCOUNT_PREF_KEYS.chatShowModel;
 /** TASK-2896: turn footers name the model unless the user turns it off. */
 export const DEFAULT_SHOW_CHAT_MODEL = accountPreferenceDefault(SHOW_CHAT_MODEL_KEY, true);
 

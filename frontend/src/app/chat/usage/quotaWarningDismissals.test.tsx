@@ -128,7 +128,7 @@ test("mounted Home and settings share dismissal; compact estimate, details, remo
 test("settings balance deep-link opens the balance form and keeps editing safeguards", async (t) => {
   reset(); store.getState().acknowledge(report, "sample-user");
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
-  client.setQueryData(["inactive-usage-providers"], { inactive_usage_providers: [] });
+  client.setQueryData(["runtime-settings", "global"], { settings: [{ key: "inactive_usage_providers", value: [] }] });
   t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
     assert.equal(init?.method ?? "GET", "GET");
     return String(input).startsWith("/api/chat/proxy/v1/usage")
@@ -154,7 +154,7 @@ test("settings balance deep-link opens the balance form and keeps editing safegu
 test("mounted Home fetch and settings route retain GET-only behavior across acknowledgment and refresh errors", async (t) => {
   reset();
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
-  client.setQueryData(["inactive-usage-providers"], { inactive_usage_providers: [] });
+  client.setQueryData(["runtime-settings", "global"], { settings: [{ key: "inactive_usage_providers", value: [] }] });
   let fail = false; const calls: string[] = [];
   t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
     assert.equal(init?.method ?? "GET", "GET", "acknowledgment must never write API/accounting state");

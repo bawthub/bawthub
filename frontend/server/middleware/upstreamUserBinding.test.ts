@@ -209,7 +209,7 @@ for (const [label, path, base] of [
   ["single", "/v1/inter-bot-deliveries", { target_bot_id: "vex", message: "m" }],
   ["batch", "/v1/inter-bot-deliveries/batch", { targets: { bots: ["vex", "al"] }, message: "m" }],
 ] as const) {
-  test(`${label} delivery: a user author must be the request user; blank is filled; bot authors pass (TASK-1437)`, async () => {
+  test(`${label} delivery: a user author must be the request user; blank is filled; no other author passes (TASK-1437, TASK-4018)`, async () => {
     const { send } = harness("alice");
     const post = (extra: Record<string, unknown>) => send("POST", path, JSON.stringify({ ...base, ...extra }));
     for (const extra of [
@@ -232,11 +232,14 @@ for (const [label, path, base] of [
       assert.equal(JSON.parse(filled.json.body!).author_entity_id, "alice");
       assert.equal(filled.json.headers["content-type"], "application/json");
     }
-    for (const extra of [{ author_entity_type: "bot", author_entity_id: "vex" }, {}]) {
-      const body = JSON.stringify({ ...base, ...extra });
-      const untouched = await send("POST", path, body);
-      assert.equal(untouched.status, 200);
-      assert.equal(untouched.json.body, body);
+    for (const extra of [
+      {}, { sender_bot_id: "vex" }, { author_entity_type: 7 },
+      { author_entity_type: "bot", author_entity_id: "vex" },
+      { author_entity_type: "bot", author_entity_id: "vex", owner_user_id: "operator" },
+    ]) {
+      const refused = await post(extra);
+      assert.equal(refused.status, 403, JSON.stringify(extra));
+      assert.equal(refused.json.code, "user_author_required");
     }
   });
 }

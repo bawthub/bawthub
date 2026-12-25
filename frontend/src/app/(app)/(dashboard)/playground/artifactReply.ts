@@ -20,9 +20,10 @@ export function artifactReference(artifact: Ref): string {
   return `Re: ${nameOf(artifact)}\n`;
 }
 
-/** TASK-3801: what the thumbs up sends. */
-export function approvalMessage(artifact: Ref): string {
-  return `Approved: ${nameOf(artifact)}. Build this version.`;
+/** TASK-3801: what the thumbs up sends, with the user's comment under it (TASK-4112). */
+export function approvalMessage(artifact: Ref, comment = ""): string {
+  const approved = `Approved: ${nameOf(artifact)}. Build this version.`;
+  return comment.trim() ? `${approved}\n\n${comment.trim()}` : approved;
 }
 
 /**

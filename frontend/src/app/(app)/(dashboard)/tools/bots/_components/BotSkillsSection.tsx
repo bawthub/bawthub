@@ -27,6 +27,7 @@ import { BudgetMeter, CaveatChips, ModeControl, OverCapNotice } from "@/app/tool
 import { useBotSkills, useSkillCatalog, useSkillWrites } from "@/app/tools/skills/useSkills";
 import Link from "@/lib/AppLink";
 import { useBots } from "@/lib/useBots";
+import { ContextFold } from "../../settings/context/_components/ContextSection";
 import { errorText } from "../../skills/_components/PaneMessage";
 
 type Failure = { overCap: OverCapDetail | null; message: string };
@@ -41,43 +42,39 @@ const NEW_ROW_MODE: SkillMode = "disable";
  * immediately (not part of the page's Save) and reach the bot at its next /new.
  * Every mode and origin shown comes from llm-bawt's effective view.
  */
-export function BotSkillsSection({ slug, actor }: { slug: string; actor: string | null }) {
+export function BotSkillsSection({ slug, actor, number }: { slug: string; actor: string | null; number: number }) {
   const view = useBotSkills(slug);
   const catalog = useSkillCatalog();
   const writes = useSkillWrites(actor);
-  const sectionRef = useRef<HTMLElement>(null);
+  const sectionRef = useRef<HTMLDetailsElement>(null);
   const loaded = !!view.data;
 
   useEffect(() => {
-    if (loaded && window.location.hash === `#${BOT_SKILLS_ANCHOR}`) {
-      sectionRef.current?.scrollIntoView({ block: "start" });
+    if (loaded && sectionRef.current && window.location.hash === `#${BOT_SKILLS_ANCHOR}`) {
+      sectionRef.current.open = true;
+      sectionRef.current.scrollIntoView({ block: "start" });
     }
   }, [loaded, slug]);
 
   return (
-    <section
-      ref={sectionRef}
-      id={BOT_SKILLS_ANCHOR}
-      aria-labelledby="bot-skills-title"
-      className="scroll-mt-4 space-y-2.5 rounded-lg border border-white/10 bg-black/20 p-2"
-    >
-      <div className="flex items-center justify-between gap-2">
-        <p id="bot-skills-title" className="text-caption uppercase tracking-[0.14em] text-white/35">Skills</p>
-        <Link href="/bots/skills" className="text-caption text-white/45 underline-offset-2 hover:text-white/80 hover:underline">
+    <ContextFold ref={sectionRef} id={BOT_SKILLS_ANCHOR} number={number} title="Skills"
+      end={view.error || catalog.error ? <span className="text-red-300">Unavailable</span> : null}>
+      <div className="space-y-2.5 px-[var(--pad)] py-3">
+        {/* The catalog names the rows and feeds the Add skill picker. */}
+        {view.isLoading || catalog.isLoading ? (
+          <p className="text-caption text-white/40">Loading skills…</p>
+        ) : view.error || catalog.error ? (
+          <p role="alert" className="text-caption text-red-300">
+            {view.error ? "Skills unavailable" : "Skill catalog unavailable"}: {errorText(view.error ?? catalog.error)}
+          </p>
+        ) : view.data && catalog.data ? (
+          <SkillsBody view={view.data} catalog={catalog.data} writes={writes} />
+        ) : null}
+        <Link href="/bots/skills" className="inline-flex min-h-11 items-center text-label text-cyan-200 underline-offset-2 hover:text-white hover:underline">
           Open catalog
         </Link>
       </div>
-      {/* The catalog names the rows and feeds the Add skill picker. */}
-      {view.isLoading || catalog.isLoading ? (
-        <p className="text-caption text-white/40">Loading skills…</p>
-      ) : view.error || catalog.error ? (
-        <p role="alert" className="text-caption text-red-300">
-          {view.error ? "Skills unavailable" : "Skill catalog unavailable"}: {errorText(view.error ?? catalog.error)}
-        </p>
-      ) : view.data && catalog.data ? (
-        <SkillsBody view={view.data} catalog={catalog.data} writes={writes} />
-      ) : null}
-    </section>
+    </ContextFold>
   );
 }
 

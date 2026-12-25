@@ -177,6 +177,7 @@ const SPECS = {
     ["sender_bot_id", "From"], ["target_bot_id", "To"], ["count", "Message count"], ["force", "Force", yesNo],
   ] },
   agent_context_compact: { action: "Compact agent context", fields: [["bot_id", "Bot"]] },
+  computer_use: { action: "Use the computer", fields: [["action", "Action", words], ["text", "Text"], ["x", "Across"], ["y", "Down"], ["computer", "Computer"]] },
   playground_read: { action: "Read the Playground", fields: [["query", "Search"], ["id", "Item"]] },
   playground_send: { action: "Send to Playground", fields: [["title", "Title"], ["kind", "Kind", words]] },
   monitors_mute: { action: "Mute a monitor", fields: [["monitor", "Monitor"], ["minutes", "Minutes"]] },

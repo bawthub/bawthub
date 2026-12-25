@@ -4,19 +4,15 @@
 // are and how to start one, instead of five empty columns.
 
 import { useState } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { ListTodo, Plus } from "lucide-react";
-import { agentsApi } from "@/app/tasks/api";
+import { PROJECT_LIST_QUERY } from "@/app/tasks/api";
 import TaskCreateDialog from "../_components/TaskCreateDialog";
-import { TASKS_GRID_QUERY_KEY } from "../_components/useTasksGrid";
 
 export function BoardEmptyState() {
   const [creating, setCreating] = useState(false);
-  const queryClient = useQueryClient();
   const { data: projects } = useQuery({
-    queryKey: ["agent-projects-detail"],
-    queryFn: () => agentsApi.listProjects({ detail: true }),
-    staleTime: 30_000,
+    ...PROJECT_LIST_QUERY,
     enabled: creating,
   });
   return (
@@ -44,7 +40,6 @@ export function BoardEmptyState() {
         <TaskCreateDialog
           projects={projects ?? []}
           onClose={() => setCreating(false)}
-          onCreated={() => void queryClient.invalidateQueries({ queryKey: TASKS_GRID_QUERY_KEY })}
         />
       )}
     </div>

@@ -12,6 +12,7 @@ import os from "node:os";
 import path from "node:path";
 import type { WorkRepo, WorkRow, WorkTask } from "../../../src/lib/repoWork";
 import type { RepoWorkFrame, WorkspaceTask, WorkTreeFrame } from "../../../src/app/(app)/(dashboard)/repos/workspace/types";
+import { runGit } from "../git";
 import { mapLimit } from "../mapLimit";
 import { prisma } from "../prisma";
 import { listBots } from "../botInfo";
@@ -19,7 +20,7 @@ import { branchClaim, type DiscoveredWorktree } from "../repoWorktrees";
 import { gitExpandDir, gitWatchDirs, watchDirectory, WorkspaceWatcher } from "../workspaceWatcher";
 import { beginScan } from "../workspaceScanProgress";
 import {
-  countScratchFiles, discoverRepoCheckouts, loadRepoDiff, loadRepoStatus, repoAbsPath, runGit, runTreeGit,
+  countScratchFiles, discoverRepoCheckouts, loadRepoDiff, loadRepoStatus, repoAbsPath, runTreeGit,
   toHostPath, worktreeAheadBehind, type FileEntry, type RepoStatusData,
 } from "../../routes/repos";
 import { loadTasks, taskLinks, turnsOf, UserAttribution, type MatchTarget } from "./attribution";
@@ -31,6 +32,8 @@ const RECONCILE_MS = 5 * 60_000;
 const MAX_HASHED_BYTES = 1024 * 1024;
 const SAVE_DELAY_MS = 5_000;
 const SNAPSHOT_VERSION = 3;
+/** Someone who hasn't opened the page for this long is no longer kept ready; their next visit builds it again. */
+const IDLE_USER_MS = 3 * 24 * 60 * 60_000;
 
 type TrackedRepo = { id: string; name: string; path: string; createdAt: Date };
 type FileState = { size: number | null; mtime: number | null; hash: string | null };
@@ -69,6 +72,8 @@ type UserState = {
   retry: ReturnType<typeof setTimeout> | null;
   matching: Promise<void> | null;
   matchAgain: boolean;
+  /** When this user last had the page open. */
+  seenAt: number;
 };
 
 /** Everything one user's page shows, with each piece's JSON so a stream sends only what moved. */
@@ -126,7 +131,7 @@ export class RepoWorkService {
   private reads = 0;
   private restored: Promise<void> | null = null;
 
-  constructor(private readonly options: { snapshotFile?: string | null; reconcileMs?: number; debounceMs?: number } = {}) {
+  constructor(private readonly options: { snapshotFile?: string | null; reconcileMs?: number; debounceMs?: number; idleUserMs?: number } = {}) {
     this.watcher = new WorkspaceWatcher({
       listTrees: () => this.list(),
       fingerprint: async (changed) => {
@@ -168,13 +173,17 @@ export class RepoWorkService {
     await this.restored;
     const user = this.user(userId);
     user.listeners.add(listener);
+    user.seenAt = Date.now();
     if (this.ready && !user.payload) {
       await this.publish(user);
       this.match(user, false);
     } else {
       listener(user.payload ?? await this.compose(user));
     }
-    return () => { user.listeners.delete(listener); };
+    return () => {
+      user.listeners.delete(listener);
+      user.seenAt = Date.now();
+    };
   }
 
   async current(userId: string): Promise<Payload> {
@@ -192,7 +201,7 @@ export class RepoWorkService {
   private user(id: string): UserState {
     let user = this.users.get(id);
     if (!user) {
-      user = { id, attribution: new UserAttribution(id), payload: null, listeners: new Set(), retry: null, matching: null, matchAgain: false };
+      user = { id, attribution: new UserAttribution(id), payload: null, listeners: new Set(), retry: null, matching: null, matchAgain: false, seenAt: Date.now() };
       this.users.set(id, user);
     }
     return user;
@@ -262,8 +271,18 @@ export class RepoWorkService {
       this.ready = true;
       this.updating = false;
     }
+    this.forgetIdleUsers();
     await this.publishAll();
     for (const user of this.users.values()) this.match(user, !changed);
+  }
+
+  private forgetIdleUsers(): void {
+    const before = Date.now() - (this.options.idleUserMs ?? IDLE_USER_MS);
+    for (const user of this.users.values()) {
+      if (user.listeners.size || user.matching || user.seenAt >= before) continue;
+      if (user.retry) clearTimeout(user.retry);
+      this.users.delete(user.id);
+    }
   }
 
   private async readTree(tree: Tree, full: boolean): Promise<void> {
@@ -521,6 +540,7 @@ export class RepoWorkService {
       const payload = user.payload!;
       return {
         id: user.id,
+        seenAt: user.seenAt,
         entries: user.attribution.save(),
         payload: {
           ...payload,
@@ -553,10 +573,13 @@ export class RepoWorkService {
       if (saved.version !== SNAPSHOT_VERSION) return;
       for (const entry of saved.users as unknown as Array<{
         id: string;
+        /** Missing in a copy saved before this was recorded. */
+        seenAt?: number;
         entries: Parameters<UserAttribution["restore"]>[0];
         payload: Omit<RepoWorkFrame, "rowIds" | "treeIds"> & { tasks: Record<string, WorkspaceTask> };
       }>) {
         const user = this.user(entry.id);
+        user.seenAt = entry.seenAt ?? user.seenAt;
         user.attribution.restore(entry.entries);
         const { rows, trees, tasks, ...head } = entry.payload;
         user.payload ??= {

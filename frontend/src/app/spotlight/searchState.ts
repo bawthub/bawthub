@@ -1,8 +1,9 @@
 import type { SearchResult } from "./SearchProvider";
+import { ACCOUNT_PREF_KEYS } from "@/lib/prefKeys";
 
 export const SOURCE_IDS = ["locations", "sessions", "tasks", "projects", "messages"];
-export const SOURCES_PREF = "spotlight-sources-v3";
-export const PREVIOUS_SOURCES_PREF = "spotlight-sources-v2";
+export const SOURCES_PREF = ACCOUNT_PREF_KEYS.spotlightSources;
+export const PREVIOUS_SOURCES_PREF = ACCOUNT_PREF_KEYS.spotlightSourcesPrevious;
 
 /** Add Sessions once, retaining v2 choices and respecting explicit v3 opt-outs. */
 export function resolveSources(saved: unknown, legacy: unknown, previous?: unknown): string[] {

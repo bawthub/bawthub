@@ -96,15 +96,6 @@ export interface TimelineStoredSummary {
   truncated: boolean;
 }
 
-/** The viewer's IANA zone — day buckets are computed server-side in it. */
-export function viewerTimeZone(): string {
-  try {
-    return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
-  } catch {
-    return "UTC";
-  }
-}
-
 function scopeParams(userId: string, botId: string, sessionId: string | null, tz: string): URLSearchParams {
   const params = new URLSearchParams({ userId, bot_id: botId, tz });
   if (sessionId) params.set("session_id", sessionId);

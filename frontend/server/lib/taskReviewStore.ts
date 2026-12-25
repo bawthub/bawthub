@@ -74,80 +74,6 @@ export function provenanceColumns(value: ReviewProvenance | undefined) {
 
 export class ReviewConflictError extends Error {}
 
-/** TASK-1615 slice 2 columns every review read and write now selects. */
-const ROUND_COLUMNS = [["AgentTaskReview", "round"], ["AgentTaskReview", "rechecksReviewId"],
-  ["AgentTaskReview", "signedVia"], ["AgentTaskReviewFinding", "resolution"], ["AgentTaskReviewFinding", "deferral"]] as const;
-
-export interface TaskReviewSchemaStatus {
-  ready: boolean;
-  /** What is absent, e.g. `AgentTaskReview.reviewerModel` or `client:AgentTaskReview.round`. */
-  missing: string[];
-  /** Set when the check itself could not run. */
-  error?: string;
-}
-
-const REVIEW_TABLES = ["AgentTaskReview", "AgentTaskReviewFinding"] as const;
-
-/**
- * A code merge can precede db-push and Prisma generation on the live dev host.
- * Every review read and write includes findings and the slice-2 round and
- * resolution columns, so the generated client must know those columns, and the
- * database must have every column the generated client selects (TASK-1499: a
- * table that exists without one of them fails each read with P2022).
- */
-const SCHEMA_STATUS_TTL_MS = 5_000;
-let schemaStatus: { value: TaskReviewSchemaStatus; expiresAt: number } | undefined;
-let schemaCheck: Promise<TaskReviewSchemaStatus> | undefined;
-
-export async function getTaskReviewSchemaStatus(): Promise<TaskReviewSchemaStatus> {
-  if (schemaStatus && schemaStatus.expiresAt > Date.now()) return schemaStatus.value;
-  if (!schemaCheck) {
-    schemaCheck = checkTaskReviewSchema().then((value) => {
-      // A pending migration or transient outage must recover on the next call.
-      schemaStatus = value.ready ? { value, expiresAt: Date.now() + SCHEMA_STATUS_TTL_MS } : undefined;
-      return value;
-    }).finally(() => { schemaCheck = undefined; });
-  }
-  return schemaCheck;
-}
-
-async function checkTaskReviewSchema(): Promise<TaskReviewSchemaStatus> {
-  const missing: string[] = [];
-  if (!prisma.agentTaskReview) missing.push("client:AgentTaskReview");
-  if (!prisma.agentTaskReviewFinding) missing.push("client:AgentTaskReviewFinding");
-  const enums = Prisma as unknown as Record<string, Record<string, string> | undefined>;
-  const generated: Record<string, Record<string, string> | undefined> = {
-    AgentTaskReview: enums.AgentTaskReviewScalarFieldEnum,
-    AgentTaskReviewFinding: enums.AgentTaskReviewFindingScalarFieldEnum,
-  };
-  for (const [table, column] of ROUND_COLUMNS) {
-    if (generated[table]?.[column] !== column) missing.push(`client:${table}.${column}`);
-  }
-  if (missing.length) return { ready: false, missing };
-  try {
-    // Models have no @map, so the client's scalar field names are the column names.
-    const rows = await prisma.$queryRaw<Array<{ table: string; column: string }>>`
-      SELECT table_name::text AS "table", column_name::text AS "column"
-        FROM information_schema.columns
-       WHERE table_schema = current_schema()
-         AND table_name IN ('AgentTaskReview', 'AgentTaskReviewFinding')
-    `;
-    const present = new Set(rows.map((row) => `${row.table}.${row.column}`));
-    for (const table of REVIEW_TABLES) {
-      const columns = Object.values(generated[table] ?? {});
-      if (!rows.some((row) => row.table === table)) { missing.push(table); continue; }
-      for (const column of columns) if (!present.has(`${table}.${column}`)) missing.push(`${table}.${column}`);
-    }
-    return { ready: missing.length === 0, missing };
-  } catch {
-    return { ready: false, missing, error: "Review schema check failed" };
-  }
-}
-
-export async function isTaskReviewSchemaReady(): Promise<boolean> {
-  return (await getTaskReviewSchemaStatus()).ready;
-}
-
 interface ReviewCursor {
   v: 1;
   taskId: string;
@@ -294,7 +220,7 @@ export async function appendTaskReview(
           round: firstRound(input.verdict),
           ...(options.signedVia && { signedVia: options.signedVia }),
           // Only a provenance-carrying write names the new columns, so plain
-          // reviews keep working while a deploy waits on db-push/generate.
+          // reviews keep working while a deploy waits on migrate/generate.
           ...(input.provenance && provenanceColumns(input.provenance)),
           // Only a findings-carrying write names the relation (TASK-1615).
           ...(input.findings?.length && { findings: { create: input.findings.map((finding, index) => ({

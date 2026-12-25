@@ -2,6 +2,7 @@ import type { ToolChipFamily } from "@/lib/toolChipColors";
 import { getToolMeta } from "./toolRegistry";
 import { normalizeToolName } from "./toolPresentation";
 import { accountPreferenceDefault } from "@/lib/productDefaults";
+import { ACCOUNT_PREF_KEYS } from "@/lib/prefKeys";
 
 /**
  * Global tool-card density preference.
@@ -23,7 +24,7 @@ import { accountPreferenceDefault } from "@/lib/productDefaults";
 export type ToolCardDensity = "minimal" | "preview" | "expanded";
 
 /** Preferences key (persisted via usePreference). */
-export const TOOL_CARD_DENSITY_KEY = "chat-tool-card-density";
+export const TOOL_CARD_DENSITY_KEY = ACCOUNT_PREF_KEYS.toolCardDensity;
 
 /** Medium is the sensible default — informative without flooding the page. */
 export const DEFAULT_TOOL_CARD_DENSITY: ToolCardDensity = "preview";
@@ -42,7 +43,7 @@ export type ToolCardAutoDensity = {
   /** TASK-3415: one tool's own state, keyed by its short name; beats its family. */
   tools?: Record<string, ToolCardDensity>;
 };
-export const TOOL_CARD_AUTO_DENSITY_KEY = "chat-tool-card-auto-density";
+export const TOOL_CARD_AUTO_DENSITY_KEY = ACCOUNT_PREF_KEYS.toolCardAutoDensity;
 export const EMPTY_TOOL_CARD_AUTO_DENSITY: ToolCardAutoDensity = {};
 
 /**

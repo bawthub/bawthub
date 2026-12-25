@@ -66,6 +66,10 @@ class Context {
   currentTime = 0;
   async resume() { if (Context.failResume) throw new Error("Audio blocked"); this.state = "running"; }
   async close() { this.state = "closed"; }
+  onState = new Set<() => void>();
+  addEventListener(_: string, f: () => void) { this.onState.add(f); }
+  removeEventListener(_: string, f: () => void) { this.onState.delete(f); }
+  become(state: string) { this.state = state; this.onState.forEach((f) => f()); }
 }
 class Worklet {
   static instances: Worklet[] = [];
@@ -169,6 +173,25 @@ test("the encoder records from the call's own AudioContext, not a second one", a
   api.shutdownAudio();
   await settle();
   assert.equal(recorder.track.stopped, true);
+});
+
+test("a call resumes its audio when opening the app's mic interrupts it", async (t) => {
+  const before = ["window", "document"].map((k) => [k, Object.getOwnPropertyDescriptor(globalThis, k)] as const);
+  t.after(() => { for (const [k, d] of before) if (d) Object.defineProperty(globalThis, k, d); else Reflect.deleteProperty(globalThis, k); });
+  Object.defineProperty(globalThis, "document", { configurable: true, value: { visibilityState: "visible" } });
+  Object.defineProperty(globalThis, "window", { configurable: true, value: { Capacitor: {
+    nativePromise: async (_: string, method: string) => {
+      if (method === "callMicStart") Context.instances.at(-1)!.become("interrupted");
+      return { ok: true };
+    },
+    addListener: () => ({ remove() {} }),
+  } } });
+  const api = setup();
+  const processor = await api.setupAudio(true);
+  assert.equal(processor.audioContext.state, "running");
+  api.shutdownAudio();
+  await settle();
+  assert.equal(Context.instances.at(-1)!.onState.size, 0);
 });
 
 test("repeated calls close the recorder's own context, not merely stop capture", async () => {

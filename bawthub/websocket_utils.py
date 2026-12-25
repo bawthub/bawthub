@@ -1,8 +1,3 @@
-from typing import Literal
-
-WebsocketState = Literal["not_created", "connecting", "connected", "closing", "closed"]
-
-
 def http_to_ws(url_string: str):
     """
     Converts an HTTP(S) URL string to a WebSocket (WS/WSS) URL string.

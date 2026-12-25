@@ -1,4 +1,5 @@
 "use client";
+import { keepUnsentCallWords } from "./callUnsentWords";
 import { startCallComposer } from "./callComposer";
 import { useEffect, useMemo, useRef } from "react";
 import { engineVoiceArg, getVoiceDisplayName, realtimeVoiceArgs } from "./BawtHubConfigurator";
@@ -112,6 +113,7 @@ export default function VoiceCallHost() {
   useEffect(() => () => setCallControls(null), [setCallControls]);
   // TASK-2990: the caller's words go into the call bot's composer.
   useEffect(() => startCallComposer(), []);
+  useEffect(() => keepUnsentCallWords(), []);
 
   // A composer-requested call starts once user, bot and transport are ready.
   // The request keeps this host mounted until the shell's isInCall commits

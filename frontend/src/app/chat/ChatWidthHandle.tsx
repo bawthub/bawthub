@@ -35,8 +35,9 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { readDevicePreference, writeDevicePreference } from "@/app/devicePreference";
+import { DEVICE_PREF_KEYS } from "@/lib/prefKeys";
 
-const STORAGE_KEY = "bawthub-chat-content-width";
 const DEFAULT_PX = 1152; // 72rem = max-w-6xl
 const MIN_PX = 640; // code blocks become unreadable below this
 const ABS_MAX_PX = 5120; // absolute sanity ceiling (5K-ultrawide territory)
@@ -66,14 +67,14 @@ function currentWidthVar(): number {
 
 function applyStoredWidth(): void {
   if (typeof window === "undefined") return;
-  const stored = localStorage.getItem(STORAGE_KEY);
+  const stored = readDevicePreference(DEVICE_PREF_KEYS.chatWidth);
   const px = stored ? clampWidth(parseInt(stored, 10) || DEFAULT_PX) : DEFAULT_PX;
   document.documentElement.style.setProperty("--chat-content-max-width", `${px}px`);
 }
 
 function persistWidth(): void {
   const px = currentWidthVar();
-  localStorage.setItem(STORAGE_KEY, String(clampWidth(px)));
+  writeDevicePreference(DEVICE_PREF_KEYS.chatWidth, String(clampWidth(px)));
 }
 
 function resetWidth(): void {
@@ -81,7 +82,7 @@ function resetWidth(): void {
     "--chat-content-max-width",
     `${DEFAULT_PX}px`,
   );
-  localStorage.setItem(STORAGE_KEY, String(DEFAULT_PX));
+  writeDevicePreference(DEVICE_PREF_KEYS.chatWidth, String(DEFAULT_PX));
 }
 
 export default function ChatWidthHandle() {

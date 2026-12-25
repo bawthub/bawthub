@@ -5,6 +5,7 @@ import {
   createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState,
   type ReactNode,
 } from "react";
+import { guardNavigation } from "@/lib/navigationGuard";
 import { Button } from "./Button";
 
 /**
@@ -19,6 +20,8 @@ export type SaveSection = {
   /** Resolve `false` (or throw) when the save failed; the edits stay. */
   save: () => Promise<boolean | void>;
   discard: () => void;
+  /** True when these search params open another record on the same page. */
+  leavesOn?: (params: URLSearchParams) => boolean;
 };
 
 type Registry = {
@@ -98,24 +101,22 @@ function PageSaveBar({ children }: { children: ReactNode }) {
     return true;
   }, [dirty, discard]);
 
-  // Leaving the page asks first: a full unload, or an in-app link click.
+  // Leaving asks first: a full unload, or any in-app navigation to another
+  // page or, where a section says so, to another record on this one.
   useEffect(() => {
     if (!dirty) return;
     const unload = (event: BeforeUnloadEvent) => event.preventDefault();
-    const click = (event: MouseEvent) => {
-      if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-      const link = (event.target as Element | null)?.closest?.("a[href]") as HTMLAnchorElement | null;
-      if (!link || link.target === "_blank" || link.origin !== window.location.origin) return;
-      if (link.pathname === window.location.pathname) return;
-      if (!window.confirm(LEAVE_PROMPT)) { event.preventDefault(); event.stopPropagation(); }
-    };
+    const release = guardNavigation((next, current) => {
+      const leaves = next.pathname !== current.pathname
+        || [...sections.current.values()].some((section) => section.current.leavesOn?.(next.searchParams));
+      return !leaves || confirmLeave();
+    });
     window.addEventListener("beforeunload", unload);
-    document.addEventListener("click", click, true);
     return () => {
       window.removeEventListener("beforeunload", unload);
-      document.removeEventListener("click", click, true);
+      release();
     };
-  }, [dirty]);
+  }, [dirty, confirmLeave]);
 
   const registry = useMemo(() => ({ register, setDirty, dirty, confirmLeave }), [register, setDirty, dirty, confirmLeave]);
   return (

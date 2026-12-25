@@ -40,7 +40,9 @@
     "20261220_avatar_pose_animations",
     "20261220_zz_avatar_clip_vote_image",
     "20261221_feedback",
-    "20261222_avatar_clip_override"
+    "20261222_avatar_clip_override",
+    "20261224_apple_push_device",
+    "20261225_call_log"
   ],
   "tables": {
     "AgentActivity": {
@@ -5999,6 +6001,93 @@
       "foreignKeys": [],
       "otherConstraints": []
     },
+    "CallLogEntry": {
+      "columns": [
+        {
+          "name": "id",
+          "type": "bigint",
+          "notNull": true,
+          "default": "nextval('\"CallLogEntry_id_seq\"'::regclass)",
+          "identity": "",
+          "generated": "",
+          "enumType": null,
+          "isArray": false
+        },
+        {
+          "name": "receivedAt",
+          "type": "timestamp(3) without time zone",
+          "notNull": true,
+          "default": "CURRENT_TIMESTAMP",
+          "identity": "",
+          "generated": "",
+          "enumType": null,
+          "isArray": false
+        },
+        {
+          "name": "at",
+          "type": "timestamp(3) without time zone",
+          "notNull": true,
+          "default": null,
+          "identity": "",
+          "generated": "",
+          "enumType": null,
+          "isArray": false
+        },
+        {
+          "name": "userId",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "identity": "",
+          "generated": "",
+          "enumType": null,
+          "isArray": false
+        },
+        {
+          "name": "tag",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "identity": "",
+          "generated": "",
+          "enumType": null,
+          "isArray": false
+        },
+        {
+          "name": "text",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "identity": "",
+          "generated": "",
+          "enumType": null,
+          "isArray": false
+        },
+        {
+          "name": "ua",
+          "type": "text",
+          "notNull": false,
+          "default": null,
+          "identity": "",
+          "generated": "",
+          "enumType": null,
+          "isArray": false
+        }
+      ],
+      "uniqueKeys": [
+        {
+          "name": "CallLogEntry_pkey",
+          "primary": true,
+          "columns": [
+            "id"
+          ],
+          "predicate": null,
+          "plain": true
+        }
+      ],
+      "foreignKeys": [],
+      "otherConstraints": []
+    },
     "Feedback": {
       "columns": [
         {
@@ -8899,6 +8988,26 @@
           "generated": "",
           "enumType": null,
           "isArray": false
+        },
+        {
+          "name": "apnsTopic",
+          "type": "text",
+          "notNull": false,
+          "default": null,
+          "identity": "",
+          "generated": "",
+          "enumType": null,
+          "isArray": false
+        },
+        {
+          "name": "appServer",
+          "type": "text",
+          "notNull": false,
+          "default": null,
+          "identity": "",
+          "generated": "",
+          "enumType": null,
+          "isArray": false
         }
       ],
       "uniqueKeys": [
@@ -9124,6 +9233,17 @@
       "cache": "1",
       "cycle": false,
       "ownedByTable": "AvatarMotionDecision",
+      "ownedByColumn": "id"
+    },
+    "CallLogEntry_id_seq": {
+      "type": "bigint",
+      "start": "1",
+      "increment": "1",
+      "min": "1",
+      "max": "9223372036854775807",
+      "cache": "1",
+      "cycle": false,
+      "ownedByTable": "CallLogEntry",
       "ownedByColumn": "id"
     }
   }

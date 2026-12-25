@@ -7,6 +7,13 @@
 # that an approval card admitted. The app stays admission-only, with no socket.
 # The reconciler runs the tenant's digest-pinned app image; each approved job
 # runs in a short-lived worker from the digest-pinned ops-worker image.
+# Container logs are capped at 3 files of 10 MB each (TASK-3985). Every file
+# that defines a service carries this block; tests/test_tenant_dns_isolation.py
+# checks each service has it.
+x-logging: &logging
+  driver: json-file
+  options: {max-size: "10m", max-file: "3"}
+
 services:
   app:
     environment:
@@ -19,6 +26,7 @@ services:
 
   ops-reconciler:
     image: ${APP_IMAGE_REF:?set published ghcr.io/bawthub/app@sha256 digest}
+    logging: *logging
     container_name: ${TENANT_NAME:-bawthub}-ops-reconciler
     dns_search: ["."]
     entrypoint: ["python", "-m", "llm_bawt.ops.reconciler"]
@@ -31,7 +39,9 @@ services:
       interval: 15s
       timeout: 3s
       retries: 3
-      start_period: 30s
+      # Not ready until the database is set up, which a slow disk makes slow on a
+      # first start. Matches the app image's own start period.
+      start_period: 300s
     stop_grace_period: 5s
     # No env_file: the manifest holds provider keys the reconciler must not
     # see. It gets only the database, Redis and the secret key it decrypts
@@ -40,7 +50,6 @@ services:
       # The per-job worker: its own stdlib-only image (worker entrypoint and
       # capability labels), published beside the app image.
       - LLM_BAWT_OPS_WORKER_IMAGE=${OPS_WORKER_IMAGE_REF:?set OPS_WORKER_IMAGE_REF (ghcr.io/bawthub/ops-worker@sha256 digest) or TENANT_OPS=0}
-      - LLM_BAWT_OPS_RECONCILER_IMAGE=${APP_IMAGE_REF}
       - LLM_BAWT_OPS_RECEIPT_VOLUME=${TENANT_NAME:-bawthub}-ops-receipts
       - LLM_BAWT_OPS_RECEIPT_ROOT=/var/lib/llm-bawt-ops
       - LLM_BAWT_SECRET_KEY_FILE=/run/secrets/LLM_BAWT_SECRET_KEY

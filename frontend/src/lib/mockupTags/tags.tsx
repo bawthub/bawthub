@@ -20,7 +20,7 @@ import { UserMessage } from "@/app/chat/UserMessage";
 import { Switch } from "@/app/chat/callSettings";
 import { canonicalMessageAuthor, messageAuthorFromBotProfile, messageAuthorPalette } from "@/app/chat/messageAuthor";
 import { ChatStreamProvider } from "@/app/chat/stream/ChatStreamContext";
-import { settingsKey } from "@/app/chat/settings/useContinuitySetting";
+import { runtimeSettingsKey } from "@/app/tools/runtimeSettings";
 import { SampleUsageContext } from "@/app/chat/usage/liveTurnUsage";
 import { SampleDraftContext } from "@/app/chat/useChatUiStore";
 import { useBotColors } from "@/app/chat/useBotColors";
@@ -195,8 +195,8 @@ export function createRenderTag(app: QueryClient, preferences: ReturnType<typeof
       if (data !== undefined) client.setQueryData(key, data);
     }
     // The composer's history button; settings not loaded yet show their defaults, not "off".
-    const bot = settingsKey((tag.attrs.bot || "").toLowerCase());
-    client.setQueryData(bot, app.getQueryData(bot) ?? {});
+    const bot = runtimeSettingsKey({ type: "bot", slug: (tag.attrs.bot || "").toLowerCase() });
+    client.setQueryData(bot, app.getQueryData(bot) ?? { settings: [] });
     try {
       return drawAsPhone(!!tag.phone, () => renderToStaticMarkup(
         <QueryClientProvider client={client}>

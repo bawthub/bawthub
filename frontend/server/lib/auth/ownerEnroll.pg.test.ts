@@ -205,20 +205,22 @@ test("the passkey inventory lists and removes only the owner's passkeys", { skip
 
 // ── First passkey behind a trusted identity proxy (no link) ──────────────
 
+const PROXY_SECRET = "p".repeat(40);
+
 async function proxyEnroll(rt: AuthRuntime, headers: Record<string, string>, trusted: boolean) {
-  const prior = process.env.BAWTHUB_IDENTITY_HEADERS;
+  const prior = { ...process.env };
+  process.env.BAWTHUB_IDENTITY_PROXY_SECRET = PROXY_SECRET;
   process.env.BAWTHUB_IDENTITY_HEADERS = trusted ? "trusted" : "untrusted";
   try {
-    return await routes(rt).request(OE.ENROLL_PROXY_PATH, { method: "POST", headers });
+    return await routes(rt).request(OE.ENROLL_PROXY_PATH, { method: "POST", headers: { "x-bawthub-proxy-secret": PROXY_SECRET, ...headers } });
   } finally {
-    if (prior === undefined) delete process.env.BAWTHUB_IDENTITY_HEADERS;
-    else process.env.BAWTHUB_IDENTITY_HEADERS = prior;
+    process.env = prior;
   }
 }
 
 test("a proxy-verified owner with no passkey gets a short enroll session", { skip }, async () => {
   await adopt();
-  const res = await proxyEnroll(enrollRuntime, { origin: ORIGIN, "remote-user": OWNER }, true);
+  const res = await proxyEnroll(enrollRuntime, { origin: ORIGIN, "x-forwarded-email": OWNER }, true);
   assert.equal(res.status, 200);
   assert.equal(res.headers.get("cache-control"), "no-store");
   const cookies = res.headers.getSetCookie();
@@ -230,15 +232,15 @@ test("a proxy-verified owner with no passkey gets a short enroll session", { ski
 
 test("the proxy bootstrap refuses untrusted headers, other users, cross-origin and non-enroll modes; it allows another passkey", { skip }, async () => {
   await adopt();
-  const ok = { origin: ORIGIN, "remote-user": OWNER };
+  const ok = { origin: ORIGIN, "x-forwarded-email": OWNER };
   // Untrusted deployment (dev LAN): the route does not exist, whatever is forged.
   const forged = { ...ok, "x-forwarded-user": OWNER, "x-bawthub-subject": OWNER, cookie: `bawthub-subject=${OWNER}` };
   assert.equal((await proxyEnroll(enrollRuntime, forged, false)).status, 404);
   // Trusted, but no identity, another user, or a foreign/missing origin.
   assert.equal((await proxyEnroll(enrollRuntime, { origin: ORIGIN }, true)).status, 403);
-  assert.equal((await proxyEnroll(enrollRuntime, { origin: ORIGIN, "remote-user": "other" }, true)).status, 403);
+  assert.equal((await proxyEnroll(enrollRuntime, { origin: ORIGIN, "x-forwarded-email": "other" }, true)).status, 403);
   assert.equal((await proxyEnroll(enrollRuntime, { ...ok, origin: "https://evil.example.test" }, true)).status, 403);
-  assert.equal((await proxyEnroll(enrollRuntime, { "remote-user": OWNER }, true)).status, 403);
+  assert.equal((await proxyEnroll(enrollRuntime, { "x-forwarded-email": OWNER }, true)).status, 403);
   // The picker never counts as proxy identity.
   assert.equal((await proxyEnroll(enrollRuntime, { origin: ORIGIN, "x-bawthub-subject": OWNER, cookie: `bawthub-subject=${OWNER}` }, true)).status, 403);
   // Sessions on or off: no route.
@@ -255,6 +257,6 @@ test("the proxy bootstrap refuses untrusted headers, other users, cross-origin a
 });
 
 test("the proxy bootstrap needs an adopted owner", { skip }, async () => {
-  assert.equal((await proxyEnroll(enrollRuntime, { origin: ORIGIN, "remote-user": OWNER }, true)).status, 403);
+  assert.equal((await proxyEnroll(enrollRuntime, { origin: ORIGIN, "x-forwarded-email": OWNER }, true)).status, 403);
   assert.equal(await prisma.authSession.count(), 0);
 });

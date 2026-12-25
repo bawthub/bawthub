@@ -13,6 +13,7 @@ Call audio and cached notice phrases do not pass through here.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import os
@@ -25,8 +26,9 @@ from typing import Any, Awaitable, Callable
 import httpx
 import numpy as np
 
-from bawthub.connections import ServiceTokenError, read_service_token
+from bawthub.connections import service_headers
 from bawthub.constants import LLM_SERVER, SAMPLE_RATE
+from bawthub.llm_client import client
 
 logger = logging.getLogger(__name__)
 
@@ -90,14 +92,9 @@ def to_pcm16(pcm: Any) -> bytes:
 
 
 async def _default_send(method: str, path: str, **kwargs: Any) -> httpx.Response:
-    try:
-        token = read_service_token()
-    except ServiceTokenError as exc:
-        raise RuntimeError(str(exc)) from None
-    headers = {"Authorization": f"Bearer {token}"} if token else {}
-    headers.update(kwargs.pop("headers", None) or {})
-    async with httpx.AsyncClient(timeout=HTTP_TIMEOUT_S) as client:
-        return await client.request(
+    headers = service_headers() | (kwargs.pop("headers", None) or {})
+    async with client(HTTP_TIMEOUT_S) as http:
+        return await http.request(
             method, f"{LLM_SERVER}{path}", headers=headers, **kwargs
         )
 
@@ -315,7 +312,7 @@ async def _upload(
 ) -> str:
     """Upload a spooled turn: ``ok``, ``gone`` (reply deleted), ``rejected``
     (permanent 4xx) or ``retry`` (storage unavailable after all attempts)."""
-    body = wav_header(samples) + path.read_bytes()
+    body = wav_header(samples) + await asyncio.to_thread(path.read_bytes)
     for attempt in range(UPLOAD_ATTEMPTS):
         try:
             resp = await send(
@@ -373,6 +370,14 @@ async def _prune_retained(send: Sender) -> list[tuple[float, Path, dict[str, Any
     """Enforce the count/age bound regardless of storage health. Evicted
     reservations are marked failed (best effort). Returns the kept entries."""
     now = time.time()
+    # Audio a crash left half-written has no sidecar to find it by.
+    for pcm in spool_dir().glob("turn-*.pcm"):
+        with contextlib.suppress(OSError):
+            if (
+                not pcm.with_suffix(".json").exists()
+                and now - pcm.stat().st_mtime > RETAIN_MAX_AGE_S
+            ):
+                pcm.unlink()
     kept: list[tuple[float, Path, dict[str, Any]]] = []
     for at, m, meta in _retained():
         pcm = m.with_suffix(".pcm")

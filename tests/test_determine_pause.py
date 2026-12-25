@@ -51,14 +51,14 @@ def _make_handler(case: PauseCase) -> BawtHubHandler:
     handler.n_samples_received = int(case.speech_sec * SAMPLE_RATE)
     handler.user_turn_started_sec = 0.0
     handler.user_turn_word_count = case.word_count
-    handler.turn_in_flight = case.turn_in_flight
+    handler.reply.over = not case.turn_in_flight
 
     # time_since_last_message = stt.sent_samples / sr - stt_last_message_time
     fake_stt = SimpleNamespace(
         pause_prediction=SimpleNamespace(value=case.pause_score),
         sent_samples=int(case.speech_sec * SAMPLE_RATE),
     )
-    handler.stt_last_message_time = case.speech_sec - case.silence_sec
+    handler.stt_link.last_message_time = case.speech_sec - case.silence_sec
 
     # The `stt` property reads quest_manager.quests["stt"].get_nowait().
     handler.quest_manager.quests["stt"] = StubQuest(fake_stt)
@@ -170,7 +170,7 @@ def test_mid_sentence_pause_needs_the_longer_silence() -> None:
         (short, "done.", True),
     ]:
         handler = _make_handler(case)
-        handler.stt_punctuates = True
+        handler.stt_link.punctuates = True
         handler.user_turn_last_word = last
         assert handler.determine_pause() is expected
 
@@ -180,7 +180,7 @@ def test_short_punctuated_turn_needs_the_longer_silence() -> None:
     short = replace(_GOOD, silence_sec=MIN_SILENCE_BEFORE_PAUSE_SEC + 0.2)
     for words, expected in [(1, False), (2, False), (3, True)]:
         handler = _make_handler(replace(short, word_count=words))
-        handler.stt_punctuates = True
+        handler.stt_link.punctuates = True
         handler.user_turn_last_word = " I."
         assert handler.determine_pause() is expected
 
@@ -191,7 +191,7 @@ def test_unpunctuated_stt_keeps_the_ordinary_cutoff() -> None:
     handler = _make_handler(
         replace(_GOOD, silence_sec=MIN_SILENCE_BEFORE_PAUSE_SEC + 0.3)
     )
-    handler.stt_punctuates = False  # As for the Vosk provider.
+    handler.stt_link.punctuates = False  # As for the Vosk provider.
     handler.user_turn_last_word = " yes"
     assert handler.determine_pause() is True
 
@@ -202,6 +202,20 @@ def test_fresh_punctuating_call_holds_its_first_unpunctuated_phrase() -> None:
     handler = _make_handler(
         replace(_GOOD, silence_sec=MIN_SILENCE_BEFORE_PAUSE_SEC + 0.3)
     )
-    assert handler.stt_punctuates is True
+    assert handler.stt_link.punctuates is True
     handler.user_turn_last_word = " the"
     assert handler.determine_pause() is False
+
+
+@pytest.mark.parametrize(
+    ("said", "ends"), [("buy milk send it", True), ("buy milk", False)]
+)
+def test_send_keyword_needs_no_full_stop_to_end_the_turn(said: str, ends: bool):
+    # TASK-4094: an engine that writes punctuation hears "send it" without one;
+    # the keyword itself says the caller is done.
+    handler = _make_handler(_GOOD)
+    handler.stt_link.punctuates = True
+    handler.user_turn_last_word = said.split()[-1]
+    handler.review.keyword = "send it"
+    handler.chatbot.chat_history = [{"role": "user", "content": said}]
+    assert handler.determine_pause() is ends

@@ -1,5 +1,4 @@
 import { Hono } from "hono";
-import { compress } from "hono/compress";
 import type { AppEnv } from "../lib/env";
 import { composeTimeline, timelineDetail, TimelineInputError } from "../lib/timelineComposition";
 import { boundUser } from "../lib/identity/requestUser";
@@ -17,11 +16,6 @@ export function createChatTimelineRoutes(deps: TimelineRouteDependencies = {
   compose: composeTimeline, detail: timelineDetail,
 }) {
   const routes = new Hono<AppEnv>();
-  routes.use("/api/chat/timeline", compress());
-  routes.use("/api/chat/timeline", async (c, next) => {
-    await next();
-    c.header("Vary", "Accept-Encoding");
-  });
   routes.get("/api/chat/timeline", async (c) => {
     const userId = boundUser(c, ...c.req.queries("userId") ?? []);
     if (userId instanceof Response) return userId;

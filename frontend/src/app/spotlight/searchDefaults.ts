@@ -1,13 +1,14 @@
+import { ACCOUNT_PREF_KEYS } from "@/lib/prefKeys";
 export const DEFAULT_MATCH_MODE = "trgm";
 export const DEFAULT_SORT_BY = "relevance";
 export const DEFAULT_TIME_RANGE = "all";
 
 export const SPOTLIGHT_PREF_KEYS = {
-  defaultsVersion: "spotlight-defaults-version",
-  providers: "spotlight-providers",
-  matchMode: "spotlight-match-mode",
-  sortBy: "spotlight-sort",
-  timeRange: "spotlight-time-range",
+  defaultsVersion: ACCOUNT_PREF_KEYS.spotlightDefaultsVersion,
+  providers: ACCOUNT_PREF_KEYS.spotlightProviders,
+  matchMode: ACCOUNT_PREF_KEYS.spotlightMatchMode,
+  sortBy: ACCOUNT_PREF_KEYS.spotlightSort,
+  timeRange: ACCOUNT_PREF_KEYS.spotlightTimeRange,
 } as const;
 
 /**

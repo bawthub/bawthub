@@ -26,8 +26,6 @@ const TALK_PITCH: [number, number] = [0.1, 0.18];
 const MAX_YAW = 0.18;
 
 const BLINK_LEN = 0.14;
-/** Share of a look-away cue moved from the head turn to the pupils. */
-const EYE_SHIFT = 0.4;
 
 export interface GlanceOffsets {
   /** 0..1 how far into the glance (eased). */
@@ -43,21 +41,38 @@ export interface GlanceOffsets {
 const rand = (r: [number, number], rnd: () => number) => r[0] + (r[1] - r[0]) * rnd();
 const smooth = (x: number) => x * x * (3 - 2 * x);
 
-/** One eased direction per axis for the face and eyes. The head carries most
- * of a gesture; the eye lead is relative to the actual head, never an extra
- * random camera offset. Angles are in the frame above the neck, positive up/right. */
-export function poseGaze(camera: number, pose: number, previous: number, dt: number, limit: number) {
-  const cue = Math.max(-0.18, Math.min(0.18, pose * 0.55));
-  // Same total excursion as before (head cue + 0.28 cue of eyes), but part of
-  // the head's share moves to the pupils so the eyes lead out and back
-  // (TASK-3454). Neutral tracking (cue = 0) is unchanged.
-  const headCue = cue * (1 - EYE_SHIFT);
-  const aim = Math.max(-limit, Math.min(limit, camera + headCue));
-  const head = previous + (aim - previous) * (1 - Math.exp(-12 * dt));
-  const lead = (camera + headCue - aim) + (aim - head) * 0.24 + cue * 0.28;
-  const track = Math.max(-0.095, Math.min(0.095, lead));
-  return { head, eyes: head + Math.max(-0.14, Math.min(0.14, track + cue * EYE_SHIFT)) };
+/** How far the eyes can turn each way on one axis (radians), positive up/right. */
+export interface EyeReach { down: number; up: number }
+
+/** The head's share of a glance; the eyes take the whole of it. */
+export const GLANCE_HEAD_SHARE = 0.4;
+/** Share of the eyes' range the head may use up, leaving room for small eye movements. */
+const REACH_USED = 0.85;
+/** A glance this big (radians) has the head to itself; smaller ones share it with the clip. */
+const GLANCE_TAKES_HEAD = 0.15;
+
+/**
+ * Where the head turns on one axis, for a face that keeps eye contact
+ * (TASK-3454). Angles are in the frame above the neck, positive up/right.
+ * `stray` is how far the clip and the body carry the head off the camera: the
+ * head goes with it, easing off before the eyes could no longer reach the
+ * camera. In a `glance` the eyes lead and the head carries its share, plus
+ * whatever lies beyond the eyes' range; the stray gives way, or a head already
+ * turned that way would hide the eyes moving. The eyes are aimed separately.
+ */
+export function poseHead(camera: number, stray: number, glance: number, previous: number, dt: number, limit: number, reach: EyeReach) {
+  const up = reach.up * REACH_USED, down = reach.down * REACH_USED;
+  // A head held above the camera needs the eyes to look down, and the other way round.
+  const room = stray > 0 ? down : up;
+  const shown = 1 - Math.min(1, Math.abs(glance) / GLANCE_TAKES_HEAD);
+  const kept = room > 0 ? shown * room * Math.tanh(stray / room) : 0;
+  const eyes = Math.max(-down, Math.min(up, glance * (1 - GLANCE_HEAD_SHARE)));
+  const aim = Math.max(-limit, Math.min(limit, camera + kept + glance - eyes));
+  return previous + (aim - previous) * (1 - Math.exp(-12 * dt));
 }
+
+/** How much of a clip's own head angle shows while the face follows the camera. */
+export const clipHeadCue = (pose: number) => Math.max(-0.108, Math.min(0.108, pose * 0.33));
 
 export class GlanceController {
   private nextAt: number;

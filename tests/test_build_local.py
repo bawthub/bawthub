@@ -136,6 +136,20 @@ class BuildLocalWorktreeTests(unittest.TestCase):
         self.assertRegex(ref, r"^localhost/bawthub/frontend:[0-9a-f]{12}$")
         self.assertNotIn("new.ts", names)
 
+    def test_image_is_told_the_full_commit_it_was_built_from(self):
+        head = subprocess.run(
+            ["git", "-C", str(self.repo), "rev-parse", "HEAD"],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+        (self.repo / "frontend/app.ts").write_text("export const v = 2;\n")
+        self.build()
+        self.build("--worktree")
+        for n in (1, 2):
+            argv = (self.out / f"argv{n}.txt").read_text().splitlines()
+            self.assertIn(f"SOURCE_SHA={head}", argv)
+
 
 class BuildLocalBridgeTests(unittest.TestCase):
     """--only bridge builds llm-bawt's Dockerfile.agent-bridge (TASK-1293)."""

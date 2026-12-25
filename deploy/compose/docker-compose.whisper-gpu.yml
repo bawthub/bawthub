@@ -10,9 +10,18 @@
 # crowds Moshi; until then callers keep their live words.
 #
 # GPU through CDI, see docker-compose.moshi-gpu.yml.
+# Container logs are capped at 3 files of 10 MB each (TASK-3985). Every file
+# that defines a service carries this block; tests/test_tenant_dns_isolation.py
+# checks each service has it.
+x-logging: &logging
+  driver: json-file
+  options: {max-size: "10m", max-file: "3"}
+
 services:
   stt-final:
     image: ${WHISPER_IMAGE_REF:?set the published whisper-stt image digest}
+    logging: *logging
+    cpu_shares: 4096  # TASK-4107, see docker-compose.voice.yml
     dns_search: ["."]
     environment:
       - WHISPER_MAX_SESSIONS=1

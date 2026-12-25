@@ -91,18 +91,15 @@ function summaries(rows: readonly OpsStripRow[], now: number, requester: (id: st
     const noun = group.rows.every(isTestRun) ? "test run" : "job";
     return <Section key={group.repo ?? ""}><Strong>{group.repo ?? "Other"}</Strong>{group.rows.length} {noun}{group.rows.length === 1 ? "" : "s"}</Section>;
   });
-  // Rows arrive oldest first. An approval needs a person, so it leads the queue.
+  // Rows arrive oldest first.
   const oldest = running[0];
   const longest = (mode: "full" | "medium" | "short") => oldest && (
     <Section>Longest{mode === "full" && <> running {name(oldest)}</>}{mode !== "short" && oldest.card && <Ref>{oldest.card}</Ref>}{clock(oldest)}</Section>
   );
-  const next = waiting.find((row) => row.waitingFor === "approval") ?? waiting[0];
+  const next = waiting[0];
   const queued = (mode: "full" | "medium" | "short") => {
     if (!next) return null;
-    const approval = next.waitingFor === "approval";
-    const reason = approval
-      ? mode === "short" ? "Approval" : "Waiting for approval"
-      : mode === "short" ? "In queue" : waiting.length > 1 ? "First in queue" : "Waiting for a slot";
+    const reason = mode === "short" ? "In queue" : waiting.length > 1 ? "First in queue" : "Waiting for a slot";
     return (
       <Section waiting>
         <Clock3 aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
@@ -127,7 +124,7 @@ function summaries(rows: readonly OpsStripRow[], now: number, requester: (id: st
     <>{longest("full")}{queued("medium")}</>,
     <>{longest("medium")}{queued("medium")}</>,
     <>{longest("short")}{queued("short")}</>,
-    // One of the two still fits: work held for a person or a slot, else the clock.
+    // One of the two still fits: work held for a slot, else the clock.
     next ? queued("short") : longest("short"),
     null,
   ];

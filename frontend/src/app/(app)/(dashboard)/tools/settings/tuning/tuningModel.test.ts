@@ -3,8 +3,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { ConfigSchemaEntry } from "@/app/tools/api-types";
+import { applyRecordChange } from "@/app/tools/runtimeSettings";
 import {
-  applyRecordChange,
   buildSettings,
   filterCounts,
   filterSettings,

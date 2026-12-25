@@ -147,6 +147,15 @@ test("TASK-2109 r2: new directories are armed from inotify, not at the reconcile
     fs.writeFileSync(path.join(root, "empty", "deep", "b.ts"), "first");
     assert.ok(await until(has("empty/deep/b.ts=first")), "first file in a once-empty directory published");
 
+    // Deleted and made again (a branch switch): the new directory is watched.
+    fs.rmSync(path.join(root, "new"), { recursive: true });
+    fs.mkdirSync(path.join(root, "new"));
+    fs.writeFileSync(path.join(root, "new", "a.ts"), "again");
+    assert.ok(await until(has("new/a.ts=again")), "recreation published");
+    await tick(200);
+    fs.writeFileSync(path.join(root, "new", "a.ts"), "edited again");
+    assert.ok(await until(has("new/a.ts=edited again")), "edit inside the recreated directory published");
+
     // Ignored directories are never armed.
     fs.mkdirSync(path.join(root, "node_modules", "pkg"), { recursive: true });
     await tick(200);

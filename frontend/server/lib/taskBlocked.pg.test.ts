@@ -106,11 +106,13 @@ test("every writer's exit from BLOCKED clears the reason (task write handler)", 
   const run = handler.TaskUpdateHandler.run;
 
   const viaStatus = await task("BLOCKED", "r1");
-  await run(actor, (ctx) => ctx.writeStatus({ taskId: viaStatus, data: { status: "FAILED", response: "cron gave up" } }));
+  await run(actor, (ctx) => ctx.writeStatus({ taskId: viaStatus, data: { status: "FAILED", response: "gave up" } }));
   assert.equal((await row(viaStatus)).blockedReason, null);
 
   const [a, b] = [await task("BLOCKED", "r3"), await task("BLOCKED", "r4")];
-  await run(actor, (ctx) => ctx.writeStatuses([a, b].map((taskId) => ({ taskId, data: { status: "CANCELLED" as const } }))));
+  await run(actor, async (ctx) => {
+    for (const taskId of [a, b]) await ctx.writeStatus({ taskId, data: { status: "CANCELLED" } });
+  });
   assert.deepEqual([(await row(a)).blockedReason, (await row(b)).blockedReason], [null, null]);
 
   const viaDelete = await task("BLOCKED", "r5");

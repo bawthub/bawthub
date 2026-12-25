@@ -15,6 +15,7 @@ import { useActiveBot } from "@/app/useSelectedBot";
 import { AnchorModeProvider } from "./AnchorContext";
 import { ChatPaneBotContext } from "./chatPaneBot";
 import { useImageAttachments } from "./useImageAttachments";
+import { useSavedAttachments } from "./savedAttachments";
 import ChatDialogs from "./ChatDialogs";
 import ImageDropOverlay from "./ImageDropOverlay";
 import { useAppStore } from "../useAppStore";
@@ -69,6 +70,9 @@ import { chatBotMeta } from "./botMeta";
 import { messageAuthorFromBotProfile } from "./messageAuthor";
 import { useViewerAuthorState } from "./useViewerAuthor";
 import { useTurnActive } from "./turns/useTurnActive";
+import { useDevicePreference } from "@/app/devicePreference";
+import { DEVICE_PREF_KEYS } from "@/lib/prefKeys";
+import { CHAT_DEBUG_FORMAT } from "@/app/chat/chatDebug";
 
 export interface ChatUIProps {
   initialBotId?: string;
@@ -100,7 +104,7 @@ export const ChatUIBody: React.FC<ChatUIProps> = ({ botId }) => {
   // slug from `/chat/[bot]` when present, else the saved pref. A split-view
   // SECONDARY pane passes an explicit `botId` prop, pinning this instance to
   // that bot WITHOUT touching the URL or global selection — so it can't race
-  // BotFromRoute or the back button. useActiveBot() is still called
+  // SelectRouteBot or the back button. useActiveBot() is still called
   // unconditionally (hook rules); the prop just overrides its result.
   const routeBot = useActiveBot() ?? "";
   const selectedBot = botId || routeBot;
@@ -169,9 +173,7 @@ export const ChatUIBody: React.FC<ChatUIProps> = ({ botId }) => {
   // history/useChatHistory.ts (TASK-193 phase 5).
   const isTouchDevice = useTouchDevice();
   const [composerActionsOpen, setComposerActionsOpen] = useState(false);
-  const [chatDebugOn, setChatDebugOn] = useState(() => {
-    try { return typeof window !== "undefined" && localStorage.getItem("debug:chat") === "1"; } catch { return false; }
-  });
+  const [chatDebugOn, setChatDebugOn] = useDevicePreference(DEVICE_PREF_KEYS.chatDebug, CHAT_DEBUG_FORMAT);
   const [pendingActivityByMessageId, setPendingActivityByMessageId] = useState<Record<string, ToolActivityCall[]>>({});
   // (pendingActivityByMessageId ref mirror moved into turns/useTurnComplete.ts, phase 6.)
   const [isComposerFocused, setIsComposerFocused] = useState(false);
@@ -187,6 +189,7 @@ export const ChatUIBody: React.FC<ChatUIProps> = ({ botId }) => {
   // Image attachments — keyed by `selectedBot` so attaching an image to codex
   // does not show on snark after a bot switch.
   const imageAttach = useImageAttachments(selectedBot, { allowFiles: true });
+  useSavedAttachments(selectedBot, selectedUser, { threadId: selectedThread ?? null, isPrivate: privateThread });
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   // Bot metadata from shared react-query cache (no extra fetch). Continuity /
@@ -309,6 +312,7 @@ export const ChatUIBody: React.FC<ChatUIProps> = ({ botId }) => {
     loadNewerMessages,
     cancelHistoryRequests,
     isLoadingHistory,
+    historyFailed,
     isLoadingOlder,
     historyPrimed,
     highlightedMessageId,
@@ -514,6 +518,7 @@ export const ChatUIBody: React.FC<ChatUIProps> = ({ botId }) => {
         oldestTimestamp={oldestTimestamp}
         isLoading={isLoading || anyBotStreamActive}
         isLoadingHistory={isLoadingHistory}
+        onRetryHistory={historyFailed ? () => void loadRecentHistory(true) : undefined}
         isLoadingOlder={isLoadingOlder}
         isLoadingActivity={isLoadingActivity}
         historyPrimed={historyPrimed}

@@ -7,7 +7,7 @@ import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import guard from "./heavy-check-guard.cjs";
-import { allowedTestMemoryBytes, hasVerifiedMemoryBound } from "./run-strict-node-tests.mjs";
+import { hasVerifiedMemoryBound } from "./run-strict-node-tests.mjs";
 
 const scripts = dirname(fileURLToPath(import.meta.url));
 const root = dirname(scripts);
@@ -19,7 +19,7 @@ function fixture(run) {
   const dir = mkdtempSync(join(tmpdir(), "heavy-check-guard-"));
   try {
     for (const sub of ["scripts", "src", "server"]) mkdirSync(join(dir, sub));
-    for (const name of ["heavy-check-guard.cjs", "run-strict-node-tests.mjs", "run-pg-tests.mjs", "run-typecheck.cjs"]) {
+    for (const name of ["heavy-check-guard.cjs", "run-strict-node-tests.mjs", "run-pg-tests.mjs", "run-typecheck.cjs", "node-test-css.mjs"]) {
       copyFileSync(join(scripts, name), join(dir, "scripts", name));
     }
     const files = ["src/a.test.ts", "src/b.test.ts", "server/a.pg.test.ts", "server/b.pg.test.ts"];
@@ -39,19 +39,15 @@ function invocation(cli, args = [], extra = {}) {
   return { argv: [node, cli, ...args], execArgv: [], cwd: root, ...extra };
 }
 
-test("bridge markers cannot be overridden by the queue flag; host jobs remain allowed", () => {
+test("either bridge marker refuses; host jobs remain allowed", () => {
   const command = invocation("tsc", ["--noEmit"]);
-  for (const env of [{}, { BAWT_HEAVY_QUEUE: "1" }, { BAWT_AGENT_BRIDGE: "0" }]) {
+  for (const env of [{}, { BAWT_AGENT_BRIDGE: "0" }]) {
     assert.equal(guard.check({ ...command, env }), null);
   }
-  for (const env of [
-    bridge, { BRIDGE_BROKER_TOKEN_FILE: "/run/broker/token" },
-    { ...bridge, BAWT_HEAVY_QUEUE: "1" },
-    { BRIDGE_BROKER_TOKEN_FILE: "/run/broker/token", BAWT_HEAVY_QUEUE: "1" },
-  ]) {
+  for (const env of [bridge, { BRIDGE_BROKER_TOKEN_FILE: "/run/broker/token" }]) {
     assert.throws(() => guard.check({ ...command, env }), (error) => {
       assert.equal(error.code, "BAWT_HEAVY_CHECK_REFUSED");
-      assert.match(error.message, /heavy-queue submit --cwd "\$PWD" --image <test-image> --notify-url <service-url> --notify-bot <requester> --/);
+      assert.match(error.message, /Refused command: .*tsc --noEmit\n.*bawthub\.test-run/);
       return true;
     });
   }
@@ -163,7 +159,7 @@ test("real child preloads refuse before main, but execute a focused Node test", 
     writeFileSync(main, 'console.log("MAIN_EXECUTED");\n');
     const { NODE_TEST_CONTEXT: _context, NODE_OPTIONS: _options, ...baseEnv } = process.env;
     const run = (args) => spawnSync(node, ["--require", preload, ...args], {
-      cwd: dir, env: { ...baseEnv, ...bridge, BAWT_HEAVY_QUEUE: "1" }, encoding: "utf8", timeout: 10_000,
+      cwd: dir, env: { ...baseEnv, ...bridge }, encoding: "utf8", timeout: 10_000,
     });
     for (const args of [
       [main, "run"], ["--test"], ["--test", "--test-name-pattern", "focused.test.cjs"],
@@ -211,19 +207,11 @@ test("repo entrypoints refuse directly without image preload, before memory or D
   });
 });
 
-test("16 GiB admission requires both a non-bridge queue job and verified cgroup proof", () => {
+test("only a known cgroup limit of at most 8 GiB counts as a memory bound", () => {
   const GiB = 1024 ** 3;
-  const queue = { BAWT_HEAVY_QUEUE: "1" };
-  for (const env of [{}, bridge, { ...bridge, ...queue },
-    { ...queue, BRIDGE_BROKER_TOKEN_FILE: "/token" }]) {
-    assert.equal(allowedTestMemoryBytes(env), 8 * GiB);
-    assert.equal(hasVerifiedMemoryBound(8 * GiB, env), true);
-    assert.equal(hasVerifiedMemoryBound(16 * GiB, env), false);
-  }
-  assert.equal(allowedTestMemoryBytes(queue), 16 * GiB);
-  assert.equal(hasVerifiedMemoryBound(16 * GiB, queue), true);
-  for (const limit of [null, undefined, Infinity, NaN, 0, -1, "17179869184", 17 * GiB]) {
-    assert.equal(hasVerifiedMemoryBound(limit, queue), false, String(limit));
+  assert.equal(hasVerifiedMemoryBound(8 * GiB), true);
+  for (const limit of [null, undefined, Infinity, NaN, 0, -1, "8589934592", 8 * GiB + 1]) {
+    assert.equal(hasVerifiedMemoryBound(limit), false, String(limit));
   }
 });
 
@@ -238,29 +226,29 @@ const originalRead = fs.readFileSync;
 fs.readFileSync = function(file, ...args) {
   if (file === "/proc/self/cgroup") return "0::/job\\n";
   if (file === "/proc/self/mountinfo") return "31 22 0:28 / /fixture-cgroup rw - cgroup2 cgroup rw\\n";
-  if (String(file).startsWith("/fixture-cgroup/")) return ${JSON.stringify(String(16 * 1024 ** 3))};
+  if (String(file).startsWith("/fixture-cgroup/")) return process.env.FIXTURE_MEMORY_MAX;
   return originalRead.call(this, file, ...args);
 };
 require("node:module").syncBuiltinESMExports();
 `);
     const { NODE_TEST_CONTEXT: _context, NODE_OPTIONS: _options, BAWT_AGENT_BRIDGE: _bridge,
-      BRIDGE_BROKER_TOKEN_FILE: _broker, BAWT_HEAVY_QUEUE: _queue, ...env } = process.env;
+      BRIDGE_BROKER_TOKEN_FILE: _broker, ...env } = process.env;
     const run = (extraEnv, extraArgs = []) => spawnSync(node, [
       "--require", preload, join(dir, "scripts/run-strict-node-tests.mjs"),
       "--memory-guarded-reentry", ...extraArgs, "focused.test.cjs",
     ], { cwd: dir, env: { ...env, ...extraEnv }, encoding: "utf8", timeout: 10_000 });
     // Non-native runner spawns one real Node worker and verifies TAP totals.
-    const queued = run({ BAWT_HEAVY_QUEUE: "1" });
-    assert.equal(queued.status, 0, queued.error?.message ?? queued.stderr);
-    assert.match(queued.stdout, /FOCUSED_WORKER_EXECUTED/);
-    for (const extraEnv of [{}, { ...bridge, BAWT_HEAVY_QUEUE: "1" },
-      { BRIDGE_BROKER_TOKEN_FILE: "/token", BAWT_HEAVY_QUEUE: "1" }]) {
-      const result = run(extraEnv);
+    const bounded = { FIXTURE_MEMORY_MAX: String(8 * 1024 ** 3) };
+    const allowed = run(bounded);
+    assert.equal(allowed.status, 0, allowed.error?.message ?? allowed.stderr);
+    assert.match(allowed.stdout, /FOCUSED_WORKER_EXECUTED/);
+    for (const extraEnv of [{}, bridge]) {
+      const result = run({ FIXTURE_MEMORY_MAX: String(16 * 1024 ** 3), ...extraEnv });
       assert.notEqual(result.status, 0);
       assert.match(result.stderr, /verified cgroup-v2 memory.max <= 8 GiB/);
       assert.doesNotMatch(result.stdout, /FOCUSED_WORKER_EXECUTED/);
     }
-    // Neither queue nor re-entry markers prove containment when metadata is unreadable.
+    // The re-entry marker doesn't prove containment when metadata is unreadable.
     writeFileSync(preload, `
 const fs = require("node:fs");
 const originalRead = fs.readFileSync;
@@ -270,9 +258,9 @@ fs.readFileSync = function(file, ...args) {
 };
 require("node:module").syncBuiltinESMExports();
 `);
-    const unproven = run({ BAWT_HEAVY_QUEUE: "1" });
+    const unproven = run(bounded);
     assert.notEqual(unproven.status, 0);
-    assert.match(unproven.stderr, /verified cgroup-v2 memory.max <= 16 GiB/);
+    assert.match(unproven.stderr, /verified cgroup-v2 memory.max <= 8 GiB/);
     assert.doesNotMatch(unproven.stdout, /FOCUSED_WORKER_EXECUTED/);
   });
 });

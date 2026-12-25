@@ -18,9 +18,10 @@
  * No React/dnd-kit imports here: everything is pure and unit-tested in
  * order.test.ts (run: npx -y tsx --test src/app/chat/action-tiles/order.test.ts).
  */
+import { ACCOUNT_PREF_KEYS } from "@/lib/prefKeys";
 
 /** Preferences key (persisted via usePreference — per-user, server-side). */
-export const TILE_ORDER_KEY = "chat-action-tile-order-v2";
+export const TILE_ORDER_KEY = ACCOUNT_PREF_KEYS.chatTileOrder;
 
 /** Persisted empty-cell token — may appear multiple times in a sequence. */
 export const GAP = "__gap__";

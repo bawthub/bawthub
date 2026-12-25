@@ -4,15 +4,12 @@ import {
   AlertTriangle,
   ChevronDown,
   Loader2,
-  RefreshCw,
-  Trash2,
   X,
 } from "lucide-react";
-import { Suspense, useEffect, useState, type ReactNode } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Suspense, useState, type ReactNode } from "react";
 import {
   toolsApi,
-  type MemoryStatsResponse,
-  type SummariesResponse,
   type SummarizePreviewResponse,
   type SummarizePreviewSession,
   type SummarizeRunResponse,
@@ -21,8 +18,13 @@ import { useToolsContext } from "@/app/tools/useToolsContext";
 import ToolsPageShell from "../_components/ToolsPageShell";
 import PageHeader from "../_components/PageHeader";
 import { useToolsPageControls } from "@/app/tools/toolsPageControls";
+import { useMediaQuery } from "@/lib/useMediaQuery";
+import { memoryKeys } from "./_lib/memoryKeys";
 import { parseRebuildSessions } from "./_lib/rebuildSessions";
+import { formatTimeRange, msgCount } from "./_lib/summaryList";
 import CompanionMoments from "./_components/CompanionMoments";
+import { Btn, inp } from "./_components/memoryUi";
+import SummaryList from "./_components/SummaryList";
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -75,12 +77,12 @@ function previewEnd(s: SummarizePreviewSession) {
   return s.end_timestamp ?? s.end_time ?? s.session_end_time ?? s.end_ts ?? null;
 }
 function previewMsgCount(s: SummarizePreviewSession) { return s.message_count ?? s.total_messages ?? 0; }
-function pvCount(p: SummarizePreviewResponse | null) {
+function pvCount(p: SummarizePreviewResponse | undefined) {
   if (!p) return 0;
   if (typeof p.session_count === "number") return p.session_count;
   return Array.isArray(p.sessions) ? p.sessions.length : 0;
 }
-function pvMessages(p: SummarizePreviewResponse | null) {
+function pvMessages(p: SummarizePreviewResponse | undefined) {
   if (!p) return 0;
   if (typeof p.total_messages === "number") return p.total_messages;
   if (!Array.isArray(p.sessions)) return 0;
@@ -119,51 +121,6 @@ function metricEntries(payload: Record<string, unknown>) {
 // ---------------------------------------------------------------------------
 // Tiny components
 // ---------------------------------------------------------------------------
-
-const inp =
-  "w-full rounded-2xl border border-white/10 bg-white/[0.03] px-3 py-1.5 text-body text-white outline-none placeholder:text-white/30 focus:border-cyan-300/40";
-
-function HighlightText({ text, query }: { text: string; query: string }) {
-  if (!query) return <>{text}</>;
-  const escaped = query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const parts = text.split(new RegExp(`(${escaped})`, "gi"));
-  return (
-    <>
-      {parts.map((part, i) =>
-        part.toLowerCase() === query.toLowerCase() ? (
-          <mark key={i} className="rounded-sm bg-cyan-400/30 text-cyan-100 px-0.5">{part}</mark>
-        ) : (
-          part
-        )
-      )}
-    </>
-  );
-}
-
-function Btn({
-  children, disabled, busy, onClick, tone = "neutral", className: extra = "",
-}: {
-  children: ReactNode; disabled?: boolean; busy?: boolean;
-  onClick?: () => void | Promise<void>; tone?: "neutral" | "danger" | "accent";
-  className?: string;
-}) {
-  const c: Record<string, string> = {
-    neutral: "border-white/12 bg-white/[0.05] text-white/75 hover:bg-white/[0.08]",
-    accent: "border-cyan-400/30 bg-cyan-500/10 text-cyan-100 hover:bg-cyan-500/15",
-    danger: "border-red-400/25 bg-red-500/10 text-red-100 hover:bg-red-500/15",
-  };
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      disabled={disabled || busy}
-      className={`inline-flex items-center gap-1.5 rounded-2xl border px-2.5 py-1.5 text-caption font-medium transition disabled:opacity-40 disabled:pointer-events-none ${c[tone]} ${extra}`}
-    >
-      {busy ? <Loader2 className="h-3 w-3 animate-spin" /> : null}
-      {children}
-    </button>
-  );
-}
 
 function Stat({ label, value }: { label: string; value: string | number }) {
   return (
@@ -206,16 +163,19 @@ export default function ToolsMemoryPage() {
 
 function ToolsMemoryPageInner() {
   const { selectedBot } = useToolsContext();
-  const [stats, setStats] = useState<MemoryStatsResponse | null>(null);
-  const [statsLoading, setStatsLoading] = useState(false);
-  const [statsError, setStatsError] = useState<string | null>(null);
-  const [preview, setPreview] = useState<SummarizePreviewResponse | null>(null);
-  const [previewLoading, setPreviewLoading] = useState(false);
-  const [previewError, setPreviewError] = useState<string | null>(null);
-  const [previewReviewed, setPreviewReviewed] = useState(false);
-  const [summaries, setSummaries] = useState<SummariesResponse | null>(null);
-  const [catalogLoading, setCatalogLoading] = useState(false);
-  const [catalogError, setCatalogError] = useState<string | null>(null);
+  const queryClient = useQueryClient();
+  const enabled = !!selectedBot;
+  const stats = useQuery({
+    queryKey: memoryKeys.stats(selectedBot ?? ""), queryFn: () => toolsApi.getMemoryStats(selectedBot!), enabled, staleTime: 0,
+  });
+  const summaries = useQuery({
+    queryKey: memoryKeys.summaries(selectedBot ?? ""), queryFn: () => toolsApi.getSummaries(selectedBot!), enabled, staleTime: 0,
+  });
+  const preview = useQuery({
+    queryKey: memoryKeys.preview(selectedBot ?? ""), queryFn: () => toolsApi.getSummarizePreview(selectedBot!), enabled, staleTime: 0,
+  });
+  // Summarize only what this bot's preview has shown.
+  const previewReviewed = preview.isSuccess && !preview.isFetching;
   const [resultCards, setResultCards] = useState<ResultCard[]>([]);
   const [summarizeLoading, setSummarizeLoading] = useState(false);
   const [rebuildLoading, setRebuildLoading] = useState(false);
@@ -226,53 +186,19 @@ function ToolsMemoryPageInner() {
   const [stagedRebuild, setStagedRebuild] = useState<RebuildDraft | null>(null);
   const rebuildSessionsInvalid = parseRebuildSessions(rebuildDraft.sessions) === null;
   const [confirmPurge, setConfirmPurge] = useState(false);
-  const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
-  const [searchQuery, setSearchQuery] = useState("");
 
-  const refreshStats = async (bot: string) => {
-    setStatsLoading(true); setStatsError(null);
-    try { setStats(await toolsApi.getMemoryStats(bot)); }
-    catch (e) { setStatsError(e instanceof Error ? e.message : "Failed"); }
-    finally { setStatsLoading(false); }
-  };
+  // A staged rebuild was reviewed for one bot; another starts clean.
+  const [stagedFor, setStagedFor] = useState(selectedBot);
+  if (stagedFor !== selectedBot) {
+    setStagedFor(selectedBot);
+    setStagedRebuild(null);
+    setConfirmPurge(false);
+  }
 
-  const refreshPreview = async (bot: string) => {
-    setPreviewLoading(true); setPreviewError(null);
-    try { setPreview(await toolsApi.getSummarizePreview(bot)); setPreviewReviewed(true); }
-    catch (e) { setPreviewError(e instanceof Error ? e.message : "Failed"); setPreviewReviewed(false); }
-    finally { setPreviewLoading(false); }
-  };
+  // Phones reach the summaries sooner with the tools folded.
+  const phone = useMediaQuery("(max-width: 639px)");
 
-  const refreshCatalog = async (bot: string) => {
-    setCatalogLoading(true); setCatalogError(null);
-    try { setSummaries(await toolsApi.getSummaries(bot, 100)); }
-    catch (e) { setCatalogError(e instanceof Error ? e.message : "Failed"); }
-    finally { setCatalogLoading(false); }
-  };
-
-  useEffect(() => {
-    if (!selectedBot) {
-      // queueMicrotask defers the setState writes into a callback so
-      // react-hooks/set-state-in-effect doesn't fire.
-      queueMicrotask(() => {
-        setStats(null);
-        setPreview(null);
-        setSummaries(null);
-        setPreviewReviewed(false);
-      });
-      return;
-    }
-    queueMicrotask(() => {
-      setPendingDeleteId(null);
-      setStagedRebuild(null);
-      setConfirmPurge(false);
-      setPreviewReviewed(false);
-      void refreshStats(selectedBot);
-      void refreshPreview(selectedBot);
-      void refreshCatalog(selectedBot);
-    });
-  }, [selectedBot]);
-
+  const refresh = (bot: string) => queryClient.invalidateQueries({ queryKey: memoryKeys.bot(bot) });
   const push = (c: ResultCard) => setResultCards((p) => [c, ...p]);
 
   // --- actions ---
@@ -282,7 +208,7 @@ function ToolsMemoryPageInner() {
     setSummarizeLoading(true);
     try {
       push(makeResult("Summarization complete", await toolsApi.runSummarize(selectedBot, { use_heuristic: summaryOptions.useHeuristic, model: summaryOptions.model.trim() || null }), "success"));
-      await refreshStats(selectedBot); await refreshPreview(selectedBot); await refreshCatalog(selectedBot);
+      await refresh(selectedBot);
     } catch (e) { push(makeResult("Summarization failed", {}, "danger", e instanceof Error ? e.message : "Failed")); }
     finally { setSummarizeLoading(false); }
   };
@@ -305,38 +231,12 @@ function ToolsMemoryPageInner() {
       const r: SummarizeRunResponse = await toolsApi.rebuildSummaries(selectedBot, payload);
       push(makeResult("Rebuild complete", r, "success"));
       setStagedRebuild(null); setConfirmPurge(false);
-      await refreshStats(selectedBot); await refreshPreview(selectedBot); await refreshCatalog(selectedBot);
+      await refresh(selectedBot);
     } catch (e) { push(makeResult("Rebuild failed", payload, "danger", e instanceof Error ? e.message : "Failed")); }
     finally { setRebuildLoading(false); }
   };
 
-  const onDeleteSummary = async (id: string) => {
-    if (!selectedBot) return;
-    try {
-      // Report what the server says it restored, not the preview's count; a
-      // 200 with success=false is a refusal, not a deletion.
-      const r = (await toolsApi.deleteSummary(id, selectedBot)) as
-        { success?: boolean; summary_id?: string | null; messages_restored?: number; detail?: string | null } | null;
-      if (r?.success === false) {
-        push(makeResult("Delete failed", { summary_id: id }, "danger", r.detail ?? "Failed to delete summary"));
-        return;
-      }
-      push(makeResult("Summary deleted", { summary_id: r?.summary_id ?? id, messages_restored: r?.messages_restored ?? 0 }, "success"));
-      setPendingDeleteId(null);
-      await refreshPreview(selectedBot); await refreshCatalog(selectedBot);
-    } catch (e) { push(makeResult("Delete failed", { summary_id: id }, "danger", e instanceof Error ? e.message : "Failed")); }
-  };
-
-  const previewSessions = Array.isArray(preview?.sessions) ? preview.sessions : [];
-  const allSummaries = summaries?.summaries || [];
-  const needle = searchQuery.trim().toLowerCase();
-  const summaryList = needle
-    ? allSummaries.filter((s) =>
-        (s.content?.toLowerCase().includes(needle)) ||
-        (s.method?.toLowerCase().includes(needle)) ||
-        (s.id?.toLowerCase().includes(needle))
-      )
-    : allSummaries;
+  const previewSessions = Array.isArray(preview.data?.sessions) ? preview.data.sessions : [];
 
   // TASK-2168: the bot picker is a header-row control, like Repos' repo picker.
   useToolsPageControls("/bots/memory", { bot: {} });
@@ -346,28 +246,28 @@ function ToolsMemoryPageInner() {
   // -------------------------------------------------------------------------
 
   return (
-    <ToolsPageShell header={<PageHeader title="Memory" description="Conversation summaries and companion memories" />}>
-      <div className="grid min-h-0 flex-1 grid-cols-1 gap-3 xl:grid-cols-[340px_minmax(0,1fr)]">
+    <ToolsPageShell mainClassName="@container" header={<PageHeader title="Memory" description="Conversation summaries and companion memories" />}>
+      <div className="grid min-h-0 flex-1 grid-cols-1 items-start gap-3 @[64rem]:grid-cols-[340px_minmax(0,1fr)]">
         {/* ---- Sidebar ---- */}
-        <div className="flex min-h-0 flex-col gap-2 overflow-y-auto">
+        <div className="flex min-w-0 flex-col gap-2">
           {/* Bot + Stats */}
-          <section className="sticky top-0 z-10 rounded-2xl border border-white/[0.08] bg-white/[0.025] p-3 backdrop-blur-sm">
+          <section className="rounded-2xl border border-white/[0.08] bg-white/[0.025] p-3">
             <div className="flex items-center justify-between gap-2">
               <h1 className="text-body font-semibold text-white">Memory</h1>
-              {statsLoading ? <Loader2 className="h-3.5 w-3.5 animate-spin text-white/40" /> : null}
+              {stats.isFetching ? <Loader2 className="h-3.5 w-3.5 animate-spin text-white/40" /> : null}
             </div>
             {!selectedBot ? (
               <p className="mt-1.5 text-caption text-amber-200/80">Select a bot from the header to begin.</p>
             ) : null}
             <div className="mt-2 grid grid-cols-2 gap-1.5">
-              <Stat label="Messages" value={stats?.messages?.total_count ?? 0} />
-              <Stat label="Summaries" value={summaries?.total_count ?? 0} />
+              <Stat label="Messages" value={stats.data?.messages?.total_count ?? "—"} />
+              <Stat label="Summaries" value={summaries.data?.total_count ?? "—"} />
             </div>
-            {statsError ? <p className="mt-1.5 text-caption text-red-300">{statsError}</p> : null}
+            {stats.error ? <p className="mt-1.5 text-caption text-red-300">{stats.error.message || "Couldn't load the message count."}</p> : null}
           </section>
 
           {/* Summarize */}
-          <Collapsible title="Summarize" defaultOpen>
+          <Collapsible title="Summarize" defaultOpen={!phone}>
             <div className="space-y-2">
               <label className="flex items-center justify-between gap-2 text-caption text-white/70">
                 Heuristic targeting
@@ -375,7 +275,7 @@ function ToolsMemoryPageInner() {
               </label>
               <input value={summaryOptions.model} onChange={(e) => setSummaryOptions((c) => ({ ...c, model: e.target.value }))} placeholder="Model override" className={inp} />
               <div className="flex gap-1.5">
-                <Btn onClick={() => { if (selectedBot) void refreshPreview(selectedBot); }} disabled={!selectedBot || previewLoading} busy={previewLoading} className="flex-1">
+                <Btn onClick={() => void preview.refetch()} disabled={!selectedBot || preview.isFetching} busy={preview.isFetching} className="flex-1">
                   Preview
                 </Btn>
                 <Btn onClick={() => void onRunSummarize()} disabled={!selectedBot || !previewReviewed || summarizeLoading} busy={summarizeLoading} tone="accent" className="flex-1">
@@ -439,35 +339,7 @@ function ToolsMemoryPageInner() {
         </div>
 
         {/* ---- Main content ---- */}
-        <div className="flex min-h-0 flex-col gap-3">
-          {/* Summarization Preview (compact) */}
-          {previewSessions.length > 0 || previewError ? (
-            <Collapsible
-              title={`Preview (${pvCount(preview)} sessions, ${pvMessages(preview)} msgs)`}
-              defaultOpen
-              actions={
-                <div className="flex gap-1.5">
-                  <Btn onClick={() => { if (selectedBot) void refreshPreview(selectedBot); }} disabled={!selectedBot || previewLoading} busy={previewLoading}>Refresh</Btn>
-                  <Btn onClick={() => void onRunSummarize()} disabled={!selectedBot || !previewReviewed || summarizeLoading} busy={summarizeLoading} tone="accent">Summarize</Btn>
-                </div>
-              }
-            >
-              {previewError ? <p className="text-caption text-red-300">{previewError}</p> : null}
-              <div className="grid gap-2 lg:grid-cols-2">
-                {previewSessions.map((s) => (
-                    <article key={String(s.id ?? s.session_id ?? `${previewStart(s)}-${previewEnd(s)}`)} className="rounded-2xl border border-white/[0.08] bg-white/[0.025] p-2.5">
-                    <div className="flex items-center gap-2 text-caption text-white/40">
-                      <span className="rounded bg-white/8 px-1.5 py-0.5">{s.id ?? s.session_id ?? "session"}</span>
-                      <span>{previewMsgCount(s)} msgs</span>
-                      <span className="ml-auto">{fmtTs(previewStart(s))} → {fmtTs(previewEnd(s))}</span>
-                    </div>
-                    <p className="mt-1.5 line-clamp-3 text-caption leading-relaxed text-white/80">{previewText(s)}</p>
-                  </article>
-                ))}
-              </div>
-            </Collapsible>
-          ) : null}
-
+        <div className="flex min-w-0 flex-col gap-3">
           {/* Staged rebuild review */}
           {stagedRebuild ? (
             <section className="rounded-2xl border border-white/[0.08] bg-white/[0.025] p-3">
@@ -500,100 +372,38 @@ function ToolsMemoryPageInner() {
             </section>
           ) : null}
 
-          <CompanionMoments botId={selectedBot ?? null} />
+          {selectedBot ? <SummaryList key={selectedBot} botId={selectedBot} /> : null}
 
-          {/* Summary Catalog — the main focus */}
-          <section className="flex min-h-0 flex-1 flex-col rounded-2xl border border-white/[0.08] bg-white/[0.025] p-3">
-            <div className="flex items-center justify-between gap-2">
-              <h2 className="text-body font-semibold text-white">
-                Summaries
-                {summaries ? (
-                  <span className="ml-1.5 text-caption font-normal text-white/40">
-                    ({needle ? `${summaryList.length} / ${allSummaries.length}` : summaries.total_count})
-                  </span>
-                ) : null}
-              </h2>
-              <div className="flex items-center gap-1.5">
-                <div className="relative">
-                  <span className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 text-body leading-none">
-                    {searchQuery ? (
-                      <span className="inline-block animate-bounce">🧠</span>
-                    ) : (
-                      <span className="opacity-40">🔍</span>
-                    )}
-                  </span>
-                  <input
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="Filter summaries…"
-                    className={`${inp} w-52 py-1 text-caption pl-7 ${searchQuery ? "pr-7" : ""}`}
-                  />
-                  {searchQuery ? (
-                    <button
-                      type="button"
-                      onClick={() => setSearchQuery("")}
-                      className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded-full bg-white/10 px-1 py-0.5 text-caption text-white/50 hover:bg-white/20 hover:text-white transition-colors"
-                    >
-                      clear
-                    </button>
-                  ) : null}
+          {/* Summarization Preview (compact) */}
+          {previewSessions.length > 0 || preview.error ? (
+            <Collapsible
+              title={`Preview (${pvCount(preview.data)} sessions, ${msgCount(pvMessages(preview.data))})`}
+              actions={
+                <div className="flex gap-1.5">
+                  <Btn onClick={() => void preview.refetch()} disabled={!selectedBot || preview.isFetching} busy={preview.isFetching}>Refresh</Btn>
+                  <Btn onClick={() => void onRunSummarize()} disabled={!selectedBot || !previewReviewed || summarizeLoading} busy={summarizeLoading} tone="accent">Summarize</Btn>
                 </div>
-                <Btn onClick={() => { if (selectedBot) void refreshCatalog(selectedBot); }} disabled={!selectedBot || catalogLoading} busy={catalogLoading}>
-                  <RefreshCw className="h-3 w-3" /> Refresh
-                </Btn>
-              </div>
-            </div>
-
-            {catalogError ? <p className="mt-2 text-caption text-red-300">{catalogError}</p> : null}
-
-            <div className="mt-2 flex-1 overflow-auto">
-              <div className="space-y-1.5">
-                {summaryList.map((s) => {
-                  const confirmDel = pendingDeleteId === s.id;
-                  return (
-                    <div
-                      key={s.id}
-                      className="rounded-xl border border-white/[0.06] bg-white/[0.015] px-3 py-2.5 transition-colors hover:border-white/12 hover:bg-white/[0.03]"
-                    >
-                      <div className="flex items-center justify-between gap-3">
-                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-caption text-white/50">
-                          <span className="text-white/70">{fmtTs(s.session_start_time)}</span>
-                          <span><span className="text-white/62">{s.message_count ?? 0}</span> <span className="text-white/35">msgs</span></span>
-                          <span><span className="text-white/62">{(s.content?.length ?? 0).toLocaleString()}</span> <span className="text-white/35">chars</span></span>
-                          <span className="text-white/40">{s.method || "—"}</span>
-                          <span className="text-white/35">{fmtTs(s.timestamp)}</span>
-                        </div>
-                        <div className="flex shrink-0 items-center gap-1" onClick={(e) => e.stopPropagation()}>
-                          {confirmDel ? (
-                            <>
-                              <button type="button" onClick={() => void onDeleteSummary(s.id)} className="rounded border border-red-500/30 bg-red-500/10 px-1.5 py-0.5 text-caption text-red-100">Yes</button>
-                              <button type="button" onClick={() => setPendingDeleteId(null)} className="rounded border border-white/10 bg-white/5 px-1.5 py-0.5 text-caption text-white/60">No</button>
-                            </>
-                          ) : (
-                            <button type="button" onClick={() => setPendingDeleteId(s.id)} className="rounded border border-red-500/20 bg-red-500/5 p-1 text-red-300/60 hover:text-red-200">
-                              <Trash2 className="h-3 w-3" />
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                      <p className="mt-1.5 whitespace-pre-wrap break-words text-caption leading-relaxed text-white/80">
-                        {needle ? <HighlightText text={s.content || "—"} query={searchQuery.trim()} /> : (s.content || "—")}
-                      </p>
+              }
+            >
+              {preview.error ? <p className="text-caption text-red-300">{preview.error.message || "Couldn't load the preview."}</p> : null}
+              <div className="grid gap-2 @[64rem]:grid-cols-2">
+                {previewSessions.map((s) => (
+                    <article key={String(s.id ?? s.session_id ?? `${previewStart(s)}-${previewEnd(s)}`)} className="rounded-2xl border border-white/[0.08] bg-white/[0.025] p-2.5">
+                    <div className="flex items-center gap-2 text-caption text-white/50">
+                      <span className="rounded bg-white/8 px-1.5 py-0.5">{s.id ?? s.session_id ?? "session"}</span>
+                      <span>{msgCount(previewMsgCount(s))}</span>
+                      <span className="ml-auto">{formatTimeRange(previewStart(s), previewEnd(s))}</span>
                     </div>
-                  );
-                })}
+                    <p className="mt-1.5 line-clamp-3 text-caption leading-relaxed text-white/80">{previewText(s)}</p>
+                  </article>
+                ))}
               </div>
-              {!catalogLoading && !summaryList.length ? (
-                <div className="mt-4 text-center text-caption text-white/40">
-                  {needle ? `No summaries matching "${searchQuery.trim()}".` : "No summaries found."}
-                </div>
-              ) : null}
-            </div>
-          </section>
+            </Collapsible>
+          ) : null}
+
+          <CompanionMoments botId={selectedBot ?? null} />
         </div>
       </div>
-
-
     </ToolsPageShell>
   );
 }

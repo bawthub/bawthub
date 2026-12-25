@@ -3,7 +3,7 @@
 import { createContext, useContext, useState, useCallback, useEffect, useRef, type MutableRefObject, type ReactNode } from "react";
 import { followSpeaker } from "./audioDevices";
 import { useRealtimeAudioOutput } from "./useRealtimeAudioOutput";
-import { reportSpeechPlaying } from "./nativeShell/speechActivity";
+import { reportSpeechPlaying, reportSpeechWaiting } from "./nativeShell/speechActivity";
 import { inNativeShell, onShellEvent } from "./nativeShell/nativeShell";
 import { useVoiceCallControls } from "./voiceCallControls";
 import { useOutputArbiter, type OutputArbiterHandle } from "./chat/voice/useOutputArbiter";
@@ -118,6 +118,12 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
     reportSpeechPlaying("speak-button", speakPlaying);
     return () => reportSpeechPlaying("speak-button", false);
   }, [speakPlaying]);
+  // TASK-4056: a reload waits for every reply still in the output queue too.
+  const speechWaiting = !!outputArbiter.state.speaking || outputArbiter.state.queued.length > 0 || ttsSpeakState !== null;
+  useEffect(() => {
+    reportSpeechWaiting(speechWaiting);
+    return () => reportSpeechWaiting(false);
+  }, [speechWaiting]);
 
   // Serialized preview playback queue (onSpeakMessage plays one clip at a time)
   const chunkQueueRef = useRef<string[]>([]);

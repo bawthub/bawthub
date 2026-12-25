@@ -51,7 +51,7 @@ test("an install whose only state is its administrator is still a first run on W
 
 test("Finalize copy names one bot only for a custom bot", () => {
   const lineup = finalizeCopy(true);
-  assert.match(lineup.guide, /^One of your new bots will start/);
+  assert.match(lineup.guide, /^Your coordinator will start/);
   assert.equal(lineup.kept, "Your bot selection and other choices are kept.");
   assert.doesNotMatch(`${lineup.guide} ${lineup.kept}`, /\bYour bot (will|name)\b/);
   const custom = finalizeCopy(false);

@@ -5,6 +5,7 @@ export type BotRouteState = "loading" | "valid" | "alias" | "unknown" | "unavail
 export interface RoutableBot {
   slug: string;
   aliases?: readonly string[] | null;
+  capabilities?: readonly string[] | null;
 }
 
 /** llm-bawt stores retired slugs in this cleaned form (its storage identity). */

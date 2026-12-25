@@ -8,9 +8,10 @@
 import * as THREE from "three";
 import { FBXLoader } from "three/examples/jsm/loaders/FBXLoader.js";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
-import { VRMLoaderPlugin, VRMHumanBoneName, VRMExpressionPresetName } from "@pixiv/three-vrm";
+import { VRMHumanBoneName, VRMExpressionPresetName } from "@pixiv/three-vrm";
 import type { VRM } from "@pixiv/three-vrm";
 import { detectRigType, MIXAMO_TO_VRM_BONE, type RigType } from "./boneMapping";
+import { configureModelReader } from "@/app/avatar/loaderSetup";
 import { keepModelFiles } from "@/app/avatar/modelFiles";
 
 // ─── Types ──────────────────────────────────────────────────────────────────
@@ -170,7 +171,7 @@ export async function extractModelBones(modelPath: string): Promise<ModelBoneDat
   // GLB, GLTF, or VRM — all use GLTFLoader
   const loader = new GLTFLoader();
   keepModelFiles(loader);
-  loader.register((parser) => new VRMLoaderPlugin(parser));
+  configureModelReader(loader);
 
   const gltf = await loader.loadAsync(modelPath);
   const scene = gltf.scene;

@@ -62,12 +62,12 @@ const otherViewportSurfaces: Record<string, string> = {
   "auth/SignInScreens.tsx": "Full-page authentication, not a popup",
   "chat/CallMenu.tsx": "Anchored call options menu; shared ViewportOverlay owns Escape, backdrop and focus return",
   "chat/ComposerMenuSections.tsx": "Anchored status actions (touch sheet moved from StatusActionsPopover)",
-  "chat/DockedQuestion.tsx": "Docked question surface",
+  "chat/QuestionPicker.tsx": "Full-screen question picker, not a content popup; shared ViewportOverlay portals to body",
   "chat/FloatingReasoningOverlay.tsx": "Floating read-only reasoning layer",
   "chat/ImageLightbox.tsx": "Image lightbox, not a content popup",
   "chat/threads/sessionResetDetails.browser.tsx": "Test-only browser fixture",
   "diffs/DiffOverlay.tsx": "Shared specialized diff/full-file shell: full-height phone document with orientation-aware layout and focus trap",
-  "spotlight/Spotlight.tsx": "Global search palette, not a content popup",
+  "spotlight/SearchField.tsx": "Global search palette's shared frame, not a content popup",
 };
 
 function* files(directory: string): Generator<string> {
@@ -111,8 +111,8 @@ test("anchored popups can find either real split pane, including on Users", () =
   assert.match(readApp("chat/workspaceRoutes.ts"), /DASHBOARD_ROUTES = \[[^\]]*"\/users"/);
   assert.match(readApp("chat/workspaceChatPane.ts"), /supportsWorkspaceSplit\(/);
   assert.match(split, /useWorkspaceChatPane\(pathname\)/);
-  assert.match(split, /data-workspace-pane="chat"\s+className="workspace-chat-pane\b/);
-  assert.match(split, /data-workspace-pane="route"\s+className="workspace-route-pane\b/);
+  assert.match(split, /data-workspace-pane=\{workspaceSplit \? "chat" : undefined\}[\s\S]*?className=\{`\$\{workspaceSplit \? "workspace-chat-pane"/);
+  assert.match(split, /data-workspace-pane=\{workspaceSplit \? "route" : undefined\}[\s\S]*?className=\{`\$\{workspaceSplit \? "workspace-route-pane"/);
   assert.match(readApp("AnchoredPopover.tsx"), /anchor\.closest\("\[data-workspace-pane\]"\)\?\.getBoundingClientRect\(\)/);
 });
 

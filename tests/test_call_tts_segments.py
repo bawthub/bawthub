@@ -15,9 +15,20 @@ import bawthub.handler as handler_mod
 from bawthub.exceptions import MissingServiceAtCapacity
 from bawthub.handler import BawtHubHandler
 from bawthub.llm.llm_utils import RECHUNK_IDLE_FLUSH_S
+from bawthub.reply import Reply
 from bawthub.tts import stream_line
 from bawthub.tts.base_provider import TTSAudioChunk, TTSWordTiming
 from bawthub.tts.segmented import SEGMENT_IDLE_S, SegmentedTTS
+from bawthub.tts.settings.store import MemoryRepository, TtsSettingsStore, set_store
+from tests.call_reply import start_reply
+
+
+@pytest.fixture(autouse=True)
+def memory_settings():
+    """These tests time retries; looking for a database would eat into that."""
+    set_store(TtsSettingsStore(MemoryRepository()))
+    yield
+    set_store(None)
 
 
 class FakeSession:
@@ -128,18 +139,17 @@ async def test_call_reply_pausing_for_tools_speaks_what_it_said(
     tts = SegmentedTTS(first, open_next)  # type: ignore[arg-type]
     handler = BawtHubHandler()
     handler.chatbot.chat_history = [{"role": "user", "content": "hi"}]
-    handler.turn_in_flight = True
     monkeypatch.setattr(handler_mod, "StatelessLLMStream", PausingLLM)
     # Must outlast the word chunker's idle release of the last word.
     monkeypatch.setattr(handler_mod, "SEGMENT_IDLE_S", RECHUNK_IDLE_FLUSH_S + 0.1)
 
-    async def start_up_tts(_i: int, *, feedback: bool = False):
+    async def start_up_tts(_reply: Reply):
         return _Quest(tts)
 
     monkeypatch.setattr(handler, "start_up_tts", start_up_tts)
 
     turn = asyncio.create_task(
-        handler._generate_response_task()  # pyright: ignore[reportPrivateUsage]
+        handler._generate_response_task(start_reply(handler))  # pyright: ignore[reportPrivateUsage]
     )
     await paused.wait()
     # The words before the pause reach the speaker while the tools run.
@@ -276,7 +286,30 @@ async def _call_speech(
 
     monkeypatch.setattr(handler, "_tts_loop", no_playback)
     await handler.quest_manager.__aenter__()
-    return handler, await handler.start_up_tts(0)
+    reply = start_reply(handler)
+    reply.answer_ready.set()
+    return handler, await handler.start_up_tts(reply)
+
+
+@pytest.mark.asyncio
+async def test_a_working_bot_takes_no_speech_stream_until_it_has_words(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    server = OneStream()
+    server.free = True
+    handler, first = await _call_speech(monkeypatch, server)
+    await asyncio.wait_for(first.get(), timeout=1)
+    server.free = True
+    tries = server.tries
+    reply = start_reply(handler)
+    quest = await handler.start_up_tts(reply)
+    assert quest is not None
+    await asyncio.sleep(0.05)
+    assert server.tries == tries
+    reply.answer_ready.set()
+    await asyncio.wait_for(quest.get(), timeout=1)
+    assert server.tries > tries
+    await handler.quest_manager.__aexit__(None, None, None)
 
 
 @pytest.mark.asyncio

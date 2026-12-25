@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { cronDispatchClaim, dispatchClaim, dispatchFinish, DISPATCHABLE_STATUSES } from "./claims";
+import { dispatchClaim, dispatchFinish, DISPATCHABLE_STATUSES } from "./claims";
 
 const sources = (g: unknown) => (g as { status: { in: string[] } }).status.in;
 
@@ -17,14 +17,23 @@ test("a human may dispatch a BUG task; a bot may not", () => {
   assert.ok(!sources(dispatchClaim("t1", "bot").guard).includes("BUG"));
 });
 
-test("cron claims only a queued, planned task", () => {
-  assert.deepEqual(cronDispatchClaim("t1", "bot").guard, { status: "QUEUED", planned: true });
-  assert.equal(cronDispatchClaim("t1", "bot").data.status, "IN_PROGRESS");
+test("a plan holds the card in PLANNING; feedback also takes back a card in review", () => {
+  assert.equal(dispatchClaim("t1", "bot", null, { mode: "plan" }).data.status, "PLANNING");
+  const review = dispatchClaim("t1", "bot", null, { mode: "review" });
+  assert.equal(review.data.status, "IN_PROGRESS");
+  assert.ok(sources(review.guard).includes("REVIEW"));
+  assert.ok(!sources(review.guard).includes("COMPLETED"));
+});
+
+test("only an explicit reopen takes finished work back, and never a deleted card", () => {
+  const from = sources(dispatchClaim("t1", "bot", null, { reopen: true }).guard);
+  for (const closed of ["REVIEW", "COMPLETED", "CANCELLED"]) assert.ok(from.includes(closed), closed);
+  assert.ok(!from.includes("DELETED") && !from.includes("BUG"));
 });
 
 test("a late dispatch finish writes only while the claim still stands", () => {
   const finish = dispatchFinish("t1", "bot", "REVIEW", "done", "claim-123");
-  assert.deepEqual(finish.guard, { status: "IN_PROGRESS", agentBotId: "bot", dispatchClaimId: "claim-123" });
+  assert.deepEqual(finish.guard, { status: { in: ["IN_PROGRESS", "PLANNING"] }, agentBotId: "bot", dispatchClaimId: "claim-123" });
   assert.throws(() => dispatchFinish("t1", "bot", "REVIEW", "done", ""), /nonempty/);
   assert.notEqual(dispatchClaim("t1", "bot").data.dispatchClaimId, dispatchClaim("t1", "bot").data.dispatchClaimId);
 });

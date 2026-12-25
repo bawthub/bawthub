@@ -35,17 +35,19 @@ jobs:
   # TASK-3571: the optional Windows desktop avatar (desktop/avatar-overlay),
   # built from the release's SHA with the release's version. The publish job
   # attaches it with install-avatar.ps1, its own one-line installer; it is not
-  # part of the BawtHub install.
-  avatar-overlay:
+  # part of the BawtHub install. Third-party crates run code while this builds,
+  # so it never sees the update signing key; the next job signs the result.
+  avatar-overlay-build:
     if: github.ref == 'refs/heads/main' && github.event.repository.visibility == 'public'
     needs: release-commit
     runs-on: windows-latest
+    timeout-minutes: 60
     permissions:
       contents: read
-    # A re-run of only the failed publish job keeps this job's artifact from
-    # its earlier attempt, so publish reads the name from here.
+    # A re-run of only a failed later job keeps this job's artifact from its
+    # earlier attempt, so that job reads the name from here.
     outputs:
-      artifact: avatar-overlay-${{ inputs.tag }}-${{ github.run_attempt }}
+      artifact: avatar-overlay-unsigned-${{ inputs.tag }}-${{ github.run_attempt }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -60,18 +62,95 @@ jobs:
         shell: bash
         env:
           TAG: ${{ inputs.tag }}
-          # Installed avatars only accept an update signed with this key.
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.AVATAR_UPDATER_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.AVATAR_UPDATER_KEY_PASSWORD }}
         run: |
           set -euo pipefail
           [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::a public release needs tag vMAJOR.MINOR.PATCH"; exit 1; }
-          [ -n "$TAURI_SIGNING_PRIVATE_KEY" ] || { echo "::error::the AVATAR_UPDATER_KEY secret is missing"; exit 1; }
-          npx --yes @tauri-apps/cli@2.13.1 build --config "{\"version\":\"${TAG#v}\",\"bundle\":{\"createUpdaterArtifacts\":true}}"
+          npx --yes @tauri-apps/cli@2.13.1 build --config "{\"version\":\"${TAG#v}\"}" -- --locked
           set -- src-tauri/target/release/bundle/nsis/*.exe
           [ "$#" -eq 1 ] || { echo "::error::expected one NSIS installer, found $#"; exit 1; }
           mkdir -p ../../avatar-out && cp "$1" ../../avatar-out/BawtHub-Avatar-Setup.exe
-          cp "$1.sig" ../../avatar-out/BawtHub-Avatar-Setup.exe.sig
+      - uses: actions/upload-artifact@v6
+        with:
+          name: avatar-overlay-unsigned-${{ inputs.tag }}-${{ github.run_attempt }}
+          path: avatar-out/
+          if-no-files-found: error
+          retention-days: 7
+
+  # TASK-3949: the same avatar for Mac, attached with install-avatar.sh.
+  avatar-overlay-mac-build:
+    if: github.ref == 'refs/heads/main' && github.event.repository.visibility == 'public'
+    needs: release-commit
+    runs-on: macos-15
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    outputs:
+      artifact: avatar-overlay-mac-unsigned-${{ inputs.tag }}-${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.sha }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Build the app at the release version
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::a public release needs tag vMAJOR.MINOR.PATCH"; exit 1; }
+          desktop/avatar-overlay/macos-build.sh "${TAG#v}" avatar-out
+      - uses: actions/upload-artifact@v6
+        with:
+          name: avatar-overlay-mac-unsigned-${{ inputs.tag }}-${{ github.run_attempt }}
+          path: avatar-out/
+          if-no-files-found: error
+          retention-days: 7
+
+  # The signing keys are given to this job alone, on a fresh machine that
+  # builds nothing. A Mac, because only a Mac can sign a Mac app.
+  avatar-overlay:
+    if: github.ref == 'refs/heads/main' && github.event.repository.visibility == 'public'
+    needs: [avatar-overlay-build, avatar-overlay-mac-build]
+    runs-on: macos-15
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    outputs:
+      artifact: avatar-overlay-${{ inputs.tag }}-${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v6
+        with:
+          name: ${{ needs.avatar-overlay-build.outputs.artifact }}
+          path: avatar-out
+      - uses: actions/download-artifact@v6
+        with:
+          name: ${{ needs.avatar-overlay-mac-build.outputs.artifact }}
+          path: avatar-unsigned
+      - name: Sign both
+        env:
+          TAG: ${{ inputs.tag }}
+          # Installed avatars only accept an update signed with this key.
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.AVATAR_UPDATER_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.AVATAR_UPDATER_KEY_PASSWORD }}
+          # The same certificate every time keeps users' microphone permission.
+          AVATAR_MAC_P12: ${{ secrets.AVATAR_MAC_P12 }}
+          AVATAR_MAC_P12_PASSWORD: ${{ secrets.AVATAR_MAC_P12_PASSWORD }}
+        run: |
+          set -euo pipefail
+          desktop/avatar-overlay/sign-update.sh "${TAG#v}" avatar-out/BawtHub-Avatar-Setup.exe
+          desktop/avatar-overlay/macos-package.sh "${TAG#v}" avatar-unsigned/app.tar.gz avatar-out
       - uses: actions/upload-artifact@v6
         with:
           name: avatar-overlay-${{ inputs.tag }}-${{ github.run_attempt }}
@@ -79,11 +158,12 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  # Checked before any other public job: the avatar build runs the SHA's own
-  # code with the update signing key, so that code must already be the release.
+  # Checked before any other public job: the avatar is built from the SHA's own
+  # code and then signed, so that code must already be the release.
   release-commit:
     if: github.ref == 'refs/heads/main' && github.event.repository.visibility == 'public'
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     permissions:
       contents: read
     env:
@@ -104,11 +184,8 @@ jobs:
           git merge-base --is-ancestor "$SHA" HEAD || { echo "::error::$SHA is not on main"; exit 1; }
           [[ "$TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || { echo "::error::a public release needs tag vMAJOR.MINOR.PATCH"; exit 1; }
           tagged="$(git rev-parse -q --verify "refs/tags/$TAG^{commit}")" || { echo "::error::$TAG is not a tag in this repository"; exit 1; }
-          read -r -a line <<< "$(git rev-list --parents -n 1 "$SHA")"
-          [ "${#line[@]}" -eq 2 ] && [ "${line[1]}" = "$tagged" ] \
-            || { echo "::error::$SHA is not the direct single-parent child of $TAG ($tagged)"; exit 1; }
-          [ "$(git diff --name-only "$tagged" "$SHA")" = deploy/tenant.env.example ] \
-            || { echo "::error::$SHA changes more than deploy/tenant.env.example since $TAG"; exit 1; }
+          deploy/is_pin_commit.sh "$SHA" "$tagged" \
+            || { echo "::error::$SHA is not the tenant-pin commit of $TAG ($tagged)"; exit 1; }
           case "$PUBLISH" in none|prerelease|release) ;; *) echo "::error::publish must be none, prerelease or release"; exit 1 ;; esac
 
   # TASK-2589: a public repository publishes a signed release folder without
@@ -123,6 +200,7 @@ jobs:
     if: github.ref == 'refs/heads/main' && github.event.repository.visibility == 'public'
     needs: [release-commit, avatar-overlay]
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     permissions:
       contents: write
       id-token: write
@@ -179,11 +257,17 @@ jobs:
           sed -e "s|^\$ReleaseRepo = ''\$|\$ReleaseRepo = '$GITHUB_REPOSITORY'|" -e "s|^\$ReleaseTag = ''\$|\$ReleaseTag = '$TAG'|" \
             deploy/install-avatar.ps1 > "$DIR/install-avatar.ps1"
           grep -qxF "\$ReleaseTag = '$TAG'" "$DIR/install-avatar.ps1" || { echo "::error::could not stamp install-avatar.ps1"; exit 1; }
+          sed -e "s|^RELEASE_REPO=''\$|RELEASE_REPO='$GITHUB_REPOSITORY'|" -e "s|^RELEASE_TAG=''\$|RELEASE_TAG='$TAG'|" \
+            deploy/install-avatar.sh > "$DIR/install-avatar.sh"
+          grep -qxF "RELEASE_TAG='$TAG'" "$DIR/install-avatar.sh" || { echo "::error::could not stamp install-avatar.sh"; exit 1; }
           # What installed avatars read to learn of a newer version (TASK-3803).
-          jq -n --arg v "${TAG#v}" --rawfile sig "$DIR/BawtHub-Avatar-Setup.exe.sig" \
-            --arg url "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/BawtHub-Avatar-Setup.exe" \
-            '{version: $v, platforms: {"windows-x86_64": {url: $url, signature: ($sig | rtrimstr("\n"))}}}' > "$DIR/avatar-update.json"
-          (cd "$DIR" && sha256sum BawtHub-Avatar-Setup.exe avatar-update.json install-avatar.ps1 > avatar-overlay.SHA256SUMS)
+          jq -n --arg v "${TAG#v}" --arg base "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG" \
+            --rawfile win "$DIR/BawtHub-Avatar-Setup.exe.sig" --rawfile mac "$DIR/BawtHub-Avatar-Mac.app.tar.gz.sig" \
+            'def entry($file; $sig): {url: "\($base)/\($file)", signature: ($sig | rtrimstr("\n"))};
+             entry("BawtHub-Avatar-Mac.app.tar.gz"; $mac) as $m
+             | {version: $v, platforms: {"windows-x86_64": entry("BawtHub-Avatar-Setup.exe"; $win), "darwin-aarch64": $m, "darwin-x86_64": $m}}' > "$DIR/avatar-update.json"
+          (cd "$DIR" && sha256sum BawtHub-Avatar-Setup.exe BawtHub-Avatar-Mac.dmg BawtHub-Avatar-Mac.app.tar.gz \
+            avatar-update.json install-avatar.ps1 install-avatar.sh > avatar-overlay.SHA256SUMS)
           echo "dir=$DIR" >> "$GITHUB_OUTPUT"
       - name: Sign the desktop avatar
         uses: ./export-src/.github/actions/attest-release
@@ -220,10 +304,13 @@ jobs:
             printf 'Run on the computer BawtHub is installed on. Your data and settings stay.\n\n'
             printf '```bash\ncurl -fsSL %s/install.sh | bash -s -- update\n```\n\n' "$base"
             printf 'From a Git checkout: `bash deploy/install.sh update`. The bundled skills update with the images.\n\n'
+            printf 'Only if your own sign-in proxy signs people in (`BAWTHUB_IDENTITY_HEADERS=trusted`): updating from v0.1.222 or earlier needs a secret shared with that proxy. The update stops and shows the steps before it changes anything.\n\n'
             printf '## New install\n\n'
             printf 'macOS or Linux:\n\n```bash\ncurl -fsSL %s/install.sh | bash\n```\n\n' "$base"
             printf 'Windows (PowerShell):\n\n```powershell\nirm %s/install.ps1 | iex\n```\n\n' "$base"
-            printf '## Desktop avatar (Windows, optional)\n\nYour bot on the Windows desktop. Separate from the install above.\n\n```powershell\nirm %s/install-avatar.ps1 | iex\n```\n\n' "$base"
+            printf '## Desktop avatar (optional)\n\nYour bot on the desktop of a Windows PC or a Mac. Separate from the install above.\n\n'
+            printf 'Windows (PowerShell):\n\n```powershell\nirm %s/install-avatar.ps1 | iex\n```\n\n' "$base"
+            printf 'macOS:\n\n```bash\ncurl -fsSL %s/install-avatar.sh | bash\n```\n\n' "$base"
             printf 'Signed release folder for %s (source %s); the installer checks its signature before changing anything.\n' "$TAG" "${SHA:0:12}"
           } > "$notes"
           gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag ${pre[@]+"${pre[@]}"} \
@@ -232,4 +319,5 @@ jobs:
             "$DIR/install.sh" "$DIR/install.ps1" "$DIR/release.txt" "$DIR/source.tar" "$DIR/published-pins" \
             "$DIR/SHA256SUMS" "$DIR/release.sigstore.json" \
             "$AVATAR/BawtHub-Avatar-Setup.exe" "$AVATAR/avatar-update.json" "$AVATAR/install-avatar.ps1" \
+            "$AVATAR/BawtHub-Avatar-Mac.dmg" "$AVATAR/BawtHub-Avatar-Mac.app.tar.gz" "$AVATAR/install-avatar.sh" \
             "$AVATAR/avatar-overlay.SHA256SUMS" "$AVATAR/avatar-overlay.sigstore.json"

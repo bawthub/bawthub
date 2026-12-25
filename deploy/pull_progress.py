@@ -43,6 +43,17 @@ CREDENTIAL_HINT = (
     "cannot open the keychain). Run the installer in a Terminal on the Mac, or run "
     "'docker logout ghcr.io' (BawtHub's images are public), then try again.\n"
 )
+# The connection dropped, not a refusal (TASK-3985). A new Ubuntu server updates
+# itself soon after boot, which restarts containerd in the middle of a pull.
+DROPPED_ERROR = re.compile(
+    r"\bEOF\b|\bUnavailable\b|connection (?:reset|refused|closed)|broken pipe"
+    r"|timed? ?out|deadline exceeded|cannot connect to the docker daemon"
+    r"|temporary failure|(?:502|503|504) ",
+    re.I,
+)
+RETRY_WAITS = tuple(
+    int(wait) for wait in os.environ.get("BAWTHUB_PULL_RETRY_WAITS", "5 15 30").split()
+)
 
 
 def emit(text: str) -> None:
@@ -131,6 +142,7 @@ class Pull:
         self.seen: set[str] = set()
         self.done: set[str] = set()
         self.credential_error = False
+        self.dropped = False
         self.lock = threading.Lock()
 
     def set_sizes(self, sizes: dict[str, int]) -> None:
@@ -143,6 +155,8 @@ class Pull:
             self.credential_error = True
         match = LAYER_LINE.match(line)
         if not match:
+            if DROPPED_ERROR.search(line):
+                self.dropped = True
             return
         layer, state = match.groups()
         with self.lock:
@@ -225,7 +239,20 @@ def pull(ref: str, label: str, started: float, interval: float, platform) -> boo
 
 
 def run_pull(ref: str, label: str, started: float, interval: float, platform, env):
-    """True on success, else the failed pull's state."""
+    """True on success, else the failed pull's state. Resumes a dropped pull."""
+    for wait in (*RETRY_WAITS, None):
+        state = pull_once(ref, label, started, interval, platform, env)
+        if state is True or not state.dropped or wait is None:
+            return state
+        sys.stderr.write(
+            f"bootstrap: the download of {short_name(ref)} was interrupted; "
+            f"trying again in {wait}s\n"
+        )
+        time.sleep(wait)
+
+
+def pull_once(ref: str, label: str, started: float, interval: float, platform, env):
+    """One ``docker pull``: True on success, else its state."""
     state = Pull(ref)
     # The size lookup is a registry round trip; don't hold the pull for it.
     threading.Thread(

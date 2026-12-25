@@ -68,6 +68,9 @@ test("Turns accepts user-role backfill but skips entries without an addressable 
   assert.equal(isNavigationTarget({ ...user("notice"), approvalNotice }, "turns"), false);
   assert.equal(isNavigationTarget({ ...user("setup"), author: { ...user("setup").author!,
     entityType: "system", entityId: "setup-orientation" } }, "turns"), false);
+  const scheduler = { schedule_id: "s", occurrence_id: "r", scheduled_for: "2026-01-01T00:00:00Z" };
+  assert.equal(isNavigationTarget({ ...delivery("own-wakeup"), scheduler }, "turns"), true);
+  assert.equal(isNavigationTarget({ ...delivery("reminder"), scheduler: { ...scheduler, for_user: true } }, "turns"), false);
 });
 
 test("a live steer with no text position is still skipped after history reload", () => {

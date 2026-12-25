@@ -6,6 +6,7 @@ import { GrantsUnavailable } from "../lib/auth/botGrants";
 import type { LlmServiceReply } from "../lib/auth/llmServiceClient";
 import { setRequestUser, type UserVia } from "../lib/identity/requestUser";
 import { createServiceAuth } from "../middleware/serviceAuth";
+import { routeGuard } from "../middleware/routeGuard";
 import { createBotGrantsRoutes } from "./bot-grants";
 
 const upstreamGrant = (bot = "holder", granted = true) => ({
@@ -28,6 +29,7 @@ function fixture(options: {
     if (user) setRequestUser(c, { ...user, email: null });
     await next();
   });
+  app.use("/api/*", routeGuard);
   app.route("/", createBotGrantsRoutes({
     grants: {
       list: options.list ?? (async () => ({ status: 200, body: { data: [upstreamGrant()] } })),

@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
+import { DEVICE_STORE_KEYS } from "@/lib/prefKeys";
 import { MONITOR_INCIDENT_PREFIX, type SystemHealthAlert } from "./systemHealthView";
 
 /** `at`: when it was dismissed (ms); absent on entries saved before TASK-3921. */
@@ -70,7 +71,7 @@ export const useHealthAlertDismissals = create<DismissalStore>()(persist((set) =
     return dismissed === state.dismissed ? state : { dismissed };
   }),
 }), {
-  name: "health-alert-dismissals-v1",
+  name: DEVICE_STORE_KEYS.healthDismissals,
   partialize: (state) => ({ dismissed: state.dismissed }),
   merge: (persisted, current) => ({ ...current, dismissed: restoreHealthDismissals(
     persisted && typeof persisted === "object" && "dismissed" in persisted ? persisted.dismissed : undefined,

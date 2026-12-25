@@ -34,9 +34,18 @@ x-moshi-entrypoint: &moshi-entrypoint
     exec /app/entrypoint.sh "$$@"
   - --
 
+# Container logs are capped at 3 files of 10 MB each (TASK-3985). Every file
+# that defines a service carries this block; tests/test_tenant_dns_isolation.py
+# checks each service has it.
+x-logging: &logging
+  driver: json-file
+  options: {max-size: "10m", max-file: "3"}
+
 services:
   tts:
     image: ${MOSHI_IMAGE_REF:?set the published moshi-server image digest}
+    logging: *logging
+    cpu_shares: 4096  # TASK-4107, see docker-compose.voice.yml
     dns_search: ["."]  # TASK-1561, see docker-compose.base.yml
     entrypoint: *moshi-entrypoint
     command: ["worker", "--config", "/app/tts-config/tts.toml"]
@@ -65,6 +74,8 @@ services:
 
   stt:
     image: ${MOSHI_IMAGE_REF:?set the published moshi-server image digest}
+    logging: *logging
+    cpu_shares: 4096  # TASK-4107, see docker-compose.voice.yml
     dns_search: ["."]
     entrypoint: *moshi-entrypoint
     command: ["worker", "--config", "configs/stt.toml"]

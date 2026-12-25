@@ -8,22 +8,16 @@
 // on the Backlog leaves the focus order, one on Archived archives). Its cards
 // drag up into the column to join it.
 
-import { useId, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useId, useState, type ReactNode } from "react";
 import { useDroppable } from "@dnd-kit/core";
 import { ChevronDown, X } from "lucide-react";
 import type { BoardLane } from "@/lib/taskBoard";
 import { ViewportOverlay } from "@/lib/ui/ViewportOverlay";
+import { useMediaQuery } from "@/lib/useMediaQuery";
 import type { LaneDropData } from "./boardDrop";
 import { DRAWER_FILL_ATTR, FOOTER_BUTTON_CLASS, usePagedCards, useReportDrawerFill } from "./BoardColumn";
 
 const PAGER_QUERY = "(max-width: 767px)";
-const subscribePager = (changed: () => void) => {
-  const media = window.matchMedia(PAGER_QUERY);
-  media.addEventListener("change", changed);
-  return () => media.removeEventListener("change", changed);
-};
-const getPager = () => window.matchMedia(PAGER_QUERY).matches;
-const serverPager = () => false;
 
 export function BoardDrawer<T>({
   lane,
@@ -62,7 +56,7 @@ export function BoardDrawer<T>({
   const data: LaneDropData = { lane, drawer: true };
   const { setNodeRef, isOver } = useDroppable({ id: `drawer:${lane.id}`, data });
 
-  const pager = useSyncExternalStore(subscribePager, getPager, serverPager);
+  const pager = useMediaQuery(PAGER_QUERY);
   const sheet = open && fill && pager;
   const filling = open && fill && !sheet;
   useReportDrawerFill(!!filling, open && !sheet);

@@ -29,8 +29,9 @@ export interface SettingsTileState {
   changedFilesVisible: boolean;
   setChangedFilesVisible: (next: boolean) => void;
   close: () => void;
-  openSystemPromptEditor: () => void;
-  openPersonaSwitcher: () => void;
+  /** Absent on pages without the editor; the tile is then hidden. */
+  openSystemPromptEditor?: () => void;
+  openPersonaSwitcher?: () => void;
   openColorPicker: () => void;
 }
 
@@ -48,8 +49,8 @@ export function settingsTiles(s: SettingsTileState): ActionTileConfig[] {
       title: s.isAgentBot
         ? "Quick edit the system message. Reset the agent session after saving if you need the new prompt to apply immediately."
         : "Quick edit the system message",
-      show: s.shown, disabled: noBot, ariaHasPopup: true,
-      onClick: () => { s.close(); s.openSystemPromptEditor(); },
+      show: s.shown && !!s.openSystemPromptEditor, disabled: noBot, ariaHasPopup: true,
+      onClick: () => { s.close(); s.openSystemPromptEditor?.(); },
     },
     {
       key: "personas", order: 14, icon: Users,
@@ -58,9 +59,9 @@ export function settingsTiles(s: SettingsTileState): ActionTileConfig[] {
       title: s.hasActivePersona
         ? "A persona override is active. Switch, edit, or create personas."
         : "Switch, edit, or create personas (system-prompt overrides)",
-      show: s.shown, disabled: noBot, ariaHasPopup: true,
+      show: s.shown && !!s.openPersonaSwitcher, disabled: noBot, ariaHasPopup: true,
       toggle: true, active: s.hasActivePersona, activeText: "!text-cyan-300/90",
-      onClick: () => { s.close(); s.openPersonaSwitcher(); },
+      onClick: () => { s.close(); s.openPersonaSwitcher?.(); },
     },
     {
       key: "tool-wrap", order: 72, icon: WrapText,
@@ -84,14 +85,7 @@ export function settingsTiles(s: SettingsTileState): ActionTileConfig[] {
       label: s.chatDebugOn ? "Debug on" : "Debug log",
       title: s.chatDebugOn ? "Debug logging on" : "Debug logging off",
       show: s.shown, toggle: true, active: s.chatDebugOn, activeText: "!text-amber-300/90", ariaPressed: s.chatDebugOn,
-      onClick: () => {
-        const next = !s.chatDebugOn;
-        s.setChatDebugOn(next);
-        try {
-          if (next) localStorage.setItem("debug:chat", "1");
-          else localStorage.removeItem("debug:chat");
-        } catch { /* Storage may be unavailable in private browsing. */ }
-      },
+      onClick: () => s.setChatDebugOn(!s.chatDebugOn),
     },
     {
       key: "history", order: 78, icon: HistoryIcon,

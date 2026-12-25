@@ -18,12 +18,10 @@ export default function TaskCreateDialog({
   projects,
   defaultProjectId,
   onClose,
-  onCreated,
 }: {
   projects: AgentProject[];
   defaultProjectId?: string;
   onClose: () => void;
-  onCreated: () => void;
 }) {
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
@@ -116,14 +114,13 @@ export default function TaskCreateDialog({
       });
 
       imageAttach.clearImages();
-      onCreated();
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to create task");
     } finally {
       setSaving(false);
     }
-  }, [title, description, priority, projectId, botId, saving, imageAttach, onCreated, onClose]);
+  }, [title, description, priority, projectId, botId, saving, imageAttach, onClose]);
 
   return (
     <PopupShell onClose={onClose} closeDisabled={saving} label="New Task" zClassName="z-50"

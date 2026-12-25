@@ -45,13 +45,17 @@ interface TurnInfo {
 export type TurnLogBackfillResult = Pick<
   TurnLogBackfillArgs,
   "mappedMessages" | "nextHasMore" | "nextOldestTimestamp" | "usedUserFilter"
->;
+> & {
+  /** The bot's recent turns as read here for `selectedUser`; null when that read failed or was not narrowed to them. */
+  recentTurns: TurnLogRecord[] | null;
+};
 
 export async function backfillFromTurnLogs(
   args: TurnLogBackfillArgs,
 ): Promise<TurnLogBackfillResult> {
   const { selectedBot, selectedUser, synthesizeMissingMessages = true } = args;
   let { mappedMessages, nextHasMore, nextOldestTimestamp, usedUserFilter } = args;
+  let recentTurns: TurnLogRecord[] | null = null;
   try {
     const turnLogParams = new URLSearchParams({
       bot_id: selectedBot,
@@ -62,6 +66,7 @@ export async function backfillFromTurnLogs(
     }
 
     let turns = await fetchTurnLogs(turnLogParams);
+    if (usedUserFilter || !selectedUser) recentTurns = turns;
     if (!turns && selectedUser) {
       const fallbackTurnLogParams = new URLSearchParams({
         bot_id: selectedBot,
@@ -157,7 +162,7 @@ export async function backfillFromTurnLogs(
       mappedMessages = await addStoppedThoughtRows(mappedMessages, turns, args.fetchTurnReasoning);
 
       if (!synthesizeMissingMessages) {
-        return { mappedMessages, nextHasMore, nextOldestTimestamp, usedUserFilter };
+        return { mappedMessages, nextHasMore, nextOldestTimestamp, usedUserFilter, recentTurns };
       }
 
       if (mappedMessages.length === 0) {
@@ -259,5 +264,5 @@ export async function backfillFromTurnLogs(
   } catch {
     // ignore turn-log backfill errors
   }
-  return { mappedMessages, nextHasMore, nextOldestTimestamp, usedUserFilter };
+  return { mappedMessages, nextHasMore, nextOldestTimestamp, usedUserFilter, recentTurns };
 }

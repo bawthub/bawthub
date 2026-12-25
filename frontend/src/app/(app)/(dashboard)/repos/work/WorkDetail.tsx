@@ -21,7 +21,7 @@ import GroupedFileRail from "../workspace/GroupedFileRail";
 import type { WorkspaceModel } from "../workspace/types";
 import { commitEntries, commitFiles, useCommitSet } from "./commitSet";
 import { limitGroups, rowGroup } from "./rowGroups";
-import { useMinute } from "./useMinute";
+import { useMinuteNow } from "@/lib/useMinuteNow";
 import { unexplainedText, WorkOwners, WorkStatus } from "./WorkRowParts";
 
 const PANE = "rounded-xl border border-sky-200/[0.12] shadow-[0_6px_18px_rgba(2,6,23,0.18)]";
@@ -41,7 +41,7 @@ export default function WorkDetail({ row, repoName, model, fingerprint, userId, 
   backHref: string;
 }) {
   const openTask = useTaskModalStore((state) => state.openTask);
-  const now = useMinute();
+  const now = useMinuteNow();
   const { containerRef, width, layout } = useRepoWorkspaceLayout();
   const { fileWidth, resize } = useRepoPaneWidths(width);
   const commits = useCommitSet(row.commits.length ? row : null);

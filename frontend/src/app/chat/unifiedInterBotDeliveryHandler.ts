@@ -231,7 +231,7 @@ function renderDeliveryLifecycle(event: InterBotDeliveryEvent,
       // The typing-bubble marker outlives the Cancel badge through DISPATCHING
       // until the matching turn_start or a terminal status (TASK-2126).
       applyStartingLifecycle(event.status, event.user_message_id, event.target_bot_id, event.delivery_id,
-        waitReason ?? undefined);
+        waitReason ?? undefined, { turnId: event.turn_id, nextRetryAt: event.next_retry_at });
     }
     const notifications = useNotificationStore.getState();
     const receipt = notifications.notifications.find((item) => item.dedupeKey === `inter-bot-delivery:${event.delivery_id}`);
