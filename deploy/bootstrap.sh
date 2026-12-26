@@ -3011,6 +3011,7 @@ case "$ACTION" in
     step "Starting BawtHub (this can take a few minutes)"
     log "starting named core services and waiting for health…"
     log "details: run 'bh status', or 'docker compose -p $TENANT_NAME logs -f' for live service logs"
+    drop_stale_release_mounts "$TENANT_NAME" "$COMPOSE_DIR" || die "could not refresh the containers that use this release's files"
     heartbeat_start "Starting services" unhealthy_services
     if ! compose_up_wait "${core_services[@]}"; then
       # Before the certificate check: a failed core stops the wait early, often

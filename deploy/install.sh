@@ -226,6 +226,29 @@ known_manifests() {
     [[ ! -f "$f" ]] || printf '%s\n' "$f"
   done | sort -u
 }
+# An update, or going back from one, unpacks a release over the old files, which
+# replaces each file. A running container that mounts one of them keeps the
+# replaced file: on Docker Desktop for Mac it can no longer be read, on Linux it
+# stays the old version. Compose sees no change in its settings and leaves that
+# container running, so remove it here and let `up` create it again.
+drop_stale_release_mounts() { # $1 = tenant name, $2 = the release's compose folder
+  local dir ids mounts id src dest file dropped=" "
+  dir="$(cd "$2" && pwd)" || return 1
+  ids="$(docker ps -q --filter "label=com.docker.compose.project=$1")" || return 1
+  [[ -n "$ids" ]] || return 0
+  # shellcheck disable=SC2086  # one argument per container id
+  mounts="$(docker inspect --format '{{$c := .Id}}{{range .Mounts}}{{if eq .Type "bind"}}{{$c}}|{{.Source}}|{{.Destination}}{{println}}{{end}}{{end}}' $ids)" || return 1
+  while IFS='|' read -r id src dest; do
+    # Docker Desktop may report the source with a prefix (/host_mnt/Users/…).
+    [[ "$src" == *"$dir/"* ]] || continue
+    file="$dir/${src##*"$dir/"}"
+    [[ -f "$file" && "$dropped" != *" $id "* ]] || continue
+    if docker exec "$id" cat "$dest" </dev/null 2>/dev/null | cmp -s - "$file"; then continue; fi
+    log "Recreating a container that still holds the previous ${file##*/}"
+    docker rm -f "$id" </dev/null >/dev/null || return 1
+    dropped="$dropped$id "
+  done <<<"$mounts"
+}
 # <<< shared with bootstrap.sh
 
 # A signed installer run without its folder (the one-line install,
@@ -858,7 +881,14 @@ put_back_hint() {
 # Start the release whose files are back. The copy goes only once it runs, so
 # after a failed start the next run tries again.
 start_previous() {
+  local tenant
   SWAPPING=0
+  # Here, because the release going back may not do this itself.
+  # The project name as bootstrap resolves it.
+  tenant="$(manifest_value TENANT_NAME)"
+  tenant="${tenant:-$(manifest_value COMPOSE_PROJECT_NAME)}"
+  drop_stale_release_mounts "${tenant:-${COMPOSE_PROJECT_NAME:-bawthub}}" "$DIR/deploy/compose" 2>> "$LOG_FILE" \
+    || detail "Could not check for containers that hold replaced release files."
   BAWTHUB_GOING_BACK=1 bootstrap_call up || return 1
   rm -f -- "$(first_copy_file)"
   keep_source

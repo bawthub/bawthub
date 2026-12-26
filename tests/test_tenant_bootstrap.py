@@ -154,6 +154,15 @@ class BootstrapTests(unittest.TestCase):
             "  seq = states.read_text().split()\n"
             "  print(seq[0]); states.write_text(' '.join(seq[1:] or seq)); sys.exit(0)\n"
             "if any(a.endswith(':/c') for a in sys.argv): sys.exit(0)\n"
+            "mounts = json.loads(os.environ.get('FAKE_DOCKER_MOUNTS', '[]'))  # [id, source, dest, content or null]\n"
+            "if sys.argv[1:3] == ['ps', '-q'] and sys.argv[-1].startswith('label=com.docker.compose.project='):\n"
+            "  print('\\n'.join(dict.fromkeys(m[0] for m in mounts))); sys.exit(0)\n"
+            "if sys.argv[1:3] == ['inspect', '--format'] and '.Mounts' in sys.argv[3]:\n"
+            "  print('\\n'.join('|'.join(m[:3]) for m in mounts)); sys.exit(0)\n"
+            "if sys.argv[1] == 'exec' and sys.argv[3:4] == ['cat']:\n"
+            "  held = next(m[3] for m in mounts if m[0] == sys.argv[2] and m[2] == sys.argv[4])\n"
+            "  if held is None: sys.exit(1)\n"
+            "  sys.stdout.write(held); sys.exit(0)\n"
             "if sys.argv[1:3] == ['ps', '-q'] and any(a.startswith('volume=') for a in sys.argv):\n"
             "  print(os.environ.get('FAKE_DOCKER_VOLUME_IDS', ''))\n"
             "  sys.exit(int(os.environ.get('FAKE_DOCKER_VOLUME_IDS_RC', '0')))\n"
@@ -2061,6 +2070,30 @@ class BootstrapTests(unittest.TestCase):
                 calls,
             )
         self.assertTrue(any(c[:2] == ["rm", "-f"] and "tool123" in c for c in calls))
+
+    def test_up_recreates_containers_holding_a_replaced_release_file(self):
+        compose = self.root / "deploy/compose"
+        script = "playwright-ui-forward.cjs"
+        current = (compose / script).read_text()
+        dest = f"/opt/{script}"
+        self.env["FAKE_DOCKER_MOUNTS"] = json.dumps(
+            [
+                ["gone", f"/host_mnt{compose}/{script}", dest, None],
+                ["old", f"{compose}/{script}", dest, "old\n"],
+                ["old", f"{compose}/inspection-renderer.cjs", "/opt/r.cjs", "old\n"],
+                ["same", f"{compose}/{script}", dest, current],
+                ["other", "/srv/elsewhere/file", "/data/file", None],
+                ["folder", f"{compose}/https", "/https", None],
+            ]
+        )
+        self.run_bootstrap(self.TENANT, "up")
+        calls = [c["args"] for c in self.docker_calls()]
+        removed = [c for c in calls if c[:2] == ["rm", "-f"] and len(c) == 3]
+        self.assertEqual(removed, [["rm", "-f", "gone"], ["rm", "-f", "old"]])
+        core_up = next(
+            i for i, c in enumerate(calls) if "up" in c and "--wait" in c and "app" in c
+        )
+        self.assertLess(calls.index(["rm", "-f", "old"]), core_up)
 
     def test_voice_off_removes_this_projects_voice_containers(self):
         self.env["FAKE_DOCKER_OPS_IDS"] = "voice123"

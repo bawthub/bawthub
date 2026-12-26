@@ -229,6 +229,10 @@ case "$*" in
     # FAKE_RUNS_PINS: app and frontend run what the settings pin.
     case "$*" in *service=app*) key=APP_IMAGE_REF ;; *) key=TENANT_FRONTEND_IMAGE_REF ;; esac
     [ "${FAKE_RUNS_PINS:-0}" != 1 ] || sed -n "s/^$key=//p" "$BAWTHUB_DIR/deploy/tenant.env" ;;
+  # A running container that mounts deploy/compose/forward.cjs and holds FAKE_HELD.
+  'ps -q --filter label=com.docker.compose.project=sample') [ -z "${FAKE_HELD:-}" ] || echo held-container ;;
+  'inspect --format '*.Mounts*) echo "held-container|/host_mnt$BAWTHUB_DIR/deploy/compose/forward.cjs|/opt/forward.cjs" ;;
+  'exec held-container cat /opt/forward.cjs') printf '%s\\n' "$FAKE_HELD" ;;
   'ps -q --filter label=com.docker.compose.project='*) [ "${FAKE_RUNNING:-0}" = 1 ] && echo running-container ;;
   'ps -a --no-trunc --format {{.Image}}') printf '%s\\n' "${FAKE_IN_USE_REF:-}" ;;
   'ps -aq '*'service=agent-bridge') [ -z "${FAKE_BRIDGE_KEY:-}" ] || echo sample-bridge ;;
@@ -4006,6 +4010,38 @@ esac
         again = self.run_bundle(self.make_bundle("b3"), "update")
         self.assertEqual(again.returncode, 0, again.stderr)
         self.assertTrue((self.dir / "deploy/added-later.txt").exists())
+
+    def test_going_back_removes_a_container_holding_the_newer_releases_file(self):
+        # The release going back may be too old to check this itself.
+        (self.src / "deploy/compose").mkdir(exist_ok=True)
+        (self.src / "deploy/compose/forward.cjs").write_text("one\n")
+        self.commit_src("release one")
+        self.assertEqual(self.run_bundle(self.make_bundle("b1")).returncode, 0)
+        (self.src / "deploy/compose/forward.cjs").write_text("two\n")
+        self.commit_src("release two")
+        self.publish_release("d")
+        two = self.make_bundle("b2")
+        calls = self.root / "home/docker-calls"
+        named = self.env_file.read_text()
+        legacy = named.replace("TENANT_NAME=", "COMPOSE_PROJECT_NAME=")
+        self.assertNotEqual(named, legacy)
+        for manifest, held, removed in (
+            (named, "two", 1),
+            (named, "one", 0),
+            (legacy, "two", 1),
+        ):
+            with self.subTest(held=held, legacy=manifest == legacy):
+                self.env_file.write_text(manifest)
+                calls.unlink(missing_ok=True)
+                result = self.run_bundle(
+                    two, "update", FAKE_UPDATE_RC="5", FAKE_HELD=held
+                )
+                self.assertEqual(result.returncode, 3, result.stderr)
+                self.assertEqual(
+                    calls.read_text().splitlines().count("rm -f held-container"),
+                    removed,
+                )
+        self.assertEqual(self.bootstrap_calls()[-1], "up")
 
     def test_failed_bundle_update_over_a_clone_keeps_the_bundle_files(self):
         # TASK-2917 review: the clone's stale HEAD still tracks a file the
