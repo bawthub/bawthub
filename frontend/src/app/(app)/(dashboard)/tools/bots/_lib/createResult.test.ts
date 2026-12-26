@@ -1,7 +1,8 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
-import { ApiError, toolsApi, type BotCreateRequest, type BotProfileDetail } from "@/app/tools/api";
-import { createFailureMessage, mergeCreatedBot, submitBotDraft } from "./createResult";
+import { ApiError } from "@/lib/apiClient";
+import { toolsApi, type BotCreateRequest, type BotProfileDetail } from "@/app/tools/api";
+import { createFailureMessage, submitBotDraft, withCreatedBot } from "./createResult";
 
 const payload: BotCreateRequest = { slug: "new-bot", name: "New", system_prompt: "Prompt", endpoint_id: 17, tags: [], runtime_settings: { history_scope: "none" } };
 const created: BotProfileDetail = { ...payload, settings: { history_scope: "none" } };
@@ -20,7 +21,7 @@ test("TASK-1889: complete create uses exactly one atomic POST, no follow-up sett
   assert.deepEqual(JSON.parse(String(calls[0].init?.body)), payload);
 });
 
-for (const status of [400, 409, 422]) {
+for (const status of [400, 401, 403, 409, 422, 429]) {
   test(`TASK-1889: ${status} rejects once and leaves submitted draft unchanged`, async (t) => {
     let calls = 0;
     const before = structuredClone(payload);
@@ -31,7 +32,7 @@ for (const status of [400, 409, 422]) {
     await assert.rejects(submitBotDraft(payload), (error) => {
       assert(error instanceof ApiError);
       assert.equal(error.status, status);
-      assert.match(createFailureMessage(error), /Rejected draft.*draft is kept.*no changes/i);
+      assert.match(createFailureMessage(error), /Rejected draft\. Your draft is kept.*no changes/i);
       return true;
     });
     assert.equal(calls, 1);
@@ -40,7 +41,7 @@ for (const status of [400, 409, 422]) {
 }
 
 test("TASK-1889: uncertain network/server/malformed success never retries or promises rollback", async () => {
-  for (const error of [new TypeError("Lost response"), new ApiError("Server failed", 503, null)]) {
+  for (const error of [new TypeError("Lost response"), new ApiError("Server failed", 503, null), new ApiError("Timed out", 408, null)]) {
     let calls = 0;
     await assert.rejects(submitBotDraft(payload, async () => { calls++; throw error; }));
     assert.equal(calls, 1);
@@ -50,13 +51,10 @@ test("TASK-1889: uncertain network/server/malformed success never retries or pro
   await assert.rejects(submitBotDraft(payload, async () => ({ ...created, slug: "other-bot" })), /complete created profile/);
 });
 
-test("TASK-1889: created profile joins a missing roster, increments once and replaces stale row", () => {
-  const initial = mergeCreatedBot(null, created);
-  assert.deepEqual(initial, { profiles: [created], total_count: 1 });
-  const next = mergeCreatedBot({ profiles: [{ ...created, name: "Stale" }], total_count: 5 }, created);
-  assert.equal(next.total_count, 5);
-  assert.deepEqual(next.profiles, [created]);
-  assert.deepEqual(mergeCreatedBot({ profiles: [{ ...created, slug: "existing" }], total_count: 5 }, created), {
-    profiles: [{ ...created, slug: "existing" }, created], total_count: 6,
-  });
+test("a created bot joins the shared list once, and a list that never loaded stays unloaded", () => {
+  const alpha = { slug: "alpha", name: "Alpha" };
+  const next = withCreatedBot([alpha], created);
+  assert.deepEqual(next, [alpha, { slug: "new-bot", name: "New", tags: [] }]);
+  assert.equal(withCreatedBot(next, created), next);
+  assert.equal(withCreatedBot(undefined, created), undefined);
 });

@@ -1,16 +1,19 @@
 import assert from "node:assert/strict";
-import { mock, test } from "node:test";
+import { before, mock, test } from "node:test";
 import { Hono } from "hono";
+import { BROWSER_CHECK_ENTITY_ID } from "../lib/auth/browserCheck";
 import type { AppEnv } from "../lib/env";
 import { setRequestUser } from "../lib/identity/requestUser";
 import { parsePlaygroundNotification } from "../lib/playgroundNotifications";
 import { proxyRoutes } from "../middleware/proxy";
-import { playgroundRoutes } from "./playground";
 
+const doneItems: string[][] = [];
+mock.module("../lib/lookAtStore", { namedExports: { dismissLookAtArtifact: async (user: string, id: string) => { doneItems.push([user, id]); throw new Error("database away"); } } });
 
 const app = new Hono<AppEnv>();
-app.use("*", async (c, next) => { setRequestUser(c, { id: "test-user", email: null, via: "picker" }); await next(); });
-app.route("/", playgroundRoutes);
+let userId = "test-user";
+app.use("*", async (c, next) => { setRequestUser(c, { id: userId, email: null, via: "picker" }); await next(); });
+before(async () => { app.route("/", (await import("./playground")).playgroundRoutes); });
 
 const ID = "pg_01JABCDEFGHJKMNPQRSTVWXYZ0";
 
@@ -58,6 +61,16 @@ test("a malformed artifact id never reaches upstream", async () => {
     assert.equal(response.status, 404, id);
     assert.equal(seen.length, 0, id);
   }
+});
+
+test("one artifact says whether this account may approve it", async () => {
+  const canApprove = async () => {
+    const { response } = await call(`/api/playground/${ID}`, {}, () => Response.json({ id: ID, task_id: "TASK-1" }));
+    return ((await response.json()) as { can_approve?: boolean }).can_approve;
+  };
+  assert.equal(await canApprove(), true);
+  userId = BROWSER_CHECK_ENTITY_ID;
+  try { assert.equal(await canApprove(), false); } finally { userId = "test-user"; }
 });
 
 test("open rewrites the content path to this proxy", async () => {
@@ -171,8 +184,10 @@ test("the bell entry is fixed to the Playground page and keyed by artifact", () 
   assert.equal(parsed.turnId, `playground-${ID}`);
   assert.equal(parsed.metadata.link, "/bots/playground");
   assert.equal(parsed.kind, "other");
+  assert.equal(parsed.revision, 1);
   assert.ok("error" in parsePlaygroundNotification({ artifactId: "../x", botId: "vex", userId: "u", title: "t", message: "m" }));
   assert.ok("error" in parsePlaygroundNotification({ artifactId: ID, botId: "vex", userId: "u", title: "", message: "m" }));
+  assert.ok("error" in parsePlaygroundNotification({ artifactId: ID, botId: "vex", userId: "u", title: "t", message: "m", revision: 0 }));
 });
 
 test("batch binds identity, forwards one selection and rejects unsafe IDs or permanent delete outside Trash", async () => {
@@ -205,11 +220,14 @@ test("list forwards view and search; state and delete forward with checks", asyn
   assert.equal(bad.seen.length, 0);
 
   const approve = (body: unknown) => call(`/api/playground/${ID}/approve`,
-    { method: "POST", body: JSON.stringify(body) }, () => Response.json({ id: ID, approved_revisions: [3] }));
+    { method: "POST", body: JSON.stringify(body) }, () => Response.json({ id: ID, revision: 3, approved_revisions: [3] }));
   const approved = await approve({ revision: 3 });
   assert.equal(approved.response.status, 200);
   assert.ok(approved.seen[0].url.pathname.endsWith(`/v1/playground/${ID}/approve`));
   assert.equal(approved.seen[0].init?.body, JSON.stringify({ revision: 3 }));
+  assert.deepEqual(doneItems, [["test-user", ID]], "its Look at lines are done; failing to drop them doesn't fail the approval");
+  assert.equal((await approve({ revision: 2 })).response.status, 200);
+  assert.equal(doneItems.length, 1, "approving an earlier version leaves the newer one waiting");
   for (const revision of [0, 1.5, "3", undefined]) assert.equal((await approve({ revision })).response.status, 400);
 
   const gone = await call(`/api/playground/${ID}/delete`, { method: "POST" }, () => Response.json({ folder: "deleted" }));

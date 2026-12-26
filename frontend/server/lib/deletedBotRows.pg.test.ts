@@ -1,7 +1,7 @@
 // TASK-3403: a deleted bot's rows against the real migrations. Uses
 // pgTestDatabase.ts: set TENANT_PG_TEST_URL to a THROWAWAY cluster; skipped otherwise.
 import assert from "node:assert/strict";
-import { after, before, test } from "node:test";
+import { after, before, mock, test } from "node:test";
 import { createPgTestDatabase, pgTestSkip as skip, type PgTestDatabase } from "./pgTestDatabase";
 
 let db: PgTestDatabase | undefined;
@@ -11,6 +11,8 @@ before(async () => {
   if (skip) return;
   db = await createPgTestDatabase("t3403");
   process.env.DATABASE_URL = db.url;
+  // The post-commit publish must not reach a live llm-bawt.
+  mock.module("./taskWrites/publish", { namedExports: { publishTaskChanged: async () => {}, publishProjectChanged: async () => {} } });
   ({ removeDeletedBotRows } = await import("./deletedBotRows"));
 });
 

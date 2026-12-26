@@ -10,8 +10,8 @@
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "@/lib/routing";
-import { notify } from "../../notifications";
-import { useAppResync } from "../stream/appResync";
+import { notify } from "@/lib/notifications/notify";
+import { useAppResync } from "@/lib/appResync";
 import { endUnlessOpen, enterPrivateThread, tabIsInPrivateThread } from "./privateTab";
 import { threadScopeKey, useThreadStore } from "./useThreadStore";
 

@@ -1,5 +1,5 @@
 import type { ChangedFilesSummary } from "@/app/chat/changedFiles/types";
-import type { WorkspaceFile } from "../workspace/types";
+import type { WorkspaceFile } from "@/lib/repoWorkspace";
 
 /** Display adapter only: repository scope is not a fabricated chat turn. */
 export function workspaceCommitSummary(files: WorkspaceFile[]): ChangedFilesSummary {

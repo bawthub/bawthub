@@ -7,8 +7,9 @@
  * catalog is operator data.
  */
 
-import { formatSeconds, opsFailed, parseOpsJob, type OpsJobView } from "./toolResults/opsResults";
+import { opsFailed, parseOpsJob, type OpsJobView } from "./toolResults/opsResults";
 import { asRecord, humanize, str } from "./toolResults/parse";
+import { formatSeconds } from "@/lib/format";
 
 /** The catalog fields this card reads; a subset of the ops `Operation` row. */
 export interface OpsCatalogLabel {

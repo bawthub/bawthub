@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ArrowDown, ArrowUp, ChevronLeft, Layers, MessageSquareText, Trash2, User, type LucideIcon } from "lucide-react";
-import ErrorState from "@/app/(app)/(dashboard)/tools/_components/ErrorState";
+import { Notice } from "@/lib/ui/Notice";
 import LoadingState from "@/app/(app)/(dashboard)/tools/_components/LoadingState";
-import { formatFullTimestamp } from "@/app/(app)/(dashboard)/tools/_lib/dates";
+import { formatFullTimestamp } from "@/lib/dates";
 import type { TurnLogDetailResponse, TurnLogListResponse } from "@/app/tools/api";
 import { RichMarkdown } from "@/lib/MarkdownRenderer";
 import { Badge } from "@/lib/ui";
@@ -155,7 +155,7 @@ export default function TurnReader({ turn, detail, loading, error, onBack, onWip
       tabIndex={0} aria-label="Turn content" data-testid="turn-detail-scroll" data-turn-reader-flow=""
       className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-2.5 [container-type:size] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-cyan-300 @[39rem]:p-4">
       <div className="mx-auto max-w-[68rem]">
-        {error ? <div className="mb-3"><ErrorState title="Turn problem" message={error} /></div> : null}
+        {error ? <div className="mb-3"><Notice tone="error" title="Turn problem">{error}</Notice></div> : null}
         {loading && !detail ? <LoadingState label="Loading turn" /> : null}
         {!loading && !detail && !error ? <p className="text-body text-white/70">Select a turn to read it.</p> : null}
         {detail ? <>

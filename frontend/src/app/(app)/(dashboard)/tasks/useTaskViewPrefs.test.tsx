@@ -15,7 +15,7 @@ Object.defineProperties(globalThis, {
 });
 
 const useAppStore = create<{ selectedUser: string }>(() => ({ selectedUser: "a" }));
-mock.module("@/app/useAppStore", { namedExports: { useAppStore } });
+mock.module("@/lib/useAppStore", { namedExports: { useAppStore } });
 
 /** A stand-in preferences provider: one server store per user. */
 const server: Record<string, Record<string, unknown>> = {};

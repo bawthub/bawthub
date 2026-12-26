@@ -19,6 +19,7 @@ import {
 } from "@/app/(app)/(dashboard)/tools/bots/_lib/promptCacheTtl";
 import { useBotBySlug } from "@/lib/useBots";
 import { Select } from "@/lib/ui";
+import { emitAppEvent } from "@/lib/appEvents";
 
 export type CacheTtlSave = { action: "none" } | { action: "delete" } | { action: "set"; value: string };
 
@@ -58,7 +59,7 @@ function PromptCacheTtlControl({ botSlug }: { botSlug: string }): React.ReactEle
       return plan;
     },
     onSuccess: (plan) => {
-      if (plan.action !== "none") window.dispatchEvent(new CustomEvent("app:bots-updated"));
+      if (plan.action !== "none") emitAppEvent("app:bots-updated");
     },
   });
 
@@ -96,7 +97,6 @@ function PromptCacheTtlControl({ botSlug }: { botSlug: string }): React.ReactEle
           align="end"
           disabled={saveMutation.isPending || !botQuery.data}
           error={!!error}
-          menuZIndex={1100}
           triggerClassName="!min-h-7 !h-7 bg-white/[0.04] py-0 text-caption"
         />
       )}

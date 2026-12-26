@@ -74,7 +74,7 @@ export function ResponseDividerLine({ responseId, tools, info, minimal = false }
       aria-label={info?.ordinal ? `Call ${info.ordinal}: ${detail}` : detail}
       title={detail}
       data-response-divider={responseId}
-      className={`grid min-w-0 grid-cols-[minmax(0,1fr)_minmax(0,auto)_minmax(0,1fr)] items-center gap-x-2 whitespace-nowrap text-caption leading-none text-white/42${minimal ? " py-px" : ""}`}
+      className={`@container/response grid min-w-0 grid-cols-[minmax(0,1fr)_minmax(0,auto)_minmax(0,1fr)] items-center gap-x-2 whitespace-nowrap text-caption leading-none text-white/42${minimal ? " py-px" : ""}`}
     >
       <span aria-hidden="true" className={minimal ? "h-px bg-linear-to-r from-transparent to-white/16" : "h-px bg-white/16"} />
       <span className={minimal
@@ -85,8 +85,8 @@ export function ResponseDividerLine({ responseId, tools, info, minimal = false }
         <span className="shrink-0 tabular-nums">{tools} {tools === 1 ? "tool" : "tools"}</span>
         {model && (
           <>
-            <span aria-hidden="true" className="hidden text-white/25 sm:inline">·</span>
-            <span className="hidden truncate sm:inline">{model}</span>
+            <span aria-hidden="true" className="hidden text-white/25 @[32rem]/response:inline">·</span>
+            <span className="hidden truncate @[32rem]/response:inline">{model}</span>
           </>
         )}
         {u?.inputTokens !== undefined && (
@@ -95,8 +95,8 @@ export function ResponseDividerLine({ responseId, tools, info, minimal = false }
             <span className="shrink-0 tabular-nums">
               ↑{formatTokenCount(u.inputTokens)}
               {u.outputTokens !== undefined && (
-                // Phone width: the output count yields to the wait.
-                <span className={waitMs !== undefined ? "hidden sm:inline" : undefined}>
+                // Narrow: the output count yields to the wait.
+                <span className={waitMs !== undefined ? "hidden @[32rem]/response:inline" : undefined}>
                   {` ↓${formatTokenCount(u.outputTokens)}`}
                 </span>
               )}

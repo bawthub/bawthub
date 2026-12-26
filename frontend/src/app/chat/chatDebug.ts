@@ -16,7 +16,7 @@
  * Near-zero cost when disabled: each call does one localStorage read, so a
  * flag set in this tab's console takes effect immediately.
  */
-import { readDevicePreference } from "@/app/devicePreference";
+import { readDevicePreference } from "@/lib/devicePreference";
 import { DEVICE_PREF_KEYS } from "@/lib/prefKeys";
 
 type Tag = "req" | "res" | "chunk" | "tool" | "warn" | "done" | "err" | "sse" | "abort" | "toolmap";

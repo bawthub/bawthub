@@ -32,11 +32,11 @@ import { Select } from "@/lib/ui";
 import type { SelectOption } from "@/lib/ui";
 import { useBotBySlug, useBots } from "@/lib/useBots";
 import { asBotSlug } from "@/lib/botSlug";
-import { useBotColors } from "@/app/chat/useBotColors";
-import { BotAvatar } from "@/app/chat/BotAvatar";
+import { useBotColors } from "@/lib/bots/useBotColors";
+import { BotAvatar } from "@/lib/bots/BotAvatar";
 import { getPalette } from "@/lib/botColorUtils";
 import { useChatStream } from "@/app/chat/stream/ChatStreamContext";
-import { useAppStore } from "@/app/useAppStore";
+import { useAppStore } from "@/lib/useAppStore";
 import { useNavigateToBot } from "@/app/useNavigateToBot";
 import TaskStatusIcon, { taskStatusLabel } from "./TaskStatusIcon";
 import { STATUS_BADGE_STYLES, PICKABLE_STATUSES } from "@/app/tasks/taskStatus";
@@ -44,8 +44,8 @@ import { TaskTag } from "@/app/tasks/TaskTag";
 import { BlockedReason, WaitingReason, useBlockedStatusChange, type StatusChange } from "./BlockedReasonDialog";
 import { useTaskMutation, type TaskEdit } from "@/app/tasks/taskEdits";
 import { isChangedTaskDetail } from "@/app/tasks/taskChangedEvents";
-import { notifyRequestFailure, notifyImageUploadFailures } from "@/app/notifications/notifyRequestFailure";
-import { timeAgo } from "@/lib/timeAgo";
+import { notifyRequestFailure, notifyImageUploadFailures } from "@/lib/notifications/notifyRequestFailure";
+import { timeAgo } from "@/lib/dates";
 import { CheckLinksBlock } from "./CheckLinks";
 import PriorityBadge from "./PriorityBadge";
 import TaskArchiveChip from "./TaskArchiveChip";
@@ -71,7 +71,7 @@ import { CoreMarkdown, RichMarkdown } from "@/lib/MarkdownRenderer";
 import { uploadImage } from "@/lib/uploads";
 import { readImageFile } from "@/lib/readImageFile";
 import HighlightMatch from "./HighlightMatch";
-import { useTaskModalStore } from "@/app/tasks/useTaskModalStore";
+import { useTaskModalStore } from "@/lib/useTaskModalStore";
 import { useTaskCopyActions } from "./useTaskCopyActions";
 import "./taskModalTypography.css";
 
@@ -187,16 +187,19 @@ export default function TaskDetailView({
     await saveDeps({ id: task.id, dependsOnIds });
   }, [task.id, saveDeps]);
 
+  // Another window can delete the card this popup shows; it stays open as Deleted.
+  const canDelete = editable && task.status !== "DELETED";
   const handleDelete = useCallback(async () => {
     try {
       await agentsApi.deleteTask(task.id);
+      if (variant === "modal") closeTaskModal();
     } catch (err) {
       console.error("Failed to delete task:", err);
       notifyRequestFailure(err, "Couldn't delete the task", { source: "Tasks" });
     } finally {
       setConfirmDelete(false);
     }
-  }, [task.id]);
+  }, [task.id, variant, closeTaskModal]);
 
   const handleGoToChat = useCallback(() => {
     if (!task.agentBotId) return;
@@ -271,7 +274,6 @@ export default function TaskDetailView({
               size="sm"
               className="shrink-0"
               triggerClassName="touch-hit rounded-full focus-visible:ring-2 focus-visible:ring-sky-300/70"
-              menuZIndex={1100}
               renderTrigger={({ open }) => (
                 <span
                   title="Change status"
@@ -562,10 +564,10 @@ export default function TaskDetailView({
       )}
 
       {/* ── Actions ── */}
-      {(editable || actions) && (
+      {(canDelete || actions) && (
         <div className="flex items-center gap-2 border-t border-white/8 pt-3">
           {actions}
-          {editable && (
+          {canDelete && (
             <>
               <div className="flex-1" />
               {!confirmDelete ? (

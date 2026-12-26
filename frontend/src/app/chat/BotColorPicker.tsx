@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { PopupShell } from "@/lib/ui/PopupShell";
-import { Button } from "@/lib/ui";
+import { Button, Notice } from "@/lib/ui";
 import { Palette, X } from "lucide-react";
 import IdentityColorPicker from "@/app/_components/IdentityColorPicker";
 import { useSaveProfileFields } from "@/app/tools/profileEditorApi";
@@ -70,9 +70,9 @@ export function BotColorPicker({
               onClick={() => picked && void saveColor(picked)}>{saving ? "Saving…" : "Save"}</Button>
           </div>
           {error && (
-            <p className="mt-2 rounded-lg border border-red-400/25 bg-red-500/10 px-2.5 py-2 text-caption text-red-200">
+            <Notice tone="error" size="sm" className="mt-2">
               {error}
-            </p>
+            </Notice>
           )}
         </div>
     </PopupShell>

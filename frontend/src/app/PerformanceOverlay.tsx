@@ -150,7 +150,7 @@ export default function PerformanceOverlay() {
 
   return (
     <div
-      className="fixed bottom-4 right-4 z-[99999] w-72 rounded-xl border border-white/15 bg-slate-900/95 p-3 text-caption font-mono backdrop-blur-lg shadow-2xl"
+      className="fixed bottom-4 right-4 z-debug w-72 rounded-xl border border-white/15 bg-slate-900/95 p-3 text-caption font-mono backdrop-blur-lg shadow-2xl"
       style={{ pointerEvents: "auto" }}
     >
       <div className="mb-2 flex items-center justify-between">

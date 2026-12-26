@@ -1,5 +1,5 @@
-import { notify } from "@/app/notifications";
-import { notifyRequestFailure } from "@/app/notifications/notifyRequestFailure";
+import { notify } from "@/lib/notifications/notify";
+import { notifyRequestFailure } from "@/lib/notifications/notifyRequestFailure";
 import { JobOutcomeError, resolutionNotice, type ResolutionResult } from "./useGovernance";
 
 /**

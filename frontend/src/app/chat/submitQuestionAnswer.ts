@@ -1,3 +1,4 @@
+import { apiErrorFrom, readJson } from "@/lib/apiClient";
 import { makeMessageId } from "./makeMessageId";
 import { resolvedAuthorOr, type MessageAuthor } from "./messageAuthor";
 import type { useChatStreamActions } from "./stream/ChatStreamContext";
@@ -36,8 +37,8 @@ export async function submitQuestionAnswer({
     headers: { "content-type": "application/json" },
     body: JSON.stringify(body),
   });
-  const data = (await res.json().catch(() => null)) as AnswerResult | null;
-  if (!res.ok || !data?.ok) throw new Error(data?.detail || `request failed (${res.status})`);
+  const data = await readJson<AnswerResult>(res);
+  if (!data.ok) throw apiErrorFrom(data, res.status);
   return continueAfterAnswer(data, { questionId, botId, userId, chatStream, viewerAuthor });
 }
 

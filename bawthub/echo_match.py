@@ -122,11 +122,15 @@ class EchoMatcher:
             if heard_at - lag <= s.play_at <= heard_at + EARLY_SEC
         ]
 
-    def playing(self, heard_at: float) -> bool:
-        """Whether reply words could be in the mic audio at ``heard_at``."""
+    def playing(self, heard_at: float, lag_after_reply: float = LAG_SEC) -> bool:
+        """Whether reply words could be in the mic audio at ``heard_at``.
+
+        ``lag_after_reply`` is how long they still could be once it is over.
+        """
+        over = bool(self._spoken) and heard_at > self._spoken[-1].play_at
+        lag = lag_after_reply if over else LAG_SEC
         return any(
-            heard_at - LAG_SEC <= s.play_at <= heard_at + EARLY_SEC
-            for s in self._spoken
+            heard_at - lag <= s.play_at <= heard_at + EARLY_SEC for s in self._spoken
         )
 
     def _step(self, word: str, heard_at: float, run: _Run) -> tuple[bool, _Run]:

@@ -3,6 +3,7 @@
 
 import asyncio
 
+import numpy as np
 import pytest
 
 import bawthub.openai_realtime_api_events as ora
@@ -180,7 +181,7 @@ async def test_voice_at_countdown_end_waits_for_the_pause_score(
     monkeypatch.setattr("bawthub.utterance_review.REVIEW_RESUME_GRACE_SEC", 0.1)
     handler, sent = _handler()
     handler.review.seconds = 0.05
-    handler.review._caller_voice_in_last = lambda _s: True  # type: ignore[method-assign]
+    handler.review.caller_voice_in_last = lambda _s: True  # type: ignore[method-assign]
     await handler.review.submit_or_review()
     await asyncio.sleep(0.08)  # countdown over, grace running
     assert sent == []
@@ -198,7 +199,7 @@ async def test_quiet_countdown_end_sends_without_grace(
     monkeypatch.setattr("bawthub.utterance_review.REVIEW_RESUME_GRACE_SEC", 5.0)
     handler, sent = _handler()
     handler.review.seconds = 0.05
-    handler.review._caller_voice_in_last = lambda _s: False  # type: ignore[method-assign]
+    handler.review.caller_voice_in_last = lambda _s: False  # type: ignore[method-assign]
     await handler.review.submit_or_review()
     await asyncio.sleep(0.1)
 
@@ -207,7 +208,7 @@ async def test_quiet_countdown_end_sends_without_grace(
 
 def test_caller_voice_needs_a_level_reference() -> None:
     handler = BawtHubHandler()
-    assert handler.review._caller_voice_in_last(1.0) is False
+    assert handler.review.caller_voice_in_last(1.0) is False
 
 
 @pytest.mark.asyncio
@@ -222,9 +223,7 @@ async def test_cancel_outside_review_is_ignored() -> None:
 @pytest.mark.asyncio
 async def test_session_sets_review_seconds() -> None:
     handler, _ = _handler()
-    await handler.update_session(
-        ora.SessionConfig(allow_recording=False, review_seconds=0)
-    )
+    await handler.update_session(ora.SessionConfig(review_seconds=0))
     assert handler.review.seconds == 0
 
 
@@ -423,3 +422,100 @@ async def test_words_heard_during_cleanup_win(monkeypatch: pytest.MonkeyPatch) -
     assert (
         handler.chatbot.chat_history[-1]["content"] == "turn of the lights and the fan"
     )
+
+
+def _cut_call(monkeypatch: pytest.MonkeyPatch) -> tuple[BawtHubHandler, list[str]]:
+    """TASK-4115: live words stopped after "smell of"; the re-read has "paint"."""
+    from bawthub import stt_final_pass
+
+    async def settings() -> stt_final_pass.Settings:
+        return stt_final_pass.Settings(True, ())
+
+    async def transcribe(*_args: object, **_kw: object) -> list[dict]:
+        texts = ["smell", "of", "paint"]
+        return [
+            {"text": t, "start": 0.5 + i * 0.4, "end": 0.8 + i * 0.4}
+            for i, t in enumerate(texts)
+        ]
+
+    async def caller(_start: float, _end: float) -> bool:
+        return True
+
+    # The cleanup would drop the message as noise.
+    _cleanup(monkeypatch, "", drop=True)
+    monkeypatch.setattr(stt_final_pass, "configured", lambda: True)
+    monkeypatch.setattr(stt_final_pass, "settings", settings)
+    monkeypatch.setattr(stt_final_pass, "transcribe", transcribe)
+    handler, sent = _handler("smell of")
+    handler.review.seconds = 0
+    second = np.full(handler.input_sample_rate, 0.1, np.float32)
+    for sec in range(1, 5):
+        handler.voice_filter.add_audio(float(sec), second)
+    handler.n_samples_received = handler.input_sample_rate * 4
+    handler.turn_word_secs = [0.6, 1.0]
+    monkeypatch.setattr(handler.voice_filter, "caller_throughout", caller)
+    return handler, sent
+
+
+@pytest.mark.asyncio
+async def test_a_lost_ending_comes_back_and_is_not_dropped_as_noise(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    handler, sent = _cut_call(monkeypatch)
+    await handler.review.submit_or_review()
+    assert sent == ["smell of paint"]
+
+
+@pytest.mark.asyncio
+async def test_a_softly_spoken_word_does_not_lose_the_ending(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    handler, sent = _cut_call(monkeypatch)
+    # "paint" (1.3 to 1.6) is soft; the caller was at full level just before it.
+    monkeypatch.setattr(handler.speaker_gate, "threshold_db", lambda _at: -30.0)
+    monkeypatch.setattr(
+        handler.voice_filter,
+        "peak_db",
+        lambda start, end: -20.0 if start <= 1.15 <= end else -40.0,
+    )
+    await handler.review.submit_or_review()
+    assert sent == ["smell of paint"]
+
+
+@pytest.mark.asyncio
+async def test_a_resumed_review_is_reread_from_the_words_as_first_heard(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """TASK-4151: the first review already changed how many words there are."""
+    handler, sent = _cut_call(monkeypatch)
+    handler.turn_live_words = ["smell", "of"]
+    handler.chatbot.chat_history[-1]["content"] = "the smell of it"
+    await handler.review.submit_or_review()
+    assert sent == ["smell of paint"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("why", ["voice", "rejected", "quiet", "playback", "slow"])
+async def test_a_lost_ending_that_may_be_someone_else_stays_out(
+    monkeypatch: pytest.MonkeyPatch, why: str
+) -> None:
+    from bawthub import utterance_review
+
+    handler, sent = _cut_call(monkeypatch)
+
+    async def answer(_start: float, _end: float) -> bool:
+        await asyncio.sleep(1 if why == "slow" else 0)
+        return why == "slow"
+
+    if why in ("voice", "slow"):
+        monkeypatch.setattr(handler.voice_filter, "caller_throughout", answer)
+        monkeypatch.setattr(utterance_review, "CONFIRM_VOICE_TIMEOUT_SEC", 0.05)
+    elif why == "rejected":
+        handler.rejected_secs.append(1.3)
+    elif why == "quiet":
+        monkeypatch.setattr(handler.speaker_gate, "threshold_db", lambda _at: 0.0)
+    else:
+        monkeypatch.setattr(handler.barge_in, "reply_playing_at", lambda _at: True)
+    await handler.review.submit_or_review()
+    # Only "smell of" is left, and the cleanup still judges it as before.
+    assert sent == []

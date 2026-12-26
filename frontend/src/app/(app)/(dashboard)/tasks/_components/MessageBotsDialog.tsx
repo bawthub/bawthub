@@ -4,14 +4,14 @@ import clsx from "clsx";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { FanoutReceipt } from "./FanoutReceipt";
 import { Check, Loader2, Send, Users, X } from "lucide-react";
-import { BotChip } from "../../../../chat/BotChip";
-import { useBotColors } from "../../../../chat/useBotColors";
+import { BotChip } from "@/lib/bots/BotChip";
+import { useBotColors } from "@/lib/bots/useBotColors";
 import { getPalette } from "@/lib/botColorUtils";
 import { isWorkEligibleBot } from "@/lib/botTags";
 import { isAgentBot, useBots } from "@/lib/useBots";
 import { randomUuid } from "@/lib/randomUuid";
-import { EditorDialog } from "@/lib/ui";
-import { useAppStore } from "../../../../useAppStore";
+import { EditorDialog, Notice } from "@/lib/ui";
+import { useAppStore } from "@/lib/useAppStore";
 import { useStreamingBotIds } from "../../../../chat/stream/useStreamingBotIds";
 import {
   FANOUT_MODES, MESSAGE_BOTS_ENDPOINT, buildFanoutRequest, fanoutErrorMessage, hasRefusals,
@@ -256,7 +256,7 @@ export default function MessageBotsDialog({ initialMessage = "", onClose }: { in
           </div>
 
           {state.kind === "error" && (
-            <p role="alert" className="rounded-lg border border-red-400/30 bg-red-500/10 px-3 py-2 text-body text-red-200">{state.message}</p>
+            <Notice tone="error">{state.message}</Notice>
           )}
         </div>
       )}

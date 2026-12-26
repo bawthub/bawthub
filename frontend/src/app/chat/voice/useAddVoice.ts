@@ -8,9 +8,9 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { createTtsSettingsApi, type TtsConfig } from "@/app/(app)/(dashboard)/tools/tts/ttsSettingsApi";
-import { buildAddableVoices, fetchGrokCatalog, findDisabledVoice, findSavedVoice, savedOnlyRows, type AddableVoice, type AddProvider, type GrokCatalogVoice } from "@/lib/voiceCatalog/addableVoices";
-import { pocketCloneForm, pocketVoiceId } from "@/lib/voiceCatalog/moshiVoiceLibrary";
-import { useVoiceLibrary } from "@/lib/voiceCatalog/useVoiceLibrary";
+import { buildAddableVoices, fetchGrokCatalog, findDisabledVoice, findSavedVoice, savedOnlyRows, type AddableVoice, type AddProvider, type GrokCatalogVoice } from "@/app/voiceCatalog/addableVoices";
+import { pocketCloneForm, pocketVoiceId } from "@/app/voiceCatalog/moshiVoiceLibrary";
+import { useVoiceLibrary } from "@/app/voiceCatalog/useVoiceLibrary";
 
 export type AddedVoice = { provider: AddProvider; id: string; path?: string };
 

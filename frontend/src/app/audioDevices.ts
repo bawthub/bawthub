@@ -10,7 +10,7 @@
 import { useEffect, useState } from "react";
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
-import { inNativeShell } from "./nativeShell/nativeShell";
+import { inNativeShell } from "@/lib/nativeShell";
 import { DEVICE_STORE_KEYS } from "@/lib/prefKeys";
 
 export interface AudioDevice {

@@ -116,16 +116,23 @@ export function collectBoneNames(root: THREE.Object3D): Set<string> {
 }
 
 /**
- * A UV-tile primitive split out by bake-vrm-morphs carries the index of the
- * primitive it came from. It takes that primitive's name, or the node's name
- * when the mesh had one primitive, so a saved hide setting covers every piece.
+ * The mesh a UV-tile piece was cut from, or the mesh itself when it isn't a
+ * piece. A split-out primitive carries the index of the one it came from.
+ */
+export function tileSource(mesh: THREE.Object3D): THREE.Object3D {
+  const of = (mesh as THREE.Mesh).geometry?.userData.bawthubTileOf as unknown;
+  return (typeof of === "number" && mesh.parent?.children[of]) || mesh;
+}
+
+/**
+ * A UV-tile piece takes its source's name, or the node's name when the mesh
+ * had one primitive, so a saved hide setting covers every piece.
  */
 function tileSourceName(mesh: THREE.Object3D): string | null {
   const ud = (mesh as THREE.Mesh).geometry?.userData as { bawthubTileOf?: unknown; bawthubPrimCount?: unknown } | undefined;
-  const parent = mesh.parent;
-  if (!ud || typeof ud.bawthubTileOf !== "number" || !parent) return null;
-  if (ud.bawthubPrimCount === 1) return parent.name || null;
-  return parent.children[ud.bawthubTileOf]?.name || null;
+  if (typeof ud?.bawthubTileOf !== "number" || !mesh.parent) return null;
+  if (ud.bawthubPrimCount === 1) return mesh.parent.name || null;
+  return mesh.parent.children[ud.bawthubTileOf]?.name || null;
 }
 
 /** The name settings key a mesh's Shapes and Materials by: a UV-tile piece

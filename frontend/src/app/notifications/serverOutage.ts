@@ -1,5 +1,5 @@
-import { notify } from "./notify";
-import { emitAppResync, onAppResync } from "@/app/chat/stream/appResync";
+import { notify } from "@/lib/notifications/notify";
+import { emitAppResync, onAppResync } from "@/lib/appResync";
 import { announcedRestart, onAnnouncedRestartChange } from "@/app/system/announcedRestart";
 import { BACKEND_UNAVAILABLE } from "@/lib/backendUnavailable";
 

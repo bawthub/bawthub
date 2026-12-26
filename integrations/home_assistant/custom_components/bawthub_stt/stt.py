@@ -24,6 +24,10 @@ TARGET_CHANNELS = 1
 FRAME_SAMPLES = 1920
 FRAME_BYTES = FRAME_SAMPLES * 2  # s16le
 FRAME_TIME_SEC = FRAME_SAMPLES / TARGET_SAMPLE_RATE
+# The recognizer can name the last word (a number most of all) well over a second
+# after it was said, but answers a marker after half a second of audio. This much
+# silence goes first; it is processed far faster than real time.
+TAIL_SILENCE_FRAMES = 20  # 1.6 s
 POST_SEND_MAX_WAIT_S = 15
 API_HEADERS = {"kyutai-api-key": "public_token"}
 
@@ -181,6 +185,8 @@ class BawtHubSTTProvider(stt.Provider):
                 )
                 if marker_bytes is None or silence_bytes is None:
                     raise RuntimeError("Could not serialize STT end of audio")
+                for _ in range(TAIL_SILENCE_FRAMES):
+                    await ws.send(silence_bytes)
                 await ws.send(marker_bytes)
                 audio_sent = True
 

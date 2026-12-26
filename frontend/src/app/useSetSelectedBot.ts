@@ -3,7 +3,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { usePreferences } from "@/lib/preferences";
 import { BOTS_QUERY_KEY, type BotRecord } from "@/lib/useBots";
 
-import { useAppStore } from "./useAppStore";
+import { useAppStore } from "@/lib/useAppStore";
 import { ACCOUNT_PREF_KEYS } from "@/lib/prefKeys";
 
 /**

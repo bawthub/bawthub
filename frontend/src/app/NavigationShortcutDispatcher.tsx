@@ -135,7 +135,7 @@ export default function NavigationShortcutDispatcher() {
 
   return (
     <>
-      {hint ? <div aria-live="polite" className="pointer-events-none fixed bottom-5 left-1/2 z-[260] -translate-x-1/2 rounded-xl border border-cyan-200/20 bg-slate-950/90 px-4 py-2 text-body font-semibold text-cyan-100 shadow-2xl backdrop-blur-xl">
+      {hint ? <div aria-live="polite" className="pointer-events-none fixed bottom-5 left-1/2 z-notice-front -translate-x-1/2 rounded-xl border border-cyan-200/20 bg-slate-950/90 px-4 py-2 text-body font-semibold text-cyan-100 shadow-2xl backdrop-blur-xl">
         {hint}
       </div> : null}
       {helpOpen ? <ShortcutHelpDialog onClose={() => setHelpOpen(false)} /> : null}

@@ -2,15 +2,10 @@
 
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
-import { onAppResync } from "../stream/appResync";
-import {
-  applyChangedFilesChanged,
-  assembleChangedFilesChunk,
-  CHANGED_FILES_CHANGED_WINDOW_EVENT,
-  eventTargetsConversation,
-  parseChangedFilesChanged,
-} from "./changedFilesLive";
+import { onAppResync } from "@/lib/appResync";
+import { applyChangedFilesChanged, assembleChangedFilesChunk, eventTargetsConversation, parseChangedFilesChanged } from "./changedFilesLive";
 import type { ConversationChangedFilesResult } from "./types";
+import { onAppEvent } from "@/lib/appEvents";
 
 const ROOT = "conversation-changed-files";
 
@@ -40,11 +35,10 @@ export function applyChangedFilesFrame(queryClient: QueryClient, detail: unknown
 export function useChangedFilesLiveSync(): void {
   const queryClient = useQueryClient();
   useEffect(() => {
-    const onFrame = (event: Event) => applyChangedFilesFrame(queryClient, (event as CustomEvent).detail);
-    window.addEventListener(CHANGED_FILES_CHANGED_WINDOW_EVENT, onFrame);
+    const offFrame = onAppEvent("app:changed-files-changed", (detail) => applyChangedFilesFrame(queryClient, detail));
     const offResync = onAppResync(() => { void queryClient.invalidateQueries({ queryKey: [ROOT] }); }, undefined, { spread: true });
     return () => {
-      window.removeEventListener(CHANGED_FILES_CHANGED_WINDOW_EVENT, onFrame);
+      offFrame();
       offResync();
     };
   }, [queryClient]);

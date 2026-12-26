@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
-import { notify } from "@/app/notifications";
+import { notify } from "@/lib/notifications/notify";
 import { copyImageDeferred } from "@/lib/clipboard";
 import type { PlaygroundArtifact } from "./api";
 

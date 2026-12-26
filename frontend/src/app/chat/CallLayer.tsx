@@ -7,10 +7,8 @@ import { createPortal } from "react-dom";
  *  own stacking context (z-0), so a pane-local z-index can never beat portaled
  *  overlays (reasoning window, popovers, sheets). The bar's room is therefore
  *  measured from an in-pane anchor and rendered in a fixed layer on <body>. */
-export const CALL_LAYER_Z = "z-[10300]";
-/** `reserveBottom` (TASK-2995) keeps that many px at the room's bottom free,
- *  so the bar sits above the composer for the whole call. */
-export function CallLayer({ bottomOffset, reserveBottom = 0, children }: { bottomOffset?: number; reserveBottom?: number; children: ReactNode }) {
+export const CALL_LAYER_Z = "z-call";
+export function CallLayer({ bottomOffset, children }: { bottomOffset?: number; children: ReactNode }) {
   const anchorRef = useRef<HTMLDivElement>(null);
   const [rect, setRect] = useState<{ left: number; top: number; width: number; height: number } | null>(null);
   useLayoutEffect(() => {
@@ -43,7 +41,7 @@ export function CallLayer({ bottomOffset, reserveBottom = 0, children }: { botto
       <div ref={anchorRef} aria-hidden data-testid="call-layer-anchor" className="pointer-events-none invisible absolute left-3 right-16 top-3 bottom-2" />
       {/* Always mounted, so the bar's own observers find its room on the first commit. */}
       {createPortal(
-        <div data-composer-offset={bottomOffset} data-testid="call-layer" className={`pointer-events-none fixed ${CALL_LAYER_Z}`} style={rect ? { ...rect, height: Math.max(0, rect.height - reserveBottom) } : { visibility: "hidden" }}>
+        <div data-composer-offset={bottomOffset} data-testid="call-layer" className={`pointer-events-none fixed ${CALL_LAYER_Z}`} style={rect ?? { visibility: "hidden" }}>
           {children}
         </div>,
         document.body,

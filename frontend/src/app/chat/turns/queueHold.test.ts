@@ -15,7 +15,7 @@ import {
 } from "./queueHold";
 import { __resetStopRequestsForTests, requestTurnStop } from "./stopTurn";
 import { QueueHoldStripView } from "../QueueHoldStrip";
-import { useNotificationStore } from "../../notifications/useNotificationStore";
+import { useNotificationStore } from "@/lib/notifications/useNotificationStore";
 
 const EXPIRES = "2026-10-24T12:10:00+00:00";
 const SUMMARY = { gate_id: 7, expires_at: EXPIRES, queued_count: 3 };
@@ -104,7 +104,7 @@ test("a failed action reports it and re-reads the hold", async (t) => {
   assert.deepEqual(held("bot-a"), HOLD);
   const [notice] = useNotificationStore.getState().notifications;
   assert.equal(notice.title, "Could not resume the queue");
-  assert.match(notice.message, /HTTP 500: db down/);
+  assert.match(notice.message, /db down/);
 });
 
 test("the strip renders the count with Resume and Cancel all, and nothing without a hold", () => {

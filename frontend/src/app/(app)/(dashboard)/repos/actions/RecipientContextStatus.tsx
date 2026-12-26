@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { useLiveRefresh } from "@/app/notifications/liveRefresh";
+import { useLiveRefresh } from "@/lib/notifications/liveRefresh";
 import { fetchRecipientContext, recipientContextText } from "./recipientContext";
 
 const statusLabels = { healthy: "Healthy", warning: "Filling up", critical: "Near limit", unknown: "Unknown" };

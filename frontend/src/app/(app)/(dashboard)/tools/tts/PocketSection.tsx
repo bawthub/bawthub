@@ -3,7 +3,7 @@ import { parseNumberInput } from "../_lib/numberInput";
 import { SaveControls, SectionCard } from "./SectionCard";
 import type { PocketSettings, PocketVoiceConfig, PocketWorkerVoice, ProviderSection, TtsSettingsApi } from "./ttsSettingsApi";
 import { useSettingsDraft } from "./useSettingsDraft";
-import type { VoiceAudition } from "@/lib/voiceCatalog/useVoiceAudition";
+import type { VoiceAudition } from "@/app/voiceCatalog/useVoiceAudition";
 import { SavedVoiceList, SavedVoiceRow, useSavedVoiceList, useVoiceMutations, type VoicesChange } from "./voiceRows";
 
 const input = "min-h-11 w-full min-w-0 rounded-lg border border-white/20 bg-slate-950/70 px-3 text-reading text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-300";

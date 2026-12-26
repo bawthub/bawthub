@@ -82,11 +82,10 @@ test("healthy state renders no home attention", () => {
 
 test("a health_changed frame's verdict is used as-is; a status-only or bad one falls back to a refetch (TASK-3210)", async () => {
   const { healthFromEvent } = await import("@/lib/systemHealthApi");
-  const frame = (detail: unknown) => Object.assign(new Event("app:health-changed"), { detail });
-  assert.deepEqual(healthFromEvent(frame({ _type: "health_changed", status: "down", health: data })), data);
-  assert.equal(healthFromEvent(frame({ _type: "health_changed", status: "ok" })), null);
-  assert.equal(healthFromEvent(frame({ _type: "health_changed", status: "ok", health: { status: "ok" } })), null);
-  assert.equal(healthFromEvent(frame(null)), null);
+  assert.deepEqual(healthFromEvent({ _type: "health_changed", status: "down", health: data }), data);
+  assert.equal(healthFromEvent({ _type: "health_changed", status: "ok" }), null);
+  assert.equal(healthFromEvent({ _type: "health_changed", status: "ok", health: { status: "ok" } }), null);
+  assert.equal(healthFromEvent(null), null);
 });
 
 test("an older verdict never replaces a newer one, whichever path brings it (TASK-3210)", async () => {

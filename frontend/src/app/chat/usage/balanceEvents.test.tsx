@@ -10,11 +10,8 @@ import { useChatStore } from "../useChatStore";
 import { usageQueryOptions, type ProviderUsage } from "../useUsage";
 import { dispatchUnifiedEvent } from "../useUnifiedEventStream";
 import { handleProviderBalanceEvent } from "./useProviderBalanceEvents";
-import {
-  applyBalanceUpdate, BALANCE_UPDATE_EVENT, forgetRecentBalanceUpdate,
-  applyPushedUsage, mergeProviderBalance, mergeRecentBalanceUpdates, validBalanceUpdate,
-  type BalanceUpdate,
-} from "./balanceEvents";
+import { applyBalanceUpdate, forgetRecentBalanceUpdate, applyPushedUsage, mergeProviderBalance, mergeRecentBalanceUpdates, validBalanceUpdate, type BalanceUpdate } from "./balanceEvents";
+import { onAppEvent } from "@/lib/appEvents";
 
 Object.defineProperty(globalThis, "window", { value: new EventTarget(), configurable: true });
 
@@ -49,11 +46,7 @@ test("turn completion updates the mounted chip cache immediately, even if chat a
   useChatStore.getState().recordTurnCompletion({
     turnId: "balance-test-turn", botId: "bot", userId: "user", status: "completed", ts: 109,
   });
-  const listener = (event: Event) => {
-    const detail = (event as CustomEvent<BalanceUpdate>).detail;
-    applyBalanceUpdate(client, detail);
-  };
-  window.addEventListener(BALANCE_UPDATE_EVENT, listener);
+  const off = onAppEvent("app:usage-balance-update", (detail) => { applyBalanceUpdate(client, detail); });
   try {
     dispatchUnifiedEvent(JSON.stringify({
       _type: "turn_complete", bot_id: "bot", user_id: "user", turn_id: "balance-test-turn",
@@ -61,7 +54,7 @@ test("turn completion updates the mounted chip cache immediately, even if chat a
     }));
     assert.match(chip(client), /API <\/span><span[^>]*>\$47\.25<\/span>/);
   } finally {
-    window.removeEventListener(BALANCE_UPDATE_EVENT, listener);
+    off();
     useChatStore.getState().clearTurnCompletion("bot", "balance-test-turn");
     client.clear();
   }
@@ -183,6 +176,22 @@ test("TASK-3179: an older push never replaces a newer turn_complete balance", ()
     applyBalanceUpdate(client, update(35, 200));
     applyPushedUsage(client, { access_path_key: path, report: report(38, 150) });
     assert.equal(mergeRecentBalanceUpdates(client.getQueryData<ProviderUsage>(key)!).balance?.remaining_usd, 35);
+  } finally {
+    forgetRecentBalanceUpdate(provider);
+    client.clear();
+  }
+});
+
+test("TASK-4128: a pushed balance applies when only the frame names its path, as the server sends it", () => {
+  const client = new QueryClient();
+  const key = usageQueryOptions("bot", null, path).queryKey;
+  client.setQueryData(key, report(40, 100));
+  try {
+    assert.equal(applyPushedUsage(client, { access_path_key: path, report: { ...report(39, 200), access_path_key: null } }), true);
+    assert.equal(client.getQueryData<ProviderUsage>(key)?.balance?.remaining_usd, 39);
+    // A report that names a different path is still refused.
+    assert.equal(applyPushedUsage(client, { access_path_key: path, report: { ...report(1, 300), access_path_key: "other-api" } }), false);
+    assert.equal(client.getQueryData<ProviderUsage>(key)?.balance?.remaining_usd, 39);
   } finally {
     forgetRecentBalanceUpdate(provider);
     client.clear();

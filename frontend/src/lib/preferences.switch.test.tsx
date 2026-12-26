@@ -12,7 +12,7 @@ Object.defineProperties(globalThis, {
   navigator: { configurable: true, value: win.navigator }, IS_REACT_ACT_ENVIRONMENT: { configurable: true, value: true },
 });
 const useAppStore = create<{ selectedUser: string }>(() => ({ selectedUser: "a" }));
-mock.module("@/app/useAppStore", { namedExports: { useAppStore } });
+mock.module("@/lib/useAppStore", { namedExports: { useAppStore } });
 
 type Pending = { subject: string; method: string; body?: string; keepalive?: boolean; order?: string; resolve: (data: unknown, status?: number) => void };
 const requests: Pending[] = [];

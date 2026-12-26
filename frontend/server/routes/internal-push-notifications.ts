@@ -14,6 +14,7 @@ import { parsePlaygroundNotification } from "../lib/playgroundNotifications";
 import { parseOpsNotification } from "../lib/opsNotifications";
 import { defaultNotificationRecipients } from "../lib/notificationRecipients";
 import { publishNotificationRows } from "../lib/notificationEvents";
+import { restoreRevisedLookAt } from "../lib/lookAtStore";
 
 export const internalPushNotificationRoutes = new Hono<AppEnv>();
 
@@ -73,12 +74,17 @@ internalPushNotificationRoutes.post("/internal/notifications/ops", async (c) => 
 });
 
 // TASK-2190: one bell entry per Playground artifact, linking to the page. A
-// retry upserts on the artifact id, so it never adds a second entry.
+// retry upserts on the artifact id, so it never adds a second entry. A new
+// version adds none either: it puts the item back in Look at (TASK-4144).
 internalPushNotificationRoutes.post("/internal/notifications/playground", async (c) => {
   const parsed = parsePlaygroundNotification(await c.req.json().catch(() => null));
   if ("error" in parsed) return c.json({ error: parsed.error }, 400);
   try {
-    const { entityId, turnId, ...content } = parsed;
+    const { entityId, turnId, revision, ...content } = parsed;
+    if (revision > 1) {
+      await restoreRevisedLookAt(entityId, content.metadata.artifactId);
+      return c.json({ ok: true });
+    }
     await prisma.botReplyNotification.upsert({
       where: { entityId_turnId: { entityId, turnId } },
       create: { entityId, turnId, ...content },

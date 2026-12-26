@@ -1,13 +1,9 @@
 import type { QueryClient } from "@tanstack/react-query";
 import { normalizeUsageReport, usageQueryOptions, validUsageBalance, type ProviderUsage, type UsageBalance } from "../useUsage";
 import type { TurnCompleteEvent } from "../unifiedEventTypes";
+import { emitAppEvent } from "@/lib/appEvents";
 
 export type BalanceUpdate = NonNullable<TurnCompleteEvent["balance_update"]>;
-export const BALANCE_CHANGED_EVENT = "app:provider-balance";
-export const BALANCE_SAVED_EVENT = "app:provider-balance-saved";
-export const BALANCE_UPDATE_EVENT = "app:usage-balance-update";
-/** Relayed `provider_usage` frames (chat/stream/windowRelays). */
-export const PROVIDER_USAGE_EVENT = "app:provider-usage";
 const latest = new Map<string, BalanceUpdate>();
 
 /** A user-saved anchor or deletion supersedes any previously pushed turn. */
@@ -44,7 +40,7 @@ export function applyBalanceUpdate(client: QueryClient, update: BalanceUpdate): 
   latest.set(update.provider, update);
   client.setQueriesData<ProviderUsage>({ queryKey: ["provider-usage"] }, (old) =>
     old ? mergeProviderBalance(old, update) : old);
-  window.dispatchEvent(new CustomEvent<BalanceUpdate>(BALANCE_CHANGED_EVENT, { detail: update }));
+  emitAppEvent("app:provider-balance", update);
   return true;
 }
 
@@ -62,7 +58,10 @@ export interface ProviderUsagePush {
 export function applyPushedUsage(client: QueryClient, push: ProviderUsagePush | null | undefined): boolean {
   const path = push?.access_path_key;
   if (typeof path !== "string" || !path) return false;
-  const report = normalizeUsageReport(push?.report, path);
+  // The server names the path on the frame and leaves the report's own null.
+  const raw = push?.report as Partial<ProviderUsage> | null | undefined;
+  const report = normalizeUsageReport(
+    raw && typeof raw === "object" && raw.access_path_key == null ? { ...raw, access_path_key: path } : raw, path);
   if (!report || report.provider === "unavailable") return false;
   // Pushes can overlap or replay, and the cache never goes stale on its own:
   // a report read before the cached one never replaces it.
@@ -86,7 +85,7 @@ export function applyPushedUsage(client: QueryClient, push: ProviderUsagePush | 
  * duplicate-turn guard (a local HTTP stream may finish first). */
 export function publishBalanceUpdate(update: unknown): void {
   if (validBalanceUpdate(update)) {
-    window.dispatchEvent(new CustomEvent<BalanceUpdate>(BALANCE_UPDATE_EVENT, { detail: update }));
+    emitAppEvent("app:usage-balance-update", update);
   }
 }
 

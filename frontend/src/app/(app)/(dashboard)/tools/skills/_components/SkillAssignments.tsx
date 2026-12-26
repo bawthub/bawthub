@@ -4,7 +4,7 @@ import clsx from "clsx";
 import { useState } from "react";
 import { Globe, Lock, Plus, Tag, X } from "lucide-react";
 import type { BotTag } from "@/app/tools/api";
-import { BotAvatar } from "@/app/chat/BotAvatar";
+import { BotAvatar } from "@/lib/bots/BotAvatar";
 import {
   overCapDetail,
   type BotSkillSummary,
@@ -29,6 +29,7 @@ import { BudgetMeter, CaveatChips, ModeControl, ModeLegend, OverCapNotice } from
 import { useSkillWritePending, type useSkillWrites } from "@/app/tools/skills/useSkills";
 import type { BotLook } from "./SkillList";
 import { PaneMessage, errorText } from "./PaneMessage";
+import { Notice } from "@/lib/ui/Notice";
 
 type Writes = ReturnType<typeof useSkillWrites>;
 
@@ -114,7 +115,7 @@ export function SkillAssignments({
     failure?.at === key ? (
       failure.overCap
         ? <OverCapNotice detail={failure.overCap} nameOf={nameOf} />
-        : <p role="alert" className="rounded-lg border border-rose-400/25 bg-rose-500/10 px-3 py-2 text-label text-rose-100/90">Not saved: {failure.message}</p>
+        : <Notice tone="error" size="sm">Not saved: {failure.message}</Notice>
     ) : null;
 
   return (

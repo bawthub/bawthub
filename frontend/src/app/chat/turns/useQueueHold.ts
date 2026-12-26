@@ -14,7 +14,7 @@ import {
   useQueueHolds,
   type QueueHold,
 } from "./queueHold";
-import { useLiveRefresh } from "../../notifications/liveRefresh";
+import { useLiveRefresh } from "@/lib/notifications/liveRefresh";
 
 export type QueueHoldAction = "resume" | "cancel-all";
 

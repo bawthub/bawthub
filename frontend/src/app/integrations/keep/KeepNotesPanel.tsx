@@ -2,9 +2,9 @@ import { useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import clsx from "clsx";
 import { ListChecks, Loader2, Paperclip, Plus, RefreshCw, Search, StickyNote, Users } from "lucide-react";
-import { Button, FormSheet, Input } from "@/lib/ui";
+import { Button, FormSheet, Input, Notice } from "@/lib/ui";
 import { ViewTabs } from "@/lib/ui/ViewTabs";
-import { formatRelativeTime } from "@/app/(app)/(dashboard)/tools/_lib/dates";
+import { formatRelativeTime } from "@/lib/dates";
 import { keepApi, type KeepDraft, type KeepNote, type KeepWriteResult } from "../api";
 import KeepNoteDetail from "./KeepNoteDetail";
 import KeepNoteEditor from "./KeepNoteEditor";
@@ -78,7 +78,7 @@ export default function KeepNotesPanel({ integrationId, notify, filter: ownerFil
     {!controlled && <ViewTabs label="Filter notes" idBase="keep-notes-filter" items={KEEP_FILTERS} value={filter} panel={false}
       onChange={(next) => { setFilter(next); if (view?.mode === "view") setView(null); }} />}
     {query.isPending ? <div className="flex min-h-32 items-center justify-center gap-2 text-caption text-white/40"><Loader2 className="h-3.5 w-3.5 animate-spin" />Loading notes…</div>
-      : query.isError ? <p role="alert" className="rounded-xl border border-red-300/20 bg-red-400/5 p-3 text-caption text-red-200">{(query.error as Error).message}</p>
+      : query.isError ? <Notice tone="error" size="sm">{(query.error as Error).message}</Notice>
       : notes.length === 0 ? <p className="rounded-xl border border-dashed border-white/10 p-6 text-center text-caption text-white/40">{search ? "No matches." : trashed ? "Trash is empty." : "No notes yet."}</p>
       : <ul className="divide-y divide-white/[0.06] overflow-hidden rounded-xl border border-white/[0.08] bg-white/[0.025]">
         {notes.map((n) => {

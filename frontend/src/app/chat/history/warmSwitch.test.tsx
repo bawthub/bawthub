@@ -5,6 +5,7 @@ import { Window } from "happy-dom";
 import { useChatHistory, type ChatHistoryApi, type UseChatHistoryArgs } from "./useChatHistory";
 import { useChatStore } from "../useChatStore";
 import type { ChatStreamContextValue } from "../stream/ChatStreamContext";
+import { emitAppEvent } from "@/lib/appEvents";
 
 const window = new Window({ url: "http://localhost/chat/warm-fixture-a" });
 Object.defineProperties(globalThis, {
@@ -99,9 +100,7 @@ test("warm switches reuse fresh history, preserve active turns, and still repair
 
     const beforeReconcile = requests.length;
     await act(async () => {
-      window.dispatchEvent(new window.CustomEvent("app:active-history-reconcile", {
-        detail: { userId: "viewer", botIds: [a] },
-      }));
+      emitAppEvent("app:active-history-reconcile", { userId: "viewer", botIds: [a] } as never);
     });
     await settle();
     assert.equal(requests.length, beforeReconcile + 1, "Long-gap authoritative repair bypasses freshness");

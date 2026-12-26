@@ -1,9 +1,9 @@
 import clsx from "clsx";
 import { KeyRound } from "lucide-react";
 import { type ReactNode, useMemo } from "react";
-import ProviderIcon from "@/app/chat/ProviderIcon";
+import ProviderIcon from "@/app/models/ProviderIcon";
 import { DROP_HIGHLIGHT, DroppableRouteRow, MovableBotChip } from "@/app/tools/botModelDrag";
-import { providerDisplayName } from "@/lib/ui";
+import { providerDisplayName } from "@/app/models/modelProviders";
 import { JobModelChip } from "@/app/tools/JobModelChip";
 import type { JobModel } from "@/app/tools/jobModel";
 import type { CatalogModel, ModelAccessPath, ModelEndpoint } from "@/app/tools/api";

@@ -22,6 +22,7 @@ import {
   type ContextKeyMeta,
   type ResolvedSetting,
 } from "../_lib/contextModel";
+import { Notice } from "@/lib/ui/Notice";
 
 export type { ResolvedSetting };
 
@@ -173,9 +174,9 @@ export default function ContextSettingsList({
   return (
     <div className="@container">
       {error && !advanced ? (
-        <div role="alert" className="mb-3 rounded-xl border border-red-400/25 bg-red-500/10 px-3 py-2 text-caption text-red-100">
+        <Notice tone="error" size="sm" className="mb-3">
           {error}
-        </div>
+        </Notice>
       ) : null}
       <div className={`grid gap-[var(--gap)] ${CONTEXT_SIZES} ${columns.length > 1 ? "@[900px]:grid-cols-2" : ""}`}>
         {columns.map((column) => (

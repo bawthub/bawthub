@@ -8,7 +8,7 @@
  * controls live in static component code, so search can only find the
  * section itself.
  */
-import type { ConfigSchemaEntry } from "@/app/tools/api-types";
+import type { ConfigSchemaEntry } from "@/lib/api-types";
 import type { ResolvedMainMenuEntry, ResolvedMainMenuItem } from "@/lib/navigation/types";
 import { CONTEXT_GROUPS, contextSettingLabel, type ContextKeyMeta } from "../context/_lib/contextModel";
 import type { StaticSettingsControl } from "./staticSettingsKeywords";

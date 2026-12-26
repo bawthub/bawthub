@@ -1,5 +1,6 @@
 "use client";
 
+import { Switch } from "@/lib/ui/Switch";
 import React from "react";
 import { createPortal } from "react-dom";
 import { ChevronRight, MessageSquare, Volume2 } from "lucide-react";
@@ -73,12 +74,7 @@ export function MenuSwitchRow({ icon: Icon, label, hint, checked, onChange, disa
         {label}
         {hint && <span className="block leading-snug text-white/45">{hint}</span>}
       </label>
-      <button id={id} type="button" role="switch" aria-checked={checked} disabled={disabled} onClick={() => onChange(!checked)}
-        className="relative flex h-11 w-11 shrink-0 items-center justify-center rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300/70 disabled:cursor-not-allowed">
-        <span aria-hidden="true" className={`relative h-5 w-9 rounded-full transition-colors ${checked ? "bg-cyan-500/80" : "bg-white/15"}`}>
-          <span className={`absolute left-0.5 top-0.5 h-4 w-4 rounded-full bg-white shadow transition-transform ${checked ? "translate-x-4" : "translate-x-0"}`} />
-        </span>
-      </button>
+      <Switch id={id} on={checked} disabled={disabled} onChange={onChange} className="mx-1 disabled:opacity-100" />
     </div>
   );
 }
@@ -128,7 +124,7 @@ export function ComposerActionsSheet({ onClose, children }: { onClose: () => voi
   return createPortal(
     <div
       ref={backdropRef}
-      className="fixed inset-0 z-[1000] flex items-end justify-end overflow-hidden bg-black/50 p-3"
+      className="fixed inset-0 z-popup flex items-end justify-end overflow-hidden bg-black/50 p-3"
       style={{
         paddingTop: "max(env(safe-area-inset-top, 0px), 0.75rem)",
         paddingBottom: "max(env(safe-area-inset-bottom, 0px), 0.75rem)",

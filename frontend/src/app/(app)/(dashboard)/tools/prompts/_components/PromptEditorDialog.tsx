@@ -1,8 +1,8 @@
 import { ChevronDown, Eye, Loader2, RotateCcw, Save, ShieldCheck } from "lucide-react";
 import type { Dispatch, ReactNode, SetStateAction } from "react";
-import { Textarea } from "@/lib/ui";
+import { Textarea, Notice } from "@/lib/ui";
 import StatusBadge from "@/app/(app)/(dashboard)/tools/_components/StatusBadge";
-import { formatShortTimestamp } from "@/app/(app)/(dashboard)/tools/_lib/dates";
+import { formatShortTimestamp } from "@/lib/dates";
 import type {
   PromptRecord,
   PromptScopeType,
@@ -27,7 +27,7 @@ import {
   type EditorTab,
   type PromptNoticeState,
 } from "../_lib/promptEditor";
-import { Btn, Notice, VersionCard } from "./PromptControls";
+import { Btn, VersionCard } from "./PromptControls";
 import PromptModal from "./PromptModal";
 
 export type PromptEditorDialogProps = {
@@ -148,9 +148,9 @@ export default function PromptEditorDialog({
           <Loader2 className="h-5 w-5 animate-spin" /> Loading prompt…
         </div>
       ) : detailError ? (
-        <div className="rounded-2xl border border-red-300/20 bg-red-400/10 p-4 text-body text-red-200">
+        <Notice tone="error">
           {detailError}
-        </div>
+        </Notice>
       ) : editor && selectedPrompt ? (
         <div className="grid gap-4">
           <div className="flex flex-wrap items-center gap-2">
@@ -174,7 +174,7 @@ export default function PromptEditorDialog({
           </p>
 
           {retired ? (
-            <Notice tone="error" message={retiredPromptMessage(selectedPrompt)} />
+            <Notice tone="warning">{retiredPromptMessage(selectedPrompt)}</Notice>
           ) : null}
 
           <label className="flex items-start gap-2 rounded-xl border border-white/[0.08] bg-white/[0.025] px-3 py-2 text-body text-white/70">
@@ -203,7 +203,7 @@ export default function PromptEditorDialog({
           </label>
 
           {notice ? (
-            <Notice tone={notice.tone} message={notice.message} onDismiss={() => setNotice(null)} />
+            <Notice tone={notice.tone} onDismiss={() => setNotice(null)}>{notice.message}</Notice>
           ) : null}
 
           {working ? <p role="status" className="text-body text-cyan-100">Saving prompt changes. Wait before closing this editor.</p> : null}
@@ -469,9 +469,9 @@ export default function PromptEditorDialog({
                         <Loader2 className="h-4 w-4 animate-spin" /> Loading history…
                       </div>
                     ) : versionsError ? (
-                      <div className="rounded-xl border border-red-300/20 bg-red-400/10 p-3 text-body text-red-200">
+                      <Notice tone="error">
                         {versionsError}
-                      </div>
+                      </Notice>
                     ) : versions?.versions.length ? (
                       versions.versions.map((version) => (
                         <VersionCard

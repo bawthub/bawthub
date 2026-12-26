@@ -6,9 +6,7 @@
  * unreadable, so reload it. `as_of` (server ms) orders the reload against
  * events: a replay older than the cached read changes nothing.
  */
-import type { OpsJob } from "../(app)/(dashboard)/tools/approvals/_lib/types";
-
-export const OPS_JOBS_LIVE_WINDOW_EVENT = "app:ops-jobs-live";
+import type { OpsJob } from "@/lib/opsApi";
 
 export interface LiveJobsData {
   jobs: OpsJob[];

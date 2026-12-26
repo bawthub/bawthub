@@ -54,10 +54,6 @@ export function unpinResumeCursor(stream: string): void {
   _pinned.delete(stream);
 }
 
-export function isResumeCursorPinned(stream: string): boolean {
-  return _pinned.has(stream);
-}
-
 export function __resetPinnedCursorsForTests(): void {
   _pinned.clear();
 }

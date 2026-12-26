@@ -9,7 +9,7 @@ import { passkeySignInProblem } from "./passkeySignInProblem";
 import { createAuthClient } from "better-auth/client";
 import { passkeyClient } from "@better-auth/passkey/client";
 import { oauthProviderClient } from "@better-auth/oauth-provider/client";
-import { dropDeviceSubscription } from "@/app/notifications/webPush";
+import { dropDeviceSubscription } from "@/lib/notifications/webPush";
 
 export const authClient = createAuthClient({
   baseURL: typeof window === "undefined" ? undefined : window.location.origin,

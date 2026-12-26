@@ -1,7 +1,8 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { timelineDetailQuery, type TimelineDay, type TimelineIndex } from "./timelineApi";
+import { timelineDetailQuery } from "./timelineApi";
+import type { TimelineDay, TimelineIndex } from "@/lib/timelineTypes";
 import { formatDayLabel } from "./timelineDates";
 import { sessionLabel } from "./timelineMarks";
 import TimelineSummaryExcerpts from "./TimelineSummaryExcerpts";

@@ -1,21 +1,12 @@
 "use client";
 
+import { confirmAction } from "@/lib/ui/confirmAction";
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Loader2, LockKeyhole, Pencil, Trash2 } from "lucide-react";
 import SectionHeader from "../_components/SectionHeader";
-import { useLiveRefresh } from "@/app/notifications/liveRefresh";
-import {
-  BOT_SECRETS_CHANGED,
-  BOT_SECRETS_QUERY_KEY,
-  EXPIRY_CHOICES,
-  describeExpiry,
-  deleteBotSecret,
-  listBotSecrets,
-  saveBotSecret,
-  type BotSecret,
-  type ExpiryChoice,
-} from "@/lib/botSecrets";
+import { useLiveRefresh } from "@/lib/notifications/liveRefresh";
+import { BOT_SECRETS_QUERY_KEY, EXPIRY_CHOICES, describeExpiry, deleteBotSecret, listBotSecrets, saveBotSecret, type BotSecret, type ExpiryChoice } from "@/lib/botSecrets";
 
 /**
  * Settings > Bot secrets (TASK-2942): the passwords and keys you gave bots
@@ -26,7 +17,7 @@ export default function SecretsSettingsPage() {
   const queryClient = useQueryClient();
   const secrets = useQuery({ queryKey: BOT_SECRETS_QUERY_KEY, queryFn: listBotSecrets });
   useLiveRefresh(() => { void queryClient.invalidateQueries({ queryKey: BOT_SECRETS_QUERY_KEY }); }, {
-    windowEvents: [BOT_SECRETS_CHANGED],
+    windowEvents: ["bot-secrets:changed"],
   });
   const [editing, setEditing] = useState<string | null>(null);
 
@@ -83,8 +74,12 @@ function SecretRow({ secret, editing, onEdit }: { secret: BotSecret; editing: bo
     }
   };
 
-  const remove = () => {
-    if (window.confirm(`Delete the secret "${secret.name}"? Bot scripts that read it will stop working.`)) {
+  const remove = async () => {
+    if (await confirmAction({
+      title: `Delete the secret “${secret.name}”?`,
+      description: "Bot scripts that read it will stop working.",
+      confirmLabel: "Delete secret",
+    })) {
       void run("delete", () => deleteBotSecret(secret.name));
     }
   };

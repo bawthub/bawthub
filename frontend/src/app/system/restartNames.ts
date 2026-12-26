@@ -1,4 +1,4 @@
-import type { OpsJob } from "../(app)/(dashboard)/tools/approvals/_lib/types";
+import type { OpsJob } from "@/lib/opsApi";
 
 /**
  * TASK-3958: the one place that turns a restarted service into words. The

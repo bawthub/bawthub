@@ -16,11 +16,10 @@ Components, hooks, and utilities live directly in `src/app/` organized by featur
 | `(app)/chat/` | Text chat UI with streaming responses |
 | `(app)/voice/` | Voice call interface with animated orb |
 | `(app)/tools/` | Tools dashboard (bots, memory, turn logs, TTS admin, ops, system, raw API) |
-| `(app)/unraid/` | Unraid container management dashboard |
 | `(app)/avatar/` | 3D avatar system with VRM models |
 | `(app)/agents/` | Agent task system for AI-driven workflows |
 | `(app)/docker/` | Docker container monitoring |
-| `api/` | Next.js API routes (llm-bawt proxy, Unraid, agents, etc.) |
+| `api/` | Next.js API routes (llm-bawt proxy, agents, etc.) |
 | `lib/` | Shared utilities, Prisma client, reusable UI components |
 
 ### State Management
@@ -105,7 +104,6 @@ AudioContext ← AudioWorklet ← Opus Decoder ← Base64 ← WebSocket
 
 ### Database (Prisma)
 PostgreSQL via Prisma 7 stores persistent UI data:
-- `UnraidContainer` / `UnraidContainerGroup` — Unraid dashboard state
 - `UserPreference` — User settings (key-value)
 - `BotColorMapping` — Bot color overrides
 - `AvatarSettings` / `AvatarSettingsPreset` — 3D avatar configuration

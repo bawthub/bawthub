@@ -4,6 +4,8 @@ import React, { useState, useCallback, useMemo } from "react";
 import JsonView from "@uiw/react-json-view";
 import { bawthubDarkTheme } from "./JsonTree";
 import { Trash2, Loader2, Copy, Check, ChevronDown, ChevronRight, Eye, EyeOff } from "lucide-react";
+import { copyToClipboard } from "@/lib/clipboard";
+import { sortByMostRecent } from "./sortByMostRecent";
 
 /**
  * Determines what kind of resource an API result contains,
@@ -54,86 +56,6 @@ function extractItemArray(data: unknown): { items: unknown[]; key: string } | nu
   }
 
   return null;
-}
-
-const TIME_SORT_KEYS = [
-  "timestamp",
-  "created_at",
-  "updated_at",
-  "started_at",
-  "finished_at",
-  "last_run_at",
-  "next_run_at",
-  "session_start_time",
-  "session_end_time",
-] as const;
-
-const ISO_WITHOUT_TIMEZONE_RE = /^\d{4}-\d{2}-\d{2}[T\s]\d{2}:\d{2}(?::\d{2}(?:\.\d{1,6})?)?$/;
-
-function normalizeTimestampString(value: string): string {
-  const trimmed = value.trim();
-  if (ISO_WITHOUT_TIMEZONE_RE.test(trimmed)) {
-    return `${trimmed.replace(" ", "T")}Z`;
-  }
-  return trimmed;
-}
-
-function toEpochMs(value: unknown): number | null {
-  if (typeof value === "number") {
-    if (!Number.isFinite(value)) return null;
-    return value > 1e12 ? value : value * 1000;
-  }
-
-  if (typeof value === "string") {
-    const trimmed = normalizeTimestampString(value);
-    if (!trimmed) return null;
-
-    const numeric = Number(trimmed);
-    if (Number.isFinite(numeric)) {
-      return numeric > 1e12 ? numeric : numeric * 1000;
-    }
-
-    const parsed = Date.parse(trimmed);
-    return Number.isNaN(parsed) ? null : parsed;
-  }
-
-  return null;
-}
-
-function getSortTimestamp(item: unknown): number | null {
-  if (!item || typeof item !== "object") return null;
-
-  const record = item as Record<string, unknown>;
-  for (const key of TIME_SORT_KEYS) {
-    const ts = toEpochMs(record[key]);
-    if (ts !== null) return ts;
-  }
-
-  return null;
-}
-
-function sortByMostRecentWhenPossible(items: unknown[]): unknown[] {
-  if (items.length < 2) return items;
-
-  const decorated = items.map((item, index) => ({
-    item,
-    index,
-    timestamp: getSortTimestamp(item),
-  }));
-
-  if (!decorated.some((entry) => entry.timestamp !== null)) {
-    return items;
-  }
-
-  return decorated
-    .sort((a, b) => {
-      if (a.timestamp === null && b.timestamp === null) return a.index - b.index;
-      if (a.timestamp === null) return 1;
-      if (b.timestamp === null) return -1;
-      if (a.timestamp === b.timestamp) return a.index - b.index;
-      return b.timestamp - a.timestamp;
-    })
-    .map((entry) => entry.item);
 }
 
 interface ToolResultViewerProps {
@@ -195,7 +117,7 @@ export default function ToolResultViewer({
     if (!extracted) return null;
     return {
       ...extracted,
-      items: sortByMostRecentWhenPossible(extracted.items),
+      items: sortByMostRecent(extracted.items),
     };
   }, [data]);
 
@@ -268,9 +190,9 @@ export default function ToolResultViewer({
     });
   }, []);
 
-  const copyToClipboard = useCallback(async () => {
+  const copyResult = useCallback(async () => {
     const text = JSON.stringify(data || error, null, 2);
-    await navigator.clipboard.writeText(text);
+    if (!(await copyToClipboard(text))) return;
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
   }, [data, error]);
@@ -315,7 +237,7 @@ export default function ToolResultViewer({
               )}
             </button>
             <button
-              onClick={copyToClipboard}
+              onClick={copyResult}
               className="p-1 rounded text-white/30 hover:text-white/60 hover:bg-white/5 transition-colors"
               title="Copy JSON"
             >
@@ -499,7 +421,7 @@ export default function ToolResultViewer({
         <div className="flex items-center gap-1">
           <code className="text-caption text-white/25">{method} {endpoint}</code>
           <button
-            onClick={copyToClipboard}
+            onClick={copyResult}
             className="p-1 rounded text-white/30 hover:text-white/60 hover:bg-white/5 transition-colors"
             title="Copy JSON"
           >

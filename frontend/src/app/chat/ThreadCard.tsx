@@ -2,10 +2,10 @@ import { Check, GitBranch, Lock, Pencil, Trash2, X } from "lucide-react";
 import type { ReactNode } from "react";
 import type { ThreadMeta } from "./threads/useThreadStore";
 import { TaskLink } from "@/app/tasks/TaskLink";
+import { timeAgo } from "@/lib/dates";
 import {
   formatExactDateTime,
   formatModelName,
-  formatRelativeTime,
   formatThreadDuration,
   threadPreview,
 } from "./threads/threadPresentation";
@@ -135,7 +135,7 @@ export default function ThreadCard({
       <div className={`relative z-10 mt-0.5 flex min-w-0 items-center gap-1.5 overflow-hidden whitespace-nowrap pointer-events-none ${thread.status === "active" ? "pr-12" : "pr-[5.75rem]"}`}>
         {preview ? <span className="min-w-0 flex-1 truncate text-caption leading-4 text-white/52" title={preview}>{textWithTaskLinks(preview)}</span> : null}
         <div className="flex shrink-0 items-center gap-1 text-caption leading-4 text-white/42">
-          <span className="shrink-0 text-white/55" title={exactActivity}>{formatRelativeTime(thread.lastActivityAt)}</span>
+          <span className="shrink-0 text-white/55" title={exactActivity}>{timeAgo(thread.lastActivityAt, undefined, { dateAfterWeek: true })}</span>
           <span aria-hidden="true" className="text-white/20">·</span>
           <span className="shrink-0">{compactCount(thread.messageCount, "msg")}</span>
           <span aria-hidden="true" className="hidden text-white/20 sm:inline">·</span>

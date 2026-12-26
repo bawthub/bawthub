@@ -416,7 +416,8 @@ try {
   Check 'and picked back' (Chosen $update)
   Click "$Name Setup" 'Cancel'
   WaitFor 'setup cancelled' { $setup.HasExited }
-  CheckAvatarStays
+  # Not on top: it refuses the test's certificate, so it never draws an avatar.
+  Check 'released app still open' (Running)
   Check 'nothing changed' ((Version) -eq $released)
   Run "$Dir\v1\setup.exe" '/S'
   Check "upgraded from $released" ((Version) -eq '99.0.1')

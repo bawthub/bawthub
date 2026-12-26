@@ -134,6 +134,20 @@ test("a payload with a meaningful sibling is shown whole", () => {
   }
 });
 
+test("records in a list, and keys beside content blocks, are not cut to their text", () => {
+  const failed = { type: "message", text: "deploy failed", status: "failed", error: "boom" };
+  for (const [value, shown] of [
+    [{ result: [failed] }, failed],
+    [{ content: [{ type: "text", text: "Saved" }], total: 40 }, { content: [{ type: "text", text: "Saved" }], total: 40 }],
+  ]) {
+    assert.deepEqual(senseToolResult(value), { kind: "json", value: shown, text: JSON.stringify(shown, null, 2) });
+  }
+  assert.deepEqual(
+    senseToolResult({ content: [{ type: "text", text: "Saved" }], structuredContent: { saved: true }, isError: false }),
+    { kind: "text", text: "Saved" },
+  );
+});
+
 test("a payload beside only wrapper details is still unwrapped", () => {
   for (const value of [
     { success: true, message: "Saved" },

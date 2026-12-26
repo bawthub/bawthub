@@ -6,9 +6,10 @@ import { loadPrivateIdles, PrivateIdles } from "./privateIdles";
 import { loadHistory, MotionSelector, saveHistory } from "./motionSelector";
 import { loadClipTuning, MotionDecisionLog } from "./motionDecisionLog";
 import { clearActiveMotion, setActiveMotion } from "../clipReview/activeMotion";
-import { onAppResync } from "@/app/chat/stream/appResync";
+import { onAppResync } from "@/lib/appResync";
 import { loadClipOverrides } from "../clipEdit/clipEdit";
-import { AVATAR_CLIP_TUNING_CHANGED_WINDOW_EVENT, parseClipTuningChanged } from "@/lib/avatarClipReview";
+import { parseClipTuningChanged } from "@/lib/avatarClipReview";
+import { onAppEvent } from "@/lib/appEvents";
 
 /** What the conversation is doing, for the creature's body (TASK-3153). */
 export interface CreatureConversation {
@@ -125,8 +126,8 @@ export function useCreatureMotion(vrm: VRM | undefined, modelPath: string): {
       clearTimeout(waited);
       setSettled(true);
       const origin = vrm.humanoid.getNormalizedBoneNode("hips")?.position.clone();
-      void loadPrivateIdles(modelPath, controller.signal).then(pack => {
-        if (cancelled || !created || !pack || !origin) return;
+      if (origin) void loadPrivateIdles(modelPath, vrm, origin, controller.signal).then(pack => {
+        if (cancelled || !created || !pack) return;
         try {
           created.privateIdles = new PrivateIdles(vrm, pack, selector, origin);
         } catch { /* A different rig keeps its normal motion. */ }
@@ -134,11 +135,10 @@ export function useCreatureMotion(vrm: VRM | undefined, modelPath: string): {
     });
     // TASK-3589: a vote or undo in any window retunes this model's clips live;
     // after a reconnect or wake, reload every clip's tuning.
-    const onTuning = (e: Event) => {
-      const change = parseClipTuningChanged((e as CustomEvent).detail);
+    const offTuning = onAppEvent("app:avatar-clip-tuning-changed", (detail) => {
+      const change = parseClipTuningChanged(detail);
       if (change && change.modelPath === modelPath) selector.setTuning(change.clipId, change);
-    };
-    window.addEventListener(AVATAR_CLIP_TUNING_CHANGED_WINDOW_EVENT, onTuning);
+    });
     const offResync = onAppResync(() => {
       void loadClipOverrides(modelPath, controller.signal);
       void loadClipTuning(modelPath, controller.signal).then((rows) => {
@@ -146,7 +146,7 @@ export function useCreatureMotion(vrm: VRM | undefined, modelPath: string): {
       });
     });
     return () => {
-      window.removeEventListener(AVATAR_CLIP_TUNING_CHANGED_WINDOW_EVENT, onTuning);
+      offTuning();
       offResync();
       controller.abort();
       clearTimeout(waited);

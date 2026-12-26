@@ -3,7 +3,7 @@
 import { useState, useCallback } from "react";
 import { ChevronDown, ChevronRight, Pencil, Save, Loader2, X } from "lucide-react";
 import { agentsApi } from "@/app/tasks/api";
-import { notifyRequestFailure } from "@/app/notifications/notifyRequestFailure";
+import { notifyRequestFailure } from "@/lib/notifications/notifyRequestFailure";
 import { CoreMarkdown } from "@/lib/MarkdownRenderer";
 import { Textarea } from "@/lib/ui";
 

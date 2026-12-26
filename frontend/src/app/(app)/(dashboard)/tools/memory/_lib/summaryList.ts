@@ -1,6 +1,6 @@
 import type { SummaryItem } from "@/app/tools/api";
 import type { DateSortDirection } from "@/app/tools/DateSortIndicator";
-import { toEpochMs } from "@/app/(app)/(dashboard)/tools/_lib/dates";
+import { toEpochMs } from "@/lib/dates";
 
 /** Link target of the list, from Chat History and old summary links. */
 export const SUMMARIES_ANCHOR = "summaries";

@@ -1,7 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { settingAppliesTo } from "./configSchema";
-import type { ConfigSchemaEntry } from "./api-types";
+import type { ConfigSchemaEntry } from "@/lib/api-types";
 
 function entry(applies_to: ConfigSchemaEntry["applies_to"]): ConfigSchemaEntry {
   return {

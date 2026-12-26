@@ -11,16 +11,16 @@ import { useLayoutEffect, useMemo, useRef } from "react";
 import { createPortal } from "react-dom";
 import { useNavigate } from "react-router-dom";
 import { useLiveCallBot, useVoiceCallControls } from "../voiceCallControls";
-import { useAppStore } from "../useAppStore";
+import { useAppStore } from "@/lib/useAppStore";
 import { useBotBySlug } from "@/lib/useBots";
-import { BotAvatar } from "./BotAvatar";
+import { BotAvatar } from "@/lib/bots/BotAvatar";
 import { CallCapsule } from "./CallCapsule";
 import { CallLiveMessage } from "./CallLiveMessage";
 import { CallBotColor, useCallLight, type CallLight } from "./callLight";
 import { dockCall, useAutoPopOut, useCallPopout } from "./callPopout";
 import { chatAuthorPresentation } from "./messageAuthor";
 import { useViewerAuthor } from "./useViewerAuthor";
-import { useBotColors } from "./useBotColors";
+import { useBotColors } from "@/lib/bots/useBotColors";
 import { useCallVolumeSync } from "./callSettings";
 import { getPalette } from "@/lib/botColorUtils";
 import { DroppedUtterance } from "./CallDroppedUtterance";
@@ -32,6 +32,7 @@ export const NOT_SENT = "Not sent yet";
 export function followerStateWord(light: CallLight): string {
   switch (light) {
     case "connecting": return "Connecting…";
+    case "reconnecting": return "Reconnecting…";
     case "muted": return "Muted";
     case "talking": return "Hearing you";
     case "review": return "About to send";

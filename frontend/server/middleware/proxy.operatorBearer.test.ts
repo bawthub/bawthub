@@ -89,7 +89,7 @@ test("a person's operator write carries the bearer; ordinary routes never do", a
     method: "PATCH", headers, body: '{"enabled":false}',
   });
   assert.equal(patch.status, 200);
-  const credentials = await app.request(`${origin}/api/chat/proxy/v1/integrations/unraid/credentials`, {
+  const credentials = await app.request(`${origin}/api/chat/proxy/v1/integrations/home-assistant/credentials`, {
     method: "PUT", headers, body: '{"values":{}}',
   });
   assert.equal(credentials.status, 200);
@@ -98,7 +98,7 @@ test("a person's operator write carries the bearer; ordinary routes never do", a
 
   assert.deepEqual(calls.map((call) => [call.url.pathname, call.authorization]), [
     ["/v1/tool-approval-policies/7", `Bearer ${TOKEN}`],
-    ["/v1/integrations/unraid/credentials", `Bearer ${TOKEN}`],
+    ["/v1/integrations/home-assistant/credentials", `Bearer ${TOKEN}`],
     ["/v1/ops/operations", null],
   ]);
 });

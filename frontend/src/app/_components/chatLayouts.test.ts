@@ -13,7 +13,7 @@ test("the selected layout is what the page shows", () => {
   assert.equal(chatLayoutOf("/chat/ada", true), "messages");
   assert.equal(chatLayoutOf("/avatar", false), "avatar");
   assert.equal(chatLayoutOf("/avatar/ada", true), "both");
-  for (const path of ["/", "/chat/history", "/ops/turn-logs", "/avatar/bones", "/settings/models"]) {
+  for (const path of ["/", "/chat/history", "/ops/turn-logs", "/avatar/animations", "/settings/models"]) {
     assert.equal(chatLayoutOf(path, true), null, path);
   }
 });

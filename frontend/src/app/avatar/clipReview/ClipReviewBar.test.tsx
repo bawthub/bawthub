@@ -14,9 +14,36 @@ Object.defineProperties(globalThis, {
   localStorage: { configurable: true, value: window.localStorage },
   IS_REACT_ACT_ENVIRONMENT: { configurable: true, value: true },
 });
+let touch = false;
+window.matchMedia = (() => ({ matches: touch, addEventListener() {}, removeEventListener() {} })) as unknown as typeof window.matchMedia;
 
+test("the view makes room only for a bar that is always on screen in its usual place (TASK-4212)", async () => {
+  const rows: (string | null)[] = [];
+  const onFixedRow = (row: HTMLElement | null) => rows.push(row && (row.hasAttribute("data-clip-row") ? "row" : "other"));
+  localStorage.clear();
+  const mouse = mount({ onFixedRow });
+  await mouse.render({});
+  await mouse.render({ held: true });
+  assert.deepEqual(rows, [], "a bar shown by hovering or looping");
+  await mouse.press("Pin clip label");
+  assert.deepEqual(rows, ["row"], "pinned");
+  await mouse.unmount();
+  assert.deepEqual(rows, ["row", null], "gone");
 
-const clip = (n: number): NowPlaying => ({ clipId: `pidle-${n}`, label: `Idle ${n}`, slot: "idle", speed: 1, why: "", mixins: [] });
+  rows.length = 0; touch = true; localStorage.clear();
+  const phone = mount({ onFixedRow });
+  await phone.render({});
+  await phone.press("Thumbs down");
+  assert.deepEqual(rows, ["row"], "touch, and the feedback form changes nothing");
+  await phone.render({ offset: { x: 0, y: 90 } });
+  assert.deepEqual(rows, ["row", null], "dragged away");
+  await phone.render({ offset: null });
+  assert.deepEqual(rows, ["row", null, "row"], "put back");
+  await phone.unmount();
+  touch = false; localStorage.clear();
+});
+
+const clip =(n: number): NowPlaying => ({ clipId: `pidle-${n}`, label: `Idle ${n}`, slot: "idle", speed: 1, why: "", mixins: [] });
 
 function mount(props: Partial<React.ComponentProps<typeof ClipReviewBar>>) {
   const host = document.createElement("div");

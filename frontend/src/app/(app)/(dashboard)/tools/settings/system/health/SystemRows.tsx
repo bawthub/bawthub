@@ -4,7 +4,7 @@ import clsx from "clsx";
 import type { HealthCheckChild, HealthCheckResult, HealthDeliveryItem, HealthStatus } from "@/lib/systemHealth";
 import { TaskTag } from "@/app/tasks/TaskTag";
 import CredentialGuide, { needsCredentialGuide } from "@/app/system/CredentialGuide";
-import { formatDuration, formatRelativeTime } from "../../../_lib/dates";
+import { formatDuration, formatRelativeTime } from "@/lib/dates";
 import { checkDescription } from "./checkDescriptions";
 import { isUnconfigured, partCounts, restartCount, type NoteTone, type SystemGroup, type SystemItem } from "./systemSections";
 import { TaskLink } from "@/app/tasks/TaskLink";

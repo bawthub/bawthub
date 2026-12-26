@@ -2,6 +2,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
 import { BOTS_QUERY_KEY } from "@/lib/useBots";
 import { subjectHeaders } from "@/lib/preferences";
+import { REASONING_FOLD_AT_END_KEY } from "@/app/chat/reasoning/reasoningWindowMode";
 import { STREAMING_VOICE_PREF_KEY } from "@/app/chat/voice/voicePrefs";
 
 /**
@@ -23,18 +24,35 @@ export async function speakResponsesFor(slug: string, fetcher: typeof fetch = fe
   }
 }
 
-/** Hand off a saved Setup bot to the chat route and its shared bot catalog. */
+/** TASK-4077: on a new install, a reply's thinking folds as soon as the reply ends. Best effort. */
+async function foldThinkingAtEnd(): Promise<void> {
+  try {
+    await fetch("/api/preferences", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json", ...subjectHeaders() },
+      body: JSON.stringify({ [REASONING_FOLD_AT_END_KEY]: true }),
+    });
+  } catch {
+    // Thinking keeps its reading time instead.
+  }
+}
+
+/**
+ * Hand off a saved Setup bot and its shared bot catalog: to the start page
+ * after a new install's first setup, otherwise to the bot's chat.
+ */
 export function useOpenSetupChat(clearWizardStorage: () => void) {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
 
-  return async (slug: string, options: { speak?: boolean } = {}) => {
+  return async (slug: string, options: { speak?: boolean; start?: boolean } = {}) => {
     if (options.speak) await speakResponsesFor(slug);
+    if (options.start) await foldThinkingAtEnd();
     // Setup's integration panels can cache an empty catalog before creation.
     // App-shell event listeners aren't mounted here. Reset this query so chat
     // waits for the live roster instead of validating against the cached empty one.
     await queryClient.resetQueries({ queryKey: BOTS_QUERY_KEY, exact: true });
     clearWizardStorage();
-    navigate(`/chat/${encodeURIComponent(slug)}`, { replace: true });
+    navigate(options.start ? "/start" : `/chat/${encodeURIComponent(slug)}`, { replace: true });
   };
 }

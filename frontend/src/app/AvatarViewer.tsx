@@ -16,7 +16,7 @@ import SceneLighting, { type SceneSettings, DEFAULT_SCENE_SETTINGS } from "./Sce
 import { useVoiceCall } from "./VoiceCallContext";
 import { useVoiceCallControls } from "./voiceCallControls";
 import { SENT_PHASES } from "./chat/CallLiveMessage";
-import { useAppStore } from "./useAppStore";
+import { useAppStore } from "@/lib/useAppStore";
 import { useAvatarStore, DEFAULT_AVATAR_MODEL } from "./useAvatarStore";
 import { useStopReply } from "./chat/turns/useAbortTurns";
 import { useVoiceListWanted } from "./VoiceCapability";
@@ -29,11 +29,11 @@ import { useChatVoiceControls } from "./chat/useChatVoiceControls";
 import { botVoice } from "./chat/voice/botVoice";
 import { isAgentBot, useBots } from "@/lib/useBots";
 import StandaloneComposer from "./chat/StandaloneComposer";
-import DesktopAvatarChrome from "./avatar/DesktopAvatarChrome";
+import DesktopAvatarChrome, { DESKTOP_BAR_HEIGHT } from "./avatar/DesktopAvatarChrome";
 import DesktopUpdateNotice from "./avatar/DesktopUpdateNotice";
 import { useDesktopUpdate } from "./avatar/desktopUpdate";
 import { useComputerUse } from "./avatar/computerUse";
-import { DESKTOP_AVATAR, getDesktopAvatarBot, startDesktopShellReporter, subscribeDesktopAvatarBot } from "./avatar/desktopMode";
+import { DESKTOP_AVATAR, getDesktopAvatarBot, startDesktopShellReporter, subscribeDesktopAvatarBot } from "@/lib/desktopMode";
 import { useSplitView } from "./chat/useSplitView";
 import { avatarChatRemembered, rememberAvatarChat, STUDIO_SIDE_SHIFT, useAvatarPane, useAvatarSplitWide, useStudioSide } from "./avatar/avatarPane";
 import AvatarSubtitles from "./avatar/AvatarSubtitles";
@@ -48,18 +48,20 @@ export type {
 } from "./avatar/types";
 
 // Re-export constants for external consumers
-export { DEFAULT_MATERIAL_OVERRIDES } from "./avatar/constants";
+export { DEFAULT_MATERIAL_OVERRIDES } from "@/lib/avatarSettings";
 
 // Import from refactored modules
 import type { Preset, ModelDiscovery, MaterialOverrides, AnimationClipConfig } from "./avatar/types";
 import { morphKeysFor, withMorphPreview } from "./avatar/morphPreview";
-import { FALLBACK_PRESETS, DEFAULT_MATERIAL_OVERRIDES, mergeCameraPresets } from "./avatar/constants";
+import { FALLBACK_PRESETS, clearOfBars, mergeCameraPresets } from "./avatar/constants";
+import { DEFAULT_MATERIAL_OVERRIDES } from "@/lib/avatarSettings";
 import { detectModelType } from "./avatar/utils";
 import {
-  fetchSettings, saveSettingsToApi, fetchPresets, fetchBoneMapping,
-  createPresetApi, updatePresetApi, deletePresetApi, expandLinkedMaterials,
+  fetchSettings, saveSettings, fetchPresets, fetchBoneMapping,
+  createPresetApi, updatePresetApi, deletePresetApi,
 } from "./avatar/persistence";
-import { AVATAR_PRESET_CHANGED_WINDOW_EVENT, parseAvatarPresetChanged } from "@/lib/avatarPresetLive";
+import { createSettingsSaver } from "./avatar/settingsSaver";
+import { parseAvatarPresetChanged } from "@/lib/avatarPresetLive";
 import { keepLocked, loadLocks, lockedDiffers, saveLocks, type LookState } from "./avatar/styleLocks";
 import { TEMP_PRESET_PREFIX, persistablePresetId, shouldAdoptCreatedPreset } from "./avatar/presetIds";
 import AvatarModel, { clearAvatarModelCache } from "./avatar/AvatarModel";
@@ -71,6 +73,7 @@ import { getActiveMotion, subscribeActiveMotion } from "./avatar/clipReview/acti
 import PoseLayer from "./avatar/pose/PoseLayer";
 import PoseBar from "./avatar/pose/PoseBar";
 import { usePoseMode } from "./avatar/pose/usePoseMode";
+import { notifyBotRailBounds } from "./(app)/botRailFill";
 import FullScreenLoader from "./avatar/FullScreenLoader";
 import { beginLoad, diedLoading, LOAD_SETTLE_MS } from "./avatar/loadGuard";
 import { wantModel } from "./avatar/openModels";
@@ -82,15 +85,16 @@ import { randomUuid } from "@/lib/randomUuid";
 import DockedQuestion from "./chat/DockedQuestion";
 import { usePendingQuestionsHydration } from "./chat/usePendingQuestionsHydration";
 
+// TASK-4110: the desktop window's name halo, with its 3D lettering. Without it
+// the window works as before, so a failed download is only a warning.
+const LazyAvatarHalo = React.lazy(() => import("./avatar/halo/AvatarHalo").catch((e) => {
+  console.warn("[avatar] name halo unavailable:", e);
+  return { default: () => null };
+}));
+
 // Scene debugging hooks — lazy-loaded, opt-in via ?experimental=1
 const LazySceneExposer = React.lazy(() => import("./avatar/SceneExposer"));
 
-// Auto-fired talking-gesture cadence. When false, the avatar no longer punches in
-// "Talking"/"Talking2" body clips on a loop while the voice is active — it stays in
-// loose procedural motion + lip-sync instead (the user found the looping gesture
-// repetitive). LLM-triggered and manually selected clips are unaffected. Flip to
-// true to restore the auto-gesture cadence.
-const ENABLE_TALKING_GESTURE_CADENCE = false;
 const EMPTY_CAMERA_PRESETS: Preset[] = [];
 
 // Import warning suppression side-effect
@@ -98,15 +102,9 @@ import "./avatar/constants";
 import { AvatarEmoteMark, EmoteAnchor } from "./avatar/emotes/AvatarEmote";
 import { useStreamingBotIds } from "./chat/stream/useStreamingBotIds";
 import type { EmoteKind } from "./avatar/emotes/emoteState";
-import { writeDevicePreference } from "@/app/devicePreference";
+import { writeDevicePreference } from "@/lib/devicePreference";
 import { DEVICE_PREF_KEYS } from "@/lib/prefKeys";
-
-// Material visibility groups that should be toggled together (defined at
-// module scope so handleMaterialChange's useCallback doesn't need it as a
-// dependency).
-const LINKED_MATERIAL_GROUPS: string[][] = [
-  ["Accessories::Blindfold", "Accessories::Lense", "Accessories::Metallic.007", "Body::Transparent.001", "Body_SFW::Transparent.002"],
-];
+import { emitAppEvent, onAppEvent } from "@/lib/appEvents";
 
 // ─── Error boundary for model loading failures (404, corrupt file, etc.) ─────
 
@@ -280,6 +278,13 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
   // so the control panel can inset itself and not collide with it (TASK-426).
   const composerBarRef = useRef<HTMLDivElement>(null);
   const [composerBarHeight, setComposerBarHeight] = useState(0);
+  // How much of the canvas the toolbar and the message box cover, for Full (TASK-4194).
+  const toolbarRef = useRef<HTMLDivElement>(null);
+  const messageBoxRef = useRef<HTMLDivElement>(null);
+  const [covered, setCovered] = useState({ top: 0, bottom: 0 });
+  /** The clip bar's row while it stays on screen in its usual place (TASK-4212). */
+  const [clipRow, setClipRow] = useState<HTMLElement | null>(null);
+  const modelShift = panelOpen && studioSide ? STUDIO_SIDE_SHIFT : 0;
 
   // Loading state
   const [modelLoaded, setModelLoaded] = useState(false);
@@ -417,22 +422,10 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
   const getVoiceAnalyser = useCallback(() => voicePlayerRef.current?.getAnalyser() ?? null, []);
   const getSpokenText = useCallback(() => voicePlayerRef.current?.getSpokenText() ?? null, []);
 
-  // Sentence-onset detection state (declared above the rAF audio loop that reads
-  // them; assigned/consumed below). A "sentence onset" = the audio envelope
-  // rising after a brief silence gap — this is what keys the talking gesture to
-  // real speech instead of LLM text arrival. The fire callback is stored in a ref
-  // so the audio loop never needs re-subscribing when the controller re-renders.
-  const fireSentenceGestureRef = useRef<() => void>(() => {});
   const [activeClipName, setActiveClipName] = useState<string | null>(null);
   // Who asked for the clip: the reply classifier's pick is a signal for the motion selector, a person's pick plays (TASK-3590).
   const [activeClipSource, setActiveClipSource] = useState<"classifier" | "user">("user");
-  const activeClipNameLiveRef = useRef<string | null>(null);
-  useEffect(() => { activeClipNameLiveRef.current = activeClipName; }, [activeClipName]);
   const audioAmplitudeRef = useRef(0);   // the voice's loudness this frame, for the mouth
-  const speechEnvRef = useRef(0);        // fast-attack/slow-release amplitude envelope
-  const onsetArmedRef = useRef(true);    // true = ready to fire the next talking gesture
-  const gestureEndAtRef = useRef(0);     // ms a talking clip finished (0 = not in loose-wait)
-  const quietFramesRef = useRef(999);    // consecutive sub-QUIET frames (utterance-end detector)
 
   useEffect(() => {
     let rafId = 0;
@@ -468,61 +461,8 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
         // A ref, not state: as state this re-rendered the whole viewer ~46 times
         // a second while the bot spoke (TASK-3904).
         audioAmplitudeRef.current = nextAmplitude;
-
-        // Talking-gesture cadence (audio-keyed, never LLM-text-keyed). The TTS
-        // audio is effectively continuous — there's no reliable inter-sentence
-        // silence to detect (measured: one envelope hump for a whole multi-sentence
-        // reply). So instead of one-gesture-per-sentence we PACE gestures by time
-        // while the voice is active: fire a talking clip → it plays out → hold LOOSE
-        // (procedural head/arms) for LOOSE_GAP → if still speaking, punch the next.
-        // Speech presence is the amplitude ENVELOPE (fast attack / moderate
-        // release), so the cadence starts on real audio and stops when the voice
-        // does. gestureEndAt (set in handleClipComplete) starts each loose beat.
-        speechEnvRef.current += (nextAmplitude - speechEnvRef.current)
-          * (nextAmplitude > speechEnvRef.current ? 0.3 : 0.1);
-        const SPEAKING = 0.05;      // envelope above this = voice is active
-        const QUIET = 0.02;         // envelope below this = (candidate) silence
-        const END_FRAMES = 90;      // ~1.5s of SUSTAINED quiet = whole turn ended (not just a
-                                    // phrase pause — the TTS pauses ~0.4s between phrases, which
-                                    // must NOT reset the cadence or the loose beat collapses).
-        const LOOSE_GAP = 1000;     // ms of visible loose procedural motion between talking clips
-        const now = performance.now();
-        const inLoose = activeClipNameLiveRef.current === null; // procedural, no clip playing
-        // Count SUSTAINED quiet. The raw amplitude dips to ~0 between syllables, so a
-        // single quiet frame means nothing — only a run of them is a real pause. This
-        // is what separates "end of utterance" from "gap between words" and stops the
-        // loose beat from being cut short by mid-sentence dips.
-        quietFramesRef.current = speechEnvRef.current < QUIET ? quietFramesRef.current + 1 : 0;
-        if (quietFramesRef.current >= END_FRAMES) {
-          // Utterance ended — re-arm so the NEXT utterance opens on a gesture, and
-          // clear the loose timer.
-          onsetArmedRef.current = true;
-          gestureEndAtRef.current = 0;
-        } else if (inLoose && gestureEndAtRef.current > 0 && now - gestureEndAtRef.current > LOOSE_GAP) {
-          // Loose beat has run its course and we're still mid-utterance → re-arm.
-          onsetArmedRef.current = true;
-        }
-        // Authoritative loose beat: once a clip has ended (gestureEndAt>0) a new
-        // gesture cannot fire until LOOSE_GAP has actually elapsed, regardless of
-        // arming. gestureEndAt===0 (utterance start, or just after a real pause)
-        // fires immediately. This makes the loose window a fixed duration instead
-        // of being cut short by the TTS's frequent mid-phrase micro-gaps.
-        const looseElapsed = gestureEndAtRef.current === 0
-          || now - gestureEndAtRef.current > LOOSE_GAP;
-        if (speechEnvRef.current > SPEAKING && onsetArmedRef.current && inLoose && looseElapsed) {
-          onsetArmedRef.current = false;
-          fireSentenceGestureRef.current();
-        }
       } else {
         audioAmplitudeRef.current = audioAmplitudeRef.current > 0.012 ? audioAmplitudeRef.current * 0.82 : 0;
-        // No analyser (idle): decay the envelope and re-arm so the next utterance's
-        // first sentence fires cleanly.
-        speechEnvRef.current *= 0.9;
-        if (speechEnvRef.current < 0.02) {
-          onsetArmedRef.current = true;
-          gestureEndAtRef.current = 0;
-          quietFramesRef.current = 999;
-        }
       }
 
       rafId = window.requestAnimationFrame(tick);
@@ -546,12 +486,35 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
   useEffect(() => {
     const el = composerBarRef.current;
     if (!el) return;
-    const measure = () => setComposerBarHeight(el.offsetHeight);
+    // The bot bar stops above the chat box, so it measures again too (TASK-4148).
+    const measure = () => { setComposerBarHeight(el.offsetHeight); notifyBotRailBounds(); };
     measure();
     const ro = new ResizeObserver(measure);
     ro.observe(el);
-    return () => ro.disconnect();
+    return () => { ro.disconnect(); notifyBotRailBounds(); };
   }, []);
+
+  useEffect(() => {
+    const [root, toolbar, box] = [rootRef.current, toolbarRef.current, messageBoxRef.current];
+    // The desktop window's bars only show on hover, except pose mode's.
+    if (!root || !box) { setCovered({ top: 0, bottom: 0 }); return; }
+    const measure = () => {
+      const h = root.clientHeight;
+      if (!h) return;
+      const area = root.getBoundingClientRect();
+      const row = clipRow?.getBoundingClientRect();
+      const middle = area.left + area.width / 2 - modelShift;
+      // A bar that stops short of the model leaves her where she is.
+      const under = row && row.left <= middle && row.right >= middle ? row.bottom - area.top : 0;
+      const next = { top: Math.max(toolbar?.offsetHeight ?? DESKTOP_BAR_HEIGHT, under) / h, bottom: box.offsetHeight / h };
+      setCovered((was) => (was.top === next.top && was.bottom === next.bottom ? was : next));
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    // The toolbar moves down by its padding, which only the border box shows.
+    for (const el of [root, toolbar, box, clipRow]) if (el) ro.observe(el, { box: "border-box" });
+    return () => ro.disconnect();
+  }, [pose.posing, clipRow, modelShift]);
 
   // Stop button: cancel the in-flight turn if one is streaming, and silence
   // any voice audio already playing.
@@ -569,44 +532,6 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
     [storeAnimationClips],
   );
 
-  // ─── Talking-gesture cadence (audio-paced) ───────────────────────────────
-  // Design (per the user): while the voice is speaking, punch in a fast authored
-  // talking clip to emphasize, let it play out, then drop to LOOSE procedural
-  // head/arm motion for a beat before the next one. The articulated clip and the
-  // procedural sway are NEVER active at once — the clip owns the body while it
-  // plays (hasRequestedClip gates procedural off), then hands back to procedural.
-  // Cadence is timed off the AUDIO envelope (never LLM text) because the TTS audio
-  // is continuous with no per-sentence silence to key off. Only "Talking"/
-  // "Talking2" are used (the other talking clips are busted on prod). Never
-  // overrides a manual/LLM-selected clip.
-  const talkingPool = useMemo(
-    () => configuredClips.filter((c) => c.name === "Talking" || c.name === "Talking2").map((c) => c.name),
-    [configuredClips],
-  );
-  const lastSpeechClipRef = useRef<string | null>(null); // last auto-fired gesture (null = we don't own the clip)
-  const pickTalkingClip = useCallback(() => {
-    if (!talkingPool.length) return null;
-    // Avoid repeating the same gesture back-to-back when there's a choice.
-    const opts = talkingPool.length > 1
-      ? talkingPool.filter((n) => n !== lastSpeechClipRef.current)
-      : talkingPool;
-    return opts[Math.floor(Math.random() * opts.length)];
-  }, [talkingPool]);
-
-  // Fire one talking clip to open the next beat. The cadence loop only calls this
-  // when nothing else owns the body (activeClipName === null), so it can't
-  // interrupt a manual/LLM clip. gestureEndAt is cleared — we're no longer loose.
-  const fireSentenceGesture = useCallback(() => {
-    if (!ENABLE_TALKING_GESTURE_CADENCE) return; // auto talking-gesture loop disabled
-    if (!talkingPool.length) return;
-    if (activeClipNameLiveRef.current !== null) return; // something else owns the body
-    const next = pickTalkingClip();
-    lastSpeechClipRef.current = next;
-    gestureEndAtRef.current = 0;
-    setActiveClipName(next);
-  }, [talkingPool, pickTalkingClip]);
-  useEffect(() => { fireSentenceGestureRef.current = fireSentenceGesture; }, [fireSentenceGesture]);
-
   // Consume animation queued by LLM response via event stream; another bot's
   // reply never moves this avatar. queueMicrotask
   // wraps the setState so react-hooks/set-state-in-effect doesn't fire.
@@ -615,20 +540,13 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
     queueMicrotask(() => {
       clearPendingAnimation();
       if (pendingAnimation.botId !== activeBot) return;
-      lastSpeechClipRef.current = null; // LLM clip takes over — sentence onsets won't interrupt it
       setActiveClipSource("classifier");
       setActiveClipName(pendingAnimation.name);
     });
   }, [pendingAnimation, clearPendingAnimation, activeBot]);
 
-  // A one-shot clip finished → drop to loose procedural (null) and start the loose
-  // beat. The cadence loop re-arms after LOOSE_GAP and, if still speaking, fires
-  // the next talking clip — "talking, then loose, then talking," never overlapping.
-  const handleClipComplete = useCallback(() => {
-    lastSpeechClipRef.current = null;
-    gestureEndAtRef.current = performance.now();
-    setActiveClipName(null);
-  }, []);
+  // A one-shot clip finished: back to the model's own motion.
+  const handleClipComplete = useCallback(() => setActiveClipName(null), []);
   const [availableClips, setAvailableClips] = useState<string[]>(() =>
     configuredClips.map((c) => c.name)
   );
@@ -657,23 +575,17 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
   const leavePose = useCallback(() => setPosing(false), [setPosing]);
   const [clipBarOn, toggleClipBar] = useClipBar();
   // Desktop pose mode frames her and the stick figure together.
-  const cameraPreset = useMemo<Preset>(
-    () => (pose.framing ? { ...activePreset, id: "pose-mode", ...pose.framing } : activePreset),
+  const posedView = useMemo<Preset | null>(
+    () => (pose.framing ? { ...activePreset, id: "pose-mode", ...pose.framing } : null),
     [activePreset, pose.framing],
   );
+  const clearView = useMemo(() => clearOfBars(activePreset, covered), [activePreset, covered]);
+  const cameraPreset = posedView ?? clearView;
 
-  // ─── Settings persistence (debounced 400ms save) ─────────────────────────
-  const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  // The debounced save itself, so switching models or unmounting within the
-  // debounce window still writes the last tweak instead of dropping it.
-  const pendingSaveRef = useRef<(() => void) | null>(null);
-  const flushPendingSave = useCallback(() => {
-    if (saveTimerRef.current) { clearTimeout(saveTimerRef.current); saveTimerRef.current = null; }
-    const pending = pendingSaveRef.current;
-    pendingSaveRef.current = null;
-    pending?.();
-  }, []);
-  useEffect(() => () => flushPendingSave(), [flushPendingSave]);
+  // ─── Settings persistence ─────────────────────────────────────────────────
+  // Switching models or unmounting still writes the last tweak.
+  const settingsSaver = useMemo(() => createSettingsSaver((change) => saveSettings(modelPath, change)), [modelPath]);
+  useEffect(() => () => void settingsSaver.flush(), [settingsSaver]);
   // Settings are one shared row per model, so only a user edit in this page
   // may write it. Loading, discovery defaults and normalisation change state
   // too; saving those would overwrite an edit another open page just made.
@@ -733,8 +645,6 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
     setFollowedModel(newPath);
     if (picked) setHeldModel(null);
     if (newPath === modelPath) return;
-    // Flush current model's settings immediately before switching
-    flushPendingSave();
     userEditedRef.current = false;
     setModelLoaded(false);
     setLoadError(null);
@@ -765,7 +675,7 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
     if (!picked) return;
     setSelectedAvatarModel(newPath);
     prefs.set(AVATAR_MODEL_PREF_KEY, newPath);
-  }, [modelPath, storeAnimationClips, setSelectedAvatarModel, prefs, flushPendingSave, releaseGl]);
+  }, [modelPath, storeAnimationClips, setSelectedAvatarModel, prefs, releaseGl]);
 
   // An open page takes on an avatar picked on another device or tab.
   useEffect(() => {
@@ -782,12 +692,12 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
   const handleModelDeleted = useCallback((deletedPath: string) => {
     if (deletedPath !== modelPath) return;
     // Don't resurrect settings for the model that was just deleted.
-    pendingSaveRef.current = null;
+    settingsSaver.drop();
     const nextModel = availableModels.find((model) => model.path !== deletedPath);
     if (nextModel) {
       handleModelSwitch(nextModel.path);
     }
-  }, [availableModels, handleModelSwitch, modelPath]);
+  }, [availableModels, handleModelSwitch, modelPath, settingsSaver]);
 
   const toggleStudio = useCallback(() => setPanelOpen((open) => !open), []);
   // A conversation Studio covers isn't on screen, so its button shows it.
@@ -802,7 +712,7 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
       if ((event.ctrlKey || event.metaKey) && event.shiftKey && key === "d") {
         event.preventDefault();
         writeDevicePreference(DEVICE_PREF_KEYS.avatarPanelTab, "bones");
-        window.dispatchEvent(new Event("bawthub:avatar-studio-debug"));
+        emitAppEvent("bawthub:avatar-studio-debug");
         setPanelOpen(true);
       }
     };
@@ -854,31 +764,12 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
       const { photoUrl } = await r.json() as { photoUrl: string };
       bumpPhotoVersion(modelPath);
 
-      // Persist the active scene settings immediately so a fresh photo and
-      // restored model view use the same FOV/framing.
-      void saveSettingsToApi(
-        modelPath,
-        meshVisibility,
-        morphOverrides,
-        materialOverrides,
-        persistablePresetId(activeModelPresetId),
-        armSpaceOffset,
-        sceneSettings,
-      );
+      // Save a pending edit now, so the photo and the restored view match.
+      void settingsSaver.flush();
 
       return photoUrl;
     } catch { return null; }
-  }, [
-    activeModelPresetId,
-    armSpaceOffset,
-    bumpPhotoVersion,
-    materialOverrides,
-    meshVisibility,
-    modelPath,
-    morphOverrides,
-    sceneSettings,
-    settingsLoaded,
-  ]);
+  }, [bumpPhotoVersion, modelPath, settingsLoaded, settingsSaver]);
 
   // Frame guide overlay
   const [showFrame, setShowFrame] = useState(false);
@@ -916,6 +807,7 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
     emoteSpeakingRef.current = voiceSpeaking || emoteSpokeRef.current;
   });
   const emoteElRef = useRef<HTMLDivElement>(null);
+  const haloLightRef = useRef<THREE.DirectionalLight>(null);
   const [emoteKind, setEmoteKind] = useState<EmoteKind | null>(null);
   const creatureConversation = useMemo<CreatureConversation>(() => {
     if (callReplyText) {
@@ -981,8 +873,7 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
         const m = settings.materialOverrides;
         const base = m && typeof m === "object" && "materialVisibility" in m ? m as MaterialOverrides : DEFAULT_MATERIAL_OVERRIDES;
         setMaterialOverrides(withControlsBase(
-          { ...base, materialVisibility: expandLinkedMaterials(base.materialVisibility ?? {}) },
-          settings.meshVisibility, rawOverrides,
+          { ...base, materialVisibility: base.materialVisibility ?? {} }, settings.meshVisibility, rawOverrides,
         ));
         setActiveModelPresetId(settings.activePresetId ?? null);
         setArmSpaceOffset(settings.armSpaceOffset ?? 0);
@@ -998,21 +889,16 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
     return () => { cancelled = true; };
   }, [modelPath, settingsTry]);
 
-  // Persist settings to DB after a user edit (debounced, skip until loaded)
+  // Save a user edit once the model is up; anything else is what's already saved.
   useEffect(() => {
-    if (!modelDiscovery || !settingsLoaded || !userEditedRef.current) return;
-    if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
-    const save = () => {
-      saveTimerRef.current = null;
-      pendingSaveRef.current = null;
-      userEditedRef.current = false;
-      saveSettingsToApi(modelPath, meshVisibility, morphOverrides, materialOverrides, persistablePresetId(activeModelPresetId), armSpaceOffset, sceneSettings);
-    };
-    pendingSaveRef.current = save;
-    saveTimerRef.current = setTimeout(save, 400);
-    // No cleanup clear: a newer run replaces the timer, and unmount/model
-    // switch flush it via flushPendingSave.
-  }, [modelPath, meshVisibility, morphOverrides, materialOverrides, activeModelPresetId, armSpaceOffset, sceneSettings, modelDiscovery, settingsLoaded]);
+    const edited = userEditedRef.current;
+    if (!settingsLoaded || (edited && !modelDiscovery)) return;
+    userEditedRef.current = false;
+    settingsSaver.changed({
+      meshVisibility, morphOverrides, materialOverrides, armSpaceOffset, sceneSettings,
+      activePresetId: persistablePresetId(activeModelPresetId),
+    }, edited);
+  }, [settingsSaver, meshVisibility, morphOverrides, materialOverrides, activeModelPresetId, armSpaceOffset, sceneSettings, modelDiscovery, settingsLoaded]);
 
   // Ref keeps handleModelDiscovered stable so useModelSetup's effect doesn't
   // re-run when the animation list arrives from the API. The mutation lives
@@ -1055,12 +941,7 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
   }, [viewKey]);
 
   const handleMeshToggle = useCallback((name: string, visible: boolean) => {
-    setMeshVisibility(prev => {
-      const next = { ...prev, [name]: visible };
-      if (name === "Body" && visible) next["Body_SFW"] = false;
-      if (name === "Body_SFW" && visible) next["Body"] = false;
-      return next;
-    });
+    setMeshVisibility(prev => ({ ...prev, [name]: visible }));
     userEditedRef.current = true;
     setPresetModified(true);
   }, []);
@@ -1116,24 +997,7 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
   }, [defaultMeshVisibility, styleLocks]);
 
   const handleMaterialChange = useCallback((partial: Partial<MaterialOverrides>) => {
-    setMaterialOverrides(prev => {
-      const merged = { ...prev, ...partial };
-      if (partial.materialVisibility) {
-        const vis = { ...(merged.materialVisibility ?? {}) };
-        const prevVis = prev.materialVisibility ?? {};
-        for (const group of LINKED_MATERIAL_GROUPS) {
-          for (const key of group) {
-            if (vis[key] !== undefined && vis[key] !== prevVis[key]) {
-              const value = vis[key];
-              for (const linked of group) vis[linked] = value;
-              break;
-            }
-          }
-        }
-        merged.materialVisibility = vis;
-      }
-      return merged;
-    });
+    setMaterialOverrides(prev => ({ ...prev, ...partial }));
     userEditedRef.current = true;
     setPresetModified(true);
   }, []);
@@ -1152,6 +1016,7 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
   // ── Preset handlers ──
   const handleLoadPreset = useCallback((preset: ModelSettingsPreset) => {
     userEditedRef.current = true;
+    settingsSaver.presetPicked();
     const presetMats = preset.materialOverrides;
     const target: LookState = {
       meshVisibility: { ...defaultMeshVisibility, ...preset.meshVisibility },
@@ -1169,19 +1034,17 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
     setMaterialOverrides(applied.materialOverrides);
     setActiveModelPresetId(preset.id);
     setPresetModified(cur ? lockedDiffers(cur, target, styleLocks) : false);
-  }, [defaultMeshVisibility, styleLocks]);
+  }, [defaultMeshVisibility, settingsSaver, styleLocks]);
 
   // TASK-3460: a bot put a saved preset on this avatar; apply it like a pick
   // here, so locked settings stay and the usual autosave stores the result.
   useEffect(() => {
     if (!settingsLoaded) return;
-    const onChanged = (e: Event) => {
-      const change = parseAvatarPresetChanged((e as CustomEvent).detail);
+    return onAppEvent("app:avatar-preset-changed", (detail) => {
+      const change = parseAvatarPresetChanged(detail);
       if (!change || change.modelPath !== modelPath) return;
       handleLoadPreset(change.preset as unknown as ModelSettingsPreset);
-    };
-    window.addEventListener(AVATAR_PRESET_CHANGED_WINDOW_EVENT, onChanged);
-    return () => window.removeEventListener(AVATAR_PRESET_CHANGED_WINDOW_EVENT, onChanged);
+    });
   }, [settingsLoaded, modelPath, handleLoadPreset]);
 
   const handleSavePreset =useCallback((id: string) => {
@@ -1340,7 +1203,7 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
           shadows={{ type: THREE.PCFShadowMap }}
           gl={{ antialias: true, alpha: true, preserveDrawingBuffer: true, powerPreference: "high-performance" }}
           // TASK-3645: with Studio beside the model, centre her in what's left.
-          style={{ background: "transparent", transform: panelOpen && studioSide ? `translateX(-${STUDIO_SIDE_SHIFT}px)` : undefined, transition: "transform 200ms ease-out" }}
+          style={{ background: "transparent", transform: modelShift ? `translateX(-${modelShift}px)` : undefined, transition: "transform 200ms ease-out" }}
           frameloop={isAutomatedBrowser() || frameRate !== "full" ? "demand" : "always"}
           onCreated={({ gl, scene }) => {
             glRef.current = gl;
@@ -1443,12 +1306,21 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
               view={pose.view}
               showJoints={pose.showJoints}
               onFraming={pose.setFraming}
-              coveredPx={panelOpen && studioSide ? STUDIO_SIDE_SHIFT * 2 : 0}
+              body={presets.find((p) => p.body)?.body}
+              covered={covered}
+              coveredPx={modelShift * 2}
             />
           )}
 
           <BoneTestEffect boneTestRef={boneTestRef} />
           {modelLoaded && <EmoteAnchor bot={activeBot} busyRef={emoteBusyRef} speakingRef={emoteSpeakingRef} streamRef={emoteStreamRef} elRef={emoteElRef} onKind={setEmoteKind} />}
+          {/* Always there, unlit: adding a light later rebuilds every material. */}
+          {DESKTOP_AVATAR && <directionalLight ref={haloLightRef} intensity={0} />}
+          {DESKTOP_AVATAR && modelLoaded && (
+            <Suspense fallback={null}>
+              <LazyAvatarHalo bot={activeBotRecord} lightRef={haloLightRef} emoteRef={emoteElRef} />
+            </Suspense>
+          )}
           {experimentalEnabled && modelLoaded && (
             <Suspense fallback={null}>
               <LazySceneExposer />
@@ -1498,7 +1370,7 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
         {clipBarOn && !pose.posing && <ClipReview botSlug={activeBot} top={40} position="fixed" onEdit={pose.editClip} />}
         {/* TASK-3640: pose mode's bar takes the chat bar's place, as in the browser. */}
         {pose.posing && (
-          <div style={{ position: "fixed", left: 0, right: 1, bottom: 1, zIndex: 51 }}>
+          <div ref={messageBoxRef} style={{ position: "fixed", left: 0, right: 1, bottom: 1, zIndex: 51 }}>
             <PoseBar
               driver={pose.driver}
               selected={pose.selected}
@@ -1535,7 +1407,7 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
         </div>
       </>) : (<>
       {/* Pose mode stops her idle clips, so their review bar has nothing to act on. */}
-      {clipBarOn && !pose.posing && <ClipReview botSlug={activeBot} onEdit={pose.editClip} />}
+      {clipBarOn && !pose.posing && <ClipReview botSlug={activeBot} onEdit={pose.editClip} onFixedRow={setClipRow} />}
       {/* Frame guide overlay — shows portrait crop zone for snapping */}
       {showFrame && (
         <div
@@ -1559,6 +1431,7 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
       )}
 
       <AvatarToolbar
+        barRef={toolbarRef}
         botLabel={activeBotRecord?.name ?? activeBot ?? "Avatar"}
         models={availableModels}
         currentModelPath={modelPath}
@@ -1589,23 +1462,12 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
         {/* Sent feedback and the spoken reply as a subtitle (TASK-3135). */}
         {/* The conversation is a side panel on desktop, so the subtitles stay
             over the body; on a phone it is a bottom sheet in their place. */}
-        {/* Pose mode's bar takes the chat box's place (TASK-3511); the
-            composer stays mounted so its voice engine keeps speaking. */}
-        {pose.posing && (
-          <PoseBar
-            driver={pose.driver}
-            selected={pose.selected}
-            view={pose.view}
-            onView={pose.setView}
-            showJoints={pose.showJoints}
-            onShowJoints={pose.setShowJoints}
-            narrow={pose.narrow}
-            saved={pose.saved}
-            onExit={leavePose}
-          />
-        )}
         {!panelOpen && !pose.posing && (
-          <div className={`pointer-events-auto mx-auto mb-2 w-full max-w-[40rem] px-3.5${sheetOpen ? " hidden" : ""}`}>
+          <div
+            className={`pointer-events-auto mx-auto mb-2 w-full max-w-[40rem] px-3.5${sheetOpen ? " hidden" : ""}`}
+            // Clear of the open bot bar by however much the centred column reaches under it.
+            style={{ paddingRight: "calc(0.875rem + max(0px, var(--app-bot-rail-width, 0px) - max(0px, (100% - 40rem) / 2)))" }}
+          >
             <AvatarSubtitles
               stream={activeStream}
               speaking={voiceSpeaking}
@@ -1622,19 +1484,38 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
             />
           </div>
         )}
-        {/* A pinned chat pane has the composer and voice engine (TASK-3272). */}
-        {!paneOwnsVoice && <div className={`pointer-events-auto pb-[env(safe-area-inset-bottom)]${pose.posing ? " hidden" : ""}`}>
-          {/* The composer's answer mode needs its form here too (TASK-3306). */}
-          <DockedQuestion botId={activeBot} />
-          {/* Same composer voice as chat: its engine speaks the replies
-              (TASK-3273), plus the mic and call controls (TASK-3135). */}
-          <StandaloneComposer
-            selectedBot={activeBot}
-            selectedUser={selectedUser}
-            showCallControls
-            showBotPicker={false}
-          />
-        </div>}
+        {/* The bot bar stops above this, as it does above chat's box. The
+            subtitles stay outside it, so speech never resizes the bar. */}
+        <div ref={messageBoxRef} data-chat-bottom-stack={paneOwnsVoice && !pose.posing ? undefined : "true"}>
+          {/* Pose mode's bar takes the chat box's place (TASK-3511); the
+              composer stays mounted so its voice engine keeps speaking. */}
+          {pose.posing && (
+            <PoseBar
+              driver={pose.driver}
+              selected={pose.selected}
+              view={pose.view}
+              onView={pose.setView}
+              showJoints={pose.showJoints}
+              onShowJoints={pose.setShowJoints}
+              narrow={pose.narrow}
+              saved={pose.saved}
+              onExit={leavePose}
+            />
+          )}
+          {/* A pinned chat pane has the composer and voice engine (TASK-3272). */}
+          {!paneOwnsVoice && <div className={`pointer-events-auto pb-[env(safe-area-inset-bottom)]${pose.posing ? " hidden" : ""}`}>
+            {/* The composer's answer mode needs its form here too (TASK-3306). */}
+            <DockedQuestion botId={activeBot} />
+            {/* Same composer voice as chat: its engine speaks the replies
+                (TASK-3273), plus the mic and call controls (TASK-3135). */}
+            <StandaloneComposer
+              selectedBot={activeBot}
+              selectedUser={selectedUser}
+              showCallControls
+              showBotPicker={false}
+            />
+          </div>}
+        </div>
       </div>
       </>)}
       <AvatarConversation
@@ -1656,7 +1537,7 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
         hasCameraView={hasCameraView}
         availableClips={clipChoices}
         activeClipName={activeClipName}
-        onClipSelect={(name) => { if (pose.posing) setPosing(false); lastSpeechClipRef.current = null; setActiveClipSource("user"); setActiveClipName(name); }}
+        onClipSelect={(name) => { if (pose.posing) setPosing(false); setActiveClipSource("user"); setActiveClipName(name); }}
         savedClipNames={pose.savedNames}
         onEditSaved={(name) => { setActiveClipName(null); setPanelOpen(false); pose.editSaved(name); }}
         onDeleteSaved={(name) => { void pose.deleteSaved(name).then((gone) => { if (gone && activeClipName === name) setActiveClipName(null); }); }}

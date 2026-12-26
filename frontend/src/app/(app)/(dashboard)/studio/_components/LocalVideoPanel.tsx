@@ -1,5 +1,6 @@
 "use client";
 
+import { confirmAction } from "@/lib/ui/confirmAction";
 import { useState } from "react";
 import { ChevronDown, Cpu } from "lucide-react";
 import type { LocalVideoGpuStatus, LocalVideoModel } from "../_lib/mediaApi";
@@ -96,7 +97,13 @@ export default function LocalVideoPanel(props: Props) {
                   </button>
                 )}
                 {!model.installing && model.size_bytes > 0 && (
-                  <button type="button" onClick={() => { if (window.confirm("Delete the Wan 2.2 checkpoint from the shared model cache? Generated videos are kept.")) remove.run(); }}
+                  <button type="button" onClick={async () => {
+                    if (await confirmAction({
+                      title: "Delete the Wan 2.2 checkpoint?",
+                      description: "It is removed from the shared model cache. Generated videos are kept.",
+                      confirmLabel: "Delete weights",
+                    })) remove.run();
+                  }}
                     disabled={model.active || remove.pending}
                     className="min-h-11 rounded-lg border border-red-300/30 px-3 text-red-200 focus-visible:ring-2 focus-visible:ring-red-300 disabled:opacity-40">
                     Delete weights

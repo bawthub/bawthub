@@ -7,6 +7,7 @@ import {
 } from "react";
 import { guardNavigation } from "@/lib/navigationGuard";
 import { Button } from "./Button";
+import { confirmAction } from "./confirmAction";
 
 /**
  * One save bar per page (TASK-3230). Sections with editable fields register
@@ -17,8 +18,9 @@ import { Button } from "./Button";
  */
 export type SaveSection = {
   dirty: boolean;
-  /** Resolve `false` (or throw) when the save failed; the edits stay. */
-  save: () => Promise<boolean | void>;
+  /** Resolve `false` (or throw) when the save failed, or "refused" when nothing
+   * was sent and the section already said what to fix; the edits stay. */
+  save: () => Promise<boolean | "refused" | void>;
   discard: () => void;
   /** True when these search params open another record on the same page. */
   leavesOn?: (params: URLSearchParams) => boolean;
@@ -29,11 +31,11 @@ type Registry = {
   setDirty: (id: string, dirty: boolean) => void;
   dirty: boolean;
   /** Ask before throwing edits away; true when there are none or the user agrees. Discards on agree. */
-  confirmLeave: () => boolean;
+  confirmLeave: () => Promise<boolean>;
 };
 
 const SaveBarContext = createContext<Registry | null>(null);
-export const LEAVE_PROMPT = "You have unsaved changes. Leave without saving?";
+const nothingToLose = () => Promise.resolve(true);
 
 export function useSaveSection(section: SaveSection) {
   const registry = useContext(SaveBarContext);
@@ -47,7 +49,7 @@ export function useSaveSection(section: SaveSection) {
 /** Page-level unsaved state, e.g. to ask before switching the edited record. */
 export function useUnsavedChanges() {
   const registry = useContext(SaveBarContext);
-  return { dirty: registry?.dirty ?? false, confirmLeave: registry?.confirmLeave ?? (() => true) };
+  return { dirty: registry?.dirty ?? false, confirmLeave: registry?.confirmLeave ?? nothingToLose };
 }
 
 /** A page owns one bar: an inner scope (e.g. ToolsPageShell inside a page that
@@ -63,6 +65,8 @@ function PageSaveBar({ children }: { children: ReactNode }) {
   const [saving, setSaving] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
   const dirty = dirtyIds.size > 0;
+  // The failure was about edits that are gone now.
+  if (failed && !dirty && !saving) setFailed(null);
 
   const setDirty = useCallback((id: string, next: boolean) => setDirtyIds((current) => {
     if (current.has(id) === next) return current;
@@ -85,7 +89,9 @@ function PageSaveBar({ children }: { children: ReactNode }) {
     setFailed(null);
     try {
       for (const section of dirtySections()) {
-        if (await section.current.save() === false) { setFailed("Some changes didn't save."); return; }
+        const saved = await section.current.save();
+        if (saved === "refused") return;
+        if (saved === false) { setFailed("Some changes didn't save."); return; }
       }
     } catch (error) {
       setFailed(error instanceof Error ? error.message : "Some changes didn't save.");
@@ -94,11 +100,15 @@ function PageSaveBar({ children }: { children: ReactNode }) {
     }
   };
 
+  // One question at a time: leaving again while it's open waits for the same answer.
+  const leaving = useRef<Promise<boolean> | null>(null);
   const confirmLeave = useCallback(() => {
-    if (!dirty) return true;
-    if (!window.confirm(LEAVE_PROMPT)) return false;
-    discard();
-    return true;
+    if (!dirty) return nothingToLose();
+    leaving.current ??= confirmAction({
+      title: "Leave without saving?", description: "Your unsaved changes will be lost.",
+      confirmLabel: "Leave", cancelLabel: "Stay", tone: "warn",
+    }).then((ok) => { if (ok) discard(); return ok; }).finally(() => { leaving.current = null; });
+    return leaving.current;
   }, [dirty, discard]);
 
   // Leaving asks first: a full unload, or any in-app navigation to another

@@ -2,7 +2,7 @@
 
 import { useCallback, type ReactNode } from "react";
 import { useBots } from "@/lib/useBots";
-import { useBotIcon } from "../chat/useBotIcon";
+import { useBotIcon } from "@/lib/bots/useBotIcon";
 
 /** Who asked for a job, as the strip shows it: a bot's icon and name, or the
  * plain id of a person or "system". */

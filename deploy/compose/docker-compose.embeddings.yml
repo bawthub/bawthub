@@ -38,6 +38,9 @@ services:
       # loaded offline. A wrong hash keeps /embed unready with a clear error.
       - LOCAL_MODEL_EMBED_PINNED_DIR=/models/all-MiniLM-L6-v2
       - LLM_BAWT_API_URL=http://app:8642
+      # The user it runs as; empty = the model volume's owner, else 1000.
+      - LLM_BAWT_UID=${LLM_BAWT_UID:-}
+      - LLM_BAWT_GID=${LLM_BAWT_GID:-}
       - REDIS_URL=${REDIS_URL:-redis://redis:6379/0}
     volumes:
       # Named volume so MiniLM downloads once and survives repave (mount-free).

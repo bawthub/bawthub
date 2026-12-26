@@ -2,8 +2,8 @@ import { useState } from "react";
 import {
   formatOrphanExecutionNotice, parseOrphanExecution, parseOrphanPreview, toolsApi, type OrphanCleanupResult,
 } from "@/app/tools/api";
-import { notify } from "@/app/notifications";
-import { notifyRequestFailure } from "@/app/notifications/notifyRequestFailure";
+import { notify } from "@/lib/notifications/notify";
+import { notifyRequestFailure } from "@/lib/notifications/notifyRequestFailure";
 import { serverErrorAlreadyShown } from "@/lib/requestError";
 
 export interface OrphanCleanup {

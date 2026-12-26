@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode, type RefObject } from "react";
+import { lockOverlayScroll } from "./overlayScrollLock";
 import { ViewportOverlay } from "./ViewportOverlay";
 
 export type PopupPresentation = "content" | "form" | "sheet" | "workspace" | "fullscreen" | "drawer";
@@ -39,7 +40,6 @@ const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), selec
 let openPopups = 0;
 /** Set on <html> while any PopupShell is open. */
 export const POPUP_OPEN_ATTRIBUTE = "data-popup-shell-open";
-let previousOverflow = "";
 
 /**
  * Content-popup geometry and accessibility. ViewportOverlay owns the body
@@ -55,7 +55,7 @@ export function PopupShell({
   onClose,
   closeDisabled = false,
   children,
-  zClassName = "z-[1000]",
+  layer = "popup",
   overlayClassName = "bg-black/70 backdrop-blur-sm",
   panelClassName = "",
   presentation = "content",
@@ -76,7 +76,8 @@ export function PopupShell({
   onClose: () => void;
   closeDisabled?: boolean;
   children: ReactNode;
-  zClassName?: string;
+  /** "page" stays under the menu bar; everything else opens over the whole app. */
+  layer?: "popup" | "page";
   overlayClassName?: string;
   /** Surface styling only; choose a presentation instead of overriding geometry. */
   panelClassName?: string;
@@ -107,15 +108,14 @@ export function PopupShell({
     const panel = internalRef.current;
     if (panel && !panel.contains(doc.activeElement)) panel.focus({ preventScroll: true });
     if (doc !== document) return;
+    const unlock = lockOverlayScroll(document.body);
     if (openPopups++ === 0) {
-      previousOverflow = document.body.style.overflow;
-      document.body.style.overflow = "hidden";
       // Phone-width popups are full screen; the live-events host steps beneath them.
       document.documentElement.setAttribute(POPUP_OPEN_ATTRIBUTE, "");
     }
     return () => {
+      unlock();
       if (--openPopups === 0) {
-        document.body.style.overflow = previousOverflow;
         document.documentElement.removeAttribute(POPUP_OPEN_ATTRIBUTE);
       }
     };
@@ -160,7 +160,7 @@ export function PopupShell({
       onClose={onClose}
       closeDisabled={closeDisabled}
       ownerDocument={ownerDocument}
-      className={`fixed inset-0 ${zClassName} flex justify-center ${geometry.overlay} ${overlayClassName}`}
+      className={`fixed inset-0 ${layer === "page" ? "z-40" : "z-popup"} flex justify-center ${geometry.overlay} ${overlayClassName}`}
       style={viewportStyle ? { ...style, ...viewportStyle } : style}
       onPointerDown={stopPointerDown ? (event) => event.stopPropagation() : undefined}
       data-composer-actions-panel={composerActionsPanel || undefined}

@@ -171,6 +171,12 @@ finish_failed() { # $1 = message; nothing was changed
   exit 0
 }
 
+# Keep a locked or idle Mac awake for this download too; the installer takes its
+# own hold later (TASK-4186). macOS drops this one when the runner ends.
+if [[ "$(uname -s)" == Darwin ]] && command -v caffeinate >/dev/null; then
+  caffeinate -s -i -w "$$" </dev/null >/dev/null 2>&1 &
+fi
+
 # Download the release's files into a private folder.
 work="$(mktemp -d "${TMPDIR:-/tmp}/bawthub-release.XXXXXXXX")"
 chmod 700 "$work"

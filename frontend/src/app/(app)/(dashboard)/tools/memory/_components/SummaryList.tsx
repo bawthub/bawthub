@@ -4,6 +4,7 @@ import { Fragment, useEffect, useRef, useState } from "react";
 import { useLocation } from "react-router-dom";
 import { toolsApi, type SummaryItem } from "@/app/tools/api";
 import type { DateSortDirection } from "@/app/tools/DateSortIndicator";
+import { Notice } from "@/lib/ui/Notice";
 import { memoryKeys } from "../_lib/memoryKeys";
 import { formatTimeRange, msgCount, SUMMARIES_ANCHOR, visibleSummaries } from "../_lib/summaryList";
 import { Btn, inp } from "./memoryUi";
@@ -23,7 +24,7 @@ export default function SummaryList({ botId }: { botId: string }) {
   const [direction, setDirection] = useState<DateSortDirection>("desc");
   const [confirmingId, setConfirmingId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
-  const [notice, setNotice] = useState<Notice | null>(null);
+  const [notice, setNotice] = useState<DeleteNotice | null>(null);
 
   const section = useRef<HTMLElement>(null);
   const { hash, key } = useLocation();
@@ -38,13 +39,7 @@ export default function SummaryList({ botId }: { botId: string }) {
   // Shown where the row is or was, so it's in view however far down the list.
   const noticeAt = notice ? noticeIndex(notice, shown) : -1;
   const noticeBox = notice ? (
-    <p
-      role={notice.ok ? "status" : "alert"}
-      className={`rounded-xl border px-3 py-2 text-caption ${notice.ok
-        ? "border-emerald-500/20 bg-emerald-500/5 text-emerald-100" : "border-red-500/25 bg-red-500/5 text-red-200"}`}
-    >
-      {notice.text}
-    </p>
+    <Notice tone={notice.ok ? "success" : "error"} size="sm">{notice.text}</Notice>
   ) : null;
 
   const remove = async (id: string) => {
@@ -136,9 +131,9 @@ export default function SummaryList({ botId }: { botId: string }) {
 }
 
 /** `before`: the row it sits above; null for the end of the list. */
-type Notice = { ok: boolean; text: string; before: string | null };
+type DeleteNotice = { ok: boolean; text: string; before: string | null };
 
-function noticeIndex({ before }: Notice, shown: SummaryItem[]): number {
+function noticeIndex({ before }: DeleteNotice, shown: SummaryItem[]): number {
   if (before === null) return shown.length;
   // Filtered away since: the top of the list.
   return Math.max(0, shown.findIndex((s) => s.id === before));

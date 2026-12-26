@@ -1,8 +1,9 @@
 "use client";
 
+import { SwitchTrack } from "@/lib/ui/Switch";
 import React, { useEffect, useId, useRef, useState } from "react";
 import { MessageCircle, MessageSquare, Unplug } from "lucide-react";
-import AnchoredPopover from "../AnchoredPopover";
+import AnchoredPopover from "@/lib/ui/AnchoredPopover";
 import { SummariesIcon } from "./action-tiles/ActionTile";
 import type { useContinuitySetting } from "./settings/useContinuitySetting";
 
@@ -126,7 +127,7 @@ export default function QuickContinuityControls({
         direction="above"
         shieldOutsideClicks
         offset={8}
-        className="floating-glass-surface z-[100] w-52 max-w-[calc(100vw-1rem)] rounded-xl border p-1"
+        className="floating-glass-surface w-52 max-w-[calc(100vw-1rem)] rounded-xl border p-1"
       >
         <div
           id={panelId}
@@ -153,9 +154,7 @@ export default function QuickContinuityControls({
             >
               <OptionIcon className="h-[18px] w-[18px] shrink-0" />
               <span className="flex-1">{optionLabel}</span>
-              <span aria-hidden="true" className={`relative h-4 w-7 shrink-0 rounded-full ${active ? "bg-current" : "bg-white/20"}`}>
-                <span className={`absolute top-0.5 h-3 w-3 rounded-full ${active ? "right-0.5 bg-slate-950" : "left-0.5 bg-white/70"}`} />
-              </span>
+              <SwitchTrack on={active} />
             </button>
           ))}
         </div>

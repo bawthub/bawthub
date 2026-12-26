@@ -48,15 +48,3 @@ export function CheckLinksBlock({ raw, children }: { raw: unknown; children?: Re
     </section>
   );
 }
-
-/** Board-card hint that a task carries check links. */
-export function CheckLinksPill({ raw }: { raw: unknown }) {
-  const count = readCheckLinks(raw).length;
-  if (count === 0) return null;
-  return (
-    <p className="flex items-center gap-1.5 text-caption font-medium text-sky-200">
-      <MapPin className="h-3.5 w-3.5 shrink-0" aria-hidden />
-      {count === 1 ? "1 place to check" : `${count} places to check`}
-    </p>
-  );
-}

@@ -14,8 +14,6 @@
  */
 import type { ChangedFileEntry, ConversationChangedFilesResult, ConversationChangedFilesSummary } from "./types";
 
-export const CHANGED_FILES_CHANGED_WINDOW_EVENT = "app:changed-files-changed";
-
 export interface ChangedFilesChangedEvent {
   bot_id: string;
   user_id: string;

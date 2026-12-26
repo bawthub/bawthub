@@ -2,13 +2,15 @@
  * TASK-3657: records the viewer's model every frame (see motionRecorder) and
  * saves the last 10 s as a feedback item bots can fetch.
  */
+import { readJson } from "@/lib/apiClient";
 import { useEffect } from "react";
 import { useFrame } from "@react-three/fiber";
 import type { VRM } from "@pixiv/three-vrm";
 import { frameDrivers, motionRecorder, RECORD_SECONDS, type MotionRecordingDump } from "./motionRecorder";
-import { DESKTOP_AVATAR } from "./desktopMode";
+import { DESKTOP_AVATAR } from "@/lib/desktopMode";
 import { getActiveMotion } from "./clipReview/activeMotion";
-import { notify } from "@/app/notifications";
+import { notify } from "@/lib/notifications/notify";
+import { notifyRequestFailure } from "@/lib/notifications/notifyRequestFailure";
 import { BUILD_ID } from "@/lib/buildId";
 
 declare global {
@@ -61,8 +63,8 @@ export async function saveMotionRecording(note = ""): Promise<string> {
       recording,
     }),
   });
-  const body = (await res.json().catch(() => null)) as { item?: { id: string }; error?: string } | null;
-  if (!res.ok || !body?.item) throw new Error(body?.error || `Saving the recording failed (${res.status})`);
+  const body = await readJson<{ item?: { id: string } }>(res, "Saving the recording failed");
+  if (!body.item) throw new Error("Saving the recording failed");
   return body.item.id;
 }
 
@@ -74,7 +76,7 @@ export function saveMotionRecordingFromUi(): void {
   const busy = notify.info(`Saving the last ${RECORD_SECONDS} s of motion…`);
   saveMotionRecording().then(
     (id) => { notify.dismiss(busy); notify.success(`Saved the last ${RECORD_SECONDS} s of motion as feedback ${id}. Give a bot that id.`); },
-    (err) => { notify.dismiss(busy); notify.error(err instanceof Error ? err.message : "Saving the recording failed"); },
+    (err) => { notify.dismiss(busy); notifyRequestFailure(err, "Saving the recording failed"); },
   );
 }
 

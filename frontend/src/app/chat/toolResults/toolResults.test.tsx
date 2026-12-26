@@ -3,14 +3,14 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { ToolActivityCall } from "../activity/agentActivity";
 import { ClaudeToolBodyFullscreen } from "../ClaudeToolCallCard";
-import { useAppStore } from "../../useAppStore";
+import { useAppStore } from "@/lib/useAppStore";
 import { TOOL_RESULT_BODIES, toolResultRendererId } from "./registry";
 import { toolResultSummary } from "./summaries";
 import { call, markup, type Seed } from "./testRender";
 import { rawText, useParsedToolResult } from "./ToolResultParts";
 import { messageByIdSummary, parseMessageById, parseMessagesContext, parseMessagesFind } from "./messageResults";
 import { parseDelivery, parseOpsJob } from "./opsResults";
-import { parseTaskBoard, parseTaskContext, parseTaskDetail, parseTaskList } from "./taskResults";
+import { parseTaskBoard, parseTaskList, parseTaskRead } from "./taskResults";
 
 // Synthetic fixtures in the shapes the tools return; no real records.
 const TASK_A = { shortId: "TASK-11", title: "Alpha widget", status: "IN_PROGRESS", priority: "HIGH", agentBotId: "bot-a" };
@@ -74,9 +74,10 @@ test("parsers read wrapped results and reject other shapes", () => {
   assert.equal(parseTaskBoard(wrapped(BOARD))?.lanes.length, 3);
   assert.equal(parseTaskList(wrapped(LIST))?.total, 40);
   assert.equal(parseTaskList(SEMANTIC)?.semantic, true);
-  assert.deepEqual(parseTaskDetail(DETAIL)?.steps.map((step) => step.status), ["COMPLETED", "IN_PROGRESS"]);
-  assert.deepEqual(parseTaskContext({ result: CONTEXT }), { shortId: "TASK-11", title: "Alpha widget", status: "IN_PROGRESS",
-    priority: "HIGH", bot: "bot-a", markdown: CONTEXT });
+  const read = parseTaskRead(DETAIL);
+  assert.deepEqual(read?.kind === "task" && read.task.steps.map((step) => step.status), ["COMPLETED", "IN_PROGRESS"]);
+  assert.deepEqual(parseTaskRead({ result: CONTEXT }), { kind: "doc", doc: { shortId: "TASK-11", title: "Alpha widget",
+    status: "IN_PROGRESS", priority: "HIGH", bot: "bot-a", markdown: CONTEXT } });
   const find = parseMessagesFind(wrapped(FIND));
   assert.deepEqual(find?.bots, [["bot-a", 3], ["bot-b", 1]]);
   assert.equal(find?.latest[1].speaker, "assistant", "the tool's `bot` speaker is the assistant");
@@ -90,7 +91,7 @@ test("parsers read wrapped results and reject other shapes", () => {
   assert.equal(parseDelivery(DELIVERY, { request: { message: "hello there" } })?.message, "hello there");
   assert.equal(parseOpsJob(OPS)?.durationSeconds, 65);
   assert.deepEqual(parseOpsJob(OPS)?.args, [["reason", "deploy"]], "only scalar args are listed");
-  for (const parse of [parseTaskBoard, parseTaskList, parseTaskDetail, parseTaskContext, parseMessagesFind, parseMessagesContext, parseOpsJob]) {
+  for (const parse of [parseTaskBoard, parseTaskList, parseTaskRead, parseMessagesFind, parseMessagesContext, parseOpsJob]) {
     assert.equal(parse({ unrelated: true }), null);
     assert.equal(parse('{"cut off mid'), null);
   }

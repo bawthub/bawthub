@@ -9,15 +9,15 @@
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Check, Copy, ExternalLink, Loader2 } from "lucide-react";
-import AnchoredPopover from "@/app/AnchoredPopover";
+import AnchoredPopover from "@/lib/ui/AnchoredPopover";
 import Link from "@/lib/AppLink";
-import { useTaskModalStore } from "@/app/tasks/useTaskModalStore";
-import { api, type Operation } from "@/app/(app)/(dashboard)/tools/approvals/_lib/types";
-import { copyText } from "./clipboard";
-import { factOpensPopup, parseApprovalPrompt, splitTaskRefs, type ApprovalFact } from "./approvalFacts";
+import { useTaskModalStore } from "@/lib/useTaskModalStore";
+import { api, type Operation } from "@/lib/opsApi";
+import { copyToClipboard } from "@/lib/clipboard";
+import { factOpensPopup, parseApprovalPrompt, splitTaskRefs, type ApprovalFact } from "./approvalSummary";
 
 const POPOVER_CLASS =
-  "floating-glass-surface z-[1001] w-[min(26rem,calc(100vw-16px))] rounded-xl border border-white/15 p-3 text-caption text-white/80 shadow-xl";
+  "floating-glass-surface w-[min(26rem,calc(100vw-16px))] rounded-xl border border-white/15 p-3 text-caption text-white/80 shadow-xl";
 const LINK_CLASS =
   "rounded-sm text-sky-300/90 underline decoration-sky-300/30 underline-offset-2 transition-colors hover:text-sky-200 hover:decoration-sky-200/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300/60";
 
@@ -54,7 +54,7 @@ function CopyButton({ value }: { value: string }) {
     <button
       type="button"
       onClick={async () => {
-        if (await copyText(value)) {
+        if (await copyToClipboard(value)) {
           setCopied(true);
           window.setTimeout(() => setCopied(false), 1200);
         }

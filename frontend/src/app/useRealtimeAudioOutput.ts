@@ -3,7 +3,6 @@
 import { speakAudioNote } from "./callAudioDiagnostics";
 import { useCallback, useRef } from "react";
 import { followSpeaker } from "./audioDevices";
-import { avatarSpeechBusy, pushAvatarSpeech } from "./avatar/live/liveAvatarSink";
 
 /**
  * Speex resampler quality for decoding 24 kHz TTS opus up to the device rate.
@@ -37,13 +36,11 @@ const getAudioWorkletNode = async (
   }
 };
 
-// Tap, live avatar, then the worklet: where every decoded frame goes.
+// Tap, then the worklet: where every decoded frame goes.
 // Returns true when the frame was posted to the worklet (which answers every
 // posted frame with one buffer report, in order).
 function writeFrame(tap: FrameTap | null, worklet: AudioWorkletNode, sampleRate: number, frame: Float32Array): boolean {
   if (tap && !tap(frame, sampleRate)) return false;
-  // Live avatar (TASK-2825): it plays this speech in sync with the face.
-  if (pushAvatarSpeech(frame, sampleRate)) return false;
   worklet.port.postMessage({ frame, type: "audio", micDuration: 0 });
   return true;
 }
@@ -368,8 +365,8 @@ export const useRealtimeAudioOutput = () => {
     if (output && writeFrame(frameTapRef.current, output.outputWorklet, output.audioContext.sampleRate, frame)) { sinkPostedRef.current++; sinkPendingRef.current = true; }
   }, []);
 
-  /** TASK-3492: everything written has played out, locally and on a live avatar. */
-  const sinkIdle = useCallback(() => !sinkPendingRef.current && !avatarSpeechBusy(), []);
+  /** TASK-3492: everything written has played out. */
+  const sinkIdle = useCallback(() => !sinkPendingRef.current, []);
 
   /** TASK-3547: frames written to the speaker output so far (for the playback report). */
   const framesWritten = useCallback(() => sinkPostedRef.current, []);

@@ -12,7 +12,8 @@ import {
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Suspense, useState, type ReactNode } from "react";
 import { Navigate } from "react-router-dom";
-import { formatFullTimestamp, toEpochMs } from "@/app/(app)/(dashboard)/tools/_lib/dates";
+import { Notice } from "@/lib/ui";
+import { formatFullTimestamp, toEpochMs } from "@/lib/dates";
 import { toolsApi } from "@/app/tools/api";
 import { type DateSortDirection } from "@/app/tools/DateSortIndicator";
 import { useToolsPageControls } from "@/app/tools/toolsPageControls";
@@ -372,9 +373,9 @@ function ChatHistory() {
           </div>
 
           {selectedHistory.source === "turn-log" ? (
-            <div className="rounded-lg border border-amber-500/20 bg-amber-500/10 p-3 text-caption text-amber-100/85">
+            <Notice tone="warning" size="sm">
               This row is coming from turn-log fallback data, not raw persisted history, so delete is disabled.
-            </div>
+            </Notice>
           ) : null}
 
           <div className="rounded-2xl border border-white/[0.08] bg-white/[0.025] p-4">
@@ -415,20 +416,20 @@ function ChatHistory() {
       </Link>
     } />}>
       {loadError ? (
-        <div className="rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-caption text-red-200">
+        <Notice tone="error">
           {loadError}
-        </div>
+        </Notice>
       ) : null}
 
       {message ? (
-        <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3 text-body text-emerald-200">
+        <Notice tone="success">
           {message}
-        </div>
+        </Notice>
       ) : null}
       {error ? (
-        <div className="rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-body text-red-200">
+        <Notice tone="error">
           {error}
-        </div>
+        </Notice>
       ) : null}
 
       {/* Two-column layout: list left, sticky detail right */}

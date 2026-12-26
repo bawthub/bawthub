@@ -135,7 +135,6 @@ export interface ModelSetupResult {
   mouthMorphRef: React.MutableRefObject<MorphRef | null>;
   mouthMorphFallbackRef: React.MutableRefObject<{ meshBaseName: string; morphName: string } | null>;
   blinkMorphRef: React.MutableRefObject<MorphRef | null>;
-  setupDone: boolean;
 }
 
 export function useModelSetup({
@@ -689,16 +688,9 @@ export function useModelSetup({
         if (!orig) continue;
         // A split UV-tile piece's material answers to its source material.
         const matKey = `${meshName}::${tileSourceMaterial(mat.name || `material_${i}`)}`;
-        // For FBX Body_SFW, also check the Body equivalent
-        const mirrorKey = modelType === "fbx" && meshName === "Body_SFW"
-          ? `Body::${(mat.name || "").replace(/\.\d+$/, "")}`
-          : null;
 
         // Visibility — hide via geometry group count
-        const visMap = materialOverrides.materialVisibility ?? {};
-        const visible = visMap[matKey]
-          ?? (mirrorKey ? visMap[mirrorKey] : undefined)
-          ?? true;
+        const visible = materialOverrides.materialVisibility?.[matKey] ?? true;
 
         const geom = mesh.geometry as THREE.BufferGeometry;
         if (geom.groups) {
@@ -717,9 +709,7 @@ export function useModelSetup({
         applyMaterialVisibility(mat, visible, orig);
 
         // Color tint
-        const tintMap = materialOverrides.colorTints ?? {};
-        const tint = tintMap[matKey]
-          ?? (mirrorKey ? tintMap[mirrorKey] : undefined);
+        const tint = materialOverrides.colorTints?.[matKey];
         applyMaterialColor(mat, tint, orig.color);
 
         // Shininess (FBX only — Phong materials)
@@ -916,6 +906,5 @@ export function useModelSetup({
     mouthMorphRef,
     mouthMorphFallbackRef,
     blinkMorphRef,
-    setupDone,
   };
 }

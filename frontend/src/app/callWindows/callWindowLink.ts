@@ -42,6 +42,7 @@ interface SharedCall {
   callDuration: number;
   isMuted: boolean;
   isPaused: boolean;
+  reconnecting?: boolean;
   conversationPhase: VoiceCallControls["conversationPhase"];
   voices: VoiceCallControls["voices"];
   voiceId: string | null;
@@ -50,7 +51,6 @@ interface SharedCall {
   liveUserText: string;
   heardUserText: string;
   liveUserPartial: string;
-  botSentence: string;
   botReply: string;
   botHeard: boolean;
   pendingSubmit: PendingSubmit | null;
@@ -58,7 +58,7 @@ interface SharedCall {
 }
 
 const NO_WORDS = {
-  liveUserText: "", heardUserText: "", liveUserPartial: "", botSentence: "", botReply: "", botHeard: false,
+  liveUserText: "", heardUserText: "", liveUserPartial: "", botReply: "", botHeard: false,
   pendingSubmit: null, droppedUtterance: null,
 };
 
@@ -69,11 +69,12 @@ function sharedCall(s: Store): SharedCall | null {
   if (!c) return null;
   return {
     botLabel: c.botLabel, callDuration: c.callDuration, isMuted: c.isMuted, isPaused: c.isPaused,
+    reconnecting: !!c.reconnecting,
     conversationPhase: c.conversationPhase, voices: c.voices, voiceId: c.voiceId,
     callSession: c.callSession ?? null,
     callThread: s.callThread,
     liveUserText: s.liveUserText, heardUserText: s.heardUserText, liveUserPartial: s.liveUserPartial,
-    botSentence: s.botSentence, botReply: s.botReply, botHeard: s.botHeard, pendingSubmit: s.pendingSubmit, droppedUtterance: s.droppedUtterance,
+botReply: s.botReply, botHeard: s.botHeard, pendingSubmit: s.pendingSubmit, droppedUtterance: s.droppedUtterance,
   };
 }
 
@@ -183,6 +184,8 @@ export function createCallWindowLink({ avatar, send, chooseBot, notice, silence 
       callDuration: state.callDuration ?? 0,
       isMuted: state.isMuted ?? false,
       isPaused: state.isPaused ?? false,
+      // Only the window running the call can be dialling again.
+      reconnecting: running && !!state.reconnecting,
       conversationPhase: phase,
       callBot: bot,
       voices: state.voices ?? [],
@@ -219,7 +222,7 @@ export function createCallWindowLink({ avatar, send, chooseBot, notice, silence 
         return true;
       },
       stopTalking: () => {
-        if (!running || (phase !== "speaking_tts" && phase !== "streaming_text")) return false;
+        if (!running || (phase !== "speaking_tts" && phase !== "streaming_text" && !store.getState().botHeard)) return false;
         command("stop_talking");
         return true;
       },

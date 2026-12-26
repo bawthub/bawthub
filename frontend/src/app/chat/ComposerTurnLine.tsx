@@ -2,6 +2,7 @@
 
 import React, { useEffect, useState } from "react";
 import { isFailedTurnStatus } from "./turns/failedTurnBots";
+import { onAppEvent } from "@/lib/appEvents";
 
 export type ComposerTurnLineTone = "busy" | "attention" | "error";
 
@@ -38,12 +39,9 @@ export default function ComposerTurnLine({ tone, color }: { tone: ComposerTurnLi
 export function useComposerTurnFailed(botId: string, turnActive: boolean): boolean {
   const [failedBot, setFailedBot] = useState<string | null>(null);
   useEffect(() => {
-    const onTurnComplete = (e: Event) => {
-      const detail = (e as CustomEvent<{ bot_id?: string; status?: string }>).detail;
+    return onAppEvent("app:turn-complete", (detail) => {
       if (detail?.bot_id === botId && isFailedTurnStatus(detail.status)) setFailedBot(botId);
-    };
-    window.addEventListener("app:turn-complete", onTurnComplete);
-    return () => window.removeEventListener("app:turn-complete", onTurnComplete);
+    });
   }, [botId]);
   // A new turn starting clears the failure (state adjusted during render).
   const [wasActive, setWasActive] = useState(turnActive);

@@ -10,17 +10,18 @@ import { createPgTestDatabase, pgTestSkip as skip, type PgTestDatabase } from ".
 
 let db: PgTestDatabase | undefined;
 let health: typeof import("./systemHealth");
+let prisma: typeof import("./prisma")["prisma"];
 
 before(async () => {
   if (skip) return;
   db = await createPgTestDatabase("t2141");
   process.env.DATABASE_URL = db.url;
   health = await import("./systemHealth");
+  ({ prisma } = await import("./prisma"));
 });
 
 after(async () => {
   if (skip) return;
-  const { prisma } = await import("./prisma");
   await prisma.$disconnect();
   await db?.close();
 });
@@ -54,7 +55,7 @@ async function rows(): Promise<Map<string, Stored>> {
 
 test("a host-seeded tenant ends with exactly its own defaults, still untouched", { skip }, async () => {
   await seedHost();
-  assert.ok(await health.adoptTenantDefaultHealthChecks(TENANT) > 0);
+  assert.ok(await health.adoptTenantDefaultHealthChecks(prisma, TENANT) > 0);
   const stored = await rows();
   const expected = health.defaultHealthChecks(TENANT);
   assert.deepEqual([...stored.keys()].sort(), expected.map((s) => s.slug).sort());
@@ -62,14 +63,14 @@ test("a host-seeded tenant ends with exactly its own defaults, still untouched",
     const row = stored.get(seed.slug)!;
     assert.deepEqual([row.name, row.target, row.config, row.untouched], [seed.name, seed.target, seed.config ?? {}, true], seed.slug);
   }
-  assert.equal(await health.adoptTenantDefaultHealthChecks(TENANT), 0);
+  assert.equal(await health.adoptTenantDefaultHealthChecks(prisma, TENANT), 0);
 });
 
 test("edited rows stay as the operator left them", { skip }, async () => {
   await seedHost();
   await db!.raw.query(`UPDATE "HealthCheck" SET "updatedAt" = '2026-10-20 09:00:00' WHERE slug = 'bawthub.traefik'`);
   await db!.raw.query(`UPDATE "HealthCheck" SET target = 'llm-bawt.my-app' WHERE slug = 'llm-bawt.app'`);
-  await health.adoptTenantDefaultHealthChecks(TENANT);
+  await health.adoptTenantDefaultHealthChecks(prisma, TENANT);
   const stored = await rows();
   assert.equal(stored.get("bawthub.traefik")!.target, "bawthub.traefik");
   assert.equal(stored.get("llm-bawt.app")!.target, "llm-bawt.my-app");
@@ -78,6 +79,6 @@ test("edited rows stay as the operator left them", { skip }, async () => {
 
 test("a host install is untouched", { skip }, async () => {
   await seedHost();
-  assert.equal(await health.adoptTenantDefaultHealthChecks({}), 0);
+  assert.equal(await health.adoptTenantDefaultHealthChecks(prisma, {}), 0);
   assert.equal((await rows()).size, health.DEFAULT_HEALTH_CHECKS.length);
 });

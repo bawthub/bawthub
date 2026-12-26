@@ -1,15 +1,16 @@
 import type { ContextTrendSnapshot } from "@/app/tools/api";
 import { trendSegments, trendTotal } from "./contextTrend";
+import { toEpochMs } from "@/lib/dates";
 
 const number = (value: number) => value.toLocaleString();
 const shortDate = (value: string) => new Intl.DateTimeFormat(undefined, {
   month: "short", day: "numeric", hour: "numeric", minute: "2-digit",
-}).format(new Date(value));
+}).format(new Date(toEpochMs(value) ?? NaN));
 
-const dayKey = (value: string) => new Date(value).toDateString();
+const dayKey = (value: string) => new Date(toEpochMs(value) ?? NaN).toDateString();
 const clockTime = (value: string) => new Intl.DateTimeFormat(undefined, {
   hour: "2-digit", minute: "2-digit", hourCycle: "h23", // fits the 48px column
-}).format(new Date(value));
+}).format(new Date(toEpochMs(value) ?? NaN));
 
 /**
  * One fixed-width column per snapshot, newest on the right (TASK-1595): a
@@ -42,7 +43,7 @@ export function TrendColumns({ series, selectedId, onSelect, gap = null }: {
             style={{ flexGrow: item.tokens }} />)}
         </span>
         <span className="flex flex-col items-center text-caption leading-tight tabular-nums text-white/55">
-          <span className={newDay ? "text-white/70" : "invisible"}>{new Date(row.created_at).toLocaleDateString(undefined, { month: "numeric", day: "numeric" })}</span>
+          <span className={newDay ? "text-white/70" : "invisible"}>{new Date(toEpochMs(row.created_at) ?? NaN).toLocaleDateString(undefined, { month: "numeric", day: "numeric" })}</span>
           <span>{clockTime(row.created_at)}</span>
         </span>
       </button>;

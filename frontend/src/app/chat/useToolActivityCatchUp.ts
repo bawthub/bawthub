@@ -2,7 +2,7 @@
 
 import { useEffect, useRef } from "react";
 
-import { onAppResync } from "./stream/appResync";
+import { onAppResync } from "@/lib/appResync";
 
 /**
  * Durability safety net for tool-activity rows on agent bots.
@@ -56,8 +56,8 @@ export function useToolActivityCatchUp({
     });
   }, [selectedBot, isActive]);
 
-  // Resync catch-up runs whether or not a turn is active locally, as the old
-  // sse-connected listener did: a turn may have finished during the gap.
+  // Resync catch-up runs whether or not a turn is active locally: a turn may
+  // have finished during the gap.
   useEffect(
     () => onAppResync(() => {
       void catchUpRef.current("app-resync", 1_000);

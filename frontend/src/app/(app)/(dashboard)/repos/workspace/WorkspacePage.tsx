@@ -25,8 +25,8 @@ import {
   resolveWorkspaceFileQuery,
   serializeWorkspaceQuery,
 } from "./queryState";
-import { isWorkspaceLens, repoFileIdentityKey, type WorkspaceLens, type WorkspaceModel } from "./types";
-import { readDevicePreference, writeDevicePreference } from "@/app/devicePreference";
+import { isWorkspaceLens, repoFileIdentityKey, type WorkspaceLens, type WorkspaceModel } from "@/lib/repoWorkspace";
+import { readDevicePreference, writeDevicePreference } from "@/lib/devicePreference";
 import { DEVICE_PREF_KEYS } from "@/lib/prefKeys";
 
 /** Inset rounded card framing each workspace pane (rail, diff, mobile single pane). */

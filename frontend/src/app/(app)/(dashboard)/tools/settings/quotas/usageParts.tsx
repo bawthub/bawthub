@@ -4,15 +4,12 @@ import clsx from "clsx";
 import { ChevronRight, Info, X } from "lucide-react";
 import type { ReactNode } from "react";
 import { EditorDialog } from "@/lib/ui/EditorDialog";
+import { formatTokens as formatTokenLabel } from "@/lib/format";
+
+export const formatTokens = (tokens: number): string => formatTokenLabel(tokens, { m: 1, whole: 10 });
 
 /** Shared pieces of the Ops → Usage report: every ranked list uses the same
  * sheet, row and detail dialog, so accounts, helpers, bots and tools read alike. */
-
-export function formatTokens(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(n >= 10_000_000 ? 0 : 1)}M`;
-  if (n >= 1_000) return `${(n / 1_000).toFixed(n >= 10_000 ? 0 : 1)}k`;
-  return String(n);
-}
 
 /** Each sheet is its own container: its rows fold to its width, not the page's. */
 export function Sheet({ title, about, aside, label, className, children }: {
@@ -106,7 +103,7 @@ export function SheetNote({ children, alert = false }: { children: ReactNode; al
 
 export function DetailDialog({ title, onClose, footer, children }: { title: string; onClose: () => void; footer?: ReactNode; children: ReactNode }) {
   return (
-    <EditorDialog label={title} onClose={onClose} size="compact" zClassName="z-[9999]" footer={footer}
+    <EditorDialog label={title} onClose={onClose} size="compact" footer={footer}
       header={<>
         <h2 className="min-w-0 flex-1 break-words text-body font-semibold text-white">{title}</h2>
         <button type="button" onClick={onClose} aria-label="Close"

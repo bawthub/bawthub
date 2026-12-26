@@ -2,7 +2,7 @@
 
 import { useEffect, useState, type MouseEvent } from "react";
 import { Check, Copy } from "lucide-react";
-import { copyText } from "@/app/chat/clipboard";
+import { copyToClipboard } from "@/lib/clipboard";
 
 // The one way to show a file path in the UI: FILENAME-PRIORITY truncation plus
 // an optional copy button. Shared by chat's tool stream (ClaudeToolCallCard,
@@ -81,7 +81,7 @@ function CopyPathButton({ text, className = "" }: { text: string; className?: st
   const onClick = async (event: MouseEvent) => {
     // Paths often sit in clickable rows/headers (expand, select) — copy only.
     event.stopPropagation();
-    if (await copyText(text)) setCopied(true);
+    if (await copyToClipboard(text)) setCopied(true);
   };
 
   return (

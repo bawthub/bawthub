@@ -6,9 +6,9 @@ import {
 } from "lucide-react";
 import Link from "@/lib/AppLink";
 import { isDone, type WorkRepo, type WorkRow } from "@/lib/repoWork";
-import { timeAgo } from "@/lib/timeAgo";
-import { Button, Select } from "@/lib/ui";
-import type { BotIconFor } from "@/app/chat/useBotIcon";
+import { timeAgo } from "@/lib/dates";
+import { Button, Select, Notice } from "@/lib/ui";
+import type { BotIconFor } from "@/lib/bots/useBotIcon";
 import { TaskTag } from "@/app/tasks/TaskTag";
 import type { StreamState } from "../api";
 import {
@@ -194,10 +194,7 @@ export default function RepoWorkBoard({ work, stream, repoId, filters, onFilters
           </div>
 
           {read.problems.length > 0 && (
-            <div role="alert" className="my-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-amber-400/30 bg-amber-400/[0.05] px-3 py-2 text-body text-[#ffda94]">
-              <span className="min-w-0 flex-1">{read.problems.map((problem) => <span key={problem} className="block">{problem}</span>)}</span>
-              <Button variant="warning" size="sm" className="min-h-9" loading={refreshing} onClick={onRefresh}>Try again</Button>
-            </div>
+            <Notice tone="warning" live className="my-1.5" action={<Button variant="warning" size="sm" className="min-h-9" loading={refreshing} onClick={onRefresh}>Try again</Button>}>{read.problems.map((problem) => <span key={problem} className="block">{problem}</span>)}</Notice>
           )}
 
           {nothing && (filtered ? (

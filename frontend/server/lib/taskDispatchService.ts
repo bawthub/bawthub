@@ -31,12 +31,14 @@ import { prisma } from "./prisma";
 import * as taskStore from "./taskStore";
 import { DISPATCH_ACTOR } from "./agentActivity";
 import { TaskUpdateHandler, claims } from "./taskWrites/handler";
-import type { DispatchMode } from "./taskWrites/claims";
+import type { ClaimedFrom, DispatchMode } from "./taskWrites/claims";
+import type { TaskStatusWrite } from "./taskWrites/status";
 import { resolveDispatchOrigin } from "./dispatchOrigin";
 import {
   fetchPromptTemplate,
   renderTaskPromptTemplate,
 } from "./taskPromptTemplate";
+import { llmFetch } from "./llmFetch";
 import { resolveLlmUrl } from "./llmUrl";
 import { completedChatResponseText, isAmbiguousCompletionStatus, recordTaskDispatchChatFallback, submitTaskDispatchDelivery, taskDispatchAdmissionCurrent } from "./taskDispatchDelivery";
 import { formatTaskAttachments } from "@/lib/taskAttachmentUrls";
@@ -57,8 +59,8 @@ export interface DispatchTaskInput {
   mode?: DispatchMode;
   /** The sender's own words: extra instructions, or a review's feedback. */
   note?: string;
-  /** The task before the claim cleared its response, for a review's prompt. */
-  before?: { status: DispatchTask["status"]; response: string | null };
+  /** What the claim replaced: a review's prompt reads it, and a start that fails puts it back. */
+  before?: ClaimedFrom;
   /** Run in a new session instead of the task's own. */
   freshContext?: boolean;
   fallbackOrigin: string;
@@ -85,6 +87,9 @@ export interface DispatchTaskOutcome {
   reason?: string;
 }
 
+/** A chat bot writes its whole answer before replying. */
+const CHAT_ANSWER_TIMEOUT_MS = 5 * 60_000;
+
 /** The chat-bot fallback's synchronous OpenAI completion. */
 type ChatCompletionResult = {
   choices?: Array<{ message?: { content?: string } }>;
@@ -96,7 +101,7 @@ export async function dispatchTaskToLlmBawt(
   const fetchImpl = input.fetchImpl ?? fetch;
   const resolveLlmUrlFn = input.resolveLlmUrlImpl ?? resolveLlmUrl;
   const fail = (taskId: string, reason: string, attribution: { sessionId?: string; triggerMessageId?: string } = {}): Promise<DispatchTaskOutcome> =>
-    failDispatch(taskId, input.botId, input.claimId, reason, attribution);
+    failDispatch(taskId, input.botId, input.claimId, reason, attribution, input.before);
 
   const task = await taskStore.getDispatchTask(input.taskId);
   if (!task) {
@@ -161,8 +166,8 @@ export async function dispatchTaskToLlmBawt(
       botId: input.botId,
       userId: input.userId,
       source: "DISPATCH",
-      // The next dispatch continues the clean thread, not the one it replaced.
-      ...(input.freshContext ? { makePrimary: true } : {}),
+      // The next dispatch continues this thread, not the one it replaced.
+      ...(input.freshContext || sessionResolution.replacesDeleted ? { makePrimary: true } : {}),
       turn: {
         triggerMessageId,
         source: "DISPATCH",
@@ -229,8 +234,10 @@ export async function dispatchTaskToLlmBawt(
   input.onAnswering?.();
   let response: Response;
   try {
-    response = await fetchImpl(`${llmUrl.replace(/\/+$/, "")}/v1/chat/completions`, {
+    response = await llmFetch(null, `${llmUrl.replace(/\/+$/, "")}/v1/chat/completions`, {
       method: "POST",
+      fetchImpl,
+      timeoutMs: CHAT_ANSWER_TIMEOUT_MS,
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         messages: [{ role: "user", content: executionPrompt }],
@@ -287,7 +294,7 @@ export async function dispatchTaskToLlmBawt(
     status: "uncertain", ...attribution,
     reason: "Completion response lacks an answer; inspect the exact turn before retrying.",
   };
-  await finishDispatchedTask(input.taskId, input.botId, input.claimId, "REVIEW", botResponse);
+  await finishDispatchedTask(input.claimId, (claimId) => claims.dispatchFinish(input.taskId, input.botId, "REVIEW", botResponse, claimId));
 
   return {
     status: "reviewed",
@@ -300,14 +307,11 @@ export async function dispatchTaskToLlmBawt(
  * End a dispatched task only while its exact claim identity remains current.
  * UUID equality is independent of clocks and unrelated physical row updates.
  */
-function finishDispatchedTask(taskId: string, botId: string, claimId: string | undefined, status: "REVIEW" | "FAILED", response: string) {
+function finishDispatchedTask(claimId: string | undefined, write: (claimId: string) => TaskStatusWrite) {
   return TaskUpdateHandler.run(DISPATCH_ACTOR, async (ctx) => {
     // Fail closed for callers without the claim's identity; never infer ownership
     // from the current task, since an older attempt may share its bot/status.
-    if (claimId?.trim()) await ctx.writeStatus(claims.dispatchFinish(taskId, botId, status, response, claimId));
-    return ctx.tx.agentTask.findUniqueOrThrow({
-      where: { id: taskId }, select: { id: true, shortId: true, title: true, agentBotId: true, status: true },
-    });
+    if (claimId?.trim()) await ctx.writeStatus(write(claimId));
   });
 }
 
@@ -317,12 +321,13 @@ async function failDispatch(
   claimId: string | undefined,
   reason: string,
   attribution: { sessionId?: string; triggerMessageId?: string } = {},
+  before?: ClaimedFrom,
 ): Promise<DispatchTaskOutcome> {
   try {
-    await finishDispatchedTask(taskId, botId, claimId, "FAILED", reason);
+    await finishDispatchedTask(claimId, (claim) => claims.dispatchNotStarted(taskId, botId, reason, claim, before));
   } catch (markError) {
     console.error(
-      `[dispatch] Failed to mark task ${taskId} FAILED after error:`,
+      `[dispatch] Failed to settle task ${taskId} after a start that failed:`,
       markError,
     );
   }

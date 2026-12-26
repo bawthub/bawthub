@@ -34,6 +34,8 @@ export type SystemHealthAlert = {
   since?: string | null;
   /** When the server first saw this unbroken run of failures; before `since` for a recorded outage. */
   failingSince?: string;
+  /** When the trouble started, for display; absent when the server only knows it was already failing. */
+  startedAt?: string;
   /** The check's kind; absent for the synthetic "health unavailable" alert. */
   kind?: string;
   /** Provider checks: the credential's purpose and how to replace it (TASK-2728). */
@@ -55,6 +57,9 @@ export function systemHealthAlerts(view: ReturnType<typeof systemHealthView>): S
       .map((child) => `${child.name}:${child.status}${child.episode ? `:${child.episode}` : ""}`).sort()]),
     since: check.since,
     failingSince: check.failingSince,
+    ...(check.since && !check.sinceAtLeast
+      // After a restart the first failure this server saw is later than the recorded start.
+      ? { startedAt: check.failingSince && Date.parse(check.failingSince) < Date.parse(check.since) ? check.failingSince : check.since } : {}),
     label: `${check.name}: ${check.status}`,
     reason: check.reason || check.children?.filter((child) => child.status !== "ok")
       .map((child) => `${child.name}: ${child.reason || child.status}`).join("; ") || "Open System settings for details.",

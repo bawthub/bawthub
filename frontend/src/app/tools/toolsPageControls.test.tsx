@@ -22,7 +22,7 @@ Object.defineProperties(globalThis, {
 
 test("exact route map includes the section-bar pages, not their children or larger follow-ups", () => {
   // TASK-2168: Approvals and Playground views/actions moved into the page header row.
-  for (const path of ["/bots/skills", "/bots/prompts", "/voice/voices", "/bots", "/ops/services", "/avatar/animations", "/settings", "/ops/schedules", "/ops/turn-logs", "/chat/history", "/studio/media", "/ops/approvals", "/bots/playground", "/avatar/bones", "/bots/memory", "/settings/integrations/google-keep"]) {
+  for (const path of ["/bots/skills", "/bots/prompts", "/voice/voices", "/bots", "/ops/services", "/avatar/animations", "/settings", "/ops/schedules", "/ops/turn-logs", "/chat/history", "/studio/media", "/ops/approvals", "/bots/playground", "/bots/memory", "/settings/integrations/google-keep"]) {
     assert.ok(toolsPageToolbar(path), path);
     assert.equal(getNavPageConfig(path).pageOwnedSubNav, false, `${path} needs the section bar host`);
   }

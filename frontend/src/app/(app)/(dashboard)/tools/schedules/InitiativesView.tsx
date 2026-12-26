@@ -1,3 +1,5 @@
+import { confirmAction } from "@/lib/ui/confirmAction";
+import { requestJson } from "@/lib/apiClient";
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { reportStopOutcome, requestTurnStop, selectTurnStopping, useStopRequests } from "@/app/chat/turns/stopTurn";
@@ -40,9 +42,8 @@ export interface Initiative {
 }
 
 async function loadInitiatives(signal: AbortSignal): Promise<Initiative[]> {
-  const res = await fetch("/api/tasks/initiatives", { signal });
-  const body = await res.json().catch(() => null) as { initiatives?: Initiative[]; error?: string } | null;
-  if (!res.ok || !body?.initiatives) throw new Error(body?.error ?? `Initiatives request failed (${res.status}).`);
+  const body = await requestJson<{ initiatives?: Initiative[] }>("/api/tasks/initiatives", { signal }, "Initiatives request failed");
+  if (!body.initiatives) throw new Error("Initiatives request failed.");
   return body.initiatives;
 }
 
@@ -76,7 +77,11 @@ function StopCurrentTurn({ initiative }: { initiative: Initiative }) {
   const stop = async () => {
     const valid = () => !!initiative.leaseExpiresAt && Date.parse(initiative.leaseExpiresAt) > Date.now();
     if (!valid()) return;
-    if (!window.confirm(`Stop ${botId}'s running turn now? This interrupts the work in progress. It does not pause future runs.`)) return;
+    if (!(await confirmAction({
+      title: `Stop ${botId}'s running turn now?`,
+      description: "This interrupts the work in progress. It does not pause future runs.",
+      confirmLabel: "Stop turn",
+    }))) return;
     // The lease may expire while the confirmation is open.
     if (!valid()) return;
     // A user stop from the inspector is the same user action as the chat Stop.

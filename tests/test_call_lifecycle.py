@@ -81,7 +81,6 @@ async def test_hanging_up_just_after_speaking_sends_nothing(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     handler = BawtHubHandler()
-    handler.recorder = None
     handler.review.seconds = 0
     handler.chatbot.chat_history = [{"role": "user", "content": "send this"}]
     reading, generate = asyncio.Event(), AsyncMock()
@@ -126,7 +125,6 @@ async def test_stt_restart_reconnects_the_call(
     monkeypatch: pytest.MonkeyPatch, noticed_by: str
 ) -> None:
     handler = BawtHubHandler()
-    handler.recorder = None
     old, fresh = FakeStt(), FakeStt()
     connect = AsyncMock(side_effect=[old, OSError("still starting"), fresh])
     monkeypatch.setattr("bawthub.stt_link.connect_stt", connect)
@@ -156,7 +154,6 @@ async def test_words_already_heard_are_sent_when_the_stt_drops_mid_flush(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     handler = BawtHubHandler()
-    handler.recorder = None
     stt = FakeStt()
     monkeypatch.setattr(
         "bawthub.stt_link.connect_stt", AsyncMock(side_effect=[stt, OSError("down")])
@@ -311,9 +308,39 @@ async def test_a_caller_past_the_limit_is_told_at_once(
 ) -> None:
     monkeypatch.setattr(ws, "SEMAPHORE", asyncio.Semaphore(0))
     socket = SimpleNamespace(
-        accept=AsyncMock(), send_text=AsyncMock(), close=AsyncMock()
+        accept=AsyncMock(),
+        send_text=AsyncMock(),
+        close=AsyncMock(),
+        query_params={"page": "new"},
     )
     await asyncio.wait_for(ws.websocket_route(cast(WebSocket, socket)), 1)
     socket.accept.assert_awaited_once()
     assert "Too many people" in socket.send_text.await_args.args[0]
     assert "Too many people" in socket.close.await_args.kwargs["reason"]
+    # TASK-4199: the page doesn't redial after this code.
+    assert socket.close.await_args.kwargs["code"] == 1013
+
+
+@pytest.mark.asyncio
+async def test_a_redial_takes_its_dropped_calls_place_on_a_full_server(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    places = asyncio.Semaphore(1)
+    monkeypatch.setattr(ws, "SEMAPHORE", places)
+    socket = SimpleNamespace(
+        accept=AsyncMock(side_effect=RuntimeError("far enough")),
+        send_text=AsyncMock(),
+        close=AsyncMock(),
+        query_params={"page": "page"},
+    )
+    task = asyncio.current_task()
+    assert task is not None
+    await places.acquire()
+    dropped = ws.voice_sessions.connect(task, page_id="page")
+    route = asyncio.create_task(ws.websocket_route(cast(WebSocket, socket)))
+    await asyncio.wait_for(ws.voice_sessions.wait_replaced(dropped), 1)
+    socket.accept.assert_not_awaited()
+    ws.voice_sessions.disconnect(dropped)
+    places.release()
+    await asyncio.wait_for(route, 1)
+    socket.accept.assert_awaited_once()

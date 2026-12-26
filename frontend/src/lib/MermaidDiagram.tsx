@@ -270,7 +270,7 @@ function MermaidLightbox({ svg, onClose }: { svg: string; onClose: () => void })
       aria-modal="true"
       aria-label="Diagram viewer"
       onClick={onClose}
-      className="fixed inset-0 z-[200] flex flex-col bg-slate-950/85 backdrop-blur"
+      className="fixed inset-0 z-popup flex flex-col bg-slate-950/85 backdrop-blur"
     >
       {/* Toolbar */}
       <div

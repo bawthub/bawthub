@@ -102,7 +102,7 @@ export function BoardDrawer<T>({
         <span className="ml-auto text-caption text-white/40">{open ? hint.open : hint.shut}</span>
       </button>
       {sheet ? (
-        <ViewportOverlay onClose={() => setOpen(false)} className="fixed inset-0 z-[900] flex bg-slate-950">
+        <ViewportOverlay onClose={() => setOpen(false)} className="fixed inset-0 z-popup flex bg-slate-950">
           <section role="dialog" aria-modal="true" aria-label={lane.label} className="flex h-dvh w-full min-w-0 flex-col pb-[env(safe-area-inset-bottom)] pt-[env(safe-area-inset-top)]">
             <header className="flex shrink-0 items-center gap-2 px-3 py-2">
               <h2 className="min-w-0 flex-1 text-heading font-semibold text-white/90">{lane.label} · {items.length}</h2>

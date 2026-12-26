@@ -28,7 +28,7 @@ export function PromptFullscreenModal({
   promptRef: RefObject<HTMLTextAreaElement | null>;
 }) {
   return (
-    <PopupShell onClose={() => setPromptFullscreen(false)} label="System Prompt" zClassName="z-50"
+    <PopupShell onClose={() => setPromptFullscreen(false)} label="System Prompt"
       overlayClassName="bg-slate-950/95 backdrop-blur-sm"
       panelClassName="bg-slate-950/95 sm:rounded-none sm:border-0" presentation="fullscreen"
       dataAttribute="prompt-fullscreen"

@@ -4,6 +4,7 @@ import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 import { Window } from "happy-dom";
 import ComposerTurnLine, { composerLineColors, useComposerTurnFailed } from "./ComposerTurnLine";
+import { emitAppEvent } from "@/lib/appEvents";
 
 const win = new Window({ url: "http://localhost/chat" });
 Object.defineProperties(globalThis, {
@@ -18,7 +19,7 @@ function Probe({ botId, active }: { botId: string; active: boolean }) {
 }
 
 const complete = (botId: string, status: string) => act(async () => {
-  window.dispatchEvent(new CustomEvent("app:turn-complete", { detail: { bot_id: botId, status } }));
+  emitAppEvent("app:turn-complete", { bot_id: botId, status } as never);
 });
 const line = () => document.querySelector("[data-composer-turn-line]")?.getAttribute("data-composer-turn-line") ?? null;
 

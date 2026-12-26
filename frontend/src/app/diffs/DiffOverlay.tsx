@@ -3,7 +3,7 @@
 import { useEffect, useRef, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useFocusTrap } from "./useFocusTrap";
-import { lockOverlayScroll } from "./overlayScrollLock";
+import { lockOverlayScroll } from "@/lib/ui/overlayScrollLock";
 
 /** Shared nested-safe shell; React portal events must stop before the outer diff. */
 export default function DiffOverlay({ titleId, onClose, children }: {
@@ -18,7 +18,7 @@ export default function DiffOverlay({ titleId, onClose, children }: {
   }, []);
   if (typeof document === "undefined") return null;
   return createPortal(
-    <div className="fixed inset-0 z-[9999] flex items-stretch justify-center bg-slate-950/75 [@media(min-width:640px)_and_(min-height:600px)]:items-center [@media(min-width:640px)_and_(min-height:600px)]:p-4"
+    <div className="fixed inset-0 z-popup flex items-stretch justify-center bg-slate-950/75 [@media(min-width:640px)_and_(min-height:600px)]:items-center [@media(min-width:640px)_and_(min-height:600px)]:p-4"
       onMouseDown={(event) => { event.stopPropagation(); if (event.target === event.currentTarget) onClose(); }}>
       <div ref={ref} role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1}
         onKeyDown={(event) => {

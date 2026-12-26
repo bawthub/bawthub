@@ -1,6 +1,6 @@
 import { BEHAVIOR_TAG, withTag } from "@/lib/botTags";
 import type { BotRecord } from "@/lib/useBots";
-import type { BotTag, BotTagUse } from "./api-types";
+import type { BotTag, BotTagUse } from "@/lib/api-types";
 
 /**
  * Tag assignment from /tools/bot-tags (TASK-1398). The bot editor and this

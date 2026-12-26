@@ -20,9 +20,9 @@ final wording (TASK-3800); a field outside a chat leaves it out:
                                              the name-aware re-read (TASK-3252)
     server → {"type": "error", "message": …} fatal; the socket then closes
 
-Moshi STT lags the audio by `delay_sec`, so on `stop` the server pushes that
-much silence plus a marker and only reports `done` once the marker echoes
-back. That way the last words spoken before the tap aren't dropped.
+Moshi STT lags the audio, so on `stop` the server pushes silence, a marker and
+`delay_sec` more silence, and only reports `done` once the marker echoes back.
+That way the last words spoken before the tap aren't dropped.
 """
 
 import asyncio
@@ -34,7 +34,12 @@ import numpy as np
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect, status
 
 from bawthub import stt_final_pass
-from bawthub.constants import FRAME_TIME_SEC, SAMPLE_RATE, SAMPLES_PER_FRAME
+from bawthub.constants import (
+    FRAME_TIME_SEC,
+    SAMPLE_RATE,
+    SAMPLES_PER_FRAME,
+    STT_LAST_WORD_SEC,
+)
 from bawthub.exceptions import MissingServiceAtCapacity, MissingServiceTimeout
 from bawthub.stt import dictation_context
 from bawthub.stt.dictation_context import ChatContext
@@ -58,8 +63,45 @@ _NO_CHAT = ChatContext()
 _FLUSH_TIMEOUT_SEC = 5.0
 
 
+class DictationClip:
+    """TASK-3252: the dictated audio, re-read as it arrives (TASK-4151)."""
+
+    def __init__(self) -> None:
+        self.kept = stt_final_pass.configured()
+        self.parts: list[np.ndarray] = []
+        self.samples = 0
+        # When each live word was said; the STT gets the same audio, so its
+        # clock is the clip's.
+        self.word_secs: list[float] = []
+        self.ahead = stt_final_pass.ReadAhead(self.audio_between, 0.0)
+
+    @property
+    def seconds(self) -> float:
+        return self.samples / SAMPLE_RATE
+
+    def add(self, pcm: np.ndarray) -> None:
+        if not self.kept:
+            return
+        self.parts.append(pcm)
+        self.samples += pcm.size
+        self.ahead.advance(self.seconds, self.word_secs)
+
+    def audio_between(self, start_sec: float, end_sec: float) -> np.ndarray:
+        if len(self.parts) > 1:
+            self.parts = [np.concatenate(self.parts)]
+        if not self.parts:
+            return np.zeros(0, np.float32)
+        return self.parts[0][
+            round(start_sec * SAMPLE_RATE) : round(end_sec * SAMPLE_RATE)
+        ]
+
+
 async def _forward_words(
-    websocket: WebSocket, stt: SpeechToText, flushed: asyncio.Event, heard: list[str]
+    websocket: WebSocket,
+    stt: SpeechToText,
+    flushed: asyncio.Event,
+    heard: list[str],
+    clip: DictationClip,
 ) -> None:
     async for message in stt:
         if isinstance(message, STTMarkerMessage):
@@ -76,42 +118,22 @@ async def _forward_words(
         # Moshi emits an empty first word; it carries no text.
         if message.text:
             heard.append(message.text.strip())
+            clip.word_secs.append(message.start_time)
             await websocket.send_text(
                 json.dumps({"type": "word", "text": message.text})
             )
 
 
 async def _flush(stt: SpeechToText) -> None:
+    silence = np.zeros(SAMPLES_PER_FRAME, dtype=np.float32)
+    for _ in range(math.ceil(STT_LAST_WORD_SEC / FRAME_TIME_SEC)):
+        await stt.send_audio(silence)
     # The marker is echoed only once STT has consumed `delay_sec` of audio
-    # *after* it, so the silence must follow the marker, not precede it.
+    # *after* it, so silence must follow the marker too.
     await stt.send_marker(_FLUSH_MARKER_ID)
     frames = int(math.ceil(stt.delay_sec / FRAME_TIME_SEC)) + 2
-    silence = np.zeros(SAMPLES_PER_FRAME, dtype=np.float32)
     for _ in range(frames):
         await stt.send_audio(silence)
-
-
-class DictationClip:
-    """TASK-3252: the dictated audio, kept for the final pass while it fits."""
-
-    def __init__(self) -> None:
-        self.parts: list[np.ndarray] = []
-        self.samples = 0
-        self.too_long = not stt_final_pass.configured()
-
-    def add(self, pcm: np.ndarray) -> None:
-        if self.too_long:
-            return
-        self.samples += pcm.size
-        if self.samples > stt_final_pass.MAX_CLIP_SEC * SAMPLE_RATE:
-            self.too_long, self.parts = True, []
-            return
-        self.parts.append(pcm)
-
-    def audio(self) -> np.ndarray:
-        if self.too_long or not self.parts:
-            return np.zeros(0, np.float32)
-        return np.concatenate(self.parts)
 
 
 async def final_text(
@@ -121,12 +143,14 @@ async def final_text(
 
     TASK-3800: both know the chat being written to, as they do in a call.
     """
+    clip.ahead.last_reply = context.last_reply
     text = (
         await stt_final_pass.reread(
-            clip.audio(),
+            clip.ahead,
             raw,
             source="dictation",
-            last_reply=context.last_reply,
+            end_sec=clip.seconds,
+            word_secs=clip.word_secs,
             timeout_sec=stt_final_pass.DICTATION_TIMEOUT_SEC,
         )
         or raw
@@ -200,7 +224,10 @@ async def dictate(websocket: WebSocket) -> None:
 
         flushed = asyncio.Event()
         heard: list[str] = []
-        words = asyncio.create_task(_forward_words(websocket, stt, flushed, heard))
+        clip = DictationClip()
+        words = asyncio.create_task(
+            _forward_words(websocket, stt, flushed, heard, clip)
+        )
         # TASK-3800: read the chat while the caller talks, so stopping never waits.
         query = websocket.query_params
         context = asyncio.create_task(
@@ -211,7 +238,6 @@ async def dictate(websocket: WebSocket) -> None:
         try:
             # TASK-3255: native apps send raw PCM16 instead of Ogg/opus.
             pcm16 = websocket.query_params.get("format") == "pcm16"
-            clip = DictationClip()
             await _receive_audio(websocket, stt, pcm16=pcm16, clip=clip)
             await asyncio.wait_for(flushed.wait(), _FLUSH_TIMEOUT_SEC)
             done: dict[str, str] = {"type": "done"}
@@ -226,6 +252,7 @@ async def dictate(websocket: WebSocket) -> None:
             await _send_error(websocket, "Speech-to-text did not finish in time")
         finally:
             words.cancel()
+            clip.ahead.close()
             context.cancel()
             await asyncio.gather(words, context, return_exceptions=True)
     except WebSocketDisconnect:

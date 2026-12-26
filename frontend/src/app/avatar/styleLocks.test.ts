@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { resetStyleControls, keepLocked, keepLockedControls, keepLockedStyle, loadLocks, lockKey, lockedDiffers, saveLocks, type LookState } from "./styleLocks";
+import { resetStyleControls, keepLocked, loadLocks, lockKey, lockedDiffers, saveLocks, type LookState } from "./styleLocks";
 
 const look = (over: Partial<LookState["materialOverrides"]> = {}, mesh: Record<string, boolean> = {}, morph: Record<string, number> = {}): LookState => ({
   meshVisibility: mesh,
@@ -50,13 +50,6 @@ test("keepLocked does not mutate the preset", () => {
 
 test("lockedDiffers is false when locked values already match the preset", () => {
   assert.equal(lockedDiffers(current, evening, new Set([lockKey.ctrl("Missing")])), false);
-});
-
-test("group resets keep only locked entries", () => {
-  const locks = new Set([lockKey.style("glow"), lockKey.ctrl("Hat")]);
-  assert.deepEqual(keepLockedStyle(current.materialOverrides.styleControls, locks), { "glow:off": 1 });
-  assert.deepEqual(keepLockedControls(current.materialOverrides.modelControls, locks), { Hat: 1 });
-  assert.equal(keepLockedStyle(current.materialOverrides.styleControls, new Set()), undefined);
 });
 
 test("locks persist per model", () => {

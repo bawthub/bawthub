@@ -46,6 +46,13 @@ object SoundMode {
     /** Read-aloud stays quiet: the phone is on silent and nothing private is connected. */
     fun quiet(context: Context): Boolean = ringer(context) == "silent" && !privateOutput(context)
 
+    /** How a chime plays right now; the web's `chimeOutput` (soundMode.ts) is the same rule. */
+    fun chimeOutput(context: Context): String = when {
+        privateOutput(context) || ringer(context) == "normal" -> "sound"
+        ringer(context) == "vibrate" -> "haptic"
+        else -> "none"
+    }
+
     fun snapshot(context: Context): Map<String, Any?> =
         mapOf("ringer" to ringer(context), "privateOutput" to privateOutput(context))
 

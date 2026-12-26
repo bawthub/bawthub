@@ -3,7 +3,8 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { androidPasskeyOrigins, createAssetLinksRoutes, createShellAppRoutes, createShellAppSource, parseShellAppMeta, PUBLISHED_ANDROID_TAGS_API, PUBLISHED_ANDROID_RELEASE_DOWNLOADS } from "./shellApp";
+import { androidPasskeyOrigins, createShellAppSource, parseShellAppMeta, PUBLISHED_ANDROID_RELEASE_DOWNLOADS, PUBLISHED_ANDROID_TAGS_API } from "../lib/shellAppBuild";
+import { createAssetLinksRoutes, createShellAppRoutes } from "./shellApp";
 
 async function apkDir(t: test.TestContext, meta: unknown, apk = "bawthub-release.apk") {
   const dir = await mkdtemp(path.join(tmpdir(), "shell-app-"));

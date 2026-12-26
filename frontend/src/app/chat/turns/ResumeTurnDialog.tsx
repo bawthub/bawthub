@@ -11,7 +11,7 @@ export function ResumeTurnDialog({ onClose, onSubmit }: {
   const inputId = useId();
   const formRef = useRef<HTMLFormElement>(null);
   useFocusTrap(formRef);
-  return <FormSheet title="Resume this turn" zClassName="z-[1200]" onClose={onClose}
+  return <FormSheet title="Resume this turn" onClose={onClose}
     description={<span className="text-white/70">Interrupt the silent model call, not the whole turn. Continue in the existing session; recovery is best-effort.</span>}>
     <form ref={formRef} className="space-y-4" onSubmit={(event) => {
       event.preventDefault();

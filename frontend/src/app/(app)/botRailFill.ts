@@ -1,3 +1,4 @@
+import { emitAppEvent } from "@/lib/appEvents";
 /**
  * TASK-2049: how tall the expanded bot rail's scroll strip may grow.
  *
@@ -13,8 +14,6 @@
 export const BOT_RAIL_FILL_GAP_PX = 8;
 /** Never squeeze the strip below roughly two avatars. */
 export const BOT_RAIL_MIN_PX = 96;
-/** Fired when the controls/composer below the rail appear, move or go away. */
-export const BOT_RAIL_BOUNDS_EVENT = "app:bot-rail-bounds";
 
 export const SCROLL_CONTROLS_SELECTOR = "[data-chat-scroll-controls]";
 export const BOTTOM_STACK_SELECTOR = "[data-chat-bottom-stack='true']";
@@ -27,7 +26,7 @@ export interface EdgeRect {
 }
 
 export function notifyBotRailBounds(): void {
-  if (typeof window !== "undefined") window.dispatchEvent(new Event(BOT_RAIL_BOUNDS_EVENT));
+  emitAppEvent("app:bot-rail-bounds");
 }
 
 /**

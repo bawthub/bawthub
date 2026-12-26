@@ -1,3 +1,5 @@
+import { requestJson } from "@/lib/apiClient";
+
 export type DeliveryAction = "retry" | "cancel";
 
 export interface DeliveryActionReceipt {
@@ -11,16 +13,10 @@ export interface DeliveryActionReceipt {
 export async function postRelayDeliveryAction(
   deliveryId: string, action: DeliveryAction,
 ): Promise<DeliveryActionReceipt> {
-  const response = await fetch(
+  const body = await requestJson<unknown>(
     `/api/chat/proxy/v1/inter-bot-deliveries/${encodeURIComponent(deliveryId)}/${action}`,
     { method: "POST" },
   );
-  const body: unknown = await response.json().catch(() => null);
-  if (!response.ok) {
-    const detail = body && typeof body === "object" && "detail" in body && typeof body.detail === "string"
-      ? body.detail : `Request failed (${response.status})`;
-    throw new Error(detail);
-  }
   if (!body || typeof body !== "object" || !("delivery_id" in body) ||
       typeof body.delivery_id !== "string" || !("status" in body) ||
       typeof body.status !== "string") {

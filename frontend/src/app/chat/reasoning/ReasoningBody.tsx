@@ -26,16 +26,13 @@ export function liveReasoningSegments(text: string): string[] {
 }
 
 /** Display-only: the stream/store keep all reasoning. Reasoning is plain text
- * both live and completed, with no Markdown parsing on either path.
- * The single canonical tail also bounds the aggregate of all reasoning bursts. */
+ * both live and completed, with no Markdown parsing on either path. */
 export const ReasoningBody = React.memo(function ReasoningBody({
   reasoning,
-  reasoningBursts,
   streaming,
   className,
 }: {
   reasoning: string;
-  reasoningBursts?: string[];
   streaming: boolean;
   className: string;
 }) {
@@ -64,8 +61,7 @@ export const ReasoningBody = React.memo(function ReasoningBody({
   // lines had while streaming; nothing re-brightens once the turn is done.
   // TASK-3172: and it keeps the same per-line rows and hairlines it streamed
   // with, so finishing the turn doesn't redraw it as one merged block.
-  const text = reasoningBursts && reasoningBursts.length > 1 ? reasoningBursts.join("\n") : reasoning;
-  const lines = liveReasoningSegments(text);
+  const lines = liveReasoningSegments(reasoning);
   if (lines.length <= 1) return <ReasoningText content={reasoning} className={`${className} ${SETTLED_OPACITY}`} />;
   return (
     <div className={className} data-reasoning-settled="">

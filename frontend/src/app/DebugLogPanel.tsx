@@ -19,8 +19,9 @@ import {
   type LogEntry,
   type LogLevel,
 } from "@/lib/clientConsoleLog";
-import { choiceFormat, useDevicePreference } from "@/app/devicePreference";
+import { choiceFormat, useDevicePreference } from "@/lib/devicePreference";
 import { DEVICE_PREF_KEYS } from "@/lib/prefKeys";
+import { copyToClipboard } from "@/lib/clipboard";
 
 /** "issues" = warn + error; the default, so chatty log/info traces (the chat
  *  debug-log SSE stream) don't bury real problems. */
@@ -243,69 +244,27 @@ export default function DebugLogPanel() {
 
   const handleCopyAll = useCallback(async () => {
     const text = filtered.map(entryToText).join("\n");
-    try {
-      await navigator.clipboard.writeText(text);
-      setCopied(true);
-      if (copyResetTimer.current) clearTimeout(copyResetTimer.current);
-      copyResetTimer.current = setTimeout(() => setCopied(false), 1400);
-    } catch {
-      // Fallback: select-all in a temp textarea
-      const ta = document.createElement("textarea");
-      ta.value = text;
-      ta.style.position = "fixed";
-      ta.style.opacity = "0";
-      document.body.appendChild(ta);
-      ta.select();
-      try {
-        document.execCommand("copy");
-        setCopied(true);
-        if (copyResetTimer.current) clearTimeout(copyResetTimer.current);
-        copyResetTimer.current = setTimeout(() => setCopied(false), 1400);
-      } catch {
-        // give up — text is on screen so user can long-press select
-      }
-      document.body.removeChild(ta);
-    }
+    // A failed copy leaves the text on screen to long-press select.
+    if (!(await copyToClipboard(text))) return;
+    setCopied(true);
+    if (copyResetTimer.current) clearTimeout(copyResetTimer.current);
+    copyResetTimer.current = setTimeout(() => setCopied(false), 1400);
   }, [filtered]);
 
   /** Copy just the most recent N filtered entries — fast escape hatch for
-   *  mobile where long-press selecting hundreds of rows is unworkable.
-   *  Uses the same clipboard fallback ladder as `handleCopyAll`. */
+   *  mobile where long-press selecting hundreds of rows is unworkable. */
   const handleCopyLastN = useCallback(async (n: number) => {
     const slice = filtered.slice(-n);
     if (slice.length === 0) return;
     const text = slice.map(entryToText).join("\n");
-    const flashCopied = () => {
-      setCopiedLast(true);
-      if (copyLastResetTimer.current) clearTimeout(copyLastResetTimer.current);
-      copyLastResetTimer.current = setTimeout(() => setCopiedLast(false), 1400);
-    };
-    try {
-      await navigator.clipboard.writeText(text);
-      flashCopied();
-    } catch {
-      const ta = document.createElement("textarea");
-      ta.value = text;
-      ta.style.position = "fixed";
-      ta.style.opacity = "0";
-      document.body.appendChild(ta);
-      ta.select();
-      try {
-        document.execCommand("copy");
-        flashCopied();
-      } catch {
-        // user can long-press the on-screen rows as a last resort
-      }
-      document.body.removeChild(ta);
-    }
+    if (!(await copyToClipboard(text))) return;
+    setCopiedLast(true);
+    if (copyLastResetTimer.current) clearTimeout(copyLastResetTimer.current);
+    copyLastResetTimer.current = setTimeout(() => setCopiedLast(false), 1400);
   }, [filtered]);
 
   const handleCopyEntry = useCallback(async (entry: LogEntry) => {
-    try {
-      await navigator.clipboard.writeText(entryToText(entry));
-    } catch {
-      // noop
-    }
+    await copyToClipboard(entryToText(entry));
   }, []);
 
   const handleClear = useCallback(() => {
@@ -326,7 +285,7 @@ export default function DebugLogPanel() {
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[300] flex items-stretch justify-stretch sm:items-center sm:justify-center sm:p-6"
+      className="fixed inset-0 z-popup flex items-stretch justify-stretch sm:items-center sm:justify-center sm:p-6"
       style={{ background: "rgba(2,6,23,0.66)", backdropFilter: "blur(6px)" }}
       onClick={(e) => {
         if (e.target === e.currentTarget) setPanelOpen(false);

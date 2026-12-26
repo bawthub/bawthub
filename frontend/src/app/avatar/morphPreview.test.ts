@@ -11,10 +11,9 @@ const discovery = {
   ],
 } as unknown as Parameters<typeof morphKeysFor>[1];
 
-test("morph keys expand to the body mirror and same-named morphs", () => {
+test("morph keys of the body carry same-named morphs on other parts", () => {
   assert.deepEqual(morphKeysFor("Body::MouthOpen", discovery), [
     "Body::MouthOpen",
-    "Body_SFW::MouthOpen",
     "Face::mouthopen",
   ]);
   assert.deepEqual(morphKeysFor("Face::Blink", discovery), ["Face::Blink"]);
@@ -29,8 +28,7 @@ test("a preview overlays the saved overrides without mutating them", () => {
 });
 
 test("bones-tab previews never write the persisted morph overrides (TASK-2237)", () => {
-  const panel = readFileSync(new URL("../AvatarControlPanel.tsx", import.meta.url), "utf8");
-  const bones = panel.slice(panel.indexOf("function BonesTab"), panel.indexOf("function BonesTab") + 12000);
+  const bones = readFileSync(new URL("./BonesTab.tsx", import.meta.url), "utf8");
   const preview = bones.slice(bones.indexOf("const togglePreview"), bones.indexOf("const toggleBoneTest"));
   assert.match(preview, /onMorphPreview\(key, true\)/);
   assert.doesNotMatch(preview, /onMorphChange/);

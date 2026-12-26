@@ -9,7 +9,7 @@ import { useComposerSubmitPending } from "./useComposerSubmitPending";
 import { acquireComposerSubmit, isComposerSubmitPending } from "./composerSubmitGate";
 import { NEW_CONVERSATION_TIMEOUT_MS, watchNewConversationSubmit } from "./newConversationSubmit";
 import ComposerNewChatButton from "../ComposerNewChatButton";
-import { notify } from "../../notifications";
+import { notify } from "@/lib/notifications/notify";
 import { useChatStore } from "../useChatStore";
 import { randomUuid } from "@/lib/randomUuid";
 import { MemoryRouter } from "react-router-dom";

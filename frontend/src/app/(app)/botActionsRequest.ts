@@ -1,6 +1,5 @@
+import { emitAppEvent } from "@/lib/appEvents";
 import type { BotSlug } from "@/lib/botSlug";
-
-export const BOT_ACTIONS_REQUEST = "app:bot-actions-request";
 
 export interface BotActionsRequest {
   slug: BotSlug;
@@ -29,9 +28,5 @@ export function botActionsReceiver(
  */
 export function requestBotActions(slug: BotSlug, element: HTMLElement): boolean {
   const { left, top, right, bottom, width, height } = element.getBoundingClientRect();
-  const event = new CustomEvent<BotActionsRequest>(BOT_ACTIONS_REQUEST, {
-    cancelable: true,
-    detail: { slug, anchor: { left, top, right, bottom, width, height } },
-  });
-  return !window.dispatchEvent(event);
+  return emitAppEvent("app:bot-actions-request", { slug, anchor: { left, top, right, bottom, width, height } });
 }

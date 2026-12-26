@@ -1,10 +1,11 @@
 import { isBareNewConversationCommand } from "../stream/newConversationCommand";
 import { isSessionResetReceipt, type ContinuitySource } from "./sessionDetailsApi";
+import { toEpochMs } from "@/lib/dates";
 
 export function sessionDateLabel(value: string | number | null | undefined, compact = false): string {
-  if (value == null || value === "") return "Not recorded";
-  const date = new Date(typeof value === "number" ? value * 1000 : value);
-  if (Number.isNaN(date.getTime())) return "Not recorded";
+  const at = toEpochMs(value);
+  if (at === null) return "Not recorded";
+  const date = new Date(at);
   return date.toLocaleString(undefined, compact
     ? { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }
     : { year: "numeric", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });

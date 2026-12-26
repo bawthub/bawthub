@@ -11,7 +11,7 @@ export function useSideTimeline(
   messages: readonly Message[],
   botId: string,
   userId: string | null,
-  page: { hasOlder: boolean; hasNewer: boolean },
+  page: { hasOlder: boolean; hasNewer: boolean; inThread: boolean },
 ): SideTimeline & { sessions: (string | null)[] } {
   const liveSessions = useMessageSessions((store) => store.byKey);
   const known = useSideChats((state) => state.sessions);
@@ -20,7 +20,7 @@ export function useSideTimeline(
     const bot = state.byBot[botId];
     return bot?.userId === userId ? bot?.side?.session_id : undefined;
   });
-  const { hasOlder, hasNewer } = page;
+  const { hasOlder, hasNewer, inThread } = page;
   return useMemo(() => {
     const sessions = sideSessionsOf(
       messages,
@@ -29,6 +29,6 @@ export function useSideTimeline(
       open,
     );
     const sides = Object.values(known).filter((side) => side.bot_id === botId && side.user_id === userId);
-    return { sessions, ...sideTimeline(messages, sessions, sides, { hasOlder, hasNewer }) };
-  }, [messages, botId, userId, liveSessions, known, sideMessages, open, hasOlder, hasNewer]);
+    return { sessions, ...sideTimeline(messages, sessions, sides, { hasOlder, hasNewer, inThread }) };
+  }, [messages, botId, userId, liveSessions, known, sideMessages, open, hasOlder, hasNewer, inThread]);
 }

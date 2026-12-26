@@ -88,6 +88,7 @@ async def test_voice_change_or_disable_uses_existing_barge_in(
     from bawthub.openai_realtime_api_events import SessionConfig
 
     handler = ws.BawtHubHandler.__new__(ws.BawtHubHandler)
+    handler.page_id = ""
     handler.tts_voice = "pocket:old"
     handler.tts_mode = True
     handler.user_id = None
@@ -96,11 +97,8 @@ async def test_voice_change_or_disable_uses_existing_barge_in(
     handler.chatbot = cast(
         Chatbot, SimpleNamespace(conversation_state=lambda: "bot_speaking")
     )
-    handler.recorder = None
     handler.interrupt_bot = AsyncMock()
-    session = SessionConfig.model_validate(
-        {"allow_recording": False, "tts_mode": enabled, **voice_update}
-    )
+    session = SessionConfig.model_validate({"tts_mode": enabled, **voice_update})
     await handler.update_session(session)
     assert handler.interrupt_bot.await_count == int(cancelled)
     assert handler.tts_voice == voice
@@ -158,25 +156,6 @@ async def test_tts_error_reports_actionable_failure_and_closes_once(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("query", "expected"), [({}, False), ({"refresh": True}, True)]
-)
-async def test_status_page_probes_only_on_request(
-    monkeypatch: pytest.MonkeyPatch, query: dict[str, bool], expected: bool
-):
-    registry = SimpleNamespace(
-        describe_all=AsyncMock(return_value=[]),
-        list_all_voices=lambda only_available: [],
-        default_provider_name="moshi",
-    )
-    monkeypatch.setattr(ws, "get_registry", lambda: registry)
-    html = await ws.tts_status_page(**query)
-    registry.describe_all.assert_awaited_once_with(refresh_health=expected)
-    assert "azure-tts branch" not in html
-    assert 'url=?refresh=false"' in html
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
     "header,claimed,closed,admitted_as",
     [
         ("alice", "bob", True, None),  # another user: refused
@@ -203,7 +182,7 @@ async def test_realtime_session_user_pinned_by_proxy_header(
     assert current_task is not None
     connection = sessions.connect(current_task)
     monkeypatch.setattr(ws, "voice_sessions", sessions)
-    session = {"allow_recording": False, "bot_id": "test", "voice": "unmute"}
+    session = {"bot_id": "test", "voice": "unmute"}
     if claimed:
         session["user_id"] = claimed
     socket = SimpleNamespace(
@@ -221,7 +200,6 @@ async def test_realtime_session_user_pinned_by_proxy_header(
         prepare_voice=AsyncMock(),
         tts_mode=True,
         tts_voice="unmute",
-        recorder=None,
     )
     queue: asyncio.Queue[ora.ServerEvent] = asyncio.Queue()
     if closed:

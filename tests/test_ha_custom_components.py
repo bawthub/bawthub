@@ -255,7 +255,8 @@ def test_server_error_after_a_partial_word_is_an_error(
 def test_a_late_last_word_before_the_marker_is_kept(
     ha: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The server answers the marker only after hearing enough audio after it."""
+    """TASK-4035: the server answers the marker 0.5 s of audio after it, but can
+    need 2 s of audio after the speech to name the last word."""
     stt = _load("bawthub_stt")
 
     async def frames(*_a: Any) -> AsyncGenerator[np.ndarray]:
@@ -267,7 +268,8 @@ def test_a_late_last_word_before_the_marker_is_kept(
             self.reply({"type": "Ready"})
             self.reply({"type": "Word", "text": "lights"})
             self.marker: int | None = None
-            self.silence = 0
+            self.heard = 0
+            self.marker_at = 0
 
         def reply(self, message: dict[str, Any]) -> None:
             self.replies.put_nowait(msgpack.packb(message))
@@ -284,12 +286,13 @@ def test_a_late_last_word_before_the_marker_is_kept(
         async def send(self, data: bytes) -> None:
             message = msgpack.unpackb(data)
             if message["type"] == "Marker":
-                self.marker = message["id"]
-            elif self.marker is not None:
-                self.silence += 1
-                if self.silence == 20:  # past the old 0.25 s idle cut-off
-                    self.reply({"type": "Word", "text": "off"})
-                    self.reply({"type": "Marker", "id": self.marker})
+                self.marker, self.marker_at = message["id"], self.heard
+                return
+            self.heard += 1
+            if self.heard == 1 + 20:  # the speech frame, then 1.6 s
+                self.reply({"type": "Word", "text": "off"})
+            if self.marker is not None and self.heard == self.marker_at + 6:
+                self.reply({"type": "Marker", "id": self.marker})
 
     monkeypatch.setattr(stt, "_audio_to_pcm_frames", frames)
     monkeypatch.setattr(stt.websockets, "connect", lambda *_a, **_k: FakeWS())

@@ -24,7 +24,7 @@ function reset() {
 function stream(n = 1): ActiveStream {
   return { botId: bot, userId: "operator", userMessageId: `u${n}`, assistantMessageId: `a${n}`,
     sessionId: `s${n}`, status: "streaming", content: "partial", reasoning: "thinking",
-    reasoningUpdatedAt: 100, reasoningBreakOffsets: [], reasoningSegments: [],
+    reasoningUpdatedAt: 100, reasoningSegments: [],
     userMessage: { id: `u${n}`, role: "user", content: "go", timestamp: "2026-09-27T00:00:00Z" },
     assistantMessage: { id: `a${n}`, role: "assistant", content: "partial", timestamp: "2026-09-27T00:00:01Z" },
     pendingActivity: {}, warnings: [], startedAt: 100 };

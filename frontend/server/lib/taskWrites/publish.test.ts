@@ -15,7 +15,7 @@ const warnings: string[] = [];
 let publish: typeof import("./publish");
 
 before(async () => {
-  mock.module("../llmUrl", { namedExports: { resolveLlmUrl: async () => "http://llm.test//" } });
+  mock.module("../llmUrl", { namedExports: { resolveLlmUrl: async () => "http://llm.test" } });
   publish = await import("./publish");
 });
 

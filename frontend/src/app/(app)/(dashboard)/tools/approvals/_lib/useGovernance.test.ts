@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { approvals, dispatchFailure, ops, pageInfo, resolutionNotice } from "./useGovernance";
 import { previewPolicy } from "./usePolicyPreview";
-import { api, ApiError, type ApprovalRequest } from "./types";
+import { ApiError } from "@/lib/apiClient";
+import { api, type ApprovalRequest } from "@/lib/opsApi";
 
 const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 

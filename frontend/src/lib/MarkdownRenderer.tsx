@@ -13,9 +13,9 @@ import { HtmlCard, type HtmlCardPresentation } from "./htmlCard/HtmlCard";
 import { isFenceClosed, parseCardStyles, parseCardTitle } from "./htmlCard/document";
 import { markdownUrlTransform, TASK_REFERENCE_PROTOCOL } from "./markdownPolicy";
 import { isOrdinaryTaskLinkActivation, taskRefFromLink } from "./taskLink";
-import { useTaskModalStore } from "@/app/tasks/useTaskModalStore";
-import { useInRouterContext, useNavigate } from "react-router-dom";
-import { playgroundArtifactLinkPath } from "./playgroundPath";
+import { useTaskModalStore } from "@/lib/useTaskModalStore";
+import { openArtifactPopup } from "@/lib/openArtifactPopup";
+import { artifactIdFromLink, playgroundArtifactPath } from "./playgroundPath";
 
 type MarkdownComponents = NonNullable<React.ComponentProps<typeof ReactMarkdown>["components"]>;
 type MarkdownPlugin = NonNullable<React.ComponentProps<typeof ReactMarkdown>["remarkPlugins"]>[number];
@@ -280,25 +280,17 @@ function externalLink(baseUrl: string | undefined): MarkdownComponents["a"] {
   };
 }
 
-/** TASK-3034: a bot's link to an artifact it sent opens it in this app, in
- * place (no new tab, which in the phone app would leave it for a browser). */
-function PlaygroundArtifactLink({ path, children }: { path: string; children?: React.ReactNode }) {
-  return useInRouterContext()
-    ? <RoutedPlaygroundLink path={path}>{children}</RoutedPlaygroundLink>
-    : <a href={path} className="md-link">{children}</a>;
-}
-
-function RoutedPlaygroundLink({ path, children }: { path: string; children?: React.ReactNode }) {
-  const navigate = useNavigate();
+/** TASK-3034: a bot's link to an artifact it sent opens it over this page (no
+ * new tab, which in the phone app would leave it for a browser). */
+function PlaygroundArtifactLink({ id, children }: { id: string; children?: React.ReactNode }) {
   return (
     <a
-      href={path}
+      href={playgroundArtifactPath(id)}
       className="md-link"
       onClick={(event) => {
         if (!isOrdinaryTaskLinkActivation(event)) return;
-        event.preventDefault();
         event.stopPropagation();
-        navigate(path);
+        if (openArtifactPopup(id, event.currentTarget)) event.preventDefault();
       }}
     >
       {children}
@@ -349,8 +341,8 @@ function taskAwareComponents(
         : href;
       const audioSrc = href ? audioUploadPath(href) : null;
       if (audioSrc) return <AudioLink src={audioSrc}>{children}</AudioLink>;
-      const playgroundPath = taskHref ? playgroundArtifactLinkPath(taskHref) : null;
-      if (playgroundPath) return <PlaygroundArtifactLink path={playgroundPath}>{children}</PlaygroundArtifactLink>;
+      const artifactId = taskHref ? artifactIdFromLink(taskHref) : null;
+      if (artifactId) return <PlaygroundArtifactLink id={artifactId}>{children}</PlaygroundArtifactLink>;
       const taskRef = taskHref && taskRefFromLink(
         taskHref,
         typeof window === "undefined" ? undefined : window.location.href,

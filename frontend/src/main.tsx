@@ -2,11 +2,12 @@ import { createRoot } from "react-dom/client";
 import { claimEntryMount } from "@/lib/devEntryGuard";
 import { BrowserRouter, useRoutes } from "react-router-dom";
 import { NavigationGuards } from "@/lib/navigationGuard";
+import { ConfirmHost } from "@/lib/ui/confirmAction";
 import { QueryClient, QueryClientProvider, focusManager } from "@tanstack/react-query";
 import { routes } from "./routes";
-import { bindQueryFocusToResync } from "./app/chat/stream/appResync";
+import { bindQueryFocusToResync } from "./lib/appResync";
 import { BUILD_ID } from "./lib/buildId";
-import { useVersionGate } from "./lib/useVersionGate";
+import { useVersionGate } from "./app/useVersionGate";
 import RootErrorBoundary from "./app/RootErrorBoundary";
 import { registerShareTargetWorker } from "./app/chat/sharedImages";
 import { installQuietFocus } from "./lib/quietFocus";
@@ -95,6 +96,8 @@ if (claimEntryMount(window as unknown as Parameters<typeof claimEntryMount>[0], 
           </BrowserRouter>
         </UserGate>
       </SignInGate>
+      {/* Answers confirmAction() from every page, setup and sign-in included. */}
+      <ConfirmHost />
     </QueryClientProvider>
   </RootErrorBoundary>,
 );

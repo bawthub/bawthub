@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
-import { readDevicePreference, writeDevicePreference } from "@/app/devicePreference";
+import { readDevicePreference, writeDevicePreference } from "@/lib/devicePreference";
 import { DEVICE_PREF_KEYS } from "@/lib/prefKeys";
 
 /**
@@ -85,28 +85,6 @@ export function installDiffPinch(
     element.removeEventListener("touchend", finish);
     element.removeEventListener("touchcancel", finish);
   };
-}
-
-/** Single-file viewer: pinch-only scaling on its own scroll surface. */
-export function useDiffPinchZoom() {
-  const surfaceRef = useRef<HTMLDivElement>(null);
-  const scaleRef = useRef(1);
-  useEffect(() => {
-    const surface = surfaceRef.current;
-    if (!surface) return;
-    scaleRef.current = readStoredScale();
-    surface.style.setProperty("--diff-font-scale", String(scaleRef.current));
-    return installDiffPinch(
-      surface,
-      () => scaleRef.current,
-      (scale) => {
-        scaleRef.current = scale;
-        surface.style.setProperty("--diff-font-scale", String(scale));
-      },
-      (scale) => writeDevicePreference(DEVICE_PREF_KEYS.diffFontScale, scale.toFixed(3)),
-    );
-  }, []);
-  return surfaceRef;
 }
 
 export type DiffViewPrefs = {

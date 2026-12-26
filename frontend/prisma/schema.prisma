@@ -405,6 +405,13 @@ model Feedback {
   @@index([subjectKind, subjectScope, subjectId])
 }
 
+/// TASK-3984: one-time changes to saved data this install has already made,
+/// by name (server/lib/dataChanges/applyOnce.ts).
+model DataChange {
+  name      String   @id
+  appliedAt DateTime @default(now())
+}
+
 /// TASK-4083: what a phone or browser reported about a call's audio (tags in
 /// server/lib/callLog.ts), kept 14 days so a bad call can be looked into after
 /// the web server was replaced. Measurements and event names, never words.
@@ -620,7 +627,8 @@ model AgentTask {
   dependedOnBy AgentTask[] @relation("TaskDependencies")
 
   // TASK-417: pgvector semantic search. The tenant baseline migration creates
-  // the extension, columns and HNSW indexes, so new DDL belongs in a migration.
+  // the extension and columns, so new DDL belongs in a migration. There is no
+  // vector index: search orders by the lower of two distances, which none serves.
   // Declared here (Unsupported) so the client and introspection know the
   // columns exist.
   embedding          Unsupported("vector(384)")?

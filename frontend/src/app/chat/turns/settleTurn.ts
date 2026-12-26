@@ -12,6 +12,12 @@ export function isStoppedTurn(turn: { status?: string | null; end_reason?: strin
   return turn.end_reason === "aborted" || turn.status === "aborted" || turn.status === "cancelled";
 }
 
+/** The turn died upstream, rather than finishing or being stopped. */
+export function isFailedTurn(turn: { status?: string | null; end_reason?: string | null }): boolean {
+  return !isStoppedTurn(turn) &&
+    (turn.status === "error" || turn.status === "timeout" || turn.end_reason === "upstream_error");
+}
+
 export interface TurnFallbackInput {
   messages: readonly Message[];
   turnId: string;

@@ -6,19 +6,20 @@ import { useNavigate } from "react-router-dom";
 import { useHomeBotOrder } from "@/app/(app)/(dashboard)/useHomeBotOrder";
 import { useLastBot } from "../useLastBot";
 import { useVoiceCallControls } from "../voiceCallControls";
-import { hasCapability, inNativeShell, onShellEvent, shellCall, shellInfo, type ShellInfo } from "./nativeShell";
+import { hasCapability, inNativeShell, onShellEvent, shellCall, shellInfo, type ShellInfo } from "@/lib/nativeShell";
 import { loadRoutePref, preferredRoute, selectCallRoute, useCallRoute, type CallRoute } from "./callRoute";
 import { callRouteNote, callStopNote } from "../callAudioDiagnostics";
 import { callComposerKeepOnHangUp } from "../callComposer";
-import { notify } from "../notifications";
-import { refreshAppDevice } from "../notifications/webPush";
+import { notify } from "@/lib/notifications/notify";
+import { refreshAppDevice } from "@/lib/notifications/webPush";
 import { connectCallSounds } from "./callSounds";
 import { watchSoundMode } from "./soundMode";
 import { callNotificationKey, callNotificationStatus } from "./callNotification";
 import { applyShellShare, type ShellShare } from "./shellShare";
 import { isSpeechPlaying, onSpeechPlayingChange } from "./speechActivity";
-import { readDevicePreference } from "@/app/devicePreference";
+import { readDevicePreference } from "@/lib/devicePreference";
 import { DEVICE_PREF_KEYS } from "@/lib/prefKeys";
+import { closeTopOverlay } from "@/lib/ui/overlayStack";
 
 /** Bot the phone's assistant button calls; unset means the bot last used. */
 export function assistantBot(): string | null {
@@ -51,6 +52,13 @@ export default function NativeShellBridge() {
     [],
   );
   useEffect(() => connectCallSounds(), []);
+  // TASK-3096: the shell asks this on the phone's Back. True: something on top
+  // (a menu, popup or viewer) closed. False: the shell goes back a page.
+  useEffect(() => {
+    const page = window as unknown as { __bawthubBack?: () => boolean };
+    page.__bawthubBack = () => closeTopOverlay(window);
+    return () => { delete page.__bawthubBack; };
+  }, []);
   useShareTargets(lastBot);
   return <ShellResourceViewer />;
 }
@@ -133,7 +141,9 @@ export function connectNativeShell(options: ShellConnectOptions = {}): () => voi
     nativeCall = inCall;
     lastNativeMuted = null;
     notificationKey = "";
-    void shellCall(inCall ? "startCall" : "endCall", inCall ? { label, handsFree: useVoiceCallControls.getState().handsFree } : {}).catch(() => {
+    // The saved route goes along, so the phone starts there and never moves twice (TASK-4142).
+    const route = loadRoutePref();
+    void shellCall(inCall ? "startCall" : "endCall", inCall ? { label, handsFree: useVoiceCallControls.getState().handsFree, ...(route && { route }) } : {}).catch(() => {
       // The web call carries on without the phone call around it.
     });
   };
@@ -148,10 +158,10 @@ export function connectNativeShell(options: ShellConnectOptions = {}): () => voi
     void shellCall("audioFocus", { mode: want ? "pause" : "release" }).catch(() => {});
   };
 
-  /** Once per phone call: the speaker or earpiece last chosen on this device. */
+  /** Once per phone call: the speaker or earpiece last chosen on this device, for an app that doesn't take it at the start. */
   let routePrefApplied = false;
   const applyRoutePref = () => {
-    if (routePrefApplied) return;
+    if (routePrefApplied || hasCapability(infoRef.current, "startRoute")) return;
     const { current, available } = useCallRoute.getState();
     if (!current || available.length === 0) return;
     routePrefApplied = true;

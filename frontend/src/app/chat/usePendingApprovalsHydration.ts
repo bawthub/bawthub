@@ -29,10 +29,11 @@
  */
 
 import { useEffect } from "react";
-import { onAppResync } from "./stream/appResync";
+import { onAppResync } from "@/lib/appResync";
 import { useChatStore } from "./useChatStore";
 import { hydrateApprovalRows, type ApprovalApiRow } from "./approvalHost";
 import { approvalGeneration, mayApplyApprovalSnapshot } from "./approvalHydrationGuard";
+import { onAppEvent } from "@/lib/appEvents";
 
 interface ApprovalApiResponse {
   requests?: ApprovalApiRow[];
@@ -86,12 +87,12 @@ export function usePendingApprovalsHydration(selectedBot: string) {
     // reconnect, wake, network return) and the bell's `approvals:refresh`.
     const onRefresh = () => void run();
     const offResync = onAppResync(onRefresh);
-    window.addEventListener("approvals:refresh", onRefresh);
+    const offRefresh = onAppEvent("approvals:refresh", onRefresh);
 
     return () => {
       cancelled = true;
       offResync();
-      window.removeEventListener("approvals:refresh", onRefresh);
+      offRefresh();
     };
   }, [selectedBot, resetPendingApprovals]);
 }

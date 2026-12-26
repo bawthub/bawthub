@@ -1,32 +1,13 @@
 "use client";
 
+import { toEpochSeconds } from "@/lib/dates";
+
 /**
- * Timestamp helpers used by ChatUI's history reconciliation AND by the
- * MessageItem footer (via MessageList.tsx).  Lives in its own module
+ * Time labels for the MessageItem footer (via MessageList.tsx).  Lives in its own module
  * because exporting a non-component function from a Fast-Refresh-eligible
  * file disables Fast Refresh for that file and forces a full page reload
  * on every change — the exact bug TASK-232's first pass introduced.
  */
-
-export function messageTimestampToEpochSeconds(value?: string | number): number | null {
-  if (value === undefined || value === null || value === "") return null;
-  if (typeof value === "number") {
-    return value > 10_000_000_000 ? value / 1000 : value;
-  }
-  const trimmed = value.trim();
-  const normalized =
-    /^\d{4}-\d{2}-\d{2}[T\s]\d{2}:\d{2}(?::\d{2}(?:\.\d{1,6})?)?$/.test(trimmed)
-      ? `${trimmed.replace(" ", "T")}Z`
-      : trimmed;
-  const numeric = Number(normalized);
-  if (Number.isFinite(numeric)) {
-    // Heuristic: values above year 2286 in seconds are likely milliseconds.
-    return numeric > 10_000_000_000 ? numeric / 1000 : numeric;
-  }
-  const parsed = Date.parse(normalized);
-  if (Number.isNaN(parsed)) return null;
-  return parsed / 1000;
-}
 
 // Built once: `date.toLocaleString(undefined, options)` builds a new formatter
 // on every call, which cost seconds when a chat full of tool cards opened (TASK-3863).
@@ -47,7 +28,7 @@ export function formatMessageTimestamp(
   value?: string | number,
   options?: { includeSeconds?: boolean; includeMilliseconds?: boolean },
 ): { short: string; full: string; withDay: string; day: string | null; time: string } | null {
-  const seconds = messageTimestampToEpochSeconds(value);
+  const seconds = toEpochSeconds(value);
   if (seconds === null) return null;
 
   const date = new Date(seconds * 1000);

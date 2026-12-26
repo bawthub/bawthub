@@ -50,7 +50,6 @@ export interface SpeakerList {
 
 const BASE = "/api/chat/proxy/v1/integrations";
 export const CALLBACK_BASE = BASE;
-export const CALLBACK_PATH = `${BASE}/google-keep/callback`;
 export const INTEGRATION_ERRORS: Record<string, string> = {
   workspace_not_configured: "Save a Workspace service-account key and target user first.",
   keep_not_connected: "Verify the Workspace Keep connection before browsing notes.",

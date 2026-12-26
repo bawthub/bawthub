@@ -1,11 +1,6 @@
 /** Host statuses a passing login test leaves behind (TASK-2520). */
 export const LOGIN_OK = new Set(["verified", "key_present"]);
 
-type HostState = { status: string; known_host_keys: string[] };
-
-/** Connected only from confirmed state: a pinned host key and a passing login. */
-export const isConnected = (h: HostState) => h.known_host_keys.length > 0 && LOGIN_OK.has(h.status);
-
 /** Plain next-step sentences for the closed SSH failure reasons (TASK-2520). */
 const REASON_TEXT: Record<string, string> = {
   host_key_mismatch: "The host's key changed since you trusted it. Re-trust it only if you expect that, for example after reinstalling the host.",

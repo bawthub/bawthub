@@ -1,6 +1,7 @@
 import Link from "@/lib/AppLink";
 import type { OpsBellEntry } from "./opsBellEntries";
 import { TONE } from "./NotificationItem";
+import { emitAppEvent } from "@/lib/appEvents";
 
 /** Inside the existing bell, not a competing floating status surface. */
 export default function OpsJobHistorySection({ entries, onNavigate }: { entries: readonly OpsBellEntry[]; onNavigate: () => void }) {
@@ -25,7 +26,7 @@ export default function OpsJobHistorySection({ entries, onNavigate }: { entries:
       })}
       <button type="button" onClick={() => {
         onNavigate();
-        window.dispatchEvent(new Event("app:open-event-log"));
+        emitAppEvent("app:open-event-log");
       }} className="inline-flex min-h-11 items-center rounded-lg px-2 text-body text-sky-200 hover:bg-white/5 focus-visible:outline-2 focus-visible:outline-sky-300">
         All events
       </button>

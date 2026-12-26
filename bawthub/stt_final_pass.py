@@ -7,16 +7,22 @@ service's ``/api/transcribe`` with a prompt of the installation's vocabulary
 (llm-bawt ``/v1/llm/speech-vocabulary``: the user's own terms, bot names and
 model names) plus the end of the last reply.
 
+Whisper reads at most 30 s at once, so long speech is read in windows cut at
+pauses, most of them while the caller is still talking (``ReadAhead``,
+TASK-4151); only the last one is waited for.
+
 In a call, only re-read words spoken where the live recognizer accepted words
-are kept, so a bystander the voice filter dropped stays dropped. Anything
+are kept, so a bystander the voice filter dropped stays dropped. The one
+exception is an ending the live recognizer missed (TASK-4115), added only when
+the call confirms the caller spoke it (``missing_ending``). Anything
 slow, failed, switched off or implausible keeps the live words: this pass can
 only improve a message. It needs the GPU ``stt-final`` service or
 the CPU STT service's own small.en re-read (TASK-3527)
 (``BAWTHUB_STT_FINAL_URL``); installs without it are unchanged. llm-bawt's
 ``stt_final_pass_enabled`` setting switches it off at run time.
 
-Each pass logs the live and re-read text side by side (never audio), so real
-calls show what it corrects and any name it adds that wasn't said.
+Each pass logs whether it changed the words, and each skipped one why; never
+the words themselves.
 """
 
 from __future__ import annotations
@@ -27,8 +33,9 @@ import logging
 import os
 import re
 import time
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Collection, Sequence
 from dataclasses import dataclass
+from typing import NamedTuple
 
 import httpx
 import msgpack
@@ -54,13 +61,32 @@ SETTINGS_TTL_SEC = 60.0
 SAMPLE_RATE = 24000
 # Audio before the first live word: the live word time trails speech onset.
 LEAD_SEC = 0.6
-# One Whisper window, with room under the voice filter's 30 s buffer.
+# One Whisper window.
 MAX_CLIP_SEC = 28.0
+# TASK-4151: longer speech is cut at a pause into windows at least this long
+# (short ones give Whisper too little context).
+MIN_WINDOW_SEC = 12.0
+# A pause: this long, and this much quieter than the speech around it.
+CUT_PAUSE_SEC = 0.3
+CUT_PAUSE_LEVEL = 0.12
+# How often speech is checked for a place to cut.
+CUT_CHECK_SEC = 0.5
+# Nobody is waiting for a window read while the caller talks.
+READ_AHEAD_TIMEOUT_SEC = 15.0
+# All the checks of whose voice re-read phrases are in, together.
+CONFIRM_SEC = 1.0
+# A window with no live word in it, or this soon after it (live word times trail
+# the speech), holds no speech of the caller's.
+WINDOW_WORD_SEC = 1.0
 # A replacement must be spoken this close to the live words it replaces.
 SPAN_MATCH_SEC = 0.8
 # A replacement may differ by one word from what it replaces ("a dictation"
-# for "addiction", "Fable" for "fay bull"), never more.
+# for "addiction", "Fable" for "fay bull"). TASK-4151: a bigger difference
+# ("And I need you to" for "Any YouTube") is taken when the caller's own voice
+# is confirmed over it, or in a complete dictation re-read.
 MAX_SPAN_WORD_CHANGE = 1
+# Such a replacement much shorter than the live words may be a partial re-read.
+MIN_SPAN_LENGTH = 0.5
 # A replacement with more words must spell nearly the same letters, and
 # better than any one-for-one window: "a dictation" splits "addiction", but
 # "Claude go" is a name plus a word the live text never had (a bystander the
@@ -95,6 +121,8 @@ MIN_REREAD_LENGTH = 0.6
 MIN_REREAD_LENGTH_UNRELIABLE = 0.35
 # A shorter phrase says too little about whether the live words are bad.
 MIN_TRUST_WORDS = 6
+# TASK-4115: a missed ending carries on from the live words within this long.
+ENDING_GAP_SEC = 1.5
 NEGATIONS = frozenset(
     {
         "not",
@@ -127,6 +155,13 @@ NEGATIONS = frozenset(
         "aint",
     }
 )
+
+
+class Span(NamedTuple):
+    """A stretch of the input audio, in seconds."""
+
+    start: float
+    end: float
 
 
 @dataclass(frozen=True)
@@ -168,6 +203,10 @@ def select_text(
     clip_start_sec: float = 0.0,
     live_word_secs: Sequence[float] | None = None,
     names: Sequence[str] = (),
+    *,
+    complete: bool = True,
+    confirmed: Collection[Span] = (),
+    contested: list[Span] | None = None,
 ) -> str | None:
     """The live words with the re-read's corrections, or None to keep them.
 
@@ -183,6 +222,11 @@ def select_text(
     live words, and so does one holding a vocabulary name from ``names``
     that the re-read doesn't spell. In a call (``live_word_secs``), a replacement must also be
     spoken where its live words were accepted.
+
+    TASK-4151: in a call, a span the re-read words very differently keeps its
+    live words and is added to ``contested``; pass it back in ``confirmed``
+    once the caller's voice is confirmed over it. ``complete`` is False when
+    part of the audio couldn't be re-read.
     """
     live = live_text.split()
     if not live or (live_word_secs is not None and len(live_word_secs) != len(live)):
@@ -193,6 +237,7 @@ def select_text(
     unplaced: set[int] = set()
     pauses: list[int] = []
     ends: list[str] = []
+    stops: list[float] = []
     for word in words:
         text = str(word.get("text") or "").strip()
         try:
@@ -209,6 +254,10 @@ def select_text(
                 pauses.append(len(heard))
                 ends.append(str(word.get("end")))
             heard.append((text, at))
+            try:
+                stops.append(clip_start_sec + float(word["end"]))
+            except (KeyError, TypeError, ValueError):
+                stops.append(at)
     # Drop a comma followed by no real pause (TASK-3331).
     for idx, end in zip(pauses, ends, strict=True):
         try:
@@ -241,11 +290,13 @@ def select_text(
     }
     if (
         live_word_secs is None
+        and complete
         and not unplaced
         and not misread_names
         and _trust_reread(live, heard, opcodes, matcher.ratio(), keys)
     ):
         return " ".join(t for t, _ in heard)
+    complete_or_call = complete or live_word_secs is not None
     out: list[str] = []
     for op, i1, i2, j1, j2 in opcodes:
         span = live[i1:i2]
@@ -270,6 +321,22 @@ def select_text(
         ):
             out.extend(new)
         elif (
+            op in ("replace", "insert")
+            and complete_or_call
+            and i2 not in misread_names
+            and i1 - 1 not in misread_names
+            and not unplaced.intersection(range(j1, j2))
+            and not _loses_live_name(live, i1, i2, heard[j1:j2], keys)
+            and _rewordable(live, i1, i2, heard[j1:j2], live_word_secs)
+        ):
+            at = Span(heard[j1][1], stops[j2 - 1])
+            if live_word_secs is None or at in confirmed:
+                out.extend(t for t, _ in heard[j1:j2])
+            else:
+                if contested is not None:
+                    contested.append(at)
+                out.extend(span)
+        elif (
             op == "insert"
             and i1 == 0
             and live_word_secs is None
@@ -286,6 +353,36 @@ def select_text(
         else:  # delete, insert, or a replacement that isn't safe
             out.extend(span)
     return " ".join(out)
+
+
+def _rewordable(
+    live: Sequence[str],
+    i1: int,
+    i2: int,
+    new: Sequence[tuple[str, float]],
+    live_word_secs: Sequence[float] | None,
+) -> bool:
+    """TASK-4151: whether ``live[i1:i2]`` may become a very different phrase.
+
+    The live recognizer can garble a whole phrase ("Any YouTube" for "And I
+    need you to") or skip a few words mid-sentence. The words before the first
+    and after the last live word have their own, stricter rules.
+    """
+    if i1 == i2 and (i1 == 0 or i2 == len(live)):
+        return False
+    if len(live) < MIN_TRUST_WORDS or len(new) < MIN_SPAN_LENGTH * (i2 - i1):
+        return False
+    if any(_is_negation(w) for w in live[i1:i2]) != any(
+        _is_negation(t) for t, _ in new
+    ):
+        return False
+    if live_word_secs is None:
+        return True
+    # Where his words were accepted: this span's own, or those either side of
+    # words that were skipped.
+    around = live_word_secs[i1:i2] or live_word_secs[i1 - 1 : i2 + 1]
+    lo, hi = min(around) - SPAN_MATCH_SEC, max(around) + SPAN_MATCH_SEC
+    return all(lo <= at <= hi for _, at in new)
 
 
 def _trust_reread(
@@ -529,17 +626,24 @@ def _replacement(
         # Either a split of the live words, or the live words plus one the
         # live text never had. The split wins only if it spells the live
         # letters better than the best same-length window does.
-        window = max(
-            (new[k : k + len(span)] for k in range(len(new) - len(span) + 1)),
-            key=lambda w: _letter_similarity(span, [t for t, _ in w]),
-        )
-        split = _letter_similarity(span, [t for t, _ in new])
-        best = _letter_similarity(span, [t for t, _ in window])
-        if split < SPLIT_MIN_SIMILARITY or split <= best:
-            new = window
+        at = _best_window(span, [t for t, _ in new])
+        if at is not None:
+            new = new[at : at + len(span)]
     if not _replaceable(span, new, span_secs):
         return None
     return [t for t, _ in new]
+
+
+def _best_window(span: Sequence[str], new: Sequence[str]) -> int | None:
+    """Where in ``new`` the words of ``span`` are, or None if it is all of it."""
+    scores = [
+        _letter_similarity(span, new[k : k + len(span)])
+        for k in range(len(new) - len(span) + 1)
+    ]
+    split = _letter_similarity(span, new)
+    if split >= SPLIT_MIN_SIMILARITY and split > max(scores):
+        return None
+    return scores.index(max(scores))
 
 
 def _replaceable(
@@ -553,6 +657,72 @@ def _replaceable(
         return True
     lo, hi = min(span_secs) - SPAN_MATCH_SEC, max(span_secs) + SPAN_MATCH_SEC
     return all(lo <= at <= hi for _, at in new)
+
+
+@dataclass(frozen=True)
+class Ending:
+    """Words the re-read has after the last live word (input-clock times)."""
+
+    text: str
+    spans: tuple[tuple[float, float], ...]
+
+
+# Whether the caller spoke these stretches of the input audio. The flag is True
+# for words between ones already accepted as theirs, False for an ending.
+ConfirmSpoken = Callable[[Sequence[tuple[float, float]], bool], Awaitable[bool]]
+
+
+def missing_ending(
+    words: Sequence[dict],
+    live_text: str,
+    clip_start_sec: float,
+    live_word_secs: Sequence[float],
+) -> Ending | None:
+    """TASK-4115: what was said after the live recognizer went quiet.
+
+    It sometimes stops writing mid-sentence ("The sharp smell of"). The rest
+    may as well be somebody else talking, so the caller of this must confirm
+    whose voice it is before adding it.
+    """
+    live = live_text.split()
+    if not live or len(live_word_secs) != len(live):
+        return None
+    heard: list[tuple[str, float, float]] = []
+    for word in words:
+        text = str(word.get("text") or "").strip()
+        try:
+            start, end = float(word["start"]), float(word["end"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if _key(text):
+            heard.append((text, clip_start_sec + start, clip_start_sec + end))
+    opcodes = difflib.SequenceMatcher(
+        a=[_key(w) for w in live], b=[_key(t) for t, _, _ in heard], autojunk=False
+    ).get_opcodes()
+    op, i1, i2, j1, j2 = opcodes[-1]
+    if op not in ("insert", "replace") or j2 - j1 <= i2 - i1:
+        return None
+    if op == "replace":
+        # A live word misheard just before the gap: the ending starts after it.
+        at = _best_window(live[i1:i2], [t for t, _, _ in heard[j1:j2]])
+        if at is None:  # "addiction" re-read as "a dictation": nothing missing
+            return None
+        j1 += at + (i2 - i1)
+    rest = heard[j1:]
+    if not rest:
+        return None
+    ending = "".join(_key(t) for t, _, _ in rest)
+    if (
+        # A word it couldn't place in the audio is one it made up.
+        any(end <= start for _, start, end in rest)
+        or rest[0][1] - live_word_secs[-1] > ENDING_GAP_SEC
+        # "tomorrow" re-read as "to -morrow": nothing is missing.
+        or "".join(_key(w) for w in live).endswith(ending)
+    ):
+        return None
+    return Ending(
+        " ".join(t for t, _, _ in rest), tuple((start, end) for _, start, end in rest)
+    )
 
 
 def _letter_similarity(a: Sequence[str], b: Sequence[str]) -> float:
@@ -638,44 +808,245 @@ def _note_recovery() -> None:
     _failing = False
 
 
+def skipped(source: str, reason: str, seconds: float) -> None:
+    """TASK-4151: say so whenever finished speech goes without a re-read."""
+    logger.info(
+        "Final speech pass skipped (%s): %s, %.1fs of audio", source, reason, seconds
+    )
+
+
+def find_cut(audio: np.ndarray, *, force: bool = False) -> int | None:
+    """Where to end a window: the quietest pause after ``MIN_WINDOW_SEC``.
+
+    None while there is no pause, unless ``force`` takes the quietest spot.
+    """
+    frame = SAMPLE_RATE // 50
+    frames = audio[: audio.size // frame * frame].reshape(-1, frame)
+    width = round(CUT_PAUSE_SEC * 50)
+    first = round(MIN_WINDOW_SEC * 50)
+    if len(frames) < first + width:
+        return None
+    level = np.sqrt(np.mean(np.square(frames), axis=1))
+    spoken = float(np.percentile(level, 90))
+    # The loudest frame of every pause-long stretch from ``first`` on.
+    peaks = np.lib.stride_tricks.sliding_window_view(level[first:], width).max(axis=1)
+    at = int(np.argmin(peaks))
+    if not force and peaks[at] > CUT_PAUSE_LEVEL * spoken:
+        return None
+    return (first + at + width // 2) * frame
+
+
+class ReadAhead:
+    """TASK-4151: re-reads speech of any length, window by window.
+
+    ``advance`` runs as audio arrives and reads each finished window in the
+    background; ``finish`` reads what is left. Windows go one at a time: the
+    speech service refuses a second request while it is busy.
+    """
+
+    def __init__(
+        self,
+        audio_between: Callable[[float, float], np.ndarray],
+        start_sec: float,
+        last_reply: str = "",
+    ) -> None:
+        self._audio_between = audio_between
+        self.last_reply = last_reply
+        self.start_sec = start_sec
+        # Audio up to here is read or being read.
+        self._cut_sec = start_sec
+        self._checked_sec = start_sec
+        self._tasks: list[asyncio.Task[bool]] = []
+        # Re-read words, timed on the input clock.
+        self.words: list[dict] = []
+
+    def advance(self, now_sec: float, word_secs: Sequence[float]) -> None:
+        """Start reading a window if one has ended; cheap enough per frame."""
+        if (
+            now_sec - self._cut_sec < MIN_WINDOW_SEC + CUT_PAUSE_SEC
+            or now_sec - self._checked_sec < CUT_CHECK_SEC
+        ):
+            return
+        self._checked_sec = now_sec
+        audio = self._audio_between(self._cut_sec, now_sec)
+        force = now_sec - self._cut_sec >= MAX_CLIP_SEC - 1.0
+        cut = self._find_cut(audio, word_secs, force=force)
+        if cut is not None:
+            self._start(audio[:cut], word_secs, READ_AHEAD_TIMEOUT_SEC)
+
+    def _find_cut(
+        self, audio: np.ndarray, word_secs: Sequence[float], *, force: bool
+    ) -> int | None:
+        """A pause the caller has talked on after, so none is left with only
+        the silence that follows the last word."""
+        last = word_secs[-1] - LEAD_SEC - self._cut_sec if word_secs else 0.0
+        cut = find_cut(audio[: max(0, round(last * SAMPLE_RATE))], force=force)
+        # Silent since soon after the last cut: end the window anyway.
+        return find_cut(audio, force=True) if cut is None and force else cut
+
+    def _start(
+        self, audio: np.ndarray, word_secs: Sequence[float], timeout_sec: float
+    ) -> None:
+        start = self._cut_sec
+        self._cut_sec = start + audio.size / SAMPLE_RATE
+        if not any(start <= at <= self._cut_sec + WINDOW_WORD_SEC for at in word_secs):
+            return  # Silence, where Whisper makes words up.
+        before = self._tasks[-1] if self._tasks else None
+        self._tasks.append(
+            asyncio.create_task(self._read(before, audio, start, timeout_sec))
+        )
+
+    async def _read(
+        self,
+        before: asyncio.Task[bool] | None,
+        audio: np.ndarray,
+        start: float,
+        timeout_sec: float,
+    ) -> bool:
+        if before is not None:
+            await before
+        current = await settings()
+        if not current.enabled:
+            return False
+        # A later window carries on from the words before it.
+        context = " ".join(str(w.get("text") or "") for w in self.words)
+        words = await transcribe(
+            audio, build_prompt(current.words, context or self.last_reply), timeout_sec
+        )
+        for word in words or ():
+            try:
+                self.words.append(
+                    {
+                        "text": word["text"],
+                        "start": start + float(word["start"]),
+                        "end": start + float(word["end"]),
+                    }
+                )
+            except (KeyError, TypeError, ValueError):
+                continue
+        return words is not None
+
+    async def finish(
+        self, end_sec: float, word_secs: Sequence[float], timeout_sec: float
+    ) -> bool:
+        """Read up to ``end_sec``; True when every window was read."""
+        audio = self._audio_between(self._cut_sec, end_sec)
+        while audio.size > MAX_CLIP_SEC * SAMPLE_RATE:
+            window = audio[: int(MAX_CLIP_SEC * SAMPLE_RATE)]
+            cut = self._find_cut(window, word_secs, force=True) or window.size
+            self._start(window[:cut], word_secs, timeout_sec)
+            audio = audio[cut:]
+        if audio.size:
+            self._start(audio, word_secs, timeout_sec)
+        if not self._tasks:
+            return False
+        done, waiting = await asyncio.wait(self._tasks, timeout=timeout_sec)
+        for task in waiting:
+            task.cancel()
+        return not waiting and all(
+            not t.cancelled() and t.exception() is None and t.result() for t in done
+        )
+
+    def close(self) -> None:
+        for task in self._tasks:
+            task.cancel()
+
+
+async def _confirm(spans: Sequence[Span], confirm_spoken: ConfirmSpoken) -> set[Span]:
+    """The stretches found to be the caller's voice within ``CONFIRM_SEC``."""
+    checks = {asyncio.ensure_future(confirm_spoken([s], True)): s for s in spans}
+    if not checks:
+        return set()
+    done, waiting = await asyncio.wait(checks, timeout=CONFIRM_SEC)
+    for check in waiting:
+        check.cancel()
+    return {checks[c] for c in done if c.exception() is None and c.result()}
+
+
 async def reread(
-    audio: np.ndarray,
+    ahead: ReadAhead,
     live_text: str,
     *,
     source: str,
-    last_reply: str = "",
-    clip_start_sec: float = 0.0,
-    live_word_secs: Sequence[float] | None = None,
+    end_sec: float,
+    word_secs: Sequence[float],
     timeout_sec: float = TIMEOUT_SEC,
+    confirm_spoken: ConfirmSpoken | None = None,
 ) -> str | None:
-    """The better reading of ``audio``, or None to keep ``live_text``."""
-    if (
-        not configured()
-        or not live_text.strip()
-        or audio.size == 0
-        or audio.size > MAX_CLIP_SEC * SAMPLE_RATE
-    ):
+    """The better reading of the speech in ``ahead``, or None to keep ``live_text``.
+
+    A call passes ``confirm_spoken``: its live words went through the voice
+    filter, so words the re-read has instead need the caller's voice too.
+    Without it (dictation) there is no bystander to keep out.
+    """
+    if not configured() or not live_text.strip():
         return None
+    seconds = end_sec - ahead.start_sec
     current = await settings()
     if not current.enabled:
+        skipped(source, "switched off", seconds)
         return None
     started = time.monotonic()
-    words = await transcribe(
-        audio, build_prompt(current.words, last_reply), timeout_sec
-    )
-    final = (
-        select_text(words, live_text, clip_start_sec, live_word_secs, current.words)
-        if words
-        else None
-    )
+    complete = await ahead.finish(end_sec, word_secs, timeout_sec)
+    words = list(ahead.words)
+    if not words:
+        skipped(source, "nothing came back from the speech service", seconds)
+        return None
+    if not complete:
+        logger.info(
+            "Final speech pass (%s): part of %.1fs could not be re-read",
+            source,
+            seconds,
+        )
+    in_call = word_secs if confirm_spoken is not None else None
+    # Dictation judges its opening words by how early they are in the clip.
+    contested: list[Span] = []
+    clip_words = [
+        {
+            **w,
+            "start": w["start"] - ahead.start_sec,
+            "end": w["end"] - ahead.start_sec,
+        }
+        for w in words
+    ]
+
+    def select(confirmed: Collection[Span] = ()) -> str | None:
+        contested.clear()
+        return select_text(
+            clip_words,
+            live_text,
+            ahead.start_sec,
+            in_call,
+            current.words,
+            complete=complete,
+            confirmed=confirmed,
+            contested=contested,
+        )
+
+    final = select()
+    if confirm_spoken is not None:
+        confirmed = await _confirm(contested, confirm_spoken)
+        if confirmed:
+            final = select(confirmed)
+        ending = missing_ending(clip_words, live_text, ahead.start_sec, word_secs)
+        if ending is not None and await confirm_spoken(ending.spans, False):
+            start = final or live_text.strip()
+            if ending.text[0].islower():
+                start = start.rstrip(".")
+            final = f"{start} {ending.text}"
+            logger.info(
+                "Added %d words the live recognizer missed at the end",
+                len(ending.spans),
+            )
     aliased = apply_aliases(final or live_text, current.words)
     if aliased != (final or live_text):
         final = aliased
     better = final if final and final != live_text else None
     # Never the words: the call may be in a private conversation (TASK-4030).
     logger.info(
-        "Final speech pass (%s, %.2fs): %s",
+        "Final speech pass (%s, %.1fs of audio, %.2fs): %s",
         source,
+        seconds,
         time.monotonic() - started,
         "changed the words" if better else "kept the live words",
     )

@@ -14,6 +14,7 @@ export async function copyToClipboard(text: string, signal?: AbortSignal): Promi
     }
   }
   if (signal?.aborted || typeof document === "undefined") return false;
+  const previous = document.activeElement as HTMLElement | null;
   const textarea = document.createElement("textarea");
   try {
     textarea.value = text;
@@ -30,6 +31,7 @@ export async function copyToClipboard(text: string, signal?: AbortSignal): Promi
   } finally {
     textarea.value = "";
     textarea.remove();
+    previous?.focus?.({ preventScroll: true });
   }
 }
 

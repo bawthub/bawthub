@@ -1,7 +1,8 @@
 FROM ghcr.io/astral-sh/uv:0.6.17-debian AS build
 WORKDIR /app
 
-ENV UV_COMPILE_BYTECODE=1 UV_LOCKED=1
+# Python goes where any user can run it: uv's default is under /root.
+ENV UV_COMPILE_BYTECODE=1 UV_LOCKED=1 UV_PYTHON_INSTALL_DIR=/opt/uv-python
 
 RUN --mount=type=cache,target=/root/.cache/uv \
     --mount=type=bind,source=uv.lock,target=uv.lock \
@@ -27,4 +28,9 @@ CMD ["uv", "run", "--no-dev", "uvicorn", "bawthub.main_websocket:app", "--host",
 
 
 FROM build AS hot-reloading
-CMD ["uv", "run", "--no-dev", "uvicorn", "bawthub.main_websocket:app", "--reload", "--host", "0.0.0.0", "--port", "80", "--ws-per-message-deflate=false"]
+# uid 1001 owns the checkout and the token volumes the containers share, and is
+# the frontend images' user too. The code and environment stay read-only to it.
+# The downloaded speaker model is root-only until the chmod.
+RUN useradd --uid 1001 --create-home bawthub && chmod -R a+rX /opt/bawthub
+USER bawthub
+CMD ["/app/.venv/bin/uvicorn", "bawthub.main_websocket:app", "--reload", "--host", "0.0.0.0", "--port", "80", "--ws-per-message-deflate=false"]

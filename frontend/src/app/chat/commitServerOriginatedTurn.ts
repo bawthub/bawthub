@@ -1,4 +1,3 @@
-import { messageTimestampToEpochSeconds } from "./chatTimestamps";
 import { normalizeHistoryAttachment } from "./history/normalize";
 import { normalizeSchedulerOrigin } from "./history/schedulerOrigin";
 import { resolveAndCacheTurnMessageId } from "./resolveTurnMessageId";
@@ -18,6 +17,8 @@ import { useMessageSessions } from "./threads/messageSessions";
 import { noteTurnLane } from "./sideChat/sideChatStore";
 import { markStreamDelivered } from "./stream/deliveredStreams";
 import { turnWasShed } from "./stream/unifiedEventAdmission";
+import { toEpochSeconds } from "@/lib/dates";
+import { emitAppEvent } from "@/lib/appEvents";
 
 /** Project a turn started outside this browser into the target bot's chat.
  *
@@ -39,12 +40,12 @@ export function handleTurnStart(event: TurnStartEvent): void {
     // the identity, then retire any transport we could not safely match earlier.
     // Never recreate active markers, timers, or user bubbles.
     if (event.trigger_message_id) store.setTurnMessageMapping(event.bot_id, event.turn_id, event.trigger_message_id);
-    window.dispatchEvent(new CustomEvent("app:turn-complete", { detail: {
+    emitAppEvent("app:turn-complete", {
       _type: "turn_complete", bot_id: event.bot_id, turn_id: event.turn_id,
       user_id: event.user_id, session_id: event.session_id,
       assistant_message_id: event.assistant_message_id,
       status: completion.status, ts: completion.ts,
-    } satisfies TurnCompleteEvent }));
+    } satisfies TurnCompleteEvent);
     cleanupCompletedTurnProjection(event.bot_id, event.turn_id, event.trigger_message_id ?? undefined);
     return;
   }
@@ -70,7 +71,7 @@ export function handleTurnStart(event: TurnStartEvent): void {
   // A sender waiting on /new may still display its old archived thread.
   // Announce the exact admitted turn before thread gating, so only that pane
   // can move to continuous chat; other tabs and turns remain untouched.
-  window.dispatchEvent(new CustomEvent("app:turn-announced", { detail: event }));
+  emitAppEvent("app:turn-announced", event);
 
   // TASK-709: session-gating decision. `eventTargetsDisplayedThread`
   // returns true for the backward-compat cases (event has no session_id,
@@ -112,7 +113,7 @@ export function handleTurnStart(event: TurnStartEvent): void {
   // same zero-content projection as DB resume.
   const startedAt = store.getBotState(event.bot_id).partialStartedAtByUserMsgId[id];
   if (startedAt == null) store.setPartialStartedAt(event.bot_id, id, (event.ts || Date.now() / 1000) * 1000);
-  window.dispatchEvent(new CustomEvent("app:turn-start", { detail: event }));
+  emitAppEvent("app:turn-start", event);
 }
 
 const assistantAuthorsByTurn = new Map<string, ReturnType<typeof normalizeMessageAuthor>>();
@@ -165,9 +166,10 @@ export function commitServerOriginatedTurn(
   // only here.
   const authoritative = event.status === "completed" ? (event.response_text || "").trim() : "";
   // TASK-3178: the text is repaired below either way, but a turn that lost
-  // reasoning or tool events to the breaker is never proven delivered: turn
-  // end (or the next visit, off-screen) recovers it from history.
-  const provable = !turnWasShed(event.bot_id, event.turn_id);
+  // reasoning or tool events to the breaker, or to a dropped connection, is
+  // never proven delivered: turn end (or the next visit, off-screen) recovers
+  // it from history.
+  const provable = !event.from_saved_row && !turnWasShed(event.bot_id, event.turn_id);
   const markDelivered = (text: string) => { if (provable) markStreamDelivered(event.bot_id, assistantMessageId, text); };
   if (committed && (committed.content || committed.reasoning)) {
     // The final text is what history returns, so it always goes on screen
@@ -198,7 +200,7 @@ export function commitServerOriginatedTurn(
   if (!content && !reasoning && !hasTools) return;
 
   const userMessage = state.messages.find((message) => message.id === mappedUserMessageId);
-  const userSeconds = messageTimestampToEpochSeconds(userMessage?.timestamp);
+  const userSeconds = toEpochSeconds(userMessage?.timestamp);
   const author = assistantAuthorsByTurn.get(`${event.bot_id}:${event.turn_id}`);
   store.upsertMessage(event.bot_id, {
     id: assistantMessageId,

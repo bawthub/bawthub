@@ -4,7 +4,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { CallSettingRows, SpeechSpeedChoices } from "./callSettings";
 import { ComposerCallButtonView } from "./ComposerCallButton";
-import { callStallNotice, CALL_STALL_SECONDS, consumeStartRequest, restoreTypedTextOnRefusal, routeTypedTextToCall, settleStartRequestInCall, settleTypedTextAdmitted, callStatusLabel, formatCallTime, useVoiceCallControls, type VoiceCallControls } from "../voiceCallControls";
+import { callStallNotice, CALL_STALL_SECONDS, consumeStartRequest, restoreTypedTextOnRefusal, routeTypedTextToCall, settleStartRequestInCall, settleTypedTextAdmitted, useVoiceCallControls, type VoiceCallControls } from "../voiceCallControls";
 
 const base: VoiceCallControls = {
   inCall: true,
@@ -64,15 +64,6 @@ test("TASK-2957: Only my voice is on by default and saved per browser", () => {
   assert.equal(useVoiceCallControls.getState().voiceFilter, false);
   assert.equal(globalThis.localStorage?.getItem("bawthub.voice.onlyMyVoice") ?? "off", "off");
   s.setVoiceFilter(true);
-});
-
-test("status labels and timer format", () => {
-  assert.equal(callStatusLabel("waiting_llm", false, false), "Thinking…");
-  assert.equal(callStatusLabel("speaking_tts", false, false), "Speaking");
-  assert.equal(callStatusLabel("listening", true, false), "Listening · auto-reply paused");
-  assert.equal(callStatusLabel("speaking_tts", false, true), "Muted");
-  assert.equal(formatCallTime(47), "0:47");
-  assert.equal(formatCallTime(3605), "60:05");
 });
 
 test("composer call button starts, shows progress and ends", () => {
@@ -181,10 +172,11 @@ test("registerPane tracks mounted panes and unregisters one entry", () => {
   assert.deepEqual(useVoiceCallControls.getState().panes, []);
 });
 
-test("busy composer button is disabled and says a call is active elsewhere", () => {
-  const html = renderToStaticMarkup(createElement(ComposerCallButtonView, { inCall: false, starting: false, busy: true, onPress: () => {} }));
-  assert.match(html, /disabled/);
-  assert.match(html, /A call is active in another chat/);
+test("a composer button that can't call now is dimmed, still takes a tap, and names the reason", () => {
+  const html = renderToStaticMarkup(createElement(ComposerCallButtonView, { inCall: false, starting: false, blocked: "End the side chat before starting a call.", onPress: () => {} }));
+  assert.match(html, /aria-disabled="true"/);
+  assert.doesNotMatch(html, / disabled=/);
+  assert.match(html, /aria-label="End the side chat before starting a call\."/);
 });
 
 test("TASK-3044: the list clears exactly the part of it the bar covers", async () => {

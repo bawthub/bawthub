@@ -6,7 +6,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 import NotificationToast from "./NotificationToast";
 import { RelayLane } from "./InterBotRelay";
-import type { Notification, RelayPhase } from "./useNotificationStore";
+import type { Notification, RelayPhase } from "@/lib/notifications/useNotificationStore";
 
 const base: Notification = {
   id: "test", message: "Continuing", tone: "info", durationMs: 120_000, createdAt: 1, count: 1,

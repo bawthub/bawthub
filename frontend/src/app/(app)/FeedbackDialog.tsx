@@ -3,8 +3,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { usePathname } from "@/lib/routing";
 import { X, Loader2, ImagePlus, Camera, MapPin } from "lucide-react";
-import { notify } from "@/app/notifications";
-import { Textarea } from "@/lib/ui";
+import { notify } from "@/lib/notifications/notify";
+import { Textarea, Notice } from "@/lib/ui";
 import { Button } from "@/lib/ui/Button";
 import { PopupShell } from "@/lib/ui/PopupShell";
 import { chatUploadImage } from "../../lib/uploads";
@@ -152,7 +152,7 @@ export default function FeedbackDialog() {
       </div>
 
       <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-4 pb-3">
-        {error && <div className="rounded-lg border border-red-400/30 bg-red-500/10 px-3 py-2 text-caption text-red-300">{error}</div>}
+        {error && <Notice tone="error" size="sm">{error}</Notice>}
         <Textarea ref={textRef} autoGrow minRows={3} maxRows={8} value={text}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.metaKey && !e.ctrlKey) { e.preventDefault(); void save(); } }}

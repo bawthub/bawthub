@@ -7,8 +7,8 @@ import { ArrowLeft, ArrowRight, RotateCcw, X } from "lucide-react";
 import { useBotBySlug } from "@/lib/useBots";
 import { getPalette } from "@/lib/botColorUtils";
 import { asBotSlug } from "@/lib/botSlug";
-import { BotChip } from "../BotChip";
-import { useBotColors } from "../useBotColors";
+import { BotChip } from "@/lib/bots/BotChip";
+import { useBotColors } from "@/lib/bots/useBotColors";
 import { useNavigateToBot } from "@/app/useNavigateToBot";
 import { continuityStatusLabel, fetchSessionDetails, sessionDetailsUrl, sessionRecordPresentation, type SessionDetails } from "./sessionDetailsApi";
 import { SessionContinuityTranscript } from "./SessionContinuityTranscript";
@@ -56,7 +56,7 @@ function SessionDetailsContent({ sessionId, botId, userId, onClose }: SessionDet
   };
   return (
     <PopupShell labelledBy={titleId} onClose={() => onClose("dismiss")} presentation="workspace"
-      zClassName="z-[1001]" overlayClassName="bg-slate-950/75" panelClassName="!border-sky-200/15 !bg-slate-950 text-white/90">
+      overlayClassName="bg-slate-950/75" panelClassName="!border-sky-200/15 !bg-slate-950 text-white/90">
       <div className="flex min-h-0 min-w-0 flex-1 flex-col" onClick={(event) => event.stopPropagation()}>
         <header className="floating-glass-surface shrink-0 border-b border-white/10 px-3 py-2 sm:px-5">
           <div className="flex min-w-0 items-center gap-2">

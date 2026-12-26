@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import { setImmediate } from "node:timers/promises";
-import { useVoiceCallControls, type VoiceCallControls } from "../voiceCallControls";
+import { endCallInThread, useVoiceCallControls, type VoiceCallControls } from "../voiceCallControls";
 import { connectNativeShell } from "./NativeShellBridge";
-import { resetShellInfoForTests } from "./nativeShell";
-import { preferredRoute, speakerToggleTarget, useCallRoute } from "./callRoute";
+import { resetShellInfoForTests } from "@/lib/nativeShell";
+import { loadRoutePref, preferredRoute, speakerToggleTarget, useCallRoute } from "./callRoute";
+import { phoneMicOn } from "./handsFree";
+import { moveToPhoneCall } from "./phoneCallMode";
 import { reportSpeechPlaying, resetSpeechActivityForTests } from "./speechActivity";
 
 type Call = { method: string; options: unknown };
@@ -297,6 +299,60 @@ test("each new call starts on the route last chosen, once, unless a headset is c
   shell.emit("routes", { available: [earpiece, speaker, { id: "3", name: "Buds", type: "bluetooth" }] });
   shell.emit("route", { current: speaker });
   assert.deepEqual(selected(), [{ id: "1" }]);
+});
+
+test("an app that takes the saved route at the start is never moved again (TASK-4142)", async (t) => {
+  const shell = fakeShell(t, { storage: { "bawthub.shell.callRoute": "earpiece" }, caps: ["call", "startRoute"] });
+  const stop = connectNativeShell();
+  t.after(stop);
+  await setImmediate();
+  useVoiceCallControls.setState({ controls: controls({ inCall: true }) });
+  const earpiece = { id: "1", name: "Earpiece", type: "earpiece" };
+  shell.emit("routes", { available: [earpiece, { id: "2", name: "Speaker", type: "speaker" }] });
+  shell.emit("route", { current: earpiece });
+  await setImmediate();
+  assert.deepEqual(shell.calls.find((c) => c.method === "startCall")?.options, { label: "Dash", handsFree: false, route: "earpiece" });
+  assert.equal(shell.calls.some((c) => c.method === "selectRoute"), false);
+});
+
+test("picking the earpiece in a hands-free call calls again as a phone call, the same way (TASK-4142)", async (t) => {
+  const shell = fakeShell(t, { storage: { "bawthub.shell.phoneMic": "on" } });
+  let hungUp = 0;
+  const store = useVoiceCallControls;
+  const toggleCall = () => { hungUp++; store.setState({ handsFree: false }); store.getState().setControls(null); };
+  const start = () => {
+    store.setState({ handsFree: true, callThread: "private-1" });
+    store.getState().setControls(controls({ inCall: true, callBot: "helper", callDuration: 42, isMuted: true, isPaused: false, toggleCall }));
+  };
+  const shown = () => { const c = store.getState().controls; return c && [c.callBot, c.inCall, c.isStarting]; };
+  t.after(() => { store.getState().clearStartRequest(); store.getState().setControls(null); store.setState({ handsFree: false, callThread: null, requestedBot: null }); });
+  start();
+  const moved = moveToPhoneCall("earpiece");
+  await setImmediate();
+  assert.equal(hungUp, 1);
+  assert.equal(store.getState().startRequested, false); // the phone is still closing the first call
+  assert.deepEqual(shown(), ["helper", false, true], "shows as connecting, not as no call");
+  shell.emit("callState", { state: "ended" });
+  await moved;
+  const s = store.getState();
+  assert.deepEqual([s.startRequested, s.requestedBot, s.callThread], [true, "helper", "private-1"]);
+  assert.deepEqual(s.resume, { seconds: 42, muted: true, paused: false });
+  assert.equal(phoneMicOn({ platform: "android" }), false);
+  assert.equal(loadRoutePref(), "earpiece");
+  s.setControls(controls({ inCall: false })); // the new call's engine mounts
+  assert.deepEqual(shown(), ["helper", false, true]);
+  // It couldn't start: no call is shown, and the next one starts afresh.
+  s.clearStartRequest();
+  assert.equal(shown(), null);
+  assert.equal(store.getState().resume, null);
+
+  // The private conversation ends while the call is moving: it isn't called again.
+  start();
+  const dropped = moveToPhoneCall("speaker");
+  assert.equal(endCallInThread("private-1"), true);
+  shell.emit("callState", { state: "ended" });
+  await dropped;
+  assert.deepEqual([store.getState().startRequested, shown()], [false, null]);
 });
 
 test("the saved route choice", () => {

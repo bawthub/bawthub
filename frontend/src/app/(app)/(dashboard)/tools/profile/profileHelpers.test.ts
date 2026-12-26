@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
-import { groupUserAttributes, profileSubjectKey, runAttributeDelete, shouldHydrateDrafts } from "./profileHelpers";
+import { groupUserAttributes, runAttributeDelete } from "./profileHelpers";
 
 test("user attributes put shared first and preserve sorted rows and IDs within each owner", () => {
   const rows = ["a", null, "b", "a"].map((owner_bot_id, id) => ({ owner_bot_id, id, key: "theme" }));
@@ -16,14 +16,6 @@ test("filtered results omit empty sections and never classify an unknown owner a
   assert.deepEqual(groupUserAttributes([], []), []);
   const rows = [{ owner_bot_id: "missing" }];
   assert.deepEqual(groupUserAttributes(rows, []), [{ key: "bot:missing", label: "Only missing", rows }]);
-});
-
-test("background refresh of the same subject keeps unsaved draft edits", () => {
-  const key = profileSubjectKey("bot", "caid");
-  assert.equal(shouldHydrateDrafts(key, key), false);
-  assert.equal(shouldHydrateDrafts(null, key), true);
-  assert.equal(shouldHydrateDrafts(profileSubjectKey("bot", "al"), key), true);
-  assert.equal(shouldHydrateDrafts(key, key, true), true);
 });
 
 test("failed attribute delete surfaces an error instead of rejecting", async () => {

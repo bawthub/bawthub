@@ -13,7 +13,6 @@ from typing import Any
 import httpx
 import pytest
 
-from bawthub import connections as conn_mod
 from bawthub.connections import (
     CACHE_TTL_SEC,
     RETRY_INTERVAL_SEC,
@@ -141,8 +140,8 @@ def test_results_are_cached_for_the_ttl():
 
 def test_404_is_none_and_cached():
     client, route = client_for(lambda _u: respond(404, {"detail": "not_configured"}))
-    assert client.get("integration/home-assistant") is None
-    assert client.get("integration/home-assistant") is None
+    assert client.get("integration/azure-speech") is None
+    assert client.get("integration/azure-speech") is None
     assert len(route.calls) == 1
 
 
@@ -226,7 +225,7 @@ def test_no_token_is_not_configured_without_a_request(caplog: pytest.LogCaptureF
     client, route = client_for(connected(), token=lambda: None)
     with caplog.at_level(logging.WARNING):
         assert client.get("provider/xai") is None
-        assert client.get("integration/unraid") is None
+        assert client.get("integration/azure-speech") is None
     assert route.calls == []
     assert sum("no service token" in r.getMessage() for r in caplog.records) == 1
 
@@ -413,31 +412,3 @@ def test_azure_credentials_repr_hides_the_key():
     from bawthub.tts.azure_provider import AzureCredentials
 
     assert SECRET not in repr(AzureCredentials(key=SECRET, region="r", endpoint=None))
-
-
-def test_ha_weather_uses_connection_and_fails_closed(monkeypatch: pytest.MonkeyPatch):
-    import bawthub.main_websocket as mw
-
-    monkeypatch.setenv("HOME_ASSISTANT_URL", "http://env-ha")
-    monkeypatch.setenv("HOME_ASSISTANT_TOKEN", "env-token")
-
-    monkeypatch.setattr(
-        conn_mod,
-        "connections",
-        _fixed(
-            Connection(
-                meta={"url": "http://ha.example"}, secret={"token": "conn-token"}
-            )
-        ),
-    )
-    assert mw.ha_credentials() == ("http://ha.example", "conn-token")
-
-    monkeypatch.setattr(
-        conn_mod,
-        "connections",
-        _fixed(ConnectionUnavailable("integration/home-assistant", "not_connected")),
-    )
-    assert mw.get_ha_weather() == {"error": "Home Assistant connection is unavailable"}
-
-    monkeypatch.setattr(conn_mod, "connections", _fixed(None))
-    assert mw.ha_credentials() == ("http://env-ha", "env-token")

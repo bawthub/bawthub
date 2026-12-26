@@ -1,3 +1,4 @@
+import { formatApiError, requestJson } from "@/lib/apiClient";
 import { useQuery } from "@tanstack/react-query";
 import { parseNavigationFavoriteTargets } from "./favorites";
 import { DEFAULT_NAVIGATION_PAYLOAD } from "./home";
@@ -69,12 +70,9 @@ export async function saveNavigationShortcuts(
 export async function fetchNavigationRevisions(
   menuKey: NavigationMenuKey,
 ): Promise<NavigationRevision[]> {
-  const response = await fetch(
-    `/api/preferences/navigation/revisions?menuKey=${encodeURIComponent(menuKey)}`,
-    { cache: "no-store" },
+  const payload = await requestJson<{ revisions?: NavigationRevision[] }>(
+    `/api/preferences/navigation/revisions?menuKey=${encodeURIComponent(menuKey)}`, undefined, "Revision history failed",
   );
-  const payload = await readPayload<{ revisions?: NavigationRevision[]; error?: string }>(response);
-  if (!response.ok) throw new Error(payload.error || `Revision history failed (${response.status})`);
   return payload.revisions ?? [];
 }
 
@@ -109,7 +107,7 @@ async function navigationMutation(method: "PUT" | "POST", url: string, body: unk
   }>(response);
   if (!response.ok) {
     const error = new Error(
-      payload.details?.join(" · ") || payload.error || `Navigation update failed (${response.status})`,
+      payload.details?.join(" · ") || formatApiError(payload, response.status, "Navigation update failed"),
     ) as NavigationSaveError;
     error.status = response.status;
     error.details = payload.details;

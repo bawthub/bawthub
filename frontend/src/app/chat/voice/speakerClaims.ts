@@ -9,7 +9,7 @@
  *   {type:"active", ago_ms}    the user's latest input on this page
  */
 
-import { DESKTOP_AVATAR } from "../../avatar/desktopMode";
+import { DESKTOP_AVATAR } from "@/lib/desktopMode";
 import { noteBotMessaged } from "../../callWindows/botInUse";
 
 type Frame = Record<string, unknown>;

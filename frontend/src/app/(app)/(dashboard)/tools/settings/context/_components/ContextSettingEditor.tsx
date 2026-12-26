@@ -1,5 +1,6 @@
 "use client";
 
+import { Switch } from "@/lib/ui/Switch";
 import { useRef, useState } from "react";
 import { acceptedNumber, type ContextKeyMeta } from "../_lib/contextModel";
 
@@ -11,20 +12,9 @@ const INLINE = "h-7 rounded-none border-b border-dashed border-cyan-300/45 px-0.
   + "enabled:group-hover/number:border-solid enabled:group-hover/number:border-cyan-300 enabled:group-hover/number:bg-cyan-400/5 enabled:group-hover/number:text-white "
   + "focus:border-b-2 focus:border-solid focus:border-cyan-300 focus:bg-cyan-400/5 focus:text-white";
 
-/** The app's settings switch, with its state in words beside it. */
-export function SettingSwitch({ label, on, disabled = false, onChange, title }: {
-  label: string; on: boolean; disabled?: boolean; onChange: (on: boolean) => unknown; title?: string;
-}) {
-  return (
-    <button type="button" role="switch" aria-label={label} aria-checked={on} disabled={disabled} title={title}
-      onClick={() => onChange(!on)}
-      className={`ml-auto flex min-h-11 items-center gap-2.5 rounded-lg pl-2.5 pr-0.5 text-caption text-white/70 transition hover:text-white ${FOCUS}`}>
-      <span>{on ? "On" : "Off"}</span>
-      <span aria-hidden className={`flex h-[22px] w-[38px] items-center rounded-full p-[3px] transition-colors ${on ? "bg-cyan-600" : "bg-slate-500"}`}>
-        <span className={`h-4 w-4 rounded-full bg-white transition-transform ${on ? "translate-x-4" : ""}`} />
-      </span>
-    </button>
-  );
+/** The app's settings switch, with its state in words beside it. `bare` leaves the word to a row that already says it. */
+export function SettingSwitch({ bare = false, ...props }: { label: string; on: boolean; disabled?: boolean; onChange: (on: boolean) => unknown; title?: string; bare?: boolean }) {
+  return <Switch {...props} words={!bare} className="ml-auto min-h-11 pl-2.5 pr-0.5 text-white/70 hover:text-white" />;
 }
 
 /** Edits one setting in place; numbers save on Enter or blur and Escape restores. Fills its container. */
@@ -72,7 +62,8 @@ export default function ContextSettingEditor({
     // incoming update which arrived during editing.
     setSnapshot(incoming);
     setDraft(incoming);
-    if (cancelled.current || disabled || !draft.trim() || draft === incoming) return;
+    // `snapshot` is what editing began from: an untouched draft never overwrites a newer value.
+    if (cancelled.current || disabled || !draft.trim() || draft === snapshot || draft === incoming) return;
     if (isNumber) {
       const next = acceptedNumber(meta, Number(draft));
       if (next === null || (value !== null && value !== undefined && next === Number(value))) return;

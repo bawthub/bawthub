@@ -18,6 +18,11 @@ export function providerLabel(provider: string): string {
   return "Grok";
 }
 
+/** What deleting does: a picture made in chat only leaves Studio. */
+export function deleteLabel(gen: Pick<MediaGeneration, "made_in_chat">): string {
+  return gen.made_in_chat ? "Remove from Studio" : "Delete";
+}
+
 interface Props {
   gen: MediaGeneration;
   fallbackDuration: number;
@@ -49,8 +54,9 @@ export default function GenerationCard(p: Props) {
   const isDone = gen.status === "completed" && gen.outputs.length > 0;
 
   return (
-    <div className="group relative flex w-full break-inside-avoid flex-col overflow-hidden rounded-2xl border border-white/12 bg-white/[0.03] shadow-[0_18px_44px_-32px_rgba(14,116,144,0.7)] transition hover:border-white/30">
-      <div className="relative w-full overflow-hidden bg-black/50" style={{ aspectRatio: mediaAspect(gen) }}>
+    <div className="group relative flex w-full flex-col overflow-hidden rounded-2xl border border-white/12 bg-white/[0.03] shadow-[0_18px_44px_-32px_rgba(14,116,144,0.7)] transition hover:border-white/30">
+      {/* The minimum height keeps the labels whole on a very flat picture. */}
+      <div className="relative min-h-16 w-full overflow-hidden bg-black/50" style={{ aspectRatio: mediaAspect(gen) }}>
         {isDone ? (
           <button type="button" onClick={p.onOpen} title={gen.prompt}
             aria-label={`Open ${isVideo ? "video" : "image"}: ${gen.prompt}`}
@@ -94,13 +100,13 @@ export default function GenerationCard(p: Props) {
       </div>
       <div className="flex min-h-11 items-center justify-end px-0.5">
         {p.confirmingDelete ? (
-          <div className="flex shrink-0 items-center">
+          <div className="flex min-w-0 items-center">
             <button type="button" onClick={p.onConfirmDelete}
-              className="min-h-11 rounded-full px-2 text-caption font-medium text-red-300 hover:text-red-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-300/70">
-              Delete
+              className="min-h-11 min-w-0 rounded-full px-2 text-caption leading-tight font-medium text-red-300 hover:text-red-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-300/70">
+              {deleteLabel(gen)}
             </button>
             <button type="button" onClick={p.onCancelDelete}
-              className="min-h-11 rounded-full px-2 text-caption text-white/55 hover:text-white/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300/70">
+              className="min-h-11 shrink-0 rounded-full px-2 text-caption text-white/55 hover:text-white/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300/70">
               Cancel
             </button>
           </div>
@@ -120,7 +126,7 @@ export default function GenerationCard(p: Props) {
               </button>
             )}
             <button type="button" onClick={p.onAskDelete} className={`${ICON_BUTTON} hover:bg-red-500/30`}
-              title="Delete" aria-label="Delete generation">
+              title={deleteLabel(gen)} aria-label={deleteLabel(gen)}>
               <Trash2 className="h-4 w-4" />
             </button>
           </div>

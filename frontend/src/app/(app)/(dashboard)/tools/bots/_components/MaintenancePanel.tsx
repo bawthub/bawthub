@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Search, Trash2 } from "lucide-react";
 import OrphanManifestSummary from "../../_components/OrphanManifestSummary";
 import type { OrphanCleanup } from "../_lib/useOrphanCleanup";
-import ConfirmDialog from "../../settings/_components/ConfirmDialog";
+import ConfirmDialog from "@/lib/ui/ConfirmDialog";
 
 export function MaintenancePanel({ cleanup }: { cleanup: OrphanCleanup }) {
   const { preview, previewing, cleaning, scan, clean } = cleanup;

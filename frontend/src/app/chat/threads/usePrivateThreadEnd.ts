@@ -15,7 +15,7 @@
  * and ends with it.
  */
 import { useEffect } from "react";
-import { notify } from "../../notifications";
+import { notify } from "@/lib/notifications/notify";
 import { endCallInThread, showPrivateThread, useVoiceCallControls } from "../../voiceCallControls";
 import { endUnlessOpen, leavePrivateThread, lockPrivateThread, tabIsInPrivateThread } from "./privateTab";
 import { threadScopeKey, useThreadStore } from "./useThreadStore";

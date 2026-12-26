@@ -1,7 +1,7 @@
 /** A board row in the shape the workspace's file rail and its actions already use (TASK-3722). */
 import type { WorkRow } from "@/lib/repoWork";
 import { provenBotIds } from "../workspace/botOwnership";
-import type { WorkspaceFileAttribution, WorkspaceGroup } from "../workspace/types";
+import type { WorkspaceFileAttribution, WorkspaceGroup } from "@/lib/repoWorkspace";
 
 /**
  * The row's own edits as one group. Its kind decides which action it offers,

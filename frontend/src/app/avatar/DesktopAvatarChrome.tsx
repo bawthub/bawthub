@@ -2,11 +2,11 @@
 
 import { ChevronDown } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { BotSelect } from "@/app/chat/BotSelect";
+import { BotSelect } from "@/lib/bots/BotSelect";
 import { Select, type SelectOption } from "@/lib/ui/Select";
 import type { BotRecord } from "@/lib/useBots";
 import { ClipFeedbackHistory } from "../AvatarToolbar";
-import { desktopChooseBot, desktopCommand, desktopOpenChat, desktopServers, desktopSetServer } from "./desktopMode";
+import { desktopChooseBot, desktopCommand, desktopOpenChat, desktopServers, desktopSetServer } from "@/lib/desktopMode";
 import { computerReady, openComputerSwitch, type ComputerReady } from "./computerUse";
 import { saveMotionRecordingFromUi, SAVE_MOTION_HOTKEY } from "./useMotionRecorder";
 
@@ -21,6 +21,7 @@ const TIGHT_BELOW = 600;
 const PICKER_MIN = 46;
 const DRAG_SPACE = 60;
 const DRAG_MIN = 36;
+export const DESKTOP_BAR_HEIGHT = 32;
 
 /** One of the bar's Avatar / Preset dropdowns: what it is, then the current choice. */
 function BarPicker({ label, value, options, onChange }: {
@@ -198,7 +199,7 @@ export default function DesktopAvatarChrome<P extends { id: string; name: string
         ref={barRef}
         className="text-caption"
         style={{
-          ...fade, position: "fixed", top: 0, left: 0, right: 0, height: 32, zIndex: 51,
+          ...fade, position: "fixed", top: 0, left: 0, right: 0, height: DESKTOP_BAR_HEIGHT, zIndex: 51,
           display: "flex", alignItems: "center", gap: tight ? 1 : 4, padding: "0 4px",
           background: "rgba(16,20,48,.92)", borderRadius: "10px 10px 0 0",
           color: "#dfe3ff", userSelect: "none",

@@ -14,6 +14,8 @@ Times are seconds on the handler's input-audio clock.
 from __future__ import annotations
 
 import asyncio
+import bisect
+import itertools
 import logging
 import os
 import threading
@@ -22,6 +24,8 @@ from dataclasses import dataclass
 from typing import Protocol
 
 import numpy as np
+
+from bawthub.speaker_level_gate import SILENCE_DB, frame_level_db
 
 logger = logging.getLogger(__name__)
 
@@ -55,10 +59,17 @@ WORD_AFTER_SEC = 1.0
 # silence starts. Half a window of silence cost 1.3% of last words (26 speakers
 # reading, live recognizer); this kept them all and let no more strangers in.
 LAST_WORD_SOUND_SEC = 1.5
+# TASK-4115: an ending the live recognizer missed is added only when every
+# stretch this long sounds like the caller. Cutting 296 sentences short (26
+# speakers) this brought back 89% of the endings, and none of 148 strangers who
+# talked on right after the caller got in; 1.5 s let 3 in.
+ENDING_WINDOW_SEC = 1.0
+MIN_ENDING_SEC = 0.2
 MIN_TURN_SEC = 2.0
 TURN_MAX_SEC = 20.0
 CHUNK_SEC = 3.0
-BUFFER_SEC = 30.0
+# TASK-4151: long enough to check the caller's voice anywhere in a long turn.
+BUFFER_SEC = 180.0
 # TASK-3782: while the bot's reply leaks into the mic, a short word from the
 # caller scores like the echo around it (0.05-0.25). Scoring only the loudest
 # part brings many back; echo alone stayed under 0.27 that way, median 0.05.
@@ -300,14 +311,25 @@ class VoiceFilter:
 
     def audio_between(self, start_sec: float, end_sec: float) -> np.ndarray:
         parts: list[np.ndarray] = []
-        for chunk_end, samples in self._chunks:
+        first = bisect.bisect_right(self._chunks, start_sec, key=lambda c: c[0])
+        for chunk_end, samples in itertools.islice(self._chunks, first, None):
             chunk_start = chunk_end - samples.size / SAMPLE_RATE
-            if chunk_end <= start_sec or chunk_start >= end_sec:
-                continue
+            if chunk_start >= end_sec:
+                break
             lo = max(0, int(round((start_sec - chunk_start) * SAMPLE_RATE)))
             hi = min(samples.size, int(round((end_sec - chunk_start) * SAMPLE_RATE)))
             parts.append(samples[lo:hi])
         return np.concatenate(parts) if parts else np.zeros(0, np.float32)
+
+    def peak_db(self, start_sec: float, end_sec: float) -> float:
+        """The loudest frame, measured as the level gate does but further back."""
+        first = bisect.bisect_left(self._chunks, start_sec, key=lambda c: c[0])
+        peak = SILENCE_DB
+        for chunk_end, samples in itertools.islice(self._chunks, first, None):
+            if chunk_end > end_sec:
+                break
+            peak = max(peak, frame_level_db(samples))
+        return peak
 
     async def _embed(self, samples: np.ndarray) -> np.ndarray:
         assert self._embedder is not None
@@ -499,6 +521,37 @@ class VoiceFilter:
             return False
         logger.debug("Voice filter: word accepted (score %.2f)", score)
         return True
+
+    async def caller_throughout(self, start_sec: float, end_sec: float) -> bool:
+        """TASK-4115: whether only the caller speaks in this stretch.
+
+        For adding words, so unlike ``accept_word`` it fails closed: no
+        profile, too little sound or an error is a no.
+        """
+        profile = self.profile
+        if not self.active or profile is None or end_sec - start_sec < MIN_ENDING_SEC:
+            return False
+        last = max(start_sec, end_sec - ENDING_WINDOW_SEC)
+        starts = [*np.arange(start_sec, last, ENDING_WINDOW_SEC / 2).tolist(), last]
+        call, bot = self.call_print, self.bot_print
+        for at in starts:
+            audio = self.audio_between(at, min(at + ENDING_WINDOW_SEC, end_sec))
+            if audio.size < MIN_ENDING_SEC * SAMPLE_RATE:
+                return False
+            try:
+                vec = await self._embed(audio)
+            except Exception as exc:
+                logger.warning("Voice filter scoring failed: %s", exc)
+                return False
+            score = float(vec @ profile.embedding)
+            if call is not None:
+                score = max(score, float(vec @ call))
+            if score < self.threshold or (
+                bot is not None and float(vec @ bot) - score >= BOT_VOICE_MARGIN
+            ):
+                return False
+        # Reset or switched off meanwhile.
+        return self.profile is profile and self.active
 
     async def learn_turn(self, start_sec: float, end_sec: float) -> None:
         """Learn from a submitted turn (the caller's own words)."""

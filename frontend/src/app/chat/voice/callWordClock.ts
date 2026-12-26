@@ -4,8 +4,6 @@
  *  waits in the player, so jitter, re-buffering after a gap and a slow
  *  headset all move the word with the voice. */
 
-/** Avatar playback gives no progress events; how often to look again. */
-const AVATAR_CHECK_MS = 40;
 const MAX_OUTPUT_LATENCY_S = 1;
 /** Slack for summed frame lengths. */
 const SLACK_S = 5e-4;
@@ -19,39 +17,42 @@ interface Host {
   onSpeaking?: (speaking: boolean) => void;
   /** Seconds from the audio graph to the ear (Bluetooth adds most of it). */
   outputLatency?: () => number;
-  /** Seconds of speech sent to a live avatar that it has yet to play. */
-  avatarPending?: () => number;
 }
 
 export class CallWordClock {
   private words: { text: string; at: number }[] = [];
   private decoded = 0;
+  /** Seconds decoded before the current connection's audio. */
+  private streamStart = 0;
   private sentToPlayer = 0;
   private playedByPlayer = 0;
   private ended = false;
   private hearing = false;
   private speaking = false;
-  private speakingTimer: ReturnType<typeof setTimeout> | null = null;
   /** Words were released whose reply has not been seen to play out. */
   private unfinished = false;
   private lastDue = 0;
   /** Waiting for the speaker's delay, oldest first. */
   private onOutput: { then: () => void; timer: ReturnType<typeof setTimeout> }[] = [];
-  private avatarTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(private readonly host: Host) {}
 
   /** A word of the reply. Without a place in the audio it shows at once. */
   add(text: string, at?: unknown): void {
     this.ended = false;
-    this.words.push({ text, at: typeof at === "number" && Number.isFinite(at) ? at : 0 });
+    this.words.push({ text, at: typeof at === "number" && Number.isFinite(at) ? this.streamStart + at : 0 });
     this.release();
   }
 
-  /** A decoded frame went to the player, or to the live avatar. */
-  frame(seconds: number, toAvatar: boolean): void {
+  /** TASK-4199: a new connection's audio follows on; the server counts it from zero. */
+  newStream(): void {
+    this.streamStart = this.decoded;
+  }
+
+  /** A decoded frame went to the player, or was `dropped` unplayed after a cut. */
+  frame(seconds: number, dropped: boolean): void {
     this.decoded += seconds;
-    if (!toAvatar) this.sentToPlayer += seconds;
+    if (!dropped) this.sentToPlayer += seconds;
     this.release();
     this.checkSpeaking();
   }
@@ -76,8 +77,6 @@ export class CallWordClock {
     this.lastDue = 0;
     for (const o of this.onOutput) clearTimeout(o.timer);
     this.onOutput = [];
-    if (this.avatarTimer) clearTimeout(this.avatarTimer);
-    this.avatarTimer = null;
     this.unfinished = false;
     this.setHearing(false);
   }
@@ -88,35 +87,27 @@ export class CallWordClock {
     this.host.onHeard?.(hearing);
   }
 
-  /** Seconds of audio decoded and not yet played, and the avatar's part of it. */
-  private waiting(): { waiting: number; avatar: number } {
-    const avatar = this.host.avatarPending?.() ?? 0;
-    return { waiting: Math.max(this.sentToPlayer - this.playedByPlayer, avatar, 0), avatar };
+  /** Seconds of audio sent to the player and not yet played. */
+  private waiting(): number {
+    return Math.max(this.sentToPlayer - this.playedByPlayer, 0);
   }
 
   private checkSpeaking(): void {
-    const { waiting, avatar } = this.waiting();
-    const speaking = waiting >= SLACK_S;
-    if (speaking !== this.speaking) {
-      this.speaking = speaking;
-      this.host.onSpeaking?.(speaking);
-    }
-    if (avatar > 0 && !this.speakingTimer) {
-      this.speakingTimer = setTimeout(() => { this.speakingTimer = null; this.checkSpeaking(); }, AVATAR_CHECK_MS);
-    }
+    const speaking = this.waiting() >= SLACK_S;
+    if (speaking === this.speaking) return;
+    this.speaking = speaking;
+    this.host.onSpeaking?.(speaking);
   }
 
   private release(): void {
     if (!this.words.length && !(this.ended && this.unfinished)) return;
-    const { waiting, avatar } = this.waiting();
+    const waiting = this.waiting();
     const playedOut = this.ended && waiting < SLACK_S;
     const heard = playedOut ? Infinity : this.decoded - waiting + SLACK_S;
     while (this.words.length && this.words[0]!.at <= heard) this.show(this.words.shift()!.text);
     if (playedOut) {
       this.unfinished = false;
       this.afterOutput(() => { if (this.ended) this.setHearing(false); });
-    } else if (avatar > 0 && !this.avatarTimer) {
-      this.avatarTimer = setTimeout(() => { this.avatarTimer = null; this.release(); }, AVATAR_CHECK_MS);
     }
   }
 

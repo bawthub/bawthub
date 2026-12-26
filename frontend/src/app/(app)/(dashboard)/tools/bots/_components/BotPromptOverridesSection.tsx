@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { toolsApi, type PromptSummary } from "@/app/tools/api";
-import { formatShortTimestamp } from "../../_lib/dates";
+import { formatShortTimestamp } from "@/lib/dates";
 import ScopedPromptEditor from "../../prompts/_components/ScopedPromptEditor";
 import { getErrorMessage } from "../../prompts/_lib/promptEditor";
 

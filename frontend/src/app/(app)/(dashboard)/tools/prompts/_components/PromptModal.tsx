@@ -24,7 +24,6 @@ export default function PromptModal({
     <PopupShell
       onClose={onClose}
       labelledBy="prompt-modal-title"
-      zClassName="z-[1200]"
       overlayClassName="bg-slate-950/80 backdrop-blur-sm"
       dataAttribute="prompt-editor"
     >

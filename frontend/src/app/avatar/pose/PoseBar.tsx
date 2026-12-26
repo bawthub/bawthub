@@ -5,6 +5,7 @@
  * the selected joint, the keyframe track, playback and saving. The pose
  * itself lives on the model (PoseDriver); this keeps the keyframes.
  */
+import { confirmAction } from "@/lib/ui/confirmAction";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Diamond, Pause, Play, Plus, Repeat, RotateCcw, Save, Trash2, Waypoints, X } from "lucide-react";
 import {
@@ -231,13 +232,17 @@ export default function PoseBar({ driver, selected, view, onView, showJoints, on
   };
 
   const revert = async () => {
-    if (!source || !window.confirm(`Revert ${source.label} to the original clip?`)) return;
+    if (!source || !(await confirmAction({
+      title: `Revert ${source.label} to the original clip?`,
+      confirmLabel: "Revert clip",
+      tone: "warn",
+    }))) return;
     if (await revertClipOverride(source.modelPath, source.clipId, source.label)) { setDraft({ ...NEW_DRAFT }); onExit(); }
   };
 
   const remove = async () => {
     if (!draft.openId) return;
-    if (!window.confirm(`Delete the animation “${draft.name}”?`)) return;
+    if (!(await confirmAction({ title: `Delete the animation “${draft.name}”?`, confirmLabel: "Delete animation" }))) return;
     if (await deletePoseAnimation(draft.openId)) setDraft({ ...NEW_DRAFT });
   };
 

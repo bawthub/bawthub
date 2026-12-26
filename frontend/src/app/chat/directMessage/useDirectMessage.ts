@@ -14,7 +14,7 @@ import { useCallback, useId, useMemo, useState, type KeyboardEvent, type RefObje
 import { useBots, isAgentBot, type BotRecord } from "@/lib/useBots";
 import { usePreference } from "@/lib/preferences";
 import { asBotSlug } from "@/lib/botSlug";
-import { notify } from "@/app/notifications";
+import { notify } from "@/lib/notifications/notify";
 import { useNavigateToBot } from "../../useNavigateToBot";
 import { useChatStreamActions } from "../stream/chatStreamActions";
 import { useViewerAuthor } from "../useViewerAuthor";

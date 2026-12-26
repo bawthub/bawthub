@@ -3,7 +3,7 @@
 // flight. The timeline overlays these on its REST snapshot at render time, so
 // a stale snapshot can never erase a newer streamed row.
 
-import { onAppResync } from "@/app/chat/stream/appResync";
+import { onAppResync } from "@/lib/appResync";
 import { useChatStore } from "@/app/chat/useChatStore";
 import { mergeTurnRow, turnRowFromEvent, type BotTurnRow } from "./timelineTurnRows";
 

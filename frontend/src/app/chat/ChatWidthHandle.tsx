@@ -35,7 +35,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { readDevicePreference, writeDevicePreference } from "@/app/devicePreference";
+import { readDevicePreference, writeDevicePreference } from "@/lib/devicePreference";
 import { DEVICE_PREF_KEYS } from "@/lib/prefKeys";
 
 const DEFAULT_PX = 1152; // 72rem = max-w-6xl

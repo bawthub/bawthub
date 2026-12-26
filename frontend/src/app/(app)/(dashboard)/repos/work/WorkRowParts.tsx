@@ -1,8 +1,8 @@
 "use client";
 
 import { AlertTriangle, CircleHelp, Clock3, GitMerge, Pencil, Tag, Users } from "lucide-react";
-import { BotChip } from "@/app/chat/BotChip";
-import { useBotColors } from "@/app/chat/useBotColors";
+import { BotChip } from "@/lib/bots/BotChip";
+import { useBotColors } from "@/lib/bots/useBotColors";
 import { getPalette } from "@/lib/botColorUtils";
 import type { WorkRow } from "@/lib/repoWork";
 import { useBots } from "@/lib/useBots";

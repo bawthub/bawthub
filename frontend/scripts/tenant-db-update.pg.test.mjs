@@ -33,8 +33,8 @@ const createdTables = (name) => [...readFileSync(join(FRONTEND_DIR, "prisma/migr
 /** A release's files: this tree with only `migrations`, plus an optional future one. */
 function release(label, migrations, futureSql) {
   const dir = join(root, label);
-  mkdirSync(join(dir, "src/lib"), { recursive: true });
-  for (const path of ["prisma", "scripts", "prisma.config.ts", "package.json", "src/lib/nodePgUrl.mjs"]) {
+  mkdirSync(join(dir, "server/lib"), { recursive: true });
+  for (const path of ["prisma", "scripts", "prisma.config.ts", "package.json", "server/lib/nodePgUrl.mjs"]) {
     cpSync(join(FRONTEND_DIR, path), join(dir, path), { recursive: true });
   }
   symlinkSync(join(FRONTEND_DIR, "node_modules"), join(dir, "node_modules"));

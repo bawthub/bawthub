@@ -23,9 +23,9 @@ def test_rate_attr_is_relative_percent() -> None:
 
 
 def test_session_bounds_speech_rate() -> None:
-    assert ora.SessionConfig(allow_recording=False, speech_rate=1.3).speech_rate == 1.3
+    assert ora.SessionConfig(speech_rate=1.3).speech_rate == 1.3
     with pytest.raises(pydantic.ValidationError):
-        ora.SessionConfig(allow_recording=False, speech_rate=5)
+        ora.SessionConfig(speech_rate=5)
 
 
 def test_azure_session_carries_the_rate() -> None:
@@ -79,9 +79,7 @@ async def _kwargs_for(
     monkeypatch.setattr(handler_mod, "get_registry", lambda: _Registry(template))
     handler = BawtHubHandler()
     handler.tts_voice = "sample-voice"
-    await handler.update_session(
-        ora.SessionConfig(allow_recording=False, speech_rate=1.3)
-    )
+    await handler.update_session(ora.SessionConfig(speech_rate=1.3))
     assert handler.speech_rate == 1.3
 
     async def idle_loop(*_: Any) -> None:

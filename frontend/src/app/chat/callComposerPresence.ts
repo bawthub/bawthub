@@ -37,11 +37,6 @@ export function composerOnScreen(visible: HTMLElement[], bot: string | null | un
   return !!bot && !covered && visible.some((el) => composers.get(el) === bot);
 }
 
-/** Composer elements on screen, for the card's clearance above them. */
-export function visibleComposerElements(): HTMLElement[] {
-  return useComposerPresence.getState().visible;
-}
-
 /** Registers `ref`'s element as `bot`'s composer while mounted. */
 export function useComposerPresenceReport(bot: string | null | undefined, ref: RefObject<HTMLElement | null>): void {
   useEffect(() => {

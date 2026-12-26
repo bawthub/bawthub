@@ -11,25 +11,11 @@ import { useEffect, useId, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, Loader2, LockKeyhole } from "lucide-react";
 import { Link } from "react-router-dom";
-import { useAppStore } from "@/app/useAppStore";
-import { useLiveRefresh } from "@/app/notifications/liveRefresh";
-import { isAgentBot, useBots } from "@/lib/useBots";
-import {
-  BOT_SECRETS_CHANGED,
-  BOT_SECRETS_QUERY_KEY,
-  EXPIRY_CHOICES,
-  describeExpiry,
-  listBotSecrets,
-  saveBotSecret,
-  type ExpiryChoice,
-} from "@/lib/botSecrets";
+import { useLiveRefresh } from "@/lib/notifications/liveRefresh";
+import { BOT_SECRETS_QUERY_KEY, EXPIRY_CHOICES, describeExpiry, listBotSecrets, saveBotSecret, type ExpiryChoice } from "@/lib/botSecrets";
 import type { ToolActivityCall } from "./activity/agentActivity";
-import { useChatPaneBot } from "./chatPaneBot";
-import { makeMessageId } from "./makeMessageId";
-import { resolvedAuthorOr } from "./messageAuthor";
 import { savedSecretMessage, secretRequest, type SecretRequest } from "./secretRequest";
-import { useChatStreamActions } from "./stream/ChatStreamContext";
-import { useViewerAuthor } from "./useViewerAuthor";
+import { useSendFromCard } from "./useSendFromCard";
 
 export default function SecretRequestCard({ call }: { call: ToolActivityCall }) {
   const request = secretRequest(call);
@@ -38,15 +24,11 @@ export default function SecretRequestCard({ call }: { call: ToolActivityCall }) 
 
 function SecretForm({ request }: { request: SecretRequest }) {
   const inputId = useId();
-  const botId = useChatPaneBot() ?? "";
-  const userId = useAppStore((s) => s.selectedUser) || null;
-  const viewerAuthor = useViewerAuthor(userId);
-  const { bots } = useBots();
-  const chatStream = useChatStreamActions();
+  const send = useSendFromCard();
   const queryClient = useQueryClient();
   const stored = useQuery({ queryKey: BOT_SECRETS_QUERY_KEY, queryFn: listBotSecrets, staleTime: 10_000 });
   useLiveRefresh(() => { void queryClient.invalidateQueries({ queryKey: BOT_SECRETS_QUERY_KEY }); }, {
-    windowEvents: [BOT_SECRETS_CHANGED],
+    windowEvents: ["bot-secrets:changed"],
   });
   const current = stored.data?.find((s) => s.name === request.name) ?? null;
 
@@ -73,21 +55,7 @@ function SecretForm({ request }: { request: SecretRequest }) {
         setValue("");
         setEditing(false);
       }
-      if (botId && userId) {
-        void chatStream.startStream({
-          botId,
-          userId,
-          userMessage: {
-            id: makeMessageId(),
-            role: "user",
-            content: savedSecretMessage(request.name),
-            author: resolvedAuthorOr("user", userId, viewerAuthor),
-            timestamp: new Date().toISOString(),
-          },
-          assistantAuthor: resolvedAuthorOr("bot", botId, null),
-          isAgentBot: isAgentBot(bots.find((b) => b.slug === botId)),
-        }).catch(() => { /* the shared stream context shows the error */ });
-      }
+      void send?.(savedSecretMessage(request.name)).catch(() => {});
     } catch (err) {
       if (mounted.current) setError(err instanceof Error ? err.message : "Couldn't save it. Try again.");
     } finally {

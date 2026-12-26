@@ -24,13 +24,13 @@ test("stop-playback empties the queue before stopping players, and leaves idle o
 
 test("in a call it stops speech only while the bot is heard", () => {
   let stops = 0;
-  useVoiceCallControls.setState({ controls: { stopTalking: () => { stops += 1; return true; } } as never, botSentence: "" });
+  useVoiceCallControls.setState({ controls: { stopTalking: () => { stops += 1; return true; } } as never, botHeard: false });
   runAppAction("stop-playback");
   assert.equal(stops, 0, "a reply still being written is left alone");
-  useVoiceCallControls.setState({ botSentence: "Hello there." });
+  useVoiceCallControls.setState({ botHeard: true });
   runAppAction("stop-playback");
   assert.equal(stops, 1);
-  useVoiceCallControls.setState({ controls: null, botSentence: "" });
+  useVoiceCallControls.setState({ controls: null, botHeard: false });
 });
 
 test("the default key is free, reads as a period and can be typed back in settings", () => {

@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useContext } from "react";
-import DiffView from "@/lib/DiffView";
+import DiffView from "@/app/diffs/DiffView";
 import { ToolResultWrapContext } from "./toolResultWrapContext";
 
 /**
@@ -16,7 +16,6 @@ function ToolDiffViewerImpl({
 }: {
   oldValue: string;
   newValue: string;
-  splitView?: boolean;
   fullscreen?: boolean;
 }) {
   const lineWrap = useContext(ToolResultWrapContext);

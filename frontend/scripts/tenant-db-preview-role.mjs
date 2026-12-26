@@ -9,7 +9,7 @@ import { createHash, createHmac, pbkdf2Sync, randomBytes } from "node:crypto";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import pg from "pg";
-import { nodePgConnectionString } from "../src/lib/nodePgUrl.mjs";
+import { nodePgConnectionString } from "../server/lib/nodePgUrl.mjs";
 import { publicTables, qualifiedName, quoteIdentifier } from "./tenant-db-catalog.mjs";
 
 /** bootstrap.sh prints how to create the login by hand on this exit code. */
@@ -34,6 +34,7 @@ export const PREVIEW_TABLES = {
   // the main server or llm-bawt writes. AuthSettings holds which ways of
   // signing in are on; their secrets are kept elsewhere.
   read: [
+    "DataChange",
     "AuthSettings",
     "NavigationAdmin", "SlashCommand", "AgentConversationIdentity", "AgentTaskSession", "AgentTaskTurn", "Upload",
     "AgentTaskReview", "AgentTaskReviewFinding", "Release", "ReleaseComponent", "TaskRelease", "TrackedRepo",

@@ -21,7 +21,7 @@
 
 import { create } from "zustand";
 import { notifyTimelineWrite } from "../timeline/timelineEvents";
-import { onAppResync } from "../stream/appResync";
+import { onAppResync } from "@/lib/appResync";
 import { enterPrivateThread } from "./privateTab";
 import { parseInitiator, sessionLabel, type SessionInitiator } from "./sessionLabel";
 

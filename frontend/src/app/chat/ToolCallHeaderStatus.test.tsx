@@ -91,14 +91,15 @@ for (const generic of [false, true]) {
 test("narrow cards show a completed call's result tokens in duration's slot (TASK-2004)", () => {
   const card = (c: ToolActivityCall) =>
     renderToStaticMarkup(<ClaudeToolCallCard call={c} defaultExpanded={false} groupViewLevel="minimal" />);
-  // Completed with a size: duration only from 32rem up; tokens always visible.
+  // Completed with a size: duration only from 32rem up; tokens down to 19rem,
+  // where a phone's card beside the bot rail keeps the room for its summary.
   const sized = card({ ...call, resultMeta: { totalTokens: 1234 } } as ToolActivityCall);
   assert.match(sized, /<span class="hidden @\[32rem\]\/tool-card:contents"><span aria-label="Tool duration: 2 s"/);
-  assert.match(sized, /<span class="whitespace-nowrap [^"]*" title="[^"]*">1\.2k <span/);
+  assert.match(sized, /<span class="whitespace-nowrap @max-\[19rem\]\/tool-card:hidden [^"]*" title="[^"]*">1\.2k <span/);
   assert.doesNotMatch(sized, /hidden @\[32rem\]\/tool-card:inline/);
-  // No measurable size: duration stays visible at every width.
+  // No measurable size: duration takes that slot, down to the same width.
   const unsized = card({ ...call, result: "" });
-  assert.match(unsized, /<span class="contents"><span aria-label="Tool duration: 2 s"/);
+  assert.match(unsized, /<span class="contents @max-\[19rem\]\/tool-card:hidden"><span aria-label="Tool duration: 2 s"/);
   // Running: live timer stays, no tokens yet.
   const running = card({ ...call, status: "pending", durationMs: undefined });
   // (the timer mounts client-side; its slot stays visible at every width).

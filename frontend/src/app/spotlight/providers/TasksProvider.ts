@@ -27,7 +27,7 @@
 
 import { ListTodo } from "lucide-react";
 import { agentsApi, type AgentTask } from "@/app/tasks/api";
-import { useTaskModalStore } from "@/app/tasks/useTaskModalStore";
+import { useTaskModalStore } from "@/lib/useTaskModalStore";
 import type {
   SearchOptions,
   SearchProvider,

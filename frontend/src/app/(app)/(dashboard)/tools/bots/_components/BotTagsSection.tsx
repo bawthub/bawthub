@@ -9,6 +9,7 @@ import { useBotTagCatalog } from "@/app/tools/useBotTagCatalog";
 import { ToggleButton } from "./ToggleButton";
 import type { BotEditorForm } from "../_lib/types";
 import { BEHAVIOR_ORDER } from "../_lib/tagChips";
+import { Notice } from "@/lib/ui/Notice";
 
 /**
  * TASK-1329 tag picker (BOT_TAGS.md §9): behaviour tags (system vocabulary,
@@ -88,9 +89,9 @@ export function BotTagsSection({
       </div>
 
       {tags === null && (
-        <p role="status" className="rounded-md border border-amber-300/25 bg-amber-400/10 px-2 py-1.5 text-caption text-amber-100">
+        <Notice tone="warning" size="sm">
           This bot&apos;s tags couldn&apos;t be read. Reload the profile before changing them; saving leaves them untouched.
-        </p>
+        </Notice>
       )}
       {catalog.error && (
         <p role="alert" className="text-caption text-red-300">

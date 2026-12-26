@@ -6,10 +6,10 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { Loader2, Search } from "lucide-react";
 import { useCallback, useMemo, useState } from "react";
-import { Input, Select } from "@/lib/ui";
+import { Input, Select, Notice } from "@/lib/ui";
 import { ViewTabs } from "@/lib/ui/ViewTabs";
 import { useBots } from "@/lib/useBots";
-import { useBotIcon } from "@/app/chat/useBotIcon";
+import { useBotIcon } from "@/lib/bots/useBotIcon";
 import SectionHeader from "../_components/SectionHeader";
 import { CURATED_KEYS } from "../_lib/tuningCuratedKeys";
 import {
@@ -107,9 +107,9 @@ export default function TuningSettingsPage() {
             <Loader2 className="h-4 w-4 animate-spin" /> Loading settings…
           </div>
         ) : error ? (
-          <div className="rounded-xl border border-red-300/25 bg-red-400/10 px-3 py-2 text-caption text-red-100">
+          <Notice tone="error" size="sm">
             {error instanceof Error ? error.message : "Failed to load settings."}
-          </div>
+          </Notice>
         ) : groups.length === 0 ? (
           <div className="rounded-xl border border-dashed border-[var(--border-default)] px-4 py-6 text-center text-body text-[var(--text-secondary)]">
             No settings match.

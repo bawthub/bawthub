@@ -72,6 +72,7 @@ async function tour(path: string, stops: Stop[], width: number, start: Split = {
       <Route path="/ops/turn-logs" element={<p>turn log</p>} />
       <Route path="/tasks" element={<p>tasks</p>} />
       <Route path="/avatar" element={<p>avatar</p>} />
+      <Route path="/start" element={<p>start</p>} />
       <Route path="/chat" element={<ChatLayout><Outlet /></ChatLayout>}>
         <Route path=":bot" element={null} /><Route path=":bot/threads" element={<p>conversations</p>} />
       </Route>
@@ -96,8 +97,8 @@ async function tour(path: string, stops: Stop[], width: number, start: Split = {
 
 for (const width of [1440, 1000]) {
   test(`${width}px: turn log, chat, another chat, dashboard, avatar and its own chat keep the pinned pane`, async () => {
-    const others = await tour("/ops/turn-logs", ["/chat/scout", "/chat/nova", "/tasks", "/chat/scout", "/chat/pinned", "/chat/nova", "/avatar", "/ops/turn-logs"], width);
-    assert.deepEqual(others, [["scout"], ["nova"], [], ["scout"], [], ["nova"], [], []], "exactly one chat per pane");
+    const others = await tour("/ops/turn-logs", ["/chat/scout", "/chat/nova", "/tasks", "/chat/scout", "/chat/pinned", "/chat/nova", "/avatar", "/start", "/ops/turn-logs"], width);
+    assert.deepEqual(others, [["scout"], ["nova"], [], ["scout"], [], ["nova"], [], [], []], "exactly one chat per pane");
   });
 }
 
@@ -145,4 +146,28 @@ test("a chat stays up behind its own conversation list", async () => {
 test("switching the open chat reuses its pane, alone or beside others", async () => {
   await tour("/chat/scout", ["/chat/extra"], 1440, { extraPanes: ["nova"] });
   assert.deepEqual(log.filter((line) => line.startsWith("mount")).sort(), ["mount nova", "mount pinned", "mount scout"]);
+});
+
+test("the start page has its coordinator's chat beside it, unless a bot is pinned", async () => {
+  const { useStartPane } = await import("../start/startPane");
+  win.happyDOM.setViewport({ width: 1440, height: 900 });
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  const chats = () => [...host.querySelectorAll("textarea")].map((el) => el.getAttribute("aria-label"));
+  const show = (path: string) => act(async () => root.render(<MemoryRouter><Workspace pathname={path}><p>page</p></Workspace></MemoryRouter>));
+  splitView.setState({ pinnedBot: null, extraPanes: [], orientation: "columns" });
+  useStartPane.setState({ bot: "nova" });
+  try {
+    await show("/start");
+    assert.deepEqual(chats(), ["nova"]);
+    assert.ok(host.querySelector('[aria-label="nova chat"]'), "it isn't a pin");
+    await act(async () => splitView.setState({ pinnedBot: "pinned" }));
+    assert.deepEqual(chats(), ["pinned"]);
+    await act(async () => splitView.setState({ pinnedBot: null }));
+    await show("/tasks");
+    assert.deepEqual(chats(), [], "only the start page brings its own chat");
+  } finally {
+    await act(async () => root.unmount());
+    useStartPane.setState({ bot: null });
+  }
 });

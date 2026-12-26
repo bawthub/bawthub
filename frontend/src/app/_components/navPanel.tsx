@@ -17,10 +17,10 @@ import type { CSSProperties } from "react";
 
 /** A panel hanging off the bar: square top, no top border, rounded bottom. */
 export const NAV_PANEL_FLUSH_CLASS =
-  "app-top-nav-capsule-glass fixed z-[9996] overflow-y-auto rounded-b-xl border border-t-0 border-cyan-200/20 p-1.5 text-white/90";
+  "app-top-nav-capsule-glass fixed z-popup overflow-y-auto rounded-b-xl border border-t-0 border-cyan-200/20 p-1.5 text-white/90";
 /** A panel that had to open above its trigger: same glass, fully rounded. */
 export const NAV_PANEL_FLOATING_CLASS =
-  "app-top-nav-capsule-glass fixed z-[9996] overflow-y-auto rounded-xl border border-cyan-200/20 p-1.5 text-white/90";
+  "app-top-nav-capsule-glass fixed z-popup overflow-y-auto rounded-xl border border-cyan-200/20 p-1.5 text-white/90";
 
 /** `#rrggbb` + alpha as rgba(), for tints of a tone colour. */
 export function tint(hex: string, alpha: number) {
@@ -69,12 +69,12 @@ export function NavPanelTabs({ tab, panelLeft, tone }: { tab: NavPanelTab; panel
     <>
       <div
         aria-hidden="true"
-        className="pointer-events-none fixed z-[9997] rounded-t-xl"
+        className="pointer-events-none fixed z-popup rounded-t-xl"
         style={{ ...tab, background: `linear-gradient(180deg, ${tint(color, 0.16)} 0%, ${tint(color, 0.10)} 100%)` }}
       />
       <div
         aria-hidden="true"
-        className="pointer-events-none fixed z-[9997] h-3"
+        className="pointer-events-none fixed z-popup h-3"
         style={{ top: tab.top + tab.height, left: Math.max(tab.left, panelLeft), width: tab.width, background: `linear-gradient(180deg, ${tint(color, 0.10)} 0%, transparent 100%)` }}
       />
     </>

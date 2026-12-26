@@ -27,7 +27,6 @@ export default function ProjectDetailsDrawer({
     <PopupShell
       onClose={onClose}
       labelledBy="project-details-title"
-      zClassName="z-[100]"
       overlayClassName="bg-black/50 backdrop-blur-sm animate-fade-in"
       presentation="drawer"
       /* A drag-resized width applies from sm up only, so a phone-width window stays full screen. */

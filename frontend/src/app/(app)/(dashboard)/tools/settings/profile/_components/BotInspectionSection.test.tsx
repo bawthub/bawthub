@@ -24,7 +24,7 @@ let BotInspectionSection: typeof import("./BotInspectionSection").default;
 let createRoot: typeof import("react-dom/client").createRoot;
 
 before(async () => {
-  mock.module("@/app/chat/useBotIcon", { namedExports: { useBotIcon: () => () => null } });
+  mock.module("@/lib/bots/useBotIcon", { namedExports: { useBotIcon: () => () => null } });
   notifyManager.setScheduler(queueMicrotask);
   ({ default: BotInspectionSection } = await import("./BotInspectionSection"));
   ({ createRoot } = await import("react-dom/client"));

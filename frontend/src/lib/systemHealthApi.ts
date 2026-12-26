@@ -1,14 +1,8 @@
-import { systemApiCall } from "./systemApi";
+import { requestJson } from "./apiClient";
 import type { HealthCheckDefinition, HealthCheckInput, SystemHealthPayload } from "./systemHealth";
-
-const call = async <T,>(path: string, init?: RequestInit): Promise<T> => (await systemApiCall(path, init)) as T;
 
 /** Prefix key: invalidating it refreshes both the aggregate and the check definitions. */
 export const HEALTH_QUERY_KEY = ["system-health"] as const;
-/** Window event the unified stream relays `health_changed` as (TASK-2105 S4). */
-export const HEALTH_CHANGED_WINDOW_EVENT = "app:health-changed";
-/** Window event the unified stream relays `services_changed` as (TASK-3210). */
-export const SERVICES_CHANGED_WINDOW_EVENT = "app:services-changed";
 
 /** The verdict a `health_changed` frame carries (TASK-3210); null for an older
  * status-only frame or a malformed one, which falls back to a refetch. */
@@ -19,8 +13,8 @@ export function newerHealth(current: SystemHealthPayload | undefined, next: Syst
   return Date.parse(next.checkedAt) >= Date.parse(current.checkedAt) ? next : current;
 }
 
-export function healthFromEvent(event: Event): SystemHealthPayload | null {
-  const health = (event as CustomEvent<{ health?: unknown } | null>).detail?.health;
+export function healthFromEvent(detail: unknown): SystemHealthPayload | null {
+  const health = (detail as { health?: unknown } | null)?.health;
   if (health === undefined) return null;
   try { return parseSystemHealth(health); } catch { return null; }
 }
@@ -49,23 +43,23 @@ export function parseSystemHealth(value: unknown): SystemHealthPayload {
 }
 
 /** The server's cached verdict; `fresh` asks it to run the checks now (explicit refresh only). */
-export const fetchSystemHealth = async (fresh = false) => parseSystemHealth(await call<unknown>(
+export const fetchSystemHealth = async (fresh = false) => parseSystemHealth(await requestJson<unknown>(
   fresh ? "/api/system/health?fresh=1" : "/api/system/health", { signal: AbortSignal.timeout(35_000) },
 ));
 export const fetchHealthChecks = () =>
-  call<{ checks: HealthCheckDefinition[] }>("/api/system/health/checks").then((r) => r.checks);
+  requestJson<{ checks: HealthCheckDefinition[] }>("/api/system/health/checks").then((r) => r.checks);
 export const createHealthCheck = (input: Partial<HealthCheckInput>) =>
-  call<{ check: HealthCheckDefinition }>("/api/system/health/checks", { method: "POST", body: JSON.stringify(input) });
+  requestJson<{ check: HealthCheckDefinition }>("/api/system/health/checks", { method: "POST", body: JSON.stringify(input) });
 export const updateHealthCheck = (id: string, patch: Partial<HealthCheckInput>) =>
-  call<{ check: HealthCheckDefinition }>(`/api/system/health/checks/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(patch) });
+  requestJson<{ check: HealthCheckDefinition }>(`/api/system/health/checks/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(patch) });
 export const deleteHealthCheck = (id: string) =>
   // An introduced default comes back `{deleted:false, disabled:true}` (kept as a disabled row).
-  call<{ deleted: boolean; disabled?: boolean }>(`/api/system/health/checks/${encodeURIComponent(id)}`, { method: "DELETE" });
+  requestJson<{ deleted: boolean; disabled?: boolean }>(`/api/system/health/checks/${encodeURIComponent(id)}`, { method: "DELETE" });
 /** Compose service ids the ops inventory currently observes, for the check form's suggestions. */
 export const fetchHealthServices = () =>
-  call<{ services: string[] }>("/api/system/health/services").then((r) => r.services);
+  requestJson<{ services: string[] }>("/api/system/health/services").then((r) => r.services);
 /** A new heartbeat ping token (the old one stops working); shown once. */
 export const rotateHeartbeatToken = (id: string) =>
-  call<{ token: string; pingPath: string }>(`/api/system/health/checks/${encodeURIComponent(id)}/heartbeat-token`, { method: "POST" });
+  requestJson<{ token: string; pingPath: string }>(`/api/system/health/checks/${encodeURIComponent(id)}/heartbeat-token`, { method: "POST" });
 export const restoreDefaultHealthChecks = () =>
-  call<{ restored: number }>("/api/system/health/checks/restore-defaults", { method: "POST" });
+  requestJson<{ restored: number }>("/api/system/health/checks/restore-defaults", { method: "POST" });

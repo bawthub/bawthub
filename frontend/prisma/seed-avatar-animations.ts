@@ -16,7 +16,7 @@
 
 import { PrismaClient } from "@prisma/client";
 import { PrismaPg } from "@prisma/adapter-pg";
-import { nodePgConnectionString } from "../src/lib/nodePgUrl.mjs";
+import { nodePgConnectionString } from "../server/lib/nodePgUrl.mjs";
 import { Client as PgClient } from "pg";
 
 // ---------------------------------------------------------------------------

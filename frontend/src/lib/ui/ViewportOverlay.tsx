@@ -88,6 +88,7 @@ export function ViewportOverlay({ onClose, closeDisabled = false, ownerDocument,
   return <PopupPortal doc={doc}>
     <div
       ref={ref}
+      data-viewport-overlay=""
       tabIndex={tabIndex}
       {...rest}
       className={className ? `outline-none ${className}` : "outline-none"}

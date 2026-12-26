@@ -2,7 +2,7 @@
 
 import React, { useState } from "react";
 import { Camera, Image, Paperclip, Plus } from "lucide-react";
-import AnchoredPopover from "../AnchoredPopover";
+import AnchoredPopover from "@/lib/ui/AnchoredPopover";
 import { useHoldPress } from "./useHoldPress";
 import { COMPOSER_ICON_BUTTON, COMPOSER_ICON_BUTTON_OPEN } from "./composerRowStyles";
 
@@ -63,7 +63,7 @@ function ComposerAttachButton({ onPickPhotos, onTakePhoto, onAttachFiles }: Comp
         align="left"
         shieldOutsideClicks
         offset={8}
-        className="floating-glass-surface select-none [-webkit-touch-callout:none] z-[100] w-[190px] rounded-xl border p-1"
+        className="floating-glass-surface select-none [-webkit-touch-callout:none] w-[190px] rounded-xl border p-1"
       >
         <div role="menu" aria-label="Attach">
           <button type="button" role="menuitem" className={ITEM} onContextMenu={(event) => event.preventDefault()} onClick={() => pick(onPickPhotos)}>

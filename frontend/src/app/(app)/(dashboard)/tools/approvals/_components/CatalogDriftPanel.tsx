@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api } from "../_lib/types";
+import { api } from "@/lib/opsApi";
 import { driftRows, formatValue, STATUS_LABEL, type DriftReport } from "../_lib/catalogDrift";
 
 /** Read-only seed-versus-live catalog report (TASK-1861), fetched only when opened. */

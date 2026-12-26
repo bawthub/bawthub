@@ -7,7 +7,7 @@
  * metrics → this turn's token/cost breakdown, provider → current plan windows.
  */
 import React, { useRef, useState } from "react";
-import AnchoredPopover from "../AnchoredPopover";
+import AnchoredPopover from "@/lib/ui/AnchoredPopover";
 import PromptCacheLine from "./PromptCacheLine";
 import { TurnUsageDetails, USAGE_PANEL_CLASS } from "./ContextPill";
 import { ProviderQuota } from "./ProviderQuota";
@@ -32,7 +32,6 @@ import {
   contextFillTone,
   contextPercent,
   contextTokens,
-  fmtTokens,
   normalizeContextUsage,
 } from "./usage/contextUsage";
 import { useTurnProvider } from "./usage/turnProvider";
@@ -43,6 +42,7 @@ import type { QuotaSnapshot, TokenUsage } from "./messageTypes";
 import { hasContextEnrichment } from "./usage/contextBreakdown";
 import { useLiveTurnUsageForMessage } from "./usage/liveTurnUsage";
 import { parsePromptCache } from "./usage/promptCache";
+import { formatTokens } from "@/lib/format";
 
 
 function CostValue({ usage, selectedBot, model }: { usage: TokenUsage; selectedBot: string; model: string | null }) {
@@ -120,7 +120,7 @@ export function TurnStats({
   const textScale = Math.max(1, minimumTextSize / 13);
   const metered = provider?.billingMode === "metered";
   const quota = metered ? "API $000.00" : "week 00%";
-  const tokensText = ctxTokens > 0 ? fmtTokens(ctxTokens) : "";
+  const tokensText = ctxTokens > 0 ? formatTokens(ctxTokens) : "";
   const timeRoom = timestamp ? statsTextWidth(timestamp.time) : 0;
   const tokensAt = timeRoom + (tokensText ? statsTextWidth(tokensText) + STATS_FACT_GAP : 0);
   const metricsRoom = tokensAt + (timestamp?.day ? statsTextWidth(`${timestamp.day} `) : 0);
@@ -159,7 +159,7 @@ export function TurnStats({
           {ctxTokens > 0 && (
             <span
               className={`shrink-0 whitespace-nowrap ${showFrom(tokensAt, statsShortWeek(quota))} ${contextFillTone(ctxPct)}`}
-              aria-label={`Context: ${fmtTokens(ctxTokens)} tokens${ctxPct != null ? `, ${Math.round(ctxPct)} percent` : ""}`}
+              aria-label={`Context: ${formatTokens(ctxTokens)} tokens${ctxPct != null ? `, ${Math.round(ctxPct)} percent` : ""}`}
               title={`Context: ${ctxTokens.toLocaleString()} tokens${usage?.context_window ? ` of ${usage.context_window.toLocaleString()}` : ""}${ctxPct != null ? ` (${Math.round(ctxPct)}%)` : ""}`}
             >
               <span className={STATS_PROVIDER_NAME_INLINE}>context </span>{tokensText}{ctxPct != null && <span className={STATS_CONTEXT_PCT_INLINE}>, {Math.round(ctxPct)}%</span>}
@@ -183,7 +183,6 @@ export function TurnStats({
           align="center"
           shieldOutsideClicks
           offset={8}
-          className="z-[100]"
         >
           <div className={USAGE_PANEL_CLASS}>
             {liveQuota && <PromptCacheLine botId={selectedBot} className="text-caption text-white/70" />}

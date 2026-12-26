@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef } from "react";
 import { usePathname, useRouter, useSearchParams } from "@/lib/routing";
-import { notify } from "../../notifications";
+import { notify } from "@/lib/notifications/notify";
 import {
   conversationChangedFilesQueryKey,
   markConversationChangedFilesCommitted,

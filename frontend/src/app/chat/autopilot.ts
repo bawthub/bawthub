@@ -6,10 +6,10 @@
  */
 import { chatRouteBot } from "@/lib/botRoute";
 import { supportsWorkspaceSplit } from "./workspaceRoutes";
+import { artifactPopupOnTop, readArtifactPopup } from "@/lib/artifactPopupUrl";
+import { artifactIdFromLink } from "@/lib/playgroundPath";
 import { isTaskRef, normalizeTaskRef } from "@/lib/taskLink";
 import { readTaskModalParam } from "@/app/tasks/taskModalUrl";
-
-export const UI_NAVIGATE_WINDOW_EVENT = "app:ui-navigate";
 
 export interface UiNavigateEvent {
   _type: "ui_navigate";
@@ -66,6 +66,16 @@ export function taskOf(event: Pick<UiNavigateEvent, "task">): string | null {
   return task && isTaskRef(task) ? normalizeTaskRef(task) : null;
 }
 
+/** The Playground item the event's path names, which opens as a popup too (TASK-4144). */
+export function artifactOf(event: Pick<UiNavigateEvent, "path">): string | null {
+  return routeOf(event.path) ? artifactIdFromLink(event.path) : null;
+}
+
+/** Whether `search` shows the popup for the Playground item `id`. */
+export function showsArtifactPopup(search: string, id: string): boolean {
+  return readArtifactPopup(search) === id && artifactPopupOnTop(search);
+}
+
 /**
  * Whether `search` shows the popup for `task`. A cuid is rewritten to its
  * TASK-N once the card loads, so any TASK-N counts for a cuid request.
@@ -97,8 +107,8 @@ export function showsChat(bot: string, view: AutopilotView): boolean {
  * bot's pin.
  */
 export function decideAutopilot(event: Pick<UiNavigateEvent, "bot_id" | "path" | "task">, view: AutopilotView): AutopilotDecision {
-  if (taskOf(event)) {
-    // A card popup opens over the current page, so the chat stays put and
+  if (taskOf(event) || artifactOf(event)) {
+    // A popup opens over the current page, so the chat stays put and
     // the pin is irrelevant; a narrow tab still gets the link.
     if (!showsChat(event.bot_id, view)) return "ignore";
     return !view.wide || view.autopilotOff.includes(event.bot_id) ? "offer" : "navigate";
@@ -122,6 +132,8 @@ export interface AutopilotDeps {
   push: (path: string) => Promise<void> | void;
   /** Open a task popup in place; resolves once the URL carries it or gives up. */
   openTask: (task: string) => Promise<void> | void;
+  /** The same for a Playground item. */
+  openArtifact: (id: string) => Promise<void> | void;
   /** The full URL the router committed: pathname + search + hash. */
   location: () => string;
 }
@@ -155,10 +167,13 @@ export async function runAutopilot(event: UiNavigateEvent, deps: AutopilotDeps):
     return "released";
   }
   const task = taskOf(event);
-  if (task) {
-    await deps.openTask(task);
+  const artifact = artifactOf(event);
+  if (task || artifact) {
+    if (task) await deps.openTask(task);
+    else if (artifact) await deps.openArtifact(artifact);
     const url = new URL(deps.location(), "http://app.invalid");
-    const moved = url.pathname === before.pathname && showsTaskPopup(url.search, task);
+    const shown = task ? showsTaskPopup(url.search, task) : !!artifact && showsArtifactPopup(url.search, artifact);
+    const moved = url.pathname === before.pathname && shown;
     void deps.ack(moved ? "navigated" : "released");
     return moved ? "navigated" : "released";
   }

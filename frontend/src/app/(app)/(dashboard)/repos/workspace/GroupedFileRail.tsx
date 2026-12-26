@@ -1,12 +1,12 @@
 import { AlertTriangle, Bot, Check, ChevronLeft, ChevronRight, CircleHelp, FolderGit2, GitCommitHorizontal, Search, SquareCheckBig, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import WorkspaceCommitDialog from "../actions/WorkspaceCommitDialog";
-import { useTaskModalStore } from "@/app/tasks/useTaskModalStore";
+import { useTaskModalStore } from "@/lib/useTaskModalStore";
 import { useNavigateToBot } from "@/app/useNavigateToBot";
-import { BotPickerAvatar } from "@/app/chat/BotAvatar";
-import { BotChip } from "@/app/chat/BotChip";
+import { BotPickerAvatar } from "@/lib/bots/BotAvatar";
+import { BotChip } from "@/lib/bots/BotChip";
 import { useStreamingBotIds } from "@/app/chat/stream/useStreamingBotIds";
-import { useBotColors } from "@/app/chat/useBotColors";
+import { useBotColors } from "@/lib/bots/useBotColors";
 import { getPalette } from "@/lib/botColorUtils";
 import { asBotSlug } from "@/lib/botSlug";
 import { useBots } from "@/lib/useBots";
@@ -19,7 +19,7 @@ import { botFileOwnership } from "./botOwnership";
 import { commonOwner, groupAction, spansBotCopies } from "./groupAction";
 import { useRailScrub } from "./useRailScrub";
 import { involvedGroups, liveSelection } from "./selection";
-import { repoFileIdentityKey, type WorkspaceFile, type WorkspaceFileAttribution, type WorkspaceGroup } from "./types";
+import { repoFileIdentityKey, type WorkspaceFile, type WorkspaceFileAttribution, type WorkspaceGroup } from "@/lib/repoWorkspace";
 import { PAGE_SCROLL_LIST_PROPS, STICKY_ROW_TOP } from "../pageScroll";
 
 function GroupIcon({ kind }: { kind: WorkspaceGroup["kind"] }) {

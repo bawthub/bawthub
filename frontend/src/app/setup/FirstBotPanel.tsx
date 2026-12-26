@@ -2,15 +2,12 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Plus } from "lucide-react";
 import { useLayoutEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 
-import {
-  AddModelDialog,
-  type EndpointScope,
-  ModelSelect,
-  fetchModelEndpoints,
-  harnessForPick,
-  useModelEndpoints,
-} from "@/lib/ui";
-import type { ModelEndpointRow } from "@/app/tools/api-types";
+import { Notice } from "@/lib/ui";
+import { AddModelDialog } from "@/app/models/AddModelDialog";
+import { type EndpointScope, harnessForPick } from "@/app/models/endpointOptions";
+import { ModelSelect } from "@/app/models/ModelSelect";
+import { fetchModelEndpoints, useModelEndpoints } from "@/app/models/useModelEndpoints";
+import type { ModelEndpointRow } from "@/lib/api-types";
 import ProviderAccountsPanel from "@/app/providers/ProviderConnections";
 import { isInferenceAccount } from "@/app/providers/useProviders";
 
@@ -30,7 +27,6 @@ export interface FirstBotDraft {
   name: string;
   description: string;
   systemPrompt: string;
-  guideMe?: boolean;
 }
 
 /** The tenant's single agent runtime; its endpoint list is the picker's list. */
@@ -174,14 +170,13 @@ export function FirstBotPanel({ draft, onChange, connectionIssue, onFixConnectio
             {addNotice}
           </p>
         )}
-        {draft.endpointId !== null && connectionIssue && <div role="alert" className="space-y-2 rounded-xl border border-amber-300/25 bg-amber-300/5 p-3 text-body text-amber-100">
-          <p>{connectionIssue}</p>
-          <p>Your bot details are kept. Reconnect the provider or choose another model.</p>
-          <div className="flex flex-wrap gap-2">
+        {draft.endpointId !== null && connectionIssue && <Notice tone="warning" live action={<>
             <button type="button" onClick={onFixConnection} className="min-h-11 rounded-lg border border-white/20 px-3">Fix connection</button>
             <button type="button" onClick={onRecheck} className="min-h-11 rounded-lg border border-white/20 px-3">Check again</button>
-          </div>
-        </div>}
+          </>}>
+          <p>{connectionIssue}</p>
+          <p>Your bot details are kept. Reconnect the provider or choose another model.</p>
+        </Notice>}
         <AddModelDialog
           key={addAttempt.id}
           open={addAttempt.open}

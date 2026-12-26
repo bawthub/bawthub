@@ -1,13 +1,14 @@
 "use client";
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { clipTransportStyles } from "./clipTransport";
+import { ALWAYS_SHOWN_QUERY, clipTransportStyles } from "./clipTransport";
+import { useTouchDevice } from "../../chat/viewport/useTouchDevice";
 import {
   DOWN_REASONS, REASON_LABEL, SLOT_LABEL,
   type ClipVoteInput, type DownReason, type NowPlaying,
 } from "@/lib/avatarClipReview";
 import { readImageFile } from "@/lib/readImageFile";
-import { switchFormat, useDevicePreference } from "@/app/devicePreference";
+import { switchFormat, useDevicePreference } from "@/lib/devicePreference";
 import { DEVICE_PREF_KEYS } from "@/lib/prefKeys";
 
 /**
@@ -50,6 +51,12 @@ export interface ClipReviewBarProps {
   /** Called once a drag ends (null: back to the usual place). */
   onOffset?: (offset: BarOffset | null) => void;
   /**
+   * The bar's main row while it stays on screen in its usual place, else null.
+   * Hovering, looping or the feedback form never count, so a view that makes
+   * room for the row doesn't move with them (TASK-4212).
+   */
+  onFixedRow?: (row: HTMLElement | null) => void;
+  /**
    * `image` is a newly attached screenshot as a data URL (TASK-3639), which the
    * caller uploads; `imageAssetId` keeps the one already on the vote.
    */
@@ -89,7 +96,7 @@ export function clipLine(np: NowPlaying): string {
 export default function ClipReviewBar({
   current, previous, position = "absolute", onVote,
   held = false, heldId, canBack = false, canForward = false,
-  onBack, onForward, onLoop, onResume, onAsking, onCapture, onEdit, edited, onRevert, myVotes = {}, offset, onOffset,
+  onBack, onForward, onLoop, onResume, onAsking, onCapture, onEdit, edited, onRevert, myVotes = {}, offset, onOffset, onFixedRow,
   // Below the app top bar and the viewer's own button row.
   top = "calc(var(--app-nav-cover, var(--app-nav-height, 56px)) + var(--event-row-offset, 0px) + var(--ops-strip-offset, 0px) + 56px)",
 }: ClipReviewBarProps) {
@@ -113,6 +120,14 @@ export default function ClipReviewBar({
     window.addEventListener("resize", refit); // UI: keep the bar on screen as the window changes size
     return () => window.removeEventListener("resize", refit);
   }, [want.x, want.y]);
+  const rowRef = useRef<HTMLDivElement>(null);
+  const alwaysShown = useTouchDevice(ALWAYS_SHOWN_QUERY) || pinned;
+  const fixed = alwaysShown && !offset?.x && !offset?.y;
+  useEffect(() => {
+    if (!fixed || !onFixedRow) return undefined;
+    onFixedRow(rowRef.current);
+    return () => onFixedRow(null);
+  }, [fixed, onFixedRow]);
   const dragFrom = useRef<{ px: number; py: number; o: BarOffset } | null>(null);
   const onGripDown = (e: React.PointerEvent<HTMLButtonElement>) => {
     e.preventDefault(); e.stopPropagation();
@@ -227,12 +242,12 @@ export default function ClipReviewBar({
         transform: fit.x || fit.y ? `translate(${fit.x}px, ${fit.y}px)` : undefined,
         // A fixed width (TASK-3626): the label flexes, so the buttons stay put as it, a
         // confirmation or the dialog change; a second tap lands on the same control.
-        width: position === "absolute" ? "min(540px, calc(100% - 16px - var(--app-nav-tab-left, 0px)))" : "min(540px, calc(100% - 16px))",
+        width: position === "absolute" ? "min(540px, calc(100% - 16px - var(--app-nav-tab-left, 0px) - var(--app-bot-rail-width, 0px)))" : "min(540px, calc(100% - 16px))",
         color: "#dfe3ff", display: "flex", flexDirection: "column", gap: 6,
       }}
     >
       <style>{clipTransportStyles}</style>
-      <div data-clip-row="">
+      <div ref={rowRef} data-clip-row="">
         {onOffset && (
           <button type="button" data-clip-grip="" aria-label="Move clip bar" title="Drag to move · double-click to put back"
             style={{ cursor: dragging ? "grabbing" : "grab", touchAction: "none", padding: "0 4px", fontSize: 16, lineHeight: 1 }}

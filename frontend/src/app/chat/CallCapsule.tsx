@@ -7,18 +7,21 @@
  * still fits a 360 px phone (TASK-3614).
  */
 import { useEffect, useRef, useState } from "react";
-import { ChevronDown, Mic, MicOff, Pause, PhoneOff, TriangleAlert } from "lucide-react";
+import { ChevronDown, Loader2, Mic, MicOff, Pause, PhoneOff, TriangleAlert } from "lucide-react";
 import { callStopNote } from "../callAudioDiagnostics";
 import { callComposerKeepOnHangUp } from "../callComposer";
-import { formatCallTime, type VoiceCallControls } from "../voiceCallControls";
-import { inNativeShell } from "../nativeShell/nativeShell";
+import { useVoiceCallControls, type VoiceCallControls } from "../voiceCallControls";
+import { inNativeShell } from "@/lib/nativeShell";
 import { useRouteToggle } from "./callSettings";
 import { useCallRoute } from "../nativeShell/callRoute";
+import { usePlaysAsMedia } from "../nativeShell/phoneCallMode";
 import { useEndTapGuard } from "./endTapGuard";
 import { CallMenu } from "./CallMenu";
+import { RECONNECTING } from "../callReconnect";
 import { CallDeviceNotice, useDeviceNotice } from "./CallDeviceNotice";
 import { useCallDeviceView } from "../audioDeviceView";
 import { cancelCappedFrame, requestCappedFrame } from "@/lib/cappedFrame";
+import { formatClock } from "@/lib/format";
 
 const ROUND = "grid h-[30px] w-[30px] @[22rem]/composer:h-8 @[22rem]/composer:w-8 shrink-0 place-items-center rounded-full text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300/70";
 const LABEL = "hidden @[35rem]/composer:inline";
@@ -65,13 +68,14 @@ function MiniMeter({ level }: { level: () => number }) {
   );
 }
 
-/** One tap between speaker and the private output; with three or more outputs it opens the picker in the menu. */
+/** One tap between speaker and the private output; with more outputs, or in a hands-free call, it opens the picker in the menu. */
 function SpeakerRound({ disabled, onPick }: { disabled: boolean; onPick: (anchor: HTMLElement) => void }) {
   const { target, choose, Icon, title } = useRouteToggle();
   const many = useCallRoute((s) => s.available.length > 2);
-  const label = many ? "Choose where sound plays" : title;
+  const picker = usePlaysAsMedia() || many;
+  const label = picker ? "Choose where sound plays" : title;
   return (
-    <button type="button" onClick={(e) => (many ? onPick(e.currentTarget) : choose())} disabled={disabled || !target} title={label} aria-label={label} aria-haspopup={many ? "dialog" : undefined} data-testid="call-speaker"
+    <button type="button" onClick={(e) => (picker ? onPick(e.currentTarget) : choose())} disabled={disabled || (!picker && !target)} title={label} aria-label={label} aria-haspopup={picker ? "dialog" : undefined} data-testid="call-speaker"
       className={`${ROUND} text-slate-200 hover:bg-white/10 disabled:opacity-50`}>
       <Icon aria-hidden="true" className="h-4 w-4" />
     </button>
@@ -88,8 +92,12 @@ export function CallCapsule({ controls }: { controls: VoiceCallControls }) {
   useMicGlow(micRef, controls.micLevel, isMuted || !inCall);
   const [timeButton, setTimeButton] = useState<HTMLButtonElement | null>(null);
   const devices = useCallDeviceView();
+  const reconnecting = inCall && !!controls.reconnecting;
   const noSignal = inCall && !isMuted && devices?.signal === "silent";
-  const notice = useDeviceNotice(devices, isMuted, menuOpen);
+  const deviceNotice = useDeviceNotice(devices, isMuted, menuOpen);
+  // The caller's unsent words say it themselves (CallLiveMessage), so nothing covers their buttons.
+  const words = useVoiceCallControls((s) => !!s.liveUserText);
+  const notice = reconnecting ? (menuOpen || words ? null : RECONNECTING) : deviceNotice;
   return (
     <>
       <span data-testid="call-capsule" style={{ viewTransitionName: "call-capsule" }} className="flex h-[34px] @[40rem]/composer:h-9 shrink-0 items-center rounded-full bg-[#13233c] px-0.5 @[22rem]/composer:gap-0.5">
@@ -99,14 +107,16 @@ export function CallCapsule({ controls }: { controls: VoiceCallControls }) {
           onClick={(e) => setMenuAnchor(menuAnchor ? null : e.currentTarget)}
           aria-haspopup="dialog"
           aria-expanded={menuOpen}
-          title={noSignal ? "Call options (no mic signal)" : isPaused ? "Call options (auto-reply paused)" : "Call options"}
+          title={reconnecting ? "Call options (reconnecting)" : noSignal ? "Call options (no mic signal)" : isPaused ? "Call options (auto-reply paused)" : "Call options"}
           data-testid="call-time"
           className="inline-flex h-[30px] @[22rem]/composer:h-8 items-center gap-0.5 rounded-full px-0.5 @[22rem]/composer:px-1 @[40rem]/composer:pl-2 @[40rem]/composer:pr-1.5 text-label font-semibold tabular-nums text-slate-200 hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300/70"
         >
-          {noSignal
+          {reconnecting
+            ? <Loader2 aria-label="Reconnecting" data-testid="call-reconnecting" className="h-4 w-4 shrink-0 animate-spin text-amber-200 motion-reduce:animate-none" />
+            : noSignal
             ? <TriangleAlert aria-label="No mic signal" className="h-4 w-4 text-amber-200" />
             : inCall && !isMuted && !inNativeShell() && <MiniMeter level={controls.micLevel} />}
-          <span className="hidden @[40rem]/composer:inline">{inCall ? formatCallTime(callDuration) : "…"}</span>
+          <span className="hidden @[40rem]/composer:inline">{inCall ? formatClock(callDuration) : "…"}</span>
           {isPaused ? <Pause aria-label="Auto-reply paused" className="h-3.5 w-3.5 text-slate-400" /> : <ChevronDown aria-hidden="true" className="h-3.5 w-3.5" />}
         </button>
         <button

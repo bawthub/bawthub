@@ -15,11 +15,11 @@
 import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { isAgentBot, useBots, type BotRecord } from "@/lib/useBots";
-import { useAppStore } from "@/app/useAppStore";
+import { useAppStore } from "@/lib/useAppStore";
 import { agentsApi, type AgentTask, type TaskStatus } from "@/app/tasks/api";
 import { useStreamingBotIds } from "@/app/chat/stream/useStreamingBotIds";
 import { useChatStore, type ResolvedQuestion } from "@/app/chat/useChatStore";
-import { onAppResync } from "@/app/chat/stream/appResync";
+import { onAppResync } from "@/lib/appResync";
 import { useHomeAttentionHydration } from "../../useHomeAttentionHydration";
 import type { BotTurnRow, TurnLogRow } from "./timelineTurnRows";
 import { promptAuthorFrom, type PromptAuthor } from "./promptAuthor";
@@ -569,26 +569,6 @@ export function ageLabel(since: number, now: number = Date.now()): string {
   const h = Math.round(m / 60);
   if (h < 24) return `${h}h`;
   return `${Math.round(h / 24)}d`;
-}
-
-/**
- * Exact wall-clock time from an epoch ms — the readable headline.
- * Same-day shows just the time ("3:42 PM"); another day prepends the date
- * ("Jul 2, 3:42 PM") so an older stamp isn't ambiguous. Mirrors the
- * ContextPill absReset pattern for consistency across the app.
- */
-export function clockLabel(ts: number, now: number = Date.now()): string {
-  if (!ts) return "";
-  const d = new Date(ts);
-  const nd = new Date(now);
-  const time = d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
-  const sameDay =
-    d.getFullYear() === nd.getFullYear() &&
-    d.getMonth() === nd.getMonth() &&
-    d.getDate() === nd.getDate();
-  if (sameDay) return time;
-  const day = d.toLocaleDateString([], { month: "short", day: "numeric" });
-  return `${day}, ${time}`;
 }
 
 /** Just the wall-clock time ("8:11 PM") — headline row of the 2-row time stamp. */

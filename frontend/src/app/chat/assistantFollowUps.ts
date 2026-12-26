@@ -1,5 +1,5 @@
 import type { Message } from "./useChatStore";
-import { messageTimestampToEpochSeconds } from "./chatTimestamps";
+import { toEpochSeconds } from "@/lib/dates";
 
 /** Reply identity, not physical adjacency, decides which live bubble retires.
  * Concurrent approval/HTTP turns may finish in either order. Only old rows
@@ -20,14 +20,14 @@ export function assistantFollowUpUserIds(messages: readonly Message[]): Set<stri
 export function turnDurationsByAssistantId(messages: readonly Message[]): Map<string, number> {
   const promptAt = new Map<string, number>();
   for (const message of messages) {
-    const at = message.role === "user" ? messageTimestampToEpochSeconds(message.timestamp) : null;
+    const at = message.role === "user" ? toEpochSeconds(message.timestamp) : null;
     if (message.id && at != null) promptAt.set(message.id, at);
   }
   const durations = new Map<string, number>();
   messages.forEach((message, index) => {
     const sourceId = replySourceId(messages, index);
     const start = sourceId ? promptAt.get(sourceId) : undefined;
-    const end = messageTimestampToEpochSeconds(message.completedAt);
+    const end = toEpochSeconds(message.completedAt);
     if (!message.id || start == null || end == null) return;
     const ms = (end - start) * 1000;
     if (ms > 0 && ms < MAX_TURN_MS) durations.set(message.id, ms);

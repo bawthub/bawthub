@@ -6,8 +6,8 @@ import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import pg from "pg";
 import {
-  FRONTEND_TABLES, HISTORIC_FRONTEND_TABLES, assertDistinctDatabases, connectionsFromEnv, introspectSchema,
-  migrationNames, pinSearchPath, publicTables, qualifiedName, quoteIdentifier, readExpectedCatalog,
+  FRONTEND_TABLES, HISTORIC_FRONTEND_TABLES, RETIRED_FRONTEND_TABLES, assertDistinctDatabases, connectionsFromEnv,
+  introspectSchema, migrationNames, pinSearchPath, publicTables, qualifiedName, quoteIdentifier, readExpectedCatalog,
 } from "./tenant-db-catalog.mjs";
 
 /**
@@ -42,15 +42,15 @@ export function assertNoInterruptedMigration(recorded) {
 export function assertFrontendOwnership(appTables, frontendTables, newer = []) {
   const mixed = appTables.filter((table) => FRONTEND_TABLES.has(table));
   if (mixed.length) {
-    throw new Error(`App database contains frontend tables (${mixed.slice(0, 5).join(", ")}). Existing shared-DB tenants require the separate TASK-1127 migration; nothing was changed. Run ./bootstrap.sh migrate-db for an inventory.`);
+    throw new Error(`App database contains frontend tables (${mixed.slice(0, 5).join(", ")}). The app and frontend need separate databases; nothing was changed.`);
   }
   const unmanaged = frontendTables.filter((table) => !FRONTEND_TABLES.has(table)
     && !HISTORIC_FRONTEND_TABLES.has(table) && table !== "_prisma_migrations");
   if (unmanaged.length && !newer.length) {
-    throw new Error(`Frontend database contains unmanaged tables (${unmanaged.slice(0, 5).join(", ")}); refusing Prisma migrations. Move data only through an explicit migration (TASK-1127).`);
+    throw new Error(`Frontend database contains unmanaged tables (${unmanaged.slice(0, 5).join(", ")}); refusing Prisma migrations; nothing was changed.`);
   }
   if (frontendTables.length && !frontendTables.includes("_prisma_migrations")) {
-    throw new Error("Frontend database has tables but no Prisma migration history. Existing installations must be baselined through TASK-1127; nothing was changed. Run ./bootstrap.sh migrate-db for an inventory.");
+    throw new Error("Frontend database has tables but no Prisma migration history. It was not created by an installer release; nothing was changed.");
   }
 }
 
@@ -66,7 +66,7 @@ export function incompatibleChanges(expected, actual) {
   for (const [name, table] of Object.entries(expected.tables)) {
     const live = actual.tables[name];
     if (!live) {
-      problems.push(`table ${name} is gone`);
+      if (!RETIRED_FRONTEND_TABLES.has(name)) problems.push(`table ${name} is gone`);
       continue;
     }
     const known = new Map(table.columns.map((column) => [column.name, column]));
@@ -89,7 +89,7 @@ export function incompatibleChanges(expected, actual) {
 
 async function assertUsableByThisVersion(client) {
   await pinSearchPath(client);
-  const problems = incompatibleChanges(readExpectedCatalog().catalog, await introspectSchema(client));
+  const problems = incompatibleChanges(readExpectedCatalog(), await introspectSchema(client));
   if (!problems.length) return;
   const more = problems.length > 5 ? `, and ${problems.length - 5} more` : "";
   throw new Error(`This version cannot run on this database: a newer release changed parts it needs (${problems.slice(0, 5).join(", ")}${more}). Nothing was changed. Run the newer version again, or restore a database backup from before that update.`);

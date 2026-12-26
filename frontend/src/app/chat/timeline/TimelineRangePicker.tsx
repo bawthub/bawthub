@@ -13,7 +13,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ChevronLeft, ChevronRight } from "lucide-react";
-import type { TimelineDay, TimelinePage } from "./timelineApi";
+import type { TimelineDay, TimelinePage } from "@/lib/timelineTypes";
 import { MONTHS, daysBetween, formatDayLabel, localDateKey, parseDateKey } from "./timelineDates";
 import { conversationColor, sessionLabel } from "./timelineMarks";
 import {

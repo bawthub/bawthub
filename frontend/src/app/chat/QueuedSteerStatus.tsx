@@ -1,3 +1,4 @@
+import { apiError } from "@/lib/apiClient";
 import { useEffect, useState, type ReactNode } from "react";
 import { cancelQueuedSteer } from "./cancelQueuedSteer";
 import type { Message } from "./messageTypes";
@@ -65,9 +66,7 @@ export function QueuedSteerStatus({ messageId, message, onDelete, placement }: {
         useQueuedSteers.getState().lifecycle({ message_id: messageId, bot_id: current.botId, user_id: current.userId, state: "started" });
         return;
       }
-      const body = await response.json().catch(() => null) as { detail?: unknown } | null;
-      settleFailure(current, classifyEscalationFailure(response.status,
-        typeof body?.detail === "string" ? body.detail : `HTTP ${response.status}`));
+      settleFailure(current, classifyEscalationFailure(response.status, (await apiError(response)).message));
     } catch (error) {
       settleFailure(current, classifyEscalationFailure(null, error instanceof Error ? error.message : String(error)));
     }

@@ -5,13 +5,13 @@
  * file never re-reads the others. Task links are resolved again every time the
  * rows are built, because a turn can be linked after its edit was matched.
  */
-import type { WorkspaceFileAttribution, WorkspaceProvenanceResponse, WorkspaceTask } from "../../../src/app/(app)/(dashboard)/repos/workspace/types";
+import type { WorkspaceFileAttribution, WorkspaceProvenanceResponse, WorkspaceTask } from "../../../src/lib/repoWorkspace";
 import { mapLimit } from "../mapLimit";
 import { prisma } from "../prisma";
-import { resolveLlmUrl } from "../llmUrl";
+import { llmFetch } from "../llmFetch";
 import { resolveTaskAssociationsBatch, type TaskAssociationResolution } from "../taskConversationStore";
 import { workspaceLineChanges } from "../workspaceDiffChanges";
-import type { RepoDiffData } from "../../routes/repos";
+import type { RepoDiffData } from "../repoGit";
 
 const LOOKBACK_HOURS = 168;
 const BATCH_FILES = 50;
@@ -111,7 +111,7 @@ async function toInput(target: MatchTarget) {
 }
 
 async function matchBatch(userId: string, targets: MatchTarget[]): Promise<Array<MatchedFile | null>> {
-  const response = await fetch(`${await resolveLlmUrl()}/v1/workspace-provenance`, {
+  const response = await llmFetch(null, "/v1/workspace-provenance", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -120,7 +120,7 @@ async function matchBatch(userId: string, targets: MatchTarget[]): Promise<Array
       lookback_hours: LOOKBACK_HOURS,
       files: await mapLimit(targets, DIFF_CONCURRENCY, toInput),
     }),
-    signal: AbortSignal.timeout(30_000),
+    timeoutMs: 30_000,
   });
   if (!response.ok) throw new Error(`turn records answered ${response.status}`);
   const upstream = await response.json() as Upstream;

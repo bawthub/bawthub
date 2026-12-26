@@ -10,7 +10,7 @@ import React, { useState } from "react";
 import { Check, Copy, Loader2, Square, Trash2, Volume2 } from "lucide-react";
 import { MessageStopButton } from "./turns/MessageStopButton";
 import { formatDuration, formatMessageTimestamp } from "./chatTimestamps";
-import { copyText } from "./clipboard";
+import { copyToClipboard } from "@/lib/clipboard";
 import { ForkMessageButton } from "./threads/forkThread";
 import { TurnStats } from "./TurnStats";
 import { RECEIPT_BUTTONS } from "./turnStatsLayout";
@@ -87,7 +87,7 @@ export const AssistantFooter = React.memo(function AssistantFooter({
           <button
             type="button"
             onClick={async () => {
-              if (await copyText(message.content)) {
+              if (await copyToClipboard(message.content)) {
                 setCopiedMsg(true);
                 setTimeout(() => setCopiedMsg(false), 2000);
               }

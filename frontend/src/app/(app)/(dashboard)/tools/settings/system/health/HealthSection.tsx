@@ -1,10 +1,11 @@
 "use client";
 
+import { confirmAction } from "@/lib/ui/confirmAction";
 import { useMemo, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { BellOff, KeyRound, Pencil, Plus, RotateCcw, Settings2, Trash2 } from "lucide-react";
 import clsx from "clsx";
-import { Badge, Button, FormSheet } from "@/lib/ui";
+import { Badge, Button, FormSheet, Notice } from "@/lib/ui";
 import { IconButton, SheetIcon } from "../../navigation/editorKit";
 import HealthCheckForm from "./HealthCheckForm";
 import {
@@ -14,7 +15,9 @@ import {
 import type { HealthCheckDefinition, HealthCheckInput } from "@/lib/systemHealth";
 import SystemOverview from "./SystemOverview";
 
-import { useSystemHealth } from "@/lib/useSystemHealth";
+import { useInstallFeature } from "@/app/installCapabilitiesQuery";
+import { useSystemHealth } from "@/app/system/useSystemHealth";
+import { copyToClipboard } from "@/lib/clipboard";
 const PANE = "overflow-hidden rounded-2xl border border-[var(--border-default)] bg-[var(--surface-3)]";
 const PANE_HEADING = "flex items-center justify-between border-b border-[var(--border-default)]/60 px-4 py-2 text-caption font-semibold uppercase tracking-wider text-[var(--text-muted)]";
 
@@ -42,16 +45,17 @@ function SwitchPill({ label, checked, disabled, onChange }: { label: string; che
 
 /** A heartbeat's ping URL with its new token: shown once, right after rotation. */
 function PingUrl({ url, onDone }: { url: string; onDone: () => void }) {
-  const [copied, setCopied] = useState(false);
+  const [copy, setCopy] = useState<"idle" | "copied" | "failed">("idle");
   return (
-    <div className="mt-2 rounded-lg border border-amber-300/25 bg-amber-400/10 p-2 text-caption text-amber-100">
+    <Notice tone="warning" size="sm" className="mt-2">
       <p>Point the job at this URL (POST). The token is shown only now; rotating again replaces it.</p>
       <code className="mt-1 block break-all font-mono text-white/80">{url}</code>
       <div className="mt-2 flex gap-2">
-        <Button size="lg" variant="secondary" onClick={() => { void navigator.clipboard?.writeText(url); setCopied(true); }}>{copied ? "Copied" : "Copy"}</Button>
+        <Button size="lg" variant="secondary" onClick={() => void copyToClipboard(url).then((ok) => setCopy(ok ? "copied" : "failed"))}>{copy === "copied" ? "Copied" : "Copy"}</Button>
         <Button size="lg" variant="ghost" onClick={onDone}>Done</Button>
       </div>
-    </div>
+      {copy === "failed" ? <p role="status" className="mt-2">Couldn&apos;t copy automatically. Select and copy it.</p> : null}
+    </Notice>
   );
 }
 
@@ -97,10 +101,19 @@ function ConfigureView({ onEdit }: { onEdit: (check: HealthCheckDefinition) => v
                   <SwitchPill label="Monitored" checked={check.enabled} onChange={() => patch.mutate({ id: check.id, value: { enabled: !check.enabled } })} />
                   <SwitchPill label="Critical" checked={check.critical} disabled={!check.enabled} onChange={() => patch.mutate({ id: check.id, value: { critical: !check.critical } })} />
                   {check.kind === "heartbeat" ? (
-                    <IconButton label={`New ping token for ${check.name}`} onClick={() => { if (window.confirm(`Issue a new ping token for "${check.name}"? The old one stops working.`)) rotate.mutate(check.id); }}><KeyRound className="h-4 w-4" /></IconButton>
+                    <IconButton label={`New ping token for ${check.name}`} onClick={async () => {
+                      if (await confirmAction({
+                        title: `Issue a new ping token for “${check.name}”?`,
+                        description: "The old one stops working.",
+                        confirmLabel: "Replace token",
+                        tone: "warn",
+                      })) rotate.mutate(check.id);
+                    }}><KeyRound className="h-4 w-4" /></IconButton>
                   ) : null}
                   <IconButton label={`Edit ${check.name}`} onClick={() => onEdit(check)}><Pencil className="h-4 w-4" /></IconButton>
-                  <IconButton label={`Delete ${check.name}`} danger onClick={() => { if (window.confirm(`Delete the "${check.name}" check?`)) remove.mutate(check.id); }}><Trash2 className="h-4 w-4" /></IconButton>
+                  <IconButton label={`Delete ${check.name}`} danger onClick={async () => {
+                    if (await confirmAction({ title: `Delete the “${check.name}” check?`, confirmLabel: "Delete check" })) remove.mutate(check.id);
+                  }}><Trash2 className="h-4 w-4" /></IconButton>
                 </div>
               </li>
             ))}
@@ -113,6 +126,7 @@ function ConfigureView({ onEdit }: { onEdit: (check: HealthCheckDefinition) => v
 
 /** Settings → System (TASK-3140): the sorted overview from GET /api/system/health plus its check configuration. */
 export default function HealthSection({ llmExtra, maintenance }: { llmExtra?: ReactNode; maintenance: ReactNode }) {
+  const servicesPage = useInstallFeature("ops") !== "off";
   const queryClient = useQueryClient();
   const [configuring, setConfiguring] = useState(false);
   const [editing, setEditing] = useState<HealthCheckDefinition | "new" | null>(null);
@@ -143,6 +157,7 @@ export default function HealthSection({ llmExtra, maintenance }: { llmExtra?: Re
         checking={checkNow.isPending}
         onCheckNow={() => checkNow.mutate()}
         onConfigure={() => { restore.reset(); setConfiguring(true); }}
+        servicesPage={servicesPage}
         llmExtra={llmExtra}
         maintenance={maintenance}
       />

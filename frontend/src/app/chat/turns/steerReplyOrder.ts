@@ -1,7 +1,7 @@
-import { parseTimestamp } from "../history/messageMerge";
 import type { Message } from "../messageTypes";
 import { useChatStore } from "../useChatStore";
 import { findTurnReply } from "./settleTurn";
+import { toEpochSeconds } from "@/lib/dates";
 
 // TASK-2146: a steer the server could not anchor to a text position stays a
 // top-level row. History stores the turn's reply at its completion time, so a
@@ -11,7 +11,7 @@ import { findTurnReply } from "./settleTurn";
 const AFTER_STEER_SECONDS = 0.001;
 
 function seconds(value: Message["timestamp"]): number | null {
-  return value == null ? null : parseTimestamp(value);
+  return value == null ? null : toEpochSeconds(value);
 }
 
 /** Same representation as `like` (epoch seconds or ISO string). */

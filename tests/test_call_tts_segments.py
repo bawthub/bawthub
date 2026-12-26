@@ -18,7 +18,12 @@ from bawthub.llm.llm_utils import RECHUNK_IDLE_FLUSH_S
 from bawthub.reply import Reply
 from bawthub.tts import stream_line
 from bawthub.tts.base_provider import TTSAudioChunk, TTSWordTiming
-from bawthub.tts.segmented import SEGMENT_IDLE_S, SegmentedTTS
+from bawthub.tts.segmented import (
+    SEGMENT_IDLE_S,
+    SENTENCE_IDLE_S,
+    SegmentedTTS,
+    segment_idle_s,
+)
 from bawthub.tts.settings.store import MemoryRepository, TtsSettingsStore, set_store
 from tests.call_reply import start_reply
 
@@ -140,8 +145,6 @@ async def test_call_reply_pausing_for_tools_speaks_what_it_said(
     handler = BawtHubHandler()
     handler.chatbot.chat_history = [{"role": "user", "content": "hi"}]
     monkeypatch.setattr(handler_mod, "StatelessLLMStream", PausingLLM)
-    # Must outlast the word chunker's idle release of the last word.
-    monkeypatch.setattr(handler_mod, "SEGMENT_IDLE_S", RECHUNK_IDLE_FLUSH_S + 0.1)
 
     async def start_up_tts(_reply: Reply):
         return _Quest(tts)
@@ -152,8 +155,9 @@ async def test_call_reply_pausing_for_tools_speaks_what_it_said(
         handler._generate_response_task(start_reply(handler))  # pyright: ignore[reportPrivateUsage]
     )
     await paused.wait()
-    # The words before the pause reach the speaker while the tools run.
-    await asyncio.wait_for(first.eos.wait(), timeout=2)
+    # The words before the pause reach the speaker while the tools run, and
+    # before the ones already playing run out (TASK-4083).
+    await asyncio.wait_for(first.eos.wait(), timeout=1.2)
     assert "".join(first.sent) == "Adding Snark's chat."
 
     resume.set()
@@ -167,6 +171,13 @@ def test_segment_idle_outlasts_last_word_release():
     # Ending a segment before the chunker releases a sentence's last word
     # would split that word into the next segment.
     assert SEGMENT_IDLE_S > RECHUNK_IDLE_FLUSH_S
+
+
+def test_a_finished_sentence_waits_less_for_more_text():
+    for text in (" now.", "Ready?", ' done."', "Wait!\n\n"):
+        assert segment_idle_s(text) == SENTENCE_IDLE_S
+    for text in ("", " the", " first,"):
+        assert segment_idle_s(text) == SEGMENT_IDLE_S
 
 
 class FailingPlayback(FakeSession):

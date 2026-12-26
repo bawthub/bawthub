@@ -80,8 +80,8 @@ test("an admin route: an admin, or a bot let in for its turn's user", async () =
   });
 });
 
-test("running an operation and granting need a proven admin", async () => {
-  for (const [method, path] of [["POST", "/api/chat/ops/run"], ["PUT", "/api/system/bot-grants/tag/bots/helper"]]) {
+test("running an operation, granting and allowing the computer need a proven admin", async () => {
+  for (const [method, path] of [["POST", "/api/chat/ops/run"], ["PUT", "/api/system/bot-grants/tag/bots/helper"], ["PUT", "/api/computer-access"]]) {
     assert.deepEqual(await outcomes(method, path), {
       nobody: "user_required", picked: "sign_in_required", proxy: "ok", member: "admin_required", admin: "ok", check: "admin_required",
       service: "operator_required", bot: "operator_required", forgedBot: "operator_required", admittedBot: "operator_required",
@@ -112,6 +112,15 @@ test("llm-bawt through the proxy: anyone reads, only an admin changes it, in eve
   }
   assert.equal(await ask(WHO.member, "DELETE", "/api/chat/proxy/v1/personas%2Fx"), "admin_required");
   assert.equal(await ask(WHO.member, "GET", "/api/chat/proxy/v1/x/..%2Fadmin%2Fgates"), "admin_required");
+});
+
+test("the connected notes and a purge preview are read only by an admin", async () => {
+  for (const path of ["integrations/keep/keep/notes", "integrations/keep/keep/notes/n1", "integrations/keep/keep/notes/n1/attachments/a1",
+    "bots/helper/purge-preview"]) {
+    for (const who of [WHO.member, WHO.check]) assert.equal(await ask(who, "GET", `/api/chat/proxy/v1/${path}`), "admin_required", path);
+    assert.equal(await ask(WHO.admin, "GET", `/api/chat/proxy/v1/${path}`), "ok", path);
+  }
+  assert.equal(await ask(WHO.member, "GET", "/api/chat/proxy/v1/integrations/keep"), "ok");
 });
 
 test("a route needing llm-bawt's service token is never opened to a bot", async () => {

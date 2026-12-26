@@ -18,7 +18,7 @@ const DASHBOARD = "src/app/(app)/(dashboard)";
 
 /** Files that use browser storage themselves, and why they are not a listed setting. */
 const DIRECT_STORAGE: Record<string, string> = {
-  "src/app/devicePreference.ts": "the helper itself",
+  "src/lib/devicePreference.ts": "the helper itself",
   // One-time moves of values older versions kept in the browser
   "src/app/AppPreferencesSync.tsx": "moves the old bot and voice choice to the account",
   "src/app/avatar/clipReview/ClipReview.tsx": "moves the old clip bar switch to the account",
@@ -43,11 +43,14 @@ const DIRECT_STORAGE: Record<string, string> = {
   "src/app/chat/useChatUiStore.ts": "unsent drafts and open panes",
   "src/app/chat/sideChat/sideChatStore.ts": "open side chats",
   "src/lib/useUndoStep.ts": "undo state",
-  "src/app/tools/ModelCatalogAdmin.tsx": "open provider groups; the reader takes the storage as an argument",
+  "src/app/tools/useProviderExpansion.ts": "open provider groups; the reader takes the storage as an argument",
   // Who is using this browser, and setup before there is an account
   "src/lib/selectedUser.ts": "the selected user, which decides whose settings load",
   "src/app/setup/page.tsx": "setup progress",
-  "src/app/notifications/webPush.ts": "the push address Apple gave this phone",
+  "src/app/setup/wizardStorage.ts": "setup progress",
+  "src/app/setup/useFirstBotDraft.ts": "setup progress",
+  "src/app/setup/useSetupLineup.ts": "setup progress",
+  "src/lib/notifications/webPush.ts": "the push address Apple gave this phone",
   // Diagnostics
   "src/app/ClientConsoleBoot.tsx": "key diagnostics flag",
   "src/app/chat/keyDiagnostics.ts": "key diagnostics flag",

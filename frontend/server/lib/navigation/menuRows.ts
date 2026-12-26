@@ -3,7 +3,7 @@
 
 import type { Prisma } from "@prisma/client";
 import { parseNavigationTarget } from "@/lib/navigation/targets";
-import { isMainMenuGroup, isNavigationTone, isRecord, isToolsLauncherTone } from "@/lib/navigation/types";
+import { isMainMenuGroup, isNavigationTone, isRecord } from "@/lib/navigation/types";
 import type {
   HomeMenuConfig,
   HomeRowConfig,
@@ -16,8 +16,6 @@ import type {
   NavigationMenuConfigs,
   NavigationMenuKey,
   NavigationTarget,
-  ToolsMenuConfig,
-  ToolsMenuItemConfig,
 } from "@/lib/navigation/types";
 
 /** A NavMenuItem row as read back from the database. */
@@ -64,8 +62,7 @@ function itemColumns(
 export function menuItemRows<K extends NavigationMenuKey>(menuKey: K, menu: NavigationMenuConfigs[K]): MenuItemRowData[];
 export function menuItemRows(menuKey: NavigationMenuKey, menu: NavigationMenuConfig): MenuItemRowData[] {
   if (menuKey === "home") return homeRows(menu as HomeMenuConfig);
-  if (menuKey === "main") return mainRows(menu as MainMenuConfig);
-  return toolsRows(menu as ToolsMenuConfig);
+  return mainRows(menu as MainMenuConfig);
 }
 
 function homeRows(home: HomeMenuConfig): MenuItemRowData[] {
@@ -131,14 +128,6 @@ function mainRows(main: MainMenuConfig): MenuItemRowData[] {
   return rows;
 }
 
-function toolsRows(tools: ToolsMenuConfig): MenuItemRowData[] {
-  return tools.items.map((item, sortOrder) => ({
-    ...itemColumns("tools", item, null, sortOrder),
-    emoji: trimmedOrNull(item.emoji),
-    tone: item.tone || null,
-  }));
-}
-
 // ── Read ────────────────────────────────────────────────────────────────────
 
 /** DB columns → target. Shared by every menu and by shortcuts. */
@@ -166,6 +155,16 @@ function baseItem(row: MenuItemRow) {
     ...optionalText(row, "description"),
     ...(row.hidden ? { hidden: true as const } : {}),
   };
+}
+
+const READERS: { [K in NavigationMenuKey]: (rows: MenuItemRow[]) => NavigationMenuConfigs[K] } = {
+  home: deserializeHome,
+  main: deserializeMain,
+};
+
+/** The menu a list of stored rows describes. */
+export function menuFromRows<K extends NavigationMenuKey>(menuKey: K, rows: MenuItemRow[]): NavigationMenuConfigs[K] {
+  return READERS[menuKey](rows);
 }
 
 export function deserializeHome(rows: MenuItemRow[]): HomeMenuConfig {
@@ -233,19 +232,6 @@ export function deserializeMain(rows: MenuItemRow[]): MainMenuConfig {
       return item ? [item] : level(String(row.id), allowGroups);
     });
   return { items: level(null, true) };
-}
-
-export function deserializeTools(rows: MenuItemRow[]): ToolsMenuConfig {
-  return {
-    items: sortedChildren(rows, null).flatMap((row): ToolsMenuItemConfig[] => {
-      const base = baseItem(row);
-      return base ? [{
-        ...base,
-        ...optionalText(row, "emoji"),
-        ...(isToolsLauncherTone(row.tone) ? { tone: row.tone } : {}),
-      }] : [];
-    }),
-  };
 }
 
 function sortedChildren(rows: MenuItemRow[], parentId: string | null) {

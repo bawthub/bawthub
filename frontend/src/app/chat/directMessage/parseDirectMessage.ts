@@ -169,11 +169,6 @@ function scanRecipientList(after: string): { names: string[]; bodyStart: number 
   }
 }
 
-/** The draft text for a chosen recipient, keeping any body already typed. */
-export function addressDraft(trigger: string, recipientSlug: string, body = ""): string {
-  return `/${trigger} ${recipientSlug} ${body}`;
-}
-
 /**
  * The draft after picking `slug` on top of the bots already `chosen`. With
  * `more`, the list stays open for another name (`/msg snark,`).

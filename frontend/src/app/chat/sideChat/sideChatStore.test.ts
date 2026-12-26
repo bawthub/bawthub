@@ -138,6 +138,17 @@ test("a just opened side sits below the newest message, and not on a partial pag
   assert.deepEqual(at(true), []);
 });
 
+test("an opened conversation marks only a side it has messages from", () => {
+  const messages = [line("p1", 300), line("p2", 310, { role: "assistant", replyToMessageId: "p1" })];
+  const ended = side({ status: "ended", ended_at: 200 });
+  const rows = (sessions: (string | null)[]) => {
+    const { before, after } = sideTimeline(messages, sessions, [ended], { hasOlder: false, hasNewer: false, inThread: true });
+    return [...before.flatMap((markers) => markers ?? []), ...after].map((marker) => marker.kind);
+  };
+  assert.deepEqual(rows([null, null]), []);
+  assert.deepEqual(rows(["S1", "S1"]), ["start", "end"]);
+});
+
 test("a reply with no stored session belongs to its prompt's chat", () => {
   const rows = [
     line("m1", 1, { sessionId: "M" }), line("mr", 2, { role: "assistant", replyToMessageId: "m1" }),

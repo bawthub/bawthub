@@ -12,7 +12,7 @@ import { useNavigate, useSearchParams } from "react-router-dom";
 import { ArrowLeft, ChevronDown, Loader2, Play, Plus, Square, X } from "lucide-react";
 
 import { useBackendServerUrl } from "@/app/useBackendServerUrl";
-import { PopupShell } from "@/lib/ui";
+import { PopupShell, Notice } from "@/lib/ui";
 import { useVoiceCatalog } from "@/app/chat/useChatVoiceControls";
 import VoicePickerPanel from "@/app/chat/voice/VoicePickerPanel";
 import VoiceRow, { useVoicePanels } from "@/app/chat/voice/VoiceRow";
@@ -25,7 +25,6 @@ import {
   draftFromVoice, evenShares, mixId, mixWeights, rebalance, sameDraft, TWO_VOICE_SHARES, withoutVoice, type MixDraft,
 } from "./mixHelpers";
 import { useMixPreview, type MixClip } from "./useMixPreview";
-import VoicePageGate from "./VoicePageGate";
 
 type Voice = TtsVoice<MoshiVoiceConfig>;
 
@@ -56,10 +55,6 @@ const favoriteKeyIn = (catalog: MultiProviderVoice[]) => (voice: MultiProviderVo
 const ownRow = (key: string | null | undefined) => !!key && /^(pick|lib):/.test(key);
 
 export default function VoiceMixerPage() {
-  return <VoicePageGate title="Voice mixer"><VoiceMixer /></VoicePageGate>;
-}
-
-function VoiceMixer() {
   const backendServerUrl = useBackendServerUrl() ?? "";
   const api = useMemo(() => createTtsSettingsApi(backendServerUrl), [backendServerUrl]);
   const navigate = useNavigate();
@@ -252,7 +247,7 @@ function VoiceMixer() {
     return <div className="rounded-xl border border-white/10 bg-black/25 p-6 text-body text-white/70">Loading voice mixer…</div>;
   }
   if (loadError || !draft) {
-    return <div role="alert" className="rounded-xl border border-rose-300/35 bg-rose-500/12 p-5 text-body text-rose-100">{loadError || "Unable to load voices."}</div>;
+    return <Notice tone="error">{loadError || "Unable to load voices."}</Notice>;
   }
   if (sources.length < 2) {
     return <div className="rounded-xl border border-white/10 bg-black/25 p-6 text-body text-white/70">The mixer needs at least two Moshi voices. Add some on the Voices page first.</div>;
@@ -446,7 +441,7 @@ function VoiceMixer() {
 
 function SmallDialog({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {
   return (
-    <PopupShell onClose={onClose} label={title} zClassName="z-[120]" panelClassName="!bg-slate-800 w-[min(420px,95vw)] rounded-2xl p-4">
+    <PopupShell onClose={onClose} label={title} panelClassName="!bg-slate-800 w-[min(420px,95vw)] rounded-2xl p-4">
       <div className="flex items-center justify-between">
         <h2 className="text-base font-semibold text-white">{title}</h2>
         <button type="button" aria-label="Close" onClick={onClose} className={`${flat} w-11 px-0`}><X className="h-4 w-4" /></button>

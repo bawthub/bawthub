@@ -1,0 +1,39 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import type { ToolActivityCall } from "../activity/agentActivity";
+import { toolDetail } from "../toolMeta";
+import { TOOL_FOOTERS, toolFooterId } from "./registry";
+import { findToolResultEntry, type ToolResultSummaryEntry } from "./summaries";
+
+const traits = (name: string): ToolResultSummaryEntry | undefined => findToolResultEntry(name);
+const detail = (name: string, args: Record<string, unknown>) =>
+  toolDetail({ key: "k", name, arguments: args, status: "completed" } as unknown as ToolActivityCall);
+
+test("a tool's card behaviour comes from its registry entry, for both MCP name forms", () => {
+  for (const name of ["tasks_update", "mcp__bawthub__steps_set", "projects_list", "tasks_reviews_add", "working_memory_update"]) {
+    assert.equal(traits(name)?.resultHeader, true, name);
+  }
+  assert.equal(traits("mcp__bawthub__tasks_get")?.resultHeader, undefined);
+  assert.equal(traits("mcp__bawthub__secret_show")?.opensItself, true);
+  assert.equal(traits("bots_send_message")?.bodyAlwaysShown, true);
+  assert.equal(traits("SendMessage")?.bodyAlwaysShown, undefined);
+});
+
+test("footers are keyed by the tool's own name, whatever server prefix it has", () => {
+  for (const name of Object.keys(TOOL_FOOTERS)) {
+    assert.equal(toolFooterId(name), name);
+    assert.equal(toolFooterId(`mcp__other__${name}`), name);
+  }
+  assert.equal(TOOL_FOOTERS[toolFooterId("Read")], undefined);
+});
+
+test("header detail reads the argument the registry names", () => {
+  assert.equal(detail("Edit", { file_path: "/a/b.ts" }), "/a/b.ts");
+  assert.equal(detail("image_view", { file_path: "/a/b.png" }), "/a/b.png");
+  assert.equal(detail("Glob", { pattern: "**/*.ts" }), "**/*.ts");
+  assert.equal(detail("WebFetch", { url: "https://example.test" }), "https://example.test");
+  assert.equal(detail("web_search", { query: "example" }), "example");
+  assert.equal(detail("Skill", { skill: "example" }), "example");
+  assert.equal(detail("Grep", { pattern: "x", path: "src" }), "/x/ in src");
+});

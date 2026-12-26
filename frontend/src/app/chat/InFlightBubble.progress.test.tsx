@@ -21,7 +21,6 @@ let streams: Record<string, ActiveStream> = {};
 // provider, history, model, service or tool execution requests are made.
 const StreamSnapshots = createContext<{ streams: Record<string, ActiveStream> }>({ streams });
 mock.module("./stream/ChatStreamContext", { namedExports: { useChatStream: () => useContext(StreamSnapshots) } });
-mock.module("./changedFiles/ChangedFilesTurnCard", { defaultExport: () => null });
 mock.module("./ClaudeToolCallCard", { defaultExport: () => <div data-existing-tool>Existing tool UI</div> });
 let InFlightBubble: typeof import("./InFlightBubble").InFlightBubble;
 let useChatStore: typeof import("./useChatStore").useChatStore;
@@ -38,7 +37,7 @@ const bot = "progress-fixture";
 const message = "progress-user";
 function stream(status: ActiveStream["status"] = "streaming", content = ""): ActiveStream {
   return { botId: bot, userId: "fixture", userMessageId: message, assistantMessageId: "progress-assistant", sessionId: "fixture-session",
-    status, content, reasoning: "", reasoningUpdatedAt: null, reasoningBreakOffsets: [], reasoningSegments: [],
+    status, content, reasoning: "", reasoningUpdatedAt: null, reasoningSegments: [],
     userMessage: { id: message, role: "user", content: "Fixture", timestamp: "2026-11-01T00:00:00Z" },
     assistantMessage: { id: "progress-assistant", role: "assistant", content: "", timestamp: "2026-11-01T00:00:00Z" },
     pendingActivity: {}, warnings: [], startedAt: 1000 };

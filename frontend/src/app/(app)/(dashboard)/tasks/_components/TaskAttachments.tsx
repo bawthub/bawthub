@@ -6,7 +6,7 @@ import ImageLightbox from "@/app/chat/ImageLightbox";
 import { uploadImage } from "@/lib/uploads";
 import { readImageFile } from "@/lib/readImageFile";
 import type { TaskImageEdit } from "@/app/tasks/taskImageEdit";
-import { notifyRequestFailure, notifyImageUploadFailures } from "@/app/notifications/notifyRequestFailure";
+import { notifyRequestFailure, notifyImageUploadFailures } from "@/lib/notifications/notifyRequestFailure";
 import TaskAttachmentEditor from "./TaskAttachmentEditor";
 import {
   groupTaskImages,

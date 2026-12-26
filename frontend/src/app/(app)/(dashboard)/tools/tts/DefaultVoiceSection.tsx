@@ -15,7 +15,7 @@ import {
   GLOBAL_SETTINGS, clearRuntimeSetting, runtimeSetting, saveRuntimeSetting, useRuntimeSettings,
 } from "@/app/tools/runtimeSettings";
 import RetryButton from "../../tasks/_components/RetryButton";
-import { fetchJson } from "../_lib/fetchJson";
+import { requestJson } from "@/lib/apiClient";
 import type { MultiProviderVoice } from "@/app/BawtHubConfigurator";
 import { SectionCard } from "./SectionCard";
 
@@ -40,7 +40,7 @@ export default function DefaultVoiceSection({ backendServerUrl }: { backendServe
     queryKey: ["tts-voices", backendServerUrl],
     enabled: !!backendServerUrl,
     queryFn: async () => {
-      const data = await fetchJson<MultiProviderVoice[] | { voices?: MultiProviderVoice[] }>(
+      const data = await requestJson<MultiProviderVoice[] | { voices?: MultiProviderVoice[] }>(
         `${backendServerUrl}/v1/tts/voices`,
       );
       return Array.isArray(data) ? data : (data.voices ?? []);

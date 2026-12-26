@@ -4,7 +4,6 @@ import {
   applyResponseAudioEvent, parseResponseAudio, reconcileHistoryAudio, refreshSavingEntries, registerLiveSink,
   resetResponseAudioForTests, setLivePaused, setLiveSpeech, useResponseAudio,
 } from "./responseAudioStore";
-import { formatAudioTime } from "./ResponseAudioPlayer";
 import { isSpeechPlaying } from "../../nativeShell/speechActivity";
 
 test("saved audio playing counts as speech, so the phone app pauses other music", () => {
@@ -44,7 +43,6 @@ test("resync lookup only asks for saving entries, bounded", async () => {
   assert.equal(urls.length, 0);
 });
 
-test("time format", () => { assert.equal(formatAudioTime(65.9), "1:05"); });
 
 test("history repairs a stale recording but never regresses a terminal state", () => {
   resetResponseAudioForTests();

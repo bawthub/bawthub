@@ -10,6 +10,7 @@ import {
   normalizeToolResultMeta,
   type ToolResultMeta,
 } from "./toolResultApi";
+import { toEpochSeconds } from "@/lib/dates";
 
 export interface ToolCallItem {
   index?: number;
@@ -321,27 +322,6 @@ function callCreatedAt(call: ToolCallItem, event: ToolCallEvent): string {
 
 function callDurationMs(call: ToolCallItem): number | undefined {
   return typeof call.duration_ms === "number" ? call.duration_ms : undefined;
-}
-
-function asEpochSeconds(value: unknown): number | null {
-  if (value === null || value === undefined) return null;
-  if (typeof value === "number" && Number.isFinite(value)) {
-    return value > 10_000_000_000 ? value / 1000 : value;
-  }
-  if (typeof value === "string") {
-    const trimmed = value.trim();
-    const normalized =
-      /^\d{4}-\d{2}-\d{2}[T\s]\d{2}:\d{2}(?::\d{2}(?:\.\d{1,6})?)?$/.test(trimmed)
-        ? `${trimmed.replace(" ", "T")}Z`
-        : trimmed;
-    const numeric = Number(normalized);
-    if (Number.isFinite(numeric)) {
-      return numeric > 10_000_000_000 ? numeric / 1000 : numeric;
-    }
-    const parsed = Date.parse(normalized);
-    if (!Number.isNaN(parsed)) return parsed / 1000;
-  }
-  return null;
 }
 
 function makeCallKey(input: {
@@ -678,7 +658,7 @@ export function mapToolEventsByHistoryMessages(
     .map((message) => ({
       id: message.id || "",
       role: typeof message.role === "string" ? message.role.toLowerCase() : "",
-      ts: asEpochSeconds(message.timestamp),
+      ts: toEpochSeconds(message.timestamp),
     }))
     .filter((message) => Boolean(message.id));
 
@@ -732,7 +712,7 @@ export function mapToolEventsByHistoryMessages(
       // mismatch. It may belong to an older page or a different selected thread;
       // timestamp proximity cannot authorize attaching its tools to this page.
       // Keep the proximity fallback for legacy events with NO message identity.
-      const eventTs = asEpochSeconds(event.message_timestamp ?? event.created_at);
+      const eventTs = toEpochSeconds(event.message_timestamp ?? event.created_at);
       const eventRole = typeof event.message_role === "string" ? event.message_role.toLowerCase() : "";
 
       if (eventTs !== null) {

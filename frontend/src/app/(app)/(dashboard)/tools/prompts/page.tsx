@@ -14,10 +14,11 @@ import {
   isRetiredPrompt, matchesPrompt, newPromptKeyError, panelClass, promptSourceLabel, promptSourceTone, sortPrompts,
   type EditorTab, type PromptNoticeState,
 } from "./_lib/promptEditor";
-import { Btn, Notice } from "./_components/PromptControls";
+import { Btn } from "./_components/PromptControls";
+import { Notice } from "@/lib/ui/Notice";
 import ScopedPromptEditor from "./_components/ScopedPromptEditor";
 import PromptModal from "./_components/PromptModal";
-import { readDevicePreference } from "@/app/devicePreference";
+import { readDevicePreference } from "@/lib/devicePreference";
 import { DEVICE_PREF_KEYS } from "@/lib/prefKeys";
 
 export default function ToolsPromptsPage() {
@@ -132,7 +133,7 @@ function ToolsPromptsPageInner() {
     <DataPanel title="Choose a prompt" description="Search the registry first. Editing opens only after you make a choice."
       loading={catalogLoading} error={catalogError} className={panelClass} bodyClassName="mt-3 sm:mt-4">
       <div className="grid gap-3">
-        {notice && !selectedKey && !showCreateNew ? <Notice tone={notice.tone} message={notice.message} onDismiss={() => setNotice(null)} /> : null}
+        {notice && !selectedKey && !showCreateNew ? <Notice tone={notice.tone} onDismiss={() => setNotice(null)}>{notice.message}</Notice> : null}
         <datalist id="prompt-category-hints">{categorySuggestions.map((category) => <option key={category} value={category} />)}</datalist>
         <div className="overflow-hidden rounded-2xl border border-white/[0.08] bg-slate-950/25">
           {filteredPrompts.length === 0 ? <div className="px-4 py-12 text-center">
@@ -166,7 +167,7 @@ function ToolsPromptsPageInner() {
       setShowCreateNew(false); setNewKey(""); setNewTitle(""); setNotice(null);
     }}>
       <div className="mx-auto grid max-w-xl gap-4">
-        {notice ? <Notice tone={notice.tone} message={notice.message} onDismiss={() => setNotice(null)} /> : null}
+        {notice ? <Notice tone={notice.tone} onDismiss={() => setNotice(null)}>{notice.message}</Notice> : null}
         <label className="grid gap-1.5 text-body text-white/55">Prompt key
           <input value={newKey} onChange={(event) => setNewKey(event.target.value.replace(/\s+/g, "-").toLowerCase())}
             placeholder="e.g. agents.review-summary" className={inputClass} autoFocus

@@ -1,8 +1,9 @@
-import type { OpsJob } from "../(app)/(dashboard)/tools/approvals/_lib/types";
+import type { OpsJob } from "@/lib/opsApi";
 import { cardOf, isAnnouncedRestartJob } from "./announcedRestart";
 import { heldMessagesDetail } from "./heldMessages";
 import { activeOpsJobs, operationLabel, operationPhase, operationSucceeded, operationTerminal } from "./liveOpsJobs";
 import { isRestartOperation, restartPhrase, restartTarget } from "./restartNames";
+import { formatClock } from "@/lib/format";
 
 /** Height of the docked strip, published on <html> so chat, the reasoning
  * drawer and dashboard pages start below it instead of under it. */
@@ -136,10 +137,7 @@ export function opsElapsed(startIso: string | null, endMs: number): string {
   const seconds = Math.max(0, Math.floor((endMs - Date.parse(startIso)) / 1000));
   if (!Number.isFinite(seconds)) return "0s";
   if (seconds < 60) return `${seconds}s`;
-  const h = Math.floor(seconds / 3600);
-  const m = Math.floor((seconds % 3600) / 60);
-  const s = String(seconds % 60).padStart(2, "0");
-  return h ? `${h}:${String(m).padStart(2, "0")}:${s}` : `${m}:${s}`;
+  return formatClock(seconds, { hours: true });
 }
 
 /** A finished job's clock stops at its finish time. */

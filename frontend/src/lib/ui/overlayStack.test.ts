@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
-import { consumeSelectEscape, pushOverlayEscape } from "./overlayStack";
+import { closeTopOverlay, consumeSelectEscape, pushOverlayEscape } from "./overlayStack";
 
 function key(target: EventTarget, name: string): Event {
   const event = Object.assign(new Event("keydown", { cancelable: true }), { key: name });
@@ -21,6 +21,21 @@ test("Escape closes only the topmost overlay, then the next", () => {
   popBottom();
   key(target, "Escape");
   assert.deepEqual(closed, ["top", "bottom"]);
+});
+
+test("the phone's Back closes one overlay at a time, then reports nothing to close", () => {
+  const page = new EventTarget(), pip = new EventTarget();
+  const closed: string[] = [];
+  const popDialog = pushOverlayEscape(page, () => closed.push("dialog"), { modal: true });
+  const popMenu = pushOverlayEscape(page, () => closed.push("menu"));
+  const popPip = pushOverlayEscape(pip, () => closed.push("pip"));
+  assert.equal(closeTopOverlay(page), true);
+  popMenu();
+  assert.equal(closeTopOverlay(page), true);
+  popDialog();
+  assert.deepEqual(closed, ["menu", "dialog"]);
+  assert.equal(closeTopOverlay(page), false, "nothing open: the app goes back a page");
+  popPip();
 });
 
 test("Escape already handled by a control leaves the overlay open", () => {

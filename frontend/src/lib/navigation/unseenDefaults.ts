@@ -1,13 +1,11 @@
 import { NAVIGATION_CATALOG } from "./catalog";
 import { DEFAULT_MAIN_MENU } from "./main";
-import { CHAT_MODES_MIGRATION_SEEN_KEY } from "./chatModes";
 import type {
   HomeMenuConfig,
   MainMenuConfig,
   NavigationMenuConfigs,
   NavigationMenuKey,
   NavigationTarget,
-  ToolsMenuConfig,
 } from "./types";
 
 // A saved menu is a snapshot: a destination added to the catalog (and to a
@@ -28,18 +26,9 @@ export function groupSeenKey(groupId: string): string {
   return `${GROUP_KEY_PREFIX}${groupId}`;
 }
 
-/**
- * Marks a saved main menu as already carrying the one-time TASK-2174 layout
- * (applyFinalLayout + applyLayoutMoves). Any save writes it, so later admin
- * moves of those rows are not undone on read.
- */
-export const LAYOUT_MIGRATION_SEEN_KEY = "migration:task-2174-layout";
-
 /** The catalog keys and default group keys a menu has now seen; written on every menu save. */
 export function currentSeenKeys(): string[] {
   return [
-    LAYOUT_MIGRATION_SEEN_KEY,
-    CHAT_MODES_MIGRATION_SEEN_KEY,
     ...NAVIGATION_CATALOG.map((entry) => entry.key),
     ...mainLevels(DEFAULT_MAIN_MENU).flatMap((level) =>
       level.items.filter(isGroupLike).map((group) => groupSeenKey(group.id)),
@@ -87,7 +76,6 @@ function mainLevels(menu: MainMenuConfig): Level[] {
 const LEVELS: { [K in NavigationMenuKey]: LevelReader<K> } = {
   home: (menu: HomeMenuConfig) => menu.rows.map((row) => ({ parentId: row.id, items: row.items })),
   main: mainLevels,
-  tools: (menu: ToolsMenuConfig) => [{ parentId: null, items: menu.items }],
 };
 
 function isGroupLike(item: MenuItemLike): boolean {

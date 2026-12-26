@@ -1,5 +1,6 @@
 "use client";
 
+import { requestJson } from "@/lib/apiClient";
 import React, { useEffect, useId, useMemo, useRef, useState } from "react";
 import { PopupShell } from "@/lib/ui/PopupShell";
 import { Check, Loader2, Maximize2, Minimize2, RotateCcw, Save, Users, X } from "lucide-react";
@@ -7,6 +8,7 @@ import { toolsApi, type BotProfileDetail } from "@/app/tools/api";
 import { loadRefinePrompt, RefineButton } from "@/app/refine";
 import { saveBaseSystemPrompt } from "./saveBaseSystemPrompt";
 import ToolDiffViewer from "./ToolDiffViewer";
+import { Notice } from "@/lib/ui/Notice";
 
 const REFINE_INSTRUCTION_KEY = "chat.system_prompt_refine_instruction";
 
@@ -14,6 +16,7 @@ const REFINE_INSTRUCTION_KEY = "chat.system_prompt_refine_instruction";
 const loadSystemPromptRefineInstruction = (signal: AbortSignal) =>
   loadRefinePrompt(REFINE_INSTRUCTION_KEY, signal);
 
+const CHANGED_ELSEWHERE_MESSAGE = "This was changed somewhere else while you were editing, so yours wasn't saved. Your text is still here. Save again to replace theirs.";
 const RESET_FAILED_MESSAGE = "Saved, but the session reset failed. Try again.";
 
 /**
@@ -168,15 +171,19 @@ export default function QuickSystemPromptEditor({
   }, [loading]);
 
   const resetAgentSession = async () => {
-    const response = await fetch("/api/chat/proxy/v1/chat/session/reset", {
+    await requestJson<unknown>("/api/chat/proxy/v1/chat/session/reset", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ bot_id: selectedBot }),
     });
-    if (!response.ok) {
-      const text = await response.text().catch(() => "");
-      throw new Error(text || "Saved, but failed to reset session.");
-    }
+  };
+
+  /** The saved text moved on since this editor opened (another window, or a bot): stop once, and let a second save replace it. */
+  const changedElsewhere = (stored: string, storedTitle = originalTitle) => {
+    if (stored === original && storedTitle === originalTitle) return false;
+    setOriginal(stored);
+    setOriginalTitle(storedTitle);
+    setError(CHANGED_ELSEWHERE_MESSAGE);
+    return true;
   };
 
   const handleSave = async (saveMode: "save" | "reset") => {
@@ -189,11 +196,14 @@ export default function QuickSystemPromptEditor({
 
       if (mode === "base") {
         if (!profile) return;
+        if (changedElsewhere((await toolsApi.getBotProfile(selectedBot)).system_prompt || "")) return;
         const updated = await saveBaseSystemPrompt(selectedBot, draft);
         setProfile(updated);
         setOriginal(updated.system_prompt || "");
         setDraft(updated.system_prompt || "");
       } else if (mode === "persona" && personaId != null) {
+        const stored = await toolsApi.getPersona(personaId);
+        if (changedElsewhere(stored.body || "", stored.title || "")) return;
         const updated = await toolsApi.updatePersona(personaId, { body: draft, title: personaTitle.trim() });
         setOriginal(updated.body || "");
         setDraft(updated.body || "");
@@ -320,9 +330,9 @@ export default function QuickSystemPromptEditor({
 
         <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-5 py-4 sm:px-6">
           {error && (
-            <div className="mb-4 rounded-xl border border-red-400/35 bg-red-500/10 px-3 py-2 text-body text-red-200">
+            <Notice tone="error" className="mb-4">
               {error}
-            </div>
+            </Notice>
           )}
 
           {showTitleInput && (

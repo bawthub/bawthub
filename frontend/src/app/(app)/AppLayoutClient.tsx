@@ -28,16 +28,15 @@ import DebugLogPanel from "../DebugLogPanel";
 import { SpotlightProvider } from "../spotlight/SpotlightContext";
 import SpotlightHost from "../spotlight/SpotlightHost";
 import GlobalTaskModal from "../tasks/GlobalTaskModal";
-import GlobalApprovalModal from "../chat/GlobalApprovalModal";
+import ChatHosts from "../chat/ChatHosts";
 import PendingApprovalsSync from "../notifications/PendingApprovalsSync";
-import { NotificationHost } from "../notifications";
-import DirectReplyPopups from "../chat/directMessage/DirectReplyPopups";
+import NotificationHost from "@/app/notifications/NotificationHost";
 import NavigationShortcutDispatcher from "../NavigationShortcutDispatcher";
 import AppActionHost from "../appActions/AppActionHost";
 import AutopilotNavigator from "../chat/AutopilotNavigator";
 import WorkspaceSplitLayout from "../chat/WorkspaceSplitLayout";
-import ChatArtifactViewer from "../chat/ChatArtifactViewer";
-import { DESKTOP_AVATAR } from "../avatar/desktopMode";
+import ArtifactPopupHost from "../chat/ArtifactPopupHost";
+import { DESKTOP_AVATAR } from "@/lib/desktopMode";
 import { settleStartRequestInCall, useVoiceCallControls } from "../voiceCallControls";
 import { useFocusSurface } from "../chat/stream/focusRegistry";
 import {
@@ -250,7 +249,7 @@ function AppShell({ children }: { children: React.ReactNode }) {
             owns an independent right-hand scroll container. */}
         <WorkspaceSplitLayout pathname={pathname}>{children}</WorkspaceSplitLayout>
       </div>
-      <ChatArtifactViewer />
+      <ArtifactPopupHost />
       {!DESKTOP_AVATAR && <DebugLogPanel />}
     </>
   );
@@ -278,17 +277,12 @@ export default function AppLayout({
                   via useTaskModalStore (overview, activity feed, notifications,
                   all-tasks grid) instead of navigating to a task route. */}
               {!DESKTOP_AVATAR && <GlobalTaskModal />}
-              {/* Shared Approve/Deny popup (TASK-305) — singleton portal opened
-                  from the notification bell via useApprovalModalStore. Inside
-                  ChatStreamProvider so the card can dispatch the continuation turn. */}
-              {!DESKTOP_AVATAR && <GlobalApprovalModal />}
+              {!DESKTOP_AVATAR && <ChatHosts />}
               {/* Transient toast/banner portal (TASK-523) — app-wide ephemeral
                   feedback via the imperative `notify()` API. Distinct from the
                   DB-backed bell above; dies on reload. */}
               {/* TASK-3300: the desktop avatar window shows no toasts or relay pills. */}
               {!DESKTOP_AVATAR && <NotificationHost />}
-              {/* TASK-3548: /msg replies shown where the user is. */}
-              {!DESKTOP_AVATAR && <DirectReplyPopups />}
             </SpotlightProvider>
           </ChatStreamProvider>
         </VoiceCapabilityProvider>

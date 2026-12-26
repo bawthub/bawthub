@@ -8,7 +8,7 @@ import type {
   MediaProviderCapabilities,
 } from "../_lib/mediaApi";
 import { mediaApi } from "../_lib/mediaApi";
-import { providerLabel } from "./GenerationCard";
+import { deleteLabel, providerLabel } from "./GenerationCard";
 
 const MIME_EXTENSIONS: Record<string, string> = { jpeg: "jpg", quicktime: "mov", "svg+xml": "svg" };
 
@@ -22,7 +22,7 @@ function extensionForMime(mime: string | null | undefined): string | null {
 interface MediaLightboxProps {
   generation: MediaGeneration;
   onClose: () => void;
-  onDelete: (id: string) => void;
+  onDelete: () => void;
   onUsePrompt?: (prompt: string) => void;
   alternateProvider?: MediaProviderCapabilities;
   rerunning?: boolean;
@@ -79,14 +79,14 @@ export default function MediaLightbox({
 
   const handleConfirmDelete = useCallback(() => {
     setConfirmDelete(false);
-    onDelete(generation.id);
-  }, [generation.id, onDelete]);
+    onDelete();
+  }, [onDelete]);
 
   const isVideo = generation.media_type === "video";
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[200] flex flex-col items-center justify-center bg-black/90 backdrop-blur-sm"
+      className="fixed inset-0 z-popup flex flex-col items-center justify-center bg-black/90 backdrop-blur-sm"
       onClick={onClose}
     >
       {/* Close button — top right */}
@@ -138,50 +138,54 @@ export default function MediaLightbox({
 
         {/* Action buttons */}
         <div className="flex items-center gap-2 shrink-0">
-          {/* Copy prompt to composer */}
-          {onUsePrompt && generation.prompt && (
+          {/* On a phone the delete question takes their place, so the caption keeps its room. */}
+          <div className={`flex items-center gap-2 ${confirmDelete ? "max-sm:hidden" : ""}`}>
+            {/* Copy prompt to composer */}
+            {onUsePrompt && generation.prompt && (
+              <button
+                type="button"
+                onClick={() => onUsePrompt(generation.prompt)}
+                title="Copy prompt to composer"
+                className="flex h-11 w-11 items-center justify-center rounded-full border border-white/15 bg-white/10 text-white transition hover:bg-white/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300/70"
+              >
+                <Copy className="h-4 w-4" />
+              </button>
+            )}
+
+            {alternateProvider && onRerun && (
+              <button
+                type="button"
+                onClick={() => onRerun(alternateProvider)}
+                disabled={rerunning}
+                title={`Run with ${alternateProvider.label}`}
+                aria-label={`Run with ${alternateProvider.label}`}
+                className="flex h-11 items-center gap-2 rounded-full border border-cyan-200/30 bg-cyan-500/20 px-3 text-body font-medium text-cyan-50 transition hover:bg-cyan-400/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300/70 disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                <Repeat2 className={`h-4 w-4 ${rerunning ? "animate-pulse" : ""}`} />
+                <span className="hidden sm:inline">Run with {alternateProvider.label}</span>
+              </button>
+            )}
+
+            {/* Download */}
             <button
               type="button"
-              onClick={() => onUsePrompt(generation.prompt)}
-              title="Copy prompt to composer"
+              onClick={handleDownload}
+              title="Download"
+              aria-label="Download generation"
               className="flex h-11 w-11 items-center justify-center rounded-full border border-white/15 bg-white/10 text-white transition hover:bg-white/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300/70"
             >
-              <Copy className="h-4 w-4" />
+              <Download className="h-4 w-4" />
             </button>
-          )}
-
-          {alternateProvider && onRerun && (
-            <button
-              type="button"
-              onClick={() => onRerun(alternateProvider)}
-              disabled={rerunning}
-              title={`Run with ${alternateProvider.label}`}
-              aria-label={`Run with ${alternateProvider.label}`}
-              className="flex h-11 items-center gap-2 rounded-full border border-cyan-200/30 bg-cyan-500/20 px-3 text-body font-medium text-cyan-50 transition hover:bg-cyan-400/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300/70 disabled:cursor-not-allowed disabled:opacity-40"
-            >
-              <Repeat2 className={`h-4 w-4 ${rerunning ? "animate-pulse" : ""}`} />
-              <span className="hidden sm:inline">Run with {alternateProvider.label}</span>
-            </button>
-          )}
-
-          {/* Download */}
-          <button
-            type="button"
-            onClick={handleDownload}
-            title="Download"
-            aria-label="Download generation"
-            className="flex h-11 w-11 items-center justify-center rounded-full border border-white/15 bg-white/10 text-white transition hover:bg-white/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300/70"
-          >
-            <Download className="h-4 w-4" />
-          </button>
+          </div>
 
           {/* Delete with inline confirm */}
           {confirmDelete ? (
             <div className="flex items-center gap-1.5">
-              <span className="text-caption text-red-400">Delete?</span>
+              <span className="max-w-20 text-right text-caption leading-tight text-red-400">{deleteLabel(generation)}?</span>
               <button
                 type="button"
                 onClick={handleConfirmDelete}
+                aria-label={deleteLabel(generation)}
                 className="h-9 w-9 rounded-full border border-red-400/30 bg-red-500/20 hover:bg-red-500/30 flex items-center justify-center text-red-300 transition"
               >
                 <Check className="h-3.5 w-3.5" />
@@ -189,6 +193,7 @@ export default function MediaLightbox({
               <button
                 type="button"
                 onClick={() => setConfirmDelete(false)}
+                aria-label="Cancel"
                 className="h-9 w-9 rounded-full border border-white/10 bg-white/5 hover:bg-white/10 flex items-center justify-center text-white/50 transition"
               >
                 <X className="h-3.5 w-3.5" />
@@ -198,7 +203,8 @@ export default function MediaLightbox({
             <button
               type="button"
               onClick={() => setConfirmDelete(true)}
-              title="Delete"
+              title={deleteLabel(generation)}
+              aria-label={deleteLabel(generation)}
               className="flex h-11 w-11 items-center justify-center rounded-full border border-white/15 bg-white/10 text-white transition hover:bg-white/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300/70"
             >
               <Trash2 className="h-4 w-4" />

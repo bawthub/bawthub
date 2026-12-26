@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useLiveRefresh } from "@/app/notifications/liveRefresh";
-import { useBotIcon } from "@/app/chat/useBotIcon";
+import { useLiveRefresh } from "@/lib/notifications/liveRefresh";
+import { useBotIcon } from "@/lib/bots/useBotIcon";
 import { QUEUE_REFRESH } from "./queueRefresh";
 import { useNow, fmtElapsed } from "@/app/chat/agentDock/FloatingAgentPill";
 import { type BotQueue, type BotIssues, type Head, isActive, senderLabel, summarizeIssues, headline } from "./queueView";

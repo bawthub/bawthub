@@ -2,14 +2,16 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate, useNavigationType } from "react-router-dom";
+import { readArtifactPopup, withArtifactPopup } from "@/lib/artifactPopupUrl";
 import { normalizeTaskRef } from "@/lib/taskLink";
 import TaskModal from "@/app/(app)/(dashboard)/tasks/_components/TaskModal";
-import { useTaskModalStore } from "./useTaskModalStore";
+import { useTaskModalStore } from "@/lib/useTaskModalStore";
 import {
   browserHistoryIndex,
   loadTaskModalOpening,
   observeHistoryWrites,
   pageRewriteOnClose,
+  pageSearch,
   saveTaskModalOpening,
   readTaskModalParam,
   taskModalCloseSteps,
@@ -17,6 +19,7 @@ import {
   taskModalRefMatches,
   withTaskModalDepth,
   withTaskModalParam,
+  withTaskOnTop,
   type TaskModalOpening,
 } from "./taskModalUrl";
 
@@ -71,12 +74,12 @@ export default function GlobalTaskModal() {
     // A push opens over the current entry; a URL that already has the popup
     // sits `depth` entries above its page (0 for a pasted link or a reload of one).
     const depth = pushing ? 0 : taskModalDepth(loc.state);
-    openingRef.current = { index: Math.max(0, index - depth), pathname: loc.pathname, search: withTaskModalParam(loc.search, null) };
+    openingRef.current = { index: Math.max(0, index - depth), pathname: loc.pathname, search: pageSearch(loc.search) };
   }, []);
 
   const notePopupPage = useCallback((url: { pathname: string; search: string }) => {
     if (readTaskModalParam(url.search)) {
-      popupPageRef.current = { pathname: url.pathname, search: withTaskModalParam(url.search, null) };
+      popupPageRef.current = { pathname: url.pathname, search: pageSearch(url.search) };
     }
   }, []);
   // The router renders each URL change in a transition, so a page write
@@ -125,7 +128,9 @@ export default function GlobalTaskModal() {
     if (store.taskId) store.closeTask();
     // Only on the entry the popup opened over, never another entry or page.
     if (!opening || !page || opening.index !== browserHistoryIndex() || opening.pathname !== location.pathname) return;
-    const search = pageRewriteOnClose(opening, page);
+    const rewrite = pageRewriteOnClose(opening, page);
+    // A Playground item the task was opened from stays open.
+    const search = rewrite === null ? null : withArtifactPopup(rewrite, readArtifactPopup(location.search));
     if (search !== null && search !== location.search) {
       navigate({ pathname: location.pathname, search, hash: location.hash }, { replace: true, state: location.state });
     }
@@ -150,7 +155,7 @@ export default function GlobalTaskModal() {
       const ref = loaded && loaded.id === taskId ? loaded.shortId : taskId;
       rememberOpening(current, true);
       navigate(
-        { pathname: current.pathname, search: withTaskModalParam(current.search, ref), hash: current.hash },
+        { pathname: current.pathname, search: withTaskOnTop(current.search, ref), hash: current.hash },
         { state: withTaskModalDepth(current.state, depth) },
       );
       return;
@@ -167,9 +172,9 @@ export default function GlobalTaskModal() {
       // live URL, so a write not yet rendered is kept.
       const page = popupPageRef.current;
       const live = window.location.pathname === current.pathname ? window.location.search : current.search;
-      const search = page && page.pathname === current.pathname ? page.search : live;
+      const search = pageSearch(page && page.pathname === current.pathname ? page.search : live);
       navigate(
-        { pathname: current.pathname, search: withTaskModalParam(search, null), hash: current.hash },
+        { pathname: current.pathname, search: withArtifactPopup(search, readArtifactPopup(live)), hash: current.hash },
         { replace: true, state: current.state },
       );
     }

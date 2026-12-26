@@ -1,7 +1,7 @@
 import React, { useEffect, useRef } from "react";
 import { Plus, Send, Users } from "lucide-react";
-import { BotAvatar } from "../BotAvatar";
-import { useBotColors } from "../useBotColors";
+import { BotAvatar } from "@/lib/bots/BotAvatar";
+import { useBotColors } from "@/lib/bots/useBotColors";
 import { getPalette } from "@/lib/botColorUtils";
 import { ALL_RECIPIENT } from "./parseDirectMessage";
 import { optionKey, type RecipientOption } from "./useDirectMessage";

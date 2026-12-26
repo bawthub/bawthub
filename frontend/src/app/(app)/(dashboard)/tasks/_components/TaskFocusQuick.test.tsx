@@ -80,7 +80,7 @@ test("Focus sends the bottom-of-order focus write and never reaches the row's ow
   }
 });
 
-test("#rank opens the focus list on the layer the caller asks for (Spotlight sits at z-[2000])", async () => {
+test("#rank opens the focus list on the shared popup layer, so it shows over Search", async () => {
   const window = new Window({ url: "http://localhost/", width: 390, height: 800 });
   const saved = globalThis.fetch;
   const savedHTMLElement = globalThis.HTMLElement;
@@ -102,15 +102,14 @@ test("#rank opens the focus list on the layer the caller asks for (Spotlight sit
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } });
   try {
     await act(async () => root.render(wrap(
-      <TaskFocusQuick task={{ id: "a", shortId: "TASK-1", status: "QUEUED", focusRank: 4 }} listZClassName="z-[2100]" />,
+      <TaskFocusQuick task={{ id: "a", shortId: "TASK-1", status: "QUEUED", focusRank: 4 }} />,
       client,
     )));
     const rank = host.querySelector<HTMLButtonElement>('button[aria-label="TASK-1 is focus #4; move it"]');
     assert.ok(rank);
     await act(async () => rank.click());
-    const layer = document.body.querySelector(".z-\\[2100\\]");
-    assert.ok(layer, "the focus list mounts on the requested layer");
-    assert.ok(document.body.querySelector(".z-\\[1100\\]") === null, "not on the default layer under Spotlight");
+    const layer = document.body.querySelector(".z-popup");
+    assert.ok(layer && !host.contains(layer), "the focus list mounts in the body on the popup layer");
   } finally {
     await act(async () => root.unmount());
     client.clear();

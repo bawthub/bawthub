@@ -2,7 +2,7 @@ import { useId, useState } from "react";
 import { Pencil, X } from "lucide-react";
 import { PopupShell } from "@/lib/ui/PopupShell";
 import { EmojiPicker } from "@/lib/ui/EmojiPicker";
-import { BotAvatar } from "@/app/chat/BotAvatar";
+import { BotAvatar } from "@/lib/bots/BotAvatar";
 import { getPalette } from "@/lib/botColorUtils";
 import { useIdentityColorMap } from "@/lib/useIdentityColors";
 

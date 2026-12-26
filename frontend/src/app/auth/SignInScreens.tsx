@@ -4,9 +4,10 @@ import { claimOwner, takeSetupCodeFromUrl } from "@/lib/auth/signInState";
 import { signInWithPasskey, signInWithPassword } from "@/lib/auth/authClient";
 import { OidcButtons } from "./OidcButtons";
 import { HomeNetworkPicker, useHomeNetworkUsers } from "./HomeNetworkPicker";
-import { useDesktopFrame, useDesktopSignIn, type BrowserSignIn } from "@/app/avatar/desktopMode";
-import { hasCapability, shellCall, shellInfo } from "@/app/nativeShell/nativeShell";
+import { useDesktopFrame, useDesktopSignIn, type BrowserSignIn } from "@/lib/desktopMode";
+import { hasCapability, shellCall, shellInfo } from "@/lib/nativeShell";
 import { RecoverySurface, useUsablePage } from "@/lib/RecoverySurface";
+import { Notice } from "@/lib/ui/Notice";
 
 /**
  * The screens SignInGate shows before anyone is signed in (TASK-1467 slice
@@ -18,7 +19,7 @@ export function AuthScreen({ title, description, children }: { title: string; de
   useUsablePage();
   useDesktopFrame();
   return (
-    <main className="app-page-background fixed inset-0 z-[1000] flex min-h-dvh items-start justify-center overflow-y-auto px-4 py-8 text-white">
+    <main className="app-page-background fixed inset-0 z-popup flex min-h-dvh items-start justify-center overflow-y-auto px-4 py-8 text-white">
       {/* Auto margins centre it, but never push a tall list above the scroll top. */}
       <div className="my-auto w-full max-w-sm">
         <h1 className="text-center text-heading font-semibold text-white/90">{title}</h1>
@@ -61,9 +62,9 @@ function Field({ id, label, hint, children }: { id: string; label: string; hint?
 function FormError({ message }: { message: string | null }) {
   if (!message) return null;
   return (
-    <p role="alert" className="rounded-xl border border-rose-400/30 bg-rose-500/10 px-3 py-2 text-body text-rose-100">
+    <Notice tone="error">
       {message}
-    </p>
+    </Notice>
   );
 }
 

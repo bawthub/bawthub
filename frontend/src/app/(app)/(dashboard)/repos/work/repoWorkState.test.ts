@@ -3,7 +3,7 @@ import test from "node:test";
 import type { WorkRow } from "@/lib/repoWork";
 import { buildWorkspaceModel } from "../workspace/buildWorkspaceModel";
 import { groupAction } from "../workspace/groupAction";
-import { repoFileIdentityKey, type RepoWorkFrame, type WorkspaceCandidate, type WorkspaceFileAttribution, type WorkTreeFrame } from "../workspace/types";
+import { repoFileIdentityKey, type RepoWorkFrame, type WorkspaceCandidate, type WorkspaceFileAttribution, type WorkTreeFrame } from "@/lib/repoWorkspace";
 import { mergeWorkFrame, savedAgain, workspaceData, type RepoWork } from "./repoWorkState";
 import { rowGroup } from "./rowGroups";
 

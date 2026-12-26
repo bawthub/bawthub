@@ -1,4 +1,4 @@
-import { RequestError } from "@/lib/requestError";
+import { requestJson } from "@/lib/apiClient";
 
 export type MediaProviderId = "grok" | "openai" | (string & {});
 
@@ -50,6 +50,8 @@ export interface MediaGeneration {
   error?: string;
   created_at: string;
   completed_at?: string;
+  /** A bot made it in chat: deleting it here leaves it in the chat. */
+  made_in_chat?: boolean;
 }
 
 export interface MediaGenerationList {
@@ -178,18 +180,6 @@ export const FALLBACK_MEDIA_PROVIDERS: MediaProviderCapabilities[] = [
   },
 ];
 
-function responseJson<T>(response: Response): Promise<T> {
-  if (!response.ok) {
-    return response
-      .json()
-      .catch(() => null)
-      .then((body: { detail?: string } | null) => {
-        throw new RequestError(body?.detail || `Request failed (${response.status})`, response.status);
-      });
-  }
-  return response.json() as Promise<T>;
-}
-
 export interface VideoHandoffOffer {
   token: string;
   generation: number;
@@ -200,8 +190,7 @@ export interface VideoHandoffOffer {
 }
 
 const postJson = <T,>(url: string, body: unknown): Promise<T> =>
-  fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
-    .then(responseJson<T>)
+  requestJson<T>(url, { method: "POST", body: JSON.stringify(body) })
     // A dropped connection says nothing about what the server finished.
     .catch((error: unknown) => {
       if (error instanceof TypeError) throw new Error("Lost contact with the server. Check the GPU panel for what completed.");
@@ -223,34 +212,34 @@ export const mediaApi = {
     postJson("/api/media/local-video/handoff/confirm",
       { user, expected_generation: offer.generation, token: offer.token, approved: true }),
   localVideoModel: (): Promise<LocalVideoModel> =>
-    fetch("/api/media/local-video/model").then(responseJson<LocalVideoModel>),
+    requestJson<LocalVideoModel>("/api/media/local-video/model"),
   localVideoGpu: (): Promise<LocalVideoGpuStatus> =>
-    fetch("/api/media/local-video/gpu").then(responseJson<LocalVideoGpuStatus>),
+    requestJson<LocalVideoGpuStatus>("/api/media/local-video/gpu"),
   installLocalVideoModel: (): Promise<LocalVideoModel> =>
-    fetch("/api/media/local-video/model/install", { method: "POST" }).then(responseJson<LocalVideoModel>),
+    requestJson<LocalVideoModel>("/api/media/local-video/model/install", { method: "POST" }),
   removeLocalVideoModel: (): Promise<LocalVideoModel> =>
-    fetch("/api/media/local-video/model", { method: "DELETE" }).then(responseJson<LocalVideoModel>),
+    requestJson<LocalVideoModel>("/api/media/local-video/model", { method: "DELETE" }),
 
   expandPrompt: (data: PromptExpansionRequest, signal?: AbortSignal): Promise<PromptExpansion> =>
-    fetch("/api/media/prompts/expand", {
+    requestJson<PromptExpansion>("/api/media/prompts/expand", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(data),
       signal,
-    }).then(responseJson<PromptExpansion>),
+    }),
 
   create: (data: MediaGenerationRequest): Promise<MediaGeneration> =>
-    fetch("/api/media/generations", {
+    requestJson<MediaGeneration>("/api/media/generations", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(data),
-    }).then(responseJson<MediaGeneration>),
+    }),
 
   get: (id: string): Promise<MediaGeneration> =>
-    fetch(`/api/media/generations/${id}`).then(responseJson<MediaGeneration>),
+    requestJson<MediaGeneration>(`/api/media/generations/${id}`),
 
   providers: (): Promise<MediaProviderList> =>
-    fetch("/api/media/providers").then(responseJson<MediaProviderList>),
+    requestJson<MediaProviderList>("/api/media/providers"),
 
   list: (params?: {
     media_type?: string;
@@ -261,13 +250,12 @@ export const mediaApi = {
     if (params?.media_type) qs.set("media_type", params.media_type);
     if (params?.limit) qs.set("limit", String(params.limit));
     if (params?.offset) qs.set("offset", String(params.offset));
-    return fetch(`/api/media/generations?${qs}`).then(responseJson<MediaGenerationList>);
+    return requestJson<MediaGenerationList>(`/api/media/generations?${qs}`);
   },
 
-  delete: (id: string): Promise<void> =>
-    fetch(`/api/media/generations/${id}`, { method: "DELETE" }).then((response) => {
-      if (!response.ok) throw new RequestError(`Delete failed (${response.status})`, response.status);
-    }),
+  delete: async (id: string): Promise<void> => {
+    await requestJson(`/api/media/generations/${id}`, { method: "DELETE" }, "Delete failed");
+  },
 
   contentUrl: (id: string) => `/api/media/generations/${id}/content`,
   thumbnailUrl: (id: string) => `/api/media/generations/${id}/thumbnail`,

@@ -39,7 +39,7 @@ export default function InlineQuestion({ calls, selectedBot }: { calls: ToolActi
 }
 
 /** Outside a turn's gutter column, align the record with the bubble text. */
-const legacyFrame = (record: React.ReactNode) => <div className="ml-12 mt-1.5 sm:ml-[52px]">{record}</div>;
+const legacyFrame = (record: React.ReactNode) => <div className="mt-1.5 wide-chat:ml-[52px]">{record}</div>;
 
 /**
  * One question's read-only record. `frame` wraps it only when there is a record

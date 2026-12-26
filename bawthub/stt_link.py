@@ -18,6 +18,7 @@ from bawthub.constants import (
     SAMPLE_RATE,
     SAMPLES_PER_FRAME,
     STT_DELAY_SEC,
+    STT_LAST_WORD_SEC,
     STT_PROVIDER,
 )
 from bawthub.exceptions import MissingServiceUnavailable, make_ora_error
@@ -55,6 +56,7 @@ class SttLink:
         self.last_message_time: float = 0
         self.end_of_flush_time: float | None = None
         self.flush_timer = Stopwatch()
+        self.flush_sec = STT_DELAY_SEC  # audio the current flush waits for
         # TASK-2826: silence we pad into the STT at each flush, as
         # (STT-clock start, seconds). The STT's word times count it, the
         # input clock doesn't, so without this every turn pushed the gate's
@@ -270,8 +272,16 @@ class SttLink:
             self.swapping = False
         logger.info("STT reconnected mid-call (bot=%s)", self._call.bot_id)
 
-    async def flush(self, stt: SpeechToText) -> None:
-        self.end_of_flush_time = stt.current_time + stt.delay_sec
+    async def flush(self, stt: SpeechToText, *, mid_speech: bool = False) -> None:
+        """Get the turn's last words out of the recognizer.
+
+        ``mid_speech``: no pause came first (Send now), so a word may only just
+        have been said and needs longer to come out (TASK-4035).
+        """
+        self.flush_sec = stt.delay_sec
+        if mid_speech and self.provider not in FINAL_ONLY_STT_PROVIDERS:
+            self.flush_sec += STT_LAST_WORD_SEC
+        self.end_of_flush_time = stt.current_time + self.flush_sec
         self.flush_timer = Stopwatch()
         try:
             if self.provider in FINAL_ONLY_STT_PROVIDERS:
@@ -283,7 +293,7 @@ class SttLink:
                     stt.sent_samples / SAMPLE_RATE - STT_DELAY_SEC + stt.delay_sec
                 )
                 await stt.send_marker(0)
-            num_frames = int(math.ceil(stt.delay_sec / FRAME_TIME_SEC)) + 1
+            num_frames = int(math.ceil(self.flush_sec / FRAME_TIME_SEC)) + 1
             zero = np.zeros(SAMPLES_PER_FRAME, dtype=np.float32)
             self.padding.append(
                 (stt.sent_samples / SAMPLE_RATE, num_frames * FRAME_TIME_SEC)

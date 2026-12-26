@@ -1,12 +1,12 @@
 import { useEffect } from "react";
-import { desktopInvoke, type TauriInvoke } from "./desktopMode";
+import { desktopInvoke, type TauriInvoke } from "@/lib/desktopMode";
+import { onAppEvent } from "@/lib/appEvents";
 
-/**
+/*
  * TASK-3790: passes a bot's `computer_use` request to the desktop app and the
  * outcome back. The app decides (desktop/avatar-overlay/src-tauri/src/control):
  * its switch, banner and Stop are native windows this page can't reach.
  */
-export const COMPUTER_USE_WINDOW_EVENT = "app:computer-use";
 
 export interface ComputerUseEvent {
   _type: "computer_use";
@@ -88,11 +88,9 @@ export function useComputerUse(): void {
     const invoke = desktopInvoke();
     if (!invoke) return;
     const claim = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
-    const onRequest = (e: Event) => {
-      const event = parseComputerUse((e as CustomEvent).detail);
+    return onAppEvent("app:computer-use", (detail) => {
+      const event = parseComputerUse(detail);
       if (event) void runComputerUse(event, invoke, (body) => postReply(event, claim, body));
-    };
-    window.addEventListener(COMPUTER_USE_WINDOW_EVENT, onRequest);
-    return () => window.removeEventListener(COMPUTER_USE_WINDOW_EVENT, onRequest);
+    });
   }, []);
 }

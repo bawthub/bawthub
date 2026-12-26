@@ -1,8 +1,5 @@
-import { findNavigationDestination, NAVIGATION_CATALOG } from "./navigation/catalog";
-import type {
-  NavigationChromeDefinition,
-  NavigationDestinationDefinition,
-} from "./navigation/types";
+import { findNavigationDestination } from "./navigation/catalog";
+import type { NavigationChromeDefinition } from "./navigation/types";
 
 export type NavPageConfig = NavigationChromeDefinition;
 
@@ -14,9 +11,6 @@ const DEFAULT_CONFIG: NavPageConfig = {
 };
 
 /** Resolve page chrome from stable destination metadata rather than route prefixes. */
-export function getNavPageConfig(
-  pathname: string,
-  catalog: ReadonlyArray<NavigationDestinationDefinition> = NAVIGATION_CATALOG,
-): NavPageConfig {
-  return findNavigationDestination(pathname, catalog)?.chrome ?? DEFAULT_CONFIG;
+export function getNavPageConfig(pathname: string): NavPageConfig {
+  return findNavigationDestination(pathname)?.chrome ?? DEFAULT_CONFIG;
 }

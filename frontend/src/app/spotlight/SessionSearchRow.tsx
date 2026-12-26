@@ -1,5 +1,5 @@
 import { Info, MessagesSquare } from "lucide-react";
-import { BotChip } from "@/app/chat/BotChip";
+import { BotChip } from "@/lib/bots/BotChip";
 import { getPalette, type BotColorMap } from "@/lib/botColorUtils";
 import type { BotRecord } from "@/lib/useBots";
 import type { SearchResult } from "./SearchProvider";

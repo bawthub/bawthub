@@ -97,6 +97,32 @@ async def test_zero_word_reply_with_tts_quest_sends_eos(
 
 
 @pytest.mark.asyncio
+async def test_a_replaced_connection_sends_nothing_for_a_reply_already_begun(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """TASK-4199: the page redialled while this reply was getting ready."""
+    asked: list[Any] = []
+
+    class LLM(_fake_llm(["Sure."])):
+        async def chat_completion(self, _messages: Any):
+            asked.append(_messages)
+            yield "Sure."
+
+    handler = _handler(monkeypatch, LLM, FakeTTSQuest(FakeTTS()))
+    handler.page_id = "replaced-page"
+
+    async def form_check(**kwargs: Any) -> None:
+        asked.append(kwargs)
+
+    monkeypatch.setattr(handler_mod, "answer_spoken", form_check)
+    reply = start_reply(handler)
+    handler.stop_sending()
+    await handler._generate_response_task(reply)  # pyright: ignore[reportPrivateUsage]
+    assert asked == []
+    assert handler_mod.voice_sessions.sent_unseen("replaced-page", None) is False
+
+
+@pytest.mark.asyncio
 async def test_handler_passes_selected_chat_session_to_request(
     monkeypatch: pytest.MonkeyPatch,
 ):

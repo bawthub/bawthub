@@ -4,7 +4,7 @@ import { applyToolChipColors } from "./useToolChipColors";
 import {
   autoToolChipBg, hexToRgbText, parseColorInput, sanitizeToolChipColors, TOOL_CHIP_DEFAULTS, TOOL_CHIP_FAMILIES, toolChipColorStyle, toolPaneBg, toolFrameVars,
 } from "./toolChipColors";
-import { getToolMeta, toolFamilyIcon } from "@/app/chat/toolRegistry";
+import { getToolMeta } from "@/app/chat/toolRegistry";
 
 test("exact color entry accepts hex and RGB forms (TASK-1999)", () => {
   for (const [input, hex] of [
@@ -32,10 +32,9 @@ test("sanitize keeps only known families with valid colors", () => {
   for (const value of [null, undefined, "x", [], 3]) assert.deepEqual(sanitizeToolChipColors(value), {});
 });
 
-test("every registry family has a default chip color and an icon", () => {
+test("every registry family has a default chip color", () => {
   for (const family of TOOL_CHIP_FAMILIES) {
     assert.match(TOOL_CHIP_DEFAULTS[family], /^#[0-9a-f]{6}$/);
-    assert.ok(toolFamilyIcon(family));
   }
   assert.equal(getToolMeta("mcp__bawthub__tasks_get").family, "tasks");
 });

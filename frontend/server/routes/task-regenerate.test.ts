@@ -40,7 +40,7 @@ before(async () => {
   mock.module("../lib/llmUrl", {
     namedExports: { resolveLlmUrl: async () => "http://utility.test" },
   });
-  mock.module("@/lib/storage", {
+  mock.module("../lib/storage", {
     namedExports: {
       getStorage: async () => ({
         get: async (key: string) => {

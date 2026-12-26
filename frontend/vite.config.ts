@@ -8,9 +8,8 @@ import zlib from "node:zlib";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { appCspHeaders, cspMode } from "./server/lib/contentSecurity";
 
-// Unique per deploy. `make rebuild-prod` sets SOURCE_VERSION=<sha>-<epoch> and
-// the Dockerfile builder stage declares it as an ARG before `pnpm run build`,
-// so it's readable here. Falls back to "dev" for local/HMR builds, which turns
+// Unique per deploy. The release workflow sets SOURCE_VERSION and the Dockerfile
+// builder stage declares it as an ARG before `pnpm run build`, so it's readable here. Falls back to "dev" for local/HMR builds, which turns
 // the client-side version gate OFF (nothing to compare against).
 const BUILD_ID = process.env.SOURCE_VERSION || "dev";
 
@@ -222,8 +221,6 @@ export default defineConfig({
 
   resolve: {
     alias: [
-      // Prisma stub — prevents @prisma/client from leaking into client bundle
-      { find: "@/lib/prisma", replacement: path.resolve(__dirname, "./src/compat/prisma-stub.ts") },
       // General path alias — MUST be last
       { find: "@", replacement: path.resolve(__dirname, "./src") },
     ],

@@ -13,12 +13,12 @@
  */
 
 import { ShieldCheck, ShieldX } from "lucide-react";
-import { useBotColors } from "./useBotColors";
+import { useBotColors } from "@/lib/bots/useBotColors";
 import { getPalette } from "@/lib/botColorUtils";
 import { useBots } from "@/lib/useBots";
-import { BotAvatar, OPS_APPROVER_LABEL } from "./BotAvatar";
+import { BotAvatar, OPS_APPROVER_LABEL } from "@/lib/bots/BotAvatar";
 import { grantActor, type BotGrant } from "@/lib/botGrants";
-import { findGrant, useBotGrants } from "@/lib/botGrantsApi";
+import { findGrant, useBotGrants } from "@/app/tools/botGrantsApi";
 import { BEHAVIOR_TAG, isOpsApprover } from "@/lib/botTags";
 
 /** Whether the bot with this slug holds approve_ops, from the cached bots list. */

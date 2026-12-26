@@ -17,6 +17,7 @@ import { HTML_CARD_MAX_BYTES, utf8ByteLength, type CardAppStyles, type CardStyle
 import { getAppStyles } from "./appStyles";
 import { HTML_CARD_OVERLAY_ATTR } from "./overlay";
 import { pushOverlayEscape } from "@/lib/ui/overlayStack";
+import { copyToClipboard } from "../clipboard";
 
 export type HtmlCardPresentation = "inline" | "compact";
 export type HtmlCardReadiness = "ready" | "receiving";
@@ -50,13 +51,9 @@ function CopySourceButton({ source }: { source: string }) {
       className={btn}
       onClick={async (event) => {
         event.stopPropagation();
-        try {
-          await navigator.clipboard.writeText(source);
-          setCopied(true);
-          setTimeout(() => setCopied(false), 2000);
-        } catch (err) {
-          console.error("Copy failed:", err);
-        }
+        if (!(await copyToClipboard(source))) return;
+        setCopied(true);
+        setTimeout(() => setCopied(false), 2000);
       }}
     >
       {copied ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}
@@ -288,7 +285,7 @@ export function HtmlCard({ source, title, presentation, readiness, styles = null
 
       {fullscreen && canRender && typeof document !== "undefined" && createPortal(
         <div
-          className="fixed inset-0 z-[10200] flex flex-col bg-black/80 p-0 sm:p-4"
+          className="fixed inset-0 z-popup flex flex-col bg-black/80 p-0 sm:p-4"
           role="dialog"
           aria-modal="true"
           {...{ [HTML_CARD_OVERLAY_ATTR]: "" }}

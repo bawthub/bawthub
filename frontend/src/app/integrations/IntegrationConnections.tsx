@@ -2,9 +2,9 @@ import { lazy, Suspense, useCallback, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { Navigate, useLocation } from "react-router-dom";
 import clsx from "clsx";
-import { AudioLines, Check, ChevronDown, ChevronRight, Database, House, Loader2, Mail, MessageCircle, Plug, Server, StickyNote, TvMinimalPlay, X } from "lucide-react";
+import { AudioLines, ChevronRight, Database, House, Loader2, Mail, MessageCircle, Plug, StickyNote, TvMinimalPlay } from "lucide-react";
 import Link from "@/lib/AppLink";
-import { ViewTabs } from "@/lib/ui/ViewTabs";
+import { Notice } from "@/lib/ui/Notice";
 import NextcloudTalkPanel from "./NextcloudTalkPanel";
 import SectionHeader from "@/app/(app)/(dashboard)/tools/settings/_components/SectionHeader";
 import WorkspaceKeepCard from "./WorkspaceKeepCard";
@@ -14,7 +14,7 @@ import OAuthIntegrationPanel from "./OAuthIntegrationPanel";
 import KeepNotesPanel, { type KeepFilter, type Notify } from "./keep/KeepNotesPanel";
 import { integrationError, integrationsApi, type IntegrationDescriptor } from "./api";
 import {
-  clearPendingConnect, INTEGRATION_VIEWS, integrationDetailPath, integrationDetailTarget, OAUTH_RETURN_PATH,
+  clearPendingConnect, integrationDetailPath, integrationDetailTarget,
   pendingConnect, type IntegrationView,
 } from "./integrationPages";
 
@@ -23,7 +23,6 @@ const NextcloudPreview = import.meta.env.DEV ? lazy(() => import("./NextcloudTal
 const META: Record<string, { name: string; blurb: string; icon: React.ReactNode }> = {
   "google-keep": { name: "Google Keep", blurb: "Notes and checklists · Workspace", icon: <StickyNote className="h-4 w-4 text-amber-200" /> },
   "nextcloud-talk": { name: "Nextcloud Talk", blurb: "Bots in your existing conversations", icon: <MessageCircle className="h-4 w-4 text-sky-200" /> },
-  unraid: { name: "Unraid", blurb: "Container status", icon: <Server className="h-4 w-4 text-orange-200" /> },
   "object-store": { name: "Object storage", blurb: "S3-compatible uploads and media", icon: <Database className="h-4 w-4 text-violet-200" /> },
   "azure-speech": { name: "Azure Speech", blurb: "Text-to-speech voices", icon: <AudioLines className="h-4 w-4 text-cyan-200" /> },
   moshi: { name: "Moshi server", blurb: "Moshi voices from another machine", icon: <AudioLines className="h-4 w-4 text-violet-200" /> },
@@ -52,14 +51,14 @@ export function hasKeepViews(item: IntegrationDescriptor): boolean {
   return item.auth_method === "service_account_delegation" && item.connection.connected;
 }
 
-type Notice = { tone: "success" | "error"; text: string };
+type IntegrationMessage = { tone: "success" | "error"; text: string };
 
 /** The integrations list plus the connect-result notice an OAuth return carries.
  *  `focusId` names the integration a success notice is about when the URL doesn't. */
 export function useIntegrations(focusId?: string) {
   const [items, setItems] = useState<IntegrationDescriptor[]>([]);
   const [loading, setLoading] = useState(true);
-  const [notice, setNotice] = useState<Notice | null>(() => {
+  const [notice, setNotice] = useState<IntegrationMessage | null>(() => {
     const url = new URL(window.location.href);
     const failure = url.searchParams.get("integration_error");
     if (failure) return { tone: "error", text: integrationError(failure) };
@@ -90,11 +89,10 @@ export function useIntegrations(focusId?: string) {
   return { items, loading, refresh, notice, setNotice, notify };
 }
 
-export function IntegrationNotice({ notice, onDismiss }: { notice: Notice | null; onDismiss: () => void }) {
+export function IntegrationNotice({ notice, onDismiss }: { notice: IntegrationMessage | null; onDismiss: () => void }) {
   if (!notice) return null;
-  return createPortal(<div role={notice.tone === "error" ? "alert" : "status"} className={clsx("fixed bottom-4 left-4 right-4 z-[1200] flex items-center gap-2 rounded-xl border px-3 py-2.5 text-caption shadow-2xl backdrop-blur-xl sm:left-auto sm:max-w-md", notice.tone === "success" ? "border-emerald-300/25 bg-emerald-950/95 text-emerald-100" : "border-red-300/25 bg-red-950/95 text-red-100")}>
-    {notice.tone === "success" ? <Check className="h-3.5 w-3.5 shrink-0" /> : <X className="h-3.5 w-3.5 shrink-0" />}<span className="flex-1">{notice.text}</span>
-    <button type="button" onClick={onDismiss} aria-label="Dismiss" className="grid h-7 w-7 place-items-center rounded-md hover:bg-white/10"><X className="h-3.5 w-3.5" /></button>
+  return createPortal(<div className="fixed bottom-4 left-4 right-4 z-notice-front rounded-xl bg-slate-950/95 shadow-2xl sm:left-auto sm:max-w-md">
+    <Notice tone={notice.tone} size="sm" onDismiss={onDismiss}>{notice.text}</Notice>
   </div>, document.body);
 }
 
@@ -114,33 +112,16 @@ export function IntegrationBody({ item, view, returnTo, onChanged, notify, keepF
     : <WorkspaceKeepCard item={item} onChanged={onChanged} />;
 }
 
-/**
- * The Integrations list. In Settings (`linkRows`) each app opens its own page
- * at /settings/integrations/:id (TASK-2168); the setup wizard keeps the
- * inline accordion so connecting an app never leaves the wizard.
- */
-export default function IntegrationConnections({ returnTo = OAUTH_RETURN_PATH, includeOperatorOnly = true, linkRows = true }: {
-  returnTo?: string;
-  /** False on tenant-facing surfaces (setup wizard): hide installation-operator accounts. */
-  includeOperatorOnly?: boolean;
-  /** Rows link to each integration's page; false keeps the inline accordion. */
-  linkRows?: boolean;
-}) {
+/** The Integrations list. Each app opens its own page at /settings/integrations/:id (TASK-2168). */
+export default function IntegrationConnections() {
   const location = useLocation();
-  const target = linkRows ? integrationDetailTarget(location.search, location.hash, pendingConnect()) : null;
+  const target = integrationDetailTarget(location.search, location.hash, pendingConnect());
   if (target) return <Navigate to={target} replace />;
-  return <IntegrationList returnTo={returnTo} includeOperatorOnly={includeOperatorOnly} linkRows={linkRows} />;
+  return <IntegrationList />;
 }
 
-function IntegrationList({ returnTo, includeOperatorOnly, linkRows }: { returnTo: string; includeOperatorOnly: boolean; linkRows: boolean }) {
-  const { items, loading, refresh, notice, setNotice, notify } = useIntegrations();
-  const [open, setOpen] = useState<string | null>(() => new URL(window.location.href).searchParams.get("integration"));
-  const openRow = (id: string | null) => {
-    setOpen(id);
-    const url = new URL(window.location.href);
-    if (id) url.searchParams.set("integration", id); else url.searchParams.delete("integration");
-    window.history.replaceState(window.history.state, "", url.pathname + url.search + url.hash);
-  };
+function IntegrationList() {
+  const { items, loading, notice, setNotice } = useIntegrations();
   const connectedCount = items.filter((i) => i.connection.connected).length;
   const preview = !!NextcloudPreview && new URL(window.location.href).searchParams.get("preview") === "nextcloud";
 
@@ -148,18 +129,15 @@ function IntegrationList({ returnTo, includeOperatorOnly, linkRows }: { returnTo
     <SectionHeader title="Integrations" description="Connect external apps and manage their data from BawtHub." />
     <div className="mx-auto max-w-5xl space-y-4 pb-8">
       <section className="flex items-end justify-between gap-3 px-1">
-        <div><h2 className="text-caption font-medium uppercase tracking-[0.14em] text-white/35">Apps</h2><p className="mt-1 text-caption text-white/45">{linkRows ? "Open an app to manage its data and connection." : "Expand an app to manage its data and connection."}</p></div>
+        <div><h2 className="text-caption font-medium uppercase tracking-[0.14em] text-white/35">Apps</h2><p className="mt-1 text-caption text-white/45">Open an app to manage its data and connection.</p></div>
         <span className="text-caption text-white/30">{connectedCount} connected</span>
       </section>
       {preview && NextcloudPreview && <Suspense fallback={<p role="status">Loading Nextcloud preview…</p>}><NextcloudPreview /></Suspense>}
       {loading ? <div className="flex min-h-32 items-center justify-center gap-2 rounded-2xl border border-white/[0.08] bg-white/[0.025] text-body text-white/40"><Loader2 className="h-4 w-4 animate-spin" />Loading integrations…</div>
         : <div className="space-y-1.5">
-          {items.filter((item) => !preview || item.id !== "nextcloud-talk").map((item) => linkRows
-            ? <IntegrationRowLink key={item.id} item={item} />
-            : <IntegrationGroup key={item.id} item={item} open={open === item.id} onToggle={() => openRow(open === item.id ? null : item.id)}
-              returnTo={returnTo} onChanged={refresh} notify={notify} />)}
+          {items.filter((item) => !preview || item.id !== "nextcloud-talk").map((item) => <IntegrationRowLink key={item.id} item={item} />)}
         </div>}
-      <IntegrationProviderAccounts includeOperatorOnly={includeOperatorOnly} />
+      <IntegrationProviderAccounts />
     </div>
     <IntegrationNotice notice={notice} onDismiss={() => setNotice(null)} />
   </div>;
@@ -190,28 +168,4 @@ function IntegrationRowLink({ item }: { item: IntegrationDescriptor }) {
     <RowSummary item={item} />
     <ChevronRight className="h-4 w-4 shrink-0 text-white/30" aria-hidden />
   </Link>;
-}
-
-function IntegrationGroup({ item, open, onToggle, returnTo, onChanged, notify }: {
-  item: IntegrationDescriptor; open: boolean; onToggle: () => void; returnTo: string; onChanged: () => Promise<void>; notify: Notify;
-}) {
-  const meta = integrationMeta(item);
-  const [view, setView] = useState<IntegrationView>("notes");
-  const current: IntegrationView = hasKeepViews(item) ? view : "connection";
-  const idle = integrationStatus(item).label === "Not set up";
-
-  return <article className={rowClass(idle, open)}>
-    <button type="button" onClick={onToggle} aria-expanded={open} className="flex min-h-12 w-full items-center gap-2.5 px-3 text-left hover:bg-white/[0.025]">
-      <RowSummary item={item} />
-      <ChevronDown className={clsx("h-4 w-4 shrink-0 text-white/30 transition-transform", open && "rotate-180")} />
-    </button>
-    {open ? <div className="border-t border-white/[0.08] bg-black/10">
-      {hasKeepViews(item) ? <div className="border-b border-white/[0.06] px-2 py-1.5">
-        <ViewTabs label={`${meta.name} sections`} idBase={`integration-${item.id}`} items={INTEGRATION_VIEWS} value={current} onChange={setView} panel={false} />
-      </div> : null}
-      <div className="p-3 sm:p-4">
-        <IntegrationBody item={item} view={current} returnTo={returnTo} onChanged={onChanged} notify={notify} />
-      </div>
-    </div> : null}
-  </article>;
 }

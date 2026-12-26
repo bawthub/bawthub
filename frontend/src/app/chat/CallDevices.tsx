@@ -9,7 +9,7 @@ import { Check, ChevronLeft, ChevronRight, Mic, Volume2 } from "lucide-react";
 import { cancelCappedFrame, requestCappedFrame } from "@/lib/cappedFrame";
 import { type AudioDeviceView, type DeviceKind, type DeviceView, pickAudioDevice } from "../audioDeviceView";
 import type { AudioDevice } from "../audioDevices";
-import { DESKTOP_AVATAR } from "../avatar/desktopMode";
+import { DESKTOP_AVATAR } from "@/lib/desktopMode";
 import type { MicTest } from "./useMicTest";
 
 const TITLE: Record<DeviceKind, string> = { mic: "Microphone", speaker: "Speaker" };

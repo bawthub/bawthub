@@ -1,11 +1,13 @@
 import { type Dispatch, type SetStateAction, useId, useMemo, useRef, useState } from "react";
 import type { BotColorRecord } from "@/lib/botColorUtils";
-import type { useBotColors } from "@/app/chat/useBotColors";
+import type { useBotColors } from "@/lib/bots/useBotColors";
 import type { BotCreateRequest, ModelEndpoint } from "@/app/tools/api";
 import { NEW_BOT_SLUG_MAX } from "@/lib/botSlug";
 import type { ModelRecord } from "@/lib/useModels";
 import type { MultiProviderVoice } from "@/app/BawtHubConfigurator";
-import { endpointScopeFor, useModelEndpoints, type SelectOption } from "@/lib/ui";
+import { type SelectOption, Notice } from "@/lib/ui";
+import { endpointScopeFor } from "@/app/models/endpointOptions";
+import { useModelEndpoints } from "@/app/models/useModelEndpoints";
 import type { StoredSettingRow } from "../_lib/promptCacheTtl";
 import type { BotEditorForm, PromptRevision, PromptSnippet } from "../_lib/types";
 import { modelOptional } from "../_lib/modelRule";
@@ -113,7 +115,7 @@ export function NewBotEditor({
         </div>
         <p className="w-full text-caption text-amber-100/80">Nothing is saved before Create. If no eligible model appears, use Manage beside Model to add one first; this draft will still be here when you return.</p>
       </div>
-      {createError && <p role="alert" className="rounded-lg border border-red-400/30 bg-red-500/10 p-3 text-body text-red-200">{createError}</p>}
+      {createError && <Notice tone="error">{createError}</Notice>}
       <div className="grid min-w-0 grid-cols-1 gap-3 xl:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
         <div className="min-w-0 space-y-2">
           <IdentitySection form={draft} setForm={setDraft} colorMap={colorMap} colorSelectOptions={colorSelectOptions}

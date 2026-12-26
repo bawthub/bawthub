@@ -1,11 +1,12 @@
 "use client";
 
+import { requestJson } from "@/lib/apiClient";
 import { useEffect, useRef } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useAppResync } from "@/app/chat/stream/appResync";
+import { useAppResync } from "@/lib/appResync";
 import { openLiveStream, type LiveStream } from "@/lib/liveStream";
 import { mergeWorkFrame, savedAgain, type RepoWork } from "./work/repoWorkState";
-import type { RepoFileEntry, RepoWorkFrame } from "./workspace/types";
+import type { RepoFileEntry, RepoWorkFrame } from "@/lib/repoWorkspace";
 
 export type { RepoFileEntry };
 
@@ -33,14 +34,6 @@ export type TrackedRepoWithSummary = {
   summary: RepoSummary;
 };
 
-export type RepoStatusResponse = {
-  branch: string;
-  upstream: string | null;
-  ahead: number;
-  behind: number;
-  files: RepoFileEntry[];
-};
-
 export type RepoDiffResponse = {
   oldText: string;
   newText: string;
@@ -55,15 +48,6 @@ export type RepoBrowseResponse = {
   isGitRepo: boolean;
   entries: Array<{ name: string; path: string; isGitRepo: boolean }>;
 };
-
-async function requestJson<T>(input: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(input, { cache: "no-store", ...init });
-  const payload = (await res.json().catch(() => ({}))) as T & { error?: string };
-  if (!res.ok) {
-    throw new Error(payload.error ?? `Request failed (${res.status})`);
-  }
-  return payload;
-}
 
 export const REPO_WORK_QUERY_KEY = ["repos", "work"] as const;
 export const WORKSPACE_EVENTS_URL = "/api/repos/workspace/events";
@@ -189,19 +173,6 @@ export function fetchRepoDiff(repoId: string, file: string, staged: boolean, sig
     `/api/repos/${repoId}/diff?file=${encodeURIComponent(file)}&staged=${staged ? 1 : 0}`,
     { signal },
   );
-}
-
-export function useRepoDiff(
-  repoId: string | null,
-  file: string | null,
-  staged: boolean,
-) {
-  return useQuery({
-    queryKey: repoDiffQueryKey(repoId, file, staged),
-    queryFn: ({ signal }) => fetchRepoDiff(repoId!, file ?? "", staged, signal),
-    // The Repos stream reloads it when the file is saved again.
-    enabled: repoId != null && file != null,
-  });
 }
 
 export function useRepoBrowse(path: string, enabled: boolean) {

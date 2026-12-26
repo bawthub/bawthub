@@ -78,7 +78,7 @@ export function createTaskLinkRoutes(
 ) {
   const deps = {
     resolveLlmBaseUrl: dependencies.resolveLlmBaseUrl ?? resolveLlmUrl,
-    fetchImpl: dependencies.fetchImpl ?? fetch,
+    fetchImpl: dependencies.fetchImpl,
     upsert: dependencies.upsert ?? upsertTaskAssociation,
     unlinkTurn: dependencies.unlinkTurn ?? unlinkTaskTurn,
     unlinkSession: dependencies.unlinkSession ?? unlinkTaskSession,
@@ -113,7 +113,7 @@ export function createTaskLinkRoutes(
         return c.json({ error: "botId is required" }, 400);
       }
 
-      const owned = await loadOwnedSession(sessionId, botIdHint, userId, deps);
+      const owned = await loadOwnedSession(c, sessionId, botIdHint, userId, deps);
       if (!owned.ok) return c.json({ error: owned.error }, owned.status as 400 | 401 | 404 | 500 | 502);
 
       try {
@@ -177,7 +177,7 @@ export function createTaskLinkRoutes(
           ? body.turnId.trim()
           : null;
 
-      const owned = await loadOwnedSession(sessionId, botIdHint, userId, deps);
+      const owned = await loadOwnedSession(c, sessionId, botIdHint, userId, deps);
       if (!owned.ok) return c.json({ error: owned.error }, owned.status as 400 | 401 | 404 | 500 | 502);
 
       try {

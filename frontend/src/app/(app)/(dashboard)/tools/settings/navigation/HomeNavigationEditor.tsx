@@ -13,7 +13,7 @@ import { launcherStyleFor } from "@/lib/navigation/styles";
 import type { HomeRowConfig, HomeTileConfig, NavCustomDestination, NavigationPayload, ResolvedHomeTile } from "@/lib/navigation/types";
 import { useBots } from "@/lib/useBots";
 import { HOME_WIDGETS, useHomeWidgets } from "@/lib/homeWidgets";
-import ImpactNotice from "../_components/ImpactNotice";
+import { Notice } from "@/lib/ui/Notice";
 import SectionHeader from "../_components/SectionHeader";
 import {
   DeleteConfirmSheet,
@@ -158,9 +158,9 @@ export default function HomeNavigationEditor({ embedded = false }: { embedded?: 
         : <SectionHeader title="Home navigation" description="Shape the launcher with pages, bot shortcuts, and links. Save when the preview feels right." rightSlot={badge} />}
 
       <div className="mb-4">
-        <ImpactNotice tone="info">
+        <Notice tone="info" size="sm">
           This preview uses the same tiles and responsive layout as Home. On phones, rows automatically collapse to two columns.
-        </ImpactNotice>
+        </Notice>
       </div>
       <EditorAlerts editor={editor} />
 
@@ -298,7 +298,7 @@ function HomeEditorRow({
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0">
               <h3 className="truncate text-body font-semibold text-[var(--text-primary)]">{row.label}</h3>
-              <p className="mt-0.5 text-caption text-[var(--text-muted)]">{row.items.length} {row.items.length === 1 ? "tile" : "tiles"} · {row.columns} desktop columns · {row.tileSize}</p>
+              <p className="mt-0.5 text-caption text-[var(--text-muted)]">{tiles.length} {tiles.length === 1 ? "tile" : "tiles"} · {row.columns} desktop columns · {row.tileSize}</p>
             </div>
             <IconButton label={`Edit ${row.label} settings`} onClick={onOpenSettings}><Settings2 className="h-4 w-4" /></IconButton>
           </div>
@@ -325,7 +325,7 @@ function HomeEditorRow({
         </div>
       </div>
 
-      <SortableContext items={row.items.map((item) => item.id)} strategy={rectSortingStrategy}>
+      <SortableContext items={tiles.map(({ item }) => item.id)} strategy={rectSortingStrategy}>
         <div className="home-launcher p-3 sm:p-4" data-columns={launcherColumns(row.columns, tiles.map((t) => t.resolved))} data-tile-size={row.tileSize} style={{ "--home-columns": row.columns } as RowStyle}>
           {tiles.map(({ item, resolved }) => (
             <SortableTile

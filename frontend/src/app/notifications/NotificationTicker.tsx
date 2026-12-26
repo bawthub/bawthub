@@ -3,7 +3,7 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import NotificationToast from "./NotificationToast";
 import { foldedTickerCount } from "./tickerFit";
-import type { Notification } from "./useNotificationStore";
+import type { Notification } from "@/lib/notifications/useNotificationStore";
 
 interface TickerProps {
   notifications: Notification[];

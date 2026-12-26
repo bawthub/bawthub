@@ -41,8 +41,7 @@ class AssistClient(context: Context) {
     }
 
     class HttpError(val status: Int, message: String) : IOException(message) {
-        /** Not signed in: refused, or sent to the identity proxy's sign-in page (a redirect). */
-        val signedOut: Boolean get() = status == 401 || status == 403 || status in 300..399
+        val signedOut: Boolean get() = isSignedOut(status)
     }
 
     /**

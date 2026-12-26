@@ -15,7 +15,7 @@ import {
 } from "./stopTurn";
 import { MessageStopButtonView } from "./MessageStopButton";
 import { messageAbort } from "./messageAbort";
-import { useNotificationStore } from "../../notifications/useNotificationStore";
+import { useNotificationStore } from "@/lib/notifications/useNotificationStore";
 
 const noop = () => {};
 
@@ -68,7 +68,7 @@ test("failures clear the pending state and report why", async (t) => {
   const fetch = t.mock.method(globalThis, "fetch", async () => Response.json({ detail: "bridge unavailable" }, { status: 503 }));
   assert.deepEqual(
     await requestTurnStop({ turnId: "turn-2", botId: "bot-a", source: "chat_stop" }),
-    { ok: false, error: "HTTP 503: bridge unavailable" },
+    { ok: false, error: "bridge unavailable" },
   );
   fetch.mock.mockImplementation(async () => { throw new DOMException("timed out", "TimeoutError"); });
   assert.deepEqual(

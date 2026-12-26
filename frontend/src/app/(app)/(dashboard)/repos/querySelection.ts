@@ -1,16 +1,4 @@
-import type { RepoFileEntry, TrackedRepoWithSummary } from "./api";
-
-export type RepoQuerySelection = {
-  repo: string | null;
-  file: string | null;
-};
-
-export function parseRepoQuery(searchParams: URLSearchParams): RepoQuerySelection {
-  return {
-    repo: searchParams.get("repo")?.trim() || null,
-    file: searchParams.get("file")?.trim() || null,
-  };
-}
+import type { TrackedRepoWithSummary } from "./api";
 
 function normalized(value: string): string {
   return value.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "").toLowerCase();
@@ -65,14 +53,4 @@ export function normalizeRequestedFile(
 
   if (bestIndex < 0 || bestIndex >= parts.length) return null;
   return parts.slice(bestIndex).join("/");
-}
-
-export function resolveRequestedFile(
-  files: RepoFileEntry[],
-  requested: string | null,
-  repo: Pick<TrackedRepoWithSummary, "name" | "path">,
-): RepoFileEntry | null {
-  const path = normalizeRequestedFile(requested, repo);
-  if (!path) return null;
-  return files.find((file) => file.path === path) ?? null;
 }

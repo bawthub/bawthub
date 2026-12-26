@@ -5,7 +5,7 @@ import { Loader2 } from "lucide-react";
 import ActiveTurnTimer from "./ActiveTurnTimer";
 import { useMotionVisibility } from "@/lib/motion";
 import { isSettledStopPress, stopPressProvenance } from "./turns/stopGuard";
-import { onAppResync } from "./stream/appResync";
+import { onAppResync } from "@/lib/appResync";
 import type { StopProvenance } from "./turns/stopTurn";
 import { LANE_NAME, type ChatLane } from "./sideChat/lanes";
 

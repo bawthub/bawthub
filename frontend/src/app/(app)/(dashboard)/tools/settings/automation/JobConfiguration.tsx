@@ -1,11 +1,11 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Button, EditorDialog } from "@/lib/ui";
+import { Button, EditorDialog, Notice } from "@/lib/ui";
 import SchemaParametersEditor, { ParameterValues, SchemaField } from "./SchemaParametersEditor";
 import {
   buildJobPatch, createDraft, intervalSchema, JobSaveError, parseField, saveJobConfiguration,
   type JobConfigurationValue, type JobPatch,
-} from "./jobConfiguration";
+} from "./jobConfigurationDraft";
 
 const EFFECTS_HELP = "Enabling resumes after the configured interval. Changing the interval schedules the next run from the save time. Parameter changes apply to the next run, not a run already in progress.";
 
@@ -18,9 +18,9 @@ export default function JobConfiguration({ job, actions }: { job: JobConfigurati
   return (
     <section className="mt-4 min-w-0 space-y-3 border-t border-[var(--border-default)] pt-4" aria-label="Job configuration">
       {job.configuration_error ? (
-        <p role="alert" className="break-words rounded-lg border border-red-400/30 bg-red-500/10 p-3 text-body text-red-200">
+        <Notice tone="error" live={false}>
           Configuration error: {job.configuration_error}
-        </p>
+        </Notice>
       ) : null}
       {job.parameter_schema ? (
         <>
@@ -196,9 +196,9 @@ function JobConfigurationForm({ job, onCancel, onSaved }: {
             onBlur={(key) => validateField(`parameters.${key}`, draft.parameters[key] ?? "")} />
         </fieldset>
       ) : null}
-      {mutation.isError ? <p role="alert" tabIndex={-1} data-save-error className="break-words rounded-lg border border-red-400/30 bg-red-500/10 p-3 text-body text-red-200 focus:outline-2 focus:outline-red-300">
+      {mutation.isError ? <Notice tone="error" tabIndex={-1} data-save-error className="focus:outline-2 focus:outline-red-300">
         {mutation.error.message || "Could not save job settings."}
-      </p> : null}
+      </Notice> : null}
     </form>
     </EditorDialog>
   );

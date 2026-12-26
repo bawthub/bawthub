@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { ModelEndpoint } from "@/app/tools/api-types";
-import { compatibleModels } from "@/lib/ui/modelGrouping";
+import type { ModelEndpoint } from "@/lib/api-types";
+import { compatibleModels } from "@/app/models/modelGrouping";
 import { routingModelQueryOptions } from "./useRouting";
 import { candidateActivity, endpointRef, routingKey, routingModels, routingPreview, routingRequest, routingUrl, selectedEndpointId, setRoutingEligibility, type RoutingCandidate } from "./api";
 

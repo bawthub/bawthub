@@ -108,7 +108,7 @@ let handler: typeof import("./handler");
 
 before(async () => {
   mock.module("../prisma", { namedExports: { prisma: prismaFake } });
-  mock.module("../llmUrl", { namedExports: { resolveLlmUrl: async () => "http://llm.test/" } });
+  mock.module("../llmUrl", { namedExports: { resolveLlmUrl: async () => "http://llm.test" } });
   handler = await import("./handler");
 });
 

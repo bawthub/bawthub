@@ -1,7 +1,5 @@
 import { useChatStore } from "../useChatStore";
-
-/** Window event for chat views that keep their own copy of the messages. */
-export const MESSAGES_REMOVED_WINDOW_EVENT = "app:messages-removed";
+import { emitAppEvent } from "@/lib/appEvents";
 
 export interface MessagesRemovedEvent {
   _type: "messages_removed";
@@ -16,5 +14,5 @@ export interface MessagesRemovedEvent {
 export function handleMessagesRemoved(event: MessagesRemovedEvent): void {
   if (!event.bot_id || !Array.isArray(event.message_ids)) return;
   useChatStore.getState().dropRemovedMessages(event.bot_id, event.message_ids, event.turn_id ?? undefined);
-  window.dispatchEvent(new CustomEvent(MESSAGES_REMOVED_WINDOW_EVENT, { detail: event }));
+  emitAppEvent("app:messages-removed", event);
 }

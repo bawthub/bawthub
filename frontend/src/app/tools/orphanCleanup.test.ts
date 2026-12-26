@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { formatOrphanExecutionNotice, isOrphanHaltReceipt, parseOrphanExecution, parseOrphanPreview } from "./api";
+import { formatOrphanExecutionNotice, parseOrphanExecution, parseOrphanPreview } from "./api";
 
 const preview = {
   dry_run: true,
@@ -37,7 +37,6 @@ test("execution distinguishes DB state from journal state", () => {
     failed_child: "messages_p_orphan", error: "count drift",
   };
   const parsed = parseOrphanExecution(partial);
-  assert.ok(isOrphanHaltReceipt(parsed));
   assert.equal(parsed.committed_count, 1);
   assert.match(formatOrphanExecutionNotice(parsed).message, /Failed at messages_p_orphan/);
 
@@ -49,7 +48,6 @@ test("execution distinguishes DB state from journal state", () => {
   const completed = parseOrphanExecution({ ...partial, status: "completed", committed_count: 2,
     journal_incomplete: true, journal_error: "EIO on close", failed_child: undefined,
     outcomes: [partial.outcomes[0], { child: "messages_p_orphan", status: "committed", row_count: 0 }] });
-  assert.ok(isOrphanHaltReceipt(completed));
   const notice = formatOrphanExecutionNotice(completed);
   assert.equal(notice.tone, "error");
   assert.match(notice.message, /Cleanup completed: 2 partitions committed/);
@@ -70,6 +68,5 @@ test("normal completion is not mistaken for a halt", () => {
   const result = parseOrphanExecution({ ...preview, dry_run: false, status: "completed",
     committed_count: 1, journal, journal_incomplete: false, journal_error: null,
     outcomes: [{ child: "messages_p_orphan", status: "committed", row_count: 1 }] });
-  assert.equal(isOrphanHaltReceipt(result), false);
   assert.equal(formatOrphanExecutionNotice(result).tone, "success");
 });

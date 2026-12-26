@@ -5,10 +5,12 @@
  * own: llm-bawt is asked whose session it is, and its answer (owner and bot) is
  * what callers act on. Not-owned and nonexistent look the same (404).
  */
+import type { Context } from "hono";
+import { llmFetch } from "./llmFetch";
 
 export interface SessionOwnershipDependencies {
   resolveLlmBaseUrl: () => Promise<string>;
-  fetchImpl: typeof fetch;
+  fetchImpl?: typeof fetch;
 }
 
 /** Shape returned by llm-bawt GET /v1/sessions/:id — narrowed to what we use. */
@@ -25,6 +27,7 @@ interface LlmSessionInfo {
  * to bail with directly on failure.
  */
 export async function loadOwnedSession(
+  c: Context,
   sessionId: string,
   botIdHint: string,
   callerUserId: string,
@@ -45,8 +48,8 @@ export async function loadOwnedSession(
     `?bot_id=${encodeURIComponent(botIdHint)}&user=${encodeURIComponent(callerUserId)}`;
   let response: Response;
   try {
-    response = await deps.fetchImpl(url, {
-      cache: "no-store",
+    response = await llmFetch(c, url, {
+      fetchImpl: deps.fetchImpl,
       headers: { accept: "application/json" },
     });
   } catch (error) {

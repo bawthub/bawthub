@@ -23,7 +23,9 @@
 
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { INSPECTION_SESSION_TTL_MINUTES } from "./auth/inspectionSessions";
+import { publishProjectChanged, publishTaskChanged } from "./taskWrites/publish";
 import { unassignDeletedBotCard } from "./taskWrites/rows";
+import { readTaskChange } from "./taskWrites/taskChange";
 
 export type BotColumnAction = "delete" | "detach" | "keep";
 
@@ -51,16 +53,19 @@ export const BOT_COLUMNS: Readonly<Record<string, BotColumnAction>> = {
 export type DeletedBotCounts = Record<string, number>;
 
 type Tx = Prisma.TransactionClient;
+/** `ids`: the cards or projects a step changed, for the boards showing them. */
+type StepResult = { count: number; ids?: string[] };
 
+const PROJECT_COLUMN = "AgentProject.agentBotId";
 const OPEN_CARD_COLUMN = "AgentTask.agentBotId";
 
 /** Unassign the deleted bot's open cards; the ones it was working go back to QUEUED. */
-async function unassignOpenCards(tx: Tx, slug: string, before: Date): Promise<{ count: number }> {
+async function unassignOpenCards(tx: Tx, slug: string, before: Date): Promise<StepResult> {
   const cards = await tx.agentTask.findMany({
     where: { agentBotId: slug, status: { notIn: ["COMPLETED", "CANCELLED"] }, updatedAt: { lt: before } },
     select: { id: true, status: true, projectId: true },
   });
-  let count = 0;
+  const ids: string[] = [];
   for (const card of cards) {
     const requeue = card.status === "IN_PROGRESS" || card.status === "WAITING";
     // Guarded on owner and status, so a card reassigned meanwhile is left alone.
@@ -69,7 +74,7 @@ async function unassignOpenCards(tx: Tx, slug: string, before: Date): Promise<{ 
       ...(requeue ? { status: "QUEUED", waitingOn: null, waitingReason: null, waitingSince: null } : {}),
     });
     if (!moved) continue;
-    count += 1;
+    ids.push(card.id);
     const actor = { actorType: "system", actorId: "bot-delete" };
     await tx.agentActivity.create({ data: {
       ...actor, type: "task.assigned", taskId: card.id, projectId: card.projectId,
@@ -82,7 +87,7 @@ async function unassignOpenCards(tx: Tx, slug: string, before: Date): Promise<{ 
       } });
     }
   }
-  return { count };
+  return { count: ids.length, ids };
 }
 
 /**
@@ -90,7 +95,7 @@ async function unassignOpenCards(tx: Tx, slug: string, before: Date): Promise<{ 
  * touches only rows from before `before` (when the delete began), so a bot
  * recreated under the same slug right after keeps its own new rows.
  */
-const STEPS: ReadonlyArray<[string, (tx: Tx, slug: string, before: Date) => Promise<{ count: number }>]> = [
+const STEPS: ReadonlyArray<[string, (tx: Tx, slug: string, before: Date) => Promise<StepResult>]> = [
   ["BotReplyNotification.botId", (tx, slug, before) => tx.botReplyNotification.deleteMany({
     where: { botId: slug, createdAt: { lt: before } } })],
   // Sessions (and their turns, by cascade) before the identity they Restrict on.
@@ -127,15 +132,19 @@ const STEPS: ReadonlyArray<[string, (tx: Tx, slug: string, before: Date) => Prom
         AND ("wakePending"->>'botId' = ${slug} OR "wakeBotId" = ${slug})`;
     return { count };
   }],
-  ["AgentProject.agentBotId", (tx, slug, before) => tx.agentProject.updateMany({
-    where: { agentBotId: slug, updatedAt: { lt: before } }, data: { agentBotId: null } })],
+  [PROJECT_COLUMN, async (tx, slug, before) => {
+    const where = { agentBotId: slug, updatedAt: { lt: before } };
+    const ids = (await tx.agentProject.findMany({ where, select: { id: true } })).map(({ id }) => id);
+    return { ...await tx.agentProject.updateMany({ where, data: { agentBotId: null } }), ids };
+  }],
   [OPEN_CARD_COLUMN, unassignOpenCards],
 ];
 
 /**
  * Remove or detach every row naming `slug` from before `before`, in one
  * transaction; counts by column. `openCardsOnly` (a profile-only delete that
- * keeps the bot's data) runs just the open-card step.
+ * keeps the bot's data) runs just the open-card step. Open boards are told
+ * which cards and projects changed.
  */
 export async function removeDeletedBotRows(
   db: Pick<PrismaClient, "$transaction">,
@@ -143,15 +152,21 @@ export async function removeDeletedBotRows(
   before: Date,
   { openCardsOnly = false }: { openCardsOnly?: boolean } = {},
 ): Promise<DeletedBotCounts> {
-  return db.$transaction(async (tx) => {
+  const changed = { cards: new Set<string>(), projects: new Set<string>() };
+  const removed = await db.$transaction(async (tx) => {
     const counts: DeletedBotCounts = {};
     for (const [column, step] of STEPS) {
       if (openCardsOnly && column !== OPEN_CARD_COLUMN) continue;
-      const { count } = await step(tx, slug, before);
+      const { count, ids } = await step(tx, slug, before);
       if (count) counts[column] = count;
+      if (column === OPEN_CARD_COLUMN) changed.cards = new Set(ids);
+      if (column === PROJECT_COLUMN) changed.projects = new Set(ids);
     }
     return counts;
   });
+  void publishProjectChanged(changed.projects);
+  if (changed.cards.size) void readTaskChange(changed.cards).then((change) => publishTaskChanged(changed.cards, change));
+  return removed;
 }
 
 /** For the test: the columns STEPS handles. */

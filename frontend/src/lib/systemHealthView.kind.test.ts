@@ -15,3 +15,16 @@ test("alerts carry their check kind and the parser keeps provider detail", () =>
   const [alert] = systemHealthAlerts(systemHealthView(payload, false));
   assert.equal(alert.kind, "provider");
 });
+
+test("an alert starts at the earlier recorded time, and has none when the server only knows it was already failing", () => {
+  const start = (extra: object) => systemHealthAlerts(systemHealthView(parseSystemHealth({
+    status: "down", checkedAt: new Date().toISOString(), summary: { ok: 0, degraded: 0, down: 1 },
+    checks: [{ id: "1", slug: "job", name: "Job", group: "Host", kind: "heartbeat", critical: false,
+      status: "down", reason: "late", latencyMs: null, since: "2026-01-02T10:00:00.000Z", ...extra }],
+  }), false))[0].startedAt;
+  assert.equal(start({}), "2026-01-02T10:00:00.000Z");
+  assert.equal(start({ failingSince: "2026-01-02T09:58:00.000Z" }), "2026-01-02T09:58:00.000Z");
+  assert.equal(start({ failingSince: "2026-01-02T12:00:00.000Z" }), "2026-01-02T10:00:00.000Z");
+  assert.equal(start({ sinceAtLeast: true }), undefined);
+  assert.equal(start({ since: null }), undefined);
+});

@@ -1,7 +1,7 @@
 "use client";
 
 import type { ReactNode } from "react";
-import { BotAvatar, type BotIdentitySize } from "./BotAvatar";
+import { BotAvatar, type BotIdentitySize } from "@/lib/bots/BotAvatar";
 import { botChipStyle, type BotColorPalette } from "@/lib/botColorUtils";
 
 export type BotBadgeStatus = "working" | "idle" | "attention";

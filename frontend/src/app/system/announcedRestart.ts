@@ -1,5 +1,5 @@
-import type { OpsJob } from "../(app)/(dashboard)/tools/approvals/_lib/types";
-import { notify } from "../notifications/notify";
+import type { OpsJob } from "@/lib/opsApi";
+import { notify } from "@/lib/notifications/notify";
 import { operationSucceeded, operationTerminal } from "./liveOpsJobs";
 import { backUpMessage, isRestartOperation, restartTarget, type RestartTarget } from "./restartNames";
 

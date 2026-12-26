@@ -88,7 +88,6 @@ export const STATIC_SETTINGS_CONTROLS: Record<string, readonly StaticSettingsCon
     { label: "Nextcloud Talk", detail: "Bots in your existing conversations." },
     { label: "Google Keep", detail: "Notes and checklists." },
     { label: "Azure Speech", detail: "Speech services connection." },
-    { label: "Unraid", detail: "Container status." },
     { label: "Object storage", detail: "File and media storage connection." },
     { label: "Releases & deploy", detail: "GitHub release token, release workflow dispatch, GHCR container registry pull." },
     { label: "Code hosting", detail: "GitHub account for repository access." },

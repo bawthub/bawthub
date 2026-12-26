@@ -5,7 +5,7 @@
 
 import { useEffect, useState } from "react";
 import { formatDuration } from "../chatTimestamps";
-import { fmtTokens } from "../usage/contextUsage";
+import { formatTokens } from "@/lib/format";
 
 /** Live clock that ticks every second, but only while `enabled`. */
 export function useNow(enabled: boolean): number {
@@ -26,5 +26,5 @@ export function fmtElapsed(ms: number): string {
 
 /** Measured tokens: "—" unknown, "≥X" measured lower bound, "X" complete. */
 export function tokenText(tokens: number | null, partial: boolean): string {
-  return tokens == null ? "—" : `${partial ? "≥" : ""}${fmtTokens(tokens)}`;
+  return tokens == null ? "—" : `${partial ? "≥" : ""}${formatTokens(tokens)}`;
 }

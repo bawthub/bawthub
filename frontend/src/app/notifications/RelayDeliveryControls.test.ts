@@ -4,7 +4,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
 import { RelayDeliveryControls } from "./RelayDeliveryControls";
-import type { NotificationRelay } from "./useNotificationStore";
+import type { NotificationRelay } from "@/lib/notifications/useNotificationStore";
 
 function markup(relay: NotificationRelay, actionable = true) {
   return renderToStaticMarkup(createElement(MemoryRouter, null,

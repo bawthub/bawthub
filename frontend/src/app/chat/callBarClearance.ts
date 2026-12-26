@@ -24,9 +24,7 @@ export function useCallBarClearance(rootRef: RefObject<HTMLElement | null>, bot:
     const room = bar?.parentElement;
     if (!bot || !bar || !room) return;
     const measure = () => {
-      // TASK-3211: an empty bar (avatar still hidden or failed) covers nothing.
-      const box = bar.getBoundingClientRect();
-      const px = box.height < 1 ? 0 : barClearancePx(box.top, room.getBoundingClientRect().bottom, offsetRef.current);
+      const px = barClearancePx(bar.getBoundingClientRect().top, room.getBoundingClientRect().bottom, offsetRef.current);
       setClearance({ bot, px });
     };
     measureRef.current = measure;

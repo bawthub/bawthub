@@ -1,8 +1,8 @@
-import { hidesDescription } from "./useDescriptionRoom";
+import { barsRoom, nextBars, type Bars } from "./useViewerBars";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  SCROLL_MESSAGE, folderOf, formatSize, isTextKind, modifiedAgo, revisionOf, revisionSrc, sentAgo, statusLabel, trashDaysLeft, withScrollBridge,
+  SCROLL_MESSAGE, folderOf, isTextKind, modifiedAgo, revisionOf, revisionSrc, sentAgo, trashDaysLeft, withScrollBridge,
   MEDIA_REQUEST, withMediaBridge, versionChoices, versionSrc,
   type PlaygroundArtifact,
 } from "./api";
@@ -24,13 +24,6 @@ test("folder comes from the server, or is derived for older servers", () => {
   assert.equal(folderOf(artifact("a", { status: "expired", trashed_at: "x" })), "deleted");
 });
 
-test("labels read like mail", () => {
-  assert.equal(statusLabel(artifact("a")), "Unread");
-  assert.equal(statusLabel(artifact("a", { status: "opened" })), "Read");
-  assert.equal(statusLabel(artifact("a", { folder: "trash" })), "In Trash");
-  assert.equal(statusLabel(artifact("a", { status: "expired" })), "Deleted");
-});
-
 test("trash shows the days left before it is deleted forever", () => {
   const now = Date.parse("2026-11-21T00:00:00Z");
   const trashed = artifact("a", { folder: "trash", trashed_at: "2026-11-11T00:00:00Z" });
@@ -45,9 +38,7 @@ test("archive and trash offer Undo; reversals don't", () => {
   assert.equal(UNDO.restore, undefined);
 });
 
-test("sizes, kinds and ages", () => {
-  assert.equal(formatSize(512), "512 B");
-  assert.equal(formatSize(2048), "2.0 KB");
+test("kinds and ages", () => {
   assert.equal(isTextKind("html"), true);
   assert.equal(isTextKind("image"), false);
   const now = Date.parse("2026-11-11T02:00:00Z");
@@ -89,20 +80,50 @@ test("the scroll bridge is appended after the document and restores a sane posit
   const html = "<!doctype html><html><body><p>hi</p></body></html>";
   const fresh = withScrollBridge(html, null);
   assert.ok(fresh.startsWith(html), "never precedes the doctype");
-  assert.match(fresh, /var x=0,y=0,/);
+  assert.match(fresh, /"x":0,"y":0,/);
   assert.doesNotThrow(() => new Function(/<script>([\s\S]*)<\/script>/.exec(fresh)![1]), "the script parses");
   assert.match(fresh, new RegExp(SCROLL_MESSAGE));
-  assert.match(withScrollBridge(html, { x: 12.6, y: 480 }), /var x=13,y=480,/);
-  assert.match(withScrollBridge(html, { x: Number.NaN, y: -5 }), /var x=0,y=0,/);
+  assert.match(withScrollBridge(html, { x: 12.6, y: 480 }), /"x":13,"y":480,/);
+  assert.match(withScrollBridge(html, { x: Number.NaN, y: -5 }), /"x":0,"y":0,/);
 });
 
-test("the description hides past its own height and returns only at the top (TASK-3916)", () => {
-  assert.equal(hidesDescription(false, 0, 100), false);
-  assert.equal(hidesDescription(false, 108, 100), false, "a page that barely scrolls keeps it");
-  assert.equal(hidesDescription(false, 109, 100), true);
-  // Hiding scrolls the content back by the height it freed; that must not bring it back.
-  assert.equal(hidesDescription(true, 109 - 100, 100), true);
-  assert.equal(hidesDescription(true, 0, 0), false);
+const AT_TOP: Bars = { shown: true, note: true, turned: -150 };
+/** Where the bars end up after the reader passes each position in turn. */
+const scrolled = (from: Bars, ys: number[], full = false, room = 150) =>
+  ys.reduce((bars, y) => nextBars(bars, { y, top: y + room <= 1 }, full), from);
+
+test("the bars leave together once the content reaches their place, and return on a small scroll back (TASK-4145)", () => {
+  assert.equal(scrolled(AT_TOP, [-100, -10]).shown, true, "nothing is there to show behind them yet");
+  const away = scrolled(AT_TOP, [-10, 5]);
+  assert.equal(away.shown, false);
+  assert.equal(scrolled(away, [400, 390, 410, 395]).shown, false, "a wobble brings nothing back");
+  const back = scrolled(away, [400, 390, 376]);
+  assert.deepEqual([back.shown, back.note], [true, false], "over the content, without the description");
+  assert.equal(scrolled(back, [386]).shown, true, "and a wobble sends nothing away");
+  assert.equal(scrolled(back, [392]).shown, false);
+  assert.deepEqual(scrolled(away, [-150]), AT_TOP, "all of it at the top");
+});
+
+test("in full screen the top is the page's own; only scrolling back brings the bars", () => {
+  const page: Bars = { shown: false, note: true, turned: 0 };
+  assert.equal(scrolled(page, [0], true, 0).shown, false);
+  assert.equal(scrolled(page, [100, 70], true, 0).shown, true);
+  assert.equal(scrolled(page, [100, 70, 0], true, 0).shown, true);
+});
+
+test("the bars' room never resizes a page that scrolls, and full screen leaves none", () => {
+  const at = { full: false, framed: true, tall: true, shown: true, atTop: true, rest: 150, height: 90 };
+  assert.deepEqual(barsRoom(at), { scroller: 0, frame: 150, cover: 90 });
+  assert.deepEqual(barsRoom({ ...at, shown: false }), { scroller: 0, frame: 150, cover: 0 });
+  assert.deepEqual(barsRoom({ ...at, full: true, shown: false }), { scroller: 0, frame: 0, cover: 0 });
+  assert.deepEqual(barsRoom({ ...at, full: true }), { scroller: 0, frame: 0, cover: 90 });
+  // Built of panels: fitted below the bars, then given their place until the reader is back at the top.
+  assert.deepEqual(barsRoom({ ...at, tall: false }), { scroller: 150, frame: 0, cover: 0 });
+  assert.deepEqual(barsRoom({ ...at, tall: false, shown: false }), { scroller: 0, frame: 0, cover: 0 });
+  assert.deepEqual(barsRoom({ ...at, tall: false, atTop: false }), { scroller: 0, frame: 0, cover: 90 });
+  // A document scrolls in the viewer itself.
+  const document = { ...at, framed: false, tall: false };
+  assert.deepEqual(barsRoom(document), barsRoom({ ...document, shown: false }));
 });
 
 test("the media bridge hands embedded uploads to the viewer, on any host (TASK-3164)", () => {

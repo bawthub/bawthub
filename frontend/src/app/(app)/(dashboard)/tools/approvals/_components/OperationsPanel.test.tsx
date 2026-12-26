@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test, { mock } from "node:test";
 import React, { act } from "react";
 import { Window } from "happy-dom";
-import type { Operation } from "../_lib/types";
+import type { Operation } from "@/lib/opsApi";
 
 const window = new Window({ url: "http://localhost/" });
 Object.defineProperties(globalThis, {
@@ -13,7 +13,7 @@ Object.defineProperties(globalThis, {
   IS_REACT_ACT_ENVIRONMENT: { configurable: true, value: true },
 });
 mock.module("@/app/system/useLiveOpsJobs", { namedExports: { useCachedLiveOpsJobs: () => [] } });
-mock.module("@/app/chat/useBotIcon", { namedExports: { useBotIcon: () => () => null } });
+mock.module("@/lib/bots/useBotIcon", { namedExports: { useBotIcon: () => () => null } });
 mock.module("./SystemFreezePanel", { defaultExport: () => null });
 mock.module("./PolicyPreview", { defaultExport: () => null });
 
@@ -34,7 +34,7 @@ test("catalog searches identifier, name and description immediately; clear resto
   const root = createRoot(host);
   const calls: string[] = [];
   const props = {
-    jobs: [], jobId: null, holds: [], holdsError: null, loading: false, now: Date.now(),
+    jobs: [], jobId: null, holds: [], holdsError: null, stuckHolds: [], loading: false, now: Date.now(),
     onNew() {}, onReload() {}, onSeed() {},
     onRun: (op: Operation) => { calls.push(`run:${op.slug}`); },
     onEdit: (op: Operation) => { calls.push(`edit:${op.slug}`); },

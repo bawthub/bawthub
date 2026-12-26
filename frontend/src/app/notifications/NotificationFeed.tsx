@@ -3,7 +3,7 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { ArrowDown } from "lucide-react";
 import NotificationItem from "./NotificationItem";
-import { MAX_NOTIFICATION_HISTORY, useNotificationStore, type Notification, type NotificationEvent } from "./useNotificationStore";
+import { MAX_NOTIFICATION_HISTORY, useNotificationStore, type Notification, type NotificationEvent } from "@/lib/notifications/useNotificationStore";
 
 /** Scroll ownership is local to this log, never the chat transcript. */
 export default function NotificationFeed({ history, notifications, onDismiss }: {

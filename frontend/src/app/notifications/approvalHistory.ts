@@ -1,5 +1,6 @@
 import type { ApprovalApiRow } from "../chat/approvalHost";
 import { approvalRowText } from "./pendingApprovals";
+import { onAppEvent, type AppEventSource } from "@/lib/appEvents";
 
 export interface ApprovalHistoryRow extends ApprovalApiRow {
   resolved_at?: string | null;
@@ -61,9 +62,6 @@ export async function loadApprovalHistory(userId: string): Promise<ApprovalHisto
   return payload.requests;
 }
 
-/** TASK-3183: an approval resolution, relayed from approval_resolved for open views. */
-export const APPROVAL_RESOLVED_WINDOW_EVENT = "app:approval-resolved";
-
 export interface ApprovalResolution {
   bot_id: string;
   request_id: string;
@@ -96,15 +94,13 @@ export function patchApprovalHistory(
 }
 
 /** Subscribe to relayed resolutions; returns the unsubscribe. */
-export function onApprovalResolution(handler: (resolution: ApprovalResolution) => void, win: Pick<EventTarget, "addEventListener" | "removeEventListener"> = window): () => void {
-  const listener = (event: Event) => {
-    const detail = (event as CustomEvent).detail as Partial<ApprovalResolution> | null;
-    if (detail && typeof detail.bot_id === "string" && typeof detail.request_id === "string" && typeof detail.status === "string") {
-      handler(detail as ApprovalResolution);
+export function onApprovalResolution(handler: (resolution: ApprovalResolution) => void, win?: AppEventSource): () => void {
+  return onAppEvent("app:approval-resolved", (detail) => {
+    const resolution = detail as Partial<ApprovalResolution> | null;
+    if (resolution && typeof resolution.bot_id === "string" && typeof resolution.request_id === "string" && typeof resolution.status === "string") {
+      handler(resolution as ApprovalResolution);
     }
-  };
-  win.addEventListener(APPROVAL_RESOLVED_WINDOW_EVENT, listener);
-  return () => win.removeEventListener(APPROVAL_RESOLVED_WINDOW_EVENT, listener);
+  }, win);
 }
 
 /**

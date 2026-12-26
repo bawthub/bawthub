@@ -1,13 +1,14 @@
+import { confirmAction } from "@/lib/ui/confirmAction";
 import { useRef, useState } from "react";
 import { X } from "lucide-react";
-import { BotSelect } from "@/app/chat/BotSelect";
+import { BotSelect } from "@/lib/bots/BotSelect";
 import ScheduleOverlay from "./ScheduleOverlay";
 import { useQueryClient } from "@tanstack/react-query";
 import { useBots } from "@/lib/useBots";
-import { useAppStore } from "@/app/useAppStore";
+import { useAppStore } from "@/lib/useAppStore";
 import { useModels } from "@/lib/useModels";
-import { ModelSelect } from "@/lib/ui/ModelSelect";
-import { scheduleFieldChanged, scheduleMutation, schedulesKey, type PromptSchedule, type ScheduleInput } from "./api";
+import { ModelSelect } from "@/app/models/ModelSelect";
+import { newerRevision, SCHEDULE_CHANGED, scheduleFieldChanged, scheduleMutation, schedulesKey, type PromptSchedule, type ScheduleInput } from "./api";
 import { initialTiming } from "./timing";
 import TimingFields, { useTimingPreview } from "./TimingFields";
 import { AutoRouteTarget } from "@/app/tools/routing/AutoRouteTarget";
@@ -20,6 +21,8 @@ export default function ScheduleEditor({ user, schedule: liveSchedule, duplicate
 }) {
   // Freeze the revision and definition that seeded the draft. Background SSE/refetches must not upgrade expected_revision underneath unsaved edits.
   const [schedule] = useState(liveSchedule);
+  // Moves only after a refused save told the user about the newer version.
+  const expectedRevision = useRef(schedule?.revision ?? 0);
   const { bots, isLoading: botsLoading } = useBots();
   const { models, isLoading: modelsLoading } = useModels();
   const routingCatalog = useRoutingModels("schedule");
@@ -47,9 +50,13 @@ export default function ScheduleEditor({ user, schedule: liveSchedule, duplicate
   const autoTarget = form.target_mode === "auto";
   const targetValid = autoTarget ? form.candidate_bot_ids === null || form.candidate_bot_ids.length > 0 : !!form.bot_id;
   const canSave = !!user && !!form.name.trim() && !!form.prompt.trim() && targetValid && !preview.loading && !preview.error && !!preview.timing && !!preview.result?.occurrences.length && !busy;
-  const close = () => {
+  const close = async () => {
     if (busy) return;
-    if (initial.current !== JSON.stringify([form, timing]) && !window.confirm("Discard this unsaved schedule draft? Your original chat draft is unchanged.")) return;
+    if (initial.current !== JSON.stringify([form, timing]) && !(await confirmAction({
+      title: "Discard this schedule draft?",
+      description: "Your original chat draft is unchanged.",
+      confirmLabel: "Discard", cancelLabel: "Keep editing", tone: "warn",
+    }))) return;
     onClose();
   };
   async function save(enabled: boolean) {
@@ -62,7 +69,7 @@ export default function ScheduleEditor({ user, schedule: liveSchedule, duplicate
       if (schedule && !duplicate) {
         // Send only changed fields. Metadata-only edits remain legal during a running occurrence.
         const originalTiming = JSON.stringify(initialTiming(schedule));
-        const patch: Record<string, unknown> = { expected_revision: schedule.revision };
+        const patch: Record<string, unknown> = { expected_revision: expectedRevision.current };
         for (const [key, value] of Object.entries(payload)) {
           if (key === "timing") { if (JSON.stringify(timing) !== originalTiming) patch.timing = value; }
           else if (scheduleFieldChanged(schedule, key as keyof ScheduleInput, value)) patch[key] = value;
@@ -75,7 +82,11 @@ export default function ScheduleEditor({ user, schedule: liveSchedule, duplicate
       }
       void queryClient.invalidateQueries({ queryKey: schedulesKey(user) });
       if (useAppStore.getState().selectedUser === user) onSaved(saved);
-    } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
+    } catch (cause) {
+      const newer = schedule && !duplicate ? await newerRevision(user, schedule.id, expectedRevision.current, cause) : null;
+      if (newer !== null) expectedRevision.current = newer;
+      setError(newer !== null ? SCHEDULE_CHANGED : cause instanceof Error ? cause.message : String(cause));
+    }
     finally { inFlight.current = false; setBusy(false); }
   }
   const title = duplicate ? "Duplicate schedule" : schedule ? "Edit schedule" : "Create schedule";
@@ -97,7 +108,7 @@ export default function ScheduleEditor({ user, schedule: liveSchedule, duplicate
           <fieldset className="space-y-3"><legend className="mb-2">Target *</legend>
             <div className="flex flex-wrap gap-3">{([["specific", "Specific bot"], ["auto", "Automatic · oldest first"]] as const).map(([value, label]) => <label key={value} className="schedule-check min-h-11"><input type="radio" name="schedule-target" checked={form.target_mode === value} onChange={() => setForm((current) => ({ ...current, target_mode: value, requested_model: null }))} />{label}</label>)}</div>
             {autoTarget ? <AutoRouteTarget user={user} candidates={form.candidate_bot_ids} onChange={(value) => update("candidate_bot_ids", value)} model={form.requested_model} disabled={busy} />
-              : <BotSelect bots={bots} value={form.bot_id} disabled={botsLoading || busy} onChange={(slug) => { update("bot_id", slug); update("requested_model", null); }} groupByKind size="md" className="self-start min-h-11" ariaLabel="Target bot" zClassName="z-[1100]" placeholder={form.bot_id || "Select a bot"} />}
+              : <BotSelect bots={bots} value={form.bot_id} disabled={botsLoading || busy} onChange={(slug) => { update("bot_id", slug); update("requested_model", null); }} groupByKind size="md" className="self-start min-h-11" ariaLabel="Target bot" placeholder={form.bot_id || "Select a bot"} />}
           </fieldset>
           {!botsLoading && !bots.length && <p role="alert" className="schedule-error">No bot catalog is available. Refresh or try again later.</p>}
           <div className="space-y-2"><p id="schedule-model-label">Model</p>
@@ -122,7 +133,7 @@ export default function ScheduleEditor({ user, schedule: liveSchedule, duplicate
       </div>
       <TimingFields value={timing} onChange={setTiming} preview={preview} />
     </fieldset>
-    {error && <div className="schedule-error" role="alert" tabIndex={-1} ref={(element) => element?.focus()}>{error}<p className="mt-2">Your draft is preserved. For a revision conflict, reopen the latest schedule in another tab before retrying.</p></div>}
+    {error && <div className="schedule-error" role="alert" tabIndex={-1} ref={(element) => element?.focus()}>{error}<p className="mt-2">Your draft is still here.</p></div>}
     </div>
     <div className="schedule-editor-footer flex flex-wrap items-center gap-3">
       <label className="schedule-check flex-1"><input disabled={busy} type="checkbox" checked={form.enabled} onChange={(e) => update("enabled", e.target.checked)} />Enable automatic runs after saving</label>

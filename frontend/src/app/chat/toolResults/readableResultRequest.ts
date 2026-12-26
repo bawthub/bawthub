@@ -143,7 +143,7 @@ const SPECS = {
   ] },
   ops_approval_withdraw: { action: "Withdraw an ops approval", fields: [["request_id", "Request"], ["reason", "Reason"]] },
   ops_quiesce_ack: { action: "Acknowledge a quiesce", fields: [["status", "Status", words], ["note", "Note"]] },
-  self_house: { action: "Check or move house", fields: [["action", "Action", words], ["house", "House"]] },
+  self_house: { action: "Check or move house", fields: [["action", "Action", words], ["house", "House"], ["pin", "Pin"]] },
   agent_context_health: { action: "Check context health", fields: [["bot_id", "Bot"], ["user_id", "User"]] },
   agent_context_reset: { action: "Reset agent context", fields: [
     ["bot_id", "Bot"], ["session_policy", "Session policy", words], ["reason", "Reason"],

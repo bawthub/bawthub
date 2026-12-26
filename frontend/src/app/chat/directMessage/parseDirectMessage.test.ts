@@ -4,7 +4,6 @@ import test from "node:test";
 import {
   ALL_RECIPIENT,
   addRecipientDraft,
-  addressDraft,
   allowsAll,
   filterRecipients,
   messageableRecipients,
@@ -67,12 +66,6 @@ test("ambiguous display names do not resolve", () => {
   const dupes = [{ slug: "a1", name: "Twin" }, { slug: "a2", name: "Twin" }];
   assert.equal(resolveRecipient(dupes, "twin"), null);
   assert.equal(resolveRecipient(dupes, "a2")?.slug, "a2");
-});
-
-test("addressDraft round-trips through the parser", () => {
-  const draft = addressDraft("msg", "beta");
-  assert.equal(draft, "/msg beta ");
-  assert.deepEqual(parseDirectMessage(draft, BOTS), { kind: "addressed", trigger: "msg", recipient: "beta", body: "" });
 });
 
 test("filtering ranks slug prefix, name prefix, then substrings", () => {

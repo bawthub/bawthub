@@ -1,5 +1,0 @@
-*
-!avatar_service/**
-!deploy/avatar/**
-**/__pycache__
-!Dockerfile.avatar

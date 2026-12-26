@@ -34,7 +34,7 @@ import { useStopReply } from "./turns/useAbortTurns";
 import Composer from "./Composer";
 import type { Message } from "./useChatStore";
 import { isAgentBot, useBotBySlug } from "@/lib/useBots";
-import { useDevicePreference } from "@/app/devicePreference";
+import { useDevicePreference } from "@/lib/devicePreference";
 import { DEVICE_PREF_KEYS } from "@/lib/prefKeys";
 import { CHAT_DEBUG_FORMAT } from "./chatDebug";
 

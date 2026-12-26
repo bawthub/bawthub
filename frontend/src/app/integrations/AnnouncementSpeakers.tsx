@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Button } from "@/lib/ui";
+import { Button, Notice } from "@/lib/ui";
 import { integrationError, integrationsApi, type SpeakerList } from "./api";
 
 const fieldClass = "@container min-w-0 space-y-2 border-t border-white/[0.08] pt-4";
@@ -103,7 +103,7 @@ export default function AnnouncementSpeakers({ state, disabled, readdressed }: {
       {dirty && <span role="status" className="text-caption text-amber-200">Unsaved changes</span>}
     </div>
     <p id="announcement-speakers-hint" className="text-caption leading-relaxed text-white/60">Choose where bots can speak aloud. Leave all unchecked to turn announcements off.</p>
-    {list?.problem && <p role="status" className="rounded-xl border border-amber-300/20 bg-amber-400/5 p-3 text-caption leading-relaxed text-amber-100">{list.problem}</p>}
+    {list?.problem && <Notice tone="warning" size="sm">{list.problem}</Notice>}
     {!list && !failure && <p role="status" className="text-caption text-white/60">Looking for speakers…</p>}
     {speakers.length > 0 && <ul className="grid gap-x-4 @[32rem]:grid-cols-2">
       {speakers.map((speaker) => {
@@ -125,10 +125,7 @@ export default function AnnouncementSpeakers({ state, disabled, readdressed }: {
       })}
     </ul>}
     {list && !failure && speakers.length === 0 && <p role="status" className="text-caption leading-relaxed text-white/60">Home Assistant has no speakers that can play announcements. Add one there, then reload this page.</p>}
-    {failure && <div role="alert" className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-amber-300/20 bg-amber-400/5 p-3 text-caption leading-relaxed text-amber-100">
-      <p className="min-w-0 flex-1 basis-52">{failure}{list && list.allowed.length > 0 ? " Your saved speakers are kept, and you can still remove them." : ""}</p>
-      <Button type="button" variant="secondary" size="lg" loading={retrying} disabled={disabled || retrying} onClick={() => void retry()}>Retry</Button>
-    </div>}
-    {result && <p role={result.ok ? "status" : "alert"} className={result.ok ? "text-caption text-emerald-200" : "rounded-xl border border-red-300/20 bg-red-400/5 p-3 text-caption leading-relaxed text-red-200"}>{result.text}</p>}
+    {failure && <Notice tone="warning" size="sm" live action={<Button type="button" variant="secondary" size="lg" loading={retrying} disabled={disabled || retrying} onClick={() => void retry()}>Retry</Button>}>{failure}{list && list.allowed.length > 0 ? " Your saved speakers are kept, and you can still remove them." : ""}</Notice>}
+    {result && <Notice tone={result.ok ? "success" : "error"} size="sm">{result.text}</Notice>}
   </fieldset>;
 }

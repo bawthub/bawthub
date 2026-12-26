@@ -8,7 +8,7 @@
  */
 
 import { useEffect, useMemo, useState } from "react";
-import { hasCapability, inNativeShell, shellInfo } from "../nativeShell/nativeShell";
+import { hasCapability, inNativeShell, shellInfo } from "@/lib/nativeShell";
 import { DICTATION_LABELS, DICTATION_LISTENING_CLASS, DictationStatusIcon } from "./DictationStatusIcon";
 import { useDictation } from "./useDictation";
 import { useNativeDictation } from "./useNativeDictation";
@@ -44,8 +44,8 @@ export default function ComposerDictationButton({
   const { status, toggle } = useShellDictation() ? phone : server;
   const label = DICTATION_LABELS[status];
   useEffect(() => {
-    setDictating(status !== "idle");
-    return () => setDictating(false);
+    setDictating(status);
+    return () => setDictating("idle");
   }, [status]);
 
   return (

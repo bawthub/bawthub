@@ -11,7 +11,6 @@ package com.bawthub.app
  * - the main app is refused while it is off screen (covered by the sheet,
  *   another app or the home screen);
  * - otherwise the new reply wins and the surface playing before it is told to stop.
- * Stop on any surface silences them all.
  */
 object PlaybackLock {
     const val MAIN = "main"
@@ -45,16 +44,6 @@ object PlaybackLock {
     @Synchronized
     fun release(surface: String) {
         if (owner == surface) owner = null
-    }
-
-    @Synchronized
-    fun stopAll() {
-        val previous = owner
-        owner = null
-        // Both surfaces: one may be mid-reply without having asked yet.
-        revoke(MAIN)
-        revoke(ASSIST)
-        if (previous == CALL) owner = CALL
     }
 
     private fun revoke(surface: String) {

@@ -17,7 +17,9 @@ test("graceSeconds: 10% with a 60 s floor, or the row's own", () => {
 test("evaluateHeartbeat: within period + grace is up; past it is down", () => {
   assert.equal(evaluateHeartbeat({ tokenSetAt: ago(99_999), lastPingAt: ago(3900) }, hourly, now).status, "ok");
   const late = evaluateHeartbeat({ tokenSetAt: ago(99_999), lastPingAt: ago(4000) }, hourly, now);
-  assert.deepEqual(late, { status: "down", reason: "no ping for 4000s (expected every 3600s)" });
+  assert.deepEqual(late, { status: "down", reason: "no ping for 67 minutes (expected every 60 minutes)" });
+  const days = evaluateHeartbeat({ tokenSetAt: ago(999_999), lastPingAt: ago(121_909) }, { heartbeat: { periodSeconds: 21_600 } }, now);
+  assert.equal(days.reason, "no ping for 34 hours (expected every 6 hours)");
 });
 
 test("evaluateHeartbeat: never pinged counts from the token, and missing setup is down", () => {

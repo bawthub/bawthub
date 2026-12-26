@@ -12,7 +12,7 @@ test("sidebar header follows the measured primary nav height without extra verti
 });
 
 test("shared nav height preserves fractional pixels for a continuous border at zoom", () => {
-  const source = readFileSync(new URL("./AppMainNav.tsx", import.meta.url), "utf8");
+  const source = readFileSync(new URL("./useShellMetrics.ts", import.meta.url), "utf8");
   assert.match(source, /"--app-top-bar-height", `\$\{panel\.getBoundingClientRect\(\)\.height\}px`/);
   assert.doesNotMatch(source, /Math\.(?:round|ceil|floor)\(panel\.getBoundingClientRect\(\)\.height\)/);
   assert.match(source, /setProperty\("--app-nav-height", `\$\{bar\.getBoundingClientRect\(\)\.height\}px`\)/);
@@ -59,12 +59,14 @@ test("overlay clearance is scrollable at every width, not only on phones", () =>
 });
 
 test("folding the menu lets the avatar toolbar move up, clear of the reopen tabs (TASK-3580)", () => {
-  const nav = readFileSync(new URL("./AppMainNav.tsx", import.meta.url), "utf8");
+  const nav = readFileSync(new URL("./useMenuPanels.ts", import.meta.url), "utf8");
   assert.match(nav, /toggleAttribute\("data-primary-nav-hidden", leftHidden\)/);
   assert.match(nav, /toggleAttribute\("data-bot-rail-hidden", rightHidden\)/);
   // No fallback on the default, so a missing menu keeps each consumer's own fallback.
   assert.match(css, /html \{\s*--app-nav-cover: var\(--app-nav-height\);/);
   assert.match(css, /html\[data-primary-nav-hidden\] \{\s*--app-nav-cover: env\(safe-area-inset-top, 0px\);/);
+  // With the bot bar open its corner buttons stay, so the toolbar stops below them (TASK-4191).
+  assert.match(css, /html\[data-primary-nav-hidden\]:not\(\[data-bot-rail-hidden\]\):not\(\[data-ops-row-shown\]\) \{\s*--app-nav-cover: calc\(env\(safe-area-inset-top, 0px\) \+ 2\.75rem\);/);
   // The ops jobs strip moves up with the folded menu and clears its reopen tabs.
   const banners = readFileSync(new URL("./system/SystemStatusBanners.tsx", import.meta.url), "utf8");
   assert.match(banners, /ROW_TOP = `calc\(var\(--app-nav-cover, var\(--app-nav-height, env\(safe-area-inset-top, 0px\)\)\) \+ max\(0px, var\(--app-secondary-nav-height, 0px\)/);
@@ -74,7 +76,7 @@ test("folding the menu lets the avatar toolbar move up, clear of the reopen tabs
   assert.match(banners, /right: "calc\(var\(--app-bot-row-clear, 0px\) \+ var\(--app-nav-tab-right, 0px\)\)"/);
   assert.match(readFileSync(new URL("../routes.tsx", import.meta.url), "utf8"), /paddingRight: "var\(--app-bot-rail-width, 0px\)"/);
   const toolbar = readFileSync(new URL("./AvatarToolbar.tsx", import.meta.url), "utf8");
-  assert.match(toolbar, /top: "calc\(var\(--app-nav-cover, var\(--app-nav-height, 56px\)\)/);
+  assert.match(toolbar, /paddingTop: "calc\(var\(--app-nav-cover, var\(--app-nav-height, 56px\)\)/);
   assert.match(toolbar, /paddingLeft: "calc\(0\.75rem \+ var\(--app-nav-tab-left, 0px\)\)"/);
   assert.match(toolbar, /paddingRight: "calc\(0\.75rem \+ var\(--app-nav-tab-right, 0px\)\)"/);
 });

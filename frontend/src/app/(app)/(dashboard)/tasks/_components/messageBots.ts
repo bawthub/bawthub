@@ -4,7 +4,8 @@
  * request/response contract; the dialog is MessageBotsDialog.tsx.
  */
 
-import { STATE_CHANGED_WINDOW_EVENT, stateTopicsOf } from "@/app/notifications/liveRefresh";
+import { stateTopicsOf } from "@/lib/notifications/liveRefresh";
+import { onAppEvent } from "@/lib/appEvents";
 
 export const MESSAGE_BOTS_ENDPOINT ="/api/chat/proxy/v1/inter-bot-deliveries/batch";
 
@@ -220,12 +221,11 @@ type Waiter = { wait: (ms: number) => Promise<void>; dispose: () => void };
 export function deliveryChangeWaiter(win: EventTarget = window): Waiter {
   let pending = false;
   let wake: (() => void) | null = null;
-  const onState = (event: Event) => {
-    if (!stateTopicsOf((event as CustomEvent).detail).includes("deliveries")) return;
+  const offState = onAppEvent("app:state-changed", (detail) => {
+    if (!stateTopicsOf(detail).includes("deliveries")) return;
     if (wake) wake();
     else pending = true;
-  };
-  win.addEventListener(STATE_CHANGED_WINDOW_EVENT, onState);
+  }, win);
   return {
     wait: (ms) => {
       if (pending) { pending = false; return Promise.resolve(); }
@@ -235,7 +235,7 @@ export function deliveryChangeWaiter(win: EventTarget = window): Waiter {
       });
     },
     dispose: () => {
-      win.removeEventListener(STATE_CHANGED_WINDOW_EVENT, onState);
+      offState();
       wake?.();
     },
   };

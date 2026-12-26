@@ -15,7 +15,7 @@ import { fetchProductionUrl } from "@/lib/publicSurfaceUrls";
 import { useBots } from "@/lib/useBots";
 import { useMediaQuery } from "@/lib/useMediaQuery";
 import { useNavigateToBot } from "@/app/useNavigateToBot";
-import { useBotIcon } from "@/app/chat/useBotIcon";
+import { useBotIcon } from "@/lib/bots/useBotIcon";
 import type { BotSlug } from "@/lib/botSlug";
 import { useChatStore } from "@/app/chat/useChatStore";
 import { CampusScene, buildLayout, placeBots, type PlacedBot } from "./CampusScene";
@@ -30,7 +30,7 @@ import { HarnessCard } from "./HarnessCard";
 import { placePreview } from "./campusPreview";
 import type { CampusLayout } from "./campusLayout";
 import { PanelRightClose, PanelRightOpen } from "lucide-react";
-import { switchFormat, useDevicePreference } from "@/app/devicePreference";
+import { switchFormat, useDevicePreference } from "@/lib/devicePreference";
 import { DEVICE_PREF_KEYS } from "@/lib/prefKeys";
 
 const PANEL_FORMAT = switchFormat("open", "closed", true);

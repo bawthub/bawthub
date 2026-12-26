@@ -2,7 +2,7 @@
 
 import { useEffect, useLayoutEffect, useState, type RefObject } from "react";
 import { create } from "zustand";
-import { readDevicePreference, writeDevicePreference } from "@/app/devicePreference";
+import { readDevicePreference, writeDevicePreference } from "@/lib/devicePreference";
 import { DEVICE_PREF_KEYS } from "@/lib/prefKeys";
 
 /**

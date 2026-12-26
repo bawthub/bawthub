@@ -1,11 +1,12 @@
+import { requestJson } from "@/lib/apiClient";
 import { useMemo } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   DEFAULT_SLASH_COMMANDS,
   toSlashCommand,
   type SlashCommand,
-  type SlashCommandRecord,
 } from "@/lib/slashCommands";
+import type { SlashCommandRecord } from "@/lib/slashCommandRecords";
 
 const ENDPOINT = "/api/preferences/slash-commands";
 const QUERY_KEY = ["slash-commands"];
@@ -25,24 +26,12 @@ export interface SlashCommandInput {
 }
 
 async function fetchCommands(): Promise<SlashCommand[]> {
-  const res = await fetch(ENDPOINT, { cache: "no-store" });
-  if (!res.ok) throw new Error(`Failed to load slash commands (${res.status})`);
-  const data = (await res.json()) as { commands: SlashCommandRecord[] };
+  const data = await requestJson<{ commands?: SlashCommandRecord[] }>(ENDPOINT, undefined, "Failed to load slash commands");
   return (data.commands ?? []).map(toSlashCommand);
 }
 
-async function writeJson(url: string, method: string, body?: unknown) {
-  const res = await fetch(url, {
-    method,
-    headers: { "Content-Type": "application/json" },
-    body: body ? JSON.stringify(body) : undefined,
-  });
-  const json = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    throw new Error((json as { error?: string }).error ?? `Request failed (${res.status})`);
-  }
-  return json;
-}
+const writeJson = (url: string, method: string, body?: unknown) =>
+  requestJson<unknown>(url, { method, body: body ? JSON.stringify(body) : undefined });
 
 /**
  * Load the slash commands (DB-backed, add-on-demand) plus CRUD mutations for

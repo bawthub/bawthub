@@ -10,9 +10,9 @@ Purpose:
 Primary file:
 - `stt.py`: websocket STT bridge from HA STT API -> bawthub `/api/asr-streaming`.
 
-End of a request: after the audio it sends a marker, then silence until the
-server answers the marker, so the last words are never cut off. It gives up
-after `POST_SEND_MAX_WAIT_S`.
+End of a request: after the audio it sends `TAIL_SILENCE_FRAMES` of silence so
+the recognizer can finish the last words, then a marker, then more silence until
+the server answers the marker. It gives up after `POST_SEND_MAX_WAIT_S`.
 
 Known gaps:
 - YAML-only config (no config flow).

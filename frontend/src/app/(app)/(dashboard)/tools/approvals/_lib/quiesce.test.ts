@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { cancelOutcome, untilLabel } from "./quiesce";
-import { api, ApiError, operationBody, type Operation } from "./types";
+import { ApiError } from "@/lib/apiClient";
+import { api, operationBody, type Operation } from "@/lib/opsApi";
 import { ops } from "./useGovernance";
 
 const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
@@ -34,7 +35,7 @@ test("API errors keep status and detail.code; 422 lists name the field", async (
     assert.equal(cancelOutcome(error), "Not cancellable — job is running: only a quiescing job that has not dispatched can be cancelled");
   });
   await withFetch(async () => reply({ detail: [{ type: "extra_forbidden", loc: ["body", "created_by"], msg: "Extra inputs are not permitted" }] }, 422), async () => {
-    await assert.rejects(api("/x"), /Extra inputs are not permitted \(body\.created_by\)/);
+    await assert.rejects(api("/x"), /created_by: Extra inputs are not permitted/);
   });
   await withFetch(async () => reply({ detail: { code: "quiesce_unavailable", message: "quiesce requires PostgreSQL" } }, 503), async () => {
     assert.equal(cancelOutcome(await api("/x").catch((e: unknown) => e)), "Quiesce unavailable: quiesce requires PostgreSQL");

@@ -26,7 +26,7 @@ import { useMemo } from "react";
 import Link from "@/lib/AppLink";
 import { BellRing, ChevronRight, ShieldAlert } from "lucide-react";
 import { isAgentBot, useBots } from "@/lib/useBots";
-import { useAppStore } from "@/app/useAppStore";
+import { useAppStore } from "@/lib/useAppStore";
 import { useChatStore } from "@/app/chat/useChatStore";
 import { useHomeAttentionHydration } from "./useHomeAttentionHydration";
 import { ApprovalCard } from "@/app/chat/ApprovalCard";
@@ -40,8 +40,9 @@ import {
   type ProviderHealthEntry,
 } from "@/app/providers/useProviders";
 import ClaudeUsageReconnect from "@/app/chat/ClaudeUsageReconnect";
-import { useSystemHealth } from "@/lib/useSystemHealth";
+import { useSystemHealth } from "@/app/system/useSystemHealth";
 import SystemHealthAttention from "@/app/system/SystemHealthAttention";
+import { emitAppEvent } from "@/lib/appEvents";
 
 /** One agent bot's slice of the attention queue, hydrated by its parent. */
 function BotAttention({ botId }: { botId: string }) {
@@ -89,7 +90,7 @@ function CredentialProblem({ problem }: { problem: ProviderHealthEntry }) {
           <ClaudeUsageReconnect
             providerId={problem.id}
             onReconnected={() => {
-              window.dispatchEvent(new Event("providers:health-refresh"));
+              emitAppEvent("providers:health-refresh");
             }}
           />
         ) : (

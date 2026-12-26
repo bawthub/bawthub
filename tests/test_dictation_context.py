@@ -3,7 +3,6 @@
 import asyncio
 
 import httpx
-import numpy as np
 import pytest
 
 from bawthub import stt_final_pass
@@ -70,8 +69,8 @@ def test_dictation_works_without_a_chat_or_history(
 def test_final_wording_gets_the_context(monkeypatch: pytest.MonkeyPatch) -> None:
     seen: dict[str, object] = {}
 
-    async def reread(audio: np.ndarray, raw: str, **kw: object) -> None:
-        seen["last_reply"] = kw["last_reply"]
+    async def reread(ahead: stt_final_pass.ReadAhead, raw: str, **_kw: object) -> None:
+        seen["last_reply"] = ahead.last_reply
 
     async def clean(
         text: str, recent: list[dict[str, str]], bot_id: str | None = None

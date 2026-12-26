@@ -80,6 +80,11 @@ test("TASK-2620 control tools summarize the collapsed headers", () => {
     "this bot doesn't hold the approve_ops grant");
   assert.equal(toolResultSummary(call("self_house", wrapped({ bot: "backup-bot", house: "h1", changed: true, effective: "next turn", preview_host: "https://h1.example.com" }))),
     "House h1 · moved");
+  const house = (result: object) => toolResultSummary(call("self_house", wrapped({ bot: "backup-bot", house: "h1", ...result })));
+  assert.equal(house({ changed: true, pinned: true, pin_changed: true }), "House h1 · moved and pinned");
+  assert.equal(house({ changed: false, pinned: true, pin_changed: true }), "House h1 · pinned");
+  assert.equal(house({ changed: false, pinned: false, pin_changed: true }), "House h1 · unpinned");
+  assert.equal(house({ changed: false, pinned: true }), "House h1 · unchanged");
 });
 
 test("TASK-2620 control tools render rows of the actual things, not a JSON tree", () => {
@@ -93,6 +98,7 @@ test("TASK-2620 control tools render rows of the actual things, not a JSON tree"
   assert.match(html(call("ops_approvals_list", wrapped({ data: [APPROVAL] }))), /agent-harness-bridge/);
   assert.match(html(call("schedule_wakeup", WAKEUP, { action: "create" })), /Check CI result/);
   assert.match(html(call("self_house", wrapped({ bot: "backup-bot", house: "h1", changed: true }))), /Moved/);
+  assert.match(html(call("self_house", wrapped({ bot: "backup-bot", house: "h1", changed: false, pinned: false, pin_changed: true }))), /Unpinned/);
 });
 
 test("TASK-2620 control tools fall back to the generic body for a cut or unexpected result", () => {

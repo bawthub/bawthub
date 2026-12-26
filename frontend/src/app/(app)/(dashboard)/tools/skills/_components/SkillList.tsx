@@ -2,12 +2,11 @@
 
 import clsx from "clsx";
 import { FileText } from "lucide-react";
-import { BotAvatar } from "@/app/chat/BotAvatar";
+import { BotAvatar } from "@/lib/bots/BotAvatar";
 import { useState } from "react";
 import { overCapDetail, type SkillCatalogEntry, type SkillMode } from "@/app/tools/skills/api";
 import {
   emptyUsageLabel,
-  formatTokens,
   matchesFilter,
   type SkillFilter,
   type SkillUsage,
@@ -17,6 +16,7 @@ import { useSkillWritePending } from "@/app/tools/skills/useSkills";
 import { errorText } from "./PaneMessage";
 import type { BotColorPalette } from "@/lib/botColorUtils";
 import type { BotRecord } from "@/lib/useBots";
+import { formatTokens } from "@/lib/format";
 
 const MAX_FACES = 5;
 

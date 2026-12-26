@@ -14,11 +14,10 @@ Rules for the driver
   one-line observation per item.
 
 Environments
-- dev (echo): `https://dev.bawthub.com/setup`. Providers are already connected.
-  Skip "Save administrator" here (just Continue) — echo already has users.
+- dev (echo): `https://dev.bawthub.com/setup`. It has users and connections, so
+  it opens on Connect.
 - fresh tenant: `http://<tenant-host>:3000/` (the operator gives you the host).
-  Here you DO save an administrator (`admin` / `Admin`).
-  The operator connects a provider beforehand (subscription sign-in or API
+  The operator connects the account in the Connect step (a plan sign-in or a
   key); the driver never types a credential.
 
 Fresh tenant: before the driver starts (operator)
@@ -38,36 +37,27 @@ Fresh tenant: before the driver starts (operator)
 Start clean
 1. Navigate to the setup URL.
 2. Run `browser_evaluate` with:
-   `() => { ['bawthub-setup-step','bawthub-setup-first-bot','bawthub-setup-preferences','bawthub-setup-pending-bot'].forEach(k => localStorage.removeItem(k)); location.reload(); }`
-3. Snapshot. Expect heading "Welcome to your tenant", "Step 1 of 6", button
-   "Start setup".
+   `() => { ['bawthub-setup-step','bawthub-setup-first-bot','bawthub-setup-preferences','bawthub-setup-pending-bot','bawthub-setup-first-job'].forEach(k => localStorage.removeItem(k)); location.reload(); }`
+3. Snapshot. Expect "Set up BawtHub", "Step 1 of 3" and the heading "Which of
+   these do you already have?". An install without any user starts one step
+   earlier, at "Your account" (Step 1 of 4): fill Administrator ID `admin`,
+   Display name `Admin` and click "Save and continue".
 
-Step 1 — Welcome
-- Click "Start setup". Expect heading "Your account", "Step 2 of 6".
+Step 1 — Connect
+- Continue is disabled, with "Pick one to go on."
+- "More ways to connect" opens three lists: plans, keys and your own computer.
+- Pick each of the five answers in turn, then "Change answer". Each must show
+  its own way to connect; "None of these" shows a total to pay once.
+- The operator connects one. Expect "Sending a test message…", then
+  "<account> is connected", "Your bots will use" a model, and an enabled
+  Continue. "Connected" must never show before the test message is answered.
+- "Change" lists a few models. Picking one sends it a test message first; one
+  that fails leaves the old model in use and says so.
+- Reload: the connection must still show as connected.
+- Click "Continue". Expect heading "Choose your bots", "Step 2 of 3".
 
-Step 2 — Admin
-- Fresh tenant: the signed-in owner already counts as a user, so "Continue" may
-  already be enabled; if it is disabled, it shows "Save the first administrator
-  before continuing." Either way fill Administrator ID `admin`, Display name `Admin`, click "Save administrator", expect text "Administrator profile created." and an enabled Continue button.
-- Existing configured tenant (dev): wait for the user-profile check; "Continue" enables without saving another administrator.
-- Click "Continue". Expect heading "Connect a provider", "Step 3 of 6".
-
-Step 3 — Providers
-- Continue stays disabled while connections load or the lookup fails.
-- Select a ready connection in "Bot connection". Expect "Ready to continue
-  with <connection>. Other connections are optional." A disconnected
-  alternative must not block the chosen ready route.
-- If none are ready, report "Connect one provider below to continue" and
-  STOP. The operator handles sign-in; the driver never enters credentials.
-- Click "Continue". Expect heading "Create your first bot", "Step 4 of 6".
-
-Step 4 — First bot
-- Fresh tenant (empty model library): the "Add model" dialog opens by itself,
-  with the exact connection chosen in step 3 selected. Other disconnected
-  methods are labelled optional and collapsed. Pick a model and add it; it becomes the selected
-  model. If you close the dialog, "Choose a model" reopens it.
-- Under "1. Model": open the model picker and pick the model the operator
-  named (any model on a connected route). Report the model shown as selected.
+Step 2 — Bots
+- Click "Create a custom bot". The model from Connect is already selected.
 - Optional: "Add a model" opens the library dialog; if you add one it must
   become the selected model, or show a notice starting "Model added".
 - Under "2. Your bot": choose an icon and color; the live avatar preview must
@@ -81,51 +71,52 @@ Step 4 — First bot
   typing an empty string does NOT clear a controlled input), confirm blocker
   text "Give the bot a name." appears and Continue is disabled; retype
   `Setup E2E`.
-- Click "Continue". Expect heading "Exposure and voice", "Step 5 of 6".
+- Click "Continue". Expect "Step 3 of 3".
 
-Step 5 — Network
-- Leave defaults (private, no domains, voice off). Click "Continue".
-- Expect heading "Review and finalize", "Step 6 of 6".
+Last step — First job (an install with no bots)
+- Expect the heading "What should <bot> keep an eye on?", nothing selected,
+  every day at 7:00 AM and this browser's own time zone. If the bot service
+  isn't answering, report its text verbatim and STOP (the host operator runs
+  `./bootstrap.sh verify`).
+- Expect "Pick a topic, or choose Nothing yet." and a disabled finish button.
+- Pick a topic, reload: the topic, time and zone must survive. The line under
+  the time says what each report costs on the chosen model.
+- Pick "Nothing yet": the time row must disappear. Then pick a topic again.
+- Finish. The chosen model's connection is checked freshly before saving. On
+  failure, "Review model and connection" returns without losing the draft or
+  the topic.
+- Expect `/start`, with the report being written. It must finish without any
+  click, and the bot's message in the chat must say what the report says.
+- Reload: still one report and one message. Open a source, then Pause, Resume
+  and change the time; each must show the saved result.
+- The bot must not have signed in to the computer, read its files or looked at
+  the network: the page says "Your bots can’t use this computer yet" until
+  you allow it.
+- The bot's message ends by offering one job. Wait a minute: no task may appear
+  and the bot must not start anything. Answer yes: one task is made and started.
+- On a second fresh install choose "Nothing yet": expect `/start` with one
+  greeting that ends with the same offer, no report and no task.
 
-Step 6 — Review
-- Expect "Ready to create your bot." (or "Ready to set up your lineup." for the starter lineup). Internal runtime identifiers appear
-  only in troubleshooting details. If the bot service isn't answering, report its text verbatim and STOP (the host
-  operator runs `./bootstrap.sh verify`).
-- Expect "Model" = the model picked in step 4; "Bot" =
-  `Setup E2E (setup-e2e)`; the exposure line contains `private` and the voice
-  line reads off/none.
-- On a fresh tenant with orientation support, "Guide me through BawtHub"
-  is checked by default. For the opt-out run on a separate fresh tenant,
-  uncheck it and reload: it must stay unchecked. A tenant that already
-  has a bot must not show this checkbox.
-- Button reads "Create bot and finish" and is enabled.
-- Click it. The chosen model's connection is checked freshly before saving.
-  On failure, "Review model and connection" returns without losing the draft.
-  In Add model, "Connect or fix a connection" / "Check connection again"
-  must preserve the selected model and entered context window.
-- Expect "Bot created." and then `/chat/setup-e2e`. The saved icon and
-  color must also appear after reload. If a red error box appears, copy its
-  text verbatim.
-- If orientation was accepted, wait for one welcome from the bot asking
-  what you want to do, with no repository required. No user message should
-  precede it. Reload and confirm there is still only one welcome. If
-  orientation was declined, the chat must open without a welcome.
+Last step — Review and finish (an install that already has bots)
+- No topic is asked. Expect the bot, model, sign-in and voice lines; finishing
+  opens the bot's chat.
+- For either ending: if a red error box appears, copy its text verbatim.
 - Run `browser_console_messages` level=error; report count and any messages.
 
 Checklist (report exactly this)
 - [ ] Gate redirect (fresh tenant only): root → ...
-- [ ] Start clean: Step 1 of 6 rendered
-- [ ] Step 2 reached
-- [ ] Step 3: provider status line text = "..."
-- [ ] Step 3: provider route rows rendered (connected ones = ...)
-- [ ] Step 4: model picked = ...
-- [ ] Step 4: slug auto-filled = ...
-- [ ] Step 4: prompt pre-filled (yes/no)
-- [ ] Step 4: name-blank blocker shown + Continue disabled
-- [ ] Step 5 reached, Continue works with defaults
-- [ ] Step 6: bot readiness line = "..."
-- [ ] Step 6 review values = ...
-- [ ] Orientation checkbox: absent / checked by default / opt-out survives reload
-- [ ] Finalize: result (URL after click / error text)
-- [ ] First chat: welcome count before/after reload, and no visible setup message
+- [ ] Start clean: Step 1 of 3 rendered
+- [ ] Connect: every answer shows its own way to connect
+- [ ] Connect: connected only after a reply; model = ...
+- [ ] Connect: still connected after a reload
+- [ ] Bots: the Connect model is already selected
+- [ ] Bots: slug auto-filled = ...
+- [ ] Bots: prompt pre-filled (yes/no)
+- [ ] Bots: name-blank blocker shown + Continue disabled
+- [ ] First job: nothing selected, 7:00 AM, own time zone, finish disabled
+- [ ] First job: choice survives reload; "Nothing yet" hides the time
+- [ ] Finish: result (URL after click / error text)
+- [ ] Start page: report finished by itself, one report and one message after reload
+- [ ] Pause, Resume and change time each show the saved result
+- [ ] Computer access is off
 - [ ] Console errors: count + text

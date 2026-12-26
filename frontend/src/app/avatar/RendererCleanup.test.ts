@@ -23,10 +23,8 @@ test("three.js still names the table the way the cleanup looks for it", () => {
   assert.match(source, /m_uniforms\.dfgLUT\.value = getDFGLUT\(\)/);
 });
 
-test("every 3D canvas releases its renderer", () => {
-  for (const file of ["../AvatarViewer.tsx", "../BoneMappingAdmin.tsx"]) {
-    assert.match(readFileSync(new URL(file, import.meta.url), "utf8"), /<RendererCleanup \/>/);
-  }
+test("the 3D canvas releases its renderer", () => {
+  assert.match(readFileSync(new URL("../AvatarViewer.tsx", import.meta.url), "utf8"), /<RendererCleanup \/>/);
 });
 
 test("the viewer's graphics-loss listeners can be taken off", () => {

@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 import clsx from "clsx";
-import { AlertTriangle, Check, IndentDecrease, IndentIncrease, ListChecks, Plus, StickyNote, X } from "lucide-react";
-import { Button, Input, Textarea } from "@/lib/ui";
+import { Check, IndentDecrease, IndentIncrease, ListChecks, Plus, StickyNote, X } from "lucide-react";
+import { Button, Input, Textarea, Notice } from "@/lib/ui";
 import type { KeepDraft, KeepItem, KeepNote } from "../api";
 
 /** Flat editing rows; `indent` maps to Keep's single allowed nesting level. */
@@ -63,12 +63,9 @@ export default function KeepNoteEditor({ original, saving, onSave, onCancel }: {
   const hasContent = kind === "text" ? !!(title.trim() || text.trim()) : rowsToItems(rows).length > 0;
 
   return <form onSubmit={submit} className="space-y-4">
-    {replacing && <div className="flex gap-2.5 rounded-xl border border-amber-300/20 bg-amber-500/[0.06] p-3 text-caption leading-relaxed text-amber-100/85">
-      <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-300" />
-      <div>Google’s Keep API can’t edit notes in place. Saving creates the edited version as a new note, re-adds collaborators, then deletes the original.
+    {replacing && <Notice tone="warning" size="sm">Google’s Keep API can’t edit notes in place. Saving creates the edited version as a new note, re-adds collaborators, then deletes the original.
         Labels, color, pin, reminders{original.attachments.length ? <>, and <strong className="text-amber-100">{original.attachments.length} attachment{original.attachments.length === 1 ? "" : "s"}</strong></> : ""} can’t be carried over.
-        Voice-assistant lists (like “My shopping list”) lose their Assistant link if replaced.</div>
-    </div>}
+        Voice-assistant lists (like “My shopping list”) lose their Assistant link if replaced.</Notice>}
 
     <div className="grid grid-cols-2 gap-1 rounded-xl bg-black/15 p-1 sm:w-72" role="radiogroup" aria-label="Note type">
       {(["list", "text"] as const).map((k) => <button key={k} type="button" role="radio" aria-checked={kind === k} onClick={() => setKind(k)}

@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
 import { blankBotDraft } from "./createDraft";
-import { loadBotDraft, saveBotDraft, clearBotDraft, clearSubmittedBotDraft } from "./draftStorage";
+import { loadBotDraft, saveBotDraft, clearSubmittedBotDraft } from "./draftStorage";
 
 test("TASK-1889: saved draft survives navigation without crossing users", () => {
   const rows = new Map<string, string>();
@@ -16,8 +16,6 @@ test("TASK-1889: saved draft survives navigation without crossing users", () => 
   assert.equal(loadBotDraft(storage, "user-one").form.history_scope_override, true);
   assert.equal(loadBotDraft(storage, "user-one").form.history_scope, "none");
   assert.equal(loadBotDraft(storage, "user-two").form.name, "");
-  clearBotDraft(storage, "user-one");
-  assert.equal(loadBotDraft(storage, "user-one").slug, null);
 });
 
 test("TASK-1889: corrupt stored draft cannot crash editor or import unexpected profile fields", () => {

@@ -8,7 +8,7 @@ import { CoverageChips, EvidenceListBody } from "./RecallEvidence";
 import RecallFindingCard from "./RecallFindingCard";
 import { RecallResultView } from "./RecallToolBody";
 import { ChatPaneBotContext } from "./chatPaneBot";
-import { useAppStore } from "../useAppStore";
+import { useAppStore } from "@/lib/useAppStore";
 import { parseRecallResult, type RecallCoverage } from "./recallResult";
 import { recordTaskRef, speakerParty, taskRef } from "./recallRecordRefs";
 import { EVIDENCE_UNAVAILABLE, parseEvidencePage, parseEvidenceSummary, recallEvidenceUrl } from "./recallEvidenceApi";

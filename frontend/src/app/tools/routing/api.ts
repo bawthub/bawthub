@@ -1,4 +1,5 @@
-import type { ModelEndpoint } from "@/app/tools/api-types";
+import { requestJson } from "@/lib/apiClient";
+import type { ModelEndpoint } from "@/lib/api-types";
 import type { ModelRecord } from "@/lib/useModels";
 
 export type RoutingSessionPolicy = "continue" | "reset_retain_history" | "reset_without_history";
@@ -33,19 +34,7 @@ export function routingUrl(user: string, path: string) {
 }
 export async function routingRequest<T>(user: string, path: string, options: RequestInit = {}): Promise<T> {
   if (!user) throw new Error("Select a user before managing auto-routing.");
-  const response = await fetch(routingUrl(user, path), {
-    ...options,
-    headers: { "Content-Type": "application/json", ...options.headers },
-  });
-  const payload = await response.json().catch(() => null);
-  if (!response.ok) {
-    const detail = payload?.detail ?? payload?.error;
-    const message = typeof detail === "string" ? detail : Array.isArray(detail)
-      ? detail.map((item: { msg?: string }) => item.msg ?? "Invalid request").join("; ")
-      : `Auto-routing unavailable (${response.status}).`;
-    throw new Error(message);
-  }
-  return payload as T;
+  return requestJson<T>(routingUrl(user, path), options, "Auto-routing unavailable");
 }
 export function routingPreview(user: string, input: RoutingPreviewInput, signal?: AbortSignal) {
   return routingRequest<RoutingPreview>(user, "/preview", {

@@ -11,8 +11,9 @@ import { bannerQuotas, formatUsd, uncountedTurns, uncountedTurnsNote } from "@/a
 import BalanceCostNotice from "@/app/chat/usage/BalanceCostNotice";
 import { useQuotaWarningAcknowledgment } from "@/app/chat/usage/quotaWarningDismissals";
 import ProviderBalanceControl from "@/app/providers/ProviderBalanceControl";
-import { formatDuration } from "../../_lib/dates";
+import { formatDuration } from "@/lib/dates";
 import { Bar, ColumnLabels, dialogAccentButton, dialogButton, Pairs, ReportRow, RowChevron, Sheet, SheetNote, type Pair } from "./usageParts";
+import { Notice } from "@/lib/ui/Notice";
 
 /** usage-provider id → connect-adapter id (for credential health lookup). */
 export const USAGE_TO_ADAPTER: Record<string, string> = {
@@ -221,10 +222,7 @@ export function AccountDetails({ account, onReconnected, onBalanceSaved, onVisib
   return (
     <>
       {(provider.error || status) && (
-        <p className={clsx("flex items-start gap-2 rounded-lg border px-3 py-2", status?.tone === "warning" ? "border-amber-500/20 bg-amber-500/10 text-amber-200" : "border-red-500/20 bg-red-500/10 text-red-200")}>
-          <AlertTriangle className="mt-1 h-4 w-4 shrink-0" aria-hidden="true" />
-          <span className="min-w-0 break-words">{status?.text}{status && provider.error ? ": " : ""}{provider.error ?? (provider.status === "unauthorized" ? ". The sign-in was refused or the API key is missing." : ".")}</span>
-        </p>
+        <Notice tone={status?.tone === "warning" ? "warning" : "error"} live={false}>{status?.text}{status && provider.error ? ": " : ""}{provider.error ?? (provider.status === "unauthorized" ? ". The sign-in was refused or the API key is missing." : ".")}</Notice>
       )}
       {!connected && <p>This account is not connected.</p>}
       {health && health.state !== "ok" && <HealthLine health={health} authMethod={descriptor?.connection.auth_method} />}

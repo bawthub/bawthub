@@ -12,7 +12,6 @@ export interface LinkTurnParams {
   botId: string;
   triggerMessageId: string;
   turnId?: string | null;
-  initialTaskRef?: string | null;
 }
 
 interface LinkTaskModalState {

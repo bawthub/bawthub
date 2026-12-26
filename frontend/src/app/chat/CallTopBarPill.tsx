@@ -22,14 +22,14 @@ import { useBesideBotStrip } from "@/app/(app)/botStrip";
 import { useLiveCallBot, useVoiceCallControls } from "../voiceCallControls";
 import { useBotBySlug } from "@/lib/useBots";
 import { getPalette } from "@/lib/botColorUtils";
-import { BotAvatar } from "./BotAvatar";
+import { BotAvatar } from "@/lib/bots/BotAvatar";
 import { CallCapsule } from "./CallCapsule";
 import { CallBotColor, useCallLight } from "./callLight";
 import { useCallPopout } from "./callPopout";
 import { composerOnScreen, useComposerPresence } from "./callComposerPresence";
 import { followerPlacement, followerStateWord, NOT_SENT, useCallerBubble } from "./CallFollowerCard";
 import { CallLiveMessage, reviewCountdownStyle, useReviewCountdown } from "./CallLiveMessage";
-import { useBotColors } from "./useBotColors";
+import { useBotColors } from "@/lib/bots/useBotColors";
 
 export function CallTopBarPill({ variant }: { variant: "pill" | "row" }) {
   const bot = useLiveCallBot();

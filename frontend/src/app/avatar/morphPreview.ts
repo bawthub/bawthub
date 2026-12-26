@@ -1,22 +1,15 @@
 import type { ModelDiscovery } from "./types";
 
 /**
- * Every morph key a single edit to `key` should drive: the key itself, its
- * Body/Body_SFW mirror, and same-named morphs on other meshes for body edits.
+ * Every morph key a single edit to `key` should drive: the key itself and,
+ * for a Body edit, same-named morphs on other meshes (clothes that follow it).
  */
 export function morphKeysFor(key: string, discovery: Pick<ModelDiscovery, "morphTargets"> | null): string[] {
-  const keys = [key];
   const [meshName, morphName] = key.split("::");
-  const mirrorMesh = meshName === "Body" ? "Body_SFW" : meshName === "Body_SFW" ? "Body" : null;
-  if (mirrorMesh) keys.push(`${mirrorMesh}::${morphName}`);
-  if ((meshName === "Body" || meshName === "Body_SFW") && discovery && morphName) {
-    const lowerName = morphName.toLowerCase();
-    for (const mt of discovery.morphTargets) {
-      if (mt.meshName === "Body" || mt.meshName === "Body_SFW") continue;
-      if (mt.name.toLowerCase() === lowerName) keys.push(`${mt.meshName}::${mt.name}`);
-    }
-  }
-  return keys;
+  if (meshName !== "Body" || !morphName) return [key];
+  const shape = morphName.toLowerCase();
+  const followers = discovery?.morphTargets.filter((mt) => mt.meshName !== "Body" && mt.name.toLowerCase() === shape) ?? [];
+  return [key, ...followers.map((mt) => `${mt.meshName}::${mt.name}`)];
 }
 
 /**

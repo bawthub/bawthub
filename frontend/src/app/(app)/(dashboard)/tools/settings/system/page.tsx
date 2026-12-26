@@ -5,9 +5,8 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import SectionHeader from "../_components/SectionHeader";
 import HealthSection from "./health/HealthSection";
 import MaintenanceSection from "./MaintenanceSection";
-import { fetchJson } from "../../_lib/fetchJson";
-import { useLiveRefresh } from "@/app/notifications/liveRefresh";
-import { HEALTH_CHANGED_WINDOW_EVENT, SERVICES_CHANGED_WINDOW_EVENT } from "@/lib/systemHealthApi";
+import { requestJson } from "@/lib/apiClient";
+import { useLiveRefresh } from "@/lib/notifications/liveRefresh";
 
 /* ── Types (mirroring llm-bawt SystemStatus) ────────────────────── */
 
@@ -63,7 +62,6 @@ interface SystemStatus {
     postgres_host?: string | null;
     postgres_error?: string | null;
     messages_count?: number;
-    pgvector_available?: boolean;
     embeddings_available?: boolean;
   };
   dependencies?: {
@@ -90,7 +88,7 @@ export function llmFacts(status: SystemStatus | undefined): string[] {
   if (bots) facts.push(`${bots} bots`);
   const messages = status.memory?.messages_count;
   if (typeof messages === "number") facts.push(`${messages.toLocaleString()} messages stored`);
-  if (status.memory) facts.push(status.memory.pgvector_available && status.memory.embeddings_available ? "memory search on" : "memory search off");
+  if (status.memory) facts.push(status.memory.embeddings_available ? "embeddings on" : "embeddings off");
   if (status.mcp?.status) facts.push(`tools server ${status.mcp.status}`);
   return facts;
 }
@@ -101,13 +99,13 @@ export default function SystemSettingsPage() {
   const queryClient = useQueryClient();
   const statusQuery = useQuery<SystemStatus>({
     queryKey: ["settings-system", "status"],
-    queryFn: () => fetchJson<SystemStatus>("/api/chat/proxy/v1/status"),
+    queryFn: () => requestJson<SystemStatus>("/api/chat/proxy/v1/status"),
     staleTime: 15_000,
   });
   // No timer (TASK-1184): service status moves with a restart (app:resync)
   // or a health verdict change; maintenance actions invalidate it themselves.
   useLiveRefresh(() => { void queryClient.invalidateQueries({ queryKey: ["settings-system", "status"] }); }, {
-    windowEvents: [HEALTH_CHANGED_WINDOW_EVENT, SERVICES_CHANGED_WINDOW_EVENT /* TASK-3210: a container replaced without a verdict change */],
+    windowEvents: ["app:health-changed", "app:services-changed" /* TASK-3210: a container replaced without a verdict change */],
   });
   const facts = llmFacts(statusQuery.data);
 

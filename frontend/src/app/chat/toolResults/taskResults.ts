@@ -347,14 +347,6 @@ function readShape(value: unknown): TaskRead | null {
 
 /** tasks_get and tasks_get_context share one read contract: summary, detail page or (older) markdown. */
 export const parseTaskRead = (raw: unknown) => unwrapToolResult(raw, readShape);
-/** The whole task, from a summary or a complete /task page. */
-export const parseTaskDetail = (raw: unknown): TaskDetail | null => {
-  const read = parseTaskRead(raw);
-  if (read?.kind === "task") return read.task;
-  return read?.kind === "page" && read.page.content.type === "task" ? read.page.content.task : null;
-};
-export const parseTaskContext = (raw: unknown) => unwrapToolResult(raw, contextShape);
-
 type Call = { status?: string; error?: boolean; result?: unknown };
 
 export function taskBoardSummary(call: Call): string | null {

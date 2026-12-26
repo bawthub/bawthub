@@ -3,7 +3,8 @@
 import type { SendMessageOptions } from "./stream/useSendMessage";
 import React, { useCallback, useEffect, useRef } from "react";
 import ComposerStopButton from "./ComposerStopButton";
-import { blurActiveTouchInput, dispatchTouchComposerEvent } from "./composerTouch";
+import { emitAppEvent } from "@/lib/appEvents";
+import { blurActiveTouchInput } from "./composerTouch";
 import ComposerClearButton from "./ComposerClearButton";
 import { useTextareaFallbackResize } from "./useTextareaFallbackResize";
 import ComposerNewChatButton from "./ComposerNewChatButton";
@@ -249,11 +250,6 @@ function Composer(props: ComposerProps): React.ReactElement {
     dm.onDraftEdited();
   };
 
-  const notifyTouchInputFocus = useCallback(() => {
-    if (!isTouchDevice) return;
-    dispatchTouchComposerEvent("bawthub:touch-input-focus");
-  }, [isTouchDevice]);
-
   // TASK-2995: while a call writes into the draft, keep its newest words in
   // view once the box reaches its max height. Scroll after layout, since
   // field-sizing grows the box in the same frame the value lands.
@@ -316,7 +312,7 @@ function Composer(props: ComposerProps): React.ReactElement {
       return;
     }
     if (isTouchDevice) {
-      dispatchTouchComposerEvent("bawthub:touch-message-submit");
+      emitAppEvent("bawthub:touch-message-submit");
     }
     // TASK-3514: the Send menu queues a new turn or interrupts now.
     const send = () => handleSend(undefined, mode === "after" ? { afterTurn: true } : mode === "now" ? { steerPriority: "now" } : undefined);
@@ -360,7 +356,7 @@ function Composer(props: ComposerProps): React.ReactElement {
   // TASK-3169: two buttons, one job each. Stop turn only aborts the run;
   // Stop audio only silences this bot's read-aloud and, in a call, its spoken
   // reply. Stop audio shows whenever audio plays, mid-turn included.
-  const callSpeaking = useVoiceCallControls((s) => s.botSentence !== "");
+  const callSpeaking = useVoiceCallControls((s) => s.botHeard);
   const audioStopShown = voiceButtonShown || (callActive && callSpeaking);
   const stopAudio = useCallback(() => {
     stopVoice(useVoicePlaybackStore.getState(), selectedBot);
@@ -382,7 +378,6 @@ function Composer(props: ComposerProps): React.ReactElement {
         onOpenCommands={() => { slashMenu.toggleSlashMenu(); textareaRef.current?.focus(); }}
         showVoiceSection={showStreamingVoiceButton}
         sseStatus={sseStatus}
-        isLoading={isLoading}
         composerActionsOpen={composerActionsOpen}
         setComposerActionsOpen={setComposerActionsOpen}
         selectedBot={selectedBot}
@@ -495,7 +490,6 @@ function Composer(props: ComposerProps): React.ReactElement {
                 setIsComposerFocused(true);
                 slashMenu.reopenMenu();
                 dm.reopenMenu();
-                notifyTouchInputFocus();
                 requestAnimationFrame(onComposerFocus);
               }}
               onBlur={() => {
@@ -647,7 +641,7 @@ function Composer(props: ComposerProps): React.ReactElement {
               <ComposerDictationButton key={onSide ? "side" : "main"} textareaRef={textareaRef} botId={selectedBot} userId={selectedUser} sessionId={onSide ? side?.side?.session_id : sessionId} />
             )}
             {/* TASK-2960: call sits beside the mic at every width, one tap. */}
-            {showCallControls && <ComposerCallButton botId={selectedBot} blocked={lane ? "End side chat before starting a call" : null} />}
+            {showCallControls && <ComposerCallButton botId={selectedBot} blocked={lane ? "End the side chat before starting a call." : null} />}
           </div>
         </div>
 

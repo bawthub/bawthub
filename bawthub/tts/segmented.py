@@ -19,6 +19,7 @@ from collections.abc import Awaitable, Callable
 from logging import getLogger
 from typing import Any, AsyncIterator
 
+from bawthub.llm.llm_utils import ends_sentence
 from bawthub.tts.base_provider import (
     BaseTTSProvider,
     TTSAudioChunk,
@@ -31,6 +32,14 @@ logger = getLogger(__name__)
 # How long a reply's text may pause before its current session is ended so the
 # words already sent are spoken.
 SEGMENT_IDLE_S = 1.2
+# TASK-4083: the same after a finished sentence. Its last words are held back
+# while the rest plays, so waiting longer left a silence in a short line.
+SENTENCE_IDLE_S = 0.3
+
+
+def segment_idle_s(last_text: str) -> float:
+    """How long to wait for more text after ``last_text``."""
+    return SENTENCE_IDLE_S if ends_sentence(last_text) else SEGMENT_IDLE_S
 
 
 class SegmentedTTS:

@@ -11,7 +11,7 @@ import { RequestError } from "@/lib/requestError";
 import type { ToolActivityCall } from "./activity/agentActivity";
 import { ChatPaneBotContext } from "./chatPaneBot";
 import { ChatStreamActionsContext, type ChatStreamActions } from "./stream/chatStreamActions";
-import { useAppStore } from "@/app/useAppStore";
+import { useAppStore } from "@/lib/useAppStore";
 import ClaudeToolCallCard from "./ClaudeToolCallCard";
 import { asSecretShowCall, isSecretShowName, secretExpired, secretIssue, secretShow } from "./secretShow";
 

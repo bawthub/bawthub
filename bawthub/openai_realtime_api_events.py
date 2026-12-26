@@ -72,10 +72,18 @@ class AnimationDescriptor(BaseModel):
     description: str | None = None
 
 
+class ResumedCall(BaseModel):
+    """TASK-4199: this session goes on with a call whose connection dropped."""
+
+    # The words on the caller's screen that had not been sent yet.
+    unsent_text: str = ""
+    # The newest ``response.created`` event the page received, if any.
+    last_response: str | None = None
+
+
 class SessionConfig(BaseModel):
     voice: str | None = None
     voice_name: str | None = None
-    allow_recording: bool
     user_id: str | None = None
     bot_id: str | None = None
     session_id: str | None = None
@@ -98,6 +106,7 @@ class SessionConfig(BaseModel):
     # signal both flow through the session so each LLM turn can use them.
     animations: list[AnimationDescriptor] | None = None
     avatar_visible: bool | None = None
+    resumed: ResumedCall | None = None
 
 
 class SessionUpdate(BaseEvent[Literal["session.update"]]):
@@ -160,17 +169,6 @@ class BawtHubStartOver(BaseEvent[Literal["bawthub.start_over"]]):
 
 class BawtHubInterrupt(BaseEvent[Literal["bawthub.interrupt"]]):
     """TASK-2785: the caller pressed Stop talking; cut the bot's reply off."""
-
-
-class BawtHubInputAudioBufferAppendAnonymized(
-    BaseEvent[Literal["bawthub.input_audio_buffer.append_anonymized"]]
-):
-    """
-    For recording, an anonymous version of InputAudioBufferAppend that only says
-    how many samples were appended, not the actual audio data.
-    """
-
-    number_of_samples: int
 
 
 class InputAudioBufferSpeechStarted(
@@ -240,12 +238,6 @@ class BawtHubResponseTextDeltaReady(
     BaseEvent[Literal["bawthub.response.text.delta.ready"]]
 ):
     delta: str
-
-
-class BawtHubResponseAudioDeltaReady(
-    BaseEvent[Literal["bawthub.response.audio.delta.ready"]]
-):
-    number_of_samples: int
 
 
 class BawtHubInterruptedByVAD(BaseEvent[Literal["bawthub.interrupted_by_vad"]]):
@@ -360,6 +352,19 @@ class BawtHubUtteranceDiscarded(BaseEvent[Literal["bawthub.utterance_discarded"]
     """
 
 
+class BawtHubCallResumed(BaseEvent[Literal["bawthub.call_resumed"]]):
+    """TASK-4199: the answer to ``SessionConfig.resumed``.
+
+    One event, so the page never learns half of it if this connection drops too.
+    """
+
+    # The newest reply so far, which the page may have missed. It counts as seen
+    # from here on: only replies after it can hold the caller's next words.
+    last_response: str | None = None
+    # The words the page gave as unsent had already gone out.
+    words_sent: bool = False
+
+
 # Server events (from OpenAI to client)
 ServerEvent = Union[
     Error,
@@ -373,11 +378,11 @@ ServerEvent = Union[
     InputAudioBufferSpeechStarted,
     InputAudioBufferSpeechStopped,
     BawtHubResponseTextDeltaReady,
-    BawtHubResponseAudioDeltaReady,
     BawtHubInterruptedByVAD,
     ServiceAnimation,
     BawtHubConversationState,
     BawtHubPendingSubmit,
+    BawtHubCallResumed,
     BawtHubUtteranceDiscarded,
     BawtHubUtteranceDropped,
     BawtHubTranscriptionPartial,
@@ -396,8 +401,4 @@ ClientEvent = Union[
     BawtHubCancelPending,
     BawtHubStartOver,
     BawtHubInterrupt,
-    # Used internally for recording, we're not expecting the user to send this
-    BawtHubInputAudioBufferAppendAnonymized,
 ]
-
-Event = ClientEvent | ServerEvent

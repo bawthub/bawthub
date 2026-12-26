@@ -14,7 +14,7 @@
 import type { ToolActivityCall } from "./activity/agentActivity";
 import type { TurnInterrupt } from "./interruptTimeline";
 import type { CompactionMarker } from "./status/inlineCompaction";
-import { parseTimestamp } from "./history/messageMerge";
+import { toEpochSeconds } from "@/lib/dates";
 
 export type InterleavePart =
   | { type: "text"; text: string }
@@ -157,12 +157,12 @@ export function buildParts(
   // Timestamp breaks same-offset ties across channels. If timing is unavailable,
   // preserve the established tool-before-interrupt ordering at that boundary.
   // Tools carry ISO strings while messages carry epoch seconds (number or
-  // numeric string), so both go through parseTimestamp onto one scale; a raw
+  // numeric string), so both go through toEpochSeconds onto one scale; a raw
   // seconds-vs-milliseconds compare put every steer above the tool it followed.
   const itemTimestamp = (item: AnchoredItem): number => {
     const raw = item.kind === "tool" ? item.call.createdAt
       : item.kind === "compaction" ? item.compaction.startedAt : item.interrupt.message.timestamp;
-    const parsed = raw == null || raw === "" ? null : parseTimestamp(raw);
+    const parsed = raw == null || raw === "" ? null : toEpochSeconds(raw);
     return parsed != null && Number.isFinite(parsed) ? parsed : Number.POSITIVE_INFINITY;
   };
   const kindOrder = { tool: 0, compaction: 1, interrupt: 2 };

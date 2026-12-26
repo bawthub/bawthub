@@ -34,7 +34,7 @@ export default function RawResultFullscreenModal({
   onClose,
 }: RawResultFullscreenModalProps) {
   return (
-    <PopupShell onClose={onClose} label="Raw API response" zClassName="z-[9999]"
+    <PopupShell onClose={onClose} label="Raw API response"
       overlayClassName="tools-raw-browser bg-black/85 backdrop-blur-xl"
       panelClassName="sm:max-w-none sm:rounded-none sm:border-0" presentation="fullscreen"
       dataAttribute="raw-result">

@@ -12,6 +12,7 @@ Object.defineProperties(globalThis, {
   HTMLElement: { configurable: true, value: browser.HTMLElement },
   Node: { configurable: true, value: browser.Node },
   Event: { configurable: true, value: browser.Event },
+  CustomEvent: { configurable: true, value: browser.CustomEvent },
   IS_REACT_ACT_ENVIRONMENT: { configurable: true, value: true },
 });
 

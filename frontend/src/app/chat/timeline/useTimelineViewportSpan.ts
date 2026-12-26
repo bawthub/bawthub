@@ -12,9 +12,9 @@
  */
 
 import { useEffect, useMemo, useState, type RefObject } from "react";
-import { parseTimestamp } from "../history/messageMerge";
 import type { Message } from "../messageTypes";
 import { visibleMarkRange, type TimelineMark } from "./timelineMarks";
+import { toEpochSeconds } from "@/lib/dates";
 
 export function useTimelineViewportSpan(
   scrollContainerRef: RefObject<HTMLElement | null>,
@@ -25,7 +25,7 @@ export function useTimelineViewportSpan(
     const map = new Map<string, number>();
     for (const m of messages) {
       if (!m.id || m.timestamp == null) continue;
-      const ts = parseTimestamp(m.timestamp);
+      const ts = toEpochSeconds(m.timestamp);
       if (ts != null) map.set(m.id, ts);
     }
     return map;

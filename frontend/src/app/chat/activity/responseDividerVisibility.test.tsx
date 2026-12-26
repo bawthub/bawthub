@@ -38,7 +38,7 @@ mock.module("@/lib/preferences", {
 });
 mock.module("@/app/_components/FileTypeIcon", { defaultExport: () => null });
 mock.module("../../diffs/DiffDocumentModal", { defaultExport: () => null });
-mock.module("../BotAvatar", { namedExports: { BotAvatar: () => null } });
+mock.module("@/lib/bots/BotAvatar", { namedExports: { BotAvatar: () => null } });
 mock.module("../ClaudeToolCallCard", {
   defaultExport: ({ call }: { call: ToolActivityCall }) => <span data-card={call.toolUseId} />,
 });

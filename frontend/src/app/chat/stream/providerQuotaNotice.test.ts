@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, test } from "node:test";
-import { useAppStore } from "../../useAppStore";
-import { useNotificationStore } from "../../notifications/useNotificationStore";
+import { useAppStore } from "@/lib/useAppStore";
+import { useNotificationStore } from "@/lib/notifications/useNotificationStore";
 import { isProviderQuotaText, providerQuotaDedupeKey, recordProviderQuotaNotice } from "./providerQuotaNotice";
 
 const store = () => useNotificationStore.getState();

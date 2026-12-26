@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { FanoutReceipt } from "./FanoutReceipt";
-import { BotChip } from "../../../../chat/BotChip";
+import { BotChip } from "@/lib/bots/BotChip";
 import { deliveryOutcome, type FanoutDelivery, type FanoutResult } from "./messageBots";
 
 const delivery = (slug: string): FanoutDelivery =>

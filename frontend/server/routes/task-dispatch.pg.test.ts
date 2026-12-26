@@ -13,6 +13,10 @@ let db: PgTestDatabase | undefined;
 let app: Hono<AppEnv>;
 let caller: "person" | "bot" = "person";
 let refuse: number | null = null;
+let refusal = "bot is off";
+/** Set: every accepted delivery reads as this status when looked up. */
+let settled: string | null = null;
+const deletedThreads = new Set<string>();
 const sent: Array<{ target_bot_id: string; message: string; session_id: string }> = [];
 let seq = 0;
 
@@ -22,12 +26,21 @@ const llm = (async (input: string | URL | Request, init?: RequestInit) => {
   if (path.startsWith("/v1/prompts/")) return Response.json({ body: `${path.split(".").at(-1)}: {task_context} {review_comment} {previous_response}` });
   if (path === "/v1/sessions") return Response.json({ session_id: randomUUID(), rotated: false });
   if (path === "/v1/inter-bot-deliveries" && init?.method === "POST") {
-    if (refuse) return Response.json({ detail: "bot is off" }, { status: refuse });
+    if (refuse) return Response.json({ detail: refusal }, { status: refuse });
     sent.push(body as never);
     return Response.json({
       success: true, delivery_id: `d-${sent.length}`, user_message_id: body.user_message_id, target_bot_id: body.target_bot_id,
       author: { entity_type: body.author_entity_type, entity_id: body.author_entity_id }, owner_user_id: body.owner_user_id,
     }, { status: 202 });
+  }
+  if (path.startsWith("/v1/sessions/")) return Response.json({}, { status: deletedThreads.has(path.split("/").at(-1)!) ? 410 : 200 });
+  if (path.startsWith("/v1/inter-bot-deliveries/") && settled) {
+    const id = path.split("/").at(-1)!;
+    const body = sent[Number(id.slice(2)) - 1] as unknown as Record<string, string>;
+    return Response.json({
+      delivery_id: id, user_message_id: body.user_message_id, target_bot_id: body.target_bot_id, status: settled, last_error: "bridge stopped",
+      author: { entity_type: body.author_entity_type, entity_id: body.author_entity_id },
+    });
   }
   return Response.json({ settings: [] });
 }) as typeof fetch;
@@ -53,7 +66,7 @@ before(async () => {
   app.route("/", taskRoutes);
 });
 
-beforeEach(() => { sent.length = 0; refuse = null; caller = "person"; });
+beforeEach(() => { sent.length = 0; refuse = null; refusal = "bot is off"; settled = null; deletedThreads.clear(); caller = "person"; });
 
 after(async () => {
   if (skip) return;
@@ -121,6 +134,69 @@ test("a refused send answers with the reason and fails the card", { skip }, asyn
   const after = await read(id);
   assert.equal(after.status, "FAILED");
   assert.match(after.response ?? "", /bot is off/);
+});
+
+test("starting a failed card again keeps a real answer and replaces an old error", { skip }, async () => {
+  refuse = 422;
+  const answered = await card("QUEUED", "the real answer");
+  const empty = await card("QUEUED");
+  for (const why of ["first reason", "second reason", "third reason"]) {
+    refusal = why;
+    assert.equal((await dispatch(answered)).status, 502);
+    assert.deepEqual(await read(answered), { status: "FAILED", response: "the real answer" });
+    await dispatch(empty);
+    const row = await read(empty);
+    assert.equal(row.status, "FAILED");
+    assert.match(row.response ?? "", new RegExp(why));
+  }
+  // An answer written over the error is a real one from then on.
+  await db!.raw.query(`UPDATE "AgentTask" SET response='written since' WHERE id=$1`, [empty]);
+  await dispatch(empty);
+  assert.equal((await read(empty)).response, "written since");
+});
+
+test("a failure from before reasons were recorded is still an old error, and a bot's own failure is not", { skip }, async () => {
+  refuse = 422;
+  for (const [actorType, actorId, kept] of [["system", "task-dispatch", false], ["bot", "coder", true]] as const) {
+    const id = await card("FAILED", "earlier text");
+    await db!.raw.query(
+      `INSERT INTO "AgentActivity" ("id","type","taskId","actorType","actorId","meta")
+       VALUES ($1,'task.status_changed',$2,$3,$4,'{"from":"IN_PROGRESS","to":"FAILED"}')`, [randomUUID(), id, actorType, actorId]);
+    await dispatch(id);
+    const { response } = await read(id);
+    if (kept) assert.equal(response, "earlier text");
+    else assert.match(response ?? "", /bot is off/);
+  }
+});
+
+test("a delivery that dies after it was accepted gives the answer back too", { skip }, async () => {
+  const { reconcileTaskDispatchDelivery } = await import("../lib/taskDispatchDelivery");
+  const answered = await card("QUEUED", "the real answer");
+  const empty = await card("QUEUED");
+  for (const _ of [1, 2]) {
+    for (const id of [answered, empty]) {
+      settled = null;
+      assert.equal((await dispatch(id)).status, 200);
+      assert.equal((await read(id)).response, null);
+      settled = "FAILED";
+      await reconcileTaskDispatchDelivery(id);
+    }
+    assert.deepEqual(await read(answered), { status: "FAILED", response: "the real answer" });
+    assert.deepEqual(await read(empty), { status: "FAILED", response: "Dispatch delivery failed: bridge stopped" });
+  }
+});
+
+test("a card whose thread was deleted starts in a fresh one, which the next run continues", { skip }, async () => {
+  const id = await card("QUEUED");
+  await dispatch(id);
+  deletedThreads.add(sent[0].session_id);
+  await dispatch(id);
+  await dispatch(id);
+  const [first, fresh, next] = sent.map((s) => s.session_id);
+  assert.notEqual(fresh, first);
+  assert.equal(next, fresh);
+  const primary = await db!.raw.query<{ sessionId: string }>(`SELECT "sessionId" FROM "AgentTaskSession" WHERE "taskId"=$1 AND "isPrimary"`, [id]);
+  assert.deepEqual(primary.rows.map((row) => row.sessionId), [fresh]);
 });
 
 test("runs share the card's thread until one asks for a fresh one, which the next continues", { skip }, async () => {

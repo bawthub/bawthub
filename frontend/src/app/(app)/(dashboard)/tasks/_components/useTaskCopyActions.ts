@@ -13,7 +13,7 @@ import { useCallback, useState, type MouseEvent } from "react";
 import { agentsApi, type AgentTask } from "@/app/tasks/api";
 import { getClientOrigin } from "@/lib/agentOrigin";
 import { copyToClipboard, copyToClipboardDeferred } from "@/lib/clipboard";
-import { notifyRequestFailure } from "@/app/notifications/notifyRequestFailure";
+import { notifyRequestFailure } from "@/lib/notifications/notifyRequestFailure";
 import { buildAgentPrompt, renderTaskCopyPolicy } from "./taskAgentPrompt";
 
 /**

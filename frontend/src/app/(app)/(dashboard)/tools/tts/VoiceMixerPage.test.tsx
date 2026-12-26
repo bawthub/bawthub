@@ -17,7 +17,6 @@ Object.defineProperties(globalThis, {
   IS_REACT_ACT_ENVIRONMENT: { configurable: true, value: true },
 });
 mock.module("@/app/useBackendServerUrl", { namedExports: { useBackendServerUrl: () => "http://voice.test" } });
-mock.module("./VoicePageGate", { defaultExport: ({ children }: { children: React.ReactNode }) => children });
 // A real, shared preference store without the server behind it.
 let prefs: Record<string, unknown> = {};
 const listeners = new Set<() => void>();

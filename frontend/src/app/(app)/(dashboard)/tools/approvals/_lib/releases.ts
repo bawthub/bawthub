@@ -1,4 +1,4 @@
-import { api, type OpsJob } from "./types";
+import { api, type OpsJob } from "@/lib/opsApi";
 
 /** TASK-1030: read-only release lifecycle projection from llm-bawt. */
 export type ReleaseEvent = {
@@ -26,14 +26,11 @@ export type ReleaseRun = {
   github_run_attempt: number | null;
   github_run_url: string | null;
   rerun_count: number;
-  receipt: Record<string, unknown> | null;
-  receipt_verified_at: string | null;
   deployable: boolean;
   version: string | null;
   tag: string | null;
   digest: string | null;
   image_repository: string | null;
-  deploy_approval_request_id: string | null;
   deploy_job_id: string | null;
   error_code: string | null;
   error_text: string | null;

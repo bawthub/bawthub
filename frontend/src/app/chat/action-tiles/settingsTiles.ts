@@ -1,4 +1,4 @@
-import { FileDiff, FilePenLine, Lightbulb, Palette, Users, WrapText } from "lucide-react";
+import { FileDiff, FilePenLine, Lightbulb, LightbulbOff, Palette, Users, WrapText } from "lucide-react";
 import {
   AgentPrefixIcon,
   DebugIcon,
@@ -6,6 +6,7 @@ import {
   SummariesIcon,
   type ActionTileConfig,
 } from "./ActionTile";
+import type { QuickThinking } from "../reasoning/reasoningWindowMode";
 
 /** What the restored setting tiles read and call (state lives in the menu). */
 export interface SettingsTileState {
@@ -24,8 +25,8 @@ export interface SettingsTileState {
   continuityLoading: boolean;
   injectUserPrefix: boolean;
   setInjectUserPrefix: (next: boolean) => void;
-  reasoningKeepOpen: boolean;
-  setReasoningKeepOpen: (next: boolean) => void;
+  thinking: QuickThinking;
+  nextThinking: () => void;
   changedFilesVisible: boolean;
   setChangedFilesVisible: (next: boolean) => void;
   close: () => void;
@@ -34,6 +35,12 @@ export interface SettingsTileState {
   openPersonaSwitcher?: () => void;
   openColorPicker: () => void;
 }
+
+const THINKING_TITLES: Record<QuickThinking, string> = {
+  auto: "Thinking shows as set in Settings (click to keep it open)",
+  open: "Thinking stays open on every reply (click to hide it)",
+  hidden: "Thinking is never shown (click to show it again)",
+};
 
 /**
  * TASK-3128: the quick tiles the menu had before TASK-2616 moved them into
@@ -126,16 +133,14 @@ export function settingsTiles(s: SettingsTileState): ActionTileConfig[] {
       onClick: () => s.setChangedFilesVisible(!s.changedFilesVisible),
     },
     {
-      // TASK-3150: keeps every turn's thinking open instead of tucking it away.
-      key: "reasoning-keep-open", order: 86, icon: Lightbulb,
-      iconColor: s.reasoningKeepOpen ? "text-amber-300" : "text-amber-400",
-      label: s.reasoningKeepOpen ? "Thinking open" : "Thinking auto",
-      title: s.reasoningKeepOpen
-        ? "Thinking stays open on every reply (click to auto-hide)"
-        : "Thinking tucks away after you read it (click to keep it open)",
-      show: s.shown, toggle: true, active: s.reasoningKeepOpen,
-      activeText: "!text-amber-300/90", ariaPressed: s.reasoningKeepOpen,
-      onClick: () => s.setReasoningKeepOpen(!s.reasoningKeepOpen),
+      // TASK-3150/4149: auto, always open, or never shown. Three states, so the
+      // label carries the state rather than aria-pressed.
+      key: "reasoning-keep-open", order: 86, icon: s.thinking === "hidden" ? LightbulbOff : Lightbulb,
+      iconColor: s.thinking === "open" ? "text-amber-300" : "text-amber-400",
+      label: `Thinking ${s.thinking}`,
+      title: THINKING_TITLES[s.thinking],
+      show: s.shown, toggle: true, active: s.thinking === "open", activeText: "!text-amber-300/90",
+      onClick: s.nextThinking,
     },
   ];
 }

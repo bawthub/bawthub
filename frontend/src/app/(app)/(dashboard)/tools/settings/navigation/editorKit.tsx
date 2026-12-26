@@ -4,12 +4,13 @@
 // the destination library, alerts, delete confirmation and the save bar live
 // here once; editors only render their menu-specific preview and inspector.
 
+import { SwitchTrack } from "@/lib/ui/Switch";
 import clsx from "clsx";
 import { Bot, ExternalLink, Eye, EyeOff, Link2, Pencil, Plus, Search, Trash2 } from "lucide-react";
 import { useState, type ReactNode } from "react";
-import { Badge, Button, FormSheet, Input } from "@/lib/ui";
+import { Badge, Button, FormSheet, Input, Notice } from "@/lib/ui";
 import { SegmentedControl } from "@/lib/ui/SegmentedControl";
-import { BotSelect } from "@/app/chat/BotSelect";
+import { BotSelect } from "@/lib/bots/BotSelect";
 import type { BotRecord } from "@/lib/useBots";
 import type { NavCustomDestination, NavigationPayload } from "@/lib/navigation/types";
 import { navigationTargetIdentity, normalizeSiteHref } from "@/lib/navigation/targets";
@@ -29,7 +30,7 @@ type CatalogEntry = NavigationPayload["catalog"][number];
 type LibraryMode = "pages" | "bots" | "link";
 
 export function NavigationAccessNotice() {
-  return <Notice title="Navigation access required">This page is limited to navigation administrators.</Notice>;
+  return <Notice tone="info" className="mb-4" title="Navigation access required">This page is limited to navigation administrators.</Notice>;
 }
 
 export function DraftBadge({ dirty, count, noun }: { dirty: boolean; count: number; noun: string }) {
@@ -53,15 +54,11 @@ export function EditorAlerts({ editor }: { editor: MenuDraftEditor }) {
   const { navigation, saveError } = editor;
   return (
     <>
-      {navigation.isError ? <Notice title="Using cached navigation">Saving is disabled until the live navigation API reconnects.</Notice> : null}
+      {navigation.isError ? <Notice tone="warning" className="mb-4" title="Using cached navigation">Saving is disabled until the live navigation API reconnects.</Notice> : null}
       {saveError ? (
-        <div role="alert" className="mb-4 rounded-2xl border border-amber-300/25 bg-amber-400/10 p-4 text-body text-amber-100">
-          <p className="font-semibold">{saveError.status === 409 ? "Navigation changed elsewhere" : "Could not save navigation"}</p>
-          <p className="mt-1 text-amber-100/75">{saveError.message}</p>
-          {saveError.status === 409 ? (
-            <Button type="button" variant="secondary" size="lg" onClick={() => void navigation.refetch()} className="mt-3">Reload current version</Button>
-          ) : null}
-        </div>
+        <Notice tone="error" className="mb-4" title={saveError.status === 409 ? "Navigation changed elsewhere" : "Could not save navigation"} action={saveError.status === 409 ? (
+            <Button type="button" variant="secondary" size="lg" onClick={() => void navigation.refetch()}>Reload current version</Button>
+          ) : null}>{saveError.message}</Notice>
       ) : null}
     </>
   );
@@ -135,7 +132,7 @@ export function DeleteConfirmSheet({ label, description, menuName, onCancel, onC
   return (
     <FormSheet title={`Remove ${label}?`} description={description} icon={<SheetIcon danger><Trash2 className="h-5 w-5" /></SheetIcon>} onClose={onCancel}>
       <div className="mx-auto max-w-lg">
-        <div className="rounded-2xl border border-red-300/15 bg-red-400/[0.06] p-4 text-body leading-relaxed text-red-50/80">The change stays in this draft until you save {menuName} navigation.</div>
+        <Notice tone="warning">The change stays in this draft until you save {menuName} navigation.</Notice>
         <div className="mt-5 grid grid-cols-2 gap-3">
           <Button type="button" variant="secondary" size="lg" onClick={onCancel}>Keep it</Button>
           <Button type="button" variant="danger" size="lg" onClick={onConfirm}><Trash2 className="h-4 w-4" /> Remove</Button>
@@ -343,7 +340,7 @@ export function ToggleRow({ checked, disabled, label, hint, icon, onChange }: { 
     <button type="button" role="switch" aria-checked={checked} disabled={disabled} onClick={() => onChange(!checked)} className="flex min-h-16 w-full items-center gap-3 rounded-xl border border-[var(--border-default)] bg-[var(--surface-0)] px-3 text-left transition hover:bg-[var(--surface-1)] disabled:cursor-not-allowed disabled:opacity-55 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]">
       <span className={clsx("flex h-9 w-9 shrink-0 items-center justify-center rounded-xl", checked ? "bg-cyan-400/10 text-cyan-200" : "bg-white/[0.04] text-white/40")}>{icon ?? (checked ? <Eye className="h-4 w-4" /> : <EyeOff className="h-4 w-4" />)}</span>
       <span className="min-w-0 flex-1"><span className="block text-body font-medium text-[var(--text-primary)]">{label}</span><span className="block text-caption leading-snug text-[var(--text-muted)]">{hint}</span></span>
-      <span className={clsx("relative h-6 w-11 shrink-0 rounded-full border transition-colors", checked ? "border-cyan-300/30 bg-cyan-400/25" : "border-white/15 bg-black/20")}><span className={clsx("absolute top-0.5 h-4.5 w-4.5 rounded-full bg-white shadow transition-transform", checked ? "translate-x-5" : "translate-x-0.5")} /></span>
+      <SwitchTrack on={checked} />
     </button>
   );
 }
@@ -364,10 +361,6 @@ export function IconButton({ label, disabled, onClick, danger = false, className
       {children}
     </Button>
   );
-}
-
-export function Notice({ title, children }: { title: string; children: ReactNode }) {
-  return <div className="mb-4 rounded-2xl border border-[var(--border-default)] bg-[var(--surface-1)] p-4 text-body text-[var(--text-secondary)]"><p className="font-semibold text-[var(--text-primary)]">{title}</p><div className="mt-1">{children}</div></div>;
 }
 
 export function SheetIcon({ danger = false, children }: { danger?: boolean; children: ReactNode }) {

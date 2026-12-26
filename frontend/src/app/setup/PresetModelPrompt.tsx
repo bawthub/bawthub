@@ -1,7 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { Plus } from "lucide-react";
 
-import { AddModelDialog } from "@/lib/ui";
+import { AddModelDialog } from "@/app/models/AddModelDialog";
 import ProviderAccountsPanel from "@/app/providers/ProviderConnections";
 import { isInferenceAccount } from "@/app/providers/useProviders";
 

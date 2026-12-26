@@ -6,7 +6,8 @@
  * ignored, so no node_modules). A change re-reads only the trees it happened in
  * and publishes only when the result moved. A slow reconcile re-arms
  * the watch set (new trees, new directories) and repairs a missed inotify
- * event; with nobody listening, nothing runs.
+ * event; with nobody listening, nothing runs. While its owner says nobody is
+ * looking, changes are gathered and read at a much slower pace (F126).
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -34,6 +35,12 @@ export type WatcherDeps = {
   /** Longest a steady stream of changes can put off a pass. */
   maxWaitMs?: number;
   maxDirs?: number;
+  /** True while nobody is looking. The owner calls wake() when someone is. */
+  idle?(): boolean;
+  /** Idle: how long changes gather before one pass reads them. */
+  idleWaitMs?: number;
+  /** Idle: how old the last full read may get. */
+  idleReconcileMs?: number;
   log?: (message: string) => void;
 };
 
@@ -41,6 +48,8 @@ export type WatcherDeps = {
 export const WORKSPACE_RECONCILE_MS = 30_000;
 const DEBOUNCE_MS = 300;
 const MAX_WAIT_MS = 2_000;
+const IDLE_WAIT_MS = 10 * 60_000;
+const IDLE_RECONCILE_MS = 60 * 60_000;
 /** Well under the host's inotify budget; trees past it fall back to the reconcile. */
 const MAX_WATCHED_DIRS = 20_000;
 
@@ -60,6 +69,8 @@ export class WorkspaceWatcher {
   private again = false;
   private rearmNext = false;
   private capped = false;
+  /** When every tree was last read. */
+  private fullAt = 0;
 
   constructor(private readonly deps: WatcherDeps) {}
 
@@ -82,7 +93,9 @@ export class WorkspaceWatcher {
   }
 
   private start(): void {
-    this.reconcileTimer = setInterval(() => this.run(true), this.deps.reconcileMs ?? WORKSPACE_RECONCILE_MS);
+    this.reconcileTimer = setInterval(() => {
+      if (!this.deps.idle?.() || this.fullReadOlderThan(this.deps.idleReconcileMs ?? IDLE_RECONCILE_MS)) void this.run(true);
+    }, this.deps.reconcileMs ?? WORKSPACE_RECONCILE_MS);
     this.run(true);
   }
 
@@ -96,6 +109,29 @@ export class WorkspaceWatcher {
     this.changedTrees.clear();
     // A later subscriber starts from a fresh read, never a stale baseline.
     this.last = null;
+    this.fullAt = 0;
+  }
+
+  private fullReadOlderThan(ms: number): boolean {
+    return Date.now() - this.fullAt >= ms;
+  }
+
+  /** True when a change, or the usual full read, was left waiting while idle. */
+  get behind(): boolean {
+    return this.changedTrees.size > 0 || this.rearmNext || this.fullReadOlderThan(this.deps.reconcileMs ?? WORKSPACE_RECONCILE_MS);
+  }
+
+  /** Someone is looking: reads what gathered while idle now, instead of when its
+   * wait ends. Waits for the pass that reads it and no longer: with files
+   * changing all the time, another pass is always under way. */
+  async wake(): Promise<void> {
+    if (!this.behind) return;
+    if (this.debounceTimer) clearTimeout(this.debounceTimer);
+    this.debounceTimer = null;
+    const underWay = this.running !== null;
+    await this.run(this.fullReadOlderThan(this.deps.reconcileMs ?? WORKSPACE_RECONCILE_MS));
+    // That one began too early to have read everything; run() started the next.
+    if (underWay) await this.running;
   }
 
   /** Re-reads everything now, and lists the trees again. */
@@ -111,13 +147,15 @@ export class WorkspaceWatcher {
     this.changedTrees.add(tree);
     // A checkout was added or removed: its folder is only watched after a relist.
     if (isCheckoutRegistry(dir)) this.rearmNext = true;
+    const idle = this.deps.idle?.() ?? false;
+    if (idle && this.debounceTimer) return;
     if (this.debounceTimer) clearTimeout(this.debounceTimer);
     else this.changedSince = Date.now();
     const left = (this.deps.maxWaitMs ?? MAX_WAIT_MS) - (Date.now() - this.changedSince);
     this.debounceTimer = setTimeout(() => {
       this.debounceTimer = null;
       void this.run(false);
-    }, Math.max(0, Math.min(this.deps.debounceMs ?? DEBOUNCE_MS, left)));
+    }, idle ? this.deps.idleWaitMs ?? IDLE_WAIT_MS : Math.max(0, Math.min(this.deps.debounceMs ?? DEBOUNCE_MS, left)));
   }
 
   /** One pass at a time; a change during a pass runs one more after it. */
@@ -155,6 +193,7 @@ export class WorkspaceWatcher {
       else this.rearmNext = true;
       throw error;
     });
+    if (rearm) this.fullAt = Date.now();
     if (!this.listeners.size) return;
     if (this.last?.fingerprint === next.fingerprint) return;
     this.last = next;

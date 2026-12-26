@@ -46,9 +46,6 @@ mock.module("./ComposerMenuCallBar", { namedExports: { ComposerMenuCallBar: Null
 mock.module("./useScheduleShortcut", { namedExports: { useScheduleShortcut: () => () => {} } });
 mock.module("./voice/useSpeakToggle", { namedExports: { useSpeakToggle: () => ({ enabled: false, toggle: () => {} }) } });
 mock.module("@/lib/routing", { namedExports: { useRouter: () => ({ push: () => {} }) } });
-mock.module("./stream/chatStreamActions", { namedExports: { useChatStreamActions: () => ({ getStreamsForBot: () => [] }) } });
-mock.module("./turns/busyDiagnostics", { namedExports: { buildBusyDiagnostics: () => ({}) } });
-mock.module("./useChatStore", { namedExports: { useChatStore: Object.assign((fn: (s: typeof store) => unknown) => fn(store), { getState: () => store }) } });
 
 let StatusActionsPopover: typeof import("./StatusActionsPopover").default;
 let root: import("react-dom/client").Root;
@@ -63,7 +60,7 @@ after(() => act(() => root.unmount()));
 
 const noop = () => {};
 const props = (local: Partial<StatusActionsPopoverProps>): StatusActionsPopoverProps => ({
-  compact: false, sseStatus: "connected", isLoading: false,
+  compact: false, sseStatus: "connected",
   composerActionsOpen: false, setComposerActionsOpen: noop, selectedBot: "agentbot", selectedUser: "sample-user",
   botColor: null, chatDebugOn: false, setChatDebugOn: noop, isAgentBot: true, injectUserPrefix: false,
   setInjectUserPrefix: noop, isLoadingHistory: false, onAttachImages: noop, handleSend: noop,
@@ -82,11 +79,6 @@ async function render(local: Partial<StatusActionsPopoverProps>, serverTurn: boo
 
 // TASK-3130: New chat is the composer row's pencil, so the menu never hosts a +.
 test("a server-tracked turn with no local stream leaves the menu neutral", async () => {
-  assert.deepEqual(await render({}, true), { plus: false, menuNeutral: true });
-});
-
-test("the end of a send toggles nothing while the server turn is live", async () => {
-  assert.deepEqual(await render({ isLoading: true }, true), { plus: false, menuNeutral: true });
   assert.deepEqual(await render({}, true), { plus: false, menuNeutral: true });
 });
 

@@ -3,8 +3,8 @@ import { useMemo } from "react";
 import { getPalette } from "@/lib/botColorUtils";
 import { sortBySavedOrder, useBotOrder } from "@/lib/botOrder";
 import { useBots } from "@/lib/useBots";
-import { BotPickerAvatar } from "./BotAvatar";
-import { useBotColors } from "./useBotColors";
+import { BotPickerAvatar } from "@/lib/bots/BotAvatar";
+import { useBotColors } from "@/lib/bots/useBotColors";
 
 interface ThreadBotPickerProps {
   botId: string;

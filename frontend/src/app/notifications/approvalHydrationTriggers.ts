@@ -1,10 +1,9 @@
-import { onAppResync, type AppResyncReason } from "../chat/stream/appResync";
+import { onAppResync, type AppResyncReason } from "@/lib/appResync";
 import type { ApprovalHydrationTrigger } from "./crossBotApprovalsSync";
-
-type Listen = Pick<EventTarget, "addEventListener" | "removeEventListener">;
+import { onAppEvent, type AppEventSource } from "@/lib/appEvents";
 
 export interface ApprovalHydrationTriggerDeps {
-  win?: Listen;
+  win?: AppEventSource;
   isVisible?: () => boolean;
 }
 
@@ -33,11 +32,11 @@ export function installApprovalHydrationTriggers(
   const isVisible = deps.isVisible ?? (() => document.visibilityState === "visible");
 
   const onOpen = () => { if (isVisible()) load("open"); };
-  win.addEventListener("approvals:refresh", onOpen);
+  const offOpen = onAppEvent("approvals:refresh", onOpen, win);
   const offResync = onAppResync(({ reason }) => { if (isVisible()) load(RESYNC_TRIGGER[reason]); }, win);
 
   return () => {
-    win.removeEventListener("approvals:refresh", onOpen);
+    offOpen();
     offResync();
   };
 }

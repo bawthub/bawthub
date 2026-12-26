@@ -5,7 +5,8 @@ import { Copy, KeyRound, Loader2, Trash2 } from "lucide-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/lib/ui";
 import { claudeCodeTokenCommand, createPersonalToken, listPersonalTokens, revokePersonalToken } from "@/lib/auth/authClient";
-import { formatRelativeTime } from "@/app/(app)/(dashboard)/tools/_lib/dates";
+import { formatRelativeTime } from "@/lib/dates";
+import { copyToClipboard } from "@/lib/clipboard";
 
 /**
  * TASK-2897: personal connection tokens. A token lets an outside app (Claude
@@ -27,12 +28,7 @@ export default function PersonalTokensSection() {
   const minted = create.data;
 
   async function copy(value: string) {
-    try {
-      await navigator.clipboard.writeText(value);
-      setCopyStatus("Copied.");
-    } catch {
-      setCopyStatus("Couldn't copy automatically. Select and copy it.");
-    }
+    setCopyStatus((await copyToClipboard(value)) ? "Copied." : "Couldn't copy automatically. Select and copy it.");
   }
 
   return (

@@ -306,6 +306,9 @@ test("TASK-3921: a ticking age in a failing check's reason is not a verdict chan
   same("no ping for 137594s (expected every 21600s)", "no ping for 137654s (expected every 21600s)");
   same("never pinged (token set 59s ago, expected every 60s)", "never pinged (token set 119s ago, expected every 60s)");
   same("stale: updated_at is 901s old (max 900s)", "stale: updated_at is 961s old (max 900s)");
+  same("no ping for just over 6 hours (expected every 6 hours)", "no ping for 34 hours (expected every 6 hours)");
+  same("never pinged (token set 119 seconds ago, expected every 60 seconds)", "never pinged (token set 2 minutes ago, expected every 60 seconds)");
+  same("no ping for 47 hours (expected every 6 hours)", "no ping for 2 days (expected every 6 hours)");
   assert.equal(verdictSignature(payload("a", "oldest waiting 7m")), verdictSignature(payload("a", "oldest waiting 8m")));
   assert.notEqual(verdictSignature(payload("HTTP 500")), verdictSignature(payload("HTTP 502")));
   assert.notEqual(verdictSignature(payload("1/2 instances down")), verdictSignature(payload("2/2 instances down")));

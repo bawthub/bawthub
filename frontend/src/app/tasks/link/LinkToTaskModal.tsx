@@ -17,9 +17,9 @@ import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { parseInitiator, sessionLabel as sharedSessionLabel } from "@/app/chat/threads/sessionLabel";
 import { Loader2, Search, X } from "lucide-react";
-import { useAppStore } from "@/app/useAppStore";
+import { useAppStore } from "@/lib/useAppStore";
 import { useBots } from "@/lib/useBots";
-import { BotSelect } from "@/app/chat/BotSelect";
+import { BotSelect } from "@/lib/bots/BotSelect";
 import { type AgentTask } from "@/app/tasks/api";
 import {
   useAttachTaskConversation,
@@ -60,8 +60,6 @@ interface LinkTurnModeProps {
   triggerMessageId: string;
   turnId?: string | null;
   onClose: () => void;
-  /** Suggested task ref pre-filled in the search box. */
-  initialTaskRef?: string | null;
 }
 
 type Props = AttachSessionModeProps | LinkTurnModeProps;
@@ -213,10 +211,9 @@ function LinkTurnModal({
   botId,
   triggerMessageId,
   turnId,
-  initialTaskRef,
   onClose,
 }: LinkTurnModeProps) {
-  const [query, setQuery] = useState(initialTaskRef?.trim() ?? "");
+  const [query, setQuery] = useState("");
   const trimmed = query.trim();
   const searchQuery = useQuery({
     queryKey: ["link-task-search", trimmed],
@@ -231,13 +228,7 @@ function LinkTurnModal({
   const results = trimmed.length >= 2 ? searchQuery.data ?? [] : [];
   const loading = trimmed.length >= 2 && searchQuery.isPending;
   const searchError = trimmed.length >= 2 ? searchQuery.error?.message ?? null : null;
-  const [selectedTaskRef, setSelectedTaskRef] = useState<string | null>(
-    initialTaskRef?.trim() || null,
-  );
-  // TASK-705 al fix F1: useLinkTaskTurn no longer takes taskRef at construction
-  // — the picker selection travels in mutation VARS at click time, so a
-  // selection change (or a stale ref) between construction and confirm can't
-  // corrupt the write. Cross-mode consistency with the auto-link path.
+  const [selectedTaskRef, setSelectedTaskRef] = useState<string | null>(null);
   const mutation = useLinkTaskTurn();
 
   const hasResults = results.length > 0;

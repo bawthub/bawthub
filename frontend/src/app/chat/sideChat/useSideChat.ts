@@ -3,7 +3,7 @@
 import { useEffect, useMemo } from "react";
 import { useChatStore } from "../useChatStore";
 import { useChatStream } from "../stream/ChatStreamContext";
-import { useAppResync } from "../stream/appResync";
+import { useAppResync } from "@/lib/appResync";
 import { useStopRequests } from "../turns/stopTurn";
 import { laneKey, loadSide, useSideChats, type ChatLane, type SideChat } from "./sideChatStore";
 

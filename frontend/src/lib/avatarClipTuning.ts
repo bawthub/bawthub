@@ -33,17 +33,6 @@ export interface ClipTuningRow extends ClipTuning {
 export const TUNING_SPEED_MIN = 0.4;
 export const TUNING_SPEED_MAX = 2;
 
-/** Validates a tuning body; returns the clean tuning or an error string. */
-export function parseTuning(body: unknown): ClipTuning | string {
-  const b = (body ?? {}) as Record<string, unknown>;
-  if (!Array.isArray(b.vetoedSlots) || !b.vetoedSlots.every(isClipSlot)) return "vetoedSlots must be a list of slots";
-  const speed = b.speed;
-  if (typeof speed !== "number" || !Number.isFinite(speed) || speed < TUNING_SPEED_MIN || speed > TUNING_SPEED_MAX) {
-    return `speed must be between ${TUNING_SPEED_MIN} and ${TUNING_SPEED_MAX}`;
-  }
-  return { vetoedSlots: [...new Set(b.vetoedSlots)], speed };
-}
-
 /** What the viewer is showing right now, as the motion player reports it. */
 export interface NowPlaying {
   /** Stable id within the model: a library clip's name, or `pidle-<name>` for a model's own idle pack. */

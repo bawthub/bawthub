@@ -42,16 +42,16 @@ TEXT_TO_SPEECH_PATH = "/api/tts_streaming"
 
 repo_root = Path(__file__).parents[1]
 
-# If None, recordings will not be saved
-_recordings_dir = os.environ.get("BAWTHUB_RECORDINGS_DIR")
-RECORDINGS_DIR = Path(_recordings_dir) if _recordings_dir else None
-
 
 SAMPLE_RATE = 24000
 SAMPLES_PER_FRAME = 1920
 FRAME_TIME_SEC = SAMPLES_PER_FRAME / SAMPLE_RATE  # 0.08
 # TODO: make it so that we can read this from the ASR server?
 STT_DELAY_SEC = 0.5
+# Moshi can name the last word (a number most of all) this long after it was said.
+# When the caller stops the audio right on it, pad this much silence as well; the
+# recognizer reads silence far faster than real time (this took 0.2-0.4 s).
+STT_LAST_WORD_SEC = 1.6
 
 # Pause / end-of-turn detection tuning (TASK-298 — robust endpointing).
 #
@@ -85,6 +85,14 @@ MIN_SILENCE_BEFORE_PAUSE_SEC = float(
 MIN_SILENCE_INCOMPLETE_SEC = float(
     os.environ.get("BAWTHUB_MIN_SILENCE_INCOMPLETE_SEC", "2.0")
 )
+# TASK-4142: no sentence stops on "a", "the" or "because", so after one of those
+# the caller is thinking, and the turn waits this long.
+MIN_SILENCE_UNFINISHED_SEC = float(
+    os.environ.get("BAWTHUB_MIN_SILENCE_UNFINISHED_SEC", "5.0")
+)
+# TASK-4142: while the mic still hears the caller's voice the turn stays open,
+# even if the recognizer has written nothing, for at most this much longer.
+VOICE_WITHOUT_WORDS_MAX_SEC = 4.0
 # TASK-2963: a punctuating STT turn shorter than this many words waits
 # MIN_SILENCE_INCOMPLETE_SEC even after a full stop (a breath after "I.").
 SHORT_TURN_WORDS = int(os.environ.get("BAWTHUB_SHORT_TURN_WORDS", "3"))

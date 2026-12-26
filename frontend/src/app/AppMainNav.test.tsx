@@ -92,6 +92,25 @@ test("the section for the page on screen is the only one lit, and it follows a c
   assert.deepEqual(lit(), ["Chat"]);
 });
 
+test("a section menu opens on hover, but not over a dialog that opened first", async () => {
+  const { pushOverlayEscape } = await import("@/lib/ui/overlayStack");
+  await openAt("/chat/alpha");
+  const panels = () => document.querySelectorAll(".app-top-nav-capsule-glass.z-popup").length;
+  const hover = async (type: "pointerover" | "pointerout") => {
+    await act(async () => {
+      link("Tasks").dispatchEvent(new win.PointerEvent(type, { bubbles: true, pointerType: "mouse" }) as unknown as Event);
+      await new Promise((resolve) => setTimeout(resolve, 300));
+    });
+  };
+  const closeDialog = pushOverlayEscape(window, () => {}, { modal: true });
+  await hover("pointerover");
+  assert.equal(panels(), 0);
+  closeDialog();
+  await hover("pointerout");
+  await hover("pointerover");
+  assert.equal(panels(), 1);
+});
+
 test("in a chat, Chat goes round the bots that are working; from another page it just returns to chat", async () => {
   busy = new Set(["beta", "gamma"]);
   await openAt("/chat/alpha");

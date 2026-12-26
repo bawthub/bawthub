@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
 import test, { before } from "node:test";
-import React, { act, useState } from "react";
+import React, { act } from "react";
 import { Window } from "happy-dom";
-import { RefreshCw } from "lucide-react";
 import { createMemoryRouter, RouterProvider, useLocation } from "react-router-dom";
 
 const window = new Window({ url: "http://localhost/tools/approvals" });
@@ -31,15 +30,12 @@ let ViewTabs: typeof import("./ViewTabs").ViewTabs;
 let ViewTabPanel: typeof import("./ViewTabs").ViewTabPanel;
 let edgeFadeMask: typeof import("./ViewTabs").edgeFadeMask;
 let scrollToReveal: typeof import("./ViewTabs").scrollToReveal;
-let PageToolbar: typeof import("./PageToolbar").PageToolbar;
-let ViewBar: typeof import("./PageToolbar").ViewBar;
 let readUrlView: typeof import("../useUrlView").readUrlView;
 let urlViewHref: typeof import("../useUrlView").urlViewHref;
 let useUrlView: typeof import("../useUrlView").useUrlView;
 before(async () => {
   ({ createRoot } = await import("react-dom/client"));
   ({ ViewTabs, ViewTabPanel, edgeFadeMask, scrollToReveal } = await import("./ViewTabs"));
-  ({ PageToolbar, ViewBar } = await import("./PageToolbar"));
   ({ readUrlView, urlViewHref, useUrlView } = await import("../useUrlView"));
 });
 
@@ -124,22 +120,17 @@ test("TASK-2173 ViewTabs keeps the active view in sight on resize and late count
 function Harness() {
   const [view, setView] = useUrlView<Key>("tab", KEYS, "pending", { clear: ["job"] });
   const location = useLocation();
-  const [clicks, setClicks] = useState(0);
   return (
     <>
-      <ViewBar
-        views={<ViewTabs label="Approvals views" idBase="t" value={view} onChange={setView}
-          items={KEYS.map((key) => ({ key, label: key, count: key === "pending" ? 0 : null }))} />}
-        toolbar={<PageToolbar label="Approvals actions" actions={[{ label: "Refresh", Icon: RefreshCw, onClick: () => setClicks((n) => n + 1) }]} />}
-      />
+      <ViewTabs label="Approvals views" idBase="t" value={view} onChange={setView}
+        items={KEYS.map((key) => ({ key, label: key, count: key === "pending" ? 0 : null }))} />
       <ViewTabPanel idBase="t" value={view}>{view}</ViewTabPanel>
       <output data-url>{`${location.pathname}${location.search}`}</output>
-      <output data-clicks>{clicks}</output>
     </>
   );
 }
 
-test("TASK-2173 ViewTabs: real tabs, no dropdown, history-backed views, keyboard focus, toolbar beside", async () => {
+test("TASK-2173 ViewTabs: real tabs, no dropdown, history-backed views, keyboard focus", async () => {
   const router = createMemoryRouter([{ path: "/tools/approvals", element: <Harness /> }],
     { initialEntries: ["/tools/approvals?tab=operations&job=9"] });
   const host = document.createElement("div");
@@ -179,13 +170,6 @@ test("TASK-2173 ViewTabs: real tabs, no dropdown, history-backed views, keyboard
   assert.equal(q('[role="tabpanel"]').textContent, "operations");
   await act(async () => { await router.navigate(1); });
   assert.equal(q('[role="tabpanel"]').textContent, "rules");
-
-  // The toolbar is a separate labelled toolbar, outside the tablist.
-  const toolbar = q('[role="toolbar"]');
-  assert.equal(toolbar.getAttribute("aria-label"), "Approvals actions");
-  assert.equal(q('[role="tablist"]').contains(toolbar), false);
-  await act(async () => { (toolbar.querySelector("button") as unknown as HTMLButtonElement).click(); });
-  assert.equal(q("[data-clicks]").textContent, "1");
 
   await act(async () => root.unmount());
   host.remove();

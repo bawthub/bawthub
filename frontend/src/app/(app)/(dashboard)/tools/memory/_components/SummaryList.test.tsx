@@ -4,7 +4,7 @@ import React, { act } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Window } from "happy-dom";
 import { MemoryRouter, useLocation } from "react-router-dom";
-import type { SummaryItem } from "@/app/tools/api-types";
+import type { SummaryItem } from "@/lib/api-types";
 
 const window = new Window({ url: "http://localhost/bots/memory" });
 Object.defineProperties(globalThis, {

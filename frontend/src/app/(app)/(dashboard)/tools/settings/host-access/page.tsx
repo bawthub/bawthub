@@ -1,14 +1,17 @@
 "use client";
 
+import { confirmAction } from "@/lib/ui/confirmAction";
 import { Check, Copy, Loader2, Pencil, Plus, ShieldCheck, Trash2, X } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { useCallback, useEffect, useState } from "react";
 import { randomUuid } from "@/lib/randomUuid";
 import SectionHeader from "../_components/SectionHeader";
 import { LOGIN_OK, describeFailure, hostCheckAccess, type HostCheckAccess } from "./hostAccessState";
-import { useLiveRefresh } from "@/app/notifications/liveRefresh";
-import { ApiError, api, requestApi } from "../../approvals/_lib/types";
+import { useLiveRefresh } from "@/lib/notifications/liveRefresh";
+import { ApiError } from "@/lib/apiClient";
+import { api, requestApi } from "@/lib/opsApi";
 import { JobOutcomeError, ops } from "../../approvals/_lib/useGovernance";
+import { copyToClipboard } from "@/lib/clipboard";
 
 /**
  * Settings > Host access (TASK-2430): the hosts the bots may SSH into, the
@@ -223,7 +226,11 @@ export default function HostAccessPage() {
   };
 
   const remove = async (h: Host) => {
-    if (!window.confirm(`Delete the host record "${h.label}"? This does not remove the key from the host.`)) return;
+    if (!(await confirmAction({
+      title: `Delete the host record “${h.label}”?`,
+      description: "This does not remove the key from the host.",
+      confirmLabel: "Delete host",
+    }))) return;
     try {
       await api(`/ops/host-access/${h.id}`, { method: "DELETE" });
       await load();
@@ -268,14 +275,23 @@ export default function HostAccessPage() {
 
   const copyKey = async () => {
     if (!botKey) return;
-    await navigator.clipboard.writeText(installCommand(botKey.public_key));
+    if (!(await copyToClipboard(installCommand(botKey.public_key)))) return;
     setCopied(true);
     setTimeout(() => setCopied(false), 1500);
   };
 
   // Trust exactly the one key the user checked on the host, never the others offered.
   const confirmKey = (h: Host, k: ScannedKey) => hostAction(h, "confirm", async () => {
-    if (!window.confirm(`Trust ${h.host}'s ${keyType(k.key)} host key?\n\n${k.fingerprint}\n\nOnly confirm if \`${checkCommand(k.key)}\` on that computer shows the same fingerprint.`)) return;
+    if (!(await confirmAction({
+      title: `Trust ${h.host}'s ${keyType(k.key)} host key?`,
+      description: <div className="space-y-2">
+        <code className="block select-all break-all font-mono text-caption text-white/90">{k.fingerprint}</code>
+        <p>Only trust it if this command, run on that computer, shows the same fingerprint:</p>
+        <code className="block select-all break-all font-mono text-caption text-white/90">{checkCommand(k.key)}</code>
+      </div>,
+      confirmLabel: "Trust key",
+      tone: "warn",
+    }))) return;
     await api(`/ops/host-access/${h.id}/confirm-host-key`, {
       method: "POST",
       body: JSON.stringify({ fingerprints: [k.fingerprint] }),

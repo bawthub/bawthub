@@ -3,25 +3,26 @@
 import { ChevronDown } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { BotChip } from "@/app/chat/BotChip";
-import { useBotColors } from "@/app/chat/useBotColors";
+import { BotChip } from "@/lib/bots/BotChip";
+import { useBotColors } from "@/lib/bots/useBotColors";
 import "@/app/chat/usage/contextBreakdown.css";
 import { toolsApi, type ContextTrendResponse, type ContextTrendSnapshot } from "@/app/tools/api";
 import { getPalette } from "@/lib/botColorUtils";
 import { sortBySavedOrder, useBotOrder } from "@/lib/botOrder";
 import { useBots, type BotRecord } from "@/lib/useBots";
-import { useAppStore } from "@/app/useAppStore";
+import { useAppStore } from "@/lib/useAppStore";
 import { pickTrendBot, trendCategory, trendCoverage, trendSegments, valueCategories } from "./contextTrend";
 import { TrendColumns } from "./TrendChart";
-import { switchFormat, useDevicePreference } from "@/app/devicePreference";
+import { switchFormat, useDevicePreference } from "@/lib/devicePreference";
 import { DEVICE_PREF_KEYS } from "@/lib/prefKeys";
+import { toEpochMs } from "@/lib/dates";
 
 const EXPANDED_FORMAT = switchFormat("true", "false", false);
 const number = (value: number | null | undefined) => value == null ? "—" : value.toLocaleString();
 const shortDate = (value: string) => new Intl.DateTimeFormat(undefined, {
   month: "short", day: "numeric", hour: "numeric", minute: "2-digit",
-}).format(new Date(value));
-const dayDate = (value: string) => new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" }).format(new Date(value));
+}).format(new Date(toEpochMs(value) ?? NaN));
+const dayDate = (value: string) => new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" }).format(new Date(toEpochMs(value) ?? NaN));
 const isClaude = (bot: BotRecord) => bot.agent_backend === "claude-code";
 const EMPTY_SERIES: ContextTrendSnapshot[] = [];
 

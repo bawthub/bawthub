@@ -15,8 +15,8 @@ export const dynamic = "force-dynamic";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation } from "react-router-dom";
-import { useBotColors } from "@/app/chat/useBotColors";
-import ErrorState from "../tools/_components/ErrorState";
+import { useBotColors } from "@/lib/bots/useBotColors";
+import { Notice } from "@/lib/ui/Notice";
 import RetryButton from "./_components/RetryButton";
 import { useTimelineData, ageLabel, type TimelineEntry as TEntry } from "./_components/useTimelineData";
 import TimelineEntry from "./_components/TimelineEntry";
@@ -27,7 +27,7 @@ import { useBots } from "@/lib/useBots";
 import { useMediaQuery } from "@/lib/useMediaQuery";
 import { useMinuteNow } from "@/lib/useMinuteNow";
 import StandaloneComposer from "@/app/chat/StandaloneComposer";
-import { useAppStore } from "@/app/useAppStore";
+import { useAppStore } from "@/lib/useAppStore";
 import { useTasksView, type TimelineFilter, type TimeRange } from "./TasksViewContext";
 import {
   CheckCircle2,
@@ -37,7 +37,7 @@ import {
   RefreshCw,
   Zap,
 } from "lucide-react";
-import { readDevicePreference, writeDevicePreference } from "@/app/devicePreference";
+import { readDevicePreference, writeDevicePreference } from "@/lib/devicePreference";
 import { DEVICE_PREF_KEYS } from "@/lib/prefKeys";
 
 // ── Persistent split ratio ──
@@ -194,7 +194,7 @@ export default function RelayPage() {
   }, [activeReplyBotSlug]);
 
   /** Live visualViewport height + offsetTop — both threshold-free. Pattern
-   *  lifted from AppMainNav's bot-rail cap: bind directly to
+   *  lifted from useShellMetrics' bot-rail cap: bind directly to
    *  visualViewport.height. It shrinks on its own when the iOS keyboard
    *  opens and grows back when it closes, with NO "is the keyboard open?"
    *  detection. Every previous attempt in this codebase gated on
@@ -360,7 +360,7 @@ export default function RelayPage() {
 
       {data.loadFailed ? (
         <div className={isGrid ? "p-4" : undefined}>
-          <ErrorState title="Relay couldn't be loaded." action={<RetryButton onRetry={data.refetch} retrying={data.isFetching} />} />
+          <Notice tone="error" title="Relay couldn't be loaded." action={<RetryButton onRetry={data.refetch} retrying={data.isFetching} />} />
         </div>
       ) : isGrid ? (
         /* ── Grid mode: fullscreen viewport-filling card wall ── */
@@ -748,7 +748,7 @@ function RelayGridView({
         height: `calc(${baseHeight} - ${reserveBottomPx}px)`,
         gridTemplateColumns: `repeat(${effectiveCols}, minmax(0, 1fr))`,
         gridTemplateRows: `repeat(${effectiveRows}, minmax(0, 1fr))`,
-        zIndex: 100,
+        zIndex: 97, // over the menu bar
       } as React.CSSProperties;
     }
     return {

@@ -42,7 +42,9 @@
     "20261221_feedback",
     "20261222_avatar_clip_override",
     "20261224_apple_push_device",
-    "20261225_call_log"
+    "20261225_call_log",
+    "20261225_data_change",
+    "20261225_drop_task_embedding_indexes"
   ],
   "tables": {
     "AgentActivity": {
@@ -6080,6 +6082,43 @@
           "primary": true,
           "columns": [
             "id"
+          ],
+          "predicate": null,
+          "plain": true
+        }
+      ],
+      "foreignKeys": [],
+      "otherConstraints": []
+    },
+    "DataChange": {
+      "columns": [
+        {
+          "name": "name",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "identity": "",
+          "generated": "",
+          "enumType": null,
+          "isArray": false
+        },
+        {
+          "name": "appliedAt",
+          "type": "timestamp(3) without time zone",
+          "notNull": true,
+          "default": "CURRENT_TIMESTAMP",
+          "identity": "",
+          "generated": "",
+          "enumType": null,
+          "isArray": false
+        }
+      ],
+      "uniqueKeys": [
+        {
+          "name": "DataChange_pkey",
+          "primary": true,
+          "columns": [
+            "name"
           ],
           "predicate": null,
           "plain": true

@@ -1,11 +1,12 @@
 "use client";
 
+import { confirmAction } from "@/lib/ui/confirmAction";
 import { Check, Loader2, Lock, LogIn, LogOut, Plus, Server, Trash2, Wrench, X } from "lucide-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { useLiveRefresh } from "@/app/notifications/liveRefresh";
-import { useBotIcon } from "@/app/chat/useBotIcon";
+import { useLiveRefresh } from "@/lib/notifications/liveRefresh";
+import { useBotIcon } from "@/lib/bots/useBotIcon";
 import { toolsApi } from "@/app/tools/api";
 import { useBots } from "@/lib/useBots";
 import SectionHeader from "../_components/SectionHeader";
@@ -239,10 +240,14 @@ function ServerCard({ server, onChange, onError }: { server: McpServer; onChange
   });
   const toggle = run("enable", async () => { await api.update(server.slug, { enabled: !server.enabled }); onChange(); });
   const signOut = run("signout", async () => { await api.signOut(server.slug); onChange(); });
-  const remove = run("remove", async () => {
-    if (!window.confirm(`Remove ${server.name}? Its sign-in and grants are deleted.`)) return;
-    await api.remove(server.slug); onChange();
-  });
+  const removeServer = run("remove", async () => { await api.remove(server.slug); onChange(); });
+  const remove = async () => {
+    if (await confirmAction({
+      title: `Remove ${server.name}?`,
+      description: "Its sign-in and grants are deleted.",
+      confirmLabel: "Remove server",
+    })) await removeServer();
+  };
   const spin = (label: string) => busy === label && <Loader2 className="h-4 w-4 animate-spin" />;
   const state = serverStatus(server);
   return (

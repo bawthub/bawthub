@@ -1,3 +1,5 @@
+import { ApiError, requestJson } from "@/lib/apiClient";
+
 export type TimingKind = "once" | "interval" | "cron";
 export interface ScheduleTiming {
   kind: TimingKind;
@@ -55,28 +57,6 @@ export interface TimingPreview {
   timezone: string;
   dst_policy: unknown;
 }
-export class ScheduleApiError extends Error {
-  constructor(public status: number, public detail: unknown) {
-    super(errorDetail(detail));
-  }
-}
-export function errorDetail(detail: unknown): string {
-  if (typeof detail === "string") return detail;
-  if (Array.isArray(detail)) return detail.map((item) => {
-    if (item && typeof item === "object" && "msg" in item) {
-      const loc = "loc" in item && Array.isArray(item.loc) ? item.loc.filter((x: unknown) => x !== "body").join(" · ") : "";
-      return `${loc ? `${loc}: ` : ""}${String(item.msg)}`;
-    }
-    return errorDetail(item);
-  }).join("\n");
-  if (detail && typeof detail === "object") {
-    for (const key of ["message", "error", "detail"]) {
-      if (key in detail) return errorDetail((detail as Record<string, unknown>)[key]);
-    }
-    return JSON.stringify(detail);
-  }
-  return "The scheduling service is unavailable. Please retry.";
-}
 export const schedulesKey = (user: string) => ["prompt-schedules", user] as const;
 export const schedulesUrl = (user: string, path = "", params: Record<string, string | number | undefined> = {}) => {
   const query = new URLSearchParams({ user });
@@ -85,13 +65,7 @@ export const schedulesUrl = (user: string, path = "", params: Record<string, str
 };
 export async function scheduleRequest<T>(user: string, path = "", options: RequestInit = {}, params: Record<string, string | number | undefined> = {}): Promise<T> {
   if (!user) throw new Error("Select a user before managing schedules.");
-  const response = await fetch(schedulesUrl(user, path, params), {
-    ...options,
-    headers: { "Content-Type": "application/json", ...options.headers },
-  });
-  const payload = response.status === 204 ? null : await response.json().catch(() => null);
-  if (!response.ok) throw new ScheduleApiError(response.status, payload?.detail ?? payload?.error ?? `Scheduling request failed (${response.status}).`);
-  return payload as T;
+  return requestJson<T>(schedulesUrl(user, path, params), options, "Scheduling request failed");
 }
 export function scheduleMutation<T>(user: string, path: string, body: unknown = {}, method = "POST") {
   return scheduleRequest<T>(user, path, { method, body: method === "DELETE" ? undefined : JSON.stringify(body) });
@@ -103,6 +77,13 @@ export function scheduleFieldChanged(schedule: PromptSchedule, key: keyof Schedu
     return JSON.stringify([...value].sort()) !== JSON.stringify([...saved].sort());
   }
   return JSON.stringify(value) !== JSON.stringify(saved);
+}
+export const SCHEDULE_CHANGED = "This schedule was changed somewhere else while you were editing. Save again to put your changes on top of it. Anything you didn't edit keeps its newer value.";
+/** After a refused save: the schedule's revision if it moved past `sent`, else null (the refusal was about something else). */
+export async function newerRevision(user: string, id: string, sent: number, cause: unknown): Promise<number | null> {
+  if (!(cause instanceof ApiError) || cause.status !== 409) return null;
+  const latest = await scheduleRequest<PromptSchedule>(user, `/${encodeURIComponent(id)}`).catch(() => null);
+  return latest && latest.revision !== sent ? latest.revision : null;
 }
 export function isScheduleRunnable(schedule: PromptSchedule) {
   return schedule.lifecycle === "active" || schedule.lifecycle === "paused";

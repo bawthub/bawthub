@@ -8,7 +8,7 @@
 
 import { useQuery, type QueryClient } from "@tanstack/react-query";
 import { toolsApi } from "@/app/tools/api";
-import type { RuntimeSettingsResponse, SettingsResponse } from "@/app/tools/api-types";
+import type { RuntimeSettingsResponse, SettingsResponse } from "@/lib/api-types";
 
 export type SettingsScope = { type: "global" } | { type: "bot"; slug: string };
 

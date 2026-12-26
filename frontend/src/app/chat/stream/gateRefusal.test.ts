@@ -4,7 +4,7 @@ import { GateRefusedError, gateNoticeId, refusalFromError } from "@/lib/systemGa
 import { useChatStore } from "../useChatStore";
 import { useChatUiStore } from "../useChatUiStore";
 import { useQueuedSteers } from "../turns/queuedSteers";
-import { useNotificationStore } from "../../notifications/useNotificationStore";
+import { useNotificationStore } from "@/lib/notifications/useNotificationStore";
 import { refusedMessageAction, restoreRefusedSteer, settleRefusedSteer, streamGateRefusal, upsertGateNotice } from "./gateNotice";
 import { queueActiveTurnMessage } from "./queueActiveTurnMessage";
 import { registerSendAnyway, sendAnywayAction } from "./sendAnyway";

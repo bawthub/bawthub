@@ -5,12 +5,12 @@
  * also take turns reading replies aloud over it (speechTurn.ts).
  */
 import { useEffect } from "react";
-import { DESKTOP_AVATAR, desktopChooseBot } from "../avatar/desktopMode";
+import { DESKTOP_AVATAR, desktopChooseBot } from "@/lib/desktopMode";
 import { computerQuery } from "../chat/voice/speakerClaims";
 import { stopPlaybackForCall } from "../chat/voice/stopPlaybackForCall";
-import { inNativeShell } from "../nativeShell/nativeShell";
-import { notify } from "../notifications";
-import { useAppStore } from "../useAppStore";
+import { inNativeShell } from "@/lib/nativeShell";
+import { notify } from "@/lib/notifications/notify";
+import { useAppStore } from "@/lib/useAppStore";
 import { toWsUrl, useBackendServerUrl } from "../useBackendServerUrl";
 import { useVoiceConfigured } from "../VoiceCapability";
 import { useVoiceCallControls } from "../voiceCallControls";

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { errorDetail, scheduleRequest, schedulesKey, schedulesUrl, type PromptSchedule } from "./api";
+import { ApiError } from "@/lib/apiClient";
+import { newerRevision, scheduleRequest, schedulesKey, schedulesUrl, type PromptSchedule } from "./api";
 import { initialTiming, LocalTimeError, resolveTiming, zonedLocal, type TimingDraft } from "./timing";
 
 const draft = (overrides: Partial<TimingDraft> = {}): TimingDraft => ({ kind: "once", timezone: "America/New_York", local: "2027-01-15T09:00", interval: "2", unit: "hours", cron: "0 9 * * *", starts: "", ends: "", offsets: {}, ...overrides });
@@ -8,8 +9,18 @@ test("every nested request and cache key is explicitly user scoped", () => {
   assert.equal(schedulesUrl("alice +bob", "/id/runs/run/cancel"), "/api/chat/proxy/v1/prompt-schedules/id/runs/run/cancel?user=alice+%2Bbob");
   assert.notDeepEqual(schedulesKey("alice"), schedulesKey("bob"));
 });
-test("validation error lists retain field paths", () => {
-  assert.equal(errorDetail([{ loc: ["body", "timing", "cron_expression"], msg: "Five fields required" }]), "timing · cron_expression: Five fields required");
+test("only a save refused because the schedule moved on picks up the newer revision", async () => {
+  const original = globalThis.fetch;
+  let reads = 0;
+  globalThis.fetch = async () => { reads++; return Response.json({ id: "s1", revision: 3 }); };
+  try {
+    assert.equal(await newerRevision("alice", "s1", 1, new ApiError("Schedule changed", 409, null)), 3);
+    assert.equal(await newerRevision("alice", "s1", 3, new ApiError("A run is active", 409, null)), null);
+    assert.equal(reads, 2);
+    assert.equal(await newerRevision("alice", "s1", 1, new ApiError("Bad time", 422, null)), null);
+    assert.equal(await newerRevision("alice", "s1", 1, new Error("offline")), null);
+    assert.equal(reads, 2, "other failures read nothing");
+  } finally { globalThis.fetch = original; }
 });
 test("one-time local input is resolved by server, never browser timezone", async () => {
   const original = globalThis.fetch;

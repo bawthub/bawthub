@@ -1,6 +1,6 @@
+import { requestJson } from "@/lib/apiClient";
 import { useCallback, useEffect, useState } from "react";
-import { useLiveRefresh } from "@/app/notifications/liveRefresh";
-import { HEALTH_CHANGED_WINDOW_EVENT, SERVICES_CHANGED_WINDOW_EVENT } from "@/lib/systemHealthApi";
+import { useLiveRefresh } from "@/lib/notifications/liveRefresh";
 
 type RestartOperation = {
   id: string;
@@ -45,7 +45,7 @@ export function useTtsRestart(backendServerUrl: string) {
   useEffect(() => {
     queueMicrotask(reconcile);
   }, [reconcile]);
-  useLiveRefresh(reconcile, { windowEvents: [HEALTH_CHANGED_WINDOW_EVENT, SERVICES_CHANGED_WINDOW_EVENT /* TASK-3210: a container replaced without a verdict change */], enabled: !!backendServerUrl });
+  useLiveRefresh(reconcile, { windowEvents: ["app:health-changed", "app:services-changed" /* TASK-3210: a container replaced without a verdict change */], enabled: !!backendServerUrl });
 
   // Follow a running restart to completion with one held request at a time:
   // the voice server answers when the restart ends (TASK-2109), or after
@@ -83,17 +83,7 @@ export function useTtsRestart(backendServerUrl: string) {
   const restart = useCallback(async () => {
     setError(null);
     try {
-      const response = await fetch(url("/v1/tts/admin/restart"), { method: "POST" });
-      const payload = await response.json().catch(() => ({}));
-      if (!response.ok) {
-        const detail = (payload as { detail?: unknown }).detail;
-        throw new Error(
-          detail && typeof detail === "object" && "message" in detail
-            ? String((detail as { message: unknown }).message)
-            : `Restart request failed (${response.status})`,
-        );
-      }
-      setOperation(payload as RestartOperation);
+      setOperation(await requestJson<RestartOperation>(url("/v1/tts/admin/restart"), { method: "POST" }, "Restart request failed"));
     } catch (err) {
       setError(err instanceof Error ? err.message : "Restart failed to start");
     }

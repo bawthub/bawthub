@@ -2,14 +2,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import type { ModelEndpoint } from "@/app/tools/api-types";
+import type { ModelEndpoint } from "@/lib/api-types";
 import { combinedRoutePayload, type CombinedRouteFields } from "@/app/tools/modelCatalogCombined";
-import { accessLaneKindText, accessLaneLabel, botRouteSummary, routeLabel } from "@/app/tools/modelCatalogPresentation";
+import { accessLaneKindText, accessLaneLabel, botRouteSummary } from "@/app/tools/modelCatalogPresentation";
 
-import { oneRoutePerServer } from "./addModelRoutes";
-import { endpointForRuntime, routeDescriptor, visiblePickerEndpoints } from "./endpointOptions";
-import { accessUseLabel, connectionLabel } from "./modelAccessLabels";
-import { isSameConnection } from "./modelProviders";
+import { oneRoutePerServer } from "@/app/models/addModelRoutes";
+import { endpointForRuntime, routeDescriptor, visiblePickerEndpoints } from "@/app/models/endpointOptions";
+import { accessUseLabel, connectionLabel } from "@/app/models/modelAccessLabels";
+import { isSameConnection } from "@/app/models/modelProviders";
 
 const chat = { key: "ollama", vendor: "local", protocol: "chat-completions" as const, auth_mechanism: "none", engine_kind: "ollama" };
 const agent = { key: "ollama-anthropic", vendor: "local", protocol: "anthropic-messages" as const, auth_mechanism: "configured", engine_kind: null };
@@ -35,8 +35,6 @@ test("both routes are called Ollama, never by protocol or key", () => {
 
 test("listed side by side, the two routes say who uses them", () => {
   assert.deepEqual([chat, agent].map((a) => accessLaneLabel(a, [chat, agent, gguf])), ["Ollama · Chat bots", "Ollama · Agents"]);
-  const rows = [endpoint(1, chat), endpoint(2, agent)];
-  assert.deepEqual(rows.map((row) => routeLabel(row, rows).label), ["Ollama · Chat bots", "Ollama · Agents"]);
 });
 
 test("Add model lists the server once, on the asked-for route", () => {
@@ -55,7 +53,7 @@ test("the picker offers an Ollama model once and keeps the bot's current route",
   const rows = [endpoint(1, chat), endpoint(2, agent), endpoint(3, agent, "agent-only")];
   assert.deepEqual(visiblePickerEndpoints(rows, null).map((e) => e.id), [1, 3]);
   assert.deepEqual(visiblePickerEndpoints(rows, 2).map((e) => e.id), [1, 2, 3]);
-  assert.equal(endpointForRuntime({ endpoint_id: 99, default_model: "sample" }, rows)?.id, 1);
+  assert.equal(endpointForRuntime({ endpoint_id: 99, default_model: "sample" }, rows, "none")?.id, 1);
 });
 
 test("saving an Ollama model in the editor keeps its server name", () => {

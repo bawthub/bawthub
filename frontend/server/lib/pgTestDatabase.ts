@@ -1,7 +1,7 @@
 // A fresh, fully migrated PostgreSQL database for one *.pg.test.ts file.
 //
 // Set TENANT_PG_TEST_URL to a superuser URL on a THROWAWAY pgvector cluster
-// (same convention as scripts/tenant-db-inventory.pg.test.mjs); without it
+// (same convention as scripts/tenant-db-update.pg.test.mjs); without it
 // `skip` is set and nothing connects. The database is created from the real
 // migrations in prisma/migrations and dropped by close().
 import { randomBytes } from "node:crypto";

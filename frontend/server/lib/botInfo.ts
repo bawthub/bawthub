@@ -3,7 +3,7 @@
  * Small in-memory TTL cache for bot config from llm-bawt.
  */
 
-import { resolveLlmUrl } from "./llmUrl";
+import { llmFetch } from "./llmFetch";
 
 export interface BotInfo {
   slug: string;
@@ -21,10 +21,8 @@ let cache: { fetchedAt: number; bots: Map<string, BotInfo> } | null = null;
 let pending: Promise<Map<string, BotInfo>> | null = null;
 
 async function fetchBotMap(): Promise<Map<string, BotInfo>> {
-  const llmUrl = await resolveLlmUrl();
-  const res = await fetch(`${llmUrl}/v1/bots`, {
-    cache: "no-store",
-    signal: AbortSignal.timeout(5000),
+  const res = await llmFetch(null, `/v1/bots`, {
+    timeoutMs: 5000,
   });
   // A failed or unparseable read throws rather than yielding an empty map, so it
   // never replaces a good cached roster and never reads as "fresh" to enforcement.

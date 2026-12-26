@@ -1,20 +1,18 @@
 import { useEffect } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useLiveRefresh } from "@/app/notifications/liveRefresh";
+import { onAppEvent } from "@/lib/appEvents";
+import { useLiveRefresh } from "@/lib/notifications/liveRefresh";
 import { scheduleRequest, schedulesKey, type PromptSchedule, type ScheduleRun } from "./api";
 
 export function useScheduleEvents(user: string) {
   const client = useQueryClient();
   useEffect(() => {
-    const invalidate = (event: Event) => {
-      const detail = (event as CustomEvent).detail;
+    return onAppEvent(["app:prompt-schedule-changed", "app:inter-bot-delivery", "app:turn-complete"], (payload) => {
+      const detail = payload as { owner_user_id?: string; user_id?: string | null } | null;
       const owner = detail?.owner_user_id ?? detail?.user_id;
       if (owner && owner !== user) return;
       void client.invalidateQueries({ queryKey: schedulesKey(user) });
-    };
-    const names = ["app:prompt-schedule-changed", "app:inter-bot-delivery", "app:turn-complete"];
-    names.forEach((name) => window.addEventListener(name, invalidate));
-    return () => names.forEach((name) => window.removeEventListener(name, invalidate));
+    });
   }, [client, user]);
   // TASK-2109: scheduler sweeps move runs (queued, running, finished) with no
   // per-user frame; llm-bawt sends state_changed `schedules` instead. Missed

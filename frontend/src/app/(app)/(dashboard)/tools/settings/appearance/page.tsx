@@ -1,7 +1,7 @@
 "use client";
 
 import SectionHeader from "../_components/SectionHeader";
-import ImpactNotice from "../_components/ImpactNotice";
+import { Notice } from "@/lib/ui/Notice";
 import DesktopColumns from "../../_components/DesktopColumns";
 import AppearancePanel, { APPEARANCE_ROW } from "./_components/AppearancePanel";
 import BotColorSettings from "./_components/BotColorSettings";
@@ -91,7 +91,7 @@ export default function AppearanceSettingsPage() {
         <AppearancePanel
           title="Bot colors"
           description="Each bot's color in the app (exact #rrggbb or r, g, b) and an optional color name for the command line. Without a CLI color, the CLI uses a readable version of the UI color."
-          aside={<ImpactNotice tone="info">Applies immediately and saves to the bot's profile.</ImpactNotice>}
+          aside={<Notice tone="info" size="sm">Applies immediately and saves to the bot's profile.</Notice>}
         >
           <BotColorSettings />
         </AppearancePanel>
@@ -99,7 +99,7 @@ export default function AppearanceSettingsPage() {
         <AppearancePanel
           title="Tool chip colors"
           description="The color of each tool type's chip on chat tool cards. Enter an exact #rrggbb or r, g, b; the chip fill and border follow it."
-          aside={<ImpactNotice tone="info">Applies immediately and saves for everyone.</ImpactNotice>}
+          aside={<Notice tone="info" size="sm">Applies immediately and saves for everyone.</Notice>}
         >
           <ToolChipColorSettings />
         </AppearancePanel>

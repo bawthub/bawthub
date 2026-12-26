@@ -5,7 +5,7 @@ import { describe, it } from "node:test";
 import {
   actionsAt, applyControl, computeActions, controlGroups, explicitParams, installModelControls, isLegacyLook, withControlsBase,
   isControlOn, readControlsSpec, resolveControlValues, styleControlsDriven,
-  menuStyleValues, styleInheritedControls, styleValuesFromControls, type ControlsSpec,
+  menuStyleValues, styleInheritedControls, type ControlsSpec,
   meshLinkedToggles, withMeshLinkedValues, meshLinkedRowOn, withMeshLinkedSwitch, changedActions,
 } from "./modelControls";
 import { applyMeshVisibilityWrites, meshVisibilityWrites } from "./utils";
@@ -92,23 +92,6 @@ describe("values and actions", () => {
     } } }) as ControlsSpec;
     assert.ok(spec, "a style action is a valid action");
     assert.deepEqual([...styleControlsDriven(spec)].sort(), ["poi-hair-decal1", "poi-hair-decal2"]);
-    assert.deepEqual(styleValuesFromControls(spec, undefined), { "poi-hair-decal1": 1, "poi-hair-decal2": 0 });
-    assert.deepEqual(styleValuesFromControls(spec, { HairBase: 0.625 }), { "poi-hair-decal1": 1, "poi-hair-decal2": 0.5 });
-    assert.deepEqual(styleValuesFromControls(null, { HairBase: 1 }), {});
-    // A Style choice keeps its option index; scene-graph values still clamp to 0..1.
-    const choice = readControlsSpec({ extras: { bawthubControls: {
-      version: 1,
-      params: [{ name: "Stripes", type: "float", default: 0 }],
-      baseline: [],
-      effects: { Stripes: [
-        { at: 0, actions: [{ kind: "style", control: "stripeColor", value: 1 }] },
-        { at: 0.5, actions: [{ kind: "style", control: "stripeColor", value: 2 }] },
-        { at: 1, actions: [{ kind: "style", control: "stripeColor", value: 3 }] },
-      ] },
-      controls: [{ id: "s", label: "Stripes", group: [], status: "supported", kind: "slider", param: "Stripes", value: 1 }],
-    } } }) as ControlsSpec;
-    assert.deepEqual(styleValuesFromControls(choice, { Stripes: 0.5 }), { stripeColor: 2 });
-    assert.deepEqual(styleValuesFromControls(choice, { Stripes: 1 }), { stripeColor: 3 });
     assert.equal(readControlsSpec({ extras: { bawthubControls: { ...block, baseline: [{ kind: "style", value: 1 }] } } }), null);
   });
 

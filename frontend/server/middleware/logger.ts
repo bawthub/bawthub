@@ -8,11 +8,12 @@
  * - Successful requests to polling/health paths and static assets are not logged;
  *   their failures still are.
  * - Every request gets a request id (an incoming X-Request-ID is honoured), stored
- *   as `requestId` on the context and echoed in the X-Request-ID response header so
+ *   in requestIdStore and echoed in the X-Request-ID response header so
  *   proxies can forward it upstream.
  * - No colour codes unless stdout is a TTY.
  */
 
+import { requestIdStore } from "../lib/requestIdStore";
 import { randomUUID } from "node:crypto";
 import type { Context, Next } from "hono";
 
@@ -63,10 +64,9 @@ export function formatRequestLine(
 export async function requestLogger(c: Context, next: Next) {
   const path = c.req.path;
   const requestId = resolveRequestId(c.req.header("x-request-id"));
-  c.set("requestId" as never, requestId as never);
   const start = performance.now();
 
-  await next();
+  await requestIdStore.run(requestId, next);
 
   const status = c.res.status;
   try {

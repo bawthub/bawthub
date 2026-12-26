@@ -48,7 +48,6 @@ import { chatRoutes } from "./routes/chat";
 import { chatTimelineRoutes } from "./routes/chat-timeline";
 import { playgroundRoutes } from "./routes/playground";
 import { createOpenApiRoutes } from "./routes/openapi";
-import { avatarLiveRoutes } from "./routes/avatar-live";
 import { housePreviewLinkRoutes } from "./routes/house-preview-link";
 import { sessionReadRoutes } from "./routes/session-search";
 import { taskRoutes } from "./routes/tasks";
@@ -76,15 +75,20 @@ import { monitorHookRoutes } from "./routes/monitor-hooks";
 import { speakerAudioRoutes } from "./routes/speaker-audio";
 import { githubHookRoutes } from "./routes/github-hooks";
 import { internalMediaReferenceRoutes } from "./routes/internal-media-references";
-import { remainingRoutes } from "./routes/remaining";
+import { avatarRoutes } from "./routes/avatar";
+import { botColorRoutes } from "./routes/bot-colors";
+import { clogRoutes } from "./routes/clog";
+import { notificationRoutes } from "./routes/notifications";
+import { preferenceRoutes } from "./routes/preferences";
+import { uploadRoutes } from "./routes/uploads";
 import { homeLookAtRoutes, internalHomeLookAtRoutes } from "./routes/look-at";
 import { internalAvatarBotPresetRoutes } from "./routes/avatar-bot-preset";
 import { internalWebPushRoutes, webPushRoutes } from "./routes/web-push";
 import { slashCommandRoutes } from "./routes/slash-commands";
 import { navigationRoutes } from "./routes/navigation";
 import { updatesRoutes } from "./routes/updates";
+import { installCapabilitiesRoutes } from "./routes/install-capabilities";
 import { nameServiceRoutes } from "./routes/name-service";
-import { dockerUnraidRoutes } from "./routes/docker-unraid";
 import { repoWorkspaceRoutes } from "./routes/repos-workspace";
 import { repoTaskCommitRoutes } from "./routes/repos-task-commits";
 import { repoRoutes } from "./routes/repos";
@@ -96,6 +100,7 @@ import { opsServiceRoutes } from "./routes/ops-services";
 import { createSystemFreezeRoutes } from "./routes/system-freeze";
 import { adminGates } from "./lib/auth/adminGates";
 import { botGrantsRoutes } from "./routes/bot-grants";
+import { computerAccessRoutes } from "./routes/computer-access";
 import { createDeletedBotRoutes, llmProfileExists } from "./routes/deleted-bot";
 import { appCspHeaders, cspMode } from "./lib/contentSecurity";
 import { createCspReportRoutes } from "./routes/csp-reports";
@@ -246,6 +251,7 @@ app.route("/", opsServiceRoutes);
 app.route("/", createSystemFreezeRoutes({ gates: adminGates, signInAt: manageSignInAt(authRuntime.deployment) }));
 // Grant tags: list for everyone, grant/revoke for a verified person (TASK-1609)
 app.route("/", botGrantsRoutes);
+app.route("/", computerAccessRoutes);
 // TASK-3403: llm-bawt reports a purged bot; BawtHub removes its rows naming it.
 app.route("/", createDeletedBotRoutes({ profileExists: llmProfileExists(), db: () => prisma }));
 
@@ -259,8 +265,6 @@ app.route("/", sessionReadRoutes);
 app.route("/", playgroundRoutes);
 // TASK-2951: the phone app's download, for Settings.
 app.route("/", createShellAppRoutes());
-// Optional live photoreal avatar: signaling + portraits only (TASK-2825).
-app.route("/", avatarLiveRoutes);
 // TASK-3583: privately installed idle motion, owner only.
 app.route("/", privateIdleRoutes);
 // TASK-3590: avatar motion selector: clip tuning and the decision log.
@@ -301,7 +305,7 @@ app.route("/", taskCountRoutes);
 app.route("/", taskRoutes);
 
 // Runtime-editable features under the frontend-owned /api/preferences prefix.
-// Register specific sub-paths before remainingRoutes' exact /api/preferences route.
+// Register specific sub-paths before preferenceRoutes' exact /api/preferences route.
 app.route("/", slashCommandRoutes);
 app.route("/", navigationRoutes);
 // TASK-3335: the homepage "Look at" list.
@@ -310,15 +314,17 @@ app.route("/", homeLookAtRoutes);
 // TASK-2532: Settings › Updates (release feed status, channel, skill bundles).
 app.route("/", updatesRoutes);
 // TASK-3041: Settings › Name service (install names issued under the operator's domain).
+app.route("/", installCapabilitiesRoutes);
 app.route("/", nameServiceRoutes);
 
-// Avatar, preferences, notifications, bot-colors, clog, uploads (TASK-328)
 // TASK-2812: web push device subscriptions (/api/notifications/web-push/*).
 app.route("/", webPushRoutes);
-app.route("/", remainingRoutes);
-
-// Docker & Unraid routes — container management, GraphQL proxy, overview
-app.route("/", dockerUnraidRoutes);
+app.route("/", avatarRoutes);
+app.route("/", botColorRoutes);
+app.route("/", clogRoutes);
+app.route("/", notificationRoutes);
+app.route("/", preferenceRoutes);
+app.route("/", uploadRoutes);
 
 // Workspace-wide Git status + provenance must precede /api/repos/:id routes.
 app.route("/", repoWorkspaceRoutes);

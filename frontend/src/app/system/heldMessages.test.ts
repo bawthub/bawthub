@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { OpsJob } from "../(app)/(dashboard)/tools/approvals/_lib/types";
+import type { OpsJob } from "@/lib/opsApi";
 import { heldMessageCount, heldMessagesDetail } from "./heldMessages";
 import { opsStripRows, restartBannerRows } from "./opsStrip";
 

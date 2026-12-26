@@ -1,4 +1,4 @@
-import { messageTimestampToEpochSeconds } from "../chatTimestamps";
+import { toEpochSeconds } from "@/lib/dates";
 
 type SdkTtl = "5m" | "1h" | "unset" | "not_applicable";
 
@@ -16,7 +16,7 @@ export function cacheReuseUntilMs(promptCache: unknown, completedAt?: string | n
   const cache = parsePromptCache(promptCache);
   if (!cache || cache.ttl === "not_applicable") return null;
   if (cache.estimateMs != null) return cache.estimateMs;
-  const endSeconds = messageTimestampToEpochSeconds(completedAt);
+  const endSeconds = toEpochSeconds(completedAt);
   if (endSeconds == null) return null;
   return Math.round(endSeconds * 1000) + (cache.ttl === "unset" ? DEFAULT_TTL_MS : TTL_MS[cache.ttl]);
 }

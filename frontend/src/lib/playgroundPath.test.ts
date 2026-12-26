@@ -4,7 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { createElement } from "react";
 import { MemoryRouter } from "react-router-dom";
 import { RichMarkdown } from "./MarkdownRenderer";
-import { playgroundArtifactIdFrom, playgroundArtifactLinkPath, playgroundArtifactPath } from "./playgroundPath";
+import { artifactIdFromLink, playgroundArtifactIdFrom, playgroundArtifactPath } from "./playgroundPath";
 
 const here = "https://app.example.com/chat/dash";
 const id = "pg_01M9KQJABYPVV1F2WQFSV6V3KN";
@@ -16,13 +16,12 @@ test("the receipt link round-trips to the artifact id", () => {
 });
 
 test("only a same-origin Playground link naming an artifact is recognised", () => {
-  assert.equal(playgroundArtifactLinkPath(`/bots/playground?open=${id}`, here), `/bots/playground?open=${id}`);
-  assert.equal(playgroundArtifactLinkPath(`https://app.example.com/bots/playground/?open=${id}`, here),
-    `/bots/playground?open=${id}`);
-  assert.equal(playgroundArtifactLinkPath(`https://evil.example.net/bots/playground?open=${id}`, here), null);
-  assert.equal(playgroundArtifactLinkPath("/bots/playground", here), null);
-  assert.equal(playgroundArtifactLinkPath("/bots/playground?open=../../x", here), null);
-  assert.equal(playgroundArtifactLinkPath(`/tasks/board?open=${id}`, here), null);
+  assert.equal(artifactIdFromLink(`/bots/playground?open=${id}`, here), id);
+  assert.equal(artifactIdFromLink(`https://app.example.com/bots/playground/?open=${id}`, here), id);
+  assert.equal(artifactIdFromLink(`https://evil.example.net/bots/playground?open=${id}`, here), null);
+  assert.equal(artifactIdFromLink("/bots/playground", here), null);
+  assert.equal(artifactIdFromLink("/bots/playground?open=../../x", here), null);
+  assert.equal(artifactIdFromLink(`/tasks/board?open=${id}`, here), null);
 });
 
 test("a bot's artifact link renders as an in-app link, not a new tab", () => {

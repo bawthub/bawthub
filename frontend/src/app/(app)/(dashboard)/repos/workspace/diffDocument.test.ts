@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { workspaceDiffEntries, workspaceDocumentScope } from "./diffDocument";
-import { repoFileIdentityKey, type WorkspaceFile, type WorkspaceFileAttribution } from "./types";
+import { repoFileIdentityKey, type WorkspaceFile, type WorkspaceFileAttribution } from "@/lib/repoWorkspace";
 
 const file = (overrides: Partial<WorkspaceFile>): WorkspaceFile => ({
   repoId: "r1", repoKey: "k1", repoName: "bawthub", repoPath: "/repo",

@@ -130,6 +130,12 @@ test("truncated previews, legacy text and unrelated JSON are not packets", () =>
   }
 });
 
+test("a packet cut by the result cap is not shown as the whole answer", () => {
+  const cut = `${JSON.stringify(OK_PACKET).slice(0, -20)}\n[... truncated: 20 more characters not shown.]`;
+  assert.equal(parseRecallResult(cut), null);
+  assert.equal(parseRecallResult([{ type: "text", text: cut }]), null);
+});
+
 test("reads the request envelope, flat args and JSON-string args", () => {
   const envelope = { request: { query: "Which scope did we choose?", sources: ["messages"], task_ids: ["TASK-1"], handle: null, output_tokens: 1300 } };
   assert.deepEqual(parseRecallRequest(envelope), {

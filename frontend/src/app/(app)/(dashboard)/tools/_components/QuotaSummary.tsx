@@ -4,17 +4,18 @@ import { isClaudeAccountId } from "@/app/providers/useProviders";
 import clsx from "clsx";
 import { AlertTriangle } from "lucide-react";
 import Link from "@/lib/AppLink";
-import { onAppResync } from "@/app/chat/stream/appResync";
+import { onAppResync } from "@/lib/appResync";
 import { useCallback, useEffect, useState } from "react";
 import ClaudeUsageReconnect from "@/app/chat/ClaudeUsageReconnect";
 import type { ProviderUsage, UsageLimit } from "@/app/chat/useUsage";
 import { formatUsd, uncountedTurnsNote } from "@/app/chat/usage/providerQuota";
 import BalanceCostNotice from "@/app/chat/usage/BalanceCostNotice";
 import { useQuotaWarningAcknowledgment } from "@/app/chat/usage/quotaWarningDismissals";
-import { BALANCE_CHANGED_EVENT, mergeProviderBalance, mergeRecentBalanceUpdates, type BalanceUpdate } from "@/app/chat/usage/balanceEvents";
+import { mergeProviderBalance, mergeRecentBalanceUpdates } from "@/app/chat/usage/balanceEvents";
 import { useInactiveUsageProviders } from "@/app/providers/useInactiveUsageProviders";
 import { isUsageProblem, quotaCards, quotaLimitLabel } from "./quotaCards";
 import { readCachedUsage, writeCachedUsage, type AllUsage } from "./quotaSnapshotCache";
+import { onAppEvent } from "@/lib/appEvents";
 
 /* ── Reset-time formatting — same treatment as the chat context popover
    (ContextPill): an absolute wall-clock headline + a relative "in Xh Ym". ── */
@@ -97,14 +98,11 @@ export default function QuotaSummary({ className }: { className?: string }) {
   }, [load]);
 
   useEffect(() => {
-    const onBalance = (event: Event) => {
-      const update = (event as CustomEvent<BalanceUpdate>).detail;
+    return onAppEvent("app:provider-balance", (update) => {
       setData((current) => current ? {
         ...current, providers: current.providers.map((report) => mergeProviderBalance(report, update)),
       } : current);
-    };
-    window.addEventListener(BALANCE_CHANGED_EVENT, onBalance);
-    return () => window.removeEventListener(BALANCE_CHANGED_EVENT, onBalance);
+    });
   }, []);
 
   const shown = quotaCards(data?.providers ?? [], inactive);

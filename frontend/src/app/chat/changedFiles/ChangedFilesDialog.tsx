@@ -153,7 +153,6 @@ export default function ChangedFilesDialog({ dock, files, repos, sessionId, onCo
               { value: ALL_REPOS, label: "All repos" },
               ...repos.map((repo) => ({ value: repo.key, label: repo.label, description: fileCount(repo.files) })),
             ]}
-            menuZIndex={10000}
             menuMinWidth={220}
             className="min-w-0 max-w-xs flex-1"
             triggerClassName="min-h-11"

@@ -16,7 +16,7 @@ import { createRoot } from "react-dom/client";
 import { CoverageChips, EvidenceList } from "./RecallEvidence";
 import { RecallResultView } from "./RecallToolBody";
 import { ChatPaneBotContext } from "./chatPaneBot";
-import { useAppStore } from "../useAppStore";
+import { useAppStore } from "@/lib/useAppStore";
 import { parseRecallResult } from "./recallResult";
 import type { ToolActivityCall } from "./activity/agentActivity";
 

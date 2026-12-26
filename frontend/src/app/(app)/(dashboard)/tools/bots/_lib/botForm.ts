@@ -6,6 +6,20 @@ export function settingValue(settings: Array<{ key: string; value: unknown }> | 
   return settings?.find((item) => item.key === key)?.value;
 }
 
+/** The form's agent fields from a stored `agent_backend_config`; empty = not set. */
+export function agentConfigFields(config: BotProfileDetail["agent_backend_config"]): Pick<BotEditorForm,
+  "agent_session_key" | "agent_timeout" | "agent_effort" | "agent_max_turns" | "agent_subagent_model"> {
+  const text = (value: unknown) => typeof value === "string" ? value : "";
+  const amount = (value: unknown) => typeof value === "number" ? String(value) : text(value);
+  return {
+    agent_session_key: text(config?.session_key),
+    agent_timeout: amount(config?.timeout_seconds),
+    agent_effort: text(config?.effort),
+    agent_max_turns: amount(config?.max_turns),
+    agent_subagent_model: text(config?.subagent_model),
+  };
+}
+
 export function toForm(
   profile: BotProfileDetail,
   defaultVoice = "",
@@ -15,23 +29,6 @@ export function toForm(
     typeof profile.uses_home_assistant === "boolean"
       ? profile.uses_home_assistant
       : Boolean(profile.use_home_assistant);
-  const agentConfig = profile.agent_backend_config || {};
-  const agentSessionKey = typeof agentConfig.session_key === "string" ? agentConfig.session_key : "";
-  const agentTimeout = typeof agentConfig.timeout_seconds === "number" || typeof agentConfig.timeout_seconds === "string"
-    ? String(agentConfig.timeout_seconds)
-    : "";
-  // claude-code-bridge SDK tuning (forwarded to ClaudeAgentOptions).
-  // effort caps thinking depth; max_turns caps the autonomous loop length.
-  // Both ignored by the codex backend — left blank there.
-  const agentEffort = typeof agentConfig.effort === "string" ? agentConfig.effort : "";
-  const agentMaxTurns = typeof agentConfig.max_turns === "number" || typeof agentConfig.max_turns === "string"
-    ? String(agentConfig.max_turns)
-    : "";
-  // TASK-546: subagent_model for proxy-routed bots (background Haiku calls
-  // + Agent tool subagents). Stored in agent_backend_config alongside
-  // effort/max_turns.
-  const agentSubagentModel = typeof agentConfig.subagent_model === "string" ? agentConfig.subagent_model : "";
-
   return {
     name: profile.name || "",
     description: profile.description || "",
@@ -69,11 +66,7 @@ export function toForm(
     uses_search: Boolean(profile.uses_search),
     uses_home_assistant: homeAssistantEnabled,
     agent_backend: profile.agent_backend || "default",
-    agent_session_key: agentSessionKey,
-    agent_timeout: agentTimeout,
-    agent_effort: agentEffort,
-    agent_max_turns: agentMaxTurns,
-    agent_subagent_model: agentSubagentModel,
+    ...agentConfigFields(profile.agent_backend_config),
     agent_prompt_cache_ttl: storedRow(botRuntimeSettings, PROMPT_CACHE_TTL_KEY),
   };
 }

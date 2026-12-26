@@ -63,12 +63,6 @@ export function multiEditStats(edits: unknown[]): { added: number; removed: numb
   return { added, removed };
 }
 
-/** Last path segment (either separator); the whole string when there is none. */
-export function fileBasename(path: string): string {
-  const i = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"));
-  return i < 0 ? path : path.slice(i + 1) || path;
-}
-
 /** The file an Edit/MultiEdit/Write is changing or changed; empty for other tools and unapplied changes. */
 export function changedFilePath(call: ToolActivityCall): string {
   const name = normalizeToolName(call.name);

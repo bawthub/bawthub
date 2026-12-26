@@ -38,7 +38,7 @@ export default function ToolCallFullscreenModal({
   const toolName = displayToolName(String(call.name || "tool"));
 
   return (
-    <PopupShell onClose={onClose} label={`${toolName} call`} zClassName="z-[9999]"
+    <PopupShell onClose={onClose} label={`${toolName} call`}
       overlayClassName="bg-black/85 backdrop-blur-xl"
       panelClassName="bg-slate-950/95 sm:rounded-none sm:border-0" presentation="fullscreen"
       style={{ "--tool-fs": bubbleSize.toolText, "--tool-header-fs": bubbleSize.toolHeaderText } as React.CSSProperties}

@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
-import { onAppResync } from "@/app/chat/stream/appResync";
+import { onAppResync } from "@/lib/appResync";
 import { useChatStore } from "@/app/chat/useChatStore";
-import { createTaskChangeCoalescer, TASK_CHANGED_WINDOW_EVENT, taskChangedIds } from "@/app/tasks/taskChangedEvents";
+import { createTaskChangeCoalescer, taskChangedIds } from "@/app/tasks/taskChangedEvents";
 import { CAMPUS_CHANGED_LIMIT, type CampusTaskSnapshot, type CampusTaskTell } from "@/lib/taskCampus";
-import { requestApi } from "../approvals/_lib/types";
+import { requestApi } from "@/lib/opsApi";
+import { onAppEvent } from "@/lib/appEvents";
 
 /** Audits decorate new visible state, not replays or an off-board edit. */
 export function campusLiveTells(previous: CampusTaskSnapshot, next: CampusTaskSnapshot): CampusTaskTell[] {
@@ -69,7 +70,7 @@ export function useCampusTaskFeed() {
       else queued = new Set([...(queued ?? []), ...ids]);
       void load();
     });
-    const onChanged = (event: Event) => coalescer.push(taskChangedIds((event as CustomEvent).detail));
+    const offChanged = onAppEvent("app:task-changed", (detail) => coalescer.push(taskChangedIds(detail)));
     const quiet = () => {
       coalescer.dispose();
       running?.abort();
@@ -77,7 +78,6 @@ export function useCampusTaskFeed() {
       queued = null;
       void load();
     };
-    window.addEventListener(TASK_CHANGED_WINDOW_EVENT, onChanged);
     const offResync = onAppResync(quiet);
     quiet();
     return () => {
@@ -85,7 +85,7 @@ export function useCampusTaskFeed() {
       running?.abort();
       coalescer.dispose();
       offResync();
-      window.removeEventListener(TASK_CHANGED_WINDOW_EVENT, onChanged);
+      offChanged();
     };
   }, []);
   return { data, error };

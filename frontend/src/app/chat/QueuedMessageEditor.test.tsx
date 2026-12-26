@@ -83,7 +83,7 @@ test("Enter sends, Shift+Enter does not, Escape puts the original back", async (
 
 test("in a call the keyboard stays down and the hint says how to finish by voice", async () => {
   useVoiceCallControls.setState({ callThread: null, controls: { inCall: true, callBot: BOT } as never });
-  const { useAppStore } = await import("../useAppStore");
+  const { useAppStore } = await import("@/lib/useAppStore");
   useAppStore.setState({ selectedUser: USER });
   const ui = await open();
   assert.ok(document.activeElement !== ui.box());

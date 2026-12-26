@@ -1,6 +1,6 @@
 /** TASK-1233 — pure helpers for the quiesce job view and holds list. */
-import { toEpochMs } from "../../_lib/dates";
-import { ApiError } from "./types";
+import { toEpochMs } from "@/lib/dates";
+import { ApiError } from "@/lib/apiClient";
 
 /** "in 4m 10s" / "passed 12s ago" for a deadline; the page clock ticks every 15s. */
 export function untilLabel(value: string | null | undefined, now: number): string {

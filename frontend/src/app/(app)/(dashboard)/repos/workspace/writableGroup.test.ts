@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { WorkspaceFile, WorkspaceGroup } from "./types";
+import type { WorkspaceFile, WorkspaceGroup } from "@/lib/repoWorkspace";
 import { writableGroup } from "./writableGroup";
 
 function file(repoId: string, path: string, readOnly = false): WorkspaceFile {

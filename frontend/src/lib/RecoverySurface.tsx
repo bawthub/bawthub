@@ -1,5 +1,5 @@
 import { createContext, useContext, useLayoutEffect, useRef, type ReactNode } from "react";
-import { useDesktopFrame } from "@/app/avatar/desktopMode";
+import { useDesktopFrame } from "@/lib/desktopMode";
 import { dismissStartupSplash } from "./dismissStartupSplash";
 
 export type RecoveryPhase = "app" | "signin" | "identity" | "setup" | "route" | "error";

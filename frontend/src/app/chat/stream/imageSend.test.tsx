@@ -24,7 +24,7 @@ Object.defineProperties(globalThis, {
   CustomEvent: { configurable: true, value: win.CustomEvent },
   requestAnimationFrame: { configurable: true, value: (cb: FrameRequestCallback) => setTimeout(() => cb(0), 0) },
   cancelAnimationFrame: { configurable: true, value: (id: ReturnType<typeof setTimeout>) => clearTimeout(id) },
-  IS_REACT_ACT_ENVIRONMENT: { configurable: true, value: true },
+  IS_REACT_ACT_ENVIRONMENT: { configurable: true, writable: true, value: true },
 });
 const noop = () => {};
 const settle = async () => { await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); }); };
@@ -34,7 +34,7 @@ const attachment = (name: string, kind: "image" | "file" = "image"): ImageAttach
   dataUrl: kind === "image" ? `data:image/png;base64,${btoa(name)}` : "",
 });
 
-async function fixture(t: TestContext, { tags = [], running = false }: { tags?: string[]; running?: boolean } = {}) {
+async function fixture(t: TestContext, { tags = [], running = false, dropped = false, sessionId }: { tags?: string[]; running?: boolean; dropped?: boolean; sessionId?: string } = {}) {
   const { createRoot } = await import("react-dom/client");
   const bot = `image-send-${randomUuid()}`;
   const host = document.createElement("div"); document.body.append(host);
@@ -46,9 +46,10 @@ async function fixture(t: TestContext, { tags = [], running = false }: { tags?: 
   const steers: string[] = [];
   const held: HeldSend[] = [];
   resetHeldSendsForTest({ listen: () => noop, store: {
-    load: async () => [], get: async () => undefined, put: async entry => { held.push(entry); }, remove: async () => {},
+    load: async () => [], get: async id => held.find(h => h.messageId === id), put: async entry => { held.push(entry); }, remove: async () => {},
   } });
   let uploads = 0;
+  const uploadThreads: (string | null)[] = [];
   let finishUploads!: (respond: (name: string) => Response) => void;
   const answer = new Promise<(name: string) => Response>(resolve => { finishUploads = resolve; });
   t.mock.method(console, "error", noop); t.mock.method(console, "warn", noop);
@@ -56,11 +57,13 @@ async function fixture(t: TestContext, { tags = [], running = false }: { tags?: 
     const path = String(input).split("?")[0];
     if (path === "/api/chat/uploads") {
       uploads++;
+      uploadThreads.push(new URL(String(input), "http://localhost").searchParams.get("session_id"));
       const name = init?.body instanceof FormData ? (init.body.get("file") as File).name : JSON.parse(String(init?.body)).filename;
       return (await answer)(name);
     }
     if (path === "/api/chat" && init?.method === "POST") {
       chats.push(String(init.body));
+      if (dropped) throw new TypeError("Failed to fetch");
       return new Response(new ReadableStream(), { headers: { "Content-Type": "text/event-stream" } });
     }
     if (path === "/api/chat/steer") {
@@ -70,15 +73,16 @@ async function fixture(t: TestContext, { tags = [], running = false }: { tags?: 
       turns: running ? [{ id: "live-turn", trigger_message_id: "earlier", status: "running", steer_caps: ["next", "attachments"] }] : [] });
   });
   let api!: ReturnType<typeof useSendMessage>;
+  const statuses: string[] = [];
   function Probe() {
     const chatStream = useChatStream();
     const imageAttach = useImageAttachments(bot, { allowFiles: true });
     const send = useSendMessage({
-      selectedBot: bot, selectedUser: "fixture-user", isAgentBot: true, canSteer: running,
+      selectedBot: bot, selectedUser: "fixture-user", sessionId, isAgentBot: true, canSteer: running,
       injectUserPrefix: false, ttsMode: false, isTouchDevice: true, imageAttach, chatStream,
       setInputValue: value => useChatUiStore.getState().setDraft(bot, value), setIsLoading: noop,
     });
-    useLayoutEffect(() => { api = send; });
+    useLayoutEffect(() => { api = send; statuses.push(Object.values(chatStream.streams).map(s => s.status).join()); });
     return null;
   }
   await act(async () => root.render(<QueryClientProvider client={client}><MemoryRouter>
@@ -87,11 +91,18 @@ async function fixture(t: TestContext, { tags = [], running = false }: { tags?: 
   const composer = () => useChatUiStore.getState().byBot[bot]?.images ?? [];
   const bubbles = () => useChatStore.getState().getBotState(bot).messages.filter(m => m.role === "user");
   return {
-    bot, chats, steers, held, composer, bubbles, get uploads() { return uploads; }, draft: () => getChatDraft(bot),
+    bot, chats, steers, held, uploadThreads, statuses, composer, bubbles, get uploads() { return uploads; }, draft: () => getChatDraft(bot),
     type: (text: string) => act(async () => useChatUiStore.getState().setDraft(bot, text)),
     attach: (...items: ImageAttachment[]) => act(async () => useChatUiStore.getState().setImages(bot, prev => [...prev, ...items])),
     /** Click Send, and stop while the uploads are still running. */
     async send() { await act(async () => { void api(); await Promise.resolve(); }); await settle(); },
+    /** Press Enter as a browser does: React paints between the send's steps. */
+    async pressEnter() {
+      Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: false });
+      Object.defineProperty(win, "event", { configurable: true, value: { type: "keydown" } });
+      try { void api(); await new Promise(resolve => setTimeout(resolve, 40)); }
+      finally { Object.defineProperty(win, "event", { configurable: true, value: undefined }); Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true }); }
+    },
     async finish(respond: (name: string) => Response) { finishUploads(respond); await settle(); await settle(); },
     async dispose() {
       await act(async () => root.unmount()); host.remove(); client.clear();
@@ -120,6 +131,18 @@ test("text and attachments leave the composer before the upload answers, and the
     assert.ok(!f.bubbles()[0].uploading);
     assert.deepEqual(f.bubbles()[0].attachments?.map(a => a.assetId), ["asset-a.png", "asset-b.txt"]);
     assert.deepEqual(f.composer().map(i => i.id), ["att-later.png"], "an image attached during the upload stays for the next message");
+  } finally { await f.dispose(); }
+});
+
+test("an attachment is uploaded for the conversation it is sent in", async t => {
+  const thread = "00000000-0000-4000-8000-0000000000bb";
+  const f = await fixture(t, { sessionId: thread });
+  try {
+    await f.type("look"); await f.attach(attachment("a.png"), attachment("b.txt", "file"));
+    await f.send();
+    assert.deepEqual(f.uploadThreads, [thread, thread]);
+    await f.finish(stored);
+    assert.equal(JSON.parse(f.chats[0]).session_id, thread);
   } finally { await f.dispose(); }
 });
 
@@ -161,6 +184,29 @@ test("with the app down the message is held with its image, not returned", async
     assert.deepEqual(f.held.map(h => [h.text, h.images.map(i => i.filename)]), [["hold me", ["a.png"]]]);
     assert.equal(f.composer().length, 0); assert.equal(f.draft(), "");
     assert.equal(f.bubbles().length, 1); assert.ok(!f.bubbles()[0].uploading, "waiting, not uploading");
+  } finally { await f.dispose(); }
+});
+
+test("a send whose connection drops is held to be checked, not failed", async t => {
+  const f = await fixture(t, { dropped: true });
+  try {
+    await f.type("lost"); await f.send(); await settle();
+    assert.equal(f.chats.length, 1);
+    assert.deepEqual(f.held.map(h => [h.text, h.inflight, h.messageId]), [["lost", true, JSON.parse(f.chats[0]).user_message_id]]);
+    const shown = useChatStore.getState().getBotState(f.bot).messages;
+    assert.deepEqual(shown.map(m => m.role), ["user", "assistant"]);
+    assert.match(shown[1].content, /waits here/); assert.ok(shown[1].localNotice);
+  } finally { await f.dispose(); }
+});
+
+test("a held send never shows as failed and leaves no reply running", async t => {
+  const f = await fixture(t, { dropped: true });
+  try {
+    await f.type("lost"); await f.pressEnter(); await settle();
+    assert.equal(f.held.length, 1);
+    assert.ok(f.statuses.includes("admitting"), "the send was painted while it ran");
+    assert.ok(!f.statuses.includes("error"), f.statuses.join("|"));
+    assert.equal(f.statuses.at(-1), "");
   } finally { await f.dispose(); }
 });
 

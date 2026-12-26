@@ -2,11 +2,8 @@ import { useState } from "react";
 import { Plus } from "lucide-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button, EditorDialog } from "@/lib/ui";
-import { useLiveRefresh } from "@/app/notifications/liveRefresh";
-import {
-  AUTH_SETTINGS_CHANGED_EVENT, OIDC_SETTINGS_KEY, providerIdFor, providerRedirectUri, readOidcSettings,
-  removeProvider, saveProvider, type OidcProviderConfig, type OidcSettings,
-} from "@/lib/auth/oidcSettings";
+import { useLiveRefresh } from "@/lib/notifications/liveRefresh";
+import { OIDC_SETTINGS_KEY, providerIdFor, providerRedirectUri, readOidcSettings, removeProvider, saveProvider, type OidcProviderConfig, type OidcSettings } from "@/lib/auth/oidcSettings";
 
 const FIELD = "min-h-11 w-full rounded-lg border border-white/20 bg-black/20 px-3 text-base focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300";
 
@@ -18,7 +15,7 @@ function hostOf(url: string): string {
 export function OtherSignInProviders() {
   const queryClient = useQueryClient();
   const query = useQuery({ queryKey: OIDC_SETTINGS_KEY, queryFn: readOidcSettings, retry: false });
-  useLiveRefresh(() => { void query.refetch(); }, { windowEvents: [AUTH_SETTINGS_CHANGED_EVENT] });
+  useLiveRefresh(() => { void query.refetch(); }, { windowEvents: ["app:auth-settings-changed"] });
   const [editing, setEditing] = useState<{ settings: OidcSettings; provider: OidcProviderConfig | null } | null>(null);
   const [saved, setSaved] = useState<string | null>(null);
   const settings = query.data?.kind === "admin" ? query.data.settings : null;

@@ -181,7 +181,8 @@ function ModelPickerDropdown({
   return (
     <div
       ref={ref}
-      className="absolute top-full left-0 mt-1 w-[420px] max-w-[calc(100vw-1rem)] rounded-xl border border-white/15 bg-black/85 backdrop-blur-xl shadow-2xl shadow-black/50 z-50 overflow-hidden"
+      // Placed by the toolbar row, so it fits the avatar's pane beside a pinned chat.
+      className="absolute top-full inset-x-3 -mt-1 max-w-[420px] rounded-xl border border-white/15 bg-black/85 backdrop-blur-xl shadow-2xl shadow-black/50 z-50 overflow-hidden"
     >
       <div className="p-2 border-b border-white/10">
         <input
@@ -222,7 +223,7 @@ function ModelPickerDropdown({
 
       <div className="max-h-[480px] overflow-y-auto p-2">
         {filtered.length > 0 ? (
-          <div className="grid grid-cols-3 gap-2">
+          <div className="grid grid-cols-[repeat(auto-fill,minmax(6rem,1fr))] gap-2">
             {filtered.map((m) => (
               <ModelCard
                 key={m.path}
@@ -340,7 +341,7 @@ function FeedbackButton({ modelPath, open, setOpen, folded = false }: { modelPat
     return () => { document.removeEventListener("pointerdown", onDown); document.removeEventListener("keydown", onKey); };
   }, [open, setOpen]);
   return (
-    <div ref={boxRef} className={folded ? "contents" : "relative shrink-0"}>
+    <div ref={boxRef} className={folded ? "contents" : "shrink-0"}>
       {!folded && <button
         type="button"
         onClick={() => setOpen((o) => !o)}
@@ -348,16 +349,15 @@ function FeedbackButton({ modelPath, open, setOpen, folded = false }: { modelPat
         aria-expanded={open}
         aria-label="Feedback"
         title="Feedback list"
-        className={`inline-flex h-8 w-9 shrink-0 items-center justify-center gap-1.5 rounded-[10px] border text-caption sm:w-auto sm:px-2.5 backdrop-blur-md transition-colors ${open ? "border-cyan-300/50 bg-cyan-300/15 text-cyan-100" : "border-white/10 bg-slate-900/55 text-white/75 hover:text-white"}`}
+        className={`inline-flex h-8 w-9 shrink-0 items-center justify-center gap-1.5 rounded-[10px] border text-caption group-data-[wide]/bar:w-auto group-data-[wide]/bar:px-2.5 backdrop-blur-md transition-colors ${open ? "border-cyan-300/50 bg-cyan-300/15 text-cyan-100" : "border-white/10 bg-slate-900/55 text-white/75 hover:text-white"}`}
       >
         <MessageSquareText className="h-4 w-4" />
-        <span className="hidden sm:inline">Feedback</span>
+        <span className="hidden group-data-[wide]/bar:inline">Feedback</span>
       </button>}
       {open && (
         <div data-clip-feedback-history="" role="dialog" aria-label="Feedback"
-          className="fixed right-2 z-50 w-[min(22rem,calc(100vw-1rem))] max-h-[60vh] overflow-y-auto rounded-xl border border-white/10 bg-slate-950/95 p-2 shadow-xl backdrop-blur-md"
-          // Same offsets as the toolbar row (event row, ops strip), so it opens below the button.
-          style={{ top: "calc(var(--app-nav-cover, var(--app-nav-height, 56px)) + var(--event-row-offset, 0px) + var(--ops-strip-offset, 0px) + 52px)" }}>
+          // Placed by the toolbar row, like the model picker.
+          className="absolute top-full right-3 z-50 -mt-1 w-[min(22rem,calc(100%-1.5rem))] max-h-[60vh] overflow-y-auto rounded-xl border border-white/10 bg-slate-950/95 p-2 shadow-xl backdrop-blur-md">
           <ClipFeedbackHistory modelPath={modelPath} onDone={() => setOpen(() => false)} />
         </div>
       )}
@@ -379,13 +379,25 @@ function MenuRow({ icon, children, onClick, checked, disabled, title, role = "me
   );
 }
 
-/** Fold order when the row doesn't fit: first entry folds first. Pose and Studio never fold. */
-const FOLD_ORDER = ["openChat", "moreRoom", "clipBar", "feedback", "conversation", "speak"] as const;
+/** Fold order when the row doesn't fit: first entry folds first. Studio never folds.
+ *  "tight" folds nothing; it trims the spacing on a small phone in More room (TASK-4188). */
+const FOLD_ORDER = ["openChat", "moreRoom", "clipBar", "feedback", "conversation", "speak", "pose", "tight"] as const;
 type FoldKey = (typeof FOLD_ORDER)[number];
+
+/** Row width (px) from which buttons show their words. The row's own width, not
+ *  the window's: beside a pinned chat it can be phone-narrow (TASK-4148). */
+const WIDE_ROW = 476;
+
+/** Room for the buttons. Without the padding, which grows in More room to clear the reopen tabs. */
+function innerWidth(row: HTMLElement): number {
+  const style = getComputedStyle(row);
+  return Math.round(row.clientWidth - (parseFloat(style.paddingLeft) || 0) - (parseFloat(style.paddingRight) || 0));
+}
 
 const ICON_BTN = "inline-flex h-8 w-9 shrink-0 items-center justify-center rounded-[10px] border backdrop-blur-md transition-colors";
 
 export default function AvatarToolbar({
+  barRef,
   botLabel,
   models,
   currentModelPath,
@@ -404,6 +416,8 @@ export default function AvatarToolbar({
   clipBarOn = true,
   onToggleClipBar,
 }: {
+  /** Spans from the page's top to the toolbar's bottom, so its height says how much they cover. */
+  barRef?: RefObject<HTMLDivElement | null>;
   botLabel: string;
   models: ModelEntry[];
   currentModelPath: string;
@@ -454,10 +468,12 @@ export default function AvatarToolbar({
   useLayoutEffect(() => {
     const row = rowRef.current;
     if (!row) return undefined;
-    let lastW = row.clientWidth;
+    let lastW = innerWidth(row);
+    setRowWidth(lastW);
     const ro = new ResizeObserver(() => {
-      if (row.clientWidth === lastW) return;
-      lastW = row.clientWidth;
+      const width = innerWidth(row);
+      if (width === lastW) return;
+      lastW = width;
       setRowWidth(lastW);
       setFoldCount(0);
     });
@@ -471,16 +487,20 @@ export default function AvatarToolbar({
   useLayoutEffect(() => {
     const row = rowRef.current;
     const wrap = pickerWrapRef.current;
-    if (!row || foldCount >= FOLD_ORDER.length) return;
+    if (!row || !rowWidth || foldCount >= FOLD_ORDER.length) return;
     // The name inside the chip truncates itself, so measure the label: it keeps at least ~5rem
     // (or its whole text if shorter) before another button folds.
     const label = wrap?.querySelector<HTMLElement>("span.truncate");
-    const squeezed = !!label && label.clientWidth + 1 < Math.min(label.scrollWidth, 80);
-    if (row.scrollWidth > row.clientWidth + 1 || squeezed) setFoldCount((c) => c + 1);
+    // Pose stays on the row until something would really be cut off.
+    const squeezed = foldCount < FOLD_ORDER.indexOf("pose") && !!label && label.clientWidth + 1 < Math.min(label.scrollWidth, 80);
+    // Past the padding counts too: a reopen tab sits there in More room, and scrollWidth misses it.
+    const edge = row.getBoundingClientRect().right - (parseFloat(getComputedStyle(row).paddingRight) || 0);
+    const last = row.lastElementChild?.getBoundingClientRect().right ?? 0;
+    if (last > edge + 1 || squeezed) setFoldCount((c) => c + 1);
   }, [foldCount, fitKey, rowWidth]);
   const folded = new Set<FoldKey>(FOLD_ORDER.slice(0, foldCount));
   const anyFolded = FOLD_ORDER.some((k) => folded.has(k) && (
-    k === "openChat" || k === "speak" ? !!speakBot : k === "clipBar" ? !!onToggleClipBar : k === "conversation" ? !!onToggleConversation : k === "feedback" ? !!currentModelPath : true));
+    k === "openChat" || k === "speak" ? !!speakBot : k === "clipBar" ? !!onToggleClipBar : k === "conversation" ? !!onToggleConversation : k === "feedback" ? !!currentModelPath : k === "pose" ? !!onTogglePose : k !== "tight"));
   useEffect(() => {
     if (!overflowOpen) return undefined;
     const onDown = (e: PointerEvent) => { if (!overflowRef.current?.contains(e.target as Node)) setOverflowOpen(false); };
@@ -504,7 +524,7 @@ export default function AvatarToolbar({
             disabled={!preset}
             aria-pressed={on}
             onClick={() => preset && onPresetSelect(preset)}
-            className={`rounded-full px-2 py-1 text-caption transition-colors disabled:opacity-40 sm:px-2.5 ${
+            className={`rounded-full px-2 py-1 text-caption transition-colors disabled:opacity-40 group-data-[wide]/bar:px-2.5 group-data-[tight]/bar:px-1.5 ${
               on ? "bg-cyan-300/15 text-cyan-100" : "text-slate-400 hover:text-white/80"
             }`}
           >
@@ -520,21 +540,24 @@ export default function AvatarToolbar({
   // running job never covers the toolbar on a phone (TASK-3304).
   return (
     <div
+      ref={barRef}
       className={`absolute top-0 left-0 right-0 ${modelPickerOpen || feedbackOpen || overflowOpen ? "z-50" : "z-40"} pointer-events-none`}
-      style={{ top: "calc(var(--app-nav-cover, var(--app-nav-height, 56px)) + var(--event-row-offset, 0px) + var(--ops-strip-offset, 0px))", right: "var(--app-bot-row-clear, 0px)" }}
+      style={{ paddingTop: "calc(var(--app-nav-cover, var(--app-nav-height, 56px)) + var(--event-row-offset, 0px) + var(--ops-strip-offset, 0px))", right: "var(--app-bot-row-clear, 0px)" }}
     >
       <div
         ref={rowRef}
-        className="flex items-center gap-1 py-2 pointer-events-auto sm:gap-2"
+        data-wide={rowWidth >= WIDE_ROW ? "" : undefined}
+        data-tight={folded.has("tight") ? "" : undefined}
+        className="relative flex items-center gap-1 py-2 pointer-events-auto group/bar data-[wide]:gap-2 data-[tight]:gap-0.5"
         style={{ paddingLeft: "calc(0.75rem + var(--app-nav-tab-left, 0px))", paddingRight: "calc(0.75rem + var(--app-nav-tab-right, 0px))" }}
       >
-        <div ref={pickerWrapRef} className="relative min-w-0">
+        <div ref={pickerWrapRef} className="min-w-[3.625rem] group-data-[tight]/bar:min-w-[3.125rem]">
           <button
             ref={modelPickerTriggerRef}
             type="button"
             onClick={() => setModelPickerOpen(!modelPickerOpen)}
             title="Change avatar model"
-            className="flex h-8 min-w-0 max-w-full items-center gap-1.5 rounded-full border border-white/12 bg-slate-900/70 pl-1 pr-2.5 text-body text-slate-200 backdrop-blur-md hover:bg-slate-900/90"
+            className="flex h-8 min-w-0 max-w-full items-center gap-1.5 rounded-full border border-white/12 bg-slate-900/70 pl-1 pr-2.5 text-body text-slate-200 backdrop-blur-md hover:bg-slate-900/90 group-data-[tight]/bar:gap-1 group-data-[tight]/bar:pr-1"
           >
             {thumbOk ? (
               <img
@@ -546,9 +569,9 @@ export default function AvatarToolbar({
             ) : (
               <span className="h-6 w-6 shrink-0 rounded-full bg-gradient-to-br from-blue-600 to-indigo-900" />
             )}
-            <span className="truncate max-w-[7rem] sm:max-w-[14rem]">
+            <span className="truncate max-w-[7rem] group-data-[wide]/bar:max-w-[14rem] group-data-[tight]/bar:hidden">
               {botLabel}
-              {currentModel ? <span className="hidden text-white/40 sm:inline"> · {currentModel.name}</span> : null}
+              {currentModel ? <span className="hidden text-white/40 group-data-[wide]/bar:inline"> · {currentModel.name}</span> : null}
             </span>
             <ChevronDown className="h-3 w-3 shrink-0 text-white/40" />
           </button>
@@ -563,9 +586,9 @@ export default function AvatarToolbar({
             />
           )}
         </div>
-        <span className="hidden sm:contents">{framing}</span>
+        <span className="hidden group-data-[wide]/bar:contents">{framing}</span>
         <div className="flex-1" />
-        <span className="contents sm:hidden">{framing}</span>
+        <span className="contents group-data-[wide]/bar:hidden">{framing}</span>
         {!folded.has("moreRoom") && <MoreRoomButton />}
         {speakBot && !folded.has("speak") && <AvatarSpeakButton bot={speakBot} />}
         {onToggleConversation && !folded.has("conversation") && <button
@@ -629,6 +652,9 @@ export default function AvatarToolbar({
                   <MenuRow role="menuitemcheckbox" checked={clipBarOn} onClick={onToggleClipBar} icon={<Clapperboard className="h-4 w-4" />}>Clip bar</MenuRow>
                 )}
                 {folded.has("moreRoom") && <MoreRoomButton asMenuItem />}
+                {onTogglePose && folded.has("pose") && (
+                  <MenuRow role="menuitemcheckbox" checked={posing} onClick={closeAnd(onTogglePose)} icon={<Bone className="h-4 w-4" />}>Pose</MenuRow>
+                )}
                 {speakBot && folded.has("openChat") && (
                   <MenuRow href={`/chat/${encodeURIComponent(speakBot)}`} icon={<ExternalLink className="h-4 w-4" />}>Open chat in a new tab</MenuRow>
                 )}
@@ -636,16 +662,16 @@ export default function AvatarToolbar({
             )}
           </div>
         )}
-        {onTogglePose && <button
+        {onTogglePose && !folded.has("pose") && <button
           type="button"
           onClick={onTogglePose}
           aria-pressed={posing}
           aria-label="Pose"
           title={posing ? "Leave pose mode (Esc)" : "Pose mode: drag her joints and build animations"}
-          className={`inline-flex h-8 w-9 shrink-0 items-center justify-center gap-1.5 rounded-[10px] border text-caption sm:w-auto sm:px-2.5 backdrop-blur-md transition-colors ${posing ? "border-cyan-300/50 bg-cyan-300/15 text-cyan-100" : "border-white/10 bg-slate-900/55 text-white/75 hover:text-white"}`}
+          className={`inline-flex h-8 w-9 shrink-0 items-center justify-center gap-1.5 rounded-[10px] border text-caption group-data-[wide]/bar:w-auto group-data-[wide]/bar:px-2.5 backdrop-blur-md transition-colors ${posing ? "border-cyan-300/50 bg-cyan-300/15 text-cyan-100" : "border-white/10 bg-slate-900/55 text-white/75 hover:text-white"}`}
         >
           <Bone className="h-4 w-4" />
-          <span className="hidden sm:inline">Pose</span>
+          <span className="hidden group-data-[wide]/bar:inline">Pose</span>
         </button>}
         <button
           type="button"

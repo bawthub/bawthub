@@ -42,14 +42,13 @@ import {
 import { usePreference } from "@/lib/preferences";
 import { useBotBySlug } from "@/lib/useBots";
 import { useVoiceCall } from "../VoiceCallContext";
-import { notify } from "../notifications/notify";
+import { notify } from "@/lib/notifications/notify";
 import { toWsUrl, useBackendServerUrl } from "../useBackendServerUrl";
 import { useChatVoiceControls } from "./useChatVoiceControls";
 import { OUTPUT_VOLUME_PREF_KEY } from "./voice/voicePrefs";
 import type { ManualGrant } from "./voice/outputArbiter";
 import { botVoice } from "./voice/botVoice";
 import { useVoicePlaybackStore } from "./voice/voicePlaybackStore";
-import { interruptAvatarSpeech } from "../avatar/live/liveAvatarSink";
 import { reportSpeechPlaying } from "../nativeShell/speechActivity";
 import { cutLiveCapture, endBubbleSpeech, pauseResponseAudio, callActive, startBubbleSpeech } from "./responseAudio/responseAudioStore";
 
@@ -153,7 +152,6 @@ function useManualSpeak(selectedBot: string): ManualSpeak {
   const flushLocalAudio = useCallback(() => {
     pendingAudioRef.current = [];
     outputRef.current?.outputWorklet.port.postMessage({ type: "reset" });
-    interruptAvatarSpeech();
     bufferedSecondsRef.current = 0;
   }, [outputRef, bufferedSecondsRef]);
 

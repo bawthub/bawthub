@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
 import { setImmediate } from "node:timers/promises";
-import { ApiError } from "@/app/tools/api";
+import { ApiError } from "@/lib/apiClient";
 import { confirmPurge, parsePurgePreview, purgeRefusal, startPreviewObservation, type PreviewObservation } from "./purgePreview";
 import { purgePreviewFixture } from "./purgePreview.fixture";
 

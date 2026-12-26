@@ -72,7 +72,6 @@ before(async () => {
         return null;
       },
       markClaimedByAssignee: async () => {},
-      pumpHandoffs: async () => null,
     },
   });
   mock.module("../lib/taskStore", {

@@ -291,7 +291,7 @@ class BaseTTSProvider(abc.ABC):
     # Provider instances served by the registry are long-lived "templates"
     # used for catalog lookups and health probes. Each call/turn needs a
     # FRESH, unconnected session because most engines hold per-call state
-    # (websocket, audio queues, recorder reference). `new_session` returns
+    # (websocket, audio queues). `new_session` returns
     # that fresh instance — also a `BaseTTSProvider`, ready for `async with`.
 
     @abc.abstractmethod
@@ -304,7 +304,7 @@ class BaseTTSProvider(abc.ABC):
         """Return a freshly constructed, unconnected session.
 
         Concrete providers accept whatever per-call config they need
-        (recorder, get_time, ...) via keyword arguments. The base method is
+        (get_time, ...) via keyword arguments. The base method is
         abstract to force each provider to be explicit about what it accepts.
         """
 

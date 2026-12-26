@@ -1,5 +1,6 @@
-import type { BotTag } from "@/app/tools/api";
+import { promptChanged, type BotTag } from "@/app/tools/api";
 import { formatCapabilities, parseCapabilities, tagPatch } from "./capabilities";
+import { listDiff } from "@/app/tools/readyTools/model";
 import { instructionLength, MAX_TAG_INSTRUCTIONS } from "./tagInstructions";
 
 /** Server rules (llm-bawt bot_tags: vocabulary.TAG_SLUG, store.MAX_*), checked here so Save is off until they hold. */
@@ -29,6 +30,8 @@ export interface TagPanelDraft {
   instructions: string;
   /** Palette key (TASK-1971), or "" for the automatic color. */
   color: string;
+  /** Tools kept ready for every bot with the tag (TASK-4141); null = untouched. */
+  tools?: readonly string[] | null;
 }
 
 /** What the panel was opened on: the saved tag (null when creating) and its loaded instructions. */
@@ -37,6 +40,8 @@ export interface TagPanelBase {
   instructions: string;
   /** The tag points at a prompt row that no longer exists. */
   instructionsMissing: boolean;
+  /** The tag's saved ready tools. */
+  tools?: readonly string[];
 }
 
 export type InstructionsAction = { action: "save"; body: string } | { action: "clear" } | null;
@@ -46,6 +51,8 @@ export interface TagSavePlan {
   identity: { slug: string; name: string; description: string; capabilities: string[]; color: string | null };
   patch: ReturnType<typeof tagPatch>;
   instructions: InstructionsAction;
+  /** Only what changed, so a tool someone else added meanwhile stays. */
+  tools: { add: string[]; remove: string[] } | null;
   dirty: boolean;
   /** Why Save is unavailable, or null when it can run. */
   invalid: string | null;
@@ -64,7 +71,7 @@ export function draftFrom(base: TagPanelBase): TagPanelDraft {
 
 /**
  * The writes one panel Save makes: identity first (create, or a PATCH that may
- * rename), then instructions on the resulting slug. Blanking saved
+ * rename), then its ready tools and instructions on the resulting slug. Blanking saved
  * instructions clears them (the versions stay in the prompt registry).
  */
 export function planTagSave(base: TagPanelBase, draft: TagPanelDraft): TagSavePlan {
@@ -85,9 +92,11 @@ export function planTagSave(base: TagPanelBase, draft: TagPanelDraft): TagSavePl
   } else if (draft.instructions !== base.instructions || base.instructionsMissing) {
     instructions = { action: "save", body: draft.instructions };
   }
-  const dirty = base.tag === null
-    ? Object.values(draft).some((v) => v.trim() !== "")
-    : Object.keys(patch).length > 0 || instructions !== null;
+  const changed = draft.tools ? listDiff(base.tools ?? [], draft.tools) : null;
+  const tools = changed && (changed.add.length || changed.remove.length) ? changed : null;
+  const dirty = tools !== null || (base.tag === null
+    ? Object.values(draft).some((v) => typeof v === "string" && v.trim() !== "")
+    : Object.keys(patch).length > 0 || instructions !== null);
   let invalid: string | null = null;
   if (!identity.name) invalid = "Name is required.";
   else if (identity.name.length > MAX_TAG_NAME) invalid = `Name is at most ${MAX_TAG_NAME} characters.`;
@@ -97,27 +106,29 @@ export function planTagSave(base: TagPanelBase, draft: TagPanelDraft): TagSavePl
   else if (identity.capabilities.some((c) => capabilityError(c))) invalid = `A capability is at most ${MAX_CAPABILITY} characters.`;
   else if (instructionLength(draft.instructions) > MAX_TAG_INSTRUCTIONS) invalid = "Instructions are over the limit.";
   else if (!dirty) invalid = "No changes.";
-  return { identity, patch, instructions, dirty, invalid };
+  return { identity, patch, instructions, tools, dirty, invalid };
 }
 
 /** The writes one Save can make, injected so the order and partial failure are testable. */
 export interface TagSaveApi {
   create: (identity: TagSavePlan["identity"]) => Promise<unknown>;
   update: (slug: string, patch: TagSavePlan["patch"]) => Promise<unknown>;
-  saveInstructions: (slug: string, body: string) => Promise<unknown>;
+  saveTools: (slug: string, change: { add: string[]; remove: string[] }) => Promise<unknown>;
+  saveInstructions: (slug: string, body: string, expectedBody?: string) => Promise<unknown>;
   clearInstructions: (slug: string) => Promise<unknown>;
 }
 
-export type TagSaveSection = "details" | "instructions";
+export type TagSaveSection = "details" | "tools" | "instructions";
 
 export type TagSaveResult =
   | { ok: true; slug: string }
-  /** `detailsSaved`: the details write landed (or there was none), so only instructions are still unsaved. */
-  | { ok: false; slug: string; failed: TagSaveSection; detailsSaved: boolean; error: string };
+  /** `detailsSaved`: the details write landed (or there was none), so only the failed part and what comes after it is still unsaved.
+   *  `newerInstructions`: someone else saved this text since the dialog opened. */
+  | { ok: false; slug: string; failed: TagSaveSection; detailsSaved: boolean; error: string; newerInstructions?: string };
 
 /**
- * Run a plan: details first (create, or a PATCH that may rename), then
- * instructions on the resulting slug. Stops at the first failure and says
+ * Run a plan: details first (create, or a PATCH that may rename), then the
+ * ready tools and the instructions on the resulting slug. Stops at the first failure and says
  * which section failed, so the dialog can keep only that part dirty.
  */
 export async function runTagSave(base: TagPanelBase, plan: TagSavePlan, api: TagSaveApi): Promise<TagSaveResult> {
@@ -131,10 +142,23 @@ export async function runTagSave(base: TagPanelBase, plan: TagSavePlan, api: Tag
   }
   const slug = base.tag ? plan.patch.slug ?? base.tag.slug : plan.identity.slug;
   try {
-    if (plan.instructions?.action === "save") await api.saveInstructions(slug, plan.instructions.body);
+    if (plan.tools) await api.saveTools(slug, plan.tools);
+  } catch (err) {
+    return { ok: false, slug, failed: "tools", detailsSaved: true, error: message(err) };
+  }
+  try {
+    if (plan.instructions?.action === "save") {
+      // Nothing to compare with when the tag had no saved instructions.
+      const opened = base.tag?.prompt_key && !base.instructionsMissing ? base.instructions : undefined;
+      await api.saveInstructions(slug, plan.instructions.body, opened);
+    }
     else if (plan.instructions?.action === "clear") await api.clearInstructions(slug);
   } catch (err) {
-    return { ok: false, slug, failed: "instructions", detailsSaved: true, error: message(err) };
+    const changed = promptChanged(err);
+    return {
+      ok: false, slug, failed: "instructions", detailsSaved: true, error: changed?.message ?? message(err),
+      ...(changed ? { newerInstructions: changed.currentBody } : {}),
+    };
   }
   return { ok: true, slug };
 }

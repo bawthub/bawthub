@@ -169,16 +169,6 @@ export function accentStyle(palette: BotColorPalette | null): React.CSSPropertie
   return { color: palette?.accentColor ?? "#cbd5e1" };
 }
 
-/** Inline style for swatch dot */
-export function swatchStyle(palette: BotColorPalette | null): React.CSSProperties {
-  return { backgroundColor: palette?.swatchColor ?? DEFAULT_COLOR };
-}
-
-/** Inline style for bot name text color in nav */
-export function textColorStyle(palette: BotColorPalette | null): React.CSSProperties {
-  return { color: palette?.textColor ?? "#94a3b8" };
-}
-
 /** Shape class (not color-dependent, keep as Tailwind) */
 export function getBubbleShapeClass(isUser: boolean): string {
   return isUser ? "rounded-[1.22rem] rounded-br-[0.62rem]" : "rounded-[1.22rem] rounded-bl-[0.62rem]";

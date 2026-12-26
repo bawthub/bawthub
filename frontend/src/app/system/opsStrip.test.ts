@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { OpsJob } from "../(app)/(dashboard)/tools/approvals/_lib/types";
+import type { OpsJob } from "@/lib/opsApi";
 import { groupByRepo, opsJobDetail, opsJobFacts, opsStripCounts, opsStripRow } from "./opsStrip";
 
 const job = (operation: string, args: Record<string, unknown>) => ({ operation, args } as unknown as OpsJob);

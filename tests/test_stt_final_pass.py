@@ -21,6 +21,15 @@ def test_prompt_puts_the_glossary_last() -> None:
     assert long.endswith("Glossary: A.") and len(long) < 300
 
 
+def _ahead(audio: np.ndarray, start_sec: float = 0.0) -> stt_final_pass.ReadAhead:
+    def between(start: float, end: float) -> np.ndarray:
+        return audio[
+            round((start - start_sec) * 24000) : round((end - start_sec) * 24000)
+        ]
+
+    return stt_final_pass.ReadAhead(between, start_sec)
+
+
 def _words(*items: tuple[str, float]) -> list[dict]:
     return [{"text": t, "start": s, "end": s + 0.3} for t, s in items]
 
@@ -454,18 +463,15 @@ async def test_reread_logs_that_it_changed_the_words_but_not_the_words(
     monkeypatch.setattr(stt_final_pass, "transcribe", transcribe)
     with caplog.at_level("INFO", logger="bawthub.stt_final_pass"):
         out = await stt_final_pass.reread(
-            np.zeros(24000, np.float32), "use babel", source="dictation"
+            _ahead(np.zeros(24000, np.float32)),
+            "use babel",
+            source="dictation",
+            end_sec=1.0,
+            word_secs=[0.1, 0.4],
         )
     assert out == "use Fable"
     assert "changed the words" in caplog.text
     assert "babel" not in caplog.text and "Fable" not in caplog.text
-    # Too long for one Whisper window: the live words stand, nothing is sent.
-    assert (
-        await stt_final_pass.reread(
-            np.zeros(29 * 24000, np.float32), "use babel", source="dictation"
-        )
-        is None
-    )
 
 
 @pytest.mark.asyncio
@@ -630,3 +636,260 @@ def test_dictation_keeps_the_live_words_over_an_unsafe_reread() -> None:
         names=["Raid", "Scout"],
     )
     assert text is not None and "Scout" in text
+
+
+# TASK-4115: the live recognizer stopped mid-sentence, the re-read has the rest.
+_SMELL = _words(
+    ("The", 0.6), ("sharp", 0.9), ("smell", 1.3), ("of", 1.7), ("paint", 2.0),
+    ("filled", 2.4), ("it.", 2.8),
+)  # fmt: skip
+
+
+def _ending(words: list[dict], live: str, secs: list[float]) -> str | None:
+    found = stt_final_pass.missing_ending(words, live, 10.0, secs)
+    return found and found.text
+
+
+def test_missing_ending_is_what_follows_the_last_live_word() -> None:
+    secs = [10.8, 11.1, 11.5, 11.9]
+    found = stt_final_pass.missing_ending(_SMELL, "The sharp smell of", 10.0, secs)
+    assert found is not None and found.text == "paint filled it."
+    assert found.spans[0] == pytest.approx((12.0, 12.3))
+    # The last live word was misheard: the ending still starts after it.
+    assert _ending(_SMELL, "The sharp smell off", secs) == "paint filled it."
+    # select_text alone never adds it.
+    assert (
+        stt_final_pass.select_text(_SMELL, "The sharp smell of", 10.0, secs)
+        == "The sharp smell of"
+    )
+
+
+def test_nothing_is_missing_when_the_reread_only_differs() -> None:
+    secs = [10.8, 11.1]
+    same = _words(("until", 0.6), ("tomorrow", 0.9))
+    assert _ending(same, "until tomorrow", secs) is None
+    split = _words(("until", 0.6), ("to", 0.9), ("-morrow?", 1.1))
+    assert _ending(split, "until tomorrow?", secs) is None
+    split = _words(("until", 0.6), ("a", 0.9), ("dictation", 1.1))
+    assert _ending(split, "until addiction", secs) is None
+    twice = _words(("until", 0.6), ("tomorrow", 0.9), ("tomorrow", 1.3))
+    assert _ending(twice, "until tomorrow", secs) is None
+
+
+def test_an_invented_or_much_later_ending_is_ignored() -> None:
+    secs = [10.8, 11.1]
+    later = _words(("ask", 0.6), ("Fable", 0.9), ("goodnight", 4.0))
+    assert _ending(later, "ask Fable", secs) is None
+    invented = [
+        *_words(("ask", 0.6), ("Fable", 0.9)),
+        {"text": "please", "start": 1.3, "end": 1.3},
+    ]
+    assert _ending(invented, "ask Fable", secs) is None
+
+
+@pytest.mark.parametrize("spoken", [True, False])
+def test_reread_adds_an_ending_only_when_confirmed(
+    monkeypatch: pytest.MonkeyPatch, spoken: bool
+) -> None:
+    async def settings() -> stt_final_pass.Settings:
+        return stt_final_pass.Settings(True, ())
+
+    async def transcribe(*_args: object, **_kw: object) -> list[dict]:
+        return _SMELL
+
+    async def confirm(_spans: object, within: bool) -> bool:
+        return spoken and not within
+
+    monkeypatch.setattr(stt_final_pass, "configured", lambda: True)
+    monkeypatch.setattr(stt_final_pass, "settings", settings)
+    monkeypatch.setattr(stt_final_pass, "transcribe", transcribe)
+    text = asyncio.run(
+        stt_final_pass.reread(
+            _ahead(np.full(24000 * 4, 0.1, np.float32), 10.0),
+            "The sharp smell of.",
+            source="call",
+            end_sec=14.0,
+            word_secs=[10.8, 11.1, 11.5, 11.9],
+            confirm_spoken=confirm,
+        )
+    )
+    if spoken:
+        assert text == "The sharp smell of paint filled it."
+    else:
+        assert "paint" not in (text or "")
+
+
+# --- TASK-4151: speech longer than one Whisper window -----------------------
+
+
+def _speech(sec: float, *pauses: float) -> np.ndarray:
+    """Noise with a half-second pause at each given second."""
+    audio = np.random.default_rng(1).normal(0, 0.1, int(sec * 24000))
+    for at in pauses:
+        audio[int(at * 24000) : int((at + 0.5) * 24000)] = 0
+    return audio.astype(np.float32)
+
+
+def _service(
+    monkeypatch: pytest.MonkeyPatch, *, enabled: bool = True, fail: int | None = None
+) -> list[tuple[float, str]]:
+    """A speech service that hears one word per window: "word0", "word1"…"""
+    calls: list[tuple[float, str]] = []
+
+    async def settings() -> stt_final_pass.Settings:
+        return stt_final_pass.Settings(enabled, ("Fable",))
+
+    async def transcribe(
+        audio: np.ndarray, prompt: str, _timeout: float = 2.0
+    ) -> list[dict] | None:
+        calls.append((audio.size / 24000, prompt))
+        n = len(calls) - 1
+        return None if n == fail else _words((f"word{n}", 1.0))
+
+    monkeypatch.setattr(stt_final_pass, "configured", lambda: True)
+    monkeypatch.setattr(stt_final_pass, "settings", settings)
+    monkeypatch.setattr(stt_final_pass, "transcribe", transcribe)
+    return calls
+
+
+def test_a_window_ends_at_a_pause_or_at_the_limit() -> None:
+    cut = stt_final_pass.find_cut(_speech(20, 5, 15))
+    assert cut is not None and 15 <= cut / 24000 <= 15.5  # 5 s is too early
+    assert stt_final_pass.find_cut(_speech(20)) is None
+    assert stt_final_pass.find_cut(_speech(27), force=True) is not None
+    assert stt_final_pass.find_cut(_speech(5, 2), force=True) is None
+
+
+@pytest.mark.asyncio
+async def test_long_speech_is_read_while_it_goes_on(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls = _service(monkeypatch)
+    ahead = _ahead(_speech(70, 15, 31), 100.0)
+    secs = [100.0 + s for s in range(70)]
+    for now in np.arange(100.0, 170.0, 0.08):
+        ahead.advance(float(now), secs)
+        await asyncio.sleep(0)
+    read_early = len(calls)
+    assert await ahead.finish(170.0, secs, 1.0)
+    # Only the last window is left for the end; the third had no pause to use.
+    assert read_early == 3 and len(calls) == 4
+    assert all(size <= stt_final_pass.MAX_CLIP_SEC for size, _ in calls)
+    assert sum(size for size, _ in calls) == pytest.approx(70, abs=0.01)
+    # Words are timed on the input clock and prompt the window after them.
+    assert [w["text"] for w in ahead.words] == ["word0", "word1", "word2", "word3"]
+    assert 115 < ahead.words[1]["start"] < 117
+    assert "word0" in calls[1][1] and calls[1][1].endswith("Glossary: Fable.")
+
+
+@pytest.mark.asyncio
+async def test_the_silence_after_the_last_word_is_not_a_window_of_its_own(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Whisper is slow on silence and writes "Thank you." for it."""
+    calls = _service(monkeypatch)
+    audio = _speech(20)
+    audio[14 * 24000 :] = 0
+    ahead = _ahead(audio)
+    secs = [float(s) for s in range(1, 15)]
+    for now in np.arange(0.0, 20.0, 0.08):
+        ahead.advance(float(now), secs)
+        await asyncio.sleep(0)
+    assert await ahead.finish(20.0, secs, 1.0)
+    assert [size for size, _ in calls] == [20.0]
+
+
+@pytest.mark.asyncio
+async def test_a_window_without_live_words_is_not_read(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls = _service(monkeypatch)
+    ahead = _ahead(_speech(40, 15))
+    ahead.advance(17.0, [20.0])
+    assert await ahead.finish(40.0, [20.0], 1.0)
+    assert len(calls) == 1 and 24 < calls[0][0] < 25
+
+
+@pytest.mark.asyncio
+async def test_a_failed_window_keeps_its_live_words(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _service(monkeypatch, fail=0)
+    live = "alpha beta gamma delta epsilon zeta word1"
+    text = await stt_final_pass.reread(
+        _ahead(_speech(40, 15)),
+        live,
+        source="dictation",
+        end_sec=40.0,
+        word_secs=[1.0, 5.0, 9.0, 12.0, 13.0, 14.0, 17.0],
+    )
+    assert text is None or text == live
+
+
+@pytest.mark.asyncio
+async def test_a_skipped_pass_says_why_without_the_words(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    for enabled, reason in ((False, "switched off"), (True, "nothing came back")):
+        _service(monkeypatch, enabled=enabled, fail=0)
+        caplog.clear()
+        with caplog.at_level("INFO", logger="bawthub.stt_final_pass"):
+            await stt_final_pass.reread(
+                _ahead(_speech(9)),
+                "secret words",
+                source="call",
+                end_sec=9.0,
+                word_secs=[1.0, 2.0],
+            )
+        assert f"skipped (call): {reason}" in caplog.text
+        assert "9.0s" in caplog.text and "secret" not in caplog.text
+
+
+_GARBLED = "we are done any youtube pin her to the wall"
+_SPOKEN = "we are done and I need you to pin her to the wall"
+
+
+@pytest.mark.parametrize("answer", ["caller", "someone else", "slow", "error"])
+def test_a_garbled_phrase_is_reworded_only_in_the_callers_voice(
+    monkeypatch: pytest.MonkeyPatch, answer: str
+) -> None:
+    _service(monkeypatch)
+    spoken = _SPOKEN.split()
+    asked: list[tuple[object, bool]] = []
+
+    async def transcribe(*_args: object, **_kw: object) -> list[dict]:
+        return _words(*((w, 0.5 + i * 0.3) for i, w in enumerate(spoken)))
+
+    async def confirm(spans: object, within: bool) -> bool:
+        asked.append((spans, within))
+        if answer == "slow":
+            await asyncio.sleep(5)
+        if answer == "error":
+            raise RuntimeError
+        return answer == "caller"
+
+    monkeypatch.setattr(stt_final_pass, "transcribe", transcribe)
+    monkeypatch.setattr(stt_final_pass, "CONFIRM_SEC", 0.05)
+    # The two garbled words were accepted in the middle of what was really said.
+    secs = [0.5, 0.8, 1.1, 1.9, 2.3, *(2.9 + i * 0.3 for i in range(5))]
+    text = asyncio.run(
+        stt_final_pass.reread(
+            _ahead(_speech(6)),
+            _GARBLED,
+            source="call",
+            end_sec=6.0,
+            word_secs=secs,
+            confirm_spoken=confirm,
+        )
+    )
+    assert len(asked) == 1 and asked[0][1]
+    assert (text or _GARBLED) == (_SPOKEN if answer == "caller" else _GARBLED)
+
+
+def test_a_reworded_phrase_must_be_where_the_live_words_were() -> None:
+    contested: list[stt_final_pass.Span] = []
+    words = _words(*((w, 0.5 + i * 0.3) for i, w in enumerate(_SPOKEN.split())))
+    # The live words come from a second after the re-read's phrase began.
+    secs = [0.5, 0.8, 1.1, 4.0, 4.3, *(4.6 + i * 0.3 for i in range(5))]
+    text = stt_final_pass.select_text(words, _GARBLED, 0.0, secs, contested=contested)
+    assert contested == [] and "youtube" in (text or "")

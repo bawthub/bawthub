@@ -144,7 +144,7 @@ test("nested full-file popup preserves outer diff, focus, scroll, route and body
 });
 
 test("scroll locks survive out-of-order and duplicate release", async () => {
-  const { lockOverlayScroll } = await import("./overlayScrollLock");
+  const { lockOverlayScroll } = await import("@/lib/ui/overlayScrollLock");
   document.body.style.overflow = "auto";
   const outer = lockOverlayScroll(document.body);
   const inner = lockOverlayScroll(document.body);

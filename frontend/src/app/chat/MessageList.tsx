@@ -9,28 +9,27 @@
  *   - the MessageItem memo (the per-bubble render path)
  *   - timestamp / collapse-measurement helpers
  *
- * `messageTimestampToEpochSeconds` is exported so the rest of ChatUI
- * (pagination, history reconciliation, scope changes) can keep using it
- * without re-importing a third copy.
- *
  * The split gives webpack a tight HMR boundary: keystrokes in the
  * composer only invalidate `Composer.tsx`; render-path tweaks only
  * invalidate `MessageList.tsx`; ChatUI.tsx only recompiles on
  * orchestration changes.
  */
 
-import React, { useEffect, useLayoutEffect, useRef, useCallback, useMemo } from "react";
+import React, { useLayoutEffect, useRef, useCallback, useMemo } from "react";
 import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual";
 import { completionRows } from "./viewport/completionRows";
-import { rowLanding } from "./viewport/rowLanding";
+import { useAnchorLanding } from "./viewport/useAnchorLanding";
 import { configureChatVirtualizer } from "./viewport/configureChatVirtualizer";
 import { useSameFrameRowResize } from "./viewport/sameFrameRowResize";
 import { useHeardReplies, wholeReply } from "./heard/heardReply";
 import { NATURAL_CONTENT_STYLE } from "./viewport/contentFloor";
 import { turnScrollKeys, type TurnScrollKey } from "./viewport/turnScrollKeys";
 import { Bot, RefreshCw } from "lucide-react";
-import ErrorState from "@/app/(app)/(dashboard)/tools/_components/ErrorState";
+import { Notice } from "@/lib/ui/Notice";
 import RetryButton from "@/app/(app)/(dashboard)/tasks/_components/RetryButton";
+import ReportFooter from "@/app/start/ReportFooter";
+import { useReportLoader, useReportWatch } from "@/app/start/reportStore";
+import { isFirstReportDue } from "@/lib/topicReports";
 import { AssistantTurn } from "./AssistantTurn";
 import CredentialErrorCard, { detectCredentialError, credentialErrorProvider } from "./CredentialErrorCard";
 import ModelFailureCard from "./ModelFailureCard";
@@ -72,7 +71,7 @@ import { SideRowContext } from "./sideChat/sideChatContext";
 import { useInterruptTimeline } from "./useInterruptTimeline";
 // TASK-705: link a specific user turn to a task via the shared modal store.
 import { useLinkTaskModalStore } from "@/app/tasks/link/useLinkTaskModalStore";
-import { isCanonicalUuid } from "./taskBinding/canonicalIds";
+import { isCanonicalUuid } from "./canonicalIds";
 import {
   isMessageAuthorOutgoing,
   isMessageAuthorSelf,
@@ -188,6 +187,7 @@ const MessageItem = React.memo(({
         bubbleFooter={<ResponseAudioPlayer messageId={message.id} initial={message.responseAudio} palette={palette} latest={latestSpoken} />}
         footer={
           <>
+            <ReportFooter bot={selectedBot} messageId={message.id} />
             {credentialError && <CredentialErrorCard provider={credentialErrorProvider(message.content)} />}
             {detectModelFailure(message.content) && <ModelFailureCard botSlug={selectedBot} />}
             <AssistantFooter
@@ -412,6 +412,12 @@ function MessageList(props: MessageListProps): React.ReactElement {
   // A send outside a call paints its own bubble while it is on its way.
   const editorShown = editedHere && !(editedHere.phase === "sending" && editedHere.attempt?.id) ? editedHere : null;
 
+  // TASK-4073: a bot's daily report shows its controls under the message that told it.
+  useReportLoader(selectedBot);
+  const report = useReportWatch(selectedBot);
+  const helloSoon = report && isFirstReportDue(report) && selectedBotAuthor.entityId === selectedBot
+    ? `${selectedBotAuthor.displayName} says hello when your report is written. You can type here any time.` : null;
+
   // TASK-705: build a Link-to-task-per-turn handler out of what MessageList
   // already knows. The button only exists on isSelf user turns (gated inside
   // UserMessage), and the session must be an explicit thread URL (a canonical
@@ -590,7 +596,7 @@ function MessageList(props: MessageListProps): React.ReactElement {
   // placeholder, so a streaming tail can't flash a divider that then vanishes.
   const liveSessions = useMessageSessions((store) => store.byKey);
   // TASK-3888: which rows belong to a side chat, and where it started and ended.
-  const sideRows = useSideTimeline(messages, selectedBot, selectedUser, { hasOlder: hasMore, hasNewer: hasMoreNewer });
+  const sideRows = useSideTimeline(messages, selectedBot, selectedUser, { hasOlder: hasMore, hasNewer: hasMoreNewer, inThread: !!sessionId });
   const dreamsById = useDreams((s) => s.byId);
   const dreams = useMemo(() => placeDreams(dreamsById, rawMessages, messages, hasMoreNewer), [dreamsById, rawMessages, messages, hasMoreNewer]);
   const dividerSessions = useMemo(
@@ -690,147 +696,14 @@ function MessageList(props: MessageListProps): React.ReactElement {
     restoreLockedAnchor();
   }, [virtualTotalSize, terminalGeometryKey, restoreLockedAnchor]);
 
-  // Deep-link landing — scroll the anchor row into view once it lands, then
-  // leave it alone. Guarded by a ref that is set only when the anchor has
-  // actually LANDED (not merely when the loop starts), so:
-  //   - user scrolling after landing doesn't get yanked back while the anchor
-  //     stays in the URL, but
-  //   - a `messages` change mid-flight (the around-window load, a tool-activity
-  //     merge, a background sync) that re-runs this effect and cancels the
-  //     in-progress settle loop RESTARTS it instead of abandoning the anchor
-  //     wherever the coarse scroll left it. Marking "landed" at start (the old
-  //     behavior) stranded cross-bot deep links ~1000px off whenever the window
-  //     load and the settle loop raced.
-  //
-  // Landing target depends on the anchor's height:
-  //   - Rows that FIT the viewport are centered, so the user sees the
-  //     surrounding conversation at a glance.
-  //   - Rows TALLER than the viewport (multi-thousand-pixel assistant
-  //     responses) can't be centered without pushing their start — and the
-  //     whole highlight ring — off both edges of the viewport, so the jumped-to
-  //     message ends up looking un-highlighted / un-isolated (you land in the
-  //     middle of a wall of text). Those are TOP-aligned instead, so the start
-  //     of the message and the ring's top edge are visible.
-  //
-  // The final landing is applied as a DIRECT scrollTop correction measured from
-  // the row's real DOM rect rather than trusting `virtualizer.scrollToIndex`'s
-  // math. scrollToIndex derives its target from the virtualizer's height cache,
-  // which for a fresh window (esp. a cross-bot deep link, where none of the 30
-  // rows above the anchor are measured yet) is still all estimates — so its
-  // "center" can land the anchor ~1000px off and never converge. Measuring the
-  // rendered rect is exact regardless of how settled the estimates are. The
-  // scroll controller is SUSPENDED during the landing (useChatHistory keys it to
-  // anchorLandingId), so these scrollTop writes aren't fought.
-  const landedAnchorRef = useRef<string | null>(null);
-  useEffect(() => {
-    if (!anchorMessageId) {
-      landedAnchorRef.current = null;
-      return;
-    }
-    if (landedAnchorRef.current === anchorMessageId) return;
-    const anchorHostId = hostMessageIdByInterruptId[anchorMessageId] ?? anchorMessageId;
-    const idx = messages.findIndex((m) => m.id === anchorHostId);
-    if (idx < 0) return;
+  const hostIndexOf = (id: string) => {
+    const hostId = hostMessageIdByInterruptId[id] ?? id;
+    return messages.findIndex((m) => m.id === hostId);
+  };
+  const anchorIndex = anchorMessageId ? hostIndexOf(anchorMessageId) : -1;
+  useAnchorLanding(anchorMessageId, anchorIndex, messages, scrollContainerRef, virtualizer, onAnchorReady);
 
-    // Mark the anchor as landed and drop the curtain. Called only from the two
-    // terminal states (settled-in-view, or the attempt-cap safety) — never on a
-    // cancellation, so a restart owns re-landing rather than the abandoned run.
-    const markLanded = () => {
-      landedAnchorRef.current = anchorMessageId;
-      onAnchorReady?.();
-    };
-
-    // Probe the anchor's real rendered position. Returns the signed scrollTop
-    // delta that would land it (positive ⇒ scroll down), whether it's already
-    // landed within tolerance, and its measured height (so the caller can wait
-    // for measureElement to settle before signaling ready — otherwise we'd
-    // declare success while the row is still at its 120px estimate and then
-    // watch the layout jolt as the real height fills in).
-    const probeAnchorAlignment = (): { aligned: boolean; delta: number; height: number } | null => {
-      const el = scrollContainerRef.current;
-      if (!el) return null;
-      const row = el.querySelector<HTMLElement>(`[data-msg-id="${CSS.escape(anchorMessageId)}"]`);
-      if (!row) return null;
-      const { tall, delta, height } = rowLanding(el, row);
-      // 200px tolerance so a partial off-center is forgiven — exact pixel
-      // landing isn't necessary for "I've arrived."
-      const tolerance = tall ? 8 : Math.max(200, height * 0.25);
-      return { aligned: Math.abs(delta) <= tolerance, delta, height };
-    };
-
-    let cancelled = false;
-    let attempts = 0;
-    let lastHeight = -1;
-    let stableFrames = 0;
-    // 2 consecutive matching frames is enough — height stops oscillating
-    // once measureElement reports the same value twice. Bumping higher
-    // delays the curtain drop without buying meaningful stability.
-    const STABILITY_FRAMES = 2;
-    const settle = () => {
-      // Cancelled by a restart (anchor change / messages churn): stand down
-      // silently and let the fresh run land it — do NOT mark landed here.
-      if (cancelled) return;
-      if (attempts >= 24) {
-        // Safety: land anyway after enough attempts so the curtain can't trap
-        // a slow / broken layout indefinitely.
-        markLanded();
-        return;
-      }
-      attempts += 1;
-      const el = scrollContainerRef.current;
-      const probe = probeAnchorAlignment();
-      if (!probe) {
-        // Anchor not in the DOM yet — it's virtualized off-screen. Use the
-        // virtualizer to bring it into the render window; once it mounts we
-        // switch to the exact rect-measured correction below.
-        virtualizer.scrollToIndex(idx, { align: "center" });
-        requestAnimationFrame(() => {
-          if (!cancelled) setTimeout(settle, 80);
-        });
-        return;
-      }
-      // Exact, estimate-independent landing.
-      if (el && Math.abs(probe.delta) > 1) {
-        el.scrollTop += probe.delta;
-      }
-      requestAnimationFrame(() => {
-        if (cancelled) return;
-        const after = probeAnchorAlignment();
-        if (!after) {
-          setTimeout(settle, 80);
-          return;
-        }
-        // Compare rounded heights — sub-pixel float jitter from
-        // getBoundingClientRect would otherwise reset the stability count
-        // on every frame even when the row is settled.
-        const rounded = Math.round(after.height);
-        if (rounded === lastHeight) {
-          stableFrames += 1;
-        } else {
-          stableFrames = 0;
-          lastHeight = rounded;
-        }
-        // Declare ready only when the row is landed AND its measured height has
-        // held still for a few consecutive frames (the measureElement /
-        // markdown / code-highlight cascade has settled).
-        if (after.aligned && stableFrames >= STABILITY_FRAMES) {
-          markLanded();
-          return;
-        }
-        setTimeout(settle, 80);
-      });
-    };
-    requestAnimationFrame(settle);
-
-    return () => {
-      cancelled = true;
-    };
-  }, [anchorMessageId, hostMessageIdByInterruptId, messages, virtualizer, scrollContainerRef, onAnchorReady]);
-
-  const promptHostId = promptJumpRequest
-    ? hostMessageIdByInterruptId[promptJumpRequest.messageId] ?? promptJumpRequest.messageId
-    : null;
-  const promptTargetIndex = promptHostId ? messages.findIndex((m) => m.id === promptHostId) : -1;
+  const promptTargetIndex = promptJumpRequest ? hostIndexOf(promptJumpRequest.messageId) : -1;
   usePromptJump(promptJumpRequest, promptTargetIndex, scrollContainerRef, virtualizer, onPromptJumpSettled);
 
   // Forward pagination — when the user scrolls within ~600px of the bottom of
@@ -877,7 +750,7 @@ function MessageList(props: MessageListProps): React.ReactElement {
       // frame. `opacity-0` with a short transition turns that into a soft
       // fade-in on the legitimate first-mount-after-history case, and is
       // invisible-to-the-eye on the steady-state case where it's already on.
-      className={`chat-transcript flex-1 overflow-y-auto relative z-10 py-2 overscroll-contain transition-opacity duration-150 ${historyPrimed ? "opacity-100" : "opacity-0"}`}
+      className={`chat-transcript @container/messages flex-1 overflow-y-auto relative z-10 py-2 overscroll-contain transition-opacity duration-150 ${historyPrimed ? "opacity-100" : "opacity-0"}`}
       // `translateZ(0)` promotes the scroll contents onto their own composited
       // layer. The top nav is a fixed `backdrop-filter: blur()` capsule and chat
       // content scrolls *under* it. Without promotion, a paint-only change to a
@@ -904,12 +777,16 @@ function MessageList(props: MessageListProps): React.ReactElement {
       // the right. On wide screens the pad is absorbed by the natural gutters
       // (pixel-identical to no-rail centering); on mobile the rail var is forced
       // to 0px so this collapses away. The mobile safe-area gutter stays right-only.
-      // Never make this a size container: its height changes with every composer
+      // `@container/messages` measures the width only, for `wide-chat` (globals.css).
+      // Never make it a full size container: its height changes with every composer
       // line, and each change would restyle every mounted message (TASK-3863).
       style={{ overflowAnchor: "none", scrollPaddingBottom: `calc(${messageBottomInset}px + var(--chat-history-overlap, 0px))`, paddingLeft: "var(--app-right-panel-width, 0px)", paddingRight: "calc(var(--app-right-panel-width, 0px) + var(--app-chat-right-gutter, 0px))", transform: "translateZ(0)" }}
     >
       <div
-        className="relative mx-auto pl-3 pr-2 sm:px-4"
+        // A narrow chat has no avatar column for the open bot rail to lie over,
+        // so it keeps the rail's width clear, on a phone too: opened there, the
+        // rail stays open. A chat with something to its right reads it as 0.
+        className="relative mx-auto pl-3 pr-[calc(0.5rem+var(--app-bot-rail-width,0px))] wide-chat:px-4"
         style={{ maxWidth: "var(--chat-content-max-width, 72rem)" }}
       >
         {/* Left/right gradient drag handles — resize --chat-content-max-width.
@@ -917,7 +794,7 @@ function MessageList(props: MessageListProps): React.ReactElement {
         <ChatWidthHandle />
         <div
           data-chat-natural-content="true"
-          className="space-y-2 sm:space-y-3 sm:pt-4"
+          className="space-y-2 wide-chat:space-y-3"
           // Stable padding-top in every state. Previously this wrapper flipped
           // between `pt-[28vh]` (empty conversation, vertically centered welcome)
           // and the small nav-inset (populated). That flip ran on the user's
@@ -983,13 +860,17 @@ function MessageList(props: MessageListProps): React.ReactElement {
             >
               {onRetryHistory ? (
                 <div className="w-full max-w-sm text-left">
-                  <ErrorState title="This conversation couldn't be loaded." message="Nothing was lost." action={<RetryButton onRetry={onRetryHistory} />} />
+                  <Notice tone="error" title="This conversation couldn't be loaded." action={<RetryButton onRetry={onRetryHistory} />}>Nothing was lost.</Notice>
                 </div>
               ) : (
                 <>
                   <Bot className="w-12 h-12 mb-4 opacity-50" />
-                  <p className="text-title font-medium">Start a conversation</p>
-                  <p className="text-body">Send a message to begin chatting</p>
+                  {helloSoon ? <p className="max-w-sm px-4 text-body">{helloSoon}</p> : (
+                    <>
+                      <p className="text-title font-medium">Start a conversation</p>
+                      <p className="text-body">Send a message to begin chatting</p>
+                    </>
+                  )}
                 </>
               )}
             </div>
@@ -1077,7 +958,7 @@ function MessageList(props: MessageListProps): React.ReactElement {
                       left: 0,
                       width: "100%",
                       transform: livePrompt ? undefined : `translateY(${vi.start}px)`,
-                      // Reproduce the inter-row gap that `space-y-2 sm:space-y-3`
+                      // Reproduce the inter-row gap that `space-y-2 wide-chat:space-y-3`
                       // used to provide between siblings. Building it into the
                       // measured height keeps the virtualizer's totalSize +
                       // scroll math correct.
@@ -1233,7 +1114,7 @@ function MessageList(props: MessageListProps): React.ReactElement {
               blank band sits under the last row. Its own height then leaves one
               modest, fixed gap above the composer. A dock above the composer adds
               its own clearance (--chat-history-overlap in globals.css). */}
-          <div ref={messagesEndRef} className="-mt-2 h-3 sm:-mt-3 sm:h-4" />
+          <div ref={messagesEndRef} className="-mt-2 h-3 wide-chat:-mt-3 wide-chat:h-4" />
         </div>
       </div>
     </div>

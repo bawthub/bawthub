@@ -1,6 +1,5 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
-import { APP_RESYNC_EVENT } from "../chat/stream/appResync";
 import type { ApprovalHydrationTrigger } from "./crossBotApprovalsSync";
 import { installApprovalHydrationTriggers } from "./approvalHydrationTriggers";
 
@@ -14,7 +13,7 @@ function harness(visible = true) {
   return { win, calls, state, uninstall };
 }
 
-const resync = (reason: string) => new CustomEvent(APP_RESYNC_EVENT, { detail: { reason, gapMs: 0 } });
+const resync = (reason: string) => new CustomEvent("app:resync", { detail: { reason, gapMs: 0 } });
 
 for (const [reason, trigger] of [
   ["connect", "connect"],
@@ -39,7 +38,7 @@ test("TASK-1672: approvals:refresh (bell open) hydrates with trigger \"open\"", 
 
 test("TASK-1184: raw wake events no longer hydrate; the stream owns them", () => {
   const h = harness();
-  for (const name of ["app:sse-connected", "pageshow", "online", "focus", "visibilitychange"]) h.win.dispatchEvent(new Event(name));
+  for (const name of ["pageshow", "online", "focus", "visibilitychange"]) h.win.dispatchEvent(new Event(name));
   assert.deepEqual(h.calls, []);
   h.uninstall();
 });

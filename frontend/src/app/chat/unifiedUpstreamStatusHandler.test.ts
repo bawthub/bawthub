@@ -5,7 +5,7 @@ import { clearBotLiveUpstreamStatus, getLiveUpstreamStatuses } from "./status/li
 import { useChatStore } from "./useChatStore";
 import { handleUpstreamStatus } from "./unifiedUpstreamStatusHandler";
 import { handleTurnComplete } from "./useUnifiedEventStream";
-import { formatPhaseDuration, formatTurnPhaseLabel } from "./status/cloudTurnStatus";
+import { formatPhaseDuration, formatTurnPhaseLabel } from "./status/turnStatusText";
 import type { UpstreamPhase } from "./unifiedEventTypes";
 import { hydrateActiveTurnsForDisplayedThreads } from "./useActiveTurnsReconcile";
 import { __resetCurrentDisplayedThreadForTests, setCurrentDisplayedThread } from "./threads/currentDisplayedThread";

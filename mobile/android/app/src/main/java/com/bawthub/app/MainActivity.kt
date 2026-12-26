@@ -132,6 +132,13 @@ class MainActivity : BridgeActivity() {
         return true
     }
 
+    /**
+     * Opens the current server's sign-in: a sign-in proxy redirects the page,
+     * which starts the browser sign-in (ShellPlugin.shouldOverrideLoad), and
+     * BawtHub's own sign-in is the page itself.
+     */
+    fun openSignIn() = bridge.webView.loadUrl(serverUri().toString())
+
     fun announceServer() {
         val s = Servers.current(this)
         Toast.makeText(this, "Opening ${s.name} (${Uri.parse(s.url).host})", Toast.LENGTH_SHORT).show()

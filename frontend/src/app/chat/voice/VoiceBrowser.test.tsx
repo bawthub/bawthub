@@ -3,7 +3,7 @@ import test, { after, mock } from "node:test";
 import React, { act } from "react";
 import { Window } from "happy-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import type { AddableVoice } from "@/lib/voiceCatalog/addableVoices";
+import type { AddableVoice } from "@/app/voiceCatalog/addableVoices";
 
 const window = new Window({ url: "http://localhost/chat" });
 Object.defineProperties(globalThis, {
@@ -37,7 +37,7 @@ mock.module("./useAddVoice", { namedExports: { useAddVoice: () => ({
   azureOn: false, grokOn: false, pocketOn: false, needs: {}, ...sources,
   add: async () => ({ provider: "moshi", id: "p225" }), registerPocket: async () => ({ id: "x" }), savedOf: () => null, refresh: async () => {},
 }) } });
-mock.module("@/lib/voiceCatalog/useVoiceAudition", { namedExports: { useVoiceAudition: () => ({
+mock.module("@/app/voiceCatalog/useVoiceAudition", { namedExports: { useVoiceAudition: () => ({
   play: async () => {}, toggle: async () => {}, stop: () => { auditionStops.push(1); },
   playingKey: null, loadingKey: null, error: null,
 }) } });

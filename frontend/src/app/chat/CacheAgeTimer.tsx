@@ -3,12 +3,10 @@
 import React from "react";
 import { Clock3 } from "lucide-react";
 import { useCacheCountdown } from "./useCacheCountdown";
+import { formatClock } from "@/lib/format";
 
 export function formatCacheRemaining(ms: number): string {
-  const totalSeconds = Math.max(0, Math.ceil(ms / 1000));
-  const minutes = Math.floor(totalSeconds / 60);
-  const seconds = totalSeconds % 60;
-  return `${minutes}:${String(seconds).padStart(2, "0")}`;
+  return formatClock(Math.ceil(ms / 1000));
 }
 
 /** Prompt-cache countdown for the latest turn; amber clock without digits once expired. */

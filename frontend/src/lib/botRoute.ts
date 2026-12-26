@@ -4,7 +4,7 @@ export interface BotRoute {
   bot: string;
 }
 
-/** Pages that live under a surface but aren't a bot. */
+/** Pages that live under a surface but aren't a bot ("bones" is an old link that opens the avatar). */
 const SURFACE_PAGES: Record<BotRoute["surface"], ReadonlySet<string>> = {
   chat: new Set(["history"]),
   avatar: new Set(["animations", "bones"]),

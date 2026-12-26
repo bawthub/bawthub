@@ -83,6 +83,28 @@ class HostTests(unittest.TestCase):
             for key in ("pool_file", "compose_file", "journal_file"):
                 self.assertFalse(Path(settings[key]).exists())
 
+    def test_public_package_plans_without_the_router_dns_module(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            settings = self.settings(root, 0)
+            with (
+                patch.dict("sys.modules", {"house_reconcile_edge": None}),
+                patch("house_reconcile_host.inventory", return_value=[]),
+                patch("house_reconcile_host.run", return_value='{"houses":[]}'),
+            ):
+                host = Host(settings, 0, root)
+                self.assertEqual(host.preview(), ([], []))
+                host.edge([])
+                write_changed(
+                    root / "journal.json",
+                    {
+                        "project": "fixture",
+                        "dns_owned": {"adguard": {"h1.example.test": {}}},
+                    },
+                )
+                with self.assertRaisesRegex(ValueError, "owned DNS provider"):
+                    Host(settings, 0, root)
+
     def test_hash_resolves_env_files_in_memory_before_hashing(self):
         command = [
             "wrapper",

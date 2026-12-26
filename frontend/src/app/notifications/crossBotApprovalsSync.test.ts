@@ -327,7 +327,7 @@ test("TASK-1672: resolve missed while SSE was down → connect hydration clears 
   await advanceTo(T0 + GRACE + 60_000, 5_000);
   assert.equal(count(), 1, "no focus or bell open: still stale");
 
-  await sync.load("connect"); // app:sse-connected after the reconnect
+  await sync.load("connect"); // after the reconnect
   assert.equal(count(), 0, "bell clears on reconnect alone");
   assert.deepEqual(reports, [{ botId: "snark", requestId: "req-missed", heldMs: GRACE + 60_000, trigger: "connect" }]);
   sync.dispose();

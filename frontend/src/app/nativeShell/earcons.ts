@@ -1,9 +1,9 @@
 import type { ConversationPhase } from "@/app/useVoiceCallEngine";
 import { followSpeaker } from "@/app/audioDevices";
 import { useVoiceCallControls } from "@/app/voiceCallControls";
-import { shellCall } from "./nativeShell";
+import { shellCall } from "@/lib/nativeShell";
 import { chimeOutput } from "./soundMode";
-import { readDevicePreference, writeDevicePreference } from "@/app/devicePreference";
+import { readDevicePreference, writeDevicePreference } from "@/lib/devicePreference";
 import { DEVICE_PREF_KEYS } from "@/lib/prefKeys";
 
 /**

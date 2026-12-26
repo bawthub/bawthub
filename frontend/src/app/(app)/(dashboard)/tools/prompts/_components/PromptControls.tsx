@@ -1,8 +1,7 @@
-import { Check, Loader2, X } from "lucide-react";
+import { Loader2 } from "lucide-react";
 import type { ReactNode } from "react";
-import { formatShortTimestamp } from "@/app/(app)/(dashboard)/tools/_lib/dates";
+import { formatShortTimestamp } from "@/lib/dates";
 import type { PromptVersion } from "@/app/tools/api";
-import type { NoticeTone } from "../_lib/promptEditor";
 
 export function Btn({
   children,
@@ -37,44 +36,6 @@ export function Btn({
       {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
       {children}
     </button>
-  );
-}
-
-export function Notice({
-  tone,
-  message,
-  onDismiss,
-}: {
-  tone: NoticeTone;
-  message: string;
-  onDismiss?: () => void;
-}) {
-  const colors =
-    tone === "success"
-      ? "border-emerald-300/20 bg-emerald-400/10 text-emerald-200"
-      : "border-red-300/20 bg-red-400/10 text-red-200";
-  return (
-    <div
-      role={tone === "error" ? "alert" : "status"}
-      className={`flex items-center gap-2 rounded-xl border px-3 py-2.5 text-body ${colors}`}
-    >
-      {tone === "success" ? (
-        <Check className="h-4 w-4 shrink-0" />
-      ) : (
-        <X className="h-4 w-4 shrink-0" />
-      )}
-      <span className="min-w-0 flex-1 break-words">{message}</span>
-      {onDismiss ? (
-        <button
-          type="button"
-          onClick={onDismiss}
-          aria-label="Dismiss message"
-          className="flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-lg opacity-60 hover:bg-white/10 hover:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-current sm:min-h-8 sm:min-w-8"
-        >
-          <X className="h-4 w-4" />
-        </button>
-      ) : null}
-    </div>
   );
 }
 

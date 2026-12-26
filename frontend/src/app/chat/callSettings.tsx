@@ -1,6 +1,7 @@
 /**
  * Call settings and the audio route switch for the call menu (TASK-3046).
  */
+import { Switch } from "@/lib/ui/Switch";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Bluetooth, Ear, Headphones, Volume2, type LucideIcon } from "lucide-react";
 import { chimesEnabled, setChimesEnabled } from "../nativeShell/earcons";
@@ -8,7 +9,7 @@ import { saveRoutePref, selectCallRoute, speakerToggleTarget, useCallRoute, type
 import { SavedVoiceSpeedRow } from "./SavedVoiceSpeedRow";
 import { useChatVoicePrefs } from "./voice/useChatVoicePrefs";
 import { MAX_KEYWORD_CHARS } from "../spokenKeyword";
-import { hasCapability, shellInfo } from "../nativeShell/nativeShell";
+import { hasCapability, shellInfo } from "@/lib/nativeShell";
 import { phoneMicOn, savePhoneMic } from "../nativeShell/handsFree";
 import { CALL_VOLUME_KEY, loadCallVolume, QUIET_CHECK_CHOICES, REVIEW_SECONDS_CHOICES, SPEECH_RATE_CHOICES, useVoiceCallControls, type VoiceCallControls } from "../voiceCallControls";
 
@@ -42,16 +43,16 @@ export function useRouteToggle() {
 /** Remembered on this device. */
 function CallSoundsSwitch() {
   const [on, setOn] = useState(chimesEnabled);
-  return <Switch label="Call sounds" on={on} onChange={(v) => { setChimesEnabled(v); setOn(v); }} />;
+  return <Switch words className="text-cyan-200" label="Call sounds" on={on} onChange={(v) => { setChimesEnabled(v); setOn(v); }} />;
 }
 
 export const ROW_SELECT = "h-9 max-w-[55%] [field-sizing:content] rounded-md border border-cyan-200/25 bg-slate-800 px-2 text-right text-label text-cyan-100 focus:border-cyan-300/60 focus:outline-none";
 
 /**
- * TASK-3383: the phone app's microphone choice. "Phone mic" is hands-free: the
- * bot's voice plays as media (car or earbuds at media volume, or the speaker)
- * and the mic is off while the bot talks. "Headset mic" is a phone call, which
- * a car's or headset's own mic needs. Applies from the next call.
+ * TASK-3383: how the phone app makes a call. "Hands-free": the bot's voice
+ * plays as media (car or earbuds at media volume, or the speaker) and the mic
+ * is off while the bot talks. "Phone call": earpiece or speaker, and what a
+ * car's or headset's own mic needs. Applies from the next call.
  * No choice on an iPhone app with `systemCall`: see `handsFreeForThisCall`.
  */
 export function MicChoiceRow() {
@@ -68,25 +69,12 @@ export function MicChoiceRow() {
   }, []);
   if (!supported) return null;
   return (
-    <SettingRow label="Microphone" hint="Phone mic: the bot plays as media (car, earbuds or speaker) and your mic is off while it talks; tap Stop to interrupt. Headset mic: a phone call, needed for a car's or headset's own mic. Applies from the next call.">
-      <select aria-label="Microphone" value={phoneMic ? "phone" : "headset"} onChange={(e) => { const on = e.target.value === "phone"; savePhoneMic(on); setPhoneMic(on); }} className={ROW_SELECT}>
-        <option value="headset">Headset mic</option>
-        <option value="phone">Phone mic</option>
+    <SettingRow label="Call type" hint="Phone call: hold the phone to your ear, use its speaker, or a car's or headset's own mic. Hands-free: the bot plays as media and may not hear you while it talks; tap Stop to interrupt. Applies from the next call.">
+      <select aria-label="Call type" value={phoneMic ? "handsfree" : "call"} onChange={(e) => { const on = e.target.value === "handsfree"; savePhoneMic(on); setPhoneMic(on); }} className={ROW_SELECT}>
+        <option value="call">Phone call</option>
+        <option value="handsfree">Hands-free</option>
       </select>
     </SettingRow>
-  );
-}
-
-/** An on/off switch showing its value in words. */
-export function Switch({ label, on, onChange }: { label: string; on: boolean; onChange: (v: boolean) => void }) {
-  return (
-    <button type="button" role="switch" aria-checked={on} aria-label={label} onClick={() => onChange(!on)}
-      className="flex shrink-0 items-center gap-2 rounded-full pl-1 text-caption text-cyan-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300/70">
-      {on ? "On" : "Off"}
-      <span aria-hidden="true" className={`relative h-5 w-9 rounded-full transition ${on ? "bg-cyan-500/70" : "bg-white/20"}`}>
-        <span className={`absolute top-0.5 h-4 w-4 rounded-full bg-white transition-all ${on ? "left-[1.125rem]" : "left-0.5"}`} />
-      </span>
-    </button>
   );
 }
 
@@ -134,7 +122,7 @@ function SendKeywordRows({ botLabel }: { botLabel: string }) {
   return (
     <>
       <SettingRow label="Send when I say a keyword" hint={`Pausing never sends. What you say builds up as one message, and goes to ${botLabel} when you end with the keyword or press Send now.`}>
-        <Switch label="Send when I say a keyword" on={on} onChange={setOn} />
+        <Switch words className="text-cyan-200" label="Send when I say a keyword" on={on} onChange={setOn} />
       </SettingRow>
       {on && (
         <SettingRow label="Keyword" hint="Say it last. It is left out of the message. Empty goes back to “send it”.">
@@ -178,7 +166,7 @@ export function CallSettingRows({ controls }: { controls: VoiceCallControls }) {
         </select>
       </SettingRow>}
       <SettingRow label="Only my voice" hint="Ignore other people talking nearby. Turning it off also forgets your voice, so it relearns it.">
-        <Switch label="Only my voice" on={voiceFilter} onChange={setVoiceFilter} />
+        <Switch words className="text-cyan-200" label="Only my voice" on={voiceFilter} onChange={setVoiceFilter} />
       </SettingRow>
       <SettingRow label="Check in when quiet" hint={`${botLabel} speaks up after this much silence.`}>
         <select aria-label="Check in when quiet" value={quietCheckSeconds} onChange={(e) => setQuietCheckSeconds(Number(e.target.value))} className={ROW_SELECT}>

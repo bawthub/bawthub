@@ -21,7 +21,7 @@ import type {
   NavigationMenuKey,
   NavigationMenuSaveRequest,
 } from "@/lib/navigation/types";
-import { isEmoji } from "@/app/chat/BotAvatar";
+import { isEmoji } from "@/lib/bots/BotAvatar";
 import { randomUuid } from "@/lib/randomUuid";
 
 export type CustomLinkForm = { label: string; href: string; emoji: string };

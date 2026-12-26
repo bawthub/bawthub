@@ -137,6 +137,20 @@ test('an unproven reply cannot inject a fallback into a new thread for the same 
   f.assertUntouched();
 });
 
+test('the turn-end history read keeps the reader\'s place in older pages', async t => {
+  const row = (id, minute) => ({ id, role: 'user', content: id, timestamp: `2026-12-03T00:0${minute}:00Z` });
+  const f = await fixture(t, { fetchHistory: async () => Response.json({ messages: [row('recent', 5), row('newest', 6)], has_more: true, oldest_timestamp: 1000 }) });
+  await act(async () => {
+    useChatStore.getState().setMessages(botA, [row('older', 1), row('recent', 5)]);
+    useChatStore.getState().setPagination(botA, true, 100);
+  });
+  f.complete();
+  await act(async () => f.finish(false));
+  const { messages, hasMore, oldestTimestamp } = useChatStore.getState().getBotState(botA);
+  assert.deepEqual(messages.map(m => m.id), ['older', 'recent', 'newest']);
+  assert.deepEqual({ hasMore, oldestTimestamp }, { hasMore: true, oldestTimestamp: 100 });
+});
+
 test('a recovery response cannot merge into a new pane while it is in flight', async t => {
   let resolveHistory;
   const response = new Promise(resolve => { resolveHistory = resolve; });

@@ -3,8 +3,12 @@ package com.bawthub.app
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import android.speech.RecognitionListener
 import android.speech.RecognitionService
 import android.speech.RecognizerIntent
@@ -13,38 +17,23 @@ import android.speech.SpeechRecognizer
 /**
  * The assistant sheet's question, heard by Android's own speech recognizer
  * (on the device when it can), so only text goes to the bot. Starts the
- * moment the sheet opens, before the page has loaded; the page reads the
- * latest state and then follows `assistSpeech` events.
+ * moment the sheet opens and listens through pauses: the recognizer is started
+ * again after each phrase until [AssistQuestion] says the question is over.
  *
  * State: `listening` (with `text` so far), `final` (`text`), `error`
- * (`error`: "no-match" | "no-recognizer" | "permission" | "busy" | "failed",
- * plus `code`, Android's SpeechRecognizer error number, for the server log).
+ * (`error`: "no-match" | "no-recognizer" | "permission" | "busy" | "failed").
  *
  * The recognizer is Google's when it's installed, in its online (server
  * quality) mode: the phone's default service can be a vendor one (Samsung's
- * Bixby) that mishears ordinary words. `service` in each result and error
- * names the service that answered, for the server log.
+ * Bixby) that mishears ordinary words.
  *
- * Any other failure is retried once on the phone's default service: a
- * recognizer that isn't ready yet otherwise ends the question before it starts.
+ * Any other failure before the first word is retried once on the phone's default
+ * service: a recognizer that isn't ready yet otherwise ends the question before it starts.
  */
 class AssistSpeech(
     private val context: Context,
     /** Mic loudness, 0..1, while listening (drives the sheet's orb). */
     private val onLevel: ((Float) -> Unit)? = null,
-    /**
-     * Composer dictation: keep listening through pauses until [finish] (the
-     * mic button), restarting the recognizer after each phrase; `listening`
-     * carries everything heard so far and `final` comes only on [finish].
-     */
-    private val continuous: Boolean = false,
-    /**
-     * The assistant sheet: continuous listening that ends by itself after this
-     * much quiet once words were heard, so a pause mid-question doesn't cut it.
-     */
-    private val endSilenceMs: Long? = null,
-    /** With [endSilenceMs]: give up after this long with no words at all. */
-    private val noWordsLimitMs: Long = IDLE_LIMIT_MS,
     private val emit: (Map<String, Any?>) -> Unit,
 ) {
     @Volatile var state: Map<String, Any?> = mapOf("state" to "idle")
@@ -53,85 +42,52 @@ class AssistSpeech(
     private var recognizer: SpeechRecognizer? = null
     private var lastLevelAt = 0L
     private var retried = false
-    private var service: String = "default"
-    private var component: ComponentName? = null
-    /** Continuous mode: the phrases already finished, and whether [finish] was asked for. */
-    private var committed = ""
-    /** Continuous mode: each finished phrase once, in order, and the current phrase's live words. */
-    private val phrases = mutableListOf<String>()
-    private var partial = ""
     private var finishing = false
-    private var lastWordsAt = 0L
-    /** This question: when listening began, whether speech was heard, and how often an early "no match" restarted it. */
     private var listenedAt = 0L
-    private var speechBegan = false
-    private var earlyRestarts = 0
-    /** Continuous mode: other recognizer errors in a row, each answered by listening again. */
-    private var softErrors = 0
-    /**
-     * TASK-3105: this utterance's fullest partial (most words, latest on ties,
-     * with any head a reset partial dropped put back), the fallback when the
-     * final result chops the first words or never comes (error 7).
-     */
-    private var fullest = ""
-    private val handler = android.os.Handler(android.os.Looper.getMainLooper())
-    /** [endSilenceMs]: when the words last changed, and why listening ended (for the server log). */
-    private var heardAt = 0L
-    private var lastHeard = ""
-    private var endReason = ""
+    private val question = AssistQuestion()
+    private val handler = Handler(Looper.getMainLooper())
     private var ended = false
-    /**
-     * TASK-3244: Google's recognizer plays an earcon (open/success/no_input) on
-     * every start and end, on the notification stream. Composer dictation
-     * restarts it after each phrase, so the phone beeps mid-sentence. Mute the
-     * notification stream while dictating; media (read-aloud) is untouched.
-     */
-    private var mutedNotify = false
-    private val audio by lazy { context.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager }
 
-    private fun muteEarcons(mute: Boolean) {
-        if (!continuous || mute == mutedNotify) return
-        try {
-            if (mute && audio.isStreamMute(android.media.AudioManager.STREAM_NOTIFICATION)) return
-            audio.adjustStreamVolume(
-                android.media.AudioManager.STREAM_NOTIFICATION,
-                if (mute) android.media.AudioManager.ADJUST_MUTE else android.media.AudioManager.ADJUST_UNMUTE,
-                0,
-            )
-            mutedNotify = mute
-        } catch (e: SecurityException) {
-            // Do Not Disturb policy can refuse it; dictation still works, just with beeps.
-            android.util.Log.d("BawtDictation", "earcon mute refused")
-        }
-    }
-    private val ticker = android.os.Handler(android.os.Looper.getMainLooper())
+    /** Watches for the question's end, however the recognizer is doing. */
+    private val clock = Handler(Looper.getMainLooper())
     private val tick = object : Runnable {
         override fun run() {
-            val quiet = endSilenceMs ?: return
-            if (ended || finishing) return
-            val now = android.os.SystemClock.uptimeMillis()
-            if (lastHeard.isNotEmpty() && now - heardAt >= quiet) return finish("silence")
-            if (lastHeard.isEmpty() && now - listenedAt >= noWordsLimitMs) return finish("no-words")
-            ticker.postDelayed(this, 200)
+            if (question.isOver(now())) finish("quiet") else clock.postDelayed(this, 100)
         }
     }
 
-    /** [endSilenceMs]: new words push the end back. */
-    private fun heard(text: String?) {
-        val t = text?.trim().orEmpty()
-        if (t.isEmpty() || t == lastHeard) return
-        lastHeard = t
-        heardAt = android.os.SystemClock.uptimeMillis()
+    /**
+     * Google's recognizer plays a tone whenever it starts and ends, on the
+     * notification stream. The first start is worth hearing; after that they
+     * would say "stopped" at every pause, so the stream is muted until the end.
+     */
+    private var muted = false
+    private val audio by lazy { context.getSystemService(Context.AUDIO_SERVICE) as AudioManager }
+
+    private fun muteTones(mute: Boolean) {
+        if (mute == muted) return
+        if (mute && audio.isStreamMute(AudioManager.STREAM_NOTIFICATION)) return
+        try {
+            audio.adjustStreamVolume(
+                AudioManager.STREAM_NOTIFICATION,
+                if (mute) AudioManager.ADJUST_MUTE else AudioManager.ADJUST_UNMUTE,
+                0,
+            )
+            muted = mute
+        } catch (e: SecurityException) {
+            // Do Not Disturb can refuse it; listening still works, with tones.
+            trace("mute refused")
+        }
     }
 
-    private fun update(given: Map<String, Any?>) {
-        val terminal = given["state"] == "final" || given["state"] == "error"
+    private fun now(): Long = SystemClock.uptimeMillis()
+
+    private fun update(next: Map<String, Any?>) {
+        val terminal = next["state"] == "final" || next["state"] == "error"
         if (terminal && ended) return
-        val tagged = if (continuous) given + mapOf("phrases" to phrases.toList(), "partial" to partial) else given
-        val next = if (terminal) tagged + ("end" to endReason.ifEmpty { "recognizer" }) else tagged
         if (terminal) {
             ended = true
-            ticker.removeCallbacksAndMessages(null)
+            clock.removeCallbacksAndMessages(null)
         }
         state = next
         emit(next)
@@ -146,64 +102,37 @@ class AssistSpeech(
     /** Main thread only, as SpeechRecognizer requires. */
     fun start() {
         retried = false
-        earlyRestarts = 0
-        softErrors = 0
-        listenedAt = android.os.SystemClock.uptimeMillis()
-        committed = ""
-        phrases.clear()
-        partial = ""
+        listenedAt = now()
+        question.start(listenedAt)
         finishing = false
-        lastWordsAt = android.os.SystemClock.uptimeMillis()
-        lastHeard = ""
-        endReason = ""
         ended = false
-        ticker.removeCallbacksAndMessages(null)
-        muteEarcons(true)
+        clock.removeCallbacksAndMessages(null)
         listen(googleService())
-        if (endSilenceMs != null) ticker.postDelayed(tick, 200)
+        clock.post(tick)
     }
 
-    /** Continuous mode: [text] is a finished phrase; it is recorded exactly once. */
-    private fun commitPhrase(text: String) {
-        phrases.add(text)
-        committed = joined(text)
-        partial = ""
+    private fun listening() = update(mapOf("state" to "listening", "text" to question.text))
+
+    /** The question as heard so far, or [error] when there are no words. */
+    private fun deliver(error: String = "no-match") = update(
+        if (question.text.isEmpty()) mapOf("state" to "error", "error" to error)
+        else mapOf("state" to "final", "text" to question.text),
+    )
+
+    /** The recognizer finished a phrase as [words] (null: none returned). It isn't the end of the question. */
+    private fun phraseEnded(r: SpeechRecognizer, component: ComponentName?, words: String?) {
+        question.phraseEnded(words, now())
+        if (finishing) return deliver()
+        listening()
+        listenAgain(r, component, RESTART_MS)
     }
 
-    private fun joined(text: String?): String =
-        listOf(committed, text?.trim().orEmpty()).filter { it.isNotEmpty() }.joinToString(" ")
-
-    /**
-     * Continuous mode, a phrase ended ([text] its words, if any): carry on
-     * listening, or end with everything heard once [finish] was asked for or
-     * after [IDLE_LIMIT_MS] without a word (a forgotten mic shouldn't stay open).
-     */
-    private fun phraseEnded(text: String?) {
-        val now = android.os.SystemClock.uptimeMillis()
-        if (ended) return
-        if (!text.isNullOrBlank()) {
-            commitPhrase(text.trim())
-            lastWordsAt = now
-            softErrors = 0
-            heard(committed)
-        }
-        partial = ""
-        val idle = now - lastWordsAt > IDLE_LIMIT_MS
-        if (finishing || idle) {
-            if (idle && endReason.isEmpty()) endReason = "idle"
-            update(
-                if (committed.isBlank()) mapOf("state" to "error", "error" to "no-match", "service" to service)
-                else mapOf("state" to "final", "text" to committed, "service" to service),
-            )
-            return
-        }
-        update(mapOf("state" to "listening", "text" to committed))
-        val c = component
-        // A moment's gap: a recognizer started the instant the last one ended can answer "busy".
-        handler.postDelayed({ if (ended) return@postDelayed; if (!finishing) listen(c, restart = true) else phraseEnded(null) }, 150)
+    private fun listenAgain(r: SpeechRecognizer, component: ComponentName?, delay: Long) {
+        muteTones(true)
+        handler.postDelayed({ if (live(r)) listen(component, restart = true) }, delay)
     }
 
-    /** A delayed restart may still run: the dictation is neither ending (Stop tapped) nor over. */
+    /** A delayed restart may still run: the question is neither ending (Stop tapped) nor over. */
     private fun live(r: SpeechRecognizer?): Boolean = recognizer === r && !finishing && !ended
 
     /** Google's recognition service, when the phone has one. */
@@ -217,27 +146,27 @@ class AssistSpeech(
     private fun listen(component: ComponentName?, restart: Boolean = false) {
         trace(if (restart) "restart" else "start", component?.packageName)
         dropRecognizer()
-        this.component = component
-        speechBegan = false
-        fullest = ""
         if (!SpeechRecognizer.isRecognitionAvailable(context)) {
             update(mapOf("state" to "error", "error" to "no-recognizer"))
             return
         }
-        service = component?.packageName ?: "default"
         val r = if (component != null) SpeechRecognizer.createSpeechRecognizer(context, component)
             else SpeechRecognizer.createSpeechRecognizer(context)
         recognizer = r
         r.setRecognitionListener(object : RecognitionListener {
             override fun onReadyForSpeech(params: Bundle?) {
                 trace("ready")
-                update(mapOf("state" to "listening", "text" to committed))
+                listening()
             }
-            override fun onBeginningOfSpeech() { trace("begin"); speechBegan = true }
+            override fun onBeginningOfSpeech() {
+                trace("begin")
+                muteTones(true)
+                question.voiceStarted(now())
+            }
             override fun onRmsChanged(rmsdB: Float) {
                 // Recognizers report roughly -2 dB (silence) to 10 dB (loud speech).
                 // About 25 a second is plenty for the orb and spares the bridge.
-                val now = android.os.SystemClock.uptimeMillis()
+                val now = now()
                 if (onLevel == null || now - lastLevelAt < 40) return
                 lastLevelAt = now
                 onLevel.invoke(((rmsdB + 2f) / 12f).coerceIn(0f, 1f))
@@ -247,82 +176,38 @@ class AssistSpeech(
             override fun onEvent(eventType: Int, params: Bundle?) {}
 
             override fun onPartialResults(partialResults: Bundle?) {
-                val raw = best(partialResults)
-                trace("partial", raw, partialResults?.getString("android.speech.extra.UNSTABLE_TEXT"))
-                if (raw == null) return
-                // Composer dictation only: a reset partial that only lost the
-                // utterance's first words gets them back. The assistant sheet
-                // auto-sends, so it shows the recognizer's words untouched.
-                val text = if (continuous) DictationPick.restoreHead(fullest, raw) else raw
-                if (text != raw) android.util.Log.d("BawtDictation", "head-restored rawWords=${DictationPick.words(raw).size} words=${DictationPick.words(text).size}")
-                if (continuous && DictationPick.words(text).size >= DictationPick.words(fullest).size) fullest = text
-                if (continuous) {
-                    partial = text.trim()
-                    heard(joined(text))
-                }
-                update(mapOf("state" to "listening", "text" to if (continuous) joined(text) else text))
+                val text = best(partialResults)
+                trace("partial", text, partialResults?.getString("android.speech.extra.UNSTABLE_TEXT"))
+                if (text == null) return
+                question.partial(text, now())
+                listening()
             }
 
             override fun onResults(results: Bundle?) {
-                val final = best(results)
-                trace("results", final)
-                val text = commitText(final)
-                if (continuous) return phraseEnded(text)
-                if (text.isNullOrBlank() && !speechBegan && earlyRestarts < 3 &&
-                        android.os.SystemClock.uptimeMillis() - listenedAt < EARLY_WINDOW_MS) {
-                    earlyRestarts++
-                    val c = component
-                    handler.postDelayed({ if (live(r)) listen(c, restart = true) }, 250)
-                    return
-                }
-                update(
-                    if (text.isNullOrBlank()) mapOf("state" to "error", "error" to "no-match")
-                    else mapOf("state" to "final", "text" to text, "service" to service),
-                )
+                val text = best(results)
+                trace("results", text)
+                phraseEnded(r, component, text)
             }
 
             override fun onError(error: Int) {
                 trace("error $error")
-                // Google's recognizer sometimes answers "no match" at once, before
-                // any speech (mic not ready yet): listen again rather than give up.
-                val early = !speechBegan && android.os.SystemClock.uptimeMillis() - listenedAt < EARLY_WINDOW_MS
-                if (!continuous && early && earlyRestarts < 3 &&
-                        (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT)) {
-                    earlyRestarts++
-                    val c = component
-                    handler.postDelayed({ if (live(r)) listen(c, restart = true) }, 250)
-                    return
-                }
-                if (continuous && (error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT || error == SpeechRecognizer.ERROR_NO_MATCH ||
-                        (finishing && error == SpeechRecognizer.ERROR_CLIENT))) {
-                    // A pause, or the recognizer's answer to [finish]: keep the last partial words.
-                    return phraseEnded(commitText(null))
-                }
-                // A busy or reconnecting recognizer between phrases: carry on after a moment.
-                if (continuous && !finishing && softErrors < 5 && error != SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
-                    softErrors++
-                    commitText(null)?.let { commitPhrase(it) }
-                    val c = component
-                    handler.postDelayed({ if (recognizer !== r || ended) return@postDelayed; if (finishing) phraseEnded(null) else listen(c, restart = true) }, 400)
-                    return
-                }
-                if (continuous && committed.isNotBlank()) {
-                    update(mapOf("state" to "final", "text" to committed, "service" to service))
-                    return
-                }
-                // A partial transcript is still a question worth sending.
-                val heard = (state["text"] as? String)?.takeIf { state["state"] == "listening" && it.isNotBlank() }
-                if (heard != null && (error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT || error == SpeechRecognizer.ERROR_NO_MATCH)) {
-                    update(mapOf("state" to "final", "text" to heard, "service" to service))
-                    return
-                }
                 val name = errorName(error)
-                if (name == "failed" && !retried && heard == null) {
-                    retried = true
-                    handler.postDelayed({ if (live(r)) listen(null) }, 300)
-                    return
+                when {
+                    // A pause, or the recognizer wasn't ready yet: the words so far stand.
+                    name == "no-match" || finishing -> phraseEnded(r, component, null)
+                    // Still letting go of the last phrase.
+                    name == "busy" -> listenAgain(r, component, RETRY_MS)
+                    // With words heard, keep trying: the question ends by its own quiet, not by an error.
+                    name == "failed" && question.text.isNotEmpty() -> {
+                        question.phraseEnded(null, now())
+                        listenAgain(r, component, RETRY_MS)
+                    }
+                    name == "failed" && !retried -> {
+                        retried = true
+                        listenAgain(r, null, RETRY_MS)
+                    }
+                    else -> deliver(name)
                 }
-                update(mapOf("state" to "error", "error" to name, "code" to error, "retried" to retried, "service" to service, "earlyRestarts" to earlyRestarts))
             }
         })
         r.startListening(
@@ -343,40 +228,27 @@ class AssistSpeech(
                     }
                 },
         )
-        if (!restart) update(mapOf("state" to "listening", "text" to committed))
-    }
-
-    /**
-     * The utterance's words to keep: [final] (null when none came) or the
-     * fullest partial, by [DictationPick.choose]; logs which (counts only).
-     */
-    private fun commitText(final: String?): String? {
-        val pick = if (continuous) DictationPick.choose(final, fullest) else final
-        val n = { t: String? -> DictationPick.words(t).size }
-        android.util.Log.d("BawtDictation", "commit source=${if (pick == null) "none" else if (pick == final) "final" else if (final.isNullOrBlank()) "partial" else "head-restored"} finalWords=${n(final)} fullestWords=${n(fullest)} keptWords=${n(pick)}")
-        fullest = ""
-        return pick
+        if (!restart) listening()
     }
 
     /** Stop listening but keep what was heard: the recognizer still sends its result. */
     fun finish(reason: String = "tap") {
         trace("finish $reason")
         if (ended) return
-        if (endReason.isEmpty()) endReason = reason
         finishing = true
-        if (recognizer == null && continuous) return phraseEnded(null)
+        clock.removeCallbacksAndMessages(null)
+        if (question.settled) return deliver()
         recognizer?.stopListening()
-        // A recognizer that never answers stopListening (or one already between
-        // phrases) still ends the question with what was heard.
-        if (continuous) ticker.postDelayed({ phraseEnded(null) }, 2_000)
+        // A recognizer that never answers still ends the question with what was heard.
+        clock.postDelayed({ deliver() }, FINISH_MS)
     }
 
     fun stop() {
         trace("stop")
-        ticker.removeCallbacksAndMessages(null)
+        clock.removeCallbacksAndMessages(null)
         dropRecognizer()
-        // Unmute after the last recognizer's closing earcon would have played.
-        if (mutedNotify) handler.postDelayed({ if (recognizer == null) muteEarcons(false) }, 600)
+        // Once the recognizer's closing tone would have played.
+        if (muted) handler.postDelayed({ if (recognizer == null) muteTones(false) }, 600)
     }
 
     private fun dropRecognizer() {
@@ -394,7 +266,7 @@ class AssistSpeech(
      * word changed since the last report (a segment restart). Never the words.
      */
     private fun trace(event: String, text: String? = null, unstable: String? = null) {
-        val ms = android.os.SystemClock.uptimeMillis() - listenedAt
+        val ms = now() - listenedAt
         var detail = ""
         if (text != null) {
             val words = text.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
@@ -406,15 +278,15 @@ class AssistSpeech(
         if (!unstable.isNullOrBlank()) detail += " unstableChars=${unstable.length}"
         android.util.Log.d(
             "BawtDictation",
-            "+${ms}ms $event$detail committedWords=${committed.split(' ').count { it.isNotBlank() }} partialWords=${partial.split(' ').count { it.isNotBlank() }}",
+            "+${ms}ms $event$detail",
         )
     }
 
     private companion object {
-        /** Continuous dictation ends itself after this long without a word. */
-        const val IDLE_LIMIT_MS = 30_000L
-        /** A question's "no match" this soon after the sheet opened, with no speech heard, is retried. */
-        const val EARLY_WINDOW_MS = 5_000L
+        /** Started the instant the last phrase ends, a recognizer can answer "busy". */
+        const val RESTART_MS = 150L
+        const val RETRY_MS = 400L
+        const val FINISH_MS = 2_000L
         /** The Google app's recognizer first, then Speech Services by Google. */
         val GOOGLE_PACKAGES = listOf("com.google.android.googlequicksearchbox", "com.google.android.tts")
     }

@@ -11,7 +11,7 @@ import type { ToolResultBodyProps } from "./bodyProps";
 import { BAD, BotSlug, GOOD, LABEL, ParsedResultBody, PILL, TaskIdentity, TEXT, WAIT, When } from "./ResultBodyParts";
 import { humanize, plural } from "./parse";
 import {
-  deliveryTone, houseTone, parseApprovals, parseDeliveryGet, parseDeliveryList, parseHouse, parseOperations, parseQuiesceAck, parseWakeup, quiesceTone, runLabel,
+  deliveryTone, houseOutcome, houseTone, parseApprovals, parseDeliveryGet, parseDeliveryList, parseHouse, parseOperations, parseQuiesceAck, parseWakeup, quiesceTone, runLabel,
   type ApprovalRow, type DeliveryRow, type HouseRow, type OperationRow, type WakeupRow,
 } from "./controlResults";
 import { playgroundFacts } from "../playgroundCard";
@@ -289,13 +289,14 @@ export function HouseBody(props: ToolResultBodyProps) {
             </>
           );
         }
+        const outcome = houseOutcome(view);
         return (
           <>
             <div className={LINE} role="status">
               {view.bot && <BotSlug slug={view.bot} />}
               <span className="text-white/50">{view.house ? "is in house" : "is on"}</span>
               <span className="font-mono text-white/85">{view.house ?? "shared dev"}</span>
-              {view.changed != null && <StatusPill status={view.changed ? "moved" : "unchanged"} tone={view.changed ? "good" : "wait"} />}
+              {outcome && <StatusPill status={outcome} tone={outcome === "unchanged" ? "wait" : "good"} />}
             </div>
             {view.vacated && <p className={MUTED}>Left house {view.vacated}</p>}
             {view.effective && <p className={MUTED}>Takes effect {view.effective}</p>}

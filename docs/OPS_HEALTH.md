@@ -95,9 +95,9 @@ production image identity when separately authorized to release.
 previous `group_add:123` proposal is superseded.
 
 The first-party service console now reads `/v1/health/services` through Hono
-and links actions to the ops catalog. The old Docker container API returns 410;
-its direct Docker client and unused dashboard were removed. Existing Unraid
-GraphQL routes and stored customizations are not migrated or deleted. Frontend
+and links actions to the ops catalog. The old Docker container API,
+its direct Docker client, the Unraid GraphQL routes and the Unraid integration
+were removed. Frontend
 socket mounts remain until a separately approved production release and
 recreate remove them; Traefik and other consumers require their own topology
 and migration decisions before Docker privileges are confined to ops.

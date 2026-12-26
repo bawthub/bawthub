@@ -4,7 +4,7 @@ import { routeTypedTextToCall, showPrivateThread, START_FROM_CALL_WINDOW, useVoi
 import { emitCallAttachmentEvent, onCallAttachmentEvent } from "../callAttachments";
 import "../chat/testLocalStorage";
 import { DEVICE_PREF_KEYS } from "@/lib/prefKeys";
-import { readDevicePreference, writeDevicePreference } from "../devicePreference";
+import { readDevicePreference, writeDevicePreference } from "@/lib/devicePreference";
 import { getChatDraft } from "../chat/useChatUiStore";
 import { createCallWindowLink, CUT_OFF_MS, type CallWindowLink, type Frame } from "./callWindowLink";
 
@@ -109,12 +109,33 @@ describe("browser window", () => {
     controls.setMuted(true);
     assert.deepEqual(last(), { type: "command", name: "mute", value: true });
     assert.equal(controls.stopTalking(), true);
+    // The reply's end is still heard after the server has sent it all.
+    link.receive({ type: "call", bot_id: "bot-a", running: true, state: { conversationPhase: "listening", botHeard: true } });
+    assert.equal(store.getState().controls!.stopTalking(), true);
+    link.receive({ type: "call", bot_id: "bot-a", running: true, state: { conversationPhase: "listening", botHeard: false } });
+    assert.equal(store.getState().controls!.stopTalking(), false);
+    link.receive({ type: "call", bot_id: "bot-a", running: true, state: { botReply: "Hello", botHeard: true } });
     controls.toggleCall();
     assert.equal(last().name, "hang_up");
     link.receive({ type: "idle" });
     assert.equal(store.getState().controls, null);
     assert.equal(store.getState().botReply, "");
     assert.equal(store.getState().botHeard, false);
+  });
+
+  it("shows that the call is being dialled again, in the window running it and the one watching", () => {
+    open(false);
+    engine();
+    engine({ reconnecting: true });
+    assert.deepEqual(last(), { type: "state", state: { reconnecting: true } });
+    link.dispose();
+    store.setState(fresh, true);
+    open(false);
+    link.receive({ type: "call", bot_id: "bot-a", running: true, state: { callDuration: 3 } });
+    link.receive({ type: "state", state: { reconnecting: true } });
+    assert.equal(store.getState().controls!.reconnecting, true);
+    link.receive({ type: "state", state: { reconnecting: false } });
+    assert.equal(store.getState().controls!.reconnecting, false);
   });
 
   it("starts the caller's words over in the window that runs the call", () => {

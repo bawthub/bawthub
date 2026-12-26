@@ -7,6 +7,7 @@ import React from "react";
 import { toolsApi, type BotProfileDetail } from "@/app/tools/api";
 import { useBotBySlug } from "@/lib/useBots";
 import { Select } from "@/lib/ui";
+import { emitAppEvent } from "@/lib/appEvents";
 
 type ReasoningEffort = "" | "low" | "medium" | "high" | "xhigh" | "max";
 
@@ -81,7 +82,7 @@ function ReasoningEffortControl({ botSlug }: { botSlug: string }): React.ReactEl
     },
     onSuccess: (profile) => {
       queryClient.setQueryData(queryKey, profile);
-      window.dispatchEvent(new CustomEvent("app:bots-updated"));
+      emitAppEvent("app:bots-updated");
     },
   });
 
@@ -119,7 +120,6 @@ function ReasoningEffortControl({ botSlug }: { botSlug: string }): React.ReactEl
           align="end"
           disabled={saveMutation.isPending || !profile}
           error={!!error}
-          menuZIndex={1100}
           triggerClassName="!min-h-7 !h-7 bg-white/[0.04] py-0 text-caption"
         />
       )}

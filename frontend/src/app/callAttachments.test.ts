@@ -5,19 +5,22 @@ import { emitCallAttachmentEvent, startCallAttachments } from "./callAttachments
 import { splitClaimed, uploadAttachmentsForSend, type ImageAttachment } from "./chat/useImageAttachments";
 import { useChatStore } from "./chat/useChatStore";
 import { useChatUiStore } from "./chat/useChatUiStore";
-import { notify } from "./notifications/notify";
+import { notify } from "@/lib/notifications/notify";
+import { useVoiceCallControls } from "./voiceCallControls";
 
 const saved = new Map<string, string>();
 Object.defineProperty(globalThis, "localStorage", { configurable: true, value: {
   getItem: (k: string) => saved.get(k) ?? null, setItem: (k: string, v: string) => { saved.set(k, v); }, removeItem: (k: string) => { saved.delete(k); },
 } });
 const uploads: string[] = [];
+const uploadThreads: (string | null)[] = [];
 let online = true;
-mock.method(globalThis, "fetch", async (_url: string, init: { body: string | FormData }) => {
+mock.method(globalThis, "fetch", async (url: string, init: { body: string | FormData }) => {
   const name = typeof init.body === "string"
     ? (JSON.parse(init.body) as { filename: string }).filename
     : (init.body.get("file") as File).name;
   uploads.push(name);
+  uploadThreads.push(new URL(url, "http://localhost").searchParams.get("session_id"));
   if (!online) throw new Error("offline");
   return Response.json({ asset_id: `asset-${name}`, kind: "image", mime_type: "image/png", size_bytes: 1, urls: { original: `/v1/uploads/${name}` } });
 });
@@ -45,7 +48,7 @@ const sent = (keys: string[], unsent: string[] = []) =>
   emitCallAttachmentEvent({ type: "bawthub.attachments_sent", keys: keys.map(key), unsent: unsent.map(key), user_message_id: "m1", text: "what is this" });
 const statuses = (id: string) => reports.filter((r) => r.key === key(id)).map((r) => r.status);
 
-beforeEach(() => { reports = []; uploads.length = 0; notices.length = 0; online = true; });
+beforeEach(() => { reports = []; uploads.length = 0; uploadThreads.length = 0; notices.length = 0; online = true; });
 afterEach(() => {
   stop?.();
   stop = null;
@@ -62,6 +65,23 @@ it("reports what was in the box when the call started and what is added later", 
   assert.deepEqual(statuses("a.png"), ["uploading", "ready"]);
   assert.deepEqual(statuses("b.pdf"), ["uploading", "ready"]);
   assert.equal(reports.find((r) => r.status === "ready")?.attachment_id, "asset-a.png");
+});
+
+it("uploads for the conversation the call is in, and again when it turns private", async () => {
+  const a = image("a.png");
+  const kept = { source: "chat_upload" as const, targetBot: BOT, entityId: "sam" };
+  try {
+    attach(a);
+    start();
+    await flush();
+    stop?.();
+    useVoiceCallControls.setState({ callThread: "private-1" });
+    start(); // the call starts over in the private conversation
+    await flush();
+    assert.deepEqual(uploadThreads, [null, "private-1"]);
+    await uploadAttachmentsForSend([a], { ...kept, sessionId: "private-1" });
+    assert.equal(uploads.length, 2, "typing in that conversation reuses its upload");
+  } finally { useVoiceCallControls.setState({ callThread: null }); }
 });
 
 it("empties the box of what went, and shows it on the spoken message", async () => {

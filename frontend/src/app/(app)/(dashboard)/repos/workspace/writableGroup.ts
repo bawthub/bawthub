@@ -1,4 +1,4 @@
-import type { WorkspaceFile, WorkspaceGroup } from "./types";
+import type { WorkspaceFile, WorkspaceGroup } from "@/lib/repoWorkspace";
 
 /**
  * The part of a group a commit action may cover (TASK-1837). Worktree files

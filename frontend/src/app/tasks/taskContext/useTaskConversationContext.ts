@@ -7,7 +7,7 @@
  * and any host list can co-invalidate by mounting the shared query key.
  */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useAppStore } from "@/app/useAppStore";
+import { useAppStore } from "@/lib/useAppStore";
 import {
   attachTaskSession,
   fetchTaskConversationContext,
@@ -104,17 +104,8 @@ export function useAttachTaskConversation(taskRef: string | null | undefined) {
 }
 
 /**
- * TASK-705 al fix F1: taskRef travels in mutation VARIABLES, not hook argument.
- *
- * The auto-link path snapshots (taskRef, sessionId, triggerMessageId) at USER
- * MESSAGE SEND TIME and fires the link when the corresponding turn_complete
- * arrives — often several seconds later, potentially after the URL binding
- * has changed. If taskRef closed over the hook's construction arg it would
- * read the LIVE URL binding at fire time, silently linking to the wrong task
- * (or throwing when the binding cleared). Moving taskRef into `mutate` vars
- * pins the write to the value captured at send time. LinkToTaskModal's
- * link-turn mode benefits from the same shape: the picker selection travels
- * in vars, so a change between click and confirm can't corrupt the write.
+ * taskRef travels in the mutation variables, not a hook argument: the picker's
+ * selection is fixed at click time, so a later change can't link the wrong task.
  */
 export function useLinkTaskTurn() {
   const queryClient = useQueryClient();

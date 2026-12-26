@@ -6,9 +6,9 @@ import Link from "@/lib/AppLink";
 import { getPalette, type BotColorPalette } from "@/lib/botColorUtils";
 import { useBotBySlug, type BotRecord } from "@/lib/useBots";
 import { useMotionVisibility } from "@/lib/motion";
-import { BotChip } from "../chat/BotChip";
-import { useBotColors } from "../chat/useBotColors";
-import type { NotificationRelay, RelayPhase } from "./useNotificationStore";
+import { BotChip } from "@/lib/bots/BotChip";
+import { useBotColors } from "@/lib/bots/useBotColors";
+import type { NotificationRelay, RelayPhase } from "@/lib/notifications/useNotificationStore";
 
 /**
  * Bot→bot message: [avatar Sender] ↔/→ [avatar Target].

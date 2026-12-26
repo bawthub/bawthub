@@ -44,13 +44,20 @@ export interface ToolResultSummaryEntry {
   matches(name: string): boolean;
   /** One line for the collapsed header; null keeps the default detail. */
   summarize?(call: ToolActivityCall): string | null;
+  /** A finished card's header leads with the outcome, not the arguments. */
+  resultHeader?: boolean;
+  /** The body is the point of the call: the card opens at every density. */
+  opensItself?: boolean;
+  /** The body shows in full whether or not the card is open, so it never opens
+   * for its draft or running preview. */
+  bodyAlwaysShown?: boolean;
 }
 
 export const TOOL_RESULT_ENTRIES = [
   { id: "context_recall", matches: isRecallToolName, summarize: recallHeaderSummary },
   { id: "tasks_board", matches: mcpTool("tasks_board"), summarize: taskBoardSummary },
   { id: "working_memory_list", matches: mcpTool("working_memory_list"), summarize: workingMemorySummary },
-  { id: "working_memory_write", matches: isWorkingMemoryWriteName, summarize: workingMemoryWriteSummary },
+  { id: "working_memory_write", matches: isWorkingMemoryWriteName, summarize: workingMemoryWriteSummary, resultHeader: true },
   { id: "tasks_list", matches: mcpTool("tasks_list", "tasks_search_semantic"), summarize: taskListSummary },
   { id: "tasks_get", matches: mcpTool("tasks_get"), summarize: taskReadSummary },
   { id: "tasks_get_context", matches: mcpTool("tasks_get_context"), summarize: taskReadSummary },
@@ -58,14 +65,14 @@ export const TOOL_RESULT_ENTRIES = [
   { id: "messages_context", matches: mcpTool("messages_context"), summarize: messagesContextSummary },
   { id: "messages_get_by_id", matches: mcpTool("messages_get_by_id"), summarize: messageByIdSummary },
   { id: "message_list", matches: mcpTool("messages_get", "messages_preview_recent", "messages_search_all", "messages_add"), summarize: messageListSummary },
-  { id: "bots_send_message", matches: mcpTool("bots_send_message"), summarize: deliverySummary },
+  { id: "bots_send_message", matches: mcpTool("bots_send_message"), summarize: deliverySummary, bodyAlwaysShown: true },
   { id: "ops_job", matches: mcpTool("ops_run", "ops_job_status", "ops_job_cancel"), summarize: opsJobSummary },
   { id: "bots_list_available", matches: mcpTool("bots_list_available"), summarize: botsAvailableSummary },
   { id: "tool_search", matches: (name: string) => normalizeToolName(name) === "ToolSearch", summarize: toolSearchSummary },
-  { id: "tasks_write", matches: mcpTool("tasks_create", "tasks_update", "tasks_associate_current", "tasks_add_dependency", "tasks_remove_dependency", "tasks_promote", "tasks_regenerate", "tasks_delete"), summarize: taskWriteSummary },
-  { id: "tasks_reviews", matches: mcpTool("tasks_reviews_add", "tasks_reviews_list", "tasks_reviews_resolve_finding"), summarize: taskReviewSummary },
-  { id: "steps_write", matches: mcpTool("steps_add", "steps_update", "steps_set", "steps_reorder", "steps_delete"), summarize: stepWriteSummary },
-  { id: "projects", matches: mcpTool("projects_list", "projects_get", "projects_get_context", "projects_create", "projects_update", "projects_delete"), summarize: projectSummary },
+  { id: "tasks_write", matches: mcpTool("tasks_create", "tasks_update", "tasks_associate_current", "tasks_add_dependency", "tasks_remove_dependency", "tasks_promote", "tasks_regenerate", "tasks_delete"), summarize: taskWriteSummary, resultHeader: true },
+  { id: "tasks_reviews", matches: mcpTool("tasks_reviews_add", "tasks_reviews_list", "tasks_reviews_resolve_finding"), summarize: taskReviewSummary, resultHeader: true },
+  { id: "steps_write", matches: mcpTool("steps_add", "steps_update", "steps_set", "steps_reorder", "steps_delete"), summarize: stepWriteSummary, resultHeader: true },
+  { id: "projects", matches: mcpTool("projects_list", "projects_get", "projects_get_context", "projects_create", "projects_update", "projects_delete"), summarize: projectSummary, resultHeader: true },
   // TASK-2622: browser, web and media tools.
   { id: "browser", matches: mcpTool(...BROWSER_TOOLS), summarize: browserSummary },
   // `search` and `web_fetch` are llm-bawt's own chat-harness tools (TASK-3714).
@@ -107,7 +114,7 @@ export const TOOL_RESULT_ENTRIES = [
   { id: "bots_route_message", matches: mcpTool("bots_route_message"), summarize: routeSummary },
   { id: "self_fwd", matches: mcpTool("self_fwd"), summarize: forwardSummary },
   { id: "agent_context_compact", matches: mcpTool("agent_context_compact"), summarize: compactSummary },
-  { id: "secret_show", matches: isSecretShowName, summarize: (call) => secretShow(call)?.label ?? null },
+  { id: "secret_show", matches: isSecretShowName, summarize: (call) => secretShow(call)?.label ?? null, opensItself: true },
 ] as const satisfies readonly ToolResultSummaryEntry[];
 
 export type ToolResultRendererId = (typeof TOOL_RESULT_ENTRIES)[number]["id"];

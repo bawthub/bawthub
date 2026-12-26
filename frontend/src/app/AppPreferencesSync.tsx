@@ -27,7 +27,7 @@ import { useMinimumTextSize } from "@/lib/minimumTextSize";
 import { usePreferences } from "@/lib/preferences";
 import { useBots } from "@/lib/useBots";
 import { useToolChipColorSync } from "@/lib/useToolChipColors";
-import { useAppStore } from "./useAppStore";
+import { useAppStore } from "@/lib/useAppStore";
 import { botAliasTarget, type RoutableBot } from "./(app)/(fullscreen)/_botShell/botRouteState";
 import { useSetSelectedBot } from "./useSetSelectedBot";
 import { VOICE_OVERRIDE_PREF_KEY } from "./chat/useChatVoiceControls";

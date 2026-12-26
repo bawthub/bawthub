@@ -1,4 +1,4 @@
-import type { WorkspaceFile, WorkspaceGroup } from "./types";
+import type { WorkspaceFile, WorkspaceGroup } from "@/lib/repoWorkspace";
 
 /**
  * Selected keys still present and writable. Returns the same Set when nothing

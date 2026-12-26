@@ -28,7 +28,7 @@ function scene(n: number, selector: MotionSelector | (() => number) = () => 0) {
     player.update(dt, active);
     return -hips.position.x * 32767 / 200;
   };
-  return { tick, player };
+  return { tick, player, vrm };
 }
 
 function seeded(seed = 7) {
@@ -121,9 +121,10 @@ test("broken data or absent owner access leaves the ordinary controller alone", 
   assert.equal(decodeIdles(bad), null);
   const fetcher = t.mock.method(globalThis, "fetch", async () => new Response(null, { status: 403 }));
   const signal = new AbortController().signal;
-  assert.equal(await loadPrivateIdles("https://example.org/models/Rig.vrm", signal), null);
+  const { vrm } = scene(1), at = new THREE.Vector3();
+  assert.equal(await loadPrivateIdles("https://example.org/models/Rig.vrm", vrm, at, signal), null);
   assert.equal(fetcher.mock.callCount(), 0);
-  assert.equal(await loadPrivateIdles("/models/Rig.vrm", signal), null);
+  assert.equal(await loadPrivateIdles("/models/Rig.vrm", vrm, at, signal), null);
   assert.equal(fetcher.mock.callCount(), 1);
 });
 

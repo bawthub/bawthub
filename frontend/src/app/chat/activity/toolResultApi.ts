@@ -1,4 +1,4 @@
-import { copyText } from "../clipboard";
+import { copyToClipboard } from "@/lib/clipboard";
 
 export interface ToolResultMeta {
   recordId?: number;
@@ -182,7 +182,7 @@ export async function copyCompleteToolResult(
   userId: string,
   signal?: AbortSignal,
 ): Promise<boolean> {
-  return copyText(await fetchCompleteToolResult(recordId, botId, userId, signal));
+  return copyToClipboard(await fetchCompleteToolResult(recordId, botId, userId, signal));
 }
 
 // Efficiency tier for a tool result's context cost. Small results are

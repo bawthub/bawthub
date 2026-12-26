@@ -20,8 +20,8 @@ import {
   tagSetChanged,
   type TagAssignmentApi,
 } from "./botTagAssignment";
-import type { BotTag } from "./api-types";
-import { ApiError } from "./api";
+import type { BotTag } from "@/lib/api-types";
+import { ApiError } from "@/lib/apiClient";
 import type { BotRecord } from "@/lib/useBots";
 
 // Fixture bots only; no real bot's tags are read or written.

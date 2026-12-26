@@ -12,15 +12,16 @@ after(() => {
 
 test("voice capability reflects configuration without checking upstream health", async () => {
   const { voiceProxyRoutes } = await import("./voice-proxy");
+  const { installCapabilitiesRoutes } = await import("./install-capabilities");
   const fetchMock = mock.method(globalThis, "fetch", () => { throw new Error("upstream offline"); });
   try {
-    const response = await voiceProxyRoutes.request("/api/chat/voice-capability");
+    const response = await installCapabilitiesRoutes.request("/api/system/capabilities");
     assert.equal(response.status, 200);
     assert.equal(response.headers.get("cache-control"), "no-store");
-    assert.deepEqual(await response.json(), { configured: true });
-    assert.equal(fetchMock.mock.callCount(), 0);
+    assert.equal((await response.json() as { voice: boolean }).voice, true);
+    const before = fetchMock.mock.callCount();
     assert.equal((await voiceProxyRoutes.request("/api/v1/tts/providers")).status, 503);
-    assert.equal(fetchMock.mock.callCount(), 1);
+    assert.equal(fetchMock.mock.callCount(), before + 1);
   } finally {
     fetchMock.mock.restore();
   }
@@ -126,8 +127,11 @@ test("before sign-in, voice status says what works and nothing about how", async
       await next();
     }).route("/", voiceProxyRoutes);
     const url = "http://tenant.example/api/v1/tts/providers";
-    assert.deepEqual(await (await app.request(url)).json(),
-      { default_provider: "azure", providers: [{ name: "azure", healthy: false, configured: true }] });
+    // The backend reads every spelling as the same route, so each one is trimmed.
+    for (const spelling of [url, url.replace("tts/", "tts%2F"), url.replace("providers", "%70roviders")]) {
+      assert.deepEqual(await (await app.request(spelling)).json(),
+        { default_provider: "azure", providers: [{ name: "azure", healthy: false, configured: true }] }, spelling);
+    }
     assert.deepEqual(await (await app.request(url, { headers: { "x-test-user": "1" } })).json(), full);
   } finally {
     fetchMock.mock.restore();

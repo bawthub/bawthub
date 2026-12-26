@@ -14,8 +14,6 @@ export const IK_CHAINS: Partial<Record<PoseBone, [PoseBone, PoseBone]>> = {
   rightFoot: ["rightUpperLeg", "rightLowerLeg"],
 };
 
-export const isIkEnd = (bone: PoseBone | null): boolean => !!bone && bone in IK_CHAINS;
-
 /** Every joint can be moved to a spot (Move arrows, or Shift-drag on desktop). */
 export const isMovable = (bone: PoseBone | null): boolean => !!bone;
 

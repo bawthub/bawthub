@@ -42,12 +42,12 @@ mock.module("../chat/stream/ChatStreamContext", {
 let FloatingBotList: typeof import("./FloatingBotList").default;
 let requestBotActions: typeof import("./botActionsRequest").requestBotActions;
 let createRoot: typeof import("react-dom/client").createRoot;
-let modal: typeof import("../tasks/useTaskModalStore").useTaskModalStore;
+let modal: typeof import("@/lib/useTaskModalStore").useTaskModalStore;
 let chat: typeof import("../chat/useChatStore").useChatStore;
 let invalidateTaskQueries: typeof import("../tasks/taskChangedEvents").invalidateTaskQueries;
 before(async () => {
   notifyManager.setScheduler(queueMicrotask);
-  ({ useTaskModalStore: modal } = await import("../tasks/useTaskModalStore"));
+  ({ useTaskModalStore: modal } = await import("@/lib/useTaskModalStore"));
   ({ useChatStore: chat } = await import("../chat/useChatStore"));
   ({ invalidateTaskQueries } = await import("../tasks/taskChangedEvents"));
   ({ default: FloatingBotList } = await import("./FloatingBotList"));
@@ -98,7 +98,7 @@ async function render(
 
 for (const [path, expected] of [["/chat/bot_b", "bot_b"], ["/chat/bot_b/thread", "bot_b"], ["/chat/history", "bot_a"]]) {
   test(`rail selection on ${path} with a different saved bot`, async () => {
-    const { useAppStore } = await import("../useAppStore");
+    const { useAppStore } = await import("@/lib/useAppStore");
     const previous = useAppStore.getState().selectedBot;
     const previouslyHidden = hidden.splice(0); // Both choices must be visible for this comparison.
     try {

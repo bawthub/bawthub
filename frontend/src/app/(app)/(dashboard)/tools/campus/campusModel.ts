@@ -16,8 +16,6 @@
 /** Window event both campus frames are relayed as (chat/stream/windowRelays). */
 import { EMPTY_HARNESS, harnessFromSnapshot, parseLatest, parseSlot, slotKey, type HarnessInfo, type HarnessLatest, type HarnessSlot } from "./campusHarness";
 
-export const CAMPUS_WINDOW_EVENT = "app:campus-changed";
-
 /** Where new turns route (llm-bawt TASK-2116 resolver). */
 export interface CampusLocation {
   runtime: string;

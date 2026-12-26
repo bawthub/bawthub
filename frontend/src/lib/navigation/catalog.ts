@@ -21,7 +21,8 @@ function chromeForDestination(key: string): NavigationChromeDefinition {
     ...DEFAULT_CHROME,
     botControls,
     bookmark,
-    autoHideBotBar: rootKey !== "chat" && rootKey !== "home",
+    // The avatar viewer is a chat view, so it keeps the bar; its admin pages fold it.
+    autoHideBotBar: rootKey !== "chat" && rootKey !== "home" && key !== "avatar",
     pageOwnedSubNav: false,
   };
 }
@@ -54,7 +55,6 @@ export const RENAMED_DESTINATION_KEYS: Readonly<Record<string, string>> = {
   "tools.chat": "chat.history",
   "tools.tts": "voice.voices",
   "tools.avatar": "avatar.animations",
-  "tools.avatar.bones": "avatar.bones",
   "tools.media": "studio.media",
   // TASK-2168: Tuning moved from /settings/tuning to /bots/tuning.
   "settings.tuning": "bots.tuning",
@@ -76,16 +76,15 @@ export const NAVIGATION_CATALOG = [
   destination("home", "/", "Home", "BawtHub dashboard", "House", "🏠", "violet", "slate", ["dashboard"]),
   destination("chat", "/chat", "Chat", "Chat with your bots", "MessageSquare", "💬", "emerald", "chat", ["messages"]),
   destination("chat.bot", "/chat/:bot", "Chat · Bot", "Chat with a specific bot", "MessageSquare", "💬", "emerald", "chat", ["messages"], { bot: { source: "bots", label: "Bot" } }),
-  destination("avatar", "/avatar", "Avatar", "3D avatar", "PersonStanding", "🧑‍🎤", "orange", "avatar", ["vrm", "character"]),
+  destination("avatar", "/avatar", "Avatar", "3D avatar", "PersonStanding", "🧑‍🎤", "orange", "avatar", ["vrm", "character"], undefined, [alias("/avatar/bones"), alias("/tools/avatar/bones")]),
   destination("chat.history", "/chat/history", "History", "Message history", "MessagesSquare", "💬", "blue", "chat", ["history", "chat data"], undefined, [alias("/tools/chat")]),
-  destination("voice.voices", "/voice/voices", "Voices", "Text-to-speech voices and playback", "Volume2", "🔊", "pink", "voice", ["speech", "tts"], undefined, [alias("/tools/tts")]),
-  destination("voice.mixer", "/voice/voices/mixer", "Voice mixer", "Blend voices into a new one", "SlidersHorizontal", "🎚️", "pink", "voice", ["mix", "blend", "tts"]),
+  { ...destination("voice.voices", "/voice/voices", "Voices", "Text-to-speech voices and playback", "Volume2", "🔊", "pink", "voice", ["speech", "tts"], undefined, [alias("/tools/tts")]), requires: "voice" },
+  { ...destination("voice.mixer", "/voice/voices/mixer", "Voice mixer", "Blend voices into a new one", "SlidersHorizontal", "🎚️", "pink", "voice", ["mix", "blend", "tts"]), requires: "voice" },
   destination("avatar.animations", "/avatar/animations", "Animations", "Avatar animation controls", "PersonStanding", "🧑‍🎤", "cyan", "avatar", ["vrm"], undefined, [alias("/tools/avatar"), alias("/tools/avatar/animations")]),
-  destination("avatar.bones", "/avatar/bones", "Bone mapping", "Inspect avatar bones", "Bone", "🦴", "cyan", "avatar", ["vrm", "skeleton", "bones"], undefined, [alias("/tools/avatar/bones")]),
   destination("bots", "/bots", "Bots", "Manage bot profiles", "Bot", "🤖", "pink", "tools", ["agents", "profiles"], undefined, [alias("/tools/bots")]),
   destination("users", "/users", "Users", "Manage user profiles", "Users", "🪪", "blue", "tools", ["identity", "profiles"], undefined, [alias("/bots/profiles"), alias("/tools/profile")]),
   destination("ops", "/ops", "Ops", "Approvals, services and system health", "ShieldCheck", "🛡️", "amber", "tools", ["operations", "admin", "tools"], undefined, [alias("/tools")]),
-  destination("ops.services", "/ops/services", "Services", "Containers & services", "Container", "🐳", "pink", "docker", ["docker", "unraid", "containers"], undefined, [alias("/tools/docker"), alias("/docker"), alias("/unraid")]),
+  { ...destination("ops.services", "/ops/services", "Services", "Containers & services", "Container", "🐳", "pink", "docker", ["docker", "unraid", "containers"], undefined, [alias("/tools/docker"), alias("/docker"), alias("/unraid")]), requires: "ops" },
   destination("tasks", "/tasks", "Tasks", "Tasks, projects, orchestration", "ListTodo", "🤖", "blue", "tasks", ["agents", "projects"]),
   destination("tasks.relay", "/tasks/relay", "Relay", "Live bot messages and turns", "Radar", "📡", "amber", "tasks", ["relay", "timeline"], undefined, [alias("/relay")]),
   destination("tasks.all", "/tasks/all", "All Tasks", "Browse every task", "Table2", "📋", "emerald", "tasks", ["queue"]),
@@ -135,8 +134,8 @@ export const NAVIGATION_CATALOG = [
   destination("settings.host-access", "/settings/host-access", "Host access", "Hosts the bots may SSH into", "KeyRound", "🔑", "emerald", "docker", ["ssh", "keys", "hosts", "authorized_keys"]),
   destination("settings.secrets", "/settings/secrets", "Bot secrets", "Passwords and keys you gave bots", "LockKeyhole", "🔒", "emerald", "docker", ["secrets", "passwords", "api keys", "tokens", "vault"]),
   destination("settings.phone-app", "/settings/phone-app", "Phone app", "Android app and assistant button", "Smartphone", "📱", "violet", "chat", ["android", "apk", "mobile", "assistant", "download"]),
-  // TASK-3041: for whoever runs an install name service (only its admin can use it).
-  destination("settings.name-service", "/settings/name-service", "Name service", "Install names issued under your domain", "Globe", "🌐", "cyan", "docker", ["dns", "domain", "names", "suspend", "block", "reserved", "disclaimer"]),
+  // TASK-3041: for whoever runs an install name service; shown once one is connected.
+  { ...destination("settings.name-service", "/settings/name-service", "Name service", "Install names issued under your domain", "Globe", "🌐", "cyan", "docker", ["dns", "domain", "names", "suspend", "block", "reserved", "disclaimer"]), requires: "nameService" },
   destination("settings.updates", "/settings/updates", "Updates", "Installed and latest release", "Download", "⬆️", "cyan", "docker", ["update", "upgrade", "release", "version", "skills"]),
   destination("settings.context", "/settings/context", "Context", "History, summaries, and context budgets", "Gauge", "🧠", "cyan", "tools", ["history", "budget"], undefined, [alias("/tools/settings/context")]),
 ] as const satisfies ReadonlyArray<NavigationDestinationDefinition>;

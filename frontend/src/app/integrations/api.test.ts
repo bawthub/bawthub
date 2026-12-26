@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { CALLBACK_PATH, integrationError, integrationsApi } from "./api";
+import { integrationError, integrationsApi } from "./api";
 
 test("integration API keeps settings, redirect start and disconnect separate from providers", async (t) => {
   const calls: Array<{ url: string; init?: RequestInit }> = [];
@@ -9,7 +9,7 @@ test("integration API keeps settings, redirect start and disconnect separate fro
     return Response.json({ integrations: [], authorization_url: "https://accounts.google.com/o/oauth2/v2/auth" });
   });
   assert.deepEqual(await integrationsApi.list(), []);
-  await integrationsApi.configure("google-keep", { client_id: "id", client_secret: "secret", redirect_uri: "https://dev.bawthub.com" + CALLBACK_PATH });
+  await integrationsApi.configure("google-keep", { client_id: "id", client_secret: "secret", redirect_uri: "https://app.example.com/api/chat/proxy/v1/integrations/google-keep/callback" });
   await integrationsApi.connect("google-keep", "/setup");
   await integrationsApi.disconnect("google-keep");
   assert.equal(calls[1].init?.method, "PUT");

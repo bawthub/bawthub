@@ -1,4 +1,5 @@
-import { notify } from "../notifications";
+import { apiError } from "@/lib/apiClient";
+import { notify } from "@/lib/notifications/notify";
 import type { TakeBackOutcome } from "./cancelQueuedSteer";
 
 /** Ask the server to cancel exactly this durable delivery, and say what it
@@ -10,7 +11,7 @@ export async function requestDeliveryCancel(deliveryId: string): Promise<{ outco
     });
     // The server also publishes the authoritative CANCELLED lifecycle.
     if (response.ok) return { outcome: "cancelled", detail: "" };
-    const detail = ((await response.json().catch(() => null)) as { detail?: string } | null)?.detail ?? `HTTP ${response.status}`;
+    const detail = (await apiError(response)).message;
     if (response.status !== 409 || detail.includes("FAILED")) return { outcome: "uncertain", detail };
     // It left the queue: cancelled before (a repeat), or on its way to the bot.
     return { outcome: detail.includes("CANCELLED") ? "cancelled" : "started", detail };

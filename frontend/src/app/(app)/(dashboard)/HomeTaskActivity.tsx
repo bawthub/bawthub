@@ -4,9 +4,9 @@ import { useQuery } from "@tanstack/react-query";
 import { ArrowRight, Pin } from "lucide-react";
 import Link from "@/lib/AppLink";
 import { TaskTag, TaskStatusBadge } from "@/app/tasks/TaskTag";
-import { useTaskModalStore } from "@/app/tasks/useTaskModalStore";
-import { useAppStore } from "@/app/useAppStore";
-import { timeAgo } from "@/lib/timeAgo";
+import { useTaskModalStore } from "@/lib/useTaskModalStore";
+import { useAppStore } from "@/lib/useAppStore";
+import { timeAgo } from "@/lib/dates";
 import { useMinuteNow } from "@/lib/useMinuteNow";
 import { HOME_BOARD_HREF, TASK_HOME_QUERY_KEY, type TaskHomeReply } from "@/lib/taskHome";
 

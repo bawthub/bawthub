@@ -2,8 +2,8 @@
 // still pointer, instead of bouncing on and off it, and pills stay reachable.
 // Run: node scripts/browser-checks/run.mjs pills-clear-pointer
 // It drives the app's own row with the real mouse, which that runner provides.
-import { useNotificationStore as store } from "./useNotificationStore";
-import type { RelayPhase } from "./useNotificationStore";
+import { useNotificationStore as store } from "@/lib/notifications/useNotificationStore";
+import type { RelayPhase } from "@/lib/notifications/useNotificationStore";
 
 type MovePointer = (x: number, y: number) => Promise<void>;
 
@@ -124,6 +124,30 @@ export async function verifyPillsClearPointer() {
     await move(Math.round(box.left + box.width / 2), Math.round(box.top + box.height / 2));
     await wait(100);
     checks["hovering the menu moves the row below it"] = pillTop()! >= Math.floor(box.bottom);
+
+    // A notice with its own button: it waits for a mouse coming up from the page.
+    clear();
+    await move(middle, 400);
+    await wait(SETTLED_MS);
+    let undone = 0;
+    const offerUndo = () => store.getState().notify("Archived: Report", { action: { label: "Undo", onClick: () => { undone++; } } });
+    offerUndo();
+    await wait(400);
+    const undo = [...document.querySelectorAll<HTMLElement>(".event-ticker button")].find((el) => el.textContent === "Undo")!;
+    const target = undo.getBoundingClientRect();
+    const [x, y] = [Math.round(target.left + target.width / 2), Math.round(target.top + target.height / 2)];
+    for (let at = 400; at > y; at -= 3) await move(x, at);
+    await move(x, y);
+    await wait(100);
+    const hit = document.elementFromPoint(x, y);
+    checks["Undo stays put for a mouse coming up to it"] = hit === undo;
+    (hit as HTMLElement | null)?.click();
+    checks["Undo can be pressed there"] = undone === 1;
+    // The mouse is still on the menu: the next one gets out of its way.
+    await wait(SETTLED_MS);
+    offerUndo();
+    await wait(400);
+    checks["one that arrives under a still mouse moves away"] = !document.elementFromPoint(x, y)?.closest(".event-ticker > li");
   } finally {
     button.remove();
     clear();

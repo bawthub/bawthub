@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { auditActors, buildAuditTimeline, filterAudit, requestRunFailed } from "./audit";
-import type { ApprovalRequest, OpsJob } from "./types";
+import type { ApprovalRequest, OpsJob } from "@/lib/opsApi";
 
 const req = (over: Partial<ApprovalRequest>): ApprovalRequest => ({
   id: "r1",

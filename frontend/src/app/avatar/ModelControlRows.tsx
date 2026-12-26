@@ -1,125 +1,12 @@
 "use client";
 
-import { useState } from "react";
-import { ChevronDown, ChevronRight, Eye, EyeOff, RotateCcw } from "lucide-react";
+import { Eye, EyeOff } from "lucide-react";
 import {
-  applyControl, controlDisplayLabel, controlGroups, explicitParams, isControlOn, resolveControlValues,
+  applyControl, controlDisplayLabel, isControlOn,
   type ControlRow, type ControlsSpec, type ControlValues,
 } from "./modelControls";
 import { LockButton } from "./LockButton";
-import { keepLockedControls, lockKey, type StyleLocks } from "./styleLocks";
-
-/** Rows for a model's imported menu (`extras.bawthubControls`), in the same
- *  look as the Skin & face rows: one collapsible group per submenu, eye
- *  toggles, a select for exclusive choices, buttons for presets, and a count
- *  of the menu entries the viewer can't do. */
-export function ModelControlRows({
-  spec,
-  values,
-  inherited,
-  onChange,
-  filter = "",
-  locks,
-  onToggleLock,
-}: {
-  spec: ControlsSpec;
-  /** Saved values: only params the user explicitly set */
-  values: ControlValues | undefined;
-  /** What untouched params show on the scene (a look saved before controls) */
-  inherited?: ControlValues;
-  onChange: (next: ControlValues | undefined) => void;
-  /** Lower-cased search text; rows whose label doesn't match are hidden */
-  filter?: string;
-  /** Locked settings (see styleLocks.ts); Reset keeps them */
-  locks?: StyleLocks;
-  onToggleLock?: (key: string) => void;
-}) {
-  const [open, setOpen] = useState<Set<string>>(new Set());
-  const [showMissing, setShowMissing] = useState(false);
-  // Rows show the actual look: explicit choices, else what the scene inherits.
-  const explicit = explicitParams(spec, values);
-  const current = resolveControlValues(spec, { ...inherited, ...values });
-  const changed = explicit.size > 0;
-  const toggleOpen = (name: string) => setOpen((s) => {
-    const n = new Set(s);
-    if (n.has(name)) n.delete(name); else n.add(name);
-    return n;
-  });
-  const unsupported = spec.controls.filter((c) => c.status === "unsupported");
-  const groups = controlGroups(spec)
-    .map((g) => ({
-      ...g,
-      rows: filter && !g.name.toLowerCase().includes(filter)
-        ? g.rows.filter((r) => r.label.toLowerCase().includes(filter) || r.controls.some((c) => controlDisplayLabel(c).toLowerCase().includes(filter)))
-        : g.rows,
-    }))
-    .filter((g) => g.rows.length > 0);
-  if (groups.length === 0 && (filter || unsupported.length === 0)) return null;
-
-  return (
-    <div data-testid="model-control-rows">
-      <div className="flex items-center gap-1.5 px-1 min-h-11">
-        <span className="flex-1 min-w-0 text-caption font-semibold text-white/60">Avatar menu</span>
-        {changed && (
-          <button
-            onClick={() => onChange(keepLockedControls(values, locks))}
-            className="flex items-center justify-center h-11 w-11 -mr-1 text-white/40 hover:text-white/80 shrink-0"
-            title="Reset avatar menu"
-            aria-label="Reset avatar menu"
-          >
-            <RotateCcw className="h-3.5 w-3.5" />
-          </button>
-        )}
-      </div>
-      <div className="flex flex-col gap-1 ml-2">
-        {groups.map((g) => {
-          const isOpen = open.has(g.name) || !!filter;
-          return (
-            <div key={g.name}>
-              <button
-                onClick={() => toggleOpen(g.name)}
-                aria-expanded={isOpen}
-                className="flex items-center gap-1.5 w-full min-h-11 text-left px-1 text-caption text-white/55 hover:text-white/90"
-              >
-                {isOpen ? <ChevronDown className="h-3 w-3 shrink-0" /> : <ChevronRight className="h-3 w-3 shrink-0" />}
-                <span className="truncate">{g.name}</span>
-              </button>
-              {isOpen && (
-                <div className="flex flex-col ml-3">
-                  <MenuRows spec={spec} rows={g.rows} values={values} current={current} explicit={explicit} onChange={onChange} locks={locks} onToggleLock={onToggleLock} />
-                </div>
-              )}
-            </div>
-          );
-        })}
-        {!filter && unsupported.length > 0 && (
-          <div>
-            <button
-              onClick={() => setShowMissing((s) => !s)}
-              aria-expanded={showMissing}
-              className="flex items-center gap-1.5 w-full min-h-11 text-left px-1 text-caption text-white/50 hover:text-white/80"
-            >
-              {showMissing ? <ChevronDown className="h-3 w-3 shrink-0" /> : <ChevronRight className="h-3 w-3 shrink-0" />}
-              <span className="truncate">Not available here ({unsupported.length})</span>
-            </button>
-            {showMissing && (
-              <ul className="ml-3 flex flex-col gap-2 py-1">
-                {unsupported.map((c) => (
-                  <li key={c.id} className="px-1 text-caption text-white/55 break-words">
-                    {[...c.group, c.label].join(" / ")}
-                    {c.reasons?.length ? (
-                      <span className="block text-white/45">{shortReason(c.reasons[0])}</span>
-                    ) : null}
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-        )}
-      </div>
-    </div>
-  );
-}
+import { lockKey, type StyleLocks } from "./styleLocks";
 
 /** The rows of one menu group (TASK-3647: also shown inline on a clothing
  *  card). `changedOnly` keeps rows whose parameter the user set. */

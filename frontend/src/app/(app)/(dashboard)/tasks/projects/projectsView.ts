@@ -7,7 +7,7 @@
 import { useCallback, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { create } from "zustand";
-import { choiceFormat, readDevicePreference, writeDevicePreference } from "@/app/devicePreference";
+import { choiceFormat, readDevicePreference, writeDevicePreference } from "@/lib/devicePreference";
 import { DEVICE_PREF_KEYS } from "@/lib/prefKeys";
 import { PROJECT_LIST_QUERY, type AgentProject, type TaskDependencySummary } from "@/app/tasks/api";
 import { useTasksGrid, type AllTasksRow } from "../_components/useTasksGrid";

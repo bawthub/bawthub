@@ -13,34 +13,10 @@ import { Check, Copy } from "lucide-react";
 import type { ToolActivityCall } from "../activity/agentActivity";
 import { fetchCompleteToolResult } from "../activity/toolResultApi";
 import { useChatPaneBot } from "../chatPaneBot";
-import { useAppStore } from "../../useAppStore";
-import { copyText } from "../clipboard";
+import { useAppStore } from "@/lib/useAppStore";
+import { copyToClipboard, copyToClipboardDeferred } from "@/lib/clipboard";
 import { toolCardCopyText } from "./toolCardCopy";
 import { shouldFetchComplete, toolResultFullKey } from "./useCompleteToolResult";
-
-/**
- * Safari drops the click's permission across an `await`, so a text that still
- * has to be fetched goes in as a pending ClipboardItem where that API exists.
- */
-async function copyPending(text: Promise<string>): Promise<boolean> {
-  const clip = typeof navigator !== "undefined" ? navigator.clipboard : undefined;
-  if (clip?.write && typeof ClipboardItem !== "undefined" && window.isSecureContext) {
-    try {
-      const blob = text.then((value) => new Blob([value], { type: "text/plain" }));
-      // A write refused at once never reads the item; `text` below still reports the failure.
-      blob.catch(() => {});
-      await clip.write([new ClipboardItem({ "text/plain": blob })]);
-      return true;
-    } catch {
-      // fall through to the plain path
-    }
-  }
-  try {
-    return await copyText(await text);
-  } catch {
-    return false;
-  }
-}
 
 export default function ToolCardCopyButton({ call }: { call: ToolActivityCall }) {
   // Optional: a header-only card may render where no query client is mounted.
@@ -67,12 +43,12 @@ export default function ToolCardCopyButton({ call }: { call: ToolActivityCall })
         })
         : fetchCompleteToolResult(recordId, botId, userId);
       // If the stored result can't be read, copy what the card holds rather than nothing.
-      ok = await copyPending(full.then(
+      ok = await copyToClipboardDeferred(full.then(
         (response) => toolCardCopyText(call, { response }),
         () => toolCardCopyText(call),
       ));
     } else {
-      ok = await copyText(toolCardCopyText(call));
+      ok = await copyToClipboard(toolCardCopyText(call));
     }
     if (ok) {
       setCopied(true);

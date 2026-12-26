@@ -1,24 +1,23 @@
 "use client";
 
+import { PersonStanding } from "lucide-react";
 import AnimationTriggersAdmin from "@/app/AnimationTriggersAdmin";
 import PageHeader from "@/app/(app)/(dashboard)/tools/_components/PageHeader";
 import ToolsPageShell from "@/app/(app)/(dashboard)/tools/_components/ToolsPageShell";
-import { useAvatarViewControls } from "../avatarViews";
-import { LiveAvatarSettings } from "../LiveAvatarSettings";
+import { useToolsPageControls } from "@/app/tools/toolsPageControls";
 
 export default function AvatarAnimationsPage() {
-  useAvatarViewControls("/avatar/animations");
+  useToolsPageControls("/avatar/animations", { actions: [{ label: "Viewer", Icon: PersonStanding, href: "/avatar" }] });
   return (
     <ToolsPageShell
       header={
         <PageHeader
           title="Avatar — Animations"
-          description="Manage the catalog of animation clips the system can pick from to accompany a voice response. Names must match the FBX clip names in public/models/animations/."
+          description="The animations the system can pick from to go with a voice reply, and when to use each."
         />
       }
     >
-      <div className="@container max-w-2xl space-y-6">
-        <LiveAvatarSettings />
+      <div className="max-w-2xl">
         <AnimationTriggersAdmin />
       </div>
     </ToolsPageShell>

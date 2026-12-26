@@ -1,5 +1,5 @@
 /** App pages that can sit beside a pinned chat (WorkspaceSplitLayout). */
-const DASHBOARD_ROUTES = ["/bots", "/users", "/ops", "/settings", "/chat/history", "/voice/voices", "/avatar","/studio/media", "/tasks", "/studio", "/relay", "/repos"];
+const DASHBOARD_ROUTES = ["/bots", "/users", "/ops", "/settings", "/chat/history", "/voice/voices", "/avatar","/studio/media", "/tasks", "/studio", "/relay", "/repos", "/start"];
 
 export function supportsWorkspaceSplit(pathname: string): boolean {
   if (pathname === "/") return true;

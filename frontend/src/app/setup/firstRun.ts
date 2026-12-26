@@ -48,33 +48,9 @@ export function hasInitialAdmin(savedNow: boolean, knownUserCount: number | null
   return savedNow || (knownUserCount !== null && knownUserCount > 0);
 }
 
-/**
- * What the Welcome step reports. Bots are what make an install "set up": an
- * install whose only state is its administrator (often created by the
- * installer just before /setup opens) is still a first run.
- */
-export type WelcomeKind = "existing" | "admin-ready" | "clean" | "checking";
-
-export function welcomeKind(users: number | null, bots: number | null): WelcomeKind {
-  if ((bots ?? 0) > 0) return "existing";
-  if (bots === 0) return (users ?? 0) > 0 ? "admin-ready" : users === 0 ? "clean" : "checking";
-  return (users ?? 0) > 0 ? "existing" : "checking";
-}
-
-/**
- * Finalize copy for a single custom bot versus the starter lineup, whose
- * coordinator opens the guided chat.
- */
-export function finalizeCopy(lineup: boolean): { guide: string; kept: string } {
-  return lineup
-    ? {
-        guide: "Your coordinator will start the first chat and ask what you want to do. No repo needed.",
-        kept: "Your bot selection and other choices are kept.",
-      }
-    : {
-        guide: "Your bot will start the first chat and ask what you want to do. No repo needed.",
-        kept: "Your bot name, icon, prompt and other choices are kept.",
-      };
+/** What the last step says when a connection has to be fixed first. */
+export function keptCopy(lineup: boolean): string {
+  return lineup ? "Your bot selection and other choices are kept." : "Your bot name, icon, prompt and other choices are kept.";
 }
 
 async function fetchCount(

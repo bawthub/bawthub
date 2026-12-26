@@ -3,6 +3,7 @@
  * on/off, the selected joint, which figures show, the camera framing for both
  * figures, and the saved animations (handed to the driver for playback).
  */
+import { confirmAction } from "@/lib/ui/confirmAction";
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import type { PoseBone } from "@/lib/avatarPoseAnimation";
 import { PoseDriver } from "./poseDriver";
@@ -10,7 +11,7 @@ import type { PoseFraming, PoseView } from "./PoseLayer";
 import { deletePoseAnimation, usePoseAnimations } from "./poseAnimations";
 import { setClipDraft, setSavedDraft } from "./PoseBar";
 import { clipAsKeys } from "../clipEdit/clipEdit";
-import { switchFormat, useDevicePreference } from "@/app/devicePreference";
+import { switchFormat, useDevicePreference } from "@/lib/devicePreference";
 import { DEVICE_PREF_KEYS } from "@/lib/prefKeys";
 
 const NARROW = "(max-width: 767px)";
@@ -66,7 +67,7 @@ export function usePoseMode(isVrm: boolean) {
   }, [saved, posing, setPosing]);
   const deleteSaved = useCallback(async (name: string) => {
     const anim = saved.find((a) => a.name === name);
-    if (!anim || !window.confirm(`Delete the animation “${anim.name}”?`)) return false;
+    if (!anim || !(await confirmAction({ title: `Delete the animation “${anim.name}”?`, confirmLabel: "Delete animation" }))) return false;
     return deletePoseAnimation(anim.id);
   }, [saved]);
   const savedNames = useMemo(() => new Set(saved.map((a) => a.name)), [saved]);

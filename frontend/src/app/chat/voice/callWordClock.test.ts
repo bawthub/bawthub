@@ -167,21 +167,6 @@ test("a cut-off reply stops counting as heard at once", () => {
   assert.deepEqual(heard, [true, false]);
 });
 
-test("a live avatar's reply counts as heard until the avatar has played it", (t) => {
-  t.mock.timers.enable({ apis: ["setTimeout"] });
-  let pending = 0.4;
-  const heard: boolean[] = [];
-  const { clock } = make({ avatarPending: () => pending, onHeard: (h) => heard.push(h) });
-  clock.frame(1, true);
-  clock.add("word", 0.5);
-  clock.end();
-  t.mock.timers.tick(40);
-  assert.deepEqual(heard, [true]);
-  pending = 0;
-  t.mock.timers.tick(40);
-  assert.deepEqual(heard, [true, false]);
-});
-
 test("a word without a place in the audio shows at once", () => {
   const { shown, clock } = make();
   clock.add("now");
@@ -210,24 +195,9 @@ test("a slow headset holds the word back by its delay", (t) => {
   assert.deepEqual(shown, ["late"]);
 });
 
-test("speech played by a live avatar is followed too", (t) => {
-  t.mock.timers.enable({ apis: ["setTimeout"] });
-  let pending = 1;
-  const { shown, clock } = make({ avatarPending: () => pending });
-  clock.frame(1, true);
-  clock.add("word", 0.5);
-  t.mock.timers.tick(40);
-  assert.deepEqual(shown, []);
-  pending = 0.4;
-  t.mock.timers.tick(40);
-  assert.deepEqual(shown, ["word"]);
-});
-
-test("the bot counts as speaking only while its audio plays, so not in a pause mid-reply", (t) => {
-  t.mock.timers.enable({ apis: ["setTimeout"] });
-  let pending = 0;
+test("the bot counts as speaking only while its audio plays, so not in a pause mid-reply", () => {
   const speaking: boolean[] = [];
-  const { clock } = make({ avatarPending: () => pending, onSpeaking: (s) => speaking.push(s) });
+  const { clock } = make({ onSpeaking: (s) => speaking.push(s) });
   clock.frame(1, false);
   clock.add("Checking.", 0.2);
   clock.played(0.6);
@@ -237,10 +207,24 @@ test("the bot counts as speaking only while its audio plays, so not in a pause m
   // Audio after a cut is dropped unplayed; it still counts as decoded.
   clock.frame(1, true);
   assert.deepEqual(speaking, [true, false]);
-  pending = 0.4;
-  clock.frame(1, true);
+  clock.frame(1, false);
   assert.deepEqual(speaking, [true, false, true]);
-  pending = 0;
-  t.mock.timers.tick(40);
+  clock.played(2);
   assert.deepEqual(speaking, [true, false, true, false]);
+});
+
+test("TASK-4199: after a reconnect the server counts from zero again, and words still land with their sound", () => {
+  const { shown, clock } = make();
+  clock.frame(3, false);
+  clock.add("before", 2.5);
+  clock.end();
+  clock.played(1);
+  clock.newStream();
+  clock.clear();
+  clock.add("after", 0.5);
+  clock.frame(1, false);
+  clock.played(3.4);
+  assert.deepEqual(shown, []);
+  clock.played(3.5);
+  assert.deepEqual(shown, ["after"]);
 });

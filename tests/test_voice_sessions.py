@@ -142,6 +142,9 @@ def test_stt_shutdown_releases_claim_after_successful_connection(
         async def recv(self):
             return msgpack.packb({"type": "Ready"})
 
+        async def send(self, data: bytes):
+            pass
+
         async def close(self):
             pass
 
@@ -181,6 +184,9 @@ def test_stt_shutdown_without_iteration_releases_claim(
         async def recv(self):
             return msgpack.packb({"type": "Ready"})
 
+        async def send(self, data: bytes):
+            pass
+
         async def close(self):
             pass
 
@@ -208,6 +214,9 @@ def test_stt_iterator_end_retains_claim_until_socket_closes(
     class Socket:
         async def recv(self):
             return msgpack.packb({"type": "Ready"})
+
+        async def send(self, data: bytes):
+            pass
 
         async def close(self):
             pass
@@ -274,6 +283,9 @@ def test_stt_failed_close_keeps_gpu_claim(monkeypatch: pytest.MonkeyPatch):
     class Socket:
         async def recv(self):
             return msgpack.packb({"type": "Ready"})
+
+        async def send(self, data: bytes):
+            pass
 
         async def close(self):
             raise OSError("close outcome uncertain")
@@ -430,7 +442,6 @@ def _session_socket(bot_id: str, then: list[object]) -> Any:
     update = {
         "type": "session.update",
         "session": {
-            "allow_recording": False,
             "bot_id": bot_id,
             "user_id": "sample-user",
             "voice": "unmute",
@@ -450,7 +461,7 @@ def _handler() -> Any:
     from unittest.mock import AsyncMock
 
     return SimpleNamespace(
-        update_session=AsyncMock(), tts_mode=False, tts_voice="unmute", recorder=None
+        update_session=AsyncMock(), tts_mode=False, tts_voice="unmute"
     )
 
 

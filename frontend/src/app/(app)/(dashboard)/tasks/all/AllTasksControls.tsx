@@ -8,10 +8,10 @@
 
 import { useCallback, useMemo, useRef, useState } from "react";
 import { Columns3, RotateCcw, X } from "lucide-react";
-import AnchoredPopover from "@/app/AnchoredPopover";
+import AnchoredPopover from "@/lib/ui/AnchoredPopover";
 import { FilterCount } from "@/app/SecondaryNavRows";
-import { BotSelect } from "@/app/chat/BotSelect";
-import { useBotColors } from "@/app/chat/useBotColors";
+import { BotSelect } from "@/lib/bots/BotSelect";
+import { useBotColors } from "@/lib/bots/useBotColors";
 import { PRIORITY_FILTER_OPTIONS } from "@/app/tasks/taskPriority";
 import { useBots } from "@/lib/useBots";
 import { Select } from "@/lib/ui";
@@ -28,7 +28,7 @@ import {
   statusCounts,
   useAllTasksView,
 } from "./allTasksView";
-import { writeDevicePreference } from "@/app/devicePreference";
+import { writeDevicePreference } from "@/lib/devicePreference";
 import { DEVICE_PREF_KEYS } from "@/lib/prefKeys";
 
 const TIME_OPTIONS = TIME_FILTERS.map(({ value, label }) => ({ value, label }));
@@ -146,7 +146,7 @@ function GridTools() {
         <Columns3 className="h-3.5 w-3.5" aria-hidden />
         Columns
       </button>
-      <AnchoredPopover open={open} onClose={close} anchorRef={trigger} align="right" offset={6} className="floating-glass-surface z-[220] w-56 rounded-xl border p-1.5">
+      <AnchoredPopover open={open} onClose={close} anchorRef={trigger} align="right" offset={6} className="floating-glass-surface w-56 rounded-xl border p-1.5">
         <div role="dialog" aria-label="Task columns" className="max-h-[60vh] overflow-y-auto">
           {columns.map((column) => {
             const id = column.getColId();

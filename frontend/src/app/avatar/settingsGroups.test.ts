@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { buildSettingsPlan, materialShown, menuVisibility, meshSection, meshShown, sectionResetPatch } from "./settingsGroups";
-import { DEFAULT_MATERIAL_OVERRIDES } from "./constants";
+import { DEFAULT_MATERIAL_OVERRIDES } from "@/lib/avatarSettings";
 import type { ControlsSpec } from "./modelControls";
 import type { MaterialInfo, MeshInfo, MorphTargetInfo } from "./types";
 
@@ -21,6 +21,27 @@ test("pieces sort by what they are (TASK-3647)", () => {
   assert.equal(meshSection("Hair"), "Hair, ears & tail");
   assert.equal(meshSection("Body"), "Skin");
   assert.equal(meshSection("Thing42"), "Other pieces");
+  assert.equal(meshSection("BaseLayer"), "Underwear & legwear");
+  assert.equal(meshSection("Knit"), "Tops");
+  assert.equal(meshSection("KnitSkirt"), "Bottoms");
+  assert.equal(meshSection("leftOptics"), "Eyes");
+});
+
+test("face, eye and hair colors stay with their body part, painted-on clothing doesn't (TASK-4154)", () => {
+  const plan = buildSettingsPlan({
+    meshes: [mesh("Face"), mesh("Hair"), mesh("Body")],
+    morphTargets: [],
+    materials: [
+      mat("Face", "Upper vermilion"), mat("Face", "Palate"), mat("Face", "Inner cheek"), mat("Face", "LidLash"),
+      mat("Face", "LidSkin"), mat("Face", "Choker"), mat("Hair", "Espresso • swept undercut"), mat("Body", "Gizmo"),
+      mat("leftOptics", "leftOptics"), mat("Body", "rightOptics"), mat("Body", "GuardHair"),
+    ],
+  });
+  const body = Object.fromEntries(plan.body.map((s) => [s.name, s.materials.map((m) => m.materialName)]));
+  assert.deepEqual(body.Face, ["Upper vermilion", "Palate", "Inner cheek"]);
+  assert.deepEqual(body.Eyes, ["LidLash", "LidSkin", "leftOptics", "rightOptics"]);
+  assert.deepEqual(body["Hair, ears & tail"], ["Espresso • swept undercut", "GuardHair"]);
+  assert.deepEqual(plan.clothing.flatMap((s) => s.items.map((i) => i.label)), ["Choker", "Gizmo"]);
 });
 
 test("a piece carries its colors and fit; driven body shapes appear once, under Body → Shape", () => {

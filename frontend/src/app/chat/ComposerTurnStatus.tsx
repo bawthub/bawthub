@@ -14,7 +14,7 @@ import ComposerVoiceLine from "./ComposerVoiceLine";
 import { useVoicePlaybackStore } from "./voice/voicePlaybackStore";
 import { useBotBySlug } from "@/lib/useBots";
 import { getPalette } from "@/lib/botColorUtils";
-import { useBotColors } from "./useBotColors";
+import { useBotColors } from "@/lib/bots/useBotColors";
 import { listenTopmostEscape } from "@/lib/ui/topmostEscape";
 import { useSideChats } from "./sideChat/sideChatStore";
 import type { ChatLane } from "./sideChat/lanes";
@@ -88,7 +88,7 @@ function ActiveTurnStatus({ botId, draft, voiceLine, lineColor, lane }: { botId:
   const live = useInFlightTurn(botId, userMessageId);
   const view = useMemo<ActiveReasoningView | null>(() => userMessageId ? {
     userMessageId, turnId: phase?.turnId, live: true, reasoning: "", reasoningUpdatedAt: 0,
-    reasoningBreakOffsets: [], pendingActivity,
+    pendingActivity,
   } : null, [userMessageId, phase?.turnId, pendingActivity]);
   const activity = useTurnActivity(botId, view);
   const [tick, setTick] = useState(() => ({ key: "", now: Date.now(), shownFor: 0 }));

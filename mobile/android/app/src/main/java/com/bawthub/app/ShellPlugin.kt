@@ -31,7 +31,7 @@ class ShellPlugin : Plugin() {
         const val SHELL_API = 1
         /** Uploaded files (chat images and attachments) on the server. */
         private const val UPLOADS_PATH = "/api/chat/uploads/"
-        val CAPABILITIES = listOf("call", "audioFocus", "assist", "autoplay", "signIn", "share", "assistSheet", "servers", "dictate", "assistLevel", "playbackLock", "soundMode", "haptic", "callStatus", "handsFree", "fullscreen")
+        val CAPABILITIES = listOf("call", "audioFocus", "assist", "autoplay", "signIn", "share", "servers", "dictate", "playbackLock", "soundMode", "haptic", "callStatus", "handsFree", "fullscreen", "startRoute")
 
         /** An OS entry (assistant button) that arrived before the web app was listening. */
         @Volatile var pendingAction: String? = null
@@ -102,13 +102,6 @@ class ShellPlugin : Plugin() {
     @PluginMethod
     fun playbackRelease(call: PluginCall) {
         PlaybackLock.release(surface)
-        call.resolve()
-    }
-
-    /** Stop every spoken reply, on every surface. */
-    @PluginMethod
-    fun playbackStopAll(call: PluginCall) {
-        PlaybackLock.stopAll()
         call.resolve()
     }
 
@@ -331,7 +324,11 @@ class ShellPlugin : Plugin() {
     fun startCall(call: PluginCall) {
         val label = call.getString("label")?.takeIf { it.isNotBlank() } ?: "BawtHub"
         try {
-            call.resolve(JSObject().put("started", CallController.start(context, label, call.getBoolean("handsFree", false) == true)))
+            call.resolve(JSObject().put("started", CallController.start(
+                context, label,
+                handsFree = call.getBoolean("handsFree", false) == true,
+                onEarpiece = call.getString("route") == "earpiece",
+            )))
         } catch (e: Exception) {
             call.reject(e.message ?: "Could not register the call", e)
         }

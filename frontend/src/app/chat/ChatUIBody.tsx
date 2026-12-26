@@ -18,7 +18,7 @@ import { useImageAttachments } from "./useImageAttachments";
 import { useSavedAttachments } from "./savedAttachments";
 import ChatDialogs from "./ChatDialogs";
 import ImageDropOverlay from "./ImageDropOverlay";
-import { useAppStore } from "../useAppStore";
+import { useAppStore } from "@/lib/useAppStore";
 import { useInjectUserPrefix, useShowChatTimeline } from "./chatPreferences";
 import { useChatVoicePrefs } from "./voice/useChatVoicePrefs";
 import { useToolActivityCatchUp } from "./useToolActivityCatchUp";
@@ -48,13 +48,9 @@ import { useStreamingBottomPin } from "./useStreamingBottomPin";
 import { useSideComposer } from "./sideChat/useSideComposer";
 import { useLiveTurnMessages } from "./turns/liveTurns";
 import { useTurnComplete } from "./turns/useTurnComplete";
-// TASK-705: task-binding concern lives in its own dir; ChatUI only mounts.
-import { TaskBindingChip } from "./taskBinding/TaskBindingChip";
 import { QueueHoldStrip } from "./QueueHoldStrip";
 import { CallPaneLayer } from "./CallPaneLayer";
-import { useAutoLinkBoundTask } from "./taskBinding/useAutoLinkBoundTask";
 import { useLinkTaskModalStore } from "@/app/tasks/link/useLinkTaskModalStore";
-import { useTaskBindingParam } from "./taskBinding/useTaskBindingParam";
 import { useChatStreamSync } from "./stream/useChatStreamSync";
 import { useChatSenders } from "./stream/useChatSenders";
 import { useToolActivityFetch } from "./activity/useToolActivityFetch";
@@ -70,9 +66,10 @@ import { chatBotMeta } from "./botMeta";
 import { messageAuthorFromBotProfile } from "./messageAuthor";
 import { useViewerAuthorState } from "./useViewerAuthor";
 import { useTurnActive } from "./turns/useTurnActive";
-import { useDevicePreference } from "@/app/devicePreference";
+import { useDevicePreference } from "@/lib/devicePreference";
 import { DEVICE_PREF_KEYS } from "@/lib/prefKeys";
 import { CHAT_DEBUG_FORMAT } from "@/app/chat/chatDebug";
+import { emitAppEvent, onAppEvent } from "@/lib/appEvents";
 
 export interface ChatUIProps {
   initialBotId?: string;
@@ -142,11 +139,7 @@ export const ChatUIBody: React.FC<ChatUIProps> = ({ botId }) => {
   const earlierSession = useEarlierSession({
     botId: selectedBot, userId: selectedUser || null, sessionId: selectedThread, messages,
   });
-  // One pane-scoped binding drives the chip, dialog suggestion, and send snapshot.
-  const taskBinding = useTaskBindingParam({ botId: selectedBot, sessionId: selectedThread });
   const privateThread = usePrivateThreadEnd(selectedBot, selectedUser || null, selectedThread ?? null);
-  const activeTaskBinding = taskBinding.taskRef;
-  useAutoLinkBoundTask({ selectedBot, sessionId: selectedThread, taskRef: activeTaskBinding });
   // TASK-709: ChatUI owns the (bot, session) derivation; the hook publishes it
   // for out-of-React SSE handlers and clears the thread's unread badge.
   usePublishDisplayedThread(selectedBot, selectedThread);
@@ -376,8 +369,7 @@ export const ChatUIBody: React.FC<ChatUIProps> = ({ botId }) => {
 
   useEffect(() => {
     const onBotsUpdated = () => invalidateBots();
-    window.addEventListener("app:bots-updated", onBotsUpdated);
-    return () => window.removeEventListener("app:bots-updated", onBotsUpdated);
+    return onAppEvent("app:bots-updated", onBotsUpdated);
   }, [invalidateBots]);
 
   // (textarea change handling, auto-resize, and the height-reset effect
@@ -490,11 +482,11 @@ export const ChatUIBody: React.FC<ChatUIProps> = ({ botId }) => {
     >
       <ChatDialogs
         lightbox={lightbox} closeLightbox={closeLightbox}
-        linkTurnParams={linkTurnParams} activeTaskBinding={activeTaskBinding} closeLinkTurn={closeLinkTurn}
+        linkTurnParams={linkTurnParams} closeLinkTurn={closeLinkTurn}
         systemPromptEditorOpen={systemPromptEditorOpen} setSystemPromptEditorOpen={setSystemPromptEditorOpen}
         personaSwitcherOpen={personaSwitcherOpen} setPersonaSwitcherOpen={setPersonaSwitcherOpen}
         selectedBot={selectedBot} botName={botName} isAgentBot={isAgentBot}
-        onBotsChanged={() => { invalidateBots(); window.dispatchEvent(new CustomEvent("app:bots-updated")); }}
+        onBotsChanged={() => { invalidateBots(); emitAppEvent("app:bots-updated"); }}
         onPersonaSwitched={() => { void loadRecentHistory(false); }} />
 
       <ImageDropOverlay visible={sideChat.imageAttach.isDragging} />
@@ -571,11 +563,6 @@ export const ChatUIBody: React.FC<ChatUIProps> = ({ botId }) => {
             The read-only "asked" record still appears inline in the transcript
             (InlineQuestion.tsx). */}
         <DockedQuestion botId={selectedBot} />
-
-        {/* TASK-705: visible task-binding chip above the composer. Renders
-            null unless the URL carries `?task=TASK-N`, so the pane is byte-
-            identical to pre-TASK-705 chat when no binding is active. */}
-        <TaskBindingChip binding={taskBinding} />
 
         {/* TASK-1327: "N queued · Resume · Cancel all" after a user Stop; null otherwise. */}
         <QueueHoldStrip botId={selectedBot} isAgentBot={isAgentBot} />

@@ -215,9 +215,6 @@ export function createUserGuard(
   };
 }
 
-/** The guard with sessions off. */
-export const userGuard = createUserGuard(userDirectory);
-
 /** The process guard; pass the session source when sign-in sessions are on. */
 export function processUserGuard(sessions: SessionSource | null, enroll = false, tokens: SessionSource | null = null) {
   const guard = createUserGuard(userDirectory, process.env, sessions, sourceChainOf, sessions ? null : tokens);

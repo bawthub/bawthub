@@ -1,5 +1,5 @@
 import { useEffect, useSyncExternalStore } from "react";
-import { hasCapability, onShellEvent, shellCall, shellInfo } from "@/app/nativeShell/nativeShell";
+import { hasCapability, onShellEvent, shellCall, shellInfo } from "@/lib/nativeShell";
 import { installMultiTouchTapRescue } from "./multiTouchTap";
 
 // Full screen is a one-tap toggle in the profile menu. It hides the status bar
@@ -41,6 +41,22 @@ function startNative() {
   });
 }
 
+function setShellFullscreen(on: boolean) {
+  shellCall<{ on?: boolean }>("setFullscreen", { on })
+    .then((r) => setNative({ on: r?.on === true }))
+    .catch(() => {});
+}
+
+/**
+ * Hides the phone's bars while something fills the screen, where the app shell
+ * can. The returned release puts them back, unless they were already hidden.
+ */
+export function holdShellFullscreen(): () => void {
+  if (!nativeState.available || nativeState.on) return () => {};
+  setShellFullscreen(true);
+  return () => setShellFullscreen(false);
+}
+
 function browserSupported(): boolean {
   return (
     typeof document !== "undefined" &&
@@ -78,10 +94,7 @@ export function useDeviceFullscreen(): [boolean, () => void] {
   const active = useSyncExternalStore(subscribe, read, () => false);
   const toggle = () => {
     if (nativeState.available) {
-      const want = !nativeState.on;
-      shellCall<{ on?: boolean }>("setFullscreen", { on: want })
-        .then((r) => setNative({ on: r?.on === true }))
-        .catch(() => {});
+      setShellFullscreen(!nativeState.on);
       return;
     }
     if (document.fullscreenElement) {

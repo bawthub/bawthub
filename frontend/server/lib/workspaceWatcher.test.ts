@@ -168,3 +168,76 @@ test("TASK-2109 r2: new directories are armed from inotify, not at the reconcile
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("F126: with nobody looking changes gather into one slow pass, and waking reads them at once", async () => {
+  let idle = true;
+  const passes: Array<string[] | null> = [];
+  const watched = new Map<string, (name: string | null) => void>();
+  const make = (reconcileMs: number, idleReconcileMs: number) => new WorkspaceWatcher({
+    listTrees: async () => ["/a", "/b"], watchDirs: async (tree) => [tree],
+    fingerprint: async (changed) => { passes.push(changed && [...changed].sort()); return { fingerprint: String(passes.length), trees: 2, generatedAt: "x" }; },
+    watch: (dir, onChange) => { watched.set(dir, onChange); return { close() {} }; },
+    reconcileMs, debounceMs: 5, idle: () => idle, idleWaitMs: 150, idleReconcileMs,
+  });
+  let watcher = make(60_000, 60_000);
+  let off = watcher.subscribe(() => {});
+  await tick();
+  assert.deepEqual(passes, [null]);
+  watched.get("/a")!(null);
+  await tick(60);
+  watched.get("/b")!(null);
+  await tick(60);
+  assert.deepEqual(passes, [null], "still gathering");
+  await tick(80);
+  assert.deepEqual(passes, [null, ["/a", "/b"]], "both in one pass, which later changes don't put off");
+
+  watched.get("/a")!(null);
+  assert.equal(watcher.behind, true);
+  idle = false;
+  await watcher.wake();
+  assert.deepEqual(passes.slice(2), [["/a"]]);
+  assert.equal(watcher.behind, false);
+  await watcher.wake();
+  watched.get("/b")!(null);
+  await tick(40);
+  assert.deepEqual(passes.slice(2), [["/a"], ["/b"]], "nothing to catch up on, then live again");
+  off();
+
+  // The regular full read also slows down, and waking makes up for it.
+  idle = true;
+  passes.length = 0;
+  watcher = make(20, 60_000);
+  off = watcher.subscribe(() => {});
+  await tick(100);
+  assert.deepEqual(passes, [null]);
+  idle = false;
+  await watcher.wake();
+  assert.deepEqual(passes.slice(0, 2), [null, null]);
+  off();
+});
+
+test("waking ends once what gathered is read, though files keep changing", async () => {
+  let change: (name: string | null) => void = () => {};
+  let busy = true;
+  let passes = 0;
+  const watcher = new WorkspaceWatcher({
+    listTrees: async () => ["/a"], watchDirs: async (tree) => [tree],
+    fingerprint: async () => {
+      passes++;
+      // Saved again during every pass, so one more always follows.
+      if (busy) change(null);
+      await tick(15);
+      return { fingerprint: String(passes), trees: 1, generatedAt: "x" };
+    },
+    watch: (_dir, onChange) => { change = onChange; return { close() {} }; },
+    reconcileMs: 60_000, debounceMs: 1,
+  });
+  const off = watcher.subscribe(() => {});
+  try {
+    await tick(20);
+    change(null);
+    const woke = await Promise.race([watcher.wake().then(() => true), tick(500).then(() => false)]);
+    assert.equal(woke, true);
+    assert.ok(passes <= 4, `${passes} passes`);
+  } finally { busy = false; off(); }
+});

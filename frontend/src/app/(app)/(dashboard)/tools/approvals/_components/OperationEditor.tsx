@@ -5,7 +5,7 @@ import { useState } from "react";
 import { EditorDialog, Select, Textarea } from "@/lib/ui";
 
 import { parseNumberInput } from "../../_lib/numberInput";
-import type { Operation } from "../_lib/types";
+import type { Operation } from "@/lib/opsApi";
 import QuiesceSettings from "./QuiesceSettings";
 import RevisionsPanel from "./RevisionsPanel";
 
@@ -23,6 +23,7 @@ const RISKS = ["low", "medium", "high", "critical"];
  */
 export default function OperationEditor({
   draft,
+  saveError,
   isNew,
   saving,
   onChange,
@@ -30,6 +31,7 @@ export default function OperationEditor({
   onSave,
 }: {
   draft: Draft;
+  saveError?: string | null;
   isNew: boolean;
   saving: boolean;
   onChange: (next: Draft) => void;
@@ -74,6 +76,7 @@ export default function OperationEditor({
       }
       footer={
         <>
+          {saveError && <p role="alert" className="w-full text-caption text-red-300">Not saved: {saveError}</p>}
           {(jsonError || scopeError) && (
             <span className="mr-auto truncate text-caption text-red-400">{jsonError || scopeError}</span>
           )}
@@ -191,7 +194,7 @@ export default function OperationEditor({
               <input value={draft.working_directory || ""} disabled readOnly className={inputCls} />
             </Field>
           </div>
-          <Field label="command_script" hint="the only place shell text can be authored">
+          <Field label="command_script" hint={'a JSON action, for example {"action": "restart", "service": "app"}'}>
             <Textarea
               value={draft.command_script || ""}
               onChange={(e) => set("command_script", e.target.value)}

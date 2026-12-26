@@ -76,7 +76,8 @@ export default function CameraRig({ preset, snap, onMove, onPlaced, onUserView }
       target={preset.tgt}
       enableDamping={false}
       minDistance={0.5}
-      maxDistance={8}
+      // A tall model in a short gap can need more than the usual reach.
+      maxDistance={Math.max(8, new THREE.Vector3(...preset.pos).distanceTo(new THREE.Vector3(...preset.tgt)) + 0.01)}
       maxPolarAngle={Math.PI * 0.82}
       onStart={() => {
         from.current = animating.current || !ctrlRef.current ? null : [camera.position.clone(), ctrlRef.current.target.clone()];

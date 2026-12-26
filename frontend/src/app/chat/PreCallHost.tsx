@@ -3,7 +3,7 @@ import dynamic from "@/lib/lazyImport";
 import { useRouter } from "@/lib/routing";
 import { LoadingPopup } from "@/lib/ui/LoadingPopup";
 import { preCallBotOf } from "../_components/chatModes";
-import { DESKTOP_AVATAR } from "../avatar/desktopMode";
+import { DESKTOP_AVATAR } from "@/lib/desktopMode";
 import { useAvatarPreCall } from "./preCall";
 
 // The avatar window is see-through: dimming it would draw a box on the desktop.

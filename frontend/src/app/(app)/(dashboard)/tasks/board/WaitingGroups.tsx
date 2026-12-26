@@ -1,7 +1,7 @@
 import { useId, useState, type ReactNode } from "react";
 import { ChevronDown, CircleHelp, Globe, Power, Rocket } from "lucide-react";
 import { usePagedCards } from "./BoardColumn";
-import { groupWaiting, WAIT_GROUPS, type WaitGroup } from "./waitingGroups";
+import { groupWaiting, WAIT_GROUPS, type WaitGroup } from "./groupWaiting";
 import type { AllTasksRow } from "../_components/useTasksGrid";
 
 const ICONS = { decision: CircleHelp, restart: Power, release: Rocket, external: Globe };

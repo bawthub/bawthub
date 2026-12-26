@@ -1,8 +1,15 @@
-import { messageTimestampToEpochSeconds } from "../chatTimestamps";
 import { deduplicateMessages, type Message } from "../useChatStore";
+import { toEpochSeconds } from "@/lib/dates";
 
 export function oldestForPage(hasMore: boolean, oldest: number | null, messages: Message[]): number | null {
-  return hasMore && oldest === null ? messageTimestampToEpochSeconds(messages[0]?.timestamp) : oldest;
+  return hasMore && oldest === null ? toEpochSeconds(messages[0]?.timestamp) : oldest;
+}
+
+/** Whether the new rows start at one already loaded. If not, more was said in
+ * between than one page holds: scrolling up has to go on from the new rows, or
+ * the messages in the gap could never be reached. */
+function continues(existing: Message[], tail: Message[]): boolean {
+  return !!tail[0]?.id && existing.some((message) => message.id === tail[0].id);
 }
 
 /** Replace the DB-covered recent window, retaining pages older than it.
@@ -37,7 +44,7 @@ export function resolveRecentHistory({
   }
   if (showLoading) return { messages: keepPending(tail), hasMore, oldest };
   // The older pages stay in the list, so the scroll-up position stays with them.
-  const keepsOlderPages = scopeMatches && previousOldest !== null && (oldest === null || previousOldest < oldest);
+  const keepsOlderPages = scopeMatches && (!hasMore || continues(existing, tail)) && previousOldest !== null && (oldest === null || previousOldest < oldest);
   return {
     messages: sameRowsOrMerged(existing, deduplicateMessages([...existing, ...tail])),
     hasMore: keepsOlderPages ? previousHasMore : hasMore,
@@ -62,18 +69,20 @@ export function rebaseRecentTail({
   previousHasMore: boolean;
   previousOldest: number | null;
 }): { messages: Message[]; hasMore: boolean; oldest: number | null } {
-  const cutoff = messageTimestampToEpochSeconds(tail[0]?.timestamp);
+  const cutoff = toEpochSeconds(tail[0]?.timestamp);
   if (!scopeMatches || !hasMore || cutoff === null) {
     return { messages: tail, hasMore, oldest: null };
   }
   const older = existing.filter((message) => {
-    const timestamp = messageTimestampToEpochSeconds(message.timestamp);
+    const timestamp = toEpochSeconds(message.timestamp);
     return timestamp !== null && timestamp < cutoff;
   });
   if (!older.length) return { messages: tail, hasMore, oldest: null };
+  const messages = deduplicateMessages([...older, ...tail]);
+  if (!continues(existing, tail)) return { messages, hasMore, oldest: null };
   return {
-    messages: deduplicateMessages([...older, ...tail]),
+    messages,
     hasMore: previousHasMore,
-    oldest: previousOldest ?? messageTimestampToEpochSeconds(older[0]?.timestamp),
+    oldest: previousOldest ?? toEpochSeconds(older[0]?.timestamp),
   };
 }

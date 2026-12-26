@@ -24,7 +24,7 @@
  */
 
 import { useEffect } from "react";
-import { onAppResync } from "./stream/appResync";
+import { onAppResync } from "@/lib/appResync";
 import { mergeQuestionSnapshot } from "./questionExpiry";
 import {
   useChatStore,

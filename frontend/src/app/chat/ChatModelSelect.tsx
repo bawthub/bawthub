@@ -4,19 +4,15 @@ import { ChevronRight, Cpu, Loader2 } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 
-import {
-  AddModelDialog,
-  ModelSelect,
-  ProviderIcon,
-  endpointAssignment,
-  endpointScopeFor,
-  fetchModelEndpoints,
-  useModelEndpoints,
-} from "@/lib/ui";
-import { isSelectable } from "@/lib/ui/endpointOptions";
-import { backendLabel } from "@/lib/ui/modelGrouping";
+import { AddModelDialog } from "@/app/models/AddModelDialog";
+import { ModelSelect } from "@/app/models/ModelSelect";
+import { ProviderIcon } from "@/app/models/modelProviders";
+import { endpointAssignment, endpointScopeFor } from "@/app/models/endpointOptions";
+import { fetchModelEndpoints, useModelEndpoints } from "@/app/models/useModelEndpoints";
+import { isSelectable } from "@/app/models/endpointOptions";
+import { backendLabel } from "@/app/models/modelGrouping";
 import { toolsApi } from "@/app/tools/api";
-import type { ModelEndpoint } from "@/app/tools/api-types";
+import type { ModelEndpoint } from "@/lib/api-types";
 import { useBotBySlug } from "@/lib/useBots";
 import { useModels } from "@/lib/useModels";
 import { useHoldMenuLayout } from "./AnchoredChatActionsPanel";

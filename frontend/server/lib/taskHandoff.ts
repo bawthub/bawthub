@@ -27,7 +27,9 @@ import type { TaskPriority } from "@prisma/client";
 import { priorityOrder } from "@/lib/taskStatuses";
 import type { Actor } from "./agentActivity";
 import { prisma } from "./prisma";
+import { llmFetch } from "./llmFetch";
 import { resolveLlmUrl } from "./llmUrl";
+import { publicErrorText } from "./publicError";
 import { recordQueuedTaskDispatch, recordRefusedDispatch, submitTaskDispatchDelivery, SYSTEM_AUTHOR } from "./taskDispatchDelivery";
 import { onTaskMoved, TaskUpdateHandler, type TaskStanding, type TaskWriteContext } from "./taskWrites/handler";
 import { OWNER_ROW } from "./auth/bootstrap";
@@ -269,6 +271,20 @@ export async function pumpHandoffs(botId: string, options: PumpOptions = {}): Pr
   return result;
 }
 
+/** TASK-2898: the result of the handoff this write's assignment asked for, if any. */
+export async function handoffAfterAssignment(
+  mark: { botId: string; held: boolean } | null, taskId: string,
+): Promise<HandoffResult | null> {
+  if (!mark) return null;
+  if (mark.held) return { state: "held", botId: mark.botId };
+  try {
+    return await pumpHandoffs(mark.botId, { focusTaskId: taskId });
+  } catch (err) {
+    console.error("[task-handoff] assignment handoff failed", { taskId, botId: mark.botId, err });
+    return { state: "failed", botId: mark.botId, reason: publicErrorText(err, "task handoff", "Handoff failed") };
+  }
+}
+
 /** The request's `hold` value: absent or a boolean; anything else is an error message. */
 export function parseHold(value: unknown): { ok: true; hold: boolean } | { ok: false; error: string } {
   if (value === undefined || value === null) return { ok: true, hold: false };
@@ -336,9 +352,9 @@ export async function withdrawStaleDelivery(
   const { deliveryId, status } = (row?.meta ?? {}) as { deliveryId?: unknown; status?: unknown };
   if (typeof deliveryId !== "string" || !deliveryId || status !== "queued") return null;
   const base = (options.llmUrl ?? await resolveLlmUrl()).replace(/\/+$/, "");
-  const res = await (options.fetchImpl ?? fetch)(
+  const res = await llmFetch(null,
     `${base}/v1/inter-bot-deliveries/${encodeURIComponent(deliveryId)}/cancel`,
-    { method: "POST", signal: AbortSignal.timeout(10_000) },
+    { method: "POST", timeoutMs: 10_000, fetchImpl: options.fetchImpl },
   );
   return res.ok ? deliveryId : null;
 }

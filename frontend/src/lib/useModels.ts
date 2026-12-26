@@ -3,7 +3,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback } from "react";
 
-import type { RouteEligibility } from "@/app/tools/api-types";
+import type { RouteEligibility } from "@/lib/api-types";
 
 /** Per-1M-token USD rates (from /v1/models), optional. */
 export interface ModelPricing {

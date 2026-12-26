@@ -1,4 +1,4 @@
-import type { ConfigSchemaResponse } from "./api-types";
+import type { ConfigSchemaResponse } from "@/lib/api-types";
 
 export type BotType = "chat" | "agent";
 

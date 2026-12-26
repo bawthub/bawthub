@@ -42,6 +42,14 @@ class _Connection:
     # TASK-3473: speaks a reply the call didn't start (a bot delivery) after
     # whatever the call is saying now.
     speak: Callable[..., None] | None = None
+    # TASK-4199: its page dialed again, so this connection is a dead one.
+    replaced: asyncio.Event = field(default_factory=asyncio.Event)
+    stop: Callable[[], None] | None = None
+
+
+# TASK-4199: how many pages, and replies of each, are remembered for a redial.
+MAX_REPLY_PAGES = 64
+MAX_PAGE_REPLIES = 8
 
 
 class VoiceSessions:
@@ -49,6 +57,9 @@ class VoiceSessions:
 
     def __init__(self) -> None:
         self._connections: dict[str, _Connection] = {}
+        # TASK-4199: each page's newest replies, oldest first: the id of its
+        # ``response.created`` event, and whether the caller's words went out.
+        self._replies: dict[str, dict[str, bool]] = {}
         self._gpu_work: set[str] = set()
         self._real_work: set[str] = set()
         self._park: str | None = None
@@ -81,6 +92,51 @@ class VoiceSessions:
         connection_id = uuid.uuid4().hex
         self._connections[connection_id] = _Connection(task=task, page_id=page_id)
         return connection_id
+
+    def replace_page_calls(self, page_id: str) -> bool:
+        """This page dials again: its earlier connection sends nothing more.
+
+        A page runs one call, so a second socket means the first one died, which
+        the server may not notice for a while. True when there was one, whose
+        place frees up at once.
+        """
+        earlier = [
+            connection
+            for connection in self._connections.values()
+            if page_id and connection.page_id == page_id
+        ]
+        for connection in earlier:
+            if connection.stop is not None:
+                connection.stop()
+            connection.replaced.set()
+        return bool(earlier)
+
+    async def wait_replaced(self, connection_id: str) -> None:
+        connection = self._connections.get(connection_id)
+        await (connection.replaced if connection else asyncio.Event()).wait()
+
+    def reply_begun(self, page_id: str, response_id: str, *, words_sent: bool) -> None:
+        """A reply starts; ``words_sent``: the caller's words go out with it."""
+        if not page_id:
+            return
+        replies = self._replies.pop(page_id, {})
+        replies[response_id] = words_sent
+        self._replies[page_id] = dict(list(replies.items())[-MAX_PAGE_REPLIES:])
+        while len(self._replies) > MAX_REPLY_PAGES:
+            del self._replies[next(iter(self._replies))]
+
+    def newest_reply(self, page_id: str) -> str | None:
+        return next(reversed(self._replies.get(page_id, {})), None)
+
+    def forget_replies(self, page_id: str) -> None:
+        """A new call: what its page missed of the last one says nothing here."""
+        self._replies.pop(page_id, None)
+
+    def sent_unseen(self, page_id: str, last_response: str | None) -> bool:
+        """Whether words went out after the newest reply this page heard of."""
+        replies = list(self._replies.get(page_id, {}).items())
+        seen = next((i for i, (r, _) in enumerate(replies) if r == last_response), -1)
+        return any(sent for _, sent in replies[seen + 1 :])
 
     def on_call_end(
         self, user_id: str, listener: Callable[[], None]
@@ -178,10 +234,16 @@ class VoiceSessions:
         connection = self._connections[connection_id]
         return connection.bot_id is not None and connection.user_id is not None
 
-    def set_speaker(self, connection_id: str, speak: Callable[..., None]) -> None:
+    def set_speaker(
+        self,
+        connection_id: str,
+        speak: Callable[..., None],
+        stop: Callable[[], None] | None = None,
+    ) -> None:
         connection = self._connections.get(connection_id)
         if connection is not None:
             connection.speak = speak
+            connection.stop = stop
 
     def speak_in_call(
         self,
@@ -211,6 +273,7 @@ class VoiceSessions:
                 and (connection.bot_id or "").lower() == target
                 and connection.speak is not None
                 and not connection.ended.is_set()
+                and not connection.replaced.is_set()
             ):
                 if before:
                     connection.speak(text, started_at, turn_id, before=before)

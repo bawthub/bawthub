@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { trackResizePointer } from "@/app/chat/resizePointer";
-import { readDevicePreference, writeDevicePreference } from "@/app/devicePreference";
+import { readDevicePreference, writeDevicePreference } from "@/lib/devicePreference";
 import { DEVICE_PREF_KEYS } from "@/lib/prefKeys";
 
 const FILE_MIN = 240;

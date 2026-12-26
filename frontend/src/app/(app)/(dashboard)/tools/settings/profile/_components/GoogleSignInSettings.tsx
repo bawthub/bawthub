@@ -2,17 +2,14 @@ import { useState, type ChangeEvent } from "react";
 import { GOOGLE_CLIENT_JSON_MAX_BYTES, parseGoogleClientJson } from "@/lib/auth/googleClientJson";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button, EditorDialog } from "@/lib/ui";
-import { useLiveRefresh } from "@/app/notifications/liveRefresh";
-import {
-  AUTH_SETTINGS_CHANGED_EVENT, OIDC_SETTINGS_KEY, readOidcSettings,
-  saveGoogleSettings, type OidcSettings,
-} from "@/lib/auth/oidcSettings";
+import { useLiveRefresh } from "@/lib/notifications/liveRefresh";
+import { OIDC_SETTINGS_KEY, readOidcSettings, saveGoogleSettings, type OidcSettings } from "@/lib/auth/oidcSettings";
 
 /** One column fits a phone or a narrow split pane; the editor portals out. */
 export function GoogleSignInSettings() {
   const queryClient = useQueryClient();
   const query = useQuery({ queryKey: OIDC_SETTINGS_KEY, queryFn: readOidcSettings, retry: false });
-  useLiveRefresh(() => { void query.refetch(); }, { windowEvents: [AUTH_SETTINGS_CHANGED_EVENT] });
+  useLiveRefresh(() => { void query.refetch(); }, { windowEvents: ["app:auth-settings-changed"] });
   const [editing, setEditing] = useState<OidcSettings | null>(null);
   const [saved, setSaved] = useState<string | null>(null);
   const settings = query.data?.kind === "admin" ? query.data.settings : null;

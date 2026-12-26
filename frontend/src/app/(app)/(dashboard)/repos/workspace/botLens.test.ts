@@ -11,7 +11,7 @@ import {
   type WorkspaceFileAttribution,
   type WorkspaceProvenanceResponse,
   type WorkspaceStatusResponse,
-} from "./types";
+} from "@/lib/repoWorkspace";
 
 function file(repoId: string, path: string): WorkspaceFile {
   const name = repoId === "repo-a" ? "bawthub" : "llm-bawt";

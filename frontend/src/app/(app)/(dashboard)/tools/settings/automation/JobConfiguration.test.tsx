@@ -4,7 +4,7 @@ import React, { act } from "react";
 import { Window } from "happy-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import JobConfiguration from "./JobConfiguration";
-import type { JobConfigurationValue } from "./jobConfiguration";
+import type { JobConfigurationValue } from "./jobConfigurationDraft";
 import { ViewportOverlay } from "@/lib/ui";
 
 const window = new Window({ url: "http://localhost/" });

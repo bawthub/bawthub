@@ -21,11 +21,7 @@ import {
   type ResponseAudioInfo,
 } from "./responseAudioStore";
 import { awaitsFirstSound } from "./responseAudioInfo";
-
-export function formatAudioTime(seconds: number): string {
-  const s = Math.max(0, Math.floor(seconds));
-  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
-}
+import { formatClock } from "@/lib/format";
 
 /** One 28px row under the bubble at its width. The fixed min width is a real
  *  intrinsic size, so a short reply's shrink-to-fit bubble widens to fit a
@@ -165,7 +161,7 @@ export function ResponseAudioPlayer({ messageId, initial, palette, latest = true
           disabled={edge <= 0}
           onSeek={(sec) => seekLiveSpeech(messageId, sec)}
         />
-        <span className={TIME_CLASS}>{formatAudioTime(at)} / {formatAudioTime(edge)}</span>
+        <span className={TIME_CLASS}>{formatClock(at)} / {formatClock(edge)}</span>
         {noticeNode}
       </div>
     );
@@ -185,7 +181,7 @@ export function ResponseAudioPlayer({ messageId, initial, palette, latest = true
         onSeek={(sec) => seekResponseAudio(messageId, sec)}
       />
       <span className={TIME_CLASS}>
-        {formatAudioTime(position)} / {formatAudioTime(duration)}
+        {formatClock(position)} / {formatClock(duration)}
       </span>
       {noticeNode}
     </div>

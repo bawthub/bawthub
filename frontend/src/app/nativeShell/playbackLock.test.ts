@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import { acquirePlayback, currentPlaybackOwner, onPlaybackRevoked, releasePlayback, resetPlaybackLockForTests } from "./playbackLock";
-import { resetShellInfoForTests } from "./nativeShell";
+import { resetShellInfoForTests } from "@/lib/nativeShell";
 
 /** A phone app whose lock refuses everything, as it does while a call holds it. */
 function callHoldingLock(t: TestContext, grant = false) {

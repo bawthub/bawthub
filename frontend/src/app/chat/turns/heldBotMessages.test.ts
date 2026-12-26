@@ -6,7 +6,7 @@ import { __resetCurrentDisplayedThreadForTests, setCurrentDisplayedThread } from
 import type { InterBotDeliveryEvent, TurnStartEvent } from "../unifiedEventTypes";
 import { handleInterBotDelivery, resetInterBotDeliveryTracking } from "../unifiedInterBotDeliveryHandler";
 import { handleSteerMessage } from "../unifiedSteerMessageHandler";
-import { useNotificationStore } from "../../notifications/useNotificationStore";
+import { useNotificationStore } from "@/lib/notifications/useNotificationStore";
 import { useChatStore } from "../useChatStore";
 import { splitHeldSends } from "./heldRowsLast";
 import { hydrateOrdinaryQueuedDeliveries } from "./hydrateOrdinaryQueuedDeliveries";

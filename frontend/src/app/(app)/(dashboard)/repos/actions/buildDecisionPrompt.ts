@@ -1,5 +1,5 @@
 import { botFileOwnership } from "../workspace/botOwnership";
-import type { WorkspaceFile, WorkspaceFileAttribution, WorkspaceGroup } from "../workspace/types";
+import type { WorkspaceFile, WorkspaceFileAttribution, WorkspaceGroup } from "@/lib/repoWorkspace";
 
 export type DecisionAction = "commit-bot" | "commit-turn" | "commit-task" | "commit-safe" | "review" | "find-owner" | "commit-aggregate";
 export type DecisionPromptInput = {

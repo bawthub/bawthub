@@ -1,13 +1,13 @@
 "use client";
 
-import { createPortal } from "react-dom";
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useMemo, useRef, useState } from "react";
 import { usePathname } from "@/lib/routing";
 import { ChevronDown, EyeOff, Eye, ChevronLeft, ChevronRight } from "lucide-react";
-import { BotAvatar, BotPickerAvatar, type BotAvatarProps } from "./chat/BotAvatar";
+import AnchoredPopover from "@/lib/ui/AnchoredPopover";
+import { BotAvatar, BotPickerAvatar, type BotAvatarProps } from "@/lib/bots/BotAvatar";
 import { isOpsApprover } from "@/lib/botTags";
 import { useStreamingBotIds } from "./chat/stream/useStreamingBotIds";
-import { useBotColors } from "./chat/useBotColors";
+import { useBotColors } from "@/lib/bots/useBotColors";
 import { getPalette } from "@/lib/botColorUtils";
 import { useBots, type BotRecord } from "@/lib/useBots";
 import { usePreferences } from "@/lib/preferences";
@@ -50,11 +50,9 @@ function BotDropdown({
   const streamingBotIds = useStreamingBotIds();
 
   const [open, setOpen] = useState(false);
-  const [pos, setPos] = useState<{ top?: number; bottom?: number; left: number } | null>(null);
   const [showHidden, setShowHidden] = useState(false);
   const [hoveredSlug, setHoveredSlug] = useState<string | null>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
-  const panelRef = useRef<HTMLDivElement>(null);
 
   // Hidden bots preference
   const hiddenBotsRaw = prefs.get<string[]>(ACCOUNT_PREF_KEYS.hiddenBots, []);
@@ -117,44 +115,6 @@ function BotDropdown({
     }
   }, [setSelectedBot, pathname, pinnedBot, selectedBot, setPinnedBot, clearExtraPanes, navigate]);
 
-  // Position the floating panel relative to the trigger button.
-  useEffect(() => {
-    if (!open) return;
-    const updatePosition = () => {
-      if (!buttonRef.current) return;
-      const rect = buttonRef.current.getBoundingClientRect();
-      const menuWidth = Math.min(320, window.innerWidth - 16);
-      const left = Math.min(Math.max(8, rect.right - menuWidth), window.innerWidth - menuWidth - 8);
-      if (direction === "above") {
-        // Anchor from bottom so the panel grows upward without needing its height.
-        setPos({ bottom: window.innerHeight - rect.top + 8, left });
-      } else {
-        setPos({ top: rect.bottom + 8, left });
-      }
-    };
-    updatePosition();
-    window.addEventListener("resize", updatePosition);
-    window.addEventListener("scroll", updatePosition, true);
-    return () => {
-      window.removeEventListener("resize", updatePosition);
-      window.removeEventListener("scroll", updatePosition, true);
-    };
-  }, [open, direction]);
-
-  // Click-outside to close.
-  useEffect(() => {
-    if (!open) return;
-    const handler = (event: MouseEvent) => {
-      const target = event.target as Node;
-      if (buttonRef.current?.contains(target)) return;
-      if (panelRef.current && !panelRef.current.contains(target)) {
-        setOpen(false);
-      }
-    };
-    document.addEventListener("mousedown", handler);
-    return () => document.removeEventListener("mousedown", handler);
-  }, [open]);
-
   // Single flat list in the shared botbar order — no Chatbots/Agents split.
   // Reordering therefore spans the whole roster (matches the botbar), and we
   // drop the section headers/dividers to keep the popup tight.
@@ -191,24 +151,15 @@ function BotDropdown({
         )}
       </button>
 
-      {open && pos && typeof document !== "undefined"
-        ? createPortal(
-            <div
-              ref={panelRef}
-              className="fixed z-[140] w-[min(20rem,calc(100vw-1rem))] max-h-[76vh] overflow-y-auto overscroll-contain touch-pan-y rounded-2xl border border-white/12 p-1.5 shadow-2xl backdrop-blur-xl"
-              style={{
-                ...(pos.top != null ? { top: `${pos.top}px` } : {}),
-                ...(pos.bottom != null ? { bottom: `${pos.bottom}px` } : {}),
-                left: `${pos.left}px`,
-                maxHeight: "76vh",
-                overflowY: "auto",
-                WebkitOverflowScrolling: "touch",
-                touchAction: "pan-y",
+      <AnchoredPopover open={open} onClose={() => setOpen(false)} anchorRef={buttonRef} direction={direction} align="right" offset={8}
+        className="w-80 rounded-2xl border border-white/12 shadow-2xl backdrop-blur-xl"
+        style={{
                 background: "linear-gradient(180deg, rgba(12,12,18,0.97) 0%, rgba(10,10,15,0.92) 100%)",
                 boxShadow:
                   "inset 0 1px 0 rgba(255,255,255,0.06), inset 0 0 0 1px rgba(255,255,255,0.04), 0 16px 40px rgba(0,0,0,0.55)",
               }}
             >
+              <div className="max-h-[76vh] touch-pan-y overflow-y-auto overscroll-contain p-1.5">
               {bots.length === 0 ? (
                 <div className="px-2 py-1.5 text-caption text-white/55">Loading bots...</div>
               ) : (
@@ -301,10 +252,8 @@ function BotDropdown({
                   </button>
                 </div>
               )}
-            </div>,
-            document.body,
-          )
-        : null}
+              </div>
+      </AnchoredPopover>
     </div>
   );
 }

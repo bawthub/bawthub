@@ -44,7 +44,7 @@ function coveredTop(canvas: HTMLElement): number {
 
 /** The marked head bone and the model it belongs to (not the whole scene,
  *  which also holds the floor and props). */
-function findHead(scene: THREE.Object3D): { head: THREE.Object3D; model: THREE.Object3D } | null {
+export function findHead(scene: THREE.Object3D): { head: THREE.Object3D; model: THREE.Object3D } | null {
   let found: { head: THREE.Object3D; model: THREE.Object3D } | null = null;
   scene.traverse((o) => {
     if (!found && o.userData?.[EMOTE_HEAD_KEY]) found = { head: o.userData[EMOTE_HEAD_KEY] as THREE.Object3D, model: o };

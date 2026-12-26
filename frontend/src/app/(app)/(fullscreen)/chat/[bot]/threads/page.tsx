@@ -12,7 +12,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { useSelectedBot } from "@/app/useSelectedBot";
-import { useAppStore } from "@/app/useAppStore";
+import { useAppStore } from "@/lib/useAppStore";
 import { threadScopeKey, useThreadStore } from "@/app/chat/threads/useThreadStore";
 import { useThreadSearch } from "@/app/chat/threads/useThreadSearch";
 

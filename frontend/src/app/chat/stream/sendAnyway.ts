@@ -9,7 +9,7 @@
  * toast raised from the stream sync or the steer path can resend without
  * holding a reference to the composer.
  */
-import type { NotificationAction } from "../../notifications";
+import type { NotificationAction } from "@/lib/notifications/useNotificationStore";
 import type { GateRefusal } from "@/lib/systemGate";
 
 export type SendAnywaySender = (text: string) => unknown;

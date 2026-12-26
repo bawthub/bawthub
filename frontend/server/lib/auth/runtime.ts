@@ -18,7 +18,7 @@ import { BROWSER_CHECK_ENTITY_ID, browserCheckExpired } from "./browserCheck";
 import { proxyList, resolveClientIp, socketPeer, withClientIp } from "./clientIp";
 import { oidcOptions } from "./oidc";
 import { presentedPersonalToken, resolvePersonalToken } from "./personalTokens";
-import { androidPasskeyOrigins, createShellAppSource } from "../../routes/shellApp";
+import { androidPasskeyOrigins, createShellAppSource } from "../shellAppBuild";
 
 export interface SessionUser {
   /** The llm-bawt profile entity id. */
@@ -58,7 +58,7 @@ export interface AuthRuntimeDeps {
    * Null for an unknown, revoked or banned token.
    */
   personalToken?: (token: string) => Promise<SessionUser | null>;
-  /** Passkey origins of the Android app this server offers (shellApp.ts androidPasskeyOrigins). */
+  /** Passkey origins of the Android app this server offers (shellAppBuild.ts androidPasskeyOrigins). */
   appPasskeyOrigins?: () => Promise<string[]>;
 }
 

@@ -5,7 +5,7 @@ import { ChevronLeft, ChevronRight } from "lucide-react";
 import { isAgentBot, useBots } from "@/lib/useBots";
 import { BotGroupLabel, BotTile } from "@/app/_components/BotTile";
 import InfoTip from "@/app/_components/InfoTip";
-import { useBotColors } from "@/app/chat/useBotColors";
+import { useBotColors } from "@/lib/bots/useBotColors";
 import { useStreamingBotIds } from "@/app/chat/stream/useStreamingBotIds";
 import { getPalette } from "@/lib/botColorUtils";
 import { sortBySavedOrder, useBotOrder } from "@/lib/botOrder";

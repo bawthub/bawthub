@@ -6,7 +6,7 @@
  */
 
 const EXPLICIT_LLM_URL =
-  process.env.BAWTHUB_LLM_URL || process.env.BACKEND_URL || null;
+  (process.env.BAWTHUB_LLM_URL || process.env.BACKEND_URL)?.replace(/\/+$/, "") || null;
 
 const FALLBACK_LLM_URLS = [
   "http://127.0.0.1:8642",

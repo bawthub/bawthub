@@ -1,5 +1,6 @@
 "use client";
 
+import { confirmAction } from "@/lib/ui/confirmAction";
 import { useState, type FormEvent } from "react";
 import { ChevronDown, GitBranch, Plus } from "lucide-react";
 import clsx from "clsx";
@@ -79,8 +80,12 @@ function SourceRow({ source, writes }: { source: SkillSource; writes: ReturnType
           )}
           {!source.builtin && (
             <button type="button" className={clsx(BUTTON, "text-rose-200/85")} disabled={busy}
-              onClick={() => {
-                if (!window.confirm(`Remove ${source.label} from the skill store? Existing assignments stay.`)) return;
+              onClick={async () => {
+                if (!(await confirmAction({
+                  title: `Remove ${source.label} from the skill store?`,
+                  description: "Existing assignments stay.",
+                  confirmLabel: "Remove source",
+                }))) return;
                 void run(() => writes.remove.mutateAsync(source.id), () => undefined);
               }}>
               Remove

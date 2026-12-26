@@ -11,8 +11,9 @@ button{min-height:48px;border-radius:10px;border:0;background:#8b5cf6;color:#fff
 </head><body><div>
 <h2>BawtHub</h2>
 <p id="message">Can't reach the server. Check your connection and reopen the app.</p>
-<!-- TASK-3057: the published general app asks for its server here. -->
-<form id="setup">
+<!-- TASK-3057: the published general app asks for its server here. novalidate:
+     the app accepts an address without https://, the browser's own check doesn't. -->
+<form id="setup" novalidate>
   <input id="address" type="url" inputmode="url" autocomplete="url" autocapitalize="off" spellcheck="false"
     placeholder="https://bawthub.example.com" aria-label="Server address" required>
   <button type="submit">Connect</button>

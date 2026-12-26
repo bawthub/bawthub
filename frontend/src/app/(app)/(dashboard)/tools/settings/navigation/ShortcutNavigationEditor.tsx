@@ -35,6 +35,7 @@ import { navigationIconFor } from "@/app/navigationIconRegistry";
 import RowIconButton from "../_components/RowIconButton";
 import ShortcutHelpDialog from "@/app/ShortcutHelpDialog";
 import { randomUuid } from "@/lib/randomUuid";
+import { Notice } from "@/lib/ui/Notice";
 
 export default function ShortcutNavigationEditor() {
   const queryClient = useQueryClient();
@@ -103,7 +104,7 @@ export default function ShortcutNavigationEditor() {
         </div>
       </div>
 
-      {error ? <div className="rounded-xl border border-rose-300/20 bg-rose-950/30 px-4 py-3 text-body text-rose-100">{error}</div> : null}
+      {error ? <Notice tone="error">{error}</Notice> : null}
 
       <div className="@container rounded-2xl border border-cyan-200/[0.12] bg-black/15 p-2 sm:p-3">
         {resolved.length === 0 ? (
@@ -155,9 +156,9 @@ export default function ShortcutNavigationEditor() {
         )}
       </div>
 
-      <div className="rounded-xl border border-cyan-300/15 bg-cyan-400/[0.045] px-4 py-3 text-caption leading-relaxed text-cyan-50/65">
+      <Notice tone="info" size="sm">
         <strong className="text-cyan-100/85">Protected:</strong> Spotlight, browser/OS shortcuts, Escape, subtitles, performance overlay, and turn-log navigation cannot be reassigned. Bare keys never fire while you’re typing.
-      </div>
+      </Notice>
 
       {helpOpen ? <ShortcutHelpDialog onClose={() => setHelpOpen(false)} /> : null}
       {(creating || editing) ? (

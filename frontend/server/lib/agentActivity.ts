@@ -5,7 +5,6 @@
 
 import type { Prisma } from "@prisma/client";
 import type { Context } from "hono";
-import { prisma } from "./prisma";
 import type { AppEnv } from "./env";
 import { requestUser } from "./identity/requestUser";
 import { serviceCaller } from "./identity/serviceCaller";
@@ -61,12 +60,4 @@ export function activityRow(input: ActivityInput): Prisma.AgentActivityCreateMan
     projectId: input.projectId ?? null,
     meta: input.meta as Prisma.InputJsonValue | undefined,
   };
-}
-
-export async function recordActivity(input: ActivityInput): Promise<void> {
-  try {
-    await prisma.agentActivity.create({ data: activityRow(input) });
-  } catch (err) {
-    console.error(`[activity] Failed to record ${input.type}:`, err);
-  }
 }

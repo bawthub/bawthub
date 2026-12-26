@@ -8,7 +8,7 @@ import { ProviderUsageDetails, UsagePopover } from "./ContextPill";
 import { TurnStats } from "./TurnStats";
 import { AssistantFooter } from "./AssistantFooter";
 import { ManualSpeakContext, type ManualSpeak } from "./useManualSpeak";
-import { useAppStore } from "../useAppStore";
+import { useAppStore } from "@/lib/useAppStore";
 import { STATS_GROUP_BUTTON, STATS_METRICS_ROW, STATS_PROVIDER_ROW, STATS_WIDE_INLINE, statsShowFrom } from "./turnStatsLayout";
 import { usageQueryOptions } from "./useUsage";
 import { publishLiveTurnUsage } from "./usage/liveTurnUsage";

@@ -5,8 +5,8 @@ import { useState } from "react";
 import { Link } from "react-router-dom";
 
 import type { JobModel } from "@/app/tools/jobModel";
-import type { ModelEndpoint } from "@/app/tools/api-types";
-import { ModelPickerModal } from "@/lib/ui/ModelPickerModal";
+import type { ModelEndpoint } from "@/lib/api-types";
+import { ModelPickerModal } from "@/app/models/ModelPickerModal";
 
 /** The "Background jobs" chip in Who runs what (TASK-3848): a bot-like chip that opens the model picker. */
 export function JobModelChip({ jobs, onChange }: { jobs: JobModel; onChange: (endpoint: ModelEndpoint) => void }) {

@@ -7,7 +7,7 @@ import test, { after, before, mock } from "node:test";
 import { Hono } from "hono";
 import type { AppEnv } from "../lib/env";
 import { setRequestUser } from "../lib/identity/requestUser";
-import type { RepoWorkFrame } from "../../src/app/(app)/(dashboard)/repos/workspace/types";
+import type { RepoWorkFrame } from "../../src/lib/repoWorkspace";
 
 // TASK-1837: linked worktrees of tracked repos are listed, read-only, under their parent.
 let root: string;

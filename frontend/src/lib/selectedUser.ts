@@ -17,9 +17,10 @@
  * always wins; it is adopted without a stored record.
  */
 
-import { useAppStore } from "@/app/useAppStore";
-import { dropDeviceSubscription } from "@/app/notifications/webPush";
+import { useAppStore } from "@/lib/useAppStore";
+import { dropDeviceSubscription } from "@/lib/notifications/webPush";
 import { noteGateAuth, primeBootUserCount, takeBootAuthForGate } from "@/lib/auth/bootAuth";
+import { RequestError } from "@/lib/requestError";
 
 export const SELECTED_USER_KEY = "bawthub-selected-user";
 export const SELECTED_USER_VERSION = 1;
@@ -123,7 +124,7 @@ export function isUserRequiredResponse(res: Pick<Response, "status" | "headers">
 
 export async function fetchUserProfiles(fetcher: typeof fetch = fetch): Promise<UserProfileSummary[]> {
   const res = await fetcher(USER_PROFILES_URL, { cache: "no-store", credentials: "same-origin" });
-  if (!res.ok) throw new Error(`Couldn't load users (HTTP ${res.status})`);
+  if (!res.ok) throw new RequestError(`Couldn't load users (HTTP ${res.status})`, res.status);
   const users = parseUserProfiles(await res.json());
   if (!users) throw new Error("Couldn't load users (unexpected response)");
   return users;
@@ -154,7 +155,7 @@ export async function resolveSessionUser(
   let primed = live ? takeBootAuthForGate() : null;
   if (!primed) {
     const authRes = await fetcher("/api/chat/auth", { cache: "no-store", credentials: "same-origin" });
-    if (!authRes.ok) throw new Error(`Couldn't check sign-in (HTTP ${authRes.status})`);
+    if (!authRes.ok) throw new RequestError(`Couldn't check sign-in (HTTP ${authRes.status})`, authRes.status);
     primed = (await authRes.json()) as Record<string, unknown>;
     if (live) noteGateAuth(primed);
   }

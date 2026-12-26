@@ -1,4 +1,5 @@
-import { notify } from "../notifications";
+import { apiError } from "@/lib/apiClient";
+import { notify } from "@/lib/notifications/notify";
 
 // TASK-3718: plain words for a running turn that can't take this message.
 const SEND_NOW_REFUSAL: Record<string, string> = {
@@ -17,9 +18,9 @@ export async function sendQueuedDeliveryNow(deliveryId: string): Promise<boolean
       body: JSON.stringify({ deliveryId }),
     });
     if (!response.ok) {
-      const detail = (await response.json().catch(() => null)) as { detail?: string } | null;
-      if (detail?.detail === "not_held") return true; // the hold already lifted; it sends on its own
-      throw new Error(SEND_NOW_REFUSAL[detail?.detail ?? ""] ?? detail?.detail ?? `HTTP ${response.status}`);
+      const refusal = await apiError(response);
+      if (refusal.detail === "not_held") return true; // the hold already lifted; it sends on its own
+      throw new Error(SEND_NOW_REFUSAL[String(refusal.detail)] ?? refusal.message);
     }
     return true;
   } catch (error) {

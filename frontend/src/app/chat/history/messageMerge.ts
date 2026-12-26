@@ -1,5 +1,6 @@
 import type { Message } from "../messageTypes";
 import { mergeMessageAuthor } from "../messageAuthor";
+import { toEpochSeconds } from "@/lib/dates";
 
 /** Role priority for tiebreaking: user messages sort before assistant/system
  *  when timestamps are equal. This keeps a reply from
@@ -7,7 +8,7 @@ import { mergeMessageAuthor } from "../messageAuthor";
 const ROLE_ORDER: Record<string, number> = { user: 0, system: 1, assistant: 2 };
 
 export function sortMessages(messages: Message[]): Message[] {
-  const own = (message: Message) => (message.timestamp ? parseTimestamp(message.timestamp) : null);
+  const own = (message: Message) => (message.timestamp ? toEpochSeconds(message.timestamp) : null);
   const prompts = new Map<string, number>();
   for (const message of messages) {
     const at = message.role === "user" && message.id ? own(message) : null;
@@ -182,23 +183,6 @@ export function deduplicateMessages(messages: Message[]): Message[] {
   }
 
   return result;
-}
-
-export function parseTimestamp(value: string | number): number | null {
-  if (typeof value === "number") {
-    return value > 10_000_000_000 ? value / 1000 : value;
-  }
-  const trimmed = value.trim();
-  const normalized =
-    /^\d{4}-\d{2}-\d{2}[T\s]\d{2}:\d{2}(?::\d{2}(?:\.\d{1,6})?)?$/.test(trimmed)
-      ? `${trimmed.replace(" ", "T")}Z`
-      : trimmed;
-  const numeric = Number(normalized);
-  if (Number.isFinite(numeric)) {
-    return numeric > 10_000_000_000 ? numeric / 1000 : numeric;
-  }
-  const parsed = Date.parse(normalized);
-  return Number.isFinite(parsed) ? parsed / 1000 : null;
 }
 
 function sameWords(a: string | undefined, b: string): boolean {

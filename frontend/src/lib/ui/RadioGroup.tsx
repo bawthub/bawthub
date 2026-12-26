@@ -11,10 +11,15 @@ export interface RadioOption<T extends string = string> {
   /** Optional secondary line rendered under the label. */
   description?: ReactNode;
   disabled?: boolean;
+  /** Cards only: a decorative emoji before the label. */
+  icon?: string;
+  /** Cards only: set on its own row, away from the others. */
+  apart?: boolean;
 }
 
 export interface RadioGroupProps<T extends string = string> {
-  value: T;
+  /** Null while nothing is chosen. */
+  value: T | null;
   onChange: (value: T) => void;
   options: RadioOption<T>[];
   /** Accessible name for the group (screen readers). */
@@ -23,6 +28,8 @@ export interface RadioGroupProps<T extends string = string> {
   size?: "sm" | "md";
   /** Row layout (vertical, default) or side-by-side segments (horizontal). */
   orientation?: "vertical" | "horizontal";
+  /** Two-column cards without a dot, for a choice that fills a setup step. */
+  cards?: boolean;
   className?: string;
 }
 
@@ -55,6 +62,7 @@ export function RadioGroup<T extends string = string>({
   disabled = false,
   size = "sm",
   orientation = "vertical",
+  cards = false,
   className,
 }: RadioGroupProps<T>) {
   const horizontal = orientation === "horizontal";
@@ -133,8 +141,7 @@ export function RadioGroup<T extends string = string>({
       aria-label={label}
       aria-disabled={disabled || undefined}
       className={clsx(
-        "flex gap-1",
-        horizontal ? "flex-row flex-wrap" : "flex-col",
+        cards ? "grid gap-2 sm:grid-cols-2" : ["flex gap-1", horizontal ? "flex-row flex-wrap" : "flex-col"],
         className,
       )}
     >
@@ -154,7 +161,11 @@ export function RadioGroup<T extends string = string>({
             disabled={isDisabled}
             onClick={() => { if (!isDisabled) focusAndSelect(i); }}
             onKeyDown={(e) => handleKeyDown(e, i)}
-            className={clsx(
+            className={cards ? clsx(
+              "min-h-11 rounded-lg border px-4 py-3 text-left text-body focus-visible:outline-2 focus-visible:outline-cyan-300 disabled:cursor-not-allowed disabled:opacity-50",
+              opt.apart && "mt-1 sm:col-start-1 sm:justify-self-start",
+              isSelected ? "border-cyan-300/40 bg-cyan-300/10 text-white" : "border-white/15 bg-white/[0.025] text-white/75",
+            ) : clsx(
               "flex items-start text-left transition-colors",
               horizontal ? "min-w-0 flex-1 basis-32" : "w-full",
               "rounded-[var(--radius-md)] border",
@@ -166,6 +177,12 @@ export function RadioGroup<T extends string = string>({
               isDisabled && "cursor-not-allowed opacity-40",
             )}
           >
+            {cards ? (
+              <>
+                <span className="flex items-center gap-2 font-medium">{opt.icon && <span aria-hidden="true">{opt.icon}</span>}{opt.label}</span>
+                {opt.description && <span className="mt-1 block text-caption leading-5 text-white/55">{opt.description}</span>}
+              </>
+            ) : (<>
             <span
               aria-hidden="true"
               className={clsx(
@@ -196,6 +213,7 @@ export function RadioGroup<T extends string = string>({
                 </span>
               )}
             </span>
+            </>)}
           </button>
         );
       })}

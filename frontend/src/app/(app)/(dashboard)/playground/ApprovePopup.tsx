@@ -8,7 +8,7 @@
  */
 import { useRef, type KeyboardEvent, type RefObject } from "react";
 import { ThumbsUp } from "lucide-react";
-import AnchoredPopover from "@/app/AnchoredPopover";
+import AnchoredPopover from "@/lib/ui/AnchoredPopover";
 import { useTouchDevice } from "@/app/chat/viewport/useTouchDevice";
 import { Button } from "@/lib/ui/Button";
 
@@ -37,7 +37,7 @@ export function ApprovePopup({ open, anchorRef, popupRef, label, comment, sendin
 
   return (
     <AnchoredPopover open={open} onClose={onClose} anchorRef={anchorRef} initialFocusRef={field} shieldOutsideClicks offset={6}
-      className="floating-glass-surface z-[1001] w-72 rounded-xl border p-2 text-white/90 shadow-xl">
+      className="floating-glass-surface w-72 rounded-xl border p-2 text-white/90 shadow-xl">
       <div ref={popupRef} role="dialog" aria-label={label} tabIndex={-1} onKeyDown={onKeyDown} data-testid="playground-approve-popup"
         className="flex flex-col gap-2 outline-none">
         <textarea ref={field} value={comment} readOnly={sending} rows={2}

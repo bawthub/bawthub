@@ -1,4 +1,4 @@
-import { RequestError } from "./requestError";
+import { apiError, readJson } from "@/lib/apiClient";
 import { proxifyUploadUrl } from "./uploadUrls";
 
 export interface UploadResult {
@@ -29,12 +29,7 @@ export async function uploadImage(
     body: JSON.stringify({ dataUrl, filename }),
   });
 
-  if (!res.ok) {
-    const body = await res.json().catch(() => ({}));
-    throw new RequestError(body.error || `Upload failed (${res.status})`, res.status);
-  }
-
-  return res.json();
+  return readJson<UploadResult>(res, "Upload failed");
 }
 
 export async function uploadImages(
@@ -110,12 +105,22 @@ export class PrivateTargetError extends Error {
   constructor() { super(PRIVATE_TARGET); this.name = "PrivateTargetError"; }
 }
 
-function chatUploadUrl(source: ChatUploadSource | undefined, targetBot?: string, library?: boolean): string {
+export interface ChatUploadOptions {
+  source?: ChatUploadSource;
+  entityId?: string;
+  targetBot?: string;
+  /** TASK-4167: the conversation the file is for. A private one's files are
+   *  deleted with it; the server ignores any other. */
+  sessionId?: string | null;
+}
+
+function chatUploadUrl({ source, targetBot, sessionId, library }: ChatUploadOptions & { library?: boolean } = {}): string {
   const params = new URLSearchParams();
   if (source) params.set("source", source);
   // TASK-3360: the server re-checks the destination's current privacy and
   // refuses storage for a private bot, whatever this tab's roster says.
   if (targetBot) params.set("target_bot", targetBot);
+  if (sessionId) params.set("session_id", sessionId);
   if (library) params.set("library", "true");
   const qs = params.toString();
   return `/api/chat/uploads${qs ? `?${qs}` : ""}`;
@@ -123,11 +128,9 @@ function chatUploadUrl(source: ChatUploadSource | undefined, targetBot?: string,
 
 async function readChatUploadResponse(res: Response, filename: string | undefined): Promise<ChatUploadResult> {
   if (!res.ok) {
-    const body = await res.json().catch(() => ({}));
-    if (res.status === 409 && body.detail === PRIVATE_TARGET) throw new PrivateTargetError();
-    throw new Error(
-      body.detail || body.error || `Chat upload failed (${res.status})`,
-    );
+    const refusal = await apiError(res, "Chat upload failed");
+    if (res.status === 409 && refusal.detail === PRIVATE_TARGET) throw new PrivateTargetError();
+    throw refusal;
   }
   const data = (await res.json()) as ChatUploadResponse;
   const optional = (url: string | undefined) => (typeof url === "string" ? proxifyUploadUrl(url) : undefined);
@@ -157,11 +160,11 @@ async function readChatUploadResponse(res: Response, filename: string | undefine
  */
 export async function chatUploadFile(
   file: File,
-  opts?: { source?: ChatUploadSource; entityId?: string; targetBot?: string; library?: boolean },
+  opts?: ChatUploadOptions & { library?: boolean },
 ): Promise<ChatUploadResult> {
   const form = new FormData();
   form.append("file", file, file.name);
-  const res = await fetch(chatUploadUrl(opts?.source, opts?.targetBot, opts?.library), {
+  const res = await fetch(chatUploadUrl(opts), {
     method: "POST",
     headers: chatUploadHeaders(opts?.entityId),
     body: form,
@@ -173,12 +176,12 @@ export async function chatUploadFile(
 export async function chatUploadImage(
   dataUrl: string,
   filename?: string,
-  opts?: { source?: ChatUploadSource; entityId?: string; targetBot?: string },
+  opts?: ChatUploadOptions,
 ): Promise<ChatUploadResult> {
   // llm-bawt accepts multipart OR `{"data_url": "...", "filename": "..."}`.
   // Images use JSON: the dataURL is already base64 in memory, so an extra
   // Blob roundtrip would just double the bytes.
-  const res = await fetch(chatUploadUrl(opts?.source, opts?.targetBot), {
+  const res = await fetch(chatUploadUrl(opts), {
     method: "POST",
     headers: { ...chatUploadHeaders(opts?.entityId), "Content-Type": "application/json" },
     body: JSON.stringify({ data_url: dataUrl, filename }),

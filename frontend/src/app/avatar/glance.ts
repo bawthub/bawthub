@@ -38,6 +38,12 @@ export interface GlanceOffsets {
   blink: number;
 }
 
+/**
+ * TASK-4110: something above her head to look up at (radians, 0 = nothing).
+ * Added on top of whatever the gaze is doing, for both ways a face is posed.
+ */
+export const lookUp = { pitch: 0 };
+
 const rand = (r: [number, number], rnd: () => number) => r[0] + (r[1] - r[0]) * rnd();
 const smooth = (x: number) => x * x * (3 - 2 * x);
 

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import type { ModelEndpoint } from "@/app/tools/api-types";
+import type { ModelEndpoint } from "@/lib/api-types";
 import { jobModelEndpoint, jobsLeftBehindNote } from "./jobModel";
 import { endpointRef } from "./routing/api";
 

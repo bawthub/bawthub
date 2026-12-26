@@ -4,18 +4,19 @@ import { useState, useCallback, useRef } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, RotateCcw, Copy, Check, Loader2, Eye, ImagePlus } from "lucide-react";
 import { Textarea } from "@/lib/ui";
-import { useAppStore } from "@/app/useAppStore";
+import { useAppStore } from "@/lib/useAppStore";
 import { isAgentBot, useBots } from "@/lib/useBots";
-import { BotSelect } from "@/app/chat/BotSelect";
+import { BotSelect } from "@/lib/bots/BotSelect";
 import { agentsApi, type AgentTask } from "@/app/tasks/api";
 import { isTaskEditPending, useTaskMutation } from "@/app/tasks/taskEdits";
 import { readPendingReviewFeedback, savePendingReviewFeedback, clearPendingReviewFeedback, matchesPendingReviewFeedback, reviewImagesMissingAfterReload, type PendingReviewFeedback } from "@/app/tasks/reviewFeedbackDraft";
 import { descriptionReviewRevision } from "@/app/tasks/reviewRevision";
 import { admitChatCommand } from "@/app/tasks/admitChatCommand";
 import { useImageAttachments } from "@/app/chat/useImageAttachments";
-import { useBotIcon } from "@/app/chat/useBotIcon";
+import { useBotIcon } from "@/lib/bots/useBotIcon";
 import ImagePreviewStrip from "@/app/chat/ImagePreviewStrip";
 import { randomUuid } from "@/lib/randomUuid";
+import { copyToClipboard } from "@/lib/clipboard";
 
 interface ReviewPanelProps {
   task: AgentTask;
@@ -245,7 +246,7 @@ export default function ReviewPanel({
       }
 
       const { prompt } = await agentsApi.getDispatchPrompt(task.id, { mode: "review", note: reviewText });
-      await navigator.clipboard.writeText(prompt);
+      if (!(await copyToClipboard(prompt))) throw new Error("copy refused");
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
       imageAttach.clearImages();
@@ -370,7 +371,6 @@ export default function ReviewPanel({
                 placeholder="Select bot…"
                 disabled={anyLoading || agentBots.length === 0}
                 ariaLabel="Send feedback to this bot"
-                zClassName="z-[1100]"
               />
               <button
                 type="button"

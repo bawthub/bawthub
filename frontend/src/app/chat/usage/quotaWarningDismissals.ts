@@ -1,7 +1,7 @@
 import { useEffect, useMemo } from "react";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
-import { useAppStore } from "@/app/useAppStore";
+import { useAppStore } from "@/lib/useAppStore";
 import { usePreferences } from "@/lib/preferences";
 import type { ProviderUsage } from "../useUsage";
 import { ACCOUNT_PREF_KEYS } from "@/lib/prefKeys";

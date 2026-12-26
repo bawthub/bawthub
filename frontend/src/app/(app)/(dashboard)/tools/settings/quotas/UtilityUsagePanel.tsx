@@ -3,7 +3,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { formatUsd } from "@/app/chat/usage/providerQuota";
-import { useLiveRefresh } from "@/app/notifications/liveRefresh";
+import { useLiveRefresh } from "@/lib/notifications/liveRefresh";
 import { BarValue, ColumnLabels, DetailDialog, formatTokens, Pairs, ReportRow, RowChevron, Sheet, SheetFooter, SheetNote } from "./usageParts";
 
 /** One UTC day x caller row from GET /v1/usage/utility (TASK-1538). */

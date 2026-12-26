@@ -34,7 +34,7 @@ export class FakeSocket extends EventTarget {
   close(): void {
     if (this.readyState >= FakeSocket.CLOSING) return;
     this.readyState = FakeSocket.CLOSING;
-    queueMicrotask(() => this.drop(1000));
+    soon(() => this.drop(1000));
   }
 
   private emit(type: "open" | "close" | "message", fields: object): void {
@@ -45,3 +45,5 @@ export class FakeSocket extends EventTarget {
 }
 /** Node's own Event: tests replace the global with happy-dom's, which Node's EventTarget refuses. */
 const RealEvent = Event;
+/** A task of its own, as in a browser, whatever clock the test runs on. */
+const soon = setImmediate;

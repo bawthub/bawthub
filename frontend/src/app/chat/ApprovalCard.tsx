@@ -16,6 +16,7 @@
  * Cancel remains silent; deny/respond are delivered through the same outbox.
  */
 
+import { apiErrorFrom, readJson } from "@/lib/apiClient";
 import React, { useCallback, useMemo, useState } from "react";
 import {
   Loader2, ShieldAlert, Check, X, Ban, MessageSquarePlus, Send,
@@ -25,12 +26,12 @@ import {
 import { useChatStore } from "./useChatStore";
 import { handleApprovalResolved } from "./unifiedApprovalHandlers";
 import { chatDebug } from "./chatDebug";
-import { useAppStore } from "@/app/useAppStore";
+import { useAppStore } from "@/lib/useAppStore";
 import { useBotBySlug } from "@/lib/useBots";
-import { BotAvatar } from "./BotAvatar";
-import { useBotColors } from "./useBotColors";
+import { BotAvatar } from "@/lib/bots/BotAvatar";
+import { useBotColors } from "@/lib/bots/useBotColors";
 import { getPalette } from "@/lib/botColorUtils";
-import { approvalConversationHref, baseToolName, summarizeApproval } from "./approvalFacts";
+import { approvalConversationHref, baseToolName, summarizeApproval } from "./approvalSummary";
 import { getToolMeta } from "./toolRegistry";
 import Link from "@/lib/AppLink";
 import { ApprovalFactList, ApprovalPrompt, ApprovalTitle } from "./ApprovalFacts";
@@ -129,27 +130,21 @@ export function ApprovalCard({
             }),
           },
         );
-        const data = (await res.json().catch(() => null)) as
-          | {
-              ok?: boolean;
-              detail?: string;
-              status?: string;
-              continuation_prompt?: string;
-              parent_turn_id?: string;
-              already_resolved?: boolean;
-              request_kind?: string;
-              tool_use_id?: string | null;
-              result?: unknown;
-              result_is_error?: boolean;
-              execution_state?: string;
-              awaiting_admission?: boolean;
-            }
-          | null;
-        const resolutionSucceeded =
-          res.ok && !!data && (data.ok === true || data.request_kind === "mcp");
-        if (!resolutionSucceeded) {
-          throw new Error(data?.detail || `request failed (${res.status})`);
-        }
+        const data = await readJson<{
+          ok?: boolean;
+          detail?: string;
+          status?: string;
+          continuation_prompt?: string;
+          parent_turn_id?: string;
+          already_resolved?: boolean;
+          request_kind?: string;
+          tool_use_id?: string | null;
+          result?: unknown;
+          result_is_error?: boolean;
+          execution_state?: string;
+          awaiting_admission?: boolean;
+        }>(res);
+        if (data.ok !== true && data.request_kind !== "mcp") throw apiErrorFrom(data, res.status);
 
         if (data.request_kind === "mcp" && (data.result !== undefined || data.awaiting_admission)) {
           // The approved action may restart the bridge carrying unified SSE.
@@ -174,9 +169,6 @@ export function ApprovalCard({
 
         // The durable server outbox owns the request-bound continuation.
         // Never mint a second browser turn: it cannot consume the exact grant.
-        // A restart can sever SSE before the continuation reaches this tab;
-        // prompt a bounded history reconciliation while it comes back.
-        window.dispatchEvent(new CustomEvent("app:approval-resolved", { detail: { botId } }));
         onResolved?.();
       } catch (err) {
         setError((err as Error).message || "Failed to resolve approval");

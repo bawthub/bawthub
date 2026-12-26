@@ -18,7 +18,7 @@ import { Loader2, Target } from "lucide-react";
 import type { FocusOp } from "@/lib/taskFocus";
 import { useTaskMutation } from "@/app/tasks/taskEdits";
 import TaskFocusList from "./TaskFocusList";
-import { focusChipState } from "./taskFocusChip";
+import { focusChipState } from "./focusChipState";
 
 export interface QuickFocusTask {
   id: string;
@@ -35,11 +35,9 @@ const stop = (e: SyntheticEvent) => e.stopPropagation();
 /** What a quick focus press sends: an unfocused task joins the bottom of the order. */
 export const QUICK_FOCUS_OP: FocusOp = { on: true, placement: "bottom" };
 
-export default function TaskFocusQuick({ task, className = "", listZClassName }: {
+export default function TaskFocusQuick({ task, className = "" }: {
   task: QuickFocusTask;
   className?: string;
-  /** Stacking layer for the focus list this opens (see TaskFocusList). */
-  listZClassName?: string;
 }) {
   const [error, setError] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
@@ -92,7 +90,7 @@ export default function TaskFocusQuick({ task, className = "", listZClassName }:
         #{state.rank}
       </button>
       <TaskFocusList open={open} onClose={() => setOpen(false)} anchorRef={anchorRef} task={task}
-        busy={move.isPending} error={error} onMove={send} zClassName={listZClassName} />
+        busy={move.isPending} error={error} onMove={send} />
       {!open && error && <span role="alert" className="text-caption text-rose-300" title={error}>Failed</span>}
     </span>
   );

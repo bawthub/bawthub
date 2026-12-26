@@ -24,6 +24,7 @@ import { shortHash } from "@/app/tasks/taskCommits/entries";
 import { taskScopeHref, uncommittedSummary } from "@/app/tasks/taskCommits/links";
 import { displayPathForChangedFile } from "@/app/chat/changedFiles/fileTree";
 import RetryButton from "./RetryButton";
+import { Notice } from "@/lib/ui/Notice";
 
 const SECTION_LABEL = "text-caption font-semibold uppercase tracking-[0.14em] text-white/55";
 const SUBHEAD = "text-caption font-semibold uppercase tracking-[0.12em] text-white/45";
@@ -292,10 +293,7 @@ export function TaskChangedFilesView({
       </div>
 
       {error && !isLoading && (
-        <div role="alert" className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded-2xl border border-red-400/20 bg-red-500/10 py-1 pl-3.5 pr-1 text-caption text-red-200">
-          <span className="min-w-0 py-2 [overflow-wrap:anywhere]">Failed to load changed files: {error.message}</span>
-          {onRetry && <RetryButton onRetry={onRetry} retrying={retrying} label="Retry loading changed files" />}
-        </div>
+        <Notice tone="error" size="sm" action={onRetry && <RetryButton onRetry={onRetry} retrying={retrying} label="Retry loading changed files" />}>Failed to load changed files: {error.message}</Notice>
       )}
       {empty && (
         <div className="rounded-2xl border border-dashed border-white/10 bg-white/[0.02] px-3 py-4 text-center text-caption italic text-white/35">

@@ -1,4 +1,4 @@
-import { notify } from "./notify";
+import { notify } from "@/lib/notifications/notify";
 import { createSsoRecovery, shouldCheckSso } from "./ssoRecovery";
 import { isUserRequiredResponse, requireUserSelection } from "@/lib/selectedUser";
 import { isBackgroundRequest } from "@/lib/backgroundRequest";

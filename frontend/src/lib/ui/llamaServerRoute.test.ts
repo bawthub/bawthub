@@ -3,8 +3,8 @@ import { test } from "node:test";
 
 import { accessLaneKind, accessLaneLabel, botRouteSummary } from "@/app/tools/modelCatalogPresentation";
 
-import { accessUseLabel, connectionLabel } from "./modelAccessLabels";
-import { isLocalAccess } from "./modelProviders";
+import { accessUseLabel, connectionLabel } from "@/app/models/modelAccessLabels";
+import { isLocalAccess } from "@/app/models/modelProviders";
 
 const server = { key: "llama-server", vendor: "local", protocol: "anthropic-messages" as const, auth_mechanism: "configured", engine_kind: null };
 const gguf = { key: "local-llamacpp", vendor: "local", protocol: "chat-completions" as const, auth_mechanism: "none", engine_kind: "llama-cpp" };

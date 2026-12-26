@@ -21,9 +21,12 @@
 import { Hono } from "hono";
 import type { Context } from "hono";
 import type { AppEnv } from "../lib/env";
-import { resolveLlmUrl } from "../lib/llmUrl";
+import { LLM_TIMEOUT_MS, llmFetch, logLlmFailure } from "../lib/llmFetch";
 import { boundUser } from "../lib/identity/requestUser";
+import { isAutomationSession } from "../lib/automationSession";
+import { dismissLookAtArtifact } from "../lib/lookAtStore";
 import { withCards } from "../lib/playgroundTasks";
+import { mayUse } from "../middleware/routeGuard";
 
 export const playgroundRoutes = new Hono<AppEnv>();
 
@@ -42,14 +45,12 @@ type Upstream = { path: string; method?: "GET" | "POST"; query?: Record<string, 
 
 async function upstream(c: Context<AppEnv>, user: string, { path, method = "GET", query = {}, body }: Upstream,
   headers: Record<string, string> = {}): Promise<Response> {
-  const url = new URL(`${await resolveLlmUrl()}/v1/playground${path}`);
-  url.searchParams.set("user", user);
-  for (const [key, value] of Object.entries(query)) url.searchParams.set(key, value);
-  if (body !== undefined) {
-    return fetch(url.toString(), { method, headers: { ...headers, "Content-Type": "application/json" },
-      body: JSON.stringify(body), signal: c.req.raw.signal, cache: "no-store" });
-  }
-  return fetch(url.toString(), { method, headers, signal: c.req.raw.signal, cache: "no-store" });
+  return llmFetch(c, `/v1/playground${path}?${new URLSearchParams({ user, ...query })}`, {
+    // A video plays for as long as it lasts; only the start is timed.
+    method, startTimeoutMs: LLM_TIMEOUT_MS,
+    headers: body === undefined ? headers : { ...headers, "Content-Type": "application/json" },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
 }
 
 /** Pass a JSON answer (or error) through with its status, never cached. */
@@ -59,9 +60,9 @@ async function json(response: Response, rewrite?: (body: Record<string, unknown>
   return Response.json(body, { status: response.status, headers: { "Cache-Control": "no-store" } });
 }
 
-function unavailable(c: Context<AppEnv>, where: string, error: unknown): Response {
+function unavailable(c: Context<AppEnv>, error: unknown): Response {
   if (error instanceof Error && error.name === "AbortError") return new Response(null, { status: 499 });
-  console.error(`[api/playground ${where}]`, error instanceof Error ? error.name : "unknown");
+  logLlmFailure(c, error);
   return c.json({ detail: "backend_unavailable" }, 503);
 }
 
@@ -96,7 +97,7 @@ playgroundRoutes.get("/api/playground", async (c) => {
     return await json(await upstream(c, user, { path: "", query }),
       (body) => Array.isArray(body.items) ? withCards(body.items) : undefined);
   } catch (error) {
-    return unavailable(c, "list", error);
+    return unavailable(c, error);
   }
 });
 
@@ -111,7 +112,7 @@ playgroundRoutes.post("/api/playground/batch", async (c) => {
   try {
     return await json(await upstream(c, user, { path: "/batch", method: "POST", body: { view, action, ids } }));
   } catch (error) {
-    return unavailable(c, "batch", error);
+    return unavailable(c, error);
   }
 });
 
@@ -121,9 +122,13 @@ playgroundRoutes.get("/api/playground/:id", async (c) => {
   const id = artifactId(c);
   if (id instanceof Response) return id;
   try {
-    return await json(await upstream(c, user, { path: `/${id}` }), (body) => withCards([body]));
+    return await json(await upstream(c, user, { path: `/${id}` }), async (body) => {
+      // Asked before the bot is told anything (approveArtifact.ts).
+      body.can_approve = mayUse(c, "POST", `/api/playground/${id}/approve`);
+      await withCards([body]);
+    });
   } catch (error) {
-    return unavailable(c, "get", error);
+    return unavailable(c, error);
   }
 });
 
@@ -141,7 +146,7 @@ playgroundRoutes.post("/api/playground/:id/open", async (c) => {
       body.content_path = `/api/playground/${id}/content?token=${encodeURIComponent(token)}`;
     });
   } catch (error) {
-    return unavailable(c, "open", error);
+    return unavailable(c, error);
   }
 });
 
@@ -171,7 +176,7 @@ playgroundRoutes.get("/api/playground/:id/content", async (c) => {
     }
     return new Response(response.body, { status: response.status, headers });
   } catch (error) {
-    return unavailable(c, "content", error);
+    return unavailable(c, error);
   }
 });
 
@@ -184,7 +189,7 @@ playgroundRoutes.get("/api/playground/:id/versions", async (c) => {
   try {
     return await json(await upstream(c, user, { path: `/${id}/versions` }));
   } catch (error) {
-    return unavailable(c, "versions", error);
+    return unavailable(c, error);
   }
 });
 
@@ -204,7 +209,7 @@ playgroundRoutes.get("/api/playground/:id/preview", async (c) => {
     }
     return new Response(response.body, { status: response.status, headers });
   } catch (error) {
-    return unavailable(c, "preview", error);
+    return unavailable(c, error);
   }
 });
 
@@ -216,7 +221,7 @@ playgroundRoutes.post("/api/playground/:id/close", async (c) => {
   try {
     return await json(await upstream(c, user, { path: `/${id}/close`, method: "POST" }));
   } catch (error) {
-    return unavailable(c, "close", error);
+    return unavailable(c, error);
   }
 });
 
@@ -231,7 +236,7 @@ playgroundRoutes.post("/api/playground/:id/state", async (c) => {
   try {
     return await json(await upstream(c, user, { path: `/${id}/state`, method: "POST", body: { action } }));
   } catch (error) {
-    return unavailable(c, "state", error);
+    return unavailable(c, error);
   }
 });
 
@@ -243,9 +248,16 @@ playgroundRoutes.post("/api/playground/:id/approve", async (c) => {
   const revision = ((await c.req.json().catch(() => null)) as { revision?: unknown } | null)?.revision;
   if (!Number.isInteger(revision) || (revision as number) < 1) return c.json({ detail: "invalid_revision" }, 400);
   try {
-    return await json(await upstream(c, user, { path: `/${id}/approve`, method: "POST", body: { revision } }));
+    const response = await upstream(c, user, { path: `/${id}/approve`, method: "POST", body: { revision } });
+    const latest = response.ok ? ((await response.clone().json().catch(() => null)) as { revision?: unknown } | null)?.revision : null;
+    // An earlier version's approval leaves the newer one waiting. Best effort: the approval itself is already recorded.
+    if (latest === revision && !isAutomationSession(c)) {
+      await dismissLookAtArtifact(user, id).catch((error: unknown) =>
+        console.error("[playground] look-at update failed:", error instanceof Error ? error.name : "unknown"));
+    }
+    return await json(response);
   } catch (error) {
-    return unavailable(c, "approve", error);
+    return unavailable(c, error);
   }
 });
 
@@ -257,6 +269,6 @@ playgroundRoutes.post("/api/playground/:id/delete", async (c) => {
   try {
     return await json(await upstream(c, user, { path: `/${id}/delete`, method: "POST" }));
   } catch (error) {
-    return unavailable(c, "delete", error);
+    return unavailable(c, error);
   }
 });

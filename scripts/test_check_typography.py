@@ -80,7 +80,6 @@ class TypographyCheckTests(unittest.TestCase):
         ):
             with self.subTest(source=source):
                 self.assertTrue(self.errors(source))
-        self.assertFalse(self.errors("font-size:12px;", "deploy/setup-wizard.html"))
         self.assertFalse(self.errors("font-size:16px;"))
 
     def test_floor_guard_uses_exact_role_names(self):
@@ -137,7 +136,6 @@ class TypographyCheckTests(unittest.TestCase):
             "frontend/src/app/new/page.tsx",
             "frontend/src/app/new/style.css",
             "frontend/src/lib/new.ts",
-            "deploy/setup-wizard.html",
             "bawthub/main_websocket.py",
             "frontend/index.html",
         ):

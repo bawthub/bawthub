@@ -1,23 +1,25 @@
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode, type Ref } from "react";
 import { ExternalLink, X } from "lucide-react";
 import { toolsApi, type BotTag } from "@/app/tools/api";
+import { useRefreshReadyTools, useSaveList, useSharedLists } from "@/app/tools/readyTools/useReadyTools";
 import Link from "@/lib/AppLink";
 import { autoTagColor, isTagColor, TAG_COLORS, TAG_SWATCH, tagChipClassName } from "@/lib/botTagColors";
-import { Button, EditorDialog, Input, Textarea } from "@/lib/ui";
+import { Button, DiscardPrompt, EditorDialog, Input, Notice, Textarea } from "@/lib/ui";
 import { CapabilityPicker } from "./CapabilityPicker";
 import { formatCapabilities, parseCapabilities } from "./capabilities";
 import { instructionLength, MAX_TAG_INSTRUCTIONS, promptHistoryHref, useTagInstructions } from "./tagInstructions";
+import { TagToolsSection } from "./TagToolsSection";
 import {
   draftFrom, planTagSave, runTagSave, slugFromName,
   type TagPanelBase, type TagSaveSection,
 } from "./tagPanelState";
 
-export type TagDialogFocus = "instructions" | "name";
+export type TagDialogFocus = "instructions" | "name" | "tools";
 
-function Section({ title, aside, children }: { title: string; aside?: ReactNode; children: ReactNode }) {
+function Section({ title, aside, ref, children }: { title: string; aside?: ReactNode; ref?: Ref<HTMLElement>; children: ReactNode }) {
   return (
-    <section className="space-y-2">
+    <section ref={ref} className="space-y-2">
       <div className="flex items-baseline justify-between gap-2">
         <h3 className="text-caption font-semibold uppercase tracking-[0.12em] text-white/60">{title}</h3>
         {aside}
@@ -81,7 +83,7 @@ function ColorSwatches({ value, slug, disabled, onChange }: {
 /**
  * The one tag editor (TASK-1525), opened from a row's Edit, its prompt chip
  * (focused on Instructions) or New tag. Centred on desktop, full screen on a
- * phone. Instructions first, then details and capabilities; one Save. Bots
+ * phone. Instructions first, then ready tools, details and capabilities; one Save. Bots
  * stay on the list row, not here.
  */
 export function TagEditDialog({ tag, focus, selectedUser, onSaved, onChanged, onClose }: {
@@ -100,7 +102,7 @@ export function TagEditDialog({ tag, focus, selectedUser, onSaved, onChanged, on
   if (!ready && (!tag?.prompt_key || loaded.isSuccess)) setReady(true);
   const base: TagPanelBase = { tag, instructions: loaded.data?.body ?? "", instructionsMissing: loaded.data?.missing ?? false };
   return (
-    <DialogBody key={ready ? "ready" : "loading"} base={base} ready={ready} focus={focus} usedBy={tag?.used_by.length ?? 0}
+    <DialogBody key={ready ? "ready" : "loading"} base={base} ready={ready} focus={focus} usedBy={tag?.used_by ?? []}
       loadError={loaded.error ? (loaded.error instanceof Error ? loaded.error.message : "request failed") : null}
       onRetry={() => void loaded.refetch()} selectedUser={selectedUser}
       onSaved={onSaved} onChanged={onChanged} onClose={onClose} />
@@ -108,33 +110,43 @@ export function TagEditDialog({ tag, focus, selectedUser, onSaved, onChanged, on
 }
 
 function DialogBody({ base: opened, ready, focus, usedBy, loadError, onRetry, selectedUser, onSaved, onChanged, onClose }: {
-  base: TagPanelBase; ready: boolean; focus: TagDialogFocus | null; usedBy: number;
+  base: TagPanelBase; ready: boolean; focus: TagDialogFocus | null; usedBy: BotTag["used_by"];
   loadError: string | null; onRetry: () => void; selectedUser: string;
   onSaved: (message: string) => void; onChanged: (slug: string) => Promise<void> | void; onClose: () => void;
 }) {
   const initial = draftFrom(opened);
   // After a partial save the dialog edits what the server now has, so the saved part is no longer dirty.
-  const [base, setBase] = useState(opened);
+  const [saved, setBase] = useState(opened);
+  const lists = useSharedLists();
+  const base: TagPanelBase = { ...saved, tools: saved.tag ? lists.data?.tags[saved.tag.slug] ?? [] : [] };
+  const [tools, setTools] = useState<readonly string[] | null>(null);
+  const saveList = useSaveList();
+  const refreshLists = useRefreshReadyTools();
   const [fields, setFields] = useState({ slug: initial.slug, name: initial.name, description: initial.description, instructions: initial.instructions, color: initial.color });
   const [caps, setCaps] = useState<string[]>(() => parseCapabilities(initial.capabilities));
   const [pending, setPending] = useState("");
   const [slugTouched, setSlugTouched] = useState(!!opened.tag);
   const [saving, setSaving] = useState(false);
-  const [failure, setFailure] = useState<{ section: TagSaveSection; error: string } | null>(null);
+  const [failure, setFailure] = useState<{ section: TagSaveSection; error: string; changed?: boolean } | null>(null);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const registry = useQuery({ queryKey: ["bot-tag-capabilities"], queryFn: toolsApi.listBotTagCapabilities, staleTime: 30_000 });
   const instructionsRef = useRef<HTMLTextAreaElement>(null);
   const nameRef = useRef<HTMLInputElement>(null);
+  const toolsRef = useRef<HTMLElement>(null);
   // Effects, not autoFocus: the body remounts when instructions finish loading.
   useEffect(() => {
     if (!ready) return;
+    const section = focus === "tools" ? toolsRef.current : null;
+    const body = section?.parentElement;
+    // Only the body: scrollIntoView also moves the dialog's frame, which takes the title off screen.
+    if (section && body) body.scrollTop += section.getBoundingClientRect().top - body.getBoundingClientRect().top - 16;
     const el = focus === "instructions" ? instructionsRef.current : focus === "name" ? nameRef.current : null;
     el?.focus();
     // Continue writing where the instructions end.
     if (el) el.setSelectionRange(el.value.length, el.value.length);
   }, [ready, focus]);
 
-  const draft = { ...fields, capabilities: formatCapabilities([...new Set([...caps, ...parseCapabilities(pending)])]) };
+  const draft = { ...fields, tools, capabilities: formatCapabilities([...new Set([...caps, ...parseCapabilities(pending)])]) };
   const plan = planTagSave(base, draft);
   const dirty = ready && plan.dirty;
   const length = instructionLength(fields.instructions);
@@ -156,9 +168,12 @@ function DialogBody({ base: opened, ready, focus, usedBy, loadError, onRetry, se
     const result = await runTagSave(base, plan, {
       create: (identity) => toolsApi.createBotTag(identity),
       update: (slug, patch) => toolsApi.updateBotTag(slug, patch),
-      saveInstructions: (slug, body) => toolsApi.saveBotTagInstructions(slug, body, selectedUser),
+      saveTools: (slug, change) => saveList.mutateAsync({ target: { kind: "tag", slug }, ...change }),
+      saveInstructions: (slug, body, expectedBody) => toolsApi.saveBotTagInstructions(slug, body, selectedUser, expectedBody),
       clearInstructions: (slug) => toolsApi.clearBotTagInstructions(slug),
     });
+    // Before the tag's own refresh, so a renamed tag opens on its list.
+    if (result.ok || result.detailsSaved) await refreshLists();
     setSaving(false);
     if (result.ok) {
       await onChanged(result.slug);
@@ -167,13 +182,13 @@ function DialogBody({ base: opened, ready, focus, usedBy, loadError, onRetry, se
     }
     if (result.detailsSaved) {
       const { slug, name, description, capabilities, color } = plan.identity;
-      setBase((b) => ({ ...b, tag: { slug, name, description, capabilities, color, prompt_key: b.tag?.prompt_key ?? null } }));
+      setBase((b) => ({ ...b, instructions: result.newerInstructions ?? b.instructions, tag: { slug, name, description, capabilities, color, prompt_key: b.tag?.prompt_key ?? null } }));
       setCaps(capabilities);
       setPending("");
       setSlugTouched(true);
       void onChanged(result.slug);
     }
-    setFailure({ section: result.failed, error: result.error });
+    setFailure({ section: result.failed, error: result.error, changed: result.newerInstructions !== undefined });
   };
 
   const header = (<>
@@ -185,11 +200,7 @@ function DialogBody({ base: opened, ready, focus, usedBy, loadError, onRetry, se
   </>);
 
   const footer = confirmDiscard ? (
-    <div role="alertdialog" aria-label="Discard changes" className="flex w-full flex-wrap items-center gap-2">
-      <p className="min-w-0 flex-1 text-body text-amber-100">Discard unsaved changes?</p>
-      <Button size="sm" variant="danger" autoFocus onClick={onClose}>Discard</Button>
-      <Button size="sm" variant="ghost" onClick={() => setConfirmDiscard(false)}>Keep editing</Button>
-    </div>
+    <DiscardPrompt onDiscard={onClose} onKeep={() => setConfirmDiscard(false)} />
   ) : (<>
     <span className="min-w-0 flex-1 text-caption text-white/55">{plan.invalid && plan.invalid !== "No changes." && dirty ? plan.invalid : dirty ? "Unsaved changes" : ""}</span>
     <Button size="sm" variant="ghost" disabled={saving} onClick={requestClose}>Cancel</Button>
@@ -200,15 +211,17 @@ function DialogBody({ base: opened, ready, focus, usedBy, loadError, onRetry, se
   </>);
 
   return (
-    <EditorDialog label={creating ? "New tag" : `Edit ${base.tag?.name} tag`} size="editor" zClassName="z-[9999]"
+    <EditorDialog label={creating ? "New tag" : `Edit ${base.tag?.name} tag`} size="editor"
       onClose={confirmDiscard ? () => setConfirmDiscard(false) : requestClose} closeDisabled={saving}
       header={header} footer={footer} bodyClassName="space-y-6 px-4 py-5 sm:px-6">
       {failure && (
-        <div role="alert" className="rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-body text-red-200">
-          {failure.section === "instructions"
+        <Notice tone="error">
+          {failure.changed ? failure.error : failure.section === "instructions"
             ? <>Details saved, but the instructions didn&apos;t: {failure.error}. They&apos;re still here; Save tries again.</>
+            : failure.section === "tools"
+            ? <>The tools didn&apos;t save: {failure.error.replace(/\.$/, "")}. They&apos;re still here; Save tries again.</>
             : <>Details didn&apos;t save: {failure.error}. Nothing was changed.</>}
-        </div>
+        </Notice>
       )}
 
       <Section title="Instructions" aside={base.tag?.prompt_key ? (
@@ -217,17 +230,14 @@ function DialogBody({ base: opened, ready, focus, usedBy, loadError, onRetry, se
         </Link>
       ) : undefined}>
         {loadError ? (
-          <div role="alert" className="flex flex-wrap items-center gap-2 rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-body text-red-200">
-            <span className="min-w-0 flex-1">Instructions didn&apos;t load: {loadError}. Save is off until they do.</span>
-            <Button size="sm" variant="ghost" onClick={onRetry}>Retry</Button>
-          </div>
+          <Notice tone="error" action={<Button size="sm" variant="ghost" onClick={onRetry}>Retry</Button>}>Instructions didn&apos;t load: {loadError}. Save is off until they do.</Notice>
         ) : !ready ? (
           <div className="h-48 animate-pulse rounded-lg border border-white/10 bg-white/[0.03]" aria-label="Loading instructions" />
         ) : (<>
           {base.instructionsMissing && (
-            <p role="alert" className="rounded-lg border border-amber-400/30 bg-amber-400/10 px-3 py-2 text-body text-amber-200">
+            <Notice tone="warning">
               This tag points at a prompt that no longer exists, so bots see only its description. Saving writes it again.
-            </p>
+            </Notice>
           )}
           <Textarea autoGrow minRows={8} maxRows={24} style={{ maxHeight: "max(36rem, 62dvh)" }} value={fields.instructions} disabled={saving} ref={instructionsRef}
             className={`resize-none font-mono text-label leading-relaxed ${failure?.section === "instructions" ? "border-red-400/50" : ""}`}
@@ -243,6 +253,13 @@ function DialogBody({ base: opened, ready, focus, usedBy, loadError, onRetry, se
         </>)}
       </Section>
 
+      <Section title="Tools always ready" ref={toolsRef}>
+        <TagToolsSection slug={base.tag?.slug ?? null} name={fields.name.trim() || "new"} usedBy={usedBy}
+          lists={lists.data} error={lists.error} onRetry={() => void lists.refetch()}
+          tools={tools ?? base.tools ?? []} disabled={saving}
+          onChange={(next) => { setTools(next); setConfirmDiscard(false); }} />
+      </Section>
+
       <Section title="Details">
         <div className="grid gap-3 sm:grid-cols-2">
           <label className="text-label text-white/65">Name
@@ -254,13 +271,9 @@ function DialogBody({ base: opened, ready, focus, usedBy, loadError, onRetry, se
               onChange={(e) => { setSlugTouched(true); set({ slug: e.target.value }); }} />
           </label>
         </div>
-        {base.tag && plan.patch.slug && (
-          <p role="status" className={`text-caption ${usedBy > 0 ? "rounded-lg border border-amber-400/30 bg-amber-400/10 px-3 py-2 text-amber-200" : "text-amber-200/90"}`}>
-            {usedBy > 0
-              ? `Renames ${base.tag.slug} to ${plan.patch.slug} on ${usedBy} bot${usedBy === 1 ? "" : "s"}. Anything that names the old slug in text won't follow.`
-              : `Saving renames ${base.tag.slug} to ${plan.patch.slug}.`}
-          </p>
-        )}
+        {base.tag && plan.patch.slug && (usedBy.length > 0
+            ? <Notice tone="warning" size="sm" live>{`Renames ${base.tag.slug} to ${plan.patch.slug} on ${usedBy.length} bot${usedBy.length === 1 ? "" : "s"}. Anything that names the old slug in text won't follow.`}</Notice>
+            : <p role="status" className="text-caption text-amber-200/90">Saving renames {base.tag.slug} to {plan.patch.slug}.</p>)}
         <label className="block text-label text-white/65">Description
           <Textarea value={fields.description} disabled={saving} rows={2} className="mt-1" onChange={(e) => set({ description: e.target.value })} />
         </label>

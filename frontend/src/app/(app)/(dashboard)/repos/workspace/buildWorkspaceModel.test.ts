@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { buildWorkspaceModel, projectWorkspace } from "./buildWorkspaceModel";
-import { repoFileIdentityKey, type WorkspaceProvenanceResponse, type WorkspaceStatusResponse } from "./types";
+import { repoFileIdentityKey, type WorkspaceProvenanceResponse, type WorkspaceStatusResponse } from "@/lib/repoWorkspace";
 
 const status: WorkspaceStatusResponse = {
   fingerprint: "fp-1",

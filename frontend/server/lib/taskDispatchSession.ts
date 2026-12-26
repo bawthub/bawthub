@@ -11,7 +11,8 @@
  * Rules:
  * - The task's existing associations are searched newest-first (primary
  *   before non-primary, then most-recently-used). The FIRST session whose
- *   ownership `(botId, userId)` matches the dispatch target is reused.
+ *   ownership `(botId, userId)` matches the dispatch target is reused, unless
+ *   llm-bawt says that thread was deleted.
  * - No compatible session exists → open one via llm-bawt with
  *   `activate=false` so the dispatch thread never rotates or closes the
  *   user's currently active conversation. `fresh` always opens one.
@@ -23,6 +24,7 @@
  */
 
 import { prisma } from "./prisma";
+import { llmFetch } from "./llmFetch";
 
 export interface ResolveTaskDispatchSessionInput {
   taskId: string;
@@ -40,6 +42,8 @@ export interface TaskDispatchSessionResolution {
   sessionId: string;
   /** True when an already-linked compatible session was found and reused. */
   reused: boolean;
+  /** A saved thread was deleted, so this one takes its place as the task's thread. */
+  replacesDeleted: boolean;
 }
 
 export class TaskDispatchSessionError extends Error {
@@ -60,9 +64,11 @@ export class TaskDispatchSessionError extends Error {
 export async function resolveTaskDispatchSession(
   input: ResolveTaskDispatchSessionInput,
 ): Promise<TaskDispatchSessionResolution> {
-  const reused = input.fresh ? null : await findReusableTaskSession(input.taskId, input.botId, input.userId);
-  if (reused) {
-    return { sessionId: reused, reused: true };
+  const saved = input.fresh ? [] : await findReusableTaskSessions(input.taskId, input.botId, input.userId);
+  let replacesDeleted = false;
+  for (const sessionId of saved) {
+    if (!(await sessionDeleted(sessionId, input))) return { sessionId, reused: true, replacesDeleted };
+    replacesDeleted = true;
   }
 
   const created = await createNonActivatingSession({
@@ -71,31 +77,41 @@ export async function resolveTaskDispatchSession(
     userId: input.userId,
     fetchImpl: input.fetchImpl,
   });
-  return { sessionId: created, reused: false };
+  return { sessionId: created, reused: false, replacesDeleted };
 }
 
 /**
- * Return the newest task-linked session whose ownership matches `(botId, userId)`,
- * ordered primary-first then most-recently-used. Returns `null` when no
- * compatible session exists — an incompatible primary is skipped rather than
- * silently reused across a mismatched dispatch.
+ * The task-linked sessions whose ownership matches `(botId, userId)`,
+ * primary first then most recently used. An incompatible primary is skipped
+ * rather than silently reused across a mismatched dispatch.
  */
-export async function findReusableTaskSession(
+export async function findReusableTaskSessions(
   taskId: string,
   botId: string,
   userId: string,
-): Promise<string | null> {
+): Promise<string[]> {
   const sessions = await prisma.agentTaskSession.findMany({
-    where: { taskId },
-    select: { sessionId: true, botId: true, userId: true },
+    where: { taskId, botId, userId },
+    select: { sessionId: true },
     orderBy: [{ isPrimary: "desc" }, { lastUsedAt: "desc" }, { linkedAt: "asc" }],
   });
-  for (const session of sessions) {
-    if (session.botId === botId && session.userId === userId) {
-      return session.sessionId;
-    }
+  return sessions.map((session) => session.sessionId);
+}
+
+/**
+ * Whether llm-bawt says the thread is gone: 410 deleted, 404 unknown. Any
+ * other trouble is no proof, so the send itself gets to report it.
+ */
+async function sessionDeleted(sessionId: string, input: ResolveTaskDispatchSessionInput): Promise<boolean> {
+  const owner = new URLSearchParams({ bot_id: input.botId, user: input.userId });
+  try {
+    const response = await llmFetch(null, `${input.llmUrl.replace(/\/+$/, "")}/v1/sessions/${encodeURIComponent(sessionId)}?${owner}`, {
+      fetchImpl: input.fetchImpl, timeoutMs: 5000,
+    });
+    return response.status === 404 || response.status === 410;
+  } catch {
+    return false;
   }
-  return null;
 }
 
 interface CreateNonActivatingSessionInput {
@@ -118,14 +134,14 @@ const _CANONICAL_UUID_RE =
 export async function createNonActivatingSession(
   input: CreateNonActivatingSessionInput,
 ): Promise<string> {
-  const fetchImpl = input.fetchImpl ?? fetch;
   const url = `${input.llmUrl.replace(/\/+$/, "")}/v1/sessions`;
   let response: Response;
   try {
-    response = await fetchImpl(url, {
+    response = await llmFetch(null, url, {
+      fetchImpl: input.fetchImpl,
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      signal: AbortSignal.timeout(5000),
+      timeoutMs: 5000,
       body: JSON.stringify({
         bot_id: input.botId,
         user: input.userId,

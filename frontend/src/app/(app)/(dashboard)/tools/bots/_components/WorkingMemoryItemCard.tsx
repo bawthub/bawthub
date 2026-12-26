@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { Pencil, Trash2 } from "lucide-react";
-import { Button } from "@/lib/ui";
+import { Button, Notice } from "@/lib/ui";
 import {
   WORKING_MEMORY_DELETE_COPY,
   WORKING_MEMORY_PURGE_COPY,
@@ -17,6 +17,7 @@ import {
 } from "../_lib/workingMemory";
 import type { WorkingMemoryDeletion, WorkingMemoryResult, WorkingMemoryUpdate } from "../_lib/workingMemoryApi";
 import { WorkingMemoryItemEditor } from "./WorkingMemoryItemEditor";
+import { toEpochMs } from "@/lib/dates";
 
 const STATUS_TONE: Record<WorkingMemoryItem["status"], string> = {
   planned: "border-white/15 text-white/60",
@@ -28,8 +29,8 @@ const STATUS_TONE: Record<WorkingMemoryItem["status"], string> = {
 
 function formatTime(iso: string | null): string {
   if (!iso) return "";
-  const date = new Date(iso);
-  return Number.isNaN(date.getTime()) ? iso : date.toLocaleString();
+  const at = toEpochMs(iso);
+  return at === null ? iso : new Date(at).toLocaleString();
 }
 
 type Mode = "view" | "edit" | "confirm-delete" | "confirm-purge";
@@ -196,16 +197,15 @@ export function WorkingMemoryItemCard({
       {mode === "edit" && (
         <>
           {conflict && (
-            <div className="rounded-md border border-amber-400/30 bg-amber-400/10 p-2 text-caption text-amber-100 space-y-1.5">
+            <Notice tone="warning" size="sm" live action={<>
+              <Button size="sm" variant="secondary" onClick={takeCurrent}>Use current values</Button>
+              <Button size="sm" variant="secondary" onClick={keepMine}>Keep my edits</Button>
+            </>}>
               <p>
                 This item changed while you were editing (now r{conflict.current.revision}
                 {conflict.fields.length ? `; changed: ${conflict.fields.join(", ")}` : ""}). Nothing was saved.
               </p>
-              <div className="flex gap-1.5">
-                <Button size="sm" variant="secondary" onClick={takeCurrent}>Use current values</Button>
-                <Button size="sm" variant="secondary" onClick={keepMine}>Keep my edits</Button>
-              </div>
-            </div>
+            </Notice>
           )}
           <WorkingMemoryItemEditor draft={draft} setDraft={setDraft} />
           <div className="flex justify-end gap-1.5">

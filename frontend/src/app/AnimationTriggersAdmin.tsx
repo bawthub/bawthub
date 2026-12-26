@@ -1,5 +1,7 @@
 "use client";
 
+import { confirmAction } from "@/lib/ui/confirmAction";
+import { apiError } from "@/lib/apiClient";
 import { useState, useEffect, useCallback, useRef } from "react";
 import {
   AlertCircle,
@@ -12,6 +14,12 @@ import {
   ToggleRight,
   Trash2,
 } from "lucide-react";
+import { Notice } from "@/lib/ui/Notice";
+
+import { Select, type SelectOption } from "@/lib/ui";
+import { GESTURE_NAMES, gestureFor } from "./avatar/creature/gestureRules";
+import { usePoseAnimations } from "./avatar/pose/poseAnimations";
+import { useAvatarStore } from "./useAvatarStore";
 
 export interface AnimationTrigger {
   id: number;
@@ -25,6 +33,28 @@ export interface AnimationTrigger {
 // /api/chat/proxy/v1/avatar/animations. Data lives in bawthub's Prisma DB now.
 const API_BASE = "/api/avatar/animation-triggers";
 
+const PLAYS_NOTHING = "Plays nothing on VRM avatars";
+
+/** What a trigger's name plays on a VRM avatar, by the player's own rules. */
+export function whatItPlays(name: string, savedNames: string[]): string {
+  if (savedNames.includes(name)) return "Plays your saved animation on VRM avatars";
+  const gesture = gestureFor(name);
+  return gesture ? `Plays ${GESTURE_NAMES[gesture]} on VRM avatars` : PLAYS_NOTHING;
+}
+
+/** The names that play something, without the ones other triggers have. A
+ *  trigger's own name stays on offer even when nothing plays it any more. */
+export function triggerNameOptions(clipNames: string[], savedNames: string[], taken: string[], current?: string): SelectOption[] {
+  const gestures = Object.values(GESTURE_NAMES);
+  const known = [...new Set([...gestures, ...savedNames, ...clipNames])];
+  const options = known.filter((name) => name === current || !taken.includes(name)).map((name) => ({
+    value: name, label: name,
+    description: gestures.includes(name) && !clipNames.includes(name) ? "Built-in gesture, VRM avatars only" : whatItPlays(name, savedNames),
+  }));
+  if (!current || known.includes(current)) return options;
+  return [{ value: current, label: current, description: `Not an installed animation. ${whatItPlays(current, savedNames)}` }, ...options];
+}
+
 export default function AnimationTriggersAdmin() {
   const [triggers, setTriggers] = useState<AnimationTrigger[]>([]);
   const [loading, setLoading] = useState(true);
@@ -33,7 +63,14 @@ export default function AnimationTriggersAdmin() {
   const [saving, setSaving] = useState<Set<number>>(new Set());
   const [creating, setCreating] = useState(false);
   const [newName, setNewName] = useState("");
+  const { animationClips, animationsLoaded, fetchAnimations } = useAvatarStore();
+  useEffect(() => { void fetchAnimations(); }, [fetchAnimations]);
+  const clipNames = animationClips.map((clip) => clip.name);
+  const savedNames = usePoseAnimations(true).map((anim) => anim.name);
+  const taken = triggers.map((trigger) => trigger.name);
   const saveTimers = useRef<Map<number, ReturnType<typeof setTimeout>>>(new Map());
+  // Edited fields not sent yet. Only these are saved, so a window with an old copy can't undo another's edit.
+  const pending = useRef<Map<number, Partial<AnimationTrigger>>>(new Map());
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -56,26 +93,24 @@ export default function AnimationTriggersAdmin() {
     queueMicrotask(() => { void load(); });
   }, [load]);
 
-  const scheduleSave = useCallback((trigger: AnimationTrigger) => {
+  const scheduleSave = useCallback((trigger: AnimationTrigger, patch: Partial<AnimationTrigger>) => {
+    pending.current.set(trigger.id, { ...pending.current.get(trigger.id), ...patch });
     const existing = saveTimers.current.get(trigger.id);
     if (existing) clearTimeout(existing);
     const t = setTimeout(async () => {
+      const { name, ...rest } = pending.current.get(trigger.id) ?? {};
+      pending.current.delete(trigger.id);
+      // A name being retyped is blank for a moment; the server keeps the old one.
+      const changes = name?.trim() ? { ...rest, name } : rest;
+      if (Object.keys(changes).length === 0) return;
       setSaving(prev => new Set(prev).add(trigger.id));
       try {
         const r = await fetch(`${API_BASE}/${trigger.id}`, {
           method: "PUT",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            name: trigger.name,
-            description: trigger.description,
-            enabled: trigger.enabled,
-            sort_order: trigger.sort_order,
-          }),
+          body: JSON.stringify(changes),
         });
-        if (!r.ok) {
-          const body = await r.json().catch(() => null) as { error?: string } | null;
-          throw new Error(body?.error ?? `Save failed (${r.status})`);
-        }
+        if (!r.ok) throw await apiError(r, "Save failed");
       } catch (e) {
         // Surface the failure (e.g. 409 duplicate name) and put the row back
         // to what the server actually has, instead of keeping an unsaved edit.
@@ -98,13 +133,11 @@ export default function AnimationTriggersAdmin() {
   }, []);
 
   const update = useCallback((id: number, patch: Partial<AnimationTrigger>) => {
-    setTriggers(prev => prev.map(t => {
-      if (t.id !== id) return t;
-      const updated = { ...t, ...patch };
-      scheduleSave(updated);
-      return updated;
-    }));
-  }, [scheduleSave]);
+    const current = triggers.find(t => t.id === id);
+    if (!current) return;
+    setTriggers(prev => prev.map(t => (t.id === id ? { ...t, ...patch } : t)));
+    scheduleSave({ ...current, ...patch }, patch);
+  }, [scheduleSave, triggers]);
 
   const toggleExpand = (id: number) => {
     setExpanded(prev => {
@@ -116,7 +149,7 @@ export default function AnimationTriggersAdmin() {
   };
 
   const createTrigger = useCallback(async () => {
-    const name = newName.trim();
+    const name = newName;
     if (!name) return;
     setCreating(true);
     try {
@@ -125,10 +158,7 @@ export default function AnimationTriggersAdmin() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ name, enabled: true, sort_order: 0 }),
       });
-      if (!r.ok) {
-        const body = await r.json().catch(() => ({}));
-        throw new Error(body?.error ?? String(r.status));
-      }
+      if (!r.ok) throw await apiError(r);
       const row: AnimationTrigger = await r.json();
       setTriggers(prev => [...prev, row]);
       setExpanded(prev => new Set(prev).add(row.id));
@@ -141,7 +171,7 @@ export default function AnimationTriggersAdmin() {
   }, [newName]);
 
   const deleteTrigger = useCallback(async (id: number) => {
-    if (!confirm("Delete this animation?")) return;
+    if (!(await confirmAction({ title: "Delete this animation?", confirmLabel: "Delete animation" }))) return;
     try {
       const r = await fetch(`${API_BASE}/${id}`, { method: "DELETE" });
       if (!r.ok) throw new Error(String(r.status));
@@ -182,10 +212,7 @@ export default function AnimationTriggersAdmin() {
     <div className="flex flex-col gap-1">
       {/* Inline error banner (non-fatal: still show list) */}
       {error && triggers.length > 0 && (
-        <div className="flex items-center justify-between gap-2 px-3 py-2 mb-1 rounded-lg bg-red-500/10 border border-red-500/20 text-caption text-red-300/90">
-          <span>{error}</span>
-          <button onClick={() => setError(null)} className="text-red-300/60 hover:text-red-300">dismiss</button>
-        </div>
+        <Notice tone="error" size="sm" className="mb-1" onDismiss={() => setError(null)}>{error}</Notice>
       )}
 
       {triggers.length === 0 && (
@@ -198,6 +225,7 @@ export default function AnimationTriggersAdmin() {
       {triggers.map(t => {
         const isExpanded = expanded.has(t.id);
         const isSaving = saving.has(t.id);
+        const plays = whatItPlays(t.name, savedNames);
         return (
           <div
             key={t.id}
@@ -212,8 +240,11 @@ export default function AnimationTriggersAdmin() {
                 ? <ChevronDown className="w-3 h-3 text-white/30 shrink-0" />
                 : <ChevronRight className="w-3 h-3 text-white/30 shrink-0" />
               }
-              <span className={`text-caption font-medium flex-1 truncate ${t.enabled ? "text-white/80" : "text-white/25"}`}>
-                {t.name}
+              <span className="flex-1 min-w-0">
+                <span className={`block text-caption font-medium truncate ${t.enabled ? "text-white/80" : "text-white/25"}`}>
+                  {t.name}
+                </span>
+                {animationsLoaded && <span className={`block text-caption truncate ${t.enabled && plays === PLAYS_NOTHING ? "text-amber-400" : "text-white/40"}`}>{plays}</span>}
               </span>
               {isSaving && <Loader2 className="w-3 h-3 animate-spin text-cyan-400/60 shrink-0" />}
               <button
@@ -232,12 +263,14 @@ export default function AnimationTriggersAdmin() {
             {isExpanded && (
               <div className="px-3 pb-3 flex flex-col gap-2.5 border-t border-white/5 pt-2.5">
                 <div>
-                  <p className="text-caption text-white/30 mb-1">Name — must be unique, matches an FBX clip name</p>
-                  <input
-                    type="text"
+                  <p className="text-caption text-white/30 mb-1">Animation</p>
+                  <Select
+                    ariaLabel="Animation"
+                    portal
+                    triggerClassName="min-h-11 @md:min-h-9"
                     value={t.name}
-                    onChange={e => update(t.id, { name: e.target.value })}
-                    className="w-full px-2 py-1 bg-black/30 border border-white/10 rounded text-caption text-white/80 placeholder-white/20 focus:outline-none focus:border-cyan-500/40"
+                    options={triggerNameOptions(clipNames, savedNames, taken, t.name)}
+                    onChange={name => update(t.id, { name })}
                   />
                 </div>
                 <div>
@@ -280,16 +313,19 @@ export default function AnimationTriggersAdmin() {
         className="flex items-center gap-2 mt-2 px-3 py-2 rounded-lg border border-dashed border-white/10 bg-black/10"
       >
         <Plus className="w-3 h-3 text-white/30 shrink-0" />
-        <input
-          type="text"
+        <Select
+          ariaLabel="Animation to add"
+          portal
+          className="flex-1 min-w-0"
+          triggerClassName="min-h-11 @md:min-h-9"
+          placeholder="Choose an animation to add"
           value={newName}
-          onChange={e => setNewName(e.target.value)}
-          placeholder="Add animation (matches FBX clip name)"
-          className="flex-1 px-2 py-1 bg-transparent border-none text-caption text-white/80 placeholder-white/20 focus:outline-none"
+          options={triggerNameOptions(clipNames, savedNames, taken)}
+          onChange={setNewName}
         />
         <button
           type="submit"
-          disabled={!newName.trim() || creating}
+          disabled={!newName || creating}
           className="shrink-0 px-2 py-1 rounded text-caption uppercase tracking-wider text-cyan-300 border border-cyan-500/30 bg-cyan-500/10 hover:bg-cyan-500/20 disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
         >
           {creating ? <Loader2 className="w-3 h-3 animate-spin" /> : "Add"}

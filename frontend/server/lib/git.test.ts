@@ -68,3 +68,45 @@ test("a failed command answers with its code, and readGit rejects", async () => 
   assert.notEqual((await runGit(root, ["status"])).code, 0);
   await assert.rejects(readGit(repo, ["rev-parse", "--verify", "nope"], { timeout: 5000, maxBuffer: 1000 }));
 });
+
+test("a filter added to a config already read is switched off too", async () => {
+  const plain = path.join(root, "plain");
+  const at = (...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.test", ...args], { cwd: plain, stdio: "pipe" });
+  fs.mkdirSync(plain);
+  at("init", "--quiet", "-b", "main");
+  fs.writeFileSync(path.join(plain, "a.txt"), "one\n");
+  fs.writeFileSync(path.join(plain, ".gitattributes"), "*.txt filter=late\n");
+  at("add", ".");
+  at("commit", "--quiet", "-m", "first");
+  at("worktree", "add", "--quiet", path.join(root, "linked"));
+  // Old enough for its answer to be kept.
+  await new Promise((resolve) => setTimeout(resolve, 2_100));
+  const bin = path.join(root, "bin");
+  const reads = path.join(root, "reads");
+  const real = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
+  fs.mkdirSync(bin);
+  fs.writeFileSync(path.join(bin, "git"), `#!/bin/sh\ncase " $* " in *" config --list "*) echo read >> ${reads};; esac\nexec ${real} "$@"\n`, { mode: 0o755 });
+  const count = () => fs.existsSync(reads) ? fs.readFileSync(reads, "utf8").split("\n").length - 1 : 0;
+  const PATH = process.env.PATH;
+  process.env.PATH = `${bin}:${PATH}`;
+  try {
+    for (const dir of [plain, path.join(root, "linked")]) {
+      const before = count();
+      await runGit(dir, ["status", "--porcelain"]);
+      await runGit(dir, ["diff", "--quiet"]);
+      assert.equal(count(), before + 1, "an unchanged config is read once");
+    }
+    at("config", "filter.late.clean", program("late"));
+    for (const dir of [plain, path.join(root, "linked")]) {
+      fs.writeFileSync(path.join(dir, "a.txt"), "two\n");
+      assert.match((await runGit(dir, ["diff"])).stdout, /\+two/);
+    }
+    // The setup is live: plain Git does run it.
+    assert.equal(fs.existsSync(ran), false, "nothing ran");
+    at("diff");
+    assert.match(fs.readFileSync(ran, "utf8"), /late/);
+  } finally {
+    process.env.PATH = PATH;
+    fs.rmSync(ran, { force: true });
+  }
+});

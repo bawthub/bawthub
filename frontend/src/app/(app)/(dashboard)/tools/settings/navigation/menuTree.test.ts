@@ -14,6 +14,8 @@ import {
   removeEntry,
   reorderEntry,
   resolveAddPlacement,
+  shownEntries,
+  shownPlacements,
   ungroupEntry,
 } from "./menuTree";
 
@@ -114,4 +116,17 @@ test("TASK-2227: a vanished add placement falls back to the top bar", () => {
   assert.equal(resolveAddPlacement(items, "root"), "root");
   assert.equal(resolveAddPlacement(removeEntry(items, "tg"), "tg"), "root");
   assert.equal(resolveAddPlacement(items, "group-from-discarded-draft"), "root");
+});
+
+test("a page this install lacks is no row, no placement and no step in a move, but stays saved", () => {
+  const items: MainMenuEntryConfig[] = [link("ops", [link("approvals"), link("services", [link("log")]), link("schedules"), link("usage")]), link("last")];
+  const isShown = (entry: MainMenuEntryConfig) => entry.id !== "services";
+  const shown = shownEntries(items, isShown);
+  assert.deepEqual(flattenLinks(shown).map((item) => item.id), ["ops", "approvals", "schedules", "usage", "last"]);
+  assert.deepEqual(values(shownPlacements(addPlacementOptions(items), shown)), ["root", "ops", "approvals", "schedules", "usage", "last"]);
+  assert.ok(!values(shownPlacements(movePlacementOptions(items, "last"), shown)).includes("services"));
+  const order = (next: MainMenuEntryConfig[]) => next[0]!.children!.map((entry) => entry.id);
+  assert.deepEqual(order(reorderEntry(items, "schedules", -1, isShown)), ["schedules", "services", "approvals", "usage"]);
+  assert.deepEqual(order(reorderEntry(items, "approvals", 1, isShown)), ["schedules", "services", "approvals", "usage"]);
+  assert.deepEqual(order(reorderEntry(items, "approvals", -1, isShown)), order(items));
 });

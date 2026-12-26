@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { TaskTag } from "@/app/tasks/TaskTag";
 import { TaskLink } from "@/app/tasks/TaskLink";
-import { cachedTaskTitle, loadTitle } from "../taskBinding/TaskBindingChip";
+import { cachedTaskTitle, loadTitle } from "./taskTitle";
 import { GitBranch, MessagesSquare } from "lucide-react";
 import { SessionBackLink } from "./SessionBackLink";
 import { threadScopeKey, useThreadStore, type ThreadMeta } from "./useThreadStore";

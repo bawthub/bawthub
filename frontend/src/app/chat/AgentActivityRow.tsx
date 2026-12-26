@@ -24,6 +24,7 @@ import {
   stableCallIdentity,
   formatToolGroupForClipboard,
 } from "./toolCallFormat";
+import { copyToClipboard } from "@/lib/clipboard";
 /* ─── AgentActivityRow ─────────────────────────────────── */
 
 interface AgentActivityRowProps {
@@ -32,7 +33,7 @@ interface AgentActivityRowProps {
   pending?: boolean;
   /** true = fully collapsed (DB history); false = show tool list (active stream) */
   defaultCollapsed?: boolean;
-  /** Outer margin classes. Default: "mt-2 ml-1 mr-1 sm:ml-11 sm:mr-1" (full-width on mobile, indented on sm+). */
+  /** Outer margin classes. Default: full width in a narrow chat, indented past the avatar column in a wide one. */
   wrapperClassName?: string;
 }
 
@@ -217,7 +218,8 @@ const AgentActivityRow = React.memo(function AgentActivityRow({
   }, [orderedCalls]);
 
   const copyToolGroup = useCallback(() => {
-    navigator.clipboard.writeText(formatToolGroupForClipboard(orderedCalls)).then(() => {
+    void copyToClipboard(formatToolGroupForClipboard(orderedCalls)).then((ok) => {
+      if (!ok) return;
       setCopiedGroup(true);
       setTimeout(() => setCopiedGroup(false), 1200);
     });
@@ -253,7 +255,7 @@ const AgentActivityRow = React.memo(function AgentActivityRow({
 
   return (
     <div
-      className={`${wrapperClassName ?? "mt-2 ml-1 mr-1 sm:ml-11 sm:mr-1"} group/activity tool-activity-row overflow-hidden rounded-xl border border-cyan-400/[0.12] transition-colors duration-200 hover:border-cyan-400/20`}
+      className={`${wrapperClassName ?? "mt-2 mx-1 wide-chat:ml-11"} group/activity tool-activity-row overflow-hidden rounded-xl border border-cyan-400/[0.12] transition-colors duration-200 hover:border-cyan-400/20`}
       style={{
         background:
           "linear-gradient(152deg, rgba(7,14,32,0.7) 0%, rgba(12,22,44,0.5) 56%, rgba(7,14,32,0.7) 100%)",

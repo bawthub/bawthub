@@ -1,3 +1,4 @@
+import { requestIdStore } from "../lib/requestIdStore";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Hono } from "hono";
@@ -22,7 +23,7 @@ function app() {
   a.get("/api/health/live", (c) => c.text("ok"));
   a.get("/api/notifications", (c) => c.text("down", 503));
   a.post("/api/tasks/tasks", (c) => c.text("made", 201));
-  a.get("/api/things", (c) => c.json({ req: c.get("requestId" as never) }));
+  a.get("/api/things", (c) => c.json({ req: requestIdStore.getStore() }));
   return a;
 }
 

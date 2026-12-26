@@ -14,9 +14,6 @@
  * breaking task writes or reads.
  */
 
-/** MiniLM dimension. Static — must match the `vector(384)` DB columns. */
-export const EMBED_DIM = 384;
-
 /** Default sentence-transformers model served by the bridge. */
 export const EMBED_MODEL = "all-MiniLM-L6-v2";
 
@@ -85,18 +82,4 @@ export async function embedTexts(
     }); task embeddings will retry on the next reconcile pass`,
   );
   return null;
-}
-
-/** Liveness probe for the embed service (used by the admin reconcile route). */
-export async function embedHealth(): Promise<{ ok: boolean; model?: string; dim?: number }> {
-  try {
-    const resp = await fetch(`${EMBED_URL}/health`, {
-      signal: AbortSignal.timeout(5_000),
-    });
-    if (!resp.ok) return { ok: false };
-    const data = (await resp.json()) as { ok?: boolean; model?: string; dim?: number };
-    return { ok: data.ok === true, model: data.model, dim: data.dim };
-  } catch {
-    return { ok: false };
-  }
 }

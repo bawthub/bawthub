@@ -6,14 +6,14 @@ import { renderToStaticMarkup } from "react-dom/server";
 // TASK-1529: the focus list sits over TaskModal, whose window Escape listener
 // would close the whole popup. The list must claim Escape for itself while it
 // is open, as a popover (sm and up) and as a sheet (below). The listener's own
-// behaviour is covered in taskFocusChip.test.ts and topmostEscape.test.ts.
+// behaviour is covered in focusChipState.test.ts and topmostEscape.test.ts.
 
 const claims: { active: boolean; onEscape: () => void }[] = [];
 mock.module("@/lib/ui/topmostEscape", {
   namedExports: { useTopmostEscape: (active: boolean, onEscape: () => void) => { claims.push({ active, onEscape }); } },
 });
 const surfaces: string[] = [];
-mock.module("@/app/AnchoredPopover", { defaultExport: () => { surfaces.push("popover"); return null; } });
+mock.module("@/lib/ui/AnchoredPopover", { defaultExport: () => { surfaces.push("popover"); return null; } });
 mock.module("@/lib/ui/ViewportOverlay", { namedExports: { ViewportOverlay: () => { surfaces.push("sheet"); return null; } } });
 
 let TaskFocusList: typeof import("./TaskFocusList").default;

@@ -5,8 +5,6 @@ from typing import Literal
 from pydantic import BaseModel, Field
 from ruamel.yaml import YAML
 
-from bawthub.tts.freesound_download import FreesoundVoiceSource
-
 logger = logging.getLogger(__name__)
 
 
@@ -63,7 +61,6 @@ class OpenAIVoiceSource(BaseModel):
 # and admin layer agree on routing without re-introspecting types.
 SOURCE_TYPE_TO_PROVIDER: dict[str, str] = {
     "file": "moshi",
-    "freesound": "moshi",
     "azure": "azure",
     "grok": "grok",
     "openai": "openai",
@@ -71,11 +68,7 @@ SOURCE_TYPE_TO_PROVIDER: dict[str, str] = {
 
 
 VoiceSourceUnion = (
-    FreesoundVoiceSource
-    | FileVoiceSource
-    | AzureVoiceSource
-    | GrokVoiceSource
-    | OpenAIVoiceSource
+    FileVoiceSource | AzureVoiceSource | GrokVoiceSource | OpenAIVoiceSource
 )
 
 

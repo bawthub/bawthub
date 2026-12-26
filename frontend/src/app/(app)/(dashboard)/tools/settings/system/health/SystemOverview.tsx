@@ -3,9 +3,10 @@ import { Container, KeyRound, Loader2, Radar, RefreshCw } from "lucide-react";
 import clsx from "clsx";
 import Link from "@/lib/AppLink";
 import type { SystemHealthPayload } from "@/lib/systemHealth";
-import { formatRelativeTime } from "../../../_lib/dates";
+import { formatRelativeTime } from "@/lib/dates";
 import { buildSystemSections, SECTION_LABEL, type SystemItem } from "./systemSections";
 import { GroupFold, STATUS_DOT, stateWord, useFoldState, WatchedRow } from "./SystemRows";
+import { Notice } from "@/lib/ui/Notice";
 
 const PANE = "min-w-0 overflow-hidden rounded-2xl border border-[var(--border-default)] bg-[var(--surface-3)]";
 const LINK = "inline-flex min-h-11 items-center whitespace-nowrap text-caption text-cyan-300 underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-cyan-300";
@@ -32,13 +33,15 @@ function SectionCard({ icon, title, explanation, links, children, id }: {
  * Containers on the left and the rest on the right on a wide pane, each
  * column growing on its own; one column otherwise.
  */
-export default function SystemOverview({ payload, loading, error, checking, onCheckNow, onConfigure, llmExtra, maintenance }: {
+export default function SystemOverview({ payload, loading, error, checking, onCheckNow, onConfigure, servicesPage, llmExtra, maintenance }: {
   payload: SystemHealthPayload | undefined;
   loading: boolean;
   error: Error | null;
   checking: boolean;
   onCheckNow: () => void;
   onConfigure: () => void;
+  /** This install has the Services page to link to. */
+  servicesPage: boolean;
   /** Facts shown inside the opened llm-bawt app row. */
   llmExtra?: ReactNode;
   maintenance: ReactNode;
@@ -73,9 +76,9 @@ export default function SystemOverview({ payload, loading, error, checking, onCh
       </div>
 
       {error ? (
-        <p role="alert" className="mb-3 rounded-xl border border-red-300/25 bg-red-400/10 px-3 py-2 text-body text-red-200">
+        <Notice tone="error" className="mb-3">
           Health endpoint unreachable: {error.message}
-        </p>
+        </Notice>
       ) : null}
 
       {problems ? (
@@ -106,7 +109,7 @@ export default function SystemOverview({ payload, loading, error, checking, onCh
           <div className="flex min-w-0 flex-col gap-3 @[68rem]:flex-1">
             <SectionCard id="system-containers" icon={<Container className="h-4 w-4" />} title="Containers"
               explanation="Programs running on the server"
-              links={<Link to="/ops/services" className={LINK}>Services →</Link>}>
+              links={servicesPage ? <Link to="/ops/services" className={LINK}>Services →</Link> : null}>
               {sections.containers.length ? sections.containers.map((group) => (
                 <GroupFold key={group.key} group={group} open={folds.isOpen(`c:${group.key}`, group.status)}
                   onToggle={() => folds.toggle(`c:${group.key}`, group.status)} renderExtra={extra} />

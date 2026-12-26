@@ -1,9 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useLiveRefresh } from "@/app/notifications/liveRefresh";
+import { useLiveRefresh } from "@/lib/notifications/liveRefresh";
 
-import { api, requestApi, ApiError, type ApprovalDecision, type ApprovalRequest, type Hold, type Operation, type OpsJob, type Policy } from "./types";
+import { ApiError } from "@/lib/apiClient";
+import { api, requestApi, type ApprovalDecision, type ApprovalRequest, type Hold, type Operation, type OpsJob, type Policy, type StuckHold } from "@/lib/opsApi";
 
 /**
  * TASK-859 — every read and write the governance page makes, in one place.
@@ -39,12 +40,14 @@ export type GovernanceState = {
   operations: Operation[]; jobs: OpsJob[]; decisions: ApprovalDecision[];
   /** TASK-1233: live quiesce holds; null until loaded or while unavailable (holdsError). */
   holds: Hold[] | null; holdsError: string | null;
+  /** Finished jobs still reserving the GPU or a house. */
+  stuckHolds: StuckHold[];
   pages: Record<Collection, PageInfo>;
   loading: boolean; error: string | null; decisionError: string | null; refreshedAt: number | null;
 };
 const EMPTY: GovernanceState = {
   policies: [], pending: [], history: [], operations: [], jobs: [], decisions: [],
-  holds: null, holdsError: null,
+  holds: null, holdsError: null, stuckHolds: [],
   pages: { pending: emptyPage(), history: emptyPage(), jobs: emptyPage(), decisions: emptyPage() },
   loading: true, error: null, decisionError: null, refreshedAt: null,
 };
@@ -79,6 +82,7 @@ export function useGovernance() {
         operations: [...operations.operations].sort((a, b) => a.slug.localeCompare(b.slug)),
         jobs: jobs.jobs, decisions: decisionResponse.data?.decisions ?? [],
         holds: holdsResponse.data?.holds ?? null, holdsError: holdsResponse.error,
+        stuckHolds: holdsResponse.data?.stuck ?? [],
         pages: {
           pending: pageInfo(pend, at.pending, pend.requests.length),
           history: pageInfo(hist, at.history, hist.requests.length),
@@ -153,7 +157,12 @@ export const ops = {
     api<{ job: OpsJob; cancelled: boolean; already?: boolean }>(`/ops/jobs/${encodeURIComponent(jobId)}/cancel`, {
       method: "POST", body: JSON.stringify(reason ? { actor, reason } : { actor }),
     }),
-  holds: () => api<{ holds: Hold[] }>("/ops/holds"),
+  holds: () => api<{ holds: Hold[]; stuck?: StuckHold[] }>("/ops/holds"),
+  /** Free the GPU and houses a finished job still reserves. 409 while it is still running. */
+  releaseHolds: (jobId: string, actor: string) =>
+    api<{ job: OpsJob; released: string[] }>(`/ops/jobs/${encodeURIComponent(jobId)}/release-holds`, {
+      method: "POST", body: JSON.stringify({ actor }),
+    }),
   seed: () => api<{ total_inserted: number }>("/ops/seed-defaults", { method: "POST" }),
   dispatch: async (operation: string, args: Record<string, unknown>, invocationKey: string) => {
     const init = { method: "POST", body: JSON.stringify({ operation, args, idempotency_key: invocationKey }) };

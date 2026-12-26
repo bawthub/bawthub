@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import React, { act } from "react";
 import { Window } from "happy-dom";
-import type { Operation } from "../_lib/types";
+import type { Operation } from "@/lib/opsApi";
 import RunDialog from "./RunDialog";
 
 const window = new Window({ url: "http://localhost/" });

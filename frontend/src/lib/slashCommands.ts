@@ -16,6 +16,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { findAppAction, isAppActionId, type AppActionId } from "./appActions";
+import { DEFAULT_SLASH_RECORDS, type SlashArg, type SlashCommandRecord } from "./slashCommandRecords";
 
 /**
  * Slash commands for the chat composer — runtime-editable (add-on-demand).
@@ -71,30 +72,6 @@ export const COLOR_CHOICES = [
   "text-white/70",
 ];
 
-export interface SlashArg {
-  /** Machine name, e.g. "bot". */
-  name: string;
-  /** Hint shown in the menu, e.g. "<bot>". */
-  placeholder: string;
-  required: boolean;
-}
-
-/** API/DB record shape (icon is a name string). */
-export interface SlashCommandRecord {
-  id: string;
-  trigger: string;
-  title: string;
-  description: string;
-  template: string;
-  promptShort?: string | null;
-  color: string;
-  icon: string;
-  args?: SlashArg[] | null;
-  /** App action this command runs instead of inserting `template`. */
-  actionId?: string | null;
-  sortOrder: number;
-}
-
 /** Render shape used by the composer/menu (icon resolved to a component). */
 export interface SlashCommand {
   id: string;
@@ -145,40 +122,9 @@ export function toSlashCommand(rec: SlashCommandRecord): SlashCommand {
   };
 }
 
-/**
- * Offline fallback + server seed. Kept in sync with DEFAULT_COMMANDS in
- * server/routes/slash-commands.ts. Ids are placeholders (the real rows carry
- * DB cuids); editing in fallback mode won't persist.
- */
-const DEFAULT_RECORDS: SlashCommandRecord[] = [
-  {
-    id: "default-tail", trigger: "tail", title: "Tail recent",
-    description: "Pull your last messages back into context",
-    template: "self tail", color: "text-cyan-300", icon: "History", sortOrder: 0,
-  },
-  {
-    id: "default-recap", trigger: "recap", title: "Recap",
-    description: "Summarize recent history into a cold-start briefing",
-    template: "self recap", color: "text-amber-300", icon: "Sparkles", sortOrder: 1,
-  },
-  {
-    id: "default-fwd", trigger: "fwd", title: "Forward to bot",
-    description: "Forward your last N messages to another bot",
-    template: "self fwd ", color: "text-violet-300", icon: "Forward", sortOrder: 2,
-    args: [
-      { name: "bot", placeholder: "<bot>", required: true },
-      { name: "N", placeholder: "<N>", required: true },
-    ],
-  },
-  {
-    id: "default-new", trigger: "new", title: "New chat",
-    description: "Start a fresh session. Choose how much history to keep: 90m, 1h, 7d, 2w or 30k tokens",
-    template: "/new", color: "text-emerald-300", icon: "Plus", sortOrder: 3,
-  },
-];
-
+/** Offline fallback. The ids are placeholders, so editing in fallback mode won't persist. */
 export const DEFAULT_SLASH_COMMANDS: SlashCommand[] =
-  DEFAULT_RECORDS.map(toSlashCommand);
+  DEFAULT_SLASH_RECORDS.map((rec) => toSlashCommand({ ...rec, id: `default-${rec.trigger}` }));
 
 export interface SlashParseResult {
   /** True when the draft is a slash-command line (starts with "/", single line). */

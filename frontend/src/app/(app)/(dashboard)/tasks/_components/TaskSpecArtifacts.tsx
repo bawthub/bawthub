@@ -1,13 +1,13 @@
 /**
  * TASK-3558 "Design spec": the Playground artifacts a task names as its spec
  * (an approved mockup, a reference page). Each row opens that exact artifact
- * in the Playground. Titles come from the artifact's metadata, read once when
+ * over the page. Titles come from the artifact's metadata, read once when
  * the card opens (metadata only; opening it here never marks it read).
  */
 
 import { useQuery } from "@tanstack/react-query";
 import { ArrowRight, Palette } from "lucide-react";
-import { Link } from "react-router-dom";
+import Link from "@/lib/AppLink";
 import { playgroundArtifactPath } from "@/lib/playgroundPath";
 import { readSpecArtifacts, type SpecArtifact } from "@/lib/taskSpecArtifacts";
 import { getArtifact, kindLabel, revisionOf } from "../../playground/api";

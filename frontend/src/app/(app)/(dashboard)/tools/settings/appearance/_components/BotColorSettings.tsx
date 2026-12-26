@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { BotAvatar } from "@/app/chat/BotAvatar";
+import { BotAvatar } from "@/lib/bots/BotAvatar";
 import { toolsApi } from "@/app/tools/api";
 import ChatBubble from "@/lib/ChatBubble";
 import { derivePalette, getPalette } from "@/lib/botColorUtils";
@@ -32,6 +32,7 @@ function CliColorControl({ bot, disabled, onChange }: {
 }) {
   const saved = bot.cli_color ?? "";
   const [draft, setDraft] = useState<string | null>(null);
+  const startedFrom = useRef(saved);
   const text = draft ?? saved;
   const invalid = text.trim() !== "" && richColorHex(text) === null;
   const id = `bot-cli-color-${bot.slug}`;
@@ -56,12 +57,14 @@ function CliColorControl({ bot, disabled, onChange }: {
           placeholder="Not set"
           aria-invalid={invalid}
           aria-describedby={`${id}-help`}
-          onFocus={() => setDraft(saved)}
+          onFocus={() => { startedFrom.current = saved; setDraft(saved); }}
           onChange={(event) => setDraft(event.target.value)}
           onBlur={() => {
-            const next = (draft ?? saved).trim().toLowerCase();
+            const typed = draft !== null && draft !== startedFrom.current;
+            const next = text.trim().toLowerCase();
             setDraft(null);
-            if (next === saved || (next && richColorHex(next) === null)) return;
+            // Untouched: another window may have changed the color since.
+            if (!typed || next === saved || (next && richColorHex(next) === null)) return;
             step.changeOnce(next || null);
           }}
           onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); }}

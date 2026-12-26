@@ -6,6 +6,7 @@ import { isSideTurn } from "./sideChat/sideChatStore";
 import { isBareNewConversationCommand } from "./stream/newConversationCommand";
 import { liveTurns } from "./turns/liveTurns";
 import type { SessionResetEvent } from "./unifiedEventTypes";
+import { emitAppEvent } from "@/lib/appEvents";
 
 /** TASK-3013: how long the /new turn's own reply gets to replace its typing
  *  row before the reset clears a turn that never completed. */
@@ -89,5 +90,5 @@ export function handleSessionReset(event: SessionResetEvent): void {
     clearAfterSessionReset(event.bot_id);
   }
   const detail: SessionResetDetail = ended ? { ...event, endedTurnIds: ended } : event;
-  window.dispatchEvent(new CustomEvent("app:session-reset", { detail }));
+  emitAppEvent("app:session-reset", detail);
 }

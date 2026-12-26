@@ -5,7 +5,6 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { SharedAudioOutput } from "../../VoiceCallContext";
-import { interruptAvatarSpeech } from "../../avatar/live/liveAvatarSink";
 import { acquirePlayback, onPlaybackRevoked, releasePlayback } from "../../nativeShell/playbackLock";
 import { speechTurn } from "../../callWindows/speechTurn";
 import { cutLiveCapture, noteLiveTurn } from "../responseAudio/responseAudioStore";
@@ -68,7 +67,6 @@ function buildArbiter(env: ArbiterEnv): { arbiter: OutputArbiter; decoderFor: (e
     flushOutput: () => {
       cutLiveCapture(); // before the reset: it needs the unheard backlog (TASK-3786)
       env.io.current.resetOutput();
-      interruptAvatarSpeech();
       env.buffered.current = 0;
     },
     suspendOutput: () => env.io.current.suspendOutput(),

@@ -1,10 +1,9 @@
 "use client";
 
 import { create } from "zustand";
-import { onAppResync } from "../chat/stream/appResync";
-import {
-  applyFeedbackChange, feedbackApi, FEEDBACK_CHANGED_WINDOW_EVENT, parseFeedbackChanged, type FeedbackItem,
-} from "@/lib/feedback";
+import { onAppResync } from "@/lib/appResync";
+import { applyFeedbackChange, feedbackApi, parseFeedbackChanged, type FeedbackItem } from "@/lib/feedback";
+import { onAppEvent } from "@/lib/appEvents";
 
 /**
  * TASK-3646: the feedback list, shared by the Feedback button's count and every
@@ -44,8 +43,8 @@ export const useFeedbackStore = create<FeedbackState>((set, get) => ({
 function wire() {
   if (wired || typeof window === "undefined") return;
   wired = true;
-  window.addEventListener(FEEDBACK_CHANGED_WINDOW_EVENT, (e) => {
-    const change = parseFeedbackChanged((e as CustomEvent).detail);
+  onAppEvent("app:feedback-changed", (detail) => {
+    const change = parseFeedbackChanged(detail);
     if (!change) return;
     useFeedbackStore.setState((s) => ({ items: s.items && applyFeedbackChange(s.items, change) }));
   });

@@ -15,7 +15,6 @@ const TOOLBARS: Record<string, { label: string }> = {
   "/bots": { label: "Bots options" },
   "/ops/services": { label: "Services options" },
   "/avatar/animations": { label: "Animation options" },
-  "/avatar/bones": { label: "Bone mapping options" },
   "/settings": { label: "Settings options" },
   "/settings/navigation": { label: "Navigation options" },
   "/ops/schedules": { label: "Schedules options" },
@@ -59,7 +58,7 @@ function Choice({ choice }: { choice: ToolsChoice }) {
   return <label className="block min-w-0 max-w-44 shrink-0">
     <span className="sr-only">{choice.label}</span>
     <Select size="sm" value={choice.value} triggerClassName="touch-hit h-8 min-h-0! px-2.5 text-caption"
-      onChange={choice.onChange} options={choice.options} menuZIndex={240}
+      onChange={choice.onChange} options={choice.options}
       menuMinWidth={choice.menuMinWidth} />
   </label>;
 }

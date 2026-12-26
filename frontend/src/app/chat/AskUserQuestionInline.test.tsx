@@ -22,15 +22,15 @@ Object.defineProperties(globalThis, {
 // The route's bot is a different one: a pinned or split pane must read its own.
 let paneBot = "helper";
 mock.module("./chatPaneBot", { namedExports: { useChatPaneBot: () => paneBot } });
-mock.module("@/app/useAppStore", { namedExports: {
+mock.module("@/lib/useAppStore", { namedExports: {
   useAppStore: (select: (state: unknown) => unknown) => select({ selectedUser: "viewer" }),
 } });
 const startStream = mock.fn(async () => {});
 mock.module("./stream/ChatStreamContext", { namedExports: { useChatStreamActions: () => ({ startStream }) } });
 mock.module("./useViewerAuthor", { namedExports: { useViewerAuthor: () => null } });
 mock.module("@/lib/useBots", { namedExports: { useBots: () => ({ bots: [{ slug: "helper", name: "Helper" }] }) } });
-mock.module("./useBotColors", { namedExports: { useBotColors: () => ({}) } });
-mock.module("./BotChip", { namedExports: { BotChip: ({ name }: { name: string }) => <span>{name}</span> } });
+mock.module("@/lib/bots/useBotColors", { namedExports: { useBotColors: () => ({}) } });
+mock.module("@/lib/bots/BotChip", { namedExports: { BotChip: ({ name }: { name: string }) => <span>{name}</span> } });
 
 let AskUserQuestionInline: typeof import("./AskUserQuestionInline").AskUserQuestionInline;
 let QuestionForm: typeof import("./QuestionPicker").QuestionForm;

@@ -1,6 +1,6 @@
 import type { DecisionAction } from "../actions/buildDecisionPrompt";
 import { botGroupAction, provenBotIds } from "./botOwnership";
-import type { WorkspaceFile, WorkspaceFileAttribution, WorkspaceGroup } from "./types";
+import type { WorkspaceFile, WorkspaceFileAttribution, WorkspaceGroup } from "@/lib/repoWorkspace";
 import { writableGroup } from "./writableGroup";
 
 export type GroupAction = {

@@ -8,7 +8,7 @@ import { markup } from "./testRender";
 import { parseBrowser, parseSnapshot, type SnapshotNode } from "./browserResults";
 import { parseAttachment, parseCrawlPage, parseWebSearch, plainSnippet, readablePageText, uploadUrl } from "./webMediaResults";
 import { parseProfileReply } from "./mediaHomeResults";
-import { cappedChars, closeCutJson } from "./parse";
+import { cappedChars, closeJson } from "./parse";
 import * as F from "./browserWebMediaFixtures";
 
 const FALLBACK = <div data-generic-fallback="1">generic body</div>;
@@ -137,8 +137,8 @@ test("a fetched page cut by the tool-result cap still reads, and says it was cut
   assert.match(view?.pages[0].markdown ?? "", /^Intro text with a "quote" and/);
   assert.equal(cappedChars(capped), 1299);
   assert.equal(cappedChars(page), null);
-  assert.deepEqual(closeCutJson('{"a":[1,2,{"b":"x\\'), { a: [1, 2, { b: "x" }] });
-  assert.equal(closeCutJson('{"a":1,"b'), null);
+  assert.deepEqual(closeJson('{"a":[1,2,{"b":"x\\', "cut"), { a: [1, 2, { b: "x" }] });
+  assert.equal(closeJson('{"a":1,"b', "cut"), null);
 });
 
 test("fetched page text keeps link words and drops images and URLs", () => {

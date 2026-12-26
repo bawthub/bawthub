@@ -21,9 +21,6 @@ import { TASK_HOME_QUERY_KEY } from "@/lib/taskHome";
 import { BOT_ACTION_TASKS_QUERY_KEY, type AgentTask } from "./api";
 import { RELEASES_QUERY_KEY } from "@/app/(app)/(dashboard)/tasks/releases/releasesQueryKey";
 
-/** Window event dispatchUnifiedEvent re-emits task_changed as. */
-export const TASK_CHANGED_WINDOW_EVENT = "app:task-changed";
-
 /** Window that coalesces a burst of writes (e.g. a reorder) into one refetch. */
 export const TASK_CHANGE_COALESCE_MS = 250;
 
@@ -161,9 +158,6 @@ export function invalidateTaskQueries(
   void queryClient.invalidateQueries({ predicate: (query) => isChangedTaskDetail(query, ids) || isChangedTaskHistory(query, ids)
     || isChangedTaskEvidence(queryClient, query, ids) });
 }
-
-/** Window event dispatchUnifiedEvent re-emits inter_bot_delivery as. */
-export const DELIVERY_WINDOW_EVENT = "app:inter-bot-delivery";
 
 /**
  * TASK-3976: an open card's "waiting for the bot to start" line follows its

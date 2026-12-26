@@ -3,7 +3,7 @@ import { Input, Textarea } from "@/lib/ui";
 import {
   displayValue, enumOptions, supportsField,
   type ParameterDraft, type ParameterFieldSchema, type ParameterSchema,
-} from "./jobConfiguration";
+} from "./jobConfigurationDraft";
 
 export const fieldClasses = "min-h-11 text-reading disabled:cursor-not-allowed disabled:opacity-50";
 const selectClasses = `${fieldClasses} w-full rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-3 text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--focus-ring)]`;

@@ -4,7 +4,7 @@ import { ChevronDown, Pencil, Plus, Search, Trash2, X } from "lucide-react";
 import { useMemo, useState } from "react";
 import JsonTree from "@/app/tools/JsonTree";
 import type { ProfileAttributesResponse } from "@/app/tools/api";
-import { Textarea } from "@/lib/ui";
+import { Textarea, Notice } from "@/lib/ui";
 import { useBots, type BotRecord } from "@/lib/useBots";
 import { groupUserAttributes, runAttributeDelete } from "./profileHelpers";
 
@@ -121,14 +121,14 @@ export default function ProfileAttributesPanel({
 
   return (
     <section className="tools-emphasis-panel overflow-hidden rounded-2xl border border-white/10 bg-black/20">
-      <div className="border-b border-white/10 p-4 @sm:p-5">
-        <div className="flex flex-col gap-3 @lg:flex-row @lg:items-center">
+      <div className="@container border-b border-white/10 p-4 @sm:p-5">
+        <div className="flex flex-col gap-3 @[60rem]:flex-row @[60rem]:items-center">
           <div className="min-w-0 flex-1">
             <h2 className="text-reading font-semibold text-white">Attributes</h2>
             <p className="mt-0.5 text-body text-white/45">{attributes.length} structured facts and preferences</p>
           </div>
-          <div className="grid grid-cols-1 gap-2 @sm:grid-cols-[minmax(0,1fr)_160px_auto] @[60rem]:w-[620px]">
-            <label className="relative block">
+          <div className="grid grid-cols-1 gap-2 @sm:grid-cols-[minmax(0,1fr)_auto] @[30rem]:grid-cols-[minmax(0,1fr)_160px_auto] @[60rem]:w-[620px]">
+            <label className="relative block @sm:col-span-2 @[30rem]:col-span-1">
               <span className="sr-only">Search attributes</span>
               <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-white/35" />
               <input
@@ -192,7 +192,7 @@ export default function ProfileAttributesPanel({
         </div>
       )}
 
-      {formError && <p className="mx-4 mt-4 rounded-xl border border-red-400/25 bg-red-500/10 px-3 py-2 text-body text-red-200 @sm:mx-5">{formError}</p>}
+      {formError && <Notice tone="error" className="mx-4 mt-4 @sm:mx-5">{formError}</Notice>}
 
       <div className="grid grid-cols-1 gap-3 p-4 @sm:p-5 xl:grid-cols-2">
         {items.map((attribute) => {

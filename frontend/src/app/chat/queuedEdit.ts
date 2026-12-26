@@ -13,10 +13,10 @@
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 import { joinWord } from "../dictation/dictationText";
-import { notify } from "../notifications/notify";
+import { notify } from "@/lib/notifications/notify";
 import { takeEndKeyword } from "../spokenKeyword";
 import { routeTypedTextToCall, useVoiceCallControls } from "../voiceCallControls";
-import { useAppStore } from "../useAppStore";
+import { useAppStore } from "@/lib/useAppStore";
 import { appendToDraft } from "./appendToDraft";
 import { cancelQueuedSteer, type TakeBackOutcome } from "./cancelQueuedSteer";
 import { requestDeliveryCancel } from "./cancelQueuedDelivery";

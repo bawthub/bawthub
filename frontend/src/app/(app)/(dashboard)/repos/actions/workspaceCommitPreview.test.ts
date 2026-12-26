@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { buildAggregateDecisionRequest, buildDecisionRequest } from "./buildDecisionPrompt";
 import { workspaceCommitSummary } from "./workspaceCommitPreview";
-import type { WorkspaceFile, WorkspaceGroup } from "../workspace/types";
+import type { WorkspaceFile, WorkspaceGroup } from "@/lib/repoWorkspace";
 
 const file: WorkspaceFile = {
   repoId: "r1", repoKey: "one", repoName: "one", repoPath: "/repos/one",

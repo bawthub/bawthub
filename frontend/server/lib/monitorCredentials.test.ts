@@ -61,7 +61,7 @@ test("history: other entities, empty and malformed bodies are down", () => {
 
 test("history: stale then fresh recovers", () => {
   const stale = [[{ entity_id: ENTITY, last_changed: iso(1200) }]];
-  assert.match(evaluateHaHistory(200, stale, cfg, now).reason!, /1200s old \(max 900s\)/);
+  assert.match(evaluateHaHistory(200, stale, cfg, now).reason!, /20 minutes old \(max 15 minutes\)/);
   const fresh = [[{ entity_id: ENTITY, last_changed: iso(1200) }, { last_changed: iso(10) }]];
   assert.equal(evaluateHaHistory(200, fresh, cfg, now).status, "ok");
 });

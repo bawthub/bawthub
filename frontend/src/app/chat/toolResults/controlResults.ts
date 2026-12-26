@@ -273,7 +273,7 @@ export function approvalsSummary(call: Call): string | null {
 
 /* ─── self_house ─────────────────────────────────────── */
 
-export interface HouseMove { bot?: string; house?: string; changed?: boolean; effective?: string; previewHost?: string; vacated?: string }
+export interface HouseMove { bot?: string; house?: string; changed?: boolean; pinned?: boolean; pinChanged?: boolean; effective?: string; previewHost?: string; vacated?: string }
 
 export interface HousePreview { up?: boolean; branch?: string; commit?: string; task?: string }
 
@@ -341,6 +341,8 @@ export const parseHouse = (raw: unknown) => unwrapToolResult(raw, (value): House
     bot: str(record.bot),
     house: str(record.house),
     changed: typeof record.changed === "boolean" ? record.changed : undefined,
+    pinned: typeof record.pinned === "boolean" ? record.pinned : undefined,
+    pinChanged: record.pin_changed === true,
     effective: str(record.effective),
     previewHost: str(record.preview_host),
     vacated: str(record.vacated),
@@ -377,6 +379,13 @@ export function quiesceAckSummary(call: Call): string | null {
   return [view.status ? humanize(view.status) : "Recorded", view.gateId ? `gate ${view.gateId}` : null].filter(Boolean).join(" · ");
 }
 
+/** What the call did: a move, a pin or unpin in place, or nothing. */
+export function houseOutcome(view: HouseMove): string | null {
+  if (view.changed === true) return view.pinned ? "moved and pinned" : "moved";
+  if (view.pinChanged) return view.pinned ? "pinned" : "unpinned";
+  return view.changed === false ? "unchanged" : null;
+}
+
 export function houseSummary(call: Call): string | null {
   const view = finishedResult(call, parseHouse);
   if (!view) return null;
@@ -387,5 +396,5 @@ export function houseSummary(call: Call): string | null {
       view.houses.length ? `${free} free` : null].filter(Boolean).join(" · ");
   }
   const where = view.house ? `House ${view.house}` : "Shared dev";
-  return [where, view.changed === true ? "moved" : view.changed === false ? "unchanged" : null].filter(Boolean).join(" · ");
+  return [where, houseOutcome(view)].filter(Boolean).join(" · ");
 }

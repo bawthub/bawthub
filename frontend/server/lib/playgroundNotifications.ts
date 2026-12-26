@@ -2,7 +2,8 @@
  * Validation for Playground arrival bell entries (TASK-2190). Pure; no database.
  *
  * llm-bawt posts one entry when a bot sends an artifact. The entry carries the
- * title only (never content) and always links to the Playground page.
+ * title only (never content) and always links to the Playground page. A new
+ * version posts the same body with its `revision`, and adds no entry.
  */
 import { PLAYGROUND_PATH } from "@/lib/playgroundPath";
 
@@ -15,6 +16,8 @@ export type PlaygroundNotification = {
   title: string;
   body: string;
   kind: "other";
+  /** 1 for a first send, higher for a new version of an item already sent. */
+  revision: number;
   metadata: { type: "playground"; artifactId: string; link: string };
 };
 
@@ -35,10 +38,13 @@ export function parsePlaygroundNotification(raw: unknown): PlaygroundNotificatio
   const title = text(body.title, 200);
   const message = text(body.message, 1000);
   if (!title || !message) return { error: "title and message are required" };
+  const revision = body.revision ?? 1;
+  if (!Number.isInteger(revision) || (revision as number) < 1) return { error: "revision must be a positive integer" };
   // The page is fixed: any `link` the caller sends is ignored, so a sender
   // can't point the bell anywhere else.
   return {
     entityId: userId, botId, turnId: `playground-${artifactId}`, title, body: message, kind: "other",
+    revision: revision as number,
     metadata: { type: "playground", artifactId, link: PLAYGROUND_PATH },
   };
 }

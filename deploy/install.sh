@@ -201,6 +201,31 @@ docker_storage() {
   DOCKER_FREE="$(df -Pk "$root" 2>/dev/null | awk 'END {print $4}')"
   if [[ "$DOCKER_FREE" =~ ^[0-9]+$ ]]; then DOCKER_ROOT="$root"; else DOCKER_FREE=""; fi
 }
+# Every manifest on this computer, one per line, this one included: those
+# bootstrap has run with (KNOWN_MANIFESTS), the others in this manifest's folder
+# (they share .update/), those in the usual install folders, and those Compose
+# containers point at.
+KNOWN_MANIFESTS="${BAWTHUB_KNOWN_MANIFESTS:-${HOME:+$HOME/.local/share/bawthub/manifests}}"
+known_manifests() {
+  local f wd envf up i
+  {
+    cat "$KNOWN_MANIFESTS" 2>/dev/null || true
+    for f in "$(dirname "$env_file")"/* ${HOME:+"$HOME"/bawthub*/deploy/tenant.env "$HOME"/.local/share/bawthub/*/deploy/tenant.env}; do
+      printf '%s\n' "$f"
+    done
+    while IFS='|' read -r wd envf; do
+      [[ -z "$envf" ]] || printf '%s\n' "${envf//,/$'\n'}"
+      up="$wd"
+      for i in 1 2 3; do
+        [[ "$up" == /* ]] || break
+        printf '%s\n%s\n' "$up/tenant.env" "$up/deploy/tenant.env"
+        up="$(dirname "$up")"
+      done
+    done < <(docker ps -a --filter label=com.docker.compose.project --format '{{.Label "com.docker.compose.project.working_dir"}}|{{.Label "com.docker.compose.project.environment_file"}}' 2>/dev/null || true)
+  } | while IFS= read -r f; do
+    [[ ! -f "$f" ]] || printf '%s\n' "$f"
+  done | sort -u
+}
 # <<< shared with bootstrap.sh
 
 # A signed installer run without its folder (the one-line install,
@@ -278,6 +303,22 @@ cleanup() {
 }
 trap cleanup EXIT
 trap 'die "An installer command failed (line $LINENO). Check the details below."' ERR
+
+# A Mac left alone goes to sleep, and the downloads stop until it wakes
+# (TASK-4186). macOS drops this hold when the installer ends, however it ends,
+# and no setting changes. The hold on full sleep (-s) works only on AC power.
+stay_awake() {
+  [[ "$(uname -s)" == Darwin && -z "${BAWTHUB_AWAKE:-}" ]] || return 0
+  command -v caffeinate >/dev/null || return 0
+  caffeinate -s -i -w "$$" </dev/null >/dev/null 2>&1 3>&- &
+  # The installer this one hands over to is covered by the same hold.
+  export BAWTHUB_AWAKE=1
+  if [[ "$(pmset -g batt 2>/dev/null || true)" == *"'Battery Power'"* ]]; then
+    log "This Mac is on battery, so it can still go to sleep and pause this. Plug it in, or keep using it until this finishes."
+  else
+    log "Keeping this Mac awake until this finishes. Leave the lid open."
+  fi
+}
 
 header() {
   local columns="${COLUMNS:-80}" color="" reset=""
@@ -436,8 +477,14 @@ capability() { # NAME STATUS DETAIL; notes any part that is not fully available
 # amd64 Docker engine, 12 GiB or more of free GPU memory and the GPU exposed to
 # Docker through CDI as nvidia.com/gpu=all (bootstrap's GPU=1 requirement).
 GPU_VOICE="" GPU_VOICE_NOTE=""
+gpu_in_docker() { # Docker can hand the NVIDIA GPU to a container
+  local devices
+  devices="$(docker info --format '{{range .DiscoveredDevices}}{{if eq .Source "cdi"}}{{println .ID}}{{end}}{{end}}' 2>/dev/null)" || \
+    devices="$(nvidia-ctk cdi list 2>/dev/null)" || devices=""
+  grep -qx 'nvidia.com/gpu=all' <<<"$devices"
+}
 gpu_voice_check() {
-  local free devices arch
+  local free arch
   GPU_VOICE=no
   arch="$(docker info --format '{{.OSType}}/{{.Architecture}}' 2>/dev/null || true)"
   if [[ "$arch" != linux/x86_64 && "$arch" != linux/amd64 ]]; then
@@ -447,9 +494,7 @@ gpu_voice_check() {
   if [[ -z "$free" ]] || (( free < 12 * 1024 )); then
     GPU_VOICE_NOTE="Moshi needs 12 GB of free GPU memory (${free:-unknown} MiB free)"; return 0
   fi
-  devices="$(docker info --format '{{range .DiscoveredDevices}}{{if eq .Source "cdi"}}{{println .ID}}{{end}}{{end}}' 2>/dev/null)" || \
-    devices="$(nvidia-ctk cdi list 2>/dev/null)" || devices=""
-  if ! grep -qx 'nvidia.com/gpu=all' <<<"$devices"; then
+  if ! gpu_in_docker; then
     if command -v nvidia-ctk >/dev/null 2>&1; then
       GPU_VOICE_NOTE="Docker can't use the GPU yet; run 'sudo nvidia-ctk cdi generate --output=/etc/cdi/nvidia.yaml', then install again"
     else
@@ -458,6 +503,38 @@ gpu_voice_check() {
     return 0
   fi
   GPU_VOICE=ready
+}
+
+# What the report read, kept for the first bot so it never has to look: written
+# next to the manifest on a first install, handed to the app by bootstrap once
+# it answers, then removed. It stays on this computer.
+INSTALL_FACTS=""
+fact() { # KEY TEXT, quoted for JSON; nothing when empty
+  local text
+  text="$(printf '%s' "$2" | LC_ALL=C tr -cd 'A-Za-z0-9 ._()@,:/+-' | cut -c1-120)"
+  [[ -z "$text" ]] || INSTALL_FACTS+="${INSTALL_FACTS:+, }\"$1\": \"$text\""
+}
+fact_number() { # KEY VALUE (a whole number, or true); nothing otherwise
+  [[ ! "$2" =~ ^([0-9]+|true)$ ]] || INSTALL_FACTS+="${INSTALL_FACTS:+, }\"$1\": $2"
+}
+collect_install_facts() { # SYSTEM PROCESSOR MEMORY_BYTES DISK_KB
+  local card="" account
+  INSTALL_FACTS=""
+  fact system "$1"
+  fact processor "$2"
+  [[ -z "$3" ]] || fact_number memory_gb "$(( ($3 + 536870912) / 1073741824 ))"
+  fact_number disk_free_gb "$(( $4 / 1048576 ))"
+  if [[ "$os" != Darwin ]]; then
+    # The card with the most memory: "24576, NVIDIA GeForce RTX 4090".
+    card="$(nvidia-smi --query-gpu=memory.total,name --format=csv,noheader,nounits 2>/dev/null | sort -n | tail -n 1)" || card=""
+    if [[ "$card" =~ ^([0-9]+),\ *(.+)$ ]]; then
+      fact graphics "${BASH_REMATCH[2]}"
+      fact_number graphics_memory_gb "$(( (BASH_REMATCH[1] + 512) / 1024 ))"
+      ! gpu_in_docker || fact_number graphics_usable true
+    fi
+  fi
+  account="$(id -un 2>/dev/null)" || account=""
+  [[ ! "$account" =~ ^[A-Za-z0-9_.@-]{1,64}$ ]] || fact account "$account"
 }
 
 hardware_report() {
@@ -481,6 +558,7 @@ hardware_report() {
   [[ "$host" =~ ^[0-9]+$ ]] || host=""
   [[ "$cpus" =~ ^[0-9]+$ ]] || cpus=""
   [[ "$memory" =~ ^[0-9]+$ ]] || memory=""
+  (( ! FIRST_INSTALL )) || collect_install_facts "$version" "$chip" "$host" "$disk"
   printf '\n  This computer\n'
   printf '    %s, %s (%s)' "$version" "${chip:-unknown processor}" "$(uname -m)"
   [[ -z "$host" ]] || printf ', %s memory' "$(gib "$host")"
@@ -765,12 +843,41 @@ settle_source() {
   else undo_source || return 1; fi
   log "The files of the release you had are back in place."
 }
+# The copy of the databases a failed update saved first, for someone whose
+# previous version no longer starts on them: releases before v0.1.222 refuse a
+# database a newer one changed, and their own docs don't cover this. bootstrap
+# writes the record before the update can change anything and clears it once a
+# start succeeds; an older release's bootstrap doesn't know it, so the way back
+# clears it here.
+first_copy_file() { printf '%s' "$(dirname "$env_file")/.update/databases/$(manifest_value TENANT_NAME)/first-copy"; }
+put_back_hint() {
+  local copy
+  copy="$(cat "$(first_copy_file)" 2>/dev/null)" || copy=""
+  [[ -z "$copy" || ! -d "$copy" ]] || printf ' To return to the version you had instead, put back the copy of your data saved before the update, in %s: https://github.com/bawthub/bawthub/blob/main/docs/INSTALL.md#put-back-a-copy-of-the-databases' "$copy"
+}
 # Start the release whose files are back. The copy goes only once it runs, so
 # after a failed start the next run tries again.
 start_previous() {
   SWAPPING=0
   BAWTHUB_GOING_BACK=1 bootstrap_call up || return 1
+  rm -f -- "$(first_copy_file)"
   keep_source
+}
+# Did an interrupted update get finished some other way (bootstrap run by
+# hand)? Then both of BawtHub's own services run its images and answer, and
+# going back would undo a working version.
+update_runs() {
+  local key service want running
+  [[ -e "$DIR/$SWAP/applying" && "$(live_pins)" != "$(cat "$DIR/$SWAP/pins")" ]] || return 1
+  for service in app frontend; do
+    key=APP_IMAGE_REF; [[ "$service" == app ]] || key=TENANT_FRONTEND_IMAGE_REF
+    want="$(manifest_value "$key")"
+    running="$(docker ps --filter "label=com.docker.compose.project=$(manifest_value TENANT_NAME)" \
+      --filter "label=com.docker.compose.service=$service" --format '{{.Image}}' 2>/dev/null | head -n 1)" || return 1
+    # A release bundle's copy has another name and the same digest.
+    [[ -n "$running" && "${running##*@}" == "${want##*@}" ]] || return 1
+  done
+  VERIFY_TIMEOUT_SECONDS=30 bootstrap_call verify
 }
 recover_source() { # $1 = stopped: leave the previous release's services alone
   local pid
@@ -778,6 +885,12 @@ recover_source() { # $1 = stopped: leave the previous release's services alone
   pid="$(cat "$DIR/$SWAP/pid" 2>/dev/null)" || pid=""
   if [[ "$pid" =~ ^[0-9]+$ && "$pid" != "$$" ]] && ps -p "$pid" -o args= 2>/dev/null | grep -q bash; then
     die "Another BawtHub install or update is running for $DIR (process $pid). Wait for it to finish. If that process is something else, delete $DIR/$SWAP/pid."
+  fi
+  if [[ "${1:-}" != stopped ]] && update_runs; then
+    log "The version an interrupted update installed is running; keeping it."
+    rm -f -- "$(first_copy_file)"
+    keep_source
+    return 0
   fi
   log "An earlier update was interrupted; finishing that first."
   # git leaves its lock behind when it is cut off.
@@ -788,7 +901,7 @@ recover_source() { # $1 = stopped: leave the previous release's services alone
   # Before anything that can fail, such as a download: the interrupted update
   # may have left some of the new release's services running.
   log "Starting the version you had."
-  start_previous || die "The version you had did not start, so nothing newer was installed. If it keeps failing, delete the folder $DIR/$SWAP and run the installer again to go on without it."
+  start_previous || die "The version you had did not start, so nothing newer was installed. If it keeps failing, the update may have changed the database in a way that version can't use: delete the folder $DIR/$SWAP and run the update again to go on to the new version.$(put_back_hint)"
 }
 
 fetch_source() {
@@ -1226,6 +1339,8 @@ prepare_manifest() {
     # be rerun with the same command (see RESUME_FIRST).
     (umask 077; manifest_value TENANT_NAME > "$DIR/deploy/.first-install-pending") || \
       die "Could not record the first install in $DIR/deploy."
+    (umask 077; printf '{"install_facts": {%s}}\n' "$INSTALL_FACTS" > "$DIR/deploy/.install-facts.json") || \
+      die "Could not record this computer's details in $DIR/deploy."
     if (( RESUME_FIRST )); then
       cp -p "$target" "$target.before-settings" && chmod 600 "$target.before-settings" || die "Could not keep a copy of $target; it was not changed."
       log "the settings from the earlier try are kept in $target.before-settings"
@@ -1349,16 +1464,25 @@ apply_update() {
       finish
       printf '\nUpdate failed; your previous version is running. Details: %s\n' "$LOG_FILE" >&2
       exit 3 ;;
-    4) die "The update failed and the previous version did not come back healthy. Your previous settings are saved in $(dirname "$env_file")/.update/." ;;
+    4) die "The update failed and the previous version did not come back healthy. Fix the problem in the details below, then run the update again.$(put_back_hint) Your previous settings are saved in $(dirname "$env_file")/.update/." ;;
     1)
       rm -f -- "$DIR/$SWAP/applying"
       reason="$(sed -n 's/^bootstrap: //p' "$LOG_FILE" | tail -n 1)"
       die "The update was refused before anything changed. ${reason:-The reason is in the details below.}" ;;
     *) die "The update stopped unexpectedly. Check the details below before running it again." ;;
   esac
+  warn_unknown_names
   keep_source
   refresh_off_pins
   log "BawtHub updated: ${UPDATE_NAMES[*]}"
+}
+
+# From v0.1.223 an install without sign-in answers only at names it knows
+# (originGuard.ts). Say so once, on the update that brings that.
+warn_unknown_names() {
+  [[ "$(manifest_value ACCESS)" == trusted-lan && -z "$(manifest_value BAWTHUB_ALLOWED_ORIGINS)" && -f "$DIR/$SWAP/previous.tar" ]] || return 0
+  ! tar -xOf "$DIR/$SWAP/previous.tar" deploy/tenant.env.example 2>/dev/null | grep BAWTHUB_ALLOWED_ORIGINS >/dev/null || return 0
+  log "Without sign-in, BawtHub now answers only at the address in its settings, at IP addresses and at local names such as hub.local. If you open it at another name (such as bawthub.fritz.box), add that to $env_file, then run the installer again: BAWTHUB_ALLOWED_ORIGINS=http://NAME:PORT"
 }
 
 # Keep a turned-off part's saved pin current, so turning it on uses this release.
@@ -1611,23 +1735,10 @@ install_tenant() {
 }
 
 # Every BawtHub installation on this computer, one resolved folder per line:
-# the configured folder, the usual install locations, and the working folder
-# of every Docker Compose project (so moved or custom folders are found too).
+# the configured folder, then the folder of every manifest known here.
 discover_installs() {
-  local -a candidates=("$DIR")
-  local path project configs workdir up i seen=$'\n' real
-  for path in "$HOME"/bawthub* "$HOME"/.local/share/bawthub/*; do
-    [[ -d "$path" ]] && candidates+=("$path")
-  done
-  while IFS='|' read -r project configs workdir; do
-    up="$workdir"
-    for i in 1 2 3; do
-      [[ -n "$up" && "$up" == /* ]] || break
-      if is_install_dir "$up"; then candidates+=("$up"); break; fi
-      up="$(dirname "$up")"
-    done
-  done < <(docker ps -a --filter label=com.docker.compose.project --format '{{.Label "com.docker.compose.project"}}|{{.Label "com.docker.compose.project.config_files"}}|{{.Label "com.docker.compose.project.working_dir"}}' 2>/dev/null)
-  for path in "${candidates[@]}"; do
+  local path seen=$'\n' real
+  { printf '%s\n' "$DIR"; known_manifests | sed -n 's#/deploy/tenant\.env$##p'; } | while IFS= read -r path; do
     is_install_dir "$path" || continue
     real="$(cd "$path" && pwd -P)" || continue
     [[ "$seen" != *$'\n'"$real"$'\n'* ]] || continue
@@ -1673,11 +1784,10 @@ choose_install() {
 
 # Image refs pinned by every installation on this computer except $1.
 other_install_pins() {
-  local path
-  while IFS= read -r path; do
-    [[ -n "$path" && "$path" != "$1" ]] || continue
-    env_file="$path/deploy/tenant.env" manifest_images
-  done < <(discover_installs)
+  local file
+  while IFS= read -r file; do
+    [[ "$(dirname "$file")" -ef "$1/deploy" ]] || env_file="$file" manifest_images
+  done < <(known_manifests)
 }
 
 # Image IDs that must survive: anything a container still uses, and every
@@ -1733,11 +1843,12 @@ remove_tenant_images() {
 }
 
 # What BawtHub set up on this computer outside its folder and containers: the
-# bots' SSH key, the update service and, on a Mac, the port 443 forward. The
-# next install or repair sets them up again. Done here, not by the
-# installation's own scripts, which may be older; bootstrap.sh names the same
-# files (revoke_host_access, update_runner_files). Runs while the containers
-# still exist: the key is read from the agents' container, running or not.
+# bots' SSH key, the update service, on a Mac the port 443 forward and on
+# Windows the memory timer. The next install or repair sets them up again. Done
+# here, not by the installation's own scripts, which may be older; bootstrap.sh
+# names the same files (revoke_host_access, update_runner_files). Runs while the
+# containers still exist: the key is read from the agents' container, running
+# or not.
 remove_host_setup() {
   local tenant="$1" bridge key="" keys="$HOME/.ssh/authorized_keys" file ssh_used=0
   bridge="$(docker ps -aq --filter "label=com.docker.compose.project=$tenant" --filter "label=com.docker.compose.service=agent-bridge" 2>/dev/null | head -n 1)"
@@ -1764,6 +1875,7 @@ remove_host_setup() {
     fi
   fi
   remove_mac_https_forward
+  remove_wsl_cache_timer
   (( ssh_used )) || return 0
   if [[ "$(uname -s)" == Darwin ]]; then
     log "Left on: Remote Login, which the bots used to reach this Mac. If you don't use it yourself, turn it off in System Settings > General > Sharing."
@@ -1876,6 +1988,7 @@ main() {
   while (( $# )); do
     option="$1"; shift
     case "$option" in
+      --help|-h) usage; return 0 ;;
       --wipe) WIPE=1; continue ;;
       --core-only) CORE_ONLY=1; continue ;;
       --allow-older) ALLOW_OLDER=1; continue ;;
@@ -2021,6 +2134,7 @@ main() {
     RELEASE_SIGNER="$(sed -n 's/^RELEASE_SIGNER=//p' "$DIR/.bawthub-release" | head -n 1)"
     RELEASE_TAG=""
   fi
+  [[ "$ACTION" == uninstall ]] || stay_awake
   # A signed installer without its folder fetches and verifies its release first.
   [[ -z "$RELEASE_SIGNER" || -n "$BUNDLE" || ( "$ACTION" != install && "$ACTION" != update ) ]] \
     || run_release_from_github ${original[@]+"${original[@]}"}
@@ -2061,6 +2175,7 @@ main() {
       refresh_managed_https
       import_bot_pack
       refresh_windows_side
+      free_wsl_cache
       finish ;;
     configure) recover_source; configure ;;
     uninstall) uninstall ;;
@@ -2421,6 +2536,48 @@ Start-ScheduledTask -TaskName \$TaskName"
   log "BawtHub's Windows startup task and uninstaller could not be updated. BawtHub works, but it may stop when you sign out of Windows. To fix that, run the Windows install line again in PowerShell."
 }
 
+# Linux keeps every file it has read cached, and WSL never hands that memory
+# back to Windows on its own while BawtHub is running (TASK-3673). On the Linux
+# system install.ps1 made, a timer drops the cache whenever it is over 2 GB.
+WSL_CACHE_UNIT=/etc/systemd/system/bawthub-free-cache
+free_wsl_cache() {
+  local service timer
+  [[ -e /etc/bawthub-wsl ]] || return 0
+  # Shared memory counts as "Cached" but can't be dropped, so count file pages.
+  service="[Unit]
+Description=Give unused file cache back to Windows (BawtHub)
+
+[Service]
+Type=oneshot
+ExecCondition=/usr/bin/awk '/^(Active|Inactive)[(]file[)]:/ {kb += \$\$2} END {exit (kb <= 2097152)}' /proc/meminfo
+ExecStart=/usr/sbin/sysctl -q vm.drop_caches=1"
+  timer="[Unit]
+Description=Give unused file cache back to Windows every 10 minutes (BawtHub)
+
+[Timer]
+OnCalendar=*:0/10
+
+[Install]
+WantedBy=timers.target"
+  if [[ "$(cat "$WSL_CACHE_UNIT.service" 2>/dev/null)" == "$service" && "$(cat "$WSL_CACHE_UNIT.timer" 2>/dev/null)" == "$timer" ]] && \
+    systemctl is-enabled --quiet "${WSL_CACHE_UNIT##*/}.timer" 2>/dev/null && systemctl is-active --quiet "${WSL_CACHE_UNIT##*/}.timer"; then
+    return 0
+  fi
+  # -n: an update started from Settings has no terminal to ask for a password.
+  { printf '%s\n' "$service" | sudo -n tee "$WSL_CACHE_UNIT.service" && \
+    printf '%s\n' "$timer" | sudo -n tee "$WSL_CACHE_UNIT.timer" && \
+    sudo -n systemctl daemon-reload && \
+    sudo -n systemctl enable "${WSL_CACHE_UNIT##*/}.timer" && \
+    sudo -n systemctl restart "${WSL_CACHE_UNIT##*/}.timer"; } >> "$LOG_FILE" 2>&1 || \
+    log "Could not add the timer that gives unused memory back to Windows. BawtHub works, but WSL may hold more memory than it needs. To try again, run the Windows install line again in PowerShell."
+}
+remove_wsl_cache_timer() {
+  [[ -e "$WSL_CACHE_UNIT.timer" || -e "$WSL_CACHE_UNIT.service" ]] || return 0
+  { sudo -n systemctl disable --now "${WSL_CACHE_UNIT##*/}.timer" || true
+    sudo -n rm -f -- "$WSL_CACHE_UNIT.timer" "$WSL_CACHE_UNIT.service" && sudo -n systemctl daemon-reload; } >> "$LOG_FILE" 2>&1 || \
+    log "Could not remove the memory timer; delete $WSL_CACHE_UNIT.timer and $WSL_CACHE_UNIT.service yourself."
+}
+
 check_managed_resolution() {
   local url="$1" hostport host port
   hostport="${url#https://}"; host="${hostport%%:*}"; port=443
@@ -2459,6 +2616,7 @@ https_credentials_file() {
   printf '%s' "$file"
 }
 
+CREDENTIALS_REPLACED=""
 # Copy the credential lines into place, owner-only; the previous file is kept
 # beside it like the manifest's .before-settings copy. Values are never shown.
 install_https_credentials() {
@@ -2468,8 +2626,16 @@ install_https_credentials() {
   tmp="$target.install-$$"
   (umask 077; sed -e 's/\r$//' -e '/^[[:space:]]*$/d' -e '/^#/d' "$1" > "$tmp")
   chmod 600 "$tmp"
-  if [[ -f "$target" ]]; then cp -p "$target" "$target.before-settings"; chmod 600 "$target.before-settings"; fi
+  if [[ -f "$target" ]]; then cp -p "$target" "$target.before-settings"; chmod 600 "$target.before-settings"
+  else rm -f -- "$target.before-settings"; fi
   mv -f "$tmp" "$target"
+  CREDENTIALS_REPLACED="$target"
+}
+# Settings that did not start take their DNS credentials back out with them.
+restore_https_credentials() {
+  [[ -n "$CREDENTIALS_REPLACED" ]] || return 0
+  if [[ -f "$CREDENTIALS_REPLACED.before-settings" ]]; then cp -p "$CREDENTIALS_REPLACED.before-settings" "$CREDENTIALS_REPLACED"
+  else rm -f -- "$CREDENTIALS_REPLACED"; fi
 }
 
 # Ask for the DNS host's API keys without echoing them; written owner-only to
@@ -2892,6 +3058,7 @@ configure() {
     why="$(tail -n 12 "$LOG_FILE")"
     log "BawtHub did not start with the new settings; going back to the ones you had."
     cp -p "$env_file.before-settings" "$env_file"
+    restore_https_credentials
     # Without a mode in its settings, bootstrap would keep the one just tried.
     [[ -n "$(manifest_value ACCESS)" || -z "$previous_access" ]] || put_setting ACCESS "$previous_access"
     item="Your previous settings are back and running."

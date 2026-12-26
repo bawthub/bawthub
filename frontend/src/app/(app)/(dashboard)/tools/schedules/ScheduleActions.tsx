@@ -1,3 +1,4 @@
+import { confirmAction } from "@/lib/ui/confirmAction";
 import { useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { randomUuid } from "@/lib/randomUuid";
@@ -13,8 +14,25 @@ export default function ScheduleActions({ schedule, user, onEdit, onDuplicate, o
   const runnable = isScheduleRunnable(schedule);
   const run = async (action: "pause" | "resume" | "cancel" | "run-now") => {
     if (lock.current) return;
-    if (action === "run-now" && !window.confirm(`Run “${schedule.name}” one extra time now? This may incur model charges. It does not consume a one-time run or move the recurring cadence.`)) return;
-    if ((action === "cancel" || action === "pause") && !window.confirm(`${action === "cancel" ? "Cancel" : "Pause"} “${schedule.name}”? New automatic runs stop; provably unaccepted queued work is cancelled. Already-running work continues.${action === "cancel" ? " This cannot be resumed; its history is retained." : " You can resume later without replaying paused time."}`)) return;
+    if (action === "run-now" && !(await confirmAction({
+      title: `Run “${schedule.name}” one extra time now?`,
+      description: "This may incur model charges. It does not use up a one-time run or move the recurring times.",
+      confirmLabel: "Run now",
+      tone: "warn",
+    }))) return;
+    const stops = "New automatic runs stop, and queued runs that haven't started are cancelled. Work that is already running continues.";
+    if (action === "cancel" && !(await confirmAction({
+      title: `Cancel “${schedule.name}”?`,
+      description: `${stops} A cancelled schedule can't be resumed; its history is kept.`,
+      confirmLabel: "Cancel schedule", cancelLabel: "Keep schedule",
+    }))) return;
+    if (action === "pause" && !(await confirmAction({
+      title: `Pause “${schedule.name}”?`,
+      description: `${stops} You can resume later; missed runs are not replayed.`,
+      confirmLabel: "Pause schedule",
+      tone: "warn",
+    }))) return;
+    if (lock.current) return;
     lock.current = true; setPending(action); setError(null); setNotice(null);
     try {
       const path = `/${encodeURIComponent(schedule.id)}`;

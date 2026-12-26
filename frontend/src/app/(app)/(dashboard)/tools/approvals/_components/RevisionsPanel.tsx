@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api } from "../_lib/types";
+import { api } from "@/lib/opsApi";
 
 /** Revision history is fetched only when opened; unavailable history is explicit. */
 export default function RevisionsPanel({ kind, id }: { kind: "policy" | "operation"; id: string }) {

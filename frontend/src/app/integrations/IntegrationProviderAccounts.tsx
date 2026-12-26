@@ -6,9 +6,9 @@ import { groupIntegrationProviders, useProviders } from "@/app/providers/useProv
 /** Non-model provider accounts (release/deploy, code hosting, search) on
  *  Settings → Integrations, grouped by purpose. Model vendors and their
  *  billing keys stay on Settings → Models. */
-export default function IntegrationProviderAccounts({ includeOperatorOnly = true }: { includeOperatorOnly?: boolean }) {
+export default function IntegrationProviderAccounts() {
   const { providers, loading, error, refresh } = useProviders();
-  const groups = groupIntegrationProviders(providers ?? [], { includeOperatorOnly });
+  const groups = groupIntegrationProviders(providers ?? []);
   const loaded = providers !== null;
   // A deep link (Home "Needs you" → #integration-accounts-<category>) arrives
   // before the groups exist; scroll once they render (TASK-2157).

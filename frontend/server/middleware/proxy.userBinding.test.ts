@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import { Hono } from "hono";
 import type { AppEnv } from "../lib/env";
-import { setRequestUser, type UserVia } from "../lib/identity/requestUser";
+import { setRequestUser, setSignInStatus, type UserVia } from "../lib/identity/requestUser";
 import { withToken } from "../lib/auth/serviceTokenFixture";
 import { proxyRoutes } from "./proxy";
 
@@ -14,12 +14,12 @@ const json = (schema: unknown) => ({ content: { "application/json": { schema } }
 const OPENAPI = {
   components: {
     schemas: {
-      BindingBody: { type: "object", properties: { bot_id: {}, room_token: {}, user_id: {} }, additionalProperties: false },
+      BindingBody: { type: "object", properties: { room_token: {}, user_id: {} }, additionalProperties: false },
       ItemPatch: { type: "object", properties: { text: {} }, additionalProperties: false },
     },
   },
   paths: {
-    "/v1/integrations/nextcloud-talk/bindings": { post: { requestBody: json({ $ref: "#/components/schemas/BindingBody" }) } },
+    "/v1/integrations/nextcloud-talk/bindings/{bot_id}/bootstrap": { post: { parameters: [{ name: "bot_id", in: "path", required: true }], requestBody: json({ $ref: "#/components/schemas/BindingBody" }) } },
     "/v1/working-memory/{bot_id}/{user_id}/{item_id}": {
       patch: {
         parameters: ["bot_id", "user_id", "item_id"].map((name) => ({ name, in: "path", required: true })),
@@ -59,20 +59,20 @@ test("integration binding is bound before the integration proxy and forwards the
   withToken(t);
   const calls = mockBackend(t);
   const headers = { host: "dev.bawthub.com", origin, "content-type": "application/json" };
-  const refused = await app.request(`${origin}/api/chat/proxy/v1/integrations/nextcloud-talk/bindings`, {
-    method: "POST", headers, body: '{"bot_id":"byte","room_token":"r","user_id":"operator"}',
+  const refused = await app.request(`${origin}/api/chat/proxy/v1/integrations/nextcloud-talk/bindings/byte/bootstrap`, {
+    method: "POST", headers, body: '{"room_token":"r","user_id":"operator"}',
   });
   assert.equal(refused.status, 403);
   assert.equal(calls.length, 0);
 
-  const response = await app.request(`${origin}/api/chat/proxy/v1/integrations/nextcloud-talk/bindings`, {
-    method: "POST", headers, body: '{"bot_id":"byte","room_token":"r"}',
+  const response = await app.request(`${origin}/api/chat/proxy/v1/integrations/nextcloud-talk/bindings/byte/bootstrap`, {
+    method: "POST", headers, body: '{"room_token":"r"}',
   });
   assert.equal(response.status, 200);
   assert.equal(calls.length, 1);
-  assert.equal(calls[0].url.pathname, "/v1/integrations/nextcloud-talk/bindings");
+  assert.equal(calls[0].url.pathname, "/v1/integrations/nextcloud-talk/bindings/byte/bootstrap");
   assert.equal(calls[0].options?.redirect, "manual", "still the integration proxy");
-  assert.equal(calls[0].options?.body, '{"bot_id":"byte","room_token":"r","user_id":"alice"}');
+  assert.equal(calls[0].options?.body, '{"room_token":"r","user_id":"alice"}');
 });
 
 test("working-memory PATCH: foreign path user refused; strict body forwarded byte-identical", async (t) => {
@@ -90,7 +90,7 @@ test("first-chat audience is bound or stripped, never a caller's unbound query",
   const calls = mockBackend(t);
   const unbound = new Hono<AppEnv>();
   unbound.route("/", proxyRoutes);
-  const init = { method: "POST", headers: { "content-type": "application/json" }, body: '{"guide_me":true}' };
+  const init = { method: "POST", headers: { "content-type": "application/json" }, body: '{"first_job":{"topic":null}}' };
   for (const route of ["first-bot", "bot-presets"]) {
     const path = `/api/chat/proxy/v1/setup/${route}`;
     const before = calls.length;
@@ -126,6 +126,22 @@ test("llm-bawt is told only a signed-in person, never a pick, a bot or a client'
     }
   }
   assert.equal(calls.length, 10);
+});
+
+test("llm-bawt is told a signed-in person is an admin only when they are", async (t) => {
+  const calls = mockBackend(t);
+  for (const [role, via, told] of [["admin", "session", "1"], ["user", "session", null], ["admin", "bot", null]] as const) {
+    const caller = new Hono<AppEnv>();
+    caller.use("*", async (c, next) => {
+      setSignInStatus(c, "user");
+      setRequestUser(c, { id: "alice", email: null, via, role });
+      await next();
+    });
+    caller.route("/", proxyRoutes);
+    await caller.request("/api/chat/proxy/v1/turn-logs/turn", { headers: { "X-BawtHub-Admin": "1" } });
+    assert.equal(new Headers(calls.at(-1)?.options?.headers).get("X-BawtHub-Admin"), told, `${role} ${via}`);
+  }
+  assert.equal(calls.length, 3);
 });
 
 test("turn response projection binds identity, forwards raw JSON, and disables caching", async (t) => {

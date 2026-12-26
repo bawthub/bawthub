@@ -13,7 +13,7 @@ export default function ScheduleOverlay({ children, onClose, title }: { children
   }, []);
   return (
     <PopupShell label={title} presentation="fullscreen" onClose={onClose} panelRef={panel}
-      zClassName="z-[900]" panelClassName="schedules !bg-slate-950">
+      panelClassName="schedules !bg-slate-950">
       {children}
     </PopupShell>
   );

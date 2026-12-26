@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { PopupShell } from "@/lib/ui";
 import { Check, Copy, Download, Loader2, WrapText, X } from "lucide-react";
-import { copyText } from "./clipboard";
+import { copyToClipboard } from "@/lib/clipboard";
 import {
   copyCompleteToolResult,
   fetchToolResultPage,
@@ -115,7 +115,7 @@ export default function ToolResultInspector({
   };
 
   const copyLoaded = async () => {
-    if (content && await copyText(content)) markCopied("loaded");
+    if (content && await copyToClipboard(content)) markCopied("loaded");
   };
 
   const copyFull = async () => {
@@ -154,7 +154,7 @@ export default function ToolResultInspector({
 
   return (
     <PopupShell onClose={close} labelledBy="tool-result-inspector-title"
-      describedBy="tool-result-inspector-status" zClassName="z-[10000]"
+      describedBy="tool-result-inspector-status"
       overlayClassName="bg-black/75"
       panelClassName="floating-glass-surface bg-slate-950/95"
       dataAttribute="tool-result-inspector"

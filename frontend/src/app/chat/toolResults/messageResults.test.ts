@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { parseMessageList, parseMessageRow, toolResultsLabel } from "./messageResults";
-import { closeTruncatedJson, persistedOutput } from "./parse";
+import { closeJson, persistedOutput } from "./parse";
 
 test("a stored tool-results turn is labelled, not dumped as JSON", () => {
   const content = '[Tool Results]\n[mcp__bawthub__tasks_update]\n[{"text":"{\\"ok\\":true}","type":"text"}]\n[web_search]\n[]';
@@ -35,6 +35,6 @@ test("a <persisted-output> preview reads as the messages it got through (TASK-36
 });
 
 test("a cut-off result with no complete row still falls back", () => {
-  assert.equal(closeTruncatedJson('{"result":[{"id":"m1","content":"hal'), null);
+  assert.equal(closeJson('{"result":[{"id":"m1","content":"hal', "lastElement"), null);
   assert.equal(parseMessageList("<persisted-output>\nOutput too large (9KB).\n\nPreview (first 2KB):\n{\"result\":[{\"id\":\n...\n</persisted-output>"), null);
 });

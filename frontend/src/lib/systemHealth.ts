@@ -1,6 +1,6 @@
 /**
  * System health contract (TASK-1157) — shared by the Hono aggregator
- * (`server/lib/systemHealth.ts`) and Settings → System. Client-safe:
+ * (`server/lib/systemHealth/`) and Settings → System. Client-safe:
  * no server imports.
  */
 

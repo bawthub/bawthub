@@ -2,14 +2,15 @@
 
 import { useMemo, useState, type ReactNode } from "react";
 import { AlertTriangle, FileWarning, RotateCw } from "lucide-react";
-import DiffView from "@/lib/DiffView";
+import DiffView from "@/app/diffs/DiffView";
 import type { DiffOwnership } from "./attribution";
 import { LARGE_DIFF_CHANGED_LINES } from "./document";
 import { measureDiff } from "./diffMetrics";
 import type { FileDiffContent } from "./types";
+import { Notice } from "@/lib/ui/Notice";
 
 /**
- * Single-file content states for the continuous document sections. Rendering is delegated to lib/DiffView in its
+ * Single-file content states for the continuous document sections. Rendering is delegated to app/diffs/DiffView in its
  * uncapped ("fullscreen") mode, so the body flows naturally and never owns a
  * vertical scroll region of its own.
  */
@@ -101,9 +102,9 @@ export default function DiffContentBody({
   return (
     <>
       {renderable.truncated && (
-        <div className={`${embedded ? "mx-2 my-2" : "mb-2"} rounded-md border border-amber-400/20 bg-amber-400/10 px-2 py-1 text-caption text-amber-200`}>
+        <Notice tone="warning" size="sm" className={embedded ? "mx-2 my-2" : "mb-2"}>
           File truncated at 1 MB per side — changes beyond that point are not shown
-        </div>
+        </Notice>
       )}
       {changedLines > LARGE_DIFF_CHANGED_LINES ? (
         <LargeDiffGate

@@ -11,7 +11,7 @@ import { installApprovalHydrationTriggers } from "./approvalHydrationTriggers";
  * Signal-driven, no polling: initial load, tab focus/visibility, SSE
  * (re)connect, pageshow, online, and the `approvals:refresh` event (dispatched
  * when the bell opens). A silently dead mobile stream is caught by the SSE idle
- * watchdog, whose reconnect fires app:sse-connected (TASK-1672). Live
+ * watchdog, whose reconnect fires app:resync (TASK-1672). Live
  * `tool_approval_required` / `approval_resolved` events keep the store fresh
  * between hydrations. The loader adds convergence-bounded rechecks only while
  * an ID is held locally but omitted by the server, never while hidden; the

@@ -1,10 +1,19 @@
+/**
+ * A touch screen whose shorter side is under 600 px, whichever way it is turned.
+ * Any touch counts: some phones (Samsung Fold) report a mouse as the main pointer.
+ */
+export const PHONE_QUERY = "(any-pointer:coarse) and (max-device-width:599px), (any-pointer:coarse) and (max-device-height:599px)";
+
+/** Where nothing can hover, and on every phone, the bar is always on screen. */
+export const ALWAYS_SHOWN_QUERY = `(hover:none), (pointer:coarse), ${PHONE_QUERY}`;
+
 // Scoped here so the lightweight desktop overlay uses the same bar as /avatar.
 export const clipTransportStyles = `
 [data-clip-review] { container-type:inline-size; opacity:0; pointer-events:none; transition:opacity .15s }
 html[data-desktop-hover] [data-clip-review], [data-clip-review][data-shown], [data-clip-review][data-dragging],
 html:not([data-desktop-avatar]) [data-avatar-root]:hover [data-clip-review],
 html:not([data-desktop-avatar]) [data-clip-review]:focus-within { opacity:1; pointer-events:auto }
-@media (hover:none), (pointer:coarse) { html:not([data-desktop-avatar]) [data-clip-review] { opacity:1; pointer-events:auto } }
+@media ${ALWAYS_SHOWN_QUERY} { html:not([data-desktop-avatar]) [data-clip-review] { opacity:1; pointer-events:auto } }
 /* The desktop window stops getting mouse events once the cursor leaves the
    model, so :hover and focus never clear there; only the app's hover flag counts. */
 [data-clip-row] {
@@ -30,14 +39,18 @@ html:not([data-desktop-avatar]) [data-clip-review]:focus-within { opacity:1; poi
 [data-clip-row] button:focus-visible { outline:2px solid #c2bcff }
 [data-clip-row] button:enabled:active { background:#7671c9 }
 @container (max-width:492px) {
-  [data-clip-row] { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:3px }
-  [data-clip-row] .clip-tools { grid-row:1; grid-column:2; border:none; margin:0; padding:0 }
+  [data-clip-row] { display:grid; grid-template-columns:auto minmax(0,1fr) auto; gap:3px }
+  [data-clip-row] [data-clip-grip] { grid-row:1; grid-column:1; min-width:0; width:32px; height:44px }
+  [data-clip-row] .clip-name { grid-row:1; grid-column:2; align-self:center; padding:0 4px }
+  [data-clip-row] .clip-tools { grid-row:1; grid-column:3; border:none; margin:0; padding:0 }
   [data-clip-row] .clip-tools button { height:44px }
   [data-clip-row] .clip-keys { grid-column:1/-1; grid-row:2 }
   [data-clip-row] .clip-keys button { flex:1 }
 }
-@container (311px <= width <= 492px) {
-  [data-clip-row] .clip-name { display:flex; align-items:center; gap:8px }
-  [data-clip-row] .clip-name span { flex:none; max-width:50% }
+/* A small phone with the bot bar open: an edited clip's fifth button would leave its name no room.
+   That button also says the clip is edited, so the tag beside the name can go. */
+@container (max-width:310px) {
+  [data-clip-row] [data-clip-edited] { display:none !important }
+  [data-clip-row] .clip-tools:has(> :nth-child(5)) button { min-width:36px }
 }
 `;

@@ -14,10 +14,11 @@ wrong file.
 | History loading, pagination, payload normalization, turn-log→message mapping | `history/` |
 | Anything about pending agent turns, turn_complete SSE, abort/stop behavior | `turns/` |
 | Tool-call activity fetching, merging, dedup, per-message activity derivation | `activity/` |
-| HTTP stream lifecycle, stream→store projection, resume polling | `stream/` |
+| HTTP stream lifecycle, stream→store projection, resume polling | `stream/` (a new response event: `applyStreamEvent.ts`; a request field: `chatRequestBody.ts`) |
 | Scroll, keyboard inset, viewport/touch behavior | `viewport/` |
 | Thread (session) metadata, selection from the URL, sessions API calls | `threads/` |
 | A new visual element (bubble, card, popup, button) | A new `.tsx` component at chat root (≤500 lines) |
+| Something other parts of the app use too (bot chips, colours, resync) | `src/lib/`, not chat |
 | A new cross-cutting concern that fits none of the above | A NEW directory with its own `use*.ts` hook — not ChatUI.tsx |
 
 ## Rules (enforced by ESLint `max-lines` — error at 500)
@@ -29,10 +30,13 @@ wrong file.
    parameters — never via shared mutable refs declared at ChatUI scope.
 3. **File kinds:** pure logic → `.ts` module · stateful logic → `use*.ts`
    hook · visual chrome → `.tsx` component. Don't mix.
-4. **500-line budget per file.** Legacy files carry `TODO(TASK-193)` lint
-   exemptions in `eslint.config.mjs`; new files get none. If you hit the
-   budget, split by concern — do not ask for an exemption.
-5. **No behavior piggy-backing.** Structural refactors land separately from
+4. **500-line budget per file.** Three older files are over it and held at
+   their present size in `eslint.config.mjs`; lower the number when one
+   shrinks, never raise it. If you hit the budget, split by concern.
+5. **Chat is not the app's UI library.** Code outside `src/app/chat/` may import
+   only the chat modules in `scripts/chat-imported-outside.json`; that list only
+   shrinks. `src/lib/` never imports `src/app/`. ESLint enforces both.
+6. **No behavior piggy-backing.** Structural refactors land separately from
    behavior changes; a bug found mid-refactor gets its own task/commit.
 
 ## Known load-bearing subtleties (do not "simplify")
@@ -170,5 +174,4 @@ Canonical cross-system reference (both stacks + agent-skills):
 - `usage_status=estimated` / `resident_source=session_seed_char_estimate` describes
   restored text, not measured provider input. The face uses `~`; the popup explains
   the estimate rather than displaying synthetic zero cache/output/cost rows.
-- Regression coverage: `usage/composerUsage.test.ts` and isolated browser replay
-  `scripts/verify_composer_usage.cjs` (real components/handlers, no live DB writes).
+- Regression coverage: `usage/composerUsage.test.ts`.

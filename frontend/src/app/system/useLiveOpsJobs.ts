@@ -2,10 +2,11 @@
 
 import { useEffect } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { api, type OpsJob } from "../(app)/(dashboard)/tools/approvals/_lib/types";
+import { api, type OpsJob } from "@/lib/opsApi";
 import { updateAnnouncedRestart } from "./announcedRestart";
-import { onAppResync } from "../chat/stream/appResync";
-import { applyOpsJobsLive, keepNewerLiveJobs, OPS_JOBS_LIVE_WINDOW_EVENT, parseOpsJobsLive, type LiveJobsData } from "./opsJobsLive";
+import { onAppResync } from "@/lib/appResync";
+import { applyOpsJobsLive, keepNewerLiveJobs, parseOpsJobsLive, type LiveJobsData } from "./opsJobsLive";
+import { onAppEvent } from "@/lib/appEvents";
 
 // Stable while the query has no data: callers compare `jobs` by identity
 // (SystemStatusBanners adjusts state during render when it changes), so a fresh
@@ -28,17 +29,16 @@ export function useLiveOpsJobs() {
   });
   useEffect(() => {
     const reload = () => { void queryClient.invalidateQueries({ queryKey: QUERY_KEY }); };
-    const onLive = (event: Event) => {
-      const parsed = parseOpsJobsLive((event as CustomEvent).detail);
+    const offLive = onAppEvent("app:ops-jobs-live", (detail) => {
+      const parsed = parseOpsJobsLive(detail);
       if (!parsed) return;
       const next = applyOpsJobsLive(queryClient.getQueryData<LiveJobsData>(QUERY_KEY), parsed);
       if (next === "reload") reload();
       else if (next) queryClient.setQueryData(QUERY_KEY, next);
-    };
-    window.addEventListener(OPS_JOBS_LIVE_WINDOW_EVENT, onLive);
+    });
     const offResync = onAppResync(reload, undefined, { spread: true });
     return () => {
-      window.removeEventListener(OPS_JOBS_LIVE_WINDOW_EVENT, onLive);
+      offLive();
       offResync();
     };
   }, [queryClient]);

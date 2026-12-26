@@ -3,7 +3,7 @@ import { useEffect } from "react";
 import { isAgentBot, useBots } from "@/lib/useBots";
 import { startCallAttachments } from "./callAttachments";
 import { sendsInlineAttachments } from "./chat/stream/privateAttachments";
-import { useAppStore } from "./useAppStore";
+import { useAppStore } from "@/lib/useAppStore";
 import { useVoiceCallControls } from "./voiceCallControls";
 
 export default function CallAttachmentReporter() {

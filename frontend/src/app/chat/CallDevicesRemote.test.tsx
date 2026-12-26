@@ -23,11 +23,11 @@ const call = {
 
 const find = (id: string) => document.querySelector<HTMLElement>(`[data-testid="${id}"]`);
 
-async function mountCapsule() {
+async function mountCapsule(controls = call) {
   const host = document.createElement("div");
   document.body.appendChild(host);
   const root = createRoot(host);
-  await act(async () => root.render(<QueryClientProvider client={new QueryClient()}><CallCapsule controls={call} /></QueryClientProvider>));
+  await act(async () => root.render(<QueryClientProvider client={new QueryClient()}><CallCapsule controls={controls} /></QueryClientProvider>));
   // The first look for devices is asynchronous.
   await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
   return async () => { await act(async () => root.unmount()); host.remove(); };
@@ -67,4 +67,24 @@ test("a call another window runs points there instead, with no warning about thi
   assert.ok(find("call-devices"));
   assert.ok(!find("call-devices-elsewhere"));
   await done();
+});
+
+test("TASK-4199: a dropped connection shows a spinner and says so, muted or not, in either window; End still works", async () => {
+  for (const isMuted of [false, true]) {
+    for (const set of ["setControls", "setRemoteControls"] as const) {
+      const dropped = { ...call, isMuted, reconnecting: true };
+      useVoiceCallControls.setState({ localControls: null, remoteControls: null, controls: null });
+      useVoiceCallControls.getState()[set](dropped);
+      const done = await mountCapsule(dropped);
+      assert.ok(find("call-reconnecting"));
+      assert.ok(!find("call-mini-meter"));
+      assert.equal(find("call-device-notice")!.textContent, "Connection lost. Reconnecting…");
+      assert.equal((find("call-end") as HTMLButtonElement).disabled, false);
+      // Words on screen carry the line themselves; nothing floats over their buttons.
+      await act(async () => useVoiceCallControls.setState({ liveUserText: "is there a" }));
+      assert.ok(!find("call-device-notice"));
+      await act(async () => useVoiceCallControls.setState({ liveUserText: "" }));
+      await done();
+    }
+  }
 });

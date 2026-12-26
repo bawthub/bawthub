@@ -47,15 +47,3 @@ export function useParams<
 >(): T {
   return useRRParams() as unknown as T;
 }
-
-/** Client-side redirect — navigates immediately. */
-export function redirect(url: string): never {
-  window.location.href = url;
-  // Never returns — but TypeScript needs the type
-  throw new Error(`Redirecting to ${url}`);
-}
-
-/** Permanent redirect — same as redirect in SPA context. */
-export function permanentRedirect(url: string): never {
-  return redirect(url);
-}

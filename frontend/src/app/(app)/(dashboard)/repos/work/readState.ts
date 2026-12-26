@@ -4,7 +4,7 @@
  * say different things about the same check.
  */
 import type { WorkRepo, WorkRow } from "@/lib/repoWork";
-import { timeAgo } from "@/lib/timeAgo";
+import { timeAgo } from "@/lib/dates";
 import type { StreamState } from "../api";
 import { openSummary } from "./filters";
 import type { RepoWork } from "./repoWorkState";

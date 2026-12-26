@@ -31,7 +31,7 @@ export default function AvatarConversation({
   return (
     <div
       data-avatar-conversation=""
-      className={`absolute inset-x-0 bottom-0 z-30 flex h-[62dvh] flex-col overflow-hidden rounded-t-2xl border border-white/12 bg-slate-950/95 shadow-2xl shadow-black/50 backdrop-blur-xl${covered ? " invisible" : ""}`}
+      className={`absolute left-0 right-[var(--app-bot-rail-width,0px)] bottom-0 z-30 flex h-[62dvh] flex-col overflow-hidden rounded-t-2xl border border-white/12 bg-slate-950/95 shadow-2xl shadow-black/50 backdrop-blur-xl${covered ? " invisible" : ""}`}
     >
       <div className="flex shrink-0 items-center justify-between border-b border-white/10 px-4 py-2.5">
         <h3 className="text-body font-semibold text-white/85">Conversation{bot?.name ? ` with ${bot.name}` : ""}</h3>

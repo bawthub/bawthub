@@ -2,9 +2,11 @@
  * TASK-3655: open an idle clip in the pose editor as keys, and save or revert
  * the person's edited version (the clip's override).
  */
+import { apiError } from "@/lib/apiClient";
 import { clipToKeys, quatAngle, type ClipKey } from "@/lib/avatarClipKeyframes";
 import { KEY_SNAP, samplePose, type PoseKey, type Quat } from "@/lib/avatarPoseAnimation";
-import { notify } from "../../notifications/notify";
+import { notify } from "@/lib/notifications/notify";
+import { serverErrorAlreadyShown } from "@/lib/requestError";
 import { getActiveMotion } from "../clipReview/activeMotion";
 import { clipOverrides, type ClipOverride } from "./clipOverrides";
 
@@ -86,13 +88,13 @@ export async function saveClipOverride(source: ClipSource, anim: ClipOverride): 
         animation: anim, edits: poseEdits(source.original, anim.keys, anim.duration),
       }),
     });
-    if (!res.ok) throw new Error(((await res.json().catch(() => null)) as { error?: string } | null)?.error ?? `HTTP ${res.status}`);
+    if (!res.ok) throw await apiError(res);
     const body = (await res.json()) as { animation: ClipOverride };
     clipOverrides.set(source.clipId, body.animation);
     notify.success(`${source.label} saved: your version plays instead of the original`, { source: "avatar" });
     return true;
   } catch (e) {
-    notify.error(`Couldn't save ${source.label} (${e instanceof Error ? e.message : "network error"})`, { source: "avatar" });
+    if (!serverErrorAlreadyShown(e)) notify.error(`Couldn't save ${source.label} (${e instanceof Error ? e.message : "network error"})`, { source: "avatar" });
     return false;
   }
 }
@@ -100,12 +102,12 @@ export async function saveClipOverride(source: ClipSource, anim: ClipOverride): 
 export async function revertClipOverride(modelPath: string, clipId: string, label: string): Promise<boolean> {
   try {
     const res = await fetch(`/api/avatar/clip-overrides?model=${encodeURIComponent(modelPath)}&clip=${encodeURIComponent(clipId)}`, { method: "DELETE", credentials: "same-origin" });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    if (!res.ok) throw await apiError(res);
     clipOverrides.set(clipId, null);
     notify.success(`${label} reverted: the original clip plays again`, { source: "avatar" });
     return true;
   } catch (e) {
-    notify.error(`Couldn't revert ${label} (${e instanceof Error ? e.message : "network error"})`, { source: "avatar" });
+    if (!serverErrorAlreadyShown(e)) notify.error(`Couldn't revert ${label} (${e instanceof Error ? e.message : "network error"})`, { source: "avatar" });
     return false;
   }
 }

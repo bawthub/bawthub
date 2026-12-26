@@ -1,5 +1,5 @@
-import { BotChip } from "@/app/chat/BotChip";
-import { useBotColors } from "@/app/chat/useBotColors";
+import { BotChip } from "@/lib/bots/BotChip";
+import { useBotColors } from "@/lib/bots/useBotColors";
 import { getPalette } from "@/lib/botColorUtils";
 import { useBots } from "@/lib/useBots";
 

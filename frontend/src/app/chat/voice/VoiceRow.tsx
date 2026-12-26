@@ -8,7 +8,7 @@
  */
 import { useEffect, useRef, useState, type HTMLAttributes, type ReactNode } from "react";
 import { Check, Gauge, Loader2, Pencil, Play, Square, Star, Trash2 } from "lucide-react";
-import type { VoicePreview, VoicePreviewState } from "@/lib/voiceCatalog/VoicePreviewButton";
+import type { VoicePreview, VoicePreviewState } from "@/app/voiceCatalog/VoicePreviewButton";
 import { DeleteVoicePanel, RenameVoiceForm, VoiceSpeedPanel } from "./VoiceRowForms";
 
 const FOCUS = "focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-300";

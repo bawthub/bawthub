@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { api } from "@/app/(app)/(dashboard)/tools/approvals/_lib/types";
+import { api } from "@/lib/opsApi";
 import type { ProposalBatch } from "@/app/(app)/(dashboard)/tools/approvals/_lib/catalogProposals";
 
 /**

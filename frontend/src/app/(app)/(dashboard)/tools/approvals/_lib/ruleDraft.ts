@@ -62,6 +62,11 @@ export function scopeOf(toolName: string): RuleScope {
   return "shell";
 }
 
+/** Codex bots never ask the approval gate, so a rule reaching for them does nothing there. */
+export function missesCodex(backendScope: string): boolean {
+  return ["*", "codex"].includes((backendScope || "*").trim().toLowerCase());
+}
+
 /** Escape a slug for literal use inside a generated regex. */
 export function escapeRegex(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -136,6 +141,22 @@ export function draftToBody(draft: RuleDraft, allSlugs: string[]): Record<string
     approval_prompt: draft.approval_prompt || null,
     order: p.order,
   };
+}
+
+/**
+ * The PATCH body for an edit: only what changed since the row was loaded, so
+ * a change made in another window (the on/off switch, say) survives it. The
+ * matcher and its pattern only mean something together, so they go as a pair.
+ */
+export function draftChanges(draft: RuleDraft, loaded: RuleDraft, allSlugs: string[]): Record<string, unknown> {
+  const body = draftToBody(draft, allSlugs);
+  const before = draftToBody(loaded, allSlugs);
+  const changed = Object.fromEntries(Object.entries(body).filter(([key, value]) => value !== before[key]));
+  if ("matcher_type" in changed || "pattern" in changed) {
+    changed.matcher_type = body.matcher_type;
+    changed.pattern = body.pattern;
+  }
+  return changed;
 }
 
 /**

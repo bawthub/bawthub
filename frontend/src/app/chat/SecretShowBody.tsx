@@ -6,24 +6,18 @@
  * to this browser. It is held in this component's state only, for 30 seconds at
  * most, and dropped when the tab hides, Escape is pressed or the card closes.
  */
-import { useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Check, Copy, Eye, EyeOff } from "lucide-react";
 import { useNavigate } from "react-router-dom";
-import { useAppStore } from "@/app/useAppStore";
 import { revealBotSecret } from "@/lib/botSecrets";
 import { copyToClipboard, copyToClipboardDeferred } from "@/lib/clipboard";
-import { isAgentBot, useBots } from "@/lib/useBots";
 import type { ToolActivityCall } from "./activity/agentActivity";
 import { useNow } from "./agentDock/FloatingAgentPill";
-import { useChatPaneBot } from "./chatPaneBot";
-import { makeMessageId } from "./makeMessageId";
-import { resolvedAuthorOr } from "./messageAuthor";
 import { askAgainMessage, secretExpired, secretIssue, secretShow, SHOWN_MS, type SecretIssue, type SecretShow } from "./secretShow";
-import { ChatStreamActionsContext } from "./stream/chatStreamActions";
 import { FieldPairs } from "./toolResults/ReadableFields";
 import { MONO } from "./toolBodies/ToolBodyLayout";
 import { RESULT_FRAME } from "./toolResults/ToolResultParts";
-import { useViewerAuthor } from "./useViewerAuthor";
+import { useSendFromCard } from "./useSendFromCard";
 
 const NOTE_MS = 3500;
 const MASK = "••••••••••";
@@ -210,32 +204,16 @@ const ISSUES: Record<SecretIssue, { text: string; action?: string; path?: string
 
 function Issue({ issue, label }: { issue: SecretIssue; label: string }) {
   const navigate = useNavigate();
-  const botId = useChatPaneBot() ?? "";
-  const userId = useAppStore((state) => state.selectedUser) || null;
-  const viewerAuthor = useViewerAuthor(userId);
-  const { bots } = useBots();
   // Null where a tool card is drawn outside a chat; nobody to ask there.
-  const chatStream = useContext(ChatStreamActionsContext);
+  const send = useSendFromCard();
   const [asked, setAsked] = useState(false);
   const { text, action, path } = ISSUES[issue];
-  const canAct = issue !== "expired" || (!!chatStream && !!botId && !!userId);
+  const canAct = issue !== "expired" || !!send;
 
   const askAgain = () => {
-    if (!chatStream || !botId || !userId || asked) return;
+    if (!send || asked) return;
     setAsked(true);
-    void chatStream.startStream({
-      botId,
-      userId,
-      userMessage: {
-        id: makeMessageId(),
-        role: "user",
-        content: askAgainMessage(label),
-        author: resolvedAuthorOr("user", userId, viewerAuthor),
-        timestamp: new Date().toISOString(),
-      },
-      assistantAuthor: resolvedAuthorOr("bot", botId, null),
-      isAgentBot: isAgentBot(bots.find((bot) => bot.slug === botId)),
-    }).catch(() => { setAsked(false); /* the shared stream context shows the error */ });
+    void send(askAgainMessage(label)).catch(() => setAsked(false));
   };
   const act = () => {
     if (path) navigate(path);

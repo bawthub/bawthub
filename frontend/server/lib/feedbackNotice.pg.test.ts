@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { after, before, beforeEach, test } from "node:test";
 import { Hono } from "hono";
 import { createPgTestDatabase, pgTestSkip as skip, type PgTestDatabase } from "./pgTestDatabase";
-import { setRequestUser } from "./identity/requestUser";
+import { setRequestUser, setSignInStatus } from "./identity/requestUser";
 import { setServiceCaller } from "./identity/serviceCaller";
 import type { TaskDispatchDeliveryRequest, TaskDispatchSubmission } from "./taskDispatchDelivery";
 
@@ -28,7 +28,8 @@ before(async () => {
   app = new Hono();
   app.use("*", async (c, next) => {
     const user = c.req.header("test-user"), bot = c.req.header("test-bot");
-    if (user) setRequestUser(c, { id: user, email: null, via: "session" });
+    if (user) setRequestUser(c, { id: user, email: null, via: "session", role: c.req.header("test-role") });
+    if (c.req.header("test-role")) setSignInStatus(c, "user");
     if (bot) setServiceCaller(c, { kind: "bot", botId: bot, verified: true });
     await next();
   });
@@ -146,4 +147,15 @@ test("a bot reads the list and closes an item with a note, nothing else", { skip
   const r = await row(id);
   assert.deepEqual([r.status, r.fixNote, r.fixedBy, !!r.doneAt], ["done", "Moved the arms", "helper", true]);
   assert.equal((await app.request(`/api/feedback/${id}`, { method: "DELETE", headers: bot })).status, 401);
+});
+
+test("feedback is deleted only by the person who left it or an admin", { skip }, async () => {
+  const left = () => prisma.feedback.create({ data: { text: "Too dark", page: "/chat", userId: "alice" } });
+  const drop = async (id: string, user: string, role: string) => (await app.request(`/api/feedback/${id}`, {
+    method: "DELETE", headers: { "test-user": user, "test-role": role } })).status;
+  const first = (await left()).id;
+  assert.equal(await drop(first, "bob", "user"), 403);
+  assert.equal(await prisma.feedback.count({ where: { id: first } }), 1);
+  assert.equal(await drop(first, "alice", "user"), 200);
+  assert.equal(await drop((await left()).id, "carol", "admin"), 200);
 });

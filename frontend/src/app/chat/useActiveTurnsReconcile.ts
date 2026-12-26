@@ -14,7 +14,7 @@ import { hydrateLiveTurnUsage } from "./usage/liveTurnUsage";
 import { parseTurnUsageEvent } from "./usage/turnUsageEvent";
 import { recordLiveCompactions } from "./status/inlineCompaction";
 import { resolveAndCacheTurnMessageId } from "./resolveTurnMessageId";
-import { onAppResync } from "./stream/appResync";
+import { onAppResync } from "@/lib/appResync";
 import { normalizeHistoryPayload } from "./history/normalize";
 
 interface ActiveTurnsReconcileOptions {

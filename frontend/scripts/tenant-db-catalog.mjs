@@ -1,10 +1,8 @@
-// Shared catalog facts for tenant database tooling (TASK-1127).
-// The tenant preflight (tenant-db-init.mjs), the migration drift guard
-// (check-tenant-migrations.mjs) and the migrate-db inventory all read these;
-// keep this the only copy. No database driver import: callers pass a client.
-import { createHash } from "node:crypto";
+// Shared catalog facts for tenant database tooling.
+// The tenant preflight (tenant-db-init.mjs) and the migration drift guard
+// (check-tenant-migrations.mjs) both read these; keep this the only copy. No database driver import: callers pass a client.
 import { readdirSync, readFileSync } from "node:fs";
-import { nodePgConnectionString } from "../src/lib/nodePgUrl.mjs";
+import { nodePgConnectionString } from "../server/lib/nodePgUrl.mjs";
 
 /** Implicit Prisma join tables that have no `model` block of their own. */
 const IMPLICIT_FRONTEND_TABLES = ["_TaskDependencies"];
@@ -19,12 +17,22 @@ export const FRONTEND_TABLES = new Set(
 );
 
 /**
+ * Tables this version runs without. List a table here one release before the
+ * migration that drops it: a failed update puts the previous release back, and
+ * that one must still start (incompatibleChanges in tenant-db-init.mjs).
+ */
+export const RETIRED_FRONTEND_TABLES = new Set([
+  "AvatarClipVote", // TASK-4053
+]);
+
+/**
  * Models that existed in schema.prisma's git history and were later removed.
  * An old tenant may still hold these tables; they are frontend-owned, not app
  * tables. Recompute with:
  *   git log -p -- frontend/prisma/schema.prisma | grep -E '^[-+]model '
  */
 export const HISTORIC_FRONTEND_TABLES = new Set([
+  ...RETIRED_FRONTEND_TABLES,
   "CameraPreset",
   // TASK-2880: dropped by 20261206_drop_google_tasks_keep_import.
   "GoogleTaskLink", "GoogleTasksConnection", "GoogleTasksSource", "KeepImportSource", "KeepTaskImport",
@@ -48,61 +56,12 @@ export function migrationNames(dir = MIGRATIONS_DIR) {
 export const EXPECTED_CATALOG_FILE = new URL("../prisma/tenant-expected-catalog.json", import.meta.url);
 
 export function readExpectedCatalog(file = EXPECTED_CATALOG_FILE) {
-  const bytes = readFileSync(file);
-  return { catalog: JSON.parse(bytes.toString("utf8")), sha256: createHash("sha256").update(bytes).digest("hex") };
+  return JSON.parse(readFileSync(file, "utf8"));
 }
 
 /** Stable JSON text for a catalog (the committed file's exact bytes). */
 export function catalogJson(catalog) {
   return `${JSON.stringify(catalog, null, 2)}\n`;
-}
-
-/**
- * Per-migration copy-safety audit (TASK-1127 design r3). Copying old rows into
- * a freshly migrated DB is equivalent to migrating them in place only when no
- * migration transforms existing data. Each migration is classified by a human
- * as `schema-additive` (copy-safe), `table-removal` (copy-safe: drops whole
- * tables, which the inventory then treats as historic) or `transforming` (the
- * migrate-db inventory refuses), pinned to the sha256 of its migration.sql. A new or edited
- * migration fails the catalog test until it is audited.
- */
-export const MIGRATION_AUDIT_FILE = new URL("../prisma/tenant-migration-audit.json", import.meta.url);
-export const MIGRATION_CLASSES = new Set(["schema-additive", "table-removal", "transforming"]);
-/** Classes whose migrations leave every surviving row as it was, so copying old rows is equivalent. */
-export const COPY_SAFE_CLASSES = new Set(["schema-additive", "table-removal"]);
-
-export function readMigrationAudit(file = MIGRATION_AUDIT_FILE) {
-  const bytes = readFileSync(file);
-  return { audit: JSON.parse(bytes.toString("utf8")), sha256: createHash("sha256").update(bytes).digest("hex") };
-}
-
-export function migrationSha256(name, dir = MIGRATIONS_DIR) {
-  return createHash("sha256").update(readFileSync(new URL(`${name}/migration.sql`, dir))).digest("hex");
-}
-
-/**
- * Statements a `schema-additive` migration must not contain. This is a lint
- * backing the human classification, not the guard itself. CREATE INDEX …
- * USING <method> and FK actions (ON DELETE/UPDATE …) are allowed.
- */
-export function additiveLintViolations(sql) {
-  const code = sql.replace(/--.*$/gm, "").replace(/"(?:[^"]|"")*"/g, '""').replace(/'(?:[^']|'')*'/g, "''")
-    .replace(/\bON\s+(?:DELETE|UPDATE)\s+(?:CASCADE|RESTRICT|NO\s+ACTION|SET\s+NULL|SET\s+DEFAULT)\b/gi, "")
-    .replace(/\bUSING\s+(?:hnsw|ivfflat|btree|hash|gin|gist|spgist|brin)\b/gi, "");
-  const forbidden = /\b(?:INSERT|UPDATE|DELETE|MERGE|TRUNCATE|COPY|DROP|RENAME|USING|DO|ALTER\s+COLUMN|CREATE\s+(?:OR\s+REPLACE\s+)?(?:FUNCTION|PROCEDURE|(?:CONSTRAINT\s+)?TRIGGER|RULE|VIEW|MATERIALIZED\s+VIEW|DOMAIN))\b/gi;
-  return [...new Set([...code.matchAll(forbidden)].map((match) => match[0].replace(/\s+/g, " ").toUpperCase()))];
-}
-
-/**
- * A `table-removal` migration may also drop whole tables (plain `DROP TABLE
- * "Name";`, each listed in HISTORIC_FRONTEND_TABLES); anything else follows the
- * additive lint.
- */
-export function tableRemovalLintViolations(sql) {
-  const drops = [...sql.matchAll(/^\s*DROP\s+TABLE\s+"((?:[^"]|"")+)"\s*;/gim)];
-  const unlisted = drops.map((match) => match[1]).filter((name) => !HISTORIC_FRONTEND_TABLES.has(name));
-  return [...unlisted.map((name) => `DROP TABLE ${name} (not historic)`),
-    ...additiveLintViolations(sql.replace(/^\s*DROP\s+TABLE\s+"(?:[^"]|"")+"\s*;/gim, ""))];
 }
 
 /**
@@ -122,12 +81,6 @@ async function assertPinnedSearchPath(client) {
     throw new Error(`catalog reads need search_path ${CATALOG_SEARCH_PATH} (pinSearchPath), got ${rows[0].path}`);
   }
 }
-
-/**
- * pgvector HNSW indexes the baseline migration creates and Prisma cannot model.
- * They are the only allowed difference between the migrated DB and schema.prisma.
- */
-export const UNMODELLED_INDEXES = ["AgentTask_embedding_hnsw", "AgentTask_responseEmbedding_hnsw"];
 
 export function quoteIdentifier(value) {
   if (!value || value.includes("\0")) throw new Error("Invalid database identifier");

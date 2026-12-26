@@ -103,5 +103,3 @@ export function QueueHoldStrip({ botId, isAgentBot }: { botId: string | null; is
     <QueueHoldStripView hold={hold} pending={pending} confirming={confirming} onResume={resume} onCancelAll={onCancelAll} />
   );
 }
-
-export default QueueHoldStrip;

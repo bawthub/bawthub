@@ -48,7 +48,9 @@ function isOnlyPayload(record: Record<string, unknown>, payloadKey: string): boo
     || (FAILURE_FLAGS.has(key) && value === false)
     || (key === "exit_code" && value === 0)
     // `aggregated` already holds both streams.
-    || (payloadKey === "aggregated" && (key === "stdout" || key === "stderr")));
+    || (payloadKey === "aggregated" && (key === "stdout" || key === "stderr"))
+    // An MCP result's `structuredContent` repeats its `content` blocks.
+    || (payloadKey === "content" && key === "structuredContent"));
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -158,12 +160,11 @@ function contentBlockPayloads(blocks: unknown[]): unknown[] {
 
     const record = asRecord(block);
     if (!record) continue;
-    for (const key of PAYLOAD_KEYS) {
-      if (record[key] !== undefined && record[key] !== null) {
-        payloads.push(record[key]);
-        break;
-      }
-    }
+    const key = PAYLOAD_KEYS.find((name) => record[name] !== undefined && record[name] !== null);
+    // A picture left out of the saved result; its tile shows it.
+    if (!key && record.omitted === true) continue;
+    // A record that says more than its payload (a status, an error) stays whole.
+    payloads.push(key && isOnlyPayload(record, key) ? record[key] : record);
   }
   return payloads;
 }
@@ -209,7 +210,7 @@ export function senseToolResult(value: unknown, meta?: ToolResultMeta): SensedTo
 
   const record = asRecord(value);
   if (record) {
-    if (Array.isArray(record.content)) {
+    if (Array.isArray(record.content) && isOnlyPayload(record, "content")) {
       const sensed = sensePayloads(contentBlockPayloads(record.content));
       if (sensed) return sensed;
     }

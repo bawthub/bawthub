@@ -149,7 +149,8 @@ function Get-WslConfigText {
   if (Test-Path $path) { return [IO.File]::ReadAllText($path) } else { return '' }
 }
 
-# The lines the install writes to .wslconfig.
+# The lines the install writes to .wslconfig. autoMemoryReclaim is from older
+# installs only (it freed almost nothing while BawtHub ran); kept for uninstall.
 $WslLines = @('vmIdleTimeout=-1', 'networkingMode=mirrored', 'autoMemoryReclaim=dropCache', 'hostAddressLoopback=true')
 # Lines of those an install from before the record left in .wslconfig: they
 # may be yours, so they are only removed when you say so.
@@ -405,9 +406,6 @@ $haveTask = Test-StartupTask (Get-ScheduledTask -TaskName $TaskName -ErrorAction
 $cfg = Get-WslConfigText
 $netMode = if ($cfg -match '(?im)^\s*networkingMode\s*=\s*(\w+)') { $Matches[1] } else { '' }
 $haveNet = $netMode -ne '' -and $cfg -match '(?im)^\s*vmIdleTimeout\s*='
-# WSL keeps file cache it never hands back to Windows; with no idle timeout that
-# grows to WSL's whole share of RAM. dropCache returns it once the VM is idle.
-$haveReclaim = $cfg -match '(?im)^\s*autoMemoryReclaim\s*='
 # Mirrored networking alone lets the Wi-Fi reach BawtHub but not this PC itself:
 # Windows opening its own address (the HTTPS name) needs hostAddressLoopback.
 $haveLoopback = $cfg -match '(?im)^\s*hostAddressLoopback\s*='
@@ -418,10 +416,11 @@ $haveRule = (-not $hvFirewall) -or [bool](Get-NetFirewallHyperVRule -Name 'BawtH
 $plan = @()
 if (-not $wslReady) { $plan += 'Turn on WSL 2, Windows'' built-in Linux (may need one restart; the install then carries on by itself after you sign in)' }
 if (-not $haveDistro) { $plan += "Add a Linux system named ""$Distro"" just for BawtHub (Ubuntu 24.04, about 400 MB; your other Linux setups are not touched)" }
+# Added by install.sh (free_wsl_cache), inside the Linux system.
+if (-not $haveDistro) { $plan += 'Give memory its Linux system no longer needs back to Windows, checked every 10 minutes' }
 if (-not $haveEngine) { $plan += 'Install Docker Engine inside it to run BawtHub''s containers' }
 if (-not $haveGpu) { $plan += 'Let those containers use your NVIDIA graphics card (for fast voices)' }
 if (-not $haveNet) { $plan += 'Keep WSL running instead of letting it sleep when idle, and share this PC''s network address with it so phones and computers on your Wi-Fi can reach BawtHub' }
-if (-not $haveReclaim) { $plan += 'Let WSL give unused memory back to Windows instead of holding it' }
 if (-not $haveLoopback) { $plan += 'Let this PC open BawtHub at its own network address too, not only phones and other computers' }
 if (-not $haveTask) { $plan += "Set up a Windows startup task (""$TaskName"") so BawtHub starts when the PC turns on and comes back if it stops, even with nobody signed in" }
 if (-not $haveRule) { $plan += "Open ports $($Ports -join ', ') to your network for BawtHub" }
@@ -485,8 +484,8 @@ if (-not $haveDistro -and -not (Test-Path $WslAddedFile)) {
   New-Item -ItemType Directory -Force $Home_ | Out-Null
   New-Item -ItemType File -Force $WslAddedFile | Out-Null
 }
-if (-not $haveNet -or -not $haveReclaim -or -not $haveLoopback) {
-  Say 'setting WSL to keep running, share this PC''s network and give back unused memory...'
+if (-not $haveNet -or -not $haveLoopback) {
+  Say 'setting WSL to keep running and share this PC''s network...'
   $path = Join-Path $env:USERPROFILE '.wslconfig'
   $lines = [Collections.Generic.List[string]]::new()
   if ($cfg) { $lines.AddRange([string[]]($cfg -split "`r?`n")) }
@@ -498,7 +497,6 @@ if (-not $haveNet -or -not $haveReclaim -or -not $haveLoopback) {
   if (-not $netMode) { $add += 'networkingMode=mirrored' }
   if ($add) { $lines.InsertRange($section + 1, [string[]]$add) }
   $expAdd = @()
-  if (-not $haveReclaim) { $expAdd += 'autoMemoryReclaim=dropCache' }
   if (-not $haveLoopback) { $expAdd += 'hostAddressLoopback=true' }
   if ($expAdd) {
     $exp = -1

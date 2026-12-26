@@ -93,7 +93,7 @@ export default function InfoTip({
             <span
               role="tooltip"
               style={{ position: "fixed", width: WIDTH, ...pos }}
-              className="pointer-events-none z-[100] rounded-lg border border-white/15 bg-slate-900/98 px-2.5 py-1.5 text-caption leading-relaxed text-white/80 shadow-xl backdrop-blur"
+              className="pointer-events-none z-popup rounded-lg border border-white/15 bg-slate-900/98 px-2.5 py-1.5 text-caption leading-relaxed text-white/80 shadow-xl backdrop-blur"
             >
               {text}
               {extra ? (

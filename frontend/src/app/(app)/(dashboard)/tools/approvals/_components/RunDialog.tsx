@@ -1,11 +1,11 @@
 import clsx from "clsx";
-import { AlertTriangle, Loader2, Play, ShieldAlert, X } from "lucide-react";
+import { Loader2, Play, ShieldAlert, X } from "lucide-react";
 import { useMemo, useState } from "react";
 
-import { EditorDialog, Select } from "@/lib/ui";
+import { EditorDialog, Select, Notice } from "@/lib/ui";
 
 import { parseNumberInput } from "../../_lib/numberInput";
-import { BACKENDS, parseArgsSchema, RISK_COLOR, type Operation } from "../_lib/types";
+import { BACKENDS, parseArgsSchema, RISK_COLOR, type Operation } from "@/lib/opsApi";
 import PolicyPreview from "./PolicyPreview";
 
 /**
@@ -184,14 +184,11 @@ export default function RunDialog({
           <PolicyPreview input={{ backend, tool_name: "ops_run", tool_input: { operation: operation.slug, args } }} />
         </div>
 
-        <div className="mt-3 flex items-start gap-2 rounded-lg border border-amber-500/20 bg-amber-500/[0.06] p-2.5 text-caption text-amber-300/90">
-          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-          <span className="min-w-0 break-words">
+        <Notice tone="warning" size="sm" className="mt-3">
             {operation.executor_kind === "release"
               ? "Run authorizes the build and conditional production deployment of its verified image, with production identity verification, for the source and target frozen by the server at submission. A changed production baseline or scope is refused, not silently re-approved. Rollback is a separate action. No second approval is needed for this authorized scope."
               : "Run authorizes this selected job — no second approval card. Sign in as a verified person to run it."}
-          </span>
-        </div>
+          </Notice>
 
         {risky && (
           <div className="mt-3">
@@ -207,10 +204,7 @@ export default function RunDialog({
         )}
 
         {error && blocked && (
-          <div role="alert" className="mt-3 flex items-start gap-2 rounded-lg border border-amber-400/30 bg-amber-500/[0.08] p-2.5 text-caption text-amber-200/95">
-            <ShieldAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-            <span>{error}</span>
-          </div>
+          <Notice tone="error" size="sm" className="mt-3">{error}</Notice>
         )}
         {error && !blocked && <p role="alert" className="mt-3 break-words text-caption text-red-300">{error}</p>}
     </EditorDialog>

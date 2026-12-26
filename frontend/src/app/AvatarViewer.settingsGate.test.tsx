@@ -9,6 +9,8 @@ Object.defineProperties(globalThis, {
   document: { configurable: true, value: window.document },
   navigator: { configurable: true, value: window.navigator },
   localStorage: { configurable: true, value: window.localStorage },
+  Event: { configurable: true, value: window.Event },
+  CustomEvent: { configurable: true, value: window.CustomEvent },
   IS_REACT_ACT_ENVIRONMENT: { configurable: true, value: true },
   ResizeObserver: { configurable: true, value: window.ResizeObserver ?? class { observe() {} unobserve() {} disconnect() {} } },
 });
@@ -201,7 +203,7 @@ test("waits for the saved avatar, follows a new one without saving it, and holds
 test("Settings never closes the chat: beside it when wide, over it when narrow (TASK-3932)", async (t) => {
   const { default: AvatarViewer } = await import("./AvatarViewer");
   const { avatarChatRemembered, useAvatarPane } = await import("./avatar/avatarPane");
-  const { useAppStore } = await import("./useAppStore");
+  const { useAppStore } = await import("@/lib/useAppStore");
   const { createRoot } = await import("react-dom/client");
   t.mock.method(console, "log", () => {});
   t.mock.method(console, "warn", () => {});
@@ -241,7 +243,7 @@ test("Settings never closes the chat: beside it when wide, over it when narrow (
 test("switching bots keeps the layout, and reopening the page restores it (TASK-3941)", async (t) => {
   const { default: AvatarViewer } = await import("./AvatarViewer");
   const { useAvatarPane } = await import("./avatar/avatarPane");
-  const { useAppStore } = await import("./useAppStore");
+  const { useAppStore } = await import("@/lib/useAppStore");
   const { createRoot } = await import("react-dom/client");
   t.mock.method(console, "log", () => {});
   t.mock.method(console, "warn", () => {});

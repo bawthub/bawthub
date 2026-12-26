@@ -65,8 +65,8 @@ test("only the bearer-protected llm-bawt routes are operator routes", () => {
   assert.equal(operatorRoute("POST", "/v1/models/ollama/context/try"), "admin");
   assert.equal(operatorRoute("POST", "/v1/models/ollama/context"), "admin");
   assert.equal(operatorRoute("POST", "/v1/models/ollama/context/other"), null);
-  assert.equal(operatorRoute("PUT", "/v1/integrations/unraid/credentials"), "admin");
-  assert.equal(operatorRoute("DELETE", "/v1/integrations/unraid"), "admin");
+  assert.equal(operatorRoute("PUT", "/v1/integrations/home-assistant/credentials"), "admin");
+  assert.equal(operatorRoute("DELETE", "/v1/integrations/home-assistant"), "admin");
   assert.equal(operatorRoute("POST", "/v1/integrations/google-keep/workspace/verify"), "admin");
   assert.equal(operatorRoute("POST", "/v1/integrations/email/test"), "admin");
   assert.equal(operatorRoute("PUT", "/v1/integrations/home-assistant/speakers"), "admin");
@@ -94,7 +94,6 @@ test("only the bearer-protected llm-bawt routes are operator routes", () => {
     ["POST", "/v1/integrations/google-keep/keep/notes/n1/permissions"],
     ["POST", "/v1/integrations/google-keep/keep/notes/n1/permissions/remove"],
     ["POST", "/v1/integrations/nextcloud-talk/login"], ["POST", "/v1/integrations/nextcloud-talk/login/poll"],
-    ["POST", "/v1/integrations/nextcloud-talk/bindings"],
     ["POST", "/v1/integrations/nextcloud-talk/bindings/b1/reconnect"],
     ["POST", "/v1/integrations/nextcloud-talk/bindings/b1/bootstrap"],
     ["POST", "/v1/integrations/nextcloud-talk/bindings/b1/bootstrap/complete"],
@@ -116,6 +115,8 @@ test("only the bearer-protected llm-bawt routes are operator routes", () => {
     ["POST", "/v1/memory/restore"],
     ["PATCH", "/v1/memory/companion/moments/moment-1"],
     ["DELETE", "/v1/memory/companion/moments/moment-1"],
+    ["POST", "/v1/memory/companion/moments/moment-1/restore"],
+    ["POST", "/v1/memory/companion/update"],
   ]) assert.equal(operatorRoute(method, path), "own", `${method} ${path}`);
   for (const [method, path] of [
     ["POST", "/v1/history/summarize"],

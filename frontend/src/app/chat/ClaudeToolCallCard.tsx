@@ -23,7 +23,8 @@ import { useChatPaneBot } from "./chatPaneBot";
 import { usePreference } from "@/lib/preferences";
 import { displayToolName, normalizeToolName } from "./toolPresentation";
 import { getToolMeta } from "./toolRegistry";
-import { TOOL_RESULT_BODIES, toolResultRendererId } from "./toolResults/registry";
+import { TOOL_FOOTERS, TOOL_RESULT_BODIES, toolFooterId, toolResultRendererId } from "./toolResults/registry";
+import { findToolResultEntry, type ToolResultSummaryEntry } from "./toolResults/summaries";
 import { useCompleteWorkingMemoryWrite } from "./toolResults/useCompleteWorkingMemoryWrite";
 import { isWorkingMemoryWriteName } from "./toolResults/workingMemoryResults";
 import { PlaygroundSendBody } from "./toolResults/ControlBodies";
@@ -37,17 +38,10 @@ import { useChatBubbleSizeClasses } from "./chatBubbleSize";
 import ToolResultDisclosure from "./ToolResultDisclosure";
 import ToolCallStatus from "./ToolCallStatus";
 import { ToolCardHeaderMeta, ToolCardHeaderSummary, ToolCardPathLine } from "./ToolCardHeaderInfo";
-import { isBotSendCall, isBotSendName } from "./interBotReply";
 import { isToolQueued } from "./activity/toolTiming";
 import { useToolDraft } from "./toolDrafts";
-import InterBotReply from "./InterBotReply";
-import PlaygroundArtifactCard from "./PlaygroundArtifactCard";
-import { isPlaygroundSendName } from "./playgroundCard";
-import SecretRequestCard from "./SecretRequestCard";
-import { isSecretRequestName } from "./secretRequest";
-import { asSecretShowCall, isSecretShowName } from "./secretShow";
-import UiNavigateChip from "./UiNavigateChip";
-import { isUiNavigateName } from "./uiNavigateCard";
+import ComputerAccessCard, { asksForComputer, isComputerAccessRequestName } from "./ComputerAccessCard";
+import { asSecretShowCall } from "./secretShow";
 import ActiveToolPreview, { ToolDraftPane, ToolDraftPreview } from "./ActiveToolPreview";
 import ToolCardCopyButton from "./toolResults/ToolCardCopyButton";
 import ToolCardBodyFrame from "./ToolCardBodyFrame";
@@ -230,11 +224,18 @@ function ClaudeToolCallCardEntry(given: ClaudeToolCallCardProps) {
   const box = useDeferredToolCard(cardShapeKey(props.call, props.groupViewLevel), props.call.status === "pending",
     () => findableText(props.call.name, props.call.arguments, props.call.result));
   if (box) return box;
+  // The question is the whole card: a tool header with a green check would read as already allowed.
+  if (isComputerAccessRequestName(call.name) && asksForComputer(call)) {
+    return <ComputerAccessCard anchor={`tool:${toolReaderKey(call)}`} shapeKey={cardShapeKey(call, props.groupViewLevel)} />;
+  }
   return isWorkingMemoryWriteName(props.call.name)
     ? <CompleteWorkingMemoryWriteCard {...props} />
     // A command that turns out to be a password card opens as one.
     : <ClaudeToolCallCardImpl key={call === given.call ? "own" : "secret"} {...props} />;
 }
+
+/** A tool with no entry in the result registry. */
+const NO_TRAITS: ToolResultSummaryEntry = { id: "", matches: () => false };
 
 const ARRIVING_MS = 5000;
 /** Running, or so fresh that a quick call finished before its card appeared. */
@@ -281,28 +282,25 @@ function ClaudeToolCallCardImpl({
   const resumedAgentSend = useResumedAgentSend(call);
   const meta = getToolMeta(call.name);
   const isAgentContainer = !!meta.container || resumedAgentSend;
-  const isBotSend = isBotSendCall(call);
-  const isPlaygroundSend = isPlaygroundSendName(call.name);
-  const isSecretRequest = isSecretRequestName(call.name);
-  // TASK-3871: the password rows are the point of the call, so its card opens
-  // by itself at every density; the reader can still fold it.
-  const isSecretShow = isSecretShowName(call.name);
-  const isUiNavigate = isUiNavigateName(call.name);
+  const traits: ToolResultSummaryEntry = findToolResultEntry(call.name) ?? NO_TRAITS;
+  const bodyAlwaysShown = !!traits.bodyAlwaysShown;
+  const Footer = TOOL_FOOTERS[toolFooterId(call.name)];
   const { expanded: showExpanded, hideBody, autoPreview, draftPreview, liveOpen, fullClamp, ownsRow, layoutPolicy, failed, setExpanded, pinPreview } = useToolCardExpansion({
     call, density: groupViewLevel,
-    defaultExpanded: defaultExpanded || isSecretShow,
+    // It opens by itself; the reader can still fold it (TASK-3871).
+    defaultExpanded: defaultExpanded || !!traits.opensItself,
     mustStayOpen,
-    isContainer: isAgentContainer || isSecretShow,
+    isContainer: isAgentContainer || !!traits.opensItself,
     // TASK-2094: a queued delivery has nothing to show but its own status;
     // it stays a header row until the delivery starts.
-    holdCollapsed: isBotSendName(call.name) && isToolQueued(call),
-    opensWhileWriting: !isBotSendName(call.name),
+    holdCollapsed: bodyAlwaysShown && isToolQueued(call),
+    opensWhileWriting: !bodyAlwaysShown,
     followed,
     onUserOverride,
   });
   // TASK-3396: a bot send always shows its full body, so its body controls
   // (wrap, fullscreen) and unclamped text follow the body, not the chevron.
-  const bodyOpen = showExpanded || isBotSendName(call.name);
+  const bodyOpen = showExpanded || bodyAlwaysShown;
   const handleHeaderClick = useCallback(() => {
     setExpanded(!showExpanded);
   }, [showExpanded, setExpanded]);
@@ -321,9 +319,7 @@ function ClaudeToolCallCardImpl({
   const isCompleted = call.status === "completed";
   const Icon = meta.icon;
   const displayName = displayToolName(call.name);
-  const receiptRenderer = toolResultRendererId(call.name);
-  const receiptHeader = call.status === "completed" && (receiptRenderer === "tasks_write" || receiptRenderer === "tasks_reviews"
-    || receiptRenderer === "working_memory_write" || receiptRenderer === "steps_write" || receiptRenderer === "projects");
+  const receiptHeader = isCompleted && !!traits.resultHeader;
   // Tool-card body text scales with the "Bubbles" size setting. Custom
   // properties inherit through the DOM, so setting `--tool-fs` on the card
   // root feeds every nested body renderer (which uses
@@ -334,7 +330,7 @@ function ClaudeToolCallCardImpl({
   // the whole sub-agent run reads as one bracketed group, not a boxed card.
   // Keep specialized file/diff/agent bodies; shell and MCP calls need an input-first layout.
   const inputFirst = !!meta.inputFirst;
-  const activePreview = inputFirst && call.status === "pending" && !mustStayOpen && !isAgentContainer && !call.approvalStatus && !isBotSendName(call.name);
+  const activePreview = inputFirst && call.status === "pending" && !mustStayOpen && !isAgentContainer && !call.approvalStatus && !bodyAlwaysShown;
   // TASK-3764: a card opened by its draft follows the newest line. So does a Med
   // shell/MCP card, whose running preview would show only the first lines.
   // Opened while it is written, any card shows that same text in a taller pane;
@@ -549,14 +545,7 @@ function ClaudeToolCallCardImpl({
             })}
           </div>
         )}
-        {isBotSend && <InterBotReply call={call} />}
-        {/* TASK-2195: a Playground artifact is the payoff, so like screenshots it
-            shows at every density. */}
-        {isPlaygroundSend && <PlaygroundArtifactCard call={call} />}
-        {/* TASK-2942: the secret form must stay reachable at every density. */}
-        {isSecretRequest && <SecretRequestCard call={call} />}
-        {/* TASK-2626: the page a bot opened or offered stays a tappable link. */}
-        {isUiNavigate && <UiNavigateChip call={call} />}
+        {Footer && <Footer call={call} />}
         {/* TASK-1973: a delegated decision stays fully visible at every density —
             outside the body frame so the preview clamp can't clip it. */}
         {!hasPendingApproval && <DelegatedApprovalFooter call={call} />}

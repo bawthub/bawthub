@@ -6,6 +6,7 @@
  */
 
 import React from "react";
+import Link from "@/lib/AppLink";
 import type { ToolResultBodyProps } from "./bodyProps";
 import { BAD, GOOD, LABEL, PILL, ParsedResultBody, TEXT, WAIT, When } from "./ResultBodyParts";
 import { humanize, num, plural } from "./parse";
@@ -286,11 +287,12 @@ export function ProfileBody({ call, expanded, fallback }: ToolResultBodyProps) {
 /** App paths open in place; anything else is shown as text, not linked. */
 function LookAtLine({ row, muted }: { row: LookAtRow; muted?: boolean }) {
   const linkable = row.link && /^(\/(?!\/)|https?:\/\/)/.test(row.link);
+  const Anchor = row.link?.startsWith("/") ? Link : "a";
   return (
     <li className="min-w-0 text-tool">
       {linkable
-        ? <a href={row.link} className={`break-words underline decoration-white/25 underline-offset-2 hover:decoration-white/60 ${muted ? "text-white/55" : "text-sky-200"}`}
-            onClick={(event) => event.stopPropagation()}>{row.text}</a>
+        ? <Anchor href={row.link} className={`break-words underline decoration-white/25 underline-offset-2 hover:decoration-white/60 ${muted ? "text-white/55" : "text-sky-200"}`}
+            onClick={(event) => event.stopPropagation()}>{row.text}</Anchor>
         : <span className={`break-words ${muted ? "text-white/55" : "text-white/85"}`}>{row.text}</span>}
       <span className="ml-1.5 text-caption text-white/40">
         {row.setBy && <span>{row.setBy}</span>}

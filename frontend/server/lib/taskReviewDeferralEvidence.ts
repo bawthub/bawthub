@@ -1,5 +1,5 @@
 import { Prisma } from "@prisma/client";
-import { resolveLlmUrl } from "./llmUrl";
+import { llmFetch } from "./llmFetch";
 import { taskWhere } from "./taskLookup";
 import { ReviewRuleError } from "./taskReviewRecheck";
 import type { DeferralInput, TaskReviewDeferral } from "@/lib/taskReviewDeferral";
@@ -7,8 +7,7 @@ import type { DeferralInput, TaskReviewDeferral } from "@/lib/taskReviewDeferral
 /** Before taking review locks. A failed directory read never grants authority. */
 export async function loadScopeCoordinators(): Promise<Set<string> | null> {
   try {
-    const origin = await resolveLlmUrl();
-    const response = await fetch(`${origin}/v1/bot-tags`, { cache: "no-store", signal: AbortSignal.timeout(5000) });
+    const response = await llmFetch(null, "/v1/bot-tags", { timeoutMs: 5000 });
     if (!response.ok) return null;
     const body = await response.json() as { data?: Array<{ capabilities?: string[]; used_by?: Array<{ bot: string; has_profile: boolean }> }> };
     if (!Array.isArray(body.data)) return null;

@@ -153,7 +153,7 @@ test("a dead manual delivery that fails a focused task audits the status change 
     await reconcile("task-1");
     assert.deepEqual(auditRows().map(({ type, actorType, actorId, taskId, meta }) => ({ type, actorType, actorId, taskId, meta })), audited
       ? [
-        { type: "task.status_changed", actorType: "system", actorId: "task-dispatch", taskId: "task-1", meta: { from: "IN_PROGRESS", to: "FAILED" } },
+        { type: "task.status_changed", actorType: "system", actorId: "task-dispatch", taskId: "task-1", meta: { from: "IN_PROGRESS", to: "FAILED", reason: "Dispatch delivery failed: Bridge stopped" } },
         { type: "task.focus_changed", actorType: "system", actorId: "task-dispatch", taskId: "task-1", meta: { from: 3, to: null, reason: "finished", status: "FAILED" } },
       ]
       : [], `${origin} from ${status}`);

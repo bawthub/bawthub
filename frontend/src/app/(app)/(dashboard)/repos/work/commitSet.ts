@@ -1,4 +1,5 @@
 /** A row's commits as diff documents (TASK-3722): one net diff per file over those commits. */
+import { requestJson } from "@/lib/apiClient";
 import { useQuery } from "@tanstack/react-query";
 import { diffEntryId, type DiffDocumentEntry } from "@/app/diffs/document";
 import type { FileDiffContent } from "@/app/diffs/types";
@@ -9,19 +10,12 @@ import type { RepoFileEntry } from "../api";
 
 export type CommitSet = { files: TaskCommitFile[] };
 
-async function readJson<T>(url: string, signal: AbortSignal): Promise<T> {
-  const response = await fetch(url, { signal });
-  const payload = await response.json().catch(() => ({})) as T & { error?: string };
-  if (!response.ok) throw new Error(payload.error ?? `Request failed (${response.status})`);
-  return payload;
-}
-
 /** Commits never change, so a set of them is read once. */
 export function useCommitSet(row: WorkRow | null) {
   const hashes = row?.commits.map((commit) => commit.hash).join(",") ?? "";
   return useQuery({
     queryKey: ["repos", "commit-set", row?.repoId, hashes],
-    queryFn: ({ signal }) => readJson<CommitSet>(`/api/repos/commits?${new URLSearchParams({ repo: row!.repoId, commits: hashes })}`, signal),
+    queryFn: ({ signal }) => requestJson<CommitSet>(`/api/repos/commits?${new URLSearchParams({ repo: row!.repoId, commits: hashes })}`, { signal }),
     enabled: Boolean(hashes),
     staleTime: Infinity,
   });
@@ -64,8 +58,8 @@ export function commitEntries(row: WorkRow, repoName: string, set: CommitSet | u
       truncated: false,
       content: {
         queryKey: ["repos", "commit-set-diff", row.repoId, file.path, hashes.join(",")],
-        fetch: (signal: AbortSignal) => readJson<FileDiffContent>(
-          `/api/repos/commits/diff?${new URLSearchParams({ repo: row.repoId, commits: hashes.join(","), file: file.path })}`, signal,
+        fetch: (signal: AbortSignal) => requestJson<FileDiffContent>(
+          `/api/repos/commits/diff?${new URLSearchParams({ repo: row.repoId, commits: hashes.join(","), file: file.path })}`, { signal },
         ),
         staleTime: Infinity,
       },

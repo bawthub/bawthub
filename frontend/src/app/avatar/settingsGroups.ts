@@ -48,14 +48,14 @@ export interface SettingsPlan {
 
 const MESH_RULES: [ClothingSection | BodySection, RegExp][] = [
   ["Skin", /^body/i],
-  ["Eyes", /^(eye|eyeball|eyelash|lash)/i],
+  ["Eyes", /^(eye|eyeball|eyelash|lash)|optics?/i],
   ["Face", /^(face|head|teeth|tongue|brow|mouth)/i],
   ["Hair, ears & tail", /hair|\bears?\b|ears?$|tail|fluff|horn/i],
   ["Jewelry & extras", /piercing|earring|necklace|crown|choker|jewel|bracer|bracelet|\bring|nail|chain/i],
   ["Shoes", /shoe|heel|sneaker|boot|sandal|hightop/i],
-  ["Underwear & legwear", /pant(y|ies)|brief|\bbra\b|lingerie|underwear|sock|stocking|fishnet|legging|warmer|garter|thong/i],
+  ["Underwear & legwear", /pant(y|ies)|brief|\bbra\b|lingerie|underwear|sock|stocking|fishnet|legging|warmer|garter|thong|base[\s_-]*layer/i],
   ["Dresses & one-pieces", /dress|bodysuit|overall|uniform|bikini|onesie|swimsuit|leotard/i],
-  ["Tops", /vest|jacket|top|shirt|sweater|blouse|hoodie|\btee\b|tank|coat|cardigan/i],
+  ["Tops", /vest|jacket|top|shirt|sweater|blouse|hoodie|\btee\b|tank|coat|cardigan|knit[\W_\d]*$/i],
   ["Bottoms", /short|skirt|pant|jean|trouser/i],
   ["Accessories", /accessor|strap|glove|collar|harness|lace|belt|bag|hat|glasses|lens|mask|blindfold/i],
 ];
@@ -91,7 +91,7 @@ function morphRoute(name: string): BodySection | "fit" | "advanced" {
 const MATERIAL_RULES: [BodySection, RegExp][] = [
   ["Skin", /^skin|^body|^tattoo/i],
   ["Face", /^face|^transparent|^mouth|^teeth|^tongue|^makeup|^brow/i],
-  ["Eyes", /^eye|^iris|^pupil/i],
+  ["Eyes", /^eye|^iris|^pupil|^lid|^lash/i],
   ["Hair, ears & tail", /^hair|^2nd hair|ear\b|ears|tail/i],
 ];
 
@@ -187,14 +187,19 @@ export function buildSettingsPlan(input: {
   }
 
   for (const mat of input.materials) {
-    if (mat.meshName === "Body_SFW") continue;
     const owner = meshItems.get(mat.meshName);
     if (owner) { owner.materials.push(mat); continue; }
     const declared = input.materialGroups?.[mat.materialName];
     const route = materialRoute(materialLabel(mat), declared);
     if (route !== "clothing") { body.get(route)!.materials.push(mat); continue; }
-    // Clothing painted on a shared (body) mesh: its own card, its visibility the switch.
     const s = meshSection(materialLabel(mat));
+    // A color named for a face, eye or hair part, or an unrecognized one on such a mesh, is part of it, not clothing.
+    const part = s === "Other pieces" ? meshSection(mat.meshName) : s;
+    if (!declared && isBody(part) && part !== "Skin") {
+      body.get(part)!.materials.push(mat);
+      continue;
+    }
+    // Clothing painted on a shared (body) mesh: its own card, its visibility the switch.
     const item: PlanItem = {
       id: `mat:${mat.meshName}::${mat.materialName}`, label: materialLabel(mat), material: mat,
       materials: [mat], morphs: [], menu: [], styleControls: [],

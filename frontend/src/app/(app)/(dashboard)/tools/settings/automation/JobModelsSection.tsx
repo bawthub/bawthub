@@ -2,17 +2,17 @@
 
 import { useMemo, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Check, Loader2, X } from "lucide-react";
+import { Loader2 } from "lucide-react";
 
-import { ModelSelect } from "@/lib/ui";
-import type { ConfigSchemaEntry, ModelEndpoint } from "@/app/tools/api-types";
+import { Notice } from "@/lib/ui";
+import { ModelSelect } from "@/app/models/ModelSelect";
+import type { ConfigSchemaEntry, ModelEndpoint } from "@/lib/api-types";
 import { jobModelEndpoint, useJobEndpoints } from "@/app/tools/jobModel";
 import { endpointRef } from "@/app/tools/routing/api";
 import {
   GLOBAL_SETTINGS, clearRuntimeSetting, saveRuntimeSetting, useConfigSchema, useRuntimeSettings,
 } from "@/app/tools/runtimeSettings";
 import RetryButton from "../../../tasks/_components/RetryButton";
-import ErrorState from "../../_components/ErrorState";
 
 /* Global model selection for the background jobs that call an LLM (TASK-522).
  * Driven by the typed setting registry: every setting whose ui_widget ===
@@ -41,11 +41,10 @@ const ORDER = [
   BACKUP_KEY,
 ];
 
-type NoticeTone = "success" | "error";
 
 export default function JobModelsSection() {
   const queryClient = useQueryClient();
-  const [notice, setNotice] = useState<{ tone: NoticeTone; message: string } | null>(null);
+  const [notice, setNotice] = useState<{ tone: "success" | "error"; message: string } | null>(null);
 
   const schemaQuery = useConfigSchema();
   const settingsQuery = useRuntimeSettings(GLOBAL_SETTINGS);
@@ -118,28 +117,7 @@ export default function JobModelsSection() {
       </p>
 
       {notice ? (
-        <div
-          className={`mt-3 flex items-center gap-2 rounded-xl border px-3 py-1.5 text-caption ${
-            notice.tone === "success"
-              ? "border-emerald-300/20 bg-emerald-400/10 text-emerald-200"
-              : "border-red-300/20 bg-red-400/10 text-red-200"
-          }`}
-        >
-          {notice.tone === "success" ? (
-            <Check className="h-3 w-3 shrink-0" />
-          ) : (
-            <X className="h-3 w-3 shrink-0" />
-          )}
-          <span className="flex-1">{notice.message}</span>
-          <button
-            type="button"
-            onClick={() => setNotice(null)}
-            className="ml-auto shrink-0 opacity-60 hover:opacity-100"
-            aria-label="Dismiss"
-          >
-            <X className="h-3 w-3" />
-          </button>
-        </div>
+        <Notice tone={notice.tone} size="sm" className="mt-3" onDismiss={() => setNotice(null)}>{notice.message}</Notice>
       ) : null}
 
       {loading ? (
@@ -149,7 +127,7 @@ export default function JobModelsSection() {
         </div>
       ) : schemaQuery.isError || settingsQuery.isError ? (
         <div className="mt-3">
-          <ErrorState title="Job models couldn't be loaded." action={<RetryButton label="Retry loading job models"
+          <Notice tone="error" title="Job models couldn't be loaded." action={<RetryButton label="Retry loading job models"
             retrying={schemaQuery.isFetching || settingsQuery.isFetching}
             onRetry={() => { for (const query of [schemaQuery, settingsQuery]) if (query.isError) void query.refetch(); }} />} />
         </div>

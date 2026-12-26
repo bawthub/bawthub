@@ -3,7 +3,9 @@ import httpProxy from "http-proxy";
 import type { IncomingMessage } from "node:http";
 import type { Duplex } from "node:stream";
 import type { AppEnv } from "../lib/env";
+import { backendPath } from "../lib/auth/routeRules";
 import { voiceProxyToken } from "../lib/auth/voiceProxyToken";
+import { VOICE_BACKEND_URL } from "../lib/installCapabilities";
 import { requestUser, requestUserIsAdmin } from "../lib/identity/requestUser";
 import { verifiedServiceCaller } from "../lib/identity/serviceCaller";
 import { refuseUpgrade, upgradeRequest } from "../lib/streamSocket";
@@ -58,19 +60,13 @@ export function isPrivateHeader(name: string): boolean {
   return PRIVATE_HEADER.test(name);
 }
 
-/** Tenant-only upstream; no ambient fallback to a LAN or production host. */
-const upstream = process.env.BAWTHUB_VOICE_BACKEND_URL;
+const upstream = VOICE_BACKEND_URL;
 const voiceProxy = upstream
   ? httpProxy.createProxyServer({ target: upstream, ws: true, changeOrigin: true })
   : null;
 
 export const voiceProxyRoutes = new Hono<AppEnv>();
 
-// Installed capability, not a health probe. Do not expose the upstream URL or
-// report a configured voice service as absent just because it is restarting.
-voiceProxyRoutes.get("/api/chat/voice-capability", (c) =>
-  c.json({ configured: !!upstream }, 200, { "Cache-Control": "no-store" }),
-);
 /** Who is calling, for the voice route policy. */
 export interface VoiceCaller {
   admin: boolean;
@@ -85,28 +81,12 @@ export function voiceCaller(c: Context): VoiceCaller {
   };
 }
 
-// Explicit reads whose deployed llm-bawt handler scopes by user_id (TASK-2279).
-// By-ID message reads and ignored-message previews still cannot be scoped.
-const MEMORY_READS = new Set([
-  "/v1/memory/history",
-  "/v1/memory/stats",
-  "/v1/memory/preview/recent",
-  "/v1/memory/preview/minutes",
-]);
-
-function under(path: string, prefix: string): boolean {
-  return path === prefix || path.startsWith(`${prefix}/`);
-}
-
 /**
- * Whose records a proxied voice-backend request may read (TASK-2264); who may
+ * Whose calls a proxied voice-backend request may join (TASK-2264); who may
  * use the route at all is VOICE_RULES in lib/auth/routeRules.ts. `path` is the
- * normalized upstream path (/v1/...). Admins pass unchanged. Others: supported
- * memory reads and user-profile lists are pinned to the caller. Bot reads
- * require the exact list or an explicitly bot-typed detail path; a query
- * selector cannot override an ambiguous/user path. Other profile subroutes and
- * unscoped memory reads are refused.
- * Returns the query to forward, or null to refuse with 403.
+ * normalized upstream path (/v1/...). Admins pass unchanged. A per-user route
+ * is pinned to the caller. Returns the query to forward, or null to refuse
+ * with 403.
  */
 export function voiceRoutePolicy(
   path: string,
@@ -125,10 +105,6 @@ export function voiceRoutePolicy(
   }
   if (/[?#\\%]/.test(decoded) || decoded !== new URL(decoded, "http://voice").pathname) return null;
   path = decoded;
-  // Repeated selectors are read differently here (first) and by FastAPI (last).
-  for (const key of ["user_id", "entity_type", "entity_id", "bot_id"]) {
-    if (search.getAll(key).length > 1) return null;
-  }
   // TASK-2373: per-user voice sockets speak only as the signed-in caller.
   if (path === "/v1/tts/chat/turns" || path === "/v1/realtime" || path === "/v1/calls/windows") {
     if (!caller.user) return null;
@@ -137,34 +113,7 @@ export function voiceRoutePolicy(
     turns.set("user_id", caller.user);
     return turns;
   }
-  const memory = under(path, "/v1/memory");
-  const profiles = under(path, "/v1/profiles");
-  if (!memory && !profiles) return search;
-  if (!caller.user) return null;
-  const pinned = new URLSearchParams(search);
-  if (memory) {
-    if (!MEMORY_READS.has(path)) return null;
-    pinned.set("user_id", caller.user);
-    return pinned;
-  }
-  // Backend path routes may ignore query selectors (and auto-detect user
-  // before bot for a one-ID route). Admit only shapes with unambiguous scope.
-  const entityType = (pinned.get("entity_type") ?? "").trim().toLowerCase();
-  if (path === "/v1/profiles") {
-    if (entityType === "bot") {
-      pinned.set("entity_type", "bot");
-      return pinned;
-    }
-    if (entityType && entityType !== "user") return null;
-    pinned.set("entity_type", "user");
-    pinned.set("entity_id", caller.user);
-    return pinned;
-  }
-  const detail = /^\/v1\/profiles\/([^/]+)\/([^/]+)$/.exec(path);
-  if (!detail || detail[1].toLowerCase() !== "bot" || !detail[2].trim()
-      || (entityType && entityType !== "bot")) return null;
-  pinned.set("entity_type", "bot");
-  return pinned;
+  return search;
 }
 
 voiceProxyRoutes.all("/api/v1/*", async (c) => {
@@ -176,7 +125,7 @@ voiceProxyRoutes.all("/api/v1/*", async (c) => {
   const response = await forwardToVoice(c, url);
   // Open before anyone is signed in, for first-run setup: say only what works.
   const signedOut = !requestUser(c) && !verifiedServiceCaller(c);
-  return url.pathname === "/v1/tts/providers" && signedOut && response.ok ? providerHealth(response) : response;
+  return backendPath(url.pathname) === "/v1/tts/providers" && signedOut && response.ok ? providerHealth(response) : response;
 });
 
 /** Which voice providers work, without their addresses, keys or errors. */

@@ -28,8 +28,8 @@ mock.module("@/app/tasks/taskContext/useTaskConversationContext", { namedExports
   useUnlinkTaskConversationSession: () => ({ isPending: false, mutate: (...args: unknown[]) => mutations.push(args) }),
 } });
 mock.module("@/lib/useBots", { namedExports: { useBots: () => ({ bots: [{ slug: "nova", name: "Nova" }, { slug: "snark", name: "Snark" }] }) } });
-mock.module("@/app/chat/useBotColors", { namedExports: { useBotColors: () => ({}) } });
-mock.module("@/app/chat/BotAvatar", { namedExports: { BotAvatar: () => null } });
+mock.module("@/lib/bots/useBotColors", { namedExports: { useBotColors: () => ({}) } });
+mock.module("@/lib/bots/BotAvatar", { namedExports: { BotAvatar: () => null } });
 mock.module("@/app/tasks/link/LinkToTaskModal", { defaultExport: () => null });
 let TaskConversationSection: typeof import("./TaskConversationSection").default;
 before(async () => { ({ default: TaskConversationSection } = await import("./TaskConversationSection")); });

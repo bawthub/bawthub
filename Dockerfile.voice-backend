@@ -1,24 +1,41 @@
 # Tenant-only CPU voice API. Immutable image published by GitHub Actions;
 # no Torch/Pocket runtime is installed in the API container.
 FROM ghcr.io/astral-sh/uv:0.10.8@sha256:88234bc9e09c2b2f6d176a3daf411419eb0370d450a08129257410de9cfafd2a AS uv
-FROM python:3.12.13-slim-trixie@sha256:229a2c5bfa27522db7815ea81f9bed70af17ccb9de9fc7ad142b1877b5830d36
+FROM python:3.12.13-slim-trixie@sha256:229a2c5bfa27522db7815ea81f9bed70af17ccb9de9fc7ad142b1877b5830d36 AS base
 COPY --from=uv /uv /uvx /usr/local/bin/
 ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_NO_DEV=1 \
     PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 \
     BAWTHUB_TTS_CONFIG_PATH=/tmp/bawthub-tts.toml
-# Locked PyAV 14.2 and sphn 0.2.1 lack Linux arm64 wheels. Supply FFmpeg
-# headers for PyAV and system Opus for sphn's audiopus_sys: its build script
-# finds opus via pkg-config and links dynamically, avoiding the bundled Opus
-# CMake build (which is incompatible with CMake 4). Keep libopus0 at runtime.
+# Locked sphn 0.2.1 has no Linux arm64 wheel; every other locked package does.
+# Supply system Opus for sphn's audiopus_sys: its build script finds opus via
+# pkg-config and links dynamically, avoiding the bundled Opus CMake build
+# (which is incompatible with CMake 4). Keep libopus0 at runtime.
 RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential pkg-config python3-dev libopus-dev \
     libsndfile1 libavcodec-dev libavdevice-dev libavfilter-dev \
     libavformat-dev libavutil-dev libswresample-dev libswscale-dev \
     && pkg-config --exists opus \
     && rm -rf /var/lib/apt/lists/*
+
+# Compiling sphn for arm64 takes many minutes under QEMU, so it reruns only when
+# sphn's own lock entry (or the base above) changes: the COPY from sphn-lock is
+# cached on that file's content, not on the whole uv.lock (TASK-4138).
+FROM base AS sphn-lock
+WORKDIR /lock
+COPY pyproject.toml uv.lock ./
+RUN uv export --frozen --no-dev --no-emit-project --no-header --no-annotate -o all.txt >/dev/null \
+    && awk '/^[a-z]/ { keep = /^sphn==/ } keep' all.txt > sphn.txt
+
+FROM base AS sphn
+COPY --from=sphn-lock /lock/sphn.txt /sphn.txt
+RUN pip wheel --no-cache-dir --no-deps --require-hashes -r /sphn.txt -w /wheels
+
+FROM base
 WORKDIR /app
 COPY pyproject.toml uv.lock ./
-RUN uv sync --locked --no-dev --no-install-project
+RUN --mount=type=bind,from=sphn,source=/wheels,target=/wheels \
+    uv sync --locked --no-dev --no-install-project --no-install-package sphn \
+    && uv pip install --no-deps /wheels/sphn-*.whl
 # Voice-call speaker filter model (TASK-2957): 3D-Speaker CAM++, Apache-2.0.
 ADD --checksum=sha256:98daf9bcf1c8abf3db374fec4c27a5eda7c58705bb3f180d057b085a72a88bb5 \
     https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx \

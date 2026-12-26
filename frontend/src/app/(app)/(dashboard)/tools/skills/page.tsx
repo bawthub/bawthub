@@ -10,7 +10,7 @@ import {
 } from "@/app/tools/skills/useSkills";
 import { useBotTagCatalog } from "@/app/tools/useBotTagCatalog";
 import { useToolsContext } from "@/app/tools/useToolsContext";
-import { useBotColors } from "@/app/chat/useBotColors";
+import { useBotColors } from "@/lib/bots/useBotColors";
 import Link from "@/lib/AppLink";
 import { getPalette } from "@/lib/botColorUtils";
 import { usePathname, useRouter, useSearchParams } from "@/lib/routing";

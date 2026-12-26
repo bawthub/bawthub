@@ -9,7 +9,7 @@ import { admitChatCommand } from "@/app/tasks/admitChatCommand";
 import type { AgentProject } from "@/app/tasks/api";
 import { dispatchTaskMessage } from "@/app/tasks/dispatchTaskMessage";
 import { buildProjectPlanPrompt, fetchProjectContext, type PlannedProject } from "@/app/tasks/projectPlanPrompt";
-import { useAppStore } from "@/app/useAppStore";
+import { useAppStore } from "@/lib/useAppStore";
 import { getClientOrigin } from "@/lib/agentOrigin";
 import { useBots } from "@/lib/useBots";
 import PlanDispatchButton, { type PlanDispatch } from "./PlanDispatchButton";

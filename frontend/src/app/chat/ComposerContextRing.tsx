@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useRef, useState } from "react";
-import AnchoredPopover from "../AnchoredPopover";
+import AnchoredPopover from "@/lib/ui/AnchoredPopover";
 import { UsagePopover } from "./ContextPill";
 import type { Message } from "./useChatStore";
 import { useComposerUsage } from "./usage/liveTurnUsage";
@@ -87,7 +87,6 @@ function ComposerContextRing({
         align="center"
         shieldOutsideClicks
         offset={8}
-        className="z-[100]"
       >
         <div role="dialog" aria-label="Context size">
           {/* TASK-3607: the full breakdown the old stats pill showed, under the size summary. */}

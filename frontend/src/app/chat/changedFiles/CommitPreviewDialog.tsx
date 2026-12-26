@@ -8,7 +8,7 @@
  */
 import { FileWarning, GitCommitHorizontal, Loader2, X } from "lucide-react";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { Button, PopupShell } from "@/lib/ui";
+import { Button, PopupShell, Notice } from "@/lib/ui";
 import { splitCommittableFiles } from "./committable";
 import { buildChangedFileGroups, displayPathForChangedFile, workspaceTag } from "./fileTree";
 import type { ChangedFileEntry } from "./types";
@@ -77,8 +77,6 @@ function DialogBody({
 
   return (
     <PopupShell onClose={onCancel} closeDisabled={sending} label="Review commit request"
-      // Above the diff pop-up (z-9999) that Commit all is pressed in.
-      zClassName="z-[10000]"
       overlayClassName="bg-black/60 backdrop-blur-sm"
       panelClassName="bg-slate-900"
       dataAttribute="commit-preview"
@@ -179,7 +177,7 @@ function DialogBody({
               <pre className="max-h-60 overflow-auto whitespace-pre-wrap break-words pb-3 font-mono text-caption text-white/60">{evidence}</pre>
             </details>
           )}
-          {error && <p role="alert" className="rounded-lg border border-rose-400/20 bg-rose-400/10 px-3 py-2 text-body text-rose-200">{error}</p>}
+          {error && <Notice tone="error">{error}</Notice>}
         </div>
 
         <div className="flex shrink-0 items-center justify-end gap-2 border-t border-white/10 px-5 py-3">

@@ -18,8 +18,7 @@ from urllib.error import HTTPError
 from urllib.parse import urlsplit
 from urllib.request import Request, build_opener
 
-from house_reconcile import House, apply, desired_ids, plan
-from house_reconcile_edge import DNS, NoRedirect
+from house_reconcile import House, NoRedirect, apply, desired_ids, plan
 
 SERVICE = re.compile(r"house-(h[1-9][0-9]*)\Z")
 
@@ -264,11 +263,17 @@ class Host:
         self.journal.update(
             project=self.project, count=count, run_id=self.run_id, desired_digest=digest
         )
-        self.dns = DNS(
-            settings.get("edge", {}),
-            self.journal.setdefault("dns_owned", {}),
-            self.save,
-        )
+        # Only an install that manages its own DNS sets "edge"; that module is
+        # not in the public package.
+        self.dns = None
+        if settings.get("edge"):
+            from house_reconcile_edge import DNS
+
+            self.dns = DNS(
+                settings["edge"], self.journal.setdefault("dns_owned", {}), self.save
+            )
+        elif any(self.journal.get("dns_owned", {}).values()):
+            raise ValueError("owned DNS provider configuration is missing")
         self.initial = inventory(self.project)
 
     def save(self):
@@ -340,10 +345,8 @@ class Host:
             self.count, self.project, self.initial, hashes, runtime, run_id=self.run_id
         )
         self.hashes = hashes
-        edge = self.dns.plan(
-            [urlsplit(origin).hostname for origin in self.origins.values()]
-        )
-        return changes, edge
+        hosts = [urlsplit(origin).hostname for origin in self.origins.values()]
+        return changes, self.dns.plan(hosts) if self.dns else []
 
     def reserve(self, houses):
         self.runtime("reserve", houses)
@@ -535,7 +538,10 @@ class Host:
         self.save()
 
     def edge(self, houses):
-        self.dns.ensure([urlsplit(self.origins[house]).hostname for house in houses])
+        if self.dns:
+            self.dns.ensure(
+                [urlsplit(self.origins[house]).hostname for house in houses]
+            )
 
     def release(self, houses):
         self.runtime("release", houses)
@@ -681,9 +687,13 @@ def main():
                 host.save()
                 try:
                     result.update(apply(changes, host))
-                    host.dns.remove_owned(
-                        {urlsplit(origin).hostname for origin in host.origins.values()}
-                    )
+                    if host.dns:
+                        host.dns.remove_owned(
+                            {
+                                urlsplit(origin).hostname
+                                for origin in host.origins.values()
+                            }
+                        )
                 except Exception:
                     host.settle_failure()
                     raise

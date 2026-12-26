@@ -14,7 +14,7 @@ Object.defineProperties(globalThis, {
   HTMLElement: { configurable: true, value: win.HTMLElement },
   IS_REACT_ACT_ENVIRONMENT: { configurable: true, value: true },
 });
-mock.module("@/app/notifications/liveRefresh", { namedExports: { useLiveRefresh() {} } });
+mock.module("@/lib/notifications/liveRefresh", { namedExports: { useLiveRefresh() {} } });
 const settings: OidcSettings = {
   revision: 1, providers: [],
   google: {

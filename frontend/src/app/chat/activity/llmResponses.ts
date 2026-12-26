@@ -10,6 +10,7 @@ import { create } from "zustand";
 import { formatDuration as formatChatDuration } from "../chatTimestamps";
 import type { ToolActivityCall } from "./agentActivity";
 import { toolReaderKey } from "../toolIdentity";
+import { formatTokens } from "@/lib/format";
 
 export type LlmUsageState = "provisional" | "partial" | "final";
 
@@ -193,11 +194,7 @@ export function formatDuration(ms: number): string {
   return formatChatDuration(ms) || "0ms";
 }
 
-export function formatTokenCount(n: number): string {
-  if (n >= 999_950) return `${(n / 1_000_000).toFixed(n >= 9_995_000 ? 0 : 1)}M`;
-  if (n >= 1000) return `${(n / 1000).toFixed(n >= 99_950 ? 0 : 1)}k`;
-  return String(n);
-}
+export const formatTokenCount = (tokens: number): string => formatTokens(tokens, { m: 1, whole: 100 });
 
 /**
  * Cache hit rate for one response: cache read ÷ total prompt tokens. The wire

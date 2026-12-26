@@ -4,7 +4,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { purgePreviewFixture } from "../_lib/purgePreview.fixture";
-import { BotPurgePreviewControl, PurgePreviewReport } from "./BotPurgePreviewDialog";
+import { PurgePreviewReport } from "./BotPurgePreviewDialog";
 import { BotEditorHeader, BotEditorMenuItems } from "./BotEditorHeader";
 
 function report() {
@@ -29,12 +29,6 @@ test("report flags storage it can't attribute to the bot", () => {
   preview.storage_ownership.status = "ambiguous";
   const html = renderToStaticMarkup(createElement(PurgePreviewReport, { preview }));
   assert.match(html, /can&#x27;t be tied to it alone \(ambiguous\)/);
-});
-
-test("control is on-demand and never opens a network observation during SSR", () => {
-  const html = renderToStaticMarkup(createElement(BotPurgePreviewControl, { slug: "fixture-alpha", onDeleted: () => {} }));
-  assert.match(html, /Delete and purge data…/);
-  assert.doesNotMatch(html, /role="dialog"/);
 });
 
 for (const confirmDelete of [false, true]) {

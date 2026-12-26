@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from "react";
-import AnchoredPopover from "@/app/AnchoredPopover";
+import AnchoredPopover from "@/lib/ui/AnchoredPopover";
 import { CoreMarkdown } from "@/lib/MarkdownRenderer";
 
 /** Hover dwell before the full prompt opens; short enough to feel direct, long
@@ -130,7 +130,6 @@ export default function PromptHoverPreview({ prompt, label, fullLabel, onTaskRef
         anchorRef={cardRef}
         direction="side"
         offset={8}
-        className="z-[1001]"
       >
         <div
           role="tooltip"

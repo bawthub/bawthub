@@ -37,7 +37,7 @@ async def test_the_voice_goes_out_as_pcm16():
     )
     await ws.emit_loop(
         cast(Any, socket),
-        cast(Any, SimpleNamespace(emit=emit, recorder=None)),
+        cast(Any, SimpleNamespace(emit=emit)),
         asyncio.Queue(),
         pcm16=True,
     )
@@ -50,7 +50,7 @@ async def test_the_mic_comes_in_as_pcm16_and_the_format_is_confirmed(
     monkeypatch: pytest.MonkeyPatch,
 ):
     mic = np.array([0.0, 0.5, -0.5], np.float32)
-    session = {"allow_recording": False, "bot_id": "sample-bot", "user_id": "sample"}
+    session = {"bot_id": "sample-bot", "user_id": "sample"}
     messages = [
         {"type": "session.update", "session": session},
         {
@@ -71,7 +71,7 @@ async def test_the_mic_comes_in_as_pcm16_and_the_format_is_confirmed(
     )
     monkeypatch.setattr(ws, "voice_sessions", sessions)
     handler = SimpleNamespace(
-        update_session=AsyncMock(), receive=AsyncMock(), tts_mode=False, recorder=None
+        update_session=AsyncMock(), receive=AsyncMock(), tts_mode=False
     )
     queue: asyncio.Queue[Any] = asyncio.Queue()
     with pytest.raises(WebSocketClosedError):

@@ -4,9 +4,11 @@
  * with a note (TASK-4007); the user can reopen it.
  *
  * `feedback_changed` frames carry the changed row (or a deleted id);
- * windowRelays relays them as FEEDBACK_CHANGED_WINDOW_EVENT.
+ * windowRelays relays them as "app:feedback-changed".
  */
-import { RequestError } from "./requestError";
+
+import { requestJson } from "@/lib/apiClient";
+
 
 export type FeedbackStatus = "open" | "done";
 
@@ -31,7 +33,6 @@ export interface FeedbackItem {
   createdAt: string;
 }
 
-export const FEEDBACK_CHANGED_WINDOW_EVENT = "app:feedback-changed";
 
 export type FeedbackChange = { item: FeedbackItem } | { deletedId: string };
 
@@ -52,21 +53,13 @@ export function applyFeedbackChange(list: FeedbackItem[], change: FeedbackChange
   return [change.item, ...list].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 }
 
-async function call<T>(url: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(url, { credentials: "same-origin", ...init,
-    headers: init?.body ? { "Content-Type": "application/json" } : undefined });
-  const body = (await res.json().catch(() => ({}))) as T & { error?: string };
-  if (!res.ok) throw new RequestError(body.error || `Request failed (${res.status})`, res.status);
-  return body;
-}
-
 export const feedbackApi = {
-  list: (signal?: AbortSignal) => call<{ items: FeedbackItem[] }>("/api/feedback", { signal }).then((b) => b.items),
+  list: (signal?: AbortSignal) => requestJson<{ items: FeedbackItem[] }>("/api/feedback", { signal }).then((b) => b.items),
   create: (text: string, page: string, imageAssetId: string | null) =>
-    call<{ item: FeedbackItem }>("/api/feedback", { method: "POST", body: JSON.stringify({ text, page, imageAssetId }) }).then((b) => b.item),
+    requestJson<{ item: FeedbackItem }>("/api/feedback", { method: "POST", body: JSON.stringify({ text, page, imageAssetId }) }).then((b) => b.item),
   setStatus: (id: string, status: FeedbackStatus) =>
-    call<{ item: FeedbackItem }>(`/api/feedback/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify({ status }) }).then((b) => b.item),
-  remove: (id: string) => call<{ ok: true }>(`/api/feedback/${encodeURIComponent(id)}`, { method: "DELETE" }),
+    requestJson<{ item: FeedbackItem }>(`/api/feedback/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify({ status }) }).then((b) => b.item),
+  remove: (id: string) => requestJson<{ ok: true }>(`/api/feedback/${encodeURIComponent(id)}`, { method: "DELETE" }),
 };
 
 /** Strip query/hash so "this page" matches however the page was opened. */

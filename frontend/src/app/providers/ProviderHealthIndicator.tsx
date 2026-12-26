@@ -1,11 +1,12 @@
 "use client";
 
-import { createPortal } from "react-dom";
 import { ShieldAlert } from "lucide-react";
 import React, { useEffect, useRef, useState } from "react";
+import AnchoredPopover from "@/lib/ui/AnchoredPopover";
 import { useMinuteNow } from "@/lib/useMinuteNow";
 import ProviderAccountsPanel from "./ProviderConnections";
 import { formatTimeUntil, useProviderHealth } from "./useProviders";
+import { onAppEvent } from "@/lib/appEvents";
 
 /**
  * Global credential-health chip (TASK-637) — lives in the app nav capsule.
@@ -22,43 +23,11 @@ export default function ProviderHealthIndicator(): React.ReactElement | null {
   // always mounted, so it is the one listener.
   useEffect(() => {
     const onRefresh = () => void refresh();
-    window.addEventListener("providers:health-refresh", onRefresh);
-    return () => window.removeEventListener("providers:health-refresh", onRefresh);
+    return onAppEvent("providers:health-refresh", onRefresh);
   }, [refresh]);
   const now = useMinuteNow();
   const [open, setOpen] = useState(false);
-  const [position, setPosition] = useState<{ top: number; left: number; width: number } | null>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
-  const panelRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    const update = () => {
-      if (!buttonRef.current) return;
-      const rect = buttonRef.current.getBoundingClientRect();
-      const width = 340;
-      const left = Math.min(rect.right - width, window.innerWidth - width - 8);
-      setPosition({ top: rect.bottom + 8, left: Math.max(8, left), width });
-    };
-    update();
-    window.addEventListener("resize", update);
-    window.addEventListener("scroll", update, true);
-    return () => {
-      window.removeEventListener("resize", update);
-      window.removeEventListener("scroll", update, true);
-    };
-  }, [open]);
-
-  useEffect(() => {
-    const onDown = (event: MouseEvent) => {
-      const target = event.target as Node;
-      if (buttonRef.current?.contains(target)) return;
-      if (panelRef.current?.contains(target)) return;
-      setOpen(false);
-    };
-    document.addEventListener("mousedown", onDown);
-    return () => document.removeEventListener("mousedown", onDown);
-  }, []);
 
   if (!worst) return null;
 
@@ -90,15 +59,9 @@ export default function ProviderHealthIndicator(): React.ReactElement | null {
         )}
       </button>
 
-      {open && position && typeof document !== "undefined"
-        ? createPortal(
-            <div
-              ref={panelRef}
-              className="fixed z-[220] rounded-xl border border-cyan-200/20 p-2 text-caption text-white/85 shadow-xl backdrop-blur-xl"
-              style={{
-                top: `${position.top}px`,
-                left: `${position.left}px`,
-                width: `${position.width}px`,
+      <AnchoredPopover open={open} onClose={() => setOpen(false)} anchorRef={buttonRef} align="right" offset={8}
+        className="w-[340px] rounded-xl border border-cyan-200/20 p-2 text-caption text-white/85 shadow-xl backdrop-blur-xl"
+        style={{
                 background:
                   "radial-gradient(120% 180% at 20% 0%, rgba(56,189,248,0.08), transparent 36%), linear-gradient(180deg, rgba(5,5,15,0.96) 0%, rgba(16,8,42,0.86) 100%)",
                 boxShadow:
@@ -132,10 +95,7 @@ export default function ProviderHealthIndicator(): React.ReactElement | null {
               >
                 re-check now
               </button>
-            </div>,
-            document.body,
-          )
-        : null}
+      </AnchoredPopover>
     </div>
   );
 }

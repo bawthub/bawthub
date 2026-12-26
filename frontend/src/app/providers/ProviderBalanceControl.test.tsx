@@ -4,9 +4,9 @@ import React, { act } from "react";
 import { Window } from "happy-dom";
 import type { ProviderUsage } from "@/app/chat/useUsage";
 import ProviderBalanceControl from "./ProviderBalanceControl";
+import { ConfirmHost } from "@/lib/ui/confirmAction";
 
 const window = new Window({ url: "http://localhost/" }) as unknown as typeof globalThis.window;
-Object.defineProperty(window, "confirm", { configurable: true, writable: true, value: () => false });
 Object.defineProperties(globalThis, {
   window: { configurable: true, value: window },
   document: { configurable: true, value: window.document },
@@ -28,7 +28,7 @@ async function mount(onSaved: () => void) {
   const host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host);
-  await act(async () => root.render(<ProviderBalanceControl provider={provider} onSaved={onSaved} />));
+  await act(async () => root.render(<><ProviderBalanceControl provider={provider} onSaved={onSaved} /><ConfirmHost /></>));
   const input = host.querySelector("input")!;
   return {
     host, input,
@@ -54,7 +54,6 @@ test("zero is a valid native input and submits a known balance; Clear still unse
     writes.push({ url, options });
     return new Response("{}", { status: 200 });
   });
-  t.mock.method(window, "confirm", () => true);
   let refreshes = 0;
   const control = await mount(() => { refreshes++; });
   try {
@@ -68,6 +67,9 @@ test("zero is a valid native input and submits a known balance; Clear still unse
     assert.match(control.host.textContent ?? "", /Balance set as of now/);
     const clear = [...control.host.querySelectorAll("button")].find((button) => button.textContent === "Clear")!;
     await act(async () => clear.click());
+    assert.equal(writes.length, 1, "Clear asks first");
+    const remove = [...document.querySelectorAll("button")].find((button) => button.textContent === "Remove estimate")!;
+    await act(async () => remove.click());
     assert.equal(writes.length, 2);
     assert.equal(writes[1].options.method, "DELETE");
     assert.equal(writes[1].options.body, undefined);

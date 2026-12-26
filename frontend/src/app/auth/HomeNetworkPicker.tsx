@@ -1,5 +1,6 @@
 import { useEffect, useId, useState } from "react";
 import { Loader2, UserRound } from "lucide-react";
+import { Notice } from "@/lib/ui/Notice";
 
 type HomeNetworkUser = { id: string; name: string };
 
@@ -73,7 +74,7 @@ export function HomeNetworkPicker({ users, onDone, disabled = false }: { users: 
         </button>
       ))}
       {busy !== null ? <p role="status" className="text-body text-white/60">Signing in…</p> : null}
-      {error ? <p role="alert" className="rounded-xl border border-rose-400/30 bg-rose-500/10 px-3 py-2 text-body text-rose-100">{error}</p> : null}
+      {error ? <Notice tone="error">{error}</Notice> : null}
     </section>
   );
 }

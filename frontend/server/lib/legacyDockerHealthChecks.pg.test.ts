@@ -11,17 +11,18 @@ import { createPgTestDatabase, pgTestSkip as skip, type PgTestDatabase } from ".
 
 let db: PgTestDatabase | undefined;
 let health: typeof import("./systemHealth");
+let prisma: typeof import("./prisma")["prisma"];
 
 before(async () => {
   if (skip) return;
   db = await createPgTestDatabase("t1169");
   process.env.DATABASE_URL = db.url;
   health = await import("./systemHealth");
+  ({ prisma } = await import("./prisma"));
 });
 
 after(async () => {
   if (skip) return;
-  const { prisma } = await import("./prisma");
   await prisma.$disconnect();
   await db?.close();
 });
@@ -81,7 +82,7 @@ test("an untouched legacy default becomes its service default, stays untouched, 
   await insert(legacy("llm-bawt.redis"));
   await insert(legacy("bawthub.frontend-dev"));
   const client = ops(new Error("ops down"));
-  assert.deepEqual(await health.upgradeLegacyDockerHealthChecks(client), { converted: 2, complete: true });
+  assert.deepEqual(await health.upgradeLegacyDockerHealthChecks(prisma, client), { converted: 2, complete: true });
   assert.equal(client.calls, 0);
   assert.deepEqual((await rows()).map((r) => [r.slug, r.kind, r.target, r.untouched]), [
     ["bawthub.frontend-dev", "service", "bawthub.frontend", true],
@@ -89,12 +90,12 @@ test("an untouched legacy default becomes its service default, stays untouched, 
   ]);
   assert.deepEqual(await activityMeta(), []);
   // Still the shipped default, so a later retirement prune would recognise it.
-  assert.deepEqual(await health.upgradeLegacyDockerHealthChecks(client), { converted: 0, complete: true });
+  assert.deepEqual(await health.upgradeLegacyDockerHealthChecks(prisma, client), { converted: 0, complete: true });
 });
 
 test("an edited row converts on a unique fresh match, keeps its edits, and records an activity row", { skip }, async () => {
   await insert(legacy("llm-bawt.redis", { name: "My Redis", target: "cache-redis-1", updatedAt: EDITED }));
-  const result = await health.upgradeLegacyDockerHealthChecks(ops({ "cache.redis": ["cache-redis-1"], "cache.web": ["cache-web-1"] }));
+  const result = await health.upgradeLegacyDockerHealthChecks(prisma, ops({ "cache.redis": ["cache-redis-1"], "cache.web": ["cache-web-1"] }));
   assert.deepEqual(result, { converted: 1, complete: true });
   assert.deepEqual((await rows()).map((r) => [r.kind, r.target, r.name, r.untouched]), [["service", "cache.redis", "My Redis", false]]);
   assert.deepEqual(await activityMeta(), [{ healthCheckId: "hc-llm-bawt.redis", slug: "llm-bawt.redis", fromKind: "docker",
@@ -105,12 +106,12 @@ test("a failed audit insert rolls the conversion back and the next pass retries"
   await insert({ id: "hc-mine", slug: "mine.box", name: "Box", group: "Mine", kind: "docker", target: "box", createdAt: EDITED, updatedAt: EDITED });
   await db!.raw.query(`ALTER TABLE "AgentActivity" ADD CONSTRAINT t1169_no_audit CHECK (type <> 'health_check.converted') NOT VALID`);
   try {
-    assert.deepEqual(await health.upgradeLegacyDockerHealthChecks(ops({ "p.box": ["box"] })), { converted: 0, complete: false });
+    await assert.rejects(prisma.$transaction((tx) => health.upgradeLegacyDockerHealthChecks(tx, ops({ "p.box": ["box"] }))));
     assert.deepEqual((await rows()).map((r) => [r.kind, r.target]), [["docker", "box"]]);
   } finally {
     await db!.raw.query(`ALTER TABLE "AgentActivity" DROP CONSTRAINT t1169_no_audit`);
   }
-  assert.deepEqual(await health.upgradeLegacyDockerHealthChecks(ops({ "p.box": ["box"] })), { converted: 1, complete: true });
+  assert.deepEqual(await health.upgradeLegacyDockerHealthChecks(prisma, ops({ "p.box": ["box"] })), { converted: 1, complete: true });
   assert.deepEqual((await rows()).map((r) => [r.kind, r.target]), [["service", "p.box"]]);
   assert.equal((await activityMeta()).length, 1);
 });
@@ -118,7 +119,7 @@ test("a failed audit insert rolls the conversion back and the next pass retries"
 test("an operator row with no match or an ambiguous match stays docker", { skip }, async () => {
   await insert({ id: "hc-mine", slug: "mine.box", name: "Box", group: "Mine", kind: "docker", target: "box", createdAt: EDITED, updatedAt: EDITED });
   await insert({ id: "hc-dup", slug: "mine.dup", name: "Dup", group: "Mine", kind: "docker", target: "dup", createdAt: EDITED, updatedAt: EDITED });
-  const result = await health.upgradeLegacyDockerHealthChecks(ops({ "a.dup": ["dup"], "b.dup": ["dup"], "a.other": ["other"] }));
+  const result = await health.upgradeLegacyDockerHealthChecks(prisma, ops({ "a.dup": ["dup"], "b.dup": ["dup"], "a.other": ["other"] }));
   assert.deepEqual(result, { converted: 0, complete: true });
   assert.deepEqual((await rows()).map((r) => [r.slug, r.kind, r.target]), [["mine.box", "docker", "box"], ["mine.dup", "docker", "dup"]]);
   assert.deepEqual(await activityMeta(), []);
@@ -126,7 +127,7 @@ test("an operator row with no match or an ambiguous match stays docker", { skip 
 
 test("an unavailable inventory writes nothing to operator rows and reports the pass incomplete", { skip }, async () => {
   await insert({ id: "hc-mine", slug: "mine.box", name: "Box", group: "Mine", kind: "docker", target: "box", createdAt: EDITED, updatedAt: EDITED });
-  assert.deepEqual(await health.upgradeLegacyDockerHealthChecks(ops(new Error("ops health observation is stale"))), { converted: 0, complete: false });
+  assert.deepEqual(await health.upgradeLegacyDockerHealthChecks(prisma, ops(new Error("ops health observation is stale"))), { converted: 0, complete: false });
   assert.deepEqual((await rows()).map((r) => [r.kind, r.target]), [["docker", "box"]]);
 });
 
@@ -138,6 +139,6 @@ test("an edit that lands between read and write wins", { skip }, async () => {
     await db!.raw.query(`UPDATE "HealthCheck" SET target = 'box2', "updatedAt" = now() WHERE id = 'hc-mine'`);
     return services();
   };
-  assert.deepEqual(await health.upgradeLegacyDockerHealthChecks(racing), { converted: 0, complete: true });
+  assert.deepEqual(await health.upgradeLegacyDockerHealthChecks(prisma, racing), { converted: 0, complete: true });
   assert.deepEqual((await rows()).map((r) => [r.kind, r.target]), [["docker", "box2"]]);
 });

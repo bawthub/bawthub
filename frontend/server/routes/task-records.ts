@@ -30,7 +30,7 @@ import { publicErrorText } from "../lib/publicError";
 import { BugLockedError, FocusConflictError, TaskUpdateHandler, TaskWriteConflictError, type PatchTaskResult } from "../lib/taskWrites/handler";
 import { requestUser } from "../lib/identity/requestUser";
 import {
-  markAssignment, markClaimedByAssignee, parseHold, pumpHandoffs, type HandoffResult,
+  handoffAfterAssignment, markAssignment, markClaimedByAssignee, parseHold, type HandoffResult,
 } from "../lib/taskHandoff";
 
 export function registerTaskRecordRoutes(taskRoutes: Hono<AppEnv>): void {
@@ -619,18 +619,4 @@ export function registerTaskRecordRoutes(taskRoutes: Hono<AppEnv>): void {
 async function afterHandoff<T extends { id: string }>(task: T, handoff: HandoffResult | null): Promise<T> {
   if (handoff?.state !== "delivered" && handoff?.state !== "failed") return task;
   return ((await taskStore.getTaskFull(task.id)) as T | null) ?? task;
-}
-
-/** TASK-2898: the result of the handoff this write's assignment asked for, if any. */
-async function handoffAfterAssignment(
-  mark: { botId: string; held: boolean } | null, taskId: string,
-): Promise<HandoffResult | null> {
-  if (!mark) return null;
-  if (mark.held) return { state: "held", botId: mark.botId };
-  try {
-    return await pumpHandoffs(mark.botId, { focusTaskId: taskId });
-  } catch (err) {
-    console.error("[task-handoff] assignment handoff failed", { taskId, botId: mark.botId, err });
-    return { state: "failed", botId: mark.botId, reason: publicErrorText(err, "task handoff", "Handoff failed") };
-  }
 }

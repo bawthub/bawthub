@@ -4,54 +4,14 @@ import type { AppEnv } from "../lib/env";
 import { isHousePreview } from "../lib/isHousePreview";
 import { isReservedSlashTrigger } from "@/lib/reservedSlashTriggers";
 import { isAppActionId } from "@/lib/appActions";
+import { DEFAULT_SLASH_RECORDS } from "@/lib/slashCommandRecords";
 
 /**
  * Slash-command CRUD — runtime-editable chat commands (add-on-demand).
  *
- * The table is seeded once from DEFAULT_COMMANDS (the former hardcoded array);
- * the client keeps the same defaults as an offline fallback.
+ * The table is seeded once from DEFAULT_SLASH_RECORDS,
+ * which the client also shows as its offline fallback.
  */
-
-interface DefaultCmd {
-  trigger: string;
-  title: string;
-  description: string;
-  template: string;
-  promptShort?: string;
-  color: string;
-  icon: string;
-  args?: Array<{ name: string; placeholder: string; required: boolean }>;
-  sortOrder: number;
-}
-
-// Kept in sync with the client fallback in src/lib/slashCommands.ts.
-const DEFAULT_COMMANDS: DefaultCmd[] = [
-  {
-    trigger: "tail", title: "Tail recent",
-    description: "Pull your last messages back into context",
-    template: "self tail", color: "text-cyan-300", icon: "History", sortOrder: 0,
-  },
-  {
-    trigger: "recap", title: "Recap",
-    description: "Summarize recent history into a cold-start briefing",
-    template: "self recap", color: "text-amber-300", icon: "Sparkles", sortOrder: 1,
-  },
-  {
-    trigger: "fwd", title: "Forward to bot",
-    description: "Forward your last N messages to another bot",
-    template: "self fwd ", color: "text-violet-300", icon: "Forward", sortOrder: 2,
-    args: [
-      { name: "bot", placeholder: "<bot>", required: true },
-      { name: "N", placeholder: "<N>", required: true },
-    ],
-  },
-  {
-    trigger: "new", title: "New chat",
-    // TASK-3395: an optional leading size sets how much raw history carries over.
-    description: "Start a fresh session. Add 1h, 90m or 30k to carry that much recent history",
-    template: "/new", color: "text-emerald-300", icon: "Plus", sortOrder: 3,
-  },
-];
 
 function reservedTriggerError(trigger: string): string {
   return `/${trigger} is built in and can't be used for a custom command`;
@@ -88,7 +48,7 @@ async function seedIfEmpty(db: SlashCommandDb) {
   const count = await db.slashCommand.count();
   if (count > 0) return;
   await db.slashCommand.createMany({
-    data: DEFAULT_COMMANDS.map((d) => ({ ...d, args: d.args ?? undefined })),
+    data: DEFAULT_SLASH_RECORDS.map((d) => ({ ...d, args: d.args ?? undefined })),
     skipDuplicates: true,
   });
 }

@@ -1,10 +1,10 @@
 "use client";
 
+import { apiError } from "@/lib/apiClient";
 import { create } from "zustand";
 import type { AnimationClipConfig } from "./avatar/types";
-import { RequestError } from "@/lib/requestError";
-import { notifyRequestFailure } from "./notifications/notifyRequestFailure";
-import { useAppStore } from "./useAppStore";
+import { notifyRequestFailure } from "@/lib/notifications/notifyRequestFailure";
+import { useAppStore } from "@/lib/useAppStore";
 
 // ─── Defaults ────────────────────────────────────────────────────────────────
 
@@ -97,10 +97,7 @@ export const useAvatarStore = create<AvatarStore>()((set, get) => ({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ path: oldPath, newName }),
       });
-      if (!r.ok) {
-        const body = await r.json().catch(() => null) as { error?: string } | null;
-        throw new RequestError(body?.error ?? "Couldn't rename the avatar.", r.status);
-      }
+      if (!r.ok) throw await apiError(r, "Couldn't rename the avatar");
       const data: { name: string; path: string } = await r.json();
       set((state) => ({
         availableModels: state.availableModels.map((m) =>

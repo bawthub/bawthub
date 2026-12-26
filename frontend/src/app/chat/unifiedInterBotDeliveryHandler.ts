@@ -1,13 +1,14 @@
-import { notify } from "../notifications";
-import { useNotificationStore } from "../notifications/useNotificationStore";
+import { notify } from "@/lib/notifications/notify";
+import { useNotificationStore } from "@/lib/notifications/useNotificationStore";
 import { BOT_RELAY_PULSE_MS, useBotRelayPulses } from "../notifications/useBotRelayPulses";
 import { useOrdinaryQueuedDeliveries } from "./turns/ordinaryQueuedDeliveries";
 import { applyHeldLifecycle } from "./turns/heldBotMessages";
 import { applyStartingLifecycle, useStartingOrdinaryTurns } from "./turns/startingQueuedTurns";
 import { parseWaitReason } from "./turns/queuedWaitReason";
 import { isModelFailureReason } from "./modelFailure";
-import type { RelayPhase } from "../notifications/useNotificationStore";
+import type { RelayPhase } from "@/lib/notifications/useNotificationStore";
 import type { InterBotDeliveryEvent } from "./unifiedEventTypes";
+import { emitAppEvent } from "@/lib/appEvents";
 
 const RELAY_PHASE: Record<InterBotDeliveryEvent["status"], RelayPhase> = {
   QUEUED: "queued",
@@ -246,7 +247,7 @@ function renderDeliveryLifecycle(event: InterBotDeliveryEvent,
       notifications.dismiss(receipt.id);
     }
     if (event.status === "FAILED" || event.status === "CANCELLED") {
-      window.dispatchEvent(new CustomEvent("app:ordinary-delivery-terminal", { detail: event }));
+      emitAppEvent("app:ordinary-delivery-terminal", event);
     }
     return;
   }

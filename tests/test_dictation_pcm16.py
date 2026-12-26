@@ -28,34 +28,55 @@ def test_float32_clips_to_pcm16():
     assert struct.unpack("<4h", out) == (0, 32767, -32767, 32767)
 
 
+def test_stop_sends_enough_silence_before_the_marker() -> None:
+    """TASK-4035: the last word can come 1.6 s after it was said."""
+    sent: list[str] = []
+
+    class FakeSTT:
+        delay_sec = 0.5
+
+        async def send_audio(self, audio: np.ndarray) -> None:
+            sent.append("audio")
+
+        async def send_marker(self, id: int) -> None:
+            sent.append("marker")
+
+    asyncio.run(dictation_route._flush(FakeSTT()))  # type: ignore[arg-type]
+    marker = sent.index("marker")
+    assert marker * 0.08 >= 1.6
+    assert (len(sent) - marker - 1) * 0.08 >= FakeSTT.delay_sec
+
+
 # --- TASK-3252: dictation gets the name-aware re-read before cleanup --------
 
 
-def test_clip_is_kept_only_while_it_fits(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_long_dictation_is_kept_whole(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(stt_final_pass, "configured", lambda: True)
     clip = dictation_route.DictationClip()
-    clip.add(np.ones(24000, np.float32))
-    assert clip.audio().size == 24000
-    clip.add(np.ones(28 * 24000, np.float32))
-    assert clip.audio().size == 0
+    for _ in range(90):
+        clip.add(np.ones(24000, np.float32))
+    assert clip.seconds == 90
+    assert clip.audio_between(0.0, 90.0).size == 90 * 24000
+    assert clip.audio_between(88.5, 95.0).size == 36000
     monkeypatch.setattr(stt_final_pass, "configured", lambda: False)
     off = dictation_route.DictationClip()
     off.add(np.ones(10, np.float32))
-    assert off.audio().size == 0
+    assert off.audio_between(0.0, 1.0).size == 0
 
 
 def test_done_text_is_reread_then_cleaned(monkeypatch: pytest.MonkeyPatch) -> None:
-    seen: list[tuple[int, str, str]] = []
+    seen: list[tuple[float, str, str]] = []
 
     async def reread(
-        audio: np.ndarray,
+        ahead: stt_final_pass.ReadAhead,
         raw: str,
         *,
         source: str,
-        last_reply: str = "",
+        end_sec: float,
+        word_secs: list[float],
         timeout_sec: float = 2.0,
     ) -> str:
-        seen.append((audio.size, raw, source))
+        seen.append((end_sec, raw, source))
         # Short enough that the client's stop timer still sees ``done``.
         assert timeout_sec == stt_final_pass.DICTATION_TIMEOUT_SEC
         return "use Fable"
@@ -76,9 +97,9 @@ def test_done_text_is_reread_then_cleaned(monkeypatch: pytest.MonkeyPatch) -> No
     clip.add(np.ones(4800, np.float32))
     out = asyncio.run(dictation_route.final_text("use babel", clip))
     assert out == "use Fable."
-    assert seen == [(4800, "use babel", "dictation")]
+    assert seen == [(0.2, "use babel", "dictation")]
 
-    async def keep(audio: np.ndarray, raw: str, **_: object) -> None:
+    async def keep(ahead: object, raw: str, **_: object) -> None:
         return None
 
     async def same(

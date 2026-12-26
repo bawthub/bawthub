@@ -12,7 +12,7 @@
  * The renderer and fisheye only care about `weight` and `isFocusableMark`.
  */
 
-import type { TimelineDay, TimelineIndex, TimelineSegment, TimelineSession } from "./timelineApi";
+import type { TimelineDay, TimelineIndex, TimelineSegment, TimelineSession } from "@/lib/timelineTypes";
 import { daysBetween, formatClock, formatDayLabel, localDateKey, relativeDayLabel, relativeSection } from "./timelineDates";
 import { windowDays, type TimelineWindow } from "./timelineRange";
 import { firstMessageLine, parseInitiator, sessionDateLabel } from "../threads/sessionLabel";

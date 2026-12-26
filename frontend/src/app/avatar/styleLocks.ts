@@ -105,18 +105,6 @@ export function lockedDiffers(current: LookState, target: LookState, locks: Styl
   return false;
 }
 
-/** What a group Reset leaves: only the locked entries of `values`. */
-function keepOnly(values: Record<string, number> | undefined, keys: string[]): Record<string, number> | undefined {
-  if (!values) return undefined;
-  const out: Record<string, number> = {};
-  for (const k of keys) if (k in values) out[k] = values[k];
-  return Object.keys(out).length ? out : undefined;
-}
-
-export function keepLockedStyle(values: Record<string, number> | undefined, locks: StyleLocks | undefined): Record<string, number> | undefined {
-  return locks ? keepOnly(values, keysWith(locks, "style:").flatMap((id) => [id, styleOffKey(id)])) : undefined;
-}
-
 /** Reset only these controls (value and off state), keeping locked ones and
  *  every other control's value. */
 export function resetStyleControls(
@@ -132,8 +120,4 @@ export function resetStyleControls(
     delete next[styleOffKey(c.id)];
   }
   return Object.keys(next).length ? next : undefined;
-}
-
-export function keepLockedControls(values: Record<string, number> | undefined, locks: StyleLocks | undefined): Record<string, number> | undefined {
-  return locks ? keepOnly(values, keysWith(locks, "ctrl:")) : undefined;
 }

@@ -12,7 +12,7 @@ Object.defineProperties(globalThis, {
   IS_REACT_ACT_ENVIRONMENT: { configurable: true, value: true },
 });
 const useAppStore = create<{ selectedUser: string }>(() => ({ selectedUser: "hint" }));
-mock.module("@/app/useAppStore", { namedExports: { useAppStore } });
+mock.module("@/lib/useAppStore", { namedExports: { useAppStore } });
 type Request = {
   url: string; method: string; body?: string; signal?: AbortSignal;
   resolve: (data: unknown, owner?: string, status?: number) => void;

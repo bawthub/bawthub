@@ -4,7 +4,7 @@ import React from "react";
 import type { ToolActivityCall } from "../activity/agentActivity";
 import ClaudeToolCallCard from "../ClaudeToolCallCard";
 import { markup } from "../toolResults/testRender";
-import { appliedFileSummary, fileBasename } from "./appliedFileSummary";
+import { appliedFileSummary } from "./appliedFileSummary";
 
 const PATH = "/home/example/dev/agent-skills/bawthub-mcp/references/sessions-delivery.md";
 
@@ -24,9 +24,6 @@ test("appliedFileSummary counts applied Edit/MultiEdit/Write and returns null ot
   assert.equal(appliedFileSummary(native("Edit", edit, { status: "interrupted" })), null);
   assert.equal(appliedFileSummary(native("Edit", edit, { result: "" })), null);
   assert.equal(appliedFileSummary(native("Read", { file_path: PATH })), null);
-  assert.equal(fileBasename(PATH), "sessions-delivery.md");
-  assert.equal(fileBasename("C:\\repo\\a.ts"), "a.ts");
-  assert.equal(fileBasename("plain.md"), "plain.md");
 });
 
 // TASK-2907 supersedes TASK-2051: the header shows the full path (directory

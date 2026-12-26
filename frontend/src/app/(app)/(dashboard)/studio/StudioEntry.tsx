@@ -1,5 +1,5 @@
 import { Navigate } from "react-router-dom";
-import { useAppStore } from "@/app/useAppStore";
+import { useAppStore } from "@/lib/useAppStore";
 import { useStudioPreferences } from "./_lib/useStudioPreferences";
 import { modeHref } from "./StudioSubNav";
 

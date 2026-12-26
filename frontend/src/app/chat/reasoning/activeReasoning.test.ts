@@ -36,7 +36,6 @@ function stream(overrides: Partial<ActiveStream> = {}): ActiveStream {
     warnings: [],
     startedAt: 100,
     ...overrides,
-    reasoningBreakOffsets: overrides.reasoningBreakOffsets ?? [],
   };
 }
 

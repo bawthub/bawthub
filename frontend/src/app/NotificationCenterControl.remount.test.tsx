@@ -15,11 +15,13 @@ Object.defineProperties(globalThis, {
   localStorage: { configurable: true, value: window.localStorage },
   CustomEvent: { configurable: true, value: window.CustomEvent },
   Event: { configurable: true, value: window.Event },
+  requestAnimationFrame: { configurable: true, value: () => 0 },
+  cancelAnimationFrame: { configurable: true, value: () => undefined },
   IS_REACT_ACT_ENVIRONMENT: { configurable: true, value: true },
 });
 mock.module("@/lib/routing", { namedExports: { usePathname: () => "/tasks", useRouter: () => ({ push() {} }) } });
 const health: unknown[] = [];
-mock.module("@/lib/useSystemHealth", { namedExports: { useSystemHealth: () => ({ alerts: health, view: { status: "ok" }, isSuccess: true }) } });
+mock.module("@/app/system/useSystemHealth", { namedExports: { useSystemHealth: () => ({ alerts: health, view: { status: "ok" }, isSuccess: true }) } });
 for (const path of ["./notifications/OpsJobHistorySection", "./notifications/DevicePushControl",
   "./notifications/PendingApprovalsSection", "./notifications/ApprovalHistoryContent"]) {
   mock.module(path, { defaultExport: () => null });
@@ -45,7 +47,7 @@ async function mount(t: { mock: typeof mock }) {
     }
     return Response.json({ batches: [] });
   });
-  const { useAppStore } = await import("./useAppStore");
+  const { useAppStore } = await import("@/lib/useAppStore");
   useAppStore.setState({ selectedUser: "user-a" });
   const { default: Bell } = await import("./NotificationCenterControl");
   const { default: Sync } = await import("./notifications/PendingApprovalsSync");
@@ -111,5 +113,19 @@ test("a resync while the bell is away makes it read again, even if a frame follo
     await bell.show(true);
     assert.equal(bell.badge(), "3");
     assert.equal(bell.state.reads, 2);
+  } finally { await bell.end(); }
+});
+
+test("Escape closes the open panel and returns focus to the bell", async (t) => {
+  const bell = await mount(t);
+  const markAll = () => Array.from(document.querySelectorAll("button")).some((b) => b.textContent?.includes("Mark all"));
+  try {
+    await bell.show(true);
+    const button = bell.host.querySelector("button")!;
+    await act(async () => button.click());
+    assert.equal(markAll(), true);
+    await act(async () => { window.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", cancelable: true })); });
+    assert.equal(markAll(), false);
+    assert.ok(document.activeElement === button);
   } finally { await bell.end(); }
 });

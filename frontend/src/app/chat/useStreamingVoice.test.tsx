@@ -46,7 +46,7 @@ before(async () => {
   Object.assign(globalThis, { WebSocket: FakeSocket, CustomEvent: win.CustomEvent });
   ({ useStreamingVoice } = await import("./useStreamingVoice"));
   ({ VoiceCallProvider } = await import("../VoiceCallContext"));
-  const { useAppStore } = await import("../useAppStore");
+  const { useAppStore } = await import("@/lib/useAppStore");
   useAppStore.setState({ selectedUser: "sam" });
 });
 

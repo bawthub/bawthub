@@ -25,14 +25,19 @@ test("relayWindowFrame dispatches owned frames and ignores the rest", () => {
   }
 });
 
-test("services_changed is relayed with its rows (TASK-3210)", () => {
+const RELAYED: [name: string, event: string, frame: { _type: string }][] = [
+  ["coming_up_changed is relayed with its list (TASK-4086)", "app:coming-up-changed", { _type: "coming_up_changed", items: [] } as { _type: string }],
+  ["services_changed is relayed with its rows (TASK-3210)", "app:services-changed", { _type: "services_changed", services: { services: [] } } as { _type: string }],
+  ["computer_access_changed is relayed with its state (TASK-4073)", "app:computer-access-changed", { _type: "computer_access_changed", access: { allowed: true } } as { _type: string }],
+  ["media_library_changed is relayed with its item (TASK-4176)", "app:media-library-changed", { _type: "media_library_changed", change: "added", item: { asset_id: "ma_1" } } as { _type: string }],
+];
+for (const [name, event, frame] of RELAYED) test(name, () => {
   const target = new EventTarget();
   const original = globalThis.window;
   Object.assign(globalThis, { window: target });
   let detail: unknown = null;
-  target.addEventListener("app:services-changed", (event) => { detail = (event as CustomEvent).detail; });
+  target.addEventListener(event, (sent) => { detail = (sent as CustomEvent).detail; });
   try {
-    const frame = { _type: "services_changed", services: { services: [] } };
     assert.equal(relayWindowFrame(frame), true);
     assert.equal(detail, frame);
   } finally {

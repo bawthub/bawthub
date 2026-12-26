@@ -2,9 +2,9 @@
 
 import { useRef, useState, type ChangeEvent } from "react";
 import { Loader2, Play, Square } from "lucide-react";
-import { PocketConsent } from "@/lib/voiceCatalog/PocketConsent";
-import { auditionKey, type AuditionSource } from "@/lib/voiceCatalog/audition";
-import type { VoiceAudition } from "@/lib/voiceCatalog/useVoiceAudition";
+import { PocketConsent } from "@/app/voiceCatalog/PocketConsent";
+import { auditionKey, type AuditionSource } from "@/app/voiceCatalog/audition";
+import type { VoiceAudition } from "@/app/voiceCatalog/useVoiceAudition";
 import type { AddedVoice } from "./useAddVoice";
 
 const LIMIT = 10 * 1024 * 1024;

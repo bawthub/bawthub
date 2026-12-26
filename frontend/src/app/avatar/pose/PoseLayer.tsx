@@ -11,6 +11,8 @@ import * as THREE from "three";
 import { useFrame, useThree } from "@react-three/fiber";
 import { TransformControls } from "@react-three/drei";
 import { POSE_LINKS, type PoseBone } from "@/lib/avatarPoseAnimation";
+import { DEFAULT_FOV, poseBodyView, type CoveredShare } from "../constants";
+import type { BodyExtent } from "../types";
 import type { PoseDriver } from "./poseDriver";
 import { bodyAxes, isMovable } from "./poseIk";
 import { startMove } from "./poseMove";
@@ -357,7 +359,31 @@ function armReach(joints: ReadonlyMap<PoseBone, THREE.Object3D>, hips: THREE.Vec
   return reach;
 }
 
-export default function PoseLayer({ driver, selected, onSelect, view, showJoints = false, onFraming, coveredPx = 0 }: {
+/** Whether the person has turned, zoomed or panned the view since `session` began. */
+function useMovedByHand(session: unknown) {
+  const controls = useThree((s) => s.controls);
+  const moved = useRef(false);
+  useEffect(() => { moved.current = false; }, [session]);
+  useEffect(() => {
+    if (!controls) return;
+    const orbit = controls as unknown as THREE.EventDispatcher<{ start: object; change: object; end: object }>;
+    let held = false;
+    const start = () => { held = true; };
+    const change = () => { if (held) moved.current = true; };
+    const end = () => { held = false; };
+    orbit.addEventListener("start", start);
+    orbit.addEventListener("change", change);
+    orbit.addEventListener("end", end);
+    return () => {
+      orbit.removeEventListener("start", start);
+      orbit.removeEventListener("change", change);
+      orbit.removeEventListener("end", end);
+    };
+  }, [controls]);
+  return moved;
+}
+
+export default function PoseLayer({ driver, selected, onSelect, view, showJoints = false, onFraming, body, covered, coveredPx = 0 }: {
   driver: PoseDriver;
   selected: PoseBone | null;
   onSelect: (bone: PoseBone) => void;
@@ -366,6 +392,10 @@ export default function PoseLayer({ driver, selected, onSelect, view, showJoints
   showJoints?: boolean;
   /** Where the camera should sit to see both figures (desktop view only). */
   onFraming?: (framing: PoseFraming | null) => void;
+  /** Her measured size, crown to soles, as the Full view uses it. */
+  body?: BodyExtent;
+  /** Share of the canvas the toolbar and the keyframe bar cover. */
+  covered: CoveredShare;
   /** Canvas width hidden by a side panel (split evenly off both edges, since
    *  the canvas shifts to centre in what is left); the fit uses the rest. */
   coveredPx?: number;
@@ -400,16 +430,30 @@ export default function PoseLayer({ driver, selected, onSelect, view, showJoints
   // When an edit (a drag, a keyframe, a reset) spreads her arms wider than
   // they were at entry, the stick figure steps further out once the drag
   // ends; it never creeps closer, so the camera doesn't jump back and forth.
-  const [grown, setGrown] = useState<{ for: object; reach: number } | null>(null);
+  // The bars follow the same rule: selecting a joint adds the ring legend to
+  // the keyframe bar, and the view makes room for it once and keeps it. A view
+  // the person turned or zoomed to never moves because a bar changed.
+  const [grown, setGrown] = useState<{ for: object; reach: number; bars: CoveredShare; canvasH: number } | null>(null);
+  const fitted = grown?.for === measure ? grown : null;
+  const bars = fitted?.bars ?? covered;
+  const reach = measure ? fitted?.reach ?? measure.reach : 0;
   const draggingNow = useRef(false);
+  const ownView = useMovedByHand(measure);
   const refit = () => {
     if (!measure || draggingNow.current) return;
     const now = armReach(joints, measure.hips, measure.height);
-    const had = grown?.for === measure ? grown.reach : measure.reach;
-    if (now > had * 1.02) setGrown({ for: measure, reach: now });
+    const canvasH = viewport.height;
+    const next = fitted && ownView.current ? fitted.bars
+      : fitted?.canvasH !== canvasH ? covered
+      : { top: Math.max(fitted.bars.top, covered.top), bottom: Math.max(fitted.bars.bottom, covered.bottom) };
+    const wider = now > reach * 1.02;
+    if (fitted && !wider && next.top === bars.top && next.bottom === bars.bottom) return;
+    setGrown({ for: measure, reach: wider ? now : reach, bars: next, canvasH });
   };
   const refitRef = useRef(refit);
   useEffect(() => { refitRef.current = refit; });
+  // A bar grew: make room now (or when the drag ends), not some frames later.
+  useEffect(() => { refitRef.current(); }, [covered]);
   // Keyframe seeks, playback and resets set joints without a drag; look a few
   // times a second (six world positions, no state unless she spread wider).
   const frames = useRef(0);
@@ -418,7 +462,6 @@ export default function PoseLayer({ driver, selected, onSelect, view, showJoints
     start: () => { draggingNow.current = true; },
     end: () => { draggingNow.current = false; refitRef.current(); },
   }), []);
-  const reach = measure ? Math.max(measure.reach, grown?.for === measure ? grown.reach : 0) : 0;
 
   const showStick = view !== "model";
   const showModel = view !== "stick";
@@ -452,30 +495,19 @@ export default function PoseLayer({ driver, selected, onSelect, view, showJoints
   useEffect(() => {
     if (!onFraming) return;
     if (!measure) { onFraming(null); return; }
-    // Fit the figures, head to boots, into the band between the top bar and
-    // the keyframe bar (screen fractions from the top: [top, 1 - bottom]).
-    // The phone bar wraps to more rows, and grows by the ring legend once a
-    // joint is selected (about 300 px at 390 wide), so fit above that height.
-    const vh = Math.max(1, viewport.height);
-    const top = Math.min(0.2, 110 / vh);
-    const bottom = view === "both" ? Math.min(0.35, 175 / vh) : Math.min(0.45, 310 / vh);
-    const band = 1 - top - bottom;
-    const tanV = Math.tan(THREE.MathUtils.degToRad((camera as THREE.PerspectiveCamera).fov ?? 44) / 2);
-    const aspect = Math.max(1, viewport.width - coveredPx) / vh;
-    // World height the whole screen must show, from the figures' height or their combined width.
-    const fromH = (measure.height * 1.08) / band;
-    const fromW = ((gap + reach * 2) * 1.1) / aspect;
-    const span = Math.max(fromH, fromW);
-    const dist = span / 2 / tanV;
-    // Put the figures' middle at the band's middle rather than the screen's.
-    const middle = measure.floor + measure.height * 0.5;
-    const bandMiddle = (top + 1 - bottom) / 2;
-    const mid = measure.hips.clone().addScaledVector(side, 0.5);
-    const tgt = new THREE.Vector3(mid.x, middle - (0.5 - bandMiddle) * span, mid.z);
-    const pos = tgt.clone().addScaledVector(measure.toCam, dist);
-    onFraming({ pos: [pos.x, pos.y, pos.z], tgt: [tgt.x, tgt.y, tgt.z] });
+    onFraming(poseBodyView({
+      // Her joints alone miss hair, ears and soles; they only stand in until she is measured.
+      body: body ?? { minY: measure.floor, maxY: measure.floor + measure.height, halfW: 0, frontZ: measure.hips.z },
+      toCam: measure.toCam,
+      centre: measure.hips.clone().addScaledVector(side, 0.5),
+      reach,
+      apart: gap,
+      fov: (camera as THREE.PerspectiveCamera).fov ?? DEFAULT_FOV,
+      aspect: Math.max(1, viewport.width - coveredPx) / Math.max(1, viewport.height),
+      covered: bars,
+    }));
     return () => onFraming(null);
-  }, [view, measure, side, coveredPx, reach]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [view, measure, side, coveredPx, reach, body, bars]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Mirror her joints onto the copy each frame (after her own frame has posed them).
   useFrame(() => {

@@ -10,6 +10,7 @@ import { useQueuedSteers } from "./queuedSteers";
 import type { ToolActivityCall } from "../activity/agentActivity";
 import { handleTurnStart } from "../commitServerOriginatedTurn";
 import { handleTurnComplete } from "../useUnifiedEventStream";
+import { awaitStreamDelivered } from "../stream/deliveredStreams";
 
 Object.defineProperty(globalThis, "window", { value: new EventTarget(), configurable: true });
 
@@ -237,6 +238,28 @@ test("TASK-2481: a turn_start replayed after its completion cannot strand the ma
   try {
     await recoverMissedTurnCompletions(useChatStore.getState().activeTurnsByBot, {});
     assert.equal(useChatStore.getState().activeTurnsByBot[bot], undefined);
+  } finally { globalThis.fetch = oldFetch; }
+});
+
+test("a turn settled from its row before history has the reply still shows it, and later its picture (TASK-4160)", async () => {
+  const id = "test-row-before-history";
+  useChatStore.setState({ bots: {}, activeTurnsByBot: {}, liveTurnInfo: {}, turnCompletions: {} });
+  handleTurnStart({ _type: "turn_start", bot_id: id, user_id: "operator", turn_id: "t-gap", trigger_message_id: "u-gap",
+    assistant_message_id: "a-gap", role: "user", content: "draw a cup", ts: 100 });
+  stubFetch({ "t-gap": { id: "t-gap", bot_id: id, status: "ok", ended_at: new Date(200_000).toISOString(),
+    assistant_message_id: "a-gap", response: "Here is the cup." } });
+  const reply = () => useChatStore.getState().getBotState(id).messages.find((m) => m.id === "a-gap");
+  try {
+    // The app restarted: no text arrived, and the row is read before the event.
+    await recoverMissedTurnCompletions({ [id]: ["t-gap"] }, {});
+    assert.equal(reply()?.content, "Here is the cup.");
+    assert.equal(await awaitStreamDelivered(id, "a-gap"), false, "turn end still reads history for missed tools");
+    handleTurnComplete({ _type: "turn_complete", bot_id: id, user_id: "operator", turn_id: "t-gap",
+      assistant_message_id: "a-gap", status: "completed", response_text: "Here is the cup.", ts: 200,
+      attachments: [{ asset_id: "ma_cup", kind: "image", mime_type: "image/png",
+        urls: { thumb: "/cup-t", preview: "/cup-p", original: "/cup" } }] });
+    assert.equal(reply()?.attachments?.length, 1);
+    assert.equal(useChatStore.getState().getBotState(id).messages.filter((m) => m.role === "assistant").length, 1);
   } finally { globalThis.fetch = oldFetch; }
 });
 

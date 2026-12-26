@@ -1,10 +1,11 @@
-import type { MaterialOverrides, MorphTargetMappings, PersistedSettings } from "./types";
+import type { PersistedSettings } from "./types";
 import type { ModelSettingsPreset } from "../AvatarSettingsPanel";
-import type { SceneSettings } from "../SceneLighting";
-import { DEFAULT_MATERIAL_OVERRIDES } from "./constants";
-import { RequestError } from "@/lib/requestError";
-import { notify } from "../notifications/notify";
-import { notifyRequestFailure } from "../notifications/notifyRequestFailure";
+import { DEFAULT_MATERIAL_OVERRIDES, type AvatarSettingsChange } from "@/lib/avatarSettings";
+import type { MorphTargetMappings } from "@/lib/boneMappingChange";
+import { apiError } from "@/lib/apiClient";
+import { serverErrorAlreadyShown } from "@/lib/requestError";
+import { notify } from "@/lib/notifications/notify";
+import { notifyRequestFailure } from "@/lib/notifications/notifyRequestFailure";
 
 // ─── API helpers for persisting avatar settings ─────────────────────────────
 
@@ -46,31 +47,23 @@ export async function fetchBoneMapping(modelPath: string): Promise<SavedBoneMapp
 /** Run a write; a network error or non-OK status becomes one coalesced error
  * notice (autosave can fire repeatedly) instead of being dropped. True when saved. */
 async function reportFailure(message: string, write: () => Promise<Response>): Promise<boolean> {
-  let detail: string;
   try {
     const res = await write();
     if (res.ok) return true;
-    detail = `HTTP ${res.status}`;
+    throw await apiError(res);
   } catch (err) {
-    detail = err instanceof Error ? err.message : "network error";
+    const detail = err instanceof Error ? err.message : "network error";
+    if (!serverErrorAlreadyShown(err)) notify.error(`${message} (${detail})`, { dedupeKey: message, source: "avatar" });
+    return false;
   }
-  notify.error(`${message} (${detail})`, { dedupeKey: message, source: "avatar" });
-  return false;
 }
 
-export async function saveSettingsToApi(
-  modelPath: string,
-  meshVisibility: Record<string, boolean>,
-  morphOverrides: Record<string, number>,
-  materialOverrides?: MaterialOverrides,
-  activePresetId?: string | null,
-  armSpaceOffset?: number,
-  sceneSettings?: SceneSettings,
-) {
-  await reportFailure("Couldn't save avatar settings", () => fetch("/api/avatar/settings", {
+/** Save what changed in a model's settings; the server merges it into what's stored. */
+export async function saveSettings(modelPath: string, change: AvatarSettingsChange): Promise<boolean> {
+  return reportFailure("Couldn't save avatar settings", () => fetch("/api/avatar/settings", {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ modelPath, meshVisibility, morphOverrides, materialOverrides, activePresetId, armSpaceOffset, sceneSettings }),
+    body: JSON.stringify({ modelPath, ...change }),
   }));
 }
 
@@ -87,10 +80,7 @@ export async function createPresetApi(modelPath: string, preset: Omit<ModelSetti
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ modelPath, ...preset }),
     });
-    if (!res.ok) {
-      const body = await res.json().catch(() => null) as { error?: string } | null;
-      throw new RequestError(body?.error ?? "Couldn't save the avatar preset.", res.status);
-    }
+    if (!res.ok) throw await apiError(res, "Couldn't save the avatar preset");
     return await res.json();
   } catch (err) {
     notifyRequestFailure(err, "Couldn't save the avatar preset.");
@@ -108,22 +98,4 @@ export async function updatePresetApi(id: string, data: Partial<ModelSettingsPre
 
 export async function deletePresetApi(id: string): Promise<boolean> {
   return reportFailure("Couldn't delete the avatar preset", () => fetch(`/api/avatar/presets/${id}`, { method: "DELETE" }));
-}
-
-/** Expand linked material groups so all members share the same visibility */
-const LINKED_MAT_GROUPS = [
-  ["Accessories::Blindfold", "Accessories::Lense", "Accessories::Metallic.007", "Body::Transparent.001", "Body_SFW::Transparent.002"],
-];
-export function expandLinkedMaterials(vis: Record<string, boolean>): Record<string, boolean> {
-  const out = { ...vis };
-  for (const group of LINKED_MAT_GROUPS) {
-    for (const key of group) {
-      if (key in out) {
-        const value = out[key];
-        for (const linked of group) out[linked] = value;
-        break;
-      }
-    }
-  }
-  return out;
 }

@@ -19,8 +19,6 @@ export const BEHAVIOR_TAG = {
   approveOps: "approve_ops",
 } as const;
 
-export type BehaviorTag = (typeof BEHAVIOR_TAG)[keyof typeof BEHAVIOR_TAG];
-
 export interface TaggedBot {
   /** Sorted tag slugs. `null`/absent means the tags could not be read, never "no tags". */
   tags?: readonly string[] | null;

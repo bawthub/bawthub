@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, type RefObject } from "react";
 import type { ChatStreamContextValue } from "../stream/ChatStreamContext";
+import { onAppEvent } from "@/lib/appEvents";
 
 /** Rebase a mounted pane after a long mobile/SSE gap, deferring until its
  * browser-owned stream is finished rather than replacing an unfinished reply. */
@@ -20,8 +21,7 @@ export function useLongGapHistoryRebase({
   }, []);
 
   useEffect(() => {
-    const onReconcile = (event: Event) => {
-      const detail = (event as CustomEvent<{ botIds: string[]; userId: string; hydrations?: Promise<void>[]; signal?: AbortSignal }>).detail;
+    return onAppEvent("app:active-history-reconcile", (detail) => {
       if (detail?.userId !== selectedUser || !detail.botIds?.includes(selectedBot)) return;
       // Do not replace an anchored window with a tail; the cache was marked
       // stale and navigation away from the anchor will fetch the new tail.
@@ -34,9 +34,7 @@ export function useLongGapHistoryRebase({
       const load = loadRecentHistory(false, { authoritativeTail: true, signal: detail.signal });
       detail.hydrations?.push(load);
       void load;
-    };
-    window.addEventListener("app:active-history-reconcile", onReconcile);
-    return () => window.removeEventListener("app:active-history-reconcile", onReconcile);
+    });
   }, [selectedBot, selectedUser, anchorMessageId, chatStreamRef, loadRecentHistory]);
 
   return takeDeferred;

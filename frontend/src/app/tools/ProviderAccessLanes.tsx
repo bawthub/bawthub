@@ -3,10 +3,11 @@
 import clsx from "clsx";
 import { Cpu, Ellipsis, KeyRound, Pencil, Plus, Settings2, Trash2, UserRound, X } from "lucide-react";
 
-import { PopupShell, providerDisplayName } from "@/lib/ui";
-import { OllamaPullRow } from "@/lib/ui/OllamaPullRow";
-import { sameOllamaModel } from "@/lib/ui/ollamaPull";
-import type { OllamaPull } from "@/lib/ui/ollamaPullsLive";
+import { PopupShell } from "@/lib/ui";
+import { providerDisplayName } from "@/app/models/modelProviders";
+import { OllamaPullRow } from "@/app/models/OllamaPullRow";
+import { sameOllamaModel } from "@/app/models/ollamaPull";
+import type { OllamaPull } from "@/app/models/ollamaPullsLive";
 import type { BotProfileResponse, CatalogModel, ModelAccessPath, ModelEndpoint } from "@/app/tools/api";
 import { DROP_HIGHLIGHT, DroppableRouteRow, MovableBotChip } from "@/app/tools/botModelDrag";
 import { accessLaneKind, accessLaneKindText, accessLaneLabel } from "@/app/tools/modelCatalogPresentation";
@@ -140,7 +141,7 @@ export function UnusedAccessShortcuts({ lanes, onAddToLane }: { lanes: AccessLan
 }
 
 function DialogFrame({ title, subtitle, onClose, busy, children }: { title: string; subtitle?: string; onClose: () => void; busy?: boolean; children: React.ReactNode }) {
-  return <PopupShell label={title} onClose={onClose} closeDisabled={busy} zClassName="z-[1050]" overlayClassName="bg-black/60 backdrop-blur-sm" panelClassName="!bg-slate-950/95">
+  return <PopupShell label={title} onClose={onClose} closeDisabled={busy} overlayClassName="bg-black/60 backdrop-blur-sm" panelClassName="!bg-slate-950/95">
     <div className="flex items-start gap-3 border-b border-white/10 py-2 pl-5 pr-2">
       <div className="min-w-0 flex-1 py-1.5"><h2 className="break-words text-body font-semibold text-white">{title}</h2>{subtitle ? <p className="mt-0.5 text-caption text-white/50">{subtitle}</p> : null}</div>
       <button type="button" onClick={onClose} disabled={busy} aria-label="Close" className="grid h-11 w-11 shrink-0 place-items-center rounded-lg text-white/50 hover:bg-white/10 hover:text-white disabled:opacity-30"><X className="h-4 w-4" /></button>

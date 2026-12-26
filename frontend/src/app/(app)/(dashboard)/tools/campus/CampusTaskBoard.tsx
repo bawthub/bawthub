@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
-import { useTaskModalStore } from "@/app/tasks/useTaskModalStore";
+import { useTaskModalStore } from "@/lib/useTaskModalStore";
 import { PopupShell } from "@/lib/ui/PopupShell";
 import type { CampusNote, CampusTaskSnapshot, CampusTaskTell } from "@/lib/taskCampus";
 import { TASK_STATUS_INFO } from "@/lib/taskStatuses";
@@ -239,7 +239,7 @@ export function CampusTaskBoard({ board, getAuthor, reducedMotion }: {
         </span>, host)}
       {open && (
         <PopupShell labelledBy="campus-task-board-title" onClose={() => setOpen(false)} presentation="workspace" stopPointerDown
-          zClassName="z-[1000]" overlayClassName="bg-slate-950/75 backdrop-blur-sm"
+          overlayClassName="bg-slate-950/75 backdrop-blur-sm"
           panelClassName="campus-board-popup flex flex-col border-white/10 bg-[#3c291f] text-[#fff1d8] @sm:max-w-lg">
           <div className="campus-board-popup-header">
             <div>

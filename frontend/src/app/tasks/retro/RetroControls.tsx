@@ -6,9 +6,9 @@
 import { useState } from "react";
 import { ChevronLeft, ChevronRight, X } from "lucide-react";
 import { FilterCount } from "@/app/SecondaryNavRows";
-import { BotChip } from "@/app/chat/BotChip";
-import { BotSelect } from "@/app/chat/BotSelect";
-import { useBotColors } from "@/app/chat/useBotColors";
+import { BotChip } from "@/lib/bots/BotChip";
+import { BotSelect } from "@/lib/bots/BotSelect";
+import { useBotColors } from "@/lib/bots/useBotColors";
 import { getPalette } from "@/lib/botColorUtils";
 import { useBots } from "@/lib/useBots";
 import { Input, Select } from "@/lib/ui";

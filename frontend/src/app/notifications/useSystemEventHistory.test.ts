@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { catchUpSystemEvents } from "./useSystemEventHistory";
-import { MAX_CATCH_UP_PAGES } from "./systemEvents";
+import { MAX_CATCH_UP_PAGES } from "@/lib/notifications/systemEvents";
 
 const ev = (id: number) => ({
   id: String(id), kind: "k", source: "s", summary: "x", tone: "info" as const, user_id: "u", created_at: "2026-10-29T00:00:00Z",

@@ -5,15 +5,16 @@ import { useMemo, useState } from "react";
 import { ChevronRight, ListChecks } from "lucide-react";
 import { PRIORITY_META } from "@/app/tasks/taskPriority";
 import { STATUS_BADGE_STYLES, STATUS_ORDER } from "@/app/tasks/taskStatus";
-import { BotChip } from "@/app/chat/BotChip";
+import { BotChip } from "@/lib/bots/BotChip";
 import { getPalette } from "@/lib/botColorUtils";
-import type { useBotColors } from "@/app/chat/useBotColors";
+import type { useBotColors } from "@/lib/bots/useBotColors";
 import type { BotRecord } from "@/lib/useBots";
 import { Button, Select } from "@/lib/ui";
 import TaskStatusIcon, { taskStatusLabel } from "./TaskStatusIcon";
 import type { AllTasksRow } from "./useTasksGrid";
-import { useDevicePreference } from "@/app/devicePreference";
+import { useDevicePreference } from "@/lib/devicePreference";
 import { DEVICE_PREF_KEYS } from "@/lib/prefKeys";
+import { Notice } from "@/lib/ui/Notice";
 
 type MobileSort = "updated" | "task" | "priority" | "status" | "title";
 
@@ -38,6 +39,8 @@ interface AllTasksMobileListProps {
   loading: boolean;
   error: boolean;
   onOpenTask: (id: string) => void;
+  /** Off inside a project, where every card would repeat its name. */
+  showProject?: boolean;
 }
 
 export default function AllTasksMobileList({
@@ -47,6 +50,7 @@ export default function AllTasksMobileList({
   loading,
   error,
   onOpenTask,
+  showProject = true,
 }: AllTasksMobileListProps) {
   const [sort, setSort] = useDevicePreference(DEVICE_PREF_KEYS.taskMobileSort, SORT_FORMAT);
   const [visibleCount, setVisibleCount] = useState(30);
@@ -58,10 +62,7 @@ export default function AllTasksMobileList({
   if (loading) return <MobileTaskSkeleton />;
   if (error) {
     return (
-      <div role="alert" className="rounded-2xl border border-red-300/20 bg-red-400/[0.07] px-4 py-8 text-center">
-        <p className="text-body font-semibold text-red-100">Couldn’t load tasks</p>
-        <p className="mt-1 text-caption text-red-100/60">The task service did not return the All Tasks list.</p>
-      </div>
+      <Notice tone="error" title="Couldn’t load tasks">The task service did not return the All Tasks list.</Notice>
     );
   }
   if (sortedRows.length === 0) {
@@ -74,7 +75,7 @@ export default function AllTasksMobileList({
   }
 
   return (
-    <section aria-label="Task list" className="space-y-2">
+    <section aria-label="Task list" className="@container space-y-2">
       <div className="flex min-h-10 items-center justify-between gap-3">
         <p className="text-caption tabular-nums text-[var(--text-secondary)]">
           {sortedRows.length} matching task{sortedRows.length === 1 ? "" : "s"}
@@ -90,7 +91,7 @@ export default function AllTasksMobileList({
         />
       </div>
 
-      <div className="grid gap-1.5 task-cards:grid-cols-2 task-cards:gap-2">
+      <div className="grid gap-1.5 @[40rem]:grid-cols-2 @[40rem]:gap-2">
         {visibleRows.map((task) => {
           const bot = task.agentBotId ? botBySlug.get(task.agentBotId) : undefined;
           const palette = bot ? getPalette(colorMap, bot.color) : null;
@@ -121,7 +122,7 @@ export default function AllTasksMobileList({
                 </span>
                 {task.priority !== "NONE" ? <span className={`font-medium ${PRIORITY_META[task.priority].text}`}>{PRIORITY_META[task.priority].label}</span> : null}
                 {bot && palette ? <BotChip name={bot.name} avatar={bot.avatar} avatarRender={bot.avatar_render} palette={palette} variant="plain" size="xs" uppercase={false} className="font-normal" /> : <span className="text-white/30">Unassigned</span>}
-                {task.project ? <span className="inline-flex min-w-0 items-center gap-1.5 truncate" title={task.project.name}><span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ backgroundColor: task.project.color }} />{task.project.name}</span> : null}
+                {showProject && task.project ? <span className="inline-flex min-w-0 items-center gap-1.5" title={task.project.name}><span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ backgroundColor: task.project.color }} /><span className="truncate">{task.project.name}</span></span> : null}
                 {hasSteps ? (
                   <span className="inline-flex items-center gap-1" title={`${task.stepsDone}/${task.stepsTotal} steps complete`}>
                     <ListChecks className="h-3.5 w-3.5 text-white/35" />

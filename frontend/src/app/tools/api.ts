@@ -1,10 +1,8 @@
 // TASK-557: type declarations moved to ./api-types (re-exported for consumers);
 // the client object + helpers stay here.
-export * from "./api-types";
-import { RequestError } from "@/lib/requestError";
+export * from "@/lib/api-types";
+import { ApiError, requestJson } from "@/lib/apiClient";
 import type {
-  ApiErrorShape,
-  HistoryResponse,
   DeleteSummaryResponse,
   SummariesResponse,
   CompanionMoment,
@@ -13,19 +11,13 @@ import type {
   MemoryStatsResponse,
   SummarizePreviewResponse,
   SummarizeRunResponse,
-  StatusResponse,
   ModelsResponse,
-  CurrentModelResponse,
-  ModelDefinition,
-  ModelDefinitionsResponse,
   ModelHarness,
   CatalogModel,
   CatalogModelWrite,
   ModelAccessPath,
   ModelEndpoint,
   ModelEndpointRow,
-  JobsResponse,
-  JobRunsResponse,
   TurnLogListResponse,
   TurnLogDetailResponse,
   ContextTrendResponse,
@@ -54,7 +46,8 @@ import type {
   PromptTemplateValidateResponse,
   PromptVersionsResponse,
   PromptSeedDefaultsResponse,
-} from "./api-types";
+} from "@/lib/api-types";
+import { sortByMostRecent } from "./sortByMostRecent";
 
 export interface OrphanOutcome {
   child: string;
@@ -149,10 +142,6 @@ export function parseOrphanExecution(value: unknown): OrphanCleanupResult | Orph
   return v as OrphanHaltReceipt;
 }
 
-export function isOrphanHaltReceipt(value: OrphanCleanupResult | OrphanHaltReceipt): value is OrphanHaltReceipt {
-  return !("manifest" in value);
-}
-
 export function formatOrphanExecutionNotice(result: OrphanCleanupResult | OrphanHaltReceipt): {
   tone: "success" | "error"; message: string;
 } {
@@ -168,58 +157,18 @@ export function formatOrphanExecutionNotice(result: OrphanCleanupResult | Orphan
   return { tone: "error", message: `Cleanup ${halt.status}: ${count} partitions committed.${stopped} Journal: ${halt.journal}. Inspect before retrying.` };
 }
 
-export function formatApiError(payload: ApiErrorShape, status: number): string {
-  const raw = payload?.detail ?? payload?.error ?? payload?.message;
-  if (typeof raw === "string") return raw;
-  if (Array.isArray(raw)) {
-    const messages = raw.flatMap((item) => {
-      if (!item || typeof item !== "object") return [];
-      const issue = item as { loc?: unknown; msg?: unknown };
-      if (typeof issue.msg !== "string") return [];
-      const field = Array.isArray(issue.loc)
-        ? issue.loc.filter((part) => part !== "body").join(" → ")
-        : "";
-      return [field ? `${field}: ${issue.msg}` : issue.msg];
-    });
-    if (messages.length) return messages.join("; ");
-  }
-  // A typed detail object ({code, message, ...}) carries its own readable message.
-  if (raw && typeof raw === "object" && typeof (raw as { message?: unknown }).message === "string") {
-    return (raw as { message: string }).message;
-  }
-  return raw ? JSON.stringify(raw) : `Request failed (${status})`;
-}
-
-/** The shared JSON fetch for llm-bawt proxy calls; failures throw {@link ApiError}. */
-export async function requestJson<T>(input: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(input, {
-    cache: "no-store",
-    ...init,
-    headers: {
-      "Content-Type": "application/json",
-      ...(init?.headers || {}),
-    },
-  });
-
-  const payload = (await response.json().catch(() => ({}))) as T & ApiErrorShape;
-
-  if (!response.ok) {
-    // 5xx surfacing is handled centrally by installGlobalFetchNotifier (it wraps
-    // window.fetch), so no notify() here — this just throws for the caller.
-    throw new ApiError(formatApiError(payload, response.status), response.status, payload?.detail, payload?.code);
-  }
-
-  return payload;
-}
-
-/** A failed request; `status`, `code` and the raw `detail` let callers branch on typed errors. */
-export class ApiError extends RequestError {
-  /** `code` is the body's own; without one, a typed detail's `code` is used. */
-  constructor(message: string, status: number, readonly detail: unknown, code?: unknown) {
-    const named = code ?? (detail as { code?: unknown } | null | undefined)?.code;
-    super(message, status, typeof named === "string" ? named : null);
-    this.name = "ApiError";
-  }
+/** The newer text behind a refused prompt save (409 `prompt_changed`), with a notice naming who saved it; null for any other error. */
+export function promptChanged(error: unknown): { currentBody: string; message: string } | null {
+  if (!(error instanceof ApiError) || error.code !== "prompt_changed") return null;
+  const detail = error.detail as { current_body?: unknown; updated_by?: unknown; updated_at?: unknown } | null;
+  if (typeof detail?.current_body !== "string") return null;
+  const by = typeof detail.updated_by === "string" && detail.updated_by ? detail.updated_by : "Someone";
+  const at = typeof detail.updated_at === "string" ? new Date(detail.updated_at) : null;
+  const when = at && !Number.isNaN(at.getTime()) ? ` at ${at.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}` : "";
+  return {
+    currentBody: detail.current_body,
+    message: `${by} saved a newer version${when}, so yours wasn't saved. Your text is still here. Save again to replace theirs.`,
+  };
 }
 
 /** A query string from params, skipping empty values. */
@@ -232,81 +181,9 @@ export function q(params: Record<string, string | number | boolean | null | unde
   return search.toString();
 }
 
-const TIME_SORT_KEYS = [
-  "timestamp",
-  "created_at",
-  "updated_at",
-  "started_at",
-  "finished_at",
-  "last_run_at",
-  "next_run_at",
-  "session_start_time",
-  "session_end_time",
-] as const;
-
-const ISO_WITHOUT_TIMEZONE_RE = /^\d{4}-\d{2}-\d{2}[T\s]\d{2}:\d{2}(?::\d{2}(?:\.\d{1,6})?)?$/;
-
-function normalizeTimestampString(value: string): string {
-  const trimmed = value.trim();
-  if (ISO_WITHOUT_TIMEZONE_RE.test(trimmed)) {
-    return `${trimmed.replace(" ", "T")}Z`;
-  }
-  return trimmed;
-}
-
-function toEpochMs(value: unknown): number | null {
-  if (typeof value === "number") {
-    if (!Number.isFinite(value)) return null;
-    return value > 1e12 ? value : value * 1000;
-  }
-
-  if (typeof value === "string") {
-    const trimmed = normalizeTimestampString(value);
-    if (!trimmed) return null;
-
-    const numeric = Number(trimmed);
-    if (Number.isFinite(numeric)) {
-      return numeric > 1e12 ? numeric : numeric * 1000;
-    }
-
-    const parsed = Date.parse(trimmed);
-    return Number.isNaN(parsed) ? null : parsed;
-  }
-
-  return null;
-}
-
-function getTimeSortValue(item: unknown): number {
-  if (!item || typeof item !== "object") {
-    return Number.NEGATIVE_INFINITY;
-  }
-
-  const record = item as Record<string, unknown>;
-  for (const key of TIME_SORT_KEYS) {
-    const ts = toEpochMs(record[key]);
-    if (ts !== null) return ts;
-  }
-  return Number.NEGATIVE_INFINITY;
-}
-
-function sortByMostRecent<T>(items: T[]): T[] {
-  if (items.length < 2) return items;
-  return [...items].sort((a, b) => getTimeSortValue(b) - getTimeSortValue(a));
-}
-
 export const toolsApi = {
-  getStatus: () => requestJson<StatusResponse>("/api/chat/proxy/status"),
-  getHealth: () => requestJson<StatusResponse>("/api/chat/proxy/health"),
   getModels: () => requestJson<ModelsResponse>("/api/chat/proxy/v1/models"),
-  getCurrentModel: () => requestJson<CurrentModelResponse>("/api/chat/proxy/v1/models/current"),
 
-  getHistory: async (botId: string, limit = 10) => {
-    const data = await requestJson<HistoryResponse>(`/api/chat/proxy/v1/history?${q({ bot_id: botId, limit })}`);
-    return {
-      ...data,
-      messages: sortByMostRecent(data.messages || []),
-    };
-  },
   deleteHistoryMessage: (messageId: string, botId: string) =>
     requestJson<unknown>(`/api/chat/history/${encodeURIComponent(messageId)}?${q({ bot_id: botId })}`, {
       method: "DELETE",
@@ -323,7 +200,7 @@ export const toolsApi = {
       method: "DELETE",
     }),
 
-  // TASK-2725: a companion bot's remembered moments (operator-only upstream).
+  // What a chat bot remembers (operator-only upstream).
   getCompanionMoments: (botId: string) =>
     requestJson<CompanionMomentsResponse>(`/api/chat/proxy/v1/memory/companion/moments?${q({ bot_id: botId })}`),
   updateCompanionMoment: (botId: string, id: string, patch: { what?: string; status?: CompanionMomentStatus }) =>
@@ -332,7 +209,7 @@ export const toolsApi = {
       body: JSON.stringify(patch),
     }),
   forgetCompanionMoment: (botId: string, id: string) =>
-    requestJson<{ success: boolean; id: string }>(`/api/chat/proxy/v1/memory/companion/moments/${encodeURIComponent(id)}?${q({ bot_id: botId })}`, {
+    requestJson<{ id: string }>(`/api/chat/proxy/v1/memory/companion/moments/${encodeURIComponent(id)}?${q({ bot_id: botId })}`, {
       method: "DELETE",
     }),
 
@@ -366,29 +243,6 @@ export const toolsApi = {
       })}`,
       { method: "POST" }
     ),
-
-  getJobs: async (botId: string, limit = 20) => {
-    const data = await requestJson<JobsResponse>(`/api/chat/proxy/v1/jobs?${q({ bot_id: botId, limit })}`);
-    return {
-      ...data,
-      jobs: sortByMostRecent(data.jobs || []),
-    };
-  },
-  getJobRuns: async (botId: string, limit = 20) => {
-    const data = await requestJson<JobRunsResponse>(`/api/chat/proxy/v1/jobs/runs?${q({ bot_id: botId, limit })}`);
-    return {
-      ...data,
-      runs: sortByMostRecent(data.runs || []),
-    };
-  },
-  getTasks: async (botId: string, limit = 20) => {
-    const data = await requestJson<{ tasks: unknown[]; total_count: number }>(`/api/chat/proxy/v1/tasks?${q({ bot_id: botId, limit })}`);
-    const sortedTasks = Array.isArray(data.tasks) ? sortByMostRecent(data.tasks) : [];
-    return {
-      ...data,
-      tasks: sortedTasks,
-    };
-  },
 
   getBotProfiles: (limit = 50, offset = 0) =>
     requestJson<BotProfileResponse>(`/api/chat/proxy/v1/bots/profiles?${q({ limit, offset })}`),
@@ -434,10 +288,10 @@ export const toolsApi = {
     requestJson<{ deleted: string }>(`/api/chat/proxy/v1/bot-tags/${encodeURIComponent(slug)}`, { method: "DELETE" }),
   // Tag instructions are a versioned global registry prompt (TASK-1249). The
   // first save allocates the tag's prompt_key; clearing detaches it and keeps history.
-  saveBotTagInstructions: (slug: string, body: string, updatedBy?: string) =>
+  saveBotTagInstructions: (slug: string, body: string, updatedBy?: string, expectedBody?: string) =>
     requestJson<BotTag>(`/api/chat/proxy/v1/bot-tags/${encodeURIComponent(slug)}/instructions`, {
       method: "PUT",
-      body: JSON.stringify({ body, ...(updatedBy ? { updated_by: updatedBy } : {}) }),
+      body: JSON.stringify({ body, ...(updatedBy ? { updated_by: updatedBy } : {}), ...(expectedBody === undefined ? {} : { expected_body: expectedBody }) }),
     }),
   clearBotTagInstructions: (slug: string) =>
     requestJson<BotTag>(`/api/chat/proxy/v1/bot-tags/${encodeURIComponent(slug)}/instructions`, { method: "DELETE" }),
@@ -475,14 +329,7 @@ export const toolsApi = {
     ),
 
   deleteBotProfile: async (slug: string): Promise<void> => {
-    const response = await fetch(`/api/chat/proxy/v1/bots/${encodeURIComponent(slug)}/profile`, {
-      method: "DELETE",
-      cache: "no-store",
-    });
-    if (!response.ok) {
-      const text = await response.text().catch(() => "");
-      throw new Error(text || `Delete failed (${response.status})`);
-    }
+    await requestJson<unknown>(`/api/chat/proxy/v1/bots/${encodeURIComponent(slug)}/profile`, { method: "DELETE" }, "Delete failed");
   },
 
   listPrompts: (params?: {
@@ -543,6 +390,8 @@ export const toolsApi = {
       metadata?: Record<string, unknown> | null;
       updated_by?: string;
       change_note?: string;
+      /** The body the edit began from; the server refuses (409) when a newer one is stored. */
+      expected_body?: string;
     },
     method: "PUT" | "PATCH" = "PATCH"
   ) => {
@@ -695,18 +544,6 @@ export const toolsApi = {
       { method: "POST" },
     ),
 
-  getProfileAttributes: (limit = 20) =>
-    requestJson<ProfileAttributesResponse>(
-      `/api/chat/proxy/v1/profiles/attribute?${q({ entity_type: "user", limit })}`
-    ),
-  getProfileAttributesByEntity: (
-    entityType: "user" | "bot",
-    entityId: string,
-    limit = 200
-  ) =>
-    requestJson<ProfileAttributesResponse>(
-      `/api/chat/proxy/v1/profiles/attribute?${q({ entity_type: entityType, entity_id: entityId, limit })}`
-    ),
   getProfiles: (entityType?: "user" | "bot") =>
     requestJson<ProfilesListResponse>(`/api/chat/proxy/v1/profiles${entityType ? `?${q({ entity_type: entityType })}` : ""}`),
   getProfileByEntity: (entityType: "user" | "bot", entityId: string) =>
@@ -833,10 +670,4 @@ export const toolsApi = {
     requestJson<{ ok: boolean }>(`/api/chat/proxy/v1/models/catalog/endpoints/${id}`, {
       method: "DELETE",
     }),
-
-  // Guarded legacy reads retained during cutover.
-  getModelDefinitions: () =>
-    requestJson<ModelDefinitionsResponse>("/api/chat/proxy/v1/models/definitions"),
-  getModelDefinition: (alias: string) =>
-    requestJson<ModelDefinition>(`/api/chat/proxy/v1/models/definitions/${encodeURIComponent(alias)}`),
 };

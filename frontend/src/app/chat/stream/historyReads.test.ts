@@ -23,6 +23,7 @@ const ALLOW: Record<string, { count: number; reason: string }> = {
   "history/useHistoryPagination.ts": { count: 2, reason: "scroll-up pagination (with its unfiltered fallback)" },
   "history/useLongGapHistoryRebase.ts": { count: 1, reason: "app:resync after a long gap: authoritative tail rebase" },
   "history/useFollowLatest.ts": { count: 1, reason: "user action: jump from an anchored window to the latest messages" },
+  "quickReply/useQuickReplyMessages.ts": { count: 1, reason: "Quick reply opens (thread open), and app:resync while it is open" },
   "stream/recoverDroppedAgentReply.ts": { count: 1, reason: "recovery: an agent reply whose stream was lost" },
   "turns/useTurnComplete.ts": { count: 1, reason: "recovery: turn ended without a delivered stream, or failed" },
   "ComposerSubmitAction.tsx": { count: 2, reason: "user action: the reload button" },

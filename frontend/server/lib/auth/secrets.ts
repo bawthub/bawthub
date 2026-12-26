@@ -15,6 +15,7 @@
  */
 
 import { randomBytes } from "node:crypto";
+import { llmFetch } from "../llmFetch";
 import { resolveLlmUrl } from "../llmUrl";
 import { readServiceToken } from "./serviceToken";
 import { OIDC_PROVIDER_ID } from "./oidc";
@@ -58,13 +59,13 @@ export function createSecretStore(deps: SecretStoreDeps = defaultDeps) {
     const token = deps.token();
     if (!token) throw new AuthUnavailable("no service token configured");
     const url = `${await deps.baseUrl()}/v1/internal/secrets/bawthub-auth/${name}`;
-    return deps.fetch(url, {
+    return llmFetch(null, url, {
+      fetchImpl: deps.fetch,
       method,
       headers: { Authorization: `Bearer ${token}`, ...(body ? { "Content-Type": "application/json" } : {}) },
       body: body ? JSON.stringify(body) : undefined,
-      cache: "no-store",
       redirect: "error",
-      signal: AbortSignal.timeout(TIMEOUT_MS),
+      timeoutMs: TIMEOUT_MS,
     });
   }
 

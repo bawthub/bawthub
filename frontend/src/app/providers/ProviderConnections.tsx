@@ -1,18 +1,19 @@
 "use client";
 
+import { confirmAction } from "@/lib/ui/confirmAction";
 import clsx from "clsx";
 import { useQueryClient } from "@tanstack/react-query";
 import { ExternalLink, Loader2, Unplug } from "lucide-react";
-import React, { useEffect, useRef, useState } from "react";
+import React, { useState } from "react";
 import { useUsage, type ProviderUsage } from "@/app/chat/useUsage";
-import { BALANCE_SAVED_EVENT } from "@/app/chat/usage/balanceEvents";
 import { balanceLeftText } from "@/app/chat/usage/providerQuota";
 import ProviderBalanceControl from "./ProviderBalanceControl";
 import BrowserOauthFlow from "./BrowserOauthFlow";
+import { useCliLogin, useDeviceLogin } from "./useProviderLogin";
 import { readPendingBrowserLogin } from "./browserOauthPending";
 import {
   providersApi,
-  providerDisconnectMessage,
+  providerDisconnectEffect,
   useProviders,
   adaptersForVendor,
   adapterWanted,
@@ -20,6 +21,7 @@ import {
   formatTimeUntil,
   type ProviderDescriptor,
 } from "./useProviders";
+import { emitAppEvent } from "@/lib/appEvents";
 
 /**
  * Universal provider-account connection UI.
@@ -46,8 +48,6 @@ export function connectedAccountText(account: string | null | undefined): string
 
 /* ────────────────────────── CLI OAuth (paste code) ─────────────────────── */
 
-type CliPhase = "starting" | "code" | "completing" | "done";
-
 export function CliOauthFlow({
   providerId,
   onDone,
@@ -57,42 +57,7 @@ export function CliOauthFlow({
   onDone?: () => void;
   onCancel?: () => void;
 }): React.ReactElement {
-  const [phase, setPhase] = useState<CliPhase>("starting");
-  const [sessionId, setSessionId] = useState<string | null>(null);
-  const [url, setUrl] = useState<string | null>(null);
-  const [code, setCode] = useState("");
-  const [error, setError] = useState<string | null>(null);
-  const startedRef = useRef(false);
-
-  useEffect(() => {
-    if (startedRef.current) return; // StrictMode double-mount guard
-    startedRef.current = true;
-    void (async () => {
-      try {
-        const start = await providersApi.startCliLogin(providerId);
-        setSessionId(start.session_id);
-        setUrl(start.verification_uri);
-        setPhase("code");
-      } catch (e) {
-        // Stay mounted so the error is visible; the user dismisses via Cancel.
-        setError(e instanceof Error ? e.message : "couldn't start login");
-      }
-    })();
-  }, [providerId]);
-
-  const complete = async () => {
-    if (!sessionId || !code.trim()) return;
-    setError(null);
-    setPhase("completing");
-    try {
-      await providersApi.completeCliLogin(providerId, sessionId, code.trim());
-      setPhase("done");
-      onDone?.();
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "login failed");
-      setPhase("code");
-    }
-  };
+  const { phase, url, code, setCode, error, complete } = useCliLogin(providerId, onDone);
 
   if (phase === "done") {
     return <div className="text-caption text-emerald-300/90">Connected.</div>;
@@ -372,60 +337,7 @@ export function DeviceOauthFlow({
   onDone?: () => void;
   onCancel?: () => void;
 }): React.ReactElement {
-  const [userCode, setUserCode] = useState<string | null>(null);
-  const [url, setUrl] = useState<string | null>(null);
-  const [status, setStatus] = useState<string>("starting");
-  const [error, setError] = useState<string | null>(null);
-  const startedRef = useRef(false);
-  const stopRef = useRef(false);
-  // Callers often pass an inline onDone; keep it out of the effect's deps so a
-  // parent re-render can't tear down the poll loop (TASK-2197).
-  const onDoneRef = useRef(onDone);
-  useEffect(() => { onDoneRef.current = onDone; }, [onDone]);
-
-  useEffect(() => {
-    // Re-arm on every (re)run: StrictMode or a providerId change runs cleanup
-    // first, and the already-running loop must keep polling.
-    stopRef.current = false;
-    if (startedRef.current) return () => { stopRef.current = true; };
-    startedRef.current = true;
-    void (async () => {
-      try {
-        const start = await providersApi.startDeviceFlow(providerId);
-        setUserCode(start.user_code);
-        setUrl(start.verification_uri);
-        setStatus("pending");
-        let interval = Math.max(3, start.interval || 5);
-        const deadline = Date.now() + (start.expires_in || 900) * 1000;
-        while (!stopRef.current && Date.now() < deadline) {
-          await new Promise((r) => setTimeout(r, interval * 1000));
-          if (stopRef.current) return;
-          const poll = await providersApi.pollDeviceFlow(providerId, start.device_code, start.user_code);
-          if (poll.status === "authorized") {
-            setStatus("done");
-            onDoneRef.current?.();
-            return;
-          }
-          if (poll.status === "slow_down") interval += 5;
-          else if (poll.status !== "pending") {
-            setStatus("error");
-            setError(poll.detail || poll.status);
-            return;
-          }
-        }
-        if (!stopRef.current) {
-          setStatus("error");
-          setError("login expired — try again");
-        }
-      } catch (e) {
-        setStatus("error");
-        setError(e instanceof Error ? e.message : "device flow failed");
-      }
-    })();
-    return () => {
-      stopRef.current = true;
-    };
-  }, [providerId]);
+  const { userCode, url, status, error } = useDeviceLogin(providerId, onDone);
 
   if (status === "done") {
     return <div className="text-caption text-emerald-300/90">Connected.</div>;
@@ -556,15 +468,11 @@ export function balanceProviderForAccount(descriptor: ProviderDescriptor): strin
 export function ProviderAccountCard({
   descriptor,
   onChanged,
-  setupRoutes,
 }: {
   descriptor: ProviderDescriptor;
   /** Called after connect/disconnect so the parent can refresh the list. */
   onChanged?: () => void;
-  /** First-run route status and selection, displayed alongside the credential controls. */
-  setupRoutes?: React.ReactNode;
 }): React.ReactElement {
-  const inSetup = setupRoutes !== undefined;
   const method = descriptor.auth_methods[0] ?? null;
   // A reloaded tab resumes its pending browser login instead of a fresh Connect.
   const [connecting, setConnecting] = useState(
@@ -573,7 +481,7 @@ export function ProviderAccountCard({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const { connection } = descriptor;
-  const balanceProvider = inSetup ? null : balanceProviderForAccount(descriptor);
+  const balanceProvider = balanceProviderForAccount(descriptor);
   const usage = useUsage(null, balanceProvider);
   const client = useQueryClient();
   const balanceReport = usage.data && (usage.data.kind === "balance" || usage.data.kind === "spend")
@@ -590,11 +498,15 @@ export function ProviderAccountCard({
         (current.manual_balance_supported === false && !current.balance))
       throw new Error("Balance saved, but current credit could not be refreshed.");
     void client.invalidateQueries({ queryKey: ["provider-usage"] });
-    window.dispatchEvent(new Event(BALANCE_SAVED_EVENT));
+    emitAppEvent("app:provider-balance-saved");
   }
 
   const disconnect = async () => {
-    if (!window.confirm(providerDisconnectMessage(descriptor))) return;
+    if (!(await confirmAction({
+      title: `Disconnect ${descriptor.label}?`,
+      description: providerDisconnectEffect(descriptor),
+      confirmLabel: "Disconnect",
+    }))) return;
     setBusy(true);
     setError(null);
     try {
@@ -619,11 +531,11 @@ export function ProviderAccountCard({
 
   return (
     <div className="rounded-xl border border-white/[0.07] bg-white/[0.02] p-3">
-      <div className={clsx("flex items-center gap-2", inSetup && "flex-wrap")}>
-        {!inSetup && <span aria-hidden="true" className={clsx("h-2 w-2 shrink-0 rounded-full", statusDot(descriptor))} />}
-        <div className={clsx("min-w-0", inSetup ? "grow basis-36" : "flex-1")}>
-          <div className={clsx("text-label font-medium text-white/85", inSetup ? "break-words" : "truncate")}>{descriptor.label}</div>
-          <div className={clsx("text-caption", inSetup ? "break-words text-white/65" : "truncate text-white/40")}>
+      <div className={"flex items-center gap-2"}>
+        <span aria-hidden="true" className={clsx("h-2 w-2 shrink-0 rounded-full", statusDot(descriptor))} />
+        <div className={"min-w-0 flex-1"}>
+          <div className={"truncate text-label font-medium text-white/85"}>{descriptor.label}</div>
+          <div className={"truncate text-caption text-white/40"}>
             {connection.connected
               ? `${connectedAccountText(connection.account)}${connection.connected_at ? ` · since ${new Date(connection.connected_at).toLocaleDateString()}` : ""}`
               : connection.status === "plan_disabled"
@@ -641,8 +553,7 @@ export function ProviderAccountCard({
               onClick={() => setConnecting(true)}
               disabled={busy}
               className={clsx(
-                "rounded-md px-2.5 text-caption font-medium transition-colors focus-visible:outline-2 focus-visible:outline-cyan-300 disabled:opacity-40",
-                inSetup ? "min-h-11" : "min-h-9",
+                "min-h-9 rounded-md px-2.5 text-caption font-medium transition-colors focus-visible:outline-2 focus-visible:outline-cyan-300 disabled:opacity-40",
                 connection.connected
                   ? "border border-white/10 bg-white/5 text-white/60 hover:bg-white/10 hover:text-white"
                   : "border border-cyan-400/30 bg-cyan-400/10 text-cyan-300 hover:bg-cyan-400/20",
@@ -658,7 +569,7 @@ export function ProviderAccountCard({
                 disabled={busy}
                 aria-label={`Disconnect ${descriptor.label}`}
                 title="Disconnect"
-                className={clsx("grid place-items-center rounded-md border border-white/10 text-white/40 transition-colors hover:bg-red-400/10 hover:text-red-300 focus-visible:outline-2 focus-visible:outline-cyan-300 disabled:opacity-40", inSetup ? "min-h-11 w-11" : "min-h-9 w-9")}
+                className={"grid min-h-9 w-9 place-items-center rounded-md border border-white/10 text-white/40 transition-colors hover:bg-red-400/10 hover:text-red-300 focus-visible:outline-2 focus-visible:outline-cyan-300 disabled:opacity-40"}
               >
                 <Unplug className="h-3.5 w-3.5" />
               </button>
@@ -667,7 +578,6 @@ export function ProviderAccountCard({
         )}
       </div>
 
-      {setupRoutes}
       {descriptor.description && <p className="mt-2 text-body leading-6 text-white/60">{descriptor.description}</p>}
       {balanceProvider && <div className="mt-3 text-caption text-white/75">
         <div className="flex flex-wrap items-baseline justify-between gap-2">

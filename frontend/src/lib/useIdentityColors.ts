@@ -2,14 +2,15 @@
 
 import { useEffect } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { onAppResync } from "@/app/chat/stream/appResync";
-import { acceptPaletteEvent, BOT_COLORS_CHANGED_WINDOW_EVENT, resolvePaletteRead, parseBotColorsChanged } from "@/lib/botColorsLive";
+import { onAppResync } from "@/lib/appResync";
+import { acceptPaletteEvent, resolvePaletteRead, parseBotColorsChanged } from "@/lib/botColorsLive";
 import {
   buildColorMap,
   mergeColorOptions,
   type BotColorMap,
   type BotColorRecord,
 } from "@/lib/botColorUtils";
+import { onAppEvent } from "./appEvents";
 
 export async function fetchIdentityColorRecords(): Promise<BotColorRecord[]> {
   const response = await fetch("/api/bot-colors");
@@ -37,15 +38,14 @@ const queryOptions = {
 export function useBotColorsLiveSync(): void {
   const queryClient = useQueryClient();
   useEffect(() => {
-    const onChanged = (event: Event) => {
-      const parsed = parseBotColorsChanged((event as CustomEvent).detail);
+    const offChanged = onAppEvent("app:bot-colors-changed", (detail) => {
+      const parsed = parseBotColorsChanged(detail);
       const colors = parsed && acceptPaletteEvent(parsed);
       if (colors) queryClient.setQueryData(queryOptions.queryKey, colors);
-    };
-    window.addEventListener(BOT_COLORS_CHANGED_WINDOW_EVENT, onChanged);
+    });
     const offResync = onAppResync(() => { void queryClient.invalidateQueries({ queryKey: queryOptions.queryKey }); }, undefined, { spread: true });
     return () => {
-      window.removeEventListener(BOT_COLORS_CHANGED_WINDOW_EVENT, onChanged);
+      offChanged();
       offResync();
     };
   }, [queryClient]);

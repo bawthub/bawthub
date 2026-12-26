@@ -1,4 +1,4 @@
-import type { BotTagCapability } from "@/app/tools/api-types";
+import type { BotTagCapability } from "@/lib/api-types";
 
 /** Capability tokens as typed in the tag form: comma or whitespace separated, in order, no repeats. */
 export function parseCapabilities(text: string): string[] {

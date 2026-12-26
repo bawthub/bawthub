@@ -2,10 +2,10 @@
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { useBotColors } from "@/app/chat/useBotColors";
-import { useBotIcon } from "@/app/chat/useBotIcon";
-import { BotAvatar } from "@/app/chat/BotAvatar";
-import { useLiveRefresh } from "@/app/notifications/liveRefresh";
+import { useBotColors } from "@/lib/bots/useBotColors";
+import { useBotIcon } from "@/lib/bots/useBotIcon";
+import { BotAvatar } from "@/lib/bots/BotAvatar";
+import { useLiveRefresh } from "@/lib/notifications/liveRefresh";
 import { getPalette } from "@/lib/botColorUtils";
 import { Select } from "@/lib/ui/Select";
 import { useBots, type BotRecord } from "@/lib/useBots";

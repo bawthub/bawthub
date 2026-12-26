@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { relayWindowFrame } from "@/app/chat/stream/windowRelays";
-import { AVATAR_MODEL_CHANGED_WINDOW_EVENT, avatarToFollow, parseAvatarModelChanged } from "./avatarModelLive";
+import { avatarToFollow, parseAvatarModelChanged } from "./avatarModelLive";
 
 const models = [{ path: "/models/A.vrm" }, { path: "/models/B.vrm" }];
 
@@ -21,7 +21,7 @@ test("the server's frame reaches the page as a window event", () => {
   const original = globalThis.window;
   Object.assign(globalThis, { window: target });
   let seen: string | null = null;
-  target.addEventListener(AVATAR_MODEL_CHANGED_WINDOW_EVENT, (e) => { seen = parseAvatarModelChanged((e as CustomEvent).detail); });
+  target.addEventListener("app:avatar-model-changed", (e) => { seen = parseAvatarModelChanged((e as CustomEvent).detail); });
   try {
     assert.equal(relayWindowFrame({ _type: "avatar_model_changed", modelPath: "/models/B.vrm" } as { _type: string }), true);
     assert.equal(seen, "/models/B.vrm");

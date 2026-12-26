@@ -7,7 +7,7 @@
  * Extracted verbatim from ChatUI.tsx (TASK-193 phase 2).
  *
  * NOTE: This hook does NOT size the bot rail. The rail is global furniture
- * rendered by AppMainNav, and its keyboard-aware height cap
+ * rendered by AppMainNav, and (in useShellMetrics) its keyboard-aware height cap
  * (`--app-bot-rail-max`) is owned there — the single place that runs on every
  * route, not just chat. Earlier this hook computed that var too, giving the
  * rail two competing owners that drifted apart and regressed on non-chat

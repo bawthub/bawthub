@@ -47,12 +47,12 @@ taskConversationPublicDenialRoutes.all(
   (c) => c.json({ error: "Not found" }, 404),
 );
 
+/** `RECON` stays in the DB enum for two old rows; nothing writes it (TASK-4059). */
 const ASSOCIATION_SOURCES = new Set<string>([
   "DISPATCH",
   "CHAT",
   "AGENT",
   "MANUAL",
-  "RECON",
 ]);
 
 function requiredString(value: unknown): string | null {

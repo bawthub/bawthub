@@ -1,13 +1,13 @@
-import { APP_RESYNC_EVENT } from "@/app/chat/stream/appResync";
 import { useEffect, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { useAppStore } from "@/app/useAppStore";
+import { useAppStore } from "@/lib/useAppStore";
 import {
   mergeBotActivity,
   selectBotActivity,
   useRecentBotActivity,
   type RecentBotTurn,
 } from "@/app/chat/activity/recentBotActivity";
+import { onAppEvent } from "@/lib/appEvents";
 
 export function useHomeBotActivity(bots: readonly { slug: string }[]) {
   const userId = useAppStore((state) => state.selectedUser);
@@ -42,8 +42,7 @@ export function useHomeBotActivity(bots: readonly { slug: string }[]) {
     // Repair missed starts after an SSE gap, also closing the initial
     // snapshot/subscription race. Browser focus alone does not refetch.
     const onConnected = () => { void refetch(); };
-    window.addEventListener(APP_RESYNC_EVENT, onConnected);
-    return () => window.removeEventListener(APP_RESYNC_EVENT, onConnected);
+    return onAppEvent("app:resync", onConnected);
   }, [enabled, refetch]);
 
   return useMemo(() => mergeBotActivity(data?.turns ?? [], live), [data, live]);

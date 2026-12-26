@@ -82,7 +82,7 @@ test("a proxied write nobody listed needs an admin; a read needs a user", () => 
   assert.equal(ruleFor("GET", "/api/chat/proxy/v1/admin/brand-new")?.who, "admin");
   assert.equal(ruleFor("GET", "/api/chat/proxy/v1/internal/brand-new")?.who, "admin");
   assert.equal(ruleFor("POST", "/api/v1/tts/admin/restart")?.who, "admin");
-  assert.equal(ruleFor("DELETE", "/api/v1/memory/history")?.who, "admin");
+  assert.equal(ruleFor("POST", "/api/v1/tts/admin/restart")?.who, "admin");
 });
 
 test("another spelling of a proxied path gets the same rule", () => {

@@ -9,8 +9,9 @@ import {
   type UserProfileSummary,
 } from "@/lib/selectedUser";
 import { GateLoadingScreen } from "./auth/SignInScreens";
-import { useDesktopFrame } from "@/app/avatar/desktopMode";
+import { useDesktopFrame } from "@/lib/desktopMode";
 import { RecoverySurface, useUsablePage } from "@/lib/RecoverySurface";
+import { Notice } from "@/lib/ui/Notice";
 
 /**
  * UserGate (TASK-1337) — nothing under it mounts until we know who the user
@@ -186,7 +187,7 @@ function UserGateDialog({
   };
 
   return (
-    <div className="app-page-background fixed inset-0 z-[1000] flex min-h-dvh items-center justify-center overflow-y-auto px-4 py-8 text-white">
+    <div className="app-page-background fixed inset-0 z-popup flex min-h-dvh items-center justify-center overflow-y-auto px-4 py-8 text-white">
       <div
         ref={dialogRef}
         role="dialog"
@@ -206,16 +207,15 @@ function UserGateDialog({
 
         <div className="mt-8">
           {state.phase === "error" && (
-            <div role="alert" className="mx-auto max-w-sm rounded-2xl border border-rose-400/30 bg-rose-500/10 p-5 text-center">
-              <p className="text-reading text-rose-100">{state.message}</p>
+            <Notice tone="error" className="mx-auto max-w-sm" action={
               <button
                 type="button"
                 onClick={onRetry}
-                className="mt-4 min-h-11 rounded-xl bg-white/10 px-6 text-reading font-medium text-white/90 transition-colors hover:bg-white/15 active:bg-white/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300"
+                className="min-h-11 rounded-xl bg-white/10 px-6 text-reading font-medium text-white/90 transition-colors hover:bg-white/15 active:bg-white/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300"
               >
                 Retry
               </button>
-            </div>
+            }>{state.message}</Notice>
           )}
 
           {state.phase === "pick" && (

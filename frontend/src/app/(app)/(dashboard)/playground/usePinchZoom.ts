@@ -42,12 +42,16 @@ export function scrollToKeep(anchor: number, zoom: number, focus: number): numbe
 
 type Pinch = { distance: number; zoom: number; anchorX: number; anchorY: number };
 
-function fingers(event: TouchEvent, box: DOMRect) {
+/** Room the viewer keeps above the content for its bars; it doesn't zoom. */
+const roomAbove = (outer: HTMLElement) => parseFloat(getComputedStyle(outer).paddingTop) || 0;
+
+function fingers(event: TouchEvent, outer: HTMLElement) {
+  const box = outer.getBoundingClientRect();
   const [a, b] = [event.touches[0]!, event.touches[1]!];
   return {
     distance: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY),
     x: (a.clientX + b.clientX) / 2 - box.left,
-    y: (a.clientY + b.clientY) / 2 - box.top,
+    y: (a.clientY + b.clientY) / 2 - box.top - roomAbove(outer),
   };
 }
 
@@ -63,14 +67,14 @@ function applyZoom(outer: HTMLElement, box: HTMLElement, next: number, fill: boo
   // the base size is the unzoomed one.
   if (!box.style.width) {
     box.style.width = `${outer.clientWidth}px`;
-    if (fill) box.style.height = `${outer.clientHeight}px`;
+    if (fill) box.style.height = `${outer.clientHeight - roomAbove(outer)}px`;
   }
   box.style.zoom = String(next);
 }
 
 /**
  * Attach pinch zoom to `scroller`, scaling `content` (its first child, at its
- * top-left). `fill` keeps the content the scroller's height too, for a single
+ * top-left, below any top padding). `fill` keeps the content the scroller's height too, for a single
  * centered image. Returns the settled zoom and a reset.
  */
 export function usePinchZoom(
@@ -98,14 +102,14 @@ export function usePinchZoom(
     let pinch: Pinch | null = null;
     const onStart = (event: TouchEvent) => {
       if (event.touches.length !== 2) return;
-      const f = fingers(event, outer.getBoundingClientRect());
+      const f = fingers(event, outer);
       const z = current.current;
       pinch = { distance: f.distance, zoom: z, anchorX: (outer.scrollLeft + f.x) / z, anchorY: (outer.scrollTop + f.y) / z };
     };
     const onMove = (event: TouchEvent) => {
       if (!pinch || event.touches.length !== 2) return;
       event.preventDefault();
-      const f = fingers(event, outer.getBoundingClientRect());
+      const f = fingers(event, outer);
       const next = pinchZoom(pinch.zoom, pinch.distance, f.distance);
       apply(next);
       outer.scrollLeft = scrollToKeep(pinch.anchorX, next, f.x);

@@ -1,5 +1,5 @@
 import { toAgentFetchableUrl } from "@/lib/taskAttachmentUrls";
-import { resolveLlmUrl } from "./llmUrl";
+import { llmFetch } from "./llmFetch";
 import { isStepType } from "./taskStepValidation";
 import type { RegeneratedStep } from "./taskWrites/records";
 
@@ -40,7 +40,7 @@ async function inlineImages(sources: readonly string[], origin: string): Promise
         // session, and must not rely on an unauthenticated upload route.
         const key = parsed.pathname.slice(uploadPrefix.length);
         if (!key || key.includes("..") || key.includes("\\")) throw new Error("Invalid upload key");
-        const { getStorage } = await import("@/lib/storage");
+        const { getStorage } = await import("./storage");
         const storage = await getStorage();
         // The upload pipeline always writes this preview. Use it for originals
         // so accepted photos fit both the per-image and aggregate utility caps.
@@ -118,13 +118,12 @@ export async function completeTaskRegeneration(input: {
   origin: string;
 }): Promise<string> {
   const imageUrls = await inlineImages(input.imageUrls, input.origin);
-  const llmUrl = await resolveLlmUrl();
   let response: Response;
   try {
-    response = await fetch(`${llmUrl}/v1/llm/complete`, {
+    response = await llmFetch(null, `/v1/llm/complete`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      signal: AbortSignal.timeout(120_000),
+      timeoutMs: 120_000,
       body: JSON.stringify({
         prompt: input.prompt,
         system: input.system,

@@ -12,13 +12,9 @@ export {
   getPalette,
   buildColorMap,
   bubbleStyle,
-  avatarStyle,
   typingStyle,
   accentStyle,
-  swatchStyle,
-  textColorStyle,
   getBubbleShapeClass,
   type BotColorPalette,
   type BotColorMap,
-  type BotColorRecord,
 } from "@/lib/botColorUtils";

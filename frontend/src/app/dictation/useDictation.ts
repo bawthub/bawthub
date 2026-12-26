@@ -13,7 +13,7 @@
 import type OpusRecorder from "opus-recorder";
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { createMicOpusRecorder, releaseMicOpusRecorder } from "../micOpusRecorder";
-import { notify } from "../notifications";
+import { notify } from "@/lib/notifications/notify";
 import { useBackendServerUrl } from "../useBackendServerUrl";
 import { dictationSocketUrl, type DictationChat } from "./dictationSocket";
 import { joinWord } from "./dictationText";

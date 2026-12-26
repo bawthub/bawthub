@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { PopupShell } from "@/lib/ui";
+import { PopupShell, Notice } from "@/lib/ui";
 import { X, Copy, Check, Loader2, FileJson, List, SlidersHorizontal, ListChecks, ChevronDown } from "lucide-react";
 import {
   toolsApi,
@@ -13,6 +13,7 @@ import BudgetBreakdown from "./BudgetBreakdown";
 import ContextSettingsList from "./ContextSettingsList";
 import { buildResolvedFromBot, type ResolvedSetting } from "../_lib/contextModel";
 import { loadContextSeed } from "../_lib/contextSeed";
+import { copyToClipboard } from "@/lib/clipboard";
 
 interface SchemaEntry {
   label?: string;
@@ -95,14 +96,15 @@ export default function SeedPreviewModal({
 
   function copyRaw() {
     if (!raw) return;
-    void navigator.clipboard.writeText(raw).then(() => {
+    void copyToClipboard(raw).then((ok) => {
+      if (!ok) return;
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1500);
     });
   }
 
   return (
-    <PopupShell onClose={onClose} label="Context seed preview" zClassName="z-[60]"
+    <PopupShell onClose={onClose} label="Context seed preview"
       overlayClassName="bg-slate-950/75 backdrop-blur-sm"
       dataAttribute="seed-preview"
     >
@@ -130,26 +132,21 @@ export default function SeedPreviewModal({
               <Loader2 className="h-4 w-4 animate-spin" /> Assembling seed…
             </div>
           ) : error ? (
-            <div className="rounded-xl border border-red-400/25 bg-red-500/10 px-3 py-2 text-caption text-red-100">
+            <Notice tone="error" size="sm">
               {error.message}
-            </div>
+            </Notice>
           ) : (
             <div className="space-y-3">
               {seedError ? (
-                <div className="rounded-xl border border-red-400/25 bg-red-500/10 px-3 py-2 text-caption text-red-100">
+                <Notice tone="error" size="sm">
                   Context seed unavailable: {seedError}
-                </div>
+                </Notice>
               ) : null}
               {data?.unavailable ? (
-                <div className="rounded-xl border border-amber-400/25 bg-amber-500/10 px-3 py-2.5 text-caption text-amber-100">
-                  <p className="font-medium">Seed not previewable for this bot.</p>
-                  <p className="mt-1 text-amber-100/70">
-                    {data.reason || "This bot's model can't be resolved for a /new seed."}
-                  </p>
-                  <p className="mt-1 text-amber-100/50">
-                    You can still adjust its context overrides below.
-                  </p>
-                </div>
+                <Notice tone="warning" size="sm" title="Seed not previewable for this bot.">
+                  <p>{data.reason || "This bot's model can't be resolved for a /new seed."}</p>
+                  <p>You can still adjust its context overrides below.</p>
+                </Notice>
               ) : data ? (
                 <div className="@container overflow-hidden rounded-xl border border-white/10">
                   <BudgetBreakdown seed={data} reserve={resolved.get("request_output_reserve")} />

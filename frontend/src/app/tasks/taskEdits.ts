@@ -5,7 +5,7 @@ import { PROJECT_LIST_QUERY, agentsApi, type AgentProject, type AgentTask } from
 import { clearsFocus } from "@/lib/taskFocus";
 import { applyImageLabelsEdit, readImageLabels } from "@/lib/taskImageLabels";
 import { TASKS_GRID_QUERY_KEY, type AllTasksRow, type TasksGrid as Grid } from "@/app/(app)/(dashboard)/tasks/_components/useTasksGrid";
-import { optimisticFocusRank } from "@/app/(app)/(dashboard)/tasks/_components/taskFocusChip";
+import { optimisticFocusRank } from "@/app/(app)/(dashboard)/tasks/_components/focusChipState";
 import { applyMove, movedFields } from "@/app/(app)/(dashboard)/tasks/board/boardModel";
 import { applyTaskImageEdit } from "./taskImageEdit";
 import { invalidateTaskQueries } from "./taskChangedEvents";

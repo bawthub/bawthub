@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
-import { installLiveRefresh, STATE_CHANGED_WINDOW_EVENT } from "@/app/notifications/liveRefresh";
+import { installLiveRefresh } from "@/lib/notifications/liveRefresh";
 import { QUEUE_REFRESH } from "./queueRefresh";
 
 const win = new EventTarget();
@@ -14,7 +14,7 @@ for (const fire of [
   () => win.dispatchEvent(new Event("app:turn-start")),
   () => win.dispatchEvent(new Event("app:turn-complete")),
   () => win.dispatchEvent(new Event("app:inter-bot-delivery")),
-  () => win.dispatchEvent(new CustomEvent(STATE_CHANGED_WINDOW_EVENT, { detail: { topics: ["deliveries"] } })),
+  () => win.dispatchEvent(new CustomEvent("app:state-changed", { detail: { topics: ["deliveries"] } })),
 ]) {
   test(`queue page refreshes on ${fire.toString().match(/"([^"]+)"|topics: \[("\w+")\]/)?.[0]}`, async () => {
     let n = 0;
@@ -29,7 +29,7 @@ for (const fire of [
 test("queue page ignores unrelated state topics", async () => {
   let n = 0;
   const handle = installLiveRefresh(() => { n += 1; }, { ...QUEUE_REFRESH, delayMs: 1 }, { win, isVisible: () => true });
-  win.dispatchEvent(new CustomEvent(STATE_CHANGED_WINDOW_EVENT, { detail: { topics: ["media"] } }));
+  win.dispatchEvent(new CustomEvent("app:state-changed", { detail: { topics: ["media"] } }));
   await tick();
   handle.dispose();
   assert.equal(n, 0);

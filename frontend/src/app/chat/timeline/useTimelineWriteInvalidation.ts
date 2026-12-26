@@ -1,8 +1,7 @@
 import { useEffect } from "react";
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
-import { APP_RESYNC_EVENT } from "../stream/appResync";
-import { MESSAGES_REMOVED_WINDOW_EVENT } from "../history/messagesRemoved";
-import type { TimelineIndex } from "./timelineApi";
+import { onAppEvent } from "@/lib/appEvents";
+import type { TimelineIndex } from "@/lib/timelineTypes";
 import { localDateKey } from "./timelineDates";
 
 type WriteDetail = { bot_id?: string; botId?: string; userId?: string; user_id?: string; session_id?: string | null; ts?: number };
@@ -39,12 +38,17 @@ export function useTimelineWriteInvalidation(userId: string, botId: string): voi
   useEffect(() => {
     if (!userId || !botId) return;
     let timer: number | undefined;
-    const schedule = (event: Event) => {
-      const detail = (event as CustomEvent<WriteDetail>).detail;
+    // A second client may change links without a task event on this browser's
+    // bot SSE. app:resync (wake, reconnect; TASK-1184) revalidates once on
+    // return; nothing polls while the tab stays open.
+    const off = onAppEvent([
+      "app:turn-complete", "app:session-reset", "app:timeline-write", "app:sse-long-gap", "app:resync", "app:messages-removed",
+    ], (payload, event) => {
+      const detail = payload as WriteDetail | undefined;
       if (detail?.bot_id && detail.bot_id !== botId || detail?.botId && detail.botId !== botId) return;
       if (detail?.userId && detail.userId !== userId || detail?.user_id && detail.user_id !== userId) return;
       // TASK-3832: removed messages only lower counts; the next open reads them.
-      if (event.type === MESSAGES_REMOVED_WINDOW_EVENT) {
+      if (event.type === "app:messages-removed") {
         invalidateTimeline(client, userId, botId, false);
         return;
       }
@@ -57,15 +61,10 @@ export function useTimelineWriteInvalidation(userId: string, botId: string): voi
       }
       window.clearTimeout(timer);
       timer = window.setTimeout(() => invalidateTimeline(client, userId, botId, true), 750);
-    };
-    // A second client may change links without a task event on this browser's
-    // bot SSE. app:resync (wake, reconnect; TASK-1184) revalidates once on
-    // return; nothing polls while the tab stays open.
-    const events = ["app:turn-complete", "app:session-reset", "app:timeline-write", "app:sse-long-gap", APP_RESYNC_EVENT, MESSAGES_REMOVED_WINDOW_EVENT];
-    for (const name of events) window.addEventListener(name, schedule);
+    });
     return () => {
       window.clearTimeout(timer);
-      for (const name of events) window.removeEventListener(name, schedule);
+      off();
     };
   }, [userId, botId, client]);
 }

@@ -9,7 +9,7 @@
  *   PATCH  /api/feedback/:id {text?, status?: open|fixed|done, fixNote?}
  *     fixed needs a fixNote (what changed and where) and closes the item as done
  *     (TASK-4007). It is the one write open to a verified bot.
- *   DELETE /api/feedback/:id
+ *   DELETE /api/feedback/:id  (your own, or any for an admin)
  *
  * New feedback is also sent to a coordinator (lib/feedbackNotice.ts).
  *
@@ -23,7 +23,7 @@ import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import type { AppEnv } from "../lib/env";
 import { prisma } from "../lib/prisma";
-import { boundUser } from "../lib/identity/requestUser";
+import { boundUser, requestUserIsAdmin } from "../lib/identity/requestUser";
 import { verifiedServiceCaller } from "../lib/identity/serviceCaller";
 import { feedbackIsNews, newFeedbackNotice, sendFeedbackNotice } from "../lib/feedbackNotice";
 import { publishFeedbackChanged } from "../lib/taskWrites/publish";
@@ -118,7 +118,7 @@ feedbackRoutes.post("/api/feedback/motion-recordings", recordingLimit, async (c)
   const clip = (b?.clip ?? null) as { clipId?: unknown; label?: unknown; slot?: unknown } | null;
   const model = str(rec.model, PAGE_MAX);
   const { gzipSync } = await import("node:zlib");
-  const { getStorage } = await import("@/lib/storage");
+  const { getStorage } = await import("../lib/storage");
   const body = gzipSync(Buffer.from(JSON.stringify(rec)));
   const item = await prisma.feedback.create({
     data: {
@@ -167,7 +167,7 @@ feedbackRoutes.get("/api/feedback/:id/motion-recording", async (c) => {
   const found = await prisma.feedback.findUnique({ where: { id }, select: { subjectKind: true } });
   if (!found || found.subjectKind !== MOTION_RECORDING_KIND) return c.json({ error: "Not found" }, 404);
   const { gunzipSync } = await import("node:zlib");
-  const { getStorage, BlobNotFoundError } = await import("@/lib/storage");
+  const { getStorage, BlobNotFoundError } = await import("../lib/storage");
   try {
     const obj = await (await getStorage()).get(recordingKey(id));
     return new Response(new Uint8Array(gunzipSync(obj.body)), { headers: { "Content-Type": "application/json" } });
@@ -218,11 +218,14 @@ feedbackRoutes.delete("/api/feedback/:id", async (c) => {
   if (user instanceof Response) return user;
   const id = c.req.param("id");
   const found = await prisma.feedback.findUnique({ where: { id }, select: { subjectKind: true, userId: true } });
+  if (found && found.userId !== user && !requestUserIsAdmin(c)) {
+    return c.json({ error: "Only the person who left this feedback or an admin can delete it" }, 403);
+  }
   const { count } = await prisma.feedback.deleteMany({ where: { id } });
   if (!count) return c.json({ error: "Not found" }, 404);
   if (found) void publishFeedbackChanged(found.userId, { deletedId: id });
   if (found?.subjectKind === MOTION_RECORDING_KIND) {
-    const { getStorage } = await import("@/lib/storage");
+    const { getStorage } = await import("../lib/storage");
     await (await getStorage()).delete(recordingKey(id)).catch(() => undefined);
   }
   return c.json({ ok: true });

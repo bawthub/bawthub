@@ -2,7 +2,7 @@ import { strict as assert } from "node:assert";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { applyOpsJobsLive, keepNewerLiveJobs, parseOpsJobsLive } from "./opsJobsLive";
-import type { OpsJob } from "../(app)/(dashboard)/tools/approvals/_lib/types";
+import type { OpsJob } from "@/lib/opsApi";
 
 const job = { id: "job-1", state: "running" } as unknown as OpsJob;
 

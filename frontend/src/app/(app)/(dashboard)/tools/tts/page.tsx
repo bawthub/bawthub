@@ -2,11 +2,11 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createLatestGate } from "@/lib/latestOnly";
-import { AlertTriangle, AudioLines, RefreshCw, RotateCw, Settings2 } from "lucide-react";
+import { AudioLines, RefreshCw, RotateCw, Settings2 } from "lucide-react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useBots } from "@/lib/useBots";
-import { useBotIcon } from "@/app/chat/useBotIcon";
-import { Select } from "@/lib/ui";
+import { useBotIcon } from "@/lib/bots/useBotIcon";
+import { Select, Notice } from "@/lib/ui";
 import { useToolsPageControls } from "@/app/tools/toolsPageControls";
 
 import { useBackendServerUrl } from "@/app/useBackendServerUrl";
@@ -19,9 +19,8 @@ import PlaybackSection from "./PlaybackSection";
 import PocketSection from "./PocketSection";
 import TtsPlayground from "./TtsPlayground";
 import VoiceGpuSwitch from "./VoiceGpuSwitch";
-import VoicePageGate from "./VoicePageGate";
-import type { AzureCatalogVoice } from "@/lib/voiceCatalog/azureCatalog";
-import type { AddProvider } from "@/lib/voiceCatalog/addableVoices";
+import type { AzureCatalogVoice } from "@/app/voiceCatalog/azureCatalog";
+import type { AddProvider } from "@/app/voiceCatalog/addableVoices";
 import VoiceBrowser, { PROVIDER_HINTS, TOOL_BUTTON, type ProviderExtras } from "@/app/chat/voice/VoiceBrowser";
 import { useVoiceCatalog } from "@/app/chat/useChatVoiceControls";
 import VoiceToolDialog from "./VoiceToolDialog";
@@ -29,12 +28,12 @@ import PageBotUse, { type SwitchBotVoice } from "./PageBotUse";
 import { createTtsSettingsApi, type PlaybackSettings, type TtsConfig } from "./ttsSettingsApi";
 import { readCapabilities, type Capabilities } from "./capabilities";
 import { useTtsRestart } from "./useTtsRestart";
-import { useVoiceAudition } from "@/lib/voiceCatalog/useVoiceAudition";
+import { useVoiceAudition } from "@/app/voiceCatalog/useVoiceAudition";
 import type { VoicesChange } from "./voiceRows";
 import { addSources, addedFromRow } from "@/app/chat/voice/useAddVoice";
-import { VoiceCloningSection } from "@/lib/voiceCloning/VoiceCloningPanel";
-import { VOICE_CLONING_ANCHOR } from "@/lib/voiceCloning/cloningApi";
-import { useLiveRefresh } from "@/app/notifications/liveRefresh";
+import { VoiceCloningSection } from "@/app/voiceCloning/VoiceCloningPanel";
+import { VOICE_CLONING_ANCHOR } from "@/app/voiceCloning/cloningApi";
+import { useLiveRefresh } from "@/lib/notifications/liveRefresh";
 
 // Voices (TASK-946 TTS admin, TASK-3711 library first): the voice browser is
 // the page; studio, playback, engine/GPU and each provider's settings open as
@@ -49,12 +48,7 @@ export function initialTool(param: string | null, hash: string): VoiceTool | nul
 
 type ProviderStatus = { name: string; configured: boolean; healthy?: boolean; extras?: { cloning?: unknown; power?: unknown } };
 
-/** TASK-3770: an install without voice has no TTS admin to read, so say so instead. */
 export default function VoicesPage() {
-  return <VoicePageGate title="Voices"><TtsAdminPage /></VoicePageGate>;
-}
-
-function TtsAdminPage() {
   // "" until resolved; every fetch path guards on it.
   const backendServerUrl = useBackendServerUrl() ?? "";
   const api = useMemo(() => createTtsSettingsApi(backendServerUrl), [backendServerUrl]);
@@ -187,7 +181,7 @@ function TtsAdminPage() {
     return <div className="rounded-xl border border-white/10 bg-black/25 p-6 text-body text-white/70">Loading TTS admin…</div>;
   }
   if (!config || !capabilities) {
-    return <div role="alert" className="rounded-xl border border-rose-300/35 bg-rose-500/12 p-5 text-body text-rose-100">{loadError || "Unable to load TTS settings."}</div>;
+    return <Notice tone="error">{loadError || "Unable to load TTS settings."}</Notice>;
   }
 
   const configured = (name: string) => !!providers?.some((p) => p.name === name && p.configured);
@@ -269,10 +263,7 @@ function TtsAdminPage() {
             <button type="button" className={TOOL_BUTTON} disabled={restart.busy || !capabilities.restart_configured} onClick={() => void restart.restart()}><RotateCw aria-hidden="true" className="h-3.5 w-3.5" />Restart speech engine</button>
           </section>
           {!capabilities.restart_configured && (
-            <section className="flex items-start gap-2 rounded-xl border border-amber-300/35 bg-amber-500/12 p-3 text-caption text-amber-100">
-              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-              <p>The backend has no llm-bawt service token, so this page cannot restart the TTS engine. Restarts go through llm-bawt&apos;s GPU handoff.</p>
-            </section>
+            <Notice tone="warning" size="sm">The backend has no llm-bawt service token, so this page cannot restart the TTS engine. Restarts go through llm-bawt&apos;s GPU handoff.</Notice>
           )}
           <VoiceGpuSwitch onVoiceBack={() => window.location.reload()} />
         </VoiceToolDialog>

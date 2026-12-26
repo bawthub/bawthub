@@ -3,7 +3,7 @@ import { currentToolCall, isToolQueued, toolRunStartIso } from "../activity/tool
 import type { TurnActivity } from "../reasoning/turnActivity";
 import { turnActivityStatus } from "../reasoning/turnActivityStatus";
 import type { LiveUpstreamStatus } from "./liveUpstreamStatus";
-import { formatPhaseDuration } from "./cloudTurnStatus";
+import { formatPhaseDuration } from "./turnStatusText";
 
 export type ComposerTurnTone = "busy" | "attention";
 

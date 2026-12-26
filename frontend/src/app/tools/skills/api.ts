@@ -2,7 +2,8 @@
 // Skill content is read-only (authored in git); these calls read it and edit
 // which bots get which skills, and how. Every resolution rule stays in llm-bawt.
 
-import { ApiError, q, requestJson } from "../api";
+import { ApiError, requestJson } from "@/lib/apiClient";
+import { q } from "../api";
 
 const BASE = "/api/chat/proxy/v1/skills";
 

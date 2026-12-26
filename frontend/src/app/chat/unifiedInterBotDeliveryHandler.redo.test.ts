@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { useNotificationStore } from "../notifications/useNotificationStore";
+import { useNotificationStore } from "@/lib/notifications/useNotificationStore";
 import { handleInterBotDelivery, resetInterBotDeliveryTracking } from "./unifiedInterBotDeliveryHandler";
 import type { InterBotDeliveryEvent } from "./unifiedEventTypes";
 

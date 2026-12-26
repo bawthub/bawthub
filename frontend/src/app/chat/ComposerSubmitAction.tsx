@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useRef, useState } from "react";
-import AnchoredPopover from "../AnchoredPopover";
+import AnchoredPopover from "@/lib/ui/AnchoredPopover";
 import { Clock3, Loader2, RefreshCw, Send, Zap } from "lucide-react";
 import { useLongPress } from "@/app/(app)/longPress";
 import type { ComposerSubmitMode } from "./stream/steerCaps";
@@ -136,7 +136,7 @@ export default function ComposerSubmitAction({
       direction="above"
       align="right"
       offset={6}
-      className="z-[100] overflow-hidden rounded-lg border border-white/10 bg-slate-900 shadow-xl"
+      className="overflow-hidden rounded-lg border border-white/10 bg-slate-900 shadow-xl"
     >
       <div role="menu" aria-label="Send options">
         <button

@@ -25,15 +25,15 @@ const author: MessageAuthor = {
 
 const render = () => renderToStaticMarkup(
   <QueryClientProvider client={queryClient}>
-    <MessageAuthorHeader author={author} palette={null} showMobileAvatar />
+    <MessageAuthorHeader author={author} palette={null} showCompactAvatar />
   </QueryClientProvider>,
 );
 
-test("an ops approver's mobile avatar hides its gold ring with it from sm up", () => {
+test("an ops approver's compact avatar hides its gold ring with it in a wide chat", () => {
   const html = render();
   assert.match(html, /grant-gold-ring/);
-  // The ring is the first child of the sm:hidden element, not outside it.
-  assert.match(html, /<span class="sm:hidden">\s*<span class="[^"]*grant-gold-ring/);
+  // The ring is the first child of the hidden element, not outside it.
+  assert.match(html, /<span class="shrink-0 wide-chat:hidden">\s*<span class="[^"]*grant-gold-ring/);
   assert.equal(html.match(/grant-gold-ring/g)?.length, 1);
 });
 

@@ -165,8 +165,8 @@ def test_mid_sentence_pause_needs_the_longer_silence() -> None:
     short = replace(_GOOD, silence_sec=MIN_SILENCE_BEFORE_PAUSE_SEC + 0.2)
     long = replace(_GOOD, silence_sec=MIN_SILENCE_INCOMPLETE_SEC + 0.2)
     for case, last, expected in [
-        (short, "the", False),
-        (long, "the", True),
+        (short, "kitchen", False),
+        (long, "kitchen", True),
         (short, "done.", True),
     ]:
         handler = _make_handler(case)
@@ -219,3 +219,50 @@ def test_send_keyword_needs_no_full_stop_to_end_the_turn(said: str, ends: bool):
     handler.review.keyword = "send it"
     handler.chatbot.chat_history = [{"role": "user", "content": said}]
     assert handler.determine_pause() is ends
+
+
+# ── TASK-4142: a long sentence with a thinking pause arrives whole ──
+
+from bawthub.constants import (  # noqa: E402
+    MIN_SILENCE_UNFINISHED_SEC,
+    VOICE_WITHOUT_WORDS_MAX_SEC,
+)
+from bawthub.handler import leaves_unfinished  # noqa: E402
+
+
+@pytest.mark.parametrize(
+    ("last", "expected"),
+    [
+        (" a", True),
+        (" get the", True),
+        (" because,", True),
+        (" The...", True),
+        (" a.", False),
+        (" to", False),
+        (" kitchen", False),
+        ("", False),
+    ],
+)
+def test_leaves_unfinished(last: str, expected: bool) -> None:
+    assert leaves_unfinished(last) is expected
+
+
+def test_a_dangling_word_waits_for_the_rest_of_the_sentence() -> None:
+    # "...any way to actually get a" was sent after 2 s of thinking.
+    for silence, expected in [
+        (MIN_SILENCE_UNFINISHED_SEC - 0.5, False),
+        (MIN_SILENCE_UNFINISHED_SEC + 0.2, True),
+    ]:
+        handler = _make_handler(replace(_GOOD, silence_sec=silence, speech_sec=10.0))
+        handler.user_turn_last_word = " a"
+        assert handler.determine_pause() is expected
+
+
+def test_the_turn_stays_open_while_the_callers_voice_is_heard() -> None:
+    # The recognizer wrote nothing, but the mic is still at the caller's level.
+    for extra, expected in [(0.2, False), (VOICE_WITHOUT_WORDS_MAX_SEC + 0.2, True)]:
+        silence = MIN_SILENCE_BEFORE_PAUSE_SEC + extra
+        handler = _make_handler(replace(_GOOD, silence_sec=silence, speech_sec=10.0))
+        handler.user_turn_last_word = " done."
+        handler.review.caller_voice_in_last = lambda _s: True  # type: ignore[method-assign]
+        assert handler.determine_pause() is expected

@@ -5,7 +5,7 @@ import { useState } from "react";
 import { serverErrorAlreadyShown } from "@/lib/requestError";
 
 import { toolsApi } from "@/app/tools/api";
-import type { BotProfileResponse, ModelEndpoint } from "@/app/tools/api-types";
+import type { BotProfileResponse, ModelEndpoint } from "@/lib/api-types";
 import type { BotDropTarget } from "@/app/tools/botModelDrag";
 import { planBotDrop, planRouteDrop } from "@/app/tools/botModelMove";
 import {
@@ -16,9 +16,9 @@ import {
   routeDescriptor,
   runtimeForAgentBackend,
   runtimeLabel,
-} from "@/lib/ui/endpointOptions";
-import { ModelPickerModal } from "@/lib/ui/ModelPickerModal";
-import { fetchModelEndpoints, useModelEndpoints } from "@/lib/ui/useModelEndpoints";
+} from "@/app/models/endpointOptions";
+import { ModelPickerModal } from "@/app/models/ModelPickerModal";
+import { fetchModelEndpoints, useModelEndpoints } from "@/app/models/useModelEndpoints";
 
 export type MovableBot = BotProfileResponse["profiles"][number];
 type MoveNotice = { tone: "success" | "error"; text: string };

@@ -8,6 +8,12 @@ on:
         description: Full 40-character commit SHA on main to build and publish
         required: true
         type: string
+  # A release calls this when its pin is stale.
+  workflow_call:
+    inputs:
+      sha:
+        required: true
+        type: string
 
 permissions: {}
 

@@ -1,7 +1,9 @@
 import { useMutation, useQueryClient, type QueryClient } from "@tanstack/react-query";
-import { ApiError, toolsApi, type ProfileDetail } from "@/app/tools/api";
+import { ApiError } from "@/lib/apiClient";
+import { toolsApi, type ProfileDetail } from "@/app/tools/api";
 import { useChatStore } from "@/app/chat/useChatStore";
 import { viewerAuthorQueryKey } from "@/app/chat/useViewerAuthor";
+import { emitAppEvent } from "@/lib/appEvents";
 
 export type ProfileEntityType = "user" | "bot";
 export type ProfileTarget = { type: ProfileEntityType; id: string };
@@ -64,7 +66,7 @@ export async function saveProfileFields({ type, id }: ProfileTarget, fields: Pro
       displayName: saved.name, color: saved.color || "slate",
       avatar: saved.avatar ?? null, avatarRender: saved.avatar_render ?? null,
     });
-    window.dispatchEvent(new CustomEvent("app:bots-updated"));
+    emitAppEvent("app:bots-updated");
     return;
   }
   if (type === "bot" && Object.keys(fields).some((key) => key !== "summary")) {

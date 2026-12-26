@@ -9,6 +9,7 @@
  * (triggerMessageId, source, association ids) are never serialized, so this
  * client type reflects the public read model exactly.
  */
+import { apiError } from "@/lib/apiClient";
 import type {
   ChangedFileEntry,
   ChangedFilesSummary,
@@ -71,20 +72,6 @@ export interface TaskConversationContext {
   failures: TaskContextFailure[];
 }
 
-async function readErrorDetail(response: Response): Promise<string> {
-  const payload = await response.json().catch(() => ({})) as {
-    error?: string;
-    detail?: string;
-    message?: string;
-  };
-  return (
-    payload.detail
-    || payload.error
-    || payload.message
-    || `Request failed (${response.status})`
-  );
-}
-
 /**
  * Build a request URL with an optional `userId` query param — the standard
  * client-supplied identity hint used across the app (chat.ts and friends).
@@ -111,7 +98,7 @@ export async function fetchTaskConversationContext(
     ),
     { cache: "no-store", signal: init?.signal },
   );
-  if (!response.ok) throw new Error(await readErrorDetail(response));
+  if (!response.ok) throw await apiError(response);
   return response.json() as Promise<TaskConversationContext>;
 }
 
@@ -133,7 +120,7 @@ export async function setTaskPrimarySession(
     ),
     { method: "PUT", cache: "no-store" },
   );
-  if (!response.ok) throw new Error(await readErrorDetail(response));
+  if (!response.ok) throw await apiError(response);
   notifyTimelineWrite(undefined, init?.userId);
   return response.json() as Promise<SetPrimaryResult>;
 }
@@ -154,10 +141,6 @@ export interface TaskAssociationSessionResult {
   source: string;
   linkedAt: string;
   lastUsedAt: string;
-}
-
-export interface UnlinkTurnResult {
-  deleted: true;
 }
 
 export interface UnlinkSessionResult {
@@ -188,12 +171,12 @@ export async function attachTaskSession(
       }),
     },
   );
-  if (!response.ok) throw new Error(await readErrorDetail(response));
+  if (!response.ok) throw await apiError(response);
   notifyTimelineWrite(init.botId, init.userId);
   return response.json() as Promise<TaskAssociationSessionResult>;
 }
 
-/** Link one exact turn to a task (chat "Link to task" + auto-link paths). */
+/** Link one exact turn to a task (chat "Link to task"). */
 export async function linkTaskTurn(
   taskRef: string,
   sessionId: string,
@@ -223,30 +206,9 @@ export async function linkTaskTurn(
       }),
     },
   );
-  if (!response.ok) throw new Error(await readErrorDetail(response));
+  if (!response.ok) throw await apiError(response);
   notifyTimelineWrite(init.botId, init.userId);
   return response.json() as Promise<TaskAssociationSessionResult>;
-}
-
-/** Unlink one exact turn — leaves the session association intact. */
-export async function unlinkTaskTurn(
-  taskRef: string,
-  sessionId: string,
-  triggerMessageId: string,
-  init?: { userId?: string | null },
-): Promise<UnlinkTurnResult> {
-  const response = await fetch(
-    withUserId(
-      `/api/tasks/tasks/${encodeURIComponent(taskRef)}/conversation-context`
-      + `/sessions/${encodeURIComponent(sessionId)}`
-      + `/turns/${encodeURIComponent(triggerMessageId)}`,
-      init?.userId,
-    ),
-    { method: "DELETE", cache: "no-store" },
-  );
-  if (!response.ok) throw new Error(await readErrorDetail(response));
-  notifyTimelineWrite(undefined, init?.userId);
-  return response.json() as Promise<UnlinkTurnResult>;
 }
 
 /** Unlink a whole conversation. If it was primary, server auto-promotes another. */
@@ -263,7 +225,7 @@ export async function unlinkTaskConversationSession(
     ),
     { method: "DELETE", cache: "no-store" },
   );
-  if (!response.ok) throw new Error(await readErrorDetail(response));
+  if (!response.ok) throw await apiError(response);
   notifyTimelineWrite(undefined, init?.userId);
   return response.json() as Promise<UnlinkSessionResult>;
 }

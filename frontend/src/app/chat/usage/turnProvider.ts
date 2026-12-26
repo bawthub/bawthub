@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { toolsApi } from "@/app/tools/api";
-import { accessPathQualifier, providerDisplayName, type AccessPathLike } from "@/lib/ui/modelProviders";
+import { accessPathQualifier, providerDisplayName, type AccessPathLike } from "@/app/models/modelProviders";
 import type { TurnAccessPath } from "../messageTypes";
 
 /** Who served a turn: vendor key (icon), vendor name, and the access route. */

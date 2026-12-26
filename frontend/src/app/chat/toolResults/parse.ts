@@ -67,16 +67,19 @@ export function persistedOutput(value: unknown): { preview: string; size?: strin
 }
 
 /**
- * JSON cut off at an arbitrary byte, closed after its last complete array
- * element: `{"result":[{…},{…},{"id":"x","con` reads as the first two
- * messages. Null when no array element finished before the cut.
+ * JSON cut off at an arbitrary character, closed so it parses. Null when
+ * nothing before the cut can be closed.
+ *
+ * `lastElement` ends after the last complete array element, so a list never
+ * shows half a row: `{"result":[{…},{…},{"id":"x","con` reads as its first two
+ * messages. `cut` keeps everything up to where the text stopped: an open string
+ * ends there and open objects and arrays close.
  */
-export function closeTruncatedJson(text: string): unknown {
+export function closeJson(text: string, end: "lastElement" | "cut"): unknown {
   const stack: string[] = [];
   let inString = false;
   let escaped = false;
-  let safeEnd = -1;
-  let safeStack: string[] = [];
+  let safe: { end: number; stack: string[] } | null = null;
   for (let i = 0; i < text.length; i += 1) {
     const ch = text[i];
     if (inString) {
@@ -89,16 +92,26 @@ export function closeTruncatedJson(text: string): unknown {
     else if (ch === "{" || ch === "[") stack.push(ch);
     else if (ch === "}" || ch === "]") {
       stack.pop();
-      if (stack[stack.length - 1] === "[") {
-        safeEnd = i + 1;
-        safeStack = [...stack];
-      }
+      if (stack[stack.length - 1] === "[") safe = { end: i + 1, stack: [...stack] };
     }
   }
-  if (safeEnd < 0) return null;
-  const closers = safeStack.reverse().map((open) => (open === "[" ? "]" : "}")).join("");
+  let body = text;
+  let open = stack;
+  if (end === "lastElement") {
+    if (!safe) return null;
+    body = text.slice(0, safe.end);
+    open = safe.stack;
+  } else {
+    if (inString) {
+      // Drop a half-written escape (`\`, `\u00`) so the string closes cleanly.
+      body = body.replace(/\\u[0-9a-fA-F]{0,3}$/, "");
+      if (escaped) body = body.slice(0, -1);
+      body += "\"";
+    }
+    body = body.replace(/,\s*$/, "");
+  }
   try {
-    return JSON.parse(text.slice(0, safeEnd) + closers);
+    return JSON.parse(body + open.reverse().map((bracket) => (bracket === "[" ? "]" : "}")).join(""));
   } catch {
     return null;
   }
@@ -140,51 +153,15 @@ export function cappedChars(value: unknown): number | null {
   return match ? Number(match[1]) : null;
 }
 
-/**
- * JSON cut off at an arbitrary character, closed where it stopped: an open
- * string ends there and open objects and arrays close. Null when the cut
- * falls where no value can be closed (a key without its value).
- */
-export function closeCutJson(text: string): unknown {
-  const stack: string[] = [];
-  let inString = false;
-  let escaped = false;
-  for (const ch of text) {
-    if (inString) {
-      if (escaped) escaped = false;
-      else if (ch === "\\") escaped = true;
-      else if (ch === "\"") inString = false;
-      continue;
-    }
-    if (ch === "\"") inString = true;
-    else if (ch === "{" || ch === "[") stack.push(ch);
-    else if (ch === "}" || ch === "]") stack.pop();
-  }
-  let body = text;
-  if (inString) {
-    // Drop a half-written escape (`\`, `\u00`) so the string closes cleanly.
-    body = body.replace(/\\u[0-9a-fA-F]{0,3}$/, "");
-    if (escaped) body = body.slice(0, -1);
-    body += "\"";
-  }
-  body = body.replace(/,\s*$/, "");
-  const closers = [...stack].reverse().map((open) => (open === "[" ? "]" : "}")).join("");
-  try {
-    return JSON.parse(body + closers);
-  } catch {
-    return null;
-  }
-}
-
-function parseJsonText(value: string): unknown {
+export function parseJsonText(value: string): unknown {
   const persisted = persistedOutput(value);
-  if (persisted) return closeTruncatedJson(persisted.preview.trim()) ?? undefined;
+  if (persisted) return closeJson(persisted.preview.trim(), "lastElement") ?? undefined;
   const trimmed = value.trim().replace(UNTRUSTED_LABEL, "");
   if (!(trimmed.startsWith("{") || trimmed.startsWith("["))) return undefined;
   try {
     return JSON.parse(trimmed);
   } catch {
-    if (CAP_NOTE.test(trimmed)) return closeCutJson(trimmed.replace(CAP_NOTE, "")) ?? undefined;
+    if (CAP_NOTE.test(trimmed)) return closeJson(trimmed.replace(CAP_NOTE, ""), "cut") ?? undefined;
     return parseJsonLines(trimmed);
   }
 }
@@ -208,6 +185,12 @@ function parseJsonLines(text: string): unknown[] | undefined {
   return values;
 }
 
+function isContentBlock(item: unknown): boolean {
+  if (typeof item === "string") return true;
+  const record = asRecord(item);
+  return !!record && (!!str(record.type) || (typeof record.text === "string" && Object.keys(record).length === 1));
+}
+
 /**
  * Find the first value `accept` recognizes inside JSON strings, MCP content
  * blocks and `{result}`-style wrappers. Plain strings are offered to `accept`
@@ -222,10 +205,10 @@ export function unwrapToolResult<T>(value: unknown, accept: (value: unknown) => 
     return parsed === undefined ? null : unwrapToolResult(parsed, accept, depth + 1);
   }
   if (Array.isArray(value)) {
-    // Only MCP content blocks ({type, text}) and JSON text wrap a result.
-    // Any other array is data: the caller saw it whole and declined it, so
+    // Only MCP content blocks ({type, text}, or a bare {text}) and JSON text
+    // wrap a result. Any other array is data: the caller saw it whole and declined it, so
     // picking one member out would show a partial list as a complete one.
-    if (!value.every((item) => typeof item === "string" || str(asRecord(item)?.type))) return null;
+    if (!value.every(isContentBlock)) return null;
     for (const item of value) {
       const found = unwrapToolResult(item, accept, depth + 1);
       if (found !== null) return found;
@@ -240,6 +223,11 @@ export function unwrapToolResult<T>(value: unknown, accept: (value: unknown) => 
     if (found !== null) return found;
   }
   return null;
+}
+
+/** The stored text is only part of the result, so nothing parsed from it is whole. */
+export function isCutResult(value: unknown): boolean {
+  return unwrapToolResult(value, (part) => (cappedChars(part) !== null || persistedOutput(part) ? true : null)) === true;
 }
 
 const ERROR_ENVELOPE_KEYS = new Set(["error", "detail", "code", "error_code", "message", "hint", "status", "success", "ok"]);

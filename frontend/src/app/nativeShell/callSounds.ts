@@ -8,7 +8,7 @@ import { createEarconPlayer, prepareEarcons, type Earcon } from "./earcons";
  */
 export function connectCallSounds(play?: (e: Earcon) => (() => void) | void): () => void {
   const player = createEarconPlayer(play);
-  /** The call is moving here from the other window: it already connected. */
+  /** The call moves here from the other window, or is called again another way: it already connected. */
   let moved = false;
   let was: "off" | "starting" | "dialling" | "on" = "off";
   let queued = false;
@@ -28,8 +28,8 @@ export function connectCallSounds(play?: (e: Earcon) => (() => void) | void): ()
     const now = local?.inCall ? (s.callConnected ? "on" : "dialling") : local?.isStarting ? "starting" : "off";
     if (s.resume?.seconds) moved = true;
     if (now !== "off" && was === "off") prepareEarcons();
-    // Hanging up before it connected is no failure either.
-    const silent = (moved && now === "on") || (was === "dialling" && now === "off" && !s.callError);
+    // Hanging up to call again another way isn't an end; hanging up before it connected is no failure either.
+    const silent = (moved && now === "on") || (!!s.movingCall && now !== "on") || (was === "dialling" && now === "off" && !s.callError);
     if (now === "on" || (now === "off" && !s.resume)) moved = false;
     was = now;
     player.update({

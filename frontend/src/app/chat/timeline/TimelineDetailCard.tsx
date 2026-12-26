@@ -9,7 +9,8 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { ExternalLink } from "lucide-react";
-import { timelineDetailQuery, type TimelineIndex, type TimelineSession } from "./timelineApi";
+import { timelineDetailQuery } from "./timelineApi";
+import type { TimelineIndex, TimelineSession } from "@/lib/timelineTypes";
 import { formatClock, relativeDayLabel } from "./timelineDates";
 import { sessionLabel, type TimelineMark } from "./timelineMarks";
 import TimelineSummaryExcerpts from "./TimelineSummaryExcerpts";

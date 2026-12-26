@@ -3,11 +3,11 @@
 import { useCallback, useMemo, useRef } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { toolsApi } from "@/app/tools/api";
-import type { RuntimeSettingsResponse } from "@/app/tools/api-types";
+import type { RuntimeSettingsResponse } from "@/lib/api-types";
 import {
   ALL_SETTINGS_KEY, patchRuntimeSetting, runtimeSetting, runtimeSettingsKey, useRuntimeSettings,
 } from "@/app/tools/runtimeSettings";
-import { notifyRequestFailure } from "@/app/notifications/notifyRequestFailure";
+import { notifyRequestFailure } from "@/lib/notifications/notifyRequestFailure";
 import { toggleHistoryShortcutScope } from "./continuityShortcut";
 
 /**

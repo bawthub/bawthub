@@ -1,19 +1,25 @@
 import { prisma } from "./prisma";
-import { resolveLlmUrl } from "./llmUrl";
+import { llmFetch } from "./llmFetch";
 import { DISPATCH_ACTOR } from "./agentActivity";
 import { TaskUpdateHandler, type TaskStatusWrite, type TaskWriteContext } from "./taskWrites/handler";
 
 const TYPE = "task.dispatch_delivery";
 
-/** A proxy/server error may arrive after the completion request was accepted. */
+/**
+ * A proxy/server error may arrive after the completion request was accepted.
+ * 499: a newer message to the bot stopped this reply; resending would stop that one.
+ */
 export function isAmbiguousCompletionStatus(status: number): boolean {
-  return status >= 500 || status === 408 || status === 429;
+  return status >= 500 || status === 408 || status === 429 || status === 499;
 }
 
+/** The finished answer; a reply cut short (stopped, or out of tokens) isn't one. */
 export function completedChatResponseText(value: unknown): string | null {
   if (!value || typeof value !== "object") return null;
-  const candidate = value as { choices?: Array<{ message?: { content?: unknown } }> };
-  const text = candidate.choices?.[0]?.message?.content;
+  const candidate = value as { choices?: Array<{ message?: { content?: unknown }; finish_reason?: unknown }> };
+  const choice = candidate.choices?.[0];
+  if (choice?.finish_reason === "length" || choice?.finish_reason === "cancelled") return null;
+  const text = choice?.message?.content;
   return typeof text === "string" && text.trim() ? text : null;
 }
 
@@ -121,13 +127,13 @@ export async function submitTaskDispatchDelivery(
   llmUrl: string, req: TaskDispatchDeliveryRequest,
   options: { fetchImpl?: typeof fetch; timeoutMs?: number } = {},
 ): Promise<TaskDispatchSubmission> {
-  const fetchImpl = options.fetchImpl ?? fetch;
   let response: Response;
   try {
-    response = await fetchImpl(`${llmUrl.replace(/\/+$/, "")}/v1/inter-bot-deliveries`, {
+    response = await llmFetch(null, `${llmUrl.replace(/\/+$/, "")}/v1/inter-bot-deliveries`, {
+      fetchImpl: options.fetchImpl,
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify(taskDispatchDeliveryBody(req)),
-      signal: AbortSignal.timeout(options.timeoutMs ?? 30_000),
+      timeoutMs: options.timeoutMs ?? 30_000,
     });
   } catch (error) {
     return { kind: "uncertain", reason: `Delivery request outcome uncertain: ${describe(error)}` };
@@ -160,15 +166,46 @@ function describe(error: unknown): string {
  */
 const DEAD_DELIVERY_ROLLBACK: Record<TaskDispatchOrigin, {
   claimed: "IN_PROGRESS" | "PLANNING";
-  data: (reason: string) => TaskStatusWrite["data"];
+  status: "FAILED" | "QUEUED";
   /** Release the claim only when the bot never started: a started bot may still be on the card. */
   unstartedOnly?: true;
 }> = {
-  manual: { claimed: "IN_PROGRESS", data: (reason) => ({ status: "FAILED", response: reason }) },
-  plan: { claimed: "PLANNING", data: (reason) => ({ status: "FAILED", response: reason }) },
+  manual: { claimed: "IN_PROGRESS", status: "FAILED" },
+  plan: { claimed: "PLANNING", status: "FAILED" },
   // Nobody ran it, so the card waits again; the receipt keeps the reason.
-  handoff: { claimed: "IN_PROGRESS", data: () => ({ status: "QUEUED" }), unstartedOnly: true },
+  handoff: { claimed: "IN_PROGRESS", status: "QUEUED", unstartedOnly: true },
 };
+
+/**
+ * Release a dead delivery's claim. A card that reads FAILED gets back the
+ * answer its claim replaced; without one it shows the reason.
+ */
+async function releaseDeadClaim(
+  ctx: TaskWriteContext, taskId: string, origin: TaskDispatchOrigin,
+  claim: { botId: string; claimId?: string; triggerMessageId: string }, reason: string,
+): Promise<void> {
+  const { claimed, status } = DEAD_DELIVERY_ROLLBACK[origin];
+  const guard = { status: claimed, agentBotId: claim.botId, ...(claim.claimId ? { dispatchClaimId: claim.claimId } : {}) };
+  if (status === "QUEUED") {
+    await ctx.writeStatus({ taskId, guard, data: { status } });
+    return;
+  }
+  const answer = await replacedAnswer(ctx, taskId, claim.triggerMessageId);
+  await ctx.writeStatus({ taskId, guard, reason, data: { status, response: answer ?? reason } });
+}
+
+/** The answer a claim cleared: the newest kept response, because any later response write ends the claim. */
+async function replacedAnswer(ctx: TaskWriteContext, taskId: string, triggerMessageId: string): Promise<string | null> {
+  const claim = await ctx.tx.agentActivity.findFirst({
+    where: { taskId, type: "task.dispatched", meta: { path: ["triggerMessageId"], equals: triggerMessageId } },
+    select: { meta: true },
+  });
+  if (!(claim?.meta as { replacedAnswer?: boolean } | undefined)?.replacedAnswer) return null;
+  const kept = await ctx.tx.agentTaskTextRevision.findFirst({
+    where: { taskId, field: "response" }, orderBy: [{ createdAt: "desc" }, { id: "desc" }], select: { value: true },
+  });
+  return kept?.value ?? null;
+}
 
 /**
  * Release a claim whose delivery was refused, in the caller's run, and keep
@@ -178,12 +215,8 @@ export async function recordRefusedDispatch(
   ctx: TaskWriteContext, taskId: string,
   receipt: Omit<TaskDispatchDeliveryReceipt, "deliveryId" | "status"> & { origin: TaskDispatchOrigin; reason: string },
 ): Promise<void> {
-  const rollback = DEAD_DELIVERY_ROLLBACK[receipt.origin];
   await ctx.record({ type: TYPE, taskId, meta: { ...receipt, deliveryId: "", status: "failed" } });
-  await ctx.writeStatus({
-    taskId, guard: { status: rollback.claimed, agentBotId: receipt.botId, dispatchClaimId: receipt.triggerMessageId },
-    data: rollback.data(receipt.reason),
-  });
+  await releaseDeadClaim(ctx, taskId, receipt.origin, { ...receipt, claimId: receipt.triggerMessageId }, receipt.reason);
 }
 
 interface DeliveryStatus {
@@ -243,18 +276,16 @@ export async function reconcileTaskDispatchDelivery(taskId: string): Promise<Tas
   const receipt = row.meta as unknown as TaskDispatchDeliveryReceipt;
   if (receipt.status !== "queued" || !receipt.deliveryId || !receipt.triggerMessageId) return receipt;
   try {
-    const llmUrl = await resolveLlmUrl();
-    const response = await fetch(`${llmUrl.replace(/\/+$/, "")}/v1/inter-bot-deliveries/${encodeURIComponent(receipt.deliveryId)}`, {
-      signal: AbortSignal.timeout(2500), cache: "no-store",
+    const response = await llmFetch(null, `/v1/inter-bot-deliveries/${encodeURIComponent(receipt.deliveryId)}`, {
+      timeoutMs: 2500,
     });
     if (!response.ok) return receipt;
     const delivery = await response.json() as DeliveryStatus;
     const terminal = progressedTaskDispatchDelivery(receipt, delivery);
     if (!terminal) return receipt;
     if (terminal.status === "started") return terminal;
-    const dead = (terminal.status === "failed" || terminal.status === "cancelled") && receipt.origin
-      ? DEAD_DELIVERY_ROLLBACK[receipt.origin] : undefined;
-    const rollback = dead?.unstartedOnly && delivery.dispatch_started_at ? undefined : dead;
+    const dead = terminal.status === "failed" || terminal.status === "cancelled" ? receipt.origin : undefined;
+    const release = dead && DEAD_DELIVERY_ROLLBACK[dead].unstartedOnly && delivery.dispatch_started_at ? undefined : dead;
     const settled = await TaskUpdateHandler.run(DISPATCH_ACTOR, async (ctx) => {
       const updated = await ctx.tx.agentActivity.updateMany({
         where: { id: row.id, taskId, type: TYPE, AND: [
@@ -264,12 +295,8 @@ export async function reconcileTaskDispatchDelivery(taskId: string): Promise<Tas
         ] },
         data: { meta: { ...terminal } },
       });
-      if (updated.count !== 1 || !rollback) return updated.count === 1;
-      await ctx.writeStatus({
-        taskId, guard: { status: rollback.claimed, agentBotId: receipt.botId,
-          ...(receipt.claimId ? { dispatchClaimId: receipt.claimId } : {}) },
-        data: rollback.data(`Dispatch delivery ${terminal.status}: ${terminal.reason}`),
-      });
+      if (updated.count !== 1 || !release) return updated.count === 1;
+      await releaseDeadClaim(ctx, taskId, release, receipt, `Dispatch delivery ${terminal.status}: ${terminal.reason}`);
       return true;
     });
     return settled ? terminal : receipt;
@@ -387,10 +414,9 @@ async function recoverTaskDispatchAdmission(taskId: string, receiptTrigger?: unk
   try {
     const admission = await dispatchAdmission(taskId);
     if (!admission || receiptTrigger === admission.triggerMessageId) return undefined;
-    const llmUrl = await resolveLlmUrl();
     const query = new URLSearchParams({ idempotency_key: admission.triggerMessageId, limit: "2" });
-    const response = await fetch(`${llmUrl.replace(/\/+$/, "")}/v1/inter-bot-deliveries?${query}`, {
-      signal: AbortSignal.timeout(2500), cache: "no-store",
+    const response = await llmFetch(null, `/v1/inter-bot-deliveries?${query}`, {
+      timeoutMs: 2500,
     });
     if (response.status !== 200) return null;
     const payload: unknown = await response.json();
@@ -431,11 +457,8 @@ async function recoverTaskDispatchAdmission(taskId: string, receiptTrigger?: unk
         data: { taskId, type: TYPE, actorType: "system", meta: { ...receipt } },
       });
       if (receipt.status === "failed") {
-        const rollback = DEAD_DELIVERY_ROLLBACK[admission.origin];
         if (admission.origin === "handoff") await requeueMissedHandoff(ctx, taskId, admission.botId);
-        await ctx.writeStatus({ taskId,
-          guard: { status: rollback.claimed, agentBotId: admission.botId, dispatchClaimId: admission.claimId },
-          data: rollback.data(`Dispatch admission absent: ${receipt.reason}`) });
+        await releaseDeadClaim(ctx, taskId, admission.origin, admission, `Dispatch admission absent: ${receipt.reason}`);
       }
       return row;
     });

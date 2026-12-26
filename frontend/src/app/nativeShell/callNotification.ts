@@ -6,8 +6,7 @@ import type { ConversationPhase } from "../useVoiceCallEngine";
  */
 export type CallNotificationStatus = "Listening" | "Thinking" | "Talking" | "Paused" | "Muted";
 
-/** Matches the in-app call label (callStatusLabel): Muted wins, then the bot
- *  working, speaking, or listening with auto-reply paused. */
+/** Muted wins, then the bot working, speaking, or listening with auto-reply paused. */
 export function callNotificationStatus(
   phase: ConversationPhase | null | undefined,
   isMuted: boolean,

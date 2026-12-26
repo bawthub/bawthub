@@ -1,4 +1,4 @@
-import { timeAgo } from "@/lib/timeAgo";
+import { formatDayTime, timeAgo } from "@/lib/dates";
 import type { PendingApproval } from "../chat/useChatStore";
 
 /**
@@ -119,7 +119,7 @@ export function opsRunRowText(approval: Pick<PendingApproval, "toolName" | "argu
 export interface ApprovalAge {
   /** "5m ago", or "" when the time is unknown. */
   relative: string;
-  /** Local clock time, with the date once it is not today. */
+  /** Local clock time, with the day once it is not today. */
   clock: string;
   /** Full local date and time for the hover/long-press title. */
   exact: string;
@@ -131,11 +131,9 @@ export function approvalAge(receivedAt: number | undefined, now = Date.now()): A
   if (!receivedAt || !Number.isFinite(receivedAt)) return null;
   const date = new Date(receivedAt);
   const iso = date.toISOString();
-  const sameDay = date.toDateString() === new Date(now).toDateString();
-  const time = date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
   return {
     relative: timeAgo(iso, now),
-    clock: sameDay ? time : `${date.toLocaleDateString([], { month: "short", day: "numeric" })} ${time}`,
+    clock: formatDayTime(iso, now),
     exact: date.toLocaleString(),
     iso,
   };

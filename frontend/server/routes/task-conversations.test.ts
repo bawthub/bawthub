@@ -197,6 +197,8 @@ test("internal validation rejects malformed identifiers, unknown fields, and ove
       { botId: "x".repeat(65) },
       { userId: "x".repeat(65) },
       { unsupported: true },
+      { source: "RECON" },
+      { turn: { ...base.turn, source: "RECON" } },
       { turn: { ...base.turn, triggerMessageId: "msg-1" } },
       { turn: { ...base.turn, turnId: "turn-not-canonical" } },
       { turn: { ...base.turn, unsupported: true } },

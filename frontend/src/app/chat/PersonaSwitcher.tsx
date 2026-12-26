@@ -1,5 +1,6 @@
 "use client";
 
+import { apiError } from "@/lib/apiClient";
 import React, { useCallback, useEffect, useState } from "react";
 import { PopupShell } from "@/lib/ui/PopupShell";
 import {
@@ -15,6 +16,7 @@ import {
 } from "lucide-react";
 import { toolsApi, type Persona } from "@/app/tools/api";
 import QuickSystemPromptEditor, { type PromptEditTarget } from "./QuickSystemPromptEditor";
+import { Notice } from "@/lib/ui/Notice";
 
 interface PersonaSwitcherProps {
   selectedBot: string;
@@ -103,7 +105,7 @@ export default function PersonaSwitcher({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ bot_id: selectedBot }),
       });
-      if (!response.ok) throw new Error((await response.text().catch(() => "")) || "Reset failed");
+      if (!response.ok) throw await apiError(response, "Reset failed");
       setPendingReset(false);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to reset session");
@@ -167,15 +169,13 @@ export default function PersonaSwitcher({
 
           <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-5 py-4">
             {error && (
-              <div className="rounded-xl border border-red-400/35 bg-red-500/10 px-3 py-2 text-body text-red-200">
+              <Notice tone="error">
                 {error}
-              </div>
+              </Notice>
             )}
 
             {pendingReset && (
-              <div className="flex items-center justify-between gap-3 rounded-xl border border-amber-400/30 bg-amber-500/12 px-3 py-2 text-body text-amber-100">
-                <span>Agent session must reset for the new persona to apply.</span>
-                <button
+              <Notice tone="warning" action={<button
                   type="button"
                   onClick={() => void resetSession()}
                   disabled={resetting}
@@ -183,8 +183,7 @@ export default function PersonaSwitcher({
                 >
                   {resetting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RotateCcw className="h-3.5 w-3.5" />}
                   Reset now
-                </button>
-              </div>
+                </button>}>Agent session must reset for the new persona to apply.</Notice>
             )}
 
             {loading ? (

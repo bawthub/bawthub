@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { accessLaneKind, accessLaneKindText, accessLaneLabel, botRouteSummary, isProviderExpanded, loadProviderExpansion, prioritizePopulatedProviders, providersWithPendingLogin, routeLabel, saveProviderExpansion } from "./modelCatalogPresentation";
+import { accessLaneKind, accessLaneKindText, accessLaneLabel, botRouteSummary, isProviderExpanded, loadProviderExpansion, prioritizePopulatedProviders, providersWithPendingLogin, saveProviderExpansion } from "./modelCatalogPresentation";
 
 test("only a provider whose browser-login account has a pending attempt is reopened", () => {
   const accounts: Record<string, { id: string; auth_methods: string[] }[]> = {
@@ -72,59 +72,6 @@ test("populated providers come first, with alphabetical ordering inside both tie
   const result = prioritizePopulatedProviders(providers, (a, b) => a.key.localeCompare(b.key));
   assert.deepEqual(result.map((provider) => provider.key), ["anthropic", "openai", "custom", "kimi"]);
   assert.equal(providers[0], empty, "sorting must not mutate the input");
-});
-
-const route = (auth_mechanism: string, protocol = "anthropic-messages", engine_kind: string | null = null) =>
-  ({ access_vendor: "anthropic", protocol, auth_mechanism, engine_kind });
-
-test("OAuth siblings distinguish accounts even while loading or when names coincide", () => {
-  const first = { ...route("oauth"), access_path_key: "anthropic-oauth" };
-  const second = { ...first, access_path_key: "anthropic-oauth-2" };
-  for (const accountLabel of [undefined, "Shared"]) {
-    const pair = [first, second].map(item => ({ ...item, accountLabel }));
-    assert.notEqual(routeLabel(pair[0], pair).label, routeLabel(pair[1], pair).label);
-  }
-  const routes = [{ ...first, accountLabel: "one@example.com" }, { ...second, accountLabel: "Work" }, route("api-key")];
-  assert.deepEqual(routes.map(item => routeLabel(item, routes).label), ["one@example.com", "Work", "API key"]);
-});
-
-test("app-authorized ChatGPT and Codex routes stay visibly distinct", () => {
-  const app = { ...route("oauth", "responses"), access_vendor: "openai", access_path_key: "openai-chatgpt-app" };
-  const codex = { ...app, access_path_key: "openai-oauth" };
-  assert.deepEqual(routeLabel(app, [app, codex]), { label: "ChatGPT app", metered: false });
-  assert.deepEqual(routeLabel(codex, [app, codex]), { label: "Codex subscription", metered: false });
-});
-
-test("routes that differ by credential are named by what pays for them", () => {
-  const api = route("api-key");
-  const sub = route("oauth");
-  assert.deepEqual(routeLabel(api, [api, sub]), { label: "API key", metered: true });
-  assert.deepEqual(routeLabel(sub, [api, sub]), { label: "Subscription", metered: false });
-});
-
-test("routes sharing a credential fall back to the access-path qualifier", () => {
-  const chat = route("api-key", "chat-completions");
-  const responses = route("api-key", "responses");
-  assert.deepEqual(routeLabel(chat, [chat, responses]), { label: "Chat API", metered: false });
-  assert.deepEqual(routeLabel(responses, [chat, responses]), { label: "Responses API", metered: false });
-  const ollama = route("none", "chat-completions", "ollama");
-  assert.equal(routeLabel(ollama, [ollama, route("none")]).label, "Ollama");
-});
-
-test("only an API key beside a subscription is flagged as metered", () => {
-  const chat = route("api-key", "chat-completions");
-  const responses = route("api-key", "responses");
-  assert.equal(routeLabel(chat, [chat, responses]).metered, false);
-});
-
-test("a label that repeats across vendors gains the vendor", () => {
-  const direct = route("api-key");
-  const relay = { ...route("api-key"), access_vendor: "openrouter" };
-  const sub = route("oauth");
-  const siblings = [direct, relay, sub];
-  assert.deepEqual(routeLabel(direct, siblings), { label: "API key · Anthropic", metered: true });
-  assert.deepEqual(routeLabel(relay, siblings), { label: "API key · OpenRouter", metered: true });
-  assert.deepEqual(routeLabel(sub, siblings), { label: "Subscription", metered: false });
 });
 
 test("bot routes read as the program plus what pays for the call", () => {

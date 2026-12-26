@@ -1,4 +1,5 @@
 import { randomUuid } from "@/lib/randomUuid";
+import { onAppEvent } from "@/lib/appEvents";
 
 /** Opt-in, dev-only geometry capture. Never changes layout or scroll position. */
 export function submitViewportTraceEnabled(search: string, dev: boolean): boolean {
@@ -134,9 +135,9 @@ export function installSubmitViewportTrace(textarea: HTMLTextAreaElement | null)
     frame = requestAnimationFrame(tick);
     timer = window.setTimeout(finish, 3200);
   };
-  window.addEventListener("bawthub:touch-message-submit", onSubmit);
+  const offSubmit = onAppEvent("bawthub:touch-message-submit", onSubmit);
   return () => {
-    window.removeEventListener("bawthub:touch-message-submit", onSubmit);
+    offSubmit();
     stopCapture?.();
   };
 }

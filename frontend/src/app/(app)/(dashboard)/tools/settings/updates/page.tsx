@@ -1,14 +1,15 @@
 "use client";
 
+import { SwitchTrack } from "@/lib/ui/Switch";
 import { Check, Copy, ExternalLink, Loader2, RefreshCw } from "lucide-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import clsx from "clsx";
 import SectionHeader from "../_components/SectionHeader";
-import { copyText } from "@/app/chat/clipboard";
+import { copyToClipboard } from "@/lib/clipboard";
 import { CoreMarkdown } from "@/lib/MarkdownRenderer";
-import { useLiveRefresh } from "@/app/notifications/liveRefresh";
-import { requestApi } from "../../approvals/_lib/types";
+import { useLiveRefresh } from "@/lib/notifications/liveRefresh";
+import { requestApi } from "@/lib/opsApi";
 import {
   addressPanel, labelProblem, liveCallWarning, PHONE_ACCESS_COMMAND, updateCommands, updateHeadline, upgradePanel, type UpdatesView, type UpdateChannel,
 } from "./updatesView";
@@ -41,7 +42,7 @@ function CopyLine({ command, label = "Copy command", large = false }: { command:
         aria-label={label}
         className="flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-white/60 hover:bg-white/10 hover:text-white"
         onClick={() => {
-          void copyText(command).then((ok) => {
+          void copyToClipboard(command).then((ok) => {
             if (!ok) return;
             setCopied(true);
             setTimeout(() => setCopied(false), 1500);
@@ -324,9 +325,7 @@ function AutoCheckRow({ on, canManage, busy, onChange }: { on: boolean; canManag
       </span>
       <span className={clsx("flex shrink-0 items-center gap-2.5 text-caption text-white/70 group-enabled:group-hover:text-white", !canManage && "opacity-50")}>
         <span>{on ? "On" : "Off"}</span>
-        <span aria-hidden className={clsx("flex h-[22px] w-[38px] items-center rounded-full p-[3px] transition-colors", on ? "bg-cyan-600" : "bg-slate-500")}>
-          <span className={clsx("h-4 w-4 rounded-full bg-white transition-transform", on && "translate-x-4")} />
-        </span>
+        <SwitchTrack on={on} />
       </span>
     </button>
   );

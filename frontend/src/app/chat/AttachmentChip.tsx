@@ -14,6 +14,7 @@ import {
   Loader2,
 } from "lucide-react";
 import type { MessageAttachment } from "./useChatStore";
+import { formatBytes } from "@/lib/format";
 
 /**
  * AttachmentChip — compact link card for a non-image attachment (TASK-847).
@@ -27,14 +28,6 @@ import type { MessageAttachment } from "./useChatStore";
  *
  * 44px tall to keep the touch target honest on mobile.
  */
-export function formatAttachmentSize(bytes: number | undefined): string | null {
-  if (typeof bytes !== "number" || !Number.isFinite(bytes) || bytes < 0) return null;
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
-}
-
 export function attachmentIconFor(mime: string, filename: string | undefined) {
   const m = (mime || "").toLowerCase();
   const ext = (filename || "").split(".").pop()?.toLowerCase() ?? "";
@@ -65,7 +58,7 @@ export interface AttachmentChipProps {
 
 export default function AttachmentChip({ attachment, stopPropagation, uploading }: AttachmentChipProps) {
   const name = attachment.filename || attachment.assetId;
-  const size = formatAttachmentSize(attachment.sizeBytes);
+  const size = attachment.sizeBytes == null ? null : formatBytes(attachment.sizeBytes);
   const icon = attachmentIconFor(attachment.mimeType, attachment.filename);
   const downloadHref = attachment.urls.download ?? attachment.urls.original;
   const stop = stopPropagation ? (e: React.MouseEvent) => e.stopPropagation() : undefined;

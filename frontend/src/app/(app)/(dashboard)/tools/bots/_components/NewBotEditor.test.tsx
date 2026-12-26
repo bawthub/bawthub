@@ -6,7 +6,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 import type { ModelEndpoint } from "@/app/tools/api";
 import { NEW_BOT_SLUG_RULE } from "@/lib/botSlug";
-import { modelEndpointsQueryKey } from "@/lib/ui/useModelEndpoints";
+import { modelEndpointsQueryKey } from "@/app/models/useModelEndpoints";
 import { blankBotDraft } from "../_lib/createDraft";
 import { NewBotEditor } from "./NewBotEditor";
 
@@ -53,7 +53,7 @@ test("TASK-1889: pending creation locks draft and dismissal with accessible busy
 
 test("TASK-1889: rejected draft remains rendered with an accessible error", () => {
   const html = render({ valid: true, error: "Duplicate slug. Your draft is kept." });
-  assert.match(html, /role="alert"[^>]*>Duplicate slug. Your draft is kept./);
+  assert.match(html, /role="alert".*>Duplicate slug. Your draft is kept./);
   assert.match(html, /value="new-bot"/);
   assert.match(html, /Deliberate prompt/);
 });

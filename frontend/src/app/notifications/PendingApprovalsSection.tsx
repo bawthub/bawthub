@@ -1,8 +1,8 @@
 "use client";
 
 import { ChevronRight, ShieldAlert } from "lucide-react";
-import { BotChip } from "../chat/BotChip";
-import { baseToolName } from "../chat/approvalFacts";
+import { BotChip } from "@/lib/bots/BotChip";
+import { baseToolName } from "../chat/approvalSummary";
 import { useRelayParty } from "./InterBotRelay";
 import { approvalAge, approvalRowText, type PendingApprovalEntry } from "./pendingApprovals";
 

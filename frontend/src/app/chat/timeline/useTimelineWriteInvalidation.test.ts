@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { TimelineIndex } from "./timelineApi";
+import type { TimelineIndex } from "@/lib/timelineTypes";
 import { turnCompleteNeedsTimelineRefetch } from "./useTimelineWriteInvalidation";
 
 const TS = Date.UTC(2026, 0, 15, 12) / 1000;

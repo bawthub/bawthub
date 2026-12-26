@@ -4,7 +4,7 @@
  * audio button and the playback queue use. Turns keep running and a call stays
  * connected; with nothing playing it does nothing.
  */
-import { stopAuditions } from "@/lib/voiceCatalog/useVoiceAudition";
+import { stopAuditions } from "@/app/voiceCatalog/useVoiceAudition";
 import { stopResponseAudioForDictation } from "../responseAudio/responseAudioStore";
 import { useVoiceCallControls } from "../../voiceCallControls";
 import { useVoicePlaybackStore } from "./voicePlaybackStore";
@@ -32,5 +32,5 @@ export function stopAllPlayback(): void {
   // Only while the call's bot is heard: stopTalking also ends a reply that
   // hasn't started speaking yet.
   const call = useVoiceCallControls.getState();
-  if (call.botSentence !== "") call.controls?.stopTalking();
+  if (call.botHeard) call.controls?.stopTalking();
 }

@@ -4,18 +4,18 @@ import React, { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Check, ChevronDown, ChevronUp, Clock3, Coins, Loader2, Maximize2, Minus, Wrench, X } from "lucide-react";
 import { RichMarkdown } from "@/lib/MarkdownRenderer";
-import { useAppStore } from "../../useAppStore";
+import { useAppStore } from "@/lib/useAppStore";
 import { fetchCompleteToolResult } from "../activity/toolResultApi";
 import { formatDuration } from "../chatTimestamps";
-import { fmtTokens } from "../usage/contextUsage";
 import { agentReport } from "./agentHandBack";
 import { ChildToolCallsContext } from "../toolMeta";
 import type { ToolActivityCall } from "../activity/agentActivity";
 import { useAgentGroup, type AgentDockEntry } from "./useAgentDock";
-import { BotChip } from "../BotChip";
+import { BotChip } from "@/lib/bots/BotChip";
 import { useRelayParty } from "../../notifications/InterBotRelay";
 import SubagentModal from "./SubagentModal";
 import { OUTCOME_TONE, type Outcome } from "../outcomeTone";
+import { formatTokens } from "@/lib/format";
 
 /** Reports longer than this start collapsed behind "Show full report". */
 const COLLAPSE_CHARS = 700;
@@ -43,7 +43,7 @@ function StatPills({ durationMs, tools, tokens, partial = false }: { durationMs?
   const pills = [
     { key: "time", Icon: Clock3, text: formatDuration(durationMs), tone: "bg-sky-400/10 text-sky-200 ring-sky-400/25" },
     { key: "tools", Icon: Wrench, text: tools > 0 ? `${tools} ${tools === 1 ? "tool" : "tools"}` : "", tone: "bg-amber-400/10 text-amber-200 ring-amber-400/25" },
-    { key: "tok", Icon: Coins, text: tokens != null ? `${partial ? "≥" : ""}${fmtTokens(tokens)} tok` : "", tone: "bg-violet-400/10 text-violet-200 ring-violet-400/25" },
+    { key: "tok", Icon: Coins, text: tokens != null ? `${partial ? "≥" : ""}${formatTokens(tokens)} tok` : "", tone: "bg-violet-400/10 text-violet-200 ring-violet-400/25" },
   ].filter((p) => p.text);
   if (pills.length === 0) return null;
   return (

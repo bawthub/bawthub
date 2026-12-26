@@ -13,8 +13,9 @@
  * queued turn whose producer kept changing, left untouched so Stop can retry. Only `cancelled` and `worker_finalized`
  * confirm teardown of a running execution; `already_completed` also confirms
  * the turn has ended. Other outcomes get a quiet unconfirmed note. */
+import { apiError } from "@/lib/apiClient";
 import { create } from "zustand";
-import { notify } from "../../notifications/notify";
+import { notify } from "@/lib/notifications/notify";
 import { seedQueueHoldFromAbort } from "./queueHold";
 
 /** Client ceiling, above the app's 30s abort bound so a slow-but-answering
@@ -127,13 +128,6 @@ export const selectBotStopping = (botId: string | null | undefined) =>
 export const selectMessageStopping = (botId: string | null | undefined, turnId: string | null | undefined) =>
   turnId ? selectTurnStopping(turnId) : selectBotStopping(botId);
 
-async function describeFailure(res: Response): Promise<string> {
-  const body = await res.json().catch(() => null) as { detail?: unknown; error?: unknown } | null;
-  const detail = typeof body?.detail === "string" ? body.detail
-    : typeof body?.error === "string" ? body.error : res.statusText;
-  return `HTTP ${res.status}${detail ? `: ${detail}` : ""}`;
-}
-
 async function sendStop(
   turnId: string, botId: string, source: StopSource, provenance?: StopProvenance,
 ): Promise<StopOutcome> {
@@ -144,7 +138,7 @@ async function sendStop(
       body: JSON.stringify(provenance ? { turn_id: turnId, source, provenance } : { turn_id: turnId, source }),
       signal: AbortSignal.timeout(STOP_REQUEST_TIMEOUT_MS),
     });
-    if (!res.ok) return { ok: false, error: await describeFailure(res) };
+    if (!res.ok) return { ok: false, error: (await apiError(res)).message };
     const body = await res.json().catch(() => null) as { detail?: unknown } | null;
     seedQueueHoldFromAbort(botId, body);
     return { ok: true, ...parseStopDetail(body?.detail) };

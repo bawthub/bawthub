@@ -3,13 +3,14 @@
 import { useState, useRef, useEffect, useCallback } from "react";
 import { Send, Loader2, MessageSquare, Bot, ChevronDown } from "lucide-react";
 import { useBotBySlug } from "@/lib/useBots";
-import { useBotColors } from "@/app/chat/useBotColors";
-import { BotAvatar } from "@/app/chat/BotAvatar";
+import { useBotColors } from "@/lib/bots/useBotColors";
+import { BotAvatar } from "@/lib/bots/BotAvatar";
 import { getPalette } from "@/lib/botColorUtils";
 import ChatBubble from "@/lib/ChatBubble";
 import type { AgentProject } from "@/app/tasks/api";
 import type { ProjectChatPromptProject } from "@/app/tasks/projectChatPrompt";
 import { useProjectChat, type ProjectChatMessage } from "./useProjectChat";
+import { Notice } from "@/lib/ui/Notice";
 
 interface ProjectChatProps {
   project: ProjectChatPromptProject & Pick<AgentProject, "id" | "agentBotId">;
@@ -203,9 +204,9 @@ export default function ProjectChat({ project }: ProjectChatProps) {
             ))}
 
             {error && (
-              <div className="rounded-lg border border-red-400/20 bg-red-500/10 px-2.5 py-1.5 text-caption text-red-300">
+              <Notice tone="error" size="sm">
                 {error}
-              </div>
+              </Notice>
             )}
           </div>
 

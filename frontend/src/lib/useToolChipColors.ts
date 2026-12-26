@@ -1,8 +1,9 @@
 "use client";
 
+import { requestJson } from "@/lib/apiClient";
 import { useEffect, useLayoutEffect } from "react";
 import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
-import { onAppResync } from "@/app/chat/stream/appResync";
+import { onAppResync } from "@/lib/appResync";
 import {
   sanitizeToolChipColors,
   TOOL_CHIP_FAMILIES,
@@ -12,7 +13,9 @@ import {
   PANE_CLEAR_ATTR,
   toolFrameVars,
   toolPaneBg,
+  type ToolChipColor,
   type ToolChipColors,
+  type ToolColorKey,
 } from "./toolChipColors";
 
 export const TOOL_CHIP_COLORS_URL = "/api/preferences/tool-chip-colors";
@@ -32,17 +35,12 @@ function patchToolLook(queryClient: QueryClient, patch: Partial<ToolLook>): void
   queryClient.setQueryData<ToolLook>(TOOL_CHIP_COLORS_QUERY_KEY, (look) => ({ colors: {}, outline: true, ...look, ...patch }));
 }
 
-export async function saveToolChipColors(colors: ToolChipColors): Promise<ToolChipColors> {
-  const response = await fetch(TOOL_CHIP_COLORS_URL, {
-    method: "PUT",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ colors }),
-  });
-  if (!response.ok) {
-    const payload = await response.json().catch(() => null) as { error?: string } | null;
-    throw new Error(payload?.error ?? `Save failed (${response.status})`);
-  }
-  const payload = await response.json() as { colors?: unknown };
+/** The families an edit touched; null puts one back to its default. */
+type ToolChipChanges = Partial<Record<ToolColorKey, ToolChipColor | null>>;
+
+export async function saveToolChipColors(colors: ToolChipChanges): Promise<ToolChipColors> {
+  const payload = await requestJson<{ colors?: unknown }>(
+    TOOL_CHIP_COLORS_URL, { method: "PUT", body: JSON.stringify({ colors }) }, "Save failed");
   return sanitizeToolChipColors(payload.colors);
 }
 
@@ -51,11 +49,11 @@ export type ToolChipSaveStatus = { state: "saving" | "saved" | "error"; error?: 
 
 /*
  * One writer for the whole app. The query cache and DB are global, so the
- * pending map, PUT queue and generation are module state too. A save that was
+ * pending changes, PUT queue and generation are module state too. A save that was
  * started on a page the user has since left can therefore never land over a
  * newer edit made after returning.
  */
-let pendingColors: ToolChipColors | null = null;
+let pendingChanges: ToolChipChanges | null = null;
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
 let saveChain: Promise<void> = Promise.resolve();
 let saveGeneration = 0;
@@ -75,29 +73,40 @@ export function subscribeToolChipSaveStatus(listener: (status: ToolChipSaveStatu
 export function queueToolChipColorSave(queryClient: QueryClient, next: ToolChipColors, delayMs = TOOL_CHIP_SAVE_DELAY_MS): void {
   // A background refetch must not briefly repaint the old color mid-edit.
   void queryClient.cancelQueries({ queryKey: TOOL_CHIP_COLORS_QUERY_KEY });
+  const shown = queryClient.getQueryData<ToolLook>(TOOL_CHIP_COLORS_QUERY_KEY)?.colors ?? {};
   patchToolLook(queryClient, { colors: next });
-  pendingColors = next;
+  // Only what changed is sent, so a window with an old copy can't undo another's
+  // colors. An empty map is "Reset all": every family, seen here or not.
+  const resetAll = Object.keys(next).length === 0;
+  for (const family of [...TOOL_CHIP_FAMILIES, TOOL_PANE_KEY] as ToolColorKey[]) {
+    if (resetAll || JSON.stringify(shown[family]) !== JSON.stringify(next[family])) {
+      pendingChanges = { ...pendingChanges, [family]: next[family] ?? null };
+    }
+  }
   emitSaveStatus({ state: "saving" });
   if (saveTimer) clearTimeout(saveTimer);
   saveTimer = setTimeout(() => { saveTimer = null; void flushToolChipColorSave(queryClient); }, delayMs);
 }
 
-/** Save the pending map now. PUTs run one at a time, in edit order. */
+/** Save the pending changes now. PUTs run one at a time, in edit order. */
 export function flushToolChipColorSave(queryClient: QueryClient): Promise<void> {
   if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; }
   saveChain = saveChain.then(async () => {
-    const next = pendingColors;
+    const next = pendingChanges;
     if (!next) return;
-    pendingColors = null;
+    pendingChanges = null;
     const generation = ++saveGeneration;
     try {
       const saved = await saveToolChipColors(next);
       // A newer edit owns the cache; only the latest save settles it.
-      if (generation !== saveGeneration || pendingColors) return;
+      if (generation !== saveGeneration || pendingChanges) return;
       patchToolLook(queryClient, { colors: saved });
       emitSaveStatus({ state: "saved" });
     } catch (err) {
-      if (pendingColors) return; // the next save carries the full map anyway
+      if (pendingChanges) { // the next save carries these too
+        pendingChanges = { ...next, ...(pendingChanges as ToolChipChanges) };
+        return;
+      }
       emitSaveStatus({ state: "error", error: err instanceof Error ? err.message : "Save failed" });
       await queryClient.invalidateQueries({ queryKey: TOOL_CHIP_COLORS_QUERY_KEY });
     }

@@ -8,7 +8,7 @@
  * a preset without tags is an assistant. Pure: the panel renders what this returns.
  */
 
-export type TeamPurpose = "software" | "everyday";
+export type TeamPurpose = "solo" | "everyday" | "software";
 export type TeamSize = "full" | "small";
 export type TeamRole = "lead" | "coordinator" | "coder" | "reviewer" | "arbiter" | "assistant";
 
@@ -29,10 +29,14 @@ export interface TeamMember {
   proposed: boolean;
 }
 
-export const PURPOSES: { id: TeamPurpose; icon: string; title: string; detail: string }[] = [
-  { id: "software", icon: "💻", title: "Building software", detail: "A team that plans, codes, reviews and merges" },
-  { id: "everyday", icon: "🏠", title: "Everyday help", detail: "A coordinator and an assistant for home, research and writing" },
-];
+/** The teams on offer, for the coordinator a new install starts with. */
+export function purposes(coordinator: { name: string; icon?: string } | null): { id: TeamPurpose; icon: string; title: string; detail: string }[] {
+  return [
+    { id: "solo", icon: coordinator?.icon || "🤖", title: `Just ${coordinator?.name ?? "a coordinator"}`, detail: "One bot that does the work itself" },
+    { id: "everyday", icon: "🏠", title: "Everyday help", detail: "Adds an assistant for quick questions and writing" },
+    { id: "software", icon: "💻", title: "Building software", detail: "Adds a team that plans, codes, reviews and merges" },
+  ];
+}
 
 /** Plain words for each role: a short label and its job in one line. */
 export const ROLE_COPY: Record<TeamRole, { label: string; plural: string; job: string }> = {
@@ -47,7 +51,7 @@ export const ROLE_COPY: Record<TeamRole, { label: string; plural: string; job: s
   coder: { label: "Coder", plural: "Coders", job: "Builds what the coordinator assigns." },
   reviewer: { label: "Reviewer", plural: "Reviewers", job: "Checks each change before it's merged." },
   arbiter: { label: "Merger", plural: "Mergers", job: "Merges approved changes and settles conflicts between them." },
-  assistant: { label: "Assistant", plural: "Assistants", job: "Your everyday helper: questions, plans, writing and errands." },
+  assistant: { label: "Assistant", plural: "Assistants", job: "Your everyday helper: quick questions, writing and ideas." },
 };
 
 /** Layer order: who sits above whom. */
@@ -55,6 +59,7 @@ const ORDER: TeamRole[] = ["lead", "coordinator", "coder", "reviewer", "arbiter"
 
 /** How many of each role a purpose proposes; roles listed with 0 are offered unchecked. */
 const SHAPES: Record<TeamPurpose, Record<TeamSize, Partial<Record<TeamRole, number>>>> = {
+  solo: { full: { coordinator: 1 }, small: { coordinator: 1 } },
   software: {
     full: { lead: 1, coordinator: 1, coder: 3, reviewer: 1, arbiter: 1 },
     small: { lead: 0, coordinator: 1, coder: 1, reviewer: 1, arbiter: 0 },
@@ -87,13 +92,20 @@ export function withCoordinator(selection: string[], presets: readonly TeamPrese
   return [...selection, offered[0].ref];
 }
 
+/** The coordinator the user will talk to: the checked one, else the one setup would add. */
+export function startingCoordinator<T extends TeamPreset>(selection: readonly string[], presets: readonly T[]): T | null {
+  const offered = ranked(presets.filter((preset) => preset.coordinates));
+  return offered.find((preset) => selection.includes(preset.ref)) ?? offered[0] ?? null;
+}
+
 /** The one checked coordinator a new install can't drop, or null when it may be unchecked. */
 export function lockedCoordinator(selection: readonly string[], presets: readonly TeamPreset[], required: boolean): string | null {
   const checked = presets.filter((preset) => preset.coordinates && selection.includes(preset.ref));
   return required && checked.length === 1 ? checked[0].ref : null;
 }
 
-/** Shown on the locked row. */
+/** Shown on the locked row, where another coordinator is on offer and where none is. */
+export const ONLY_COORDINATOR_NOTE = "Always included.";
 export const LOCKED_COORDINATOR_NOTE = "Always included: this is the bot you start with. To swap it, check another coordinator first.";
 
 /**
@@ -155,16 +167,17 @@ export function suggestedEndpoints(
   return out;
 }
 
-function list(names: string[]): string {
+function list(names: string[], join = "and"): string {
   if (names.length <= 1) return names[0] ?? "";
-  return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+  return `${names.slice(0, -1).join(", ")} ${join} ${names[names.length - 1]}`;
 }
 
 /**
  * One plain line on how work flows through the checked team, for example
  * "You tell <coordinator> what you want. <coordinator> hands work to
  * <coders>. <reviewer> reviews each change and <merger> merges approved
- * changes." Names come from the user's presets.
+ * changes." Beside an assistant the user has two bots to talk to, so it says
+ * what to bring to which. Names come from the user's presets.
  */
 export function teamFlow(members: readonly TeamMember[], checked: ReadonlySet<string>, nameOf: (ref: string) => string): string {
   const on = members.filter((m) => checked.has(m.ref));
@@ -179,7 +192,8 @@ export function teamFlow(members: readonly TeamMember[], checked: ReadonlySet<st
   if (coders.length) steps.push(`${who} hands work to ${list(coders)}`);
   if (reviewers.length) steps.push(`${list(reviewers)} ${reviewers.length > 1 ? "review" : "reviews"} each change`);
   if (mergers.length) steps.push(`${list(mergers)} ${mergers.length > 1 ? "merge" : "merges"} approved changes`);
-  let text = `You tell ${who} what you want.`;
+  const assistants = contact.role === "coordinator" ? names("assistant") : [];
+  let text = assistants.length ? `Give ${who} the jobs that take a while, like “compare laptops for school and pick one”.` : `You tell ${who} what you want.`;
   // Handing out work is its own sentence: "hands work to Al and Codex
   // reviews each change" would read as work going to both.
   const [first, ...rest] = steps;
@@ -187,7 +201,6 @@ export function teamFlow(members: readonly TeamMember[], checked: ReadonlySet<st
   if (rest.length) text += ` ${list(rest)}.`;
   const lead = on.find((m) => m.role === "lead" && m.ref !== contact.ref);
   if (lead) text += ` ${nameOf(lead.ref)} sets direction and checks quality.`;
-  const assistants = names("assistant");
-  if (assistants.length) text += ` ${list(assistants)} ${assistants.length > 1 ? "are" : "is"} there for everyday questions and writing.`;
+  if (assistants.length) text += ` Ask ${list(assistants, "or")} quick questions, like “what goes with salmon?”. If you’re not sure, start with ${who}.`;
   return text;
 }

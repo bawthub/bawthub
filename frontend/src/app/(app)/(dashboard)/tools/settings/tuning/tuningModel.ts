@@ -2,7 +2,7 @@
 // value comes from (default, changed for all bots, a bot's own), grouped by
 // topic. Pure: the page renders it, tests cover it.
 
-import type { ConfigSchemaEntry, SettingsResponse } from "@/app/tools/api-types";
+import type { ConfigSchemaEntry, SettingsResponse } from "@/lib/api-types";
 import type { CuratedKey } from "../_lib/tuningCuratedKeys";
 
 export type SettingRecord = SettingsResponse["settings"][number];
@@ -32,6 +32,9 @@ export interface TuningSetting {
 
 /** Where a row's shown value comes from. */
 export type RowSource = "default" | "changed" | "own" | "inherited";
+
+/** Lists of ready tools are picked on a bot's page and in its tags, not typed here (TASK-4141). */
+const EDITED_ELSEWHERE = new Set(["mcp_always_loaded_tools", "own_ready_tools"]);
 
 export const OTHER_GROUP = "Other";
 const CURATED_GROUP = "System & URLs";
@@ -94,7 +97,7 @@ export function buildSettings(
     const i = groupOrder.indexOf(g);
     return i === -1 ? groupOrder.length : i;
   };
-  const out = [...byKey.values()];
+  const out = [...byKey.values()].filter((s) => !EDITED_ELSEWHERE.has(s.key));
   for (const s of out) s.overrides.sort((a, b) => a.bot.localeCompare(b.bot));
   return out.sort((a, b) => rank(a.group) - rank(b.group) || a.label.localeCompare(b.label));
 }

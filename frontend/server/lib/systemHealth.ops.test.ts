@@ -14,6 +14,8 @@ const definition = (name: string, kind: HealthCheckDefinition["kind"] = "docker"
 const stamped = (rows: HealthCheckDefinition[]) => rows.map((row) => ({ ...row, createdAt: new Date(0), updatedAt: new Date(1) }));
 before(async () => {
   const prisma: Record<string, unknown> = {
+    $executeRaw: async () => 1,
+    dataChange: { findUnique: async () => null, create: async () => ({}) },
     $queryRaw: async () => [{ value: 1 }],
     // Rollback is proven in the pg test; here a throw just has to surface.
     $transaction: async (fn: (tx: unknown) => Promise<unknown>) => fn(prisma),

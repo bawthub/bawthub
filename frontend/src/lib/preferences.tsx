@@ -11,13 +11,14 @@ import {
   type ReactNode,
 } from "react";
 import { PREFERENCE_ORDER_HEADER } from "@/lib/prefKeys";
-import { useAppStore } from "@/app/useAppStore";
-import { notifyRequestFailure } from "@/app/notifications/notifyRequestFailure";
+import { useAppStore } from "@/lib/useAppStore";
+import { notifyRequestFailure } from "@/lib/notifications/notifyRequestFailure";
 import { RequestError } from "@/lib/requestError";
 import { randomUuid } from "@/lib/randomUuid";
-import { onAppResync } from "@/app/chat/stream/appResync";
-import { AVATAR_MODEL_CHANGED_WINDOW_EVENT, AVATAR_MODEL_PREF_KEY, parseAvatarModelChanged } from "@/lib/avatarModelLive";
+import { onAppResync } from "@/lib/appResync";
+import { AVATAR_MODEL_PREF_KEY, parseAvatarModelChanged } from "@/lib/avatarModelLive";
 import { claimLegacyPreferenceOwner } from "./legacyPreferenceOwner";
+import { onAppEvent } from "./appEvents";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -335,14 +336,12 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
   // TASK-3889: an avatar picked on another device. The server sends the frame
   // only to this user's windows; an unsaved pick made here wins over it.
   useEffect(() => {
-    const onChanged = (event: Event) => {
-      const modelPath = parseAvatarModelChanged((event as CustomEvent).detail);
+    return onAppEvent("app:avatar-model-changed", (detail) => {
+      const modelPath = parseAvatarModelChanged(detail);
       if (!modelPath || !shouldApplyRemote(scopedKey(selectedUser, AVATAR_MODEL_PREF_KEY), outstandingRef.current)) return;
       markChanged(selectedUser, AVATAR_MODEL_PREF_KEY);
       updateStore(selectedUser, (prev) => ({ ...prev, [AVATAR_MODEL_PREF_KEY]: modelPath }));
-    };
-    window.addEventListener(AVATAR_MODEL_CHANGED_WINDOW_EVENT, onChanged);
-    return () => window.removeEventListener(AVATAR_MODEL_CHANGED_WINDOW_EVENT, onChanged);
+    });
   }, [selectedUser, markChanged, updateStore]);
 
   const broadcastPreference = useCallback((message: PreferenceMutation) => {

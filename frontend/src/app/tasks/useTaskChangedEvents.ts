@@ -7,11 +7,10 @@
 
 import { useEffect } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { onAppResync } from "../chat/stream/appResync";
+import { onAppResync } from "@/lib/appResync";
 import { applyGridChanges, type GridChange } from "@/app/(app)/(dashboard)/tasks/_components/useTasksGrid";
-import {
-  DELIVERY_WINDOW_EVENT, TASK_CHANGED_WINDOW_EVENT, applyBlockedCount, applyDispatchDelivery, createTaskChangeCoalescer, invalidateTaskQueries, taskChangedBlockedCount, taskChangedIds, taskChangedRows,
-} from "./taskChangedEvents";
+import { applyBlockedCount, applyDispatchDelivery, createTaskChangeCoalescer, invalidateTaskQueries, taskChangedBlockedCount, taskChangedIds, taskChangedRows } from "./taskChangedEvents";
+import { onAppEvent } from "@/lib/appEvents";
 
 /** Mount once, beside the app-level event stream. */
 export function useTaskChangedEvents(): void {
@@ -32,8 +31,7 @@ export function useTaskChangedEvents(): void {
       changes = [];
       invalidateTaskQueries(queryClient, ids, known);
     });
-    const onTaskChanged = (event: Event) => {
-      const detail = (event as CustomEvent).detail;
+    const offTaskChanged = onAppEvent("app:task-changed", (detail) => {
       const blocked = taskChangedBlockedCount(detail);
       // An unstamped event, or a stale stamp (arrived after a newer one),
       // carries no usable count: an older stamp means a newer count is
@@ -44,15 +42,13 @@ export function useTaskChangedEvents(): void {
       if (change) changes.push(change);
       else rowsMissing = true;
       coalescer.push(taskChangedIds(detail));
-    };
-    const onDelivery = (event: Event) => applyDispatchDelivery(queryClient, (event as CustomEvent).detail);
-    window.addEventListener(TASK_CHANGED_WINDOW_EVENT, onTaskChanged);
-    window.addEventListener(DELIVERY_WINDOW_EVENT, onDelivery);
+    });
+    const offDelivery = onAppEvent("app:inter-bot-delivery", (detail) => applyDispatchDelivery(queryClient, detail));
     // TASK-1184: every connect, reconnect, wake and network return.
     const offResync = onAppResync(() => { countMissing = true; rowsMissing = true; coalescer.push(null); }, undefined, { spread: true });
     return () => {
-      window.removeEventListener(TASK_CHANGED_WINDOW_EVENT, onTaskChanged);
-      window.removeEventListener(DELIVERY_WINDOW_EVENT, onDelivery);
+      offTaskChanged();
+      offDelivery();
       offResync();
       coalescer.dispose();
     };

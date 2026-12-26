@@ -3,7 +3,7 @@ import * as THREE from "three";
 import { useLoader, useThree } from "@react-three/fiber";
 import { useGarmentDepthBias } from "./garmentDepthBias";
 import { FBXLoader } from "three/examples/jsm/loaders/FBXLoader.js";
-import { GLTFLoader, type GLTFParser } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { GLTFLoader, type GLTF, type GLTFParser } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { VRM } from "@pixiv/three-vrm";
 import { useProfilePhysics } from "./profilePhysics";
 import { useMotionRecorder } from "./useMotionRecorder";
@@ -194,49 +194,22 @@ export default function AvatarModel(props: AvatarModelProps) {
   }
 }
 
-// ─── FBX Loader Shell ──────────────────────────────────────────────────────
+// ─── What every shell shares ───────────────────────────────────────────────
 
-function FbxModel({
-  modelPath, isSpeaking, audioAmplitudeRef, analyserRef,
-  meshVisibility, morphOverrides, materialOverrides, onModelDiscovered,
-  animationClips, activeClipName, onClipComplete, armSpaceOffset = 0,
-  boneMappingOverride, morphTargetOverride,
-}: AvatarModelProps) {
-  const fbx = useLoader(FBXLoader, modelPath, (loader) => loadForViewer(loader, clearAvatarModelCache));
+type ModelSetup = ReturnType<typeof useModelSetup>;
 
-  const setup = useModelSetup({
-    scene: fbx,
-    modelType: "fbx",
-    modelPath,
-    meshVisibility,
-    morphOverrides,
-    materialOverrides,
-    boneMappingOverride,
-    morphTargetOverride,
-    onModelDiscovered,
-  });
-
-  const { activeClipNameRef } = useAnimations({
-    animationClips,
-    modelType: "fbx",
-    mixerRef: setup.mixerRef,
-    actionsRef: setup.actionsRef,
-    retargetMapRef: setup.retargetMapRef,
-    targetRestPosesRef: setup.targetRestPosesRef,
-    meshMapVersion: setup.meshMapVersion,
-    setupDone: setup.setupDone,
-    activeClipName,
-    onClipComplete,
-  });
-
+/** Mouth, blink and arms for one model; the VRM shell adds its body motion. */
+function useSpeech(
+  modelType: "fbx" | "glb" | "vrm",
+  setup: ModelSetup,
+  { isSpeaking, audioAmplitudeRef, analyserRef, morphOverrides, armSpaceOffset = 0, activeClipName }: AvatarModelProps,
+  own: Partial<Parameters<typeof useLipSync>[0]>,
+): void {
   useLipSync({
-    modelType: "fbx",
+    modelType,
     isSpeaking,
     audioAmplitudeRef,
     analyserRef,
-    mixerRef: setup.mixerRef,
-    actionsRef: setup.actionsRef,
-    activeClipNameRef,
     meshMapRef: setup.meshMapRef,
     bonesRef: setup.bonesRef,
     mouthMorphRef: setup.mouthMorphRef,
@@ -247,11 +220,68 @@ function FbxModel({
     morphOverrides,
     armSpaceOffset,
     hasRequestedClip: activeClipName != null,
+    ...own,
   });
+}
 
-  useDisposeOnUnmount(fbx, FBXLoader, modelPath);
+/** Clips through the mixer, then speech over them: FBX and GLB bodies. */
+function useClipBody(modelType: "fbx" | "glb", setup: ModelSetup, props: AvatarModelProps): void {
+  const { animationClips, activeClipName, onClipComplete } = props;
+  const { mixerRef, actionsRef } = setup;
+  const { activeClipNameRef } = useAnimations({
+    animationClips,
+    modelType,
+    mixerRef,
+    actionsRef,
+    retargetMapRef: setup.retargetMapRef,
+    targetRestPosesRef: setup.targetRestPosesRef,
+    meshMapVersion: setup.meshMapVersion,
+    activeClipName,
+    onClipComplete,
+  });
+  useSpeech(modelType, setup, props, { mixerRef, actionsRef, activeClipNameRef });
+}
 
-  return <primitive object={fbx} />;
+/** The saved look on a GLB or VRM: effects, menu, skin, style, then parts and
+ *  shapes. The order matters: each step builds on what the one before it did
+ *  to the scene, and the menu is applied again last so what it claims wins. */
+function useGltfLook(
+  { parser }: GLTF,
+  scene: THREE.Object3D,
+  { modelPath, meshVisibility, morphOverrides, materialOverrides, morphTargetOverride, onModelDiscovered }: AvatarModelProps,
+  { bodyReady = false, vrm, ...own }: Partial<Parameters<typeof useModelSetup>[0]> & {
+    /** Its motion drives it, so it can be grounded while hidden; a GLB is grounded after its clip settles. */
+    bodyReady?: boolean;
+  },
+) {
+  // Before useModelControls: it hides the emitters' inactive gates first.
+  const legacyLook = legacyLookOf(materialOverrides);
+  const menuValues = useMeshLinkedValues(parser, materialOverrides.modelControls, meshVisibility);
+  const particles = useModelParticles(parser, scene, menuValues);
+  const { spec: controlsSpec, reapply: reapplyControls, inherited: controlsInherited } = useModelControls(parser, scene, menuValues, legacyLook);
+  // TASK-3641: skin a hair beyond worn clothes stays hidden behind them.
+  useGarmentDepthBias(scene, parser, controlsSpec, vrm);
+  const styleValues = useMenuStyleValues(controlsSpec, materialOverrides.styleControls, menuValues, legacyLook);
+  const { spec: styleSpec, ready: styleReady } = useStyleLayers(parser, scene, styleValues);
+  const menuInherited = useMenuInherited(controlsSpec, styleSpec, controlsInherited, materialOverrides.styleControls, menuValues, legacyLook);
+  const reportDiscovery = useDiscoveryWithStyle(onModelDiscovered, styleSpec, scene, controlsSpec, menuInherited);
+
+  const setup = useModelSetup({
+    scene,
+    modelType: vrm ? "vrm" : "glb",
+    modelPath,
+    vrm,
+    meshVisibility,
+    morphOverrides,
+    materialOverrides,
+    morphTargetOverride,
+    onModelDiscovered: reportDiscovery,
+    poseReady: styleReady && bodyReady,
+    ...own,
+  });
+  // After useModelSetup's visibility/morph effects, so menu-claimed targets keep the menu's state.
+  React.useEffect(() => { reapplyControls(); }, [reapplyControls, meshVisibility, morphOverrides, materialOverrides.materialVisibility, setup.meshMapVersion]);
+  return { setup, particles, styleReady };
 }
 
 /** Keep a freshly loaded scene hidden until its saved look is applied.
@@ -276,77 +306,38 @@ function useShowWhenApplied(scene: THREE.Object3D, meshMapVersion: number, parts
   return group;
 }
 
-// ─── GLB/GLTF Loader Shell ─────────────────────────────────────────────────
+// ─── FBX Loader Shell ──────────────────────────────────────────────────────
 
-function GlbModel({
-  modelPath, isSpeaking, audioAmplitudeRef, analyserRef,
-  meshVisibility, morphOverrides, materialOverrides, onModelDiscovered,
-  animationClips, activeClipName, onClipComplete, armSpaceOffset = 0,
-  boneMappingOverride, morphTargetOverride,
-}: AvatarModelProps) {
-  const gl = useThree((s) => s.gl);
-  const gltf = useLoader(GLTFLoader, modelPath, (loader) =>
-    configureAvatarLoader(loader, gl, { forget: clearAvatarModelCache }),
-  );
-  // Before useModelControls: it hides the emitters' inactive gates first.
-  const legacyLook = legacyLookOf(materialOverrides);
-  const menuValues = useMeshLinkedValues(gltf.parser, materialOverrides.modelControls, meshVisibility);
-  const particles = useModelParticles(gltf.parser, gltf.scene, menuValues);
-  const { spec: controlsSpec, reapply: reapplyControls, inherited: controlsInherited } = useModelControls(gltf.parser, gltf.scene, menuValues, legacyLook);
-  // TASK-3641: skin a hair beyond worn clothes stays hidden behind them.
-  useGarmentDepthBias(gltf.scene, gltf.parser, controlsSpec);
-  const styleValues = useMenuStyleValues(controlsSpec, materialOverrides.styleControls, menuValues, legacyLook);
-  const { spec: styleSpec, ready: styleReady } = useStyleLayers(gltf.parser, gltf.scene, styleValues);
-  const menuInherited = useMenuInherited(controlsSpec, styleSpec, controlsInherited, materialOverrides.styleControls, menuValues, legacyLook);
-  const reportDiscovery = useDiscoveryWithStyle(onModelDiscovered, styleSpec, gltf.scene, controlsSpec, menuInherited);
-
+function FbxModel(props: AvatarModelProps) {
+  const { modelPath, meshVisibility, morphOverrides, materialOverrides, onModelDiscovered, boneMappingOverride, morphTargetOverride } = props;
+  const fbx = useLoader(FBXLoader, modelPath, (loader) => loadForViewer(loader, clearAvatarModelCache));
   const setup = useModelSetup({
-    scene: gltf.scene,
-    modelType: "glb",
+    scene: fbx,
+    modelType: "fbx",
     modelPath,
-    gltfAnimations: gltf.animations,
     meshVisibility,
     morphOverrides,
     materialOverrides,
     boneMappingOverride,
     morphTargetOverride,
-    onModelDiscovered: reportDiscovery,
+    onModelDiscovered,
   });
-  // After useModelSetup's visibility/morph effects, so menu-claimed targets keep the menu's state.
-  React.useEffect(() => { reapplyControls(); }, [reapplyControls, meshVisibility, morphOverrides, materialOverrides.materialVisibility, setup.meshMapVersion]);
+  useClipBody("fbx", setup, props);
+  useDisposeOnUnmount(fbx, FBXLoader, modelPath);
 
-  const { activeClipNameRef } = useAnimations({
-    animationClips,
-    modelType: "glb",
-    mixerRef: setup.mixerRef,
-    actionsRef: setup.actionsRef,
-    retargetMapRef: setup.retargetMapRef,
-    targetRestPosesRef: setup.targetRestPosesRef,
-    meshMapVersion: setup.meshMapVersion,
-    setupDone: setup.setupDone,
-    activeClipName,
-    onClipComplete,
-  });
+  return <primitive object={fbx} />;
+}
 
-  useLipSync({
-    modelType: "glb",
-    isSpeaking,
-    audioAmplitudeRef,
-    analyserRef,
-    mixerRef: setup.mixerRef,
-    actionsRef: setup.actionsRef,
-    activeClipNameRef,
-    meshMapRef: setup.meshMapRef,
-    bonesRef: setup.bonesRef,
-    mouthMorphRef: setup.mouthMorphRef,
-    mouthMorphFallbackRef: setup.mouthMorphFallbackRef,
-    blinkMorphRef: setup.blinkMorphRef,
-    hasAaExpression: setup.hasAaExpression,
-    aaExpressionName: setup.aaExpressionName,
-    morphOverrides,
-    armSpaceOffset,
-    hasRequestedClip: activeClipName != null,
-  });
+// ─── GLB/GLTF Loader Shell ─────────────────────────────────────────────────
+
+function GlbModel(props: AvatarModelProps) {
+  const { modelPath, boneMappingOverride } = props;
+  const gl = useThree((s) => s.gl);
+  const gltf = useLoader(GLTFLoader, modelPath, (loader) =>
+    configureAvatarLoader(loader, gl, { forget: clearAvatarModelCache }),
+  );
+  const { setup, particles, styleReady } = useGltfLook(gltf, gltf.scene, props, { gltfAnimations: gltf.animations, boneMappingOverride });
+  useClipBody("glb", setup, props);
   useParticleFrame(particles); // after the mixer poses the hands
 
   useDisposeOnUnmount(gltf.scene, GLTFLoader, modelPath, gltf.parser);
@@ -376,58 +367,26 @@ function useWarmShaders(model: THREE.Object3D, looksReady: boolean): void {
 
 // ─── VRM Loader Shell ───────────────────────────────────────────────────────
 
-function VrmModel({
-  modelPath, isSpeaking, audioAmplitudeRef, analyserRef,
-  meshVisibility, morphOverrides, materialOverrides, onModelDiscovered,
-  animationClips, activeClipName, activeClipSource = "user", onClipComplete, armSpaceOffset = 0,
-  morphTargetOverride, conversation, poseDriver, viewSaved,
-}: AvatarModelProps) {
+function VrmModel(props: AvatarModelProps) {
+  const {
+    modelPath, meshVisibility, activeClipName, activeClipSource = "user", onClipComplete,
+    conversation, poseDriver, viewSaved,
+  } = props;
   const gl = useThree((s) => s.gl);
   preloadMotion(modelPath); // before the loader suspends; shared, so re-renders cost nothing
   const gltf = useLoader(GLTFLoader, modelPath, (loader) =>
     configureAvatarLoader(loader, gl, { vrm: true, forget: clearAvatarModelCache }),
   );
   const vrm = gltf.userData.vrm as VRM;
-  // Before useModelControls: it hides the emitters' inactive gates first.
-  const legacyLook = legacyLookOf(materialOverrides);
-  const menuValues = useMeshLinkedValues(gltf.parser, materialOverrides.modelControls, meshVisibility);
-  const particles = useModelParticles(gltf.parser, vrm.scene, menuValues);
-  const { spec: controlsSpec, reapply: reapplyControls, inherited: controlsInherited } = useModelControls(gltf.parser, vrm.scene, menuValues, legacyLook);
-  // TASK-3641: skin a hair beyond worn clothes stays hidden behind them.
-  useGarmentDepthBias(vrm.scene, gltf.parser, controlsSpec, vrm);
-  const styleValues = useMenuStyleValues(controlsSpec, materialOverrides.styleControls, menuValues, legacyLook);
-  const { spec: styleSpec, ready: styleReady } = useStyleLayers(gltf.parser, vrm.scene, styleValues);
-  const menuInherited = useMenuInherited(controlsSpec, styleSpec, controlsInherited, materialOverrides.styleControls, menuValues, legacyLook);
-  const reportDiscovery = useDiscoveryWithStyle(onModelDiscovered, styleSpec, vrm.scene, controlsSpec, menuInherited);
-
   // A model's own motion file, or the shared humanoid one retargeted onto it;
-  // when one loads it owns the body and the old clip catalog steps aside.
+  // when one loads it owns the body.
   const { motionRef: creatureRef, ready: creatureReady, settled: motionSettled } = useCreatureMotion(vrm, modelPath);
 
-  const setup = useModelSetup({
-    scene: vrm.scene,
-    modelType: "vrm",
-    modelPath,
-    vrm,
-    meshVisibility,
-    morphOverrides,
-    materialOverrides,
-    morphTargetOverride,
-    onModelDiscovered: reportDiscovery,
-    poseReady: styleReady && creatureReady,
-    viewSaved,
-  });
-  // After useModelSetup's visibility/morph effects, so menu-claimed targets keep the menu's state.
-  React.useEffect(() => { reapplyControls(); }, [reapplyControls, meshVisibility, morphOverrides, materialOverrides.materialVisibility, setup.meshMapVersion]);
-
+  const { setup, particles, styleReady } = useGltfLook(gltf, vrm.scene, props, { vrm, bodyReady: creatureReady, viewSaved });
   const conversationRef = React.useRef(conversation);
   React.useEffect(() => { conversationRef.current = conversation; });
   // TASK-3574: the emote mark rides beside this bone.
   React.useEffect(() => markEmoteHead(vrm.scene, vrm.humanoid?.getRawBoneNode("head")), [vrm]);
-  const { mixerRef: legacyMixerRef } = setup;
-  React.useEffect(() => {
-    if (creatureReady) legacyMixerRef.current?.stopAllAction();
-  }, [creatureReady, legacyMixerRef]);
   // A clip asked for by name (the LLM, or the Animations list) plays as the
   // nearest gesture; unknown names finish at once so the caller isn't stuck.
   const activeClipSourceRef = React.useRef(activeClipSource);
@@ -448,49 +407,12 @@ function VrmModel({
   }, [poseDriver, poseClip]);
   const motionClipName = poseClip ? null : activeClipName;
   React.useEffect(() => {
-    const motion = creatureRef.current;
-    if (!creatureReady || !motion || !motionClipName) return;
+    if (!motionSettled || !motionClipName) return;
     const done = () => onClipCompleteRef.current?.();
-    if (!motion.request(motionClipName, activeClipSourceRef.current, done)) queueMicrotask(done);
-  }, [creatureReady, creatureRef, motionClipName]);
+    if (!creatureRef.current?.request(motionClipName, activeClipSourceRef.current, done)) queueMicrotask(done);
+  }, [motionSettled, creatureRef, motionClipName]);
 
-  const { activeClipNameRef } = useAnimations({
-    animationClips: creatureReady ? undefined : animationClips,
-    modelType: "vrm",
-    vrm,
-    mixerRef: setup.mixerRef,
-    actionsRef: setup.actionsRef,
-    retargetMapRef: setup.retargetMapRef,
-    targetRestPosesRef: setup.targetRestPosesRef,
-    meshMapVersion: setup.meshMapVersion,
-    setupDone: setup.setupDone,
-    activeClipName: creatureReady ? null : motionClipName,
-    onClipComplete,
-  });
-
-  useLipSync({
-    modelType: "vrm",
-    vrm,
-    isSpeaking,
-    audioAmplitudeRef,
-    analyserRef,
-    mixerRef: setup.mixerRef,
-    actionsRef: setup.actionsRef,
-    activeClipNameRef,
-    meshMapRef: setup.meshMapRef,
-    bonesRef: setup.bonesRef,
-    mouthMorphRef: setup.mouthMorphRef,
-    mouthMorphFallbackRef: setup.mouthMorphFallbackRef,
-    blinkMorphRef: setup.blinkMorphRef,
-    hasAaExpression: setup.hasAaExpression,
-    aaExpressionName: setup.aaExpressionName,
-    morphOverrides,
-    armSpaceOffset,
-    hasRequestedClip: activeClipName != null,
-    creatureRef,
-    conversationRef,
-    pose: poseDriver,
-  });
+  useSpeech("vrm", setup, props, { vrm, creatureRef, conversationRef, pose: poseDriver });
   useProfilePhysics(vrm, gltf.parser.json, meshVisibility);
   useParticleFrame(particles); // after vrm.update and physics pose the hands
   useMotionRecorder(vrm, modelPath); // last: records the pose as drawn (TASK-3657)

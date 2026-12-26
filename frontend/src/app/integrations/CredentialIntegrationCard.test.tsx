@@ -6,12 +6,12 @@ import CredentialIntegrationCard from "./CredentialIntegrationCard";
 import type { IntegrationDescriptor } from "./api";
 
 const base: IntegrationDescriptor = {
-  id: "unraid", label: "Unraid", description: "", requirements: "", setup_url: "", auth_method: "credentials",
+  id: "sample", label: "Sample", description: "", requirements: "", setup_url: "", auth_method: "credentials",
   configured: false, scopes: [], admin_scopes: [], limitations: "", reauthorization_required: false, has_unverified_credentials: false,
   client: { client_id: "", redirect_uri: "", has_client_secret: false },
   connection: { connected: false, account: null, status: "disconnected", connected_at: null },
   fields: [
-    { name: "url", label: "Server URL", kind: "url", required: true, placeholder: "https://unraid.example", value: "" },
+    { name: "url", label: "Server URL", kind: "url", required: true, placeholder: "https://sample.example", value: "" },
     { name: "api_key", label: "API key", kind: "secret", required: true, placeholder: "", set: false },
   ],
   requires_one_of: [],
@@ -23,7 +23,7 @@ test("Unconfigured card asks for every required field and offers no removal", ()
   assert.match(html, /API key/);
   assert.equal(html.match(/required=""/g)?.length, 2);
   assert.match(html, /type="password"/);
-  assert.doesNotMatch(html, /Remove Unraid/);
+  assert.doesNotMatch(html, /Remove Sample/);
 });
 
 test("Configured card shows the saved URL, marks the key saved and lets it be left blank", () => {
@@ -31,23 +31,23 @@ test("Configured card shows the saved URL, marks the key saved and lets it be le
     ...base, configured: true,
     connection: { ...base.connection, connected: true, status: "connected" },
     fields: [
-      { name: "url", label: "Server URL", kind: "url", required: true, placeholder: "", value: "https://unraid.example" },
+      { name: "url", label: "Server URL", kind: "url", required: true, placeholder: "", value: "https://sample.example" },
       { name: "api_key", label: "API key", kind: "secret", required: true, placeholder: "", set: true },
     ],
   };
   const html = renderToStaticMarkup(<CredentialIntegrationCard item={item} onChanged={async () => {}} />);
-  assert.match(html, /value="https:\/\/unraid.example"/);
+  assert.match(html, /value="https:\/\/sample.example"/);
   assert.match(html, /Saved/);
   assert.match(html, /Leave blank to keep the saved value/);
   // Only the URL stays required; the stored key may be left blank.
   assert.equal(html.match(/required=""/g)?.length, 1);
-  assert.match(html, /Remove Unraid/);
+  assert.match(html, /Remove Sample/);
 });
 
 test("A connection managed elsewhere shows a notice instead of the form", () => {
   const html = renderToStaticMarkup(<CredentialIntegrationCard item={{ ...base, managed_elsewhere: true }} onChanged={async () => {}} />);
   assert.match(html, /set up another way/);
-  assert.doesNotMatch(html, /<form|<input|Remove Unraid/);
+  assert.doesNotMatch(html, /<form|<input|Remove Sample/);
 });
 
 test("Either-or fields are explained", () => {

@@ -12,7 +12,7 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "@/lib/AppLink";
-import { useBotIcon } from "@/app/chat/useBotIcon";
+import { useBotIcon } from "@/lib/bots/useBotIcon";
 import { useCachedLiveOpsJobs } from "@/app/system/useLiveOpsJobs";
 import { activeOpsJobs, jobHref, operationLabel, operationPhase } from "@/app/system/liveOpsJobs";
 
@@ -23,7 +23,7 @@ import CatalogDriftPanel from "./CatalogDriftPanel";
 import PolicyPreview from "./PolicyPreview";
 import QuiesceJobStatus from "./QuiesceJobStatus";
 import SystemFreezePanel from "./SystemFreezePanel";
-import { formatFullTimestamp, formatRelativeTime } from "../../_lib/dates";
+import { formatFullTimestamp, formatRelativeTime } from "@/lib/dates";
 import {
   JOB_STATE_COLOR,
   parseArgsSchema,
@@ -32,8 +32,9 @@ import {
   type Hold,
   type Operation,
   type OpsJob,
-} from "../_lib/types";
-import { BACKENDS } from "../_lib/types";
+  type StuckHold,
+} from "@/lib/opsApi";
+import { BACKENDS } from "@/lib/opsApi";
 
 /**
  * The catalog: what a bot is allowed to ask for by name.
@@ -47,6 +48,7 @@ export default function OperationsPanel({
   jobId,
   holds,
   holdsError,
+  stuckHolds,
   loading,
   now,
   onNew,
@@ -62,6 +64,7 @@ export default function OperationsPanel({
   jobId: string | null;
   holds: Hold[] | null;
   holdsError: string | null;
+  stuckHolds: StuckHold[];
   loading: boolean;
   now: number;
   onNew: () => void;
@@ -165,7 +168,7 @@ export default function OperationsPanel({
       </div>
 
       <SystemFreezePanel now={now} />
-      <HoldsPanel holds={holds} error={holdsError} now={now} />
+      <HoldsPanel holds={holds} stuck={stuckHolds} error={holdsError} now={now} />
       <CatalogDriftPanel />
 
       <div role="search" aria-label="Operations catalog" className="space-y-1.5">

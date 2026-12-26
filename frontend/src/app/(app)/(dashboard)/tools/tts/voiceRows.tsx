@@ -7,7 +7,7 @@ import VoiceRow, { useVoicePanels, voiceIconButton } from "@/app/chat/voice/Voic
 import { voiceActions, useVoiceManagement } from "@/app/chat/voice/useRenameVoice";
 import { catalogVoiceOf, favoritesFirst, savedFavoriteKey, useVoiceFavorites } from "@/app/chat/voice/voiceTags";
 import type { TtsSettingsApi, TtsVoice, VoiceProvider } from "./ttsSettingsApi";
-import type { VoiceAudition } from "@/lib/voiceCatalog/useVoiceAudition";
+import type { VoiceAudition } from "@/app/voiceCatalog/useVoiceAudition";
 
 export type VoicesChange = <C>(provider: VoiceProvider, update: (voices: TtsVoice<C>[]) => TtsVoice<C>[]) => void;
 

@@ -3,7 +3,7 @@
 import clsx from "clsx";
 import { AlertTriangle, CircleHelp, RefreshCcw, XCircle } from "lucide-react";
 import { useEffect, useState } from "react";
-import { formatRelativeTime, formatShortTimestamp } from "../_lib/dates";
+import { formatRelativeTime, formatShortTimestamp } from "@/lib/dates";
 import { computeFreshness } from "../_lib/freshness";
 
 const STATE_STYLES = {

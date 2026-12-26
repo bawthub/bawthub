@@ -14,15 +14,15 @@
 
 import React, { useCallback, useMemo, useState } from "react";
 import { Check, ChevronDown, ChevronUp, Loader2 } from "lucide-react";
-import { useAppStore } from "@/app/useAppStore";
+import { useAppStore } from "@/lib/useAppStore";
 import { ViewportOverlay } from "@/lib/ui/ViewportOverlay";
 import { getPalette } from "@/lib/botColorUtils";
 import { useBots } from "@/lib/useBots";
-import { BotChip } from "./BotChip";
+import { BotChip } from "@/lib/bots/BotChip";
 import { buildResponses, parseQuestions, type AskQuestion } from "./questionSchema";
 import { useChatStreamActions } from "./stream/ChatStreamContext";
 import { submitQuestionAnswer } from "./submitQuestionAnswer";
-import { useBotColors } from "./useBotColors";
+import { useBotColors } from "@/lib/bots/useBotColors";
 import { useChatStore, type PendingQuestion } from "./useChatStore";
 import { useQuestionCountdown } from "./useQuestionCountdown";
 import { useViewerAuthor } from "./useViewerAuthor";

@@ -4,19 +4,20 @@ import { test } from "node:test";
 import { Window } from "happy-dom";
 import { act, createElement, useState } from "react";
 import { toolsApi } from "@/app/tools/api";
-import { AddModelDialog } from "./AddModelDialog";
-import { ModelPickerModal } from "./ModelPickerModal";
+import { AddModelDialog } from "@/app/models/AddModelDialog";
+import { ModelPickerModal } from "@/app/models/ModelPickerModal";
 import { ViewportOverlay } from "./ViewportOverlay";
 
-const picker = readFileSync(new URL("./ModelPickerModal.tsx", import.meta.url), "utf8");
-const endpoints = readFileSync(new URL("./EndpointPickerList.tsx", import.meta.url), "utf8");
+const picker = readFileSync(new URL("../../app/models/ModelPickerModal.tsx", import.meta.url), "utf8");
+const endpoints = readFileSync(new URL("../../app/models/EndpointPickerList.tsx", import.meta.url), "utf8");
 
 test("model picker has one glass blur, no animated glass transform or blurred scrim", () => {
   assert.match(picker, /"floating-glass-surface/);
   assert.doesNotMatch(picker, /backdrop-blur|slide-in-from-bottom|zoom-in/);
   assert.match(picker, /bg-slate-950 sm:bg-slate-950\/80/);
-  // NotificationHost uses z-[9995]; its indefinitely animated relay must stay behind this sheet.
-  assert.match(picker, /z-\[9996\]/);
+  // The shell's popup layer keeps the notice host's endlessly animated relay behind this sheet.
+  assert.match(picker, /<PopupShell/);
+  assert.doesNotMatch(picker, /layer="page"/);
 });
 
 test("neither model list nests backdrop filters inside the scrollable panel", () => {

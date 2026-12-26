@@ -16,6 +16,7 @@ import {
 } from "./reasoning/floatingReasoningDrag";
 import {
   clearFloatingReasoningGeometry,
+  isDefaultSpot,
   readFloatingReasoningGeometry,
   writeFloatingReasoningGeometry,
 } from "./reasoning/floatingReasoningGeometry";
@@ -53,6 +54,10 @@ function rectShape(rect: DOMRect): DragRect {
   return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom };
 }
 
+function sameGeometry(a: WindowGeometry, b: WindowGeometry): boolean {
+  return a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
+}
+
 function viewportBounds(): DragRect {
   return { left: 0, right: window.innerWidth, top: 0, bottom: window.innerHeight };
 }
@@ -87,9 +92,12 @@ export default function FloatingReasoningOverlay({
   const [geometry, setGeometry] = React.useState<WindowGeometry | null>(null);
   const [dragging, setDragging] = React.useState(false);
   const [resizing, setResizing] = React.useState(false);
+  const anchorBoxRef = React.useRef<HTMLDivElement | null>(null);
   const anchorRef = React.useRef<HTMLDivElement | null>(null);
   const surfaceRef = React.useRef<HTMLDivElement | null>(null);
   const geometryRef = React.useRef<WindowGeometry | null>(null);
+  // The user moved or sized the window; until then it follows the anchor.
+  const placedRef = React.useRef(false);
   const dragRef = React.useRef<DragState | null>(null);
   const resizeRef = React.useRef<ResizeState | null>(null);
   const userMessageOrder = React.useMemo(
@@ -119,11 +127,17 @@ export default function FloatingReasoningOverlay({
   const popout = mode === "popout" && !isTouch;
   const onReadingChange = React.useCallback((next: boolean) => setReading(next), []);
 
-  const commitGeometry = React.useCallback((next: WindowGeometry, persist = true) => {
+  const showGeometry = React.useCallback((next: WindowGeometry) => {
     geometryRef.current = next;
     setGeometry(next);
-    if (persist) writeFloatingReasoningGeometry(botId, next);
-  }, [botId]);
+  }, []);
+
+  /** Keep a spot the user chose. */
+  const placeWindow = React.useCallback((next: WindowGeometry) => {
+    placedRef.current = true;
+    showGeometry(next);
+    writeFloatingReasoningGeometry(botId, next);
+  }, [botId, showGeometry]);
 
   const defaultGeometry = React.useCallback((): WindowGeometry | null => {
     const anchor = anchorRef.current;
@@ -136,37 +150,39 @@ export default function FloatingReasoningOverlay({
     );
   }, []);
 
+  /** Put the window where it belongs now: the user's spot, else the anchor. */
+  const settleWindow = React.useCallback(() => {
+    if (dragRef.current || resizeRef.current) return;
+    const fallback = defaultGeometry();
+    if (!fallback) return;
+    const stored = readFloatingReasoningGeometry(botId);
+    if (stored && !isDefaultSpot(stored, fallback)) placedRef.current = true;
+    const chosen = placedRef.current ? stored ?? geometryRef.current : null;
+    const next = chosen ? clampWindowGeometry(chosen, viewportBounds(), MINIMUM_SIZE) : fallback;
+    if (geometryRef.current && sameGeometry(geometryRef.current, next)) return;
+    showGeometry(next);
+  }, [botId, defaultGeometry, showGeometry]);
+
   const resetGeometry = React.useCallback(() => {
-    const next = defaultGeometry();
-    if (!next) return;
     clearFloatingReasoningGeometry(botId);
-    commitGeometry(next, false);
-  }, [botId, commitGeometry, defaultGeometry]);
+    placedRef.current = false;
+    settleWindow();
+  }, [botId, settleWindow]);
 
+  // The anchor box is as tall as the menu and the rows under it, so a row coming
+  // or going resizes it, as does a pane or panel changing width. A pending
+  // question remounts the box, so it re-runs this.
   React.useLayoutEffect(() => {
-    if (!popout || !visibleTurnId || geometryRef.current) return;
-    const frame = window.requestAnimationFrame(() => {
-      const fallback = defaultGeometry();
-      if (!fallback || geometryRef.current) return;
-      const stored = readFloatingReasoningGeometry(botId);
-      commitGeometry(
-        clampWindowGeometry(stored ?? fallback, viewportBounds(), MINIMUM_SIZE),
-        false,
-      );
-    });
-    return () => window.cancelAnimationFrame(frame);
-  }, [botId, visibleTurnId, commitGeometry, defaultGeometry, popout]);
-
-  React.useLayoutEffect(() => {
-    if (!popout || !visibleTurnId) return;
-    const onResize = () => {
-      const current = geometryRef.current;
-      if (!current) return;
-      commitGeometry(clampWindowGeometry(current, viewportBounds(), MINIMUM_SIZE));
+    const box = anchorBoxRef.current;
+    if (!popout || !visibleTurnId || !box) return;
+    const observer = new ResizeObserver(settleWindow);
+    observer.observe(box);
+    window.addEventListener("resize", settleWindow);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", settleWindow);
     };
-    window.addEventListener("resize", onResize);
-    return () => window.removeEventListener("resize", onResize);
-  }, [visibleTurnId, commitGeometry, popout]);
+  }, [visibleTurnId, popout, hasPendingQuestion, settleWindow]);
 
   const applyLiveGeometry = React.useCallback((next: WindowGeometry) => {
     geometryRef.current = next;
@@ -217,8 +233,9 @@ export default function FloatingReasoningOverlay({
     }
     setDragging(false);
     const current = geometryRef.current;
-    if (current) commitGeometry(current);
-  }, [commitGeometry]);
+    if (current && !sameGeometry(current, drag.startGeometry)) placeWindow(current);
+    else settleWindow();
+  }, [placeWindow, settleWindow]);
 
   const onHeaderKeyDown = React.useCallback<React.KeyboardEventHandler<HTMLDivElement>>((event) => {
     if (event.key === "Home") {
@@ -238,8 +255,8 @@ export default function FloatingReasoningOverlay({
 
     event.preventDefault();
     const position = clampDraggedOffset(current, delta, rectShape(surface.getBoundingClientRect()), viewportBounds());
-    commitGeometry({ ...current, ...position });
-  }, [commitGeometry, resetGeometry]);
+    placeWindow({ ...current, ...position });
+  }, [placeWindow, resetGeometry]);
 
   const beginResize = React.useCallback(
     (direction: ResizeDirection): React.PointerEventHandler<HTMLDivElement> =>
@@ -284,8 +301,9 @@ export default function FloatingReasoningOverlay({
     }
     setResizing(false);
     const current = geometryRef.current;
-    if (current) commitGeometry(current);
-  }, [commitGeometry]);
+    if (current && !sameGeometry(current, resize.startGeometry)) placeWindow(current);
+    else settleWindow();
+  }, [placeWindow, settleWindow]);
 
   const onResizeHandleKeyDown = React.useCallback<React.KeyboardEventHandler<HTMLDivElement>>((event) => {
     const delta: DragPoint | null =
@@ -297,21 +315,23 @@ export default function FloatingReasoningOverlay({
     const current = geometryRef.current;
     if (!delta || !current) return;
     event.preventDefault();
-    commitGeometry(resizeWindowGeometry(current, "se", delta, viewportBounds(), MINIMUM_SIZE));
-  }, [commitGeometry]);
+    placeWindow(resizeWindowGeometry(current, "se", delta, viewportBounds(), MINIMUM_SIZE));
+  }, [placeWindow]);
 
   const anchor = (
     <div
-      className="pointer-events-none absolute inset-x-0"
+      ref={anchorBoxRef}
+      // Padded like the transcript, so `wide-chat` switches at the same width.
+      className="pointer-events-none absolute inset-x-0 top-0 flex flex-col justify-end @container/messages"
       style={{
-        top: "calc(var(--app-content-top-inset, var(--app-nav-height, 56px)) + 0.5rem + var(--event-row-offset, 0px) + var(--chat-strip-offset, 0px))",
+        height: "calc(var(--app-content-top-inset, var(--app-nav-height, 56px)) + 0.5rem + var(--event-row-offset, 0px) + var(--chat-strip-offset, 0px))",
         paddingLeft: "var(--app-right-panel-width, 0px)",
         paddingRight: "calc(var(--app-right-panel-width, 0px) + var(--app-chat-right-gutter, 0px))",
       }}
       aria-hidden="true"
     >
-      <div className="relative mx-auto pl-3 pr-2 sm:px-4" style={{ maxWidth: "var(--chat-content-max-width, 72rem)" }}>
-        <div ref={anchorRef} className="h-0 min-w-0 sm:ml-[52px] sm:w-[calc(96%_-_52px)]" />
+      <div className="relative mx-auto w-full pl-3 pr-[calc(0.5rem+var(--app-bot-rail-width,0px))] wide-chat:px-4" style={{ maxWidth: "var(--chat-content-max-width, 72rem)" }}>
+        <div ref={anchorRef} className="h-0 min-w-0 wide-chat:ml-[52px] wide-chat:w-[calc(96%_-_52px)]" />
       </div>
     </div>
   );

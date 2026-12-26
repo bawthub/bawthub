@@ -1,6 +1,6 @@
 import type { TrackedRepoWithSummary } from "../api";
 import { normalizeRequestedFile, resolveRequestedRepo } from "../querySelection";
-import { isWorkspaceLens, type RepoFileIdentity, type WorkspaceLens } from "./types";
+import { isWorkspaceLens, type RepoFileIdentity, type WorkspaceLens } from "@/lib/repoWorkspace";
 
 export type WorkspaceQuery = {
   lens: WorkspaceLens;

@@ -13,7 +13,6 @@ import type {
   ResolvedMainMenuItem,
 } from "./types";
 import { PRODUCT_DEFAULTS } from "../productDefaults";
-import { chatModesLayout } from "./chatModes";
 
 /**
  * Pages whose URL root is not (yet) their top-bar section. Voice and Avatar
@@ -24,7 +23,6 @@ const SECTION_OVERRIDES: Readonly<Record<string, string>> = {
   voice: "settings",
   avatar: "chat",
   "avatar.animations": "settings",
-  "avatar.bones": "settings",
   "ops.turn-logs": "chat",
 };
 
@@ -60,7 +58,7 @@ export function pickSectionOwner<T>(
   return best?.candidate;
 }
 
-/** The Chat › Avatar tab: it opens Animations and stays lit on every /avatar view. */
+/** The Chat › Avatar tab: it opens Animations and stays lit on every /avatar page. */
 export const AVATAR_TAB = { label: "Avatar", icon: "nav:NavAvatarIcon", tone: "cyan", activePath: "/avatar" } as const;
 
 /** Repos' two pages (TASK-2168): Changes (the live workspace) and Files. */
@@ -69,8 +67,8 @@ export const REPOS_PAGES: readonly MainMenuItemConfig[] = [
   item("main-repos-files", "repos.files", { icon: "lucide:FileText", tone: "cyan" }),
 ];
 
-/** A fresh install's main menu: the reference install's, synced daily (TASK-2936). */
-export const DEFAULT_MAIN_MENU: MainMenuConfig = chatModesLayout(PRODUCT_DEFAULTS.menus.main);
+/** A fresh install's main menu. */
+export const DEFAULT_MAIN_MENU: MainMenuConfig = PRODUCT_DEFAULTS.menus.main;
 
 export function item(
   id: string,
@@ -213,7 +211,7 @@ export function isMainMenuItemActive(pathname: string, item: ResolvedMainMenuIte
 
 /**
  * The one page of a dropdown list the route is on. Several can light at once
- * (the Avatar tab stays lit on every /avatar view, beside an exact Viewer
+ * (the Avatar tab stays lit on every /avatar page, beside an exact Viewer
  * link), but a list marks one: the page whose own URL is the route, then the
  * longest match, then an exact-only link. Ties keep the first.
  */

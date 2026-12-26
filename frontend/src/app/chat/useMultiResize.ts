@@ -11,7 +11,7 @@ import {
   sizesKey,
   type SplitOrientation,
 } from "./splitPanes";
-import { readDevicePreference, writeDevicePreference } from "@/app/devicePreference";
+import { readDevicePreference, writeDevicePreference } from "@/lib/devicePreference";
 
 function loadSizes(orientation: SplitOrientation, n: number): number[] {
   try {

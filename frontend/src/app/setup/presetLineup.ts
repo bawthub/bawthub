@@ -1,3 +1,4 @@
+import { chosenFirstJob, cleanFirstJob, type FirstJob } from "./firstJob";
 import type { BotPresetRow, BotPresetsResult } from "./api";
 
 /**
@@ -64,7 +65,8 @@ export interface PendingLineup {
   slug: string | null;
   selection: string[];
   mode?: "presets";
-  guideMe?: boolean;
+  /** The first job picked on a new install (TASK-4073). */
+  firstJob?: FirstJob;
   /** Custom name/emoji per preset ref, applied once the bot is created (TASK-2971). */
   identities?: Record<string, PresetIdentity>;
   /** Model endpoint chosen per preset ref (TASK-3065). */
@@ -123,8 +125,9 @@ export function readPendingLineup(storage: Pick<Storage, "getItem">): PendingLin
     if (parsed.mode === "presets") {
       const identities = cleanIdentities(parsed.identities, parsed.selection);
       const endpoints = cleanEndpoints(parsed.endpoints, parsed.selection);
+      const firstJob = parsed.firstJob ? chosenFirstJob(cleanFirstJob(parsed.firstJob)) : null;
       return { slug, selection: parsed.selection, mode: "presets",
-        ...(typeof parsed.guideMe === "boolean" ? { guideMe: parsed.guideMe } : {}),
+        ...(firstJob ? { firstJob } : {}),
         ...(identities ? { identities } : {}),
         ...(endpoints ? { endpoints } : {}) };
     }

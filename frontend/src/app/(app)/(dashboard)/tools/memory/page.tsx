@@ -1,7 +1,6 @@
 "use client";
 
 import {
-  AlertTriangle,
   ChevronDown,
   Loader2,
   X,
@@ -18,6 +17,8 @@ import { useToolsContext } from "@/app/tools/useToolsContext";
 import ToolsPageShell from "../_components/ToolsPageShell";
 import PageHeader from "../_components/PageHeader";
 import { useToolsPageControls } from "@/app/tools/toolsPageControls";
+import { useBotIcon } from "@/lib/bots/useBotIcon";
+import { useBots } from "@/lib/useBots";
 import { useMediaQuery } from "@/lib/useMediaQuery";
 import { memoryKeys } from "./_lib/memoryKeys";
 import { parseRebuildSessions } from "./_lib/rebuildSessions";
@@ -25,6 +26,9 @@ import { formatTimeRange, msgCount } from "./_lib/summaryList";
 import CompanionMoments from "./_components/CompanionMoments";
 import { Btn, inp } from "./_components/memoryUi";
 import SummaryList from "./_components/SummaryList";
+import { toEpochMs } from "@/lib/dates";
+import { Button } from "@/lib/ui/Button";
+import { Notice } from "@/lib/ui/Notice";
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -33,6 +37,8 @@ import SummaryList from "./_components/SummaryList";
 type ResultTone = "success" | "danger";
 type ResultCard = {
   id: string;
+  /** Whose memory it ran on; the page may show another bot by now. */
+  bot: string;
   title: string;
   tone: ResultTone;
   createdAt: number;
@@ -51,10 +57,9 @@ type RebuildDraft = {
 
 function fmtTs(value?: string | number | null) {
   if (value === undefined || value === null || value === "") return "—";
-  const raw = typeof value === "number" ? (value > 1e12 ? value : value * 1000) : value;
-  const d = new Date(raw);
-  if (Number.isNaN(d.getTime())) return String(value);
-  return new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", hour12: true }).format(d);
+  const at = toEpochMs(value);
+  if (at === null) return String(value);
+  return new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", hour12: true }).format(new Date(at));
 }
 
 function previewText(s: SummarizePreviewSession) {
@@ -89,8 +94,8 @@ function pvMessages(p: SummarizePreviewResponse | undefined) {
   return p.sessions.reduce((t, s) => t + previewMsgCount(s), 0);
 }
 
-function makeResult(title: string, payload: Record<string, unknown>, tone: ResultTone, errorText?: string | null): ResultCard {
-  return { id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, title, tone, createdAt: Date.now(), payload, errorText };
+function makeResult(bot: string, title: string, payload: Record<string, unknown>, tone: ResultTone, errorText?: string | null): ResultCard {
+  return { id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, bot, title, tone, createdAt: Date.now(), payload, errorText };
 }
 
 const METRIC_ORDER = [
@@ -176,6 +181,8 @@ function ToolsMemoryPageInner() {
   });
   // Summarize only what this bot's preview has shown.
   const previewReviewed = preview.isSuccess && !preview.isFetching;
+  const { bots } = useBots({ includeInactive: true });
+  const botIcon = useBotIcon();
   const [resultCards, setResultCards] = useState<ResultCard[]>([]);
   const [summarizeLoading, setSummarizeLoading] = useState(false);
   const [rebuildLoading, setRebuildLoading] = useState(false);
@@ -207,9 +214,9 @@ function ToolsMemoryPageInner() {
     if (!selectedBot || !previewReviewed) return;
     setSummarizeLoading(true);
     try {
-      push(makeResult("Summarization complete", await toolsApi.runSummarize(selectedBot, { use_heuristic: summaryOptions.useHeuristic, model: summaryOptions.model.trim() || null }), "success"));
+      push(makeResult(selectedBot, "Summarization complete", await toolsApi.runSummarize(selectedBot, { use_heuristic: summaryOptions.useHeuristic, model: summaryOptions.model.trim() || null }), "success"));
       await refresh(selectedBot);
-    } catch (e) { push(makeResult("Summarization failed", {}, "danger", e instanceof Error ? e.message : "Failed")); }
+    } catch (e) { push(makeResult(selectedBot, "Summarization failed", {}, "danger", e instanceof Error ? e.message : "Failed")); }
     finally { setSummarizeLoading(false); }
   };
 
@@ -229,10 +236,10 @@ function ToolsMemoryPageInner() {
     setRebuildLoading(true);
     try {
       const r: SummarizeRunResponse = await toolsApi.rebuildSummaries(selectedBot, payload);
-      push(makeResult("Rebuild complete", r, "success"));
+      push(makeResult(selectedBot, "Rebuild complete", r, "success"));
       setStagedRebuild(null); setConfirmPurge(false);
       await refresh(selectedBot);
-    } catch (e) { push(makeResult("Rebuild failed", payload, "danger", e instanceof Error ? e.message : "Failed")); }
+    } catch (e) { push(makeResult(selectedBot, "Rebuild failed", payload, "danger", e instanceof Error ? e.message : "Failed")); }
     finally { setRebuildLoading(false); }
   };
 
@@ -314,13 +321,17 @@ function ToolsMemoryPageInner() {
                 {resultCards.map((card) => (
                   <div key={card.id} className={`rounded-2xl border p-2.5 ${card.tone === "danger" ? "border-red-500/25 bg-red-500/5" : "border-emerald-500/20 bg-emerald-500/5"}`}>
                     <div className="flex items-start justify-between gap-2">
-                      <div>
-                        <div className="text-caption font-medium text-white">{card.title}</div>
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 text-caption text-white/80">
+                          {botIcon(card.bot)}
+                          <span className="min-w-0 break-words">{bots.find((b) => b.slug === card.bot)?.name ?? card.bot}</span>
+                        </div>
+                        <div className="mt-1 text-caption font-medium text-white">{card.title}</div>
                         <div className="text-caption text-white/40">{fmtTs(card.createdAt)}</div>
                       </div>
-                      <button type="button" onClick={() => setResultCards((c) => c.filter((r) => r.id !== card.id))} className="text-white/30 hover:text-white/70">
-                        <X className="h-3 w-3" />
-                      </button>
+                      <Button variant="icon" size="sm" className="shrink-0" aria-label={`Remove result: ${card.title}`} onClick={() => setResultCards((c) => c.filter((r) => r.id !== card.id))}>
+                        <X className="h-3.5 w-3.5" />
+                      </Button>
                     </div>
                     {card.errorText ? <p className="mt-1.5 text-caption text-red-200">{card.errorText}</p> : null}
                     <div className="mt-1.5 grid grid-cols-2 gap-1">
@@ -345,7 +356,7 @@ function ToolsMemoryPageInner() {
             <section className="rounded-2xl border border-white/[0.08] bg-white/[0.025] p-3">
               <div className="flex items-center justify-between gap-2">
                 <h2 className="text-body font-semibold text-white">Rebuild Review</h2>
-                <button type="button" onClick={() => setStagedRebuild(null)} className="text-white/40 hover:text-white"><X className="h-3.5 w-3.5" /></button>
+                <Button variant="icon" size="sm" className="shrink-0" aria-label="Close rebuild review" onClick={() => setStagedRebuild(null)}><X className="h-3.5 w-3.5" /></Button>
               </div>
               <div className="mt-2 grid grid-cols-3 gap-1.5 sm:grid-cols-6">
                 <Stat label="Sessions" value={stagedRebuild.sessions.trim() || "all"} />
@@ -356,13 +367,13 @@ function ToolsMemoryPageInner() {
                 <Stat label="Model" value={stagedRebuild.model.trim() || "default"} />
               </div>
               {stagedRebuild.purgeExisting ? (
-                <div className="mt-2 rounded-2xl border border-red-500/25 bg-red-500/5 p-2.5 text-caption text-red-200">
-                  <div className="flex items-center gap-1.5"><AlertTriangle className="h-3.5 w-3.5 shrink-0" /> Purge is destructive.</div>
+                <Notice tone="warning" size="sm" className="mt-2">
+                  <p>Purge is destructive.</p>
                   <label className="mt-2 flex items-center gap-2 text-caption">
                     <input type="checkbox" checked={confirmPurge} onChange={(e) => setConfirmPurge(e.target.checked)} className="h-3.5 w-3.5 accent-red-400" />
                     I understand existing summaries will be purged.
                   </label>
-                </div>
+                </Notice>
               ) : null}
               <div className="mt-2">
                 <Btn onClick={() => void onRunRebuild()} disabled={!selectedBot || rebuildLoading || (stagedRebuild.purgeExisting && !confirmPurge)} busy={rebuildLoading} tone="danger">

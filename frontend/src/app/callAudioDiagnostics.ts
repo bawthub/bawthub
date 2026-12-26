@@ -11,8 +11,8 @@ import { speakerName } from "./audioDevices";
 const CHECK_EVERY_MS = 3000;
 
 export interface CallAudioDiagnostics {
-  /** A decoded reply frame left the decoder; `toAvatar` when the avatar took it. */
-  frameDecoded(frame: Float32Array, toAvatar: boolean): void;
+  /** A decoded reply frame went to the output worklet. */
+  frameDecoded(frame: Float32Array): void;
   /** Status message from the output worklet. */
   workletStatus(data: unknown): void;
   /** A one-off fact about the call (e.g. which mic it chose). */
@@ -89,13 +89,6 @@ export function shellViewportNote(fields: Record<string, unknown>): void {
   } catch { /* never breaks layout */ }
 }
 
-/** TASK-2951: why the assistant sheet's speech recognition failed (Android's error code). */
-export function assistSpeechNote(fields: Record<string, unknown>): void {
-  try {
-    post(JSON.stringify(fields), "assist");
-  } catch { /* never breaks the sheet */ }
-}
-
 /** Diagnostics timers must never keep a non-browser runtime (tests) alive. */
 function unref<T>(timer: T): T {
   (timer as { unref?: () => void }).unref?.();
@@ -121,8 +114,6 @@ function start(graph: Graph): CallAudioDiagnostics {
   const id = Math.random().toString(36).slice(2, 8);
   const started = performance.now();
   let framesDecoded = 0;
-  let framesToAvatar = 0;
-  let framesToWorklet = 0;
   let decodedPeak = 0;
   let workletMessages = 0;
   let worklet: Record<string, unknown> = {};
@@ -178,8 +169,6 @@ function start(graph: Graph): CallAudioDiagnostics {
       visibility: document.visibilityState,
       mobileOptimized: graph.mobileOptimized,
       framesDecoded,
-      framesToAvatar,
-      framesToWorklet,
       decodedPeak: round(decodedPeak),
       outputPeakRms: round(outputPeakRms),
       inputPeakRms: round(inputPeakRms),
@@ -202,8 +191,8 @@ function start(graph: Graph): CallAudioDiagnostics {
   audioContext.addEventListener?.("statechange", onState);
   /** A stalled context, a reply that decodes but never sounds, or a dead mic. */
   const looksSilent = () => {
-    const played = framesToWorklet - playedAtLastCheck;
-    playedAtLastCheck = framesToWorklet;
+    const played = framesDecoded - playedAtLastCheck;
+    playedAtLastCheck = framesDecoded;
     return audioContext.state !== "running"
       || (played > 0 && decodedPeak > 0 && outputPeakRms === 0)
       || (!!graph.micAnalyser?.() && inputPeakRms === 0);
@@ -215,13 +204,11 @@ function start(graph: Graph): CallAudioDiagnostics {
   snapshot("setup");
 
   return {
-    frameDecoded(frame, toAvatar) {
+    frameDecoded(frame) {
       framesDecoded++;
       const now = performance.now();
       if (lastFrameAt) longestWaitMs = Math.max(longestWaitMs, Math.round(now - lastFrameAt));
       lastFrameAt = now;
-      if (toAvatar) framesToAvatar++;
-      else framesToWorklet++;
       for (let i = 0; i < frame.length; i += 8) {
         const v = Math.abs(frame[i]);
         if (v > decodedPeak) decodedPeak = v;

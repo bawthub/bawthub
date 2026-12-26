@@ -12,8 +12,8 @@ import {
   type SystemFreeze,
   type SystemFreezeStatus,
 } from "@/lib/systemGate";
-import ConfirmDialog from "../../settings/_components/ConfirmDialog";
-import { formatFullTimestamp, formatRelativeTime } from "../../_lib/dates";
+import ConfirmDialog from "@/lib/ui/ConfirmDialog";
+import { formatFullTimestamp, formatRelativeTime } from "@/lib/dates";
 import { untilLabel } from "../_lib/quiesce";
 
 const DURATIONS: { seconds: number; label: string }[] = [

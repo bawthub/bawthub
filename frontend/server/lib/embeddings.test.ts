@@ -6,7 +6,7 @@
 import assert from "node:assert/strict";
 import test, { beforeEach, afterEach } from "node:test";
 
-import { embedTexts, embedHealth, EMBED_DIM } from "./embeddings";
+import { embedTexts } from "./embeddings";
 
 const realFetch = globalThis.fetch;
 let calls: number;
@@ -34,7 +34,7 @@ afterEach(() => {
 });
 
 test("embedTexts returns a single-item batch on a well-formed 200", async () => {
-  const vec = Array.from({ length: EMBED_DIM }, (_, i) => i / 1000);
+  const vec = Array.from({ length: 384 }, (_, i) => i / 1000);
   mockFetch(() => jsonResponse({ embeddings: [vec] }));
   const out = await embedTexts(["hello"]);
   assert.deepEqual(out, [vec]);
@@ -82,18 +82,4 @@ test("connect error retries then returns null", async () => {
   const out = await embedTexts(["x"]);
   assert.equal(out, null);
   assert.equal(calls, 2);
-});
-
-test("embedHealth parses ok/model/dim", async () => {
-  mockFetch(() => jsonResponse({ ok: true, model: "all-MiniLM-L6-v2", dim: 384 }));
-  const h = await embedHealth();
-  assert.deepEqual(h, { ok: true, model: "all-MiniLM-L6-v2", dim: 384 });
-});
-
-test("embedHealth reports not-ok on failure", async () => {
-  mockFetch(() => {
-    throw new Error("down");
-  });
-  const h = await embedHealth();
-  assert.equal(h.ok, false);
 });

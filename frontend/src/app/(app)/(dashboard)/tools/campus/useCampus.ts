@@ -1,5 +1,4 @@
 "use client";
-import { APP_RESYNC_EVENT } from "@/app/chat/stream/appResync";
 
 /**
  * Live campus state (TASK-2119). Reads the snapshot once, then follows the
@@ -21,10 +20,8 @@ import { APP_RESYNC_EVENT } from "@/app/chat/stream/appResync";
  */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useStreamingBotIds } from "@/app/chat/stream/useStreamingBotIds";
-import {
-  CAMPUS_WINDOW_EVENT, EMPTY_CAMPUS, applyEvent, parseCampusEvent, setTurnActive, snapshotHandoff,
-  type CampusEvent, type CampusMove, type CampusSnapshot, type CampusState, type TurnEdge,
-} from "./campusModel";
+import { EMPTY_CAMPUS, applyEvent, parseCampusEvent, setTurnActive, snapshotHandoff, type CampusEvent, type CampusMove, type CampusSnapshot, type CampusState, type TurnEdge } from "./campusModel";
+import { onAppEvent } from "@/lib/appEvents";
 
 export type CampusStatus = "loading" | "live" | "stale" | "degraded" | "unavailable" | "error";
 
@@ -157,20 +154,19 @@ export function useCampus(source: CampusSource = LIVE_SOURCE): UseCampus {
   }, [commit, reload]);
 
   useEffect(() => {
-    const onFrame = (e: Event) => {
-      const event = parseCampusEvent((e as CustomEvent).detail);
+    const offFrame = onAppEvent("app:campus-changed", (detail) => {
+      const event = parseCampusEvent(detail);
       if (event) ingest(event);
-    };
+    });
     // A new stream connection may have missed frames; a bot turning
     // private/inactive (or back) changes who appears. Reconcile once.
     const onReconcile = () => { void reload(); };
-    window.addEventListener(CAMPUS_WINDOW_EVENT, onFrame);
-    window.addEventListener(APP_RESYNC_EVENT, onReconcile);
-    window.addEventListener("app:bot-profile-changed", onReconcile);
+    const offReconcileResync = onAppEvent("app:resync", onReconcile);
+    const offReconcileBotProfileChanged = onAppEvent("app:bot-profile-changed", onReconcile);
     return () => {
-      window.removeEventListener(CAMPUS_WINDOW_EVENT, onFrame);
-      window.removeEventListener(APP_RESYNC_EVENT, onReconcile);
-      window.removeEventListener("app:bot-profile-changed", onReconcile);
+      offFrame();
+      offReconcileResync();
+      offReconcileBotProfileChanged();
     };
   }, [ingest, reload]);
 

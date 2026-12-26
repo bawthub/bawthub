@@ -199,12 +199,9 @@ async def test_realtime_call_uses_seeded_preset_only_when_unset_or_selected(
     )
     monkeypatch.setattr(handler_module, "get_registry", lambda: registry)
     handler = handler_module.BawtHubHandler()
-    handler.recorder = None
     add = AsyncMock(side_effect=lambda quest: quest)
     monkeypatch.setattr(handler.quest_manager, "add", add)
-    await handler.update_session(
-        SessionConfig(voice=selection, allow_recording=False, tts_mode=True)
-    )
+    await handler.update_session(SessionConfig(voice=selection, tts_mode=True))
     reply = start_reply(handler)
     reply.answer_ready.set()
     quest = await handler.start_up_tts(reply)

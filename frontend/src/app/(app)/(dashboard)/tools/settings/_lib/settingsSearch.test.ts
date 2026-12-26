@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { ConfigSchemaEntry } from "@/app/tools/api-types";
+import type { ConfigSchemaEntry } from "@/lib/api-types";
 import type { ResolvedMainMenuEntry } from "@/lib/navigation/types";
 import { NAVIGATION_CATALOG } from "@/lib/navigation/catalog";
 import { STATIC_SETTINGS_CONTROLS } from "./staticSettingsKeywords";

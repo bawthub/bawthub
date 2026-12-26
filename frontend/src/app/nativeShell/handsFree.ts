@@ -6,13 +6,13 @@
  * to call mode for it (TASK-3382). With no echo cancelling, the mic is gated
  * while the bot speaks (half-duplex); tapping Stop talking interrupts.
  *
- * Chosen per device in the call settings ("Microphone": phone mic vs headset
- * mic). On Android the default is the headset mic, today's call mode: a
- * Bluetooth car or headset mic only works as a phone call. On iPhone it is the
- * phone mic: in the simulator iOS ends the web mic off screen (TASK-3966).
+ * Chosen per device in the call settings ("Call type": Phone call or
+ * Hands-free). On Android the default is a phone call: a Bluetooth car or
+ * headset mic only works in one. On iPhone it is hands-free: in the simulator
+ * iOS ends the web mic off screen (TASK-3966).
  */
-import { hasCapability, onShellEvent, shellCall, type ShellInfo, shellInfo } from "./nativeShell";
-import { readDevicePreference, writeDevicePreference } from "@/app/devicePreference";
+import { hasCapability, onShellEvent, shellCall, type ShellInfo, shellInfo } from "@/lib/nativeShell";
+import { readDevicePreference, writeDevicePreference } from "@/lib/devicePreference";
 import { DEVICE_PREF_KEYS } from "@/lib/prefKeys";
 
 /** What was picked on this device, or this phone's default. */
@@ -80,10 +80,12 @@ export interface BargeInState {
   levels: { at: number; mic: number; out: number }[];
   loudSince: number | null;
   openUntil: number;
+  /** Sound over the bot that hasn't opened the gate, for the call log (see [heldTalk]). */
+  held: { since: number; last: number; mic: number; needed: number } | null;
 }
 
 export function newBargeInState(): BargeInState {
-  return { echoRatio: null, levels: [], loudSince: null, openUntil: 0 };
+  return { echoRatio: null, levels: [], loudSince: null, openUntil: 0, held: null };
 }
 
 /**
@@ -116,7 +118,11 @@ export function bargeInStep(s: BargeInState, micLevel: number, outLevel: number,
   s.levels.push({ at: now, mic: micLevel, out: outLevel });
   while (now - s.levels[0].at > LEVELS_MS) s.levels.shift();
   // The bot starts again after a silence: the volume may have changed since, so its echo is learned afresh.
-  if (outLevel >= BOT_AUDIBLE && s.levels.slice(0, -1).every((l) => l.out < BOT_AUDIBLE)) s.echoRatio = null;
+  // TASK-4142: not while the caller is already talking. Their voice would be learned as its echo, and they
+  // would then have to be [BARGE_IN_MARGIN]x louder than themselves.
+  const before = s.levels.slice(0, -1);
+  if (outLevel >= BOT_AUDIBLE && before.every((l) => l.out < BOT_AUDIBLE)
+    && !before.some((l) => now - l.at < LEVELS_MS - ECHO_DELAY_MS && l.mic >= BARGE_IN_MIN_LEVEL)) s.echoRatio = null;
   const loudestOut = s.levels.reduce((peak, l) => Math.max(peak, l.out), 0);
   const echoFloor = s.echoRatio === null ? Infinity : s.echoRatio * loudestOut * BARGE_IN_MARGIN;
   const loud = micLevel >= BARGE_IN_MIN_LEVEL && micLevel > echoFloor;
@@ -133,6 +139,32 @@ export function bargeInStep(s: BargeInState, micLevel: number, outLevel: number,
       : s.echoRatio + (ratio - s.echoRatio) * (loud || now < s.openUntil ? ECHO_RATIO_RISE_LOUD : ECHO_RATIO_RISE);
   }
   return now < s.openUntil;
+}
+
+/** A quiet stretch this long ends what the caller was saying. */
+const HELD_END_MS = 500;
+/** Shorter sounds are bumps and clicks. */
+const HELD_MIN_MS = 300;
+
+/**
+ * TASK-4083: what the gate held back, for the call log; call it after [bargeInStep]. Counts sound at least
+ * twice the bot's echo, half what opens the gate. Returns how long it was held once the gate opens
+ * (`opened`), or once it stops without opening it.
+ */
+export function heldTalk(
+  s: BargeInState, micLevel: number, now: number, open: boolean,
+): { opened: boolean; heldMs: number; mic: number; needed: number } | null {
+  const loudestOut = s.levels.reduce((peak, l) => Math.max(peak, l.out), 0);
+  // As it was when they started: talking that doesn't open the gate is learned as echo, and raises it.
+  const needed = s.held?.needed ?? Math.max(BARGE_IN_MIN_LEVEL, (s.echoRatio ?? 0) * loudestOut * BARGE_IN_MARGIN);
+  if (micLevel >= BARGE_IN_MIN_LEVEL && micLevel >= needed / 2) {
+    s.held = { since: s.held?.since ?? now, last: now, mic: Math.max(s.held?.mic ?? 0, micLevel), needed };
+  }
+  const { held } = s;
+  if (!held || (!open && now - held.last < HELD_END_MS)) return null;
+  s.held = null;
+  const heldMs = (open ? now : held.last) - held.since;
+  return open || heldMs >= HELD_MIN_MS ? { opened: open, heldMs, mic: held.mic, needed: held.needed } : null;
 }
 
 /** Peak of an analyser's current window. */

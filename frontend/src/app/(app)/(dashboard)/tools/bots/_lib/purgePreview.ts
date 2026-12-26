@@ -1,4 +1,4 @@
-import { ApiError, requestJson } from "@/app/tools/api";
+import { ApiError, requestJson } from "@/lib/apiClient";
 
 export type PurgeScope = "delete_profile_and_purge_data" | "purge_data";
 

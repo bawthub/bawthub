@@ -4,12 +4,19 @@ name: Tenant voice images
 # main builds both architectures and combines them into digest-addressable
 # manifests. It never deploys or moves latest. A deploy (ops
 # bawthub.deploy-pocket-tts) or tenant upgrade dispatches this for the SHA it
-# needs and waits for the run's digest and receipt.
+# needs and waits for the run's digest and receipt. A release calls it for its
+# own commit when the voice pins are stale (TASK-4175).
 on:
   workflow_dispatch:
     inputs:
       sha:
         description: Full 40-character commit SHA on main to build and publish
+        required: true
+        type: string
+  # A release calls this when its voice pins are stale.
+  workflow_call:
+    inputs:
+      sha:
         required: true
         type: string
 
@@ -49,7 +56,7 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/docker-config" && chmod 700 "$RUNNER_TEMP/docker-config"
           echo "DOCKER_CONFIG=$RUNNER_TEMP/docker-config" >> "$GITHUB_ENV"
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           ref: ${{ inputs.sha }}
           fetch-depth: 0
@@ -63,20 +70,18 @@ jobs:
           [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::sha must be a full 40-character commit SHA"; exit 1; }
           [ "$(git rev-parse HEAD)" = "$SHA" ] || { echo "::error::checked out $(git rev-parse HEAD), not $SHA"; exit 1; }
           git merge-base --is-ancestor "$SHA" origin/main || { echo "::error::$SHA is not on main"; exit 1; }
-      - uses: docker/setup-buildx-action@v4
-      - uses: docker/login-action@v4
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      # GitHub evicts layers once a repository's Actions cache passes 10 GB, and
-      # a build whose cache index still lists an evicted layer fails. The cache
-      # is only a speed-up, so a failed build runs once more without it.
+      # The cache lives in GHCR beside the image: the Actions cache evicts layers
+      # past 10 GB per repository, and losing the compiled arm64 sphn means many
+      # minutes of emulation (TASK-4138). Only a publish writes it.
       - name: Build linux/${{ matrix.arch }}
-        id: cached
-        continue-on-error: true
-        uses: docker/build-push-action@v7
-        with: &build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
           context: ${{ matrix.image.context }}
           file: ${{ matrix.image.dockerfile }}
           platforms: linux/${{ matrix.arch }}
@@ -98,18 +103,8 @@ jobs:
             org.opencontainers.image.revision=${{ inputs.sha }}
             org.opencontainers.image.version=sha-${{ inputs.sha }}
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
-          cache-from: ${{ !env.UNCACHED && format('type=gha,scope=tenant-{0}-{1}', matrix.image.name, matrix.arch) || '' }}
-          cache-to: type=gha,scope=tenant-${{ matrix.image.name }}-${{ matrix.arch }},mode=max,ignore-error=true
-      - name: Forget the cached layers
-        if: steps.cached.outcome == 'failure'
-        run: |
-          echo "::warning::The build failed; building once more without the Actions cache"
-          docker buildx prune --all --force
-          echo "UNCACHED=1" >> "$GITHUB_ENV"
-      - name: Build again without the cache
-        if: steps.cached.outcome == 'failure'
-        uses: docker/build-push-action@v7
-        with: *build
+          cache-from: type=registry,ref=${{ env.IMAGE_NAMESPACE }}${{ matrix.image.name }}:buildcache-${{ matrix.arch }}
+          cache-to: ${{ github.event_name == 'workflow_dispatch' && format('type=registry,ref={0}{1}:buildcache-{2},mode=max,ignore-error=true', env.IMAGE_NAMESPACE, matrix.image.name, matrix.arch) || '' }}
 
   publish:
     if: github.ref == 'refs/heads/main'
@@ -135,8 +130,8 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/docker-config" && chmod 700 "$RUNNER_TEMP/docker-config"
           echo "DOCKER_CONFIG=$RUNNER_TEMP/docker-config" >> "$GITHUB_ENV"
-      - uses: docker/setup-buildx-action@v4
-      - uses: docker/login-action@v4
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -170,7 +165,7 @@ jobs:
               image_repository: $image, digest: $digest, status: "complete"}' \
             > publish-receipt.json
           cat publish-receipt.json
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           path: attest-action
           sparse-checkout: .github/actions
@@ -180,12 +175,13 @@ jobs:
         with:
           subject-name: ${{ env.IMAGE_NAMESPACE }}${{ matrix.image }}
           subject-digest: ${{ steps.combine.outputs.digest }}
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: tenant-${{ matrix.image }}-digest
           path: tenant-image-ref.txt
           if-no-files-found: error
-      - uses: actions/upload-artifact@v6
+          overwrite: true  # a re-run of the same run rebuilds the image
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: ${{ matrix.image }}-publish-receipt-${{ github.run_attempt }}
           path: publish-receipt.json

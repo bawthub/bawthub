@@ -38,8 +38,9 @@ test("a finished row becomes the missed turn_complete; known ids win over the ro
   assert.deepEqual(turnLogToCompletion(row, "bot-a"), {
     _type: "turn_complete", bot_id: "bot-a", turn_id: "turn-a", user_id: "row-user",
     session_id: "row-session", assistant_message_id: "row-reply", status: "completed",
-    ts: Date.parse(row.ended_at) / 1000, lane: "side", model: "sonnet",
-  }, "a completed turn sends no text: a preview must never stand in for the reply");
+    ts: Date.parse(row.ended_at) / 1000, lane: "side", model: "sonnet", from_saved_row: true,
+  }, "a preview must never stand in for a completed turn's reply");
+  assert.equal(turnLogToCompletion({ ...row, response: "The whole reply" }, "bot-a")?.response_text, "The whole reply");
   const known = turnLogToCompletion(row, "bot-a", { userId: "user", sessionId: "session", assistantMessageId: "reply" });
   assert.deepEqual([known?.user_id, known?.session_id, known?.assistant_message_id], ["user", "session", "reply"]);
   assert.equal(turnLogToCompletion({ ...row, status: "streaming", ended_at: null }, "bot-a"), null);

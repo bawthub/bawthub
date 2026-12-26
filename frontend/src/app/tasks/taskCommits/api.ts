@@ -2,6 +2,7 @@
  * TASK-1599: client for a task's own commits (`/api/repos/task-commits`).
  * Wire types mirror `server/lib/taskCommits.ts` without importing server code.
  */
+import { readJson } from "@/lib/apiClient";
 import { useQuery } from "@tanstack/react-query";
 import type { FileDiffContent } from "@/app/diffs/types";
 
@@ -50,12 +51,6 @@ const TASK_REF = /^TASK-\d+$/;
 export function parseTaskRef(raw: string | null | undefined): string | null {
   const value = raw?.trim() ?? "";
   return TASK_REF.test(value) ? value : null;
-}
-
-async function readJson<T>(response: Response): Promise<T> {
-  const payload = await response.json().catch(() => ({})) as T & { error?: string };
-  if (!response.ok) throw new Error(payload.error ?? `Request failed (${response.status})`);
-  return payload;
 }
 
 export async function fetchTaskCommits(taskRef: string, foreign: readonly string[] = [], signal?: AbortSignal) {

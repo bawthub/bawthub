@@ -88,6 +88,19 @@ test("a thought watched live keeps its reading time, then folds to a line with i
   await ui.close();
 });
 
+test("with fold-at-end on, the end of the reply folds a thought still in its reading time", async (t) => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout", "setInterval"], now: 1_000_000 });
+  const ui = await mount();
+  const pane = { ...auto, turnKey: "fold-at-end", index: 0, reasoning: same, foldAtEnd: true };
+  await ui.render({ ...pane, turnStreaming: true, runStreaming: true });
+  await act(async () => t.mock.timers.tick(2_000));
+  await ui.render({ ...pane, turnStreaming: true });
+  assert.equal(ui.rows()[0].dataset.thoughtRow, "settled", "the reply is still being written");
+  await ui.render({ ...pane, turnStreaming: false });
+  assert.equal(ui.rows()[0].dataset.thoughtRow, "marker");
+  await ui.close();
+});
+
 test("a thought whose row is rebuilt as it finishes still gets its reading time", async (t) => {
   t.mock.timers.enable({ apis: ["Date", "setTimeout", "setInterval"], now: 1_000_000 });
   const pane = { ...auto, turnKey: "rebuilt", index: 0, reasoning: same };

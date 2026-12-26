@@ -16,7 +16,7 @@ Object.defineProperties(globalThis, {
 mock.module("@/app/chat/OpsApproverBadge", {
   namedExports: { OpsApproverBadge: () => null, useOpsApproverGrant: () => ({ held: false, grant: null }) },
 });
-mock.module("./BotPurgePreviewDialog", { namedExports: { BotPurgePreviewControl: () => null } });
+mock.module("./BotPurgePreviewDialog", { namedExports: { BotPurgePreviewDialog: () => null } });
 
 let BotEditorHeader: typeof import("./BotEditorHeader").BotEditorHeader;
 let createRoot: typeof import("react-dom/client").createRoot;

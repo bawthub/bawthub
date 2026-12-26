@@ -5,9 +5,10 @@ import { Window } from "happy-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 import { toolsApi, type ModelEndpoint, type ModelHarness } from "@/app/tools/api";
-import { modelEndpointsQueryKey } from "@/lib/ui/useModelEndpoints";
+import { modelEndpointsQueryKey } from "@/app/models/useModelEndpoints";
 import { blankBotDraft } from "../_lib/createDraft";
 import { profilePayload } from "../_lib/botPayload";
+import type { RuntimeChoice } from "@/lib/api-types";
 import type { BotEditorForm } from "../_lib/types";
 import { ConfigurationSection } from "./ConfigurationSection";
 
@@ -49,7 +50,11 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
-async function mount(t: TestContext, lookup: typeof toolsApi.getModelEndpoints) {
+async function mount(
+  t: TestContext,
+  lookup: typeof toolsApi.getModelEndpoints,
+  options: { lastUsed?: Record<string, RuntimeChoice>; start?: Partial<BotEditorForm>; startEndpoints?: ModelEndpoint[] } = {},
+) {
   // Fail closed: no component in this tree may escape the offline API fixtures.
   const network = t.mock.method(globalThis, "fetch", async () => {
     throw new Error("Unexpected network request in offline component test");
@@ -63,20 +68,27 @@ async function mount(t: TestContext, lookup: typeof toolsApi.getModelEndpoints) 
   query.setQueryData(["model-catalog", "harnesses"], { harnesses });
   // TASK-2836: the fallback picker's own (harness-scoped) list.
   query.setQueryData(["model-catalog", "endpoints", "harness", "claude-code"], []);
+  if (options.start?.agent_backend) {
+    query.setQueryData(modelEndpointsQueryKey({ kind: "agent", backend: options.start.agent_backend }), options.startEndpoints ?? []);
+  }
   let current!: BotEditorForm;
+  let discard!: () => void;
   function Editor() {
-    const [form, setForm] = useState<BotEditorForm | null>({
+    const [saved] = useState<BotEditorForm>({
       ...blankBotDraft(), name: "fixture-bot", system_prompt: "Fixture prompt",
       endpoint_id: oldEndpoint.id, default_model: oldEndpoint.model_key, harness: "chat",
       agent_session_key: "fixture-session", agent_timeout: "45", agent_effort: "low",
       agent_max_turns: "3", agent_subagent_model: "fixture-subagent",
+      ...options.start,
     });
+    const [form, setForm] = useState<BotEditorForm | null>(saved);
     assert.ok(form);
+    discard = () => setForm(saved);
     current = form;
     return <ConfigurationSection form={form} setForm={setForm}
       onVisibleEndpointsChange={ignoreVisibleEndpoints} subagentModels={[]} routeEndpoints={[]}
       voiceSelectOptions={[{ value: "", label: "None" }, { value: "fixture-voice", label: "Fixture voice" }]}
-      globalPromptCacheTtl={null} allowCatalogMutation={false} />;
+      globalPromptCacheTtl={null} allowCatalogMutation={false} saved={saved} lastUsed={options.lastUsed} />;
   }
   const { createRoot } = await import("react-dom/client");
   const host = document.createElement("div");
@@ -86,6 +98,7 @@ async function mount(t: TestContext, lookup: typeof toolsApi.getModelEndpoints) 
   return {
     host, query, requests,
     get form() { return current; },
+    discard: () => act(async () => discard()),
     async cleanup() {
       await act(async () => root.unmount());
       query.clear();
@@ -127,7 +140,7 @@ test("TASK-1769: runtime switch clears the old endpoint, then remaps a unique mo
     assert.equal(ui.form.agent_backend, "claude-code");
     assert.equal(ui.form.harness, "claude-code");
     assertCannotSave(ui.form);
-    assert.match(status(ui.host), /Checking compatible model routes/);
+    assert.match(status(ui.host), /Finding a model/);
     for (const key of ["agent_session_key", "agent_timeout", "agent_effort", "agent_max_turns", "agent_subagent_model"] as const) {
       assert.equal(ui.form[key], "", `${key} belongs to the previous runtime`);
     }
@@ -139,7 +152,7 @@ test("TASK-1769: runtime switch clears the old endpoint, then remaps a unique mo
     assert.equal(ui.form.default_model, "fixture-model");
     assert.equal(ui.form.harness, "claude-proxy", "Use the server's route harness, not the runtime name");
     assert.equal(profilePayload(ui.form, null, null, null).harness, "claude-proxy");
-    assert.match(status(ui.host), /Choose a compatible model route before saving/);
+    assert.equal(status(ui.host), "", "a kept model needs no warning");
     assert.match(ui.host.querySelector('button[aria-haspopup="dialog"]')?.textContent ?? "", /Fixture model/);
     assert.equal(ui.requests.mock.callCount(), 1);
   } finally { await ui.cleanup(); }
@@ -157,7 +170,7 @@ for (const [scenario, choices] of [
     try {
       await choose(ui.host, "Runtime", "Claude Code");
       assertCannotSave(ui.form);
-      assert.match(status(ui.host), /Choose a compatible model for Claude Code before saving/);
+      assert.match(status(ui.host), /Choose a model for Claude Code before saving/);
       assert.match(ui.host.querySelector('button[aria-haspopup="dialog"]')?.textContent ?? "", /Select model/);
     } finally { await ui.cleanup(); }
   });
@@ -171,9 +184,9 @@ test("TASK-1769: failed compatibility lookup leaves a visible error and cannot s
     assertCannotSave(ui.form);
     await act(async () => pending.reject(new Error("Fixture catalog unavailable")));
     assertCannotSave(ui.form);
-    assert.match(status(ui.host), /Couldn't check compatible routes.*Choose a model before saving/);
+    assert.match(status(ui.host), /Couldn't load the models. Choose one before saving/);
     await choose(ui.host, "Default Voice", "Fixture voice");
-    assert.match(status(ui.host), /Couldn't check compatible routes/);
+    assert.match(status(ui.host), /Couldn't load the models/);
     assertCannotSave(ui.form);
   } finally { await ui.cleanup(); }
 });
@@ -189,9 +202,8 @@ test("TASK-1769: a late lookup cannot replace a newer runtime selection", async 
   try {
     await choose(ui.host, "Runtime", "Claude Code");
     await choose(ui.host, "Runtime", "Codex");
-    // The intervening unresolved runtime has no selected model to remap.
     assert.equal(ui.form.agent_backend, "codex");
-    assertCannotSave(ui.form);
+    assert.equal(ui.form.endpoint_id, codexEndpoint.id, "the Chat model carries over past the unresolved runtime");
     const newer = ui.form;
     const newerStatus = status(ui.host);
     await act(async () => pending.resolve({ endpoints: [proxyEndpoint] }));
@@ -201,29 +213,114 @@ test("TASK-1769: a late lookup cannot replace a newer runtime selection", async 
   } finally { await ui.cleanup(); }
 });
 
-test("TASK-1769: a late lookup conservatively preserves any newer form edit", async (t) => {
+test("TASK-4152: an unrelated edit during the lookup keeps both the edit and the found model", async (t) => {
   const pending = deferred<{ endpoints: ModelEndpoint[] }>();
   const ui = await mount(t, async () => pending.promise);
   try {
     await choose(ui.host, "Runtime", "Claude Code");
     await choose(ui.host, "Default Voice", "Fixture voice");
-    const newer = ui.form;
     await act(async () => pending.resolve({ endpoints: [proxyEndpoint] }));
-    assert.equal(ui.form, newer, "A stale callback must not replace the newer form object");
     assert.equal(ui.form.default_voice, "fixture-voice");
-    assert.match(status(ui.host), /Choose a compatible model route before saving/);
-    assertCannotSave(ui.form);
+    assert.equal(ui.form.endpoint_id, proxyEndpoint.id);
+    assert.equal(status(ui.host), "");
   } finally { await ui.cleanup(); }
 });
 
-test("TASK-3471: switching an agent to Chat turns its tools on; agent runtimes leave them alone", async (t) => {
-  const ui = await mount(t, async (filters) => ({
-    endpoints: filters?.harness === "chat" ? [oldEndpoint] : [proxyEndpoint],
-  }));
+const listFor = (chat: ModelEndpoint[], agent: ModelEndpoint[]): typeof toolsApi.getModelEndpoints =>
+  async (filters) => ({ endpoints: filters?.agentBackend === "claude-code" ? agent : filters?.harness === "chat" ? chat : [] });
+
+test("TASK-4152: going back to a runtime without saving restores exactly what was there", async (t) => {
+  const ui = await mount(t, listFor([oldEndpoint], [proxyEndpoint]));
   try {
-    assert.equal(ui.form.uses_tools, false);
+    const saved = ui.form;
+    // Codex has no route for this model, which used to lose the Chat model.
+    for (const other of ["Codex", "Claude Code", "Codex", "Claude Code"]) {
+      await choose(ui.host, "Runtime", other);
+      await choose(ui.host, "Runtime", "Chat");
+      assert.deepEqual(ui.form, saved, `Chat after ${other}`);
+      assert.equal(status(ui.host), "");
+    }
+  } finally { await ui.cleanup(); }
+});
+
+test("TASK-4152: a model still carries over after passing through a runtime that can't run it", async (t) => {
+  const ui = await mount(t, listFor([oldEndpoint], [proxyEndpoint]));
+  try {
+    await choose(ui.host, "Runtime", "Codex");
+    assertCannotSave(ui.form);
     await choose(ui.host, "Runtime", "Claude Code");
-    assert.equal(ui.form.uses_tools, false, "Agent runtimes bring their own tools");
+    assert.equal(ui.form.endpoint_id, proxyEndpoint.id);
+  } finally { await ui.cleanup(); }
+});
+
+test("TASK-4152: discard also forgets the picks made on the other runtime", async (t) => {
+  const pending = deferred<{ endpoints: ModelEndpoint[] }>();
+  const ui = await mount(t, async () => pending.promise);
+  try {
+    const saved = ui.form;
+    await choose(ui.host, "Runtime", "Claude Code");
+    await ui.discard();
+    await act(async () => pending.resolve({ endpoints: [proxyEndpoint] }));
+    assert.equal(ui.form, saved, "a late lookup must not touch a discarded form");
+    assert.equal(status(ui.host), "");
+  } finally { await ui.cleanup(); }
+});
+
+const subscription = endpoint(40, { model_key: "claude-model", auth_mechanism: "oauth", harness: "claude-code" });
+const sameModelByKey = endpoint(41, { model_key: "claude-model" });
+const agentStart = {
+  agent_backend: "claude-code", harness: "claude-code", endpoint_id: 40, default_model: "claude-model", uses_tools: false,
+};
+const choice = (endpoint_id: number, extra: Partial<RuntimeChoice> = {}): RuntimeChoice =>
+  ({ endpoint_id, secondary_endpoint_id: null, uses_tools: false, agent_backend_config: {}, ...extra });
+
+test("TASK-4152: a saved agent switched to Chat gets its last Chat model, not its Claude model by API key", async (t) => {
+  const ui = await mount(t, listFor([sameModelByKey, oldEndpoint], [subscription]), {
+    start: agentStart, startEndpoints: [subscription],
+    lastUsed: { chat: choice(oldEndpoint.id), "claude-code": choice(40) },
+  });
+  try {
+    ui.query.setQueryData(modelEndpointsQueryKey({ kind: "chat" }), [sameModelByKey, oldEndpoint]);
+    await choose(ui.host, "Runtime", "Chat");
+    assert.equal(ui.form.endpoint_id, oldEndpoint.id);
+    assert.equal(ui.form.default_model, "fixture-model");
+    assert.equal(ui.form.harness, "chat");
+    assert.equal(ui.form.uses_tools, false, "its own Chat setting wins over the former-agent default");
+    assert.equal(status(ui.host), "");
+  } finally { await ui.cleanup(); }
+});
+
+test("TASK-4152: with no Chat model to return to, a subscription model asks instead of moving to an API key", async (t) => {
+  const ui = await mount(t, listFor([sameModelByKey], [subscription]), { start: agentStart, startEndpoints: [subscription] });
+  try {
+    ui.query.setQueryData(modelEndpointsQueryKey({ kind: "chat" }), [sameModelByKey]);
+    await choose(ui.host, "Runtime", "Chat");
+    assertCannotSave(ui.form);
+    assert.match(status(ui.host), /Choose a model for Chat before saving/);
+  } finally { await ui.cleanup(); }
+});
+
+test("TASK-4152: returning to an agent brings back its settings and fallback, never its old session", async (t) => {
+  const ui = await mount(t, listFor([oldEndpoint], [proxyEndpoint, subscription]), {
+    lastUsed: { "claude-code": choice(40, {
+      secondary_endpoint_id: 77, agent_backend_config: { effort: "max", max_turns: 9, timeout_seconds: 30 },
+    }) },
+  });
+  try {
+    await choose(ui.host, "Runtime", "Claude Code");
+    const { endpoint_id, secondary_endpoint_id, agent_effort, agent_max_turns, agent_timeout, agent_session_key } = ui.form;
+    assert.deepEqual({ endpoint_id, secondary_endpoint_id, agent_effort, agent_max_turns, agent_timeout, agent_session_key }, {
+      endpoint_id: 40, secondary_endpoint_id: 77, agent_effort: "max", agent_max_turns: "9", agent_timeout: "30", agent_session_key: "",
+    });
+  } finally { await ui.cleanup(); }
+});
+
+test("TASK-3471: switching an agent that was never on Chat turns its tools on", async (t) => {
+  const ui = await mount(t, listFor([proxyEndpoint], [proxyEndpoint]), {
+    start: { ...agentStart, endpoint_id: 22, default_model: "fixture-model" }, startEndpoints: [proxyEndpoint],
+  });
+  try {
+    ui.query.setQueryData(modelEndpointsQueryKey({ kind: "chat" }), [proxyEndpoint]);
     await choose(ui.host, "Runtime", "Chat");
     assert.equal(ui.form.agent_backend, "default");
     assert.equal(ui.form.uses_tools, true, "A former agent on Chat needs llm-bawt's tools");

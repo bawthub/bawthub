@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useLiveRefresh } from "@/app/notifications/liveRefresh";
-import { api } from "../_lib/types";
+import { useLiveRefresh } from "@/lib/notifications/liveRefresh";
+import { api } from "@/lib/opsApi";
 type Status = { database_available: boolean; default_action: string; coverage: { backend: string; enforcement: string; configured: boolean | null; scope?: string }[]; notes?: string[] };
 export default function PolicyStatus() {
   const [state, setState] = useState<{ result?: Status; error?: string }>({});

@@ -5,7 +5,7 @@ import { useToolsPageControls } from "@/app/tools/toolsPageControls";
 import { ViewTabPanel } from "@/lib/ui/ViewTabs";
 import { SaveBarScope } from "@/lib/ui/SaveBar";
 import { useSearchParams } from "react-router-dom";
-import ImpactNotice from "../_components/ImpactNotice";
+import { Notice } from "@/lib/ui/Notice";
 import SectionHeader from "../_components/SectionHeader";
 import FavoritesManager from "./FavoritesManager";
 import HomeNavigationEditor from "./HomeNavigationEditor";
@@ -72,7 +72,7 @@ export default function NavigationSettingsPage() {
                 Pin up to 10 pages. They show as chips on Home and in the top bar.
               </p>
             </div>
-            <ImpactNotice tone="info">Active immediately. Refresh other tabs to see changes.</ImpactNotice>
+            <Notice tone="info" size="sm">Active immediately. Refresh other tabs to see changes.</Notice>
           </div>
           <FavoritesManager />
         </section>

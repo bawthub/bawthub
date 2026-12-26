@@ -5,7 +5,7 @@ import { useHomeBotOrder } from "./useHomeBotOrder";
 import { BotTile } from "@/app/_components/BotTile";
 import FloatingBotList from "@/app/(app)/FloatingBotList";
 import { requestBotActions } from "@/app/(app)/botActionsRequest";
-import { useBotColors } from "@/app/chat/useBotColors";
+import { useBotColors } from "@/lib/bots/useBotColors";
 import Link from "@/lib/AppLink";
 import { useNavigateToBot } from "@/app/useNavigateToBot";
 import { getPalette } from "@/lib/botColorUtils";

@@ -45,13 +45,13 @@ function harness(fetchFn: typeof fetch, extra: Partial<ConnectionDeps> = {}) {
 }
 
 const connected = () =>
-  respond(200, { kind: "integration", id: "unraid", status: "connected", meta: { url: "http://nas" }, secret: { api_key: SECRET } });
+  respond(200, { kind: "integration", id: "azure-speech", status: "connected", meta: { url: "http://speech" }, secret: { api_key: SECRET } });
 
 test("200 returns meta and secret; the request carries the bearer and is no-store", async () => {
   const route = fakeRoute(connected);
   const { client } = harness(route.fetchFn);
-  assert.deepEqual(await client.get("integration/unraid"), { meta: { url: "http://nas" }, secret: { api_key: SECRET } });
-  assert.equal(route.calls[0].url, "http://llm/v1/internal/connections/integration/unraid");
+  assert.deepEqual(await client.get("integration/azure-speech"), { meta: { url: "http://speech" }, secret: { api_key: SECRET } });
+  assert.equal(route.calls[0].url, "http://llm/v1/internal/connections/integration/azure-speech");
   assert.equal(route.calls[0].auth, `Bearer ${TOKEN}`);
   assert.equal(route.calls[0].cache, "no-store");
 });
@@ -60,12 +60,12 @@ test("results are cached for the TTL, then refetched", async () => {
   let now = 0;
   const route = fakeRoute(connected);
   const { client } = harness(route.fetchFn, { now: () => now });
-  await client.get("integration/unraid");
+  await client.get("integration/azure-speech");
   now = CACHE_TTL_MS - 1;
-  await client.get("integration/unraid");
+  await client.get("integration/azure-speech");
   assert.equal(route.calls.length, 1);
   now = CACHE_TTL_MS;
-  await client.get("integration/unraid");
+  await client.get("integration/azure-speech");
   assert.equal(route.calls.length, 2);
 });
 
@@ -87,10 +87,10 @@ for (const [status, body, reason] of [
   test(`${status} ${reason} throws ConnectionUnavailable`, async () => {
     const { client, warnings } = harness(fakeRoute(() => respond(status, body)).fetchFn);
     await assert.rejects(
-      () => client.get("integration/home-assistant"),
+      () => client.get("integration/azure-speech"),
       (err: unknown) => err instanceof ConnectionUnavailable && err.reason === reason,
     );
-    assert.deepEqual(warnings, [`[connections] connection integration/home-assistant unavailable: ${reason}`]);
+    assert.deepEqual(warnings, [`[connections] connection integration/azure-speech unavailable: ${reason}`]);
   });
 }
 
@@ -124,7 +124,7 @@ test("404 resolves through the env reader; 200 does not touch it", async () => {
   );
   const present = harness(fakeRoute(connected).fetchFn).client;
   assert.equal(
-    await resolveConnection("integration/unraid", {
+    await resolveConnection("integration/azure-speech", {
       client: present,
       fromConnection: () => "conn",
       fromEnv: () => assert.fail("env must not be read"),
@@ -140,14 +140,14 @@ test("a 200 that is not connected or has non-string fields is malformed", async 
     { status: "connected", meta: {}, secret: ["x"] },
   ]) {
     const { client } = harness(fakeRoute(() => respond(200, body)).fetchFn);
-    await assert.rejects(() => client.get("integration/unraid"), /unavailable: malformed/);
+    await assert.rejects(() => client.get("integration/azure-speech"), /unavailable: malformed/);
   }
 });
 
 test("no service token is not_configured: null with one warning and no request", async () => {
   const route = fakeRoute(connected);
   const { client, warnings } = harness(route.fetchFn, { token: () => null });
-  assert.equal(await client.get("integration/unraid"), null);
+  assert.equal(await client.get("integration/azure-speech"), null);
   assert.equal(await client.get("provider/xai"), null);
   assert.equal(route.calls.length, 0);
   assert.equal(warnings.length, 1);
@@ -160,7 +160,7 @@ test("a configured but unusable token is token_invalid, not a fallback", async (
     },
   });
   await assert.rejects(
-    () => client.get("integration/unraid"),
+    () => client.get("integration/azure-speech"),
     (err: unknown) => err instanceof ConnectionUnavailable && err.reason === "token_invalid",
   );
 });
@@ -173,7 +173,7 @@ test("a network error is unreachable; failures are throttled and concurrent call
     return connected();
   });
   const { client } = harness(route.fetchFn, { now: () => now });
-  const results = await Promise.allSettled([client.get("integration/unraid"), client.get("integration/unraid")]);
+  const results = await Promise.allSettled([client.get("integration/azure-speech"), client.get("integration/azure-speech")]);
   assert.equal(route.calls.length, 1);
   for (const r of results) {
     assert.equal(r.status, "rejected");
@@ -181,10 +181,10 @@ test("a network error is unreachable; failures are throttled and concurrent call
   }
   down = false;
   now = RETRY_INTERVAL_MS - 1;
-  await assert.rejects(() => client.get("integration/unraid"), /unreachable/);
+  await assert.rejects(() => client.get("integration/azure-speech"), /unreachable/);
   assert.equal(route.calls.length, 1);
   now = RETRY_INTERVAL_MS;
-  assert.ok(await client.get("integration/unraid"));
+  assert.ok(await client.get("integration/azure-speech"));
   assert.equal(route.calls.length, 2);
 });
 
@@ -196,7 +196,7 @@ test("secret values never appear in warnings or error messages", async () => {
   ];
   for (const outcome of outcomes) {
     const { client, warnings } = harness(fakeRoute(outcome).fetchFn);
-    const err = await client.get("integration/unraid").then(
+    const err = await client.get("integration/azure-speech").then(
       () => assert.fail("expected a failure"),
       (e: unknown) => e as Error,
     );
@@ -212,12 +212,12 @@ test("secret values never appear in warnings or error messages", async () => {
 test("noteLegacyEnv names each set variable once and never its value", () => {
   resetLegacyEnvWarnings();
   const warnings: string[] = [];
-  const env = { UNRAID_URL: "http://nas", UNRAID_API_KEY: SECRET, UNSET: "" };
-  noteLegacyEnv("integration/unraid", ["UNRAID_URL", "UNRAID_API_KEY", "UNSET"], env, (m) => warnings.push(m));
-  noteLegacyEnv("integration/unraid", ["UNRAID_URL", "UNRAID_API_KEY"], env, (m) => warnings.push(m));
+  const env = { SPEECH_URL: "http://speech", SPEECH_KEY: SECRET, UNSET: "" };
+  noteLegacyEnv("integration/azure-speech", ["SPEECH_URL", "SPEECH_KEY", "UNSET"], env, (m) => warnings.push(m));
+  noteLegacyEnv("integration/azure-speech", ["SPEECH_URL", "SPEECH_KEY"], env, (m) => warnings.push(m));
   assert.equal(warnings.length, 2);
-  assert.ok(warnings[0].includes("UNRAID_URL"));
-  assert.ok(warnings[1].includes("UNRAID_API_KEY"));
-  assert.ok(warnings.every((w) => !w.includes(SECRET) && !w.includes("http://nas")));
+  assert.ok(warnings[0].includes("SPEECH_URL"));
+  assert.ok(warnings[1].includes("SPEECH_KEY"));
+  assert.ok(warnings.every((w) => !w.includes(SECRET) && !w.includes("http://speech")));
   resetLegacyEnvWarnings();
 });

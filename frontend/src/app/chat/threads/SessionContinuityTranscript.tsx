@@ -1,7 +1,7 @@
 import { useEffect, useId, useState } from "react";
 import { BookOpen, ChevronRight, History } from "lucide-react";
 import { CoreMarkdown } from "@/lib/MarkdownRenderer";
-import { BotChip, type BotChipProps } from "../BotChip";
+import { BotChip, type BotChipProps } from "@/lib/bots/BotChip";
 import { canonicalMessageAuthor } from "../messageAuthor";
 import type { ContinuitySource } from "./sessionDetailsApi";
 import { groupContinuitySources } from "./sessionDetailsPresentation";

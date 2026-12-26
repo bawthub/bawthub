@@ -4,7 +4,7 @@
  * TaskDataGrid — a rich, virtualized, sortable table view of tasks.
  *
  * The visual language is intentionally identical to TaskRow: same status pill
- * palette (STATUS_BADGE_STYLES), the same PriorityBadge / ProjectBadge, and the
+ * palette (STATUS_BADGE_STYLES), the same PriorityBadge, and the
  * same bot avatar + derived color palette wiring (useBotColors + getPalette +
  * BotAvatar). It is the "grid" half of the grid/cards toggle on the tasks page;
  * drag-to-reorder lives in the cards view (SortableTaskList), so this grid is a
@@ -15,55 +15,57 @@
 import { useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { ArrowDown, ArrowUp, ChevronsUpDown, GitBranch } from "lucide-react";
+import { timeAgo } from "@/lib/dates";
 import { priorityOrder } from "@/lib/taskStatuses";
 import type { AllTasksRow } from "./useTasksGrid";
 import { useBots } from "@/lib/useBots";
-import { useBotColors } from "@/app/chat/useBotColors";
+import { useContainerMinWidth } from "@/app/chat/useContainerMinWidth";
+import { useBotColors } from "@/lib/bots/useBotColors";
 import { getPalette } from "@/lib/botColorUtils";
-import { BotAvatar } from "@/app/chat/BotAvatar";
+import { BotAvatar } from "@/lib/bots/BotAvatar";
 import TaskStatusIcon, { taskStatusLabel } from "./TaskStatusIcon";
 import { STATUS_BADGE_STYLES, STATUS_ORDER } from "@/app/tasks/taskStatus";
 import PriorityBadge from "./PriorityBadge";
-import ProjectBadge from "./ProjectBadge";
+import AllTasksMobileList from "./AllTasksMobileList";
 import HighlightMatch from "./HighlightMatch";
-import { useTaskModalStore } from "@/app/tasks/useTaskModalStore";
+import { useTaskModalStore } from "@/lib/useTaskModalStore";
 
-type SortKey = "status" | "title" | "project" | "bot" | "priority" | "steps" | "updated";
+type SortKey = "status" | "title" | "bot" | "priority" | "steps" | "updated";
 
-/* Header + row share one column template so cells stay aligned. The Project
- * column is dropped entirely (not just hidden) when showProject is false so the
- * remaining columns reclaim the space. */
-const COLS_WITH_PROJECT =
-  "grid-cols-[136px_minmax(200px,1fr)_150px_164px_84px_120px_72px]";
-const COLS_NO_PROJECT =
-  "grid-cols-[136px_minmax(200px,1fr)_164px_84px_120px_72px]";
-
-function timeAgo(dateStr: string): string {
-  const diff = Date.now() - new Date(dateStr).getTime();
-  const mins = Math.floor(diff / 60000);
-  if (mins < 1) return "just now";
-  if (mins < 60) return `${mins}m`;
-  const hours = Math.floor(mins / 60);
-  if (hours < 24) return `${hours}h`;
-  const days = Math.floor(hours / 24);
-  if (days < 30) return `${days}d`;
-  return `${Math.floor(days / 30)}mo`;
-}
+/* Header + row share one column template so cells stay aligned. The widths are
+ * fixed: a minmax() column would grow to its maximum before the title's 1fr got
+ * anything. Sizes here are the grid's own, about 80px less than its page pane. */
+const COLS =
+  "grid-cols-[112px_minmax(180px,1fr)_110px_72px_94px_72px] @[55rem]:grid-cols-[136px_minmax(180px,1fr)_164px_84px_120px_72px]";
+/** Narrower than this the table would scroll or clip, so the phone list shows instead. */
+const TABLE_MIN_WIDTH = 750;
 
 export interface TaskDataGridProps {
   tasks: AllTasksRow[];
   searchQuery?: string;
-  /** When false, hides the Project column (e.g. inside a single project). */
-  showProject?: boolean;
   maxHeightClass?: string;
 }
 
-export default function TaskDataGrid({
+/** The table, or the phone list where its columns don't fit. */
+export default function TaskDataGrid({ tasks, searchQuery = "", maxHeightClass = "max-h-[68vh]" }: TaskDataGridProps) {
+  const [containerRef, table] = useContainerMinWidth<HTMLDivElement>(TABLE_MIN_WIDTH);
+  const openTask = useTaskModalStore((s) => s.openTask);
+  const { bots } = useBots();
+  const colorMap = useBotColors();
+  return (
+    <div ref={containerRef} className="@container">
+      {table
+        ? <TaskTable tasks={tasks} searchQuery={searchQuery} maxHeightClass={maxHeightClass} />
+        : <AllTasksMobileList rows={tasks} bots={bots} colorMap={colorMap} loading={false} error={false} onOpenTask={openTask} showProject={false} />}
+    </div>
+  );
+}
+
+function TaskTable({
   tasks,
-  searchQuery = "",
-  showProject = true,
-  maxHeightClass = "max-h-[68vh]",
-}: TaskDataGridProps) {
+  searchQuery,
+  maxHeightClass,
+}: Required<TaskDataGridProps>) {
   const openTaskModal = useTaskModalStore((s) => s.openTask);
   const { bots } = useBots();
   const colorMap = useBotColors();
@@ -85,7 +87,6 @@ export default function TaskDataGrid({
         case "status": cmp = STATUS_ORDER[a.status] - STATUS_ORDER[b.status]; break;
         case "priority": cmp = priorityOrder(a.priority) - priorityOrder(b.priority); break;
         case "title": cmp = a.title.localeCompare(b.title); break;
-        case "project": cmp = (a.project?.name ?? "~").localeCompare(b.project?.name ?? "~"); break;
         case "bot": cmp = (a.agentBotId ?? "~").localeCompare(b.agentBotId ?? "~"); break;
         case "steps": {
           cmp = (a.stepsTotal ? a.stepsDone / a.stepsTotal : -1) - (b.stepsTotal ? b.stepsDone / b.stepsTotal : -1);
@@ -138,8 +139,6 @@ export default function TaskDataGrid({
     );
   };
 
-  const cols = showProject ? COLS_WITH_PROJECT : COLS_NO_PROJECT;
-
   if (tasks.length === 0) {
     return (
       <div className="rounded-2xl border border-white/10 bg-white/[0.02] px-4 py-10 text-center text-body text-white/40">
@@ -151,10 +150,9 @@ export default function TaskDataGrid({
   return (
     <div className="overflow-hidden rounded-2xl border border-white/10 bg-slate-900/40 shadow-2xl">
       {/* Header */}
-      <div className={`grid ${cols} items-center gap-3 border-b border-white/10 bg-white/[0.03] px-3 py-2`}>
+      <div className={`grid ${COLS} items-center gap-3 border-b border-white/10 bg-white/[0.03] px-3 py-2`}>
         <SortHeader label="Status" k="status" />
         <SortHeader label="Task" k="title" />
-        {showProject && <SortHeader label="Project" k="project" />}
         <SortHeader label="Assigned" k="bot" />
         <SortHeader label="Priority" k="priority" />
         <SortHeader label="Steps" k="steps" />
@@ -178,7 +176,7 @@ export default function TaskDataGrid({
                 tabIndex={0}
                 onClick={() => openTask(task)}
                 onKeyDown={(e) => { if (e.key === "Enter") openTask(task); }}
-                className={`group absolute left-0 grid ${cols} w-full cursor-pointer items-center gap-3 border-b border-white/[0.04] px-3 text-body outline-none transition-colors hover:bg-white/[0.04] focus-visible:bg-white/[0.05] ${live ? "bg-blue-500/[0.04]" : ""}`}
+                className={`group absolute left-0 grid ${COLS} w-full cursor-pointer items-center gap-3 border-b border-white/[0.04] px-3 text-body outline-none transition-colors hover:bg-white/[0.04] focus-visible:bg-white/[0.05] ${live ? "bg-blue-500/[0.04]" : ""}`}
                 style={{ height: `${vi.size}px`, transform: `translateY(${vi.start}px)` }}
               >
                 {/* Status */}
@@ -205,17 +203,6 @@ export default function TaskDataGrid({
                     </span>
                   )}
                 </div>
-
-                {/* Project */}
-                {showProject && (
-                  <div className="min-w-0">
-                    {task.project ? (
-                      <ProjectBadge name={task.project.name} color={task.project.color} />
-                    ) : (
-                      <span className="text-caption text-white/20">—</span>
-                    )}
-                  </div>
-                )}
 
                 {/* Assigned bot */}
                 <div className="flex min-w-0 items-center gap-1.5">
@@ -265,7 +252,7 @@ export default function TaskDataGrid({
 
                 {/* Updated */}
                 <div className="justify-self-end whitespace-nowrap font-mono text-caption text-white/35">
-                  {timeAgo(task.updatedAt)}
+                  {timeAgo(task.updatedAt, undefined, { short: true })}
                 </div>
               </div>
             );

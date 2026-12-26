@@ -10,7 +10,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { fetchCompleteToolResult, toolResultNeedsInspector, type ToolResultMeta } from "../activity/toolResultApi";
 import { useChatPaneBot } from "../chatPaneBot";
-import { useAppStore } from "../../useAppStore";
+import { useAppStore } from "@/lib/useAppStore";
 
 export interface CompleteToolResult {
   /** The complete stored text, once fetched. */

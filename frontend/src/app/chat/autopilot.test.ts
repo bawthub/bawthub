@@ -111,6 +111,10 @@ describe("runAutopilot", () => {
         params.set("taskModal", task);
         location = `${pathname}?${params}${hash ? `#${hash}` : ""}`;
       },
+      openArtifact: (id: string) => {
+        pushed.push(`popup:${id}`);
+        if (commits) location += `${location.includes("?") ? "&" : "?"}pgItem=${id}`;
+      },
       location: () => location,
     };
     return {
@@ -247,6 +251,18 @@ describe("runAutopilot", () => {
       t.resolveClaim(true);
       assert.equal(await run, "released");
       assert.deepEqual(t.acks, ["claimed", "released"]);
+    });
+    it("opens a Playground item's path as a popup too, keeping the page and the pin", async () => {
+      const id = "pg_01JABCDEFGHJKMNPQRSTVWXYZ0";
+      const item = { ...card, task: undefined, path: `/bots/playground?open=${id}` };
+      const t = tab(view({ pathname: "/chat/helper", pinnedBot: "loopy" }));
+      const run = runAutopilot(item, t.deps);
+      t.resolveClaim(true);
+      assert.equal(await run, "navigated");
+      assert.deepEqual(t.pushed, [`popup:${id}`]);
+      assert.equal(t.deps.location(), `/chat/helper?pgItem=${id}`);
+      assert.equal(t.state.pinnedBot, "loopy");
+      assert.equal(decideAutopilot(item, view({ wide: false, pathname: "/chat/helper" })), "offer");
     });
     it("accepts a cuid rewritten to its TASK-N", () => {
       assert.equal(showsTaskPopup("?taskModal=TASK-9", "ckabcdefghijklmnopqrstu"), true);

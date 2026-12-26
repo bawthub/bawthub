@@ -6,12 +6,13 @@ import { EVENT_ROW_OFFSET_VAR, HEADER_CONTROLS_ATTR, NOTIFICATION_PLACEMENT_PREF
 import { calculateDrawerInsets } from "../chat/reasoning/topDrawerWidth";
 import { createPortal } from "react-dom";
 import { List, X } from "lucide-react";
-import { useNotificationStore } from "./useNotificationStore";
-import { useBotMessages } from "./botMessages";
+import { useNotificationStore } from "@/lib/notifications/useNotificationStore";
+import { useBotMessages } from "@/lib/notifications/botMessages";
 import NotificationFeed from "./NotificationFeed";
 import NotificationTicker from "./NotificationTicker";
 import { useNotificationExpiry } from "./useNotificationExpiry";
 import { useRowClearOfPointer } from "./useRowClearOfPointer";
+import { onAppEvent } from "@/lib/appEvents";
 
 /** Passive by default: live notices tick in compact, decay on their own and can
  * be dismissed. Nothing on screen once they've decayed. Detail is opt-in —
@@ -48,8 +49,7 @@ export default function NotificationHost() {
 
   useEffect(() => {
     const showEvents = () => setOpen(true);
-    window.addEventListener("app:open-event-log", showEvents);
-    return () => window.removeEventListener("app:open-event-log", showEvents);
+    return onAppEvent("app:open-event-log", showEvents);
   }, []);
 
   // Match the reasoning drawer's available lane, not the full viewport. Reuse
@@ -118,7 +118,7 @@ export default function NotificationHost() {
       // and the header stays usable. Where there is no menu bar (Home clears
       // --app-nav-height), the ops strip owns the top edge, so the overlay
       // starts below it; with a bar this calc is 0. On wider screens a popup
-      // wins: the host drops under the PopupShell layer (z-[1000]) so relay
+      // wins: the host drops under the popup layer so relay
       // pills never cover a popup's header.
       // A below-bar row starts under every top menu, section bar included
       // (a variable, so the phone popup rule's top-auto still wins).
@@ -130,7 +130,7 @@ export default function NotificationHost() {
       style={{ "--event-inset": `${laneInset}px`,
         ...(chromeBottom != null ? { "--event-row-top": `${chromeBottom}px` } : {}),
         ...(clearTop != null ? { "--event-row-clear": `${clearTop}px` } : {}) } as CSSProperties}
-      className={`pointer-events-none fixed inset-x-0 ${below && !open ? "top-[calc(var(--event-row-top,var(--app-nav-height,56px))+var(--ops-strip-offset,0px))]" : open ? "top-0" : clearTop != null ? "top-[var(--event-row-clear)]" : "top-[calc(var(--app-nav-height,var(--ops-strip-offset,0px))-var(--app-nav-height,0px))]"} z-[9995] ${open || below || clearTop != null ? "" : "[transition:top_0s_linear_600ms]"} sm:[html[data-popup-shell-open]_&]:z-[900] max-sm:[html[data-popup-shell-open]_&]:top-auto max-sm:[html[data-popup-shell-open]_&]:bottom-[env(safe-area-inset-bottom,0px)] flex justify-center pl-[calc(env(safe-area-inset-left,0px)+var(--event-inset))] pr-[calc(env(safe-area-inset-right,0px)+var(--event-inset))] ${
+      className={`pointer-events-none fixed inset-x-0 ${below && !open ? "top-[calc(var(--event-row-top,var(--app-nav-height,56px))+var(--ops-strip-offset,0px))]" : open ? "top-0" : clearTop != null ? "top-[var(--event-row-clear)]" : "top-[calc(var(--app-nav-height,var(--ops-strip-offset,0px))-var(--app-nav-height,0px))]"} z-notice ${open || below || clearTop != null ? "" : "[transition:top_0s_linear_600ms]"} max-sm:[html[data-popup-shell-open]_&]:z-notice-front max-sm:[html[data-popup-shell-open]_&]:top-auto max-sm:[html[data-popup-shell-open]_&]:bottom-[env(safe-area-inset-bottom,0px)] flex justify-center pl-[calc(env(safe-area-inset-left,0px)+var(--event-inset))] pr-[calc(env(safe-area-inset-right,0px)+var(--event-inset))] ${
         open ? "items-start pt-[calc(var(--app-nav-height,56px)+0.5rem)]"
           // Experiment: the row sits just under the bar (TASK-2423); the
           // top pad keeps the corner X badge clear of the bar.

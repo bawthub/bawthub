@@ -6,27 +6,30 @@
 import { Loader2, Phone } from "lucide-react";
 import { useVoiceCallControls } from "../voiceCallControls";
 import { COMPOSER_ICON_BUTTON } from "./composerRowStyles";
-import { callStartNote, callStopNote } from "../callAudioDiagnostics";
-import { callTapBlockedBy } from "../dictation/dictationTapGuard";
+import { callStopNote } from "../callAudioDiagnostics";
+import { refuseMissedMicTap, sayCallBlocked } from "./callTapNotice";
 import { CallCapsule } from "./CallCapsule";
 import { callComposerKeepOnHangUp } from "../callComposer";
-import { DESKTOP_AVATAR } from "../avatar/desktopMode";
+import { DESKTOP_AVATAR } from "@/lib/desktopMode";
 import { useAvatarPreCall } from "./preCall";
 
-export function ComposerCallButtonView({ inCall, starting, busy = false, blocked = null, onPress }: { inCall: boolean; starting: boolean; busy?: boolean; blocked?: string | null; onPress: () => void }) {
-  const label = inCall ? "End call" : starting ? "Starting call…" : busy ? "A call is active in another chat" : blocked ?? "Start voice call";
+export function ComposerCallButtonView({ inCall, starting, blocked = null, onPress }: { inCall: boolean; starting: boolean; blocked?: string | null; onPress: () => void }) {
+  const label = inCall ? "End call" : starting ? "Starting call…" : blocked ?? "Start voice call";
+  const refused = !!blocked && !inCall && !starting;
 
   return (
     <button
       type="button"
       onMouseDown={(e) => e.preventDefault()}
       onClick={onPress}
-      disabled={(starting || busy || !!blocked) && !inCall}
+      disabled={starting && !inCall}
+      // Dimmed but tappable: a tap says why it can't call now.
+      aria-disabled={refused || undefined}
       aria-label={label}
       aria-pressed={inCall}
       title={label}
       // TASK-3100: a gap from the dictation mic beside it, so a mic tap can't land here.
-      className={`${COMPOSER_ICON_BUTTON} ml-1.5 ${inCall ? "!text-emerald-200 bg-emerald-400/15" : ""}`}
+      className={`${COMPOSER_ICON_BUTTON} ml-1.5 ${inCall ? "!text-emerald-200 bg-emerald-400/15" : ""} ${refused ? "opacity-40" : ""}`}
     >
       {starting && !inCall ? <Loader2 aria-hidden="true" className="h-[17px] w-[17px] animate-spin" /> : <Phone aria-hidden="true" className="h-[17px] w-[17px]" />}
     </button>
@@ -49,7 +52,7 @@ export default function ComposerCallButton({ botId, blocked = null }: {
   const starting = startRequested || (!!controls?.isStarting && mine);
   // A call on another pane's bot: this pane can't start one, and hang-up
   // lives on the floating bar (which falls back here if that pane closes).
-  const busyElsewhere = !!controls?.inCall && !mine;
+  const cannotCall = controls?.inCall && !mine ? "You're already in a call in another chat." : blocked;
   const requestedBot = useVoiceCallControls((s) => s.requestedBot);
   const live = inCall || (mine && !!controls?.isStarting) || (startRequested && requestedBot === botId);
   if (controls && botId && live) return <CallCapsule controls={controls} />;
@@ -57,19 +60,16 @@ export default function ComposerCallButton({ botId, blocked = null }: {
     <ComposerCallButtonView
       inCall={inCall}
       starting={starting}
-      busy={busyElsewhere}
-      blocked={blocked}
+      blocked={cannotCall}
       onPress={() => {
         if (inCall) {
           callStopNote("composer-button");
           callComposerKeepOnHangUp();
           controls?.toggleCall();
-        } else if (!starting && !controls?.inCall) {
-          const blocked = callTapBlockedBy();
-          if (blocked) {
-            callStartNote("composer-button", { blocked, bot: botId ?? null });
-            return;
-          }
+        } else if (cannotCall) {
+          sayCallBlocked(cannotCall);
+        } else if (!starting) {
+          if (refuseMissedMicTap("composer-button", botId ?? null)) return;
           // The avatar window has no chat menu, so its call button opens the pre-call view.
           if (DESKTOP_AVATAR && botId) return useAvatarPreCall.setState({ bot: botId });
           startWithTransition(() => requestStart(botId ?? null, "composer-button"));

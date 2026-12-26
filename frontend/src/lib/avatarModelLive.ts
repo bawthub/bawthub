@@ -4,7 +4,6 @@
  * preferences store takes the new value and an open viewer follows it.
  */
 import { ACCOUNT_PREF_KEYS } from "@/lib/prefKeys";
-export const AVATAR_MODEL_CHANGED_WINDOW_EVENT = "app:avatar-model-changed";
 export const AVATAR_MODEL_PREF_KEY = ACCOUNT_PREF_KEYS.avatarModel;
 
 export function parseAvatarModelChanged(detail: unknown): string | null {

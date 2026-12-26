@@ -6,8 +6,8 @@
 
 import { useState, type CSSProperties, type ReactNode } from "react";
 import { Link } from "react-router-dom";
-import { BotChip } from "@/app/chat/BotChip";
-import { useBotColors } from "@/app/chat/useBotColors";
+import { BotChip } from "@/lib/bots/BotChip";
+import { useBotColors } from "@/lib/bots/useBotColors";
 import { withTaskModalParam } from "@/app/tasks/taskModalUrl";
 import { getPalette } from "@/lib/botColorUtils";
 import { RETRO_NOTES, type RetroTotals, type WeeklyRetro } from "@/lib/taskRetro";

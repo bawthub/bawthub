@@ -12,7 +12,7 @@
  *   get `UserDirectoryUnavailable` (→ 503), never a guessed user.
  */
 
-import { resolveLlmUrl } from "../llmUrl";
+import { llmFetch } from "../llmFetch";
 
 /** Same shape as the client's USER_ID_RE (src/lib/selectedUser.ts). */
 export const USER_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
@@ -134,10 +134,8 @@ export function createUserDirectory(
 }
 
 async function loadFromLlmBawt(includeServices = false): Promise<Set<string>> {
-  const llmUrl = await resolveLlmUrl();
-  const res = await fetch(`${llmUrl}/v1/profiles?entity_type=user`, {
-    cache: "no-store",
-    signal: AbortSignal.timeout(5000),
+  const res = await llmFetch(null, `/v1/profiles?entity_type=user`, {
+    timeoutMs: 5000,
   });
   if (!res.ok) throw new Error(`profiles list returned HTTP ${res.status}`);
   const ids = parseUserIds(await res.json(), includeServices);

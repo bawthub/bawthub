@@ -1,4 +1,4 @@
-import { BotAvatar } from "./BotAvatar";
+import { BotAvatar } from "@/lib/bots/BotAvatar";
 import { useIsOpsApprover } from "./OpsApproverBadge";
 import type { BotColorPalette } from "./botColors";
 import type { MessageAuthor } from "./messageAuthor";
@@ -11,8 +11,9 @@ import type { MessageAuthor } from "./messageAuthor";
  * gutter. This is why subsequent thought clouds read as emanating from the same
  * avatar instead of floating detached (continuation-gutter pattern).
  *
- * Desktop only — on mobile the gutter is hidden and the avatar lives inside the
- * bubble header (see Bubble), so rows are full-width and not indented.
+ * Wide chats only (`wide-chat`, globals.css): in a narrow pane or on a phone the
+ * gutter is hidden and the avatar lives in the author header above the bubble,
+ * so rows are full-width and not indented.
  */
 export function GutterRow({
   showAvatar,
@@ -32,7 +33,7 @@ export function GutterRow({
   const opsApprover = useIsOpsApprover(author.entityType === "bot" ? author.entityId : null);
   return (
     <div className={`flex ${align === "center" ? "items-center" : "items-start"} gap-3 ${isSelf ? "flex-row-reverse" : "flex-row"}`}>
-      <div className="hidden sm:block w-9 sm:w-10 shrink-0">
+      <div className="hidden w-10 shrink-0 wide-chat:block">
         {showAvatar && palette && (
           <BotAvatar
             size="lg"

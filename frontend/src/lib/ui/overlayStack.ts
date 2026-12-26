@@ -43,6 +43,20 @@ export function consumeSelectEscape(event: { preventDefault(): void }, open: boo
   return true;
 }
 
+/**
+ * Closes the topmost overlay of the window `target`, not of the shared stack, so
+ * Escape in the page never closes a menu in the pop-out, or vice versa (TASK-3047).
+ * False when none is open. Escape and the phone's Back button both end here.
+ */
+export function closeTopOverlay(target: EventTarget): boolean {
+  for (let i = stack.length - 1; i >= 0; i--) {
+    if (stack[i].target !== target) continue;
+    stack[i].close();
+    return true;
+  }
+  return false;
+}
+
 /** `modal`: the overlay covers the page (counts toward openModalOverlays). */
 export function pushOverlayEscape(target: EventTarget, close: () => void, { modal = false }: { modal?: boolean } = {}): () => void {
   const entry: Closer = { close, modal, target };
@@ -52,13 +66,7 @@ export function pushOverlayEscape(target: EventTarget, close: () => void, { moda
   if (!l) {
     const onKey = (event: Event) => {
       if ((event as KeyboardEvent).key !== "Escape" || event.defaultPrevented) return;
-      // TASK-3047: the topmost overlay of this window, not of the shared stack,
-      // so Escape in the page never closes a menu in the pop-out (or vice versa).
-      let top: Closer | undefined;
-      for (let i = stack.length - 1; i >= 0; i--) if (stack[i].target === target) { top = stack[i]; break; }
-      if (!top) return;
-      event.preventDefault();
-      top.close();
+      if (closeTopOverlay(target)) event.preventDefault();
     };
     target.addEventListener("keydown", onKey);
     l = { count: 0, detach: () => target.removeEventListener("keydown", onKey) };

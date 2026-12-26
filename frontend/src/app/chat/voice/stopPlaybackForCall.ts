@@ -5,7 +5,7 @@
  * holds the route, and the mic gets no input until playback is stopped by
  * hand (TASK-2937).
  */
-import { stopAuditions } from "@/lib/voiceCatalog/useVoiceAudition";
+import { stopAuditions } from "@/app/voiceCatalog/useVoiceAudition";
 import { releaseResponseAudio } from "../responseAudio/responseAudioStore";
 import { useVoicePlaybackStore } from "./voicePlaybackStore";
 

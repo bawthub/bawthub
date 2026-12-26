@@ -1,13 +1,9 @@
-import { onAppResync } from "../chat/stream/appResync";
+import { onAppResync } from "@/lib/appResync";
 import type { UnreadByBot } from "@/lib/notificationSeverity";
-
-type Listen = Pick<EventTarget, "addEventListener" | "removeEventListener">;
-
-/** `notification_changed` frames (TASK-3183), relayed by windowRelays. */
-export const NOTIFICATION_CHANGED_WINDOW_EVENT = "app:notification-changed";
+import { onAppEvent, type AppEventSource } from "@/lib/appEvents";
 
 export interface FeedRefreshTriggerDeps {
-  win?: Listen;
+  win?: AppEventSource;
 }
 
 /** One bell entry, as GET /api/notifications and the live event carry it. */
@@ -166,14 +162,13 @@ export function installFeedRefreshTriggers(
   deps: FeedRefreshTriggerDeps = {},
 ): () => void {
   const win = deps.win ?? window;
-  const onChange = (event: Event) => {
-    const parsed = parseNotificationChanged((event as CustomEvent).detail);
+  const offChange = onAppEvent("app:notification-changed", (detail) => {
+    const parsed = parseNotificationChanged(detail);
     if (parsed) patch(parsed);
-  };
+  }, win);
   const offResync = onAppResync(() => refresh(), win, { spread: true });
-  win.addEventListener(NOTIFICATION_CHANGED_WINDOW_EVENT, onChange);
   return () => {
     offResync();
-    win.removeEventListener(NOTIFICATION_CHANGED_WINDOW_EVENT, onChange);
+    offChange();
   };
 }

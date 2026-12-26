@@ -135,7 +135,7 @@ export default function PhoneNavMore({
             role="navigation"
             aria-label="More navigation"
             onBlur={onPanelBlur}
-            className="app-top-nav-capsule-glass fixed right-2 z-[220] flex max-h-[calc(100dvh-5rem)] w-[min(18rem,calc(100vw-1rem))] flex-col gap-0.5 overflow-y-auto rounded-2xl border border-cyan-200/20 p-1.5 shadow-xl"
+            className="app-top-nav-capsule-glass fixed right-2 z-popup flex max-h-[calc(100dvh-5rem)] w-[min(18rem,calc(100vw-1rem))] flex-col gap-0.5 overflow-y-auto rounded-2xl border border-cyan-200/20 p-1.5 shadow-xl"
             style={{ top }}
           >
             {sections.map(renderLink)}

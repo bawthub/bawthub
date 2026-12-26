@@ -1,19 +1,20 @@
 import clsx from "clsx";
 import { ChevronDown, ChevronRight, ExternalLink, RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { PageToolbarAction } from "@/lib/ui/PageToolbar";
-import { OPS_RELEASE_WINDOW_EVENT, useLiveRefresh } from "@/app/notifications/liveRefresh";
+import type { ToolsAction } from "@/app/tools/toolsPageControls";
+import { useLiveRefresh } from "@/lib/notifications/liveRefresh";
 
-import { formatFullTimestamp, formatRelativeTime } from "../../_lib/dates";
+import { formatFullTimestamp, formatRelativeTime } from "@/lib/dates";
 import { approvedSource, getRelease, getReleaseJob, listReleases, RELEASE_PAGE_SIZE, releaseState, shortIdentity, type ReleaseRun } from "../_lib/releases";
-import type { OpsJob } from "../_lib/types";
+import type { OpsJob } from "@/lib/opsApi";
+import { Notice } from "@/lib/ui/Notice";
 
-/** Read-only lifecycle view. The coordinator (not this page) schedules transitions. */
+/** Read-only view of the release jobs. */
 export default function ReleasesPanel({ now, stale = false, onToolbar }: {
   now: number;
   /** The event stream is down, so live updates may have been missed. */
   stale?: boolean;
-  onToolbar?: (actions: PageToolbarAction[]) => void;
+  onToolbar?: (actions: ToolsAction[]) => void;
 }) {
   const [offset, setOffset] = useState(0);
   const [releases, setReleases] = useState<ReleaseRun[]>([]);
@@ -86,19 +87,15 @@ export default function ReleasesPanel({ now, stale = false, onToolbar }: {
     queueMicrotask(() => { if (active) void refreshDetail(); });
     return () => { active = false; ++sequence.current; };
   }, [refreshDetail]);
-  // No timers (TASK-1184): release moves arrive as ops_release_transition, or
-  // as state_changed ops_releases when there is no caller user; app:resync
-  // repairs anything missed. A release move changes the list row; it or one
-  // of its jobs changes the detail.
+  // No timers (TASK-1184): a release is an ops job, so its steps arrive as
+  // state_changed ops_jobs; app:resync repairs anything missed.
   useLiveRefresh(() => { void refresh(); }, {
-    windowEvents: [OPS_RELEASE_WINDOW_EVENT],
-    stateTopics: ["ops_releases"],
+    stateTopics: ["ops_jobs"],
   });
   useLiveRefresh(() => { void refreshDetail(); }, {
     enabled: selected !== null,
     systemKinds: ["ops_job"],
-    windowEvents: [OPS_RELEASE_WINDOW_EVENT],
-    stateTopics: ["ops_releases", "ops_jobs"],
+    stateTopics: ["ops_jobs"],
   });
 
   const choose = (id: string | null) => {
@@ -124,9 +121,9 @@ export default function ReleasesPanel({ now, stale = false, onToolbar }: {
         <h2 className="text-reading font-semibold text-white/90">Production releases</h2>
         <span className="text-caption text-white/60">One approval, or your own Run, covers both the build and the deploy. This page only shows releases; it doesn’t start them.</span>
       </div>
-      <p className="text-caption text-white/60">Coordinator updates appear live as releases change. A verified build is not a deployment; unknown outcomes require investigation, not a retry.</p>
+      <p className="text-caption text-white/60">Updates appear live as releases change. A verified build is not a deployment; unknown outcomes require investigation, not a retry.</p>
       {refreshedAt && <p className="text-caption text-white/60">Last refreshed {new Date(refreshedAt).toLocaleTimeString()}{stale && <span className="ml-2 text-amber-300">Stale data — refresh before deciding.</span>}</p>}
-      {error && <p role="alert" className="rounded-lg border border-red-500/25 bg-red-500/10 p-3 text-body text-red-300">{error}</p>}
+      {error && <Notice tone="error">{error}</Notice>}
       {loading && !refreshedAt ? <p role="status" className="py-6 text-body text-white/70">Loading release history…</p> : null}
       {!loading && !error && releases.length === 0 && <p className="py-6 text-body text-white/70">No releases recorded yet.</p>}
       <div className="space-y-2">
@@ -163,7 +160,7 @@ export default function ReleasesPanel({ now, stale = false, onToolbar }: {
                       <a href={current.github_run_url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-sky-300 underline-offset-2 hover:underline">GitHub run {current.github_run_id} <ExternalLink className="h-3.5 w-3.5" /></a> :
                       <p>GitHub run {current.github_run_id || "not correlated yet"}</p>}
                     <p>Attempt {current.github_run_attempt ?? "—"} · same-run reruns {current.rerun_count}</p>
-                    <p>Receipt: {current.receipt ? String(current.receipt.status || "recorded") : "awaiting verification"}{current.receipt_verified_at && ` · verified ${formatFullTimestamp(current.receipt_verified_at)}`}</p>
+                    <p>Receipt: {current.deployable ? "verified" : "not verified"}</p>
                     <p>Deployable: {current.deployable ? "yes" : "no"}</p>
                   </Info>
                   <Info title="Image identity">
@@ -173,7 +170,7 @@ export default function ReleasesPanel({ now, stale = false, onToolbar }: {
                   </Info>
                   <Info title="Deploy decision and jobs">
                     <p>Build job: <span className="break-all font-mono">{current.parent_job_id}</span>{parentJob && ` · ${parentJob.state}`}</p>
-                    <p>{current.release_plan?.deploy_authorization === "after_verified_build" ? "Initial approval covers conditional deploy" : "Deploy approval"}: <span className="break-all font-mono">{current.release_plan?.deploy_authorization === "after_verified_build" ? parentJob?.approval_request_id || "operator run" : current.deploy_approval_request_id || "not requested"}</span></p>
+                    <p>{current.release_plan?.deploy_authorization === "after_verified_build" ? "Initial approval covers conditional deploy" : "Deploy approval"}: <span className="break-all font-mono">{current.release_plan?.deploy_authorization === "after_verified_build" ? parentJob?.approval_request_id || "operator run" : deployJob?.approval_request_id || "not requested"}</span></p>
                     <p>Deploy job: <span className="break-all font-mono">{current.deploy_job_id || "not started"}</span>{deployJob && ` · ${deployJob.state}`}</p>
                     {deployJob?.deployment && <div className="space-y-1 rounded-lg border border-white/10 p-2">
                       <p>Worker: {deployJob.deployment.action} · {deployJob.deployment.phase}{deployJob.deployment.failed_phase && ` · failed at ${deployJob.deployment.failed_phase}`}</p>

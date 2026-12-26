@@ -3,10 +3,10 @@
 import { useState, useCallback, useRef, useMemo, useEffect } from "react";
 import { X, Loader2, ImagePlus } from "lucide-react";
 import { agentsApi, type AgentProject } from "@/app/tasks/api";
-import { Button, PopupShell, Select, Textarea } from "@/lib/ui";
+import { Button, PopupShell, Select, Textarea, Notice } from "@/lib/ui";
 import type { SelectOption } from "@/lib/ui";
 import { useImageAttachments } from "@/app/chat/useImageAttachments";
-import { useBotIcon } from "@/app/chat/useBotIcon";
+import { useBotIcon } from "@/lib/bots/useBotIcon";
 import ImagePreviewStrip from "@/app/chat/ImagePreviewStrip";
 import { isAgentBot, useBots } from "@/lib/useBots";
 import { sortBySavedOrder, useBotOrder } from "@/lib/botOrder";
@@ -123,7 +123,7 @@ export default function TaskCreateDialog({
   }, [title, description, priority, projectId, botId, saving, imageAttach, onClose]);
 
   return (
-    <PopupShell onClose={onClose} closeDisabled={saving} label="New Task" zClassName="z-50"
+    <PopupShell onClose={onClose} closeDisabled={saving} label="New Task"
       overlayClassName="bg-black/60 backdrop-blur-sm"
       panelClassName="bg-slate-950/95 sm:rounded-3xl" dataAttribute="task-create">
         <div className="flex items-center justify-between border-b border-white/10 px-5 py-4">
@@ -141,9 +141,9 @@ export default function TaskCreateDialog({
 
         <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4 sm:max-h-[70vh]">
           {error && (
-            <div className="rounded-xl border border-red-400/30 bg-red-400/10 px-3 py-2 text-caption text-red-300">
+            <Notice tone="error" size="sm">
               {error}
-            </div>
+            </Notice>
           )}
 
           <div>

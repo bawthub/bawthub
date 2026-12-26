@@ -1,8 +1,5 @@
-export const OPEN_THREAD_SWITCHER_EVENT = "app:open-thread-switcher";
 
-export interface OpenThreadSwitcherDetail {
-  botId?: string;
-}
+import { emitAppEvent } from "@/lib/appEvents";
 
 /**
  * Ask any mounted chat surface to open the conversation switcher modal.
@@ -14,12 +11,5 @@ export interface OpenThreadSwitcherDetail {
  * dispatching into the void.
  */
 export function openThreadSwitcher(botId?: string): boolean {
-  if (typeof window === "undefined") return false;
-  const event = new CustomEvent<OpenThreadSwitcherDetail>(
-    OPEN_THREAD_SWITCHER_EVENT,
-    { detail: { botId }, cancelable: true },
-  );
-  // dispatchEvent returns false when a listener called preventDefault() —
-  // our "handled" acknowledgement (see useThreadSwitcherControl).
-  return !window.dispatchEvent(event);
+  return emitAppEvent("app:open-thread-switcher", { botId });
 }

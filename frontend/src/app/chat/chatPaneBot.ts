@@ -1,7 +1,7 @@
 "use client";
 
 import { createContext, useContext } from "react";
-import { useAppStore } from "../useAppStore";
+import { useAppStore } from "@/lib/useAppStore";
 
 /**
  * The bot whose chat a subtree renders in. Each ChatUI pane provides its own

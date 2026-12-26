@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import type { Preset, MaterialOverrides } from "./types";
+import type { BodyExtent, Preset } from "./types";
 
 export const TARGET_HEIGHT = 2.6;
 export const CENTER_Y = TARGET_HEIGHT / 2;
@@ -116,6 +116,62 @@ function fitDistance(halfW: number, halfH: number, fov: number, aspect: number, 
   return Math.max(dForHeight, dForWidth);
 }
 
+/** Share of the canvas height covered at its top and bottom. */
+export interface CoveredShare { top: number; bottom: number }
+const FULL_PAD = 1.08;
+/** The body never gets less than this share of the canvas, however tall the bars grow. */
+const MIN_CLEAR = 0.3;
+
+/** How far a camera sits from a body's front, and at what height, to show it head to feet between the bars. */
+function fitBetweenBars({ minY, maxY, halfW, fov, aspect }: Omit<BodyExtent, "cx" | "frontZ">, { top, bottom }: CoveredShare) {
+  const clear = Math.max(MIN_CLEAR, 1 - top - bottom);
+  const distance = fitDistance(halfW, (maxY - minY) / 2 / clear, fov, aspect, FULL_PAD);
+  // The gap's middle is (bottom - top) / 2 of the canvas height above its centre.
+  const y = (minY + maxY) / 2 - (bottom - top) * distance * Math.tan((fov * Math.PI) / 360);
+  return { distance, y };
+}
+
+/**
+ * TASK-4194: Full, head to feet in the part of the canvas the bars leave
+ * clear. The camera stays level and moves up or down with its target, so the
+ * body sits mid-gap without tilting.
+ */
+function fullBodyView(body: BodyExtent, covered: CoveredShare): Pick<Preset, "pos" | "tgt"> {
+  const { distance, y } = fitBetweenBars(body, covered);
+  return { pos: [body.cx, y, body.frontZ + distance], tgt: [body.cx, y, 0] };
+}
+
+/**
+ * TASK-4200: the same fit for pose mode, which keeps the direction the camera
+ * came from and may show a second figure beside her. `centre` is the middle of
+ * the shown figures, `reach` how far her arms stick out, `apart` the distance
+ * between the figures.
+ */
+export function poseBodyView({ body, toCam, centre, reach, apart, fov, aspect, covered }: {
+  body: Pick<BodyExtent, "minY" | "maxY" | "halfW" | "frontZ">;
+  toCam: THREE.Vector3;
+  centre: THREE.Vector3;
+  reach: number;
+  apart: number;
+  fov: number;
+  aspect: number;
+  covered: CoveredShare;
+}): Pick<Preset, "pos" | "tgt"> {
+  // Seen from the side, her depth is what spreads across the screen.
+  const depth = Math.max(0, body.frontZ - centre.z);
+  const [ahead, across] = [Math.abs(toCam.z), Math.abs(toCam.x)];
+  const front = ahead * depth + across * body.halfW;
+  const halfW = apart / 2 + Math.max(reach, ahead * body.halfW + across * depth);
+  const { distance, y } = fitBetweenBars({ minY: body.minY, maxY: body.maxY, halfW, fov, aspect }, covered);
+  const tgt = new THREE.Vector3(centre.x, y, centre.z);
+  return { pos: tgt.clone().addScaledVector(toCam, front + distance).toArray(), tgt: tgt.toArray() };
+}
+
+/** Full refitted between the bars; every other view, saved or the user's own, comes back as it is. */
+export function clearOfBars(preset: Preset, covered: CoveredShare): Preset {
+  return preset.body ? { ...preset, ...fullBodyView(preset.body, covered) } : preset;
+}
+
 /**
  * Compute camera presets dynamically from a model's bounding box.
  * Call AFTER the model has been scaled to TARGET_HEIGHT and centered/grounded.
@@ -143,12 +199,12 @@ export function computeAutoPresets(
   const headTop = maxY + height * HEADROOM_FRACTION;
 
   // ── Full Body: frame the entire silhouette, aspect-aware ──
-  const fullCenterY = (minY + maxY) / 2;
   // Fit against the box's FRONT face, not the z=0 target plane: parts nearer
   // the camera (feet, muzzle, ears) project larger under perspective, so a
   // fit at z=0 crops the crown and feet of deep models. Shallow models barely
   // move (their max.z is ~0).
-  const fullZ = Math.max(0, box.max.z) + fitDistance(size.x / 2, height / 2, fov, aspect, 1.08);
+  const frontZ = Math.max(0, box.max.z);
+  const body: BodyExtent = { minY, maxY, cx, halfW: size.x / 2, frontZ, fov, aspect };
 
   // ── Upper Body: hip→head portrait crop (the primary view) ──
   // Crop spans hip line → headTop (crown + headroom). Headroom is explicit, so
@@ -180,7 +236,6 @@ export function computeAutoPresets(
   const upperHalfW = Math.min(Math.max(upperHalfH * 0.8, Math.min(headHalfW, upperHalfH)), upperHalfH * aspect);
   // Fit from the front of the model, as Full does: a creature's head and ears
   // stick far forward, and a fit at z=0 crops its crown.
-  const frontZ = Math.max(0, box.max.z);
   const upperZ = frontZ + fitDistance(upperHalfW, upperHalfH, fov, aspect, 1.0);
 
   // ── Face: frame chin → headTop (crown + headroom), so hair isn't clipped ──
@@ -195,17 +250,11 @@ export function computeAutoPresets(
   const faceZ = frontZ + fitDistance(faceHalfW, faceHalfH, fov, aspect, 1.0);
 
   return [
-    { id: "auto-full",  name: "Full Body",  pos: [cx, fullCenterY, fullZ],   tgt: [cx, fullCenterY, 0] },
+    { id: "auto-full",  name: "Full Body",  ...fullBodyView(body, { top: 0, bottom: 0 }), body },
     { id: "auto-upper", name: "Upper Body", pos: [cx, upperCenterY, upperZ], tgt: [cx, upperCenterY, 0] },
     { id: "auto-face",  name: "Face",       pos: [cx, faceCenterY, faceZ],   tgt: [cx, faceCenterY, 0] },
   ];
 }
-
-export const DEFAULT_MATERIAL_OVERRIDES: MaterialOverrides = {
-  materialVisibility: {},
-  colorTints: {},
-  shininess: 30,
-};
 
 // ─── Suppress known model-loader warnings ────────────────────────────────────
 // This filter is app-wide once the avatar code loads, so each pattern must be

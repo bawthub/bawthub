@@ -1,15 +1,11 @@
 import { createContext, useContext, type ReactNode } from "react";
-import { useQuery } from "@tanstack/react-query";
-import { backgroundRequest } from "@/lib/backgroundRequest";
+import { useInstallFeature, type FeatureState } from "./installCapabilitiesQuery";
 import { usesVoiceProxy } from "./voiceProxyMode";
 
-/** "off" is a definite answer: this install has no voice. "unknown" means the check itself failed. */
-export type VoiceCapability = "checking" | "on" | "off" | "unknown";
-
 // Direct local voice development has no Hono voice proxy to query.
-const VoiceCapabilityContext = createContext<VoiceCapability>("on");
+const VoiceCapabilityContext = createContext<FeatureState>("on");
 
-export function useVoiceCapability(): VoiceCapability {
+export function useVoiceCapability(): FeatureState {
   return useContext(VoiceCapabilityContext);
 }
 
@@ -35,28 +31,9 @@ export function VoiceOffNote({ className = "" }: { className?: string }) {
   );
 }
 
-export async function fetchVoiceConfigured(fetcher: typeof fetch, signal?: AbortSignal): Promise<boolean> {
-  const response = await fetcher("/api/chat/voice-capability", backgroundRequest({ cache: "no-store", signal }));
-  if (!response.ok) throw new Error(`Voice capability check failed (${response.status})`);
-  const payload = await response.json() as { configured?: unknown } | null;
-  if (typeof payload?.configured !== "boolean") throw new Error("Invalid voice capability response");
-  return payload.configured;
-}
-
 function ProxiedVoiceCapability({ children }: { children: ReactNode }) {
-  const capability = useQuery({
-    queryKey: ["voice-capability"],
-    queryFn: ({ signal }) => fetchVoiceConfigured(fetch, signal),
-    staleTime: Infinity,
-    retry: false,
-    // "Focus" is the app's existing resync event, not a polling timer.
-    refetchOnWindowFocus: "always",
-  });
   // Don't start any voice requests before the proxy confirms it is configured.
-  // A failed recheck keeps the last answer.
-  const value: VoiceCapability = capability.data !== undefined
-    ? (capability.data ? "on" : "off")
-    : capability.isError ? "unknown" : "checking";
+  const value = useInstallFeature("voice");
   return <VoiceCapabilityContext.Provider value={value}>{children}</VoiceCapabilityContext.Provider>;
 }
 

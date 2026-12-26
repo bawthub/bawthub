@@ -3,16 +3,11 @@ import { ViewTabPanel, ViewTabs } from "@/lib/ui/ViewTabs";
 import { useTaskRetro } from "@/app/tasks/retro/useTaskRetro";
 import { GPT_CACHE_COST_NOTE, RETRO_BUTTON, retroCoverageNote, retroMoney } from "@/app/tasks/retro/RetroView";
 import type { RetroMetric, RetroSummary, RetroTotals, TaskRetro } from "@/lib/taskRetro";
+import { formatWorkTime } from "@/lib/format";
 
 /* TASK-2084: popup-only compact retro. The /tasks/retro dashboard keeps RetroView's shared stack. */
 const num = (n: number | null) => n === null ? "Unmeasured" : n.toLocaleString(undefined, { maximumFractionDigits: 0 });
 const pct = (n: number | null) => n === null ? "Unavailable" : `${n.toFixed(1)}%`;
-function duration(ms: number | null) {
-  if (ms === null) return "Unavailable";
-  const minutes = Math.round(ms / 60000);
-  return minutes < 60 ? `${minutes}m` : `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
-}
-
 function Tile({ label, value, sub }: { label: string; value: ReactNode; sub: ReactNode }) {
   return <div className="min-w-0 rounded-lg border border-white/10 bg-white/[0.03] px-3 py-2">
     <dt className="text-body leading-5 text-white/65">{label}</dt>
@@ -78,10 +73,10 @@ function OverviewPanel({ retro }: { retro: TaskRetro }) {
       <Stat label="Cache reuse" value={pct(t.cacheReadPct)} />
     </Group>
     <Group title="Timings">
-      <Stat label="Dispatch → first turn" value={duration(p.dispatchToWorkMs)} />
-      <Stat label="First turn → REVIEW" value={duration(p.workToReviewMs)} />
-      <Stat label="REVIEW → completed" value={duration(p.reviewToCompletionMs)} />
-      <Stat label="Created → completed" value={duration(p.lifetimeMs)} />
+      <Stat label="Dispatch → first turn" value={formatWorkTime(p.dispatchToWorkMs)} />
+      <Stat label="First turn → REVIEW" value={formatWorkTime(p.workToReviewMs)} />
+      <Stat label="REVIEW → completed" value={formatWorkTime(p.reviewToCompletionMs)} />
+      <Stat label="Created → completed" value={formatWorkTime(p.lifetimeMs)} />
     </Group>
     <Group title="Recorded events">
       <Stat label="Reviews / rechecks" value={`${p.reviewRounds} / ${p.rechecks}`} />

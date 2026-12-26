@@ -2,8 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { DEFAULT_HOME_MENU } from "./home";
 import { DEFAULT_MAIN_MENU } from "./main";
-import { DEFAULT_TOOLS_MENU } from "./tools";
-import { isMainMenuGroup, type MainMenuConfig, type MainMenuEntryConfig, type MainMenuItemConfig, type ToolsMenuConfig } from "./types";
+import { isMainMenuGroup, type MainMenuConfig, type MainMenuEntryConfig, type MainMenuItemConfig } from "./types";
 import { currentSeenKeys, parseSeenKeys, withUnseenDefaults } from "./unseenDefaults";
 
 const dest = (destinationKey: string) => ({ kind: "DESTINATION" as const, destinationKey });
@@ -65,18 +64,7 @@ test("an unseen item whose parent was removed is skipped", () => {
   assert.ok(!JSON.stringify(merged).includes("tasks.board"));
 });
 
-test("flat and row menus merge the same way", () => {
-  const firstTool = DEFAULT_TOOLS_MENU.items[0];
-  const tools: ToolsMenuConfig = { items: DEFAULT_TOOLS_MENU.items.slice(1) };
-  const firstKey = firstTool.target.kind === "DESTINATION" ? firstTool.target.destinationKey : "";
-  const mergedTools = withUnseenDefaults(
-    "tools",
-    tools,
-    DEFAULT_TOOLS_MENU,
-    currentSeenKeys().filter((key) => key !== firstKey),
-  );
-  assert.deepEqual(mergedTools.items.map((item) => item.id), DEFAULT_TOOLS_MENU.items.map((item) => item.id));
-
+test("row menus merge the same way", () => {
   const home = structuredClone(DEFAULT_HOME_MENU);
   const removed = home.rows[0].items.splice(2, 1)[0];
   const removedKey = removed.target.kind === "DESTINATION" ? removed.target.destinationKey : "";

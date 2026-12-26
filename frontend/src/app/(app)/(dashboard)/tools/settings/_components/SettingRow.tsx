@@ -13,7 +13,7 @@ import type { ReactNode } from "react";
  *
  * `warning` shows an amber inline message under the description (use for
  * "this will restart bots" style affordances). For richer activation
- * messaging above a control, use `<ImpactNotice>` inside `children`.
+ * messaging above a control, use `<Notice size="sm">` inside `children`.
  */
 export default function SettingRow({
   label,

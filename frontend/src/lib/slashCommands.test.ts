@@ -5,8 +5,8 @@ import {
   promptLabel,
   resolveSlashOutcome,
   toSlashCommand,
-  type SlashCommandRecord,
 } from "./slashCommands";
+import type { SlashCommandRecord } from "@/lib/slashCommandRecords";
 
 const record = (overrides: Partial<SlashCommandRecord>): SlashCommandRecord => ({
   id: "c1", trigger: "all", title: "Message bots", description: "", template: "",

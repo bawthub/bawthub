@@ -1,4 +1,5 @@
 import type { ToolActivityCall } from "../activity/agentActivity";
+import type { ChatLane } from "../sideChat/sideChatStore";
 import type { DeliverySettler } from "./deliveryOutcome";
 import type { ReasoningSegment } from "../interleave";
 import type { MessageAuthor } from "../messageAuthor";
@@ -42,7 +43,6 @@ export interface ActiveStream {
   content: string;
   reasoning: string;
   reasoningUpdatedAt: number | null;
-  reasoningBreakOffsets: number[];
   reasoningSegments: ReasoningSegment[];
   userMessage: StreamMessage;
   assistantMessage: StreamMessage;
@@ -55,36 +55,50 @@ export interface ActiveStream {
   startedAt: number;
 }
 
+/** One send. */
+export interface StartStreamParams {
+  botId: string;
+  userId: string;
+  userMessage: StreamMessage;
+  /** Executing bot author for the assistant row. */
+  assistantAuthor?: MessageAuthor;
+  injectUserPrefix?: boolean;
+  ttsMode?: boolean;
+  requestMessages?: ChatRequestMessage[];
+  forwardFullMessageList?: boolean;
+  augmentMemory?: boolean;
+  isAgentBot: boolean;
+  /** TASK-269: continuation turn answering a deferred AskUserQuestion. */
+  parentTurnId?: string;
+  answeredQuestionId?: string;
+  /** Ties the live reply to its task row (TASK-217). */
+  taskId?: string;
+  /** TASK-254: the selected thread. */
+  sessionId?: string | null;
+  /** TASK-3888: "side" sends to the open side chat in `sessionId`. */
+  lane?: ChatLane;
+  /** TASK-2853: Send anyway, admitted past a freeze for this one message. */
+  sendPastFreeze?: boolean;
+  /** TASK-3514: "Send after this turn"; llm-bawt must not steer it into a running turn. */
+  afterTurn?: boolean;
+  /** Exactly one authoritative delivery outcome (see deliveryOutcome.ts). */
+  onDelivery?: DeliverySettler;
+  /** Body completion/failure, even when delivery was already admitted.
+   * A queued body ends with `queued`, not with a completed reset. */
+  onStreamEnd?: DeliverySettler;
+  /** TASK-3888: refused inside an accepted stream; nothing was saved or run. */
+  onRefused?: (error: Error) => void;
+  /** A freeze or hold also counts as refused. Default: side sends only; Main's open chat shows its own notice. */
+  refuseOnGate?: boolean;
+  /** The sender holds a message that failed this way: drop its stream, show no error. */
+  holds?: (error: unknown) => boolean;
+}
+
 export interface ChatStreamContextValue {
   streams: Record<string, ActiveStream>;
   activeStream: ActiveStream | null;
   getStreamsForBot: (botId: string) => ActiveStream[];
-  startStream: (params: {
-    botId: string;
-    userId: string;
-    userMessage: StreamMessage;
-    assistantAuthor?: MessageAuthor;
-    injectUserPrefix?: boolean;
-    ttsMode?: boolean;
-    requestMessages?: ChatRequestMessage[];
-    forwardFullMessageList?: boolean;
-    augmentMemory?: boolean;
-    isAgentBot: boolean;
-    parentTurnId?: string;
-    answeredQuestionId?: string;
-    taskId?: string;
-    sessionId?: string | null;
-    /** TASK-3888: "side" sends to the open side chat in `sessionId`. */
-    lane?: "main" | "side";
-    /** TASK-2853: Send anyway, admitted past a freeze for this one message. */
-    sendPastFreeze?: boolean;
-    /** Exactly one authoritative delivery outcome (see deliveryOutcome.ts). */
-    onDelivery?: DeliverySettler;
-    /** Body completion/failure, even when delivery was already admitted.
-     * A queued body ends with `queued`, not with a completed reset. */
-    onStreamEnd?: DeliverySettler;
-    onRefused?: (error: Error) => void;
-  }) => Promise<void>;
+  startStream: (params: StartStreamParams) => Promise<void>;
   cancelStream: (botId?: string) => void;
   /** Drop a bot's finished/errored streams; with `userMessageId`, only that send's. */
   clearStream: (botId?: string, userMessageId?: string) => void;

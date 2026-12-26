@@ -65,12 +65,3 @@ test("an unknown future category is shown under Other, not dropped", () => {
   const groups = groupIntegrationProviders([provider("claude"), provider("pager", "alerts")]);
   assert.deepEqual(groups.map((g) => [g.category, g.providers.map((p) => p.id)]), [["other", ["pager"]]]);
 });
-
-test("tenant surfaces drop operator-only accounts by the catalog flag; the operator view keeps them", () => {
-  const flagged = live.map((p) => (p.category === "deploy" ? { ...p, operator_only: true } : p));
-  const ids = (groups: ReturnType<typeof groupIntegrationProviders>) => groups.flatMap((g) => g.providers.map((p) => p.id));
-  assert.deepEqual(ids(groupIntegrationProviders(flagged, { includeOperatorOnly: false })), ["github", "x", "brave"]);
-  assert.ok(ids(groupIntegrationProviders(flagged)).includes("ghcr-pull"));
-  // The flag, not the category, decides: an unflagged deploy account still shows.
-  assert.ok(ids(groupIntegrationProviders(live, { includeOperatorOnly: false })).includes("ghcr-pull"));
-});

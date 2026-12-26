@@ -14,13 +14,13 @@ import { useEffect, useRef, type Dispatch, type RefObject, type SetStateAction }
 import { getChatDraft } from "../useChatUiStore";
 import { giveBackSideSend, refusedBeforeRun, refuseNewChat } from "./sideSend";
 import { laneKey, useSideChats, type ChatLane } from "../sideChat/sideChatStore";
-import { notify } from "../../notifications/notify";
+import { notify } from "@/lib/notifications/notify";
 import { emojiizeText } from "@/lib/chatUtils";
 import { useChatStore, type MessageAttachment } from "../useChatStore";
 import { makeMessageId } from "../makeMessageId";
 import { queueActiveTurnMessage } from "./queueActiveTurnMessage";
 import {
-  AppStillDownError, HeldSenderChangedError, chatPostFailedBeforeAppReached, failedBeforeAppReached, holdSend,
+  AppStillDownError, HeldSenderChangedError, HeldSendUnconfirmedError, chatPostFailedBeforeAppReached, chatPostUnconfirmed, failedBeforeAppReached, holdSend,
   uploadsFailedBeforeAppReached, type HeldSend,
 } from "./appDownHold";
 import { chatUploadImage, PRIVATE_TARGET, PrivateTargetError } from "@/lib/uploads";
@@ -29,9 +29,9 @@ import { useQuery } from "@tanstack/react-query";
 import { PRIVATE_UNSENT_NOTICE, buildInlineParts, heldImagesInline, inlineChips, inlineRefusalNotice, withdrawUnsentSend, sendsInlineAttachments, type InlinePart } from "./privateAttachments";
 import { useOptimisticReply } from "./optimisticReply";
 import { restoreRefusedSteer, settleRefusedSteer } from "./gateNotice";
-import { showHeldSend, upsertSendNotice, useResendRegistrations } from "./useResendRegistrations";
+import { showHeldSend, upsertSendNotice, useResendRegistrations, type HeldRefusal } from "./useResendRegistrations";
 import { SteerRequestError, type SteerPriority } from "./steerRequest";
-import { SelectedSessionUnavailableError } from "./streamFailure";
+import { SelectedSessionUnavailableError, SendUnconfirmedError } from "./streamFailure";
 import { gateRefusalNotice, refusalFromError } from "@/lib/systemGate";
 import type { ChatStreamContextValue } from "./ChatStreamContext";
 import type { DeliveryOutcome } from "./deliveryOutcome";
@@ -61,7 +61,7 @@ export interface SendMessageOptions {
    * holding a second copy. */
   held?: HeldSend;
   /** With `held`: a failed send leaves nothing here, the caller keeps the words. `definite`: it can't have arrived. */
-  onNotSent?: (reason: string, definite: boolean) => void;
+  onNotSent?: (reason: string, definite: boolean, error: unknown) => void;
   afterTurn?: boolean; steerPriority?: SteerPriority; // TASK-3514: afterTurn queues a new turn; priority default `next`
 }
 
@@ -108,6 +108,8 @@ export interface UseSendMessageArgs {
   unlockAndFollow?: (options?: { force?: boolean; settle?: boolean }) => void;
   /** Chat-only: composer textarea for post-send desktop refocus. Optional. */
   textareaRef?: RefObject<HTMLTextAreaElement | null>;
+  /** TASK-4198: this sends held messages for a chat that isn't open; called when one is refused. */
+  onHeldRefused?: HeldRefusal;
 }
 
 /** A send-time notice answers no prompt, so it can't end a live turn's bubble
@@ -132,7 +134,7 @@ export function useSendMessage({
   setInputValue,
   setIsLoading,
   unlockAndFollow,
-  textareaRef,
+  textareaRef, onHeldRefused,
 }: UseSendMessageArgs) {
   const side = lane === "side";
   const draftKey = laneKey(selectedBot, lane);
@@ -235,7 +237,7 @@ export function useSendMessage({
       // Images held before upload go up now; still down means it waits again.
       try {
         const results = await Promise.all(held.images.map(({ dataUrl, filename }) =>
-          chatUploadImage(dataUrl, filename, { source: "chat_upload", entityId: held.userId, targetBot: held.botId })));
+          chatUploadImage(dataUrl, filename, { source: "chat_upload", entityId: held.userId, targetBot: held.botId, sessionId: sendSessionId })));
         reusedAttachments = [...reusedAttachments, ...results.map(uploadResultToAttachment)];
       } catch (error) {
         // TASK-3360: the bot turned private since this tab's roster loaded.
@@ -320,13 +322,14 @@ export function useSendMessage({
     const currentImageDataUrls = currentImages.map((img) => img.dataUrl);
     // TASK-3316: hold the send for the app's return, saved across a reload.
     // Images that never uploaded are kept as data and uploaded on the retry.
-    const holdForApp = async (attachments: MessageAttachment[], images = attachments.length ? [] : currentImages) => {
+    const holdForApp = async (attachments: MessageAttachment[], unconfirmed = false) => {
       setIsLoading(false);
       const entry: HeldSend = {
         messageId: localUserMessageId, userId: selectedUser, botId: selectedBot, sessionId: sendSessionId,
-        text: rawText, timestamp: localTimestamp, images, attachments, heldAt: Date.now(),
+        text: rawText, timestamp: localTimestamp, images: attachments.length ? [] : currentImages,
+        attachments, heldAt: Date.now(), inflight: unconfirmed || undefined,
       };
-      if (images.length) imageAttach.releaseImages(taken);
+      if (entry.images.length) imageAttach.releaseImages(taken);
       showHeldSend(entry);
       await holdSend(entry);
     };
@@ -400,7 +403,7 @@ export function useSendMessage({
       try {
         if (inlineToPrivate) return await sendInline();
         const { results, failed } = await uploadAttachmentsForSend(taken, {
-          source: "chat_upload", targetBot: selectedBot,
+          source: "chat_upload", targetBot: selectedBot, sessionId: sendSessionId,
           // Hint the upload proxy with the client-known entity_id so assets
           // are owned by the selected user instead of `_anonymous`.
           entityId: selectedUser ?? undefined,
@@ -488,7 +491,7 @@ export function useSendMessage({
         if (onNotSent && !failedBeforeAppReached(error)) {
           setIsLoading(false); withdrawUnsentSend(selectedBot, localUserMessageId, !isAgentBot);
           onNotSent(refusal ? gateRefusalNotice(refusal) : error instanceof Error ? error.message : String(error),
-            !!refusal || (error instanceof SteerRequestError && error.outcome !== "uncertain"));
+            !!refusal || (error instanceof SteerRequestError && error.outcome !== "uncertain"), error);
           return;
         }
         if (refusal) {
@@ -578,9 +581,14 @@ export function useSendMessage({
       gaveBack = true;
       chatStream.clearStream(selectedBot, localUserMessageId); setIsLoading(false);
       withdrawUnsentSend(selectedBot, localUserMessageId, !isAgentBot);
-      onNotSent(error instanceof Error ? error.message : String(error), refusedBeforeRun(error));
+      onNotSent(error instanceof Error ? error.message : String(error), refusedBeforeRun(error), error);
       return true;
     };
+    // TASK-3316: hold it instead of showing the failure. An unconfirmed one is
+    // looked up before it goes again; a side send or a private attachment
+    // can't be held, so those keep the failure.
+    const unconfirmed = (error: unknown) => !side && !inlineParts?.length && chatPostUnconfirmed(error);
+    const holds = (error: unknown) => !reset && !startsNewConversation && (unconfirmed(error) || chatPostFailedBeforeAppReached(error));
     const started = chatStream.startStream({
       botId: selectedBot,
       userId: selectedUser,
@@ -600,26 +608,22 @@ export function useSendMessage({
       ttsMode,
       isAgentBot,
       sessionId: resolveSessionIdForSend(normalizedInput, sendSessionId),
-      ...(side ? { lane } : {}),
-      ...(sendPastFreeze ? { sendPastFreeze } : {}),
-      ...(afterTurn ? { afterTurn } : {}),
+      ...(side ? { lane } : {}), ...(sendPastFreeze ? { sendPastFreeze } : {}),
+      ...(afterTurn ? { afterTurn } : {}), ...(onHeldRefused ? { refuseOnGate: true } : {}),
       onDelivery: onNotSent ? delivered : reset?.onDelivery,
       onStreamEnd: (outcome) => { streamEnded(); reset?.onDelivery?.(outcome); },
-      onRefused: (error) => giveBackSide(error) || giveBackHeld(error),
+      onRefused: (error) => giveBackSide(error) || giveBackHeld(error), holds,
     }).catch(async (error: unknown) => {
       if (giveBackSide(error) || giveBackHeld(error)) return;
-      // TASK-3316: nothing reached the app (or the server drops a duplicate
-      // of this id): hold it instead of showing the failure.
-      if (!reset && !startsNewConversation && chatPostFailedBeforeAppReached(error)) {
+      if (holds(error)) {
         stopWatchingNew?.();
-        // Settle only this send: its errored slot, loading and stream pointers.
-        chatStream.clearStream(selectedBot, localUserMessageId);
+        // Settle only this send's loading and stream pointers; startStream dropped its slot.
         setIsLoading(false);
         const store = useChatStore.getState();
         const pointers = store.getBotState(selectedBot);
         if (pointers.lastStreamUserMsgId === localUserMessageId) store.setLastStreamUserMsgId(selectedBot, null);
         if (pointers.activeStreamMessageId === localUserMessageId) store.setActiveStreamMessageId(selectedBot, null);
-        if (held) throw new AppStillDownError();
+        if (held) throw unconfirmed(error) ? new HeldSendUnconfirmedError() : new AppStillDownError();
         if (inlineParts?.length) {
           // Private attachments are never saved, so they can't be held: hand them back.
           useChatStore.getState().removeMessage(selectedBot, localUserMessageId);
@@ -627,8 +631,7 @@ export function useSendMessage({
           upsertSendNotice(selectedBot, `private-unsent-${localUserMessageId}`, PRIVATE_UNSENT_NOTICE);
           return;
         }
-        await holdForApp(uploadedAttachments ?? []);
-        return;
+        return holdForApp(uploadedAttachments ?? [], unconfirmed(error));
       }
       reset?.fail(error instanceof Error ? error.message : String(error));
       stopWatchingNew?.();
@@ -645,12 +648,12 @@ export function useSendMessage({
     if (held) {
       await started;
       const outcome = onNotSent && await delivery;
-      if (outcome && !outcome.ok && !gaveBack) giveBackHeld(new Error(outcome.error));
-      if (!onNotSent && !isAgentBot) await ended;
+      if (outcome && !outcome.ok && !gaveBack) giveBackHeld(new SendUnconfirmedError(outcome.error)); // accepted, then lost
+      if ((!onNotSent || onHeldRefused) && !isAgentBot && !gaveBack) await ended;
     }
   };
 
-  useResendRegistrations(selectedBot, selectedUser, side, handleSend);
+  useResendRegistrations(selectedBot, selectedUser, side, handleSend, onHeldRefused);
 
   return handleSend;
 }

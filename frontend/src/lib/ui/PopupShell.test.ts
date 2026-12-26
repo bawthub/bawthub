@@ -17,7 +17,7 @@ const contentPopups = [
   "(app)/(dashboard)/repos/AddRepoDialog.tsx",
   "(app)/(dashboard)/tasks/projects/ProjectCreateDialog.tsx",
   "(app)/(dashboard)/tasks/projects/ProjectDetailsDrawer.tsx",
-  "tools/ModelCatalogAdmin.tsx",
+  "tools/ModelCatalogFields.tsx",
   "chat/QuickSystemPromptEditor.tsx",
   "(app)/(dashboard)/tools/bots/_components/PromptFullscreenModal.tsx",
   "(app)/(dashboard)/tools/bots/_components/BotPurgePreviewDialog.tsx",
@@ -34,10 +34,9 @@ const contentPopups = [
   "(app)/(dashboard)/tools/profile/ProfileAvatarEditor.tsx",
   "(app)/(dashboard)/tools/bots/_components/EffectiveConfigDrawer.tsx",
   "(app)/(dashboard)/tools/schedules/ScheduleOverlay.tsx",
-  "(app)/(dashboard)/tools/approvals/page.tsx",
   "chat/voice/ChatVoiceSection.tsx",
   "(app)/FeedbackDialog.tsx",
-  "(app)/(dashboard)/tools/settings/_components/ConfirmDialog.tsx",
+  "../lib/ui/ConfirmDialog.tsx",
   "(app)/(dashboard)/tools/media/MediaDialog.tsx",
   "_components/DispatchNoteDialog.tsx",
   "tasks/link/LinkToTaskModal.tsx",
@@ -55,7 +54,6 @@ const otherViewportSurfaces: Record<string, string> = {
   "(app)/(dashboard)/studio/_components/MediaLightbox.tsx": "Image lightbox, not a content popup",
   "(app)/(dashboard)/tasks/_components/TaskFocusList.tsx": "Compact focus-order picker",
   "(app)/(dashboard)/tasks/board/BoardDrawer.tsx": "Phone-only full-screen Backlog browsing sheet, not a content popup; shared ViewportOverlay portals to body",
-  "AnchoredPopover.tsx": "Anchored non-modal popover",
   "chat/reasoning/ReasoningPane.tsx": "Phone-only full-height reasoning reading sheet, not a content popup",
   "DebugLogPanel.tsx": "Specialized log viewer already full-height on phones",
   "UserGate.tsx": "Full-page user gate, not an overlay popup",
@@ -65,7 +63,6 @@ const otherViewportSurfaces: Record<string, string> = {
   "chat/QuestionPicker.tsx": "Full-screen question picker, not a content popup; shared ViewportOverlay portals to body",
   "chat/FloatingReasoningOverlay.tsx": "Floating read-only reasoning layer",
   "chat/ImageLightbox.tsx": "Image lightbox, not a content popup",
-  "chat/threads/sessionResetDetails.browser.tsx": "Test-only browser fixture",
   "diffs/DiffOverlay.tsx": "Shared specialized diff/full-file shell: full-height phone document with orientation-aware layout and focus trap",
   "spotlight/SearchField.tsx": "Global search palette's shared frame, not a content popup",
 };
@@ -113,12 +110,12 @@ test("anchored popups can find either real split pane, including on Users", () =
   assert.match(split, /useWorkspaceChatPane\(pathname\)/);
   assert.match(split, /data-workspace-pane=\{workspaceSplit \? "chat" : undefined\}[\s\S]*?className=\{`\$\{workspaceSplit \? "workspace-chat-pane"/);
   assert.match(split, /data-workspace-pane=\{workspaceSplit \? "route" : undefined\}[\s\S]*?className=\{`\$\{workspaceSplit \? "workspace-route-pane"/);
-  assert.match(readApp("AnchoredPopover.tsx"), /anchor\.closest\("\[data-workspace-pane\]"\)\?\.getBoundingClientRect\(\)/);
+  assert.match(readApp("../lib/ui/AnchoredPopover.tsx"), /anchor\.closest\("\[data-workspace-pane\]"\)\?\.getBoundingClientRect\(\)/);
 });
 
 test("readable text wraps without capping intrinsic collections; workspaces keep a stable width", () => {
   const shell = readFileSync(join(lib, "PopupShell.tsx"), "utf8");
-  const confirm = readApp("(app)/(dashboard)/tools/settings/_components/ConfirmDialog.tsx");
+  const confirm = readApp("../lib/ui/ConfirmDialog.tsx");
   assert.match(shell, /:is\(p,\[data-popup-prose\]\)\]:\[max-inline-size:65ch\]/);
   assert.match(shell, /content:.*READING_FLOW/);
   assert.match(shell, /sheet:.*READING_FLOW/);
@@ -133,16 +130,17 @@ test("project details keeps its desktop slide-over on the shared shell", () => {
   assert.match(drawer, /panelStyle=/, "drag-resized width applies to the panel");
   assert.match(drawer, /cursor-col-resize/);
   const page = readApp("(app)/(dashboard)/tasks/projects/page.tsx");
-  assert.match(page, /<ProjectDetailsDrawer\b/);
+  const details = readApp("(app)/(dashboard)/tasks/projects/ProjectDetails.tsx");
+  assert.match(details, /<ProjectDetailsDrawer\b/);
   assert.match(page, /<ProjectCreateDialog\b/);
-  assert.doesNotMatch(page, /createPortal\(|<ViewportOverlay\b/, "the page no longer hand-rolls modal overlays");
-  assert.match(page, /<PopupPortal>/, "the pointer-positioned Quick Send menu escapes the pane");
+  assert.doesNotMatch(page + details, /createPortal\(|<ViewportOverlay\b/, "the page no longer hand-rolls modal overlays");
+  assert.match(readApp("(app)/(dashboard)/tasks/projects/TaskSendMenu.tsx"), /<PopupPortal>/, "the pointer-positioned Quick Send menu escapes the pane");
   const shell = readFileSync(join(lib, "PopupShell.tsx"), "utf8");
   assert.match(shell, /sm:justify-end/, "right placement docks to the right edge on desktop");
 });
 
 test("model settings keeps its desktop drawer on the shared shell", () => {
-  const source = readApp("tools/ModelCatalogAdmin.tsx");
+  const source = readApp("tools/ModelCatalogFields.tsx");
   assert.match(source, /<PopupShell label="Model settings"[^>]*presentation="drawer"/);
   assert.match(source, /closeDisabled=\{saving\}/, "no close while a save is in flight");
   assert.match(source, /min-h-0 flex-1 overflow-y-auto/, "the form scrolls inside the shell");
@@ -169,12 +167,11 @@ test("task close sits in content without a chrome bar, including loading/error s
 });
 
 test("task detail stays below the diff viewer it opens", () => {
-  const taskLayer = readApp(contentPopups[0]).match(/zClassName="z-\[(\d+)\]"/);
   assert.match(readApp("diffs/DiffDocumentModal.tsx"), /<DiffOverlay\b/, "the diff uses the shared viewport layer");
   assert.match(readApp("diffs/FullFileModal.tsx"), /<DiffOverlay\b/, "full files use the same viewport layer");
-  const documentDiffLayer = readApp("diffs/DiffOverlay.tsx").match(/fixed inset-0 z-\[(\d+)\]/);
-  assert.ok(taskLayer && documentDiffLayer, "both viewport layers have explicit z-indexes");
-  assert.ok(Number(taskLayer[1]) < Number(documentDiffLayer[1]), "document diff must cover task detail");
+  // One layer for both: whichever opened last is on top.
+  assert.match(readApp("diffs/DiffOverlay.tsx"), /fixed inset-0 z-popup/);
+  assert.doesNotMatch(readApp(contentPopups[0]), /layer="page"/);
 });
 
 test("new inline fixed viewport overlays require classification", () => {

@@ -59,7 +59,7 @@ function retireFixture(status: ActiveStream["status"], responseText?: string) {
   const stream: ActiveStream = {
     botId: bot, userId: "operator", userMessageId: "u1", assistantMessageId: "a1",
     sessionId: "s1", status, content: "streamed pre", reasoning: "",
-    reasoningUpdatedAt: 100, reasoningBreakOffsets: [], reasoningSegments: [],
+    reasoningUpdatedAt: 100, reasoningSegments: [],
     userMessage: { id: "u1", role: "user", content: "go", timestamp: "2026-09-27T00:00:00Z" },
     assistantMessage: { id: "a1", role: "assistant", content: "streamed pre", timestamp: "2026-09-27T00:00:01Z" },
     pendingActivity: {}, warnings: [], startedAt: 100,

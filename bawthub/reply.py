@@ -28,6 +28,8 @@ class Reply:
     output_queue: asyncio.Queue[HandlerOutput]
     # TASK-3473: another bot's finished words, only spoken here.
     scripted: str | None = None
+    # TASK-4209: the caller's words this answers, until they go to the bot.
+    unsent_words: str = ""
     # How long the chat was once the reply had its (empty) message in it.
     message_i: int = 0
     # First audio of the segment playing now; None until it is on the wire.

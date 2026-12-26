@@ -5,20 +5,18 @@ import React, { useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Layers } from "lucide-react";
 import ProviderBalanceControl from "@/app/providers/ProviderBalanceControl";
-import { BALANCE_SAVED_EVENT } from "./usage/balanceEvents";
 import type { Message } from "./useChatStore";
 import { canSetManualBalance, providerReportedTotal, useUsage, type ProviderUsage, type UsageLimit } from "./useUsage";
 import { useInactiveUsageProviders } from "@/app/providers/useInactiveUsageProviders";
-import ProviderIcon from "./ProviderIcon";
+import ProviderIcon from "../models/ProviderIcon";
 import ClaudeUsageReconnect from "./ClaudeUsageReconnect";
 import { useBotModel } from "./useBotModel";
 import { useTurnCost, fmtCost } from "./useTurnCost";
-import AnchoredPopover from "../AnchoredPopover";
+import AnchoredPopover from "@/lib/ui/AnchoredPopover";
 import { formatCompactContext } from "./composerStatusFormat";
 import {
   contextPercent,
   contextTokens as ctxTotal,
-  fmtTokens as fmt,
   normalizeContextUsage,
   isEstimatedContext,
   contextUsageLabel,
@@ -33,6 +31,8 @@ import { useTurnProvider } from "./usage/turnProvider";
 import ContextBreakdownDetails from "./usage/ContextBreakdownDetails";
 import { exceedsPricingThreshold, pricingThresholdNote, usePricingThreshold } from "./usage/longContextPricing";
 import type { TurnAccessPath, TurnRequestTotals } from "./messageTypes";
+import { formatTokens as fmt } from "@/lib/format";
+import { emitAppEvent } from "@/lib/appEvents";
 
 type Usage = NonNullable<Message["tokenUsage"]>;
 
@@ -291,7 +291,7 @@ export function ProviderUsageDetails({ selectedBot, model, accessPath, frozen, w
     const current = await refresh({ afterWrite: true });
     if (!current?.balance) throw new Error("Balance saved, but current credit could not be refreshed.");
     void queryClient.invalidateQueries({ queryKey: ["provider-usage"] });
-    window.dispatchEvent(new Event(BALANCE_SAVED_EVENT));
+    emitAppEvent("app:provider-balance-saved");
   }
   if (hidden) return null;
   if (apiOnly && data?.kind !== "spend" && data?.kind !== "balance") {
@@ -482,7 +482,6 @@ function ContextPill({
           shieldOutsideClicks
           align="right"
           offset={8}
-          className="z-[100]"
         >
           <UsagePopover usage={normalizedUsage} selectedBot={selectedBot} model={model} className="" />
         </AnchoredPopover>
@@ -533,7 +532,6 @@ function ContextPill({
         align="right"
         offset={8}
         shieldOutsideClicks
-        className="z-[100]"
       >
         <UsagePopover usage={normalizedUsage} selectedBot={selectedBot} model={model} className="" />
       </AnchoredPopover>

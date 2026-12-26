@@ -4,14 +4,21 @@ import { useDeferredValue, useEffect, useRef, useState } from "react";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronLeft, ChevronRight, Copy, Download, File, RefreshCw, Trash2, Upload } from "lucide-react";
 import { useToolsPageControls } from "@/app/tools/toolsPageControls";
-import { useAppStore } from "@/app/useAppStore";
+import { useAppStore } from "@/lib/useAppStore";
 import { copyToClipboard } from "@/lib/clipboard";
 import { useMediaCaption } from "@/lib/mediaCaptions";
 import { Button } from "@/lib/ui/Button";
 import { addPictures, PICTURE_TYPES, uploadSummary } from "./addPictures";
 import MediaDialog from "./MediaDialog";
+import { PAGE_SCROLL_LIST_PROPS, STICKY_ROW_TOP } from "../../repos/pageScroll";
 import { dateOptions, dateRange } from "./mediaDates";
-import { assetUrl, browseMedia, canDelete, deleteMedia, formatBytes, inLibrary, shareUrl, sourceLabel, type MediaAsset } from "./api";
+import { assetUrl, browseMedia, canDelete, deleteMedia, inLibrary, shareUrl, sourceLabel, type MediaAsset } from "./api";
+import { applyMediaChange, noteMediaChange, parseMediaChange, type LiveMediaPage, type MediaChange } from "./mediaLive";
+import { formatBytes } from "@/lib/format";
+import { onAppEvent } from "@/lib/appEvents";
+import { notify } from "@/lib/notifications/notify";
+
+const PAGE_SIZE = 48;
 
 const control = "inline-flex min-h-9 items-center justify-center gap-1.5 rounded-md border border-white/10 px-2 text-caption text-white/80 hover:bg-white/10 disabled:opacity-40 focus-visible:outline focus-visible:outline-sky-300";
 const field = "min-h-9 min-w-0 rounded-md border border-white/15 bg-slate-900 px-2 text-body text-white focus-visible:outline focus-visible:outline-sky-300";
@@ -45,6 +52,13 @@ function Description({ asset }: { asset: MediaAsset }) {
   return caption ? <p className="break-words text-body text-white/90">{caption}</p> : null;
 }
 
+/** The ancestor that scrolls `element` and is scrolled down, or null at the top. */
+function scrolledAncestor(element: HTMLElement | null): HTMLElement | null {
+  let el = element;
+  while (el && el.scrollTop <= 1) el = el.parentElement;
+  return el;
+}
+
 export default function MediaPage() {
   const user = useAppStore((state) => state.selectedUser);
   const client = useQueryClient();
@@ -58,6 +72,8 @@ export default function MediaPage() {
   const pickDates = (next: Partial<typeof dates>) => { setDates((d) => ({ ...d, ...next })); setFilters((f) => ({ ...f, offset: 0 })); };
   const [view, setView] = useState<"grid" | "list">("grid");
   const [preview, setPreview] = useState<MediaAsset | null>(null);
+  /** Set while the viewer steps onto another page: which end of it to land on. */
+  const [pendingEdge, setPendingEdge] = useState<"first" | "last" | null>(null);
   const [deleting, setDeleting] = useState<MediaAsset | null>(null);
   const [busy, setBusy] = useState(false);
   const [deleteError, setDeleteError] = useState("");
@@ -65,22 +81,55 @@ export default function MediaPage() {
   const picker = useRef<HTMLInputElement>(null);
   const [uploading, setUploading] = useState("");
   const [uploaded, setUploaded] = useState<{ summary: string; errors: string[] } | null>(null);
-  const query = useQuery({
-    queryKey: ["media-library", { ...filters, q, ...range }],
-    queryFn: ({ signal }) => {
-      const params = new URLSearchParams({ limit: "48", offset: String(filters.offset) });
+  const root = useRef<HTMLElement>(null);
+  const shownFilters = { ...filters, q, ...range };
+  const queryKey = ["media-library", shownFilters];
+  const recentChanges = useRef<MediaChange[]>([]);
+  const mayInsert = () => !preview && !deleting && !scrolledAncestor(root.current);
+  const query = useQuery<LiveMediaPage>({
+    queryKey,
+    queryFn: async ({ signal }) => {
+      const params = new URLSearchParams({ limit: String(PAGE_SIZE), offset: String(filters.offset) });
       if (q) params.set("q", q);
       if (filters.kind) params.set("kind", filters.kind);
       if (filters.source) params.set("source", filters.source);
       if (range.since) params.set("since", range.since);
       if (range.until) params.set("until", range.until);
-      return browseMedia(params, signal);
+      // A change that landed while this read was in flight is newer: keep it.
+      return recentChanges.current.reduce<LiveMediaPage>(
+        (page, change) => applyMediaChange(page, change, shownFilters, mayInsert()), await browseMedia(params, signal));
     },
     placeholderData: keepPreviousData,
+    // Only the page being shown is patched live, so opening any page reads it.
+    staleTime: 0,
+    refetchOnWindowFocus: true, // app:resync (bindQueryFocusToResync)
   });
   const data = query.data;
+  useEffect(() => onAppEvent("app:media-library-changed", (detail) => {
+    const change = parseMediaChange(detail);
+    if (!change || !noteMediaChange(recentChanges.current, change)) return;
+    client.setQueryData<LiveMediaPage>(queryKey, (page) => page && applyMediaChange(page, change, shownFilters, mayInsert()));
+    const id = change.item.asset_id;
+    // This window's own delete reports itself (`remove`).
+    if (change.change !== "removed" || (busy && deleting?.asset_id === id)) return;
+    if (preview?.asset_id !== id && deleting?.asset_id !== id) return;
+    if (preview?.asset_id === id) { setPreview(null); setPendingEdge(null); }
+    if (deleting?.asset_id === id) setDeleting(null);
+    notify.info(`${change.item.filename || id} was deleted`); // seen however far down the page is
+  }));
+  const waiting = data?.waiting?.length ?? 0;
+  const showWaiting = () => {
+    scrolledAncestor(root.current)?.scrollTo({ top: 0 });
+    if (filters.offset) setFilters({ ...filters, offset: 0 });
+    else void query.refetch();
+  };
+  // Deletes emptied this page: show the one before it, or read the first again.
+  const emptied = Boolean(data && !data.items.length && !query.isFetching);
+  if (emptied && filters.offset) setFilters({ ...filters, offset: Math.max(0, filters.offset - PAGE_SIZE) });
+  const refill = emptied && !filters.offset && (data?.total ?? 0) > 0;
+  const { refetch } = query;
+  useEffect(() => { if (refill) void refetch(); }, [refill, refetch]);
   // Viewer stepping follows the grid: same filters, same order, crossing page boundaries.
-  const [pendingEdge, setPendingEdge] = useState<"first" | "last" | null>(null);
   const items = data?.items ?? [];
   const previewIndex = preview ? items.findIndex((item) => item.asset_id === preview.asset_id) : -1;
   const absoluteIndex = previewIndex >= 0 ? filters.offset + previewIndex : -1;
@@ -91,11 +140,13 @@ export default function MediaPage() {
     const target = previewIndex + delta;
     if (target >= 0 && target < items.length) { setPreview(items[target]); return; }
     setPendingEdge(delta > 0 ? "first" : "last");
-    setFilters((f) => ({ ...f, offset: Math.max(0, f.offset + delta * 48) }));
+    setFilters((f) => ({ ...f, offset: delta > 0 ? f.offset + items.length : Math.max(0, f.offset - PAGE_SIZE) }));
   };
-  // The new page arrived: land on its first/last item (state adjusted during render).
+  // The new page arrived: land on its first/last item (state adjusted during render),
+  // or beside the open one when added or deleted files shifted it onto this page too.
   if (pendingEdge && !query.isPlaceholderData && data?.items.length) {
-    setPreview(pendingEdge === "first" ? data.items[0] : data.items[data.items.length - 1]);
+    const beside = previewIndex >= 0 ? data.items[previewIndex + (pendingEdge === "first" ? 1 : -1)] : undefined;
+    setPreview(beside ?? (pendingEdge === "first" ? data.items[0] : data.items[data.items.length - 1]));
     setPendingEdge(null);
   }
   const open = Boolean(preview) && !deleting;
@@ -138,7 +189,6 @@ export default function MediaPage() {
       if (preview?.asset_id === deleting.asset_id) setPreview(null);
       setNotice(`Deleted ${deleting.filename || deleting.asset_id}`);
       setDeleting(null);
-      if (data?.items.length === 1 && filters.offset) setFilters({ ...filters, offset: Math.max(0, filters.offset - 48) });
       await client.invalidateQueries({ queryKey: ["media-library"] });
     } catch (error) { setDeleteError(error instanceof Error ? error.message : "Delete failed"); }
     finally { setBusy(false); }
@@ -167,7 +217,7 @@ export default function MediaPage() {
     actions: [{ label: "Refresh media", Icon: RefreshCw, disabled: query.isFetching, busy: query.isFetching, onClick: () => void query.refetch() }],
   });
 
-  return <main className="mx-auto w-full max-w-7xl space-y-2 px-2 pb-6 sm:px-4">
+  return <main ref={root} className="mx-auto w-full max-w-7xl space-y-2 px-2 pb-6 sm:px-4">
     <header className="flex flex-wrap items-center gap-x-3 gap-y-1">
       <h1 className="text-title font-semibold text-white/90">Media</h1>
       <p className="min-w-0 flex-1 text-caption text-white/55">{data ? `${data.total.toLocaleString()} assets · ${formatBytes(data.total_bytes)} originals` : "Garage media library"}</p>
@@ -195,16 +245,24 @@ export default function MediaPage() {
     {query.isError && <p role="alert" className="text-body text-rose-300">{query.error.message}</p>}
     {query.isPending && <p role="status" className="py-6 text-body text-white/60">Loading media…</p>}
     {data?.items.length === 0 && <p className="py-6 text-body text-white/60">No media matches these filters.</p>}
+    <div {...PAGE_SCROLL_LIST_PROPS}>
+    {/* No height of its own, so it never moves the list; sticky under the menu, so it shows however far down the page is. */}
+    <div role="status" className={`sticky ${STICKY_ROW_TOP} z-10 flex h-0 justify-center`}>
+      {waiting > 0 && <Button className="mt-2 h-11 shrink-0 rounded-full border border-white/15 bg-slate-900 px-4 text-white shadow-lg shadow-black/40" loading={query.isFetching} onClick={showWaiting}>
+        {waiting} new
+      </Button>}
+    </div>
     <div className={view === "grid" ? "grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5 xl:grid-cols-6" : "divide-y divide-white/10 rounded-lg border border-white/10"}>
       {data?.items.map((asset) => <article key={asset.asset_id} className={view === "grid" ? "min-w-0 overflow-hidden rounded-lg border border-white/10 bg-slate-900/40" : "flex min-w-0 items-center gap-2 px-1.5 py-1"}>
         <AssetEntry asset={asset} view={view} onOpen={() => setPreview(asset)} />
         <div className={view === "grid" ? "flex justify-end gap-1 p-1" : "flex shrink-0 gap-1"}>{actions(asset)}</div>
       </article>)}
     </div>
+    </div>
     {data && <footer className="flex items-center justify-between gap-2 text-caption text-white/60">
-      <button className={control} disabled={!filters.offset || query.isFetching} onClick={() => setFilters({ ...filters, offset: Math.max(0, filters.offset - 48) })}>Previous</button>
+      <button className={control} disabled={!filters.offset || query.isFetching} onClick={() => setFilters({ ...filters, offset: Math.max(0, filters.offset - PAGE_SIZE) })}>Previous</button>
       <span>{data.total ? `${filters.offset + 1}–${filters.offset + data.items.length} / ${data.total}` : "0 assets"}</span>
-      <button className={control} disabled={filters.offset + data.items.length >= data.total || query.isFetching} onClick={() => setFilters({ ...filters, offset: filters.offset + 48 })}>Next</button>
+      <button className={control} disabled={filters.offset + data.items.length >= data.total || query.isFetching} onClick={() => setFilters({ ...filters, offset: filters.offset + data.items.length })}>Next</button>
     </footer>}
     {preview && !deleting && <MediaDialog title={preview.filename || preview.asset_id} onClose={() => { setPreview(null); setPendingEdge(null); }}>
       <div className="space-y-3 p-3">

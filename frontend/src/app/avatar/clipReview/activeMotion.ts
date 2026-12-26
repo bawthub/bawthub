@@ -40,7 +40,7 @@ export interface ShownClips {
 
 export function shownClips(a: ActiveMotion | null): ShownClips {
   if (!a) return { current: null, previous: null };
-  return { current: a.motion.nowPlaying(), previous: a.motion.previousClip() };
+  return { current: a.motion.nowPlaying(), previous: a.motion.review.previousClip() };
 }
 
 /** TASK-3639: a request to loop one idle clip (a row in the feedback history). */

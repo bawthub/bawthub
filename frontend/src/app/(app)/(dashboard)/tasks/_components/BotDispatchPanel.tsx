@@ -1,15 +1,16 @@
 "use client";
 
-import { useState, useCallback, useEffect } from "react";
+import { useState, useCallback } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { Send, Loader2, Zap, CheckCircle2, XCircle } from "lucide-react";
 import { useBots } from "@/lib/useBots";
-import { agentsApi, type AgentTask, type TaskStatus } from "@/app/tasks/api";
+import { agentsApi, PROJECT_LIST_QUERY, type AgentTask, type TaskStatus } from "@/app/tasks/api";
 import { useTaskMutation } from "@/app/tasks/taskEdits";
-import { useAppStore } from "@/app/useAppStore";
+import { useAppStore } from "@/lib/useAppStore";
 import BotSelector from "./BotSelector";
 import PlanDispatchButton, { type PlanDispatch } from "./PlanDispatchButton";
 import DispatchNoteDialog from "@/app/_components/DispatchNoteDialog";
-import { notifyRequestFailure } from "@/app/notifications/notifyRequestFailure";
+import { notifyRequestFailure } from "@/lib/notifications/notifyRequestFailure";
 
 interface BotDispatchPanelProps {
   task: AgentTask;
@@ -30,7 +31,8 @@ export default function BotDispatchPanel({
   const [executeDispatching, setExecuteDispatching] = useState(false);
   const [planDispatching, setPlanDispatching] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [projectManagerSlug, setProjectManagerSlug] = useState<string | null>(null);
+  const { data: projects } = useQuery(PROJECT_LIST_QUERY);
+  const projectManagerSlug = projects?.find((project) => project.id === task.project?.id)?.agentBotId ?? null;
   const [noteDialog, setNoteDialog] = useState<"plan" | "execute" | null>(null);
 
   const anyDispatching = executeDispatching || planDispatching;
@@ -57,30 +59,6 @@ export default function BotDispatchPanel({
   const assignedBot = currentBotId
     ? bots.find((b) => b.slug === currentBotId) ?? null
     : null;
-
-  useEffect(() => {
-    let active = true;
-
-    async function loadProjectManager() {
-      if (!task.project?.id) {
-        if (active) setProjectManagerSlug(null);
-        return;
-      }
-
-      try {
-        const project = await agentsApi.getProject(task.project.id);
-        if (active) setProjectManagerSlug(project.agentBotId ?? null);
-      } catch {
-        if (active) setProjectManagerSlug(null);
-      }
-    }
-
-    void loadProjectManager();
-
-    return () => {
-      active = false;
-    };
-  }, [task.project?.id]);
 
   const planningSlug = projectManagerSlug || selectedSlug;
   const executeSlug = selectedSlug;

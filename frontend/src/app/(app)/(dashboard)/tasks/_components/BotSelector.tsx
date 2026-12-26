@@ -2,7 +2,7 @@
 
 import { useMemo } from "react";
 import { isAgentBot, useBots } from "@/lib/useBots";
-import { useBotColors } from "@/app/chat/useBotColors";
+import { useBotColors } from "@/lib/bots/useBotColors";
 import { useStreamingBotIds } from "@/app/chat/stream/useStreamingBotIds";
 import { getPalette } from "@/lib/botColorUtils";
 import { sortBySavedOrder, useBotOrder } from "@/lib/botOrder";

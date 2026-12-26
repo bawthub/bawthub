@@ -1,3 +1,5 @@
+import { requestJson } from "@/lib/apiClient";
+
 // TTS settings API (TASK-946). Backend: bawthub/tts/settings/admin_routes.py.
 // Settings save per provider (only changed fields); voices save per voice.
 
@@ -106,20 +108,8 @@ export type VoiceProvider = Exclude<SettingsProvider, "playback">;
 
 export type PatchResult<S> = { settings: S; changed: boolean; restart_required: boolean };
 
-async function request<T>(url: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(url, { cache: "no-store", ...init });
-  if (response.status === 204) return undefined as T;
-  const payload = await response.json().catch(() => ({}));
-  if (!response.ok) {
-    const detail = (payload as { detail?: unknown }).detail;
-    throw new Error(typeof detail === "string" ? detail : `Request failed (${response.status})`);
-  }
-  return payload as T;
-}
-
 const json = (method: string, body: unknown): RequestInit => ({
   method,
-  headers: { "Content-Type": "application/json" },
   body: JSON.stringify(body),
 });
 
@@ -128,16 +118,16 @@ export function createTtsSettingsApi(baseUrl: string) {
   const voiceUrl = (provider: VoiceProvider, id: string) =>
     url(`/voices/${provider}/${encodeURIComponent(id)}`);
   return {
-    getConfig: () => request<TtsConfig>(url("/config")),
+    getConfig: () => requestJson<TtsConfig>(url("/config")),
     registerPocketVoice: (body: FormData) =>
-      request<TtsVoice<PocketVoiceConfig>>(url("/pocket/voices"), { method: "POST", body }),
-    pocketWorkerVoices: () => request<{ voices: PocketWorkerVoice[] }>(url("/pocket/voices")),
+      requestJson<TtsVoice<PocketVoiceConfig>>(url("/pocket/voices"), { method: "POST", body }),
+    pocketWorkerVoices: () => requestJson<{ voices: PocketWorkerVoice[] }>(url("/pocket/voices")),
     patchSettings: <S>(provider: SettingsProvider, delta: Partial<S>) =>
-      request<PatchResult<S>>(url(`/settings/${provider}`), json("PATCH", delta)),
+      requestJson<PatchResult<S>>(url(`/settings/${provider}`), json("PATCH", delta)),
     putVoice: <C>(provider: VoiceProvider, id: string, body: { name?: string; enabled: boolean; config: C }) =>
-      request<TtsVoice<C>>(voiceUrl(provider, id), json("PUT", body)),
+      requestJson<TtsVoice<C>>(voiceUrl(provider, id), json("PUT", body)),
     deleteVoice: (provider: VoiceProvider, id: string) =>
-      request<void>(voiceUrl(provider, id), { method: "DELETE" }),
+      requestJson<void>(voiceUrl(provider, id), { method: "DELETE" }),
   };
 }
 

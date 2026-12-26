@@ -5,7 +5,6 @@
  * Full literals let Tailwind's scanner see the container-query classes.
  */
 export const STATS_WIDE_INLINE = "hidden @min-[48rem]/stats:inline";
-export const STATS_WIDE_INLINE_FLEX = "hidden @min-[36rem]/stats:inline-flex";
 /** Provider name before the route ("Anthropic · Sub"): shown once the row has
  *  room for it, well before the other wide-only details. */
 export const STATS_PROVIDER_NAME_INLINE = "hidden @min-[30rem]/stats:inline";

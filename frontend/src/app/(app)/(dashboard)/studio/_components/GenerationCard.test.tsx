@@ -27,8 +27,17 @@ test("prompt and actions sit below the media box, never over it", () => {
     const html = renderToStaticMarkup(<GenerationCard {...props} gen={{ ...gen, status, outputs: status === "completed" ? gen.outputs : [] } as MediaGeneration} />);
     const media = html.indexOf("aspect-ratio");
     const caption = html.indexOf(">A human talking<");
-    const actions = html.indexOf('aria-label="Delete generation"');
+    const actions = html.indexOf('aria-label="Delete"');
     assert.ok(media >= 0 && caption > media && actions > caption, status);
     assert.ok(!/absolute[^"]*bottom-0/.test(html), "no overlay caption");
+  }
+});
+
+test("a picture made in chat is removed from Studio, not deleted", () => {
+  for (const confirmingDelete of [false, true]) {
+    const html = (made_in_chat: boolean) => renderToStaticMarkup(
+      <GenerationCard {...props} confirmingDelete={confirmingDelete} gen={{ ...gen, made_in_chat }} />);
+    assert.ok(html(true).includes("Remove from Studio") && !html(true).includes("Delete"));
+    assert.ok(html(false).includes("Delete") && !html(false).includes("Remove from Studio"));
   }
 });

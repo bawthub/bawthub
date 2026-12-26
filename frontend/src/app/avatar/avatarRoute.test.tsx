@@ -29,7 +29,7 @@ test("switching bots from /avatar changes the address and keeps the loaded avata
   const { default: AvatarBotPage } = await import("@/app/(app)/(fullscreen)/avatar/[bot]/page");
   const { default: AvatarPage } = await import("@/app/(app)/(fullscreen)/avatar/page");
   const pages: Record<string, React.ComponentType> = { AvatarBotPage, AvatarPage };
-  const { useAppStore } = await import("@/app/useAppStore");
+  const { useAppStore } = await import("@/lib/useAppStore");
   const { useNavigateToBot } = await import("@/app/useNavigateToBot");
   const { createRoot } = await import("react-dom/client");
   let go: ReturnType<typeof useNavigateToBot>;

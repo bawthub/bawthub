@@ -9,8 +9,8 @@
  */
 
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
-import { notify } from "../notifications";
-import { onShellEvent, shellCall } from "../nativeShell/nativeShell";
+import { notify } from "@/lib/notifications/notify";
+import { onShellEvent, shellCall } from "@/lib/nativeShell";
 import { joinWord } from "./dictationText";
 import { useBackendServerUrl } from "../useBackendServerUrl";
 import { dictationSocketUrl, type DictationChat } from "./dictationSocket";

@@ -2,7 +2,6 @@ import { NAVIGATION_CATALOG } from "./catalog";
 import { resolveTasksLauncherTarget } from "./targets";
 import { DEFAULT_NAV_FAVORITE_TARGETS } from "./favorites";
 import { DEFAULT_MAIN_MENU } from "./main";
-import { DEFAULT_TOOLS_MENU } from "./tools";
 import { DEFAULT_LAUNCHER_STYLE, isLauncherStyleKey, LAUNCHER_STYLES } from "./styles";
 import type {
   HomeMenuConfig,
@@ -18,7 +17,6 @@ export const DEFAULT_HOME_MENU: HomeMenuConfig = PRODUCT_DEFAULTS.menus.home;
 export const DEFAULT_NAVIGATION_PAYLOAD: NavigationPayload = {
   version: 0,
   mainVersion: 0,
-  toolsVersion: 0,
   entityId: "_anonymous",
   canAdmin: false,
   catalog: [...NAVIGATION_CATALOG],
@@ -28,7 +26,6 @@ export const DEFAULT_NAVIGATION_PAYLOAD: NavigationPayload = {
   shortcuts: [],
   home: DEFAULT_HOME_MENU,
   main: DEFAULT_MAIN_MENU,
-  tools: DEFAULT_TOOLS_MENU,
 };
 
 export function resolveHomeTile(

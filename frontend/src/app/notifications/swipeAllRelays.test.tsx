@@ -4,7 +4,7 @@ import { act } from "react";
 import { Window } from "happy-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
-import { RELAY_QUIET_MS, useNotificationStore as store, type NotifyOptions } from "./useNotificationStore";
+import { RELAY_QUIET_MS, useNotificationStore as store, type NotifyOptions } from "@/lib/notifications/useNotificationStore";
 
 const window = new Window({ url: "http://localhost/chat", width: 390, height: 800 });
 Object.defineProperties(globalThis, {

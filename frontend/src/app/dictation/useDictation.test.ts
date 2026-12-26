@@ -63,7 +63,7 @@ mock.module("../useBackendServerUrl", { namedExports: {
   toWsUrl: (url: string) => url.replace(/^http/, "ws"),
 } });
 const errors: string[] = [];
-mock.module("../notifications", { namedExports: { notify: { error: (message: string) => errors.push(message) } } });
+mock.module("@/lib/notifications/notify", { namedExports: { notify: { error: (message: string) => errors.push(message) } } });
 Object.defineProperty(globalThis, "WebSocket", { configurable: true, value: FakeSocket });
 Object.defineProperty(globalThis, "AudioContext", { configurable: true, value: class {
   sampleRate = 48000;

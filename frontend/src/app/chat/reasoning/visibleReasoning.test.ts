@@ -4,7 +4,7 @@ import { selectVisibleReasoning } from "./visibleReasoning";
 import type { ActiveReasoningView } from "./useActiveReasoning";
 
 const view = (userMessageId: string, live: boolean, reasoning: string, at: number): ActiveReasoningView => ({
-  userMessageId, live, reasoning, reasoningUpdatedAt: at, reasoningBreakOffsets: [],
+  userMessageId, live, reasoning, reasoningUpdatedAt: at,
 });
 const phase = (userMessageId: string, at: number) => ({ userMessageId, turnId: `t-${userMessageId}`, updatedAt: at });
 

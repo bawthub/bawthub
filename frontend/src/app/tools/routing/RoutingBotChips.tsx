@@ -1,7 +1,7 @@
 import { X } from "lucide-react";
-import { BotChip } from "@/app/chat/BotChip";
-import { BotSelect } from "@/app/chat/BotSelect";
-import { useBotColors } from "@/app/chat/useBotColors";
+import { BotChip } from "@/lib/bots/BotChip";
+import { BotSelect } from "@/lib/bots/BotSelect";
+import { useBotColors } from "@/lib/bots/useBotColors";
 import { botChipStyle, getPalette } from "@/lib/botColorUtils";
 import { useBots, type BotRecord } from "@/lib/useBots";
 import { candidateActivity, type RoutingCandidate } from "./api";

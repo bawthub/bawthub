@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo } from "react";
 
 import { toolsApi } from "@/app/tools/api";
-import type { ModelEndpoint } from "@/app/tools/api-types";
+import type { ModelEndpoint } from "@/lib/api-types";
 import { endpointRef } from "@/app/tools/routing/api";
 import { GLOBAL_SETTINGS, runtimeSetting, saveRuntimeSetting, useRuntimeSettings } from "@/app/tools/runtimeSettings";
 

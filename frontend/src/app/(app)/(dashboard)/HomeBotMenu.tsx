@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { MoreHorizontal, Pin, PinOff } from "lucide-react";
-import { BotChip } from "@/app/chat/BotChip";
+import { BotChip } from "@/lib/bots/BotChip";
 import type { BotColorPalette } from "@/lib/botColorUtils";
 import { placeHomeBotMenu } from "./homeBotMenuPlacement";
 
@@ -92,7 +92,7 @@ export default function HomeBotMenu({
       aria-label={`${name} on Home`}
       onKeyDown={onMenuKeyDown}
       onContextMenu={(event) => event.preventDefault()}
-      className="floating-glass-surface fixed z-[230] rounded-xl border p-1.5 text-white/90 shadow-xl select-none"
+      className="floating-glass-surface fixed z-popup rounded-xl border p-1.5 text-white/90 shadow-xl select-none"
       style={position
         ? { left: position.left, top: position.top, width: position.width }
         : { left: -9999, top: -9999, visibility: "hidden" }}

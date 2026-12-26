@@ -13,7 +13,7 @@
  * (`extra="forbid"`) bodies stay valid. Unknown routes fail closed.
  */
 
-import { resolveLlmUrl } from "../llmUrl";
+import { llmFetch } from "../llmFetch";
 
 export const USER_FIELDS = ["user", "user_id"] as const;
 export type UserField = (typeof USER_FIELDS)[number];
@@ -193,8 +193,7 @@ export function createContractSource(
 }
 
 async function loadOpenApi(): Promise<unknown> {
-  const llmUrl = await resolveLlmUrl();
-  const res = await fetch(`${llmUrl}/openapi.json`, { cache: "no-store", signal: AbortSignal.timeout(10_000) });
+  const res = await llmFetch(null, "/openapi.json", { timeoutMs: 10_000 });
   if (!res.ok) throw new Error(`openapi.json returned HTTP ${res.status}`);
   return res.json();
 }

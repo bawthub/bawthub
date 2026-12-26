@@ -4,9 +4,9 @@ import { useMemo, useState, type ReactNode } from "react";
 
 import { Select } from "@/lib/ui";
 import { DelegatedDecisionBadge } from "@/app/chat/OpsApproverBadge";
-import { useBotIcon } from "@/app/chat/useBotIcon";
+import { useBotIcon } from "@/lib/bots/useBotIcon";
 
-import { formatFullTimestamp, formatRelativeTime } from "../../_lib/dates";
+import { formatFullTimestamp, formatRelativeTime } from "@/lib/dates";
 import { auditActors, filterAudit, type AuditEntry, type AuditKind } from "../_lib/audit";
 
 const TONE: Record<string, string> = {

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { computerReady, parseComputerUse, runComputerUse, type ComputerReply, type ComputerUseEvent } from "./computerUse";
-import type { TauriInvoke } from "./desktopMode";
+import type { TauriInvoke } from "@/lib/desktopMode";
 
 const NOW = 1_000_000;
 const event = (over: Partial<ComputerUseEvent> = {}): ComputerUseEvent => ({

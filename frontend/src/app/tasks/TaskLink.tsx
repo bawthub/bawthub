@@ -12,7 +12,7 @@
 import type { MouseEvent, ReactNode } from "react";
 import { isOrdinaryTaskLinkActivation } from "@/lib/taskLink";
 import { TaskTag } from "./TaskTag";
-import { useTaskModalStore } from "./useTaskModalStore";
+import { useTaskModalStore } from "@/lib/useTaskModalStore";
 
 /** The task page path for a TASK-N or cuid; for copied links only. */
 export function taskPath(ref: string): string {

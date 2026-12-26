@@ -97,6 +97,21 @@ test("live words show as the last item while speaking, with Send now and the equ
   await unmount();
 });
 
+test("TASK-4199: while the call reconnects the words say so, and Send now waits for the connection", async () => {
+  reset();
+  const { host, unmount } = await mount({ id: "m1", content: "Earlier" });
+  await act(async () => useVoiceCallControls.setState({ liveUserText: "is there a", controls: controls({ reconnecting: true }) }));
+  const sendNow = () => host.querySelector('[title="Send now"]') as unknown as HTMLButtonElement;
+  assert.equal(host.querySelector("[data-testid=call-live-reconnecting]")!.textContent, "Connection lost. Reconnecting…");
+  assert.equal(host.querySelector("[data-testid=call-live-text]")!.textContent, "is there a");
+  assert.equal(q(host, ".call-live-eq").length, 0, "nothing is being heard");
+  assert.equal(sendNow().disabled, true);
+  await act(async () => useVoiceCallControls.setState({ controls: controls() }));
+  assert.equal(q(host, "[data-testid=call-live-reconnecting]").length, 0);
+  assert.equal(sendNow().disabled, false);
+  await unmount();
+});
+
 test("Start over drops the words while speaking and while they settle, and the next words start fresh", async () => {
   for (const phase of ["listening", "captured"] as const) {
     reset();

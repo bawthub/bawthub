@@ -195,7 +195,7 @@ test("while the address is edited the old home's speakers are out of reach, and 
 test("the field waits for a connection and stays off other integrations", async (t) => {
   const ui = await mount(t, card("", { configured: false }), () => list());
   assert.doesNotMatch(ui.text(), /Announcement speakers/);
-  await ui.render(card("http://nas.example", { id: "unraid", label: "Unraid" }));
+  await ui.render(card("http://nas.example", { id: "object-store", label: "Object storage" }));
   assert.doesNotMatch(ui.text(), /Announcement speakers/);
   assert.equal(ui.calls.length, 0);
 });

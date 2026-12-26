@@ -4,7 +4,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
-import { DEFAULT_DURATION_MS, useNotificationStore } from "../notifications/useNotificationStore";
+import { DEFAULT_DURATION_MS, useNotificationStore } from "@/lib/notifications/useNotificationStore";
 import { useOrdinaryQueuedDeliveries } from "./turns/ordinaryQueuedDeliveries";
 import { cancelQueuedDelivery } from "./cancelQueuedDelivery";
 import { OrdinaryQueuedDeliveryStatus } from "./OrdinaryQueuedDeliveryStatus";

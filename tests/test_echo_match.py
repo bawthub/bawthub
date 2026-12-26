@@ -12,7 +12,7 @@ import numpy as np
 import pytest
 
 from bawthub.constants import SAMPLE_RATE, SAMPLES_PER_FRAME
-from bawthub.echo_match import EchoMatcher
+from bawthub.echo_match import LAG_AFTER_REPLY_SEC, EchoMatcher
 from bawthub.handler import BawtHubHandler
 from bawthub.voice_filter import ENROLL_SEC, VoiceFilter, VoiceProfile, loudest_part
 from tests.call_reply import start_reply
@@ -35,6 +35,15 @@ def matcher() -> EchoMatcher:
     for i, word in enumerate(REPLY):
         m.add(word + " ", START + i * STEP)
     return m
+
+
+def test_a_prompt_answer_is_not_heard_during_the_reply() -> None:
+    m = matcher()
+    end = at(REPLY[-1])
+    assert m.playing(end - 1.0, LAG_AFTER_REPLY_SEC)
+    assert m.playing(end + 0.5, LAG_AFTER_REPLY_SEC)
+    assert not m.playing(end + 1.0, LAG_AFTER_REPLY_SEC)
+    assert m.playing(end + 1.0)
 
 
 def test_echo_run_with_recognizer_mistakes_matches() -> None:

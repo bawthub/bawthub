@@ -15,28 +15,34 @@
  * "Updated".
  */
 import { createPortal } from "react-dom";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Check, ChevronDown, Download, History, Loader2, ThumbsUp } from "lucide-react";
 import { CAPTURE_LISTENER } from "@/lib/pageCapture/listener";
 import { RichMarkdown } from "@/lib/MarkdownRenderer";
+import { holdShellFullscreen } from "@/lib/deviceFullscreen";
 import { useBots } from "@/lib/useBots";
-import { useBotIcon } from "@/app/chat/useBotIcon";
+import { useQuietBotMessages } from "@/lib/notifications/botMessages";
+import { useHasTouch } from "@/app/chat/viewport/useTouchDevice";
+import { useBotIcon } from "@/lib/bots/useBotIcon";
 import { fillsViewer, usePinchZoom } from "./usePinchZoom";
 import {
-  MEDIA_MESSAGE, MEDIA_REQUEST, SCROLL_MESSAGE, fetchArtifactText, fetchUploadBlob, folderOf, formatSize, formatWhen, getArtifact,
+  MEDIA_MESSAGE, MEDIA_REQUEST, SCROLL_MESSAGE, fetchArtifactText, fetchUploadBlob, folderOf, formatWhen, getArtifact,
   isTextKind, kindLabel, listVersions, modifiedAgo, revisionOf, revisionSrc, versionChoices, versionSrc, withMediaBridge,
   withScrollBridge, type FrameScroll, type OpenedArtifact, type PlaygroundArtifact, type VersionChoice,
 } from "./api";
 import { approvalOf, useApprovals } from "./approveArtifact";
 import { useFocusTrap } from "@/app/diffs/useFocusTrap";
+import { lockOverlayScroll } from "@/lib/ui/overlayScrollLock";
+import { pushOverlayEscape } from "@/lib/ui/overlayStack";
 import { useMailbox } from "./mailbox";
 import { usePlaygroundLive } from "./usePlaygroundLive";
 import { useAppStyledHtml } from "./useAppStyledHtml";
 import { useCopyScreenshot } from "./useCopyScreenshot";
-import { useDescriptionRoom } from "./useDescriptionRoom";
+import { useViewerBars } from "./useViewerBars";
 import { TOOL_SHAPE, ViewerToolbar } from "./ViewerToolbar";
 import { TaskLink } from "@/app/tasks/TaskLink";
+import { formatBytes } from "@/lib/format";
 
 type Props = {
   opened: OpenedArtifact;
@@ -44,11 +50,13 @@ type Props = {
   onClosed: () => void;
   /** The pane the viewer covers; defaults to the dashboard route pane. */
   anchor?: () => HTMLElement | null;
+  /** A task popup is open over it, so Escape is that popup's. */
+  covered?: boolean;
 };
 
 const routePane = () => document.querySelector<HTMLElement>(".workspace-route-pane");
 
-export function PlaygroundViewer({ opened, senderName, onClosed, anchor = routePane }: Props) {
+export function PlaygroundViewer({ opened, senderName, onClosed, anchor = routePane, covered = false }: Props) {
   const { content_path: src } = opened;
   // Metadata stays current from the `playground` topic, so a revision shows here live.
   usePlaygroundLive();
@@ -72,7 +80,8 @@ export function PlaygroundViewer({ opened, senderName, onClosed, anchor = routeP
   const older = picked && picked.revision < revision ? picked : null;
   const paneBox = useViewerBox(anchor);
   // Full screen (TASK-3706): fill the whole window over the chat; Escape or
-  // the same button returns to the pane it was in.
+  // the same button returns to the pane it was in. Only the page shows; the
+  // bars come back when the reader asks for them (useViewerBars).
   const [full, setFull] = useState(false);
   const box = full ? null : paneBox;
   const root = useRef<HTMLDivElement>(null);
@@ -103,42 +112,63 @@ export function PlaygroundViewer({ opened, senderName, onClosed, anchor = routeP
   const zoomable = artifact.kind === "markdown" || artifact.kind === "text" || artifact.kind === "image";
   const scroller = useRef<HTMLDivElement>(null);
   const zoomBox = useRef<HTMLDivElement>(null);
-  const description = useRef<HTMLDivElement>(null);
-  const { hidden: descriptionHidden, show: showDescription } = useDescriptionRoom(scroller, description);
+  const bars = useRef<HTMLDivElement>(null);
   const { zoom, reset: resetZoom } = usePinchZoom(scroller, zoomBox, { enabled: zoomable, fill: artifact.kind === "image" });
 
   const screenshot = useCopyScreenshot(zoomBox, older?.kind ?? artifact.kind, artifact.title);
 
+  // Escape and the phone's Back undo one thing at a time, full screen before the item itself.
+  const goBack = () => {
+    if (overlay === "note") closeNote();
+    else if (overlay) setOverlay(null);
+    else if (full) setFull(false);
+    else onClosed();
+  };
+  const latestBack = useRef(goBack);
+  useLayoutEffect(() => { latestBack.current = goBack; });
+  const onEscape = useCallback(() => latestBack.current(), []);
   useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      // Already used by a menu in the chat beside it, or by a viewer opened over this one.
-      const top = [...document.querySelectorAll("[data-testid=playground-viewer]")].at(-1);
-      if (event.key === "Escape" && !event.defaultPrevented && top === root.current) {
-        event.preventDefault();
-        if (overlay === "note") closeNote();
-        else if (overlay) setOverlay(null);
-        else if (full) setFull(false);
-        else onClosed();
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    const overflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
+    if (!covered) return pushOverlayEscape(window, onEscape);
+  }, [covered, onEscape]);
+  useEffect(() => lockOverlayScroll(document.body), []);
+
+  // Focus moves in when it covers the window, and back to what opened it on close.
+  const modal = !box;
+  const takeFocus = useEffectEvent(() => { if (modal) root.current?.focus({ preventScroll: true }); });
+  useEffect(() => {
+    const opener = document.activeElement;
+    takeFocus();
     return () => {
-      window.removeEventListener("keydown", onKey);
-      document.body.style.overflow = overflow;
+      const left = document.activeElement;
+      if (opener instanceof HTMLElement && opener.isConnected && (!left || left === document.body)) opener.focus({ preventScroll: true });
     };
-  }, [onClosed, full, overlay, closeNote]);
+  }, []);
+  useFocusTrap(root, modal);
+
+  // The phone's status bar goes too, where the app can hide it.
+  useEffect(() => (full ? holdShellFullscreen() : undefined), [full]);
+  // So do the pills for messages between bots; other notices still show.
+  useQuietBotMessages(full);
+
+  const kind = older?.kind ?? artifact.kind;
+  const { shown, note: noteShown, ready, silent, hide, show } = useViewerBars({
+    scroller, content: zoomBox, bars, full, frame: kind === "html", frozen: screenshot?.state === "working", onEscape,
+  });
+  // A PDF's own viewer, or another site a link led to, keeps every tap and scroll to itself,
+  // so full screen shows a small tab for the way back instead of the hint.
+  const keepsGestures = silent || kind === "pdf";
+  const touch = useHasTouch();
 
   return createPortal(
     <div
       ref={root}
       role="dialog"
       // Beside a chat, the chat stays usable.
-      aria-modal={!box}
+      aria-modal={modal}
+      tabIndex={-1}
       aria-label={artifact.title}
       data-testid="playground-viewer"
-      className="fixed z-[200] flex flex-col bg-slate-950/97 backdrop-blur-sm"
+      className="fixed z-popup flex flex-col bg-slate-950/97 outline-none backdrop-blur-sm"
       style={{
         left: box ? box.left : 0,
         width: box ? box.width : "100%",
@@ -148,57 +178,82 @@ export function PlaygroundViewer({ opened, senderName, onClosed, anchor = routeP
         paddingBottom: "env(safe-area-inset-bottom)",
       }}
     >
-      <ViewerToolbar
-        // Replies and approvals name the version on screen, which may be an earlier one.
-        artifact={older ? { ...artifact, revision: older.revision } : artifact}
-        version={revision > 1 ? (width) => (
-          <VersionPicker artifact={artifact} viewing={older?.revision ?? revision} width={width}
-            onPick={(choice) => { setPicked(choice.latest ? null : choice); showDescription(); }} />
-        ) : null}
-        zoomed={zoom > 1} full={full} archived={archived} screenshot={screenshot}
-        moreOpen={overlay === "more"} setMoreOpen={setMoreOpen}
-        onFit={resetZoom} onFull={() => setFull((on) => !on)} onAct={run} onClose={onClosed}
-      />
-      <header className="@container max-h-[42%] shrink-0 overflow-y-auto border-b border-white/10 px-3 py-2">
-        <div className="flex min-w-0 items-start gap-2">
-          {artifact.task_id && (
-            <TaskLink taskRef={artifact.task_id} aria-label={`Open card ${artifact.task_id}`} title={`Open card ${artifact.task_id}`} className="mt-0.5 shrink-0" />
-          )}
-          <h2 className="min-w-0 text-reading font-semibold leading-snug text-white [overflow-wrap:anywhere] @md:text-title">{artifact.title}</h2>
-          {updated && !older && (
-            <span key={revision} role="status" data-testid="playground-updated"
-              className="playground-updated mt-0.5 shrink-0 rounded-full border border-emerald-300/40 bg-emerald-400/15 px-2 text-caption text-emerald-100">
-              Updated
-            </span>
-          )}
+      {/* The bars lie over the content, so they come and go without moving it. */}
+      <div className="relative min-h-0 flex-1 overflow-hidden">
+        <div ref={bars} data-testid="playground-bars" data-shown={shown}
+          // Off screen they stay reachable by keyboard and screen reader, and come back when focus lands on one.
+          onFocusCapture={(event) => { if (event.target.matches(":focus-visible")) show(); }}
+          onPointerLeave={(event) => { if (full && event.pointerType === "mouse") hide(); }}
+          className={`absolute inset-x-0 top-0 z-10 flex max-h-[55%] flex-col bg-slate-950 transition-transform duration-200 ease-out motion-reduce:transition-none ${
+            shown ? "shadow-lg shadow-black/30" : "-translate-y-full"}`}>
+          <ViewerToolbar
+            // Replies and approvals name the version on screen, which may be an earlier one.
+            artifact={older ? { ...artifact, revision: older.revision } : artifact}
+            version={revision > 1 ? (width) => (
+              <VersionPicker artifact={artifact} viewing={older?.revision ?? revision} width={width}
+                onPick={(choice) => { setPicked(choice.latest ? null : choice); if (!full) show(true); }} />
+            ) : null}
+            zoomed={zoom > 1} full={full} archived={archived} screenshot={screenshot}
+            moreOpen={overlay === "more"} setMoreOpen={setMoreOpen}
+            onFit={resetZoom} onFull={() => setFull((on) => !on)} onAct={run} onClose={onClosed}
+          />
+          <header className="@container min-h-0 overflow-y-auto border-b border-white/10 px-3 py-2">
+            <div className="flex min-w-0 items-start gap-2">
+              {artifact.task_id && (
+                <TaskLink taskRef={artifact.task_id} aria-label={`Open card ${artifact.task_id}`} title={`Open card ${artifact.task_id}`} className="mt-0.5 shrink-0" />
+              )}
+              <h2 className="min-w-0 text-reading font-semibold leading-snug text-white [overflow-wrap:anywhere] @md:text-title">{artifact.title}</h2>
+              {updated && !older && (
+                <span key={revision} role="status" data-testid="playground-updated"
+                  className="playground-updated mt-0.5 shrink-0 rounded-full border border-emerald-300/40 bg-emerald-400/15 px-2 text-caption text-emerald-100">
+                  Updated
+                </span>
+              )}
+            </div>
+            {/* Only at the top: over the content, the title is enough (TASK-3916). */}
+            <div data-testid="playground-description" className={noteShown ? "flow-root" : "hidden"}>
+              {artifact.note && <ViewerNote note={artifact.note} readAll={readAll} onReadAll={() => setOverlay("note")} />}
+              <div className="mt-1 flex flex-wrap items-center gap-x-1.5 text-caption text-white/60">
+                {botIcon(artifact.sender_bot_id)}
+                <span className="font-medium text-white/80">{senderName}</span>
+                <span>
+                  · {older ? formatWhen(older.at) : modifiedAgo(artifact)}
+                  {revision > 1 ? ` · v${older?.revision ?? revision}` : ""} · {kindLabel(older?.kind ?? artifact.kind)}
+                  {older ? "" : ` · ${formatBytes(artifact.size_bytes)}`}
+                </span>
+              </div>
+            </div>
+            {older && (
+              <div data-testid="playground-older" className="mt-1 text-label text-amber-200">
+                Showing v{older.revision} of {revision} (an earlier version)
+              </div>
+            )}
+          </header>
         </div>
-        {/* Gone while scrolled down, so the content gets the room (TASK-3916). */}
-        <div ref={description} data-testid="playground-description" className={descriptionHidden ? "hidden" : "flow-root"}>
-          {artifact.note && <ViewerNote note={artifact.note} readAll={readAll} onReadAll={() => setOverlay("note")} />}
-          <div className="mt-1 flex flex-wrap items-center gap-x-1.5 text-caption text-white/60">
-            {botIcon(artifact.sender_bot_id)}
-            <span className="font-medium text-white/80">{senderName}</span>
-            <span>
-              · {older ? formatWhen(older.at) : modifiedAgo(artifact)}
-              {revision > 1 ? ` · v${older?.revision ?? revision}` : ""} · {kindLabel(older?.kind ?? artifact.kind)}
-              {older ? "" : ` · ${formatSize(artifact.size_bytes)}`}
-            </span>
+        <div ref={scroller} data-testid="playground-scroller" className="absolute inset-0 overflow-auto"
+          style={zoomable ? { touchAction: "pan-x pan-y" } : undefined}>
+          <div ref={zoomBox} className={`${fillsViewer(artifact.kind) ? "h-full" : ""} ${ready ? "" : "opacity-0"}`}>
+            {older
+              ? <ArtifactBody key={older.revision} kind={older.kind} src={versionSrc(src, older.revision)} revision={1}
+                  title={artifact.title} filename={older.filename} />
+              : <ArtifactBody kind={artifact.kind} src={src} revision={revision} title={artifact.title} filename={artifact.filename} />}
           </div>
         </div>
-        {older && (
-          <div data-testid="playground-older" className="mt-1 text-label text-amber-200">
-            Showing v{older.revision} of {revision} (an earlier version)
+        {full && !shown && keepsGestures && (
+          <button type="button" onClick={() => show()} aria-label="Show buttons" title="Show buttons"
+            className="absolute left-1/2 top-0 z-10 flex h-11 w-16 -translate-x-1/2 items-start justify-center">
+            <span className="flex h-7 w-14 items-center justify-center rounded-b-lg bg-slate-950/90 text-white/85"><ChevronDown className="h-5 w-5" aria-hidden /></span>
+          </button>
+        )}
+        {full && !keepsGestures && (
+          // Says the way back once, then leaves the page alone.
+          <div role="status" data-testid="playground-full-hint"
+            className={`playground-full-hint pointer-events-none absolute inset-x-0 top-3 z-[5] flex justify-center px-3 ${shown ? "invisible" : ""}`}>
+            <span className="rounded-full border border-white/15 bg-slate-950/90 px-4 py-2 text-center text-body text-white shadow-lg">
+              {touch ? "Scroll up or tap the top for the buttons" : "Esc to leave · move to the top for the buttons"}
+            </span>
           </div>
         )}
-      </header>
-      <div ref={scroller} data-testid="playground-scroller" className="relative min-h-0 flex-1 overflow-auto"
-        style={zoomable ? { touchAction: "pan-x pan-y" } : undefined}>
-        <div ref={zoomBox} className={fillsViewer(artifact.kind) ? "h-full" : undefined}>
-          {older
-            ? <ArtifactBody key={older.revision} kind={older.kind} src={versionSrc(src, older.revision)} revision={1}
-                title={artifact.title} filename={older.filename} />
-            : <ArtifactBody kind={artifact.kind} src={src} revision={revision} title={artifact.title} filename={artifact.filename} />}
-        </div>
       </div>
       {overlay === "note" && artifact.note && <NoteSheet note={artifact.note} onClose={closeNote} />}
     </div>,

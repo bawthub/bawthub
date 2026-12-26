@@ -1,4 +1,6 @@
-import { ApiError, toolsApi, type BotCreateRequest, type BotProfileDetail, type BotProfileResponse } from "@/app/tools/api";
+import { ApiError } from "@/lib/apiClient";
+import { toolsApi, type BotCreateRequest, type BotProfileDetail } from "@/app/tools/api";
+import type { BotRecord } from "@/lib/useBots";
 
 /** No secondary writes, compensation deletes or automatic retries. */
 export async function submitBotDraft(
@@ -13,21 +15,18 @@ export async function submitBotDraft(
 }
 
 export function createFailureMessage(error: unknown): string {
-  const detail = error instanceof Error ? error.message : "Request failed.";
-  if (error instanceof ApiError && [400, 409, 422].includes(error.status)) {
+  const message = (error instanceof Error && error.message.trim()) || "Request failed.";
+  const detail = /[.!?]$/.test(message) ? message : `${message}.`;
+  // A 4xx is a definite refusal; only a timeout leaves the outcome open.
+  if (error instanceof ApiError && error.status >= 400 && error.status < 500 && error.status !== 408) {
     return `${detail} Your draft is kept; no changes from this request were saved.`;
   }
   return `${detail} Creation could not be confirmed. Your draft is kept. Check the bot roster before retrying; the server may have saved it.`;
 }
 
-/** A committed create remains visible even if the initial roster fetch failed. */
-export function mergeCreatedBot(roster: BotProfileResponse | null, created: BotProfileDetail): BotProfileResponse {
-  const exists = roster?.profiles.some((profile) => profile.slug === created.slug);
-  return {
-    ...roster,
-    profiles: exists
-      ? roster!.profiles.map((profile) => profile.slug === created.slug ? created : profile)
-      : [...(roster?.profiles ?? []), created],
-    total_count: (roster?.total_count ?? 0) + (exists ? 0 : 1),
-  };
+/** The shared bot list with the new bot in it, so it can be selected before the list is read again.
+ *  A list that never loaded stays unloaded, so one bot is never taken for all of them. */
+export function withCreatedBot(bots: BotRecord[] | undefined, created: BotProfileDetail): BotRecord[] | undefined {
+  if (!bots || bots.some((bot) => bot.slug === created.slug)) return bots;
+  return [...bots, { slug: created.slug, name: created.name, tags: created.tags ?? null }];
 }

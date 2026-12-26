@@ -1,7 +1,7 @@
-import { notify } from "../../notifications";
-import type { InterBotDeliveryEvent, TurnCompleteEvent, TurnStartEvent } from "../unifiedEventTypes";
+import { notify } from "@/lib/notifications/notify";
 import { useChatStore } from "../useChatStore";
 import type { DeliveryOutcome } from "./deliveryOutcome";
+import { onAppEvent } from "@/lib/appEvents";
 
 export const NEW_CONVERSATION_TIMEOUT_MS = 90_000;
 
@@ -22,9 +22,9 @@ export function watchNewConversationSubmit({
     if (!active) return;
     active = false;
     clearTimeout(expiry);
-    window.removeEventListener("app:turn-announced", onStart);
-    window.removeEventListener("app:turn-complete", onComplete);
-    window.removeEventListener("app:ordinary-delivery-terminal", onTerminal);
+    offStart();
+    offComplete();
+    offTerminal();
     release();
   };
   const fail = (error: string) => {
@@ -34,13 +34,11 @@ export function watchNewConversationSubmit({
       dedupeKey: `new-chat-${botId}`,
     });
   };
-  const onStart = (event: Event) => {
-    const turn = (event as CustomEvent<TurnStartEvent>).detail;
+  const offStart = onAppEvent("app:turn-announced", (turn) => {
     if (turn?.bot_id === botId && turn.user_id === userId &&
         messageId && turn.trigger_message_id === messageId) turnId = turn.turn_id;
-  };
-  const onComplete = (event: Event) => {
-    const turn = (event as CustomEvent<TurnCompleteEvent>).detail;
+  });
+  const offComplete = onAppEvent("app:turn-complete", (turn) => {
     if (turn?.bot_id !== botId || turn.user_id !== userId || !messageId) return;
     // Reconnect can replay a completion before announcing its start. That
     // branch still installs the authoritative turn→trigger mapping first.
@@ -48,19 +46,15 @@ export function watchNewConversationSubmit({
     if (turn.turn_id !== turnId && mappedMessage !== messageId) return;
     if (turn.status === "completed") stop();
     else fail(turn.error_text || turn.status);
-  };
-  const onTerminal = (event: Event) => {
-    const delivery = (event as CustomEvent<InterBotDeliveryEvent>).detail;
+  });
+  const offTerminal = onAppEvent("app:ordinary-delivery-terminal", (delivery) => {
     if (delivery?.bot_id === botId && delivery.user_id === userId &&
         messageId && delivery.user_message_id === messageId &&
         (delivery.status === "FAILED" || delivery.status === "CANCELLED")) fail(delivery.status);
-  };
+  });
   const expiry = setTimeout(() => fail(
     "Timed out waiting for acknowledgement. Check Conversations before retrying; the request may still complete.",
   ), NEW_CONVERSATION_TIMEOUT_MS);
-  window.addEventListener("app:turn-announced", onStart);
-  window.addEventListener("app:turn-complete", onComplete);
-  window.addEventListener("app:ordinary-delivery-terminal", onTerminal);
   return {
     stop, fail,
     isActive: () => active,

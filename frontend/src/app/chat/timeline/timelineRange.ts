@@ -6,7 +6,7 @@
  * recent presets can reach back to seven active days for quiet bots.
  */
 
-import type { TimelineDay } from "./timelineApi";
+import type { TimelineDay } from "@/lib/timelineTypes";
 import { addDays, daysBetween, formatShortDay } from "./timelineDates";
 
 export type TimelineRange =

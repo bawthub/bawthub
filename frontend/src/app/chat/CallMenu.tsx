@@ -8,12 +8,12 @@ import { Check, ChevronRight } from "lucide-react";
 import { ViewportOverlay } from "@/lib/ui/ViewportOverlay";
 import { CALL_LAYER_Z } from "./CallLayer";
 import { canPopOutCall, popOutCall } from "./callPopout";
-import { saveRoutePref, selectCallRoute, useCallRoute } from "../nativeShell/callRoute";
-import { CallSettingRows, SettingRow, Switch } from "./callSettings";
+import { saveRoutePref, selectCallRoute, useCallRoute, type RoutePref } from "../nativeShell/callRoute";
+import { moveToPhoneCall, usePlaysAsMedia } from "../nativeShell/phoneCallMode";
+import { Switch } from "@/lib/ui/Switch";
+import { CallSettingRows, SettingRow } from "./callSettings";
 import ChatVoiceSection from "./voice/ChatVoiceSection";
-import { inNativeShell } from "../nativeShell/nativeShell";
-import { useLiveAvatarEnabled, useLiveAvatarPrefs } from "../avatar/live/useLiveAvatarPrefs";
-import { useLiveAvatarAvailable } from "../avatar/live/useLiveAvatarAvailable";
+import { inNativeShell } from "@/lib/nativeShell";
 import type { VoiceCallControls } from "../voiceCallControls";
 import type { AudioDeviceView, DeviceKind } from "../audioDeviceView";
 import { CallDeviceChooser, CallDeviceRows, CallDevicesElsewhere } from "./CallDevices";
@@ -32,25 +32,43 @@ function ActionRow({ label, value, onClick, testId }: { label: string; value: Re
   );
 }
 
-/** Every output the phone offers, the current one ticked: pick any, earpiece included with a headset connected. */
-function RoutePicker() {
+/**
+ * Every output the phone offers, the current one ticked: pick any, earpiece included with a headset connected.
+ * A hands-free call has none of its own; its earpiece and speaker make it a phone call (TASK-4142).
+ */
+function RoutePicker({ onClose }: { onClose: () => void }) {
   const current = useCallRoute((s) => s.current);
   const available = useCallRoute((s) => s.available);
-  if (available.length === 0) return null;
+  const asMedia = usePlaysAsMedia();
+  const move = (route: RoutePref) => () => { onClose(); void moveToPhoneCall(route); };
+  const rows = asMedia
+    ? [
+        { id: "media", label: "Hands-free", detail: "Speaker, earbuds or car", on: true, pick: () => {} },
+        { id: "earpiece", label: "Earpiece", detail: null, on: false, pick: move("earpiece") },
+        { id: "speaker", label: "Phone speaker", detail: null, on: false, pick: move("speaker") },
+      ]
+    : available.map((r) => ({
+        id: r.id,
+        label: r.type === "speaker" ? "Phone speaker" : r.name,
+        detail: null,
+        on: r.id === current?.id,
+        pick: () => { saveRoutePref(r.type === "speaker" ? "speaker" : "earpiece"); selectCallRoute(r, "button"); },
+      }));
+  if (rows.length === 0) return null;
   return (
     <div role="radiogroup" aria-label="Sound plays on" data-testid="call-menu-route" className="border-b border-white/5 pb-1">
       <div className="px-4 pt-2 text-caption text-white/60">Sound plays on</div>
-      {available.map((r) => {
-        const on = r.id === current?.id;
-        return (
-          <button key={r.id} type="button" role="radio" aria-checked={on}
-            onClick={() => { if (on) return; saveRoutePref(r.type === "speaker" ? "speaker" : "earpiece"); selectCallRoute(r, "button"); }}
-            className="flex min-h-11 w-full items-center gap-3 px-4 text-left hover:bg-white/5">
-            <span className="min-w-0 flex-1 truncate text-label text-white/90">{r.type === "speaker" ? "Phone speaker" : r.name}</span>
-            {on && <Check aria-hidden="true" className="h-4 w-4 text-cyan-200" />}
-          </button>
-        );
-      })}
+      {rows.map((r) => (
+        <button key={r.id} type="button" role="radio" aria-checked={r.on} onClick={() => { if (!r.on) r.pick(); }}
+          className="flex min-h-11 w-full items-center gap-3 px-4 text-left hover:bg-white/5">
+          <span className="min-w-0 flex-1 truncate text-label text-white/90">
+            {r.label}
+            {r.detail && <span className="block truncate text-caption text-white/60">{r.detail}</span>}
+          </span>
+          {r.on && <Check aria-hidden="true" className="h-4 w-4 text-cyan-200" />}
+        </button>
+      ))}
+      {asMedia && <div className="px-4 pb-1 pt-0.5 text-caption text-white/60">Earpiece and Phone speaker switch to a phone call.</div>}
     </div>
   );
 }
@@ -76,9 +94,6 @@ export function CallMenu({ controls, devices, anchor, onClose }: { controls: Voi
   const [place, setPlace] = useState<{ left: number; top?: number; bottom?: number; maxHeight: number } | null>(null);
   const [voiceOpen, setVoiceOpen] = useState(false);
   const bot = controls.callBot;
-  const avatarAvailable = useLiveAvatarAvailable();
-  const avatarOn = useLiveAvatarEnabled(bot);
-  const setAvatarOn = useLiveAvatarPrefs((s) => s.setEnabled);
   const voiceName = controls.voices.find((v) => v.id === controls.voiceId)?.name ?? "Default";
 
   // Focus moves into the menu, so typing and Tab no longer reach the composer behind it.
@@ -135,17 +150,12 @@ export function CallMenu({ controls, devices, anchor, onClose }: { controls: Voi
       >
         {choosing && devices ? <CallDeviceChooser kind={choosing} view={devices[choosing]} onBack={() => showDevices(null)} /> : <>
         {/* The phone app's sound belongs to Android: its own outputs, no device lists. */}
-        {inNativeShell() ? <RoutePicker /> : !devices ? <CallDevicesElsewhere /> : <CallDeviceRows view={devices} muted={controls.isMuted} level={controls.micLevel} onChoose={showDevices} />}
+        {inNativeShell() ? <RoutePicker onClose={onClose} /> : !devices ? <CallDevicesElsewhere /> : <CallDeviceRows view={devices} muted={controls.isMuted} level={controls.micLevel} onChoose={showDevices} />}
         <SettingRow label="Pause auto-reply" hint={`${controls.botLabel} waits until you resume.`}>
-          <Switch label="Pause auto-reply" on={controls.isPaused} onChange={(v) => controls.setPaused(v)} />
+          <Switch words className="text-cyan-200" label="Pause auto-reply" on={controls.isPaused} onChange={(v) => controls.setPaused(v)} />
         </SettingRow>
         {canPopOutCall() && (
           <ActionRow label="Pop out into its own window" value="" testId="call-menu-popout" onClick={() => { onClose(); void popOutCall(null); }} />
-        )}
-        {bot && avatarAvailable && (
-          <SettingRow label="Live avatar" hint="Show the bot's live avatar during the call.">
-            <Switch label="Live avatar" on={avatarOn} onChange={(v) => setAvatarOn(bot, v)} />
-          </SettingRow>
         )}
         {bot && <ActionRow label="Voice" value={<span className="max-w-[9rem] truncate">{voiceName}</span>} onClick={() => setVoiceOpen(true)} testId="call-menu-voice" />}
         <CallSettingRows controls={controls} />

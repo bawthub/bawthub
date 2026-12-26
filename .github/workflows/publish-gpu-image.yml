@@ -2,10 +2,10 @@ name: GPU image
 
 # How one optional GPU=1 image is built, published and signed. Called by
 # publish-moshi-server.yml and publish-whisper-stt.yml, each a workflow_dispatch
-# for one exact SHA on main. Builds linux/amd64 (no arm64 GPU build) and
-# publishes a digest-addressable tag plus the same receipt shape as the tenant
-# voice images. The images carry no model weights; they fetch pinned files at
-# runtime.
+# for one exact SHA on main, or called by a release. Builds linux/amd64 (no
+# arm64 GPU build) and publishes a digest-addressable tag plus the same receipt
+# shape as the tenant voice images. The images carry no model weights; they
+# fetch pinned files at runtime.
 on:
   workflow_call:
     inputs:
@@ -31,7 +31,7 @@ permissions: {}
 
 jobs:
   publish:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/release'
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     permissions:
@@ -53,7 +53,7 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/docker-config" && chmod 700 "$RUNNER_TEMP/docker-config"
           echo "DOCKER_CONFIG=$RUNNER_TEMP/docker-config" >> "$GITHUB_ENV"
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           ref: ${{ inputs.sha }}
           fetch-depth: 0
@@ -64,8 +64,8 @@ jobs:
           [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::sha must be a full 40-character commit SHA"; exit 1; }
           [ "$(git rev-parse HEAD)" = "$SOURCE_SHA" ] || { echo "::error::checked out $(git rev-parse HEAD), not $SOURCE_SHA"; exit 1; }
           git merge-base --is-ancestor "$SOURCE_SHA" origin/main || { echo "::error::$SOURCE_SHA is not on main"; exit 1; }
-      - uses: docker/setup-buildx-action@v4
-      - uses: docker/login-action@v4
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -76,7 +76,7 @@ jobs:
       - name: Build linux/amd64
         id: cached
         continue-on-error: true
-        uses: docker/build-push-action@v7
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with: &build
           context: ${{ inputs.context }}
           file: ${{ inputs.dockerfile }}
@@ -104,7 +104,7 @@ jobs:
       - name: Build again without the cache
         id: build
         if: steps.cached.outcome == 'failure'
-        uses: docker/build-push-action@v7
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with: *build
       - name: Record digest and receipt
         env:
@@ -123,7 +123,7 @@ jobs:
           cat publish-receipt.json
       # The build checkout is the image's source commit, which may predate the
       # attest action; take the action from this workflow's own commit.
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           path: attest-action
           sparse-checkout: .github/actions
@@ -133,12 +133,13 @@ jobs:
         with:
           subject-name: ${{ env.IMAGE }}
           subject-digest: ${{ steps.build.outputs.digest || steps.cached.outputs.digest }}
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: tenant-${{ inputs.name }}-digest
           path: tenant-image-ref.txt
           if-no-files-found: error
-      - uses: actions/upload-artifact@v6
+          overwrite: true  # a re-run of the same run rebuilds the image
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: ${{ inputs.name }}-publish-receipt-${{ github.run_attempt }}
           path: publish-receipt.json

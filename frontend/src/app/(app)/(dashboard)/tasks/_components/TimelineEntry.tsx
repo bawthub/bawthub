@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useCallback } from "react";
+import Link from "@/lib/AppLink";
 import {
   ArrowRight,
   ArrowUpRight,
@@ -15,8 +16,8 @@ import {
   Gauge,
   OctagonAlert,
 } from "lucide-react";
-import { BotChip } from "@/app/chat/BotChip";
-import { useBotIcon } from "@/app/chat/useBotIcon";
+import { BotChip } from "@/lib/bots/BotChip";
+import { useBotIcon } from "@/lib/bots/useBotIcon";
 import { useTurnProvider } from "@/app/chat/usage/turnProvider";
 import { recordedTurnCost } from "@/app/chat/usage/turnCostSemantics";
 import {
@@ -27,11 +28,11 @@ import {
 } from "@/lib/botColorUtils";
 import { QuestionAnswers } from "@/app/chat/InlineQuestion";
 import { QuestionForm } from "@/app/chat/QuestionPicker";
-import { useTaskModalStore } from "@/app/tasks/useTaskModalStore";
+import { useTaskModalStore } from "@/lib/useTaskModalStore";
 import { agentsApi, type AgentTask } from "@/app/tasks/api";
 import { useBots } from "@/lib/useBots";
 import { asBotSlug } from "@/lib/botSlug";
-import { useAppStore } from "@/app/useAppStore";
+import { useAppStore } from "@/lib/useAppStore";
 import { useNavigateToBot } from "@/app/useNavigateToBot";
 import PromptHoverPreview from "./PromptHoverPreview";
 import { promptBot, promptLabel } from "./promptAuthor";
@@ -429,7 +430,7 @@ function TimelineEntryContent({
           ) : null}
           <TurnStatusBadge status={entry.turnStatus} isStreaming={entry.isStreaming} />
           {entry.botSlug && (
-            <a
+            <Link
               href={`/chat/${entry.botSlug}`}
               onClick={(e) => e.stopPropagation()}
               className="-mr-1 flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-white/40 transition-colors hover:bg-white/[0.07] hover:text-white/95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/50"
@@ -437,7 +438,7 @@ function TimelineEntryContent({
               aria-label={`Open ${entry.botName} in chat`}
             >
               <ArrowUpRight className="h-3.5 w-3.5" strokeWidth={2.25} />
-            </a>
+            </Link>
           )}
         </div>
 

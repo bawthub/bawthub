@@ -1,8 +1,8 @@
 "use client";
 
-import { BotSelect } from "@/app/chat/BotSelect";
+import { BotSelect } from "@/lib/bots/BotSelect";
 import { useSetSelectedBot } from "@/app/useSetSelectedBot";
-import { useAppStore } from "@/app/useAppStore";
+import { useAppStore } from "@/lib/useAppStore";
 import { useBots } from "@/lib/useBots";
 
 /**

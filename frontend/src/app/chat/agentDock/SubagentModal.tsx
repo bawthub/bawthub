@@ -50,7 +50,7 @@ export default function SubagentModal({ entries, initialId, onClose }: SubagentM
   if (!active) return null;
 
   return (
-    <PopupShell onClose={onClose} label="Agent activity" zClassName="z-[9999]"
+    <PopupShell onClose={onClose} label="Agent activity"
       overlayClassName="bg-black/60 backdrop-blur-md"
       panelClassName="sm:max-w-none sm:rounded-none sm:border-0" presentation="fullscreen"
       dataAttribute="subagent-activity"

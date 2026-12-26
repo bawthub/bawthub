@@ -11,7 +11,6 @@
  * (preapproved) → cleared (resolved).
  */
 
-import { APPROVAL_RESOLVED_WINDOW_EVENT } from "../notifications/approvalHistory";
 import { useChatStore } from "./useChatStore";
 import { markApprovalEvent } from "./approvalHydrationGuard";
 import { useApprovalModalStore } from "./useApprovalModalStore";
@@ -22,6 +21,7 @@ import type {
   ToolPreapprovedEvent,
   ToolApprovalPersistFailedEvent,
 } from "./unifiedEventTypes";
+import { emitAppEvent } from "@/lib/appEvents";
 
 export function handleToolApprovalRequired(event: ToolApprovalRequiredEvent): void {
   // An approval-gated tool was denied and the turn ended. Record the open
@@ -52,12 +52,6 @@ export function handleToolApprovalRequired(event: ToolApprovalRequiredEvent): vo
       receivedAt: event.ts ? event.ts * 1000 : Date.now() },
     event.trigger_message_id,
   );
-
-  // A reconnect may have missed the continuation's turn_start entirely. Ask
-  // the displayed pane's existing scoped recovery to load its missing anchor.
-  if (typeof window !== "undefined") {
-    window.dispatchEvent(new CustomEvent("app:approval-required", { detail: { botId: event.bot_id } }));
-  }
 
   // TASK-2920: a bot approver (approve_ops) is asked to decide this card, so it
   // isn't the person's to act on: no popup, no bell row. The inline card in
@@ -117,7 +111,7 @@ function refreshAfterNotification(response: Response): void {
  *  `app:turn-complete` listener won't catch them — this is their refresh path. */
 function notifyBellRefresh(): void {
   if (typeof window === "undefined") return;
-  window.dispatchEvent(new Event("notifications:refresh"));
+  emitAppEvent("notifications:refresh");
 }
 
 export function handleToolApprovalPersistFailed(event: ToolApprovalPersistFailedEvent): void {
@@ -162,7 +156,7 @@ export function handleApprovalResolved(event: ApprovalResolvedEvent): void {
   if (!event.bot_id || !event.request_id) return;
   markApprovalEvent(event.bot_id);
   // TASK-3183: open views (the bell's approval history) patch from this.
-  if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent(APPROVAL_RESOLVED_WINDOW_EVENT, { detail: event }));
+  emitAppEvent("app:approval-resolved", event);
   const store = useChatStore.getState();
   const toolUseId = event.tool_use_id ?? undefined;
   const outcomePending = event.execution_state === "pending" || event.execution_state === "running";

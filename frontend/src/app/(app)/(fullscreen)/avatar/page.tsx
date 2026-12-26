@@ -3,7 +3,7 @@
 import dynamic from "@/lib/lazyImport";
 import { useEffect } from "react";
 import { useVoiceCall } from "@/app/VoiceCallContext";
-import { useAvatarShown } from "@/app/notifications/botMessages";
+import { useQuietBotMessages } from "@/lib/notifications/botMessages";
 
 const AvatarViewer = dynamic(() => import("@/app/AvatarViewer"), {
   ssr: false,
@@ -16,7 +16,7 @@ const AvatarViewer = dynamic(() => import("@/app/AvatarViewer"), {
 
 export default function AvatarPage() {
   const { setIsAvatarVisible } = useVoiceCall();
-  useAvatarShown(true);
+  useQuietBotMessages(true);
 
   // TASK-214: tell the voice WebSocket owner (useVoiceCallEngine) that the avatar is
   // visible. Cleanup on unmount flips it back to false so backend skips

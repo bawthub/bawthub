@@ -22,4 +22,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends unzip curl xz-u
  && sdkmanager "platform-tools" "platforms;android-37.0" "build-tools;37.0.0" "build-tools;36.0.0" >/dev/null \
  && chmod -R a+rwX ${ANDROID_HOME}
 
+# A new cache volume copies this folder's mode, and the build runs as the
+# host user, not root.
+RUN mkdir -p /cache && chmod 1777 /cache
+
 WORKDIR /src

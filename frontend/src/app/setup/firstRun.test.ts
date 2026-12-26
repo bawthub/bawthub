@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync } from "node:fs";
-import { finalizeCopy, getFirstRunStatus, hasInitialAdmin, shouldLeaveSetup, userProfileCount, welcomeKind } from "./firstRun";
+import { getFirstRunStatus, hasInitialAdmin, keptCopy, shouldLeaveSetup, userProfileCount } from "./firstRun";
 
 test("requires setup when no bots exist", () => {
   assert.equal(getFirstRunStatus({ botCount: 0, userCount: 1 }).state, "setup-required");
@@ -33,28 +33,13 @@ test("after creating the first bot, an unavailable probe still leaves setup", ()
   assert.equal(shouldLeaveSetup(getFirstRunStatus({ botCount: 0, userCount: 1 })), false);
 });
 
-test("setup page clears a stale seed error when a retried seed succeeds", () => {
-  const source = readFileSync(new URL("./page.tsx", import.meta.url), "utf8");
+test("setup clears a stale seed error when a retried seed succeeds", () => {
+  const source = readFileSync(new URL("./useSetupConnections.ts", import.meta.url), "utf8");
   const effect = source.slice(source.indexOf("void applyTenantSeed()") - 200, source.indexOf("void applyTenantSeed()") + 300);
   assert.match(effect, /setSeedError\(null\);\s*setSeeded\(true\)/);
 });
 
-test("an install whose only state is its administrator is still a first run on Welcome", () => {
-  assert.equal(welcomeKind(1, 0), "admin-ready");
-  assert.equal(welcomeKind(0, 0), "clean");
-  assert.equal(welcomeKind(1, 2), "existing");
-  assert.equal(welcomeKind(0, 1), "existing");
-  assert.equal(welcomeKind(null, null), "checking");
-  assert.equal(welcomeKind(null, 0), "checking");
-  assert.equal(welcomeKind(1, null), "existing");
-});
-
-test("Finalize copy names one bot only for a custom bot", () => {
-  const lineup = finalizeCopy(true);
-  assert.match(lineup.guide, /^Your coordinator will start/);
-  assert.equal(lineup.kept, "Your bot selection and other choices are kept.");
-  assert.doesNotMatch(`${lineup.guide} ${lineup.kept}`, /\bYour bot (will|name)\b/);
-  const custom = finalizeCopy(false);
-  assert.match(custom.guide, /^Your bot will start/);
-  assert.equal(custom.kept, "Your bot name, icon, prompt and other choices are kept.");
+test("the kept-choices line names one bot only for a custom bot", () => {
+  assert.equal(keptCopy(true), "Your bot selection and other choices are kept.");
+  assert.equal(keptCopy(false), "Your bot name, icon, prompt and other choices are kept.");
 });

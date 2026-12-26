@@ -15,20 +15,17 @@ import { REASONING_IDLE_MS } from "./reasoning/activeReasoning";
 import { useReasoningTailFollow } from "./reasoning/useReasoningTailFollow";
 import { REASONING_BODY_BASE_CLASS } from "./reasoning/reasoningBodyStyle";
 import { compactReasoningPreview } from "./reasoning/reasoningPreview";
-import { BotAvatar } from "./BotAvatar";
+import { BotAvatar } from "@/lib/bots/BotAvatar";
 import { useChatBubbleSizeClasses } from "./chatBubbleSize";
 import type { BotColorPalette } from "@/lib/botColorUtils";
 import type { TurnActivity } from "./reasoning/turnActivity";
 import { turnActivityStatus } from "./reasoning/turnActivityStatus";
 import { CloudStatusLabel, useCloudTurnStatus } from "./status/CloudTurnStatus";
 import type { LiveUpstreamStatus } from "./status/liveUpstreamStatus";
-import { thoughtsShownByDefault, useReasoningKeepOpen, useReasoningWindowMode } from "./reasoning/reasoningWindowMode";
+import { thoughtsShownByDefault, useReasoningFoldAtEnd, useReasoningKeepOpen, useReasoningWindowMode } from "./reasoning/reasoningWindowMode";
 
 interface ReasoningSurfaceProps {
   reasoning: string;
-  /** Optional display-only bursts for the live floater. Durable inline reasoning
-   * remains one canonical string; earlier bursts are only visually separated. */
-  reasoningBursts?: string[];
   activity?: TurnActivity;
   phase?: LiveUpstreamStatus | null;
   turnActions?: React.ReactNode;
@@ -57,7 +54,6 @@ interface ReasoningSurfaceProps {
 /** Shared reasoning presentation for the durable inline lane and live mirror. */
 export function ReasoningSurface({
   reasoning,
-  reasoningBursts,
   activity,
   phase = null,
   turnActions,
@@ -212,7 +208,6 @@ export function ReasoningSurface({
           <div ref={contentRef}>
             <ReasoningBody
               reasoning={reasoning}
-              reasoningBursts={reasoningBursts}
               streaming={live || followTail}
               className={reasoningBodyClass}
             />
@@ -246,6 +241,7 @@ export function ReasoningLane({
 }) {
   const [mode] = useReasoningWindowMode();
   const [keepOpen] = useReasoningKeepOpen();
+  const foldAtEnd = useReasoningFoldAtEnd();
   // Reasoning with no words (empty, or only a stray list marker like "1.")
   // renders nothing rather than an empty box.
   if (!/[\p{L}]/u.test(reasoning)) return null;
@@ -253,12 +249,13 @@ export function ReasoningLane({
     // TASK-3150: the quick menu's lightbulb keeps every turn's thoughts open.
     const shown = keepOpen || thoughtsShownByDefault(mode);
     const live = pane.runStreaming;
-    // Pop shows the thought being written in its window (or drawer); Hide shows none.
-    if (live && (mode === "popout" || mode === "hidden")) return null;
+    // Pop shows the thought being written in its window (or drawer). Hide never
+    // gets here: AssistantTurn leaves the thoughts out (TASK-4149).
+    if (live && mode === "popout") return null;
     // Auto and Min tuck a thought away once it has been read; Auto leaves a line to reopen it.
     const tuckAway = !shown && (mode === "auto" || mode === "min");
     if (!live && !shown && !tuckAway) return null;
-    return <ReasoningPane reasoning={reasoning} botId={botId} turnKey={turnKey} index={index} {...pane} minimized={mode === "min"} tuckAway={tuckAway} marker={mode === "auto"} keepOpen={keepOpen} />;
+    return <ReasoningPane reasoning={reasoning} botId={botId} turnKey={turnKey} index={index} {...pane} minimized={mode === "min"} tuckAway={tuckAway} marker={mode === "auto"} keepOpen={keepOpen} foldAtEnd={foldAtEnd} />;
   }
   return <ReasoningLaneRow reasoning={reasoning} hasContent={hasContent} streaming={streaming} />;
 }

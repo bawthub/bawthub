@@ -4,6 +4,7 @@ import test, { before, mock } from "node:test";
 import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 import { notifyManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { emitAppEvent } from "@/lib/appEvents";
 
 mock.module("./voiceProxyMode", { namedExports: { usesVoiceProxy: () => true } });
 mock.module("./useBackendServerUrl", { namedExports: { useBackendServerUrl: () => "/api" } });
@@ -27,7 +28,7 @@ function ChatVoiceConsumer() {
 
 for (const configured of [false, true]) {
   test(`chat startup with voice configured=${configured}`, async () => {
-    const capPath = "/api/chat/voice-capability";
+    const capPath = "/api/system/capabilities";
     const requests: string[] = [];
     const capability = Promise.withResolvers<Response>();
     const fetchMock = mock.method(globalThis, "fetch", async (input: string, init?: RequestInit) => {
@@ -56,7 +57,7 @@ for (const configured of [false, true]) {
       </QueryClientProvider>));
       assert.deepEqual(requests, [capPath]);
       assert.equal(host.textContent, "No voiceNo voice");
-      await act(async () => capability.resolve(Response.json({ configured })));
+      await act(async () => capability.resolve(Response.json({ voice: configured, ops: true, nameService: true })));
       assert.deepEqual(requests.toSorted(), (configured ? [
         capPath, "/api/v1/tts/voices", "/api/v1/tts/voices?only_available=false",
       ] : [capPath]).toSorted());
@@ -80,7 +81,7 @@ test("TASK-3208: a pushed verdict never starts a provider read; mount decides th
   const requests: string[] = [];
   const fetchMock = mock.method(globalThis, "fetch", async (input: string) => {
     requests.push(input);
-    return input === "/api/chat/voice-capability" ? Response.json({ configured: true }) : Response.json({ providers: [], voices: [] });
+    return input === "/api/system/capabilities" ? Response.json({ voice: true, ops: true, nameService: true }) : Response.json({ providers: [], voices: [] });
   });
   const client = new QueryClient({ defaultOptions: { queries: { gcTime: Infinity, retry: false } } });
   // An older voice backend (no tts.* children), down when chat loads.
@@ -111,7 +112,7 @@ test("TASK-3208: an older voice backend gets one fallback read on mount", async 
   const requests: string[] = [];
   const fetchMock = mock.method(globalThis, "fetch", async (input: string) => {
     requests.push(input);
-    return input === "/api/chat/voice-capability" ? Response.json({ configured: true }) : Response.json({ providers: [], voices: [] });
+    return input === "/api/system/capabilities" ? Response.json({ voice: true, ops: true, nameService: true }) : Response.json({ providers: [], voices: [] });
   });
   const client = new QueryClient({ defaultOptions: { queries: { gcTime: Infinity, retry: false } } });
   client.setQueryData(["system-health"], healthWith("ok", [{ name: "tts", status: "ok", reason: null }]));
@@ -138,7 +139,7 @@ test("TASK-3208: resync decides the fallback from the completed health read, not
   const healthRead = Promise.withResolvers<Response>();
   const fetchMock = mock.method(globalThis, "fetch", async (input: string) => {
     requests.push(input);
-    if (input === "/api/chat/voice-capability") return Response.json({ configured: true });
+    if (input === "/api/system/capabilities") return Response.json({ voice: true, ops: true, nameService: true });
     if (input.startsWith("/api/system/health")) return healthRead.promise;
     return Response.json({ providers: [], voices: [] });
   });
@@ -156,7 +157,7 @@ test("TASK-3208: resync decides the fallback from the completed health read, not
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
     assert.equal(requests.includes("/api/v1/tts/providers"), false);
     // Back to the tab; the health read outlasts the 250 ms resync callback.
-    await act(async () => { window.dispatchEvent(new window.CustomEvent("app:resync", { detail: { reason: "wake" } })); });
+    await act(async () => { emitAppEvent("app:resync", { reason: "wake" } as never); });
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 400)); });
     assert.equal(requests.includes("/api/v1/tts/providers"), false);
     // It completes: recovered, still without provider children.

@@ -13,7 +13,7 @@ import { BROWSER_CHECK_ENTITY_ID } from "../lib/auth/browserCheck";
 import { backendPath, llmTarget, ruleFor, type RouteRule } from "../lib/auth/routeRules";
 import { requestUser, requestUserIsAdmin, requestUserVia, userRequired } from "../lib/identity/requestUser";
 import { serviceCaller } from "../lib/identity/serviceCaller";
-import { resolveLlmUrl } from "../lib/llmUrl";
+import { llmFetch } from "../lib/llmFetch";
 
 export interface Refusal {
   code: "user_required" | "operator_required" | "person_required" | "admin_required" | "sign_in_required";
@@ -62,11 +62,10 @@ const sameUser = (a: unknown, user: string) => typeof a === "string" && a.trim()
 
 /** Every page of a person's own attributes, looking for one id. */
 async function ownsAttribute(user: string, id: string): Promise<boolean> {
-  const base = await resolveLlmUrl();
   const limit = 500;
   for (let offset = 0; ; offset += limit) {
     const query = new URLSearchParams({ entity_type: "user", entity_id: user, limit: String(limit), offset: String(offset) });
-    const res = await fetch(`${base}/v1/profiles/attribute?${query}`, { cache: "no-store", signal: AbortSignal.timeout(5_000) });
+    const res = await llmFetch(null, `/v1/profiles/attribute?${query}`, { timeoutMs: 5_000 });
     if (!res.ok) return false;
     const { attributes } = (await res.json()) as { attributes?: { id?: unknown }[] };
     if (!Array.isArray(attributes)) return false;

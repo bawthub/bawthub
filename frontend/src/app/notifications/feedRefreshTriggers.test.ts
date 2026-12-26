@@ -1,10 +1,7 @@
 import { strict as assert } from "node:assert";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import {
-  applyNotificationChange, createFeedLedger, FEED_LEDGER_MAX_EVENTS, installFeedRefreshTriggers, NOTIFICATION_CHANGED_WINDOW_EVENT,
-  type FeedRow, type FeedSnapshot, type NotificationChangedEvent,
-} from "./feedRefreshTriggers";
+import { applyNotificationChange, createFeedLedger, FEED_LEDGER_MAX_EVENTS, installFeedRefreshTriggers, type FeedRow, type FeedSnapshot, type NotificationChangedEvent } from "./feedRefreshTriggers";
 
 const row = (id: string, createdAt: string, extra: Partial<FeedRow> = {}): FeedRow => ({
   id, botId: "bot-a", turnId: `t-${id}`, title: id, body: null, createdAt, readAt: null, ...extra,
@@ -18,7 +15,7 @@ test("TASK-3183: only app:resync reloads the feed; no event (turn_complete, refr
   const win = new EventTarget();
   let reloads = 0;
   const off = installFeedRefreshTriggers(() => { reloads += 1; }, () => {}, { win });
-  for (const name of ["app:turn-complete", "notifications:refresh", "app:sse-connected", "pageshow", "online", "focus", "visibilitychange"]) {
+  for (const name of ["app:turn-complete", "notifications:refresh", "pageshow", "online", "focus", "visibilitychange"]) {
     win.dispatchEvent(new Event(name));
   }
   win.dispatchEvent(new CustomEvent("app:state-changed", { detail: { topics: ["notifications"] } }));
@@ -34,8 +31,8 @@ test("TASK-3183: a notification_changed frame is handed to the patcher, malforme
   const win = new EventTarget();
   const seen: NotificationChangedEvent[] = [];
   const off = installFeedRefreshTriggers(() => {}, (event) => seen.push(event), { win });
-  win.dispatchEvent(new CustomEvent(NOTIFICATION_CHANGED_WINDOW_EVENT, { detail: change({ items: [row("a", "2026-01-01T00:00:00Z")] }) }));
-  win.dispatchEvent(new CustomEvent(NOTIFICATION_CHANGED_WINDOW_EVENT, { detail: { _type: "notification_changed" } }));
+  win.dispatchEvent(new CustomEvent("app:notification-changed", { detail: change({ items: [row("a", "2026-01-01T00:00:00Z")] }) }));
+  win.dispatchEvent(new CustomEvent("app:notification-changed", { detail: { _type: "notification_changed" } }));
   off();
   assert.equal(seen.length, 1);
   assert.equal(seen[0].items[0].id, "a");
@@ -134,7 +131,7 @@ test("codex r2 blocker 2: a read already in flight when a reload frame arrived d
 });
 
 test("codex r2 blocker 2: the bell's read re-reads while a newer reload is pending", () => {
-  const src = readFileSync(new URL("./notificationFeed.ts", import.meta.url), "utf8");
+  const src = readFileSync(new URL("./notificationFeedStore.ts", import.meta.url), "utf8");
   assert.match(src, /if \(!ledger\.needsReload\(\) \|\| attempt >= 2\) return feed;/);
 });
 
@@ -145,7 +142,7 @@ test("codex r2 blocker 3: a mark-read names the rows it stamped, so a row create
   ledger.event(change({ at: 2_000, read: { read_at: "R", ids: ["old"] }, unread_by_bot: counts(1) }));
   const feed = ledger.event(change({ at: 1_500, items: [row("new", "2026-01-02T00:00:00Z")], unread_by_bot: counts(2) }))!;
   assert.deepEqual(feed.items.map((r) => [r.id, r.readAt]), [["new", null], ["old", "R"]]);
-  const server = readFileSync(new URL("../../../server/routes/remaining.ts", import.meta.url), "utf8");
+  const server = readFileSync(new URL("../../../server/routes/notifications.ts", import.meta.url), "utf8");
   assert.match(server, /read: \{ read_at: readAt\.toISOString\(\), ids: stampedIds\.slice\(i, i \+ 100\) \}/);
   assert.doesNotMatch(server, /all: markAll,/);
   // codex r3: one filtered UPDATE ... RETURNING, never select-then-update-by-id.
@@ -155,7 +152,7 @@ test("codex r2 blocker 3: a mark-read names the rows it stamped, so a row create
 
 test("TASK-3183: the bell neither polls nor reloads per event or on open", () => {
   const bell = readFileSync(new URL("../NotificationCenterControl.tsx", import.meta.url), "utf8");
-  const feed = readFileSync(new URL("./notificationFeed.ts", import.meta.url), "utf8");
+  const feed = readFileSync(new URL("./notificationFeedStore.ts", import.meta.url), "utf8");
   assert.doesNotMatch(bell + feed, /refetchInterval/);
   assert.match(feed, /installFeedRefreshTriggers\(/);
   assert.doesNotMatch(bell + feed, /approvals:refresh/);

@@ -5,12 +5,11 @@
 // (`prisma migrate deploy`). If a schema change lands without a migration, the
 // app starts with missing tables and broken screens. This applies
 // all migrations to an EMPTY throwaway database (DATABASE_URL), diffs it against
-// schema.prisma and fails on anything except known, intentional drift.
+// schema.prisma and fails on any difference.
 //
-// It then checks prisma/tenant-expected-catalog.json (the catalog the
-// `migrate-db` inventory compares old tenants against) against the same freshly
-// migrated database. After changing a migration, regenerate it with --write-catalog
-// and audit the migration in prisma/tenant-migration-audit.json.
+// It then checks prisma/tenant-expected-catalog.json (the catalog an
+// older image checks a newer database against) against the same freshly migrated
+// database. After changing a migration, regenerate it with --write-catalog.
 //
 // Usage: DATABASE_URL=postgresql://…/empty_db node scripts/check-tenant-migrations.mjs [--write-catalog]
 import { execFileSync } from "node:child_process";
@@ -18,22 +17,17 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import pg from "pg";
-import { nodePgConnectionString } from "../src/lib/nodePgUrl.mjs";
+import { nodePgConnectionString } from "../server/lib/nodePgUrl.mjs";
 import {
-  EXPECTED_CATALOG_FILE, UNMODELLED_INDEXES, catalogJson, introspectSchema, migrationNames, pinSearchPath, qualifiedName,
+  EXPECTED_CATALOG_FILE, catalogJson, introspectSchema, migrationNames, pinSearchPath, qualifiedName,
 } from "./tenant-db-catalog.mjs";
 
-// Prisma cannot model pgvector HNSW indexes, so the diff always wants to drop
-// the ones the baseline migration creates. Those are the only allowed drift.
-const ALLOWED_DRIFT = new Set(UNMODELLED_INDEXES.map((name) => `DROP INDEX "${name}";`));
-
-/** Return the SQL statements in a `migrate diff --script` output that are real drift. */
-export function unexpectedDrift(script) {
+/** The SQL lines in a `migrate diff --script` output, without comments and blanks. Any line is drift. */
+export function schemaDrift(script) {
   return script
     .split("\n")
     .map((line) => line.trim())
-    .filter((line) => line && !line.startsWith("--"))
-    .filter((line) => !ALLOWED_DRIFT.has(line));
+    .filter((line) => line && !line.startsWith("--"));
 }
 
 /** The expected catalog of a database migrated with exactly the committed migrations. */
@@ -60,7 +54,7 @@ async function main() {
 
   run(["migrate", "deploy"]);
   const script = run(["migrate", "diff", "--from-config-datasource", "--to-schema", "prisma/schema.prisma", "--script"]);
-  const drift = unexpectedDrift(script);
+  const drift = schemaDrift(script);
   if (drift.length) {
     console.error("schema.prisma has changes with no tenant migration. Add one under prisma/migrations/:");
     console.error(script);

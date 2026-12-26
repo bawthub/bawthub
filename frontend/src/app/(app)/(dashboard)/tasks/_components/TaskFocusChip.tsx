@@ -17,7 +17,7 @@ import type { AgentTask } from "@/app/tasks/api";
 import type { FocusOp } from "@/lib/taskFocus";
 import { useTaskMutation } from "@/app/tasks/taskEdits";
 import TaskFocusList from "./TaskFocusList";
-import { CHIP, focusChipState } from "./taskFocusChip";
+import { CHIP, focusChipState } from "./focusChipState";
 
 const FOCUSED = "border-cyan-300/30 bg-cyan-400/10 text-cyan-100";
 const RING = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-200/70";

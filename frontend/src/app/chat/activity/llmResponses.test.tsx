@@ -119,7 +119,7 @@ test("centered divider: unboxed text and equal edge-to-edge rules, with final ou
   assert.match(line, /grid-cols-\[minmax\(0,1fr\)_minmax\(0,auto\)_minmax\(0,1fr\)\]/);
   assert.equal(line.match(/aria-hidden="true" class="h-px bg-white\/16"/g)?.length, 2);
   assert.equal(text(line), "Call 3·4 tools·opus-5-5·↑12.4k…·cache 87%");
-  assert.match(line, /hidden truncate sm:inline">opus-5-5/, "model drops at phone width");
+  assert.match(line, /hidden truncate @\[32rem\]\/response:inline">opus-5-5/, "model drops in a narrow chat");
   assert.match(line, /<span class="shrink-0 tabular-nums">cache 87%<\/span>/, "hit rate shows at every width");
   assert.match(line, /title="[^"]*cache read 10,800 · cache write 0[^"]*cache hit 87%/, "exact counts stay in the detail");
   assert.match(line, /title="[^"]*Usage provisional/);
@@ -178,7 +178,7 @@ test("model wait: parsed, first-known wins, shown with amber at >= 20s, unknown 
   const line = renderToStaticMarkup(<ResponseDividerLine responseId="r1" tools={2} info={{ ...merged, usage: { ...merged.usage, outputTokens: 620 } }} />);
   assert.match(text(line), /·cache 87%·wait 3\.2s$/);
   assert.match(line, /data-response-wait="ok" class="shrink-0 tabular-nums">wait 3.2s/);
-  assert.match(line, /<span class="hidden sm:inline"> ↓620<\/span>/, "output yields to the wait at phone width");
+  assert.match(line, /<span class="hidden @\[32rem\]\/response:inline"> ↓620<\/span>/, "output yields to the wait in a narrow chat");
   assert.match(line, /title="[^"]*Waited 3.2s for first token · streamed 1.8s \(measured at the bridge; includes Claude Code overhead and SDK retries\)/);
 
   const slow = renderToStaticMarkup(<ResponseDividerLine responseId="r1" tools={1} info={{ ...a, waitMs: 20_000 }} />);
@@ -188,7 +188,7 @@ test("model wait: parsed, first-known wins, shown with amber at >= 20s, unknown 
     info={{ ...parseLlmResponse(wire())!, usage: { inputTokens: 10, outputTokens: 5 } }} />);
   assert.doesNotMatch(old, /wait|Waited/);
   assert.match(old, /↓5/);
-  assert.doesNotMatch(old, /hidden sm:inline"> ↓/, "without a wait the output count stays at every width");
+  assert.doesNotMatch(old, /response:inline"> ↓/, "without a wait the output count stays at every width");
 });
 
 test("durations stay compact", () => {

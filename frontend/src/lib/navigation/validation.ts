@@ -1,12 +1,11 @@
 import { parseNavigationTarget } from "./targets";
 import { isLauncherStyleKey } from "./styles";
-import { isNavigationTone, isRecord, isToolsLauncherTone, NAVIGATION_ID_PATTERN as ID_PATTERN } from "./types";
+import { isNavigationTone, isRecord, NAVIGATION_ID_PATTERN as ID_PATTERN } from "./types";
 import type {
   HomeMenuConfig,
   MainMenuConfig,
   NavCustomDestination,
   NavigationMenuKey,
-  ToolsMenuConfig,
 } from "./types";
 const ICON_PATTERN = /^(lucide|nav):[A-Za-z][A-Za-z0-9]*$/;
 const MAX_ROWS = 12;
@@ -53,11 +52,6 @@ const MENU_VALIDATORS: Record<NavigationMenuKey, MenuValidator> = {
       ]);
       return isRecord(main) && Array.isArray(main.items) ? flatten(main.items) : [];
     },
-  },
-  tools: {
-    itemLabel: "tools item",
-    validate: validateTools,
-    items: (tools) => isRecord(tools) && Array.isArray(tools.items) ? tools.items : [],
   },
 };
 
@@ -126,29 +120,6 @@ function validateHome(value: unknown, errors: string[]): asserts value is HomeMe
     });
   });
   if (tileCount > MAX_TILES) errors.push(`home cannot contain more than ${MAX_TILES} tiles`);
-}
-
-function validateTools(value: unknown, errors: string[]): asserts value is ToolsMenuConfig {
-  if (!isRecord(value) || !Array.isArray(value.items)) {
-    errors.push("tools.items must be an array");
-    return;
-  }
-  if (value.items.length < 1 || value.items.length > MAX_TILES) {
-    errors.push(`tools must contain between 1 and ${MAX_TILES} items`);
-  }
-  const ids = new Set<string>();
-  value.items.forEach((item, index) => {
-    if (!isRecord(item)) {
-      errors.push(`tools item ${index + 1} must be an object`);
-      return;
-    }
-    const label = `tools item ${String(item.id ?? index + 1)}`;
-    validateItemBase(item, label, ids, errors);
-    validateOptionalText(item, "emoji", 32, label, errors);
-    if (item.tone !== undefined && !isToolsLauncherTone(item.tone)) {
-      errors.push(`${label} has an invalid launcher tone`);
-    }
-  });
 }
 
 function validateMain(value: unknown, errors: string[]): asserts value is MainMenuConfig {

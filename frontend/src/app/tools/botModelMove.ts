@@ -2,8 +2,8 @@
 // names a model, not a route, so the bot's own runtime list decides which
 // endpoint that means. Pure: the server's save gate stays the final judge.
 
-import type { ModelEndpoint } from "@/app/tools/api-types";
-import { isSelectable } from "@/lib/ui/endpointOptions";
+import type { ModelEndpoint } from "@/lib/api-types";
+import { isSelectable } from "@/app/models/endpointOptions";
 
 export type DropPlan =
   /** The bot already runs this model. */

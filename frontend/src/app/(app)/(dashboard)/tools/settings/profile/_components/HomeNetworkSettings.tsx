@@ -3,8 +3,7 @@ import clsx from "clsx";
 import { Check, Plus, X } from "lucide-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/lib/ui";
-import { useLiveRefresh } from "@/app/notifications/liveRefresh";
-import { AUTH_SETTINGS_CHANGED_EVENT } from "@/lib/auth/oidcSettings";
+import { useLiveRefresh } from "@/lib/notifications/liveRefresh";
 import {
   covered, HOME_NETWORK_SETTINGS_KEY, homeRange, readHomeNetworkSettings,
   saveHomeNetworkSettings, untrustedProxies, verifiedDevice, type HomeNetworkConfig, type HomeNetworkSettings as Settings,
@@ -19,7 +18,7 @@ const UNAVAILABLE = {
 /** Approved mockup pg_01MAD2AYPZKRV7R860W2P76V0C: a tap-your-name sign-in at home. */
 export function HomeNetworkSettings() {
   const query = useQuery({ queryKey: HOME_NETWORK_SETTINGS_KEY, queryFn: readHomeNetworkSettings, retry: false });
-  useLiveRefresh(() => { void query.refetch(); }, { windowEvents: [AUTH_SETTINGS_CHANGED_EVENT] });
+  useLiveRefresh(() => { void query.refetch(); }, { windowEvents: ["app:auth-settings-changed"] });
 
   return (
     <section aria-labelledby="home-network-heading" className="space-y-3 rounded-2xl border border-[var(--border-default)] bg-[var(--surface-3)] p-4">

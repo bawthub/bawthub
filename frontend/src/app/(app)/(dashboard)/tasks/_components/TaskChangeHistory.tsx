@@ -1,5 +1,5 @@
 import { useInfiniteQuery } from "@tanstack/react-query";
-import { useBotIcon, type BotIconFor } from "@/app/chat/useBotIcon";
+import { useBotIcon, type BotIconFor } from "@/lib/bots/useBotIcon";
 import { agentsApi, type AgentActivity } from "@/app/tasks/api";
 import { TASK_HISTORY_ROOT } from "@/app/tasks/taskChangedEvents";
 import TaskHistoryDisclosure from "./TaskHistoryDisclosure";

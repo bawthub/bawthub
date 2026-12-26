@@ -3,7 +3,7 @@
  * attachments, generated speech and images, parsed into view models plus a header summary each. React-free.
  */
 
-import { asRecord, clip, closeTruncatedJson, finishedResult, list, num, plural, records, str, toolArgs, unwrapToolResult, type Json } from "./parse";
+import { asRecord, clip, closeJson, finishedResult, list, num, plural, records, str, toolArgs, unwrapToolResult, type Json } from "./parse";
 
 /* ─── Web search ────────────────────────────────────────── */
 
@@ -101,7 +101,7 @@ function nativeSearchOf(value: unknown, cut = false): SearchView | null {
     try {
       links = JSON.parse(json);
     } catch {
-      links = cut ? closeTruncatedJson(json) : null;
+      links = cut ? closeJson(json, "lastElement") : null;
     }
     if (!Array.isArray(links)) return null;
     hits.push(...records(links).map(hitOf).filter((hit): hit is SearchHit => hit !== null));

@@ -1,0 +1,33 @@
+{
+  "_about": "One rule, two languages: bawthub/send_keyword.py (calls) and frontend/src/app/spokenKeyword.ts (Edit and queued messages). Both test files run every row; left is null when the words don't end in the keyword.",
+  "rows": [
+    ["Buy milk. Send it.", "send it", "Buy milk."],
+    ["Buy milk, send it", "send it", "Buy milk"],
+    ["buy milk send it", "send it", "buy milk"],
+    ["buy milk sendit", "send it", "buy milk"],
+    ["Buy milk. Sent it.", "send it", "Buy milk."],
+    ["Is that all? Send it", "send it", "Is that all?"],
+    ["SEND, it!", "send it", ""],
+    ["Send it", "send it", ""],
+    ["Tell her and wait. And. Send it", "send it", "Tell her and wait. And."],
+    ["send it to John", "send it", null],
+    ["Draft the email and send it", "send it", null],
+    ["I'll send it.", "send it", null],
+    ["I’ll send it.", "send it", null],
+    ["Did you send? It broke", "send it", null],
+    ["Did you send? It", "send it", null],
+    ["resend it", "send it", null],
+    ["send its", "send it", null],
+    ["please send", "send it", null],
+    ["how should we spend it", "send it", null],
+    ["it", "send it", null],
+    ["", "send it", null],
+    ["Call the shop. Over and out.", "Over & out", null],
+    ["Call the shop over an out", "over and out", null],
+    ["Call the shop, over ant out", "Over and out", "Call the shop"],
+    ["Appelle Léa, terminé", "termine", "Appelle Léa"],
+    ["Die Straße. Fertig, los", "fertig los", "Die Straße."],
+    ["buy milk dune", "done", null],
+    ["hello", " ", null]
+  ]
+}

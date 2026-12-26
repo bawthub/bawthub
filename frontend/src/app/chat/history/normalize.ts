@@ -11,13 +11,13 @@ import { noteHeardHistory } from "../heard/heardReply";
 import { parseResponseAudio } from "../responseAudio/responseAudioStore";
 import type { Message, MessageAttachment, TokenUsage } from "../useChatStore";
 import type { QuotaSnapshot } from "../messageTypes";
-import { messageTimestampToEpochSeconds } from "../chatTimestamps";
 import { normalizeMessageAuthor } from "../messageAuthor";
 import { normalizeSchedulerOrigin } from "./schedulerOrigin";
 import { normalizeApproverNotice } from "./approverNotice";
 import { normalizeSessionResumption } from "../threads/sessionResumption";
 import { proxifyUploadUrl } from "../../../lib/uploadUrls";
 import { parseUsageWithoutIteration } from "../usage/turnUsageEvent";
+import { toEpochSeconds } from "@/lib/dates";
 
 export type HistoryPayloadRecord = {
   response_audio?: unknown;
@@ -228,7 +228,7 @@ export function normalizeHistoryPayload(payload: unknown, direction: "older" | "
               : undefined,
           historyTimestamp:
             typeof record.timestamp === "string" || typeof record.timestamp === "number"
-              ? messageTimestampToEpochSeconds(record.timestamp) ?? undefined
+              ? toEpochSeconds(record.timestamp) ?? undefined
               : undefined,
           ...(attachments.length > 0 ? { attachments } : {}),
           ...(typeof record.reasoning === "string" && record.reasoning.length > 0
@@ -260,7 +260,7 @@ export function normalizeHistoryPayload(payload: unknown, direction: "older" | "
       typeof record.oldest_timestamp === "number"
         ? record.oldest_timestamp
         : typeof record.oldest_timestamp === "string"
-          ? messageTimestampToEpochSeconds(record.oldest_timestamp)
+          ? toEpochSeconds(record.oldest_timestamp)
           : null;
     return {
       messages: Array.isArray(record.messages) ? normalizeRecords(record.messages as HistoryPayloadRecord[]) : [],
@@ -291,7 +291,7 @@ export function normalizeHistoryMessages(messages: Message[]): Message[] {
   // First pass: parse all timestamps to epoch seconds
   const parsed: (number | null)[] = messages.map((m) =>
     m.timestamp !== undefined && m.timestamp !== null && m.timestamp !== ""
-      ? messageTimestampToEpochSeconds(m.timestamp)
+      ? toEpochSeconds(m.timestamp)
       : null
   );
 

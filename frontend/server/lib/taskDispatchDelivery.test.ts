@@ -14,13 +14,15 @@ test("only a nonempty completed answer can settle a task", () => {
   assert.equal(completedChatResponseText({ choices: [{ message: { content: "Done." } }] }), "Done.");
   for (const body of [null, {}, { choices: [] }, { choices: [{ message: {} }] },
     { choices: [{ message: { content: "  " } }] }, { choices: [{ message: { content: 42 } }] },
-    { object: "chat.completion.queued", choices: [{ message: {} }] }]) {
+    { object: "chat.completion.queued", choices: [{ message: {} }] },
+    { choices: [{ message: { content: "Half an ans" }, finish_reason: "length" }] },
+    { choices: [{ message: { content: "Half an ans" }, finish_reason: "cancelled" }] }]) {
     assert.equal(completedChatResponseText(body), null);
   }
 });
 
 test("proxy and timeout responses cannot safely release an accepted dispatch", () => {
-  for (const status of [408, 429, 500, 502, 503, 504]) assert.equal(isAmbiguousCompletionStatus(status), true);
+  for (const status of [408, 429, 499, 500, 502, 503, 504]) assert.equal(isAmbiguousCompletionStatus(status), true);
   for (const status of [400, 401, 403, 404, 409, 422]) assert.equal(isAmbiguousCompletionStatus(status), false);
 });
 

@@ -1,14 +1,13 @@
 "use client";
 
-import { AlertTriangle, Loader2, RefreshCw, Terminal, Zap } from "lucide-react";
+import { Loader2, RefreshCw, Terminal, Zap } from "lucide-react";
 import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 
 import { useSearchParams } from "@/lib/routing";
 import { useUrlView } from "@/lib/useUrlView";
 import { ViewTabPanel } from "@/lib/ui/ViewTabs";
-import type { PageToolbarAction } from "@/lib/ui/PageToolbar";
-import { useToolsPageControls } from "@/app/tools/toolsPageControls";
-import { useAppStore } from "@/app/useAppStore";
+import { useToolsPageControls, type ToolsAction } from "@/app/tools/toolsPageControls";
+import { useAppStore } from "@/lib/useAppStore";
 import { previewPolicy } from "./_lib/usePolicyPreview";
 
 import PageHeader from "@/app/(app)/(dashboard)/tools/_components/PageHeader";
@@ -31,6 +30,7 @@ import RulesPanel from "./_components/RulesPanel";
 import RunDialog from "./_components/RunDialog";
 import {
   EMPTY_RULE,
+  draftChanges,
   draftToBody,
   draftToPolicy,
   policyToDraft,
@@ -39,11 +39,13 @@ import {
 } from "./_lib/ruleDraft";
 import { actionDone, actionFailed, resolutionDone } from "./_lib/actionNotices";
 import { approvals, dispatchFailure, ops, reloadBridges, rules, useGovernance } from "./_lib/useGovernance";
-import { operationBody, type Operation, type Policy } from "./_lib/types";
+import { operationBody, type Operation, type Policy } from "@/lib/opsApi";
 import { randomUuid } from "@/lib/randomUuid";
 import { validateServiceRunTarget } from "@/lib/opsServiceLink";
-import { PopupShell } from "@/lib/ui/PopupShell";
+import { confirmAction } from "@/lib/ui/confirmAction";
+import ConfirmDialog from "@/lib/ui/ConfirmDialog";
 import { useChatStore } from "@/app/chat/useChatStore";
+import { Notice } from "@/lib/ui/Notice";
 
 const TABS = [
   { key: "pending", label: "Pending" },
@@ -75,6 +77,13 @@ const EMPTY_OPERATION: Draft = {
   category: "restart",
 };
 
+const sameDraft = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+/** A stray Escape or click outside must not throw away a half-written rule or script. */
+const mayDiscard = async (dirty: boolean) => !dirty || confirmAction({
+  title: "Discard unsaved changes?", description: "The editor closes without saving.",
+  confirmLabel: "Discard", cancelLabel: "Keep editing", tone: "warn",
+});
+
 /**
  * TASK-859 — the single governance admin.
  *
@@ -91,7 +100,7 @@ function GovernancePage() {
   const { policies, pending, history, operations, jobs, loading, error, reload } = state;
 
   const [tab, setTab] = useUrlView<TabKey>("tab", TAB_KEYS, "pending", { clear: OPERATIONS_LINK_PARAMS });
-  const [releasesToolbar, setReleasesToolbar] = useState<PageToolbarAction[]>([]);
+  const [releasesToolbar, setReleasesToolbar] = useState<ToolsAction[]>([]);
 
   // Counts presses of Refresh, for panels that live events must not reload.
   const [refreshPresses, setRefreshPresses] = useState(0);
@@ -106,12 +115,15 @@ function GovernancePage() {
   }, []);
 
   const [rule, setRule] = useState<RuleDraft | null>(null);
+  // The rule as opened: an edit PATCHes only what changed, and closing asks if anything did.
+  const [ruleLoaded, setRuleLoaded] = useState<RuleDraft | null>(null);
   const [ruleIsNew, setRuleIsNew] = useState(false);
   const [ruleSaveError, setRuleSaveError] = useState<string | null>(null);
   const [operation, setOperation] = useState<Draft | null>(null);
   // The row as loaded, so an edit PATCHes only the fields that changed.
   const [operationOriginal, setOperationOriginal] = useState<Operation | null>(null);
   const [operationIsNew, setOperationIsNew] = useState(false);
+  const [operationSaveError, setOperationSaveError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [running, setRunning] = useState<Operation | null>(null);
   const [runPrefill, setRunPrefill] = useState<Record<string, unknown> | undefined>(undefined);
@@ -157,6 +169,7 @@ function GovernancePage() {
   const operationLoadSequence = useRef(0);
   const [deleteRule, setDeleteRule] = useState<RuleDraft | null>(null);
   const [deleteOperation, setDeleteOperation] = useState<Operation | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
   const slugs = useMemo(() => operations.map((o) => o.slug), [operations]);
   // Merged here rather than inside the panel so the tab badge counts the same
@@ -167,19 +180,23 @@ function GovernancePage() {
   // ---- rules ----
   const openRule = (policy: Policy) => {
     setRuleSaveError(null);
-    setRule(policyToDraft(policy as unknown as GatePolicy & Policy));
+    const loaded = policyToDraft(policy as unknown as GatePolicy & Policy);
+    setRule(loaded);
+    setRuleLoaded(loaded);
     setRuleIsNew(false);
     setTab("rules");
   };
   const newRule = (scope: RuleScope) => {
     setRuleSaveError(null);
-    setRule({
+    const blank: RuleDraft = {
       ...EMPTY_RULE,
       scope,
       tool_name: scope === "operation" ? "ops_run" : "Bash",
       matcher_type: scope === "operation" ? "always" : "regex",
       order: nextOrder(policies),
-    });
+    };
+    setRule(blank);
+    setRuleLoaded(blank);
     setRuleIsNew(true);
   };
 
@@ -193,14 +210,14 @@ function GovernancePage() {
       // including disabled/nonmatching rows. A failed preview blocks the save.
       await previewPolicy({ backend: rule.backend_scope === "*" ? "claude-code" : rule.backend_scope, tool_name: String(body.tool_name), tool_input: {}, policies: [...gatePolicies.filter((p) => p.id !== rule.id), draftToPolicy(rule, slugs)] });
       if (ruleIsNew || !rule.id) await rules.create(body);
-      else await rules.update(rule.id, body);
+      else await rules.update(rule.id, ruleLoaded ? draftChanges(rule, ruleLoaded, slugs) : body);
       await reloadBridges();
       actionDone(ruleIsNew ? "Rule created" : "Rule updated");
       setRule(null);
       await reload();
     } catch (e) {
+      // Shown in the form; a toast as well would cover it on a phone.
       setRuleSaveError(e instanceof Error ? e.message : "Save failed");
-      actionFailed(e, "Save failed");
     } finally {
       setSaving(false);
     }
@@ -218,16 +235,20 @@ function GovernancePage() {
 
   const confirmDeleteRule = async () => {
     if (!deleteRule?.id) return;
+    setDeleting(true);
     try {
       await rules.remove(deleteRule.id);
       await reloadBridges();
       actionDone("Rule deleted");
       setDeleteRule(null);
       setRule(null);
-      await reload();
     } catch (e) {
       actionFailed(e, "Delete failed");
+      return;
+    } finally {
+      setDeleting(false);
     }
+    await reload();
   };
 
   const seedRules = async () => {
@@ -249,6 +270,7 @@ function GovernancePage() {
       // can never save an empty script over a real one.
       const full = await ops.get(op.slug);
       if (sequence !== operationLoadSequence.current) return;
+      setOperationSaveError(null);
       setOperation({ ...full });
       setOperationOriginal(full);
       setOperationIsNew(false);
@@ -259,6 +281,7 @@ function GovernancePage() {
 
   const saveOperation = async () => {
     if (!operation) return;
+    setOperationSaveError(null);
     setSaving(true);
     try {
       if (operationIsNew) {
@@ -272,7 +295,7 @@ function GovernancePage() {
       setOperation(null);
       await reload();
     } catch (e) {
-      actionFailed(e, "Save failed");
+      setOperationSaveError(e instanceof Error ? e.message : "Save failed");
     } finally {
       setSaving(false);
     }
@@ -290,14 +313,18 @@ function GovernancePage() {
 
   const confirmDeleteOperation = async () => {
     if (!deleteOperation) return;
+    setDeleting(true);
     try {
       await ops.softDelete(deleteOperation.slug);
       actionDone(`${deleteOperation.slug} removed`);
       setDeleteOperation(null);
-      await reload();
     } catch (e) {
       actionFailed(e, "Delete failed");
+      return;
+    } finally {
+      setDeleting(false);
     }
+    await reload();
   };
 
   const seedOperations = async () => {
@@ -320,7 +347,6 @@ function GovernancePage() {
       await ops.dispatch(running.slug, args, invocationKey);
       // The ops banner and job ledger report this job from here on; a local
       // "started" notice would be a second Events entry for the same job.
-      window.dispatchEvent(new Event("ops-jobs:refresh"));
       setRunning(null);
       await reload();
     } catch (e) {
@@ -356,7 +382,7 @@ function GovernancePage() {
     pending: pending.length + catalogCount, rules: policies.length, operations: operations.length,
     releases: null, audit: timeline.length,
   };
-  const toolbarActions: PageToolbarAction[] = tab === "releases" ? releasesToolbar : [{
+  const toolbarActions: ToolsAction[] = tab === "releases" ? releasesToolbar : [{
     label: "Refresh", Icon: RefreshCw, onClick: () => { setRefreshPresses((n) => n + 1); void reload(); }, disabled: loading, busy: loading,
   }];
   // Views and actions sit in the page header row under the section bar (TASK-2168).
@@ -397,9 +423,9 @@ function GovernancePage() {
         <PageControls label="policy decisions" info={state.pages.decisions} busy={loading} onPage={(d) => state.page("decisions", d)} />
       </>}
       {error && tab !== "releases" && (
-        <div className="mb-3 rounded-lg border border-red-500/20 bg-red-500/10 px-3 py-2 text-caption text-red-400">
+        <Notice tone="error" size="sm" className="mb-3">
           {error}
-        </div>
+        </Notice>
       )}
       {tab === "releases" ? <ReleasesPanel now={now} stale={!streamUp} onToolbar={setReleasesToolbar} /> : loading && policies.length === 0 && operations.length === 0 ? (
         <div className="flex items-center gap-2 py-8 text-caption text-white/40">
@@ -437,9 +463,11 @@ function GovernancePage() {
               jobId={params.get("job")}
               holds={state.holds}
               holdsError={state.holdsError}
+              stuckHolds={state.stuckHolds}
               loading={loading}
               now={now}
               onNew={() => {
+                setOperationSaveError(null);
                 setOperation({ ...EMPTY_OPERATION });
                 setOperationOriginal(null);
                 setOperationIsNew(true);
@@ -466,7 +494,7 @@ function GovernancePage() {
           policies={gatePolicies}
           operations={operations}
           onChange={setRule}
-          onCancel={() => setRule(null)}
+          onCancel={async () => { if (await mayDiscard(!sameDraft(rule, ruleLoaded))) setRule(null); }}
           onSave={() => void saveRule()}
           onDelete={() => setDeleteRule(rule)}
         />
@@ -475,10 +503,11 @@ function GovernancePage() {
       {operation && (
         <OperationEditor
           draft={operation}
+          saveError={operationSaveError}
           isNew={operationIsNew}
           saving={saving}
           onChange={setOperation}
-          onCancel={() => setOperation(null)}
+          onCancel={async () => { if (await mayDiscard(!sameDraft(operation, operationOriginal ?? EMPTY_OPERATION))) setOperation(null); }}
           onSave={() => void saveOperation()}
         />
       )}
@@ -495,27 +524,30 @@ function GovernancePage() {
         />
       )}
 
-      {deleteRule && (
-        <ConfirmDialog
-          title="Delete this rule?"
-          detail={`${deleteRule.tool_name} · ${deleteRule.matcher_type} · ${deleteRule.pattern || "(any)"}`}
-          note="Calls it used to gate fall back to whatever rule is next in order — or to the default."
-          confirmLabel="Delete"
-          onCancel={() => setDeleteRule(null)}
-          onConfirm={() => void confirmDeleteRule()}
-        />
-      )}
-
-      {deleteOperation && (
-        <ConfirmDialog
-          title="Remove this operation?"
-          detail={deleteOperation.slug}
-          note="Soft delete — the row is retained so existing job history keeps resolving, but no agent can call it."
-          confirmLabel="Remove"
-          onCancel={() => setDeleteOperation(null)}
-          onConfirm={() => void confirmDeleteOperation()}
-        />
-      )}
+      <ConfirmDialog
+        open={deleteRule !== null}
+        title="Delete this rule?"
+        description={deleteRule && <>
+          <p className="break-all font-mono text-caption">{deleteRule.tool_name} · {deleteRule.matcher_type} · {deleteRule.pattern || "(any)"}</p>
+          <p className="mt-2">Calls it used to gate fall back to whatever rule is next in order, or to the default.</p>
+        </>}
+        confirmLabel={deleting ? "Deleting…" : "Delete rule"}
+        working={deleting}
+        onCancel={() => setDeleteRule(null)}
+        onConfirm={() => void confirmDeleteRule()}
+      />
+      <ConfirmDialog
+        open={deleteOperation !== null}
+        title="Remove this operation?"
+        description={deleteOperation && <>
+          <p className="break-all font-mono text-caption">{deleteOperation.slug}</p>
+          <p className="mt-2">No agent can call it any more. Its record is kept, so past jobs still show what ran.</p>
+        </>}
+        confirmLabel={deleting ? "Removing…" : "Remove operation"}
+        working={deleting}
+        onCancel={() => setDeleteOperation(null)}
+        onConfirm={() => void confirmDeleteOperation()}
+      />
     </ToolsPageShell>
   );
 }
@@ -550,57 +582,12 @@ function Sidebar({ pending, refreshPresses }: { pending: number; refreshPresses:
       <BotAdminAccess refreshPresses={refreshPresses} />
       <PolicyStatus />
       {pending > 0 && (
-        <div className="rounded-2xl border border-amber-400/30 bg-amber-500/[0.06] p-3 text-caption text-amber-300">
+        <Notice tone="warning" size="sm">
           {pending} loaded call{pending === 1 ? " is" : "s are"} awaiting a decision. See Pending pagination for the server total.
-        </div>
+        </Notice>
       )}
 
     </div>
-  );
-}
-
-function ConfirmDialog({
-  title,
-  detail,
-  note,
-  confirmLabel,
-  onCancel,
-  onConfirm,
-}: {
-  title: string;
-  detail: string;
-  note: string;
-  confirmLabel: string;
-  onCancel: () => void;
-  onConfirm: () => void;
-}) {
-  return (
-    <PopupShell label={title} onClose={onCancel} overlayClassName="bg-black/60 backdrop-blur-sm">
-      <div className="min-h-0 overflow-y-auto p-5">
-        <div className="flex items-center gap-2">
-          <AlertTriangle className="h-4 w-4 text-red-400" />
-          <h3 className="text-body font-semibold text-white">{title}</h3>
-        </div>
-        <p className="mt-2 break-all font-mono text-caption text-white/55">{detail}</p>
-        <p className="mt-2 text-caption text-white/40">{note}</p>
-        <div className="mt-4 flex justify-end gap-2">
-          <button
-            type="button"
-            onClick={onCancel}
-            className="rounded-lg border border-white/10 px-3 py-1.5 text-caption text-white/60 hover:text-white"
-          >
-            Cancel
-          </button>
-          <button
-            type="button"
-            onClick={onConfirm}
-            className="rounded-lg bg-red-600/80 px-3 py-1.5 text-caption font-medium text-white hover:bg-red-600"
-          >
-            {confirmLabel}
-          </button>
-        </div>
-      </div>
-    </PopupShell>
   );
 }
 

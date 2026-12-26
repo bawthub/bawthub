@@ -4,6 +4,7 @@
 // they belong to (see settingsGroups.ts); a piece's colors, fit shapes and
 // menu switches sit right under its own switch. "Changed only" keeps just the
 // settings that differ from the model's defaults.
+import { Switch } from "@/lib/ui/Switch";
 import { useMemo, useState, type ReactNode } from "react";
 import { ChevronDown, ChevronRight, Eye, EyeOff, RotateCcw } from "lucide-react";
 import type { MaterialInfo, MaterialOverrides, ModelDiscovery, MorphTargetInfo } from "./types";
@@ -18,7 +19,7 @@ import { lockKey, resetStyleControls, type StyleLocks } from "./styleLocks";
 import { buildSettingsPlan, materialLabel, materialShown, menuVisibility, meshShown, sectionResetPatch, type PlanItem, type PlanSection, type ResetScope } from "./settingsGroups";
 import { StyleControlRows } from "../AvatarSettingsPanel";
 import ColorSwatchInput from "../_components/ColorSwatchInput";
-import { DEFAULT_MATERIAL_OVERRIDES } from "./constants";
+import { DEFAULT_MATERIAL_OVERRIDES } from "@/lib/avatarSettings";
 
 export interface StudioSettingsProps {
   discovery: ModelDiscovery | null;
@@ -248,15 +249,7 @@ function ItemCard({ p, m, it, filter }: { p: StudioSettingsProps; m: Model; it: 
     <div data-testid="studio-item" className="rounded-lg border border-white/[0.07] bg-white/[0.02]">
       <div className="flex items-center gap-2 px-2 min-h-9 pointer-coarse:min-h-11">
         {hasSwitch ? (
-          <button
-            role="switch"
-            aria-checked={on}
-            aria-label={label}
-            onClick={toggle}
-            className={`relative h-5 w-9 shrink-0 rounded-full transition-colors ${on ? "bg-cyan-700" : "bg-white/15"}`}
-          >
-            <span className={`absolute top-0.5 h-4 w-4 rounded-full transition-all ${on ? "left-[18px] bg-white" : "left-0.5 bg-white/60"}`} />
-          </button>
+          <Switch label={label} on={on} onChange={toggle} />
         ) : null}
         <div className="flex-1 min-w-0">
           <span className={`block truncate text-caption ${on ? "text-white/85" : "text-white/40"}`} title={it.label}>{label}</span>

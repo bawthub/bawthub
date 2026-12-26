@@ -1,5 +1,5 @@
 import type { ModelEndpoint } from "@/app/tools/api";
-import { endpointScopeFor, harnessForPick, isSelectable, runtimeLabel } from "@/lib/ui/endpointOptions";
+import { endpointScopeFor, harnessForPick, isSelectable, runtimeLabel } from "@/app/models/endpointOptions";
 import type { BotEditorForm } from "./types";
 
 /** Harnesses whose quota failures can fall back to a Claude Code secondary (TASK-2836). */
@@ -25,7 +25,7 @@ export function modelOptional(form: Pick<BotEditorForm, "tags">): boolean {
  */
 export function missingModel(form: Pick<BotEditorForm, "agent_backend" | "endpoint_id" | "tags">): string | null {
   if (form.endpoint_id !== null || modelOptional(form)) return null;
-  return `Pick a compatible model for ${runtimeLabel(form.agent_backend)} before saving.`;
+  return `Choose a model for ${runtimeLabel(form.agent_backend)} before saving.`;
 }
 
 /**

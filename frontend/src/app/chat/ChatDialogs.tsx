@@ -10,7 +10,6 @@ interface ChatDialogsProps {
   lightbox: { attachments: MessageAttachment[]; index: number } | null;
   closeLightbox: () => void;
   linkTurnParams: ReturnType<typeof useLinkTaskModalStore.getState>["linkTurn"];
-  activeTaskBinding: string | null;
   closeLinkTurn: () => void;
   systemPromptEditorOpen: boolean;
   setSystemPromptEditorOpen: React.Dispatch<React.SetStateAction<boolean>>;
@@ -25,7 +24,7 @@ interface ChatDialogsProps {
 
 /** Dialog chrome lives apart from ChatUI's hook-and-layout orchestration. */
 export default function ChatDialogs({
-  lightbox, closeLightbox, linkTurnParams, activeTaskBinding, closeLinkTurn,
+  lightbox, closeLightbox, linkTurnParams, closeLinkTurn,
   systemPromptEditorOpen, setSystemPromptEditorOpen, personaSwitcherOpen,
   setPersonaSwitcherOpen, selectedBot, botName, isAgentBot, onBotsChanged,
   onPersonaSwitched,
@@ -42,7 +41,6 @@ export default function ChatDialogs({
           botId={linkTurnParams.botId}
           triggerMessageId={linkTurnParams.triggerMessageId}
           turnId={linkTurnParams.turnId}
-          initialTaskRef={linkTurnParams.initialTaskRef ?? activeTaskBinding}
           onClose={closeLinkTurn}
         />
       )}

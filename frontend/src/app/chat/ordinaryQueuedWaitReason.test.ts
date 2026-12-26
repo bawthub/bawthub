@@ -5,9 +5,9 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
-import type { OpsJob, QuiesceMember } from "../(app)/(dashboard)/tools/approvals/_lib/types";
+import type { OpsJob, QuiesceMember } from "@/lib/opsApi";
 
-import { useNotificationStore } from "../notifications/useNotificationStore";
+import { useNotificationStore } from "@/lib/notifications/useNotificationStore";
 import { OrdinaryQueuedDeliveryStatus } from "./OrdinaryQueuedDeliveryStatus";
 import { notifyOrdinaryQueueReceipt } from "./stream/notifyOrdinaryQueueReceipt";
 import { queueActiveTurnMessage } from "./stream/queueActiveTurnMessage";

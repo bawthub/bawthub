@@ -3,9 +3,9 @@
 import { useState } from "react";
 import { Blend, Loader2 } from "lucide-react";
 import { Link } from "react-router-dom";
-import type { AddableVoice } from "@/lib/voiceCatalog/addableVoices";
-import { referenceSource } from "@/lib/voiceCatalog/moshiVoiceLibrary";
-import { PocketConsent } from "@/lib/voiceCatalog/PocketConsent";
+import type { AddableVoice } from "@/app/voiceCatalog/addableVoices";
+import { referenceSource } from "@/app/voiceCatalog/moshiVoiceLibrary";
+import { PocketConsent } from "@/app/voiceCatalog/PocketConsent";
 import { providerLabel } from "@/lib/ttsProviders";
 import VoiceRow, { voiceIconButton, type ManagedVoice, type VoicePanel } from "./VoiceRow";
 

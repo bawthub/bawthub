@@ -11,7 +11,7 @@
  * Pure functions: no fetching, no formatting, so the join is testable.
  */
 
-import type { ApprovalDecision, ApprovalRequest, OpsJob } from "./types";
+import type { ApprovalDecision, ApprovalRequest, OpsJob } from "@/lib/opsApi";
 
 export type AuditKind = "decision" | "run" | "policy_evaluation";
 export type AuditTone = "ok" | "warn" | "bad" | "muted";

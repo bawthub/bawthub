@@ -18,7 +18,7 @@ import type { Prisma } from "@prisma/client";
 import { TASK_STATUSES, TASK_STATUS_INFO } from "@/lib/taskStatuses";
 import type { BotActionTasks } from "@/lib/botActionTasks";
 import { prisma } from "../lib/prisma";
-import { resolveLlmUrl } from "../lib/llmUrl";
+import { llmFetch } from "../lib/llmFetch";
 import type { AppEnv } from "../lib/env";
 import { fetchHolders, pickHolder } from "../lib/monitorWakes";
 
@@ -90,12 +90,10 @@ export async function lookupTaskRefs(refs: readonly string[]): Promise<Map<strin
 
 async function fetchTurnTasks(hours: number, bot?: string): Promise<TurnTask[] | null> {
   try {
-    const base = (await resolveLlmUrl()).replace(/\/+$/, "");
     const query = new URLSearchParams({ hours: String(hours) });
     if (bot) query.set("bot", bot);
-    const res = await fetch(`${base}/v1/turn-tasks?${query}`, {
-      cache: "no-store",
-      signal: AbortSignal.timeout(5000),
+    const res = await llmFetch(null, `/v1/turn-tasks?${query}`, {
+      timeoutMs: 5000,
     });
     if (!res.ok) return null;
     const body = (await res.json()) as { turns?: unknown };
@@ -112,12 +110,10 @@ async function fetchTurnTasks(hours: number, bot?: string): Promise<TurnTask[] |
  */
 async function fetchRunningTurns(bot?: string): Promise<{ id?: string; bot_id?: string }[] | null> {
   try {
-    const base = (await resolveLlmUrl()).replace(/\/+$/, "");
     const query = new URLSearchParams({ active_only: "true", limit: bot ? "16" : "200" });
     if (bot) query.set("bot_id", bot);
-    const res = await fetch(`${base}/v1/turn-logs?${query}`, {
-      cache: "no-store",
-      signal: AbortSignal.timeout(5000),
+    const res = await llmFetch(null, `/v1/turn-logs?${query}`, {
+      timeoutMs: 5000,
     });
     if (!res.ok) return null;
     const body = (await res.json()) as { turns?: unknown; total_count?: unknown };

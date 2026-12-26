@@ -1,7 +1,7 @@
 import React from "react";
 import { AlertCircle, Loader2, Send, Users, X } from "lucide-react";
-import { BotChip } from "../BotChip";
-import { useBotColors } from "../useBotColors";
+import { BotChip } from "@/lib/bots/BotChip";
+import { useBotColors } from "@/lib/bots/useBotColors";
 import { useStreamingBotIds } from "../stream/useStreamingBotIds";
 import { getPalette } from "@/lib/botColorUtils";
 import type { DirectMessageState } from "./useDirectMessage";

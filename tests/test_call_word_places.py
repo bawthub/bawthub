@@ -70,7 +70,7 @@ async def test_emit_loop_counts_from_the_start_of_the_call():
     )
     await ws.emit_loop(
         cast(Any, socket),
-        cast(Any, SimpleNamespace(emit=emit, recorder=None)),
+        cast(Any, SimpleNamespace(emit=emit)),
         asyncio.Queue(),
     )
     words = {m["delta"]: m["at"] for m in sent if m["type"] == "response.text.delta"}

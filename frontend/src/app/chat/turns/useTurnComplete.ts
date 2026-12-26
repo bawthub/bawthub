@@ -16,8 +16,9 @@
  * snapshots at event-dispatch time, not post-await).
  */
 import { useEffect, useEffectEvent, useRef, type RefObject } from "react";
-import { useChatStore, deduplicateMessages, type Message } from "../useChatStore";
+import { useChatStore, type Message } from "../useChatStore";
 import { normalizeHistoryPayload, parseHistoryScope } from "../history/normalize";
+import { oldestForPage, resolveRecentHistory } from "../history/rebaseRecentTail";
 import type { TurnCompleteEvent } from "../useUnifiedEventStream";
 import type { SessionResetDetail } from "../unifiedSessionResetHandler";
 import type { ChatStreamContextValue } from "../stream/ChatStreamContext";
@@ -26,10 +27,11 @@ import { eventTargetsDisplayedThread, getCurrentDisplayedThread } from "../threa
 import { streamMatchesTerminal } from "../stream/terminalStreamCleanup";
 import { liveTurns } from "./liveTurns";
 import { matchesProjectedTurn } from "./matchesProjectedTurn";
-import { adoptSavedReply, buildFailedTurnMessage, buildTurnFallbackMessage, type TurnFallbackInput } from "./settleTurn";
+import { adoptSavedReply, buildFailedTurnMessage, buildTurnFallbackMessage, isFailedTurn, isStoppedTurn, type TurnFallbackInput } from "./settleTurn";
 import { chatTrace } from "../chatDebug";
 import { awaitStreamDelivered, turnEndNeedsHistory } from "../stream/deliveredStreams";
 import { turnWasShed } from "../stream/unifiedEventAdmission";
+import { onAppEvent } from "@/lib/appEvents";
 
 export interface UseTurnCompleteArgs {
   selectedUser: string;
@@ -72,8 +74,7 @@ export function useTurnComplete({
   // The actual handler logic lives in a useEffectEvent so the effect itself
   // only depends on `selectedUser` (the only value the rule was warning about)
   // while still reading fresh callbacks for fetchToolActivity / reconcile.
-  const handleTurnCompleteSse = useEffectEvent(async (e: Event) => {
-      const event = (e as CustomEvent).detail as TurnCompleteEvent;
+  const handleTurnCompleteSse = useEffectEvent(async (event: TurnCompleteEvent) => {
       chatTrace("[ChatUI] Turn complete via SSE:", event.turn_id, event.status, "bot:", event.bot_id,
         "selectedBot:", selectedBotRef.current, "shownRunning:", event.was_shown_running,
         "isAgent:", isAgentBotRef.current);
@@ -167,7 +168,7 @@ export function useTurnComplete({
       // beat that race (and cover the abort-all path) commit the captured
       // partial locally now, for any bot type. The next history merge replaces
       // it with the server row, which has the same id.
-      const turnAborted = event.end_reason === "aborted" || event.status === "cancelled";
+      const turnAborted = isStoppedTurn(event);
 
       // TASK-790: a turn that died upstream (bridge watchdog timeout, CLI
       // crash, provider dead-air) must NEVER end silently. The backend now
@@ -177,11 +178,7 @@ export function useTurnComplete({
       // below never refetches history, so without this the bubble just stops
       // mid-sentence with no error and no retry hint — the exact silent death
       // this fixes. The server row merges over this by id later.
-      const turnFailed = !turnAborted && (
-        event.status === "error" ||
-        event.status === "timeout" ||
-        event.end_reason === "upstream_error"
-      );
+      const turnFailed = isFailedTurn(event);
       // TASK-1267: every local commit for this turn resolves to ONE row (server
       // UUID → existing copy → the turn's provisional id).
       const fallbackInput = (): TurnFallbackInput => ({
@@ -225,15 +222,21 @@ export function useTurnComplete({
             if (!stillOnTurnPane() || !eventTargetsDisplayedThread(bot, event.session_id)) return;
             const hist = normalizeHistoryPayload(histPayload);
             const scope = parseHistoryScope(histPayload);
-            const current = useChatStore.getState().getBotState(bot).messages;
+            const previous = useChatStore.getState().getBotState(bot);
             // Recovered completions carry no reply text, so a failure commits a
             // generic note first. The saved reply says what really happened.
             const local = turnFailed && !event.response_text
-              ? adoptSavedReply(current || [], hist.messages, event.assistant_message_id)
-              : current || [];
-            const merged = deduplicateMessages([...local, ...hist.messages]);
+              ? adoptSavedReply(previous.messages, hist.messages, event.assistant_message_id)
+              : previous.messages;
+            // This page is only the last few rows: pages the reader already
+            // scrolled up to keep their place.
+            const { messages: merged, hasMore, oldest } = resolveRecentHistory({
+              existing: local, tail: hist.messages, authoritativeTail: false, showLoading: false, scopeMatches: true,
+              hasMore: hist.hasMore, oldest: oldestForPage(hist.hasMore, hist.oldestTimestamp, hist.messages),
+              previousHasMore: previous.hasMore, previousOldest: previous.oldestTimestamp,
+            });
             useChatStore.getState().setMessages(bot, merged);
-            useChatStore.getState().setPagination(bot, hist.hasMore, hist.oldestTimestamp);
+            useChatStore.getState().setPagination(bot, hasMore, oldest);
             useChatStore.getState().setHistoryUsesUserFilter(
               bot,
               typeof scope?.usedUserFilter === "boolean" ? scope.usedUserFilter : Boolean(user),
@@ -292,8 +295,7 @@ export function useTurnComplete({
         followBottom({ settle: true });
       });
     });
-  const handleSessionResetSse = useEffectEvent((e: Event) => {
-    const event = (e as CustomEvent).detail as SessionResetDetail;
+  const handleSessionResetSse = useEffectEvent((event: SessionResetDetail) => {
     // TASK-3955: the turn that answers in the new session is still running, so
     // its typing row, loading state and resume stay.
     if (event.endedTurnIds) return;
@@ -303,13 +305,11 @@ export function useTurnComplete({
   });
 
   useEffect(() => {
-    const onTurnComplete = (e: Event) => { void handleTurnCompleteSse(e); };
-    const onSessionReset = (e: Event) => { handleSessionResetSse(e); };
-    window.addEventListener("app:turn-complete", onTurnComplete);
-    window.addEventListener("app:session-reset", onSessionReset);
+    const offTurnComplete = onAppEvent("app:turn-complete", (event) => { void handleTurnCompleteSse(event); });
+    const offSessionReset = onAppEvent("app:session-reset", (event) => { handleSessionResetSse(event); });
     return () => {
-      window.removeEventListener("app:turn-complete", onTurnComplete);
-      window.removeEventListener("app:session-reset", onSessionReset);
+      offTurnComplete();
+      offSessionReset();
     };
   }, []);
 }

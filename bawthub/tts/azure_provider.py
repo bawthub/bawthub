@@ -128,6 +128,9 @@ _DEFAULT_VOICE_CATALOG: list[VoiceInfo] = [
     ),
 ]
 
+# A locale and a name: "en-US-Ava:DragonHDLatestNeural", "zh-CN-liaoning-XiaobeiNeural".
+_AZURE_VOICE_ID = re.compile(r"[a-z]{2,3}(-[A-Za-z0-9]+)+(:[A-Za-z0-9]+)?Neural")
+
 DEFAULT_AZURE_VOICE = "en-US-Ava:DragonHDLatestNeural"
 
 # Voice catalog is fully data-driven (TASK-174 followup): the registry
@@ -376,6 +379,7 @@ class AzureTTSProvider(BaseTTSProvider):
         self.speech_region = speech_region
         self.speech_endpoint = speech_endpoint
         self.voice = voice or DEFAULT_AZURE_VOICE
+        self._full_catalog = False
         self._voice_catalog = (
             voice_catalog if voice_catalog is not None else list(_DEFAULT_VOICE_CATALOG)
         )
@@ -444,6 +448,13 @@ class AzureTTSProvider(BaseTTSProvider):
     def available_voices(self) -> list[VoiceInfo]:
         return list(self._voice_catalog)
 
+    def owns_voice(self, voice_id: str) -> bool:
+        """A listed voice, or, until the full list has loaded, any id shaped
+        like an Azure voice, so another engine is never sent it."""
+        return super().owns_voice(voice_id) or (
+            not self._full_catalog and bool(_AZURE_VOICE_ID.fullmatch(voice_id))
+        )
+
     def set_voice_catalog(self, voices: list[VoiceInfo]) -> None:
         self._voice_catalog = list(voices)
 
@@ -462,6 +473,7 @@ class AzureTTSProvider(BaseTTSProvider):
                 cached_at, voices = entry
                 if (time.monotonic() - cached_at) < _VOICE_LIST_TTL_SEC:
                     self._voice_catalog = list(voices)
+                    self._full_catalog = True
                     return
 
             voices = await self._fetch_voice_list()
@@ -473,6 +485,7 @@ class AzureTTSProvider(BaseTTSProvider):
 
             _voice_list_cache[cache_key] = (time.monotonic(), voices)
             self._voice_catalog = list(voices)
+            self._full_catalog = True
             logger.info(
                 "Azure catalog: %d voices loaded for region %s", len(voices), cache_key
             )
@@ -735,7 +748,6 @@ class AzureTTSProvider(BaseTTSProvider):
         self,
         *,
         voice: str | None = None,
-        recorder: Any = None,  # noqa: ARG002 - unused; here to match registry contract
         get_time: Callable[[], float] | None = None,
         # TASK-176: optional per-call overrides. The /v1/tts/preview endpoint
         # passes these to preview a tweak without saving it; runtime synth

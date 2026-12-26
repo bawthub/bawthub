@@ -10,11 +10,13 @@ import websockets
 from pydantic import BaseModel, TypeAdapter
 
 from bawthub.constants import (
+    FINAL_ONLY_STT_PROVIDERS,
     FRAME_TIME_SEC,
     GPU_STT_PROVIDERS,
     HEADERS,
     PAUSE_ATTACK_TIME,
     PAUSE_RELEASE_TIME,
+    SAMPLES_PER_FRAME,
     SPEECH_TO_TEXT_PATH,
     STT_DELAY_SEC,
     STT_FALLBACK_SERVER,
@@ -31,6 +33,10 @@ logger = getLogger(__name__)
 
 # How long shutdown waits for the reader to finish once the socket closed.
 ITERATOR_FINISH_TIMEOUT_SEC = 2.0
+# TASK-4225: the streaming recognizer drops or garbles a first word spoken in the
+# very first frames, so each connection starts with about 1 s of silence. It is
+# read faster than real time, and no clock here counts it.
+LEAD_IN_FRAMES = 13
 
 
 class STTWordMessage(BaseModel):
@@ -115,6 +121,7 @@ class SpeechToText(ServiceWithStartup):
         # TASK-3474: monotonic time of the last Step consumed, so a deaf call
         # can tell a stalled reader from a recognizer that hears no words.
         self.last_step_at: float | None = None
+        self.lead_in_sec = 0.0  # silence sent before the caller's audio
         self.current_time = -STT_DELAY_SEC
         self.time_since_first_audio_sent = Stopwatch(autostart=False)
         self.waiting_first_step: bool = True
@@ -161,6 +168,14 @@ class SpeechToText(ServiceWithStartup):
         else:
             logger.warning("STT websocket not connected")
 
+    async def _send_lead_in(self) -> None:
+        if self.provider in FINAL_ONLY_STT_PROVIDERS:
+            return  # they read whole utterances, not frame by frame
+        for _ in range(LEAD_IN_FRAMES):
+            await self._send({"type": "Audio", "pcm": [0.0] * SAMPLES_PER_FRAME})
+        self.lead_in_sec = LEAD_IN_FRAMES * FRAME_TIME_SEC
+        self.current_time -= self.lead_in_sec
+
     def _release_gpu_work(self) -> None:
         if self._gpu_work_id is not None:
             from bawthub.voice_sessions import voice_sessions
@@ -189,6 +204,7 @@ class SpeechToText(ServiceWithStartup):
             message_dict = msgpack.unpackb(message_bytes)  # type: ignore
             message = STTMessageAdapter.validate_python(message_dict)
             if isinstance(message, STTReadyMessage):
+                await self._send_lead_in()
                 return
             if isinstance(message, STTErrorMessage):
                 raise MissingServiceAtCapacity("stt")
@@ -254,6 +270,9 @@ class SpeechToText(ServiceWithStartup):
                 match message:
                     case STTWordMessage():
                         self.received_words += 1
+                        message.start_time = max(
+                            0.0, message.start_time - self.lead_in_sec
+                        )
                         yield message
                     case STTPartialMessage():
                         yield message

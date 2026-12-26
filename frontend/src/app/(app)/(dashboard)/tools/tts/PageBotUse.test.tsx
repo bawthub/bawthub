@@ -21,10 +21,10 @@ mock.module("@/lib/preferences", { namedExports: {
   usePreferences: () => ({ loading: false }),
 } });
 mock.module("@/lib/useBots", { namedExports: { useBotBySlug: () => ({ bot: null, isLoading: false }) } });
-mock.module("@/lib/useSystemHealth", { namedExports: { useSystemHealth: () => ({ data: undefined, isSuccess: false, isError: false, isFetching: false }) } });
+mock.module("@/app/system/useSystemHealth", { namedExports: { useSystemHealth: () => ({ data: undefined, isSuccess: false, isError: false, isFetching: false }) } });
 mock.module("@/app/VoiceCapability", { namedExports: { useVoiceConfigured: () => true } });
 mock.module("@/app/useBackendServerUrl", { namedExports: { useBackendServerUrl: () => null } });
-mock.module("@/app/notifications/liveRefresh", { namedExports: { useLiveRefresh: () => {} } });
+mock.module("@/lib/notifications/liveRefresh", { namedExports: { useLiveRefresh: () => {} } });
 
 test("TASK-3845: picking a bot settles when no chat voice was ever saved", async () => {
   const { default: PageBotUse } = await import("./PageBotUse");

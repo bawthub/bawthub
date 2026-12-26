@@ -1,3 +1,5 @@
+import { requestJson } from "@/lib/apiClient";
+
 export type MediaAsset = {
   asset_id: string;
   kind: "image" | "file";
@@ -14,7 +16,8 @@ export type MediaAsset = {
   /** One-sentence image description; absent until the backend has written it. */
   caption?: string | null;
 };
-export type MediaPage = { items: MediaAsset[]; total: number; total_bytes: number; limit: number; offset: number };
+/** `as_of` is when the server read the list, in its own clock's milliseconds. */
+export type MediaPage = { items: MediaAsset[]; total: number; total_bytes: number; limit: number; offset: number; as_of: number };
 
 export function assetUrl(asset: MediaAsset, variant?: "thumb" | "preview"): string {
   return `/api/chat/uploads/${encodeURIComponent(asset.asset_id)}${variant && asset.kind === "image" ? `/${variant}` : ""}`;
@@ -30,28 +33,14 @@ export function inLibrary(asset: MediaAsset): boolean {
 export function sourceLabel(asset: MediaAsset): string {
   return inLibrary(asset) ? "uploaded here" : asset.source.replaceAll("_", " ");
 }
-export function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 ** 2) return `${(bytes / 1024).toFixed(1)} KB`;
-  if (bytes < 1024 ** 3) return `${(bytes / 1024 ** 2).toFixed(1)} MB`;
-  return `${(bytes / 1024 ** 3).toFixed(1)} GB`;
-}
 export function canDelete(asset: MediaAsset, user: string): boolean {
   return !!user && user !== "_anonymous" && (asset.owner_user_id === null || asset.owner_user_id === user);
 }
-async function requireOk(response: Response): Promise<void> {
-  if (response.ok) return;
-  const body = await response.json().catch(() => null);
-  throw new Error(typeof body?.detail === "string" ? body.detail : typeof body?.error === "string" ? body.error : `Media request failed (${response.status})`);
-}
 export async function browseMedia(params: URLSearchParams, signal: AbortSignal): Promise<MediaPage> {
-  const response = await fetch(`/api/chat/uploads?${params}`, { signal, cache: "no-store" });
-  await requireOk(response);
-  return response.json();
+  return requestJson<MediaPage>(`/api/chat/uploads?${params}`, { signal }, "Media request failed");
 }
 export async function deleteMedia(asset: MediaAsset, user: string): Promise<void> {
-  const response = await fetch(`/api/chat/uploads?id=${encodeURIComponent(asset.asset_id)}`, {
+  await requestJson<unknown>(`/api/chat/uploads?id=${encodeURIComponent(asset.asset_id)}`, {
     method: "DELETE", headers: { "X-Entity-Hint": user },
-  });
-  await requireOk(response);
+  }, "Media request failed");
 }

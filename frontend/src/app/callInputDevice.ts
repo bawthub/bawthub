@@ -14,7 +14,7 @@
  * the route too, and the capture came back silent. The default input follows
  * whatever route Telecom picked (Bluetooth, speaker or earpiece).
  */
-import { inNativeShell } from "./nativeShell/nativeShell";
+import { inNativeShell } from "@/lib/nativeShell";
 
 // Only real Bluetooth inputs. Chrome on Android always lists the phone's own
 // "Headset earpiece" input, before "Bluetooth headset"; picking it routes the

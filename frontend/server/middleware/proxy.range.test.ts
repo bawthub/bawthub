@@ -1,6 +1,6 @@
 /**
  * TASK-1115: saved reply audio seeks through the proxy. Range and validators
- * reach llm-bawt; 206, 416, 304 and HEAD come back with their headers and no
+ * reach llm-bawt; 206, 416, 204, 304 and HEAD come back with their headers and no
  * invented body.
  */
 import assert from "node:assert/strict";
@@ -54,6 +54,12 @@ test("range, if-range and if-none-match are forwarded and statuses pass through"
   assert.equal(same.status, 304);
   assert.equal(seen.at(-1)?.inm, '"e"');
   assert.equal(await same.text(), "");
+
+  // A 204 has no Content-Type, so it was once re-encoded as JSON and failed.
+  reply = () => new Response(null, { status: 204 });
+  const empty = await app.request(PATH);
+  assert.equal(empty.status, 204);
+  assert.equal(empty.body, null);
 
   reply = () => new Response(null, { status: 200, headers: {
     "Content-Type": "audio/wav", "Content-Length": "100", "Accept-Ranges": "bytes" } });

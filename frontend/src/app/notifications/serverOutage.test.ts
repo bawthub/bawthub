@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { useNotificationStore } from "./useNotificationStore";
+import { useNotificationStore } from "@/lib/notifications/useNotificationStore";
 import { enterServerOutage, isOutageStatus, isServerOutage, notePathHealthy, resetServerOutage } from "./serverOutage";
 
 test("an outage raises one notice however many requests fail, and clears itself", () => {

@@ -14,7 +14,7 @@ Object.defineProperties(globalThis, {
   requestAnimationFrame: { configurable: true, value: (callback: FrameRequestCallback) => { callback(0); return 1; } },
   IS_REACT_ACT_ENVIRONMENT: { configurable: true, value: true },
 });
-import { useAppStore } from "../../useAppStore";
+import { useAppStore } from "@/lib/useAppStore";
 import { useQuotaWarningDismissals as store, quotaWarningCondition, restoreQuotaWarningDismissals } from "./quotaWarningDismissals";
 import QuotaSummary, { QuotaProviderCard } from "../../(app)/(dashboard)/tools/_components/QuotaSummary";
 import QuotasPage from "../../(app)/(dashboard)/tools/settings/quotas/page";

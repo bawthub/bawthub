@@ -6,13 +6,15 @@ export const PLAYGROUND_OPEN_PARAM = "open";
 
 const ARTIFACT_ID_RE = /^pg_[0-9A-Za-z]{10,40}$/;
 
+export const isArtifactId = (id: string) => ARTIFACT_ID_RE.test(id);
+
 /** App path that opens one artifact; playground_send's receipt carries it. */
 export function playgroundArtifactPath(id: string): string {
   return `${PLAYGROUND_PATH}?${PLAYGROUND_OPEN_PARAM}=${encodeURIComponent(id)}`;
 }
 
-/** The in-app path of a same-origin link that opens one artifact, or null. */
-export function playgroundArtifactLinkPath(
+/** The artifact a same-origin link opens, or null. */
+export function artifactIdFromLink(
   href: string,
   // globalThis, not window: the server tsconfig (no DOM lib) imports this file.
   currentUrl = (globalThis as { location?: { href?: string } }).location?.href ?? "http://localhost/",
@@ -26,12 +28,11 @@ export function playgroundArtifactLinkPath(
     return null;
   }
   if (url.origin !== current.origin || url.pathname.replace(/\/$/, "") !== PLAYGROUND_PATH) return null;
-  const id = playgroundArtifactIdFrom(url.searchParams);
-  return id ? playgroundArtifactPath(id) : null;
+  return playgroundArtifactIdFrom(url.searchParams);
 }
 
 /** The artifact id a Playground deep link names, or null. */
 export function playgroundArtifactIdFrom(params: URLSearchParams): string | null {
   const id = params.get(PLAYGROUND_OPEN_PARAM)?.trim() ?? "";
-  return ARTIFACT_ID_RE.test(id) ? id : null;
+  return isArtifactId(id) ? id : null;
 }

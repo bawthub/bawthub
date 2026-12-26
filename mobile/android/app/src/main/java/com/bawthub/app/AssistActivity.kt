@@ -98,8 +98,6 @@ class AssistActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         current = this
         client = AssistClient(this)
-        // One recognizer pass: the question is sent on its first final result,
-        // with no extra listening window after it (TASK-2984 timing).
         speech = AssistSpeech(
             this,
             onLevel = { level -> if (phase == Phase.LISTENING) orb.level = level },
@@ -137,6 +135,7 @@ class AssistActivity : AppCompatActivity() {
     override fun onDestroy() {
         endQuestion()
         speech.stop()
+        cue.stop()
         orb.mode = OrbView.Mode.IDLE
         io.shutdownNow()
         releaseFocus()
@@ -157,6 +156,7 @@ class AssistActivity : AppCompatActivity() {
 
     private fun listen(followUp: Boolean = false) {
         phase = Phase.LISTENING
+        cue.stop()
         this.followUp = followUp
         question = ""
         reply.setLength(0)
@@ -181,6 +181,9 @@ class AssistActivity : AppCompatActivity() {
 
     /** The mic reopens for a follow-up after a reply, like a continued conversation. */
     private var followUp = false
+
+    /** Heard or felt when the mic closes. */
+    private val cue by lazy { AssistCue(this) }
 
     private fun askAgain() {
         endQuestion()
@@ -221,6 +224,7 @@ class AssistActivity : AppCompatActivity() {
     }
 
     private fun send(text: String) {
+        cue.sent()
         question = text
         phase = Phase.SENDING
         render()
@@ -330,6 +334,7 @@ class AssistActivity : AppCompatActivity() {
                 main.post {
                     if (on && phase == Phase.THINKING) {
                         spoke = true
+                        cue.stop()
                         phase = Phase.SPEAKING
                         render()
                     } else if (!on && replyComplete) finishReply()
@@ -380,6 +385,7 @@ class AssistActivity : AppCompatActivity() {
     }
 
     private fun fail(message: String) {
+        if (phase == Phase.LISTENING) cue.failed()
         voice?.stop()
         voice = null
         PlaybackLock.release(PlaybackLock.ASSIST)

@@ -7,6 +7,7 @@
  */
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { prisma } from "./prisma";
+import { formatDurationWords, formatOverdueWords } from "@/lib/dates";
 import type { HealthCheckConfig } from "@/lib/systemHealth";
 
 type Verdict = { status: "ok" | "down"; reason: string | null; lastActivityAt?: string | null };
@@ -39,11 +40,13 @@ export function evaluateHeartbeat(
   const from = row.lastPingAt ?? row.tokenSetAt;
   const age = Math.max(0, Math.round((nowMs - from.getTime()) / 1000));
   if (age <= allowed) return { status: "ok", reason: null };
+  const late = formatOverdueWords(age, config.heartbeat.periodSeconds);
+  const period = formatDurationWords(config.heartbeat.periodSeconds);
   return {
     status: "down",
     reason: row.lastPingAt
-      ? `no ping for ${age}s (expected every ${config.heartbeat.periodSeconds}s)`
-      : `never pinged (token set ${age}s ago, expected every ${config.heartbeat.periodSeconds}s)`,
+      ? `no ping for ${late} (expected every ${period})`
+      : `never pinged (token set ${late} ago, expected every ${period})`,
   };
 }
 

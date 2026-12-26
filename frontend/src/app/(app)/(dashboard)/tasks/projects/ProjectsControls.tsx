@@ -6,9 +6,9 @@
 
 import { useCallback, useMemo, useRef, useState, type ComponentType } from "react";
 import { Clock, Eye, GripVertical, LayoutGrid, Plus, RefreshCw, Table2 } from "lucide-react";
-import AnchoredPopover from "@/app/AnchoredPopover";
+import AnchoredPopover from "@/lib/ui/AnchoredPopover";
 import { TaskTag } from "@/app/tasks/TaskTag";
-import { useTaskModalStore } from "@/app/tasks/useTaskModalStore";
+import { useTaskModalStore } from "@/lib/useTaskModalStore";
 import { CONTROL, SearchControl, toolButton } from "../board/BoardViewControls";
 import BotStatusStrip from "./BotStatusStrip";
 import {
@@ -88,7 +88,7 @@ function ReviewMenu({ items }: { items: ReviewItem[] }) {
         <Eye className="h-3.5 w-3.5" aria-hidden />
         <span className="tabular-nums">{items.length}</span>
       </button>
-      <AnchoredPopover open={open} onClose={close} anchorRef={trigger} align="right" offset={6} className="floating-glass-surface z-[220] w-72 overflow-hidden rounded-xl border sm:w-80">
+      <AnchoredPopover open={open} onClose={close} anchorRef={trigger} align="right" offset={6} className="floating-glass-surface w-72 overflow-hidden rounded-xl border sm:w-80">
         <div role="dialog" aria-label="Pending review">
           <div className="border-b border-white/8 px-3 py-2 text-caption font-semibold uppercase tracking-wider text-amber-300/70">
             Pending review ({items.length})

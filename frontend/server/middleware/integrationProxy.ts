@@ -1,6 +1,10 @@
 /** OAuth requires browser cookies and un-followed redirects, unlike JSON proxying. */
 import type { Context } from "hono";
+import { llmFetch, logLlmFailure } from "../lib/llmFetch";
 import { contextRequestHost } from "../lib/originRequest";
+
+/** llm-bawt may itself be waiting on the account's provider. */
+const REPLY_TIMEOUT_MS = 60_000;
 
 /** Mutations whose response sets a `__Secure-` browser-binding cookie. */
 const BINDING_FLOW = /^\/v1\/integrations\/(?:[^/]+\/connect|mcp-servers\/[^/]+\/connect|nextcloud-talk\/login(?:\/poll)?)$/;
@@ -79,8 +83,9 @@ export async function proxyIntegration(
     .find((part) => part.startsWith(cookieName));
   if (cookie) headers.set("cookie", cookie);
   try {
-    const response = await fetch(targetUrl, {
-      method, headers, redirect: "manual", cache: "no-store",
+    const response = await llmFetch(c, targetUrl.toString(), {
+      method, headers: Object.fromEntries(headers), redirect: "manual", startTimeoutMs: REPLY_TIMEOUT_MS,
+      signal: null, // A sign-in callback is a GET that changes things: finish it.
       ...(!["GET", "HEAD"].includes(method) ? { body: boundBody ?? await c.req.text() } : {}),
     });
     const out = new Headers({ "cache-control": "no-store", "referrer-policy": "no-referrer" });
@@ -98,7 +103,8 @@ export async function proxyIntegration(
       out.set("location", destination.pathname + destination.search);
     }
     return new Response(response.body, { status: response.status, headers: out });
-  } catch {
+  } catch (err) {
+    logLlmFailure(c, err);
     return c.json({ detail: "Integration backend unavailable" }, 503);
   }
 }

@@ -17,6 +17,10 @@ const MAX_CONTROL_HEIGHT = 72;
  * the row itself is a pointer that has followed it down onto a pill, which
  * keeps it there to be pressed.
  *
+ * A notice with its own button (Undo) is the one the mouse comes for, so it
+ * stays put when the pointer moves up onto it from the page (TASK-4161). One
+ * that arrives under a still pointer moves away like the rest.
+ *
  * A finger never rests anywhere, so on touch the row instead stays below any
  * fixed page control its pills would land on. The app's own menu is the
  * exception: there the pills sit on it, and swipe away.
@@ -27,17 +31,22 @@ export function useRowClearOfPointer(rowRef: RefObject<HTMLElement | null>, acti
   const lastTop = useRef(0);
   const touch = useRef(false);
 
-  const place = useRef(() => {});
+  // The pointer came up onto a resting notice to press its button.
+  const reaching = useRef(false);
+
+  const place = useRef<(moved?: boolean) => void>(() => {});
 
   // Every render, before paint: pills arrive, change and leave under a still
   // pointer, and one that arrives over a button is never drawn on it.
   useLayoutEffect(() => {
-    place.current = () => {
+    place.current = (moved = false) => {
       const row = rowRef.current;
-      if (!active || !row) { setTop(null); return; }
+      if (!active || !row) { reaching.current = false; setTop(null); return; }
       const at = pointer.current;
       const restBottom = restTop() + row.offsetHeight;
       let clear: number | null = null;
+      reaching.current = !!at && (reaching.current || (moved && top === null)) && onActionPill(row, at, restBottom);
+      if (reaching.current) { setTop(null); return; }
       if (!at && (touch.current || window.matchMedia("(hover: none)").matches)) {
         clear = belowPageControls(row, restTop() + row.offsetHeight / 2);
       } else if (at && at.y < restBottom + MAX_CONTROL_HEIGHT * 2) {
@@ -63,7 +72,7 @@ export function useRowClearOfPointer(rowRef: RefObject<HTMLElement | null>, acti
     const moved = (event: PointerEvent) => {
       touch.current = event.pointerType === "touch";
       pointer.current = touch.current ? null : { x: event.clientX, y: event.clientY };
-      place.current();
+      place.current(true);
     };
     const left = () => { pointer.current = null; place.current(); };
     // A press can open a page with its own toolbar under pills already showing.
@@ -85,6 +94,14 @@ export function useRowClearOfPointer(rowRef: RefObject<HTMLElement | null>, acti
   }, []);
 
   return active ? top : null;
+}
+
+/** Over a notice with its own button, or in the gap between it and the row's bottom edge. */
+function onActionPill(row: HTMLElement, at: { x: number; y: number }, restBottom: number): boolean {
+  return [...row.querySelectorAll("li[data-has-action]")].some((pill) => {
+    const box = pill.getBoundingClientRect();
+    return at.x >= box.left && at.x < box.right && at.y >= box.top && at.y < Math.max(box.bottom, restBottom);
+  });
 }
 
 /** The resting row's top: the screen edge, or below the ops strip where there's no menu bar. */

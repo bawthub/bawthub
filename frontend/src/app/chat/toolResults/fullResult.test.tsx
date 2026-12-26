@@ -4,7 +4,7 @@ import test from "node:test";
 import { ClaudeToolBodyFullscreen } from "../ClaudeToolCallCard";
 import ToolResultDisclosure, { disclosureStatus } from "../ToolResultDisclosure";
 import { prettyJson } from "../ToolResultInspector";
-import { useAppStore } from "../../useAppStore";
+import { useAppStore } from "@/lib/useAppStore";
 import { botsAvailableSummary, parseBotsAvailable } from "./botsResults";
 import { TOOL_RESULT_BODIES, toolResultRendererId } from "./registry";
 import { call, markup } from "./testRender";

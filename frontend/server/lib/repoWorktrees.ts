@@ -30,10 +30,6 @@ export function worktreeId(parentId: string, hostPath: string): string {
   return `wt-${parentId}-${digest}`;
 }
 
-export function isWorktreeId(id: string): boolean {
-  return /^wt-.+-[0-9a-f]{16}$/.test(id);
-}
-
 /** Parent repo id embedded in a worktree id (null for an ordinary repo id). */
 export function worktreeParentId(id: string): string | null {
   const match = /^wt-(.+)-[0-9a-f]{16}$/.exec(id);

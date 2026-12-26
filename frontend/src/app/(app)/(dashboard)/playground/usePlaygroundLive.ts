@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useLiveRefresh } from "@/app/notifications/liveRefresh";
+import { useLiveRefresh } from "@/lib/notifications/liveRefresh";
 
 /**
  * Keep every `["playground", …]` query current without a timer (TASK-1184).

@@ -3,7 +3,6 @@ import type OpusRecorder from "opus-recorder";
 import { createMicOpusRecorder, releaseMicOpusRecorder } from "./micOpusRecorder";
 import { keepCallAudioRunning, micSnapshot } from "./callAudioKeepAlive";
 import { createOpusStartupBuffer } from "./opusStartupBuffer";
-import { avatarSpeechPending, interruptAvatarSpeech, pushAvatarSpeech } from "./avatar/live/liveAvatarSink";
 import { DECODER_RESAMPLE_QUALITY } from "./useRealtimeAudioOutput";
 import { useVoiceCallControls } from "./voiceCallControls";
 import { startCallAudioDiagnostics, type CallAudioDiagnostics } from "./callAudioDiagnostics";
@@ -136,7 +135,6 @@ export const useAudioProcessor = (
           onHeard: (hearing) => useVoiceCallControls.getState().setBotHeard(hearing),
           onSpeaking: (botSpeaking) => useVoiceCallControls.setState({ botSpeaking }),
           outputLatency: () => (audioContext.baseLatency || 0) + (audioContext.outputLatency || 0),
-          avatarPending: avatarSpeechPending,
         });
         outputWorklet.port.onmessage = (event: MessageEvent<unknown>) => {
           const played = (event.data as { playedSamples?: unknown } | null)?.playedSamples;
@@ -151,7 +149,6 @@ export const useAudioProcessor = (
           replyCut = true;
           outputWorklet.port.postMessage({ type: "reset" });
           words.clear();
-          interruptAvatarSpeech();
         };
         const replyStarted = resources.replyStarted = () => { replyCut = false; words.clear(); };
         decoder.onmessage = (event: MessageEvent<unknown>) => {
@@ -162,14 +159,8 @@ export const useAudioProcessor = (
             words.frame(payload[0].length / audioContext.sampleRate, true);
             return;
           }
-          // Live avatar (TASK-2825): it plays this speech in sync with the face.
-          if (payload[0] instanceof Float32Array && pushAvatarSpeech(payload[0], audioContext.sampleRate)) {
-            diagnostics.frameDecoded(payload[0], true);
-            words.frame(payload[0].length / audioContext.sampleRate, true);
-            return;
-          }
           if (payload[0] instanceof Float32Array) {
-            diagnostics.frameDecoded(payload[0], false);
+            diagnostics.frameDecoded(payload[0]);
             words.frame(payload[0].length / audioContext.sampleRate, false);
           }
           outputWorklet.port.postMessage({ frame: payload[0], type: "audio", micDuration });

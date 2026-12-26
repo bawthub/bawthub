@@ -1,6 +1,5 @@
 import type { OidcProviderSummary } from "./authClient";
 
-export const AUTH_SETTINGS_CHANGED_EVENT = "app:auth-settings-changed";
 export const OIDC_SETTINGS_KEY = ["auth", "oidc-settings"] as const;
 
 export interface OidcProviderConfig extends OidcProviderSummary {

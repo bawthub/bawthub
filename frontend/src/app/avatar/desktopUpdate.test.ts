@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { markBox, type TauriInvoke } from "./desktopMode";
+import { markBox, type TauriInvoke } from "@/lib/desktopMode";
 import { openingNotice, updateActions, type DesktopUpdateNotice } from "./desktopUpdate";
 
 const app = (answers: Record<string, unknown>): TauriInvoke => async (cmd) => {

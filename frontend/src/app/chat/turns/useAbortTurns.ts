@@ -1,10 +1,10 @@
 /** Abort requests are commands, not terminal events. The authoritative
  * turn_complete path owns stream/partial/tool cleanup after persistence. */
 import { useCallback } from "react";
-import { notify } from "../../notifications/notify";
+import { notify } from "@/lib/notifications/notify";
 import { useChatStore } from "../useChatStore";
 import { isSideTurn, rowIsSide, useSideChats, type ChatLane } from "../sideChat/sideChatStore";
-import { fetchTurnLogs } from "../turnLogs";
+import { fetchTurnLogs, type TurnLogRecord } from "../turnLogs";
 import { liveTurns } from "./liveTurns";
 import { startingQueuedMessageIds, useStartingOrdinaryTurns } from "./startingQueuedTurns";
 import { reportStopOutcome, requestTurnStop, type StopProvenance } from "./stopTurn";
@@ -16,6 +16,9 @@ export interface UseAbortTurnsArgs {
   sessionId: string | null;
   /** TASK-3888: the chat being written to; Stop only ever ends its reply. */
   lane?: ChatLane;
+  /** This page shows no conversation to match a turn against, so a turn the
+   *  server lists as running is the one to stop; the newest if there are more. */
+  anyThread?: boolean;
   chatStream: Pick<ChatStreamContextValue, "getStreamsForBot">;
   setComposerActionsOpen: (v: boolean) => void;
 }
@@ -32,6 +35,7 @@ export function useAbortTurns({
   selectedUser,
   sessionId,
   lane = "main",
+  anyThread = false,
   chatStream,
   setComposerActionsOpen,
 }: UseAbortTurnsArgs): AbortTurnsApi {
@@ -109,10 +113,13 @@ export function useAbortTurns({
     // Discovery is best effort; a failed read still stops the known, scoped turns.
     const params = new URLSearchParams({ bot_id: selectedBot, limit: "100", active_only: "true" });
     if (selectedUser) params.set("user_id", selectedUser);
-    for (const turn of await fetchTurnLogs(params) ?? []) {
-      if (!turn.id || rowIsSide(turn) !== (lane === "side")) continue;
-      if (lane === "side" ? !store.turnCompletions[`${selectedBot}:${turn.id}`]
-        : belongsHere(turn.id, turn.trigger_message_id ?? undefined)) turnIds.add(turn.id);
+    const running = (await fetchTurnLogs(params) ?? []).filter((turn): turn is TurnLogRecord & { id: string } =>
+      !!turn.id && rowIsSide(turn) === (lane === "side") && !store.turnCompletions[`${selectedBot}:${turn.id}`]);
+    for (const turn of running) {
+      if (lane === "side" || belongsHere(turn.id, turn.trigger_message_id ?? undefined)) turnIds.add(turn.id);
+    }
+    if (!turnIds.size && anyThread && running.length) {
+      turnIds.add(running.reduce((a, b) => ((b.created_at ?? "") > (a.created_at ?? "") ? b : a)).id);
     }
     if (!turnIds.size) {
       notify.warning("No running turn could be identified in this conversation. Nothing was stopped; please retry once the turn connects.", {
@@ -121,7 +128,7 @@ export function useAbortTurns({
       return;
     }
     await Promise.allSettled([...turnIds].map((turnId) => abortTurn(turnId, provenance)));
-  }, [selectedBot, selectedUser, sessionId, lane, chatStream, abortTurn]);
+  }, [selectedBot, selectedUser, sessionId, lane, anyThread, chatStream, abortTurn]);
 
   return { abortTurn, handleAbortTurn, handlePopupAbortTurnClick, handleAbortAgent };
 }
@@ -141,7 +148,7 @@ export function useStopReply({ isAgentBot, chatStream, selectedBot, selectedUser
       && !useSideChats.getState().sideMessages[stream.userMessageId])
     .reduce<ActiveStream | null>((a, b) => (a && a.startedAt >= b.startedAt ? a : b), null);
   const { handleAbortAgent } = useAbortTurns({
-    selectedBot, selectedUser, sessionId: newest?.sessionId ?? null, chatStream, setComposerActionsOpen: noop,
+    selectedBot, selectedUser, sessionId: newest?.sessionId ?? null, anyThread: !newest, chatStream, setComposerActionsOpen: noop,
   });
   return useCallback(async (provenance?: StopProvenance) => {
     if (isAgentBot) await handleAbortAgent(provenance);

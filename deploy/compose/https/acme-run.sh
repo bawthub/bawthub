@@ -109,6 +109,13 @@ mkdir -p "$edge/certs/$domain"
 set -- --server "$server" ${HTTPS_ACME_ARGS:-}
 [ -z "${HTTPS_ACME_EMAIL:-}" ] || set -- "$@" --accountemail "$HTTPS_ACME_EMAIL"
 
+# `acme.sh --remove` forgets a name but leaves its key, and --issue then refuses
+# that name ("Domain key exists"). Clear such leftovers, so an address can be
+# changed back to one used before.
+for state in "/acme.sh/$domain" "/acme.sh/${domain}_ecc"; do
+  [ ! -d "$state" ] || grep -q '^Le_Keylength=' "$state/$domain.conf" 2>/dev/null || rm -rf "$state"
+done
+
 names="-d $domain"
 for each in $(aliases "$domain"); do names="$names -d $each"; done
 echo "https: requesting a certificate for ${names#-d } from $server with $dns (skipped when a valid one exists)"

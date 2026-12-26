@@ -1,4 +1,4 @@
-import { notify } from "../../notifications";
+import { notify } from "@/lib/notifications/notify";
 import { useOrdinaryQueuedDeliveries } from "../turns/ordinaryQueuedDeliveries";
 import { deliveryLifecycleStatus } from "../unifiedInterBotDeliveryHandler";
 import { parseWaitReason } from "../turns/queuedWaitReason";

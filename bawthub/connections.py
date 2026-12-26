@@ -41,10 +41,8 @@ logger = logging.getLogger(__name__)
 
 ConnectionKey = Literal[
     "provider/xai",
-    "integration/unraid",
     "integration/object-store",
     "integration/azure-speech",
-    "integration/home-assistant",
     "integration/moshi",
 ]
 

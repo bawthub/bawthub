@@ -1,10 +1,11 @@
+import { apiError } from "@/lib/apiClient";
 import { useState } from "react";
 import { Bot, GitCommitHorizontal, Loader2 } from "lucide-react";
 import DispatchNoteDialog from "@/app/_components/DispatchNoteDialog";
 import { buildDecisionPrompt, buildDecisionRequest, type DecisionAction } from "./buildDecisionPrompt";
 import WorkspaceCommitDialog from "./WorkspaceCommitDialog";
 import { buildWorkspaceDelivery } from "./buildWorkspaceDelivery";
-import type { WorkspaceFile, WorkspaceFileAttribution, WorkspaceGroup } from "../workspace/types";
+import type { WorkspaceFile, WorkspaceFileAttribution, WorkspaceGroup } from "@/lib/repoWorkspace";
 
 export default function DecisionActionButton({
   action,
@@ -71,10 +72,7 @@ export default function DecisionActionButton({
           },
         })),
       });
-      if (!response.ok) {
-        const detail = await response.text().catch(() => "");
-        throw new Error(detail || "Delivery failed");
-      }
+      if (!response.ok) throw await apiError(response, "Delivery failed");
       setSentBotId(recipient);
       setState("sent");
       setDialogOpen(false);

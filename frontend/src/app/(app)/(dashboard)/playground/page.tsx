@@ -8,17 +8,18 @@
  * after a confirmation. Trash empties itself after the configured days.
  * Search covers title, note and sender; the bot filter narrows any view.
  */
+import { confirmAction } from "@/lib/ui/confirmAction";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
   Archive, ArchiveRestore, FileAudio, FileCode2, FileImage, FileText, FileVideo, Loader2, Mail, MailOpen,
   Paperclip, RotateCcw, Search, Trash2,
 } from "lucide-react";
-import { BotPickerAvatar } from "@/app/chat/BotAvatar";
-import { useBotIcon } from "@/app/chat/useBotIcon";
-import { useBotColors } from "@/app/chat/useBotColors";
+import { BotPickerAvatar } from "@/lib/bots/BotAvatar";
+import { useBotIcon } from "@/lib/bots/useBotIcon";
+import { useBotColors } from "@/lib/bots/useBotColors";
 import { getPalette } from "@/lib/botColorUtils";
-import { notify } from "@/app/notifications";
+import { notify } from "@/lib/notifications/notify";
 import { useBots, type BotRecord } from "@/lib/useBots";
 import { Select } from "@/lib/ui";
 import { ViewTabPanel } from "@/lib/ui/ViewTabs";
@@ -42,6 +43,7 @@ import { ArtifactReplyButtons } from "./ArtifactReplyButtons";
 import { useMailbox } from "./mailbox";
 import { PlaygroundViewer } from "./PlaygroundViewer";
 import { usePlaygroundLive } from "./usePlaygroundLive";
+import { serverErrorAlreadyShown } from "@/lib/requestError";
 
 const KIND_ICON: Record<PlaygroundKind, typeof FileText> = {
   image: FileImage, video: FileVideo, audio: FileAudio, pdf: FileText,
@@ -106,7 +108,11 @@ export default function PlaygroundPage() {
   };
   const apply = async (action: RowAction | "delete") => {
     if (!ready || !selecting) return;
-    if (action === "delete" && !window.confirm(`Delete ${selected.size} selected items forever? This can't be undone.`)) return;
+    if (action === "delete" && !(await confirmAction({
+      title: selected.size === 1 ? "Delete this item forever?" : `Delete ${selected.size} items forever?`,
+      description: "This can't be undone.",
+      confirmLabel: "Delete forever",
+    }))) return;
     setSaving(true);
     try { await batch(view, [...selected], action); }
     finally { select(new Set()); setSaving(false); }
@@ -128,8 +134,9 @@ export default function PlaygroundPage() {
       const result = await openArtifact(id);
       if (mountedRef.current) setOpened(result);
     } catch (error) {
-      const code = error instanceof PlaygroundOpenError ? error.code : "unavailable";
-      if (code === "unavailable") notify.error("Couldn't open it. Try again.");
+      if (!(error instanceof PlaygroundOpenError)) {
+        if (!serverErrorAlreadyShown(error)) notify.error("Couldn't open it. Try again.");
+      }
       // A row the user can see says why; a link can name one that's gone.
       else if (linked) notify.info("That artifact is in Trash or was deleted.");
       if (linked && mountedRef.current) router.replace(PLAYGROUND_PATH);

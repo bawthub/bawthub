@@ -6,6 +6,7 @@ import { resumeGapMs } from "./history/longGapRecovery"; import { applyResponseA
 import { createSseResumeLifecycle, firstConnectReplayPending, firstConnectSinceQuery } from "./stream/sseResumeLifecycle";
 import { handleSideChatEvent } from "./sideChat/sideChatStore";
 import { useThreadStore } from "./threads/useThreadStore";
+import { handleTopicReport } from "../start/reportStore";
 import { handleThreadSwitched } from "./threads/threadSwitchedEvent";
 import { useChatStore } from "./useChatStore";
 import { releaseStopSweptSteer } from "./turns/steerReplyOrder";
@@ -63,6 +64,7 @@ import type {
   SubagentProgressEvent,
   SubagentDoneEvent, InterBotDeliveryEvent, UpstreamStatusEvent,
 } from "./unifiedEventTypes";
+import { emitAppEvent } from "@/lib/appEvents";
 
 // Event types live in ./unifiedEventTypes (extracted to keep this file within
 // the chat-module line budget). Re-exported so existing importers are unchanged.
@@ -197,7 +199,12 @@ export function handleQuestionAnswered(event: QuestionAnsweredEvent): void {
 
 export function handleTurnComplete(received: TurnCompleteEvent): void {
   const store = useChatStore.getState();
-  if (store.turnCompletions[`${received.bot_id}:${received.turn_id}`]) return;
+  const settled = store.turnCompletions[`${received.bot_id}:${received.turn_id}`];
+  if (settled) {
+    // Settled from its saved row, which doesn't list the reply's pictures.
+    if (received.attachments?.length && !settled.attachments?.length) applyTurnCompleteMetadata(received);
+    return;
+  }
   const running = liveTurns(received.bot_id).find((turn) => turn.turnId === received.turn_id);
   const shown = running?.userMessageId;
   // A turn the server cleared as stuck ends without naming its reply; the
@@ -236,9 +243,7 @@ export function handleTurnComplete(received: TurnCompleteEvent): void {
   // into that row and clears the transient copy immediately afterward.
   if (metadataGrafted) store.clearLiveChangedFiles(event.bot_id, event.turn_id);
   // Mounted finalizers may now safely capture and retire the resume cache.
-  window.dispatchEvent(new CustomEvent("app:turn-complete", {
-    detail: { ...event, was_shown_running: !!shown } satisfies TurnCompleteEvent,
-  }));
+  emitAppEvent("app:turn-complete", { ...event, was_shown_running: !!shown } satisfies TurnCompleteEvent);
   forgetTurnAssistantAuthor(event.bot_id, event.turn_id);
 
   cleanupCompletedTurnProjection(event.bot_id, event.turn_id, mappedUserMessageId);
@@ -443,7 +448,7 @@ export function dispatchUnifiedEvent(rawData: string, userId?: string, opts: { f
       if (data.bot_id && data.session && typeof data.session.id === "string") {
         useThreadStore.getState().applySessionUpdate(data.bot_id, evUser, data.session);
       }
-    } else if (data?._type === "messages_removed") handleMessagesRemoved(data); else if (data?._type === "session_resumed") _liveHandlers.sessionResumed(data); else if (data?._type === "response_audio") applyResponseAudioEvent(data); else if (data?._type === "reply_heard") applyReplyHeardEvent(data); else if (data?._type === "dream") noteDreams([data.dream]);
+    } else if (data?._type === "messages_removed") handleMessagesRemoved(data); else if (data?._type === "topic_report") handleTopicReport(data); else if (data?._type === "session_resumed") _liveHandlers.sessionResumed(data); else if (data?._type === "response_audio") applyResponseAudioEvent(data); else if (data?._type === "reply_heard") applyReplyHeardEvent(data); else if (data?._type === "dream") noteDreams([data.dream]);
     else if (data?._type === "session_reset") {
       chatDebug("sse", data.bot_id ?? "global", { event: "session_reset", sessionKey: data.session_key, hadSession: data.had_session, provider: data.provider });
       _liveHandlers.sessionReset(data as SessionResetEvent);
@@ -480,7 +485,7 @@ export function dispatchUnifiedEvent(rawData: string, userId?: string, opts: { f
     } else if (data?._type === "steer_message") {
       _liveHandlers.steerMessage(data as SteerMessageEvent);
     } else if (data?._type === "inter_bot_delivery") {
-      window.dispatchEvent(new CustomEvent("app:inter-bot-delivery", { detail: data }));
+      emitAppEvent("app:inter-bot-delivery", data);
       chatDebug("sse", data.bot_id ?? "global", { event: "inter_bot_delivery", deliveryId: data.delivery_id, status: data.status });
       _liveHandlers.interBotDelivery(data as InterBotDeliveryEvent);
     } else if (data?._type === "llm_response") handleLlmResponse(data); // TASK-2110: idempotent store merge
@@ -580,20 +585,17 @@ export function useUnifiedEventStream({
         markActivity();
         const helloData = JSON.parse(e.data);
         chatDebug("sse", "global", { action: "connected", ...helloData });
-        if (scopeKey === "config-only") {
-          window.dispatchEvent(new CustomEvent("app:bot-config-connected", { detail: helloData }));
-        } else {
+        if (scopeKey !== "config-only") {
           useChatStore.getState().setSseStatus("connected");
           if (streamLiteKey && Array.isArray(helloData.lite_focus)) onLiteHello(helloData, litePromotionDeps(streamUserId));
-          window.dispatchEvent(new CustomEvent("app:sse-connected", { detail: helloData }));
+          seedResumeCursors(helloData.positions);
         }
-        if (scopeKey !== "config-only") seedResumeCursors(helloData.positions);
         // A restarted app (new boot_id) gets the same authoritative rebase as an uncovered reconnect.
-        if (resyncAfterHello(gapMs, /* last: stream recovery before feature refetch */ !isServerOutage() && scopeKey !== "config-only" && (firstConnectReplayPending(helloData, sinceQuery !== "", now) || (sinceQuery === "" && helloData.replay_verdict === true)), scopeKey === "config-only" ? undefined : helloData.boot_id)) window.dispatchEvent(new CustomEvent("app:sse-long-gap", { detail: { gapMs, userId: streamUserId } }));
+        if (resyncAfterHello(gapMs, /* last: stream recovery before feature refetch */ !isServerOutage() && scopeKey !== "config-only" && (firstConnectReplayPending(helloData, sinceQuery !== "", now) || (sinceQuery === "" && helloData.replay_verdict === true)), scopeKey === "config-only" ? undefined : helloData.boot_id)) emitAppEvent("app:sse-long-gap", { gapMs, userId: streamUserId });
       });
 
       // TASK-3181/3691: gapless verdict per connection; uncovered reconnect rebases from the DB.
-      st.es.addEventListener("since_replay", (e: MessageEvent) => { markActivity(); const resync = onSinceReplay(e.data); if (resync && resync.reason !== "connect") window.dispatchEvent(new CustomEvent("app:sse-long-gap", { detail: { gapMs: resync.gapMs, userId: streamUserId } })); });
+      st.es.addEventListener("since_replay", (e: MessageEvent) => { markActivity(); const resync = onSinceReplay(e.data); if (resync && resync.reason !== "connect") emitAppEvent("app:sse-long-gap", { gapMs: resync.gapMs, userId: streamUserId }); });
 
       // Server emits a named heartbeat every 15s (event_stream.py). Unlike SSE
       // comments, EventSource surfaces it — it is the only liveness proof a
@@ -611,7 +613,7 @@ export function useUnifiedEventStream({
     const onStreamError = (err: Event) => {
       chatDebug("sse", "global", { action: "error", attempt: st.attempt + 1 });
       if (!pageHidden) console.warn("[SSE] Connection error, reconnecting (attempt", st.attempt + 1, ")", err); // page exit aborts the stream
-      window.dispatchEvent(new CustomEvent("app:sse-error", { detail: { attempt: st.attempt + 1 } }));
+      emitAppEvent("app:sse-error", { attempt: st.attempt + 1 });
       if (st.disconnectedAt === null) st.disconnectedAt = Date.now(); noteDropped();
       st.es?.close(); st.es = null;
       scheduleReconnect(false);

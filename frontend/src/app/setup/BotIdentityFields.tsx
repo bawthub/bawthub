@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { BotAvatar } from "@/app/chat/BotAvatar";
+import { BotAvatar } from "@/lib/bots/BotAvatar";
 import { getPalette } from "@/lib/botColorUtils";
 import { useIdentityColorMap, useIdentityColorOptions } from "@/lib/useIdentityColors";
 import { EmojiPicker } from "@/lib/ui/EmojiPicker";
@@ -19,7 +19,7 @@ export function BotIdentityPreview({ draft }: { draft: Pick<FirstBotDraft, "avat
 
 /** The shared emoji picker in a popup. */
 export function EmojiPickerPopup({ title = "Choose a bot icon", onPick, onClose }: { title?: string; onPick: (emoji: string) => void; onClose: () => void }) {
-  return <PopupShell label={title} onClose={onClose} zClassName="z-[1200]">
+  return <PopupShell label={title} onClose={onClose}>
     <div className="flex shrink-0 items-center justify-between gap-2 p-3">
       <h3 className="text-body font-semibold text-white">{title}</h3>
       <button type="button" onClick={onClose} className="min-h-11 rounded-lg px-3 text-body text-cyan-100">Done</button>

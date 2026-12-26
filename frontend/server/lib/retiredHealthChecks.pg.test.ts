@@ -9,17 +9,18 @@ import { createPgTestDatabase, pgTestSkip as skip, type PgTestDatabase } from ".
 
 let db: PgTestDatabase | undefined;
 let health: typeof import("./systemHealth");
+let prisma: typeof import("./prisma")["prisma"];
 
 before(async () => {
   if (skip) return;
   db = await createPgTestDatabase("t1439");
   process.env.DATABASE_URL = db.url;
   health = await import("./systemHealth");
+  ({ prisma } = await import("./prisma"));
 });
 
 after(async () => {
   if (skip) return;
-  const { prisma } = await import("./prisma");
   await prisma.$disconnect();
   await db?.close();
 });
@@ -60,15 +61,15 @@ async function slugs(): Promise<string[]> {
 
 test("the untouched retired default is pruned, nothing else, and a second run is a no-op", { skip }, async () => {
   await seedRetired();
-  assert.equal(await health.pruneRetiredDefaultHealthChecks(), 1);
+  assert.equal(await health.pruneRetiredDefaultHealthChecks(prisma), 1);
   assert.deepEqual(await slugs(), ["bridge.claude-code"]);
-  assert.equal(await health.pruneRetiredDefaultHealthChecks(), 0);
+  assert.equal(await health.pruneRetiredDefaultHealthChecks(prisma), 0);
   assert.deepEqual(await slugs(), ["bridge.claude-code"]);
 });
 
 test("a position shifted by restore-defaults does not protect the row", { skip }, async () => {
   await seedRetired({ position: 40 });
-  assert.equal(await health.pruneRetiredDefaultHealthChecks(), 1);
+  assert.equal(await health.pruneRetiredDefaultHealthChecks(prisma), 1);
 });
 
 for (const [label, overrides] of [
@@ -83,16 +84,19 @@ for (const [label, overrides] of [
 ] as const) {
   test(`an operator-${label} row stays`, { skip }, async () => {
     await seedRetired(overrides);
-    assert.equal(await health.pruneRetiredDefaultHealthChecks(), 0);
+    assert.equal(await health.pruneRetiredDefaultHealthChecks(prisma), 0);
     assert.deepEqual(await slugs(), ["bridge.claude-code", "bridge.openclaw"]);
   });
 }
 
-test("listing health checks prunes the retired default", { skip }, async () => {
+test("listing health checks prunes the retired default once per install", { skip }, async () => {
+  await db!.raw.query(`DELETE FROM "DataChange"`);
   await seedRetired();
   const listed = await health.listHealthChecks();
   // llm-bawt.maintenance: an introduced default is added to a seeded table (TASK-1704).
   assert.deepEqual(listed.map((check) => check.slug), ["bridge.claude-code", "llm-bawt.maintenance"]);
+  const { rows } = await db!.raw.query(`SELECT name FROM "DataChange" WHERE name = 'health-checks-retired-defaults'`);
+  assert.equal(rows.length, 1);
 });
 
 // TASK-2125: the native Codex bridge shipped as a docker default, then as a
@@ -110,13 +114,13 @@ for (const kind of ["service", "docker"] as const) {
 
   test(`the untouched ${kind} Codex bridge default is pruned`, { skip }, async () => {
     await insertCodex();
-    assert.equal(await health.pruneRetiredDefaultHealthChecks(), 1);
+    assert.equal(await health.pruneRetiredDefaultHealthChecks(prisma), 1);
     assert.deepEqual(await slugs(), []);
   });
 
   test(`an edited ${kind} Codex bridge row stays`, { skip }, async () => {
     await insertCodex({ updatedAt: "2026-10-20 09:00:00" });
-    assert.equal(await health.pruneRetiredDefaultHealthChecks(), 0);
+    assert.equal(await health.pruneRetiredDefaultHealthChecks(prisma), 0);
     assert.deepEqual(await slugs(), ["bridge.codex"]);
   });
 }
@@ -127,5 +131,5 @@ test("a Codex row with the other shape's target is not a shipped default", { ski
     target: "llm-bawt-codex-bridge", config: "{}", enabled: true, critical: true, position: 4,
     createdAt: SHIPPED, updatedAt: SHIPPED,
   });
-  assert.equal(await health.pruneRetiredDefaultHealthChecks(), 0);
+  assert.equal(await health.pruneRetiredDefaultHealthChecks(prisma), 0);
 });

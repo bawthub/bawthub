@@ -4,8 +4,8 @@ import React, { act } from "react";
 import { Window } from "happy-dom";
 import { QueryClient, QueryClientProvider, notifyManager } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
-import type { OpsJob } from "../(app)/(dashboard)/tools/approvals/_lib/types";
-import { useNotificationStore } from "../notifications/useNotificationStore";
+import type { OpsJob } from "@/lib/opsApi";
+import { useNotificationStore } from "@/lib/notifications/useNotificationStore";
 import SystemStatusBanners from "./SystemStatusBanners";
 import { OPS_STRIP_OFFSET_VAR } from "./opsStrip";
 

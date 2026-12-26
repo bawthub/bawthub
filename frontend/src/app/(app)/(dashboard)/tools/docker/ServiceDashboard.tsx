@@ -1,14 +1,15 @@
 "use client";
 
-import { RefreshCw, ShieldAlert } from "lucide-react";
+import { RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "@/lib/AppLink";
 import { serviceRunHref, type OpsServiceCapability } from "@/lib/opsServiceLink";
 import { useToolsPageControls } from "@/app/tools/toolsPageControls";
 import PageHeader from "../_components/PageHeader";
 import ToolsPageShell from "../_components/ToolsPageShell";
-import { useLiveRefresh } from "@/app/notifications/liveRefresh";
-import { SERVICES_CHANGED_WINDOW_EVENT } from "@/lib/systemHealthApi";
+import { useLiveRefresh } from "@/lib/notifications/liveRefresh";
+import { Notice } from "@/lib/ui/Notice";
+import { onAppEvent } from "@/lib/appEvents";
 
 type Instance = { instanceId: string; state: string; health: string | null; startedAt: string | null; restartCount: number | null };
 type Service = { id: string; project: string; service: string; instances: Instance[]; capabilities: OpsServiceCapability[] | null };
@@ -103,8 +104,8 @@ export default function ServiceDashboard() {
   // with the rows this view shows; write them, no GET. Ops jobs and health
   // verdicts change nothing here on their own. app:resync reloads.
   useEffect(() => {
-    const apply = (event: Event) => {
-      const next = (event as CustomEvent<{ services?: unknown } | null>).detail?.services;
+    return onAppEvent("app:services-changed", (detail) => {
+      const next = (detail as { services?: unknown } | null)?.services;
       const failure = next && typeof next === "object" && "error" in next ? (next as { error: unknown }).error : undefined;
       if (typeof failure !== "string" && !isInventory(next)) { void load(); return; }
       controller.current?.abort();
@@ -113,9 +114,7 @@ export default function ServiceDashboard() {
       setError(typeof failure === "string" ? failure : null);
       setLoading(false);
       setRefreshing(false);
-    };
-    window.addEventListener(SERVICES_CHANGED_WINDOW_EVENT, apply);
-    return () => window.removeEventListener(SERVICES_CHANGED_WINDOW_EVENT, apply);
+    });
   }, [load]);
   useLiveRefresh(() => { void load(); }, {});
 
@@ -127,12 +126,10 @@ export default function ServiceDashboard() {
     <ToolsPageShell header={<PageHeader title="Services" description="First-party services observed by ops. Actions open the operation catalog." />}
     >
       {loading ? <p role="status" className="py-8 text-body text-white/75">Loading service observations…</p> : null}
-      {error ? <div role="alert" className="flex items-start gap-2 rounded-xl border border-red-300/30 bg-red-300/[0.08] p-4 text-body text-red-100">
-        <ShieldAlert className="h-5 w-5 shrink-0" /> {error}
-      </div> : null}
-      {inventory && !inventory.catalogFresh ? <p role="status" className="mb-4 rounded-xl border border-amber-300/30 bg-amber-300/[0.08] p-4 text-body text-amber-100">
+      {error ? <Notice tone="error">{error}</Notice> : null}
+      {inventory && !inventory.catalogFresh ? <Notice tone="warning" className="mb-4">
         Operation catalog unavailable. Instance observations are fresh; actions are disabled.
-      </p> : null}
+      </Notice> : null}
       {inventory && inventory.services.length === 0 ? <p className="rounded-xl border border-white/15 p-6 text-body text-white/75">
         No first-party services observed. Check the configured Compose projects and ops inventory.
       </p> : null}

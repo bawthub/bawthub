@@ -1,23 +1,16 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { unexpectedDrift } from "./check-tenant-migrations.mjs";
+import { schemaDrift } from "./check-tenant-migrations.mjs";
 
-test("an in-sync schema only reports the unmodellable HNSW indexes", () => {
-  const script = [
-    "-- DropIndex",
-    'DROP INDEX "AgentTask_embedding_hnsw";',
-    "",
-    "-- DropIndex",
-    'DROP INDEX "AgentTask_responseEmbedding_hnsw";',
-  ].join("\n");
-  assert.deepEqual(unexpectedDrift(script), []);
+test("an in-sync schema has no drift", () => {
+  assert.deepEqual(schemaDrift("-- This is an empty migration.\n\n"), []);
 });
 
 test("a model added without a migration is drift", () => {
   const script = ['-- CreateTable', 'CREATE TABLE "HealthCheck" (', '    "id" TEXT NOT NULL', ");"].join("\n");
-  assert.deepEqual(unexpectedDrift(script), ['CREATE TABLE "HealthCheck" (', '"id" TEXT NOT NULL', ");"]);
+  assert.deepEqual(schemaDrift(script), ['CREATE TABLE "HealthCheck" (', '"id" TEXT NOT NULL', ");"]);
 });
 
-test("dropping any other index is still drift", () => {
-  assert.deepEqual(unexpectedDrift('DROP INDEX "HealthCheck_slug_key";'), ['DROP INDEX "HealthCheck_slug_key";']);
+test("an index the schema does not have is drift", () => {
+  assert.deepEqual(schemaDrift('-- DropIndex\nDROP INDEX "AgentTask_embedding_hnsw";'), ['DROP INDEX "AgentTask_embedding_hnsw";']);
 });

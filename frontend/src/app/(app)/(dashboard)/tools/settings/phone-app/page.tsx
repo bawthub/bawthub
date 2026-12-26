@@ -5,15 +5,16 @@ import { useLocation } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Download, Loader2, Smartphone } from "lucide-react";
 import SectionHeader from "../_components/SectionHeader";
-import { useBotIcon } from "@/app/chat/useBotIcon";
-import { notify } from "@/app/notifications/notify";
+import { useBotIcon } from "@/lib/bots/useBotIcon";
+import { notify } from "@/lib/notifications/notify";
 import { Select } from "@/lib/ui";
 import { useBots } from "@/lib/useBots";
-import { hasCapability, inNativeShell, shellCall, shellInfo, type ShellInfo } from "@/app/nativeShell/nativeShell";
+import { hasCapability, inNativeShell, shellCall, shellInfo, type ShellInfo } from "@/lib/nativeShell";
 import { assistantBot } from "@/app/nativeShell/NativeShellBridge";
-import { writeDevicePreference } from "@/app/devicePreference";
+import { writeDevicePreference } from "@/lib/devicePreference";
 import { DEVICE_PREF_KEYS } from "@/lib/prefKeys";
-import { requestApi } from "../../approvals/_lib/types";
+import { requestApi } from "@/lib/opsApi";
+import { formatBytes } from "@/lib/format";
 
 /**
  * Settings › Phone app (TASK-2951): download the Android app this server
@@ -52,10 +53,6 @@ function Card({ id, title, children }: { id?: string; title: string; children: R
   );
 }
 
-function megabytes(bytes?: number) {
-  return bytes ? `${(bytes / 1_048_576).toFixed(1)} MB` : "";
-}
-
 function DownloadCard({ build, shell }: { build: AppBuild | undefined; shell: ShellInfo | null }) {
   if (!build) return <p className="text-caption text-white/50">Checking…</p>;
   if (!build.available) {
@@ -75,7 +72,7 @@ function DownloadCard({ build, shell }: { build: AppBuild | undefined; shell: Sh
       <p className="text-caption text-white/70">
         Version {build.versionName}
         {build.builtAt ? `, built ${new Date(build.builtAt).toLocaleDateString()}` : ""}
-        {build.size ? ` · ${megabytes(build.size)}` : ""}
+        {build.size ? ` · ${formatBytes(build.size)}` : ""}
       </p>
       {shell && (
         <p className={current ? "text-caption text-emerald-300" : "text-caption text-amber-300"}>

@@ -1,8 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { ArrowUpRight, Check, ChevronDown, ChevronUp, Copy, CornerDownLeft, Loader2, RotateCcw } from "lucide-react";
-import { BotChip } from "@/app/chat/BotChip";
+import { BotChip } from "@/lib/bots/BotChip";
 import { useBots, type BotRecord } from "@/lib/useBots";
-import { useBotColors } from "@/app/chat/useBotColors";
+import { useBotColors } from "@/lib/bots/useBotColors";
 import { getPalette, type BotColorMap } from "@/lib/botColorUtils";
 import { navigationIconFor, type NavigationIconComponent } from "@/app/navigationIconRegistry";
 import type { SearchResult } from "./SearchProvider";
@@ -17,6 +17,7 @@ import ResultTime from "./ResultTime";
 import { TaskStatusBadge, TaskTag } from "@/app/tasks/TaskTag";
 import { messageAuthorLabel } from "./messageAuthor";
 import TaskFocusQuick from "@/app/(app)/(dashboard)/tasks/_components/TaskFocusQuick";
+import { copyToClipboard } from "@/lib/clipboard";
 
 function Highlight({ text, query }: { text: string; query: string }) {
   const range = highlightRange(text, query);
@@ -54,25 +55,13 @@ function useExpandable(ref: RefObject<HTMLSpanElement | null>, result: SearchRes
   return !!result.detail && (truncated || clamped);
 }
 
-async function copyText(value: string) {
-  try { await navigator.clipboard.writeText(value); return true; } catch { /* HTTP fallback */ }
-  const previous = document.activeElement as HTMLElement | null;
-  const text = document.createElement("textarea");
-  text.value = value;
-  text.style.position = "fixed";
-  text.style.opacity = "0";
-  document.body.append(text);
-  text.select();
-  try { return document.execCommand("copy"); } finally { text.remove(); previous?.focus(); }
-}
-
 function CopyReference({ result }: { result: SearchResult }) {
   const [status, setStatus] = useState<"idle" | "copied" | "failed">("idle");
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(timer.current), []);
   return <button type="button" className={`${CONTROL} mt-1 !px-3`} aria-label={status === "copied" ? "Reference copied" : status === "failed" ? "Copy failed; retry" : `Copy reference for ${result.task ? `${result.task.shortId} ` : ""}${result.title}`} title="Copy reference for a bot"
     onClick={async () => {
-      setStatus(await copyText(result.copyRef!) ? "copied" : "failed");
+      setStatus(await copyToClipboard(result.copyRef!) ? "copied" : "failed");
       clearTimeout(timer.current);
       timer.current = setTimeout(() => setStatus("idle"), 1800);
     }}>
@@ -122,7 +111,7 @@ export function ResultRow({ result, rowKey, providerId, icon: Icon, query, selec
         </span>
         {local && (result.location?.external ? <ArrowUpRight className="mt-0.5 h-4 w-4 shrink-0 text-white/55" aria-label="Opens in a new tab" /> : <CornerDownLeft className={`mt-0.5 hidden h-4 w-4 shrink-0 text-sky-200 sm:block ${selected ? "opacity-100" : "opacity-0 group-hover:opacity-60"}`} aria-hidden />)}
       </button>
-      {result.task?.id && <TaskFocusQuick task={{ ...result.task, id: result.task.id }} className="mt-2" listZClassName="z-[2100]" />}
+      {result.task?.id && <TaskFocusQuick task={{ ...result.task, id: result.task.id }} className="mt-2" />}
       {result.copyRef && <CopyReference result={result} />}
     </div>
     {expandable && <button type="button" data-expand-toggle aria-expanded={open} onClick={() => onToggle(rowKey)} title={open ? "Collapse (←)" : "Expand (→)"}

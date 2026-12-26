@@ -3,7 +3,7 @@
 import Link from "@/lib/AppLink";
 import { useRouter } from "@/lib/routing";
 import { createElement, useMemo, useState } from "react";
-import { RefreshCw, Search, Settings2 } from "lucide-react";
+import { Newspaper, RefreshCw, Search, Settings2 } from "lucide-react";
 import { useSpotlight } from "../../spotlight/SpotlightContext";
 import { resolveNavigationFavorites } from "@/lib/navigation/favorites";
 import { useNavigationQuery } from "@/lib/navigation/client";
@@ -14,6 +14,7 @@ import HomeNavTileCard from "./HomeNavTileCard";
 import QuotaSummary from "./tools/_components/QuotaSummary";
 import HomeBotBand from "./HomeBotBand";
 import HomeTaskActivity from "./HomeTaskActivity";
+import HomeComingUp from "./HomeComingUp";
 import HomeLookAt from "./HomeLookAt";
 import { useHomeWidgets } from "@/lib/homeWidgets";
 import "./home-clock.css";
@@ -28,6 +29,9 @@ function BawtHubWordmark() {
     </div>
   );
 }
+
+/** A header button: icon and label, icon alone on a phone. */
+const HEADER_BUTTON = "inline-flex h-11 w-11 shrink-0 items-center justify-center gap-2 rounded-xl border border-white/10 bg-white/5 text-body font-medium text-white/75 transition-colors hover:border-white/25 hover:bg-white/10 hover:text-white focus-visible:outline-2 focus-visible:outline-cyan-300 sm:w-auto sm:px-3";
 
 export default function HomeClient({
   devHost,
@@ -65,7 +69,7 @@ export default function HomeClient({
               onClick={() => router.refresh()}
               aria-label="Refresh app"
               title="Refresh app"
-              className="inline-flex h-11 w-11 shrink-0 items-center justify-center gap-2 rounded-xl border border-white/10 bg-white/5 text-body font-medium text-white/75 transition-colors hover:border-white/25 hover:bg-white/10 hover:text-white focus-visible:outline-2 focus-visible:outline-cyan-300 sm:w-auto sm:px-3"
+              className={HEADER_BUTTON}
             >
               <RefreshCw className="h-4 w-4" aria-hidden="true" />
               <span className="hidden sm:inline">Refresh</span>
@@ -74,11 +78,20 @@ export default function HomeClient({
               type="button"
               onClick={openSpotlight}
               aria-label="Open Spotlight search"
-              className="inline-flex h-11 w-11 shrink-0 items-center justify-center gap-2 rounded-xl border border-white/10 bg-white/5 text-body font-medium text-white/75 transition-colors hover:border-white/25 hover:bg-white/10 hover:text-white focus-visible:outline-2 focus-visible:outline-cyan-300 sm:w-auto sm:px-3"
+              className={HEADER_BUTTON}
             >
               <Search className="h-4 w-4" aria-hidden="true" />
               <span className="hidden sm:inline">Search</span>
             </button>
+            <Link
+              href="/start"
+              title="Daily report and this install"
+              aria-label="Daily report and this install"
+              className={HEADER_BUTTON}
+            >
+              <Newspaper className="h-4 w-4" aria-hidden="true" />
+              <span className="hidden sm:inline">Daily report</span>
+            </Link>
             {navigation.data.canAdmin && (
               <Link
                 href="/settings/navigation"
@@ -150,6 +163,7 @@ export default function HomeClient({
           </nav>
           {widgets.isOn("taskActivity") ? <HomeTaskActivity /> : null}
           <div className="home-content-grid__side">
+            {widgets.isOn("comingUp") ? <HomeComingUp /> : null}
             {widgets.isOn("lookAt") ? <HomeLookAt /> : null}
             {widgets.isOn("quotas") ? (
               <aside aria-label="Subscription quotas" className="home-content-grid__quotas min-w-0">

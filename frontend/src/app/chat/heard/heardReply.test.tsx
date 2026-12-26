@@ -8,7 +8,7 @@ import { MemoryRouter } from "react-router-dom";
 
 mock.module("@/app/_components/FileTypeIcon", { defaultExport: () => null });
 mock.module("../../diffs/DiffDocumentModal", { defaultExport: () => null });
-mock.module("../BotAvatar", { namedExports: { BotAvatar: () => null } });
+mock.module("@/lib/bots/BotAvatar", { namedExports: { BotAvatar: () => null } });
 const win = new Window({ url: "https://example.test/chat/sample-bot" });
 Object.defineProperties(globalThis, {
   window: { configurable: true, value: win }, document: { configurable: true, value: win.document },

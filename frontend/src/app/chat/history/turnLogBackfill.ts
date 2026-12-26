@@ -16,10 +16,10 @@ import { useChatStore, type Message } from "../useChatStore";
 import { fetchTurnLogs, type TurnLogRecord } from "../turnLogs";
 import { mapTurnLogsToMessages } from "./turnLogMessages";
 import { HISTORY_INITIAL_MAX_MESSAGES, TURN_LOG_FALLBACK_LIMIT } from "./constants";
-import { messageTimestampToEpochSeconds } from "../chatTimestamps";
 import { isStoppedTurn } from "../turns/settleTurn";
 import { addStoppedThoughtRows, type FetchTurnReasoning } from "./stoppedThoughtRows";
 import { missingTurnLogs } from "./missingTurnLogs";
+import { toEpochSeconds } from "@/lib/dates";
 
 export interface TurnLogBackfillArgs {
   selectedBot: string;
@@ -254,8 +254,8 @@ export async function backfillFromTurnLogs(
             // while synthetic turn-log rows keep ISO strings. `new Date(number)`
             // interprets seconds as milliseconds (1970), which pushed canonical
             // enriched rows before every synthetic row and sliced their usage off.
-            const ta = messageTimestampToEpochSeconds(a.timestamp) ?? 0;
-            const tb = messageTimestampToEpochSeconds(b.timestamp) ?? 0;
+            const ta = toEpochSeconds(a.timestamp) ?? 0;
+            const tb = toEpochSeconds(b.timestamp) ?? 0;
             return ta - tb;
           })
           .slice(-HISTORY_INITIAL_MAX_MESSAGES);

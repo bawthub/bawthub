@@ -8,7 +8,7 @@ import { addDays, daysBetween, formatClock, formatDayLabel, localDateKey, relati
 import {
   heatLevel, isTimelineRange, monthGrid, rangeLabel, resolveRange, summarizeDays, windowDays,
 } from "./timelineRange";
-import type { TimelineIndex } from "./timelineApi";
+import type { TimelineIndex } from "@/lib/timelineTypes";
 
 const P = DEFAULT_FISHEYE;
 

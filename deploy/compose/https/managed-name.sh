@@ -16,9 +16,13 @@ label="${4:-}"
 if [[ -n "$manifest" ]]; then
   # A job left behind by an interrupted configure/uninstall must not write DNS.
   [[ -f "$manifest" && -f "$identity" && ! -L "$identity" ]] || exit 0
-  name="$(sed -n '3p' "$identity")"
-  [[ -n "$name" ]] && grep -qx 'HTTPS_DNS_PROVIDER=dns_bawthub' "$manifest" && \
-    grep -qxF "HTTPS_DOMAIN=$name" "$manifest" || exit 0
+  # An earlier name counts: a rename may not have reached the settings yet.
+  grep -qx 'HTTPS_DNS_PROVIDER=dns_bawthub' "$manifest" || exit 0
+  used=
+  for name in $(sed -n '3,4p' "$identity"); do
+    ! grep -qxF "HTTPS_DOMAIN=$name" "$manifest" || used=1
+  done
+  [[ -n "$used" ]] || exit 0
 fi
 fail() { printf 'managed HTTPS: %s\n' "$*" >&2; exit "${fail_status:-1}"; }
 valid_api() { [[ "$1" =~ ^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?$ ]]; }

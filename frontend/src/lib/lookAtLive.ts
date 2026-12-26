@@ -4,8 +4,6 @@
  */
 import type { LookAtItem } from "./lookAt";
 
-export const LOOK_AT_CHANGED_WINDOW_EVENT = "app:look-at-changed";
-
 export interface LookAtChangedEvent {
   user_id: string;
   at: number;

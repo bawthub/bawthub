@@ -213,3 +213,40 @@ test("save & reset: reset failure keeps the save, labels the error, and offers a
     globalThis.fetch = originalFetch;
   }
 });
+
+test("a save stops once when the stored text changed since the editor opened (TASK-4161)", async () => {
+  const originalFetch = globalThis.fetch;
+  let stored = "Old prompt";
+  const saves: string[] = [];
+  globalThis.fetch = async (_input, init) => {
+    if (init?.method === "PATCH") {
+      stored = JSON.parse(String(init.body)).system_prompt;
+      saves.push(stored);
+    }
+    return Response.json({ slug: "fixture-agent", system_prompt: stored });
+  };
+  const { createRoot } = await import("react-dom/client");
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  let closed = 0;
+  try {
+    await act(async () => root.render(<QuickSystemPromptEditor
+      selectedBot="fixture-agent" botName="Fixture" isAgentBot={false}
+      target={{ kind: "base" }} onClose={() => { closed++; }} onSaved={() => {}}
+    />));
+    await act(async () => edit(draftSelector, "My prompt"));
+    stored = "Their prompt";
+    await click("Save");
+    assert.deepEqual(saves, []);
+    assert.match(document.body.textContent ?? "", /changed somewhere else/);
+    assert.equal(document.querySelector<HTMLTextAreaElement>(draftSelector)?.value, "My prompt");
+    await click("Save");
+    assert.deepEqual(saves, ["My prompt"]);
+    assert.equal(closed, 1);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    globalThis.fetch = originalFetch;
+  }
+});

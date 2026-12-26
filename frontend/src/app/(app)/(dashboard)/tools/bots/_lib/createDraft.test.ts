@@ -51,7 +51,7 @@ test("TASK-1889: draft fails closed on missing required fields or incompatible r
   assert.throws(() => createDraftPayload("new-bot", form, [{ ...eligible, eligibility: { eligible: false } } as ModelEndpoint]), /compatible model/i);
   assert.throws(() => createDraftPayload("new-bot", { ...form, harness: "codex" }, [eligible]), /compatible model/i);
   assert.throws(() => createDraftPayload("new-bot", { ...form, default_model: "wrong" }, [eligible]), /compatible model/i);
-  assert.throws(() => createDraftPayload("new-bot", { ...form, endpoint_id: null }, [eligible]), /compatible model/i);
+  assert.throws(() => createDraftPayload("new-bot", { ...form, endpoint_id: null }, [eligible]), /Choose a model/);
   assert.throws(() => createDraftPayload("new-bot", { ...form, tags: null }, [eligible]), /tags are unavailable/i);
   assert.throws(() => createDraftPayload("new-bot", { ...form, name: " " }, [eligible]), /name/i);
   assert.throws(() => createDraftPayload("new-bot", { ...form, system_prompt: "\n  " }, [eligible]), /system prompt/i);

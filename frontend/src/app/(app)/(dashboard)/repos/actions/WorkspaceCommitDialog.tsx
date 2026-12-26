@@ -1,8 +1,9 @@
+import { apiError } from "@/lib/apiClient";
 import { useEffect, useRef, useState } from "react";
 import CommitPreviewDialog from "@/app/chat/changedFiles/CommitPreviewDialog";
 import { isAgentBot, useBots } from "@/lib/useBots";
-import { BotSelect } from "@/app/chat/BotSelect";
-import type { WorkspaceFile } from "../workspace/types";
+import { BotSelect } from "@/lib/bots/BotSelect";
+import type { WorkspaceFile } from "@/lib/repoWorkspace";
 import { renderDecisionRequest, type DecisionRequest } from "./buildDecisionPrompt";
 import { buildWorkspaceDelivery, type WorkspaceDeliveryInput } from "./buildWorkspaceDelivery";
 import { workspaceCommitSummary } from "./workspaceCommitPreview";
@@ -66,10 +67,7 @@ export default function WorkspaceCommitDialog({
           idempotencyKey: attempt.current.key,
         })),
       });
-      if (!response.ok) {
-        const detail = await response.text().catch(() => "");
-        throw new Error(detail || "Delivery failed");
-      }
+      if (!response.ok) throw await apiError(response, "Delivery failed");
       onSent(recipient);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Send failed");
@@ -107,7 +105,6 @@ export default function WorkspaceCommitDialog({
             placeholder="Select agent…"
             ariaLabel="Agent recipient"
             size="md"
-            zClassName="z-[1100]"
             className="min-h-11 w-full justify-between"
           />
         </div>

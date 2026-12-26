@@ -21,16 +21,15 @@
  * so an llm-bawt outage is not hammered (same shape as auth/secrets.ts).
  */
 
+import { llmFetch } from "./llmFetch";
 import { resolveLlmUrl } from "./llmUrl";
 import { readServiceToken, ServiceTokenError } from "./auth/serviceToken";
 
 /** The allowlist llm-bawt serves to BawtHub (frozen contract, TASK-1476). */
 export type ConnectionKey =
   | "provider/xai"
-  | "integration/unraid"
   | "integration/object-store"
-  | "integration/azure-speech"
-  | "integration/home-assistant";
+  | "integration/azure-speech";
 
 export interface Connection {
   meta: Record<string, string>;
@@ -120,10 +119,10 @@ export function createConnectionClient(deps: ConnectionDeps = defaultDeps) {
     }
     let res: Response;
     try {
-      res = await deps.fetch(`${await deps.baseUrl()}/v1/internal/connections/${key}`, {
+      res = await llmFetch(null, `${await deps.baseUrl()}/v1/internal/connections/${key}`, {
+        fetchImpl: deps.fetch,
         headers: { Authorization: `Bearer ${token}` },
-        cache: "no-store",
-        signal: AbortSignal.timeout(TIMEOUT_MS),
+        timeoutMs: TIMEOUT_MS,
       });
     } catch {
       throw new ConnectionUnavailable(key, "unreachable");

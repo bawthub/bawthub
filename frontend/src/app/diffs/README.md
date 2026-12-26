@@ -13,7 +13,7 @@ and split view.
 | `document.ts` | pure | `DiffDocumentEntry` descriptor, stable ids, totals, grouping, navigator filter, nearest-surviving-anchor |
 | `fetchLimiter.ts` | pure | priority queue that caps concurrent content requests (default 4) |
 | `useDiffViewPrefs.ts` | hook | wrap / split / font scale prefs (localStorage) + one root-level pinch handler |
-| `DiffContentBody.tsx` | component | single-file states: loading, error+retry, binary, no-content, unchanged, truncated, >4k-line opt-in; delegates rendering to `lib/DiffView` |
+| `DiffContentBody.tsx` | component | single-file states: loading, error+retry, binary, no-content, unchanged, truncated, >4k-line opt-in; delegates rendering to `app/diffs/DiffView` |
 | `DiffDocumentSection.tsx` | component | one file block: header + lazily mounted body, natural flow (no inner vertical scroll) |
 | `useDiffDocumentNavigation.ts` | hook | active section tracking (rAF, no per-pixel renders), sticky-offset jumps, prev/next, anchor preservation across resizes/refreshes |
 | `DiffFileNavigator.tsx` | component | searchable repo-grouped file list; `rail` and `sheet` presentations |

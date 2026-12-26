@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Button, Input } from "@/lib/ui";
+import { Button, Input, Notice } from "@/lib/ui";
 import AnnouncementSpeakers, { useAnnouncementSpeakers } from "./AnnouncementSpeakers";
 import { integrationsApi, integrationTests, type CredentialField, type IntegrationDescriptor } from "./api";
 
@@ -13,7 +13,7 @@ function initialValues(fields: CredentialField[]): Record<string, string> {
 
 /**
  * Connection panel for integrations configured by entering a URL and key
- * (Unraid, object storage, Azure Speech, Home Assistant). Values are saved
+ * (Object storage, Azure Speech, Home Assistant). Values are saved
  * encrypted by llm-bawt. Secrets are write-only: a stored one shows as "Saved",
  * and leaving its box blank keeps it.
  */
@@ -37,9 +37,9 @@ export default function CredentialIntegrationCard({ item, onChanged }: { item: I
   const dirty = credentialsDirty || speakers.dirty;
 
   if (item.managed_elsewhere) {
-    return <p role="status" className="rounded-xl border border-amber-300/20 bg-amber-400/5 p-3 text-caption leading-relaxed text-amber-100">
+    return <Notice tone="warning" size="sm">
       {item.label} already has a saved connection that was set up another way. It can&apos;t be edited or removed from this form.
-    </p>;
+    </Notice>;
   }
 
   const perform = async (kind: NonNullable<typeof busy>, fn: () => Promise<unknown>, success: string) => {
@@ -90,7 +90,7 @@ export default function CredentialIntegrationCard({ item, onChanged }: { item: I
   };
 
   return <div className="space-y-6">
-    {(notice || error) && <p role={error ? "alert" : "status"} className={error ? "rounded-xl border border-red-300/20 bg-red-400/5 p-3 text-caption leading-relaxed text-red-200" : "text-caption text-emerald-200"}>{error || notice}</p>}
+    {(notice || error) && <Notice tone={error ? "error" : "success"} size="sm">{error || notice}</Notice>}
 
     <form onSubmit={(event) => void save(event)} className="space-y-3">
       <h3 className={section}>Credentials</h3>
@@ -120,9 +120,7 @@ export default function CredentialIntegrationCard({ item, onChanged }: { item: I
         <Button type="submit" variant="primary" size="lg" loading={busy === "save"} disabled={!!busy}>{item.configured ? "Save changes" : "Save"}</Button>
         {(check || homeAssistant) && <Button type="button" variant="secondary" size="lg" loading={busy === "test"} disabled={!!busy} onClick={() => void runTest()}>{`${dirty ? "Save and test" : "Test"}${homeAssistant ? " connection" : ""}`}</Button>}
       </div>
-      {tested && <p role="status" className={tested.ok
-        ? "rounded-xl border border-emerald-300/20 bg-emerald-400/5 p-3 text-caption leading-relaxed text-emerald-100"
-        : "rounded-xl border border-amber-300/20 bg-amber-400/5 p-3 text-caption leading-relaxed text-amber-100"}>{tested.message}</p>}
+      {tested && <Notice tone={tested.ok ? "success" : "warning"} size="sm" live>{tested.message}</Notice>}
     </form>
 
     {item.configured && <section className="space-y-2 border-t border-white/[0.08] pt-4">

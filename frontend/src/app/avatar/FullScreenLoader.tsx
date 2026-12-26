@@ -1,6 +1,6 @@
 "use client";
 
-import { useDesktopFrame } from "./desktopMode";
+import { useDesktopFrame } from "@/lib/desktopMode";
 
 export default function FullScreenLoader({
   modelLoaded,

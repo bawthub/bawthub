@@ -3,28 +3,26 @@
 /**
  * TASK-2195: the artifact a bot sent with `playground_send`, as a card in the
  * chat. It shows a preview (which doesn't mark it read) and its unread/read
- * state; a click opens the viewer (ChatArtifactViewer) and marks it read.
+ * state; a click opens the shared popup (ArtifactPopupHost), which marks it read.
  * Closing keeps it. A trashed or deleted artifact says so. State comes from
  * the server, so it is right live and after a reload.
  */
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Gift, Loader2 } from "lucide-react";
+import { Gift } from "lucide-react";
 import { useBots } from "@/lib/useBots";
-import { useLiveRefresh } from "@/app/notifications/liveRefresh";
+import { useLiveRefresh } from "@/lib/notifications/liveRefresh";
 import {
   folderOf,
   kindLabel,
   modifiedAgo,
-  openArtifact,
-  PlaygroundOpenError,
   revisionOf,
   revisionSrc,
 } from "@/app/(app)/(dashboard)/playground/api";
 import { useMailbox } from "@/app/(app)/(dashboard)/playground/mailbox";
 import { ArtifactReplyButtons } from "@/app/(app)/(dashboard)/playground/ArtifactReplyButtons";
 import { useAppStyledHtml } from "@/app/(app)/(dashboard)/playground/useAppStyledHtml";
-import { useChatArtifactViewer, viewerPane } from "./openChatArtifact";
+import { openArtifactPopup } from "@/lib/openArtifactPopup";
 import type { ToolActivityCall } from "./activity/agentActivity";
 import {
   fetchArtifactMeta,
@@ -45,7 +43,7 @@ export default function PlaygroundArtifactCard({ call }: { call: ToolActivityCal
 
 function ArtifactCard({ receipt }: { receipt: PlaygroundReceipt }) {
   const { bots } = useBots();
-  const { act, refresh } = useMailbox();
+  const { act } = useMailbox();
   const meta = useQuery({
     queryKey: metaKey(receipt.id),
     queryFn: ({ signal }) => fetchArtifactMeta(receipt.id, signal),
@@ -59,14 +57,6 @@ function ArtifactCard({ receipt }: { receipt: PlaygroundReceipt }) {
     windowEvents: ["app:turn-complete", "notifications:refresh"],
     stateTopics: ["playground"],
   });
-  const [opening, setOpening] = useState(false);
-  const [notice, setNotice] = useState<string | null>(null);
-  const mounted = useRef(true);
-  const root = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    mounted.current = true;
-    return () => { mounted.current = false; };
-  }, []);
 
   const folder = meta.data ? folderOf(meta.data) : meta.isLoading ? null : "missing";
   const live = folder === "inbox" || folder === "archive";
@@ -83,22 +73,6 @@ function ArtifactCard({ receipt }: { receipt: PlaygroundReceipt }) {
   const kind = meta.data?.kind ?? receipt.kind;
   const revision = meta.data ? revisionOf(meta.data) : 1;
 
-  const open = async () => {
-    if (!live || opening) return;
-    setNotice(null);
-    setOpening(true);
-    try {
-      const result = await openArtifact(receipt.id);
-      if (mounted.current) useChatArtifactViewer.getState().show({ opened: result, senderName: sender, pane: viewerPane(root.current) });
-    } catch (error) {
-      const code = error instanceof PlaygroundOpenError ? error.code : "unavailable";
-      if (code === "unavailable") setNotice("Couldn't open it. Try again.");
-    } finally {
-      if (mounted.current) setOpening(false);
-      refresh();
-    }
-  };
-
   const statusText = folder === null ? "Checking…"
     : folder === "trash" ? "In Trash"
     : folder === "deleted" ? "Deleted"
@@ -106,11 +80,11 @@ function ArtifactCard({ receipt }: { receipt: PlaygroundReceipt }) {
     : `${unread ? "Unread" : "Read"}${folder === "archive" ? " · Archived" : ""}`;
 
   return (
-    <div ref={root} className="px-2.5 pb-2" data-testid="playground-chat-card" data-folder={folder ?? "loading"} data-unread={unread || undefined}>
+    <div className="px-2.5 pb-2" data-testid="playground-chat-card" data-folder={folder ?? "loading"} data-unread={unread || undefined}>
       <button
         type="button"
-        onClick={(event) => { event.stopPropagation(); void open(); }}
-        disabled={!live || opening}
+        onClick={(event) => { event.stopPropagation(); openArtifactPopup(receipt.id, event.currentTarget); }}
+        disabled={!live}
         aria-label={live ? `Open ${title}` : `${title}: ${statusText}`}
         className={`flex w-full max-w-[420px] flex-col overflow-hidden rounded-xl border text-left transition-colors focus:outline-none focus:ring-2 focus:ring-pink-300/50 ${
           live ? "cursor-pointer border-pink-300/30 bg-pink-400/[0.06] hover:border-pink-300/60" : "cursor-default border-white/10 bg-white/[0.03]"
@@ -127,9 +101,8 @@ function ArtifactCard({ receipt }: { receipt: PlaygroundReceipt }) {
             </div>
             {note && <div className="mt-0.5 line-clamp-2 text-caption text-white/65">{note}</div>}
             <div className={`mt-1 text-caption ${unread ? "text-sky-300" : "text-white/45"}`}>
-              {opening ? <span className="inline-flex items-center gap-1"><Loader2 className="h-3 w-3 animate-spin" aria-hidden />Opening…</span> : statusText}
+              {statusText}
             </div>
-            {notice && <div role="status" className="mt-1 text-caption text-amber-200">{notice}</div>}
           </div>
         </div>
       </button>

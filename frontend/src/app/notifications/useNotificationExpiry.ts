@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { useNotificationStore } from "./useNotificationStore";
+import { useNotificationStore } from "@/lib/notifications/useNotificationStore";
 
 /** Wall-clock expiry survives unmounted toasts, disabled animations and hover.
  * Dismissal only hides the notice; history and the underlying work are untouched. */

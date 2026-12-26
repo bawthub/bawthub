@@ -6,17 +6,17 @@ import { ChevronRight, Trash2, Wrench } from "lucide-react";
 import clsx from "clsx";
 import type { ReactNode } from "react";
 
-import ImpactNotice from "../_components/ImpactNotice";
-import ConfirmDialog from "../_components/ConfirmDialog";
+import { Notice } from "@/lib/ui/Notice";
+import ConfirmDialog from "@/lib/ui/ConfirmDialog";
 import OrphanManifestSummary from "../../_components/OrphanManifestSummary";
 import { BotPurgePreviewDialog } from "../../bots/_components/BotPurgePreviewDialog";
 import type { PurgeReceipt } from "../../bots/_lib/purgePreview";
 import { useOrphanCleanup, type OrphanCleanup } from "../../bots/_lib/useOrphanCleanup";
-import { requestJson } from "@/app/tools/api";
-import { notify } from "@/app/notifications";
-import { notifyRequestFailure } from "@/app/notifications/notifyRequestFailure";
+import { requestJson } from "@/lib/apiClient";
+import { notify } from "@/lib/notifications/notify";
+import { notifyRequestFailure } from "@/lib/notifications/notifyRequestFailure";
 import { Button } from "@/lib/ui";
-import { BotSelect } from "@/app/chat/BotSelect";
+import { BotSelect } from "@/lib/bots/BotSelect";
 import { useBots, type BotRecord } from "@/lib/useBots";
 
 /* ── Maintenance (TASK-3140: one folded section at the bottom) ──── */
@@ -50,10 +50,10 @@ export default function MaintenanceSection() {
       </button>
       {open ? (
         <div className="space-y-3 border-t border-white/[0.08] p-3 @[28rem]:p-4">
-          <ImpactNotice tone="warn">
+          <Notice tone="warning" size="sm">
             These actions are operational. Some are destructive — read carefully and use the
             confirmation prompt.
-          </ImpactNotice>
+          </Notice>
 
           <ReloadBotsCard
             onReload={() => reloadBotsMutation.mutate()}

@@ -3,7 +3,6 @@
 import React, { useCallback, useRef, useState } from "react";
 import {
   CalendarClock,
-  ClipboardCopy,
   FileDiff,
   FilePenLine,
   GitBranch,
@@ -50,15 +49,11 @@ import { WorkingMemoryDialog, useWorkingMemoryApplies } from "./WorkingMemoryDia
 import { useSpeakToggle } from "./voice/useSpeakToggle";
 import { useRouter } from "@/lib/routing";
 import type { SendMessageOptions } from "./stream/useSendMessage";
-import { useChatStreamActions } from "./stream/chatStreamActions";
-import { useChatStore } from "./useChatStore";
-import { buildBusyDiagnostics } from "./turns/busyDiagnostics";
-import { useStartingOrdinaryTurns } from "./turns/startingQueuedTurns";
 import { ToolCardDisplayControls, ToolCardQuickSegment } from "./ToolCardDisplayControls";
 import { useToolCardShortcut } from "./toolCardShortcut";
 import BubbleSizeControl from "./BubbleSizeControl";
 import ReasoningWindowModeControl from "./ReasoningWindowModeControl";
-import { useReasoningKeepOpen } from "./reasoning/reasoningWindowMode";
+import { useQuickThinking } from "./reasoning/reasoningWindowMode";
 import ResponseDividerControl from "./ResponseDividerControl";
 import PromptCacheTtlControl from "./PromptCacheTtlControl";
 import ReasoningEffortControl from "./ReasoningEffortControl";
@@ -88,9 +83,8 @@ export interface StatusActionsPopoverProps {
   /** Show the voice section (hosts that drive their own voice pass false). */
   showVoiceSection?: boolean;
 
-  // SSE / streaming health
+  // SSE health
   sseStatus: string;
-  isLoading: boolean;
 
   // Popover open state — owned by ChatUI (click-outside lives there)
   composerActionsOpen: boolean;
@@ -153,7 +147,6 @@ function StatusActionsPopover(props: StatusActionsPopoverProps): React.ReactElem
     hideNewChatButton = false,
     showVoiceSection = false,
     sseStatus,
-    isLoading,
     composerActionsOpen,
     setComposerActionsOpen,
     selectedBot,
@@ -197,7 +190,7 @@ function StatusActionsPopover(props: StatusActionsPopoverProps): React.ReactElem
   // flipped via their inline header toggle). See toolWrap.ts.
   const [toolWrap, setToolWrap] = usePreference<boolean>(TOOL_WRAP_KEY, DEFAULT_TOOL_WRAP);
   const [changedFilesVisible, setChangedFilesVisible] = useChangedFilesVisible();
-  const [reasoningKeepOpen, setReasoningKeepOpen] = useReasoningKeepOpen();
+  const [thinking, nextThinking] = useQuickThinking();
 
   // Shared with the composer's quick continuity buttons so both surfaces reflect
   // one optimistic cache value and `/new` can await the same pending write.
@@ -215,22 +208,6 @@ function StatusActionsPopover(props: StatusActionsPopoverProps): React.ReactElem
   const [workingMemoryOpen, setWorkingMemoryOpen] = useState(false);
   const closeWorkingMemory = useCallback(() => setWorkingMemoryOpen(false), []);
   const workingMemoryApplies = useWorkingMemoryApplies(isAgentBot);
-
-  const { getStreamsForBot } = useChatStreamActions();
-  const [busyCopied, setBusyCopied] = useState(false);
-  const copyBusyState = () => {
-    const chat = useChatStore.getState();
-    const snapshot = buildBusyDiagnostics({
-      botId: selectedBot,
-      sending: isLoading,
-      activeTurnsByBot: chat.activeTurnsByBot,
-      turnCompletions: chat.turnCompletions,
-      streams: getStreamsForBot(selectedBot),
-      starting: useStartingOrdinaryTurns.getState().messages,
-    });
-    void navigator.clipboard?.writeText(JSON.stringify(snapshot, null, 2))
-      .then(() => setBusyCopied(true), () => {});
-  };
 
   const sseOk = sseStatus === "connected";
   // The menu never tints for a running turn; Stop alone shows that (TASK-2695).
@@ -329,7 +306,7 @@ function StatusActionsPopover(props: StatusActionsPopoverProps): React.ReactElem
       shown: !fullMenu, selectedBot, isAgentBot, hasActivePersona, toolWrap, setToolWrap,
       chatDebugOn, setChatDebugOn, historyOn, setHistory, summariesOn, setSummaries, continuityLoading,
       injectUserPrefix, setInjectUserPrefix, changedFilesVisible, setChangedFilesVisible,
-      reasoningKeepOpen, setReasoningKeepOpen, close, openSystemPromptEditor, openPersonaSwitcher, openColorPicker: () => setColorPickerOpen(true),
+      thinking, nextThinking, close, openSystemPromptEditor, openPersonaSwitcher, openColorPicker: () => setColorPickerOpen(true),
     }),
   ];
 
@@ -367,7 +344,7 @@ function StatusActionsPopover(props: StatusActionsPopoverProps): React.ReactElem
       <button
         ref={menuTriggerRef}
         type="button"
-        onClick={() => { setVoicePopupBot(null); setBusyCopied(false); setComposerActionsOpen((p) => !p); }}
+        onClick={() => { setVoicePopupBot(null); setComposerActionsOpen((p) => !p); }}
         onMouseDown={(e) => e.preventDefault()}
         aria-label="Menu"
         className={floating
@@ -458,11 +435,6 @@ function StatusActionsPopover(props: StatusActionsPopoverProps): React.ReactElem
             disabled={!isAgentBot} onChange={setInjectUserPrefix}
             hint={isAgentBot ? "Adds the agent prefix to every message you send" : "Only for agent bots"}
             title={isAgentBot ? "Prepends chat.agent_user_prefix body to every user message for this bot. Survives agent-SDK session resume." : undefined} />
-          {/* TASK-2481: copy which source holds this bot "busy" (read-only). */}
-          <MenuActionRow icon={ClipboardCopy} iconClassName="text-slate-300" label="Copy busy state"
-            value={busyCopied ? "Copied" : undefined} disabled={!selectedBot}
-            title="Copy why this bot shows as working (turn ids, local sends, snapshot)"
-            onClick={copyBusyState} />
           <p className="truncate border-t border-white/5 px-3 py-2 text-right font-mono text-caption text-white/35">
             {`${selectedBot} · ${selectedUser || "no user"}`}
           </p>

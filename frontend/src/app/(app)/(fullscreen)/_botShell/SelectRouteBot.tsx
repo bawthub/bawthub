@@ -1,5 +1,5 @@
 import { useEffect, useEffectEvent } from "react";
-import { useAppStore } from "@/app/useAppStore";
+import { useAppStore } from "@/lib/useAppStore";
 import { routeRemembersBot, useSetSelectedBot } from "@/app/useSetSelectedBot";
 
 /**

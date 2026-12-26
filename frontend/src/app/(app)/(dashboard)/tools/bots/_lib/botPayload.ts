@@ -134,6 +134,8 @@ function secondaryEdit(
   if (form.secondary_endpoint_id != null && form.secondary_endpoint_id === form.endpoint_id) {
     return { secondary_endpoint_id: null };
   }
-  if (form.secondary_endpoint_id === (baseline?.secondary_endpoint_id ?? null)) return {};
+  // A runtime switch makes the API drop an omitted fallback, so always name it then.
+  const switched = !!baseline && backendOf(form) !== backendOf(baseline);
+  if (!switched && form.secondary_endpoint_id === (baseline?.secondary_endpoint_id ?? null)) return {};
   return { secondary_endpoint_id: value };
 }

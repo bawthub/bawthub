@@ -32,6 +32,9 @@ type HeaderSummaryProps = { call: ToolActivityCall; preferResult?: boolean };
 /** TASK-3737: a header is one line at every width. Below 32rem the card's own
  * copy button is the only one in the row. */
 const NARROW_HIDDEN = "@max-[32rem]/tool-card:hidden";
+/** A phone's card beside the open bot rail: what a finished call was (its path,
+ * command or outcome) needs the room its size or duration takes. */
+const VERY_NARROW_HIDDEN = "@max-[19rem]/tool-card:hidden";
 
 /** Pre-approved marker, descriptor and one-line detail (or applied-file summary). */
 export function ToolCardHeaderSummary(props: HeaderSummaryProps) {
@@ -185,10 +188,10 @@ export function ToolCardHeaderMeta({ call, children }: { call: ToolActivityCall;
   const resultTokens = call.status === "completed" && !isBackgroundCommand(call) ? formatResultTokens(call.resultMeta, resultText, call.name) : null;
   return (
     <span className="ml-auto flex shrink-0 items-center gap-1.5 text-caption tabular-nums text-white/75">
-      <span className={resultTokens ? "hidden @[32rem]/tool-card:contents" : "contents"}><ToolCallElapsed call={call} /></span>
+      <span className={resultTokens ? "hidden @[32rem]/tool-card:contents" : call.status === "pending" ? "contents" : `contents ${VERY_NARROW_HIDDEN}`}><ToolCallElapsed call={call} /></span>
       <span className="hidden @[32rem]/tool-card:contents"><ToolCallTimestamp call={call} /></span>
       {resultTokens && (
-        <span className={`whitespace-nowrap ${RESULT_TOKEN_TONE_CLASSES[resultTokens[2]].value}`} title={resultTokens[3]}>{resultTokens[0]} <span className={RESULT_TOKEN_TONE_CLASSES[resultTokens[2]].unit}>{resultTokens[1]}</span></span>
+        <span className={`whitespace-nowrap ${VERY_NARROW_HIDDEN} ${RESULT_TOKEN_TONE_CLASSES[resultTokens[2]].value}`} title={resultTokens[3]}>{resultTokens[0]} <span className={RESULT_TOKEN_TONE_CLASSES[resultTokens[2]].unit}>{resultTokens[1]}</span></span>
       )}
       {children}
     </span>

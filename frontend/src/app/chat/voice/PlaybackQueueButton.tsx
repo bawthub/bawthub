@@ -14,7 +14,7 @@ import type { CSSProperties } from "react";
 import { useNavigate } from "react-router-dom";
 import { SkipForward } from "lucide-react";
 import { useBotBySlug } from "@/lib/useBots";
-import { useBotIcon } from "../useBotIcon";
+import { useBotIcon } from "@/lib/bots/useBotIcon";
 import { useOptionalVoiceCall } from "../../VoiceCallContext";
 import type { OutputArbiterHandle } from "./useOutputArbiter";
 import { useNow } from "../agentDock/FloatingAgentPill";
@@ -140,7 +140,7 @@ function QueueButton({ handle }: { handle: OutputArbiterHandle }) {
       {anchor && createPortal(
         <div ref={panelRef} role="dialog" aria-label="Playback queue" data-playback-queue-panel
           style={{ "--pq-right": `${anchor.right}px`, "--pq-bottom": `${anchor.bottom}px` } as CSSProperties}
-          className="fixed z-[1010] overflow-hidden border border-white/15 bg-slate-900/95 text-white shadow-2xl max-sm:inset-x-0 max-sm:bottom-0 max-sm:rounded-t-2xl max-sm:pb-[env(safe-area-inset-bottom)] sm:bottom-[var(--pq-bottom)] sm:right-[var(--pq-right)] sm:w-[26rem] sm:rounded-xl">
+          className="fixed z-popup overflow-hidden border border-white/15 bg-slate-900/95 text-white shadow-2xl max-sm:inset-x-0 max-sm:bottom-0 max-sm:rounded-t-2xl max-sm:pb-[env(safe-area-inset-bottom)] sm:bottom-[var(--pq-bottom)] sm:right-[var(--pq-right)] sm:w-[26rem] sm:rounded-xl">
           <div className="flex items-center justify-between border-b border-[var(--border-default)] px-3 py-2.5 text-label font-semibold">
             <span>Playback queue</span>
             <span className="flex gap-2">

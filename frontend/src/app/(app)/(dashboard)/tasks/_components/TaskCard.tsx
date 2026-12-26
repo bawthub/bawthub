@@ -7,7 +7,7 @@
 
 import type { ComponentType, ReactNode, SyntheticEvent } from "react";
 import { CoreMarkdown } from "@/lib/MarkdownRenderer";
-import { BotChip } from "@/app/chat/BotChip";
+import { BotChip } from "@/lib/bots/BotChip";
 import { requestBotActions } from "@/app/(app)/botActionsRequest";
 import { useNavigateToBot } from "@/app/useNavigateToBot";
 import type { BotSlug } from "@/lib/botSlug";
@@ -197,8 +197,9 @@ export function TaskCardHeader({
       <div className="min-w-0 flex-1">
         {/* Identity row: TASK-ID, status, bot and age. Kept apart from the
             title so the two never compete for one line; exact wall-clock
-            stays in the hover tooltip (TASK-464 review). */}
-        <div className="flex min-w-0 items-center gap-2">
+            stays in the hover tooltip (TASK-464 review). In a narrow card
+            the row wraps, so the age is never cut off. */}
+        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1.5">
           {shortId && (
             <span
               className="shrink-0 font-mono text-label font-bold leading-none tracking-tight"

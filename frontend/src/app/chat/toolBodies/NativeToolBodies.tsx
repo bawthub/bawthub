@@ -222,7 +222,7 @@ function EditContent({ call, expanded = false, fullscreen = false }: NativeProps
           <FilePath path={filePath} inline />
           <DiffStatChips added={stats.added} removed={stats.removed} />
         </div>
-        <ToolDiffViewer oldValue={oldString} newValue={newString} splitView={fullscreen} fullscreen={fullscreen} />
+        <ToolDiffViewer oldValue={oldString} newValue={newString} fullscreen={fullscreen} />
       </RequestedChange>
     </NativeExchange>
   );
@@ -304,7 +304,7 @@ function MultiEditContent({ call, expanded = false, fullscreen = false }: Native
     return (
       <div key={i} className="space-y-1">
         {edits.length > 1 && <p className="text-caption text-white/75 uppercase tracking-wider">Edit {i + 1}</p>}
-        <ToolDiffViewer oldValue={str(rec.old_string)} newValue={str(rec.new_string)} splitView={fullscreen} fullscreen={fullscreen} />
+        <ToolDiffViewer oldValue={str(rec.old_string)} newValue={str(rec.new_string)} fullscreen={fullscreen} />
       </div>
     );
   });

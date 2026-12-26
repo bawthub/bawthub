@@ -18,7 +18,7 @@ type Store = { selectedUser: string; selectedBot: string; setSelectedBot: (bot: 
 const useAppStore = create<Store>((set) => ({
   selectedUser: "a", selectedBot: "", setSelectedBot: (selectedBot) => set({ selectedBot }),
 }));
-mock.module("@/app/useAppStore", { namedExports: { useAppStore } });
+mock.module("@/lib/useAppStore", { namedExports: { useAppStore } });
 
 let landPrefs: (saved: string) => void = () => {};
 globalThis.fetch = ((url: string, init?: RequestInit) => {

@@ -2,21 +2,30 @@
 
 import { useEffect, useEffectEvent, useRef } from "react";
 import { useRouter } from "@/lib/routing";
-import { useTaskModalStore } from "@/app/tasks/useTaskModalStore";
+import { useTaskModalStore } from "@/lib/useTaskModalStore";
+import { openArtifactPopup } from "@/lib/openArtifactPopup";
 import { SPLIT_WIDE_QUERY, useSplitView } from "./useSplitView";
 import {
-  UI_NAVIGATE_WINDOW_EVENT,
   ackUiNavigate,
   isFresh,
   isUiNavigateEvent,
   runAutopilot,
+  showsArtifactPopup,
   showsTaskPopup,
   type AutopilotView,
 } from "./autopilot";
+import { onAppEvent } from "@/lib/appEvents";
 
 const SEEN_LIMIT = 50;
-/** How long an in-place task popup may take to reach the URL. */
+/** How long an in-place popup may take to reach the URL. */
 const POPUP_URL_WAIT_MS = 1500;
+
+async function popupInUrl(shows: (search: string) => boolean): Promise<void> {
+  const deadline = Date.now() + POPUP_URL_WAIT_MS;
+  while (!shows(window.location.search) && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+}
 
 /** This tab's live state; read at call time, never from a render closure. */
 function liveView(): AutopilotView {
@@ -39,8 +48,7 @@ export default function AutopilotNavigator() {
   const router = useRouter();
   const seen = useRef<string[]>([]);
 
-  const handle = useEffectEvent(async (event: Event) => {
-    const detail = (event as CustomEvent).detail;
+  const handle = useEffectEvent(async (detail: unknown) => {
     if (!isUiNavigateEvent(detail) || seen.current.includes(detail.request_id)) return;
     seen.current = [...seen.current.slice(-(SEEN_LIMIT - 1)), detail.request_id];
     if (!isFresh(detail, Date.now())) return;
@@ -53,22 +61,23 @@ export default function AutopilotNavigator() {
         // Give the router a turn to commit before reading the location.
         await new Promise((resolve) => setTimeout(resolve, 0));
       },
-      openTask: async (task) => {
-        // The shared popup pushes its own `?taskModal=` entry, so Back closes it.
+      // Each shared popup pushes its own history entry, so Back closes it.
+      openTask: (task) => {
         useTaskModalStore.getState().openTask(task);
-        const deadline = Date.now() + POPUP_URL_WAIT_MS;
-        while (!showsTaskPopup(window.location.search, task) && Date.now() < deadline) {
-          await new Promise((resolve) => setTimeout(resolve, 50));
-        }
+        return popupInUrl((search) => showsTaskPopup(search, task));
+      },
+      openArtifact: (id) => {
+        // From the pinned chat it opens beside it, as a tap there would.
+        const pinned = useSplitView.getState().pinnedBot === detail.bot_id;
+        openArtifactPopup(id, pinned ? document.querySelector("[data-lead-pane]") : null);
+        return popupInUrl((search) => showsArtifactPopup(search, id));
       },
       location: () => window.location.pathname + window.location.search + window.location.hash,
     });
   });
 
   useEffect(() => {
-    const onNavigate = (event: Event) => void handle(event);
-    window.addEventListener(UI_NAVIGATE_WINDOW_EVENT, onNavigate);
-    return () => window.removeEventListener(UI_NAVIGATE_WINDOW_EVENT, onNavigate);
+    return onAppEvent("app:ui-navigate", (detail) => void handle(detail));
   }, []);
 
   return null;

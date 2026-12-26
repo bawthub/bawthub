@@ -1,7 +1,7 @@
 import type { Prisma } from "@prisma/client";
 import { prisma } from "./prisma";
 import { listBots } from "./botInfo";
-import { resolveLlmUrl } from "./llmUrl";
+import { llmFetch } from "./llmFetch";
 import { taskWhere } from "./taskLookup";
 import {
   RETRO_NOTES, canonicalRef, retroProcess, retroTotals, retroTurnMatcher, summarizeRetro, type RetroFilter,
@@ -55,11 +55,10 @@ async function readUsage(userId: string, refs?: string[], window?: Window) {
   // Seed only the requested task, not the user's lifetime link corpus. For a
   // weekly read the first usage projection discovers the exact turn keys.
   const seed = refs ? await scopedLinks({}, refs[0]) : [];
-  const url = await resolveLlmUrl();
   const project = async (links: typeof seed, slice: Window | undefined, quota: boolean): Promise<ReadResult> => {
-    const response = await fetch(`${url}/v1/task-retros/read`, {
-      method: "POST", headers: { "Content-Type": "application/json" }, cache: "no-store",
-      signal: AbortSignal.timeout(20_000),
+    const response = await llmFetch(null, "/v1/task-retros/read", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      timeoutMs: 20_000,
       body: JSON.stringify({
         user_id: userId, ...(refs ? { task_refs: refs } : {}), ...slice, ...(quota ? {} : { include_quota: false }),
         links: links.map((l) => ({ bot_id: l.taskSession.botId, trigger_message_id: l.triggerMessageId,

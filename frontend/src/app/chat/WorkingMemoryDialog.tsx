@@ -34,7 +34,7 @@ interface WorkingMemoryDialogProps {
  *  must not nest. */
 export function WorkingMemoryDialog({ selectedBot, selectedUser, onClose }: WorkingMemoryDialogProps) {
   return (
-    <PopupShell onClose={onClose} label="Working memory" zClassName="z-[1000]"
+    <PopupShell onClose={onClose} label="Working memory"
       overlayClassName="bg-black/55"
       panelClassName="chat-settings-popover"
       escapeGuard={(event) => shouldCloseOnEscape(event.nativeEvent)}

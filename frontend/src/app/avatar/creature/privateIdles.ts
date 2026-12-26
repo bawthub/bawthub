@@ -4,6 +4,7 @@ import { isVrm0 } from "./motionData";
 import type { SampledClip, Vec3 } from "@/lib/avatarClipKeyframes";
 import { isPoseBone, sampleHips, samplePose, type BonePose, type HipsShift, type PoseAnimation, type Quat } from "@/lib/avatarPoseAnimation";
 import { MotionSelector, normalizeMovement, type Candidate } from "./motionSelector";
+import { adaptIdles, readIdleAdapter, readIdleRig } from "./idleAdapter";
 import { StanceStepper, type Stance } from "./stanceStep";
 
 type Group = "quiet" | "expressive";
@@ -18,7 +19,7 @@ interface Clip {
   rawMovement: number;
   features: Float32Array;
 }
-interface Pack { version: number; bones: VRMHumanBoneName[]; clips: { name?: string; group: Group; duration: number; samples: string }[] }
+interface Pack { version: number; bones: VRMHumanBoneName[]; clips: { name?: string; group: Group; duration: number; samples: string }[]; rig?: unknown }
 
 /** 32-bit FNV-1a, hex: a stable id for an unnamed clip. */
 function fnv1a(text: string): string {
@@ -67,8 +68,9 @@ function measure(data: Int16Array, stride: number, bones: number, duration: numb
   return { rawMovement: total / bones, features };
 }
 
-/** Each model supplies its own fitted, normalized local poses. A frame contains
- * one xyzw per joint, then a hips offset in metres, all signed 16-bit. */
+/** A pack of normalized local poses. A frame contains one xyzw per joint, then a
+ * hips offset in metres, all signed 16-bit. A library shared through adapters
+ * also records its source model's `rig`. */
 export function decodeIdles(value: unknown) {
   const pack = value as Pack;
   if (pack?.version !== 1 || !Array.isArray(pack.bones) || !pack.bones.includes("hips") || pack.bones.length > 64
@@ -93,23 +95,33 @@ export function decodeIdles(value: unknown) {
     ids.add(id);
     clips.push({ id, label: `Idle ${name ?? id.slice(6)}`, group, duration, data, ...measure(data, stride, pack.bones.length, duration) });
   }
-  return { bones: pack.bones, clips, stride };
+  return { bones: pack.bones, clips, stride, rig: readIdleRig(pack.rig), handRoom: 0 };
 }
-type Decoded = NonNullable<ReturnType<typeof decodeIdles>>;
+export type IdlePack = NonNullable<ReturnType<typeof decodeIdles>>;
 
-export async function loadPrivateIdles(modelPath: string, signal: AbortSignal) {
+async function fetchIdles(name: string, signal: AbortSignal): Promise<unknown> {
+  const res = await fetch(`/api/avatar/private-idles/${encodeURIComponent(name)}`, { signal, cache: "no-store", credentials: "same-origin", redirect: "error" });
+  return res.ok && res.headers.get("content-type")?.includes("application/json") ? res.json() : null;
+}
+
+/**
+ * The idles for a model: its adapter over a shared library (TASK-4158), or a
+ * pack of its own (the creatures). Null when it has neither.
+ */
+export async function loadPrivateIdles(modelPath: string, vrm: VRM, origin: THREE.Vector3, signal: AbortSignal): Promise<IdlePack | null> {
   const match = /^\/models\/([^/]+)\.vrm$/i.exec(modelPath);
   if (!match) return null;
   try {
-    const model = encodeURIComponent(decodeURIComponent(match[1]));
-    const res = await fetch(`/api/avatar/private-idles/${model}`, { signal, cache: "no-store", credentials: "same-origin", redirect: "error" });
-    if (!res.ok || !res.headers.get("content-type")?.includes("application/json")) return null;
-    return decodeIdles(await res.json());
+    const own = await fetchIdles(decodeURIComponent(match[1]), signal);
+    const adapter = readIdleAdapter(own);
+    if (!adapter) return decodeIdles(own);
+    const base = decodeIdles(await fetchIdles(adapter.base, signal));
+    return base && adaptIdles(base, adapter, vrm, origin);
   } catch { return null; } // Optional, including on installs without owner sessions.
 }
 
 /** The pack's clips as selector candidates: idle only, movement relative to the pack. */
-export function idleCandidates(pack: Decoded): Candidate[] {
+export function idleCandidates(pack: IdlePack): Candidate[] {
   const movement = normalizeMovement(pack.clips.map(c => c.rawMovement));
   return pack.clips.map((c, i) => ({
     id: c.id, label: c.label, kind: "pidle", region: "full", length: c.duration, slots: ["idle"],
@@ -178,7 +190,7 @@ export class PrivateIdles {
   private readonly base: THREE.Quaternion[];
   private readonly baseHips = new THREE.Vector3();
 
-  constructor(vrm: VRM, private readonly pack: Decoded, selector?: MotionSelector | (() => number), origin?: THREE.Vector3) {
+  constructor(vrm: VRM, private readonly pack: IdlePack, selector?: MotionSelector | (() => number), origin?: THREE.Vector3) {
     this.nodes = pack.bones.map(name => {
       const node = vrm.humanoid.getNormalizedBoneNode(name);
       if (!node) throw Error("Incompatible idle pack");
@@ -201,6 +213,9 @@ export class PrivateIdles {
     this.current = first ?? { clip: pack.clips[0], speed: 1, why: "", decisionId: "" };
     this.resting = !first;
   }
+
+  /** Extra room the arms leave beside this body while the pack is loaded (× hip width). */
+  get handRoom(): number { return this.pack.handRoom; }
 
   /** Whether any clip may play as an idle (a vote can veto them all). */
   private eligible(): boolean {

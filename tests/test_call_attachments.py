@@ -157,6 +157,104 @@ async def test_interrupted_while_waiting_takes_nothing(call: Any):
     assert sent == [["asset-a"]]
 
 
+async def _waiting_for_an_upload(handler: BawtHubHandler) -> list[Any]:
+    """Words said with a photo still uploading; what the page has heard so far."""
+    handler.attachments.update(item("a", "uploading"))
+    await handler.add_chat_message_delta("What is this?", "user")
+    assert await handler.generate_response()
+    await asyncio.sleep(0.01)
+    return _heard(handler)
+
+
+def _heard(handler: BawtHubHandler) -> list[Any]:
+    events = []
+    while not handler.output_queue.empty():
+        events.append(handler.output_queue.get_nowait())
+    return [type(e) for e in events]
+
+
+@pytest.mark.asyncio
+async def test_the_page_keeps_the_words_until_they_go_out(call: Any):
+    """TASK-4209: a drop during the upload wait used to lose them."""
+    handler, _, sent, _, _ = call
+    handler.page_id = "uploading-page"
+    async with handler.quest_manager:
+        assert ora.ResponseCreated not in await _waiting_for_an_upload(handler)
+        # A page that dials again now is told that nothing went.
+        assert not handler_mod.voice_sessions.sent_unseen("uploading-page", None)
+        handler.attachments.update(item("a"))
+        await asyncio.sleep(0.01)
+        assert ora.ResponseCreated in _heard(handler)
+        assert handler_mod.voice_sessions.sent_unseen("uploading-page", None)
+        assert sent == [["asset-a"]]
+
+
+@pytest.mark.asyncio
+async def test_talking_on_during_the_wait_sends_all_of_it_once(call: Any):
+    handler, _, sent, _, _ = call
+    async with handler.quest_manager:
+        await _waiting_for_an_upload(handler)
+        await handler.interrupt_bot()
+        assert ora.BawtHubUtteranceDiscarded not in _heard(handler)
+        await handler.add_chat_message_delta("The red one.", "user")
+        assert handler.chatbot.chat_history[-1] == {
+            "role": "user",
+            "content": "What is this? The red one.",
+        }
+        handler.attachments.update(item("a"))
+        assert await handler.generate_response()
+        await asyncio.sleep(0.01)
+        assert sent == [["asset-a"]]
+        # They are with the bot now, so a later interruption starts afresh.
+        handler.reply.over = False
+        await handler.interrupt_bot()
+        assert handler.chatbot.conversation_state() == "waiting_for_user"
+
+
+@pytest.mark.asyncio
+async def test_the_page_hears_the_word_that_interrupts(call: Any):
+    handler, *_ = call
+    async with handler.quest_manager:
+        await _waiting_for_an_upload(handler)
+        await handler.output_queue.put(
+            ora.ConversationItemInputAudioTranscriptionDelta(delta="The", start_time=0)
+        )
+        await handler.interrupt_bot()
+        assert ora.ConversationItemInputAudioTranscriptionDelta in _heard(handler)
+
+
+@pytest.mark.asyncio
+async def test_words_that_may_have_answered_a_form_are_not_sent_again(
+    call: Any, monkeypatch: pytest.MonkeyPatch
+):
+    handler, *_ = call
+    handler.page_id = "form-page"
+
+    async def in_flight(**_k: Any):
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(handler_mod, "answer_spoken", in_flight)
+    async with handler.quest_manager:
+        await handler.add_chat_message_delta("Blue.", "user")
+        assert await handler.generate_response()
+        await asyncio.sleep(0.01)
+        assert handler_mod.voice_sessions.sent_unseen("form-page", None)
+        await handler.interrupt_bot()
+        assert ora.ResponseCreated in _heard(handler)
+        assert handler.chatbot.conversation_state() == "waiting_for_user"
+
+
+@pytest.mark.asyncio
+async def test_stop_during_the_wait_drops_the_words_here_and_on_the_page(call: Any):
+    handler, _, sent, _, _ = call
+    async with handler.quest_manager:
+        await _waiting_for_an_upload(handler)
+        await handler.stop_talking()
+        assert ora.BawtHubUtteranceDiscarded in _heard(handler)
+        assert handler.chatbot.conversation_state() == "waiting_for_user"
+        assert sent == []
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("code,comes_back", [(503, True), (429, True), (500, False)])
 async def test_only_a_definite_refusal_gives_them_back(

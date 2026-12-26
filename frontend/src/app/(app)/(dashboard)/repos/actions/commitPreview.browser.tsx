@@ -9,7 +9,7 @@ import type { DecisionAction } from "./buildDecisionPrompt";
 import { AggregateCommitBar } from "../workspace/GroupedFileRail";
 import CommitPreviewDialog from "@/app/chat/changedFiles/CommitPreviewDialog";
 import { workspaceCommitSummary } from "./workspaceCommitPreview";
-import { repoFileIdentityKey, type WorkspaceFile, type WorkspaceGroup } from "../workspace/types";
+import { repoFileIdentityKey, type WorkspaceFile, type WorkspaceGroup } from "@/lib/repoWorkspace";
 
 const file: WorkspaceFile = {
   repoId: "fixture-repo", repoKey: "fixture", repoName: "Fixture repository", repoPath: "/fixture",

@@ -10,6 +10,7 @@
  */
 
 import { isMcpStyleToolName, normalizeToolName } from "./toolPresentation";
+import { asRecord, isCutResult, parseJsonText, unwrapToolResult, type Json } from "./toolResults/parse";
 
 export type RecallStatus = "ok" | "partly_answered" | "partial" | "insufficient_evidence" | "no_match" | "error" | "unknown";
 
@@ -65,18 +66,10 @@ export interface RecallRequest {
   outputTokens?: number;
 }
 
-const MAX_UNWRAP_DEPTH = 6;
-const WRAPPER_KEYS = ["result", "structuredContent", "content", "text", "data"] as const;
 const KNOWN_STATUSES: ReadonlySet<string> = new Set(["ok", "partly_answered", "partial", "insufficient_evidence", "no_match", "error"]);
 
 export function isRecallToolName(name: string): boolean {
   return isMcpStyleToolName(name) && normalizeToolName(name) === "context_recall";
-}
-
-function asRecord(value: unknown): Record<string, unknown> | null {
-  return value && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null;
 }
 
 function text(value: unknown): string | undefined {
@@ -91,45 +84,14 @@ function strings(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string" && !!item.trim()) : [];
 }
 
-function parseJsonText(value: string): unknown | undefined {
-  const trimmed = value.trim();
-  if (!(trimmed.startsWith("{") || trimmed.startsWith("["))) return undefined;
-  try {
-    return JSON.parse(trimmed);
-  } catch {
-    return undefined;
-  }
-}
-
-function isPacketShape(record: Record<string, unknown>): boolean {
-  return typeof record.status === "string" && Array.isArray(record.findings);
-}
-
-/** Find the recall packet inside any mix of JSON strings, `{result}` wrappers
- * and MCP content blocks. Returns null when no packet is present (including a
- * preview cut off mid-JSON). */
-export function unwrapRecallPacket(value: unknown, depth = 0): Record<string, unknown> | null {
-  if (depth > MAX_UNWRAP_DEPTH || value == null) return null;
-  if (typeof value === "string") {
-    const parsed = parseJsonText(value);
-    return parsed === undefined ? null : unwrapRecallPacket(parsed, depth + 1);
-  }
-  if (Array.isArray(value)) {
-    for (const item of value) {
-      const found = unwrapRecallPacket(item, depth + 1);
-      if (found) return found;
-    }
-    return null;
-  }
-  const record = asRecord(value);
-  if (!record) return null;
-  if (isPacketShape(record)) return record;
-  for (const key of WRAPPER_KEYS) {
-    if (record[key] == null) continue;
-    const found = unwrapRecallPacket(record[key], depth + 1);
-    if (found) return found;
-  }
-  return null;
+/** The recall packet inside any transport wrapping, or null. A result cut off
+ * mid-JSON is no packet: part of one would pass for the whole answer. */
+function recallPacket(raw: unknown): Json | null {
+  if (isCutResult(raw)) return null;
+  return unwrapToolResult(raw, (value) => {
+    const record = asRecord(value);
+    return record && typeof record.status === "string" && Array.isArray(record.findings) ? record : null;
+  });
 }
 
 export function recallCitation(source: string, id: string, startChar?: number): string {
@@ -181,7 +143,7 @@ function parseCoverage(value: unknown): RecallCoverage[] {
 /** Decode a stored or live `context_recall` result. Null = not a recall
  * packet (malformed, legacy text, or a preview truncated mid-JSON). */
 export function parseRecallResult(raw: unknown): RecallPacket | null {
-  const value = unwrapRecallPacket(raw);
+  const value = recallPacket(raw);
   if (!value) return null;
   const rawStatus = String(value.status);
   const findingsRaw = value.findings as unknown[];

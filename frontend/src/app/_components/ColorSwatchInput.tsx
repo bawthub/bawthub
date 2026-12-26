@@ -84,11 +84,11 @@ export default function ColorSwatchInput({ value, onChange, title = "Color", cla
       {open && createPortal(
         <div
           ref={panelRef}
-          data-color-popover=""
+          data-portaled-popover=""
           role="dialog"
           aria-label={title}
           onKeyDown={onPanelKey}
-          className="fixed z-[300] rounded-xl border border-white/10 bg-slate-900/95 p-3 shadow-[0_12px_32px_rgba(0,0,0,0.55)] backdrop-blur"
+          className="fixed z-popup rounded-xl border border-white/10 bg-slate-900/95 p-3 shadow-[0_12px_32px_rgba(0,0,0,0.55)] backdrop-blur"
           style={{ width: PANEL_W, left: pos?.left ?? -9999, top: pos?.top ?? -9999 }}
         >
           <HsvColorField value={value} onChange={onChange} />

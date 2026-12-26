@@ -5,6 +5,7 @@ import { X, ImagePlus, AlertCircle } from "lucide-react";
 import type { ImageAttachment } from "./useImageAttachments";
 import ImageLightbox from "./ImageLightbox";
 import { attachmentIconFor } from "./AttachmentChip";
+import { formatBytes } from "@/lib/format";
 
 interface ImagePreviewStripProps {
   images: ImageAttachment[];
@@ -16,12 +17,6 @@ interface ImagePreviewStripProps {
 }
 
 const IMAGE_ACCEPT = "image/jpeg,image/png,image/gif,image/webp";
-
-function formatSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
 
 function ImagePreviewStrip({ images, onRemove, onAddFiles, acceptFiles = false }: ImagePreviewStripProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -55,7 +50,7 @@ function ImagePreviewStrip({ images, onRemove, onAddFiles, acceptFiles = false }
                   <div className="min-w-0">
                     {/* A failed file shows its whole name, so similar files can be told apart before a retry. */}
                     <div className={`text-caption text-white/90 ${hasError ? "line-clamp-2 leading-tight [overflow-wrap:anywhere]" : "truncate"}`}>{img.file.name}</div>
-                    <div className="text-caption text-white/50">{formatSize(img.file.size)}</div>
+                    <div className="text-caption text-white/50">{formatBytes(img.file.size)}</div>
                   </div>
                 </div>
               ) : (
@@ -81,7 +76,7 @@ function ImagePreviewStrip({ images, onRemove, onAddFiles, acceptFiles = false }
               {/* Size badge (file tiles already show their size) */}
               {!isFile && (
                 <div className="absolute bottom-0 inset-x-0 bg-black/60 text-caption text-white/70 text-center py-0.5 leading-none opacity-0 group-hover:opacity-100 transition-opacity">
-                  {formatSize(img.file.size)}
+                  {formatBytes(img.file.size)}
                 </div>
               )}
               </div>

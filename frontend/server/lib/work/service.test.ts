@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import test, { after, before, mock } from "node:test";
 import type { WorkRow } from "../../../src/lib/repoWork";
-import type { RepoWorkFrame } from "../../../src/app/(app)/(dashboard)/repos/workspace/types";
+import type { RepoWorkFrame } from "../../../src/lib/repoWorkspace";
 
 // Real repositories and checkouts; only the database and the turn records are stand-ins.
 let root: string;
@@ -250,4 +250,34 @@ test("someone who stopped opening the page is no longer kept ready, and still ge
     assert.deepEqual(await savedUsers(), []);
     assert.ok(holding(frameSender()(await idle.current(USER))!, "owned.txt"));
   } finally { idle.stop(); }
+});
+
+test("a change made while nobody looked shows as updating, then arrives, when the page opens", async () => {
+  await read();
+  const file = path.join(root, "zeta", "overnight.txt");
+  await writeFile(file, "x\n");
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  const frames: RepoWorkFrame[] = [];
+  const next = frameSender();
+  const stop = await service.subscribe(USER, (payload) => { const frame = next(payload); if (frame) frames.push(frame); });
+  try {
+    assert.equal(holding(frames[0], "overnight.txt"), undefined, "nothing was read while nobody looked");
+    for (let tries = 0; tries < 100 && frames.at(-1)!.updating !== false; tries += 1) await new Promise((resolve) => setTimeout(resolve, 50));
+    for (let tries = 0; tries < 100 && !frames.some((frame) => holding(frame, "overnight.txt")); tries += 1) await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.ok(frames.some((frame) => frame.updating), "says it is catching up");
+    assert.ok(frames.some((frame) => holding(frame, "overnight.txt")));
+    assert.equal(frames.at(-1)!.updating, false);
+  } finally {
+    stop();
+    await rm(file);
+  }
+});
+
+test("a preview reads only while its page is open", async () => {
+  const preview = new Service({ snapshotFile: null, reconcileMs: 3_600_000, onlyWhileOpen: true });
+  const watching = () => (preview as unknown as { stopWatching: unknown }).stopWatching !== null;
+  const stop = await preview.subscribe(USER, () => {});
+  assert.equal(watching(), true);
+  stop();
+  assert.equal(watching(), false);
 });

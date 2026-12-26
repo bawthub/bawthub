@@ -9,6 +9,16 @@
 @import "./chat/callLight.css";
 @import "./chat/CallFollowerCard.css";
 
+/* TASK-4147: a message row has two layouts, and the width of the chat it is in
+   picks one, never the window's: from 640px the avatar has its own column;
+   narrower, it sits with the name above the bubble. Message rows use
+   `wide-chat:` where they would use `sm:`. The call's words over a page and in
+   their own window have no transcript around them and keep the column. */
+@custom-variant wide-chat {
+  @container messages (width >= 640px) { @slot; }
+  :is(.call-words, .call-fol) & { @slot; }
+}
+
 /* Tabs are menus: a shared recessed track, never a transparent row of labels.
    The class covers segmented menus which are not ARIA tab widgets. */
 [role="tablist"],
@@ -207,27 +217,19 @@ select optgroup {
 }
 
 
-/* TODO(vv): better place for the highlighted-word stuff? */
-.highlighted-word {
-  color: black;
-}
-
-/* Create a pseudo-element for the background */
-.highlighted-word::after {
-  content: "";
-  position: absolute;
-  background-color: var(--speaker-color, white);
-  left: -0.25rem;
-  right: -0.25rem;
-  top: -0.25rem;
-  bottom: -0.25rem;
-  border-radius: 0.25rem;
-  z-index: -1;
-}
-
 @theme {
   --breakpoint-task-cards: 768px;
   --breakpoint-task-grid: 1360px;
+  /* The app's stacking layers (TASK-3981), used as z-popup and so on. Everything
+     that opens shares z-popup and is portaled to <body>, so the one opened last
+     is on top; never raise one popup over another by number. Plain z-0 to z-99
+     orders things inside a page or panel (the menu bar is 95). */
+  --z-index-notice: 900; /* live notices: over the page, under popups */
+  --z-index-popup-under: 990; /* a popup an open Playground item covers */
+  --z-index-popup: 1000; /* menus, dialogs, drawers, viewers, Search */
+  --z-index-notice-front: 1100; /* a notice that must show over a popup */
+  --z-index-call: 1200; /* the live call's bar and menus */
+  --z-index-debug: 1300; /* the performance readout */
   /* TODO: deduplicate */
   --color-green: var(--green);
   --color-offwhite: var(--offwhite);
@@ -283,12 +285,6 @@ select optgroup {
 }
 
 /* ── Design token utility classes ─────────────── */
-
-.surface-card {
-  border-radius: var(--radius-lg);
-  border: 1px solid var(--border-default);
-  background: var(--surface-1);
-}
 
 /* Ensure touch targets meet 44px minimum on coarse pointers */
 @media (pointer: coarse) {
@@ -434,39 +430,10 @@ select optgroup {
     linear-gradient(135deg, #020617 0%, #0b1736 45%, #020617 100%);
 }
 
-.app-section-header {
-  background: linear-gradient(90deg, rgba(51, 65, 85, 0.34), rgba(37, 99, 235, 0.2), rgba(30, 41, 59, 0.38));
-  border-bottom: 1px solid rgba(100, 116, 139, 0.34);
-}
-
-.app-section-header:hover {
-  background: linear-gradient(90deg, rgba(71, 85, 105, 0.38), rgba(59, 130, 246, 0.24), rgba(30, 41, 59, 0.42));
-}
-
-.interactive-tile {
-  cursor: pointer;
-}
-
-.selection-highlight {
-  color: #cffafe;
-  border-color: rgba(34, 211, 238, 0.42);
-  background: linear-gradient(135deg, rgba(34, 211, 238, 0.2), rgba(6, 182, 212, 0.1));
-  box-shadow: inset 0 0 0 1px rgba(125, 211, 252, 0.2);
-}
-
 .selection-highlight-soft {
   color: #cffafe;
   border-color: rgba(34, 211, 238, 0.34);
   background-color: rgba(6, 182, 212, 0.16);
-}
-
-.selection-highlight-row {
-  border-color: rgba(34, 211, 238, 0.26);
-  background: linear-gradient(90deg, rgba(34, 211, 238, 0.16), rgba(6, 182, 212, 0.06));
-}
-
-.selection-icon-yellow {
-  color: rgba(103, 232, 249, 0.92);
 }
 
 .selection-focus-yellow:focus,
@@ -475,31 +442,6 @@ select optgroup {
   box-shadow:
     0 0 0 1px rgba(34, 211, 238, 0.28),
     inset 0 1px 0 rgba(255, 255, 255, 0.06);
-}
-
-/* Raised chrome for the two top menu tiers. */
-.app-top-nav {
-  position: relative;
-  background: transparent;
-}
-
-.app-top-nav::after {
-  content: none;
-}
-
-.app-top-nav-capsule {
-  border-color: rgba(125, 211, 252, 0.18);
-  background:
-    repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.01) 0 1px, transparent 1px 26px),
-    radial-gradient(150% 130% at 50% -18%, rgba(30, 64, 175, 0.06), transparent 42%),
-    radial-gradient(140% 126% at 50% 118%, rgba(30, 64, 175, 0.08), transparent 48%),
-    linear-gradient(180deg, rgba(4, 15, 30, 0.98) 0%, rgba(4, 15, 30, 0.96) 52%, rgba(3, 11, 24, 0.98) 100%);
-  backdrop-filter: blur(24px);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.035),
-    inset 0 -1px 0 rgba(37, 99, 235, 0.06),
-    inset 0 0 0 1px rgba(8, 47, 73, 0.3),
-    0 8px 24px rgba(2, 6, 23, 0.24);
 }
 
 /* Frosted glass for secondary nav tiers. Keep the blur restrained so
@@ -614,12 +556,13 @@ select optgroup {
 }
 
 /* A side chat's tab also carries its badge (TASK-3888): more room so the name
-   survives, and the bubble drops so the tab clears even a one-word message. */
+   survives, and where the tab hangs on the bubble (a wide chat) the bubble
+   drops so the tab clears even a one-word message. */
 .chat-author-tab[data-side-chat] {
   max-width: min(19rem, calc(100vw - 7.5rem));
 }
-.chat-author-tab.absolute[data-side-chat] + * {
-  margin-top: 1.25rem;
+.chat-author-tab[data-side-chat] + [data-bubble-fill] {
+  @variant wide-chat { margin-top: 1.25rem; }
 }
 
 /* Chat settings panel: intentionally more opaque than the transcript glass so
@@ -758,21 +701,6 @@ select optgroup {
   pointer-events: none;
 }
 
-@keyframes reasoning-speech-dot {
-  0%, 55%, 100% {
-    transform: translateY(0);
-    opacity: 0.45;
-  }
-  25% {
-    transform: translateY(-2px);
-    opacity: 1;
-  }
-}
-
-.reasoning-speech-dot {
-  animation: reasoning-speech-dot 1.65s ease-in-out infinite;
-}
-
 /* Event ticker: this is only a visual countdown. NotificationHost owns
    wall-clock expiry, including hidden notices and reduced-motion clients. */
 @keyframes event-decay {
@@ -791,6 +719,9 @@ select optgroup {
 
 /* Playground viewer: a revision landed live (TASK-2625). Keyed per revision,
    so each one replays the flash; it settles faded rather than vanishing. */
+/* A popup under an open Playground item (ArtifactPopupHost). */
+[data-under-artifact] { z-index: var(--z-index-popup-under) !important; }
+
 @keyframes playground-updated {
   0% { opacity: 0; transform: scale(0.9); }
   12% { opacity: 1; transform: scale(1.06); }
@@ -805,6 +736,16 @@ select optgroup {
 
 @media (prefers-reduced-motion: reduce) {
   .playground-updated { animation: none; }
+}
+
+/* How to get the viewer's buttons back, shown once on entering full screen. */
+@keyframes playground-full-hint {
+  0%, 100% { opacity: 0; }
+  8%, 85% { opacity: 1; }
+}
+
+.playground-full-hint {
+  animation: playground-full-hint 3.5s ease-out forwards;
 }
 
 .event-decay-bar {
@@ -1145,26 +1086,6 @@ select optgroup {
   .floating-glass-surface.floating-reasoning-window {
     transition: none;
   }
-
-  .reasoning-speech-dot {
-    animation: none;
-    opacity: 0.8;
-  }
-}
-
-.app-top-nav-capsule-glass-hoverable:hover,
-.app-top-nav-capsule-glass-hoverable:focus-within {
-  background:
-    repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.01) 0 1px, transparent 1px 26px),
-    radial-gradient(150% 130% at 50% -18%, rgba(30, 64, 175, 0.06), transparent 42%),
-    radial-gradient(140% 126% at 50% 118%, rgba(30, 64, 175, 0.08), transparent 48%),
-    linear-gradient(180deg, rgba(4, 15, 30, 0.98) 0%, rgba(4, 15, 30, 0.96) 52%, rgba(3, 11, 24, 0.98) 100%);
-  backdrop-filter: blur(10px);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.035),
-    inset 0 -1px 0 rgba(37, 99, 235, 0.06),
-    inset 0 0 0 1px rgba(8, 47, 73, 0.3),
-    0 8px 24px rgba(2, 6, 23, 0.24);
 }
 
 /* Modifier: drop the dark fill and keep only a light frosted edge for rails
@@ -1244,6 +1165,13 @@ html[data-primary-nav-hidden][data-bot-rail-hidden] {
   --app-nav-tab-right: 2.5rem;
 }
 
+/* TASK-4191: with the bot bar open, search, bell and profile stay in the top
+   right corner, so what is pinned under the menu starts below them. While the
+   ops jobs strip shows, it takes that place beside them itself. */
+html[data-primary-nav-hidden]:not([data-bot-rail-hidden]):not([data-ops-row-shown]) {
+  --app-nav-cover: calc(env(safe-area-inset-top, 0px) + 2.75rem);
+}
+
 @media (min-width: 640px) {
   html[data-primary-nav-hidden] {
     --app-nav-tab-left: 1.25rem;
@@ -1284,6 +1212,13 @@ html[data-desktop-avatar] {
   --ops-strip-offset: 0px;
   --ops-chat-top-room: 0px;
   --chat-strip-offset: 0px;
+}
+
+/* TASK-4147: the bot rail runs down the window's right side, so a chat with a
+   page or another chat to its right keeps no room for it. */
+.workspace-chat-pane,
+[data-split-orientation="columns"] [data-chat-pane]:not(:last-child) {
+  --app-bot-rail-width: 0px;
 }
 
 /* TASK-3882: the minimized bot bar floats as one low strip under the top bar.
@@ -1383,7 +1318,7 @@ html[data-device-fullscreen] .app-primary-nav {
 /* Expandable bot rail scroll cap. The normal cap is a fraction of the dynamic
    viewport height (50/60dvh). But `dvh` does NOT shrink when the iOS soft
    keyboard opens, so on its own the strip would overrun the visible area and
-   cover the composer. AppMainNav continuously sets `--app-bot-rail-max` from
+   cover the composer. useShellMetrics continuously sets `--app-bot-rail-max` from
    the LIVE visualViewport height (which DOES shrink with the keyboard). We take
    the MIN of the two: normally the dvh cap wins; when the keyboard shrinks the
    viewport, the var wins and the rail shrinks. The `100dvh` fallback makes the
@@ -1421,22 +1356,6 @@ html[data-device-fullscreen] .app-primary-nav {
   content: "";
   width: var(--app-right-panel-width, 0px);
   flex: 0 0 var(--app-right-panel-width, 0px);
-}
-
-.app-top-nav-primary {
-  border-color: rgba(96, 165, 250, 0.24);
-  background:
-    repeating-linear-gradient(90deg, rgba(96, 165, 250, 0.012) 0 1px, transparent 1px 22px),
-    radial-gradient(150% 130% at 50% -16%, rgba(37, 99, 235, 0.08), transparent 42%),
-    radial-gradient(150% 126% at 50% 116%, rgba(30, 64, 175, 0.1), transparent 48%),
-    linear-gradient(180deg, rgba(5, 18, 36, 0.99) 0%, rgba(4, 17, 33, 0.97) 52%, rgba(3, 12, 25, 0.99) 100%);
-  backdrop-filter: blur(24px);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.04),
-    inset 0 -1px 0 rgba(59, 130, 246, 0.06),
-    inset 0 0 0 1px rgba(8, 47, 73, 0.32),
-    0 10px 28px rgba(2, 6, 23, 0.28),
-    0 0 18px rgba(30, 64, 175, 0.06);
 }
 
 .tools-subnav-pill {
@@ -1569,15 +1488,6 @@ html[data-idle] [data-idle-loop]::after {
   50% { opacity: 0.85; }
 }
 
-@keyframes nav-twinkle {
-  0%, 100% {
-    opacity: 0.15;
-  }
-  50% {
-    opacity: 0.7;
-  }
-}
-
 /* TASK-3188/3239: dock panels (changes, agents) fold out upward from their tab
    and back down on close (useFoldPanel sets data-fold). Clip and opacity only,
    never a horizontal move; a transition, so reopening mid-close reverses.
@@ -1632,29 +1542,9 @@ html[data-idle] [data-idle-loop]::after {
   }
 }
 
-@keyframes slide-down {
-  from {
-    opacity: 0;
-    transform: translateY(-20px) scale(0.95);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0) scale(1);
-  }
-}
-
 @keyframes fade-in {
   from { opacity: 0; }
   to { opacity: 1; }
-}
-
-@keyframes float {
-  0%, 100% {
-    transform: translateY(0px);
-  }
-  50% {
-    transform: translateY(-10px);
-  }
 }
 
 .tools-swagger {
@@ -1682,15 +1572,6 @@ html[data-idle] [data-idle-loop]::after {
 .tools-raw-browser .w-rjv-value {
   overflow-wrap: anywhere;
   word-break: break-word;
-}
-
-@keyframes thought-dot-pulse {
-  0%, 100% { transform: scale(1);   opacity: 0.35; }
-  50%       { transform: scale(1.3); opacity: 0.75; }
-}
-
-.animate-thought-dot {
-  animation: thought-dot-pulse 2s ease-in-out infinite;
 }
 
 /* Personality aura — neon halo behind bot avatars in FloatingBotList.
@@ -1792,29 +1673,8 @@ nextjs-portal {
   animation: slide-up 0.4s ease-out;
 }
 
-.animate-slide-down {
-  animation: slide-down 0.4s ease-out;
-}
-
 .animate-fade-in {
   animation: fade-in 0.3s ease-out;
-}
-
-/* Transient notification exit (TASK-523). Keep the 0.2s in sync with EXIT_MS
-   in NotificationItem.tsx — the banner is removed from the store after it. */
-@keyframes notif-out {
-  from {
-    opacity: 1;
-    transform: translateY(0) scale(1);
-  }
-  to {
-    opacity: 0;
-    transform: translateY(10px) scale(0.96);
-  }
-}
-
-.animate-notif-out {
-  animation: notif-out 0.2s ease-in forwards;
 }
 
 @keyframes scale-in {
@@ -1893,10 +1753,6 @@ nextjs-portal {
 
 .animate-task-highlight {
   animation: task-highlight 1.5s ease-out;
-}
-
-.animate-float {
-  animation: float 3s ease-in-out infinite;
 }
 
 /* Chat message animations */
@@ -2479,13 +2335,6 @@ nextjs-portal {
   margin-bottom: 0;
 }
 
-/* A stable red control; only the prepainted shadow layer breathes. No blur. */
-.stop-btn-glow {
-  background: linear-gradient(172deg, rgb(152 63 70 / 0.96), rgb(117 27 41 / 0.96) 40%, rgb(76 24 39 / 0.96));
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.30), 0 0 8px rgb(239 68 68 / 0.2);
-  --motion-shadow: 0 0 18px rgb(239 68 68 / 0.55), 0 0 6px rgb(239 68 68 / 0.4);
-}
-
 /* Keep tools form fields from breaking card/grid layout when resized. */
 /* The shared chat composer (docked on the Relay) keeps its own no-resize pill. */
 .tools-surface textarea:not([data-composer-column] textarea) {
@@ -2599,12 +2448,6 @@ nextjs-portal {
 
 .tools-surface .tools-emphasis-panel table tbody tr:first-child td {
   border-top: none;
-}
-
-.tools-surface .tools-emphasis-table {
-  border-color: rgba(125, 211, 252, 0.32);
-  background: linear-gradient(160deg, rgba(15, 23, 42, 0.85) 0%, rgba(15, 23, 42, 0.67) 52%, rgba(30, 41, 59, 0.54) 100%);
-  box-shadow: inset 0 1px 0 rgba(148, 163, 184, 0.12), 0 14px 28px rgba(2, 6, 23, 0.32);
 }
 
 /* TASK-543: responsive utilities normally key off the viewport, but a routed

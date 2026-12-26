@@ -7,6 +7,7 @@
  * serves the bytes frozen at turn time, so a diff stays correct after the
  * worktree changes again.
  */
+import { apiErrorFrom, requestJson } from "@/lib/apiClient";
 import type { FileDiffContent } from "../../diffs/types";
 import type {
   ConversationChangedFilesResult,
@@ -25,15 +26,10 @@ export async function fetchTurnFileDiff(
   signal?: AbortSignal,
 ): Promise<FileDiffContent> {
   const params = new URLSearchParams({ repo_key: repoKey, path });
-  const res = await fetch(
+  return requestJson<FileDiffContent>(
     `/api/chat/proxy/v1/turn-changed-files/${encodeURIComponent(turnId)}/content?${params.toString()}`,
-    { cache: "no-store", signal },
+    { signal },
   );
-  const payload = (await res.json().catch(() => ({}))) as FileDiffContent & { detail?: string };
-  if (!res.ok) {
-    throw new Error(payload.detail ?? `Request failed (${res.status})`);
-  }
-  return payload;
 }
 
 type UncommittedResponse = {
@@ -61,14 +57,10 @@ export async function fetchConversationChangedFiles(
   const params = new URLSearchParams({ bot_id: botId, user_id: userId });
   if (sessionId) params.set("session_id", sessionId);
   if (anchorTurnId) params.set("anchor_turn_id", anchorTurnId);
-  const response = await fetch(
+  const payload = await requestJson<UncommittedResponse>(
     `/api/chat/proxy/v1/turn-changed-files/uncommitted?${params.toString()}`,
-    { cache: "no-store" },
   );
-  const payload = await response.json().catch(() => ({})) as UncommittedResponse;
-  if (!response.ok || !payload.summary) {
-    throw new Error(payload.detail ?? `Request failed (${response.status})`);
-  }
+  if (!payload.summary) throw apiErrorFrom(payload, 200);
   return {
     sessionId: payload.session_id ?? null,
     summary: payload.summary,
@@ -90,10 +82,8 @@ export async function markConversationChangedFilesCommitted(args: {
   sessionId: string | null;
   turnIds: string[];
 }): Promise<void> {
-  const response = await fetch("/api/chat/proxy/v1/turn-changed-files/commit-requested", {
+  await requestJson<unknown>("/api/chat/proxy/v1/turn-changed-files/commit-requested", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
-    cache: "no-store",
     body: JSON.stringify({
       bot_id: args.botId,
       user_id: args.userId,
@@ -101,10 +91,6 @@ export async function markConversationChangedFilesCommitted(args: {
       turn_ids: args.turnIds,
     }),
   });
-  if (!response.ok) {
-    const payload = await response.json().catch(() => ({})) as { detail?: string };
-    throw new Error(payload.detail ?? `Request failed (${response.status})`);
-  }
 }
 
 export async function setChangedFilesIgnored(args: {
@@ -114,9 +100,8 @@ export async function setChangedFilesIgnored(args: {
   files: import("./types").ChangedFileEntry[];
   ignored: boolean;
 }): Promise<void> {
-  const response = await fetch("/api/chat/proxy/v1/turn-changed-files/decision", {
+  await requestJson<unknown>("/api/chat/proxy/v1/turn-changed-files/decision", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       bot_id: args.botId, user_id: args.userId, session_id: args.sessionId,
       ignored: args.ignored,
@@ -125,8 +110,4 @@ export async function setChangedFilesIgnored(args: {
       })),
     }),
   });
-  if (!response.ok) {
-    const payload = await response.json().catch(() => ({})) as { detail?: string };
-    throw new Error(typeof payload.detail === "string" ? payload.detail : `Request failed (${response.status})`);
-  }
 }

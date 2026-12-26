@@ -1,8 +1,9 @@
 "use client";
 
-import { useState, useRef, useEffect, type ReactNode, type ClipboardEventHandler } from "react";
+import { useRef, useEffect, type ReactNode, type ClipboardEventHandler } from "react";
 import { Pencil } from "lucide-react";
 import { Textarea } from "@/lib/ui";
+import { useEditDraft } from "@/lib/useEditDraft";
 
 export default function InlineEdit({
   value,
@@ -21,8 +22,7 @@ export default function InlineEdit({
   renderDisplay?: (val: string) => ReactNode;
   onPaste?: ClipboardEventHandler<HTMLInputElement | HTMLTextAreaElement>;
 }) {
-  const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState(value);
+  const { editing, start, field } = useEditDraft(value, onSave, { multiline });
   const ref = useRef<HTMLInputElement | HTMLTextAreaElement>(null);
 
   useEffect(() => {
@@ -32,21 +32,9 @@ export default function InlineEdit({
     }
   }, [editing]);
 
-  const commit = () => {
-    const trimmed = draft.trim();
-    if (trimmed !== value) onSave(trimmed);
-    setEditing(false);
-  };
-
-  const cancel = () => {
-    setDraft(value);
-    setEditing(false);
-  };
-
   const enterEdit = (e: React.MouseEvent | React.KeyboardEvent) => {
     e.stopPropagation();
-    setDraft(value);
-    setEditing(true);
+    start();
   };
 
   if (!editing) {
@@ -82,13 +70,7 @@ export default function InlineEdit({
         autoGrow
         minRows={2}
         maxRows={10}
-        value={draft}
-        onChange={(e) => setDraft(e.target.value)}
-        onBlur={commit}
-        onKeyDown={(e) => {
-          if (e.key === "Escape") cancel();
-          if (e.key === "Enter" && e.metaKey) commit();
-        }}
+        {...field}
         className={`!rounded-lg !border-blue-400/40 !bg-white/[0.06] !px-2 !py-1 !text-caption`}
         placeholder={placeholder}
         onPaste={onPaste as ClipboardEventHandler<HTMLTextAreaElement> | undefined}
@@ -100,13 +82,7 @@ export default function InlineEdit({
     <input
       ref={ref as React.RefObject<HTMLInputElement>}
       type="text"
-      value={draft}
-      onChange={(e) => setDraft(e.target.value)}
-      onBlur={commit}
-      onKeyDown={(e) => {
-        if (e.key === "Escape") cancel();
-        if (e.key === "Enter") commit();
-      }}
+      {...field}
       className={inputCls}
       placeholder={placeholder}
       onPaste={onPaste as ClipboardEventHandler<HTMLInputElement> | undefined}

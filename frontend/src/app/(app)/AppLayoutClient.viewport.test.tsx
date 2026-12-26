@@ -16,7 +16,7 @@ Object.defineProperties(globalThis, {
   cancelAnimationFrame: { configurable: true, value: (id: number) => frames.delete(id) },
 });
 const Wrapper = ({ children }: { children?: React.ReactNode }) => <>{children}</>;
-for (const path of ["../AppMainNav", "../system/SystemStatusBanners", "../AppPreferencesSync", "../PageTitle", "../AppEventStream", "../PerformanceOverlay", "../ClientConsoleBoot", "../DebugLogPanel", "../spotlight/SpotlightHost","../tasks/GlobalTaskModal", "../chat/GlobalApprovalModal", "../notifications/PendingApprovalsSync", "../NavigationShortcutDispatcher", "../appActions/AppActionHost", "../chat/AutopilotNavigator", "../nativeShell/NativeShellBridge", "../chat/PreCallHost","../chat/directMessage/DirectReplyPopups"]) mock.module(path, { defaultExport: () => null });
+for (const path of ["../AppMainNav", "../system/SystemStatusBanners", "../AppPreferencesSync", "../PageTitle", "../AppEventStream", "../PerformanceOverlay", "../ClientConsoleBoot", "../DebugLogPanel", "../spotlight/SpotlightHost","../tasks/GlobalTaskModal", "../chat/ArtifactPopupHost", "../chat/ChatHosts", "../notifications/PendingApprovalsSync", "../NavigationShortcutDispatcher", "../appActions/AppActionHost", "../chat/AutopilotNavigator", "../nativeShell/NativeShellBridge", "../chat/PreCallHost"]) mock.module(path, { defaultExport: () => null });
 // Real lazy loading, but the browser never goes idle, so nothing preloads.
 Object.assign(win, { requestIdleCallback: () => 0 });
 mock.module("@/lib/routing", { namedExports: { usePathname: () => "/chat" } });
@@ -25,7 +25,7 @@ mock.module("@/lib/dismissStartupSplash", { namedExports: { dismissStartupSplash
 mock.module("../VoiceCallContext", { namedExports: { VoiceCallProvider: Wrapper, useVoiceCall: () => ({ isInCall: false }) } });
 mock.module("../chat/stream/ChatStreamContext", { namedExports: { ChatStreamProvider: Wrapper } });
 mock.module("../spotlight/SpotlightContext", { namedExports: { SpotlightProvider: Wrapper } });
-mock.module("../notifications", { namedExports: { NotificationHost: () => null } });
+mock.module("../notifications/NotificationHost", { defaultExport: () => null });
 mock.module("../chat/WorkspaceSplitLayout", { defaultExport: Wrapper });
 mock.module("./(fullscreen)/_botShell/useBotRouteState", { namedExports: { useBotRouteState: () => "valid" } });
 let Layout: typeof import("./AppLayoutClient").default, createRoot: typeof import("react-dom/client").createRoot;

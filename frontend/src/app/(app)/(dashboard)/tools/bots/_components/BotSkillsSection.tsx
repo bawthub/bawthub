@@ -15,7 +15,6 @@ import {
   addableSkills,
   BOT_SKILLS_ANCHOR,
   budgetSegments,
-  formatTokens,
   GLOBAL_ORIGIN,
   harnessCaveats,
   harnessSummary,
@@ -29,6 +28,8 @@ import Link from "@/lib/AppLink";
 import { useBots } from "@/lib/useBots";
 import { ContextFold } from "../../settings/context/_components/ContextSection";
 import { errorText } from "../../skills/_components/PaneMessage";
+import { formatTokens } from "@/lib/format";
+import { Notice } from "@/lib/ui/Notice";
 
 type Failure = { overCap: OverCapDetail | null; message: string };
 
@@ -179,9 +180,9 @@ function BotSkillRows({
       </div>
       <CaveatChips caveats={caveats} />
       {view.catalog_unreadable && (
-        <p role="alert" className="rounded-md border border-amber-400/30 bg-amber-400/10 px-2 py-1.5 text-caption text-amber-100/90">
+        <Notice tone="warning" size="sm">
           Off settings not applied: the skill catalog can't be read, so this bot keeps every skill its harness finds.
-        </p>
+        </Notice>
       )}
       <BudgetMeter segments={budgetSegments(view.entries)} used={used} cap={view.caps.total} perSkillCap={view.caps.per_skill} />
       {failureNotice}

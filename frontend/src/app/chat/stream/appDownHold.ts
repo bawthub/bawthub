@@ -3,16 +3,19 @@
  * sent, in order, when the app comes back, instead of failing with a raw
  * "turn-state lookup failed: HTTP 502".
  *
- * Only failures that prove nothing reached the app are held. Held sends are kept
- * in IndexedDB, so a page reload (a release reloads every open page) or a
- * reopened tab still sends each one once. A held send is re-sent by the
- * composer of its bot when that chat is open.
+ * A send whose connection dropped may or may not have arrived (TASK-4160). It is
+ * held too, marked `inflight`, and the server is asked for the message by id
+ * before it goes again, so it is never sent twice. Held sends are kept in
+ * IndexedDB, so a page reload (a release reloads every open page) or a reopened
+ * tab still sends each one once. An open chat re-sends its own bot's messages;
+ * for a closed one HeldSendHost does, from any page (TASK-4198).
  */
 import { idbStore } from "@/lib/idbStore";
 import type { MessageAttachment } from "../useChatStore";
-import { onAppResync } from "./appResync";
+import { onAppResync } from "@/lib/appResync";
 import { SteerRequestError } from "./steerRequest";
-import { AppUnreachableError } from "./streamFailure";
+import { sessionDetailsUrl } from "../threads/sessionDetailsApi";
+import { AppUnreachableError, SendUnconfirmedError } from "./streamFailure";
 
 const UNREACHABLE = /^Could not verify the active turn: turn-state lookup failed: (HTTP 50[234]|(?!HTTP ).+)$/;
 
@@ -22,12 +25,27 @@ export function failedBeforeAppReached(error: unknown): boolean {
 }
 
 /**
- * True when a chat POST can be held: the web server says it could not connect
- * to the app. A dropped connection or a gateway error may follow delivery, so
- * it is never replayed.
+ * True when the web server says it could not connect to the app, so nothing was
+ * delivered. A dropped connection or a gateway error may follow delivery: see
+ * {@link chatPostUnconfirmed}.
  */
 export function chatPostFailedBeforeAppReached(error: unknown): boolean {
   return error instanceof AppUnreachableError;
+}
+
+/** The chat POST got no answer from the app: it may or may not have arrived. */
+export function chatPostUnconfirmed(error: unknown): boolean {
+  return error instanceof SendUnconfirmedError;
+}
+
+/** Whether the server has the message, or null when it could not be asked. */
+async function messageArrived(entry: HeldSend): Promise<boolean | null> {
+  try {
+    const response = await fetch(sessionDetailsUrl({
+      messageId: entry.messageId, botId: entry.botId, userId: entry.userId, limit: 1,
+    }), { cache: "no-store" });
+    return response.ok ? true : response.status === 404 ? false : null;
+  } catch { return null; }
 }
 
 /** Every image upload failed because the app (or web server) was unreachable. Uploads are safe to repeat. */
@@ -42,13 +60,26 @@ export class AppStillDownError extends Error {
   constructor() { super("The app is still restarting"); this.name = "AppStillDownError"; }
 }
 
+/** A held message's re-send lost its connection; it is checked before the next try. */
+export class HeldSendUnconfirmedError extends Error {
+  constructor() { super("The connection dropped while sending"); this.name = "HeldSendUnconfirmedError"; }
+}
+
 /** The chat switched bot or user before a held message went out; it waits for its own chat. */
 export class HeldSenderChangedError extends Error {
   constructor() { super("The chat changed before the held message was sent"); this.name = "HeldSenderChangedError"; }
 }
 
+/** A closed chat's message was refused for good: it stays saved for its chat.
+ * `definite`: it can't have arrived, so the server need not be asked again. */
+export class HeldSendRefusedError extends Error {
+  constructor(message: string, readonly definite: boolean) { super(message); this.name = "HeldSendRefusedError"; }
+}
+
 export const HELD_SEND_NOTICE = "The server is restarting. Your message waits here and is sent when it's back.";
-export const UNCERTAIN_SEND_NOTICE = "The page reloaded while this message was being sent, so it may already have reached the bot. It wasn't sent again; check above and resend it if it's missing:";
+export const UNCONFIRMED_SEND_NOTICE = "Can't reach the server. Your message waits here and is sent when the connection is back.";
+/** Time for a message that did arrive to be saved before it is looked up. */
+const UNCONFIRMED_CHECK_DELAY_MS = 3000;
 
 export interface HeldSend {
   messageId: string;
@@ -63,11 +94,14 @@ export interface HeldSend {
   /** Images already uploaded before the outage. */
   attachments: MessageAttachment[];
   heldAt: number;
-  /** A re-send was under way; after a reload its outcome is unknown. */
+  /** A send got no answer (dropped, or cut off by a reload): ask the server before sending. */
   inflight?: boolean;
+  /** Refused while its chat was closed: only the open chat tries it again. */
+  needsChat?: boolean;
 }
 
-/** Re-sends one held message; throws {@link AppStillDownError} while the app is down. */
+/** Re-sends one held message; throws {@link AppStillDownError} while the app is
+ * down and {@link HeldSendUnconfirmedError} when the send got no answer. */
 export type HeldResend = (entry: HeldSend) => Promise<void>;
 
 export interface HeldSender {
@@ -75,10 +109,11 @@ export interface HeldSender {
   resend: HeldResend;
   /** Paint a held message (bubble and notice) in this chat. */
   showHeld: (entry: HeldSend) => void;
-  /** Another page sent it: drop its bubble's waiting notice. */
+  /** It arrived, or another page sent it: drop its bubble's waiting notice. */
   clearHeld: (entry: HeldSend) => void;
-  /** A message whose re-send a reload cut off: show it, never re-send it. */
-  showUncertain: (entry: HeldSend) => void;
+  /** Set on the sender that stands in while the bot's chat is closed: tell the
+   * user its message was refused. */
+  onRefused?: (entry: HeldSend, error: HeldSendRefusedError) => void;
 }
 
 export interface HeldStore {
@@ -93,6 +128,8 @@ interface Deps {
   listen: typeof onAppResync;
   /** Resolves true when the page is reloading onto a new build: don't send now. */
   reloading: () => Promise<boolean>;
+  arrived: (entry: HeldSend) => Promise<boolean | null>;
+  checkDelayMs: number;
   /** Run `work` holding a lock shared by every open page, queued behind any
    * page holding it. The browser frees it when a page dies. */
   withLock: <T>(name: string, work: () => Promise<T>) => Promise<T | null>;
@@ -100,6 +137,12 @@ interface Deps {
 
 const held: HeldSend[] = [];
 const senders = new Map<string, HeldSender>();
+/** Stand-ins for closed chats; an open chat always goes first. */
+const standIns = new Map<string, HeldSender>();
+const senderFor = (botId: string) => senders.get(botId) ?? standIns.get(botId);
+/** Told when the held messages change, while something watches them. */
+const watchers = new Set<() => void>();
+const changed = () => { for (const notifyWatcher of watchers) notifyWatcher(); };
 const draining = new Set<string>();
 let loaded: Promise<void> | null = null;
 let unsubscribe: (() => void) | null = null;
@@ -109,19 +152,48 @@ function current(): Deps {
   deps ??= {
     store: idbStore<HeldSend>("bawthub-held-sends", "sends", "messageId"),
     listen: onAppResync,
-    reloading: async () => (await import("@/lib/useVersionGate")).checkForNewBuild(),
+    reloading: async () => (await import("@/app/useVersionGate")).checkForNewBuild(),
+    arrived: messageArrived,
+    checkDelayMs: UNCONFIRMED_CHECK_DELAY_MS,
     withLock: browserLock,
   };
   return deps;
 }
 
 function ensureLoaded(): Promise<void> {
-  loaded ??= current().store.load().then((rows) => {
-    const known = new Set(held.map((entry) => entry.messageId));
-    held.push(...rows.filter((row) => !known.has(row.messageId)));
-    held.sort((a, b) => a.heldAt - b.heldAt);
-  }, (error: unknown) => { console.error("[ChatUI] held sends unreadable", error); });
+  loaded ??= readSaved().then(() => {});
   return loaded;
+}
+
+/** Take in saved messages this page doesn't know yet; returns those. */
+async function readSaved(): Promise<HeldSend[]> {
+  try {
+    const rows = await current().store.load();
+    const known = new Set(held.map((entry) => entry.messageId));
+    const added = rows.filter((row) => !known.has(row.messageId));
+    held.push(...added);
+    held.sort((a, b) => a.heldAt - b.heldAt);
+    if (added.length) changed();
+    return added;
+  } catch (error) {
+    console.error("[ChatUI] held sends unreadable", error);
+    return [];
+  }
+}
+
+/** Another tab may have held messages since this page read
+ * them, and may be closed by now, so read them again before sending. */
+async function readOtherTabs(): Promise<void> {
+  for (const entry of await readSaved()) {
+    const chat = senders.get(entry.botId);
+    if (chat?.userId === entry.userId) chat.showHeld(entry);
+  }
+}
+
+async function sendAll(): Promise<void> {
+  await ensureLoaded();
+  await readOtherTabs();
+  for (const botId of new Set([...senders.keys(), ...standIns.keys()])) void drain(botId);
 }
 
 function persist(op: (store: HeldStore) => Promise<void>): Promise<void> {
@@ -130,7 +202,7 @@ function persist(op: (store: HeldStore) => Promise<void>): Promise<void> {
 
 function listenForApp(): void {
   if (unsubscribe) return;
-  unsubscribe = current().listen(() => { for (const botId of senders.keys()) void drain(botId); });
+  unsubscribe = current().listen(() => void sendAll());
 }
 
 /** Hold a send for the app's return; it is saved before this resolves. */
@@ -139,6 +211,10 @@ export async function holdSend(entry: HeldSend): Promise<void> {
   held.push(entry);
   listenForApp();
   await persist((store) => store.put(entry));
+  changed(); // a stand-in may send it at once, and looks for the saved row
+  // One lost request with the event stream still up brings no resync: try once
+  // by ourselves. In a real outage this changes nothing and the resync does it.
+  if (entry.inflight) void drain(entry.botId);
 }
 
 /**
@@ -158,6 +234,30 @@ export function registerHeldSender(botId: string, sender: HeldSender): () => voi
   return () => { if (senders.get(botId) === sender) senders.delete(botId); };
 }
 
+/** Stand in for `botId`'s chat while it is closed. Returns the unregister. */
+export function registerHeldStandIn(botId: string, sender: HeldSender & Required<Pick<HeldSender, "onRefused">>): () => void {
+  standIns.set(botId, sender);
+  void ensureLoaded().then(() => { if (senderFor(botId) === sender) void drain(botId); });
+  return () => { if (standIns.get(botId) === sender) standIns.delete(botId); };
+}
+
+/** Load the saved messages and keep up with them, on every page. */
+export function watchHeldSends(onChange: () => void): () => void {
+  watchers.add(onChange);
+  void ensureLoaded();
+  listenForApp();
+  return () => { watchers.delete(onChange); stopListeningIfIdle(); };
+}
+
+/** The bots with a message of `userId` waiting, as a stable string for React. */
+export function heldBotsKey(userId: string): string {
+  return JSON.stringify([...new Set(held.filter((row) => row.userId === userId).map((row) => row.botId))].sort());
+}
+
+function stopListeningIfIdle(): void {
+  if (!held.length && !watchers.size) { unsubscribe?.(); unsubscribe = null; }
+}
+
 /**
  * A history load replaced `botId`'s transcript, which drops the local-only
  * held bubbles and notices: paint them again on top of it.
@@ -171,24 +271,35 @@ export function repaintHeldSends(botId: string): void {
 }
 
 /** Send one claimed message. Runs under its lock. */
-async function sendOnce(entry: HeldSend, sender: HeldSender): Promise<"sent" | "down" | "changed" | "gone" | "uncertain"> {
+async function sendOnce(entry: HeldSend, sender: HeldSender): Promise<"sent" | "down" | "changed" | "gone" | "refused"> {
   const store = current().store;
   const row = await store.get(entry.messageId);
   if (!row) return "gone";
+  if (row.needsChat && sender.onRefused) return "refused"; // said so already
   if (row.inflight) {
-    // The page sending it died mid-send: it may have arrived. Never re-send.
-    await store.remove(row.messageId);
-    return "uncertain";
+    await new Promise((resolve) => setTimeout(resolve, current().checkDelayMs));
+    const arrived = await current().arrived(row);
+    if (arrived === null) return "down";
+    if (arrived) {
+      await store.remove(row.messageId);
+      return "sent";
+    }
   }
   // A claim that can't be saved is not sent: a reload could repeat it.
-  await store.put({ ...row, inflight: true });
+  await store.put({ ...row, inflight: true, needsChat: undefined });
   try {
     await sender.resend(row);
   } catch (error) {
+    if (error instanceof HeldSendUnconfirmedError) return "down"; // stays saved as inflight
     if (error instanceof AppStillDownError || error instanceof HeldSenderChangedError) {
       // Still down (or its chat closed): it stays first in line.
-      await persist((s) => s.put(row));
+      await persist((s) => s.put({ ...row, inflight: undefined, needsChat: undefined }));
       return error instanceof AppStillDownError ? "down" : "changed";
+    }
+    if (error instanceof HeldSendRefusedError && sender.onRefused) {
+      await persist((s) => s.put({ ...row, inflight: error.definite ? undefined : true, needsChat: true }));
+      sender.onRefused(row, error);
+      return "refused";
     }
     console.error("[ChatUI] held send failed", error);
   }
@@ -199,45 +310,51 @@ async function sendOnce(entry: HeldSend, sender: HeldSender): Promise<"sent" | "
 async function browserLock<T>(name: string, work: () => Promise<T>): Promise<T | null> {
   const locks = typeof navigator === "undefined" ? undefined : navigator.locks;
   if (!locks) return work();
-  // Queue behind another page's send: once it finishes, the row is re-read
-  // (gone, or ours to send) and this page carries on with the next one.
+  // Queue behind another page's send: once it finishes, the queue is re-read
+  // and this page carries on with whatever is left.
   return locks.request(name, async () => work());
 }
 
 function drop(entry: HeldSend): void {
   const index = held.indexOf(entry);
-  if (index >= 0) held.splice(index, 1);
+  if (index < 0) return;
+  held.splice(index, 1);
+  changed();
 }
 
 async function drain(botId: string): Promise<void> {
-  const sender = senders.get(botId);
+  const sender = senderFor(botId);
   if (!sender || draining.has(botId)) return;
   draining.add(botId);
   let stillDown = false;
   try {
-    if (!held.some((row) => row.botId === botId && row.userId === sender.userId)) return;
+    const first = () => held.find((row) => row.botId === botId && row.userId === sender.userId);
+    if (!first()) return;
     if (await current().reloading()) return; // the new page sends them
     for (;;) {
-      if (senders.get(botId) !== sender) return;
-      const next = held.find((row) => row.botId === botId && row.userId === sender.userId);
-      if (!next) return;
-      // One page at a time per message: the lock is held through the send,
-      // and the row is re-read inside it, so another page's send or removal wins.
-      const outcome = await current().withLock(`bawthub-held-send:${next.messageId}`, () => sendOnce(next, sender))
-        .catch((error: unknown) => { console.error("[ChatUI] held send not claimed", error); return null; });
+      if (senderFor(botId) !== sender || !first()) return;
+      // One page at a time per chat: the lock is held through the send. The
+      // oldest message is picked from the shared queue inside it, so one from
+      // another tab goes first, and another page's send or removal wins.
+      const claim = await current().withLock(`bawthub-held-sends:${JSON.stringify([sender.userId, botId])}`, async () => {
+        await readOtherTabs();
+        const next = first();
+        return next ? { next, outcome: await sendOnce(next, sender) } : null;
+      }).catch((error: unknown) => { console.error("[ChatUI] held send not claimed", error); return null; });
+      if (!claim) return;
+      const { next, outcome } = claim;
       if (outcome === "down") { stillDown = true; return; } // waits for the next resync
-      if (outcome === null || outcome === "changed") return; // handed to the chat open now, below
+      if (outcome === "changed" || outcome === "refused") return; // left for its chat, below if it is open now
       drop(next);
       // A chat reopened mid-send may have repainted its notice: clear it.
-      if (outcome === "gone" || outcome === "sent") (senders.get(botId) ?? sender).clearHeld(next);
-      if (outcome === "uncertain") sender.showUncertain(next);
+      if (outcome === "gone" || outcome === "sent") (senderFor(botId) ?? sender).clearHeld(next);
     }
   } finally {
     draining.delete(botId);
-    if (!held.length) { unsubscribe?.(); unsubscribe = null; }
-    // The chat was closed and reopened (or switched) mid-drain: its new
-    // registration's own drain returned early, so hand the rest to it once.
-    const now = senders.get(botId);
+    stopListeningIfIdle();
+    // The chat was opened, closed or switched mid-drain: the new sender's own
+    // drain returned early (or never ran), so hand the rest to it once.
+    const now = senderFor(botId);
     if (!stillDown && now && now !== sender) void drain(botId);
   }
 }
@@ -250,9 +367,11 @@ export function heldSendCount(): number {
 export function resetHeldSendsForTest(next: Partial<Deps> & { store: HeldStore }): void {
   held.length = 0;
   senders.clear();
+  standIns.clear();
+  watchers.clear();
   draining.clear();
   unsubscribe?.();
   unsubscribe = null;
   loaded = null;
-  deps = { listen: onAppResync, reloading: async () => false, withLock: (_name, work) => work(), ...next };
+  deps = { listen: onAppResync, reloading: async () => false, arrived: async () => null, checkDelayMs: 0, withLock: (_name, work) => work(), ...next };
 }

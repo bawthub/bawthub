@@ -1,10 +1,9 @@
 "use client";
 
-import { createContext, useContext, useState, useCallback, useEffect, useRef, type MutableRefObject, type ReactNode } from "react";
-import { followSpeaker } from "./audioDevices";
+import { createContext, useContext, useState, useEffect, useRef, type MutableRefObject, type ReactNode } from "react";
 import { useRealtimeAudioOutput } from "./useRealtimeAudioOutput";
-import { reportSpeechPlaying, reportSpeechWaiting } from "./nativeShell/speechActivity";
-import { inNativeShell, onShellEvent } from "./nativeShell/nativeShell";
+import { reportSpeechWaiting } from "./nativeShell/speechActivity";
+import { inNativeShell, onShellEvent } from "@/lib/nativeShell";
 import { useVoiceCallControls } from "./voiceCallControls";
 import { useOutputArbiter, type OutputArbiterHandle } from "./chat/voice/useOutputArbiter";
 import { setSharedPlaybackStop } from "./chat/voice/stopAllPlayback";
@@ -40,18 +39,12 @@ interface VoiceCallState {
    */
   isAvatarVisible: boolean;
   setIsAvatarVisible: (v: boolean) => void;
-  /** TTS preview playback — shared so only one plays at a time across components */
-  ttsSpeakState: { text: string; status: "loading" | "playing" } | null;
-  onSpeakMessage: (text: string, voice: string, backendUrl: string) => Promise<void>;
-  stopTtsPreview: () => void;
   /**
    * Ref to the Web Audio AnalyserNode connected to the live TTS output worklet.
    * Written by useVoiceCallEngine when the audio processor is active; read every frame
    * by AvatarViewer to drive lip-sync animation without causing re-renders.
    */
   outputAnalyserRef: MutableRefObject<AnalyserNode | null>;
-  /** Ref tracking whether the AI is currently speaking (server audio playing). */
-  aiSpeakingRef: MutableRefObject<boolean>;
   /**
    * App-shell-scoped streaming-TTS output pipeline (TASK-454a). A single
    * instance for the whole SPA session — consumers (chat streaming voice,
@@ -104,180 +97,15 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
 
   // Live audio analysis — written by BawtHub, read by MikaViewer every frame
   const outputAnalyserRef = useRef<AnalyserNode | null>(null);
-  const aiSpeakingRef = useRef<boolean>(false);
-  const previewAudioContextRef = useRef<AudioContext | null>(null);
-  const previewAudioSourceRef = useRef<MediaElementAudioSourceNode | null>(null);
-  const previewAnalyserRef = useRef<AnalyserNode | null>(null);
-
-  // Shared TTS preview — single audio instance across entire app
-  const ttsAudioRef = useRef<HTMLAudioElement | null>(null);
-  const [ttsSpeakState, setTtsSpeakState] = useState<{ text: string; status: "loading" | "playing" } | null>(null);
-  // TASK-2951: the app shell pauses other apps' music while the Speak button plays.
-  const speakPlaying = ttsSpeakState?.status === "playing";
-  useEffect(() => {
-    reportSpeechPlaying("speak-button", speakPlaying);
-    return () => reportSpeechPlaying("speak-button", false);
-  }, [speakPlaying]);
   // TASK-4056: a reload waits for every reply still in the output queue too.
-  const speechWaiting = !!outputArbiter.state.speaking || outputArbiter.state.queued.length > 0 || ttsSpeakState !== null;
+  const speechWaiting = !!outputArbiter.state.speaking || outputArbiter.state.queued.length > 0;
   useEffect(() => {
     reportSpeechWaiting(speechWaiting);
     return () => reportSpeechWaiting(false);
   }, [speechWaiting]);
 
-  // Serialized preview playback queue (onSpeakMessage plays one clip at a time)
-  const chunkQueueRef = useRef<string[]>([]);
-  const chunkPlaybackActiveRef = useRef(false);
-  // Each preview run owns a generation; stopping bumps it so an in-flight
-  // fetch/resume from a stopped run can never start playing afterwards.
-  const previewGenerationRef = useRef(0);
-  const previewAbortRef = useRef<AbortController | null>(null);
-  const previewSettleRef = useRef<(() => void) | null>(null);
-
-  const cleanupAudioNodeGraph = useCallback(() => {
-    if (outputAnalyserRef.current === previewAnalyserRef.current) {
-      outputAnalyserRef.current = null;
-    }
-    if (previewAudioSourceRef.current) {
-      try { previewAudioSourceRef.current.disconnect(); } catch { /* Already disconnected. */ }
-      previewAudioSourceRef.current = null;
-    }
-    if (previewAnalyserRef.current) {
-      try { previewAnalyserRef.current.disconnect(); } catch { /* Already disconnected. */ }
-      previewAnalyserRef.current = null;
-    }
-  }, [outputAnalyserRef]);
-
-  const stopTtsPreview = useCallback(() => {
-    previewGenerationRef.current += 1;
-    previewAbortRef.current?.abort();
-    previewAbortRef.current = null;
-    chunkQueueRef.current = [];
-    chunkPlaybackActiveRef.current = false;
-    // A paused clip never fires "ended"; settle it so its blob URL is revoked.
-    const settle = previewSettleRef.current;
-    previewSettleRef.current = null;
-    settle?.();
-
-    if (ttsAudioRef.current) {
-      ttsAudioRef.current.pause();
-      ttsAudioRef.current.currentTime = 0;
-      ttsAudioRef.current = null;
-    }
-    cleanupAudioNodeGraph();
-    aiSpeakingRef.current = false;
-    setTtsSpeakState(null);
-  }, [aiSpeakingRef, cleanupAudioNodeGraph]);
-
   const { arbiter } = outputArbiter;
-  useEffect(() => setSharedPlaybackStop(() => {
-    arbiter.clear();
-    if (chunkPlaybackActiveRef.current) stopTtsPreview();
-  }), [arbiter, stopTtsPreview]);
-
-  const playChunkQueue = useCallback(async (voice: string, backendUrl: string) => {
-    if (chunkPlaybackActiveRef.current) return;
-    if (!backendUrl || !voice) return;
-    chunkPlaybackActiveRef.current = true;
-    const generation = previewGenerationRef.current;
-    const isStale = () => previewGenerationRef.current !== generation;
-
-    while (chunkQueueRef.current.length > 0) {
-      const next = chunkQueueRef.current.shift();
-      if (!next) continue;
-      try {
-        setTtsSpeakState({ text: next, status: "loading" });
-        const controller = new AbortController();
-        previewAbortRef.current = controller;
-        const res = await fetch(`${backendUrl}/v1/tts/preview`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ voice, text: next }),
-          signal: controller.signal,
-        });
-        if (isStale()) return;
-        if (!res.ok) continue;
-
-        const blob = await res.blob();
-        if (isStale()) return;
-        const url = URL.createObjectURL(blob);
-        const audio = new Audio(url);
-        ttsAudioRef.current = audio;
-
-        if (!previewAudioContextRef.current) {
-          previewAudioContextRef.current = new AudioContext();
-          followSpeaker(previewAudioContextRef.current);
-        }
-        const audioContext = previewAudioContextRef.current;
-        if (audioContext.state === "suspended") {
-          await audioContext.resume();
-        }
-        if (isStale()) {
-          URL.revokeObjectURL(url);
-          return;
-        }
-
-        const analyser = audioContext.createAnalyser();
-        analyser.fftSize = 1024;
-        analyser.smoothingTimeConstant = 0.72;
-
-        const source = audioContext.createMediaElementSource(audio);
-        source.connect(analyser);
-        analyser.connect(audioContext.destination);
-
-        previewAudioSourceRef.current = source;
-        previewAnalyserRef.current = analyser;
-        outputAnalyserRef.current = analyser;
-        aiSpeakingRef.current = true;
-
-        setTtsSpeakState({ text: next, status: "playing" });
-
-        await new Promise<void>((resolve) => {
-          let settled = false;
-          const done = () => {
-            if (settled) return;
-            settled = true;
-            if (previewSettleRef.current === done) previewSettleRef.current = null;
-            URL.revokeObjectURL(url);
-            if (!isStale()) {
-              cleanupAudioNodeGraph();
-              ttsAudioRef.current = null;
-            }
-            resolve();
-          };
-          previewSettleRef.current = done;
-          audio.addEventListener("ended", done, { once: true });
-          audio.addEventListener("error", done, { once: true });
-          audio.play().catch(done);
-        });
-      } catch (e) {
-        if (isStale()) return;
-        console.error("TTS chunk playback failed:", e);
-      }
-      if (isStale()) return;
-    }
-
-    previewAbortRef.current = null;
-    chunkPlaybackActiveRef.current = false;
-    aiSpeakingRef.current = false;
-    if (ttsAudioRef.current == null) {
-      cleanupAudioNodeGraph();
-      setTtsSpeakState(null);
-    }
-  }, [aiSpeakingRef, cleanupAudioNodeGraph, outputAnalyserRef]);
-
-  const onSpeakMessage = useCallback(async (text: string, voice: string, backendUrl: string) => {
-    if (!backendUrl || !text.trim()) return;
-    const trimmed = text.trim();
-    if ((ttsAudioRef.current || ttsSpeakState?.status === "loading") && ttsSpeakState?.text === trimmed) {
-      stopTtsPreview();
-      return;
-    }
-
-    stopTtsPreview();
-    chunkQueueRef.current.push(trimmed);
-    void playChunkQueue(voice, backendUrl);
-  }, [playChunkQueue, stopTtsPreview, ttsSpeakState]);
+  useEffect(() => setSharedPlaybackStop(() => arbiter.clear()), [arbiter]);
 
   return (
     <VoiceCallContext.Provider
@@ -289,11 +117,7 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
         setCallBot,
         isAvatarVisible,
         setIsAvatarVisible,
-        ttsSpeakState,
-        onSpeakMessage,
-        stopTtsPreview,
         outputAnalyserRef,
-        aiSpeakingRef,
         audioOutput,
         currentSpeakerId,
         outputArbiter,
@@ -314,5 +138,3 @@ export function useVoiceCall() {
 export function useOptionalVoiceCall() {
   return useContext(VoiceCallContext);
 }
-
-export type TtsSpeakState = VoiceCallState["ttsSpeakState"];

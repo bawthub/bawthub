@@ -1,8 +1,8 @@
 import React, { useRef, useState, type RefObject } from "react";
 import { useInactiveUsageProviders } from "@/app/providers/useInactiveUsageProviders";
-import AnchoredPopover from "../AnchoredPopover";
+import AnchoredPopover from "@/lib/ui/AnchoredPopover";
 import { ProviderUsageDetails, USAGE_PANEL_CLASS } from "./ContextPill";
-import ProviderIcon from "./ProviderIcon";
+import ProviderIcon from "../models/ProviderIcon";
 import { useChatStore } from "./useChatStore";
 import { canSetManualBalance, providerReportedTotal, useUsage, type ProviderUsage, type UsageLimit } from "./useUsage";
 import type { QuotaSnapshot } from "./messageTypes";
@@ -216,7 +216,6 @@ function LiveProviderQuota({ model, modelLabel, selectedBot, provider, boundsRef
         align="center"
         shieldOutsideClicks
         offset={8}
-        className="z-[100]"
       >
         <div className={USAGE_PANEL_CLASS}>
           {modelLabel && <div className="break-all font-mono text-caption text-white/80">{modelLabel}</div>}

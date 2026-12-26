@@ -1,3 +1,5 @@
+import { toEpochMs } from "@/lib/dates";
+
 /**
  * TASK-2061: one label rule for every session surface.
  *
@@ -58,8 +60,9 @@ export function firstMessageLine(text?: string | null, initiatedBy?: SessionInit
 }
 
 export function sessionDateLabel(startedAt?: string | null): string {
-  const date = startedAt ? new Date(startedAt) : null;
-  if (!date || Number.isNaN(date.getTime())) return "Untitled conversation";
+  const at = toEpochMs(startedAt);
+  if (at === null) return "Untitled conversation";
+  const date = new Date(at);
   return `Conversation from ${date.toLocaleDateString(undefined, {
     month: "short",
     day: "numeric",

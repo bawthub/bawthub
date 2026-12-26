@@ -1,21 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { porcelainPaths } from "./gitPorcelain";
 import { mapLimit } from "./mapLimit";
 import { activeScans, beginScan } from "./workspaceScanProgress";
-
-test("porcelainPaths reads entry paths and skips headers", () => {
-  const out = [
-    "# branch.oid abc",
-    "# branch.head main",
-    "# branch.ab +1 -0",
-    "1 .M N... 100644 100644 100644 aaa bbb src/a file.ts",
-    "u UU N... 100644 100644 100644 100644 h1 h2 h3 conflicted.txt",
-    "? new dir/",
-    "",
-  ].join("\n");
-  assert.deepEqual(porcelainPaths(out), ["src/a file.ts", "conflicted.txt", "new dir/"]);
-});
 
 test("scan progress is visible while running and removed when it ends", () => {
   const scan = beginScan("status", "Listing worktrees");

@@ -9,6 +9,8 @@
  */
 import type { AvatarSettingsPreset, Prisma } from "@prisma/client";
 import { AVATAR_MODEL_PREF_KEY } from "@/lib/avatarModelLive";
+import type { MaterialOverrides } from "@/lib/avatarSettings";
+import { saveAvatarSettings } from "./avatarSettingsStore";
 import { prisma } from "./prisma";
 import { publishAvatarPresetChanged } from "./taskWrites/publish";
 
@@ -16,7 +18,7 @@ export class AvatarPresetError extends Error {
   constructor(message: string, readonly status: 400 | 404) { super(message); }
 }
 
-type Db = Pick<typeof prisma, "avatarSettings" | "avatarSettingsPreset" | "userPreference">;
+type Db = Pick<typeof prisma, "avatarSettings" | "avatarSettingsPreset" | "userPreference" | "$transaction">;
 
 function parsePref(raw: string | null | undefined): string | null {
   if (!raw) return null;
@@ -76,16 +78,14 @@ export async function applyBotPreset(user: string, bot: string, name: unknown, d
     throw new AvatarPresetError(`No preset named "${name.trim()}". Presets: ${names}`, 404);
   }
   const row = presetRow(preset);
-  const current = await db.avatarSettings.findUnique({ where: { modelPath } });
   // Same shape a Presets-panel pick saves: preset mesh over the current
   // visibility, the preset's morphs and materials, and the active id.
-  const data = {
-    meshVisibility: { ...asRecord<boolean>(current?.meshVisibility), ...row.meshVisibility },
+  await saveAvatarSettings(modelPath, {
     morphOverrides: row.morphOverrides,
-    materialOverrides: (row.materialOverrides ?? undefined) as Prisma.InputJsonValue | undefined,
+    ...(row.materialOverrides ? { materialOverrides: row.materialOverrides as unknown as MaterialOverrides } : {}),
     activePresetId: preset.id,
-  };
-  await db.avatarSettings.upsert({ where: { modelPath }, create: { modelPath, ...data }, update: data });
+    merge: { meshVisibility: row.meshVisibility },
+  }, db);
   await publish({ _type: "avatar_preset_changed", user_id: user, at: Date.now(), modelPath, preset: row, by: bot });
   return { modelPath, applied: preset.name, presets: presets.map((p) => p.name) };
 }

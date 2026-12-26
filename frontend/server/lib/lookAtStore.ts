@@ -12,6 +12,7 @@ import { randomUUID } from "node:crypto";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "./prisma";
 import { publishLookAtChanged } from "./taskWrites/publish";
+import { artifactIdFromLink } from "@/lib/playgroundPath";
 import { isReviewItemId } from "@/lib/lookAt";
 import { LOOK_AT_CAP, parseLookAtInput, reviewLookAtItems, type LookAtItem, type ReviewCardLinks } from "@/lib/lookAt";
 
@@ -26,23 +27,31 @@ export class LookAtError extends Error {
 /** Review item ids the user dismissed, kept so they stay hidden (TASK-3630). */
 const REVIEW_DISMISSED_KEPT = 50;
 
-/** One user's stored state: coordinator items, plus dismissed review item ids. */
-interface Stored { items: LookAtItem[]; reviewDismissed: string[] }
+/** A line hidden because the user approved the Playground item it opens. */
+interface ApprovedLine { id: string; artifact: string }
+
+/** One user's stored state: coordinator items, dismissed review item ids, and which of both an approval hid. */
+interface Stored { items: LookAtItem[]; reviewDismissed: string[]; approved: ApprovedLine[] }
 
 function parseStored(raw: string | null | undefined): Stored {
   try {
     const parsed = raw ? JSON.parse(raw) : null;
     const items = parsed && Array.isArray(parsed.items) ? parsed.items : [];
     const dismissed = parsed && Array.isArray(parsed.reviewDismissed) ? parsed.reviewDismissed : [];
+    const approved = parsed && Array.isArray(parsed.approved) ? parsed.approved : [];
     return {
       items: items.filter((item: unknown): item is LookAtItem => {
         const i = item as LookAtItem | null;
         return !!i && typeof i.id === "string" && typeof i.text === "string";
       }),
       reviewDismissed: dismissed.filter((id: unknown): id is string => typeof id === "string"),
+      approved: approved.filter((line: unknown): line is ApprovedLine => {
+        const l = line as ApprovedLine | null;
+        return !!l && typeof l.id === "string" && typeof l.artifact === "string";
+      }),
     };
   } catch {
-    return { items: [], reviewDismissed: [] };
+    return { items: [], reviewDismissed: [], approved: [] };
   }
 }
 
@@ -93,9 +102,12 @@ async function mutate(entityId: string, change: (items: LookAtItem[], stored: St
     const dismissed = next.filter((item) => item.dismissedAt)
       .sort((a, b) => (b.dismissedAt ?? "").localeCompare(a.dismissedAt ?? ""))
       .slice(0, DISMISSED_KEPT);
+    const reviewDismissed = stored.reviewDismissed.slice(-REVIEW_DISMISSED_KEPT);
+    const hidden = new Set([...reviewDismissed, ...dismissed.map((item) => item.id)]);
     const kept: Stored = {
       items: next.filter((item) => !item.dismissedAt || dismissed.includes(item)),
-      reviewDismissed: stored.reviewDismissed.slice(-REVIEW_DISMISSED_KEPT),
+      reviewDismissed,
+      approved: stored.approved.filter((line) => hidden.has(line.id)),
     };
     if (dryRun) return kept;
     const value = JSON.stringify(kept);
@@ -138,6 +150,8 @@ export async function replaceLookAt(entityId: string, input: unknown, setBy: str
  */
 export function setLookAtDismissed(entityId: string, id: string, dismissed: boolean, dryRun = false): Promise<LookAtItem[]> {
   return mutate(entityId, (items, stored) => {
+    // The user's own tick stays, whatever happens to the item.
+    stored.approved = stored.approved.filter((line) => line.id !== id);
     if (isReviewItemId(id)) {
       // A review item is hidden by id; its id changes with its link, so a new link shows again.
       stored.reviewDismissed = stored.reviewDismissed.filter((other) => other !== id);
@@ -158,6 +172,42 @@ export function setLookAtDismissed(entityId: string, id: string, dismissed: bool
   }, dryRun);
 }
 
+const opensArtifact = (item: LookAtItem, artifactId: string) =>
+  !!item.link && artifactIdFromLink(item.link, "http://app.invalid/") === artifactId;
+
+/** The user approved a Playground item's latest version: every line that links to it is done (TASK-4144). */
+export async function dismissLookAtArtifact(entityId: string, artifactId: string): Promise<void> {
+  const opens = (item: LookAtItem) => opensArtifact(item, artifactId);
+  const [stored, derived] = await Promise.all([readIn(prisma, entityId), readReviewItems()]);
+  // Also a review line hidden behind a coordinator's line for the same item, or it would take its place.
+  const review = derived.filter(opens).map((item) => item.id);
+  if (review.length === 0 && !activeItems(stored.items).some(opens)) return;
+  await mutate(entityId, (items, stored) => {
+    stored.reviewDismissed = [...stored.reviewDismissed.filter((id) => !review.includes(id)), ...review];
+    const own = items.filter((item) => !item.dismissedAt && opens(item));
+    const now = new Date().toISOString();
+    for (const item of own) item.dismissedAt = now;
+    const ids = [...review, ...own.map((item) => item.id)];
+    stored.approved = [...stored.approved.filter((line) => !ids.includes(line.id)), ...ids.map((id) => ({ id, artifact: artifactId }))];
+    return items;
+  });
+}
+
+/** A bot sent a new version of an approved item: the lines the approval hid ask again. */
+export async function restoreRevisedLookAt(entityId: string, artifactId: string): Promise<void> {
+  if (!(await readIn(prisma, entityId)).approved.some((line) => line.artifact === artifactId)) return;
+  await mutate(entityId, (items, stored) => {
+    const back = new Set(stored.approved.filter((line) => line.artifact === artifactId).map((line) => line.id));
+    stored.reviewDismissed = stored.reviewDismissed.filter((id) => !back.has(id));
+    for (const item of items) {
+      const active = activeItems(items);
+      // The coordinator may have listed it again, or filled the list, since.
+      if (back.has(item.id) && active.length < LOOK_AT_CAP && !active.some((other) => opensArtifact(other, artifactId))) item.dismissedAt = null;
+    }
+    return items;
+  });
+}
+
 /**
  * TASK-3630: after a task write, re-send each user's list when the set of
  * review items changed (a card entered or left REVIEW, or its link changed).
@@ -175,7 +225,17 @@ export function refreshReviewLookAt(): Promise<void> {
     if (key === lastReviewKey) return;
     lastReviewKey = key;
     const rows = await prisma.userPreference.findMany({ where: { key: LOOK_AT_PREF_KEY }, select: { entityId: true, value: true } });
+    const waiting = new Set(review.map((item) => item.id));
     for (const row of rows) {
+      const isWaiting = (id: string) => waiting.has(id);
+      if (!parseStored(row.value).reviewDismissed.every(isWaiting)) {
+        // Its card left REVIEW, so the next time it asks, the line shows again. This publishes too.
+        await mutate(row.entityId, (items, stored) => {
+          stored.reviewDismissed = stored.reviewDismissed.filter(isWaiting);
+          return items;
+        });
+        continue;
+      }
       await publishLookAtChanged({ _type: "look_at_changed", user_id: row.entityId, at: Date.now(), items: withReview(parseStored(row.value), review) });
     }
   })();

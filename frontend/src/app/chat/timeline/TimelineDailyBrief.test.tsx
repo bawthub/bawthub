@@ -4,7 +4,7 @@ import React, { act } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Window } from "happy-dom";
-import type { TimelineIndex, TimelineStoredSummary } from "./timelineApi";
+import type { TimelineIndex, TimelineStoredSummary } from "@/lib/timelineTypes";
 import Excerpts from "./TimelineSummaryExcerpts";
 import { timelineIndexQuery } from "./useTimelineIndex";
 

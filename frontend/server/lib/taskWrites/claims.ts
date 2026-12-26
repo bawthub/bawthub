@@ -4,6 +4,8 @@
  */
 
 import { randomUUID } from "node:crypto";
+import type { Prisma, TaskStatus } from "@prisma/client";
+import { DISPATCH_ACTOR } from "../agentActivity";
 import type { TaskStatusWrite } from "./status";
 
 /**
@@ -51,4 +53,43 @@ export function dispatchFinish(taskId: string, botId: string, status: "REVIEW" |
     taskId, data: { response, status },
     guard: { status: { in: ["IN_PROGRESS", "PLANNING"] }, agentBotId: botId, dispatchClaimId: claimId },
   };
+}
+
+/** What a claim replaced on the card. */
+export interface ClaimedFrom {
+  status: TaskStatus;
+  /** The answer it held; null when that text was only an earlier start's error. */
+  response: string | null;
+  agentBotId: string | null;
+  modelId: string | null;
+}
+
+/** Read what a claim is about to replace, in the claim's own transaction. */
+export async function readClaimedFrom(tx: Prisma.TransactionClient, taskId: string): Promise<ClaimedFrom> {
+  const before = await tx.agentTask.findUniqueOrThrow({
+    where: { id: taskId }, select: { status: true, response: true, agentBotId: true, modelId: true },
+  });
+  if (before.status !== "FAILED" || !before.response?.trim()) return before;
+  const failure = await tx.agentActivity.findFirst({
+    where: { taskId, type: "task.status_changed", meta: { path: ["to"], equals: "FAILED" } },
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }], select: { actorType: true, actorId: true, meta: true },
+  });
+  if (failure?.actorType !== DISPATCH_ACTOR.actorType || failure.actorId !== DISPATCH_ACTOR.actorId) return before;
+  // A failed start records its reason. Entries from before that rule have none
+  // when the reason itself became the card's text.
+  const reason = (failure.meta as { reason?: string } | null)?.reason;
+  return reason === undefined || reason === before.response ? { ...before, response: null } : before;
+}
+
+/**
+ * The bot never got the message, so no work replaced what the card held.
+ * Work that only a person may start again goes back as it was. An open task
+ * reads FAILED, and keeps the answer it had; without one it shows the reason.
+ */
+export function dispatchNotStarted(taskId: string, botId: string, reason: string, claimId: string, before?: ClaimedFrom): TaskStatusWrite {
+  const failed = { ...dispatchFinish(taskId, botId, "FAILED", reason, claimId), reason };
+  if (!before) return failed;
+  const open = (DISPATCHABLE_STATUSES as readonly TaskStatus[]).includes(before.status);
+  if (open && !before.response?.trim()) return failed;
+  return { ...failed, data: open ? { status: "FAILED", response: before.response } : { ...before } };
 }

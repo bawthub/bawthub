@@ -84,12 +84,6 @@ export function applyVoteEdit(
   };
 }
 
-/**
- * `avatar_clip_tuning_changed` frames carry a clip's new tuning; windowRelays
- * relays them as this window event and open viewers of that model apply it.
- */
-export const AVATAR_CLIP_TUNING_CHANGED_WINDOW_EVENT = "app:avatar-clip-tuning-changed";
-
 export interface ClipTuningChange extends ClipTuning {
   modelPath: string;
   clipId: string;

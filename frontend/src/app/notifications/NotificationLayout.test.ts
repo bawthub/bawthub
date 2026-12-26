@@ -131,8 +131,7 @@ test("phone-width PopupShell keeps its header clear while notices stay visible",
   // full-screen shell is invisible) and docks to the bottom so the shell's
   // header/close at the top stays usable. TASK-2735: from sm up, popups win;
   // the host drops under the PopupShell layer so relay pills never cover one.
-  assert.match(host, /z-\[9995\] \$\{open \|\| below \|\| clearTop != null \? "" : "[^"]*"\} sm:\[html\[data-popup-shell-open\]_&\]:z-\[900\] max-sm:\[html\[data-popup-shell-open\]_&\]:top-auto max-sm:\[html\[data-popup-shell-open\]_&\]:bottom-\[env\(safe-area-inset-bottom,0px\)\] /);
-  assert.doesNotMatch(host, /max-sm:\[html\[data-popup-shell-open\]_&\]:z-/);
+  assert.match(host, /z-notice \$\{open \|\| below \|\| clearTop != null \? "" : "[^"]*"\} max-sm:\[html\[data-popup-shell-open\]_&\]:z-notice-front max-sm:\[html\[data-popup-shell-open\]_&\]:top-auto max-sm:\[html\[data-popup-shell-open\]_&\]:bottom-\[env\(safe-area-inset-bottom,0px\)\] /);
   // The docked ticker sizes to its toast: a two-line pill is taller than the
   // nav-height host and would be clipped below the viewport edge. TASK-3299:
   // at the top too, the row only has a minimum height, so a wrapped notice

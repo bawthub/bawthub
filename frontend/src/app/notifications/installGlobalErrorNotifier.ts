@@ -1,4 +1,4 @@
-import { notify } from "./notify";
+import { notify } from "@/lib/notifications/notify";
 
 /**
  * Surface UNCAUGHT client errors as transient banners (TASK-524, slice 1).

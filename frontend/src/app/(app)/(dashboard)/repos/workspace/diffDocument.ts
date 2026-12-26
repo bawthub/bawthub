@@ -14,7 +14,7 @@ import {
   type WorkspaceFile,
   type WorkspaceFileAttribution,
   type WorkspaceProjection,
-} from "./types";
+} from "@/lib/repoWorkspace";
 
 /** A file opened from the tree reads its originating group, not the whole lens. */
 export function workspaceDocumentScope(projection: WorkspaceProjection, groupId: string | null) {

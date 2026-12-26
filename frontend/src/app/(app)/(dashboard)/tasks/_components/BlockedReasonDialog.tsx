@@ -8,9 +8,10 @@
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { Hourglass, OctagonAlert } from "lucide-react";
 import { FormSheet } from "@/lib/ui/FormSheet";
+import { Notice } from "@/lib/ui/Notice";
 import { listenTopmostEscape } from "@/lib/ui/topmostEscape";
 import { useFocusTrap } from "@/app/diffs/useFocusTrap";
-import { timeAgo } from "@/lib/timeAgo";
+import { timeAgo } from "@/lib/dates";
 import type { TaskStatus } from "@/app/tasks/api";
 import { TASK_WAITING_ON, TASK_WAITING_ON_LABEL, type TaskWaitingOn } from "@/lib/taskStatuses";
 
@@ -31,7 +32,7 @@ export function BlockedReasonDialog({ shortId, onClose, onSubmit }: {
   // Escape closes this dialog only, never the TaskModal underneath it.
   useEffect(() => listenTopmostEscape(window, onClose), [onClose]);
   const trimmed = reason.trim();
-  return <FormSheet title={`Block ${shortId}`} zClassName="z-[1200]" onClose={onClose}
+  return <FormSheet title={`Block ${shortId}`} onClose={onClose}
     icon={<OctagonAlert className="mt-1 h-5 w-5 shrink-0 text-orange-400" aria-hidden />}
     description={<span className="text-white/70">Blocked is the last gate before Completed: the work is done as far as a bot can take it, and only a person can clear what is left.</span>}>
     <form ref={formRef} className="space-y-4" onSubmit={(event) => {
@@ -65,7 +66,7 @@ export function WaitingReasonDialog({ shortId, onClose, onSubmit }: {
   useFocusTrap(formRef);
   useEffect(() => listenTopmostEscape(window, onClose), [onClose]);
   const trimmed = reason.trim();
-  return <FormSheet title={`Park ${shortId} as waiting`} zClassName="z-[1200]" onClose={onClose}
+  return <FormSheet title={`Park ${shortId} as waiting`} onClose={onClose}
     icon={<Hourglass className="mt-1 h-5 w-5 shrink-0 text-sky-300" aria-hidden />}
     description={<span className="text-white/70">Waiting is built work parked until something outside the task releases it.</span>}>
     <form ref={formRef} className="space-y-4" onSubmit={(event) => {
@@ -144,9 +145,8 @@ export function useBlockedStatusChange(
           onSubmit={(waitingOn, waitingReason) => { setAsking(null); run({ status: "WAITING", waitingOn, waitingReason }); }} />
       )}
       {error && (
-        <div role="alert" className="fixed bottom-4 left-1/2 z-[1250] flex max-w-[90vw] -translate-x-1/2 items-start gap-3 rounded-xl border border-red-300/30 bg-red-950/90 px-4 py-3 text-body text-red-100 shadow-lg">
-          <span className="min-w-0 break-words">Couldn’t change {shortId}: {error}</span>
-          <button type="button" onClick={() => setError(null)} className="min-h-11 shrink-0 rounded-lg px-3 text-red-100/80 hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-white">Dismiss</button>
+        <div className="fixed bottom-4 left-1/2 z-notice-front w-max max-w-[90vw] -translate-x-1/2 rounded-xl bg-slate-950/95 shadow-lg">
+          <Notice tone="error" onDismiss={() => setError(null)}>Couldn’t change {shortId}: {error}</Notice>
         </div>
       )}
     </>

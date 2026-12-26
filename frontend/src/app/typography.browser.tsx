@@ -8,7 +8,7 @@ import AppPreferencesSync from "./AppPreferencesSync";
 import { useChatBubbleSizeClasses } from "./chat/chatBubbleSize";
 import ChatBubble from "@/lib/ChatBubble";
 import { RichMarkdown } from "@/lib/MarkdownRenderer";
-import DiffView from "@/lib/DiffView";
+import DiffView from "@/app/diffs/DiffView";
 
 const markdown = "### Heading\n\nParagraph with `inline code` and **emphasis**.\n\n- Level one with `inline code`\n  - Level two\n    - Level three with `inline code`\n\n```ts\nconst readable = true;\n```\n\n| Item | Detail |\n| --- | --- |\n| key | `nested inline code` |\n\n> Quoted content and `inline code`.";
 function Fixture() {

@@ -10,7 +10,7 @@ import { createTaskConversationTestDb } from "./taskConversationTestDb";
 const prisma = createTaskConversationTestDb();
 let session: typeof import("./taskDispatchSession");
 let createNonActivatingSession: typeof session.createNonActivatingSession;
-let findReusableTaskSession: typeof session.findReusableTaskSession;
+let findReusableTaskSessions: typeof session.findReusableTaskSessions;
 let resolveTaskDispatchSession: typeof session.resolveTaskDispatchSession;
 let TaskDispatchSessionError: typeof session.TaskDispatchSessionError;
 let upsertTaskAssociation: typeof import("./taskConversationStore").upsertTaskAssociation;
@@ -20,7 +20,7 @@ before(async () => {
   // Link writes publish after commit; that must not reach a live llm-bawt.
   mock.module("./taskWrites/publish", { namedExports: { publishTaskChanged: async () => {} } });
   session = await import("./taskDispatchSession");
-  ({ createNonActivatingSession, findReusableTaskSession, resolveTaskDispatchSession,
+  ({ createNonActivatingSession, findReusableTaskSessions, resolveTaskDispatchSession,
     TaskDispatchSessionError } = session);
   ({ upsertTaskAssociation } = await import("./taskConversationStore"));
 });
@@ -55,17 +55,17 @@ function jsonResponse(body: unknown, status = 200): Response {
   });
 }
 
-test("findReusableTaskSession returns nothing when the task has no linked sessions", async () => {
+test("findReusableTaskSessions returns nothing when the task has no linked sessions", async () => {
   const task = await createFixtureTask("empty");
   try {
-    const found = await findReusableTaskSession(task.id, "bot-a", "user-a");
-    assert.equal(found, null);
+    const found = await findReusableTaskSessions(task.id, "bot-a", "user-a");
+    assert.deepEqual(found, []);
   } finally {
     await deleteFixtureTasks(task.id);
   }
 });
 
-test("findReusableTaskSession returns the matching (bot,user) session, primary first", async () => {
+test("findReusableTaskSessions returns the matching (bot,user) sessions, primary first", async () => {
   const task = await createFixtureTask("primary-first");
   const primaryId = randomUUID();
   const secondaryId = randomUUID();
@@ -88,14 +88,14 @@ test("findReusableTaskSession returns the matching (bot,user) session, primary f
       makePrimary: true,
     });
 
-    const found = await findReusableTaskSession(task.id, "bot-x", "user-x");
-    assert.equal(found, primaryId.toLowerCase());
+    const found = await findReusableTaskSessions(task.id, "bot-x", "user-x");
+    assert.deepEqual(found, [primaryId, secondaryId]);
   } finally {
     await deleteFixtureTasks(task.id);
   }
 });
 
-test("findReusableTaskSession skips incompatible primary and picks a matching non-primary", async () => {
+test("findReusableTaskSessions skips incompatible primary and picks a matching non-primary", async () => {
   const task = await createFixtureTask("mismatch-skip");
   const primaryMismatchId = randomUUID();
   const secondaryMatchId = randomUUID();
@@ -116,10 +116,10 @@ test("findReusableTaskSession skips incompatible primary and picks a matching no
       source: "DISPATCH",
     });
 
-    const found = await findReusableTaskSession(task.id, "bot-b", "user-b");
-    assert.equal(found, secondaryMatchId.toLowerCase());
-    const nothing = await findReusableTaskSession(task.id, "bot-c", "user-c");
-    assert.equal(nothing, null);
+    const found = await findReusableTaskSessions(task.id, "bot-b", "user-b");
+    assert.deepEqual(found, [secondaryMatchId]);
+    const nothing = await findReusableTaskSessions(task.id, "bot-c", "user-c");
+    assert.deepEqual(nothing, []);
   } finally {
     await deleteFixtureTasks(task.id);
   }
@@ -234,7 +234,7 @@ test("createNonActivatingSession bounds the fetch and maps timeout rejection to 
   }
 });
 
-test("resolveTaskDispatchSession reuses the primary compatible session and skips llm-bawt", async () => {
+test("resolveTaskDispatchSession reuses the saved thread unless llm-bawt says it is gone", async () => {
   const task = await createFixtureTask("reuse-primary");
   const sessionId = randomUUID();
   try {
@@ -245,18 +245,22 @@ test("resolveTaskDispatchSession reuses the primary compatible session and skips
       userId: "user-a",
       source: "DISPATCH",
     });
-    const rejectingFetch = (async () => {
-      throw new Error("should not call llm-bawt");
-    }) as typeof fetch;
-    const resolution = await resolveTaskDispatchSession({
-      taskId: task.id,
-      botId: "bot-a",
-      userId: "user-a",
-      llmUrl: "http://llm-bawt",
-      fetchImpl: rejectingFetch,
+    const mintedId = randomUUID();
+    const resolve = (lookup: () => Response) => resolveTaskDispatchSession({
+      taskId: task.id, botId: "bot-a", userId: "user-a", llmUrl: "http://llm-bawt",
+      fetchImpl: (async (url, init?: RequestInit) => {
+        if (init?.method === "POST") return jsonResponse({ session_id: mintedId, rotated: false });
+        assert.equal(String(url), `http://llm-bawt/v1/sessions/${sessionId}?bot_id=bot-a&user=user-a`);
+        return lookup();
+      }) as typeof fetch,
     });
-    assert.equal(resolution.sessionId, sessionId.toLowerCase());
-    assert.equal(resolution.reused, true);
+    const saved = { sessionId, reused: true, replacesDeleted: false };
+    assert.deepEqual(await resolve(() => jsonResponse({ id: sessionId })), saved);
+    assert.deepEqual(await resolve(() => jsonResponse({}, 500)), saved, "an error is no proof it is gone");
+    assert.deepEqual(await resolve(() => { throw new Error("offline"); }), saved);
+    for (const gone of [404, 410]) {
+      assert.deepEqual(await resolve(() => jsonResponse({}, gone)), { sessionId: mintedId, reused: false, replacesDeleted: true });
+    }
   } finally {
     await deleteFixtureTasks(task.id);
   }

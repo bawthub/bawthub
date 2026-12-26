@@ -24,7 +24,8 @@ On Windows, `install.ps1` first prints what it will do on this PC (only steps no
 - turns on WSL 2 if needed (if Windows needs a restart for that, the install carries on by itself after you sign in);
 - adds a Linux system named `BawtHub` (Ubuntu 24.04, checked against Ubuntu's published checksums), separate from any Linux you already have;
 - installs Docker Engine in it, and the NVIDIA Container Toolkit when the PC has an NVIDIA card (no Docker Desktop: it only runs while someone is signed in);
-- keeps WSL from sleeping when idle, lets it give unused memory back to Windows, and turns on mirrored networking, so other devices can reach BawtHub;
+- keeps WSL from sleeping when idle and turns on mirrored networking, so other devices can reach BawtHub;
+- adds a timer inside the `BawtHub` Linux system that checks every 10 minutes and, when Linux holds more than 2 GB of file cache, gives it back to Windows;
 - adds a startup task, `BawtHub (<your user>)`, that starts it at boot with nobody signed in and brings it back within about a minute if it stops (Windows can shut WSL down when you sign out), and a firewall rule for ports 80, 443, 3000 and 8443;
 - then runs the steps above inside that Linux system;
 - adds a `bh` command to your Windows PATH that runs `bh` inside that Linux system, so `bh status`, `bh chat` and `bh update` work from PowerShell or Command Prompt, including the window you installed from.
@@ -102,13 +103,29 @@ When a new release is out, **Settings › Updates** shows it. If there's an **Up
 
 Updating straight from v0.1.10 or earlier (July 2026) disconnects Claude, because those versions kept its login in a file that is no longer read. Connect Claude again under **Settings › Providers**; nothing else is lost.
 
-If an update doesn't start properly, the installer goes back to the version you had. **Changes the update made to the database stay.** Each update first saves a copy of both databases in `~/bawthub/deploy/.update/databases/bawthub` and keeps the last two (an external database needs its own backups). If the disk has less free space than the databases take, the update stops before changing anything and says how much it needs. These copies are erased with the install, so before a full erase, or for a copy you keep somewhere else, back up both databases and the key that unlocks your saved logins. For a normal install:
+If an update doesn't start properly, the installer goes back to the version you had. **Changes the update made to the database stay.** Each update first saves a copy of both databases in `~/bawthub/deploy/.update/databases/bawthub` and keeps the last two, or up to four while updates keep failing (an external database needs its own backups). If the disk has less free space than the databases take, the update stops before changing anything and says how much it needs. These copies are erased with the install, so before a full erase, or for a copy you keep somewhere else, back up both databases and the key that unlocks your saved logins. For a normal install:
 
 ```bash
 umask 077
 docker exec bawthub-postgres pg_dump -U llm_bawt -Fc llm_bawt > bawthub-app.dump
 docker exec bawthub-postgres pg_dump -U llm_bawt -Fc bawthub_frontend > bawthub-frontend.dump
 cp ~/bawthub/deploy/.llm-bawt-secret-key bawthub-secret-key
+```
+
+Those two databases hold chats, bots, tasks, settings and saved logins, but not files. A full erase also deletes these, so copy the ones you want to keep. BawtHub can keep running while you do:
+
+| What | Where |
+| --- | --- |
+| Files uploaded to chats and cards | volume `bawthub_frontend-storage` |
+| Images, sounds and videos bots made | volume `bawthub_app-media` |
+| Avatars you added | volume `bawthub_avatar-assets` |
+| Skills | volume `bawthub_skill-sources` |
+| Bots' work folders and session files | volumes `bawthub_bridge-dev` and `bawthub_bridge-claude` |
+
+```bash
+for v in frontend-storage app-media avatar-assets skill-sources bridge-dev bridge-claude; do
+  docker run --rm -v "bawthub_$v:/data:ro" alpine:3 tar -czf - -C /data . > "bawthub-$v.tar.gz"
+done
 ```
 
 On Windows, run these inside the `BawtHub` Linux system (`wsl -d BawtHub`), and copy the files out of it before erasing. Keep the key private.

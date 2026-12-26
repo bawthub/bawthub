@@ -3,7 +3,7 @@
 /** The shared voice row's Rename form, Delete confirmation and Speed (TASK-2138, TASK-3829, TASK-3838). */
 import { useRef, useState } from "react";
 import { providerLabel } from "@/lib/ttsProviders";
-import { isBuiltInPocketVoice } from "@/lib/voiceCloning/bawthubVoices";
+import { isBuiltInPocketVoice } from "@/app/voiceCloning/bawthubVoices";
 
 const FOCUS = "focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-300";
 const PLAIN = `min-h-11 rounded-md px-3 text-label text-white/75 hover:bg-white/10 disabled:opacity-40 ${FOCUS}`;

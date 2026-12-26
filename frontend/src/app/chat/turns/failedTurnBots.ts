@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { onAppEvent } from "@/lib/appEvents";
 
 /**
  * Bots whose most recent turn died (turn_complete status "error"/"timeout").
@@ -40,8 +41,7 @@ export const useFailedTurnBots = create<FailedTurnBotsState>((set) => ({
 // Module-scope subscription: this module is imported by handleTurnStart's
 // module, so it is live whenever the unified event stream is.
 if (typeof window !== "undefined") {
-  window.addEventListener("app:turn-complete", (e) => {
-    const detail = (e as CustomEvent<{ bot_id?: string; status?: string }>).detail;
+  onAppEvent("app:turn-complete", (detail) => {
     if (detail?.bot_id && isFailedTurnStatus(detail.status)) {
       useFailedTurnBots.getState().markFailed(detail.bot_id);
     }

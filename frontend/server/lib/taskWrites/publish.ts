@@ -13,7 +13,7 @@
  * hello (reconnect).
  */
 
-import { resolveLlmUrl } from "../llmUrl";
+import { llmFetch } from "../llmFetch";
 import { WORKSPACE_SERVER } from "../workspaceServer";
 import type { TaskChange } from "./taskChange";
 
@@ -149,12 +149,11 @@ type EventRoute = "task-changed" | "project-changed" | "health-changed" | "auth-
 async function publishEvent(route: EventRoute, body: { _type: string; [key: string]: unknown } | null): Promise<void> {
   if (!body) return;
   try {
-    const llmUrl = await resolveLlmUrl();
-    const response = await fetch(`${llmUrl.replace(/\/+$/, "")}/v1/events/${route}`, {
+    const response = await llmFetch(null, `/v1/events/${route}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
-      signal: AbortSignal.timeout(PUBLISH_TIMEOUT_MS),
+      timeoutMs: PUBLISH_TIMEOUT_MS,
     });
     if (!response.ok) console.warn(`[task-events] ${body._type} publish returned ${response.status}; dropped`);
   } catch (err) {

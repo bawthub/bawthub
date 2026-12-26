@@ -1,4 +1,4 @@
-import { accessPathQualifier, isLocalAccess, isOllamaAccess, LLAMA_SERVER_ACCESS, namedAccessPathLabel, OLLAMA_AGENT_ACCESS, OLLAMA_CHAT_ACCESS, providerDisplayName } from "@/lib/ui/modelProviders";
+import { accessPathQualifier, isLocalAccess, isOllamaAccess, LLAMA_SERVER_ACCESS, namedAccessPathLabel, OLLAMA_AGENT_ACCESS, OLLAMA_CHAT_ACCESS, providerDisplayName } from "@/app/models/modelProviders";
 
 /** Tells one Ollama server's two routes apart where both are listed. */
 const OLLAMA_ROUTE_LABELS: Record<string, string> = {
@@ -9,40 +9,6 @@ const OLLAMA_ROUTE_LABELS: Record<string, string> = {
 type ProviderGroup = { key: string; models: readonly unknown[] };
 
 type RouteLike = { accountLabel?: string; access_path_key?: string; access_vendor: string; protocol: string; auth_mechanism?: string | null; engine_kind?: string | null };
-
-function baseRouteLabel(route: RouteLike, byCredential: boolean): { label: string; metered: boolean } {
-  const named = route.accountLabel || namedAccessPathLabel(route.access_path_key);
-  if (named) return { label: named, metered: false };
-  if (byCredential && route.auth_mechanism === "oauth") return { label: "Subscription", metered: false };
-  if (byCredential && route.auth_mechanism === "api-key") return { label: "API key", metered: true };
-  return {
-    label: accessPathQualifier({ vendor: route.access_vendor, protocol: route.protocol, auth_mechanism: route.auth_mechanism, engine_kind: route.engine_kind }),
-    metered: false,
-  };
-}
-
-/**
- * Names one of a model's routes against its siblings (TASK-1424). When the
- * routes differ by credential, the useful fact is what pays for the call:
- * "API key" vs "Subscription". `metered` marks that choice only (the API key
- * beside a subscription), not every api-key route: a model reachable only by
- * API keys has nothing cheaper to point at. Otherwise the access-path
- * qualifier ("Chat API", "Ollama") tells them apart, and a label that still
- * repeats across vendors gains the vendor ("API key · OpenRouter").
- */
-export function routeLabel(route: RouteLike, siblings: readonly RouteLike[]): { label: string; metered: boolean } {
-  const byCredential = new Set(siblings.map((item) => item.auth_mechanism ?? null)).size > 1;
-  const own = baseRouteLabel(route, byCredential);
-  const clashes = siblings.filter((item) => baseRouteLabel(item, byCredential).label === own.label);
-  const ollama = OLLAMA_ROUTE_LABELS[route.access_path_key ?? ""];
-  if (ollama && clashes.some((item) => item.access_path_key !== route.access_path_key)) return { ...own, label: ollama };
-  if (route.auth_mechanism === "oauth" && route.access_path_key) {
-    const keys = [...new Set(clashes.map(item => item.access_path_key).filter(Boolean))].sort();
-    if (keys.length > 1) return { ...own, label: `${own.label} · ${keys.indexOf(route.access_path_key) + 1}` };
-  }
-  const vendors = new Set(clashes.map((item) => item.access_vendor));
-  return vendors.size > 1 ? { ...own, label: `${own.label} · ${providerDisplayName(route.access_vendor)}` } : own;
-}
 
 /** Keep model-bearing providers first without losing alphabetical order within each tier. */
 export function prioritizePopulatedProviders<T extends ProviderGroup>(

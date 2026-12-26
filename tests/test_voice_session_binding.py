@@ -17,7 +17,6 @@ class ScopeUpdate(TypedDict, total=False):
 @pytest.fixture
 def handler() -> BawtHubHandler:
     value = BawtHubHandler()
-    value.recorder = None
     value.user_id = "fixture-owner"
     value.bot_id = "fixture-bot"
     value.session_id = "fixture-session"
@@ -30,7 +29,7 @@ def handler() -> BawtHubHandler:
 async def test_omitted_binding_survives_unrelated_session_update(
     handler: BawtHubHandler,
 ) -> None:
-    await handler.update_session(SessionConfig(allow_recording=False, paused=True))
+    await handler.update_session(SessionConfig(paused=True))
     assert handler.session_id == "fixture-session"
     cast(AsyncMock, handler.interrupt_bot).assert_not_awaited()
 
@@ -46,9 +45,7 @@ async def test_binding_change_interrupts_old_turn_before_mutating(
         assert handler.session_id == "fixture-session"
 
     cast(AsyncMock, handler.interrupt_bot).side_effect = interrupt
-    await handler.update_session(
-        SessionConfig(allow_recording=False, session_id=session_id)
-    )
+    await handler.update_session(SessionConfig(session_id=session_id))
     assert handler.session_id == session_id
     cast(AsyncMock, handler.interrupt_bot).assert_awaited_once()
 
@@ -58,7 +55,7 @@ async def test_binding_change_interrupts_old_turn_before_mutating(
 async def test_scope_change_clears_omitted_old_binding(
     handler: BawtHubHandler, scope: ScopeUpdate
 ) -> None:
-    await handler.update_session(SessionConfig(allow_recording=False, **scope))
+    await handler.update_session(SessionConfig(**scope))
     assert handler.session_id is None
 
 
@@ -68,7 +65,6 @@ async def test_new_scope_accepts_explicit_binding_for_server_validation(
 ) -> None:
     await handler.update_session(
         SessionConfig(
-            allow_recording=False,
             bot_id="other-bot",
             session_id="other-bot-session",
         )
@@ -82,7 +78,5 @@ async def test_repeated_same_binding_does_not_interrupt(
     handler: BawtHubHandler,
 ) -> None:
     cast(Mock, handler.chatbot.conversation_state).return_value = "bot_speaking"
-    await handler.update_session(
-        SessionConfig(allow_recording=False, session_id="fixture-session")
-    )
+    await handler.update_session(SessionConfig(session_id="fixture-session"))
     cast(AsyncMock, handler.interrupt_bot).assert_not_awaited()

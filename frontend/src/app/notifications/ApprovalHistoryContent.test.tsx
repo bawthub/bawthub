@@ -22,13 +22,13 @@ function markup(rows: ApprovalHistoryRow[]) {
   try {
     return renderToStaticMarkup(createElement(QueryClientProvider, { client },
       createElement(MemoryRouter, null,
-        createElement(ApprovalHistoryContent, { item, rows, age: "11m" }))));
+        createElement(ApprovalHistoryContent, { item, rows, createdAt: new Date(Date.now() - 11 * 60_000).toISOString() }))));
   } finally { client.clear(); }
 }
 
 test("history renders decision, scoped context, requester and stable request suffix, not execution success", () => {
   const html = markup([row]);
-  for (const text of ["Approved", "restart-app", "TASK-123", "worker", "12345678", "Approval history", "Decided by reviewer"]) {
+  for (const text of ["Approved", "restart-app", "TASK-123", "worker", "12345678", "Approval history", "Decided by reviewer", ">11m<"]) {
     assert.ok(html.includes(text), text);
   }
   assert.doesNotMatch(html, /MEDIUM|Approval needed|succeeded|completed/);

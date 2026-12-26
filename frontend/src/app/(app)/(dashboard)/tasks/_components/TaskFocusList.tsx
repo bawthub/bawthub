@@ -14,20 +14,20 @@
 
 import { useMemo, type KeyboardEvent, type RefObject } from "react";
 import { ArrowDownToLine, ArrowUpToLine, ChevronDown, ChevronUp, Loader2, X } from "lucide-react";
-import AnchoredPopover from "@/app/AnchoredPopover";
-import { BotAvatar } from "@/app/chat/BotAvatar";
-import { useBotColors } from "@/app/chat/useBotColors";
+import AnchoredPopover from "@/lib/ui/AnchoredPopover";
+import { BotAvatar } from "@/lib/bots/BotAvatar";
+import { useBotColors } from "@/lib/bots/useBotColors";
 import { TaskTag } from "@/app/tasks/TaskTag";
-import { useTaskModalStore } from "@/app/tasks/useTaskModalStore";
+import { useTaskModalStore } from "@/lib/useTaskModalStore";
 import { getPalette } from "@/lib/botColorUtils";
 import { focusOrder } from "@/lib/taskBoard";
 import type { FocusOp } from "@/lib/taskFocus";
-import { ViewportOverlay } from "@/lib/ui";
+import { ViewportOverlay, Notice } from "@/lib/ui";
 import { useTopmostEscape } from "@/lib/ui/topmostEscape";
 import { useBots } from "@/lib/useBots";
 import { useMediaQuery } from "@/lib/useMediaQuery";
 import TaskStatusIcon, { taskStatusLabel } from "./TaskStatusIcon";
-import { focusListEntries, focusOpForSlot, focusStep } from "./taskFocusChip";
+import { focusListEntries, focusOpForSlot, focusStep } from "./focusChipState";
 import { useTasksGrid, type AllTasksRow } from "./useTasksGrid";
 
 const WIDE = "(min-width: 640px)";
@@ -40,13 +40,11 @@ interface Props {
   busy: boolean;
   error: string | null;
   onMove: (op: FocusOp) => void;
-  /** Stacking layer; raise it when the list opens from a higher overlay (Spotlight uses z-[2100]). */
-  zClassName?: string;
 }
 
 export default function TaskFocusList(props: Props) {
   const wide = useMediaQuery(WIDE);
-  const { open, onClose, zClassName = "z-[1100]" } = props;
+  const { open, onClose } = props;
   // The list sits over TaskModal, whose window Escape listener would close the
   // whole popup too. Claim Escape so it closes only the list (popover and sheet).
   useTopmostEscape(open, onClose);
@@ -54,14 +52,14 @@ export default function TaskFocusList(props: Props) {
   if (wide) {
     return (
       <AnchoredPopover open onClose={props.onClose} anchorRef={props.anchorRef} align="left" offset={6}
-        className={`floating-glass-surface ${zClassName} w-[min(32rem,calc(100vw-1.5rem))] rounded-xl border border-white/10 shadow-2xl`}>
+        className={`floating-glass-surface w-[min(32rem,calc(100vw-1.5rem))] rounded-xl border border-white/10 shadow-2xl`}>
         <FocusListBody {...props} />
       </AnchoredPopover>
     );
   }
   return (
     <ViewportOverlay onClose={props.onClose} role="dialog" aria-modal="true" aria-label="Focus order"
-      className={`fixed inset-0 ${zClassName} flex items-end bg-black/50`}>
+      className="fixed inset-0 z-popup flex items-end bg-black/50">
       <div className="max-h-[85dvh] w-full overflow-y-auto rounded-t-2xl border-t border-white/10 bg-slate-900 pb-[env(safe-area-inset-bottom)]">
         <FocusListBody {...props} />
       </div>
@@ -148,7 +146,7 @@ function FocusListBody({ task, busy, error, onMove, onClose }: Props) {
         <button type="button" onClick={onClose} aria-label="Close" className="touch-hit rounded p-1 text-white/50 hover:bg-white/10 hover:text-white/90"><X className="h-4 w-4" /></button>
       </div>
 
-      {error && <p role="alert" className="mx-2.5 mb-2 rounded-md border border-rose-400/30 bg-rose-500/10 px-2 py-1 text-caption text-rose-200">Couldn’t change focus: {error}</p>}
+      {error && <Notice tone="error" size="sm" className="mx-2.5 mb-2">Couldn’t change focus: {error}</Notice>}
 
       {grid.isPending ? (
         <ul aria-label="Loading focus order" className="space-y-1.5 px-1">

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { installGlobalFetchNotifier } from "./installGlobalFetchNotifier";
-import { notifyRequestFailure, unreportedFailureCount } from "./notifyRequestFailure";
+import { notifyRequestFailure, unreportedFailureCount } from "@/lib/notifications/notifyRequestFailure";
 
 // Exercise the installed wrapper, not just the auth-probe classifier.
 test("API failures trigger document login only when the auth probe redirects", async () => {

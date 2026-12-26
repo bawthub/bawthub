@@ -193,7 +193,7 @@ function ThreadSwitcher({
                 closePicker();
                 router.push(`/chat/${encodeURIComponent(viewBot)}/threads`, { scroll: false });
               }}
-              aria-label={`View all ${viewBot} conversations`}
+              aria-label="View all conversations"
               className="flex h-11 w-10 shrink-0 items-center justify-center rounded-lg text-violet-200 hover:bg-white/8 focus:outline-none focus:ring-2 focus:ring-violet-300/50 sm:w-auto sm:px-2"
             >
               <ArrowUpRight size={16} />
@@ -216,7 +216,7 @@ function ThreadSwitcher({
                 className="h-11 w-full rounded-xl border border-white/12 bg-black/15 pl-9 pr-3 text-reading text-white/90 outline-none placeholder:text-white/28 focus:border-violet-300/40 focus:ring-2 focus:ring-violet-400/15 sm:text-body"
               />
             </label>
-            <button type="button" onClick={handlePrimaryAction} aria-label={viewBot === selectedBot ? "New conversation" : `Open ${viewBot} chat`} className="flex min-h-11 shrink-0 items-center justify-center gap-1.5 rounded-xl bg-violet-400/15 px-3 text-body font-medium text-violet-100 hover:bg-violet-400/25 focus:outline-none focus:ring-2 focus:ring-violet-300/50 sm:px-4">
+            <button type="button" onClick={handlePrimaryAction} aria-label={viewBot === selectedBot ? "New conversation" : "Open bot chat"} className="flex min-h-11 shrink-0 items-center justify-center gap-1.5 rounded-xl bg-violet-400/15 px-3 text-body font-medium text-violet-100 hover:bg-violet-400/25 focus:outline-none focus:ring-2 focus:ring-violet-300/50 sm:px-4">
               {viewBot === selectedBot ? <Plus size={16} /> : <ArrowUpRight size={16} />}
               <span>{viewBot === selectedBot ? "New" : "Open bot"}</span>
             </button>

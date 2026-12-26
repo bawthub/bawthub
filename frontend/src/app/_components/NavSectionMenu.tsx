@@ -10,6 +10,7 @@ import { useLongPress } from "@/app/(app)/longPress";
 import { pillLinkFor, sectionPillClick, submenuTabStep } from "./navSectionGesture";
 import { closestActivePage } from "@/lib/navigation/main";
 import type { ResolvedMainMenuItem } from "@/lib/navigation/types";
+import { openModalOverlays } from "@/lib/ui/overlayStack";
 import { flushAnchor, navPanelSize, headingStyle, NAV_PANEL_FLOATING_CLASS, NAV_PANEL_FLUSH_CLASS, NavPanelLink, NavPanelTabs, tint, toneOf, type NavPanelTab } from "./navPanel";
 import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent, ReactNode } from "react";
 
@@ -145,7 +146,9 @@ export default function NavSectionMenu({
   const scheduleOpen = () => {
     clearTimer();
     // Switching straight from another open section menu is instant.
-    timer.current = window.setTimeout(show, closeOther && closeOther !== hideNow ? 0 : OPEN_DELAY_MS);
+    // A click on the pill can open a dialog (unsaved changes) before this fires;
+    // both share one layer, so a menu opening now would cover it.
+    timer.current = window.setTimeout(() => { if (openModalOverlays() === 0) show(); }, closeOther && closeOther !== hideNow ? 0 : OPEN_DELAY_MS);
   };
 
   useEffect(() => () => {

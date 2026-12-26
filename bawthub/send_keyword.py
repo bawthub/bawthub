@@ -3,7 +3,9 @@ pause to send it.
 
 It counts only as the last words heard. Speech engines differ in case,
 punctuation and word breaks and mishear a letter now and then, so the letters
-are compared rather than the text.
+are compared rather than the text. The browser applies the same rule to Edit and
+queued messages (frontend/src/app/spokenKeyword.ts); both are tested against
+tests/send_keyword_cases.json.
 """
 
 from __future__ import annotations

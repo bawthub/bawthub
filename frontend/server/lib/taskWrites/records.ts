@@ -51,6 +51,8 @@ export async function allocateTaskShortId(tx: Prisma.TransactionClient): Promise
 }
 
 export interface CreateTaskInput {
+  /** Normally omitted; a fixed id makes a second create fail instead of adding a copy. */
+  id?: string;
   /** Normally omitted: createTask allocates the next TASK-N under a lock. */
   shortId?: string;
   title: string;
@@ -90,6 +92,7 @@ export async function createTask(s: WriteScope, input: CreateTaskInput): Promise
   if (!entry.ok) throw new TaskWriteConflictError(entry.error);
   const task = await createTaskRow(s, {
     data: {
+      ...(input.id && { id: input.id }),
       shortId: input.shortId ?? await allocateTaskShortId(s.tx),
       title: input.title,
       description: input.description ?? null,

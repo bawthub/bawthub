@@ -25,7 +25,7 @@ mock.module("@/lib/auth/authClient", {
 });
 mock.module("@/lib/auth/signInState", { namedExports: { claimOwner: async () => {} } });
 // Exercise the real provider buttons without the unrelated app refresh stream.
-mock.module("@/app/notifications/liveRefresh", { namedExports: { useLiveRefresh() {} } });
+mock.module("@/lib/notifications/liveRefresh", { namedExports: { useLiveRefresh() {} } });
 
 let SignInForm: typeof import("./SignInScreens").SignInForm;
 let createRoot: typeof import("react-dom/client").createRoot;

@@ -16,11 +16,13 @@ import androidx.core.telecom.CallEndpointCompat
 import androidx.core.telecom.CallsManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 
 /**
@@ -144,16 +146,18 @@ object CallController {
     var handsFree = false
         private set
 
-    fun start(context: Context, label: String, handsFree: Boolean = false): Boolean {
+    /** [onEarpiece]: the user last chose the earpiece, so the call stays there (TASK-4142). */
+    fun start(context: Context, label: String, handsFree: Boolean = false, onEarpiece: Boolean = false): Boolean {
         if (isActive) return false
         if (System.currentTimeMillis() < refusedUntil) {
             refuseRetries()
             return false
         }
         userRouted = false
-        speakerRequested = false
+        staysOnEarpiece = onEarpiece
+        routeJob = null
+        moving = false
         repairs = 0
-        repairing = false
         val app = context.applicationContext
         startedAt = android.os.SystemClock.uptimeMillis()
         synchronized(this) { musicGate = mutableListOf() }
@@ -207,17 +211,11 @@ object CallController {
                                     it.onMismatch = ::repairRoute
                                     it.start()
                                 }
-                                // Samsung can apply Telecom's initial earpiece after the speaker switch.
-                                launch {
-                                    kotlinx.coroutines.delay(1_500)
-                                    audioCheck?.verify("settle")
-                                }
                                 // Mic as soon as the call mode is set: route syncing can block.
                                 CallAudioCheck.log("mic-open", JSONObject().put("t", since()))
                                 openMusicGate()
-                                // Skip a route already being moved to the speaker: the route
-                                // collector follows Telecom's next endpoint instead.
-                                if (!speakerRequested) audioCheck?.follow(current)
+                                // Already being moved: the move follows the endpoint it ends on.
+                                if (!moving) audioCheck?.follow(current)
                                 ContextCompat.startForegroundService(app, CallService.intent(app, label))
                             }
                             is CallControlResult.Error -> {
@@ -232,13 +230,13 @@ object CallController {
                     }
                     launch {
                         currentCallEndpoint.collect {
-                            send("route", mapOf("current" to endpointInfo(it)))
                             // TASK-3100: Bluetooth dropped to the earpiece (a car's call link failing).
                             fellFromBluetooth = current?.type == CallEndpointCompat.TYPE_BLUETOOTH && it.type == CallEndpointCompat.TYPE_EARPIECE
                             current = it
-                            if (it.type != CallEndpointCompat.TYPE_EARPIECE) speakerRequested = false
-                            audioCheck?.follow(it)
                             preferSpeaker()
+                            // On its way to another output: the move reports where it ends.
+                            if (!moving) audioCheck?.follow(it)
+                            sendRoute()
                         }
                     }
                     launch {
@@ -246,6 +244,7 @@ object CallController {
                             endpoints = list
                             preferSpeaker()
                             send("routes", mapOf("available" to list.map(::endpointInfo)))
+                            sendRoute()
                         }
                     }
                     launch { isMuted.collect { send("muted", mapOf("muted" to it)) } }
@@ -258,6 +257,9 @@ object CallController {
                 send("callState", mapOf("state" to "error", "reason" to (e.message ?: e.javaClass.simpleName)))
             } finally {
                 openMusicGate()
+                routeJob?.cancel()
+                routeJob = null
+                moving = false
                 audioCheck?.stop()
                 audioCheck = null
                 releaseFocus(app)
@@ -330,11 +332,74 @@ object CallController {
         scope.launch { job.cancel() }
     }
 
+    /**
+     * Tells the page where the call plays. Held back until the outputs are known
+     * and while the call is being moved, so the icon doesn't flash the earpiece
+     * Telecom starts every call on (TASK-4142).
+     */
+    private fun sendRoute() {
+        val e = current ?: return
+        if (endpoints.isEmpty() || moving) return
+        send("route", mapOf("current" to endpointInfo(e)))
+    }
+
     /** The user picked a route this call; stop moving it to the speaker for them. */
     private var userRouted = false
 
-    /** preferSpeaker asked Telecom for the speaker; the current earpiece endpoint is stale. */
-    private var speakerRequested = false
+    /** The user's saved choice is the earpiece. It doesn't hold when Bluetooth drops: that is a car, not an ear. */
+    private var staysOnEarpiece = false
+
+    /** The call is being moved to another output; the current endpoint is about to change. */
+    private var moving = false
+    private var routeJob: Job? = null
+
+    /**
+     * Moves the call through [steps], the last one being where it should play.
+     * Each request waits for the device change before it to finish: Telecom skips
+     * setting a device it reads as already playing, and mid-change it reads the
+     * old one. Asked for the speaker while its own switch to the earpiece was
+     * under way, it reported the speaker over earpiece sound (TASK-4142).
+     * A newer move replaces this one, and it stops once [wanted] is false.
+     */
+    private fun move(
+        c: CallControlScope,
+        vararg steps: CallEndpointCompat,
+        settled: Boolean = false,
+        wanted: () -> Boolean = { true },
+        done: (Boolean) -> Unit = {},
+    ) {
+        routeJob?.cancel()
+        moving = true
+        var ok = false
+        val job = scope.launch(start = CoroutineStart.LAZY) {
+            steps.forEachIndexed { i, step ->
+                if (i > 0 || !settled) waitUntil { !wanted() || audioCheck?.matches(current) == true }
+                if (!wanted()) return@launch
+                ok = c.requestEndpointChange(step) is CallControlResult.Success
+                if (!ok) return@launch
+                waitUntil { current?.identifier == step.identifier }
+            }
+        }
+        routeJob = job
+        job.invokeOnCompletion {
+            scope.launch {
+                // Otherwise a newer move or the call's end owns the state now.
+                if (routeJob === job) {
+                    routeJob = null
+                    moving = false
+                    audioCheck?.follow(current)
+                    sendRoute()
+                }
+                done(ok)
+            }
+        }
+        job.start()
+    }
+
+    /** A device change takes up to about 0.75 s on a Galaxy Fold. */
+    private suspend fun waitUntil(ready: () -> Boolean) {
+        withTimeoutOrNull(1_500) { while (!ready()) delay(30) }
+    }
 
     /** The last route change was Telecom dropping Bluetooth for the earpiece. */
     private var fellFromBluetooth = false
@@ -347,57 +412,46 @@ object CallController {
      */
     private fun preferSpeaker() {
         val c = control ?: return
-        if (userRouted || current?.type != CallEndpointCompat.TYPE_EARPIECE) return
+        if (moving) return
+        val speaker = wantedSpeaker() ?: return
+        // A headset or car that connects before the move wins.
+        move(c, speaker, wanted = { current?.type == CallEndpointCompat.TYPE_SPEAKER || wantedSpeaker() != null })
+    }
+
+    /** The speaker, when the call sits on the earpiece and nothing better is connected or chosen. */
+    private fun wantedSpeaker(): CallEndpointCompat? {
+        if (userRouted || current?.type != CallEndpointCompat.TYPE_EARPIECE) return null
+        if (staysOnEarpiece && !fellFromBluetooth) return null
         // A car, Bluetooth or wired headset is there: leave the choice to Telecom,
         // unless Telecom just fell back from Bluetooth to the earpiece itself.
-        if (!fellFromBluetooth && endpoints.any { it.type == CallEndpointCompat.TYPE_BLUETOOTH || it.type == CallEndpointCompat.TYPE_WIRED_HEADSET }) return
-        val speaker = endpoints.firstOrNull { it.type == CallEndpointCompat.TYPE_SPEAKER } ?: return
-        speakerRequested = true
-        scope.launch {
-            val result = c.requestEndpointChange(speaker)
-            if (result is CallControlResult.Error) {
-                Log.w(TAG, "speaker route failed: ${result.errorCode}")
-                speakerRequested = false
-                audioCheck?.follow(current)
-            }
-        }
+        if (!fellFromBluetooth && endpoints.any { it.type == CallEndpointCompat.TYPE_BLUETOOTH || it.type == CallEndpointCompat.TYPE_WIRED_HEADSET }) return null
+        return endpoints.firstOrNull { it.type == CallEndpointCompat.TYPE_SPEAKER }
     }
 
     private var repairs = 0
-    private var repairing = false
 
     /**
      * TASK-3100: the device Android plays the call on doesn't match Telecom's
      * endpoint (Telecom says speaker, audio comes from the earpiece), so the
-     * route toggle would show a route that isn't real. Asking Telecom for the
-     * same endpoint again is a no-op, so bounce through another endpoint and
-     * back, which is what fixed it by hand. At most twice a call; if it still
-     * disagrees, the toggle shows the device actually playing.
+     * route toggle would show a route that isn't real. The app can't set the
+     * device itself while Telecom owns the call's audio, and Telecom ignores a
+     * request for the endpoint it is already on. So tell it the endpoint that is
+     * really playing, which moves no sound, then the wanted one. At most twice for
+     * one route; if it still disagrees, the toggle shows the device actually playing.
      */
     private fun repairRoute() {
         val c = control ?: return
         val target = current ?: return
-        if (repairing) return
+        val check = audioCheck ?: return
+        if (moving) return
+        val actual = endpoints.firstOrNull { it.type != target.type && check.matches(it) } ?: return
         if (repairs >= 2) {
-            val actual = endpoints.firstOrNull { audioCheck?.matches(it) == true && it.type != target.type }
-            if (actual != null) send("route", mapOf("current" to endpointInfo(actual)))
+            send("route", mapOf("current" to endpointInfo(actual)))
             return
         }
-        val other = endpoints.firstOrNull { it.type != target.type } ?: return
         repairs++
-        repairing = true
-        scope.launch {
-            try {
-                CallAudioCheck.log("route-repair", JSONObject().put("endpoint", target.type).put("via", other.type).put("try", repairs))
-                c.requestEndpointChange(other)
-                kotlinx.coroutines.delay(400)
-                c.requestEndpointChange(target)
-                kotlinx.coroutines.delay(1_000)
-            } finally {
-                repairing = false
-            }
-            audioCheck?.verify("after-repair")
-        }
+        CallAudioCheck.log("route-repair", JSONObject().put("endpoint", target.type).put("actual", actual.type).put("try", repairs))
+        move(c, actual, target, settled = true)
     }
 
     /** Asks Telecom to move the call to another endpoint (speaker, earpiece, Bluetooth). */
@@ -409,6 +463,10 @@ object CallController {
             return
         }
         userRouted = true
-        scope.launch { done(c.requestEndpointChange(target) is CallControlResult.Success) }
+        // Plugin calls arrive on their own thread; the route state lives on the main one.
+        scope.launch {
+            repairs = 0
+            move(c, target, done = done)
+        }
     }
 }

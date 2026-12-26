@@ -7,10 +7,10 @@ import type {
   MoshiFieldMeta, MoshiSettings, MoshiVoiceConfig, ProviderSection, TtsSettingsApi, TtsVoice,
 } from "./ttsSettingsApi";
 import { useSettingsDraft, type SettingsDraft } from "./useSettingsDraft";
-import type { VoiceAudition } from "@/lib/voiceCatalog/useVoiceAudition";
+import type { VoiceAudition } from "@/app/voiceCatalog/useVoiceAudition";
 import { Link } from "react-router-dom";
 import { Blend } from "lucide-react";
-import type { AddProvider } from "@/lib/voiceCatalog/addableVoices";
+import type { AddProvider } from "@/app/voiceCatalog/addableVoices";
 import {
   SavedVoiceList, SavedVoiceRow, VoiceListError, fieldInput, useSavedVoiceList, useVoiceMutations, type SavedVoiceItem, type VoicesChange,
 } from "./voiceRows";

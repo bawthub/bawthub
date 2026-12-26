@@ -2,7 +2,7 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { ConfigSchemaEntry } from "@/app/tools/api-types";
+import type { ConfigSchemaEntry } from "@/lib/api-types";
 import { applyRecordChange } from "@/app/tools/runtimeSettings";
 import {
   buildSettings,
@@ -30,9 +30,11 @@ const entry = (over: Partial<ConfigSchemaEntry>): ConfigSchemaEntry => ({
 });
 
 const schema: Record<string, ConfigSchemaEntry> = {
-  mcp_always_loaded_tools: entry({ label: "Claude Code preloaded BawtHub tools", default: { default: ["tasks_board"] } }),
+  preloaded_things: entry({ label: "Claude Code preloaded things", default: { default: ["tasks_board"] } }),
   history_tokens: entry({ type: "int", applies_to: ["chat", "agent"], label: "Raw history token budget", default: 16000, group: "Conversation & memory" }),
   working_memory_enabled: entry({ type: "bool", applies_to: ["agent"], label: "Working memory", default: true, group: "Conversation & memory" }),
+  mcp_always_loaded_tools: entry({ label: "Shared ready tools" }),
+  own_ready_tools: entry({ label: "A bot's ready tools" }),
   include_summaries: entry({ type: "bool", storage: "request_flag" }),
 };
 const groups = ["Conversation & memory", "Claude Code agents", "System & URLs"];
@@ -41,19 +43,20 @@ const records: SettingRecord[] = [
   { scope_type: "global", scope_id: "*", key: "history_tokens", value: 24000 },
   { scope_type: "bot", scope_id: "dash", key: "working_memory_enabled", value: false },
   { scope_type: "bot", scope_id: "scout", key: "working_memory_enabled", value: false },
+  { scope_type: "bot", scope_id: "dash", key: "own_ready_tools", value: { add: ["web_search"], off: [] } },
 ];
 const settings = buildSettings(records, schema, curated, groups);
 const get = (key: string) => settings.find((s) => s.key === key)!;
 
-test("every runtime setting shows in group order; request flags don't", () => {
+test("every runtime setting shows in group order; request flags and the ready-tool lists don't", () => {
   assert.deepEqual(settings.map((s) => s.key), [
-    "history_tokens", "working_memory_enabled", "mcp_always_loaded_tools", "agent.dispatch_url_override",
+    "history_tokens", "working_memory_enabled", "preloaded_things", "agent.dispatch_url_override",
   ]);
   assert.deepEqual(groupSettings(settings).map((g) => g.group), groups);
 });
 
 test("all-bots view: default, changed, and bot overrides", () => {
-  assert.deepEqual(rowView(get("mcp_always_loaded_tools"), null), { source: "default", value: { default: ["tasks_board"] } });
+  assert.deepEqual(rowView(get("preloaded_things"), null), { source: "default", value: { default: ["tasks_board"] } });
   assert.deepEqual(rowView(get("history_tokens"), null), { source: "changed", value: 24000 });
   assert.deepEqual(get("working_memory_enabled").overrides.map((o) => o.bot), ["dash", "scout"]);
 });
@@ -68,8 +71,8 @@ test("a bot's view: its own value, inherited, or default; global-only hidden", (
 test("filters and counts", () => {
   assert.deepEqual(filterCounts(settings, null), { all: 4, changed: 1, overrides: 1 });
   assert.deepEqual(filterCounts(visibleSettings(settings, "nova"), "nova"), { all: 2, changed: 1, overrides: 0 });
-  assert.deepEqual(filterSettings(settings, null, "all", "preloaded").map((s) => s.key), ["mcp_always_loaded_tools"]);
-  assert.deepEqual(filterSettings(settings, null, "all", "mcp_always").map((s) => s.key), ["mcp_always_loaded_tools"]);
+  assert.deepEqual(filterSettings(settings, null, "all", "preloaded").map((s) => s.key), ["preloaded_things"]);
+  assert.deepEqual(filterSettings(settings, null, "all", "preloaded_th").map((s) => s.key), ["preloaded_things"]);
   assert.deepEqual(filterSettings(settings, null, "overrides", "").map((s) => s.key), ["working_memory_enabled"]);
 });
 
@@ -77,7 +80,7 @@ test("saving and removing update the cached records", () => {
   const saved = applyRecordChange(records, { scope_type: "global", scope_id: "*", key: "history_tokens", value: 8000 });
   assert.equal(buildSettings(saved, schema, curated, groups).find((s) => s.key === "history_tokens")!.global!.value, 8000);
   const removed = applyRecordChange(records, { scope_type: "bot", scope_id: "dash", key: "working_memory_enabled", removed: true });
-  assert.equal(removed.length, 2);
+  assert.equal(removed.length, 3);
 });
 
 test("editing parses by kind", () => {

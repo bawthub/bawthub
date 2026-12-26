@@ -8,7 +8,6 @@ requires-python = ">=3.12,<3.13"
 dependencies = [
     "fastapi[standard]>=0.136.0",
     # Session recorder; previously arrived only through fastrtc/gradio.
-    "aiofiles>=24.1.0",
     "msgpack>=1.1.2",
     "msgpack-types>=0.7.0",
     "sphn>=0.2.0",
@@ -101,6 +100,5 @@ dev = [
     "ruff",
     "pre-commit",
     "pyinstrument",
-    "ffmpeg-normalize>=1.31.3",
     "pillow>=12.1.1",  # icon generator script and its test only; not a runtime dependency
 ]

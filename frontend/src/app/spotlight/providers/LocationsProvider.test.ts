@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { availablePages } from "@/lib/installCapabilities";
 import { DEFAULT_NAVIGATION_PAYLOAD } from "@/lib/navigation/home";
+import { resolveMainMenu } from "@/lib/navigation/main";
 import { buildLocationIndex, createLocationsProvider, searchLocations } from "./LocationsProvider";
 
 const payload = () => structuredClone(DEFAULT_NAVIGATION_PAYLOAD);
@@ -62,7 +64,6 @@ test("external links are marked; unsafe custom destinations never enter the inde
   const nav = payload();
   for (const [id, url] of [["good", "https://example.com/docs"], ["bad", "javascript:alert(1)"], ["credentials", "https://user:pass@example.com"]]) {
     nav.customDestinations.push({ id, kind: "EXTERNAL", label: id, description: "External service", url, path: null, icon: "lucide:Link", emoji: "🔗", tone: "slate", launcherStyle: "slate" });
-    nav.tools.items.push({ id, target: { kind: "CUSTOM", customId: id } });
   }
   const index = buildLocationIndex(nav);
   assert.equal(index.find((item) => item.title === "good")?.location?.external, true);
@@ -72,7 +73,6 @@ test("external links are marked; unsafe custom destinations never enter the inde
 test("custom internal aliases deduplicate against canonical catalog destinations", () => {
   const nav = payload();
   nav.customDestinations.push({ id: "containers", kind: "INTERNAL", label: "Container console", description: "Legacy shortcut", path: "/ops/services", url: null, icon: "lucide:Link", emoji: "🔗", tone: "slate", launcherStyle: "slate" });
-  nav.tools.items.push({ id: "containers", target: { kind: "CUSTOM", customId: "containers" } });
   const index = buildLocationIndex(nav);
   assert.equal(index.filter((item) => item.href === "/ops/services").length, 1);
   assert.equal(searchLocations(index, "Container console", 10).results[0]?.href, "/ops/services");
@@ -114,4 +114,20 @@ test("provider ignores content time/match filters and honors abort", async () =>
   assert.ok(result.results.length);
   controller.abort();
   await assert.rejects(provider.search("speech", { signal: controller.signal, limit: 10 }), { name: "AbortError" });
+});
+
+test("a page the install lacks the feature for is in no menu or search result, however it is linked", () => {
+  const nav = payload();
+  nav.favorites = [
+    { id: "path", target: { kind: "PATH", path: "/settings/name-service" } },
+    { id: "page", target: { kind: "DESTINATION", destinationKey: "voice.voices" } },
+  ];
+  const gated = ["/voice/voices", "/voice/voices/mixer", "/ops/services", "/settings/name-service"];
+  const hrefs = () => buildLocationIndex(nav).map((item) => item.href);
+  assert.ok(gated.every((href) => hrefs().includes(href)));
+  const before = hrefs();
+  nav.catalog = availablePages(nav.catalog, { voice: false, ops: false, nameService: false });
+  assert.deepEqual(before.filter((href) => !hrefs().includes(href)).sort(), [...gated].sort());
+  const menu = JSON.stringify(resolveMainMenu(nav));
+  assert.ok(gated.every((href) => !menu.includes(`"${href}"`)));
 });

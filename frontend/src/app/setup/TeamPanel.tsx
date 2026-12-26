@@ -1,13 +1,15 @@
+import { RadioGroup } from "@/lib/ui/RadioGroup";
 import type { BotPreset, BotPresetRow, BotPresetsState, PresetEndpoints } from "./api";
 import { PresetIdentityEditor, presetRowNote } from "./BotPresetsPanel";
 import { cleanEndpoints, type PresetIdentity, type TeamModelOption } from "./presetLineup";
 import {
   LOCKED_COORDINATOR_NOTE,
-  PURPOSES,
+  ONLY_COORDINATOR_NOTE,
   ROLE_COPY,
   lockedCoordinator,
   mainContact,
   proposeTeam,
+  purposes,
   reportsTo,
   teamFlow,
   type TeamMember,
@@ -23,7 +25,7 @@ export const TEAM_SIZE_STORAGE_KEY = "bawthub-setup-team-size";
 
 export function readPurpose(storage: Pick<Storage, "getItem">): SetupPurpose | null {
   const value = storage.getItem(TEAM_PURPOSE_STORAGE_KEY);
-  return value === "software" || value === "everyday" || value === "other" ? value : null;
+  return value === "solo" || value === "software" || value === "everyday" || value === "other" ? value : null;
 }
 
 export function readTeamSize(storage: Pick<Storage, "getItem">): TeamSize {
@@ -47,26 +49,17 @@ export function presetsByRef(state: BotPresetsState): Map<string, BotPreset> {
   return new Map(state.packs.flatMap((pack) => pack.presets.map((preset) => [preset.ref, preset] as const)));
 }
 
-const choiceClass = (on: boolean) =>
-  `min-h-11 rounded-lg border px-4 py-3 text-left text-body focus-visible:outline-2 focus-visible:outline-cyan-300 disabled:opacity-50 ${on ? "border-cyan-300/40 bg-cyan-300/10 text-white" : "border-white/15 bg-white/[0.025] text-white/75"}`;
-
-/** What BawtHub is for; the answer shapes the proposed team. */
-export function PurposePicker({ value, onChange, disabled }: {
-  value: SetupPurpose | null; onChange: (purpose: SetupPurpose) => void; disabled?: boolean;
+/** Who to start with; the answer shapes the proposed team. */
+export function PurposePicker({ value, onChange, coordinator, disabled }: {
+  value: SetupPurpose | null; onChange: (purpose: SetupPurpose) => void;
+  coordinator: { name: string; icon?: string } | null; disabled?: boolean;
 }) {
-  const options = [...PURPOSES, { id: "other" as const, icon: "🧩", title: "Something else", detail: "Pick bots yourself from the full list" }];
+  const options = [...purposes(coordinator), { id: "other" as const, icon: "🧩", title: "Something else", detail: "Pick bots yourself from the full list" }];
   return (
-    <section className="space-y-3" aria-labelledby="setup-purpose-heading">
-      <h3 id="setup-purpose-heading" className="text-title font-semibold text-white/85">What will you use BawtHub for?</h3>
-      <div className="grid gap-2 sm:grid-cols-3" role="group" aria-labelledby="setup-purpose-heading">
-        {options.map((option) => (
-          <button key={option.id} type="button" aria-pressed={value === option.id} disabled={disabled}
-            onClick={() => onChange(option.id)} className={choiceClass(value === option.id)}>
-            <span className="flex items-center gap-2 font-medium"><span aria-hidden="true">{option.icon}</span>{option.title}</span>
-            <span className="mt-1 block text-caption leading-5 text-white/55">{option.detail}</span>
-          </button>
-        ))}
-      </div>
+    <section className="space-y-3">
+      <h3 className="text-title font-semibold text-white/85">Who do you want to start with?</h3>
+      <RadioGroup cards label="Who do you want to start with?" value={value} onChange={onChange} disabled={disabled}
+        options={options.map((option) => ({ value: option.id, label: option.title, icon: option.icon, description: option.detail }))} />
     </section>
   );
 }
@@ -88,6 +81,9 @@ interface TeamPanelProps {
   disabled?: boolean;
 }
 
+/** The coordinator's job when no other bot is there to hand work to. */
+const SOLO_JOB = "Turns what you ask into tasks and gets them done.";
+
 /** "Automatic" names the model it resolves to, so nothing is picked out of sight (TASK-3524). */
 export function automaticLabel(row: BotPresetRow | undefined, models: readonly TeamModelOption[]): string {
   const model = models.find((m) => m.id === row?.endpoint_id);
@@ -108,9 +104,13 @@ export function TeamPanel(props: TeamPanelProps) {
   const nameOf = (ref: string) => props.identities[ref]?.name?.trim() || byRef.get(ref)?.name || ref;
   const contact = mainContact(members, checked);
   const proposed = members.filter((m) => m.proposed);
-  const more = members.filter((m) => !m.proposed);
+  // One coordinator is enough; another shows only where it's already chosen.
+  const more = members.filter((m) => !m.proposed && (m.role !== "coordinator" || checked.has(m.ref)));
   const rows = new Map(state.plan.map((row) => [row.ref, row]));
   const locked = lockedCoordinator(selection, [...byRef.values()], state.coordinator_required);
+
+  const coordinators = [...proposed, ...more].filter((m) => m.role === "coordinator").length;
+  const solo = purpose === "solo";
 
   const memberRow = (m: TeamMember) => {
     const preset = byRef.get(m.ref);
@@ -119,7 +119,7 @@ export function TeamPanel(props: TeamPanelProps) {
     const id = `team-${m.ref.replace(/[^a-z0-9_-]/gi, "-")}`;
     const custom = props.identities[m.ref];
     const boss = on ? reportsTo(m, members, checked) : null;
-    const copy = ROLE_COPY[m.role];
+    const copy = solo && m.role === "coordinator" ? { ...ROLE_COPY.coordinator, job: SOLO_JOB } : ROLE_COPY[m.role];
     const needsModel = on && rows.get(m.ref)?.code === "no_chat_model" && !!props.onAddModel;
     const note = on && !needsModel ? presetRowNote(rows.get(m.ref)) : null;
     const isContact = on && contact?.ref === m.ref;
@@ -137,7 +137,7 @@ export function TeamPanel(props: TeamPanelProps) {
             </span>
             <span className="block leading-6 text-white/65">{isContact && m.role !== "coordinator" ? `Your main contact. ${copy.job}` : copy.job}</span>
             {on && <span className="block leading-6 text-white/50">Answers to {boss ? nameOf(boss) : "you"}</span>}
-            {locked === m.ref && <span className="block leading-6 text-white/50">{LOCKED_COORDINATOR_NOTE}</span>}
+            {locked === m.ref && <span className="block leading-6 text-white/50">{coordinators > 1 ? LOCKED_COORDINATOR_NOTE : ONLY_COORDINATOR_NOTE}</span>}
             {note && <span className="block leading-6 text-amber-100/80">{note}</span>}
           </span>
         </label>
@@ -170,10 +170,11 @@ export function TeamPanel(props: TeamPanelProps) {
   };
 
   return (
-    <section className="space-y-4" aria-labelledby="setup-team-heading">
+    <section className="space-y-4" aria-label={solo ? "Your first bot" : "Your team"}>
+      {!solo && <>
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div className="space-y-1">
-          <h3 id="setup-team-heading" className="text-title font-semibold text-white/85">Your team</h3>
+          <h3 className="text-title font-semibold text-white/85">Your team</h3>
           <p className="max-w-2xl text-reading leading-7 text-white/60">Each bot has one job. Rename any of them, or uncheck one you don't want.</p>
         </div>
         {purpose === "software" && (
@@ -190,6 +191,7 @@ export function TeamPanel(props: TeamPanelProps) {
       <p className="rounded-lg border border-white/10 bg-white/[0.025] px-4 py-3 text-body leading-6 text-white/75" aria-live="polite">
         {teamFlow(members, checked, nameOf)}
       </p>
+      </>}
       {proposed.length === 0 && (
         <p className="text-body text-white/60">No preset fits this team yet. Choose “Something else” to pick bots yourself.</p>
       )}

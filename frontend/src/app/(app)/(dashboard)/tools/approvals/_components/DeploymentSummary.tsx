@@ -1,6 +1,6 @@
 import { ExternalLink, RotateCcw } from "lucide-react";
 
-import type { Deployment, DeploymentImage, OpsJob } from "../_lib/types";
+import type { Deployment, DeploymentImage, OpsJob } from "@/lib/opsApi";
 
 /**
  * TASK-997 — what an image deploy/rollback job actually did, from the

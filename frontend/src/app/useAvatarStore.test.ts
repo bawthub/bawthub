@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { useNotificationStore } from "./notifications/useNotificationStore";
+import { useNotificationStore } from "@/lib/notifications/useNotificationStore";
 import { useAvatarStore } from "./useAvatarStore";
 
 // TASK-3817: an install without animation files must not be asked for any.

@@ -3,6 +3,7 @@
 import { useBots } from "@/lib/useBots";
 import { useIsWide, useSplitView } from "./useSplitView";
 import { supportsWorkspaceSplit } from "./workspaceRoutes";
+import { isStartRoute, useStartPane } from "../start/startPane";
 import { isAvatarRoute, useAvatarChatSidePanes, useAvatarPane, useAvatarSplitWide } from "../avatar/avatarPane";
 
 // TASK-3927: pinning a bot or adding a pane is asking to see it, so chats that
@@ -15,10 +16,11 @@ useSplitView.subscribe((state, prev) => {
 
 /**
  * The chat pane a workspace route shows beside itself (the Chat menu reads
- * this for its layout): its bot, whether it is the avatar page's own
- * conversation rather than a pin, and whether the split is on screen.
+ * this for its layout): its bot, whether it is the page's own conversation
+ * (the avatar's, or the start page's coordinator) rather than a pin, and
+ * whether the split is on screen.
  */
-export function useWorkspaceChatPane(pathname: string): { pinnedBot: string | null; avatarOnly: boolean; split: boolean } {
+export function useWorkspaceChatPane(pathname: string): { pinnedBot: string | null; ownChat: boolean; split: boolean } {
   const avatarRoute = isAvatarRoute(pathname);
   const avatarWide = useAvatarSplitWide();
   // TASK-3272: /avatar splits from a lower width (Fold inner screen).
@@ -28,12 +30,14 @@ export function useWorkspaceChatPane(pathname: string): { pinnedBot: string | nu
   const realPinnedBot = avatarRoute && aside ? null : storedPin;
   const { bots } = useBots();
   const realPinExists = !!realPinnedBot && bots.some((bot) => bot.slug === realPinnedBot);
-  // With no pin, the avatar page's open conversation takes the chat pane.
+  // With no pin, the page's own conversation takes the chat pane.
   const avatarPaneBot = useAvatarPane((state) => state.bot);
-  const avatarOnly = !realPinExists && avatarRoute && !!avatarPaneBot;
-  const pinnedBot = avatarOnly ? avatarPaneBot : realPinnedBot;
+  const startBot = useStartPane((state) => state.bot);
+  const ownBot = avatarRoute ? avatarPaneBot : isStartRoute(pathname) ? startBot : null;
+  const ownChat = !realPinExists && !!ownBot;
+  const pinnedBot = ownChat ? ownBot : realPinnedBot;
   const pinnedBotExists = !!pinnedBot && bots.some((bot) => bot.slug === pinnedBot);
-  return { pinnedBot, avatarOnly, split: wide && pinnedBotExists && supportsWorkspaceSplit(pathname) };
+  return { pinnedBot, ownChat, split: wide && pinnedBotExists && supportsWorkspaceSplit(pathname) };
 }
 
 /**

@@ -5,8 +5,8 @@ import { createPortal } from "react-dom";
 import { X, ChevronLeft, ChevronRight, ExternalLink, ZoomOut } from "lucide-react";
 import { useImageZoom } from "./useImageZoom";
 import type { MessageAttachment } from "./useChatStore";
-import { inNativeShell } from "../nativeShell/nativeShell";
-import { onBackButton } from "../nativeShell/backButton";
+import { inNativeShell } from "@/lib/nativeShell";
+import { pushOverlayEscape } from "@/lib/ui/overlayStack";
 
 /** Marks the viewer, which portals to <body>, for hosts that close on an outside press. */
 export const IMAGE_LIGHTBOX_SELECTOR = "[data-image-lightbox]";
@@ -264,7 +264,7 @@ export default function ImageLightbox({
   }, []);
 
   // TASK-3096: the phone's Back closes the viewer rather than leaving the page.
-  useEffect(() => onBackButton(handleClose), [handleClose]);
+  useEffect(() => pushOverlayEscape(window, handleClose), [handleClose]);
   const [shell] = useState(inNativeShell);
   /** Slide whose full-size original is shown in place (phone app). */
   const [originalAt, setOriginalAt] = useState<number | null>(null);
@@ -367,9 +367,6 @@ export default function ImageLightbox({
     ? `${visible ? "opacity-100" : "opacity-0"} transition-opacity duration-100`
     : `${visible ? "opacity-100 scale-100" : "opacity-0 scale-95"} transition-all duration-150 ease-out`;
 
-  // z-[10100]: a lightbox is always opened from whatever surface is on top,
-  // so it must sit above every host dialog (TaskModal z-1000, fullscreen tool
-  // / diff modals z-9999, ToolResultInspector z-10000).
   return createPortal(
     <div
       ref={dialogRef}
@@ -384,7 +381,7 @@ export default function ImageLightbox({
       onTouchEnd={onTouchEnd}
       // touch-action none: pinches zoom the image, never the page behind it.
       style={{ touchAction: "none" }}
-      className={`fixed inset-0 z-[10100] flex flex-col items-center justify-center overflow-hidden bg-slate-950/80 backdrop-blur p-4 outline-none ${transitionClass}`}
+      className={`fixed inset-0 z-popup flex flex-col items-center justify-center overflow-hidden bg-slate-950/80 backdrop-blur p-4 outline-none ${transitionClass}`}
     >
       {/* Top-right close button */}
       <button

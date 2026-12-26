@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { WorkRepo } from "@/lib/repoWork";
-import type { WorkTreeFrame } from "../workspace/types";
+import type { WorkTreeFrame } from "@/lib/repoWorkspace";
 import { emptyText, readState, repoSummary } from "./readState";
 import type { RepoWork } from "./repoWorkState";
 

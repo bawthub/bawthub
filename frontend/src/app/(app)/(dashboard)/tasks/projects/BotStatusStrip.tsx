@@ -6,10 +6,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useBots } from "@/lib/useBots";
-import { useBotColors } from "@/app/chat/useBotColors";
+import { useBotColors } from "@/lib/bots/useBotColors";
 import { useNavigateToBot } from "@/app/useNavigateToBot";
 import { asBotSlug } from "@/lib/botSlug";
-import { BotAvatar } from "@/app/chat/BotAvatar";
+import { BotAvatar } from "@/lib/bots/BotAvatar";
 import { getPalette } from "@/lib/botColorUtils";
 import { useStreamingBotIds } from "@/app/chat/stream/useStreamingBotIds";
 import type { ProjectTask, ProjectWithTasks } from "./projectsView";
@@ -184,7 +184,7 @@ function BotAvatarWithPopover({
       {/* Tooltip — portalled to body so it escapes overflow:hidden */}
       {showTooltip && tooltipPos && typeof document !== "undefined" && createPortal(
         <div
-          className="fixed z-[200] max-w-xs rounded-lg border border-white/15 bg-slate-950/95 px-3 py-2 shadow-xl backdrop-blur pointer-events-none animate-fade-in"
+          className="fixed z-popup max-w-xs rounded-lg border border-white/15 bg-slate-950/95 px-3 py-2 shadow-xl backdrop-blur pointer-events-none animate-fade-in"
           style={{
             left: tooltipPos.x,
             top: tooltipPos.y,

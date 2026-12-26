@@ -1,4 +1,4 @@
-import { parseTimestamp } from "../history/messageMerge";
+import { toEpochSeconds } from "@/lib/dates";
 import type { Message } from "../messageTypes";
 
 /**
@@ -12,11 +12,11 @@ import type { Message } from "../messageTypes";
 export function movedPromptTimestamp(
   messages: readonly Message[], prompt: Message, startedAt: number | null | undefined,
 ): number | null {
-  const sentAt = prompt.timestamp == null ? null : parseTimestamp(prompt.timestamp);
+  const sentAt = prompt.timestamp == null ? null : toEpochSeconds(prompt.timestamp);
   if (!startedAt || sentAt === null || startedAt <= sentAt) return null;
   const passed = messages.some((message) => {
     if (message.id === prompt.id || message.timestamp == null) return false;
-    const at = parseTimestamp(message.timestamp);
+    const at = toEpochSeconds(message.timestamp);
     return at !== null && at > sentAt && at <= startedAt;
   });
   return passed ? startedAt : null;

@@ -5,7 +5,8 @@
  * `bawt-secret NAME`. Only `revealBotSecret` (TASK-3871) reads a value back, for
  * the signed-in admin who tapped Show or Copy.
  */
-import { api } from "@/app/(app)/(dashboard)/tools/approvals/_lib/types";
+import { api } from "@/lib/opsApi";
+import { emitAppEvent } from "./appEvents";
 
 export type BotSecret = {
   name: string;
@@ -17,9 +18,6 @@ export type BotSecret = {
 export const BOT_SECRET_NAME = /^[a-z0-9][a-z0-9_.-]{0,62}$/;
 
 export const BOT_SECRETS_QUERY_KEY = ["bot-secrets"] as const;
-
-/** Window event a save or delete fires, so open cards and Settings refresh. */
-export const BOT_SECRETS_CHANGED = "bot-secrets:changed";
 
 export const EXPIRY_CHOICES = [
   { value: "1h", label: "1 hour", seconds: 3600 },
@@ -43,7 +41,7 @@ export async function listBotSecrets(): Promise<BotSecret[]> {
 const secretPath = (name: string) => `/internal/bot-secrets/${encodeURIComponent(name)}`;
 
 function changed() {
-  if (typeof window !== "undefined") window.dispatchEvent(new Event(BOT_SECRETS_CHANGED));
+  emitAppEvent("bot-secrets:changed");
 }
 
 export async function saveBotSecret(name: string, value: string, expiry: ExpiryChoice): Promise<{ expires_at: string | null }> {

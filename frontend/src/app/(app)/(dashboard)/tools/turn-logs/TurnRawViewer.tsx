@@ -8,6 +8,7 @@ import type { TurnLogDetailResponse } from "@/app/tools/api";
 import JsonTree from "@/app/tools/JsonTree";
 import { PopupShell } from "@/lib/ui/PopupShell";
 import { findMatches, matchAncestorPaths, pathKey } from "./rawViewerSearch";
+import { copyToClipboard } from "@/lib/clipboard";
 
 const MATCH_HIGHLIGHT = "turn-raw-match";
 const CURRENT_HIGHLIGHT = "turn-raw-current";
@@ -122,11 +123,10 @@ export default function TurnRawViewer({ detail, title, onClose }: {
   };
 
   const copyAll = async () => {
-    try {
-      await navigator.clipboard.writeText(text);
+    if (await copyToClipboard(text)) {
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1500);
-    } catch {
+    } else {
       if (textRef.current) window.getSelection()?.selectAllChildren(textRef.current);
     }
   };
@@ -138,7 +138,6 @@ export default function TurnRawViewer({ detail, title, onClose }: {
       labelledBy="turn-raw-viewer-title"
       onClose={onClose}
       presentation="fullscreen"
-      zClassName="z-[9999]"
       overlayClassName="bg-slate-950"
       panelClassName="bg-slate-950"
       onKeyDown={(event) => {

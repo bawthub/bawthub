@@ -35,19 +35,23 @@ const render = (author: MessageAuthor, value: Message = message) => renderToStat
   </QueryClientProvider>,
 );
 
-test("a bubble authored by an ops-approver bot carries the seal once, no ring, unshifted avatar", () => {
+test("a bubble authored by an ops-approver bot carries one mark in each layout, never by the name", () => {
   const html = render({
     entityType: "bot", entityId: "bot_a", status: "canonical", displayName: "Bot A",
     color: "sky", avatar: "🤖", avatarRender: null, presentationResolved: true,
   });
-  assert.equal(html.match(/grant-gold-seal/g)?.length, 1);
-  assert.doesNotMatch(html, /grant-gold-ring/);
   assert.doesNotMatch(html.slice(html.indexOf("Bot A")), /grant-gold/);
+  // The column (wide chat) and the avatar by the name (narrow) never show together.
+  const columnAt = html.indexOf('class="mt-4 hidden shrink-0 wide-chat:block"');
+  const compactAt = html.indexOf('class="shrink-0 wide-chat:hidden"');
+  assert.ok(columnAt > 0 && compactAt > columnAt);
+  const column = html.slice(columnAt, compactAt);
+  const compact = html.slice(compactAt, html.indexOf("Bot A"));
+  assert.equal(column.match(/grant-gold-seal/g)?.length, 1);
+  assert.doesNotMatch(column, /grant-gold-ring/);
+  assert.equal(compact.match(/grant-gold-seal/g)?.length, 1);
   // The offset lives on the wrapper, never inside the mark's box.
-  const markStart = html.indexOf("grant-gold-seal");
-  const markBox = html.lastIndexOf("<span", markStart);
-  assert.ok(markBox > html.indexOf('class="mt-4 shrink-0"'));
-  assert.doesNotMatch(html.slice(markBox, html.indexOf("Bot A")), /\bmt-4\b/);
+  assert.doesNotMatch(column.slice(column.indexOf(">")), /\bmt-4\b/);
 });
 
 test("a system-authored user-role row renders with system provenance, not an unknown or bot badge", () => {

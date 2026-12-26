@@ -49,6 +49,22 @@ async def test_words_stay_audible_across_many_turns() -> None:
     assert stt.sent_samples / SAMPLE_RATE - input_sec > 5.0
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mid_speech, waits", [(False, 0.5), (True, 2.1)])
+async def test_send_now_waits_for_a_word_just_said(
+    mid_speech: bool, waits: float
+) -> None:
+    """TASK-4035: the last word can come 1.6 s after it was said."""
+    link, stt = BawtHubHandler().stt_link, _stt()
+    link.provider = "moshi"
+    await link.flush(stt, mid_speech=mid_speech)
+    assert link.end_of_flush_time == pytest.approx(waits)
+    # The silence must carry the recognizer past the end, or the turn hangs.
+    padded = stt.sent_samples / SAMPLE_RATE
+    assert padded > waits
+    assert link.padding == [(0.0, pytest.approx(padded))]
+
+
 def test_mapping_ignores_padding_after_the_word() -> None:
     handler = BawtHubHandler()
     handler.stt_link.padding = [(3.0, 0.64), (10.0, 0.64)]

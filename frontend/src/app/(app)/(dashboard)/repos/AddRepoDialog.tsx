@@ -1,7 +1,8 @@
 "use client";
 
+import { confirmAction } from "@/lib/ui/confirmAction";
 import { useEffect, useMemo, useState } from "react";
-import { PopupShell } from "@/lib/ui";
+import { PopupShell, Notice } from "@/lib/ui";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   ChevronLeft,
@@ -112,9 +113,11 @@ export default function AddRepoDialog({
 
   async function untrack() {
     if (busy || !trackedRepo) return;
-    const confirmed = window.confirm(
-      `Stop tracking ${trackedRepo.name}? This only removes it from BawtHub; no files will be changed or deleted.`,
-    );
+    const confirmed = await confirmAction({
+      title: `Stop tracking ${trackedRepo.name}?`,
+      description: "This only removes it from BawtHub; no files will be changed or deleted.",
+      confirmLabel: "Stop tracking",
+    });
     if (!confirmed) return;
     setBusy(true);
     setError(null);
@@ -132,7 +135,7 @@ export default function AddRepoDialog({
   if (!open) return null;
 
   return (
-    <PopupShell onClose={onClose} closeDisabled={busy} labelledBy="add-repo-title" zClassName="z-[1200]"
+    <PopupShell onClose={onClose} closeDisabled={busy} labelledBy="add-repo-title"
       overlayClassName="bg-slate-950/80 backdrop-blur-sm"
       dataAttribute="add-repo"
     >
@@ -248,9 +251,9 @@ export default function AddRepoDialog({
             </div>
           )}
           {browse.error && (
-            <div className="rounded-xl border border-rose-400/20 bg-rose-400/10 px-4 py-3 text-body text-rose-200">
+            <Notice tone="error">
               {browse.error instanceof Error ? browse.error.message : "Failed to browse directories"}
-            </div>
+            </Notice>
           )}
           {browse.data && (
             <div className="space-y-1.5">

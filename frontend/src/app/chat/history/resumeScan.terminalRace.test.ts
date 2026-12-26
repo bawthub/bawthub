@@ -116,3 +116,32 @@ test("resume of one turn does not erase a newer turn that starts during detail f
     globalThis.fetch = originalFetch;
   }
 });
+
+test("words that stream in while the saved reply is being read are kept", async () => {
+  useChatStore.setState({ bots: {}, turnCompletions: {}, activeTurnsByBot: {} });
+  const store = useChatStore.getState();
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async (url: string | URL | Request) => {
+    if (String(url).startsWith("/api/chat/turn-logs/")) {
+      // The row was read at "one two "; these arrive before its response does.
+      store.mergePartialResponse(bot, trigger, 8, "three ");
+      store.mergePartialReasoning(bot, trigger, 5, "B then ");
+      return reply({ status: "streaming", response: "one two ", reasoning: "A or " });
+    }
+    return reply({ turns: [{ id: turn, status: "streaming", ended_at: null,
+      trigger_message_id: trigger, created_at: "2026-09-27T23:00:00Z" }] });
+  }) as typeof fetch;
+  try {
+    await runResumeScan({
+      selectedBot: bot, selectedUser: "operator", isAgent: true, mappedMessages: [],
+      unlockAndFollow: () => {},
+    });
+    store.mergePartialResponse(bot, trigger, 14, "four");
+    store.mergePartialReasoning(bot, trigger, 12, "C");
+    const state = store.getBotState(bot);
+    assert.equal(state.partialResponseByUserMsgId[trigger], "one two three four");
+    assert.equal(state.partialReasoningByUserMsgId[trigger], "A or B then C");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});

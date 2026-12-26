@@ -28,7 +28,7 @@ from bawthub.tts.base_provider import (
     TTSWordTiming,
 )
 from bawthub.tts.response_audio import ResponseRecorder
-from bawthub.tts.segmented import SEGMENT_IDLE_S, SegmentedTTS
+from bawthub.tts.segmented import SegmentedTTS, segment_idle_s
 from bawthub.tts.stream_line import open_stream
 from bawthub.tts.voice_level import VoiceLevel
 
@@ -83,7 +83,7 @@ class TurnSynth:
     """One assistant turn = paced Moshi sessions, one per stretch of text.
 
     Usually that is one session. When text stops arriving for
-    ``SEGMENT_IDLE_S`` (an agent's bubble before its tool calls), the session
+    ``segment_idle_s`` (an agent's bubble before its tool calls), the session
     gets EOS so the bubble is spoken in full, and the next text opens a new
     session played after it (TASK-3339).
 
@@ -129,6 +129,7 @@ class TurnSynth:
         self._engine_voice = engine_voice
         self._drain_task: asyncio.Task | None = None
         self._idle_task: asyncio.Task | None = None
+        self._last_text = ""
         # Opens its first session with the first text: a bot can work for
         # minutes before it says anything (TASK-3804). Any speech failure ends
         # the turn, so the page can say why.
@@ -238,7 +239,7 @@ class TurnSynth:
             task.cancel()
 
     async def _end_segment_when_idle(self) -> None:
-        await asyncio.sleep(SEGMENT_IDLE_S)
+        await asyncio.sleep(segment_idle_s(self._last_text))
         # Drop our own reference first: a failure below cancels the drain,
         # whose cleanup disarms the idle task. Cancelling this task then would
         # cancel that cleanup while it waits on us (TASK-3339 review).
@@ -266,6 +267,8 @@ class TurnSynth:
     async def feed(self, text: str) -> None:
         if self._drain_task is None or not text or self._length_limited:
             return
+        if text.strip():
+            self._last_text = text
         self._arm_idle()
         if self._opening is not None:
             # TASK-2949: hold a tiny opening ("Right,") until there's enough

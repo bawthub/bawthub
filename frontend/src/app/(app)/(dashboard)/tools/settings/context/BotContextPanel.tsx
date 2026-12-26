@@ -10,6 +10,7 @@ import { CONTEXT_SIZES } from "./_components/ContextSection";
 import { ProvenanceLegend } from "./_components/ProvenanceMark";
 import { buildResolvedFromBot, type ResolvedSetting } from "./_lib/contextModel";
 import { loadContextSeed } from "./_lib/contextSeed";
+import { Notice } from "@/lib/ui/Notice";
 
 interface SchemaEntry {
   label?: string;
@@ -67,9 +68,9 @@ export default function BotContextPanel({ slug, name, included, children }: {
         </div>
 
         {error ? (
-          <div role="alert" className="rounded-xl border border-red-400/25 bg-red-500/10 px-3 py-2 text-caption text-red-100">
+          <Notice tone="error" size="sm">
             {error.message}
-          </div>
+          </Notice>
         ) : null}
 
         <ContextSettingsList

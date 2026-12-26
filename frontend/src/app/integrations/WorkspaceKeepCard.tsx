@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { ChevronDown, ExternalLink, ShieldCheck } from "lucide-react";
-import { Button, Input, Textarea } from "@/lib/ui";
+import { Button, Input, Textarea, Notice } from "@/lib/ui";
 import { integrationsApi, type IntegrationDescriptor } from "./api";
 
 const code = "mt-1 block select-all break-all rounded-lg border border-white/[0.07] bg-black/15 px-2.5 py-2 font-mono text-caption text-white/70";
@@ -44,7 +44,7 @@ export default function WorkspaceKeepCard({ item, onChanged, product = KEEP }: {
   };
 
   return <div className="space-y-6">
-    {(notice || error) && <p role={error ? "alert" : "status"} className={error ? "rounded-xl border border-red-300/20 bg-red-400/5 p-3 text-caption leading-relaxed text-red-200" : "text-caption text-emerald-200"}>{error || notice}</p>}
+    {(notice || error) && <Notice tone={error ? "error" : "success"} size="sm">{error || notice}</Notice>}
 
     {configured && !editing && <section className="space-y-3">
       <h3 className={section}>Account</h3>
@@ -96,9 +96,9 @@ export default function WorkspaceKeepCard({ item, onChanged, product = KEEP }: {
       </div>
     </details>
 
-    <p className="rounded-xl border border-amber-300/15 bg-amber-500/[0.05] p-3 text-caption leading-relaxed text-amber-100/75">
+    <Notice tone="warning" size="sm">
       This key can impersonate any user in your domain within the {product.name} scope. BawtHub only uses the account above, but that doesn’t narrow the key’s domain-wide authority.
-    </p>
+    </Notice>
 
     {product.showDisconnect !== false && (configured || connected || item.has_unverified_credentials) && <section className="space-y-2 border-t border-white/[0.08] pt-4">
       <h3 className={section}>Danger zone</h3>

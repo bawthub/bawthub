@@ -2,17 +2,19 @@
 
 import clsx from "clsx";
 import { useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, CalendarDays, Loader2, RefreshCw } from "lucide-react";
+import { CalendarDays, Loader2, RefreshCw } from "lucide-react";
 import { Suspense, useCallback, useEffect, useState } from "react";
 import { useProviderHealth, useProviders } from "@/app/providers/useProviders";
 import { useInactiveUsageProviders } from "@/app/providers/useInactiveUsageProviders";
 import type { ProviderUsage } from "@/app/chat/useUsage";
-import { BALANCE_CHANGED_EVENT, BALANCE_SAVED_EVENT, mergeProviderBalance, mergeRecentBalanceUpdates, type BalanceUpdate } from "@/app/chat/usage/balanceEvents";
+import { mergeProviderBalance, mergeRecentBalanceUpdates } from "@/app/chat/usage/balanceEvents";
 import { Select } from "@/lib/ui/Select";
 import { AccountDetails, accountIssue, AccountLists, USAGE_TO_ADAPTER, type Account } from "./accounts";
 import { ToolWastePanel, toolRangeText } from "./ToolWastePanel";
 import { helperRangeText, UtilityUsagePanel } from "./UtilityUsagePanel";
 import { DetailDialog, dialogAccentButton, dialogButton } from "./usageParts";
+import { Notice } from "@/lib/ui/Notice";
+import { emitAppEvent, onAppEvent } from "@/lib/appEvents";
 
 interface AllUsage {
   fetched_at: number;
@@ -34,7 +36,7 @@ function RangeField({ label, value, onChange, text }: { label: string; value: nu
   return (
     <div role="group" aria-label={label} className="space-y-1.5">
       <div className="text-white">{label}</div>
-      <Select value={String(value)} onChange={(next) => onChange(Number(next))} menuZIndex={10000} triggerClassName="min-h-11 w-full"
+      <Select value={String(value)} onChange={(next) => onChange(Number(next))} triggerClassName="min-h-11 w-full"
         options={RANGE_DAYS.map((days) => ({ value: String(days), label: text(days) }))} />
     </div>
   );
@@ -129,18 +131,16 @@ function QuotasPage() {
   }, [load]);
 
   useEffect(() => {
-    const onBalance = (event: Event) => {
-      const update = (event as CustomEvent<BalanceUpdate>).detail;
+    const offBalance = onAppEvent("app:provider-balance", (update) => {
       setData((current) => current ? {
         ...current, providers: current.providers.map((report) => mergeProviderBalance(report, update)),
       } : current);
-    };
+    });
     const onSaved = () => void load(true);
-    window.addEventListener(BALANCE_CHANGED_EVENT, onBalance);
-    window.addEventListener(BALANCE_SAVED_EVENT, onSaved);
+    const offSaved = onAppEvent("app:provider-balance-saved", onSaved);
     return () => {
-      window.removeEventListener(BALANCE_CHANGED_EVENT, onBalance);
-      window.removeEventListener(BALANCE_SAVED_EVENT, onSaved);
+      offBalance();
+      offSaved();
     };
   }, [load]);
 
@@ -158,7 +158,7 @@ function QuotasPage() {
     void load(true);
     void refreshHealth();
     void refreshProviders();
-    window.dispatchEvent(new Event("providers:health-refresh"));
+    emitAppEvent("providers:health-refresh");
   }, [load, refreshHealth, refreshProviders]);
 
   const accounts: Account[] = (data?.providers ?? []).map((provider) => {
@@ -216,14 +216,10 @@ function QuotasPage() {
       )}
 
       {error && (
-        <div role="alert" className="mb-3 flex flex-wrap items-center gap-x-2 rounded-xl border border-red-500/20 bg-red-500/10 px-3 py-1 text-body text-red-200">
-          <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden="true" />
-          <span className="min-w-0 flex-1 py-1.5">{error}.{data ? " Showing the last loaded values." : ""}</span>
-          <button type="button" onClick={() => void load(false)}
+        <Notice tone="error" className="mb-3" action={<button type="button" onClick={() => void load(false)}
             className="min-h-9 rounded-lg px-2 text-caption font-medium underline underline-offset-2 hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-cyan-300 pointer-coarse:min-h-11">
             Try again
-          </button>
-        </div>
+          </button>}>{error}.{data ? " Showing the last loaded values." : ""}</Notice>
       )}
 
       {(visibilityError || inactiveError) && (

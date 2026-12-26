@@ -17,6 +17,7 @@ import { __resetCurrentDisplayedThreadForTests, setCurrentDisplayedThread } from
 import { dispatchUnifiedEvent } from "../useUnifiedEventStream";
 import { useQueuedSteers } from "../turns/queuedSteers";
 import { getChatDraft, useChatUiStore } from "../useChatUiStore";
+import { emitAppEvent } from "@/lib/appEvents";
 
 // Offline, mounted hook integration: no mocked send, resolver, serialization,
 // resumption or lifecycle handlers. This does not reproduce an idle-time cause
@@ -275,9 +276,9 @@ for (const continuous of [false, true]) {
     } finally {
       // A queued reset owns its submit lock beyond pane unmount. Terminate the
       // fake delivery so this fixture cannot lock the next test's same bot.
-      await act(async () => window.dispatchEvent(new window.CustomEvent("app:ordinary-delivery-terminal", { detail: {
+      await act(async () => emitAppEvent("app:ordinary-delivery-terminal", {
         bot_id: bot, user_id: viewer, user_message_id: server.chats[0]?.user_message_id, status: "CANCELLED",
-      } })));
+      } as never));
       await ui.dispose();
     }
   });

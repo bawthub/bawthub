@@ -93,19 +93,14 @@ export function startCallComposer(): () => void {
   };
 }
 
-/** Send the held draft through the call (from the bar, on any page). */
-export function callComposerSendDraft(): boolean {
+/** Send the held draft through the call. */
+function callComposerSendDraft(): boolean {
   const bot = held;
   const controls = useVoiceCallControls.getState().controls;
   const text = bot ? getChatDraft(bot).trim() : "";
   if (!bot || !text || !controls?.sendText(text)) return false;
   setDraft(bot, "");
   return true;
-}
-
-/** Clear the held draft: speech goes back to review. */
-export function callComposerClearDraft() {
-  if (held) setDraft(held, "");
 }
 
 /**

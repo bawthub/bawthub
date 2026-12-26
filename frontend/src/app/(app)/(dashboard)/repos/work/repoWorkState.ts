@@ -13,7 +13,7 @@ import {
   type WorkspaceStatusResponse,
   type WorkspaceTask,
   type WorkTreeFrame,
-} from "../workspace/types";
+} from "@/lib/repoWorkspace";
 
 export type RepoWork = {
   generatedAt: string;

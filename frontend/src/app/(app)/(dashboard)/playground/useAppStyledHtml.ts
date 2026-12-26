@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { getAppStyles } from "@/lib/htmlCard/appStyles";
 import type { CardAppStyles } from "@/lib/htmlCard/document";
-import { fillAppStyles } from "@/lib/mockupTags/expand";
-import { useMockupTags } from "@/lib/mockupTags/useMockupTags";
+import { fillAppStyles } from "@/app/mockupTags/expand";
+import { useMockupTags } from "@/app/mockupTags/useMockupTags";
 import { appStyleHead, rootVariables, wantsAppStyles, withAppStyles } from "./appStyled";
 
 /**

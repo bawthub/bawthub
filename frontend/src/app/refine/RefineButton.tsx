@@ -146,14 +146,14 @@ export default function RefineButton({
         {label ? <span>{loading ? "Loading…" : isRefining ? "Refining…" : label}</span> : null}
       </button>
       {displayError && !open && (
-        <p className="absolute right-0 top-full z-[1100] mt-1 w-[min(92vw,30rem)] rounded-lg bg-slate-900 p-2 text-caption text-red-200 shadow-lg" role="alert">
+        <p className="absolute right-0 top-full z-popup mt-1 w-[min(92vw,30rem)] rounded-lg bg-slate-900 p-2 text-caption text-red-200 shadow-lg" role="alert">
           {displayError}
         </p>
       )}
 
       {editableInstruction && open && (
         <div
-          className="absolute right-0 top-full z-[1100] mt-2 w-[min(92vw,30rem)] rounded-xl border border-white/15 bg-slate-900/95 p-3 text-left shadow-2xl backdrop-blur"
+          className="absolute right-0 top-full z-popup mt-2 w-[min(92vw,30rem)] rounded-xl border border-white/15 bg-slate-900/95 p-3 text-left shadow-2xl backdrop-blur"
           role="dialog"
           aria-label="Refine instruction"
           onKeyDown={(event) => {

@@ -5,7 +5,7 @@ import { createPortal } from "react-dom";
 import { ChevronDown } from "lucide-react";
 import type { BotColorPalette } from "@/lib/botColorUtils";
 import { usePreference } from "@/lib/preferences";
-import { BotAvatar } from "./BotAvatar";
+import { BotAvatar } from "@/lib/bots/BotAvatar";
 import { ReasoningBody } from "./reasoning/ReasoningBody";
 import { REASONING_BODY_BASE_CLASS } from "./reasoning/reasoningBodyStyle";
 import { useChatBubbleSizeClasses } from "./chatBubbleSize";

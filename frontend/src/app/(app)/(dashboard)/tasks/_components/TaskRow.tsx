@@ -11,18 +11,18 @@ import {
   GripVertical,
   Link,
 } from "lucide-react";
-import { useTaskModalStore } from "@/app/tasks/useTaskModalStore";
+import { useTaskModalStore } from "@/lib/useTaskModalStore";
 import { useQuery } from "@tanstack/react-query";
 import { PROJECT_LIST_QUERY, agentsApi, type AgentTask, type TaskStatus, type TaskPriority } from "@/app/tasks/api";
 import { useTaskMutation, type TaskEdit } from "@/app/tasks/taskEdits";
 import { Select } from "@/lib/ui";
 import type { SelectOption } from "@/lib/ui";
 import { useBotBySlug } from "@/lib/useBots";
-import { useBotColors } from "@/app/chat/useBotColors";
-import { BotAvatar } from "@/app/chat/BotAvatar";
+import { useBotColors } from "@/lib/bots/useBotColors";
+import { BotAvatar } from "@/lib/bots/BotAvatar";
 import { getPalette } from "@/lib/botColorUtils";
 import { useChatStream } from "@/app/chat/stream/ChatStreamContext";
-import { useAppStore } from "@/app/useAppStore";
+import { useAppStore } from "@/lib/useAppStore";
 import { taskStatusLabel } from "./TaskStatusIcon";
 import { STATUS_BADGE_STYLES, PICKABLE_STATUSES } from "@/app/tasks/taskStatus";
 import { BlockedReason, useBlockedStatusChange, type StatusChange } from "./BlockedReasonDialog";
@@ -34,8 +34,8 @@ import type { ProjectTask } from "../projects/projectsView";
 import HighlightMatch from "./HighlightMatch";
 import TaskDetailView from "./TaskDetailView";
 import { rowHeaderToggles } from "./rowHeaderKey";
-import { notifyRequestFailure } from "@/app/notifications/notifyRequestFailure";
-import { timeAgo } from "@/lib/timeAgo";
+import { notifyRequestFailure } from "@/lib/notifications/notifyRequestFailure";
+import { timeAgo } from "@/lib/dates";
 
 export const TASK_DRAG_TYPE = "application/x-agent-task";
 

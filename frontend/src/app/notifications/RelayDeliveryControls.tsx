@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { ArrowUpRight, RotateCcw, XCircle } from "lucide-react";
-import type { NotificationRelay } from "./useNotificationStore";
+import type { NotificationRelay } from "@/lib/notifications/useNotificationStore";
 import { postRelayDeliveryAction, type DeliveryAction } from "./relayDeliveryApi";
 
 const STATUS_COPY = {

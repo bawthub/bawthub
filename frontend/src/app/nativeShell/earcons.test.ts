@@ -149,6 +149,31 @@ test("the window running the call plays its sounds; one that shows it, or hands 
     await settled();
     assert.deepEqual(take(), []);
 
+    // Called again as a phone call: no end, no new connection. If that can't start, it says so.
+    for (const works of [true, false]) {
+      s.setState({ movingCall: s.getState().localControls });
+      s.setState({ callConnected: false }); // the socket closes first
+      await settled();
+      s.getState().setControls(null);
+      await settled();
+      s.setState({ resume: { seconds: 40, muted: false, paused: false } });
+      s.getState().requestStart("helper");
+      await settled();
+      if (works) {
+        s.setState({ resume: null });
+        s.getState().setControls(call());
+        await settled();
+      }
+      s.getState().clearStartRequest();
+      if (works) s.setState({ callConnected: true });
+      await settled();
+      assert.deepEqual(take(), works ? [] : ["failed"]);
+    }
+    s.getState().setControls(call());
+    s.setState({ callConnected: true });
+    await settled();
+    take();
+
     s.setState({ callError: "The call dropped", callConnected: false });
     s.getState().setControls(call({ inCall: false }));
     await settled();

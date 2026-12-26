@@ -7,7 +7,7 @@
  * without a rebuild.
  */
 import { useSyncExternalStore } from "react";
-import { readDevicePreference, writeDevicePreference } from "@/app/devicePreference";
+import { readDevicePreference, writeDevicePreference } from "@/lib/devicePreference";
 import { DEVICE_PREF_KEYS } from "@/lib/prefKeys";
 
 const listeners = new Set<() => void>();

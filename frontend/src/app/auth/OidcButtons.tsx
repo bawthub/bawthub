@@ -3,13 +3,12 @@ import { useQuery } from "@tanstack/react-query";
 import { KeyRound, Loader2 } from "lucide-react";
 import { listOidcProviders, startOidc } from "@/lib/auth/authClient";
 import { canAutoSignIn, showSignInScreen } from "@/lib/auth/autoSignIn";
-import { useLiveRefresh } from "@/app/notifications/liveRefresh";
-import { AUTH_SETTINGS_CHANGED_EVENT } from "@/lib/auth/oidcSettings";
+import { useLiveRefresh } from "@/lib/notifications/liveRefresh";
 
 /** One stacked, wrapping button per configured provider; usable in a narrow pane. */
 export function OidcButtons({ link = false, auto = false }: { link?: boolean; auto?: boolean }) {
   const providers = useQuery({ queryKey: ["auth", "oidc-providers"], queryFn: listOidcProviders, retry: 1 });
-  useLiveRefresh(() => { void providers.refetch(); }, { windowEvents: [AUTH_SETTINGS_CHANGED_EVENT] });
+  useLiveRefresh(() => { void providers.refetch(); }, { windowEvents: ["app:auth-settings-changed"] });
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(() =>
     new URLSearchParams(window.location.search).has("oidc_error")

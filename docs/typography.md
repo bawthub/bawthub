@@ -40,9 +40,9 @@ clamping only an ancestor still allows nested lists, code, and tables to shrink.
 - Safari's coarse-pointer input override stays at 16px to prevent focus zoom.
 - Developer-console styling is not rendered UI; the in-app log viewer discards
   incoming font-size styling rather than displaying tiny logged content.
-- Standalone setup-wizard and Python TTS status HTML define the same default
-  scale locally. They do not mount the authenticated SPA preferences provider,
-  so the saved SPA minimum does not apply to those independent documents.
+- The standalone Python TTS status HTML defines the same default scale locally.
+  It does not mount the authenticated SPA preferences provider, so the saved SPA
+  minimum does not apply to it.
 
 ## Guard and verification
 

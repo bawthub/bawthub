@@ -2,11 +2,9 @@
 
 import { clipVoteImageUrl } from "./clipShot";
 import { useEffect, useState } from "react";
-import {
-  AVATAR_CLIP_TUNING_CHANGED_WINDOW_EVENT, parseClipTuningChanged, REASON_LABEL, SLOT_LABEL,
-  isDownReason, isClipSlot,
-} from "@/lib/avatarClipReview";
+import { parseClipTuningChanged, REASON_LABEL, SLOT_LABEL, isDownReason, isClipSlot } from "@/lib/avatarClipReview";
 import type { ClipTuningRow } from "@/lib/avatarClipTuning";
+import { onAppEvent } from "@/lib/appEvents";
 
 /**
  * TASK-3589: review of clip votes for one model (avatar settings,
@@ -54,13 +52,12 @@ export default function ClipVotesReview({ modelPath, mine = false, onPick }: {
       setTuning((t as { rows?: ClipTuningRow[] }).rows ?? []);
       setError(null);
     }).catch((e: unknown) => { if (!ctl.signal.aborted) setError(e instanceof Error ? e.message : "Couldn't load votes"); });
-    const onChange = (e: Event) => {
-      const c = parseClipTuningChanged((e as CustomEvent).detail);
+    const offChange = onAppEvent("app:avatar-clip-tuning-changed", (detail) => {
+      const c = parseClipTuningChanged(detail);
       if (!c || c.modelPath !== modelPath) return;
       setTuning((rows) => [...rows.filter((r) => r.clipId !== c.clipId), c]);
-    };
-    window.addEventListener(AVATAR_CLIP_TUNING_CHANGED_WINDOW_EVENT, onChange);
-    return () => { ctl.abort(); window.removeEventListener(AVATAR_CLIP_TUNING_CHANGED_WINDOW_EVENT, onChange); };
+    });
+    return () => { ctl.abort(); offChange(); };
   }, [modelPath, mine]);
 
   const undo = async (clipId: string) => {

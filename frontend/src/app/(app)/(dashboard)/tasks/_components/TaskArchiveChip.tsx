@@ -15,8 +15,8 @@ import { useState } from "react";
 import { Archive, ArchiveRestore } from "lucide-react";
 import type { AgentTask } from "@/app/tasks/api";
 import { useTaskMutation } from "@/app/tasks/taskEdits";
-import { CHIP } from "./taskFocusChip";
-import { archiveChipState } from "./taskArchiveChip";
+import { CHIP } from "./focusChipState";
+import { archiveChipState } from "./archiveChipState";
 
 export default function TaskArchiveChip({ task, editable }: { task: AgentTask; editable: boolean }) {
   const [error, setError] = useState<string | null>(null);

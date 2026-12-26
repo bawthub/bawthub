@@ -12,6 +12,7 @@ import { useBots } from "@/lib/useBots";
 import RowIconButton from "../_components/RowIconButton";
 import { LibraryPanel } from "./editorKit";
 import { randomUuid } from "@/lib/randomUuid";
+import { Notice } from "@/lib/ui/Notice";
 
 export default function FavoritesManager() {
   const queryClient = useQueryClient();
@@ -60,18 +61,18 @@ export default function FavoritesManager() {
     setEditingId(null);
   };
 
+  // `index` counts the rows shown; a favorite to a page this install lacks is saved but not shown.
   const move = (index: number, offset: -1 | 1) => {
+    const from = favorites.findIndex((item) => item.id === resolved[index]?.id);
+    const to = favorites.findIndex((item) => item.id === resolved[index + offset]?.id);
+    if (from < 0 || to < 0) return;
     const next = [...favorites];
-    const destination = index + offset;
-    if (destination < 0 || destination >= next.length) return;
-    [next[index], next[destination]] = [next[destination]!, next[index]!];
+    [next[from], next[to]] = [next[to]!, next[from]!];
     void save(next);
   };
 
   return <div className="space-y-3">
-    {error ? <div role="alert" className="flex min-h-11 items-center justify-between gap-3 rounded-xl border border-red-400/20 bg-red-950/40 px-3 py-2 text-body text-red-200">
-      <span>{error}</span><RowIconButton label="Dismiss error" onClick={() => setError(null)}><X className="h-4 w-4" /></RowIconButton>
-    </div> : null}
+    {error ? <Notice tone="error" onDismiss={() => setError(null)}>{error}</Notice> : null}
     {resolved.length === 0 ? <div className="rounded-xl border border-dashed border-white/10 bg-white/[0.025] px-4 py-6 text-center text-body text-[var(--text-muted)]">No favorites saved. Add a page, bot shortcut, or site link.</div> :
       <div className="space-y-2">{resolved.map((favorite, index) => <div key={favorite.id} className="group flex min-h-14 items-center gap-2 rounded-xl border border-[var(--border-default)] bg-[var(--surface-1)] px-2 py-1.5 transition hover:bg-[var(--surface-2)] sm:gap-3 sm:px-3">
         <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-white/[0.04] text-[var(--text-muted)]">{createElement(navigationIconFor(favorite.icon), { className: "h-4 w-4" })}</span>

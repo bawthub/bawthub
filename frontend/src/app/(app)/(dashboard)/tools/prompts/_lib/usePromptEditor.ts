@@ -1,13 +1,14 @@
 "use client";
 
+import { confirmAction } from "@/lib/ui/confirmAction";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { toolsApi, type PromptRecord, type PromptScopeType, type PromptTemplateValidateResponse, type PromptVersionsResponse } from "@/app/tools/api";
+import { promptChanged, toolsApi, type PromptRecord, type PromptScopeType, type PromptTemplateValidateResponse, type PromptVersionsResponse } from "@/app/tools/api";
 import {
   createEditorState, DEFAULT_UPDATED_BY, getErrorMessage,
   isRetiredPrompt, parseDelimitedList, parseMetadataInput, parseVariablesInput,
   type EditorState, type EditorTab, type PromptNoticeState,
 } from "./promptEditor";
-import { readDevicePreference, writeDevicePreference } from "@/app/devicePreference";
+import { readDevicePreference, writeDevicePreference } from "@/lib/devicePreference";
 import { DEVICE_PREF_KEYS } from "@/lib/prefKeys";
 
 export type PromptEditorScope = { scopeType: PromptScopeType; scopeId?: string };
@@ -41,6 +42,8 @@ export function usePromptEditor({
   const [activeTab, setActiveTab] = useState<EditorTab>(initialTab);
   const generation = useRef(0);
   const mutation = useRef(false);
+  /** The stored text this edit began from, so a save can't overwrite a newer one unseen. */
+  const openedBody = useRef<string | undefined>(undefined);
 
   const loadVersions = useCallback(async () => {
     const current = generation.current;
@@ -74,6 +77,7 @@ export function usePromptEditor({
       }
       void toolsApi.getPrompt(promptKey, { scopeType, scopeId }).then((data) => {
         if (current !== generation.current) return;
+        openedBody.current = data.body;
         setSelectedPrompt(data);
         setEditor(createEditorState(data));
       }).catch((error) => {
@@ -98,9 +102,12 @@ export function usePromptEditor({
     JSON.stringify({ ...editor, changeNote: "" }) !==
     JSON.stringify({ ...createEditorState(selectedPrompt), changeNote: "" }));
 
-  const closeEditor = () => {
+  const closeEditor = async () => {
     if (mutation.current) return;
-    if (hasUnsavedChanges && !window.confirm("Discard unsaved changes and close the editor?")) return;
+    if (hasUnsavedChanges && !(await confirmAction({
+      title: "Discard your changes to this prompt?",
+      confirmLabel: "Discard", cancelLabel: "Keep editing", tone: "warn",
+    }))) return;
     onClose();
   };
 
@@ -137,7 +144,9 @@ export function usePromptEditor({
         scope_type: scopeType, scope_id: scopeType === "bot" ? scopeId : null,
         required_vars: parseDelimitedList(editor.requiredVarsText), metadata: metadata.metadata,
         updated_by: updatedBy.trim() || undefined, change_note: editor.changeNote.trim() || undefined,
+        expected_body: openedBody.current,
       });
+      openedBody.current = saved.body;
       const draftClass = metadata.metadata?.sync;
       const storedClass = selectedPrompt?.metadata?.sync;
       const wanted = draftClass === "product" || draftClass === "install" ? draftClass : null;
@@ -164,7 +173,10 @@ export function usePromptEditor({
         : { tone: "success", message: "Prompt saved as a tenant override." });
       await Promise.all([loadVersions(), onChanged?.()]);
     } catch (error) {
-      setNotice({ tone: "error", message: getErrorMessage(error, "Failed to save prompt.") });
+      const changed = promptChanged(error);
+      // The next save starts from their text, so it replaces it on purpose.
+      if (changed) { openedBody.current = changed.currentBody; void loadVersions(); }
+      setNotice({ tone: "error", message: changed?.message ?? getErrorMessage(error, "Failed to save prompt.") });
     } finally { mutation.current = false; setSaveLoading(false); }
   }
 
@@ -173,12 +185,17 @@ export function usePromptEditor({
       (scopeType !== "bot" || selectedPrompt.scope_id === scopeId);
     if (!ownsRow || mutation.current || isRetiredPrompt(selectedPrompt)) return;
     const fallback = scopeType === "bot" ? "the global prompt" : "the current product default";
-    if (!window.confirm(`Remove this override and return to ${fallback}?`)) return;
+    if (!(await confirmAction({
+      title: "Remove this override?",
+      description: `The prompt goes back to ${fallback}.`,
+      confirmLabel: "Remove override",
+    })) || mutation.current) return;
     mutation.current = true;
     setResetLoading(true);
     setNotice(null);
     try {
       const reset = await toolsApi.resetPrompt(promptKey, { scopeType, scopeId });
+      openedBody.current = reset.body;
       setSelectedPrompt(reset); setEditor(createEditorState(reset));
       setValidation(null); setPreview(null);
       setNotice({ tone: "success", message: `Override removed. Using ${fallback}.` });

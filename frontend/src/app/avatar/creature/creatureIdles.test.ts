@@ -267,13 +267,13 @@ test("a human avatar's pack still fades out and back in to the same frame", (t) 
 test("a hand the clip carries across the body passes in front of it, without a snap (TASK-4052)", () => {
   const r = limbRig();
   const front = 0.12, width = 0.2;
-  const m = r.motion as unknown as { hipWidth: number; packCross: { left: number; right: number }; clearRestingHands(sil: unknown, dt: number): void };
+  const m = (r.motion as unknown as { arms: { hipWidth: number; pack: { cross: { left: number; right: number } }; clearRestingHands(sil: unknown, dt: number): void } }).arms;
   m.hipWidth = width;
   // Beside the body there is room; only its front matters here.
   const sil = { at: () => -1, front: () => front };
   const frame = (cross: number) => {
     for (const [s, z] of [["left", -1.5], ["right", 1.5]] as const) r.get(`${s}UpperArm`)!.quaternion.setFromAxisAngle(new THREE.Vector3(0, 0, 1), z);
-    m.packCross.left = cross;
+    m.pack.cross.left = cross;
     m.clearRestingHands(sil, 1 / 60);
     return { left: r.world("leftHand").z, right: r.world("rightHand").z };
   };

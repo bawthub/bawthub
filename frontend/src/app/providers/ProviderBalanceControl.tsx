@@ -1,5 +1,7 @@
 "use client";
 
+import { confirmAction } from "@/lib/ui/confirmAction";
+import { requestJson } from "@/lib/apiClient";
 import { useId, useState, type FormEvent } from "react";
 import { canSetManualBalance, type ProviderUsage } from "@/app/chat/useUsage";
 import { formatUsd, uncountedTurnsNote } from "@/app/chat/usage/providerQuota";
@@ -8,17 +10,10 @@ import { forgetRecentBalanceUpdate } from "@/app/chat/usage/balanceEvents";
 const BASE = "/api/chat/proxy/v1/usage";
 
 export async function balanceRequest(provider: ProviderUsage, amount: number | null): Promise<void> {
-  const response = await fetch(`${BASE}/${encodeURIComponent(provider.provider)}/balance`, {
+  await requestJson<unknown>(`${BASE}/${encodeURIComponent(provider.provider)}/balance`, {
     method: amount == null ? "DELETE" : "PUT",
-    headers: amount == null ? undefined : { "Content-Type": "application/json" },
     body: amount == null ? undefined : JSON.stringify({ amount_usd: amount }),
-  });
-  if (!response.ok) {
-    const payload: unknown = await response.json().catch(() => null);
-    const detail = payload && typeof payload === "object" && "detail" in payload && typeof payload.detail === "string"
-      ? payload.detail : `Balance request failed (${response.status})`;
-    throw new Error(detail);
-  }
+  }, "Balance request failed");
 }
 
 /** One balance writer shared by connected account cards and the chat popover.
@@ -79,7 +74,7 @@ export default function ProviderBalanceControl({ provider, onSaved, compact = fa
   }
 
   async function clear() {
-    if (!window.confirm(`Remove the ${provider.display_name} balance estimate?`)) return;
+    if (!(await confirmAction({ title: `Remove the ${provider.display_name} balance estimate?`, confirmLabel: "Remove estimate" }))) return;
     setSaving(true);
     setMessage(null);
     let cleared = false;

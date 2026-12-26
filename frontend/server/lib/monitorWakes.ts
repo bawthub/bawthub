@@ -17,6 +17,7 @@
 import { createHash } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { prisma } from "./prisma";
+import { llmFetch } from "./llmFetch";
 import { resolveLlmUrl } from "./llmUrl";
 import { submitTaskDispatchDelivery, type TaskDispatchSubmission, type TaskDispatchDeliveryRequest } from "./taskDispatchDelivery";
 import { monitorSilenced, type HealthCheckConfig } from "@/lib/systemHealth";
@@ -95,9 +96,8 @@ export function pickHolder(bots: AvailableBot[]): string | null {
 }
 
 export async function fetchHolders(capability: string): Promise<AvailableBot[]> {
-  const llmUrl = await resolveLlmUrl();
-  const response = await fetch(`${llmUrl.replace(/\/+$/, "")}/v1/bots/available?capability=${encodeURIComponent(capability)}`, {
-    signal: AbortSignal.timeout(5000), cache: "no-store",
+  const response = await llmFetch(null, `/v1/bots/available?capability=${encodeURIComponent(capability)}`, {
+    timeoutMs: 5000,
   });
   if (!response.ok) throw new Error(`bot availability HTTP ${response.status}`);
   const body = await response.json() as { bots?: AvailableBot[] };

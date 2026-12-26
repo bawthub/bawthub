@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, mock, test } from "node:test";
-import { useAppStore } from "../useAppStore";
+import { useAppStore } from "@/lib/useAppStore";
 import { isBackgroundRequest } from "../../lib/backgroundRequest";
-import { notify } from "./notify";
-import { useNotificationStore } from "./useNotificationStore";
+import { notify } from "@/lib/notifications/notify";
+import { useNotificationStore } from "@/lib/notifications/useNotificationStore";
 
 const store = () => useNotificationStore.getState();
 const originalFetch = globalThis.fetch;

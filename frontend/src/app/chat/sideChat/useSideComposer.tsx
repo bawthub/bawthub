@@ -1,7 +1,8 @@
 "use client";
 
 import { useCallback, type ReactNode, type RefObject } from "react";
-import { notify } from "../../notifications";
+import { serverErrorAlreadyShown } from "@/lib/requestError";
+import { notify } from "@/lib/notifications/notify";
 import { useChatDraftSetter } from "../useChatUiStore";
 import { useSavedAttachments } from "../savedAttachments";
 import { useImageAttachments } from "../useImageAttachments";
@@ -31,8 +32,10 @@ export function useSideComposer({ botId, userId, enabled, imageAttach, textareaR
     if (!botId || !userId) return;
     startSide(botId, userId)
       .then(() => requestAnimationFrame(() => textareaRef.current?.focus()))
-      .catch((error: unknown) => notify.error(
-        `Couldn't start a side chat. ${error instanceof Error ? error.message : ""}`.trim(), { dedupeKey: `side-start:${botId}` }));
+      .catch((error: unknown) => {
+        if (serverErrorAlreadyShown(error)) return;
+        notify.error(`Couldn't start a side chat. ${error instanceof Error ? error.message : ""}`.trim(), { dedupeKey: `side-start:${botId}` });
+      });
   }, [botId, userId, textareaRef]);
   const strip: ReactNode = view.active && userId
     ? <SideChatStrip key={botId} botId={botId} userId={userId} view={view} textareaRef={textareaRef} /> : null;

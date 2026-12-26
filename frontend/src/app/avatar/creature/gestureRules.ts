@@ -8,6 +8,24 @@ import { subtitleWords } from "../AvatarSubtitles";
  */
 export type GestureTag = "wave" | "agree" | "no" | "question" | "list" | "emphasis" | "think";
 
+/** Each gesture's name in the Triggers list; the name alone plays it. */
+export const GESTURE_NAMES: Record<GestureTag, string> = {
+  wave: "Wave", agree: "Agree", no: "Disagree", question: "Question", list: "List", emphasis: "Emphasis", think: "Think",
+};
+
+/** The gesture a trigger's or a clip's name plays on a VRM avatar; null when it plays nothing. */
+export function gestureFor(name: string): GestureTag | null {
+  const n = name.trim().toLowerCase();
+  const named = (Object.keys(GESTURE_NAMES) as GestureTag[]).find((tag) => GESTURE_NAMES[tag].toLowerCase() === n);
+  if (named) return named;
+  return /wave|hello|greet/.test(n) ? "wave"
+    : /disagree/.test(n) ? "no"
+      : /nod|yes|agree|acknowledg/.test(n) ? "agree"
+        : /shake|no\b|angry|dismiss|annoyed/.test(n) ? "no"
+          : /shrug|question|confus|thought|think/.test(n) ? "question"
+            : /talk|argu|happy|cocky|gesture/.test(n) ? "emphasis" : null;
+}
+
 export interface GestureCue {
   /** Index into subtitleWords(reply) of the phrase's first word. */
   word: number;

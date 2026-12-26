@@ -8,7 +8,6 @@ import {
 } from "./catalog";
 import { DEFAULT_HOME_MENU, DEFAULT_NAVIGATION_PAYLOAD, resolveHomeRows, resolveHomeTile } from "./home";
 import { closestActivePage, findMainMenuItem, isMainMenuItemActive, resolveMainMenu } from "./main";
-import { resolveToolsMenu } from "./tools";
 import { isMainMenuGroup, type MainMenuEntryConfig, type ResolvedMainMenuItem } from "./types";
 import { validateMenuSave } from "./validation";
 
@@ -47,10 +46,12 @@ test("catalog metadata owns document titles and page chrome", () => {
   assert.equal(findNavigationDestination("/bots/memory")?.chrome.pageOwnedSubNav, false);
   assert.equal(findNavigationDestination("/avatar")?.chrome.bookmark, false);
   assert.equal(findNavigationDestination("/repos")?.chrome.botControls, true);
-  for (const route of ["/repos", "/tools", "/tasks", "/avatar", "/studio"]) {
+  for (const route of ["/repos", "/tools", "/tasks", "/avatar/animations", "/studio"]) {
     assert.equal(findNavigationDestination(route)?.chrome.autoHideBotBar, true, route);
   }
-  assert.equal(findNavigationDestination("/chat/snark")?.chrome.autoHideBotBar, false);
+  for (const route of ["/chat/snark", "/avatar", "/avatar/snark"]) {
+    assert.equal(findNavigationDestination(route)?.chrome.autoHideBotBar, false, route);
+  }
 });
 
 // The default menus come from productDefaults.generated.ts, which the nightly
@@ -124,21 +125,9 @@ test("saved top-level Tasks launchers open Board while Relay and active states s
   assert.equal(retargeted.href, "/tasks/projects");
 });
 
-test("default Tools launcher keeps its pages under their new names", () => {
-  const tools = resolveToolsMenu(DEFAULT_NAVIGATION_PAYLOAD);
-  assert.deepEqual(tools.map((item) => item.label), [
-    "Schedules", "Turn logs", "Chat", "Memory", "Media", "Voices", "Bots", "Tags", "Skills", "Models",
-    "Approvals & Ops", "Prompts", "Services", "Animations", "Integrations", "Settings", "Users", "Raw API",
-  ]);
-  assert.deepEqual(tools.map((item) => item.emoji), [
-    "🗓️", "🧾", "💬", "🧠", "🖼️", "🔊", "🤖", "🏷️", "📚", "🎛️",
-    "🛡️", "📜", "🐳", "🧑‍🎤", "🧩", "⚙️", "🪪", "🔌",
-  ]);
-});
-
 test("catalog includes audited routes and query-preserving aliases", () => {
   for (const key of [
-    "voice.voices", "users", "ops.raw", "avatar.animations", "avatar.bones",
+    "voice.voices", "users", "ops.raw", "avatar.animations",
     "bots.tuning", "settings.context", "studio.image", "studio.video",
   ]) {
     assert.ok(destinationByKey(key), `${key} should exist`);
@@ -198,7 +187,7 @@ test("navigation validation rejects missing bot params and unsafe custom links",
 });
 
 test("all admin menus reject PATH targets", () => {
-  for (const menuKey of ["home", "main", "tools"] as const) {
+  for (const menuKey of ["home", "main"] as const) {
     const menu = structuredClone(DEFAULT_NAVIGATION_PAYLOAD[menuKey]);
     if ("rows" in menu) menu.rows[0]!.items.push({ id: "path-test", target: { kind: "PATH", path: "/custom" } });
     else menu.items.push({ id: "path-test", target: { kind: "PATH", path: "/custom" } });
@@ -260,15 +249,6 @@ test("main validation accepts the seeded three-level menu", () => {
   assert.deepEqual(result, { ok: true, errors: [] });
 });
 
-test("Tools validation accepts the seed and rejects unknown launcher tones", () => {
-  const tools = structuredClone(DEFAULT_NAVIGATION_PAYLOAD.tools);
-  assert.deepEqual(validateMenuSave("tools", { expectedVersion: 1, tools, customDestinations: [] }), { ok: true, errors: [] });
-  tools.items[0]!.tone = "ultraviolet" as typeof tools.items[0]["tone"];
-  const invalid = validateMenuSave("tools", { expectedVersion: 1, tools, customDestinations: [] });
-  assert.equal(invalid.ok, false);
-  assert.ok(invalid.errors.some((error) => error.includes("invalid launcher tone")));
-});
-
 test("a dropdown checks only the page the route is on", () => {
   const link = (id: string, href: string, activePath: string, matchExact = false) =>
     ({ kind: "LINK", id, label: id, href, activePath, matchExact, external: false, children: [] }) as unknown as ResolvedMainMenuItem;
@@ -278,6 +258,5 @@ test("a dropdown checks only the page the route is on", () => {
   const pages = [viewer, avatarTab];
   assert.equal(closestActivePage("/avatar", pages)?.id, "Viewer");
   assert.equal(closestActivePage("/avatar/animations", pages)?.id, "Avatar");
-  assert.equal(closestActivePage("/avatar/bones", pages)?.id, "Avatar");
   assert.equal(closestActivePage("/chat", pages), undefined);
 });

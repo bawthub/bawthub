@@ -1,46 +1,21 @@
 "use client";
 
-import {
-  type CSSProperties,
-  type FormEvent,
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { usePathname, useRouter } from "@/lib/routing";
 import { chatRouteBot } from "@/lib/botRoute";
-import {
-  BOT_RAIL_BOUNDS_EVENT,
-  BOTTOM_STACK_SELECTOR,
-  SCROLL_CONTROLS_SELECTOR,
-  botRailFillHeight,
-  botRailLimitBottom,
-  notifyBotRailBounds,
-  untransformedRect,
-} from "./botRailFill";
-import { ArrowUpRight, ChevronDown, ChevronUp, Cpu, EyeOff, Eye, ListTodo, Loader2, MessageCircle, MessagesSquare, MessageSquarePlus, MessageSquareText, PanelLeft, Pencil, Pin, Plus, PinOff, Send, Square, X } from "lucide-react";
-import { isAgentBot, useBots, type BotRecord } from "@/lib/useBots";
+import { BOTTOM_STACK_SELECTOR, SCROLL_CONTROLS_SELECTOR, botRailFillHeight, botRailLimitBottom, notifyBotRailBounds, untransformedRect } from "./botRailFill";
+import { ChevronDown, ChevronUp, Cpu, EyeOff, Eye, ListTodo, Loader2, MessageCircle, MessagesSquare, MessageSquarePlus, MessageSquareText, PanelLeft, Pencil, Pin, Plus, PinOff, Square, X } from "lucide-react";
+import { useBots, type BotRecord } from "@/lib/useBots";
 import { isOpsApprover } from "@/lib/botTags";
 import { CatalogBotTagChips } from "./BotTagChips";
-import { useBotColors } from "../chat/useBotColors";
-import { emojiizeText } from "@/lib/chatUtils";
-import { bubbleStyle, getPalette, type BotColorPalette } from "@/lib/botColorUtils";
-import { LazyRichMarkdown } from "@/lib/LazyMarkdown";
-import { HTML_CARD_OVERLAY_SELECTOR } from "@/lib/htmlCard/overlay";
-import {
-  BotAvatar,
-  BotPickerAvatar,
-  OPS_APPROVER_LABEL,
-  botAvatarColorAlpha as hexAlpha,
-} from "../chat/BotAvatar";
-import { useChatStream, useChatStreamActions, type StreamMessage } from "../chat/stream/ChatStreamContext";
+import { useBotColors } from "@/lib/bots/useBotColors";
+import { getPalette, type BotColorPalette } from "@/lib/botColorUtils";
+import { BotAvatar, OPS_APPROVER_LABEL, botAvatarColorAlpha as hexAlpha } from "@/lib/bots/BotAvatar";
+import { useChatStreamActions } from "../chat/stream/ChatStreamContext";
 import { useStreamingBotIds } from "../chat/stream/useStreamingBotIds";
 import { useActiveBotStream } from "../chat/useMessageStreamState";
-import { useChatStore, type Message } from "../chat/useChatStore";
+import { useChatStore } from "../chat/useChatStore";
 import { useFailedTurnBots } from "../chat/turns/failedTurnBots";
 import { reportStopOutcome, requestTurnStop, selectBotStopping, useStopRequests } from "../chat/turns/stopTurn";
 import { selectAssistantPreviews, selectUserPreviews } from "./botRailPreviews";
@@ -51,9 +26,7 @@ import { useLongPress } from "./longPress";
 import { useRailHover } from "./railHover";
 import { botStripFaces, useBotStrip, useBotStripRoom } from "./botStrip";
 import { isActionCardKey, isKeyboardClick } from "./railAvatarKeys";
-import { makeMessageId } from "../chat/makeMessageId";
-import { normalizeHistoryPayload } from "../chat/history/normalize";
-import { useAppStore } from "../useAppStore";
+import { useAppStore } from "@/lib/useAppStore";
 import { useSetSelectedBot } from "@/app/useSetSelectedBot";
 import { useNavigateToBot } from "@/app/useNavigateToBot";
 import type { BotSlug } from "@/lib/botSlug";
@@ -68,20 +41,14 @@ import { BOT_ORDER_KEY, sortBySavedOrder, useBotOrder } from "@/lib/botOrder";
 import { runAppAction } from "../appActions/appActionStore";
 import { nextActiveBot, setBotCycleHandler } from "../appActions/botCycle";
 import { BotActivityAvatar } from "../_components/BotActivityAvatar";
-import { placeBesideAnchor } from "./anchorPlacement";
-import { useObservedHeight } from "@/lib/ui/useObservedHeight";
-import { BOT_ACTIONS_REQUEST, botActionsReceiver, type BotActionsRequest } from "./botActionsRequest";
+import { placeBesideAnchor, type PlacementAnchor } from "@/lib/ui/placeBesideAnchor";
+import { shouldDismissOnScroll } from "./botCardDismiss";
+import { QuickBotChat } from "../chat/quickReply/QuickBotChat";
+import { botActionsReceiver, type BotActionsRequest } from "./botActionsRequest";
 import { BotActionTaskRows } from "./BotActionTaskRows";
-import ImagePreviewStrip from "../chat/ImagePreviewStrip";
-import { IMAGE_LIGHTBOX_SELECTOR } from "../chat/ImageLightbox";
-import { useImageAttachments } from "../chat/useImageAttachments";
-import { getChatDraft, useChatUiStore } from "../chat/useChatUiStore";
-import { withdrawUnsentSend } from "../chat/stream/privateAttachments";
-import { notify } from "../notifications";
-import { QuickMessageAttachments, imagesBeforeUpload, uploadQuickImages } from "./quickChatImages";
-import { tidyReferenceGap } from "./(dashboard)/playground/artifactReply";
 import { ACCOUNT_PREF_KEYS, DEVICE_PREF_KEYS } from "@/lib/prefKeys";
-import { readDevicePreference, switchFormat, writeDevicePreference } from "@/app/devicePreference";
+import { readDevicePreference, switchFormat, writeDevicePreference } from "@/lib/devicePreference";
+import { onAppEvent } from "@/lib/appEvents";
 
 // Vertical distance from the tooltip's top edge to the CENTER of the Left|Right
 // pane-control row (py-2 card pad + p-0.5 wrapper + half the button height).
@@ -90,20 +57,13 @@ import { readDevicePreference, switchFormat, writeDevicePreference } from "@/app
 const TOOLTIP_PANE_ROW_CENTER = 23;
 /** Expanded unless the user explicitly collapsed it. */
 const EXPANDED_FORMAT = switchFormat("true", "false", true);
-const EMPTY_MESSAGES: Message[] = [];
-const POPUP_ASSISTANT_BUBBLE_DARKEN = 0.36;
 const BOT_BAR_CONTROL_CLASS =
   "flex h-9 w-full min-w-0 items-center justify-center text-white/70 transition-colors hover:bg-white/[0.055] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-cyan-300/55 disabled:pointer-events-none disabled:opacity-35";
 const BOT_STRIP_CLASS =
   "relative flex h-7 min-w-11 items-center justify-center text-white/70 transition-colors hover:bg-white/[0.055] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-cyan-300/55";
 
-interface AnchorRect {
-  left: number;
-  top: number;
-  width: number;
-  height: number;
-  portal?: HTMLElement;
-}
+/** Where a card or quick reply opened from, and the element it renders into. */
+type AnchorRect = PlacementAnchor & { portal?: HTMLElement };
 
 function loadExpanded(): boolean {
   return EXPANDED_FORMAT.read(readDevicePreference(DEVICE_PREF_KEYS.botBarExpanded));
@@ -261,7 +221,7 @@ export default function FloatingBotList({ actionsOnly: headless = false, visible
     const observer = new ResizeObserver(schedule);
     if (railRootRef.current) observer.observe(railRootRef.current);
     window.addEventListener("resize", schedule);
-    window.addEventListener(BOT_RAIL_BOUNDS_EVENT, schedule);
+    const offSchedule = onAppEvent("app:bot-rail-bounds", schedule);
     document.addEventListener("transitionend", onTransitionEnd);
     vv?.addEventListener("resize", schedule);
     vv?.addEventListener("scroll", schedule);
@@ -269,7 +229,7 @@ export default function FloatingBotList({ actionsOnly: headless = false, visible
       if (frame) cancelAnimationFrame(frame);
       observer.disconnect();
       window.removeEventListener("resize", schedule);
-      window.removeEventListener(BOT_RAIL_BOUNDS_EVENT, schedule);
+      offSchedule();
       document.removeEventListener("transitionend", onTransitionEnd);
       vv?.removeEventListener("resize", schedule);
       vv?.removeEventListener("scroll", schedule);
@@ -536,16 +496,13 @@ export default function FloatingBotList({ actionsOnly: headless = false, visible
   const knownSlugs = useMemo(() => new Set(bots.map((bot) => bot.slug)), [bots]);
   useEffect(() => {
     if (!actionsEnabled || actionsOnly) return;
-    const onRequest = (event: Event) => {
-      const detail = (event as CustomEvent<BotActionsRequest>).detail;
+    return onAppEvent("app:bot-actions-request", (detail, event) => {
       if (!detail || botActionsReceiver(detail.slug, renderedSlugs, knownSlugs) !== "summon") return;
       event.preventDefault(); // tells requestBotActions the card opened
       // A new nonce remounts the detached item, so a repeat request moves
       // its one card to the new anchor.
       setSummoned((prev) => ({ request: detail, nonce: (prev?.nonce ?? 0) + 1 }));
-    };
-    window.addEventListener(BOT_ACTIONS_REQUEST, onRequest);
-    return () => window.removeEventListener(BOT_ACTIONS_REQUEST, onRequest);
+    });
   }, [actionsEnabled, actionsOnly, renderedSlugs, knownSlugs]);
   // Once the rail renders the summoned bot (the user un-hid it, or prefs
   // loaded), its rail item answers requests, so the detached copy goes.
@@ -847,7 +804,7 @@ export default function FloatingBotList({ actionsOnly: headless = false, visible
           disabled={!selectedBot}
           onClick={() => handleOpenConversations(selectedBot)}
           className={`${BOT_BAR_CONTROL_CLASS} border-t border-cyan-200/15`}
-          aria-label={`Open ${selectedBot || "bot"} conversations`}
+          aria-label="Open conversations"
           title="Conversations"
         >
           <MessagesSquare className="h-4 w-4 text-sky-200/80" strokeWidth={1.8} />
@@ -1104,8 +1061,7 @@ function FloatingBotItem({
 
   useEffect(() => {
     if (!actionsEnabled || anchoredCard) return;
-    const onRequest = (event: Event) => {
-      const detail = (event as CustomEvent<BotActionsRequest>).detail;
+    return onAppEvent("app:bot-actions-request", (detail, event) => {
       if (detail?.slug !== bot.slug) {
         setShowTooltip(false);
         return;
@@ -1115,9 +1071,7 @@ function FloatingBotItem({
       if (summonAnchor) return;
       event.preventDefault(); // tells requestBotActions the card opened
       openAtAnchor(detail.anchor);
-    };
-    window.addEventListener(BOT_ACTIONS_REQUEST, onRequest);
-    return () => window.removeEventListener(BOT_ACTIONS_REQUEST, onRequest);
+    });
   }, [actionsEnabled, anchoredCard, bot.slug, openAtAnchor, summonAnchor]);
 
   // A detached item exists only for the request that mounted it: once that
@@ -1397,7 +1351,7 @@ function FloatingBotItem({
           <div
             ref={tooltipRef}
             data-bot-action-card={bot.slug}
-            className="fixed z-[200] max-h-[calc(100dvh-16px)] w-[260px] max-w-[calc(100vw-16px)] overflow-y-auto overscroll-contain rounded-lg border border-white/15 bg-slate-950/95 px-3 py-2 shadow-xl backdrop-blur animate-fade-in"
+            className="fixed z-popup max-h-[calc(100dvh-16px)] w-[260px] max-w-[calc(100vw-16px)] overflow-y-auto overscroll-contain rounded-lg border border-white/15 bg-slate-950/95 px-3 py-2 shadow-xl backdrop-blur animate-fade-in"
             onKeyDown={(event) => {
               if (event.key !== "Escape" || externalAnchor) return;
               event.preventDefault();
@@ -1690,620 +1644,6 @@ function TooltipReplySnippet({
       <p className="line-clamp-2 text-caption leading-snug text-white/70">
         {text}
       </p>
-    </div>
-  );
-}
-
-interface QuickBotChatProps {
-  bot: BotRecord;
-  palette: BotColorPalette;
-  anchor: AnchorRect;
-  selectedUser: string;
-  onClose: () => void;
-  onOpenFullChat: () => void;
-  onOpenBotEditor: () => void;
-  /** Text the box opens with, e.g. a Playground artifact reference (TASK-3493). */
-  initialDraft?: string;
-}
-
-function clamp(n: number, min: number, max: number): number {
-  return Math.min(Math.max(n, min), max);
-}
-
-function messageTimeMs(message: Message): number {
-  const ts = message.timestamp;
-  if (typeof ts === "number") return ts > 10_000_000_000 ? ts : ts * 1000;
-  if (typeof ts === "string") {
-    const parsed = new Date(ts).getTime();
-    return Number.isFinite(parsed) ? parsed : 0;
-  }
-  return 0;
-}
-
-function darkenPopupBubbleStyle(style: CSSProperties): CSSProperties {
-  const overlay = `linear-gradient(rgba(0,0,0,${POPUP_ASSISTANT_BUBBLE_DARKEN}), rgba(0,0,0,${POPUP_ASSISTANT_BUBBLE_DARKEN}))`;
-  if (typeof style.background === "string") {
-    return { ...style, background: `${overlay}, ${style.background}` };
-  }
-  if (typeof style.backgroundColor === "string") {
-    const { backgroundColor, ...rest } = style;
-    return { ...rest, background: `${overlay}, ${backgroundColor}` };
-  }
-  return style;
-}
-
-/** True when a scroll should close an open bot card: the page itself scrolled,
- * or a scroller that holds the card's anchor (so the anchor moved). Scrolls
- * inside the card or in an unrelated pane (the chat transcript following a
- * live update) leave it open (TASK-3008). */
-export function shouldDismissOnScroll(
-  target: EventTarget | null,
-  card: Node | null,
-  anchor: Node | { x: number; y: number } | null,
-): boolean {
-  if (!target) return false;
-  const node = target as Node;
-  if (card && typeof node.nodeType === "number" && card.contains(node)) return false;
-  if (node.nodeType === 9) return true; // document
-  if (!anchor) return true;
-  // An anchor element moved only if the scroller holds it.
-  if ("nodeType" in anchor) return typeof node.contains === "function" && node.contains(anchor);
-  // A bare anchor rect: the scroller covers where the anchor sits.
-  const el = target as Partial<Element>;
-  if (typeof el.getBoundingClientRect !== "function") return true;
-  if (typeof document !== "undefined" && (el === document.documentElement || el === document.body)) return true;
-  const rect = el.getBoundingClientRect!();
-  return anchor.x >= rect.left && anchor.x <= rect.right && anchor.y >= rect.top && anchor.y <= rect.bottom;
-}
-
-/** True when a pointerdown should dismiss Quick reply: outside its panel, its
- * bot chips, and any full-screen html-card (TASK-1546) or picture it portaled to <body>. */
-export function isQuickChatOutsidePointer(target: Node | null, panel: Node | null): boolean {
-  if (!target) return false;
-  if (panel?.contains(target)) return false;
-  const el = target as Partial<Element>;
-  if (typeof el.closest === "function") {
-    if (el.closest("[data-bot-slug]")) return false;
-    if (el.closest(HTML_CARD_OVERLAY_SELECTOR) || el.closest(IMAGE_LIGHTBOX_SELECTOR)) return false;
-  }
-  return true;
-}
-
-export interface QuickTranscriptInput {
-  slug: string;
-  historyMessages: Message[];
-  messages: Message[];
-  botStreams: ActiveStreamLike[];
-  /** Bot is mid-turn per the rail's lifecycle sources. */
-  busy: boolean;
-  /** Live SSE text of the running turn ("" when none). */
-  liveContent: string;
-  /** Last SSE-only reply, held after the turn ends until history carries it. */
-  settlingReply: { content: string; at: number } | null;
-}
-
-type ActiveStreamLike = Pick<
-  ReturnType<typeof useChatStream>["streams"][string],
-  "status" | "content" | "userMessage" | "assistantMessage" | "startedAt"
->;
-
-const hasPictures = (message: Message) => Boolean(message.attachments?.length || message.imageDataUrls?.length);
-
-/** Quick reply's transcript rows (exported for its test). */
-export function composeQuickTranscript({
-  slug, historyMessages, messages, botStreams, busy, liveContent, settlingReply,
-}: QuickTranscriptInput): { transcriptMessages: Message[]; liveMessageIds: Set<string> } {
-  const map = new Map<string, Message>();
-  // Assistant messages still streaming: their html-card fences stay
-  // provisional until the stream completes (TASK-1546).
-  const live = new Set<string>();
-  const put = (message: Message) => {
-    if (message.role !== "user" && message.role !== "assistant") return;
-    if (!message.content.trim() && !hasPictures(message)) return;
-    const key = message.id || `${message.role}:${message.timestamp ?? ""}:${message.content}`;
-    // A copy of the row without its pictures never drops them.
-    const earlier = map.get(key);
-    map.set(key, earlier && hasPictures(earlier) && !hasPictures(message)
-      ? { ...message, attachments: earlier.attachments, imageDataUrls: earlier.imageDataUrls }
-      : message);
-  };
-
-  for (const message of historyMessages) put(message);
-  for (const message of messages) put(message);
-  for (const stream of botStreams) {
-    put(stream.userMessage);
-    if (stream.content.trim()) {
-      put({
-        id: stream.assistantMessage.id,
-        role: "assistant",
-        content: stream.content,
-        timestamp: stream.assistantMessage.timestamp,
-      });
-      if (stream.status === "streaming") live.add(stream.assistantMessage.id);
-    } else if (stream.status === "streaming" || stream.status === "admitting") {
-      put({
-        id: `${stream.assistantMessage.id}:pending`,
-        role: "assistant",
-        content: "Thinking",
-        timestamp: new Date(stream.startedAt).toISOString(),
-      });
-    }
-  }
-  const sorted = Array.from(map.values()).sort((a, b) => messageTimeMs(a) - messageTimeMs(b));
-  // An SSE-driven turn (queued agent send, or one started elsewhere) has no
-  // local stream: show its live text, or "Thinking", as the newest reply.
-  const localActive = botStreams.some((stream) => stream.status === "streaming" || stream.status === "admitting");
-  const tailMs = sorted.length > 0 ? messageTimeMs(sorted[sorted.length - 1]) + 1 : 0;
-  if (!localActive && busy) {
-    const id = `quick-live:${slug}`;
-    sorted.push({
-      id,
-      role: "assistant",
-      content: liveContent.trim() ? liveContent : "Thinking",
-      timestamp: new Date(tailMs).toISOString(),
-    });
-    if (liveContent.trim()) live.add(id);
-  } else if (!busy && settlingReply) {
-    // Hold the finished reply only while no row carries it yet (a committed
-    // store/history message or a settled local stream).
-    const held = settlingReply.content.trim();
-    const shown = sorted.some((message) => message.role === "assistant" && message.content.trim() === held);
-    if (!shown) {
-      sorted.push({
-        id: `quick-settling:${slug}`,
-        role: "assistant",
-        content: settlingReply.content,
-        timestamp: new Date(Math.max(tailMs, settlingReply.at)).toISOString(),
-      });
-    }
-  }
-  return { transcriptMessages: sorted.slice(-30), liveMessageIds: live };
-}
-
-/** Exported for its placement test. */
-export function QuickBotChat({
-  bot,
-  palette,
-  anchor,
-  selectedUser,
-  onClose,
-  onOpenFullChat,
-  onOpenBotEditor,
-  initialDraft = "",
-}: QuickBotChatProps) {
-  const chatStream = useChatStream();
-  // Its own slot, so a picture pasted here never shows in the main composer.
-  const imageScope = `__quick-reply:${bot.slug}`;
-  // A send that failed after this box closed left its text here.
-  const [draft, setDraft] = useState(() => getChatDraft(imageScope) || initialDraft);
-  const imageAttach = useImageAttachments(imageScope);
-  const { clearImages } = imageAttach;
-  const [uploading, setUploading] = useState(false);
-  const mountedRef = useRef(false);
-  useEffect(() => {
-    mountedRef.current = true;
-    if (getChatDraft(imageScope)) useChatUiStore.getState().setDraft(imageScope, "");
-    return () => {
-      mountedRef.current = false;
-      // Unsent pictures go with the unsent text.
-      clearImages();
-    };
-  }, [imageScope, clearImages]);
-  const [error, setError] = useState<string | null>(null);
-  const [historyMessages, setHistoryMessages] = useState<Message[]>([]);
-  const textareaRef = useRef<HTMLTextAreaElement>(null);
-  const panelRef = useRef<HTMLDivElement>(null);
-  const transcriptRef = useRef<HTMLDivElement>(null);
-  const committedStreamIdsRef = useRef<Set<string>>(new Set());
-  const messages = useChatStore((s) => s.bots[bot.slug]?.messages ?? EMPTY_MESSAGES);
-  // Same lifecycle sources as the bot rail (TASK-1742): local streams, refresh
-  // hydration and SSE turn_start/turn_complete from any client. Agent sends
-  // are usually queued, so the local stream ends at the queue receipt and the
-  // turn itself only shows up here and in `live`.
-  const busy = useStreamingBotIds().has(bot.slug);
-  const failed = useFailedTurnBots((s) => Boolean(s.failed[bot.slug]));
-  const live = useActiveBotStream(bot.slug);
-  const [historyNonce, setHistoryNonce] = useState(0);
-  // Last live reply, held after the turn ends until the refreshed history
-  // carries the committed message, so the answer never blinks out.
-  const [settlingReply, setSettlingReply] = useState<{ content: string; at: number } | null>(null);
-
-  const botStreams = useMemo(
-    () => Object.values(chatStream.streams).filter((stream) => stream.botId === bot.slug),
-    [chatStream.streams, bot.slug],
-  );
-  const latestStream = useMemo(
-    () => [...botStreams].sort((a, b) => b.startedAt - a.startedAt)[0] ?? null,
-    [botStreams],
-  );
-  // A send from this popup still in flight (admitting or streaming locally).
-  const isStreaming = botStreams.some((stream) => stream.status === "streaming" || stream.status === "admitting");
-  const running = busy || isStreaming;
-  const liveContent = live.isStreaming ? live.content : "";
-  // Only an SSE-only reply needs holding after the turn ends: a local stream's
-  // answer stays in the transcript as its own row (Codex r1 on TASK-1742).
-  const sseOnlyLive = busy && !isStreaming ? liveContent : "";
-  const lastLiveRef = useRef("");
-  useEffect(() => {
-    if (sseOnlyLive) lastLiveRef.current = sseOnlyLive;
-  }, [sseOnlyLive]);
-  const wasRunningRef = useRef(running);
-  useEffect(() => {
-    const was = wasRunningRef.current;
-    wasRunningRef.current = running;
-    if (was && !running) {
-      // Turn finished (here or elsewhere): pull the committed reply.
-      const last = lastLiveRef.current.trim();
-      lastLiveRef.current = "";
-      if (last) setSettlingReply({ content: last, at: Date.now() });
-      setHistoryNonce((n) => n + 1);
-    }
-  }, [running]);
-  const isAgent = isAgentBot(bot);
-  const popupAssistantBubbleStyle = useMemo(
-    () => darkenPopupBubbleStyle(bubbleStyle(palette, false)),
-    [palette],
-  );
-
-  const { transcriptMessages, liveMessageIds } = useMemo(
-    () => composeQuickTranscript({ slug: bot.slug, historyMessages, messages, botStreams, busy, liveContent, settlingReply }),
-    [botStreams, historyMessages, messages, busy, liveContent, settlingReply, bot.slug],
-  );
-
-  const width = Math.min(440, Math.max(320, window.innerWidth - 24));
-  // Place by the panel's real height: the 540 guess overstates it (the
-  // transcript caps at 380px) and on a short phone that rules out "below" and
-  // clamps the panel over its card. The guess only covers the first layout.
-  const panelHeight = useObservedHeight(panelRef) ?? 540;
-  // Left of the rail as always; beside (or below/above) any other anchor so the
-  // panel never covers the card it opened from (TASK-1540).
-  const { left, top, originX, originY, side } = placeBesideAnchor(
-    anchor,
-    { width, height: panelHeight },
-    { width: window.innerWidth, height: window.innerHeight },
-  );
-  const panelStyle = {
-    left,
-    top,
-    width,
-    transformOrigin: `${originX}px ${originY}px`,
-    "--quick-chat-origin-y": `${originY}px`,
-    "--quick-chat-bot": palette.hex,
-    "--quick-chat-bot-soft": hexAlpha(palette.hex, 0.2),
-  } as CSSProperties;
-
-  useEffect(() => {
-    const t = window.setTimeout(() => {
-      const el = textareaRef.current;
-      if (!el) return;
-      el.focus();
-      // A prefilled box puts the caret after the prefill, ready to type.
-      el.setSelectionRange(el.value.length, el.value.length);
-    }, 90);
-    return () => window.clearTimeout(t);
-  }, []);
-
-  useEffect(() => {
-    const controller = new AbortController();
-
-    const fetchRecentMessages = async (includeUser: boolean) => {
-      const params = new URLSearchParams({ botId: bot.slug, limit: "20" });
-      if (includeUser && selectedUser) params.set("user_id", selectedUser);
-      const response = await fetch(`/api/chat/history?${params.toString()}`, {
-        cache: "no-store",
-        signal: controller.signal,
-      });
-      if (!response.ok) return [];
-      return normalizeHistoryPayload(await response.json()).messages;
-    };
-
-    void (async () => {
-      try {
-        const scoped = await fetchRecentMessages(true);
-        if (controller.signal.aborted) return;
-        if (scoped.length > 0) {
-          setHistoryMessages(scoped);
-          setSettlingReply(null);
-          return;
-        }
-        if (!selectedUser) return;
-        const unscoped = await fetchRecentMessages(false);
-        if (!controller.signal.aborted) {
-          setHistoryMessages(unscoped);
-          setSettlingReply(null);
-        }
-      } catch (err) {
-        if (err instanceof DOMException && err.name === "AbortError") return;
-      }
-    })();
-
-    return () => controller.abort();
-  }, [bot.slug, selectedUser, historyNonce]);
-
-  // Follow SSE-only text growth too: it changes the tail row's content
-  // without adding rows or touching a local stream (Codex r1 on TASK-1742).
-  const tailContent = transcriptMessages.at(-1)?.content;
-  useEffect(() => {
-    const el = transcriptRef.current;
-    if (!el) return;
-    const id = requestAnimationFrame(() => {
-      el.scrollTop = el.scrollHeight;
-    });
-    return () => cancelAnimationFrame(id);
-  }, [transcriptMessages.length, latestStream?.content, tailContent]);
-
-  useEffect(() => {
-    const onPointerDown = (event: PointerEvent) => {
-      if (isQuickChatOutsidePointer(event.target as Node | null, panelRef.current)) onClose();
-    };
-    const onKeyDown = (event: KeyboardEvent) => {
-      // Escape closes an open full-screen card first, not the whole chat.
-      if (event.key === "Escape" && !document.querySelector(HTML_CARD_OVERLAY_SELECTOR)) onClose();
-    };
-    const t = window.setTimeout(() => {
-      document.addEventListener("pointerdown", onPointerDown, true);
-      document.addEventListener("keydown", onKeyDown, true);
-    }, 0);
-    return () => {
-      window.clearTimeout(t);
-      document.removeEventListener("pointerdown", onPointerDown, true);
-      document.removeEventListener("keydown", onKeyDown, true);
-    };
-  }, [onClose]);
-
-  useEffect(() => {
-    for (const stream of botStreams) {
-      // Still in flight: an agent send sits in "admitting" before it streams.
-      if (stream.status === "streaming" || stream.status === "admitting") continue;
-      if (committedStreamIdsRef.current.has(stream.assistantMessageId)) continue;
-      committedStreamIdsRef.current.add(stream.assistantMessageId);
-
-      if (stream.status === "error" && stream.error) {
-        useChatStore.getState().upsertMessage(bot.slug, {
-          id: `error-${stream.userMessageId}`,
-          role: "assistant",
-          content: `Error: ${stream.error}`,
-          timestamp: new Date().toISOString(),
-        });
-        continue;
-      }
-
-      if (stream.content.trim()) {
-        const userMs = new Date(stream.userMessage.timestamp).getTime();
-        const timestamp = Number.isFinite(userMs)
-          ? new Date(userMs + 1).toISOString()
-          : stream.assistantMessage.timestamp;
-        useChatStore.getState().upsertMessage(bot.slug, {
-          id: stream.assistantMessage.id,
-          role: "assistant",
-          content: stream.content,
-          timestamp,
-        });
-      }
-    }
-  }, [bot.slug, botStreams]);
-
-  const handleSubmit = async (event?: FormEvent<HTMLFormElement>) => {
-    event?.preventDefault();
-    const content = emojiizeText(tidyReferenceGap(draft.trim()));
-    if ((!content && !imageAttach.hasImages) || isStreaming || uploading) return;
-    if (!selectedUser) {
-      setError("Waiting for user auth.");
-      return;
-    }
-
-    setError(null);
-    setDraft("");
-    const images = imageAttach.takeImages();
-    const timestamp = new Date().toISOString();
-    let userMessage: StreamMessage = {
-      id: makeMessageId(),
-      role: "user",
-      content,
-      timestamp,
-    };
-
-    useChatStore.getState().upsertMessage(bot.slug, { ...userMessage, ...imagesBeforeUpload(images, bot) });
-    if (images.length > 0) {
-      setUploading(true);
-      const { sent, failed } = await uploadQuickImages(images, bot, selectedUser)
-        .catch(() => ({ sent: null, failed: images }));
-      setUploading(false);
-      imageAttach.putBack(failed);
-      if (!sent) {
-        // Nothing was sent: the bubble goes, its text and pictures return.
-        withdrawUnsentSend(bot.slug, userMessage.id, false);
-        if (mountedRef.current) {
-          setDraft((typed) => [content, typed].filter((text) => text.trim()).join("\n\n"));
-          setError("Couldn't upload the picture, so nothing was sent. Try again.");
-        } else {
-          useChatUiStore.getState().setDraft(imageScope, content);
-          notify.error(`Couldn't upload the picture, so nothing was sent to ${bot.name || bot.slug}. It's waiting in Quick reply.`, { source: "Chat" });
-        }
-        return;
-      }
-      imageAttach.releaseImages(images.filter((img) => !failed.some((f) => f.id === img.id)));
-      userMessage = { ...userMessage, ...sent };
-      useChatStore.getState().upsertMessage(bot.slug, {
-        ...userMessage, imageDataUrls: undefined, uploading: undefined,
-      });
-    }
-    useChatStore.getState().setLastStreamUserMsgId(bot.slug, userMessage.id);
-    useChatStore.getState().setActiveStreamMessageId(bot.slug, userMessage.id);
-
-    try {
-      await chatStream.startStream({
-        botId: bot.slug,
-        userId: selectedUser,
-        userMessage,
-        isAgentBot: isAgent,
-      });
-    } catch (err) {
-      const message = err instanceof Error ? err.message : "Failed to send.";
-      setError(message);
-    }
-  };
-
-  const statusLabel = !selectedUser
-    ? "Auth"
-    : running
-      ? "Working"
-      : latestStream?.status === "error" || failed
-        ? "Error"
-        : latestStream?.content
-          ? "Done"
-          : "Idle";
-
-  return (
-    <div
-      ref={panelRef}
-      className="quick-chat-popover fixed z-[220] rounded-lg"
-      style={panelStyle}
-      role="dialog"
-      aria-label={`Quick chat with ${bot.name || bot.slug}`}
-    >
-      {(side === "left" || side === "right") && (
-        <span
-          aria-hidden
-          className={`quick-chat-popover-arrow absolute h-3 w-3 rotate-45 ${side === "left" ? "right-[-7px] border-r border-t" : "left-[-7px] border-b border-l"}`}
-          style={{ top: `calc(var(--quick-chat-origin-y) - 6px)` }}
-        />
-      )}
-      <span
-        aria-hidden
-        className="pointer-events-none absolute inset-0 rounded-lg"
-        style={{
-          background:
-            `radial-gradient(130% 90% at ${side === "right" ? 6 : 94}% ${clamp(originY, 0, panelHeight)}px, ${hexAlpha(palette.hex, 0.18)}, transparent 42%), ` +
-            "linear-gradient(180deg, rgba(255,255,255,0.045), transparent 38%)",
-        }}
-      />
-      <div
-        className="pointer-events-none absolute inset-x-0 top-0 h-px"
-        style={{ background: `linear-gradient(90deg, transparent, ${hexAlpha(palette.hex, 0.82)}, transparent)` }}
-      />
-      <div className="relative flex items-center gap-2.5 px-3 py-2.5">
-        <BotPickerAvatar
-          avatar={bot.avatar}
-          avatarRender={bot.avatar_render}
-          palette={palette}
-          size="md"
-          busy={running}
-          failed={failed}
-          showIdleStatus
-          opsApprover={isOpsApprover(bot)}
-        />
-        <div className="min-w-0 flex-1">
-          <div className="truncate text-label font-semibold text-white/92">{bot.name || bot.slug}</div>
-          <div
-            className={`text-caption font-medium uppercase tracking-[0.12em] ${running ? "text-emerald-300/85" : "text-white/42"}`}
-            role="status"
-            aria-live="polite"
-            data-quick-chat-status={statusLabel.toLowerCase()}
-          >
-            {statusLabel}
-          </div>
-        </div>
-        <button
-          type="button"
-          onClick={onOpenBotEditor}
-          className="flex h-8 w-8 items-center justify-center rounded-md text-white/45 transition-colors hover:bg-white/10 hover:text-white/80"
-          title="Edit bot"
-        >
-          <Pencil className="h-3.5 w-3.5" />
-        </button>
-        <button
-          type="button"
-          onClick={onOpenFullChat}
-          className="flex h-8 w-8 items-center justify-center rounded-md text-white/45 transition-colors hover:bg-white/10 hover:text-white/80"
-          title="Open full chat"
-        >
-          <ArrowUpRight className="h-4 w-4" />
-        </button>
-        <button
-          type="button"
-          onClick={onClose}
-          className="flex h-8 w-8 items-center justify-center rounded-md text-white/45 transition-colors hover:bg-white/10 hover:text-white/80"
-          title="Close"
-        >
-          <X className="h-4 w-4" />
-        </button>
-      </div>
-
-      {(transcriptMessages.length > 0 || error || latestStream?.error) && (
-        <div
-          ref={transcriptRef}
-          className="quick-chat-transcript relative mx-3 flex max-h-[min(58dvh,380px)] flex-col gap-2.5 overflow-y-auto rounded-md px-3 py-3 scrollbar-none"
-        >
-          {transcriptMessages.map((message) => {
-            const isUser = message.role === "user";
-            return (
-              <div
-                key={message.id || `${message.role}:${message.timestamp ?? ""}:${message.content}`}
-                className={`flex ${isUser ? "justify-end" : "justify-start"}`}
-              >
-                <div
-                  className={`quick-chat-message max-w-[90%] break-words rounded-lg px-3.5 py-2.5 ${
-                    isUser
-                      ? "whitespace-pre-wrap border border-cyan-200/22 bg-cyan-500/[0.18] text-cyan-50 shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_8px_18px_rgba(2,6,23,0.16)]"
-                      : "text-white"
-                  }`}
-                  style={isUser ? undefined : popupAssistantBubbleStyle}
-                >
-                  <QuickMessageAttachments message={message} />
-                  {isUser ? (
-                    message.content
-                  ) : (
-                    <LazyRichMarkdown content={message.content} htmlCards="compact" streaming={Boolean(message.id && liveMessageIds.has(message.id))} className="text-reading leading-6" />
-                  )}
-                </div>
-              </div>
-            );
-          })}
-          {(error || latestStream?.error) && (
-            <div className="flex justify-start">
-              <div className="quick-chat-message max-w-[90%] whitespace-pre-wrap rounded-lg border border-rose-300/20 bg-rose-400/12 px-3.5 py-2.5 text-rose-100">
-                {error || latestStream?.error}
-              </div>
-            </div>
-          )}
-        </div>
-      )}
-
-      {imageAttach.hasImages && (
-        <div className="relative px-1 pt-2">
-          <ImagePreviewStrip images={imageAttach.images} onRemove={imageAttach.removeImage} />
-        </div>
-      )}
-      <form onSubmit={handleSubmit} className="relative flex items-end gap-2 p-3">
-        <textarea
-          ref={textareaRef}
-          value={draft}
-          onChange={(event) => setDraft(event.target.value)}
-          onPaste={imageAttach.handlePaste}
-          onKeyDown={(event) => {
-            if (event.key === "Enter" && !event.shiftKey) {
-              event.preventDefault();
-              void handleSubmit();
-            }
-          }}
-          rows={2}
-          placeholder={`Message ${bot.name || bot.slug}...`}
-          className="quick-chat-input min-h-16 flex-1 resize-none rounded-md px-3 py-2 text-reading leading-6 text-white outline-none transition-all duration-200 placeholder:text-white/48"
-        />
-        <button
-          type="submit"
-          disabled={(!draft.trim() && !imageAttach.hasImages) || isStreaming || uploading || !selectedUser}
-          className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-md text-white shadow-lg transition-all hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-35"
-          style={{
-            background: `linear-gradient(135deg, ${palette.hex}, ${palette.accentColor})`,
-            boxShadow: `0 10px 24px ${hexAlpha(palette.hex, 0.22)}`,
-          }}
-          title={!selectedUser ? "Waiting for user auth" : uploading ? "Uploading the picture" : isStreaming ? "Bot is streaming" : "Send"}
-        >
-          {isStreaming || uploading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
-        </button>
-      </form>
     </div>
   );
 }

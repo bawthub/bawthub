@@ -1,7 +1,6 @@
 import type { TaskStatus } from "./taskStatuses";
 
 export const CAMPUS_NOTES_LIMIT = 40;
-export const CAMPUS_COMPACT_NOTES = 2;
 export const CAMPUS_CHANGED_LIMIT = 24;
 export const CAMPUS_AUDIT_WINDOW_MS = 10_000;
 

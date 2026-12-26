@@ -14,15 +14,15 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ArrowDown, ArrowLeft, Loader2, Radio, Search, Square } from "lucide-react";
-import { facetOptions, filterAddableVoices, pocketCloneRow, visibleAddableVoices, type AddableVoice, type AddProvider, type VoiceFacetFilter } from "@/lib/voiceCatalog/addableVoices";
-import LocalFolderNav from "@/lib/voiceCatalog/LocalFolderNav";
-import { useLocalVoiceLibrary } from "@/lib/voiceCatalog/useLocalVoiceLibrary";
-import { auditionKey, DEFAULT_AUDITION_TEXT, MAX_AUDITION_CHARS } from "@/lib/voiceCatalog/audition";
-import { useVoiceAudition } from "@/lib/voiceCatalog/useVoiceAudition";
-import { useVoiceScan } from "@/lib/voiceCatalog/useVoiceScan";
+import { facetOptions, filterAddableVoices, pocketCloneRow, visibleAddableVoices, type AddableVoice, type AddProvider, type VoiceFacetFilter } from "@/app/voiceCatalog/addableVoices";
+import LocalFolderNav from "@/app/voiceCatalog/LocalFolderNav";
+import { useLocalVoiceLibrary } from "@/app/voiceCatalog/useLocalVoiceLibrary";
+import { auditionKey, DEFAULT_AUDITION_TEXT, MAX_AUDITION_CHARS } from "@/app/voiceCatalog/audition";
+import { useVoiceAudition } from "@/app/voiceCatalog/useVoiceAudition";
+import { useVoiceScan } from "@/app/voiceCatalog/useVoiceScan";
 import AddVoiceRow, { type AddMode, type ManageVoice } from "./AddVoiceRow";
 import PocketUploadCard from "./PocketUploadCard";
-import { VOICE_CLONING_SETTINGS_PATH } from "@/lib/voiceCloning/cloningApi";
+import { VOICE_CLONING_SETTINGS_PATH } from "@/app/voiceCloning/cloningApi";
 import { useAddVoice, type AddedVoice, type SharedTtsConfig } from "./useAddVoice";
 import { voiceActions, useVoiceManagement } from "./useRenameVoice";
 import { useVoicePanels } from "./VoiceRow";

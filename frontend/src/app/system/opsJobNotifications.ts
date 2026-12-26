@@ -1,6 +1,6 @@
-import { notify } from "../notifications";
-import { MAX_NOTIFICATION_HISTORY, useNotificationStore } from "../notifications/useNotificationStore";
-import type { OpsJob } from "../(app)/(dashboard)/tools/approvals/_lib/types";
+import { notify } from "@/lib/notifications/notify";
+import { MAX_NOTIFICATION_HISTORY, useNotificationStore } from "@/lib/notifications/useNotificationStore";
+import type { OpsJob } from "@/lib/opsApi";
 import { jobHref, operationLabel, operationPhase, operationSucceeded, operationTerminal } from "./liveOpsJobs";
 
 export type ObservedOpsJob = { state: string; terminal: boolean };

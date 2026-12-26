@@ -8,7 +8,7 @@ from logging import getLogger
 from typing import TYPE_CHECKING
 
 from bawthub.constants import SPEECH_RESUMED_PREDICTION
-from bawthub.echo_match import OVER_ECHO_DB, EchoMatcher
+from bawthub.echo_match import LAG_AFTER_REPLY_SEC, OVER_ECHO_DB, EchoMatcher
 from bawthub.reply import Reply
 from bawthub.speaker_level_gate import WORD_WINDOW_AFTER_SEC, WORD_WINDOW_BEFORE_SEC
 from bawthub.stt.speech_to_text import SpeechToText
@@ -349,6 +349,13 @@ class BargeIn:
             self._call.speaker_gate.peak_db(start_sec, end_sec),
             self._heard_at(start_sec),
         )
+
+    def reply_playing_at(self, input_sec: float) -> bool:
+        """Whether the mic could have heard the bot at this input time.
+
+        A caller who answers at once is not echo (TASK-4115).
+        """
+        return self.echo.playing(self._heard_at(input_sec), LAG_AFTER_REPLY_SEC)
 
     def _heard_at(self, input_sec: float) -> float:
         """An input-audio time on the playback clock."""

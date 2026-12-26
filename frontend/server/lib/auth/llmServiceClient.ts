@@ -12,6 +12,7 @@
  * read as "select a user" and clear its selection.
  */
 
+import { llmFetch } from "../llmFetch";
 import { resolveLlmUrl } from "../llmUrl";
 import { readServiceToken, ServiceTokenError } from "./serviceToken";
 
@@ -86,13 +87,13 @@ export function createLlmServiceCall<Code extends string>(
     const bearer = token();
     let res: Response;
     try {
-      res = await deps.fetch(`${await deps.baseUrl()}/v1${prefix}${path}`, {
+      res = await llmFetch(null, `${await deps.baseUrl()}/v1${prefix}${path}`, {
+        fetchImpl: deps.fetch,
         method,
         headers: { Authorization: `Bearer ${bearer}`, ...(body ? { "Content-Type": "application/json" } : {}) },
         body: body ? JSON.stringify(body) : undefined,
-        cache: "no-store",
         ...(options.redirect ? { redirect: options.redirect } : {}),
-        signal: AbortSignal.timeout(options.timeoutMs ?? TIMEOUT_MS),
+        timeoutMs: options.timeoutMs ?? TIMEOUT_MS,
       });
     } catch (err) {
       if (err instanceof Error && err.name === "TimeoutError") throw fail(codes.timeout ?? codes.unreachable);

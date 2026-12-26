@@ -1,8 +1,9 @@
 "use client";
 
+import { requestJson } from "@/lib/apiClient";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { useSystemHealth } from "@/lib/useSystemHealth";
+import { useSystemHealth } from "@/app/system/useSystemHealth";
 import { fetchSystemHealth, HEALTH_QUERY_KEY } from "@/lib/systemHealthApi";
 
 /**
@@ -90,8 +91,8 @@ export function isModelProviderAccount(descriptor: Pick<ProviderDescriptor, "cat
   return descriptor.category == null || descriptor.category === "usage";
 }
 
-export function providerDisconnectMessage(descriptor: Pick<ProviderDescriptor, "label" | "category">): string {
-  const base = `Disconnect ${descriptor.label}? Its stored credential is removed.`;
+export function providerDisconnectEffect(descriptor: Pick<ProviderDescriptor, "category">): string {
+  const base = "Its stored credential is removed.";
   return isModelProviderAccount(descriptor)
     ? `${base} Model routes are kept but hidden from the picker unless currently selected. Reconnect to show them again.`
     : base;
@@ -115,9 +116,8 @@ export const INTEGRATION_PROVIDER_GROUPS: ReadonlyArray<{ category: string; titl
 /** Group non-model provider accounts by purpose; unknown categories land in "Other". */
 export function groupIntegrationProviders(
   providers: readonly ProviderDescriptor[],
-  { includeOperatorOnly = true }: { includeOperatorOnly?: boolean } = {},
 ): Array<{ category: string; title: string; blurb: string; providers: ProviderDescriptor[] }> {
-  const rest = providers.filter((p) => !isModelProviderAccount(p) && (includeOperatorOnly || !p.operator_only));
+  const rest = providers.filter((p) => !isModelProviderAccount(p));
   const known = new Set(INTEGRATION_PROVIDER_GROUPS.map((g) => g.category));
   const groups = INTEGRATION_PROVIDER_GROUPS.map((g) => ({ ...g, providers: rest.filter((p) => p.category === g.category) }));
   groups.push({ category: "other", title: "Other accounts", blurb: "", providers: rest.filter((p) => !known.has(p.category ?? "")) });
@@ -243,24 +243,11 @@ export function adaptersForVendor(vendor: string | null | undefined): string[] {
 
 const BASE = "/api/chat/proxy/v1/providers";
 
-async function request(
-  path: string,
-  init?: RequestInit,
-): Promise<Record<string, unknown>> {
-  const res = await fetch(`${BASE}${path}`, init);
-  const json = (await res.json().catch(() => ({}))) as Record<string, unknown>;
-  if (!res.ok) {
-    const detail =
-      typeof json.detail === "string" ? json.detail : `request failed (${res.status})`;
-    throw new Error(detail);
-  }
-  return json;
-}
+const request = (path: string, init?: RequestInit) => requestJson<Record<string, unknown>>(`${BASE}${path}`, init);
 
 function post(path: string, body?: unknown) {
   return request(path, {
     method: "POST",
-    headers: body ? { "Content-Type": "application/json" } : undefined,
     body: body ? JSON.stringify(body) : undefined,
   });
 }

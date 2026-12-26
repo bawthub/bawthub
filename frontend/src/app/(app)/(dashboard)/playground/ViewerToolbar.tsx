@@ -57,7 +57,7 @@ export function ViewerToolbar({ artifact, version, zoomed, full, archived, scree
     return () => observer.disconnect();
   }, []);
 
-  const reply = useArtifactReply(artifact, onClose);
+  const reply = useArtifactReply(artifact);
   const { shown, folded, gap, widthOf, split } = toolbarLayout(width, (id) =>
     id === "version" ? !!version : id === "fit" ? zoomed : id === "shot" ? !!screenshot : ["approve", "reply", "chat"].includes(id) ? !!reply : true);
   const menuOpen = moreOpen && folded.length > 0;

@@ -2,24 +2,23 @@
 
 import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, ChevronDown, ChevronUp, Loader2, RefreshCw, X } from "lucide-react";
+import { ChevronDown, ChevronUp, Loader2, RefreshCw } from "lucide-react";
 import clsx from "clsx";
 
 import SectionHeader from "../_components/SectionHeader";
-import ImpactNotice from "../_components/ImpactNotice";
 import JobModelsSection from "./JobModelsSection";
 import AutoRoutingSection from "@/app/tools/routing/AutoRoutingSection";
 import JobConfiguration from "./JobConfiguration";
 import { ParameterValues } from "./SchemaParametersEditor";
-import type { JobConfigurationValue } from "./jobConfiguration";
-import { Badge, Button, Select } from "@/lib/ui";
+import type { JobConfigurationValue } from "./jobConfigurationDraft";
+import { Badge, Button, Notice, Select } from "@/lib/ui";
 import type { SelectOption } from "@/lib/ui";
-import { formatRelativeTime, toEpochMs } from "../../_lib/dates";
-import { fetchJson } from "../../_lib/fetchJson";
-import { useLiveRefresh } from "@/app/notifications/liveRefresh";
-import { useBotIcon } from "@/app/chat/useBotIcon";
+import { formatRelativeTime, toEpochMs } from "@/lib/dates";
+import { requestJson } from "@/lib/apiClient";
+import { useLiveRefresh } from "@/lib/notifications/liveRefresh";
+import { useBotIcon } from "@/lib/bots/useBotIcon";
 import RetryButton from "../../../tasks/_components/RetryButton";
-import ErrorState from "../../_components/ErrorState";
+import { formatSeconds } from "@/lib/format";
 
 /* ── Types ──────────────────────────────────────────────────────── */
 
@@ -112,10 +111,7 @@ function formatDuration(ms: number | null | undefined): string {
   if (ms == null || !Number.isFinite(ms)) return "—";
   if (ms < 1000) return `${ms}ms`;
   const s = ms / 1000;
-  if (s < 60) return `${s.toFixed(s < 10 ? 2 : 1)}s`;
-  const m = Math.floor(s / 60);
-  const rem = Math.round(s - m * 60);
-  return `${m}m ${rem}s`;
+  return s < 59.95 ? `${s.toFixed(s < 10 ? 2 : 1)}s` : formatSeconds(s);
 }
 
 type RunTone = "success" | "failed" | "running" | "skipped" | "unknown";
@@ -151,45 +147,6 @@ function StatusDot({ tone, label }: { tone: RunTone; label?: string }) {
   );
 }
 
-/* ── Notice (matches prompts/page pattern) ──────────────────────── */
-
-type NoticeTone = "success" | "error";
-
-function Notice({
-  tone,
-  message,
-  onDismiss,
-}: {
-  tone: NoticeTone;
-  message: string;
-  onDismiss?: () => void;
-}) {
-  const cls =
-    tone === "success"
-      ? "border-emerald-300/20 bg-emerald-400/10 text-emerald-200"
-      : "border-red-300/20 bg-red-400/10 text-red-200";
-  return (
-    <div className={`flex items-center gap-2 rounded-xl border px-3 py-1.5 text-caption ${cls}`}>
-      {tone === "success" ? (
-        <Check className="h-3 w-3 shrink-0" />
-      ) : (
-        <X className="h-3 w-3 shrink-0" />
-      )}
-      <span className="flex-1">{message}</span>
-      {onDismiss ? (
-        <button
-          type="button"
-          onClick={onDismiss}
-          className="ml-auto shrink-0 opacity-60 hover:opacity-100"
-          aria-label="Dismiss"
-        >
-          <X className="h-3 w-3" />
-        </button>
-      ) : null}
-    </div>
-  );
-}
-
 /* ── Fetchers ───────────────────────────────────────────────────── */
 
 /* ── Page ───────────────────────────────────────────────────────── */
@@ -199,7 +156,7 @@ export default function AutomationSettingsPage() {
   const [botFilter, setBotFilter] = useState<string>("all"); // "all" | "global" | <slug>
   const [jobTypeFilter, setJobTypeFilter] = useState<string>("all");
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
-  const [notice, setNotice] = useState<{ tone: NoticeTone; message: string } | null>(null);
+  const [notice, setNotice] = useState<{ tone: "success" | "error"; message: string } | null>(null);
 
   const jobsQuery = useQuery<JobsResponse>({
     queryKey: ["settings-automation", "jobs", botFilter, jobTypeFilter],
@@ -208,7 +165,7 @@ export default function AutomationSettingsPage() {
       if (jobTypeFilter !== "all") params.set("job_type", jobTypeFilter);
       if (botFilter !== "all" && botFilter !== "global") params.set("bot_id", botFilter);
       const qs = params.toString();
-      return fetchJson<JobsResponse>(`/api/chat/proxy/v1/jobs${qs ? `?${qs}` : ""}`);
+      return requestJson<JobsResponse>(`/api/chat/proxy/v1/jobs${qs ? `?${qs}` : ""}`);
     },
     staleTime: 10_000,
     // No timer: run start/finish arrives as state_changed maintenance_jobs,
@@ -220,7 +177,7 @@ export default function AutomationSettingsPage() {
 
   const botsQuery = useQuery<BotsResponse>({
     queryKey: ["settings-automation", "bots"],
-    queryFn: () => fetchJson<BotsResponse>("/api/chat/proxy/v1/bots"),
+    queryFn: () => requestJson<BotsResponse>("/api/chat/proxy/v1/bots"),
     staleTime: 60_000,
   });
 
@@ -228,16 +185,9 @@ export default function AutomationSettingsPage() {
     mutationFn: async ({ jobType, botId }: { jobType: string; botId: string | null }) => {
       const body: Record<string, unknown> = {};
       if (botId) body.bot_id = botId;
-      const res = await fetch(`/api/chat/proxy/v1/jobs/${encodeURIComponent(jobType)}/trigger`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
-      });
-      if (!res.ok) {
-        const text = await res.text().catch(() => "");
-        throw new Error(text || `Trigger failed (${res.status})`);
-      }
-      return (await res.json()) as { success?: boolean; job_type?: string };
+      return requestJson<{ success?: boolean; job_type?: string }>(
+        `/api/chat/proxy/v1/jobs/${encodeURIComponent(jobType)}/trigger`,
+        { method: "POST", body: JSON.stringify(body) }, "Trigger failed");
     },
     onSuccess: (_data, variables) => {
       setNotice({
@@ -310,19 +260,15 @@ export default function AutomationSettingsPage() {
       />
 
       <div className="space-y-4">
-        <ImpactNotice tone="info">
+        <Notice tone="info" size="sm">
           Scheduled jobs run in the background. Trigger-now forces a run within seconds.
-        </ImpactNotice>
+        </Notice>
 
         <AutoRoutingSection />
         <JobModelsSection />
 
         {notice ? (
-          <Notice
-            tone={notice.tone}
-            message={notice.message}
-            onDismiss={() => setNotice(null)}
-          />
+          <Notice tone={notice.tone} size="sm" onDismiss={() => setNotice(null)}>{notice.message}</Notice>
         ) : null}
 
         {/* Filter bar: two equal dropdowns use the full content width (TASK-1406). */}
@@ -349,7 +295,7 @@ export default function AutomationSettingsPage() {
               Loading jobs…
             </div>
           ) : jobsQuery.isError ? (
-            <ErrorState title="Jobs couldn't be loaded." action={<RetryButton label="Retry loading jobs"
+            <Notice tone="error" title="Jobs couldn't be loaded." action={<RetryButton label="Retry loading jobs"
               onRetry={() => void jobsQuery.refetch()} retrying={jobsQuery.isFetching} />} />
           ) : filteredJobs.length === 0 ? (
             <div className="rounded-2xl border border-[var(--border-default)] bg-[var(--surface-3)] p-6 text-center text-body text-[var(--text-secondary)]">
@@ -443,10 +389,10 @@ function JobCard({
 
       {/* Last error (preview) */}
       {tone === "failed" && job.last_error ? (
-        <div className="mt-3 rounded-lg border border-red-400/20 bg-red-500/5 px-2.5 py-1.5 text-caption text-red-200/90">
+        <Notice tone="error" size="sm" live={false} className="mt-3">
           <span className="opacity-70">Last error: </span>
           <span className="line-clamp-2">{job.last_error}</span>
-        </div>
+        </Notice>
       ) : null}
 
       <JobConfiguration
@@ -501,7 +447,7 @@ function RunsPanel({ jobId }: { jobId: string }) {
   const runsQuery = useQuery<JobRunsResponse>({
     queryKey: ["settings-automation", "runs", jobId],
     queryFn: () =>
-      fetchJson<JobRunsResponse>(
+      requestJson<JobRunsResponse>(
         `/api/chat/proxy/v1/jobs/runs?${new URLSearchParams({ job_id: jobId, limit: "10", include_result: "true" }).toString()}`
       ),
     staleTime: 5_000,
@@ -518,7 +464,7 @@ function RunsPanel({ jobId }: { jobId: string }) {
 
   if (runsQuery.isError) {
     return (
-      <ErrorState title="Runs couldn't be loaded." action={<RetryButton label="Retry loading runs"
+      <Notice tone="error" title="Runs couldn't be loaded." action={<RetryButton label="Retry loading runs"
         onRetry={() => void runsQuery.refetch()} retrying={runsQuery.isFetching} />} />
     );
   }

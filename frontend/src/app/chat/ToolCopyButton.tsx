@@ -1,6 +1,6 @@
 import React, { useCallback, useState } from "react";
 import { Check, Copy } from "lucide-react";
-import { copyText } from "./clipboard";
+import { copyToClipboard } from "@/lib/clipboard";
 
 /** `text` may be a thunk so large payloads serialize only when copied. */
 export default function ToolCopyButton({ text, className }: { text: string | (() => string); className?: string }) {
@@ -9,7 +9,7 @@ export default function ToolCopyButton({ text, className }: { text: string | (()
     // Copying must never trigger the parent card's expand/collapse handler.
     e.stopPropagation();
     e.preventDefault();
-    if (await copyText(typeof text === "function" ? text() : text)) {
+    if (await copyToClipboard(typeof text === "function" ? text() : text)) {
       setCopied(true);
       setTimeout(() => setCopied(false), 1400);
     }

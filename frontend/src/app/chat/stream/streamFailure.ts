@@ -24,15 +24,15 @@ export class SideChatRefusedError extends Error {
 
 /**
  * TASK-3888: a refusal llm-bawt sends inside an accepted (HTTP 200) stream,
- * before it saves or runs anything. A freeze or hold counts only for a side
- * send; Main shows its own notice for those.
+ * before it saves or runs anything. A freeze or hold counts only with `gates`;
+ * Main's open chat shows its own notice for those.
  */
-export function inStreamRefusal(warnings: readonly string[], side: boolean): Error | null {
+export function inStreamRefusal(warnings: readonly string[], gates: boolean): Error | null {
   for (const warning of warnings) {
     const code = /^request_failed: (\w+)/.exec(warning)?.[1];
     if (isSideRefusalCode(code)) return new SideChatRefusedError(code);
   }
-  const gate = side ? refusalFromWarnings(warnings) : null;
+  const gate = gates ? refusalFromWarnings(warnings) : null;
   return gate ? new GateRefusedError(gate) : null;
 }
 
@@ -69,6 +69,11 @@ export async function responseFailure(response: Response): Promise<Error> {
       } catch { /* Non-canonical response; leave the outcome unconfirmed. */ }
     }
   }
+  if (response.status === 502 || response.status === 504) {
+    // With the proxy's prefix llm-bawt itself answered; without it, a gateway did.
+    const body = await response.text().catch(() => "");
+    return body.startsWith("LLM Error: ") ? generic : new SendUnconfirmedError(generic.message);
+  }
   if (response.status !== 503 && response.status !== 409) return generic;
   const body = await response.text().catch(() => "");
   if (response.status === 503 && isAppUnreachableBody(body)) return new AppUnreachableError();
@@ -86,6 +91,14 @@ export async function responseFailure(response: Response): Promise<Error> {
  */
 export class AppUnreachableError extends Error {
   constructor() { super("The app is restarting"); this.name = "AppUnreachableError"; }
+}
+
+/**
+ * TASK-4160: the chat request got no answer from llm-bawt (connection dropped,
+ * or a gateway in between gave up), so it may or may not have arrived.
+ */
+export class SendUnconfirmedError extends Error {
+  constructor(message: string) { super(message); this.name = "SendUnconfirmedError"; }
 }
 
 function refusalDetail(body: string): unknown {

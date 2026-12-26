@@ -14,9 +14,10 @@ import GenericToolResultBody from "../GenericToolResultBody";
 import { useChatPaneBot } from "../chatPaneBot";
 import { FieldPairs, fieldLabel } from "./ReadableFields";
 import { TOOL_DISCLOSURE_TARGET } from "../toolCardSpacing";
-import { deliveryLabel, formatSeconds, logExcerpt, opsFailed, parseDelivery, parseOpsJob, type DeliveryView, type OpsJobView } from "./opsResults";
+import { deliveryLabel, logExcerpt, opsFailed, parseDelivery, parseOpsJob, type DeliveryView, type OpsJobView } from "./opsResults";
 import { humanize, toolArgs } from "./parse";
 import OutgoingMessage from "./OutgoingMessage";
+import { formatSeconds } from "@/lib/format";
 
 export function DeliveryResultView({ view, expanded }: { view: DeliveryView; expanded: boolean }) {
   const delivered = !view.duplicate && /^delivered$/i.test(view.status);

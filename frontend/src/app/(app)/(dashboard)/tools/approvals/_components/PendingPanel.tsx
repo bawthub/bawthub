@@ -3,10 +3,10 @@ import type { ReactNode } from "react";
 import { Ban, ShieldAlert, ThumbsDown, ThumbsUp } from "lucide-react";
 
 import { ApprovalPrompt } from "@/app/chat/ApprovalFacts";
-import { useBotIcon } from "@/app/chat/useBotIcon";
+import { useBotIcon } from "@/lib/bots/useBotIcon";
 
-import { formatFullTimestamp, formatRelativeTime } from "../../_lib/dates";
-import { SEV_COLOR, type ApprovalRequest, type Policy } from "../_lib/types";
+import { formatFullTimestamp, formatRelativeTime } from "@/lib/dates";
+import { SEV_COLOR, type ApprovalRequest, type Policy } from "@/lib/opsApi";
 
 /**
  * The actionable half of the page: calls a bot is blocked on right now.

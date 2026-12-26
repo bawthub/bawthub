@@ -2,7 +2,7 @@
 
 import React, { useState } from "react";
 import { Maximize2 } from "lucide-react";
-import { useAppStore } from "../useAppStore";
+import { useAppStore } from "@/lib/useAppStore";
 import { toolResultNeedsInspector, type ToolResultMeta } from "./activity/toolResultApi";
 import ToolResultInspector from "./ToolResultInspector";
 import { useChatPaneBot } from "./chatPaneBot";

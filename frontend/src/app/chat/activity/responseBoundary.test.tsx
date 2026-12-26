@@ -11,7 +11,7 @@ import type { ToolActivityCall } from "./agentActivity";
 // both the full and compact renderers, and trailing same-response tools add none.
 mock.module("@/app/_components/FileTypeIcon", { defaultExport: () => null });
 mock.module("../../diffs/DiffDocumentModal", { defaultExport: () => null });
-mock.module("../BotAvatar", { namedExports: { BotAvatar: () => null } });
+mock.module("@/lib/bots/BotAvatar", { namedExports: { BotAvatar: () => null } });
 // Card internals (the live ask picker needs the chat stream) are out of scope;
 // a marker keeps each card's slot visible for ordering.
 mock.module("../ClaudeToolCallCard", {

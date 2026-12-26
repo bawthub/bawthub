@@ -58,7 +58,7 @@ only: add methods, events and capabilities; never change an existing meaning.
 | Method | Result |
 |---|---|
 | `info()` | `{ shellApi, appVersion, platform, capabilities[], callSupported }` |
-| `startCall({ label })` / `endCall()` | registers or ends the phone call |
+| `startCall({ label, handsFree?, route? })` / `endCall()` | registers or ends the phone call; `route` (`"speaker"` or `"earpiece"`, capability `startRoute`) is where it starts when no headset or car is connected |
 | `selectRoute({ id })` | `{ ok }`: asks the phone (Telecom on Android) for another audio route |
 | `audioFocus({ mode: "pause" \| "duck" \| "release" })` | other apps' music around a reply |
 | `takePendingAction()` | `{ action: "assist" \| "share" \| "open" \| null, bot?, muted?, url? }` that arrived before the page listened (`bot`, `muted`: of the native call or sheet it goes on from; `url`: the app path a tapped notification opens) |
@@ -83,7 +83,7 @@ engine applies it and answers with `callStatus`), `route { current }`,
 the shell kept from loading in place of the app; the page shows it in its viewer).
 
 Back: the shell calls `window.__bawthubBack()` first; `true` means the page
-closed something on top (the image viewer). Otherwise it goes back in the web
+closed something on top (a menu, popup or viewer). Otherwise it goes back in the web
 view's history, and at its first page sends the app to the background rather
 than closing it.
 

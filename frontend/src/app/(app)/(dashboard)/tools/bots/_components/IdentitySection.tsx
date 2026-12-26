@@ -1,7 +1,7 @@
 import { type Dispatch, type SetStateAction, useId, useState } from "react";
-import { BotAvatar } from "@/app/chat/BotAvatar";
+import { BotAvatar } from "@/lib/bots/BotAvatar";
 import { getPalette } from "@/lib/botColorUtils";
-import type { useBotColors } from "@/app/chat/useBotColors";
+import type { useBotColors } from "@/lib/bots/useBotColors";
 import { Select } from "@/lib/ui";
 import { EmojiPicker } from "@/lib/ui/EmojiPicker";
 import type { SelectOption } from "@/lib/ui";

@@ -48,15 +48,14 @@ export interface SelectProps<T extends string = string> {
   }) => ReactNode;
   portal?: boolean;
   align?: "start" | "end";
-  /** Override the dropdown panel z-index. Needed when the Select lives inside a
-   *  high z-index overlay (e.g. a modal at z-1000) — the default z-200 panel
-   *  would render behind it. */
-  menuZIndex?: number;
   /** Let the open menu grow wider than a compact trigger (still clamped to
    *  the viewport). */
   menuMinWidth?: number;
   /** The trigger's accessible name; a combobox doesn't take one from its text. */
   ariaLabel?: string;
+  /** For long lists: a search box in the menu, with this as its placeholder.
+   *  It matches label and description. */
+  searchPlaceholder?: string;
   /** A second action per option (e.g. a voice preview), beside the option
    *  rather than inside it. `render` is the pointer control (keep it out of
    *  the tab order and stop its own click); keyboard users run `run` on the
@@ -100,7 +99,7 @@ const PANEL_SHADOW =
 export function Select<T extends string = string>({
   value,
   onChange,
-  options,
+  options: allOptions,
   placeholder = "Select…",
   disabled = false,
   error = false,
@@ -110,12 +109,13 @@ export function Select<T extends string = string>({
   renderTrigger,
   portal = true,
   align = "start",
-  menuZIndex,
   menuMinWidth,
   ariaLabel,
+  searchPlaceholder,
   optionAction,
 }: SelectProps<T>) {
   const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
   const [highlightIndex, setHighlightIndex] = useState(-1);
   const [flipped, setFlipped] = useState(false);
   const listboxId = useId();
@@ -127,13 +127,18 @@ export function Select<T extends string = string>({
   const s = SIZE[size];
 
   const selectedOption = useMemo(
-    () => options.find((o) => o.value === value),
-    [options, value],
+    () => allOptions.find((o) => o.value === value),
+    [allOptions, value],
   );
+  /** What the open menu lists: every option, or those matching the search. */
+  const options = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return q ? allOptions.filter((o) => `${o.label}\n${o.description ?? ""}`.toLowerCase().includes(q)) : allOptions;
+  }, [allOptions, query]);
 
   /* ── Position ─────────────────────────────── */
 
-  const [pos, setPos] = useState<{ top: number; left: number; width: number } | null>(null);
+  const [pos, setPos] = useState<{ top: number; left: number; width: number; maxHeight: number } | null>(null);
 
   const updatePosition = useCallback(() => {
     if (!triggerRef.current) {
@@ -167,9 +172,18 @@ export function Select<T extends string = string>({
     const shouldFlip = spaceBelow < panelMaxH && spaceAbove > spaceBelow;
     setFlipped(shouldFlip);
 
-    const top = shouldFlip ? rect.top - gap : rect.bottom + gap;
+    // With little room on either side (a phone keyboard is up), keep a usable
+    // height and slide over the trigger instead of running under the keyboard.
+    const usableHeight = Math.min(120, vpHeight - edgeInset * 2);
+    const maxHeight = Math.max(usableHeight, Math.min(panelMaxH, (shouldFlip ? spaceAbove : spaceBelow) - edgeInset));
+    const visibleTop = vpOffsetTop + edgeInset;
+    const visibleBottom = vpOffsetTop + vpHeight - edgeInset;
+    // `top` is the edge nearest the trigger: the panel's bottom when flipped.
+    const top = shouldFlip
+      ? clamp(rect.top - gap, visibleTop + maxHeight, visibleBottom)
+      : clamp(rect.bottom + gap, visibleTop, visibleBottom - maxHeight);
 
-    setPos({ top, left, width: panelWidth });
+    setPos({ top, left, width: panelWidth, maxHeight });
     return true;
   }, [align, menuMinWidth, s.gap]);
 
@@ -214,6 +228,7 @@ export function Select<T extends string = string>({
 
   const closeDropdown = useCallback(() => {
     setOpen(false);
+    setQuery("");
     setHighlightIndex(-1);
     setPos(null);
   }, []);
@@ -254,6 +269,8 @@ export function Select<T extends string = string>({
   const handleKeyDown = useCallback(
     (e: React.KeyboardEvent) => {
       if (disabled) return;
+      // In the search box every other key edits the text.
+      if ((e.target as Element).tagName === "INPUT" && !["ArrowDown", "ArrowUp", "Enter", "Escape"].includes(e.key)) return;
 
       switch (e.key) {
         case "ArrowDown":
@@ -368,11 +385,9 @@ export function Select<T extends string = string>({
   const panel = open && pos ? (
     <div
       ref={panelRef}
-      id={listboxId}
-      role="listbox"
-      aria-activedescendant={
-        highlightIndex >= 0 ? `select-opt-${highlightIndex}` : undefined
-      }
+      // For overlays that watch outside taps in the capture phase, before the
+      // stopPropagation below can act (Studio's phone sheet).
+      data-portaled-popover=""
       // The panel is portaled to <body>, so a pointerdown on it lands OUTSIDE
       // any modal/popover that dismisses on an outside pointerdown (e.g. the
       // chat composer popover). Stop it here so picking an option can't tear
@@ -380,27 +395,61 @@ export function Select<T extends string = string>({
       // Same guard ModelPickerModal uses for the same reason.
       onPointerDown={(e) => e.stopPropagation()}
       className={clsx(
-        "z-[200] max-h-[min(360px,60vh)] overflow-y-auto overscroll-contain",
+        "z-popup flex overflow-hidden",
         "rounded-[var(--radius-md)] border border-[var(--border-emphasis)]",
-        "p-1 shadow-2xl backdrop-blur-xl",
-        flipped ? "origin-bottom" : "origin-top",
+        "shadow-2xl backdrop-blur-xl",
+        // The search box stays beside the trigger as the list shrinks.
+        flipped ? "origin-bottom flex-col-reverse" : "origin-top flex-col",
         "animate-in fade-in-0 zoom-in-95 duration-150",
       )}
       style={{
         position: "fixed",
         top: flipped ? undefined : pos.top,
         bottom: flipped
-          ? (window.visualViewport?.height ?? window.innerHeight) +
-            (window.visualViewport?.offsetTop ?? 0) -
-            pos.top
+          ? window.innerHeight - pos.top
           : undefined,
         left: pos.left,
         width: pos.width,
-        zIndex: menuZIndex,
+        maxHeight: pos.maxHeight,
         background: PANEL_BG,
         boxShadow: PANEL_SHADOW,
       }}
     >
+      {searchPlaceholder && (
+        <input
+          type="text"
+          role="combobox"
+          aria-label={searchPlaceholder}
+          aria-expanded
+          aria-controls={listboxId}
+          aria-autocomplete="list"
+          aria-activedescendant={highlightIndex >= 0 ? `select-opt-${highlightIndex}` : undefined}
+          placeholder={searchPlaceholder}
+          value={query}
+          // On touch, show the list first: focusing would raise the keyboard over it.
+          autoFocus={!window.matchMedia?.("(pointer: coarse)").matches}
+          onChange={(e) => { setQuery(e.target.value); setHighlightIndex(0); }}
+          onKeyDown={handleKeyDown}
+          className={clsx(
+            "touch-target w-full shrink-0 bg-transparent text-white placeholder:text-[var(--text-muted)] focus:outline-none",
+            flipped ? "border-t" : "border-b",
+            "border-[var(--border-default)]",
+            s.option,
+          )}
+        />
+      )}
+      <div
+        id={listboxId}
+        role="listbox"
+        aria-label={ariaLabel}
+        aria-activedescendant={
+          highlightIndex >= 0 ? `select-opt-${highlightIndex}` : undefined
+        }
+        className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-1"
+      >
+      {query && options.length === 0 && (
+        <p className={clsx("text-[var(--text-muted)]", s.option)}>No matches</p>
+      )}
       {options.map((opt, i) => {
         const isSelected = opt.value === value;
         const isHighlighted = i === highlightIndex;
@@ -456,6 +505,7 @@ export function Select<T extends string = string>({
           </div>
         );
       })}
+      </div>
     </div>
   ) : null;
 

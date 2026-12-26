@@ -5,11 +5,11 @@ import { ChevronDown, ChevronRight } from "lucide-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button, Input, Textarea, useSaveSection } from "@/lib/ui";
 import IdentityColorPicker from "@/app/_components/IdentityColorPicker";
-import { LivePortraitEditor } from "@/app/avatar/live/LivePortraitEditor";
-import { useLiveRefresh } from "@/app/notifications/liveRefresh";
+import { useLiveRefresh } from "@/lib/notifications/liveRefresh";
 import { toolsApi, type ProfileDetail } from "@/app/tools/api";
 import { profileEditorKey, readProfile, useSaveProfileFields, type ProfileTarget } from "@/app/tools/profileEditorApi";
 import { regenerateUserSummary } from "../settings/profile/profileSummaryApi";
+import { PortraitEditor } from "./PortraitEditor";
 import { ProfileAvatarEditor } from "./ProfileAvatarEditor";
 import ProfileAttributesPanel, { UserProfileAttributesPanel } from "./ProfileAttributesPanel";
 import ProfileSummaryCard from "./ProfileSummaryCard";
@@ -63,6 +63,8 @@ function ProfileEditorForRecord({ target, self, aside }: { target: ProfileTarget
     dirty: Object.keys(fields).length > 0,
     save: async () => { await save.mutateAsync(fields); discard(); },
     discard,
+    // Bots registers its own; a user's record is the Users page's ?user=.
+    leavesOn: (params) => target.type === "user" && params.get("user")?.trim() !== target.id,
   });
 
   if (!saved) {
@@ -111,7 +113,7 @@ function ProfileEditorForRecord({ target, self, aside }: { target: ProfileTarget
           key={colorKey} value={saved.color} previewLabel={value("display_name") || target.id} label="Chat identity color" collapsible
           disabled={save.isPending} onChange={setColor}
         />
-        {target.type === "bot" && <LivePortraitEditor slug={target.id} />}
+        {target.type === "bot" && <PortraitEditor key={target.id} slug={target.id} />}
         {error && !summaryError && <p role="alert" className="text-body text-red-300">{error.message}</p>}
         {profile.isRefetchError && <p role="alert" className="text-body text-red-300">Could not refresh this profile. <button type="button" className="underline" onClick={() => void profile.refetch()}>Retry</button></p>}
       </section>

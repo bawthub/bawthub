@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import { callRouteNote } from "../callAudioDiagnostics";
-import { shellCall } from "./nativeShell";
-import { readDevicePreference, writeDevicePreference } from "@/app/devicePreference";
+import { shellCall } from "@/lib/nativeShell";
+import { readDevicePreference, writeDevicePreference } from "@/lib/devicePreference";
 import { DEVICE_PREF_KEYS } from "@/lib/prefKeys";
 
 /**

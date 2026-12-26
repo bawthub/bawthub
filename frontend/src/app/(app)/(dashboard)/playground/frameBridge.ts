@@ -1,0 +1,196 @@
+/**
+ * What runs inside a Playground web page's sandboxed frame so the viewer around
+ * it can float its bars over the page (TASK-4145) and keep the reader's place.
+ *
+ * `watchReach` and `frameBridge` are sent into the frame as source text, so
+ * each must stay self-contained: no imports, nothing from this module's scope.
+ */
+
+/** Something the reader did that isn't a scroll: asked for the bars, tapped the page, or pressed Escape. */
+export type Reach = "ask" | "edge" | "page" | "escape";
+
+/**
+ * Tells the viewer when the reader reaches for the bars, which has to work on a
+ * page too short to scroll. `ask`: a tap near the top, or pulling down or
+ * wheeling up. `edge`: the mouse at the very top. `page`: any other
+ * tap, or the mouse back from the top.
+ * What the page uses for itself (its own buttons, a drag it handles) is left alone.
+ */
+export function watchReach(area: Window | HTMLElement, say: (what: Reach) => void): () => void {
+  const NEAR = 48;
+  const PULL = 32;
+  const CONTROL = "a,button,input,select,textarea,label,summary,video,audio,canvas,[role=button],[onclick],[contenteditable]";
+  const fromTop = (y: number) => y - ("getBoundingClientRect" in area ? area.getBoundingClientRect().top : 0);
+  let press: { x: number; y: number } | null = null;
+  let pull: number | null = null;
+  let wheeled = 0;
+  let atEdge = false;
+  const handlers: Record<string, (event: never) => void> = {
+    pointerdown: (event: PointerEvent) => { press = event.isPrimary ? { x: event.clientX, y: event.clientY } : null; },
+    // The browser took it over as a scroll.
+    pointercancel: () => { press = null; },
+    pointerup: (event: PointerEvent) => {
+      const from = press;
+      press = null;
+      if (!from || Math.hypot(event.clientX - from.x, event.clientY - from.y) > 10) return;
+      const control = event.target instanceof Element && event.target.closest(CONTROL);
+      say(fromTop(event.clientY) < NEAR && !control ? "ask" : "page");
+    },
+    pointermove: (event: PointerEvent) => {
+      if (event.pointerType !== "mouse") return;
+      const top = fromTop(event.clientY);
+      if (top <= 4 && !atEdge) { atEdge = true; say("edge"); }
+      // Back on the page: the bars themselves cover anything nearer.
+      else if (atEdge && top > 2 * NEAR) { atEdge = false; say("page"); }
+    },
+    touchstart: (event: TouchEvent) => {
+      const own = event.target instanceof Element && getComputedStyle(event.target).touchAction === "none";
+      pull = event.touches.length === 1 && !own ? event.touches[0]!.clientY : null;
+    },
+    touchmove: (event: TouchEvent) => {
+      if (pull === null || event.defaultPrevented || event.touches.length !== 1) { pull = null; return; }
+      if (event.touches[0]!.clientY - pull < PULL) return;
+      pull = null;
+      say("ask");
+    },
+    wheel: (event: WheelEvent) => {
+      if (event.defaultPrevented || event.ctrlKey || event.deltaY > 0) { wheeled = 0; return; }
+      wheeled -= event.deltaY;
+      if (wheeled < PULL) return;
+      wheeled = 0;
+      say("ask");
+    },
+  };
+  for (const [name, run] of Object.entries(handlers)) area.addEventListener(name, run as EventListener, { passive: true });
+  return () => { for (const [name, run] of Object.entries(handlers)) area.removeEventListener(name, run as EventListener); };
+}
+
+export type FrameBridgeConfig = {
+  /** Where the reader was, measured from the top of the page's own content. */
+  x: number;
+  y: number;
+  report: string;
+  bars: string;
+  reach: string;
+  screen: string;
+  capture: string;
+};
+
+/**
+ * Reports the scroll position and restores it when a revision is swapped in.
+ *
+ * The viewer's bars lie over the page. `pad` is room left for them above the
+ * content, so nothing is covered at the top; changing it scrolls by the same
+ * amount, so what the reader sees stays put. While bars cover the top, menus
+ * the page itself pins there move down below them (`cover`).
+ */
+export function frameBridge(
+  config: FrameBridgeConfig,
+  watchInner: (send: (top: number) => void, own: boolean) => void,
+  watchReaching: (area: Window, say: (what: string) => void) => unknown,
+) {
+  const page = document.documentElement;
+  const basePad = parseFloat(getComputedStyle(page).paddingTop) || 0;
+  let pad = 0;
+  let inner = 0;
+  let queued = false;
+  let sent = "";
+  let pinned: [HTMLElement, string, string][] = [];
+
+  const jump = (left: number, top: number) => window.scrollTo({ left, top, behavior: "instant" });
+  const restore = () => { if (config.x || config.y) jump(config.x, config.y + pad); };
+  const report = () => {
+    const own = getComputedStyle(page).overflowY;
+    const overflow = own === "visible" && document.body ? getComputedStyle(document.body).overflowY : own;
+    const range = page.scrollHeight - window.innerHeight;
+    const message = {
+      type: config.report, x: window.scrollX, inner, pad,
+      // A bounce past either end isn't the reader scrolling back.
+      y: Math.min(Math.max(0, window.scrollY), Math.max(0, range)) - pad,
+      tall: range > 1 && !/hidden|clip/.test(overflow),
+    };
+    const text = JSON.stringify(message);
+    if (text === sent) return;
+    sent = text;
+    parent.postMessage(message, "*");
+  };
+  const soon = () => {
+    if (queued) return;
+    queued = true;
+    requestAnimationFrame(() => { queued = false; report(); });
+  };
+
+  const release = () => {
+    for (const [el, value, priority] of pinned) {
+      if (value) el.style.setProperty("top", value, priority);
+      else el.style.removeProperty("top");
+    }
+    pinned = [];
+  };
+  /** Moves what the page keeps at the top of the window to below the bars. */
+  const clear = (cover: number) => {
+    release();
+    page.style.scrollPaddingTop = cover ? `${cover}px` : "";
+    if (!cover || !document.body) return;
+    const found: [HTMLElement, number][] = [];
+    for (const el of Array.from(document.body.querySelectorAll<HTMLElement>("*"))) {
+      const style = getComputedStyle(el);
+      if (style.position !== "fixed" && style.position !== "sticky") continue;
+      const top = parseFloat(style.top);
+      if (!(top < cover) || !el.style) continue;
+      if (style.position === "fixed") {
+        // Held by something other than the window, or moved away by the page itself.
+        if (Math.abs(el.getBoundingClientRect().top - (parseFloat(style.marginTop) || 0) - top) > 2) continue;
+      } else {
+        let up = el.parentElement;
+        while (up && up !== document.body && up !== page && getComputedStyle(up).overflowY === "visible") up = up.parentElement;
+        if (up && up !== document.body && up !== page) continue; // sticks inside a panel, not the window
+      }
+      found.push([el, top]);
+    }
+    for (const [el, top] of found) {
+      pinned.push([el, el.style.getPropertyValue("top"), el.style.getPropertyPriority("top")]);
+      el.style.setProperty("top", `${top + cover}px`, "important");
+    }
+  };
+  const makeRoom = (next: number, cover: number) => {
+    if (next !== pad) {
+      const top = window.scrollY;
+      const change = next - pad;
+      pad = next;
+      if (pad) page.style.setProperty("padding-top", `${basePad + pad}px`, "important");
+      else page.style.removeProperty("padding-top");
+      if (top > 0) jump(window.scrollX, Math.max(0, top + change));
+    }
+    clear(cover);
+    sent = "";
+    report();
+  };
+
+  const within = (top: number) => { inner = top; report(); };
+  watchInner(within, false);
+  watchReaching(window, (what) => parent.postMessage({ type: config.reach, what }, "*"));
+  addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && !event.defaultPrevented) parent.postMessage({ type: config.reach, what: "escape" }, "*");
+  });
+  addEventListener("message", (event) => {
+    const data = event.data;
+    if (!data) return;
+    if (event.source === parent) {
+      if (data.type === config.bars && typeof data.pad === "number" && typeof data.cover === "number") makeRoom(data.pad, data.cover);
+      // A picture of the page shows the page alone; the viewer asks for its room again afterwards.
+      else if (data.type === config.capture) makeRoom(0, 0);
+    } else if (data.type === config.screen && typeof data.y === "number"
+      && Array.from(document.querySelectorAll("iframe")).some((frame) => frame.contentWindow === event.source)) within(data.y);
+  });
+  addEventListener("scroll", soon, { passive: true });
+  addEventListener("resize", soon);
+  addEventListener("load", () => { restore(); report(); });
+  if (typeof ResizeObserver !== "undefined") {
+    const observer = new ResizeObserver(soon);
+    observer.observe(page);
+    if (document.body) observer.observe(document.body);
+  }
+  restore();
+  report();
+}

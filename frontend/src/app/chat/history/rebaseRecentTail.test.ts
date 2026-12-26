@@ -7,12 +7,12 @@ const msg = (id: string, timestamp: number): Message => ({ id, role: "user", con
 
 test("long-gap refresh removes stale recent rows but retains loaded older pages", () => {
   const result = resolveRecentHistory({
-    existing: [msg("older", 10), msg("stale", 30)],
-    tail: [msg("new", 20), msg("answer", 40)],
+    existing: [msg("older", 10), msg("known", 20), msg("stale", 30)],
+    tail: [msg("known", 20), msg("answer", 40)],
     authoritativeTail: true, showLoading: false,
     scopeMatches: true, hasMore: true, oldest: 20, previousHasMore: false, previousOldest: 10,
   });
-  assert.deepEqual(result.messages.map(m => m.id), ["older", "new", "answer"]);
+  assert.deepEqual(result.messages.map(m => m.id), ["older", "known", "answer"]);
   assert.equal(result.hasMore, false);
   assert.equal(result.oldest, 10);
 });
@@ -80,10 +80,22 @@ test("background sync that adds nothing keeps the existing array (TASK-3013)", (
 
 test("a background sync keeps the scroll-up position of the older pages it keeps", () => {
   const sync = (scopeMatches: boolean) => resolveRecentHistory({
-    existing: [msg("older", 10)], tail: [msg("new", 20)],
+    existing: [msg("older", 10), msg("known", 20)], tail: [msg("known", 20), msg("new", 30)],
     authoritativeTail: false, showLoading: false,
     scopeMatches, hasMore: true, oldest: 20, previousHasMore: false, previousOldest: 10,
   });
   assert.deepEqual([sync(true).hasMore, sync(true).oldest], [false, 10]);
   assert.deepEqual([sync(false).hasMore, sync(false).oldest], [true, 20]);
+});
+
+test("when more was missed than one page holds, scrolling up goes on from the new rows", () => {
+  for (const authoritativeTail of [false, true]) {
+    const result = resolveRecentHistory({
+      existing: [msg("a", 10), msg("b", 20)], tail: [msg("y", 80), msg("z", 90)],
+      authoritativeTail, showLoading: false,
+      scopeMatches: true, hasMore: true, oldest: 80, previousHasMore: false, previousOldest: 10,
+    });
+    assert.deepEqual(result.messages.map(m => m.id), ["a", "b", "y", "z"]);
+    assert.deepEqual([result.hasMore, result.oldest], [true, 80]);
+  }
 });

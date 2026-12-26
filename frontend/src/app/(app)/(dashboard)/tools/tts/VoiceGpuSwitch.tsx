@@ -2,8 +2,8 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Cpu, Loader2 } from "lucide-react";
-import { useAppStore } from "@/app/useAppStore";
-import { useLiveRefresh } from "@/app/notifications/liveRefresh";
+import { useAppStore } from "@/lib/useAppStore";
+import { useLiveRefresh } from "@/lib/notifications/liveRefresh";
 import { mediaApi, type LocalVideoGpuStatus } from "@/app/(app)/(dashboard)/studio/_lib/mediaApi";
 import { LocalVideoFlow, waitForSwitch, type FlowResult, type PendingHandoff } from "@/app/(app)/(dashboard)/studio/_lib/localVideoFlow";
 import { canRestoreVoice, ownerLabel, switchProgressLabel } from "@/app/(app)/(dashboard)/studio/_components/GpuHandoffPanel";

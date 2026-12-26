@@ -7,6 +7,7 @@ import {
   confirmPurge, purgeRefusal, startPreviewObservation,
   type BotPurgePreview, type PreviewObservation, type PurgeReceipt, type PurgeRefusal, type PurgeScope,
 } from "../_lib/purgePreview";
+import { Notice } from "@/lib/ui/Notice";
 
 const button = "min-h-11 rounded-lg border border-white/15 bg-white/5 px-3 py-2 text-body text-white/90 hover:bg-white/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-300 disabled:cursor-not-allowed disabled:opacity-50";
 const danger = "inline-flex min-h-11 min-w-0 max-w-full items-center gap-2 rounded-lg border border-red-400/40 bg-red-500/25 px-3 py-2 text-body font-medium text-red-100 hover:bg-red-500/35 focus-visible:outline focus-visible:outline-2 focus-visible:outline-red-300 disabled:cursor-not-allowed disabled:opacity-50";
@@ -27,9 +28,9 @@ export function PurgePreviewReport({ preview }: { preview: BotPurgePreview }) {
         {" "}Counts can overlap, so don&apos;t add them up.
       </p>
       {preview.storage_ownership.status !== "observed_unique" && (
-        <p role="note" className="rounded-xl border border-amber-300/30 bg-amber-400/10 p-3 text-body leading-relaxed text-amber-100">
+        <Notice tone="warning">
           This bot&apos;s message storage can&apos;t be tied to it alone ({preview.storage_ownership.status.replaceAll("_", " ")}). {preview.storage_ownership.reason}
-        </p>
+        </Notice>
       )}
       {GROUPS.map((group) => {
         const rows = preview.inventory.filter((row) => row.disposition === group.key);
@@ -70,24 +71,6 @@ export function PurgePreviewReport({ preview }: { preview: BotPurgePreview }) {
 
 function Meta({ label, value }: { label: string; value: string }) {
   return <div className="min-w-0"><dt className="text-white/60">{label}</dt><dd className="mt-0.5 break-all font-mono text-white/85">{value}</dd></div>;
-}
-
-/** Parent keys this control by selected slug, so target switching unmounts any
- * open observation, aborts its request and cannot resurrect it when switching back. */
-export function BotPurgePreviewControl({ slug, onDeleted }: { slug: string; onDeleted: (receipt: PurgeReceipt) => void }) {
-  const [open, setOpen] = useState(false);
-  return <>
-    <button
-      type="button"
-      disabled={!slug}
-      onClick={() => setOpen(true)}
-      className="inline-flex items-center gap-1.5 rounded-lg border border-red-400/20 bg-red-500/10 px-2.5 py-1 text-caption font-medium text-red-300/70 hover:bg-red-500/20 hover:text-red-200 disabled:opacity-50"
-    >
-      <Trash2 className="h-3.5 w-3.5" />
-      Delete and purge data…
-    </button>
-    {open && <BotPurgePreviewDialog slug={slug} onClose={() => setOpen(false)} onDone={onDeleted} />}
-  </>;
 }
 
 /** What each action is called; keeping the bot must never read like deleting it. */
@@ -145,15 +128,15 @@ export function BotPurgePreviewDialog({ slug, scope = "delete_profile_and_purge_
         </header>
         <div className="min-h-0 min-w-0 flex-1 overflow-y-auto p-4" aria-busy={loading}>
           {loading && <p role="status" className="text-reading text-white/80">Checking what would be deleted…</p>}
-          {current?.phase === "error" && <p role="alert" className="rounded-xl border border-amber-300/30 bg-amber-400/10 p-3 text-reading leading-relaxed text-amber-100">{current.message}</p>}
+          {current?.phase === "error" && <Notice tone="error">{current.message}</Notice>}
           {current?.phase === "ready" && <PurgePreviewReport preview={current.preview} />}
         </div>
         <footer className="shrink-0 space-y-3 border-t border-white/10 p-4">
           {refusal && (
-            <p role="alert" className="rounded-xl border border-red-300/30 bg-red-500/10 p-3 text-body leading-relaxed text-red-100">
+            <Notice tone="error">
               {refusal.code !== "stale_preview" ? refusal.message
                 : `The bot's data changed. Nothing was deleted.${current?.phase === "ready" ? " Review the updated counts before confirming again." : ""}`}
-            </p>
+            </Notice>
           )}
           <div className="flex flex-wrap gap-2">
             <button type="button" className={button} disabled={loading || executing} onClick={() => { setRefusal(null); refresh(); }}>Refresh preview</button>

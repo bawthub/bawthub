@@ -11,6 +11,12 @@
 import type React from "react";
 import RecallToolBody from "../RecallToolBody";
 import SecretShowBody from "../SecretShowBody";
+import InterBotReply from "../InterBotReply";
+import PlaygroundArtifactCard from "../PlaygroundArtifactCard";
+import SecretRequestCard from "../SecretRequestCard";
+import UiNavigateChip from "../UiNavigateChip";
+import type { ToolActivityCall } from "../activity/agentActivity";
+import { isMcpStyleToolName, normalizeToolName } from "../toolPresentation";
 import { MessageByIdBody, MessageListBody, MessagesContextBody, MessagesFindBody } from "./MessageBodies";
 import { BotsAvailableBody } from "./BotsBodies";
 import { DeliveryBody, OpsJobBody } from "./OpsBodies";
@@ -97,6 +103,20 @@ export const TOOL_RESULT_BODIES: Readonly<Record<ToolResultRendererId, React.Com
   self_fwd: ForwardBody,
   agent_context_compact: CompactBody,
 };
+
+/** Drawn under the tool's body at every density, because the reader needs it
+ * even when the card is folded. Each one draws nothing until it has something. */
+export const TOOL_FOOTERS: Readonly<Record<string, React.ComponentType<{ call: ToolActivityCall }>>> = {
+  bots_send_message: InterBotReply,
+  playground_send: PlaygroundArtifactCard,
+  secret_request: SecretRequestCard,
+  ui_navigate: UiNavigateChip,
+};
+
+/** Key into `TOOL_FOOTERS`, for tools a server provides. */
+export function toolFooterId(name: string): string {
+  return isMcpStyleToolName(name) ? normalizeToolName(name) : "";
+}
 
 export function toolResultRendererId(name: string): ToolResultRendererId | undefined {
   return findToolResultEntry(name)?.id;

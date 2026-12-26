@@ -3,6 +3,7 @@ import type { BotPreset, BotPresetRow, BotPresetsState } from "./api";
 import { EmojiPickerPopup } from "./BotIdentityFields";
 import { presetModelLabel, type PresetIdentity, type TeamModelOption } from "./presetLineup";
 import { LOCKED_COORDINATOR_NOTE, lockedCoordinator } from "./teamPlan";
+import { Notice } from "@/lib/ui/Notice";
 
 interface BotPresetsPanelProps {
   state: BotPresetsState;
@@ -63,9 +64,9 @@ export function BotPresetsPanel({ state, selection, models = [], onToggle, ident
         </p>
       </div>
       {retired.length > 0 && (
-        <ul role="status" className="max-w-2xl space-y-1 rounded-lg border border-amber-300/30 bg-amber-300/[0.06] p-4 text-body leading-6 text-amber-100/85">
+        <Notice tone="warning" className="max-w-2xl"><ul className="space-y-1">
           {retired.map((row) => <li key={row.ref}>{row.reason}</li>)}
-        </ul>
+        </ul></Notice>
       )}
       {state.packs.map((pack) => (
         <fieldset key={pack.pack} className="space-y-3">

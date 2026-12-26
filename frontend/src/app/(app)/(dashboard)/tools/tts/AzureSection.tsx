@@ -5,9 +5,9 @@ import { voiceIconButton } from "@/app/chat/voice/VoiceRow";
 import { AddVoiceButton, SaveControls, SectionCard, SubHeading } from "./SectionCard";
 import type { AzureSettings, AzureVoiceConfig, ProviderSection, TtsSettingsApi, TtsVoice } from "./ttsSettingsApi";
 import { useSettingsDraft, type SettingsDraft } from "./useSettingsDraft";
-import type { VoiceAudition } from "@/lib/voiceCatalog/useVoiceAudition";
-import type { AzureCatalogVoice } from "@/lib/voiceCatalog/azureCatalog";
-import type { AddProvider } from "@/lib/voiceCatalog/addableVoices";
+import type { VoiceAudition } from "@/app/voiceCatalog/useVoiceAudition";
+import type { AzureCatalogVoice } from "@/app/voiceCatalog/azureCatalog";
+import type { AddProvider } from "@/app/voiceCatalog/addableVoices";
 import {
   SavedVoiceList, SavedVoiceRow, VoiceListError, fieldInput, useSavedVoiceList, useVoiceMutations, type SavedVoiceItem, type VoicesChange,
 } from "./voiceRows";

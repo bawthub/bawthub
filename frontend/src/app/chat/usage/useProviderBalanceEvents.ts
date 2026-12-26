@@ -2,11 +2,9 @@
 
 import { useEffect } from "react";
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
-import {
-  applyBalanceUpdate, applyPushedUsage, BALANCE_UPDATE_EVENT, PROVIDER_USAGE_EVENT, validBalanceUpdate,
-  type BalanceUpdate, type ProviderUsagePush,
-} from "./balanceEvents";
-import { onAppResync } from "../stream/appResync";
+import { applyBalanceUpdate, applyPushedUsage, validBalanceUpdate, type BalanceUpdate, type ProviderUsagePush } from "./balanceEvents";
+import { onAppResync } from "@/lib/appResync";
+import { onAppEvent } from "@/lib/appEvents";
 
 /** A committed balance applies at once. A `refresh` update (a provider-reported
  * credit only the provider knows) is not fetched here: the server reads it
@@ -23,13 +21,11 @@ export function handleProviderBalanceEvent(client: QueryClient, update: BalanceU
 export function useProviderBalanceEvents(): void {
   const client = useQueryClient();
   useEffect(() => {
-    const onBalance = (raw: Event) =>
-      handleProviderBalanceEvent(client, (raw as CustomEvent<BalanceUpdate>).detail);
-    const onUsage = (raw: Event) => {
-      applyPushedUsage(client, (raw as CustomEvent<ProviderUsagePush>).detail);
-    };
-    window.addEventListener(BALANCE_UPDATE_EVENT, onBalance);
-    window.addEventListener(PROVIDER_USAGE_EVENT, onUsage);
+    const offBalance = onAppEvent("app:usage-balance-update", (detail) =>
+      handleProviderBalanceEvent(client, detail));
+    const offUsage = onAppEvent("app:provider-usage", (detail) => {
+      applyPushedUsage(client, detail as ProviderUsagePush | null | undefined);
+    });
     // Pushes missed while disconnected or asleep: mounted views re-read once.
     // A view that waits on pushes (`read: false`) is disabled, so it is
     // fetched directly: invalidate alone would skip it.
@@ -40,8 +36,8 @@ export function useProviderBalanceEvents(): void {
       }
     }, undefined, { spread: true });
     return () => {
-      window.removeEventListener(BALANCE_UPDATE_EVENT, onBalance);
-      window.removeEventListener(PROVIDER_USAGE_EVENT, onUsage);
+      offBalance();
+      offUsage();
       offResync();
     };
   }, [client]);

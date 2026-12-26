@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { beforeEach, test } from "node:test";
 
-import { useNotificationStore } from "@/app/notifications/useNotificationStore";
+import { useNotificationStore } from "@/lib/notifications/useNotificationStore";
 import { serverErrorAlreadyShown } from "@/lib/requestError";
 import { actionDone, actionFailed, resolutionDone } from "./actionNotices";
-import { ApiError } from "./types";
+import { ApiError } from "@/lib/apiClient";
 import { JobOutcomeError } from "./useGovernance";
 
 const store = () => useNotificationStore.getState();

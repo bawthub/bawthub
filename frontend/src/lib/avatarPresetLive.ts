@@ -1,9 +1,8 @@
-/**
+/*
  * TASK-3460: `avatar_preset_changed` frames carry the preset a bot put on the
- * user's avatar; windowRelays relays them as this window event and an open
+ * user's avatar; windowRelays relays them as "app:avatar-preset-changed" and an open
  * viewer of that model applies it like a Presets-panel pick.
  */
-export const AVATAR_PRESET_CHANGED_WINDOW_EVENT = "app:avatar-preset-changed";
 
 export interface AvatarPresetChange {
   modelPath: string;

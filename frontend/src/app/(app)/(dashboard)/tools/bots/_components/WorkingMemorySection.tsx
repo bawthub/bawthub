@@ -2,8 +2,8 @@
 
 import { useMemo, useState } from "react";
 import { RefreshCw } from "lucide-react";
-import { useBotIcon } from "@/app/chat/useBotIcon";
-import { Button } from "@/lib/ui";
+import { useBotIcon } from "@/lib/bots/useBotIcon";
+import { Button, Notice } from "@/lib/ui";
 import { SettingSwitch } from "../../settings/context/_components/ContextSettingEditor";
 import { ContextFold } from "../../settings/context/_components/ContextSection";
 import { ToggleButton } from "./ToggleButton";
@@ -56,9 +56,9 @@ export function WorkingMemorySection({ botId, user, number }: { botId: string; u
   const body = (
     <>
       {memory.enabledError && (
-        <p className="rounded-md border border-red-500/30 bg-red-500/10 px-2 py-1 text-caption text-red-200">
+        <Notice tone="error" size="sm">
           {memory.enabledError}
-        </p>
+        </Notice>
       )}
       {memory.enabled === false && !memory.refusal && (
         <p className="text-caption text-white/35">
@@ -68,11 +68,11 @@ export function WorkingMemorySection({ botId, user, number }: { botId: string; u
       )}
 
       {memory.refusal ? (
-        <p className="rounded-md border border-amber-400/30 bg-amber-400/10 px-2 py-1.5 text-caption text-amber-100">
+        <Notice tone="warning" size="sm">
           {memory.refusal.code === "protected_bot"
             ? `Working memory is refused for ${botId}: ${memory.refusal.message}.`
             : `Working memory unavailable: ${memory.refusal.message}`}
-        </p>
+        </Notice>
       ) : (
         <>
           {!folded && (

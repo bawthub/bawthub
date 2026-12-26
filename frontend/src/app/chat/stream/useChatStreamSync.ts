@@ -39,6 +39,7 @@ import { streamGateRefusal, upsertGateNotice } from "./gateNotice";
 import { SELECTED_SESSION_UNAVAILABLE } from "./streamFailure";
 import { getCurrentDisplayedThread } from "../threads/currentDisplayedThread";
 import { recordProviderQuotaNotice } from "./providerQuotaNotice";
+import { onAppEvent } from "@/lib/appEvents";
 
 export interface UseChatStreamSyncArgs {
   selectedBot: string;
@@ -139,14 +140,11 @@ export function useChatStreamSync({
   useEffect(() => { messagesRef.current = messages; }, [messages]);
 
   useEffect(() => {
-    const onQueued = (event: Event) => {
-      const detail = (event as CustomEvent<{ botId: string; userMessageId: string }>).detail;
+    return onAppEvent("app:chat-queued", (detail) => {
       if (detail?.botId !== selectedBot) return;
       // The send is over; if its turn is starting, isBotBusy says so.
       setIsLoading(false);
-    };
-    window.addEventListener("app:chat-queued", onQueued);
-    return () => window.removeEventListener("app:chat-queued", onQueued);
+    });
   }, [selectedBot, setIsLoading]);
 
   // ---- Sync local state from the persistent ChatStreamContext ----

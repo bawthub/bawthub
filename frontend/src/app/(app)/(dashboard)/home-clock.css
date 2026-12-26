@@ -12,19 +12,32 @@
 .home-content-grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  grid-template-areas: "agents" "lookat" "tiles" "activity" "quotas";
+  grid-template-areas: "agents" "comingup" "lookat" "tiles" "activity" "quotas";
   align-items: start;
   gap: 20px;
+}
+/* No empty row, and so no double gap, while Coming up has nothing to show. */
+.home-content-grid:not(:has(.home-content-grid__comingup)) {
+  grid-template-areas: "agents" "lookat" "tiles" "activity" "quotas";
 }
 .home-content-grid__agents { grid-area: agents; }
 .home-content-grid__tiles { grid-area: tiles; }
 .home-content-grid__quotas { grid-area: quotas; }
-/* TASK-3335: Look at sits under Needs you on narrow screens and tops the side
+/* TASK-3335/4086: Coming up and Look at sit under Needs you on narrow screens and top the side
    column on wide ones. The side wrapper is layout-free until then, so each
    element renders once and only reflows. */
+.home-content-grid__comingup { grid-area: comingup; }
 .home-content-grid__lookat { grid-area: lookat; }
 .home-content-grid__side { display: contents; }
 .home-task-activity { grid-area: activity; }
+
+.home-coming-up { border-color: rgba(196, 181, 253, 0.18); background: rgba(167, 139, 250, 0.05); }
+.home-coming-up__icon { width: 26px; height: 26px; }
+.home-coming-up__icon--due { background: rgba(167, 139, 250, 0.16); }
+.home-coming-up__when { display: block; margin-top: 1px; }
+/* A report row has no X; its chevron lines up as if it had one to its right. */
+.home-coming-up__chevron--last { margin-right: 10px; }
+.home-coming-up__example:hover { border-color: rgba(196, 181, 253, 0.3); }
 
 @keyframes home-task-arrive {
   from { opacity: 0; transform: translateY(-4px); }
@@ -84,8 +97,9 @@
 }
 
 @container home-shell (min-width: 1200px) {
-  .home-content-grid {
-    /* TASK-3335: the side column (Look at, Quotas) grows with the screen. */
+  .home-content-grid,
+  .home-content-grid:not(:has(.home-content-grid__comingup)) {
+    /* TASK-3335: the side column (Coming up, Look at, Quotas) grows with the screen. */
     grid-template-columns: minmax(0, 1.95fr) minmax(340px, 1fr);
     /* The tall quotas column spans a trailing 1fr row, so its height doesn't
        stretch the tiles row and leave a gap above Task activity. */

@@ -1,4 +1,6 @@
 import { prisma } from "../../lib/prisma";
+import { installCapabilities } from "../installCapabilities";
+import { availablePages } from "@/lib/installCapabilities";
 import { NAVIGATION_CATALOG } from "@/lib/navigation/catalog";
 import {
   DEFAULT_NAV_FAVORITE_TARGETS,
@@ -7,13 +9,12 @@ import {
 } from "@/lib/navigation/favorites";
 import { LAUNCHER_STYLES } from "@/lib/navigation/styles";
 import { currentSeenKeys } from "@/lib/navigation/unseenDefaults";
-import { restorableSnapshot } from "@/lib/navigation/retireTools";
-import { DEFAULT_MENUS, savedMenu } from "./savedMenu";
+import { sectionedMenu } from "@/lib/navigation/sections";
+import { savedMenusConverted } from "../dataChanges/savedMenus";
+import { DEFAULT_MENUS, restorableSnapshot, savedMenu } from "./savedMenu";
 import { validateMenuSave } from "@/lib/navigation/validation";
 import {
-  deserializeHome,
-  deserializeMain,
-  deserializeTools,
+  menuFromRows,
   menuItemRows,
   targetColumns,
   targetFromColumns,
@@ -23,7 +24,9 @@ import {
 import type { MenuItemRow } from "./menuRows";
 import { NAVIGATION_MENU_KEYS } from "@/lib/navigation/types";
 import type {
+  MainMenuConfig,
   NavCustomDestination,
+  NavigationDestinationDefinition,
   NavigationFavorite,
   NavigationMenuConfig,
   NavigationMenuKey,
@@ -57,12 +60,12 @@ export class NavigationRevisionNotFoundError extends Error {
 
 export async function loadNavigationPayload(entityId: string): Promise<NavigationPayload> {
   await seedNavigationIfEmpty();
-  const [homeConfig, mainConfig, toolsConfig, customDestinations, admin, favoritePreference, shortcutRows] = await Promise.all([
+  const [homeConfig, mainConfig, customDestinations, admin, capabilities, favoritePreference, shortcutRows] = await Promise.all([
     loadMenuConfig("home"),
     loadMenuConfig("main"),
-    loadMenuConfig("tools"),
     loadCustomDestinations(),
     isNavigationAdmin(entityId),
+    installCapabilities(),
     prisma.userPreference.findUnique({
       where: { entityId_key: { entityId, key: NAV_FAVORITES_SETTING_KEY } },
     }),
@@ -71,23 +74,21 @@ export async function loadNavigationPayload(entityId: string): Promise<Navigatio
       orderBy: [{ entityId: "asc" }, { chord: "asc" }],
     }),
   ]);
-  if (!homeConfig || !mainConfig || !toolsConfig) throw new Error("Navigation seed failed");
+  if (!homeConfig || !mainConfig) throw new Error("Navigation seed failed");
   return {
     version: homeConfig.version,
     mainVersion: mainConfig.version,
-    toolsVersion: toolsConfig.version,
     entityId,
     canAdmin: Boolean(admin),
-    catalog: [...NAVIGATION_CATALOG],
+    catalog: availablePages<NavigationDestinationDefinition>(NAVIGATION_CATALOG, capabilities),
     launcherStyles: [...LAUNCHER_STYLES],
     customDestinations,
     favorites: favoritePreference
       ? parseNavigationFavoriteTargets(favoritePreference.value)
       : [...DEFAULT_NAV_FAVORITE_TARGETS],
     shortcuts: mergeNavigationShortcuts(shortcutRows, entityId),
-    home: savedMenu("home", deserializeHome(homeConfig.items), homeConfig.seenKeys),
-    main: savedMenu("main", deserializeMain(mainConfig.items), mainConfig.seenKeys),
-    tools: savedMenu("tools", deserializeTools(toolsConfig.items), toolsConfig.seenKeys),
+    home: savedMenu("home", menuFromRows("home", homeConfig.items), homeConfig.seenKeys),
+    main: savedMenu("main", menuFromRows("main", mainConfig.items), mainConfig.seenKeys),
   };
 }
 
@@ -156,7 +157,6 @@ export async function restoreNavigationRevision(
   const revision = await prisma.navConfigRevision.findFirst({ where: { id: revisionId, menuKey } });
   if (!revision) throw new NavigationRevisionNotFoundError();
   // Snapshots go through the same validator as live saves before they are written back.
-  // Snapshots from before TASK-2174 name retired keys; bring them to the current shape first.
   const snapshot = restorableSnapshot(menuKey, revision.snapshot, expectedVersion);
   const validation = validateMenuSave(menuKey, snapshot);
   if (!snapshot || !validation.ok) {
@@ -191,10 +191,11 @@ async function commitMenu(
   entityId: string,
   menuKey: NavigationMenuKey,
   expectedVersion: number,
-  menu: NavigationMenuConfig,
+  requested: NavigationMenuConfig,
   customDestinations: NavCustomDestination[],
   writeCustomDestinations: boolean,
 ) {
+  const menu = menuKey === "main" ? sectionedMenu(requested as MainMenuConfig) : requested;
   await prisma.$transaction(async (tx) => {
     // The saved menu came from a payload that already showed every catalog
     // destination, so all of them now count as seen (TASK-1347).
@@ -211,8 +212,7 @@ async function commitMenu(
         menuKey,
         version: expectedVersion + 1,
         authorId: entityId,
-        // seenKeys lets a restore know which one-time migrations this menu already had.
-        snapshot: toJsonValue({ [menuKey]: menu, customDestinations, seenKeys: currentSeenKeys() }),
+        snapshot: toJsonValue({ [menuKey]: menu, customDestinations }),
       },
     });
   });
@@ -239,6 +239,7 @@ function seedNavigationIfEmpty(): Promise<void> {
 }
 
 async function seedNavigation() {
+  await savedMenusConverted();
   for (const entityId of seedNavigationAdminIds()) {
     await prisma.navigationAdmin.upsert({ where: { entityId }, create: { entityId }, update: {} });
   }

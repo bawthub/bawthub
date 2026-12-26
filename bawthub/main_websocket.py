@@ -31,13 +31,6 @@ from starlette.requests import Request
 
 import bawthub.openai_realtime_api_events as ora
 from bawthub.call_windows import router as call_windows_router
-from bawthub.connections import (
-    ConnectionUnavailable,
-    note_legacy_env,
-    require_field,
-    resolve,
-    service_headers,
-)
 from bawthub.constants import (
     LLM_API_KEY,
     LLM_SERVER,
@@ -216,107 +209,6 @@ def _check_server_status(server_url: str, headers: dict | None = None) -> bool:
     except (httpx.HTTPError, httpx.InvalidURL) as e:
         log_probe_state(logger, server_url, False, f"error={type(e).__name__}")
         return False
-
-
-def _ha_number(value: object) -> float | None:
-    if isinstance(value, bool):
-        return None
-    if isinstance(value, int | float):
-        return float(value)
-    return None
-
-
-_HA_CONNECTION = "integration/home-assistant"
-
-
-def ha_credentials() -> tuple[str | None, str | None]:
-    """Home Assistant URL and token (TASK-1476): the llm-bawt
-    integration/home-assistant connection, or, only when llm-bawt has none
-    configured, the deprecated HOME_ASSISTANT_*/HA_* env vars. Raises
-    ConnectionUnavailable for a connection that exists but can't be read."""
-
-    def legacy_env() -> tuple[str | None, str | None]:
-        note_legacy_env(
-            _HA_CONNECTION,
-            ["HOME_ASSISTANT_URL", "HA_URL", "HOME_ASSISTANT_TOKEN", "HA_TOKEN"],
-        )
-        return (
-            os.environ.get("HOME_ASSISTANT_URL") or os.environ.get("HA_URL"),
-            os.environ.get("HOME_ASSISTANT_TOKEN") or os.environ.get("HA_TOKEN"),
-        )
-
-    resolved = resolve(
-        _HA_CONNECTION,
-        from_connection=lambda c: (
-            require_field(_HA_CONNECTION, c, "meta", "url"),
-            require_field(_HA_CONNECTION, c, "secret", "token"),
-        ),
-        from_env=legacy_env,
-    )
-    return resolved or (None, None)
-
-
-def _load_ha_weather() -> dict[str, str | float | None]:
-    try:
-        ha_url, ha_token = ha_credentials()
-    except ConnectionUnavailable as exc:
-        logger.warning("Home Assistant weather unavailable: %s", exc)
-        return {"error": "Home Assistant connection is unavailable"}
-    weather_entity_id = (
-        os.environ.get("HOME_ASSISTANT_WEATHER_ENTITY_ID")
-        or os.environ.get("HA_WEATHER_ENTITY_ID")
-        or "weather.forecast_home"
-    )
-
-    if not ha_url:
-        return {"error": "Home Assistant is not configured"}
-    if not ha_token:
-        return {"error": "Home Assistant token is not configured"}
-
-    state_url = f"{ha_url.rstrip('/')}/api/states/{weather_entity_id}"
-
-    try:
-        response = requests.get(
-            state_url,
-            headers={
-                "Authorization": f"Bearer {ha_token}",
-                "Content-Type": "application/json",
-            },
-            timeout=3,
-        )
-        response.raise_for_status()
-        payload = response.json()
-    except (ValueError, requests.exceptions.RequestException) as exc:
-        logger.warning(
-            "Could not load Home Assistant weather from %s: %s", state_url, exc
-        )
-        return {"error": "Could not load Home Assistant weather"}
-
-    if not isinstance(payload, dict):
-        logger.warning("Unexpected Home Assistant weather payload: %r", payload)
-        return {"error": "Unexpected Home Assistant weather payload"}
-
-    attributes = payload.get("attributes")
-    if not isinstance(attributes, dict):
-        attributes = {}
-
-    state = payload.get("state")
-    friendly_name = attributes.get("friendly_name")
-    temperature_unit = attributes.get("temperature_unit")
-    apparent_temperature = attributes.get("apparent_temperature")
-    if apparent_temperature is None:
-        apparent_temperature = attributes.get("feels_like")
-
-    return {
-        "temperature": _ha_number(attributes.get("temperature")),
-        "temperature_unit": temperature_unit
-        if isinstance(temperature_unit, str)
-        else None,
-        "apparent_temperature": _ha_number(apparent_temperature),
-        "state": state if isinstance(state, str) else None,
-        "friendly_name": friendly_name if isinstance(friendly_name, str) else None,
-        "error": None,
-    }
 
 
 async def debug_running_tasks():
@@ -625,151 +517,6 @@ async def get_health():
     return health
 
 
-@app.get("/v1/ha/weather")
-def get_ha_weather():
-    return _load_ha_weather()
-
-
-@app.get("/v1/tts/status-page", response_class=HTMLResponse)
-async def tts_status_page(refresh: bool = False):
-    """Mobile-friendly HTML status page for the multi-provider TTS framework.
-
-    Renders the same data as `/v1/tts/providers` and `/v1/tts/voices` but as
-    a self-contained HTML document with no JS dependencies — designed so a
-    reviewer can pull up a single URL on their phone, see provider health
-    at a glance, and confirm voice routing is working.
-
-    Uses cached provider health by default so the 10 s auto-refresh does not
-    probe every provider; ``?refresh=true`` forces a live probe.
-    """
-    registry = get_registry()
-    statuses = await registry.describe_all(refresh_health=refresh)
-    voices = registry.list_all_voices(only_available=False)
-
-    def _badge(healthy: bool, configured: bool) -> str:
-        if healthy:
-            return '<span class="b ok">healthy</span>'
-        if configured:
-            return '<span class="b err">unhealthy</span>'
-        return '<span class="b mute">not configured</span>'
-
-    def _esc(s: object) -> str:
-        s = "" if s is None else str(s)
-        return (
-            s.replace("&", "&amp;")
-            .replace("<", "&lt;")
-            .replace(">", "&gt;")
-            .replace('"', "&quot;")
-        )
-
-    rows = []
-    for s in statuses:
-        extras_html = "".join(
-            f"<dt>{_esc(k)}</dt><dd>{_esc(v)}</dd>" for k, v in (s.extras or {}).items()
-        )
-        rows.append(
-            f"""
-        <article>
-          <header>
-            <h2>{_esc(s.name)}</h2>
-            {_badge(s.healthy, s.configured)}
-          </header>
-          <p class="detail">{_esc(s.detail or "OK")}</p>
-          <table>
-            <tr><th>Endpoint</th><td>{_esc(s.endpoint or "—")}</td></tr>
-            <tr><th>Voices</th><td>{s.voice_count}</td></tr>
-            <tr><th>Configured</th><td>{"yes" if s.configured else "no"}</td></tr>
-          </table>
-          <details>
-            <summary>extras</summary>
-            <dl>{extras_html}</dl>
-          </details>
-        </article>"""
-        )
-
-    voice_rows = "".join(
-        f"<tr><td>{_esc(v.provider)}</td><td>{_esc(v.id)}</td>"
-        f"<td>{_esc(v.name)}</td><td>{_esc(v.description)}</td></tr>"
-        for v in voices[:200]  # cap so a 400-voice Azure list stays readable
-    )
-
-    default_provider = registry.default_provider_name or "<insertion order>"
-    total_voices = len(voices)
-
-    return f"""<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="refresh" content="10; url=?refresh=false">
-<title>BawtHub TTS — provider status</title>
-<style>
- :root {{ --text-caption: max(12px, 0.75rem); --text-label: max(13px, 0.8125rem); --text-body: max(14px, 0.875rem); --text-reading: max(16px, 1rem); --text-title: max(18px, 1.125rem); --text-subtitle: max(20px, 1.25rem); --text-heading: max(24px, 1.5rem); --text-display: max(32px, 2rem); }}
-
-  :root {{
-    --bg: #0f172a; --fg: #e2e8f0; --muted: #94a3b8;
-    --card: #1e293b; --line: #334155;
-    --ok: #10b981; --err: #ef4444; --warn: #f59e0b;
-  }}
-  * {{ box-sizing: border-box; }}
-  body {{
-    margin: 0; padding: 16px; background: var(--bg); color: var(--fg);
-    font: 14px/1.5 -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
-    max-width: 720px; margin: 0 auto;
-  }}
-  h1 {{ margin: 0 0 4px; font-size: var(--text-subtitle); }}
-  .sub {{ color: var(--muted); font-size: var(--text-caption); margin-bottom: 16px; }}
-  .sub code {{ background: var(--card); padding: 2px 6px; border-radius: 3px; }}
-  article {{
-    background: var(--card); border-radius: 8px; padding: 12px 14px;
-    margin-bottom: 12px; border: 1px solid var(--line);
-  }}
-  article header {{ display: flex; align-items: center; gap: 10px; }}
-  article h2 {{ margin: 0; font-size: var(--text-reading); flex: 1; }}
-  .b {{ font-size: var(--text-caption); padding: 2px 8px; border-radius: 999px;
-        text-transform: uppercase; letter-spacing: 0.05em; font-weight: 600; }}
-  .b.ok {{ background: rgba(16,185,129,.15); color: var(--ok); }}
-  .b.err {{ background: rgba(239,68,68,.15); color: var(--err); }}
-  .b.mute {{ background: rgba(148,163,184,.15); color: var(--muted); }}
-  .detail {{ color: var(--muted); margin: 6px 0 8px; font-size: var(--text-label); }}
-  table {{ width: 100%; border-collapse: collapse; font-size: var(--text-label); }}
-  th, td {{ text-align: left; padding: 4px 0; }}
-  th {{ color: var(--muted); font-weight: 500; width: 110px; }}
-  details {{ margin-top: 8px; font-size: var(--text-caption); }}
-  summary {{ color: var(--muted); cursor: pointer; }}
-  dl {{ display: grid; grid-template-columns: 110px 1fr; gap: 2px 8px; margin: 8px 0 0; }}
-  dt {{ color: var(--muted); }}
-  dd {{ margin: 0; word-break: break-word; }}
-  .voices {{ background: var(--card); border-radius: 8px; border: 1px solid var(--line);
-             padding: 12px 14px; }}
-  .voices h2 {{ margin: 0 0 8px; font-size: var(--text-reading); }}
-  .voices table {{ font-size: var(--text-caption); }}
-  .voices th {{ width: auto; border-bottom: 1px solid var(--line);
-                padding: 6px 8px 6px 0; }}
-  .voices td {{ padding: 4px 8px 4px 0; border-bottom: 1px solid var(--line);
-                vertical-align: top; }}
-  .voices td:first-child {{ color: var(--muted); white-space: nowrap; }}
-</style>
-</head>
-<body>
-<h1>BawtHub TTS — provider status</h1>
-<p class="sub">
-  default provider: <code>{_esc(default_provider)}</code>
-  · total voices: <code>{total_voices}</code>
-  · auto-refresh 10s
-  · <a href="?refresh=true" style="color:var(--ok)">force probe</a>
-</p>
-{"".join(rows) or "<p>No providers registered.</p>"}
-<div class="voices">
-  <h2>Voice catalog</h2>
-  <table>
-    <thead><tr><th>provider</th><th>id</th><th>name</th><th>description</th></tr></thead>
-    <tbody>{voice_rows or '<tr><td colspan="4" style="color:var(--muted)">no voices</td></tr>'}</tbody>
-  </table>
-</div>
-</body></html>"""
-
-
 @app.get("/v1/tts/providers")
 async def tts_providers(refresh: bool = True):
     """Snapshot every registered TTS provider's status.
@@ -1049,129 +796,6 @@ async def tts_preview(body: TtsPreviewRequest):
     )
 
 
-# =============================================================================
-# Memory API Proxy - Forward requests to the LLM server's memory endpoints
-# =============================================================================
-
-
-async def _proxy_llm(
-    method: str,
-    path: str,
-    params: dict[str, Any],
-    *,
-    body: Any = None,
-    mutation: bool = False,
-) -> JSONResponse:
-    """llm-bawt's own answer and status, or 503 when it gives none."""
-    try:
-        async with llm_client(10, follow_redirects=True) as http:
-            response = await http.request(
-                method,
-                f"{LLM_SERVER}{path}",
-                params={k: v for k, v in params.items() if v not in (None, "")},
-                json=body,
-                headers=service_headers() if mutation else {},
-            )
-        return JSONResponse(content=response.json(), status_code=response.status_code)
-    except (httpx.HTTPError, ValueError) as e:
-        logger.warning("LLM server request failed: %s", e)
-        raise HTTPException(status_code=503, detail="LLM server unavailable") from e
-
-
-@app.get("/v1/memory/history")
-async def get_memory_history(
-    bot_id: str | None = None, user_id: str | None = None, limit: int = 50
-):
-    return await _proxy_llm(
-        "GET",
-        "/v1/history",
-        {"limit": limit, "user_id": user_id, "bot_id": bot_id},
-    )
-
-
-@app.delete("/v1/memory/history")
-async def clear_memory_history(bot_id: str | None = None, user_id: str | None = None):
-    return await _proxy_llm(
-        "DELETE",
-        "/v1/history",
-        {"bot_id": bot_id, "user_id": user_id},
-        mutation=True,
-    )
-
-
-@app.delete("/v1/memory/history/{message_id}")
-async def delete_history_message(
-    message_id: str, bot_id: str | None = None, user_id: str | None = None
-):
-    return await _proxy_llm(
-        "DELETE",
-        f"/v1/history/{quote(message_id, safe='')}",
-        {"bot_id": bot_id, "user_id": user_id},
-        mutation=True,
-    )
-
-
-@app.get("/v1/profiles")
-async def list_profiles(
-    entity_type: str = "user",
-    entity_id: str | None = None,
-    bot_id: str | None = None,
-):
-    return await _proxy_llm(
-        "GET",
-        "/v1/profiles",
-        {"entity_type": entity_type, "entity_id": entity_id, "bot_id": bot_id},
-    )
-
-
-@app.get("/v1/profiles/{entity_id}")
-async def get_profile(
-    entity_id: str, entity_type: str = "user", bot_id: str | None = None
-):
-    return await list_profiles(entity_type, entity_id, bot_id)
-
-
-@app.post("/v1/memory/forget")
-async def forget_messages(
-    request: Request, bot_id: str | None = None, user_id: str | None = None
-):
-    return await _proxy_llm(
-        "POST",
-        "/v1/memory/forget",
-        {"bot_id": bot_id, "user_id": user_id},
-        body=await request.json(),
-        mutation=True,
-    )
-
-
-@app.post("/v1/memory/restore")
-async def restore_messages(bot_id: str | None = None, user_id: str | None = None):
-    return await _proxy_llm(
-        "POST",
-        "/v1/memory/restore",
-        {"bot_id": bot_id, "user_id": user_id},
-        mutation=True,
-    )
-
-
-@app.get("/v1/memory/preview/recent")
-async def preview_recent_messages(
-    count: int = 10, bot_id: str | None = None, user_id: str | None = None
-):
-    return await _proxy_llm(
-        "GET",
-        "/v1/memory/preview/recent",
-        {"count": count, "bot_id": bot_id, "user_id": user_id},
-    )
-
-
-@app.get("/v1/memory/stats")
-async def get_memory_stats(bot_id: str | None = None, user_id: str | None = None):
-    return await _proxy_llm(
-        "GET", "/v1/memory/stats", {"bot_id": bot_id, "user_id": user_id}
-    )
-
-
 @app.websocket("/v1/realtime")
 async def websocket_route(websocket: WebSocket):
     global _last_profile, _current_profile
@@ -1187,7 +811,10 @@ async def websocket_route(websocket: WebSocket):
             frame = frame.f_back
         _current_profile.start(caller_frame=frame)
 
-    if SEMAPHORE.locked():
+    page_id = websocket.query_params.get("page", "")
+    # TASK-4199: a redial takes the place of this page's dropped connection.
+    redial = voice_sessions.replace_page_calls(page_id)
+    if SEMAPHORE.locked() and not redial:
         # Waiting in line would leave the caller talking to nobody.
         await websocket.accept(subprotocol="realtime")
         await _report_websocket_exception(websocket, MissingServiceAtCapacity("call"))
@@ -1197,9 +824,7 @@ async def websocket_route(websocket: WebSocket):
         try:
             task = asyncio.current_task()
             assert task is not None  # websocket_route runs in an asyncio task
-            connection_id = voice_sessions.connect(
-                task, page_id=websocket.query_params.get("page", "")
-            )
+            connection_id = voice_sessions.connect(task, page_id=page_id)
         except AdmissionDenied:
             await websocket.close(
                 code=status.WS_1013_TRY_AGAIN_LATER,
@@ -1213,8 +838,10 @@ async def websocket_route(websocket: WebSocket):
             # will not connect.
             await websocket.accept(subprotocol="realtime")
 
-            handler = BawtHubHandler()
-            voice_sessions.set_speaker(connection_id, handler.speak_delivered)
+            handler = BawtHubHandler(page_id)
+            voice_sessions.set_speaker(
+                connection_id, handler.speak_delivered, handler.stop_sending
+            )
             async with handler:
                 await handler.start_up()
                 await _run_route(websocket, handler, connection_id)
@@ -1245,6 +872,8 @@ def _service_label(exc: MissingServiceAtCapacity | MissingServiceTimeout) -> str
 async def _report_websocket_exception(websocket: WebSocket, exc: Exception):
     error_message = None
     tts_error_message = None
+    # A page redials after 1011 but not after 1013: a full server is an answer.
+    code = status.WS_1011_INTERNAL_ERROR
 
     for leaf in iter_leaf_exceptions(exc):
         if isinstance(leaf, MissingServiceUnavailable):
@@ -1253,6 +882,8 @@ async def _report_websocket_exception(websocket: WebSocket, exc: Exception):
                 "Please try again later."
             )
         elif isinstance(leaf, MissingServiceAtCapacity):
+            if leaf.service == "call":
+                code = status.WS_1013_TRY_AGAIN_LATER
             error_message = (
                 "Too many people are on calls right now. Please try again later."
                 if leaf.service == "call"
@@ -1285,7 +916,7 @@ async def _report_websocket_exception(websocket: WebSocket, exc: Exception):
 
         try:
             await websocket.close(
-                code=status.WS_1011_INTERNAL_ERROR,
+                code=code,
                 reason=error_message.encode("utf-8")[:120].decode(
                     "utf-8", errors="ignore"
                 ),
@@ -1309,7 +940,7 @@ async def _run_route(websocket: WebSocket, handler: BawtHubHandler, connection_i
     )
     try:
         async with asyncio.TaskGroup() as tg:
-            tg.create_task(
+            receiving = tg.create_task(
                 receive_loop(
                     websocket, handler, emit_queue, connection_id, pcm16=pcm16
                 ),
@@ -1320,11 +951,24 @@ async def _run_route(websocket: WebSocket, handler: BawtHubHandler, connection_i
                 name="emit_loop()",
             )
             tg.create_task(handler.quest_manager.wait(), name="quest_manager.wait()")
+            replaced = tg.create_task(
+                _stop_when_replaced(connection_id), name="replaced()"
+            )
+            # The group waits for every task, and this one may never finish.
+            receiving.add_done_callback(lambda _: replaced.cancel())
             if logger.isEnabledFor(logging.DEBUG):
                 tg.create_task(debug_running_tasks(), name="debug_running_tasks()")
     finally:
         watcher.cancel()
         logger.info("websocket_route() finished")
+
+
+async def _stop_when_replaced(connection_id: str) -> NoReturn:
+    """TASK-4199: end a connection whose page dialed again, without waiting
+    for a close handshake with a peer that is gone."""
+    await voice_sessions.wait_replaced(connection_id)
+    logger.info("Call connection replaced by its page's redial")
+    raise WebSocketClosedError()
 
 
 async def _refuse(websocket: WebSocket, reason: str) -> NoReturn:
@@ -1465,8 +1109,6 @@ async def receive_loop(
         elif not voice_sessions.is_admitted(connection_id):
             await _refuse(websocket, "Voice session not configured")
 
-        message_to_record = message
-
         if isinstance(message, ora.InputAudioBufferAppend):
             data = base64.b64decode(message.audio)
             pcm = (
@@ -1476,10 +1118,6 @@ async def receive_loop(
             )
             if pcm is None:
                 continue
-
-            message_to_record = ora.BawtHubInputAudioBufferAppendAnonymized(
-                number_of_samples=pcm.size,
-            )
 
             if pcm.size:
                 await handler.receive((SAMPLE_RATE, pcm[np.newaxis, :]))
@@ -1500,8 +1138,6 @@ async def receive_loop(
 
         elif isinstance(message, ora.BawtHubAttachment):
             handler.attachments.update(message)
-            # A private bot's attachment is never written anywhere.
-            message_to_record = message.model_copy(update={"part": None})
 
         elif isinstance(message, ora.BawtHubForceResponse):
             await handler.force_response()
@@ -1517,9 +1153,6 @@ async def receive_loop(
 
         else:
             logger.info("Ignoring message: %s", str(message)[:100])
-
-        if message_to_record is not None and handler.recorder is not None:
-            await handler.recorder.add_event("client", message_to_record)
 
 
 class EmitDebugLogger:
@@ -1600,9 +1233,6 @@ async def emit_loop(
                     continue
 
         emit_debug_logger.on_emit(to_emit)
-
-        if handler.recorder is not None:
-            await handler.recorder.add_event("server", to_emit)
 
         try:
             await websocket.send_text(to_emit.model_dump_json())

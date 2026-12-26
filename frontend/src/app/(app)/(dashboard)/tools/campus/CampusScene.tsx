@@ -9,7 +9,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Pin } from "lucide-react";
 import { BotActivityAvatar } from "@/app/_components/BotActivityAvatar";
-import { useBotColors } from "@/app/chat/useBotColors";
+import { useBotColors } from "@/lib/bots/useBotColors";
 import { useStreamingBotIds } from "@/app/chat/stream/useStreamingBotIds";
 import { useFailedTurnBots } from "@/app/chat/turns/failedTurnBots";
 import { useBotRailUnread } from "@/app/(app)/botRailUnread";
@@ -37,7 +37,7 @@ import { TossStage } from "./campusTossStage";
 import { TossSprite } from "./TossSprite";
 import { CampusTaskBoard } from "./CampusTaskBoard";
 import { placePreview, previewTone } from "./campusPreview";
-import { useTaskModalStore } from "@/app/tasks/useTaskModalStore";
+import { useTaskModalStore } from "@/lib/useTaskModalStore";
 import { activateSurface, surfaceDestination, surfaceTooltip } from "./campusNavigation";
 
 const MAX_TOSSES = 6;

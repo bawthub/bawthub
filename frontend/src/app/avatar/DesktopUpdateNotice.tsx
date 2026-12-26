@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect } from "react";
-import { DESKTOP_HIT } from "./desktopMode";
+import { DESKTOP_HIT } from "@/lib/desktopMode";
 import { noticeText, type DesktopUpdateNotice as Notice } from "./desktopUpdate";
 
 const button = "h-7 shrink-0 rounded-[6px] px-2.5 text-caption font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]";

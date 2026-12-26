@@ -1,4 +1,4 @@
-import { notify } from "../../notifications/notify";
+import { notify } from "@/lib/notifications/notify";
 
 /** How long after a reply starts to report whether it is audible (TASK-3402). */
 export const PLAYBACK_CHECK_MS = 1500;

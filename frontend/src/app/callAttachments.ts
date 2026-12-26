@@ -25,7 +25,8 @@ import { useChatUiStore } from "./chat/useChatUiStore";
 import {
   claimForCall, releaseAttachments, uploadAttachmentsForSend, uploadResultToAttachment, type ImageAttachment,
 } from "./chat/useImageAttachments";
-import { notify } from "./notifications/notify";
+import { notify } from "@/lib/notifications/notify";
+import { useVoiceCallControls } from "./voiceCallControls";
 
 /** One attachment as the voice server hears of it. */
 export interface CallAttachmentReport {
@@ -95,6 +96,7 @@ export function startCallAttachments({ bot, userId, inline, isAgent, send }: Cal
     if (!inline) {
       const { results, failed } = await uploadAttachmentsForSend([image], {
         source: "chat_upload", targetBot: bot, entityId: userId ?? undefined,
+        sessionId: useVoiceCallControls.getState().callThread,
       });
       if (results[0]) return { reason: null, chip: uploadResultToAttachment(results[0]), attachment_id: results[0].assetId };
       // TASK-3360: the bot turned private since this page loaded; go inline.

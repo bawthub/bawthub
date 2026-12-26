@@ -12,11 +12,10 @@ const renderToStaticMarkup = (element: React.ReactNode) => renderStatic(
 import { ReasoningBody, LIVE_REASONING_MAX_CHARS, liveReasoningTail } from "./ReasoningBody";
 import { ReasoningLane, ReasoningSurface } from "../ReasoningLane";
 import { ReasoningPane } from "./ReasoningPane";
-import ReasoningActivityContent from "../ReasoningActivityContent";
 
 const longReasoning = `EARLIER_ONLY\n${"Checking **options** with `code`.\n\n".repeat(6000)}`.slice(0, 175_980) + "\nLATEST_ONLY";
-const renderBody = (reasoning: string, streaming: boolean, reasoningBursts?: string[]) =>
-  renderToStaticMarkup(<ReasoningBody reasoning={reasoning} streaming={streaming} reasoningBursts={reasoningBursts} className="test-body" />);
+const renderBody = (reasoning: string, streaming: boolean) =>
+  renderToStaticMarkup(<ReasoningBody reasoning={reasoning} streaming={streaming} className="test-body" />);
 
 function assertBounded(html: string) {
   assert.match(html, /LATEST_ONLY/);
@@ -61,11 +60,7 @@ test("tail avoids a split surrogate pair and covers exact limit/empty input", ()
   assert.doesNotMatch(renderBody(exact, true), /Showing the latest/);
 });
 
-test("live burst rendering has one aggregate budget, not one budget per burst", () => {
-  assertBounded(renderBody(longReasoning, true, Array.from({ length: 50 }, () => longReasoning)));
-});
-
-test("completion restores all plain text and preserves separate burst whitespace", () => {
+test("completion restores all plain text and keeps its whitespace", () => {
   const html = renderBody(longReasoning, false);
   assert.match(html, /EARLIER_ONLY/);
   assert.match(html, /LATEST_ONLY/);
@@ -74,7 +69,7 @@ test("completion restores all plain text and preserves separate burst whitespace
   assert.doesNotMatch(html, /Showing the latest|<strong|<code/);
   const earlier = "**earlier**\n\n    keep  spaces";
   const latest = "**latest**\n\tkeep tabs";
-  const bursts = renderBody(`${earlier}\n${latest}`, false, [earlier, latest]);
+  const bursts = renderBody(`${earlier}\n${latest}`, false);
   // TASK-3172: settled reasoning keeps the streamed per-line rows and hairlines.
   assert.ok(bursts.includes("    keep  spaces"));
   assert.ok(bursts.includes("\tkeep tabs"));
@@ -94,9 +89,8 @@ test("inline remains bounded after answer content starts and collapses at comple
   assert.doesNotMatch(completed, /EARLIER_ONLY|LATEST_ONLY/);
 });
 
-test("floating surface bounds canonical reasoning plus all bursts", () => {
-  assertBounded(renderToStaticMarkup(<ReasoningSurface reasoning={longReasoning}
-    reasoningBursts={[longReasoning, longReasoning]} live open variant="floating" />));
+test("floating surface bounds its reasoning", () => {
+  assertBounded(renderToStaticMarkup(<ReasoningSurface reasoning={longReasoning} live open variant="floating" />));
   const collapsed = renderToStaticMarkup(<ReasoningSurface reasoning={longReasoning} live open={false} variant="floating" />);
   assert.ok(collapsed.length < 5000);
 });
@@ -115,24 +109,18 @@ test("a thought folds to a two-line preview as soon as its run ends", () => {
   assert.doesNotMatch(done, /words/);
 });
 
-test("completed inline, floating and activity reasoning strip syntax into escaped text", () => {
+test("completed inline and floating reasoning strip syntax into escaped text", () => {
   const reasoning = "**literal**\n\n    spaces\n[link](https://example.com) ![image](https://example.com/image) TASK-1919 <b>tag</b>";
-  const activity = { parts: [{ key: "r", kind: "reasoning" as const, text: reasoning, offset: null }], calls: [], ordered: false };
   const surfaces = [
     <ReasoningSurface key="inline" reasoning={reasoning} live={false} open />,
     <ReasoningSurface key="floating" reasoning={reasoning} live={false} open variant="floating" />,
-    <ReasoningActivityContent key="activity" activity={activity} />,
   ];
   for (const surface of surfaces) {
     const html = renderToStaticMarkup(surface);
     // TASK-3172: settled text keeps its streamed one-row-per-line layout.
-    // The activity panel renders its own single block.
-    if (surface.key === "activity") assert.match(html, /literal\n\n {4}spaces\nlink image TASK-1919/);
-    else {
-      assert.match(html, />literal</);
-      assert.match(html, /> {4}spaces</);
-      assert.match(html, />link image TASK-1919/);
-    }
+    assert.match(html, />literal</);
+    assert.match(html, /> {4}spaces</);
+    assert.match(html, />link image TASK-1919/);
     // The invisible docked width probe is intentionally outside this display-only scope.
     const display = html.match(/<div class="[^"]*whitespace-pre-wrap[^"]*">([\s\S]*?)<\/div>/)?.[1];
     assert.ok(display);

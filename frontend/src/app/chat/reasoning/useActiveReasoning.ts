@@ -19,7 +19,6 @@ export interface ActiveReasoningView {
   turnId?: string;
   reasoning: string;
   reasoningUpdatedAt: number;
-  reasoningBreakOffsets: number[];
   reasoningSegments?: ReasoningSegment[];
   pendingActivity?: ToolActivityCall[];
 }
@@ -54,7 +53,6 @@ export function useActiveReasoning(
           turnId: remote.turnId,
           reasoning: remote.reasoning,
           reasoningUpdatedAt: remote.updatedAt,
-          reasoningBreakOffsets: remote.reasoningBreakOffsets,
         }
       : local?.reasoningUpdatedAt != null
         ? {
@@ -63,7 +61,6 @@ export function useActiveReasoning(
             terminalError: local.status === "error",
             reasoning: local.reasoning,
             reasoningUpdatedAt: local.reasoningUpdatedAt,
-            reasoningBreakOffsets: local.reasoningBreakOffsets,
             reasoningSegments: local.reasoningSegments,
             pendingActivity: local.pendingActivity[local.userMessageId],
           }

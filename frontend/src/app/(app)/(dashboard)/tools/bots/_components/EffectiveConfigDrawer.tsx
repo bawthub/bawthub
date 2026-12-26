@@ -1,9 +1,10 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { X, Layers, AlertTriangle } from "lucide-react";
+import { X, Layers } from "lucide-react";
 import { toolsApi } from "@/app/tools/api";
 import { PopupShell } from "@/lib/ui/PopupShell";
+import { Notice } from "@/lib/ui/Notice";
 
 /**
  * Effective-config inspector drawer (TASK-487/507).
@@ -86,10 +87,7 @@ export default function EffectiveConfigDrawer({ slug, open, onClose }: Props) {
         <div className="flex-1 overflow-y-auto px-4 py-3 space-y-4">
           {loading && <p className="text-caption text-white/45">Resolving…</p>}
           {error && (
-            <div className="flex items-start gap-2 rounded-lg border border-red-400/30 bg-red-500/10 p-2.5 text-caption text-red-200/85">
-              <AlertTriangle className="mt-px h-3.5 w-3.5 shrink-0" />
-              <span>Inspection failed: {error.message}</span>
-            </div>
+            <Notice tone="error" size="sm">Inspection failed: {error.message}</Notice>
           )}
 
           {data && (

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test, { beforeEach } from "node:test";
 
-import { callComposerClearDraft, callComposerEdit, callComposerHearsDropped, callComposerKeepOnHangUp, callComposerFinal, callComposerHolds, callComposerSendDraft, startCallComposer, useCallComposerHeld } from "./callComposer";
+import { callComposerEdit, callComposerHearsDropped, callComposerKeepOnHangUp, callComposerFinal, callComposerHolds, startCallComposer, useCallComposerHeld } from "./callComposer";
 import { getChatDraft, useChatUiStore } from "./chat/useChatUiStore";
 import { useVoiceCallControls } from "./voiceCallControls";
 
@@ -72,18 +72,11 @@ test("Edit with nothing under review does nothing", () => {
   assert.equal(cancelled, 0);
 });
 
-test("the bar's held state follows Edit, and Send / Clear end it", () => {
+test("the bar's held state follows Edit, and emptying the draft ends it", () => {
   review("first");
   callComposerEdit();
   assert.equal(useCallComposerHeld.getState().bot, BOT);
-  callComposerFinal(BOT, "second");
-  assert.equal(callComposerSendDraft(), true);
-  assert.deepEqual(sent, ["first second"]);
-  assert.equal(useCallComposerHeld.getState().bot, null);
-  review("again");
-  callComposerEdit();
-  callComposerClearDraft();
-  assert.equal(draft(), "");
+  useChatUiStore.getState().setDraft(BOT, "");
   assert.equal(useCallComposerHeld.getState().bot, null);
 });
 
@@ -111,10 +104,14 @@ test("TASK-4094: with the send keyword on, hanging up mid-message keeps what was
   assert.equal(draft(), "buy milk and");
 });
 
-test("TASK-4094: words already sent are not kept again", () => {
-  useVoiceCallControls.setState({ sendOnKeyword: true, controls: { ...useVoiceCallControls.getState().controls!, conversationPhase: "waiting_llm" }, liveUserText: "buy milk" });
+test("hanging up while words wait for an upload keeps them; once they went out it doesn't", () => {
+  const waiting = { sendOnKeyword: false, controls: { ...useVoiceCallControls.getState().controls!, conversationPhase: "waiting_llm" as const, startOver: () => false } };
+  useVoiceCallControls.setState({ ...waiting, liveUserText: "" }); // response.created cleared them
   assert.equal(callComposerKeepOnHangUp(), null);
   assert.equal(draft(), "");
+  useVoiceCallControls.setState({ ...waiting, liveUserText: "what is this" });
+  assert.equal(callComposerKeepOnHangUp(), BOT);
+  assert.equal(draft(), "what is this");
 });
 
 test("TASK-4094: after Edit, the keyword at the end sends the draft without it", async () => {

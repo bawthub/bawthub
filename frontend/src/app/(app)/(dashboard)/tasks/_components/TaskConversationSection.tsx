@@ -10,14 +10,15 @@
  * composes only, per task spec.
  */
 
+import { confirmAction } from "@/lib/ui/confirmAction";
 import { useId, useState } from "react";
 import { ChevronDown, ChevronUp, Link as LinkIcon, Loader2, MessagesSquare, Star, StarOff, Unlink2 } from "lucide-react";
 import { useRouter } from "@/lib/routing";
 import { asBotSlug, type BotSlug } from "@/lib/botSlug";
 import { useBots } from "@/lib/useBots";
-import { useBotColors } from "@/app/chat/useBotColors";
+import { useBotColors } from "@/lib/bots/useBotColors";
 import { getPalette, type BotColorPalette } from "@/lib/botColorUtils";
-import { BotAvatar } from "@/app/chat/BotAvatar";
+import { BotAvatar } from "@/lib/bots/BotAvatar";
 import type { BotRecord } from "@/lib/useBots";
 import type { TaskConversationContext, TaskConversationContextSession } from "@/app/tasks/taskContext/api";
 import {
@@ -26,9 +27,10 @@ import {
   useUnlinkTaskConversationSession,
 } from "@/app/tasks/taskContext/useTaskConversationContext";
 import LinkToTaskModal from "@/app/tasks/link/LinkToTaskModal";
-import { formatRelativeTime } from "@/app/chat/threads/threadPresentation";
+import { timeAgo } from "@/lib/dates";
 import RetryButton from "./RetryButton";
 import TaskHistoryDisclosure from "./TaskHistoryDisclosure";
+import { Notice } from "@/lib/ui/Notice";
 
 const SECTION_LABEL = "text-caption font-semibold uppercase tracking-[0.14em] text-white/55";
 
@@ -139,7 +141,7 @@ function SessionRow({
   now,
 }: SessionRowProps) {
   const openLabel = isContinuation ? "Open conversation" : "Continue here";
-  const lastUsed = formatRelativeTime(session.lastUsedAt, now);
+  const lastUsed = timeAgo(session.lastUsedAt, now, { dateAfterWeek: true });
   const canOpen = Boolean(meta.slug);
   return (
     // Container query (not viewport): the row lives in a modal/drawer whose
@@ -331,15 +333,12 @@ export function TaskConversationView({
         </div>
       </div>
       {error && !isLoading && (
-        <div role="alert" className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded-2xl border border-red-400/20 bg-red-500/10 py-1 pl-3.5 pr-1 text-caption text-red-200">
-          <span className="min-w-0 py-2 [overflow-wrap:anywhere]">Failed to load conversations: {error.message}</span>
-          {onRetry && <RetryButton onRetry={onRetry} retrying={retrying} label="Retry loading conversations" />}
-        </div>
+        <Notice tone="error" size="sm" action={onRetry && <RetryButton onRetry={onRetry} retrying={retrying} label="Retry loading conversations" />}>Failed to load conversations: {error.message}</Notice>
       )}
       {actionError && (
-        <div role="alert" className="rounded-2xl border border-red-400/20 bg-red-500/10 px-3.5 py-2 text-caption text-red-200 [overflow-wrap:anywhere]">
+        <Notice tone="error" size="sm">
           {actionError}
-        </div>
+        </Notice>
       )}
       {!error && !isLoading && (!context || context.sessions.length === 0) && (
         <div className="rounded-2xl border border-dashed border-white/10 bg-white/[0.02] px-3 py-4 text-center text-caption italic text-white/50">
@@ -449,11 +448,13 @@ export default function TaskConversationSection({ taskRef, assignedBotId, onOpen
           unlinkMutation.reset();
           promoteMutation.mutate(sessionId);
         }}
-        onUnlink={(session) => {
-          const label = session.isPrimary
-            ? `Unlink primary conversation from ${taskRef}? The most-recently-used remaining conversation will be promoted.`
-            : `Unlink this conversation from ${taskRef}?`;
-          if (typeof window !== "undefined" && !window.confirm(label)) return;
+        onUnlink={async (session) => {
+          if (!(await confirmAction({
+            title: `Unlink ${session.isPrimary ? "the primary" : "this"} conversation from ${taskRef}?`,
+            description: session.isPrimary ? "The most recently used remaining conversation becomes primary." : undefined,
+            confirmLabel: "Unlink",
+            tone: "warn",
+          }))) return;
           promoteMutation.reset();
           unlinkMutation.mutate({ sessionId: session.sessionId });
         }}

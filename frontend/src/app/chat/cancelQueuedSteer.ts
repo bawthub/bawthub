@@ -1,3 +1,4 @@
+import { apiErrorFrom, readJson } from "@/lib/apiClient";
 import { useQueuedSteers } from "./turns/queuedSteers";
 
 export type TakeBackOutcome = "cancelled" | "started" | "uncertain";
@@ -14,8 +15,8 @@ export async function cancelQueuedSteer(
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ turnId, messageId, botId, userId }),
     });
-    const body = await response.json().catch(() => null) as { ok?: boolean; detail?: string } | null;
-    if (!response.ok || body?.ok !== true) throw new Error(body?.detail || `HTTP ${response.status}`);
+    const body = await readJson<{ ok?: boolean; detail?: string }>(response);
+    if (body.ok !== true) throw apiErrorFrom(body, response.status);
     settle("cancelled");
     return "cancelled";
   } catch (error) {

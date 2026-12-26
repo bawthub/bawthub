@@ -58,6 +58,21 @@ describe("thigh skin yields to cloth", () => {
     assert.equal(thighYield(mesh([[["thigh", 1]], [["foot", 1]]]), bones), null); // tights
   });
 
+  it("judges a body cut into pieces whole, and no other mesh with it", () => {
+    const { b, bones, mesh } = rig();
+    const node = new THREE.Group();
+    const rest = mesh([[["thigh", 1]], [["hand", 1]], [["foot", 1]]]), patch = mesh([[["thigh", 1]]]), stocking = mesh([[["thigh", 1]]]);
+    patch.geometry.userData = { bawthubTileOf: 0, bawthubPrimCount: 2 };
+    node.add(rest, stocking, patch);
+    const scene = new THREE.Group();
+    scene.add(b.hips, node);
+    installThighYield(scene, [], bones);
+    const yields = (m: THREE.Mesh) => m.geometry.getAttribute("bawthubYield")?.array[0];
+    assert.equal(yields(patch), yields(rest)); // the same point on both sides of the cut
+    assert.ok(yields(patch) > 0);
+    assert.equal(yields(stocking), undefined);
+  });
+
   it("changes only skin, keeps clothes biased, and undoes cleanly", () => {
     const { b, bones, mesh } = rig();
     const skin = mesh([[["thigh", 1]], [["hand", 1]], [["foot", 1]]]), skirt = mesh([[["thigh", 1]]]);

@@ -19,7 +19,7 @@ import { Hono } from "hono";
 import type { Context } from "hono";
 import { llmFetch, llmUnavailable, type LlmFetchInit } from "../lib/llmFetch";
 import { resolveLlmUrl } from "../lib/llmUrl";
-import { requestUser, requestUserVia } from "../lib/identity/requestUser";
+import { requestUser, requestUserIsAdmin, requestUserVia } from "../lib/identity/requestUser";
 import { bindPromptScheduleOwner } from "./promptScheduleOwner";
 import { proxyIntegration } from "./integrationProxy";
 import { bindUpstreamUser } from "./upstreamUserBinding";
@@ -192,7 +192,11 @@ async function proxyToLlmBawt(c: Context): Promise<Response> {
   // picked profile proves nothing, and a bot is not the person it acts for.
   const user = requestUser(c);
   const via = requestUserVia(c);
-  if (user && (via === "session" || via === "proxy")) headers["X-BawtHub-User"] = user;
+  if (user && (via === "session" || via === "proxy")) {
+    headers["X-BawtHub-User"] = user;
+    // An admin may read everyone's records; llm-bawt keeps anyone else to their own (TASK-4204).
+    if (requestUserIsAdmin(c)) headers["X-BawtHub-Admin"] = "1";
+  }
 
   // llm-bawt's operator writes need the service bearer (TASK-2370). The route
   // guard has already checked that this person may use the route.
@@ -245,8 +249,8 @@ async function proxyToLlmBawt(c: Context): Promise<Response> {
     // Match the MIME essence, not a substring in arbitrary parameters.
     const mime = mimeEssence(contentType);
     const isJson = mime === "application/json" || /^application\/[a-z0-9.+-]+\+json$/.test(mime);
-    // HEAD and 304 carry no body; a JSON re-encode would add one.
-    const bodiless = method === "HEAD" || response.status === 304;
+    // HEAD, 204 and 304 carry no body; a JSON re-encode would add one.
+    const bodiless = method === "HEAD" || response.status === 204 || response.status === 304;
     if (!isJson || bodiless) {
       const headers = new Headers(passthroughSafetyHeaders(contentType));
       headers.set("Content-Type", contentType);

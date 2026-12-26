@@ -1,5 +1,5 @@
 import type { DecisionAction } from "../actions/buildDecisionPrompt";
-import type { WorkspaceCandidate, WorkspaceFileAttribution } from "./types";
+import type { WorkspaceCandidate, WorkspaceFileAttribution } from "@/lib/repoWorkspace";
 
 export type BotOwnership = "owned" | "shared" | "unattributed";
 

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import type { GatePolicy, ToolInput } from "../../_lib/gatePolicy";
-import { api } from "./types";
+import { api } from "@/lib/opsApi";
 
 export type PolicyPreview = {
   action: string;

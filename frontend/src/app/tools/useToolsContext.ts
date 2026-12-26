@@ -4,7 +4,7 @@ import { useSearchParams } from "@/lib/routing";
 import { useEffect, useEffectEvent } from "react";
 import { useBots } from "@/lib/useBots";
 import { selectUserById } from "@/lib/selectedUser";
-import { useAppStore } from "../useAppStore";
+import { useAppStore } from "@/lib/useAppStore";
 import { useSetSelectedBot } from "../useSetSelectedBot";
 
 /**

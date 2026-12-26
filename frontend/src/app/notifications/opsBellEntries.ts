@@ -1,6 +1,6 @@
-import type { OpsJob } from "../(app)/(dashboard)/tools/approvals/_lib/types";
+import type { OpsJob } from "@/lib/opsApi";
 import { jobHref, operationLabel, operationPhase, operationSucceeded, operationTerminal } from "../system/liveOpsJobs";
-import { MAX_NOTIFICATION_HISTORY, type NotificationEvent, type NotificationTone } from "./useNotificationStore";
+import { MAX_NOTIFICATION_HISTORY, type NotificationEvent, type NotificationTone } from "@/lib/notifications/useNotificationStore";
 
 export interface OpsBellEntry {
   id: string;

@@ -5,9 +5,12 @@
  * deleted forever. Archive, Trash and read state are explicit actions.
  * A revision marks it unread again (TASK-3487).
  */
-import { timeAgo } from "@/lib/timeAgo";
+import { timeAgo } from "@/lib/dates";
 import { HASH_LINK_SCRIPT } from "@/lib/htmlCard/document";
-import { SCREEN_SCROLL, WATCH_INNER_SCROLL } from "@/lib/mockupTags/innerScroll";
+import { SCREEN_SCROLL, WATCH_INNER_SCROLL } from "@/app/mockupTags/innerScroll";
+import { CAPTURE_REQUEST } from "@/lib/pageCapture/listener";
+import { RequestError } from "@/lib/requestError";
+import { frameBridge, watchReach, type FrameBridgeConfig } from "./frameBridge";
 
 export const PLAYGROUND_KINDS = ["image", "video", "audio", "pdf", "html", "markdown", "text", "file"] as const;
 export type PlaygroundKind = (typeof PLAYGROUND_KINDS)[number];
@@ -43,6 +46,8 @@ export type PlaygroundArtifact = {
   task_id?: string | null;
   /** Revisions the user approved (TASK-3801). Older servers omit it. */
   approved_revisions?: number[];
+  /** Whether this account may approve it; only `getArtifact` says. */
+  can_approve?: boolean;
 };
 
 export type PlaygroundList = {
@@ -58,9 +63,9 @@ export type PlaygroundList = {
 
 export type OpenedArtifact = { artifact: PlaygroundArtifact; content_path: string };
 
-/** Open refused: `expired` (deleted forever) or `not_found`. */
+/** Open refused: `expired` (deleted forever) or `not_found`. Any other failure is a RequestError. */
 export class PlaygroundOpenError extends Error {
-  constructor(readonly code: "expired" | "not_found" | "unavailable") {
+  constructor(readonly code: "expired" | "not_found") {
     super(code);
   }
 }
@@ -76,7 +81,7 @@ export async function listPlayground(signal?: AbortSignal, options: { view?: Pla
   if (options.q?.trim()) params.set("q", options.q.trim());
   const query = params.toString();
   const response = await fetch(query ? `${BASE}?${query}` : BASE, { signal, cache: "no-store" });
-  if (!response.ok) throw new Error(`Playground unavailable (${response.status})`);
+  if (!response.ok) throw new RequestError(`Playground unavailable (${response.status})`, response.status);
   return response.json();
 }
 
@@ -85,7 +90,7 @@ export async function openArtifact(id: string): Promise<OpenedArtifact> {
   const response = await fetch(`${BASE}/${encodeURIComponent(id)}/open`, { method: "POST" });
   if (response.status === 410) throw new PlaygroundOpenError("expired");
   if (response.status === 404) throw new PlaygroundOpenError("not_found");
-  if (!response.ok) throw new PlaygroundOpenError("unavailable");
+  if (!response.ok) throw new RequestError(`Open failed (${response.status})`, response.status);
   return response.json();
 }
 
@@ -94,15 +99,18 @@ export async function batchState(view: PlaygroundView, ids: string[], action: Pl
   const response = await fetch(`${BASE}/batch`, {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ view, action, ids }),
   });
-  if (!response.ok) throw new Error(`Playground batch failed (${response.status})`);
+  if (!response.ok) throw new RequestError(`Playground batch failed (${response.status})`, response.status);
 }
 
 export async function setArtifactState(id: string, action: PlaygroundAction): Promise<PlaygroundArtifact> {
   const response = await fetch(`${BASE}/${encodeURIComponent(id)}/state`, {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action }),
   });
-  if (!response.ok) throw new Error(`Playground action failed (${response.status})`);
-  return response.json();
+  if (!response.ok) throw new RequestError(`Playground action failed (${response.status})`, response.status);
+  const artifact: PlaygroundArtifact = await response.json();
+  // One deleted forever meanwhile comes back unchanged: nothing happened to it.
+  if (artifact.status === "expired") throw new Error("Playground action failed (deleted forever)");
+  return artifact;
 }
 
 /** Record that the user approved this revision (TASK-3801); safe to repeat. */
@@ -110,13 +118,13 @@ export async function recordApproval(id: string, revision: number): Promise<void
   const response = await fetch(`${BASE}/${encodeURIComponent(id)}/approve`, {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ revision }),
   });
-  if (!response.ok) throw new Error(`Playground approval failed (${response.status})`);
+  if (!response.ok) throw new RequestError(`Playground approval failed (${response.status})`, response.status);
 }
 
 /** Delete forever (only from Trash): the content is gone for good. */
 export async function deleteForever(id: string): Promise<PlaygroundArtifact> {
   const response = await fetch(`${BASE}/${encodeURIComponent(id)}/delete`, { method: "POST" });
-  if (!response.ok) throw new Error(`Delete failed (${response.status})`);
+  if (!response.ok) throw new RequestError(`Delete failed (${response.status})`, response.status);
   return response.json();
 }
 
@@ -148,7 +156,7 @@ export type PlaygroundVersion = {
 /** Earlier revisions, oldest first; empty when the server has none or can't say. */
 export async function listVersions(id: string, signal?: AbortSignal): Promise<PlaygroundVersion[]> {
   const response = await fetch(`${BASE}/${encodeURIComponent(id)}/versions`, { signal, cache: "no-store" });
-  if (!response.ok) throw new Error(`Versions unavailable (${response.status})`);
+  if (!response.ok) throw new RequestError(`Versions unavailable (${response.status})`, response.status);
   const body = await response.json() as { items?: PlaygroundVersion[] };
   return Array.isArray(body.items) ? body.items : [];
 }
@@ -191,39 +199,30 @@ export function formatWhen(iso: string): string {
   return date.toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 }
 
+/** Frame to viewer: where the reader is, and whether the page scrolls as a whole. */
 export const SCROLL_MESSAGE = "playground:scroll";
-/** Viewer to frame: more room is coming at the top. The frame answers ROOM_READY, then keeps its content still when resized. */
-export const ROOM_MESSAGE = "playground:room";
-export const ROOM_READY = "playground:room-ready";
+/** Viewer to frame: the room to leave above the content for the viewer's bars, and how much they cover now. */
+export const BARS_MESSAGE = "playground:bars";
+/** Frame to viewer: a `Reach`. */
+export const REACH_MESSAGE = "playground:reach";
 export type FrameScroll = { x: number; y: number };
 
 /**
- * An HTML artifact with a small script appended that reports the frame's
- * scroll position to the viewer and restores `scroll` when the document
- * loads, so a revision swapped in live keeps the reader's place. Appended at
- * the end so it never precedes a doctype; the frame stays sandboxed.
+ * An HTML artifact with `frameBridge` appended: it reports the scroll position
+ * and restores `scroll` when the document loads, so a revision swapped in live
+ * keeps the reader's place. Appended at the end so it never precedes a
+ * doctype; the frame stays sandboxed.
  *
- * `inner` is how far down the reader is in a panel or a mockup's screen, which
- * scroll while the page itself stays put (TASK-4088).
+ * Panels and a mockup's screens scroll while the page itself stays put
+ * (TASK-4088), so how far down the reader is in one is reported beside it.
  */
 export function withScrollBridge(html: string, scroll: FrameScroll | null): string {
-  const x = scroll && Number.isFinite(scroll.x) ? Math.max(0, Math.round(scroll.x)) : 0;
-  const y = scroll && Number.isFinite(scroll.y) ? Math.max(0, Math.round(scroll.y)) : 0;
-  const script = `(function(){var x=${x},y=${y},inner=0;function restore(){if(x||y)window.scrollTo(x,y);}`
-    + `function report(){parent.postMessage({type:${JSON.stringify(SCROLL_MESSAGE)},x:window.scrollX,y:window.scrollY,inner:inner},"*");}`
-    + `function within(top){inner=top;report();}${WATCH_INNER_SCROLL}watchInner(within,false);`
-    + `addEventListener("message",function(e){var d=e.data;if(!d||d.type!==${JSON.stringify(SCREEN_SCROLL)}||typeof d.y!=="number")return;`
-    + `if([].some.call(document.querySelectorAll("iframe"),function(f){return f.contentWindow===e.source}))within(d.y);});`
-    + `restore();addEventListener("load",function(){restore();report();});var queued=false,last=window.scrollY,from=null;addEventListener("scroll",function(){`
-    + `last=window.scrollY;if(queued)return;queued=true;requestAnimationFrame(function(){queued=false;report();});},{passive:true});`
-    // `last` is the position before the resize: at the page's end the browser has already moved it.
-    + `addEventListener("message",function(e){if(e.source!==parent||!e.data||e.data.type!==${JSON.stringify(ROOM_MESSAGE)})return;`
-    + `from=window.innerHeight;parent.postMessage({type:${JSON.stringify(ROOM_READY)}},"*");});`
-    + `addEventListener("resize",function(){if(from===null)return;var grew=window.innerHeight-from;from=null;`
-    + `if(!(grew>0))return;var top=last;window.scrollTo({left:window.scrollX,top:top-grew,behavior:"instant"});`
-    // Whatever the page can't scroll back (the reader is inside a panel) slides up instead of jumping.
-    + `var rest=grew-(top-window.scrollY);if(rest>1&&!matchMedia("(prefers-reduced-motion: reduce)").matches)`
-    + `document.documentElement.animate([{transform:"translateY("+rest+"px)"},{transform:"none"}],{duration:180,easing:"ease-out"});});})();`;
+  const at = (value: number | undefined) => (value && Number.isFinite(value) ? Math.max(0, Math.round(value)) : 0);
+  const config: FrameBridgeConfig = {
+    x: at(scroll?.x), y: at(scroll?.y),
+    report: SCROLL_MESSAGE, bars: BARS_MESSAGE, reach: REACH_MESSAGE, screen: SCREEN_SCROLL, capture: CAPTURE_REQUEST,
+  };
+  const script = `(function(){${WATCH_INNER_SCROLL}(${frameBridge})(${JSON.stringify(config)},watchInner,${watchReach});})();`;
   return `${html}\n<script>${script}${HASH_LINK_SCRIPT}</script>`;
 }
 
@@ -282,7 +281,7 @@ export async function fetchUploadBlob(path: string, signal?: AbortSignal): Promi
 export async function fetchArtifactText(contentPath: string, signal?: AbortSignal): Promise<string> {
   const response = await fetch(contentPath, { signal, cache: "no-store" });
   if (response.status === 410) throw new PlaygroundOpenError("expired");
-  if (!response.ok) throw new PlaygroundOpenError("unavailable");
+  if (!response.ok) throw new RequestError(`Open failed (${response.status})`, response.status);
   return response.text();
 }
 
@@ -298,27 +297,12 @@ export function kindLabel(kind: PlaygroundKind): string {
   }[kind] ?? "File";
 }
 
-export function formatSize(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes < 0) return "—";
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 ** 2) return `${(bytes / 1024).toFixed(1)} KB`;
-  if (bytes < 1024 ** 3) return `${(bytes / 1024 ** 2).toFixed(1)} MB`;
-  return `${(bytes / 1024 ** 3).toFixed(1)} GB`;
-}
-
 /** Where an artifact lives; older servers send no `folder`. */
 export function folderOf(item: PlaygroundArtifact): PlaygroundFolder {
   if (item.folder) return item.folder;
   if (item.status === "expired") return "deleted";
   if (item.trashed_at) return "trash";
   return item.archived_at ? "archive" : "inbox";
-}
-
-export function statusLabel(item: PlaygroundArtifact): string {
-  const folder = folderOf(item);
-  if (folder === "deleted") return "Deleted";
-  if (folder === "trash") return "In Trash";
-  return item.status === "unopened" ? "Unread" : "Read";
 }
 
 /** Days left before Trash deletes it forever; null when not in Trash. */
@@ -329,7 +313,7 @@ export function trashDaysLeft(item: PlaygroundArtifact, trashDays: number, now =
 }
 
 /** "just now", "5m ago", "3h ago", "2d ago". */
-export { timeAgo as sentAgo } from "@/lib/timeAgo";
+export { timeAgo as sentAgo } from "@/lib/dates";
 
 /**
  * The artifact's modified time (TASK-3487): "edited 5m ago" once revised,

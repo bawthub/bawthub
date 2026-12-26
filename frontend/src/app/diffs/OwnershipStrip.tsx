@@ -1,4 +1,4 @@
-import { useBotIcon } from "@/app/chat/useBotIcon";
+import { useBotIcon } from "@/lib/bots/useBotIcon";
 import type { DiffOwnership } from "./attribution";
 
 /** File-level live-ownership summary (hunk-level detail stays inside DiffView). */

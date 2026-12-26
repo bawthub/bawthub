@@ -66,11 +66,6 @@ export function normalizeStepStatus(value: unknown, field = "status") {
   return normalizeStatus(value, STEP_STATUSES, field, STEP_STATUS_HINTS);
 }
 
-export function validateStepStatus(value: unknown, field = "status"): string | null {
-  const result = normalizeStepStatus(value, field);
-  return result.ok ? null : result.error;
-}
-
 /**
  * Validate both enum fields and return the canonical status for persistence.
  * `prefix` names the entry in the error, e.g. "updates[2]"; omitted for the

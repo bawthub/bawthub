@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { desktopInvoke, type TauriInvoke } from "./desktopMode";
+import { desktopInvoke, type TauriInvoke } from "@/lib/desktopMode";
 
 /**
  * TASK-3803: the desktop avatar app's optional check for new versions. The app

@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useCatalogProposals } from "@/app/notifications/catalogProposals";
-import { useAppStore } from "@/app/useAppStore";
-import { api } from "../_lib/types";
+import { useAppStore } from "@/lib/useAppStore";
+import { api } from "@/lib/opsApi";
 import { fieldDiffs, STATUS_TEXT, type ProposalBatch } from "../_lib/catalogProposals";
 
 type DecideResult = { status: string; moved?: string[] };

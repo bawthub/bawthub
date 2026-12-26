@@ -140,10 +140,12 @@ export function turnLogToCompletion(
 ): TurnCompleteEvent | null {
   const status = terminalTurnStatus(turn);
   if (!turn.id || !status) return null;
-  // A completed turn's text comes from history, which has the whole reply. A
-  // failed turn's saved text says what went wrong, so it travels with the event.
-  const saved = typeof turn.response === "string" && turn.response ? turn.response
-    : turn.response_preview_truncated ? "" : turn.response_preview;
+  // The exact-id read holds the whole reply, and it goes with the event: a turn's
+  // row ends a moment before history has its reply (TASK-4160). A list row has
+  // only a preview, which never stands in for a completed turn's reply; a failed
+  // turn's says what went wrong.
+  const whole = typeof turn.response === "string" ? turn.response : "";
+  const saved = whole || (status === "completed" || turn.response_preview_truncated ? "" : turn.response_preview);
   const endedAt = turn.ended_at ? Date.parse(turn.ended_at) : NaN;
   return {
     _type: "turn_complete",
@@ -157,7 +159,8 @@ export function turnLogToCompletion(
     ...(turn.lane ? { lane: turn.lane } : {}),
     ...(turn.end_reason ? { end_reason: turn.end_reason } : {}),
     ...(turn.error_text ? { error_text: turn.error_text } : {}),
-    ...(status !== "completed" && saved ? { response_text: saved } : {}),
+    from_saved_row: true,
+    ...(saved ? { response_text: saved } : {}),
     ...(turn.model ? { model: turn.model } : {}),
     ...(turn.token_usage ? { token_usage: turn.token_usage } : {}),
     ...(turn.changed_files ? { changed_files: turn.changed_files } : {}),

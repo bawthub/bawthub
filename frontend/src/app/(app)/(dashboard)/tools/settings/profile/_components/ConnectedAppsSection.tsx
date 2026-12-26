@@ -5,7 +5,8 @@ import { Copy, Loader2, PlugZap, Terminal, Unplug } from "lucide-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/lib/ui";
 import { claudeCodeConnectCommand, codexConnectCommand, createClaudeCodeClient, disconnectApp, listConnectedApps } from "@/lib/auth/authClient";
-import { formatRelativeTime } from "@/app/(app)/(dashboard)/tools/_lib/dates";
+import { formatRelativeTime } from "@/lib/dates";
+import { copyToClipboard } from "@/lib/clipboard";
 
 /**
  * TASK-2426: apps (MCP clients such as Claude Code) the user has allowed to
@@ -28,12 +29,9 @@ export default function ConnectedAppsSection() {
 
   async function copyCommand(value: string, which: "claude" | "codex" = "claude") {
     setCopiedWhich(which);
-    try {
-      await navigator.clipboard.writeText(value);
-      setCopyStatus("Command copied.");
-    } catch {
-      setCopyStatus("Couldn't copy automatically. Select and copy the command.");
-    }
+    setCopyStatus((await copyToClipboard(value))
+      ? "Command copied."
+      : "Couldn't copy automatically. Select and copy the command.");
   }
 
   const remove = useMutation({

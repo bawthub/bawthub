@@ -1,7 +1,6 @@
 "use client";
 
 import { isOutageStatus, isServerOutage } from "./notifications/serverOutage";
-import { createPortal } from "react-dom";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { usePathname, useRouter } from "@/lib/routing";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -10,11 +9,12 @@ import { useHealthAlertDismissals, visibleHealthAlerts } from "@/lib/healthAlert
 import {
   NOTIFICATION_BADGE_CLASS, notificationBadge, unreadSeverityTotals, unreadTotal,
 } from "@/lib/notificationSeverity";
-import { useSystemHealth } from "@/lib/useSystemHealth";
+import { useSystemHealth } from "@/app/system/useSystemHealth";
 import CredentialGuide, { needsCredentialGuide } from "./system/CredentialGuide";
-import { useAppStore } from "./useAppStore";
+import AnchoredPopover from "@/lib/ui/AnchoredPopover";
+import { useAppStore } from "@/lib/useAppStore";
 import { useSetSelectedBot } from "./useSetSelectedBot";
-import { useTaskModalStore } from "./tasks/useTaskModalStore";
+import { useTaskModalStore } from "@/lib/useTaskModalStore";
 import { useApprovalModalStore } from "./chat/useApprovalModalStore";
 import ApprovalCountChip from "./notifications/ApprovalCountChip";
 import PendingApprovalsSection from "./notifications/PendingApprovalsSection";
@@ -22,10 +22,11 @@ import { usePendingApprovalList } from "./notifications/PendingApprovalsSync";
 import { usePendingCatalogBatchCount } from "./notifications/catalogProposals";
 import { bellAriaLabel } from "./notifications/pendingApprovals";
 import { visibleApprovalFeedItems, visibleOpsJobFeedItems } from "./notifications/visibleFeed";
-import { PLAYGROUND_PATH, UPDATES_PATH, isPlaygroundEntry, isPushEntry, isReleaseUpdateEntry, pushEntryLink } from "./notifications/pushEntry";
+import { openArtifactPopup } from "@/lib/openArtifactPopup";
+import { PLAYGROUND_PATH, UPDATES_PATH, entryArtifactId, isPlaygroundEntry, isPushEntry, isReleaseUpdateEntry, pushEntryLink } from "./notifications/pushEntry";
 import { alertEntryLink, alertLasted, alertResolved, isAlertEntry } from "./notifications/alertEntry";
 import { isOpsJobEntry, opsJobEntryLink, opsJobFinished } from "./notifications/opsJobEntry";
-import { reloadNotificationFeed, useNotificationFeed } from "./notifications/notificationFeed";
+import { reloadNotificationFeed, useNotificationFeed } from "./notifications/notificationFeedStore";
 import { markAllDisabled as isMarkAllDisabled } from "./notifications/markAll";
 import { anyBotRailUnread, useBotRailUnread } from "./(app)/botRailUnread";
 import { computeBotPreviews } from "./(app)/botRailPreviews";
@@ -33,24 +34,14 @@ import { useChatStore } from "./chat/useChatStore";
 import OpsJobHistorySection from "./notifications/OpsJobHistorySection";
 import ExpandableBody from "./notifications/ExpandableBody";
 import { botReplyLink } from "./notifications/botReplyLink";
-import { useNotificationStore } from "./notifications/useNotificationStore";
+import { useNotificationStore } from "@/lib/notifications/useNotificationStore";
 import { opsBellEntries } from "./notifications/opsBellEntries";
-import { notify } from "./notifications/notify";
+import { timeAgo } from "@/lib/dates";
+import { notify } from "@/lib/notifications/notify";
 import DevicePushControl from "./notifications/DevicePushControl";
 import ApprovalHistoryContent from "./notifications/ApprovalHistoryContent";
+import NotificationTitleRow from "./notifications/NotificationTitleRow";
 import { loadApprovalHistory, onApprovalResolution, patchApprovalHistory, type ApprovalHistoryRow } from "./notifications/approvalHistory";
-
-function formatAgo(iso: string): string {
-  const ms = Date.now() - new Date(iso).getTime();
-  const sec = Math.max(1, Math.floor(ms / 1000));
-  if (sec < 60) return `${sec}s`;
-  const min = Math.floor(sec / 60);
-  if (min < 60) return `${min}m`;
-  const hr = Math.floor(min / 60);
-  if (hr < 24) return `${hr}h`;
-  const day = Math.floor(hr / 24);
-  return `${day}d`;
-}
 
 export default function NotificationCenterControl() {
   const pathname = usePathname();
@@ -66,12 +57,11 @@ export default function NotificationCenterControl() {
   const opsEntries = useMemo(() => opsBellEntries(opsHistory, observedOpsJobs), [opsHistory, observedOpsJobs]);
 
   const [open, setOpen] = useState(false);
-  const [position, setPosition] = useState<{ top: number; right: number; maxWidth: number; fixedWidth: boolean } | null>(null);
   const [isPageVisible, setIsPageVisible] = useState(() =>
     typeof document === "undefined" ? true : document.visibilityState === "visible",
   );
   const buttonRef = useRef<HTMLButtonElement>(null);
-  const panelRef = useRef<HTMLDivElement>(null);
+  const close = useCallback(() => setOpen(false), []);
   const lastAutoMarkedBotRef = useRef<string>("");
   // Live conditions (auto-clear on recovery) share the stored-notification
   // severity scale; read from the shared health query, never a second probe.
@@ -111,40 +101,6 @@ export default function NotificationCenterControl() {
     if (rows && next === rows) void queryClient.invalidateQueries({ queryKey: key });
     else queryClient.setQueryData<ApprovalHistoryRow[]>(key, next);
   }), [queryClient, selectedUser]);
-
-  useEffect(() => {
-    if (!open) return;
-    const update = () => {
-      if (!buttonRef.current) return;
-      const rect = buttonRef.current.getBoundingClientRect();
-      // TASK-2727: right edge stays on the bell; the panel grows leftward to fit
-      // its content (min 320 px, max the room left on screen, capped at 560 px).
-      // Phones keep the fixed 320 px panel.
-      const minWidth = 320;
-      const edge = Math.min(Math.max(rect.right, minWidth + 8), window.innerWidth - 8);
-      const right = window.innerWidth - edge;
-      const maxWidth = Math.max(minWidth, Math.min(560, edge - 8));
-      setPosition({ top: rect.bottom + 8, right, maxWidth, fixedWidth: window.innerWidth < 640 });
-    };
-    update();
-    window.addEventListener("resize", update);
-    window.addEventListener("scroll", update, true);
-    return () => {
-      window.removeEventListener("resize", update);
-      window.removeEventListener("scroll", update, true);
-    };
-  }, [open]);
-
-  useEffect(() => {
-    const onDown = (event: MouseEvent) => {
-      const target = event.target as Node;
-      if (buttonRef.current?.contains(target)) return;
-      if (panelRef.current?.contains(target)) return;
-      setOpen(false);
-    };
-    document.addEventListener("mousedown", onDown);
-    return () => document.removeEventListener("mousedown", onDown);
-  }, []);
 
   useEffect(() => {
     const handleVisibility = () => {
@@ -335,23 +291,18 @@ export default function NotificationCenterControl() {
         )}
       </button>
 
-      {open && position && typeof document !== "undefined"
-        ? createPortal(
-            <div
-              ref={panelRef}
-              className="fixed z-[220] rounded-xl border border-cyan-200/20 p-1.5 text-caption text-white/85 shadow-xl backdrop-blur-xl"
-              style={{
-                top: `${position.top}px`,
-                right: `${position.right}px`,
-                ...(position.fixedWidth
-                  ? { width: "320px" }
-                  : { width: "max-content", minWidth: "320px", maxWidth: `${position.maxWidth}px` }),
+      {/* TASK-2727: the right edge stays on the bell and the panel grows leftward to
+          fit its content, up to 560px. Phones keep a fixed 320px. */}
+      <AnchoredPopover open={open} onClose={close} anchorRef={buttonRef} align="right" offset={8}
+        className="w-80 rounded-xl border border-cyan-200/20 p-1.5 text-caption text-white/85 shadow-xl backdrop-blur-xl sm:w-max sm:min-w-80"
+        style={{
                 background:
                   "radial-gradient(120% 180% at 20% 0%, rgba(56,189,248,0.08), transparent 36%), radial-gradient(95% 130% at 82% 100%, rgba(168,85,247,0.06), transparent 42%), linear-gradient(180deg, rgba(5,5,15,0.96) 0%, rgba(16,8,42,0.86) 100%)",
                 boxShadow:
                   "inset 0 1px 0 rgba(255,255,255,0.08), inset 0 0 0 1px rgba(15,23,42,0.64), 0 16px 36px rgba(2,6,23,0.52)",
               }}
             >
+              <div className="sm:max-w-[34rem]">
               <div className="mb-1 flex items-center justify-between px-1">
                 <div className="text-caption font-semibold uppercase tracking-[0.12em] text-white/55">Notifications</div>
                 <button
@@ -395,11 +346,13 @@ export default function NotificationCenterControl() {
                               onClick={() => { router.push("/ops/system"); setOpen(false); }}
                               className="min-h-11 w-full min-w-0 rounded-lg px-2 py-1.5 text-left transition hover:bg-white/5 focus-visible:outline-2 focus-visible:outline-cyan-300"
                             >
-                              <div className="flex items-center gap-1.5">
+                              <NotificationTitleRow at={alert.startedAt} timeLabel="Started" wideOnly className="gap-1.5">
                                 <TriangleAlert className={`h-3.5 w-3.5 shrink-0 ${critical ? "text-red-300" : "text-amber-300"}`} aria-hidden="true" />
-                                <span className={`break-words text-caption font-semibold ${critical ? "text-red-100" : "text-amber-100"}`}>{alert.label}</span>
+                                <span className={`min-w-0 break-words font-semibold ${critical ? "text-red-100" : "text-amber-100"}`}>{alert.label}</span>
+                              </NotificationTitleRow>
+                              <div className={`mt-0.5 break-words text-caption text-white/65 ${needsCredentialGuide(alert.provider) ? "" : "line-clamp-2"}`}>
+                                {alert.startedAt && <span className="sm:hidden">{timeAgo(alert.startedAt)} · </span>}{alert.reason}
                               </div>
-                              <div className={`mt-0.5 break-words text-caption text-white/65 ${needsCredentialGuide(alert.provider) ? "" : "line-clamp-2"}`}>{alert.reason}</div>
                             </button>
                             {needsCredentialGuide(alert.provider) ? (
                               <div className="px-2 pb-1.5">
@@ -437,6 +390,7 @@ export default function NotificationCenterControl() {
                           const isAgentTask = item.metadata?.type === "agent_task" && typeof item.metadata?.taskId === "string";
                           const isApproval = item.metadata?.type === "approval" && typeof item.metadata?.requestId === "string";
                           const pushLink = pushEntryLink(item.metadata);
+                          const artifactId = entryArtifactId(item.metadata);
                           const opsJobLink = opsJobEntryLink(item.metadata);
                           if (isOpsJobEntry(item.metadata)) {
                             // TASK-1183: an ops job start/finish opens the job; there is no "ops" chat.
@@ -450,11 +404,12 @@ export default function NotificationCenterControl() {
                             // navigating to a /tasks/tasks/<id> route (no such
                             // page exists — the old links 404'd).
                             openTask(item.metadata!.taskId as string);
+                          } else if (artifactId && openArtifactPopup(artifactId)) {
+                            // TASK-4144: an item opens over this page.
                           } else if (pushLink) {
                             // TASK-2002: a phone push opens the page it linked to.
                             router.push(pushLink);
                           } else if (isPlaygroundEntry(item.metadata)) {
-                            // TASK-2190: a sent artifact opens the Playground, never the artifact itself.
                             router.push(PLAYGROUND_PATH);
                           } else if (isReleaseUpdateEntry(item.metadata)) {
                             // TASK-2532: a new release opens Settings › Updates; there is no "updates" chat.
@@ -486,44 +441,35 @@ export default function NotificationCenterControl() {
                         }`}
                       >
                         {item.metadata?.type === "approval" ? (
-                          <ApprovalHistoryContent item={item} rows={approvalHistory} age={formatAgo(item.createdAt)} />
+                          <ApprovalHistoryContent item={item} rows={approvalHistory} createdAt={item.createdAt} />
                         ) : isPushEntry(item.metadata) ? (
                           <>
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="flex min-w-0 items-center gap-1 text-caption font-medium">
-                                <Smartphone className="h-3 w-3 shrink-0 text-cyan-200/80" aria-label="Phone push" />
-                                <span className="truncate">{item.title}</span>
-                              </span>
-                              <span className="shrink-0 text-caption text-white/50">{formatAgo(item.createdAt)}</span>
-                            </div>
+                            <NotificationTitleRow at={item.createdAt} className="gap-1 font-medium">
+                              <Smartphone className="h-3 w-3 shrink-0 text-cyan-200/80" aria-label="Phone push" />
+                              <span className="truncate">{item.title}</span>
+                            </NotificationTitleRow>
                             {item.body && <ExpandableBody text={item.body} />}
                           </>
                         ) : isOpsJobEntry(item.metadata) ? (
                           <>
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="flex min-w-0 items-center gap-1 text-caption font-medium">
-                                <Wrench
-                                  className={`h-3 w-3 shrink-0 ${opsJobFinished(item.metadata) ? "text-white/60" : "text-cyan-200/80"}`}
-                                  aria-label={opsJobFinished(item.metadata) ? "Ops job finished" : "Ops job started"}
-                                />
-                                <span className="truncate">{item.title}</span>
-                              </span>
-                              <span className="shrink-0 text-caption text-white/50">{formatAgo(item.createdAt)}</span>
-                            </div>
+                            <NotificationTitleRow at={item.createdAt} className="gap-1 font-medium">
+                              <Wrench
+                                className={`h-3 w-3 shrink-0 ${opsJobFinished(item.metadata) ? "text-white/60" : "text-cyan-200/80"}`}
+                                aria-label={opsJobFinished(item.metadata) ? "Ops job finished" : "Ops job started"}
+                              />
+                              <span className="truncate">{item.title}</span>
+                            </NotificationTitleRow>
                             {item.body && <ExpandableBody text={item.body} />}
                           </>
                         ) : isAlertEntry(item.metadata) ? (
                           <>
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="flex min-w-0 items-center gap-1 text-caption font-medium">
-                                <Activity
-                                  className={`h-3 w-3 shrink-0 ${alertResolved(item.metadata) ? "text-emerald-300/80" : "text-red-300/90"}`}
-                                  aria-label={alertResolved(item.metadata) ? "Grafana alert resolved" : "Grafana alert firing"}
-                                />
-                                <span className="truncate">{item.title}</span>
-                              </span>
-                              <span className="shrink-0 text-caption text-white/50">{formatAgo(item.createdAt)}</span>
-                            </div>
+                            <NotificationTitleRow at={item.createdAt} className="gap-1 font-medium">
+                              <Activity
+                                className={`h-3 w-3 shrink-0 ${alertResolved(item.metadata) ? "text-emerald-300/80" : "text-red-300/90"}`}
+                                aria-label={alertResolved(item.metadata) ? "Grafana alert resolved" : "Grafana alert firing"}
+                              />
+                              <span className="truncate">{item.title}</span>
+                            </NotificationTitleRow>
                             {alertLasted(item.metadata) && (
                               <div className="text-caption text-white/60">{alertLasted(item.metadata)}</div>
                             )}
@@ -531,10 +477,9 @@ export default function NotificationCenterControl() {
                           </>
                         ) : (
                           <>
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="truncate text-caption font-medium">{item.title}</span>
-                              <span className="shrink-0 text-caption text-white/50">{formatAgo(item.createdAt)}</span>
-                            </div>
+                            <NotificationTitleRow at={item.createdAt} className="font-medium">
+                              <span className="truncate">{item.title}</span>
+                            </NotificationTitleRow>
                             <ExpandableBody text={item.body || `Turn ${item.turnId.slice(0, 8)} completed`} />
                           </>
                         )}
@@ -545,10 +490,8 @@ export default function NotificationCenterControl() {
                 <OpsJobHistorySection entries={opsEntries} onNavigate={() => setOpen(false)} />
               </div>
               <DevicePushControl onNavigate={() => setOpen(false)} />
-            </div>,
-            document.body,
-          )
-        : null}
+              </div>
+      </AnchoredPopover>
     </div>
   );
 }

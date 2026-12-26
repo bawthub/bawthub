@@ -2,7 +2,7 @@ import { create } from "zustand";
 import { callStartNote } from "./callAudioDiagnostics";
 import type { CallAttachmentReport } from "./callAttachments";
 import type { ConversationPhase } from "./useVoiceCallEngine";
-import { readDevicePreference, writeDevicePreference } from "@/app/devicePreference";
+import { readDevicePreference, writeDevicePreference } from "@/lib/devicePreference";
 import { DEVICE_PREF_KEYS, type DevicePrefKey } from "@/lib/prefKeys";
 import { DEFAULT_SEND_KEYWORD, usableKeyword } from "./spokenKeyword";
 
@@ -18,6 +18,8 @@ import { DEFAULT_SEND_KEYWORD, usableKeyword } from "./spokenKeyword";
 export interface VoiceCallControls {
   inCall: boolean;
   isStarting: boolean;
+  /** TASK-4199: the connection dropped and is being dialled again; the call goes on. */
+  reconnecting?: boolean;
   botLabel: string;
   callDuration: number;
   isMuted: boolean;
@@ -143,6 +145,9 @@ interface VoiceCallControlsState {
   setRemoteControls: (c: VoiceCallControls | null) => void;
   /** Set just before a moved call starts here; the engine takes it. */
   resume: CallResume | null;
+  /** TASK-4142: this call is hanging up to be called again another way. It shows
+   *  as connecting from now until that start settles (`clearStartRequest`). */
+  movingCall: VoiceCallControls | null;
   /** The volume was set in another window, so this one's own setting stays out. */
   volumeShared: boolean;
   /** Why this window's last call failed or dropped, for the window showing it. */
@@ -170,8 +175,6 @@ interface VoiceCallControlsState {
   clearStartRequest: () => void;
   appendLiveUserText: (delta: string) => void;
   clearLiveUserText: () => void;
-  /** TASK-2863: the sentence the bot is speaking right now; "" between replies. */
-  botSentence: string;
   /** The bot's whole reply so far, shown above the bar; "" between replies. */
   botReply: string;
   /** TASK-3870: the reply is still coming out of the speakers. The server's
@@ -234,19 +237,13 @@ export function joinTranscript(text: string, delta: string): string {
   return text + (space ? " " : "") + delta;
 }
 
-/** TASK-2863: the sentence the bot is speaking now. The call's TTS sends each
- *  word as it is spoken; a word after a finished sentence starts a new one. */
-export function nextSpokenSentence(sentence: string, delta: string): string {
-  if (/[.!?…]["'”’)\]]*\s*$/.test(sentence)) return delta.trimStart();
-  return joinTranscript(sentence, delta);
-}
-
 export const useVoiceCallControls = create<VoiceCallControlsState>((set, get) => ({
   controls: null,
   localControls: null,
   remoteControls: null,
   setRemoteControls: (remoteControls) => set((s) => ({ remoteControls, controls: remoteControls ?? s.localControls })),
   resume: null,
+  movingCall: null,
   volumeShared: false,
   callError: null,
   callConnected: false,
@@ -257,7 +254,10 @@ export const useVoiceCallControls = create<VoiceCallControlsState>((set, get) =>
   liveUserText: "",
   heardUserText: "",
   liveUserPartial: "",
-  setControls: (localControls) => set((s) => ({ localControls, controls: s.remoteControls ?? localControls })),
+  setControls: (c) => set((s) => {
+    const localControls = s.movingCall && !c?.inCall ? { ...s.movingCall, inCall: false, isStarting: true } : c;
+    return { localControls, controls: s.remoteControls ?? localControls };
+  }),
   // First request wins: a second pane can't retarget a start the host hasn't consumed yet.
   requestStart: (botId = null, source = "unknown") => {
     if (get().startRequested) return;
@@ -269,7 +269,11 @@ export const useVoiceCallControls = create<VoiceCallControlsState>((set, get) =>
     }
     set({ startRequested: true, requestedBot: botId });
   },
-  clearStartRequest: () => set({ startRequested: false }),
+  clearStartRequest: () => set((s) => {
+    // A move whose start failed has no call left to show.
+    const localControls = s.movingCall && !s.localControls?.inCall ? null : s.localControls;
+    return { startRequested: false, resume: null, movingCall: null, localControls, controls: s.remoteControls ?? localControls };
+  }),
   // A heard word replaces the guess (the recognizer sends a new one after it).
   appendLiveUserText: (delta) => set((s) => {
     const heardUserText = joinTranscript(s.heardUserText, delta);
@@ -280,13 +284,12 @@ export const useVoiceCallControls = create<VoiceCallControlsState>((set, get) =>
     return { liveUserPartial: partial, liveUserText: partial ? joinTranscript(s.heardUserText, partial) : s.heardUserText };
   }),
   clearLiveUserText: () => set({ liveUserText: "", heardUserText: "", liveUserPartial: "" }),
-  botSentence: "",
   botReply: "",
   botHeard: false,
   setBotHeard: (botHeard) => set({ botHeard }),
   botSpeaking: false,
-  appendBotSpeech: (delta) => set((s) => ({ botSentence: nextSpokenSentence(s.botSentence, delta), botReply: joinTranscript(s.botReply, delta) })),
-  clearBotSpeech: () => set({ botSentence: "", botReply: "", botHeard: false }),
+  appendBotSpeech: (delta) => set((s) => ({ botReply: joinTranscript(s.botReply, delta) })),
+  clearBotSpeech: () => set({ botReply: "", botHeard: false }),
   pendingSubmit: null,
   setPendingSubmit: (pendingSubmit) => set({ pendingSubmit }),
   droppedUtterance: null,
@@ -453,28 +456,6 @@ export function settleStartRequestInCall(shellInCall: boolean): void {
   if (shellInCall && useVoiceCallControls.getState().startRequested) {
     useVoiceCallControls.getState().clearStartRequest();
   }
-}
-
-export function callStatusLabel(phase: ConversationPhase, isPaused: boolean, isMuted: boolean): string {
-  if (isMuted) return "Muted";
-  switch (phase) {
-    case "captured":
-      return "Heard you…";
-    case "review":
-      return "Waiting to send…";
-    case "waiting_llm":
-    case "streaming_text":
-      return "Thinking…";
-    case "speaking_tts":
-      return "Speaking";
-    default:
-      return isPaused ? "Listening · auto-reply paused" : "Listening…";
-  }
-}
-
-export function formatCallTime(seconds: number): string {
-  const s = Math.max(0, Math.floor(seconds));
-  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 }
 
 /** Seconds a call may sit in one waiting phase before the bar flags it as stalled. */

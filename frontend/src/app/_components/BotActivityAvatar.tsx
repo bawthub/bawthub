@@ -1,6 +1,6 @@
 "use client";
 
-import { BOT_ACTIVITY_UNREAD, BotPickerAvatar, botAvatarColorAlpha as hexAlpha, type BotPickerAvatarProps } from "@/app/chat/BotAvatar";
+import { BOT_ACTIVITY_UNREAD, BotPickerAvatar, botAvatarColorAlpha as hexAlpha, type BotPickerAvatarProps } from "@/lib/bots/BotAvatar";
 import { BotRelayPulse } from "@/app/notifications/BotRelayPulse";
 
 export interface BotActivityAvatarProps extends Omit<BotPickerAvatarProps, "showIdleStatus"> {

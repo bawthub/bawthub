@@ -77,6 +77,20 @@ function withChildren<T extends MainMenuEntryConfig>(entry: T, children: MainMen
   return { ...entry, children } as T;
 }
 
+/**
+ * The entries the editor shows. A page this install lacks the feature for stays
+ * in the saved menu, but it is no row, no place to put anything and no step to move past.
+ */
+export function shownEntries(items: MainMenuEntryConfig[], isShown: (entry: MainMenuEntryConfig) => boolean): MainMenuEntryConfig[] {
+  return mapChildren(items.filter(isShown), (children) => shownEntries(children, isShown));
+}
+
+/** `options` without the places `shown` (from shownEntries) leaves out. */
+export function shownPlacements(options: PlacementOption[], shown: MainMenuEntryConfig[]): PlacementOption[] {
+  const ids = new Set(flattenEntries(shown).map((ref) => ref.item.id));
+  return options.filter((option) => option.value === ROOT_OPTION.value || ids.has(option.value));
+}
+
 function mapChildren(items: MainMenuEntryConfig[], update: (children: MainMenuEntryConfig[]) => MainMenuEntryConfig[]): MainMenuEntryConfig[] {
   return items.map((entry) => (entry.children ? withChildren(entry, update(entry.children)) : entry));
 }
@@ -114,16 +128,20 @@ export function moveEntryToParent(items: MainMenuEntryConfig[], id: string, pare
   return insertEntry(removeEntry(items, id), parentId, structuredClone(found.item));
 }
 
-export function reorderEntry(items: MainMenuEntryConfig[], id: string, direction: -1 | 1): MainMenuEntryConfig[] {
+/** Swaps `id` with its next sibling that is shown. */
+export function reorderEntry(
+  items: MainMenuEntryConfig[], id: string, direction: -1 | 1, isShown: (entry: MainMenuEntryConfig) => boolean = () => true,
+): MainMenuEntryConfig[] {
   const index = items.findIndex((entry) => entry.id === id);
   if (index >= 0) {
-    const target = index + direction;
+    let target = index + direction;
+    while (items[target] && !isShown(items[target])) target += direction;
     if (target < 0 || target >= items.length) return items;
     const next = [...items];
     [next[index], next[target]] = [next[target]!, next[index]!];
     return next;
   }
-  return mapChildren(items, (children) => reorderEntry(children, id, direction));
+  return mapChildren(items, (children) => reorderEntry(children, id, direction, isShown));
 }
 
 /** Link levels an entry occupies: a link counts 1 plus its deepest child; a group adds none. */
@@ -180,11 +198,6 @@ export function movePlacementOptions(items: MainMenuEntryConfig[], selectedId: s
  */
 export function resolveAddPlacement(items: MainMenuEntryConfig[], value: string): string {
   return addPlacementOptions(items).some((option) => option.value === value) ? value : ROOT_OPTION.value;
-}
-
-export function isGroupId(items: MainMenuEntryConfig[], id: string | null): boolean {
-  const found = findEntry(items, id);
-  return Boolean(found && isMainMenuGroup(found.item));
 }
 
 export function depthLabel(depth: number): string {

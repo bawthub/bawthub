@@ -11,7 +11,6 @@ import {
   budgetLabel,
   emptyUsageLabel,
   budgetSegments,
-  formatTokens,
   harnessCaveats,
   isNearCap,
   matchesFilter,
@@ -22,6 +21,7 @@ import {
   skillUsage,
   skipReasonLabel,
 } from "./model";
+import { formatTokens } from "@/lib/format";
 
 const entry = (over: Partial<ResolvedSkill>): ResolvedSkill => ({
   ref: "one",

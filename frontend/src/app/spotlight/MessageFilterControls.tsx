@@ -1,4 +1,4 @@
-import { BotSelect } from "@/app/chat/BotSelect";
+import { BotSelect } from "@/lib/bots/BotSelect";
 import type { BotRecord } from "@/lib/useBots";
 import { isSearchableBot } from "@/lib/botTags";
 import { CONTROL } from "./SearchField";
@@ -30,7 +30,7 @@ export default function MessageFilterControls({ bots, parsed, query, userId, onQ
       <div role="group" aria-labelledby="spotlight-from" className="mt-1 flex flex-wrap items-center gap-1">
         <button type="button" aria-pressed={!author && !parsed.error} className={`${CHIP} ${!author && !parsed.error ? ON : ""}`} onClick={() => set("from", null)}>Anyone</button>
         <button type="button" aria-pressed={fromMe} disabled={!userId} title={userId ? undefined : "Select a user first"} className={`${CHIP} disabled:opacity-50 ${fromMe ? ON : ""}`} onClick={() => set("from", "me")}>Me</button>
-        <BotSelect bots={searchable} value={fromBot} onChange={(slug) => set("from", slug)} groupByKind size="sm" zClassName="z-[2100]"
+        <BotSelect bots={searchable} value={fromBot} onChange={(slug) => set("from", slug)} groupByKind size="sm"
           ariaLabel="Message from bot" placeholder={author?.type === "user" && !fromMe ? `user ${author.id}` : "A bot"} />
       </div>
     </div>
@@ -38,7 +38,7 @@ export default function MessageFilterControls({ bots, parsed, query, userId, onQ
       <span id="spotlight-in">In conversations with</span>
       <div role="group" aria-labelledby="spotlight-in" className="mt-1 flex flex-wrap items-center gap-1">
         <button type="button" aria-pressed={!parsed.inBot} className={`${CHIP} ${!parsed.inBot ? ON : ""}`} onClick={() => set("in", null)}>Any bot</button>
-        <BotSelect bots={searchable} value={parsed.inBot ?? null} onChange={(slug) => set("in", slug)} groupByKind size="sm" zClassName="z-[2100]"
+        <BotSelect bots={searchable} value={parsed.inBot ?? null} onChange={(slug) => set("in", slug)} groupByKind size="sm"
           ariaLabel="In conversations with bot" placeholder={parsed.inBot ?? "A bot"} />
       </div>
     </div>

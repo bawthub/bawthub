@@ -4,6 +4,7 @@ import { ShieldAlert } from "lucide-react";
 import React, { useState } from "react";
 import { DeviceOauthFlow } from "../providers/ProviderConnections";
 import ClaudeUsageReconnect from "./ClaudeUsageReconnect";
+import { emitAppEvent } from "@/lib/appEvents";
 
 /** Connect-adapter id for the ChatGPT subscription (matches the `codex` marker). */
 const CHATGPT_ADAPTER_ID = "codex";
@@ -81,7 +82,7 @@ export default function CredentialErrorCard({
   if (dismissed) return null;
 
   const onReconnected = () => {
-    window.dispatchEvent(new Event("providers:health-refresh"));
+    emitAppEvent("providers:health-refresh");
   };
 
   return (

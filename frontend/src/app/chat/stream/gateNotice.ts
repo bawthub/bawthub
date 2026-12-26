@@ -13,7 +13,8 @@ import {
   refusalFromWarnings,
   type GateRefusal,
 } from "@/lib/systemGate";
-import { notify, useNotificationStore } from "../../notifications";
+import { notify } from "@/lib/notifications/notify";
+import { useNotificationStore } from "@/lib/notifications/useNotificationStore";
 import { isSideMessage } from "../sideChat/sideChatStore";
 import { useChatStore } from "../useChatStore";
 import { getChatDraft, useChatUiStore } from "../useChatUiStore";

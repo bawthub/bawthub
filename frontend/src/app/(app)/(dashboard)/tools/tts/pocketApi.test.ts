@@ -13,7 +13,7 @@ test("Pocket registration sends original multipart data without a JSON content t
     assert.equal(url, "https://backend.test/v1/tts/admin/pocket/voices");
     assert.equal(init.method, "POST");
     assert.equal(init.body, data);
-    assert.equal(init.headers, undefined);
+    assert.equal(new Headers(init.headers).has("Content-Type"), false);
     return Response.json({ id: "pocket:melina", name: "Melina", enabled: true, config: {} });
   });
   assert.equal((await api.registerPocketVoice(data)).id, "pocket:melina");

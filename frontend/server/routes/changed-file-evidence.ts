@@ -2,7 +2,7 @@
 import { Hono } from "hono";
 import path from "node:path";
 import { prisma } from "../lib/prisma";
-import { repoAbsPath } from "./repos";
+import { repoAbsPath } from "../lib/repoGit";
 import { verifySnapshots, type EvidenceRepo, type SnapshotEvidenceInput } from "../lib/changedFileCommitEvidence";
 import { workspaceCaptureRoots } from "../lib/managedWorkspaceIdentity";
 

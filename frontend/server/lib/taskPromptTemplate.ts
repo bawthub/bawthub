@@ -7,6 +7,7 @@
  * module handles the cache + `{{var}}` → `{var}` normalization required by
  * `renderTaskPromptTemplate`.
  */
+import { llmFetch } from "./llmFetch";
 
 const PROMPT_CACHE_TTL_MS = 5 * 60 * 1000;
 
@@ -39,14 +40,14 @@ export async function fetchPromptTemplate(
   options: FetchPromptTemplateOptions = {},
 ): Promise<string | null> {
   const now = options.now ?? Date.now;
-  const fetchImpl = options.fetchImpl ?? fetch;
   const cached = promptCache.get(key);
   if (cached && now() - cached.fetchedAt < PROMPT_CACHE_TTL_MS) {
     return cached.body;
   }
   try {
-    const resp = await fetchImpl(
+    const resp = await llmFetch(null,
       `${llmUrl.replace(/\/+$/, "")}/v1/prompts/${encodeURIComponent(key)}?scope_type=global`,
+      { fetchImpl: options.fetchImpl },
     );
     if (!resp.ok) return null;
     const data = (await resp.json()) as { body?: unknown };

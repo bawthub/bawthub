@@ -5,6 +5,7 @@
 import { useChatStore } from "../useChatStore";
 import { dispatchUnifiedEvent } from "../useUnifiedEventStream";
 import type { PromotionDeps } from "./litePromotion";
+import { emitAppEvent } from "@/lib/appEvents";
 
 const HYDRATE_TIMEOUT_MS = 12_000;
 /** Rows this recent survive eviction (a just-sent or failed bubble with Retry). */
@@ -24,7 +25,7 @@ export function litePromotionDeps(userId: string): PromotionDeps {
     hydrate: (bot) => {
       const hydrations: Promise<void>[] = [];
       const abort = new AbortController();
-      window.dispatchEvent(new CustomEvent("app:active-history-reconcile", { detail: { botIds: [bot], userId, hydrations, signal: abort.signal } }));
+      emitAppEvent("app:active-history-reconcile", { botIds: [bot], userId, hydrations, signal: abort.signal });
       if (!hydrations.length) return Promise.resolve();
       // Giving up aborts the load first, so its late writes are ignored.
       return new Promise<void>((resolve) => {

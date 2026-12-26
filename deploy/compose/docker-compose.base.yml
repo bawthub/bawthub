@@ -202,6 +202,8 @@ services:
       # Not a code default: house previews run the same server on the same
       # database, and only one server may write.
       - BAWTHUB_MONITORS_WRITER=1
+      # TENANT_OPS=0 runs no ops runner, so the Services page is hidden.
+      - BAWTHUB_OPS=${TENANT_OPS:-1}
       # The Compose project is the tenant's first-party service identity.
       - TENANT_NAME=${TENANT_NAME:-bawthub}
       # A separate database in the same PostgreSQL container. External mode
@@ -248,9 +250,6 @@ services:
       - BAWTHUB_PREVIEW_TOKEN_FILE=/run/secrets/PREVIEW_TOKEN
       # This caller's llm-bawt API key (TASK-2380), read on every call.
       - LLM_BAWT_API_KEY_FILE=/run/llm-bawt-api-key/api-key
-      # Shared with a self-built live avatar service (docker-compose.avatar.yml);
-      # its address is saved in Settings.
-      - AVATAR_SERVICE_TOKEN=${AVATAR_SERVICE_TOKEN:-}
       # TASK-3094: avatar models/photos are user content kept outside the image.
       - AVATAR_ASSETS_DIR=/app/avatar-assets
     volumes:

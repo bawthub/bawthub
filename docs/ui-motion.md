@@ -79,9 +79,7 @@ Paths below are relative to `frontend/src/app/`.
 | `globals.css` relay sending arrows | transient-OK | Translate only, sending phase only; visibility owner added |
 | `globals.css` busy Chat nav SVG | transient-OK | Transform wiggle preserved; visibility owner added, reduced-motion gate retained |
 | `globals.css` `.animate-blob`, `.animate-glow-pulse`, `.animate-shimmer` (3) | convert-to-cheap | Unused utilities removed rather than retain paint-property loops |
-| `globals.css` `.reasoning-speech-dot` | transient-OK | Translate/opacity, reduced-motion override; currently unused |
-| `globals.css` `.animate-thought-dot`, `.animate-float` (2) | transient-OK | Compositor-only, currently unused; do not activate for idle decoration |
-| `globals.css` `.animate-blink` | mixed | Streaming cursors in `chat/AssistantTurn.tsx`, `lib/ChatBubble.tsx`: transient-OK. Failed pip in `chat/BotAvatar.tsx`: convert-to-finite follow-up |
+| `globals.css` `.animate-blink` | mixed | Streaming cursors in `chat/AssistantTurn.tsx`, `lib/ChatBubble.tsx`: transient-OK. Failed pip in `lib/bots/BotAvatar.tsx`: convert-to-finite follow-up |
 | `(app)/(dashboard)/home-clock.css` nine hover emoji selectors | transient-OK | Transform-only, hover + no-preference gated; stops on hover exit |
 
 Four commented loops remain disabled: aura-breathe, aura-flicker-idle, spine-glow
@@ -101,10 +99,9 @@ ancestor. Utility visibility/reduced-motion coverage is not app-wide yet.
 | `chat/StatusActionsPopover.tsx` connection dots | 2 pulse | convert-to-finite; fixed using `useStateChangePulse` |
 | `(app)/(dashboard)/tools/memory/page.tsx` search icon | 1 bounce | convert-to-finite follow-up: nonempty query is not loading |
 | `(app)/(dashboard)/studio/_components/PromptBar.tsx` | 1 pulse | mixed follow-up: disabled covers submitting **and** waiting for confirmation |
-| `(app)/(dashboard)/tasks/loading.tsx` | 2 pulse | transient-OK, loading skeletons |
 | `(app)/(dashboard)/tasks/_components/AllTasksMobileList.tsx` | 7 pulse | transient-OK, loading skeletons |
 | `(app)/(dashboard)/tasks/_components/TaskFocusList.tsx` | 1 pulse | transient-OK, pending order |
-| `(app)/(dashboard)/tools/loading.tsx`, `tools/_components/LoadingState.tsx` | 4 pulse | transient-OK, loading skeletons |
+| `(app)/(dashboard)/tools/_components/LoadingState.tsx` | 4 pulse | transient-OK, loading skeletons |
 | `(app)/(dashboard)/tools/bot-tags/_components/TagEditDialog.tsx` | 1 pulse | transient-OK, loading instructions |
 | `(app)/(dashboard)/tools/bots/_components/BotRosterStrip.tsx` | 1 pulse | transient-OK, loading roster |
 | `(app)/(dashboard)/tools/settings/system/health/HealthSection.tsx` | 2 pulse | transient-OK, loading checks |
@@ -119,9 +116,9 @@ ancestor. Utility visibility/reduced-motion coverage is not app-wide yet.
 | `(app)/(dashboard)/tools/settings/automation/page.tsx` | 1 pulse | transient-OK, running |
 | `(app)/(dashboard)/tools/tts/TtsPlayground.tsx` | 1 pulse | transient-OK, rendering (maps to five bars) |
 | `(app)/(dashboard)/studio/_components/{GenerationCard,MediaLightbox}.tsx` | 2 pulse | transient-OK, rerun request |
-| `chat/BotChip.tsx` | 1 pulse | transient-OK, in-turn |
+| `lib/bots/BotChip.tsx` | 1 pulse | transient-OK, in-turn |
 | `chat/CompactAssistantTurn.tsx` | 2 pulse | transient-OK, reduced-motion guarded streaming |
-| `chat/BotAvatar.tsx` | 1 pulse | transient-OK, busy pip; failed branch uses blink (CSS table) |
+| `lib/bots/BotAvatar.tsx` | 1 pulse | transient-OK, busy pip; failed branch uses blink (CSS table) |
 | `chat/AssistantTurn.tsx` | 3 bounce | transient-OK, typing |
 | `chat/ReasoningLane.tsx` | 3 bounce | transient-OK, reduced-motion guarded reasoning |
 | `chat/MessageList.tsx` | 3 bounce | transient-OK, older-history loading |

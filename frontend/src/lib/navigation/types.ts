@@ -1,4 +1,5 @@
 import type { AppActionId } from "@/lib/appActions";
+import type { InstallFeature } from "@/lib/installCapabilities";
 
 export type NavigationParamSource = "bots";
 
@@ -56,6 +57,8 @@ export interface NavigationDestinationDefinition {
   sections?: readonly NavigationSectionDefinition[];
   params?: Record<string, { source: NavigationParamSource; label: string }>;
   locked?: boolean;
+  /** The install feature this page is for; without it the page is left out of menus and search. */
+  requires?: InstallFeature;
 }
 
 export interface LauncherStyleDefinition {
@@ -156,33 +159,17 @@ export function isMainMenuGroup(entry: MainMenuEntryConfig): entry is MainMenuGr
   return (entry as { kind?: unknown }).kind === "GROUP";
 }
 
+/** The catalog page an entry links to; null for a group, custom link or path. */
+export function destinationKeyOf(entry: MainMenuEntryConfig): string | null {
+  return !isMainMenuGroup(entry) && entry.target.kind === "DESTINATION" ? entry.target.destinationKey : null;
+}
+
 export interface MainMenuConfig {
   items: MainMenuEntryConfig[];
 }
 
-export const TOOLS_LAUNCHER_TONES = [
-  "amber",
-  "sky",
-  "violet",
-  "pink",
-  "orange",
-  "emerald",
-  "indigo",
-  "blue",
-  "rose",
-  "slate",
-  "teal",
-  "lime",
-] as const;
-
-export type ToolsLauncherTone = (typeof TOOLS_LAUNCHER_TONES)[number];
-
 export function isNavigationTone(value: unknown): value is NavigationTone {
   return typeof value === "string" && (NAVIGATION_TONES as readonly string[]).includes(value);
-}
-
-export function isToolsLauncherTone(value: unknown): value is ToolsLauncherTone {
-  return typeof value === "string" && (TOOLS_LAUNCHER_TONES as readonly string[]).includes(value);
 }
 
 /** Shared id rule for menu items, custom destinations and favorites. */
@@ -190,20 +177,6 @@ export const NAVIGATION_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,99}$/;
 
 export function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
-}
-
-export interface ToolsMenuItemConfig {
-  id: string;
-  target: NavigationTarget;
-  label?: string;
-  description?: string;
-  emoji?: string;
-  tone?: ToolsLauncherTone;
-  hidden?: boolean;
-}
-
-export interface ToolsMenuConfig {
-  items: ToolsMenuItemConfig[];
 }
 
 export interface NavigationFavorite {
@@ -231,9 +204,9 @@ export interface NavigationShortcut {
 export interface NavigationPayload {
   version: number;
   mainVersion: number;
-  toolsVersion: number;
   entityId: string;
   canAdmin: boolean;
+  /** Only the pages this install has the feature for. Saved menus keep the rest. */
   catalog: NavigationDestinationDefinition[];
   launcherStyles: LauncherStyleDefinition[];
   customDestinations: NavCustomDestination[];
@@ -241,7 +214,6 @@ export interface NavigationPayload {
   shortcuts: NavigationShortcut[];
   home: HomeMenuConfig;
   main: MainMenuConfig;
-  tools: ToolsMenuConfig;
 }
 
 export interface ResolvedHomeTile {
@@ -289,28 +261,15 @@ export interface ResolvedMainMenuGroup {
 
 export type ResolvedMainMenuEntry = ResolvedMainMenuItem | ResolvedMainMenuGroup;
 
-export interface ResolvedToolsMenuItem {
-  id: string;
-  destinationKey: string | null;
-  label: string;
-  description: string;
-  emoji: string;
-  tone: ToolsLauncherTone;
-  href: string;
-  external: boolean;
-  hidden: boolean;
-}
-
 /** Single source for menu keys: each key is also the payload/snapshot field holding that menu. */
 export interface NavigationMenuConfigs {
   home: HomeMenuConfig;
   main: MainMenuConfig;
-  tools: ToolsMenuConfig;
 }
 
 export type NavigationMenuKey = keyof NavigationMenuConfigs;
 
-export const NAVIGATION_MENU_KEYS = ["home", "main", "tools"] as const satisfies readonly NavigationMenuKey[];
+export const NAVIGATION_MENU_KEYS = ["home", "main"] as const satisfies readonly NavigationMenuKey[];
 
 export type NavigationMenuConfig = NavigationMenuConfigs[NavigationMenuKey];
 

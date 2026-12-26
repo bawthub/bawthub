@@ -35,8 +35,8 @@ import {
   type DragStartEvent,
 } from "@dnd-kit/core";
 import { createPortal } from "react-dom";
-import { useBotColors } from "@/app/chat/useBotColors";
-import { useTaskModalStore } from "@/app/tasks/useTaskModalStore";
+import { useBotColors } from "@/lib/bots/useBotColors";
+import { useTaskModalStore } from "@/lib/useTaskModalStore";
 import { isAgentBot, useBots } from "@/lib/useBots";
 import { useTasksGrid, type AllTasksRow } from "../_components/useTasksGrid";
 import { BoardCard, BoardDraggable } from "./BoardCard";
@@ -84,6 +84,7 @@ import {
   openTasksByBot,
   type DropSlot,
 } from "./boardModel";
+import { Notice } from "@/lib/ui/Notice";
 
 // First-paint estimate only (viewport less the app nav and the Tasks section
 // bar); useFillToShellBottom replaces it with the measured height.
@@ -386,10 +387,7 @@ export default function TasksBoardPage() {
   }
   if (isError) {
     return (
-      <div role="alert" className="rounded-2xl border border-red-300/20 bg-red-400/[0.07] px-4 py-8 text-center">
-        <p className="text-body font-semibold text-red-100">Couldn’t load tasks</p>
-        <p className="mt-1 text-caption text-red-100/60">The task service did not return the board.</p>
-      </div>
+      <Notice tone="error" title="Couldn’t load tasks">The task service did not return the board.</Notice>
     );
   }
 

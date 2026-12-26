@@ -5,7 +5,7 @@
 
 import { Loader2, Pencil, Plus, X } from "lucide-react";
 import { useState, type KeyboardEvent } from "react";
-import type { BotIconFor } from "@/app/chat/useBotIcon";
+import type { BotIconFor } from "@/lib/bots/useBotIcon";
 import { Button, Input, Select, Textarea } from "@/lib/ui";
 import {
   allBotsValue,
@@ -233,25 +233,25 @@ export function TuningRow({
 
   return (
     <li className="border-b border-[var(--border-default)]/40 py-3 pl-3 pr-1" style={{ borderLeft: `4px solid ${edge}` }}>
-      <div className="flex items-start gap-3">
+      <div className="@container flex items-start gap-3">
         <div className="min-w-0 flex-1">
-          <div className="text-body font-medium text-[var(--text-primary)]">{setting.label}</div>
+          <div className="text-body font-medium text-[var(--text-primary)] [overflow-wrap:anywhere]">{setting.label}</div>
           {setting.help ? <p className="line-clamp-3 text-caption text-[var(--text-secondary)] sm:line-clamp-1" title={setting.help}>{setting.help}</p> : null}
-          <code className="font-mono text-caption text-[var(--text-muted)]">
+          <code className="font-mono text-caption text-[var(--text-muted)] [overflow-wrap:anywhere]">
             {setting.key.split("_").map((part, i) => (i === 0 ? part : <span key={i}>_<wbr />{part}</span>))}
           </code>
         </div>
         <div className="flex max-w-[45%] shrink-0 flex-col items-end gap-1">
-          <div className="flex items-start gap-1">
+          <div className="flex max-w-full items-start gap-1">
           <button
             type="button"
             onClick={() => setEditing(editing ? null : ownScope)}
-            className="line-clamp-2 break-words rounded px-1.5 py-0.5 text-right font-mono text-caption text-[var(--text-primary)] hover:bg-[var(--surface-3)]"
+            className="line-clamp-5 @md:line-clamp-2 min-w-0 rounded [overflow-wrap:anywhere] px-1.5 py-0.5 text-right font-mono text-caption text-[var(--text-primary)] hover:bg-[var(--surface-3)]"
             title={fmt(view.value)}
           >
             {fmt(view.value)}
           </button>
-          <Button variant="icon" size="sm" aria-label={`Edit ${setting.key}`} onClick={() => setEditing(editing ? null : ownScope)}>
+          <Button variant="icon" size="sm" className="shrink-0" aria-label={`Edit ${setting.key}`} onClick={() => setEditing(editing ? null : ownScope)}>
             <Pencil className="h-3.5 w-3.5" />
           </Button>
           </div>

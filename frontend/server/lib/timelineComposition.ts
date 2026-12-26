@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
-import type { TimelineIndex, TimelinePage, TimelinePrompts } from "../../src/app/chat/timeline/timelineApi";
+import type { TimelineIndex, TimelinePage, TimelinePrompts } from "../../src/lib/timelineTypes";
+import { llmFetch, type LlmFetchInit } from "./llmFetch";
 import { resolveLlmUrl } from "./llmUrl";
 import { timelineTaskAssociations } from "./taskConversationStore";
 
@@ -35,8 +36,8 @@ const defaultDependencies: TimelineDependencies = {
 
 export class TimelineInputError extends Error {}
 
-async function upstreamJson<T>(fetchImpl: typeof fetch, url: string, init?: RequestInit): Promise<T> {
-  const response = await fetchImpl(url, { ...init, cache: "no-store", signal: AbortSignal.timeout(10_000) });
+async function upstreamJson<T>(fetchImpl: typeof fetch, url: string, init?: LlmFetchInit): Promise<T> {
+  const response = await llmFetch(null, url, { ...init, fetchImpl, timeoutMs: 10_000 });
   if (response.status === 400 || response.status === 422) {
     const data = await response.json().catch(() => null) as { detail?: unknown } | null;
     throw new TimelineInputError(typeof data?.detail === "string" ? data.detail : "Invalid timeline range or timezone");

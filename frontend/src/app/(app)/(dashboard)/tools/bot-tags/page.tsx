@@ -10,7 +10,7 @@ import { useBotTagCatalog } from "@/app/tools/useBotTagCatalog";
 import { isGrantTag } from "@/lib/botGrants";
 import { tagBorderClassName, tagChipClassName } from "@/lib/botTagColors";
 import { useBots } from "@/lib/useBots";
-import { Button } from "@/lib/ui";
+import { Button, Notice } from "@/lib/ui";
 import ToolsPageShell from "../_components/ToolsPageShell";
 import { TagEditDialog, type TagDialogFocus } from "./_components/TagEditDialog";
 import { removeTagEverywhere } from "./_components/tagPanelState";
@@ -19,6 +19,7 @@ import { TagUsedBy } from "./_components/TagUsedBy";
 import { GrantUsedBy } from "./_components/GrantUsedBy";
 import { BEHAVIOR_ORDER } from "../bots/_lib/tagChips";
 import { hasTechnicalDetails, plainBuiltinSummary } from "./_components/builtinTagCopy";
+import { emitAppEvent } from "@/lib/appEvents";
 
 /**
  * The open tag dialog: a slug to edit, or null for New tag. `seq` keys one
@@ -97,7 +98,7 @@ export default function ToolsBotTagsPage() {
       unassignOrphan: (slug, bot) => toolsApi.removeBotTagAssignment(slug, bot),
       deleteTag: (slug) => toolsApi.deleteBotTag(slug),
     });
-    if (result.unassigned.length) window.dispatchEvent(new CustomEvent("app:bots-updated"));
+    if (result.unassigned.length) emitAppEvent("app:bots-updated");
     if (result.ok) {
       setDeleting(null);
       setMessage(`Deleted ${tag.slug}.`);
@@ -112,14 +113,14 @@ export default function ToolsBotTagsPage() {
 
   const removeOrphan = (tag: BotTag, bot: string) =>
     void run(`${tag.slug}:${bot}`, () => toolsApi.removeBotTagAssignment(tag.slug, bot), `Removed ${tag.slug} from ${bot}.`,
-      () => window.dispatchEvent(new CustomEvent("app:bots-updated")));
+      () => emitAppEvent("app:bots-updated"));
 
   const assign = (tag: BotTag, bot: string, on: boolean) => {
     const name = botsBySlug.get(bot)?.name ?? bot;
     void run(`${tag.slug}:${bot}`,
       () => setBotTagAssignment(toolsApi, { bot, tag: tag.slug, on, updatedBy: selectedUser }),
       on ? `Added ${tag.name} to ${name}.` : `Removed ${tag.name} from ${name}.`,
-      () => window.dispatchEvent(new CustomEvent("app:bots-updated")));
+      () => emitAppEvent("app:bots-updated"));
   };
 
   const usedBy = (tag: BotTag) => isGrantTag(tag.slug) ? (
@@ -199,12 +200,12 @@ export default function ToolsBotTagsPage() {
       contentClassName="block"
       mainClassName="space-y-3"
     >
-      {message && <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-body text-emerald-200">{message}</div>}
-      {error && <div role="alert" className="rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-body text-red-200">{error}</div>}
+      {message && <Notice tone="success">{message}</Notice>}
+      {error && <Notice tone="error">{error}</Notice>}
       {catalog.error && (
-        <div role="alert" className="rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-body text-red-200">
+        <Notice tone="error">
           Tag catalog unavailable: {catalog.error instanceof Error ? catalog.error.message : "request failed"}
-        </div>
+        </Notice>
       )}
       {catalog.isPending && <p className="px-1 text-body text-white/55">Loading tags…</p>}
 

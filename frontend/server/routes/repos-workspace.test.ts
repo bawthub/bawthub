@@ -7,9 +7,9 @@ import test, { after, before, mock } from "node:test";
 
 let root: string;
 let repoPath: string;
-let loadRepoDiff: typeof import("./repos").loadRepoDiff;
-let UnsupportedRepoDiffError: typeof import("./repos").UnsupportedRepoDiffError;
-let toHostPath: typeof import("./repos").toHostPath;
+let loadRepoDiff: typeof import("../lib/repoGit").loadRepoDiff;
+let UnsupportedRepoDiffError: typeof import("../lib/repoGit").UnsupportedRepoDiffError;
+let toHostPath: typeof import("../lib/repoGit").toHostPath;
 const oldRoot = process.env.REPOS_ROOT;
 const oldHostRoot = process.env.REPOS_HOST_ROOT;
 const repo = { id: "fixture", name: "fixture", path: "fixture" };
@@ -28,7 +28,7 @@ before(async () => {
   mock.module("../lib/prisma", { namedExports: { prisma: {
     trackedRepo: { findMany: async () => [repo], findUnique: async () => repo },
   } } });
-  ({ loadRepoDiff, UnsupportedRepoDiffError, toHostPath } = await import("./repos"));
+  ({ loadRepoDiff, UnsupportedRepoDiffError, toHostPath } = await import("../lib/repoGit"));
 });
 
 after(async () => {

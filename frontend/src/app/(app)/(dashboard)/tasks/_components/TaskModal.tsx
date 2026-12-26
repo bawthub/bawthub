@@ -52,7 +52,6 @@ export default function TaskModal({
     <PopupShell
       onClose={onClose}
       labelledBy={titleId}
-      zClassName="z-[1000]"
       overlayClassName="bg-slate-950/75 backdrop-blur-sm"
       presentation="workspace"
       dataAttribute="task-detail"

@@ -49,12 +49,12 @@ jobs:
     outputs:
       artifact: avatar-overlay-unsigned-${{ inputs.tag }}-${{ github.run_attempt }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           ref: ${{ inputs.sha }}
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: actions/setup-node@v4
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
       - name: Build the installer at the release version
@@ -69,7 +69,7 @@ jobs:
           set -- src-tauri/target/release/bundle/nsis/*.exe
           [ "$#" -eq 1 ] || { echo "::error::expected one NSIS installer, found $#"; exit 1; }
           mkdir -p ../../avatar-out && cp "$1" ../../avatar-out/BawtHub-Avatar-Setup.exe
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: avatar-overlay-unsigned-${{ inputs.tag }}-${{ github.run_attempt }}
           path: avatar-out/
@@ -87,14 +87,14 @@ jobs:
     outputs:
       artifact: avatar-overlay-mac-unsigned-${{ inputs.tag }}-${{ github.run_attempt }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           ref: ${{ inputs.sha }}
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           targets: aarch64-apple-darwin,x86_64-apple-darwin
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
       - name: Build the app at the release version
@@ -104,7 +104,7 @@ jobs:
           set -euo pipefail
           [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::a public release needs tag vMAJOR.MINOR.PATCH"; exit 1; }
           desktop/avatar-overlay/macos-build.sh "${TAG#v}" avatar-out
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: avatar-overlay-mac-unsigned-${{ inputs.tag }}-${{ github.run_attempt }}
           path: avatar-out/
@@ -123,18 +123,18 @@ jobs:
     outputs:
       artifact: avatar-overlay-${{ inputs.tag }}-${{ github.run_attempt }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           ref: ${{ inputs.sha }}
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
-      - uses: actions/download-artifact@v6
+      - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6.0.0
         with:
           name: ${{ needs.avatar-overlay-build.outputs.artifact }}
           path: avatar-out
-      - uses: actions/download-artifact@v6
+      - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6.0.0
         with:
           name: ${{ needs.avatar-overlay-mac-build.outputs.artifact }}
           path: avatar-unsigned
@@ -151,7 +151,7 @@ jobs:
           set -euo pipefail
           desktop/avatar-overlay/sign-update.sh "${TAG#v}" avatar-out/BawtHub-Avatar-Setup.exe
           desktop/avatar-overlay/macos-package.sh "${TAG#v}" avatar-unsigned/app.tar.gz avatar-out
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: avatar-overlay-${{ inputs.tag }}-${{ github.run_attempt }}
           path: avatar-out/
@@ -171,7 +171,7 @@ jobs:
       TAG: ${{ inputs.tag }}
       PUBLISH: ${{ inputs.publish }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0
@@ -213,7 +213,7 @@ jobs:
       run:
         working-directory: export-src
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           ref: ${{ github.sha }}
           path: export-src
@@ -242,7 +242,7 @@ jobs:
         with:
           subject-checksums: ${{ steps.stage.outputs.dir }}/SHA256SUMS
           bundle-out: ${{ steps.stage.outputs.dir }}/release.sigstore.json
-      - uses: actions/download-artifact@v6
+      - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6.0.0
         with:
           name: ${{ needs.avatar-overlay.outputs.artifact }}
           path: ${{ runner.temp }}/avatar
@@ -276,7 +276,7 @@ jobs:
           bundle-out: ${{ steps.avatar.outputs.dir }}/avatar-overlay.sigstore.json
       - name: Dry run keeps the signed folder as a run artifact
         if: inputs.publish == 'none'
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: release-folder-${{ inputs.tag }}-${{ github.run_attempt }}
           path: |

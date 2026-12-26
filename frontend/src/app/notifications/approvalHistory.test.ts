@@ -70,7 +70,7 @@ test("failed or invalid history is an error, not an empty successful snapshot", 
 });
 
 test("TASK-3183: a relayed resolution patches the history row it names", async () => {
-  const { patchApprovalHistory, onApprovalResolution, APPROVAL_RESOLVED_WINDOW_EVENT } = await import("./approvalHistory");
+  const { patchApprovalHistory, onApprovalResolution } = await import("./approvalHistory");
   const rows = [{ id: "r1", bot_id: "bot-a", status: "pending" }, { id: "r2", bot_id: "bot-a", status: "pending" }] as never[];
   const next = patchApprovalHistory(rows, { bot_id: "bot-a", request_id: "r1", status: "approved", resolved_by_bot: "bot-b", ts: 1 })!;
   assert.equal((next[0] as { status: string }).status, "approved");
@@ -80,8 +80,8 @@ test("TASK-3183: a relayed resolution patches the history row it names", async (
   const win = new EventTarget();
   const seen: string[] = [];
   const off = onApprovalResolution((r) => seen.push(r.status), win);
-  win.dispatchEvent(new CustomEvent(APPROVAL_RESOLVED_WINDOW_EVENT, { detail: { bot_id: "b", request_id: "r", status: "denied" } }));
-  win.dispatchEvent(new CustomEvent(APPROVAL_RESOLVED_WINDOW_EVENT, { detail: { bot_id: "b" } }));
+  win.dispatchEvent(new CustomEvent("app:approval-resolved", { detail: { bot_id: "b", request_id: "r", status: "denied" } }));
+  win.dispatchEvent(new CustomEvent("app:approval-resolved", { detail: { bot_id: "b" } }));
   off();
   assert.deepEqual(seen, ["denied"]);
 });

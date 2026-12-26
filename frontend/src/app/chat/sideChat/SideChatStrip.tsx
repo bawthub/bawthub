@@ -2,7 +2,8 @@
 
 import { useState, type RefObject } from "react";
 import { SegmentedControl } from "@/lib/ui/SegmentedControl";
-import { notify } from "../../notifications";
+import { serverErrorAlreadyShown } from "@/lib/requestError";
+import { notify } from "@/lib/notifications/notify";
 import { useChatUiStore } from "../useChatUiStore";
 import { endSide, hasLaneDraft, laneKey, useHasLaneDraft, useSideChats, type ChatLane } from "./sideChatStore";
 import type { SideChatView } from "./useSideChat";
@@ -41,7 +42,7 @@ export function SideChatStrip({ botId, userId, view, textareaRef }: {
       setConfirming(false);
       textareaRef.current?.focus();
     } catch (error) {
-      notify.error(`Couldn't end the side chat. ${error instanceof Error ? error.message : ""}`.trim(), { dedupeKey: `side-end:${botId}` });
+      if (!serverErrorAlreadyShown(error)) notify.error(`Couldn't end the side chat. ${error instanceof Error ? error.message : ""}`.trim(), { dedupeKey: `side-end:${botId}` });
     } finally {
       setEnding(false);
     }

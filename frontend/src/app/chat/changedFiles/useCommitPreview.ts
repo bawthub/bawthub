@@ -11,7 +11,7 @@
  * "Requested" state only appears for scopes that were actually sent.
  */
 import { useCallback, useRef, useState } from "react";
-import { notify } from "../../notifications";
+import { notify } from "@/lib/notifications/notify";
 import { renderScopedCommitPrompt } from "./commitPrompt";
 import type { ChangedFilesSummary, CommitChangedFiles } from "./types";
 

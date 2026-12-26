@@ -1,5 +1,5 @@
 // ─── Agent Task System — API Client ──────────────────────────
-import { RequestError } from "@/lib/requestError";
+import { requestJson } from "@/lib/apiClient";
 import { notifyTimelineWrite } from "../chat/timeline/timelineEvents";
 import type { BotActionTasks } from "@/lib/botActionTasks";
 import type { FocusOp } from "@/lib/taskFocus";
@@ -242,12 +242,6 @@ export interface ActivityFilters {
   grouped?: boolean;
 }
 
-interface ApiErrorShape {
-  error?: string;
-  detail?: string;
-  message?: string;
-}
-
 /** The tasks a bulk archive change moved (TASK-1679). */
 export interface BulkArchiveResult {
   tasks: Array<{ id: string; shortId: string }>;
@@ -258,28 +252,9 @@ export interface BulkArchiveResult {
 
 export type DispatchMode = "execute" | "plan" | "review";
 
-async function requestJson<T>(input: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(input, {
-    cache: "no-store",
-    ...init,
-    headers: {
-      "Content-Type": "application/json",
-      ...(init?.headers || {}),
-    },
-  });
-
-  const payload = (await response.json().catch(() => ({}))) as T & ApiErrorShape;
-
-  if (!response.ok) {
-    const raw = payload?.detail || payload?.error || payload?.message;
-    const msg = typeof raw === "string"
-      ? raw
-      : raw
-        ? JSON.stringify(raw)
-        : `Request failed (${response.status})`;
-    throw new RequestError(msg, response.status);
-  }
-
+/** The task API call: a write to a task also tells the timeline about it. */
+async function requestTask<T>(input: string, init?: RequestInit): Promise<T> {
+  const payload = await requestJson<T>(input, init);
   if (init?.method && init.method !== "GET" && input.startsWith("/api/tasks/tasks/")) {
     notifyTimelineWrite();
   }
@@ -306,28 +281,25 @@ export const PROJECT_LIST_QUERY = {
 export const agentsApi = {
   // ─── Projects ────────────────────────────
   listProjects: (opts?: { signal?: AbortSignal }) =>
-    requestJson<AgentProject[]>(
+    requestTask<AgentProject[]>(
       "/api/tasks/projects",
       opts?.signal ? { signal: opts.signal } : undefined,
     ),
 
-  getProject: (id: string) =>
-    requestJson<AgentProject>(`/api/tasks/projects/${id}`),
-
   createProject: (data: CreateProjectPayload) =>
-    requestJson<AgentProject>("/api/tasks/projects", {
+    requestTask<AgentProject>("/api/tasks/projects", {
       method: "POST",
       body: JSON.stringify(data),
     }),
 
   updateProject: (id: string, data: Partial<CreateProjectPayload>) =>
-    requestJson<AgentProject>(`/api/tasks/projects/${id}`, {
+    requestTask<AgentProject>(`/api/tasks/projects/${id}`, {
       method: "PATCH",
       body: JSON.stringify(data),
     }),
 
   deleteProject: (id: string) =>
-    requestJson<{ ok: boolean }>(`/api/tasks/projects/${id}`, {
+    requestTask<{ ok: boolean }>(`/api/tasks/projects/${id}`, {
       method: "DELETE",
     }),
 
@@ -339,17 +311,17 @@ export const agentsApi = {
 
   // ─── Tasks ───────────────────────────────
   botActionTasks: (bot: string, signal?: AbortSignal) =>
-    requestJson<BotActionTasks>(`/api/tasks/fleet/assigned${qs({ bot })}`, { signal }),
+    requestTask<BotActionTasks>(`/api/tasks/fleet/assigned${qs({ bot })}`, { signal }),
 
   /** TASK-3054: the bot a new task goes to by default (a coordinator), or null. */
   defaultTaskBot: (signal?: AbortSignal) =>
-    requestJson<{ bot: string | null; coordinators: string[]; failed: boolean }>("/api/tasks/fleet/coordinator", { signal }),
+    requestTask<{ bot: string | null; coordinators: string[]; failed: boolean }>("/api/tasks/fleet/coordinator", { signal }),
 
   /** TASK-3180: the BLOCKED total with its database read stamp (epoch ms). */
   blockedCount: (init?: { signal?: AbortSignal }) =>
-    requestJson<{ count: number; at: number }>("/api/tasks/blocked-count", { cache: "no-store", signal: init?.signal }),
+    requestTask<{ count: number; at: number }>("/api/tasks/blocked-count", { cache: "no-store", signal: init?.signal }),
   listTasks: (filters?: TaskFilters, init?: { signal?: AbortSignal }) =>
-    requestJson<TaskListResponse>(
+    requestTask<TaskListResponse>(
       `/api/tasks/tasks${qs({
         q: filters?.q,
         status: filters?.status,
@@ -364,95 +336,95 @@ export const agentsApi = {
     ),
 
   getTask: (id: string) =>
-    requestJson<AgentTask>(`/api/tasks/tasks/${id}`),
+    requestTask<AgentTask>(`/api/tasks/tasks/${id}`),
 
   getTaskReviewAvailability: () =>
-    requestJson<TaskReviewAvailability>("/api/tasks/reviews/availability"),
+    requestTask<TaskReviewAvailability>("/api/tasks/reviews/availability"),
 
   listTaskReviews: (id: string, cursor?: string, limit = 20) =>
-    requestJson<TaskReviewPage>(`/api/tasks/tasks/${encodeURIComponent(id)}/reviews${qs({ cursor, limit })}`),
+    requestTask<TaskReviewPage>(`/api/tasks/tasks/${encodeURIComponent(id)}/reviews${qs({ cursor, limit })}`),
 
   appendTaskReview: (id: string, review: AppendTaskReview) =>
-    requestJson<TaskReview>(`/api/tasks/tasks/${encodeURIComponent(id)}/reviews`, {
+    requestTask<TaskReview>(`/api/tasks/tasks/${encodeURIComponent(id)}/reviews`, {
       method: "POST",
       body: JSON.stringify(review),
     }),
 
   createTask: (data: CreateTaskPayload) =>
-    requestJson<AgentTask>("/api/tasks/tasks", {
+    requestTask<AgentTask>("/api/tasks/tasks", {
       method: "POST",
       body: JSON.stringify(data),
     }),
 
   /** `hold`: the server doesn't message the bot this write gives the card to; the caller does. */
   updateTask: (id: string, data: Partial<Pick<AgentTask, "title" | "description" | "outcome" | "status" | "priority" | "response" | "modelId" | "projectId" | "agentBotId" | "imageUrls" | "planned" | "blockedReason" | "waitingOn" | "waitingReason">> & { hold?: boolean; imageUrlsAdd?: string[]; imageUrlsRemove?: string[]; imageLabelsSet?: Record<string, ImageLabelChange>; replaceResults?: boolean; dependsOnIds?: string[]; position?: number; focus?: FocusOp; archived?: boolean }) =>
-    requestJson<AgentTask>(`/api/tasks/tasks/${id}`, {
+    requestTask<AgentTask>(`/api/tasks/tasks/${id}`, {
       method: "PATCH",
       body: JSON.stringify(data),
     }),
 
   reorderTasks: (projectId: string, orderedIds: string[]) =>
-    requestJson<{ ok: boolean }>("/api/tasks/tasks/reorder", {
+    requestTask<{ ok: boolean }>("/api/tasks/tasks/reorder", {
       method: "POST",
       body: JSON.stringify({ projectId, orderedIds }),
     }),
 
   /** TASK-1679: archive the confirmed `ids` the board scope still puts in Done, any age. */
   archiveAllDone: (scope: { ids: readonly string[]; view: string; q: string; project: string; bot: string; priority: string }) =>
-    requestJson<BulkArchiveResult>("/api/tasks/tasks/archive-all", {
+    requestTask<BulkArchiveResult>("/api/tasks/tasks/archive-all", {
       method: "POST",
       body: JSON.stringify(scope),
     }),
 
   /** TASK-1679: Archive all's Undo: unarchive these tasks while they still hold `archivedAt`. */
   unarchiveTasks: (ids: readonly string[], archivedAt: string) =>
-    requestJson<BulkArchiveResult>("/api/tasks/tasks/unarchive", {
+    requestTask<BulkArchiveResult>("/api/tasks/tasks/unarchive", {
       method: "POST",
       body: JSON.stringify({ ids, archivedAt }),
     }),
 
   addTaskDependency: (taskId: string, depId: string) =>
-    requestJson<AgentTask>(`/api/tasks/tasks/${taskId}/dependencies`, {
+    requestTask<AgentTask>(`/api/tasks/tasks/${taskId}/dependencies`, {
       method: "POST",
       body: JSON.stringify({ depId }),
     }),
 
   removeTaskDependency: (taskId: string, depId: string) =>
-    requestJson<AgentTask>(`/api/tasks/tasks/${taskId}/dependencies`, {
+    requestTask<AgentTask>(`/api/tasks/tasks/${taskId}/dependencies`, {
       method: "DELETE",
       body: JSON.stringify({ depId }),
     }),
 
   deleteTask: (id: string) =>
-    requestJson<{ ok: boolean }>(`/api/tasks/tasks/${id}`, {
+    requestTask<{ ok: boolean }>(`/api/tasks/tasks/${id}`, {
       method: "DELETE",
     }),
 
   promoteTask: (id: string) =>
-    requestJson<AgentProject>(`/api/tasks/tasks/${id}/promote`, {
+    requestTask<AgentProject>(`/api/tasks/tasks/${id}/promote`, {
       method: "POST",
     }),
 
   regenerateTask: (id: string) =>
-    requestJson<AgentTask>(`/api/tasks/tasks/${id}/regenerate`, {
+    requestTask<AgentTask>(`/api/tasks/tasks/${id}/regenerate`, {
       method: "POST",
     }),
 
   // ─── Steps ───────────────────────────────
   addSteps: (taskId: string, steps: Array<{ title: string; type?: StepType; output?: string; filePath?: string }>) =>
-    requestJson<AgentStep[]>(`/api/tasks/tasks/${taskId}/steps`, {
+    requestTask<AgentStep[]>(`/api/tasks/tasks/${taskId}/steps`, {
       method: "POST",
       body: JSON.stringify(steps),
     }),
 
   updateStep: (taskId: string, stepId: string, data: Partial<Pick<AgentStep, "title" | "status" | "type" | "output" | "filePath" | "startedAt" | "completedAt">>) =>
-    requestJson<AgentStep>(`/api/tasks/tasks/${taskId}/steps/${stepId}`, {
+    requestTask<AgentStep>(`/api/tasks/tasks/${taskId}/steps/${stepId}`, {
       method: "PATCH",
       body: JSON.stringify(data),
     }),
 
   deleteStep: (taskId: string, stepId: string) =>
-    requestJson<{ ok: boolean }>(`/api/tasks/tasks/${taskId}/steps/${stepId}`, {
+    requestTask<{ ok: boolean }>(`/api/tasks/tasks/${taskId}/steps/${stepId}`, {
       method: "DELETE",
     }),
 
@@ -469,21 +441,21 @@ export const agentsApi = {
     /** Run finished work again. */
     reopen?: boolean;
   }) =>
-    requestJson<{ ok: boolean; status: string }>(`/api/tasks/tasks/${taskId}/dispatch`, {
+    requestTask<{ ok: boolean; status: string }>(`/api/tasks/tasks/${taskId}/dispatch`, {
       method: "POST",
       body: JSON.stringify(input),
     }),
 
   /** The prompt that dispatch would send, unsent. */
   getDispatchPrompt: (taskId: string, input: { mode: DispatchMode; note?: string }) =>
-    requestJson<{ prompt: string }>(`/api/tasks/tasks/${taskId}/dispatch/prompt`, {
+    requestTask<{ prompt: string }>(`/api/tasks/tasks/${taskId}/dispatch/prompt`, {
       method: "POST",
       body: JSON.stringify(input),
     }),
 
   // ─── Activity ─────────────────────────
   listActivity: (filters?: ActivityFilters) =>
-    requestJson<{ activities: AgentActivity[]; total: number; nextCursor?: string | null }>(
+    requestTask<{ activities: AgentActivity[]; total: number; nextCursor?: string | null }>(
       `/api/tasks/activity${qs({
         limit: filters?.limit,
         offset: filters?.offset,

@@ -4,16 +4,18 @@
  * TASK-2626: a bot's `ui_navigate` call as a link in its chat. It is the phone
  * path (the page isn't yanked; the user taps) and the record on every width.
  * A tap opens the page beside the chat when this tab can, otherwise as a page;
- * a task card opens as the shared popup over the current page (TASK-3705).
+ * a task card or Playground item opens as its popup over the current page (TASK-3705).
  */
-import { useCallback } from "react";
+import { useCallback, type MouseEvent } from "react";
 import { ArrowUpRight, Navigation } from "lucide-react";
 import { usePathname, useRouter } from "@/lib/routing";
+import { artifactIdFromLink } from "@/lib/playgroundPath";
 import { useBots } from "@/lib/useBots";
-import { useTaskModalStore } from "@/app/tasks/useTaskModalStore";
+import { useTaskModalStore } from "@/lib/useTaskModalStore";
 import type { ToolActivityCall } from "./activity/agentActivity";
 import { decideAutopilot } from "./autopilot";
-import { useBotIcon } from "./useBotIcon";
+import { openArtifactPopup } from "@/lib/openArtifactPopup";
+import { useBotIcon } from "@/lib/bots/useBotIcon";
 import { SPLIT_WIDE_QUERY, useSplitView } from "./useSplitView";
 import { uiNavigateLink, type UiNavigateOutcome } from "./uiNavigateCard";
 
@@ -30,12 +32,14 @@ export default function UiNavigateChip({ call }: { call: ToolActivityCall }) {
   const { bots } = useBots();
   const botIcon = useBotIcon();
 
-  const open = useCallback(() => {
+  const open = useCallback((event: MouseEvent<HTMLElement>) => {
     if (!link) return;
     if (link.task) {
       useTaskModalStore.getState().openTask(link.task);
       return;
     }
+    const artifactId = artifactIdFromLink(link.path);
+    if (artifactId && openArtifactPopup(artifactId, event.currentTarget)) return;
     const split = useSplitView.getState();
     const botId = link.botId ?? "";
     // A tap is the user's own choice, so it ignores the autopilot switch.

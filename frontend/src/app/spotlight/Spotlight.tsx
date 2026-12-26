@@ -15,7 +15,7 @@ import MessageFilterControls from "./MessageFilterControls";
 import SearchHelp, { type HelpState } from "./SearchHelp";
 import { isSearchableBot } from "@/lib/botTags";
 import { SessionDetailsDialog } from "@/app/chat/threads/SessionDetailsDialog";
-import { useAppStore } from "@/app/useAppStore";
+import { useAppStore } from "@/lib/useAppStore";
 import { useBots } from "@/lib/useBots";
 import { asBotSlug } from "@/lib/botSlug";
 import { useNavigateToBot } from "@/app/useNavigateToBot";

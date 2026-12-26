@@ -86,6 +86,11 @@ if [[ "$1" == update ]]; then
   # Applies the installer's KEY FROM TO plan like the real updater.
   cp "$3" "$here/../../update-plan"
   printf '%s\\n' "${BAWTHUB_UPDATE_PRUNE:-}" > "$here/../../update-prune"
+  if [[ -n "${FAKE_DB_COPY:-}" ]]; then
+    mkdir -p "$here/.update/databases/sample/$FAKE_DB_COPY"
+    first="$here/.update/databases/sample/first-copy"
+    [[ -f "$first" ]] || printf '%s\\n' "$here/.update/databases/sample/$FAKE_DB_COPY" > "$first"
+  fi
   if [[ -n "${FAKE_UPDATE_REFUSED:-}" ]]; then echo "bootstrap: $FAKE_UPDATE_REFUSED" >&2; exit 1; fi
   rc="${FAKE_UPDATE_RC:-0}"
   # Exit 5 (manifest restored, caller recovers) only when the caller asked.
@@ -220,6 +225,10 @@ case "$*" in
     if [ "${FAKE_STUCK_CONTAINER:-0}" = 1 ] || ! grep -q '^rm -f sample-container$' "$HOME/docker-calls"; then
       echo sample-container
     fi ;;
+  'ps --filter label=com.docker.compose.project=sample --filter label=com.docker.compose.service='*' --format {{.Image}}')
+    # FAKE_RUNS_PINS: app and frontend run what the settings pin.
+    case "$*" in *service=app*) key=APP_IMAGE_REF ;; *) key=TENANT_FRONTEND_IMAGE_REF ;; esac
+    [ "${FAKE_RUNS_PINS:-0}" != 1 ] || sed -n "s/^$key=//p" "$BAWTHUB_DIR/deploy/tenant.env" ;;
   'ps -q --filter label=com.docker.compose.project='*) [ "${FAKE_RUNNING:-0}" = 1 ] && echo running-container ;;
   'ps -a --no-trunc --format {{.Image}}') printf '%s\\n' "${FAKE_IN_USE_REF:-}" ;;
   'ps -aq '*'service=agent-bridge') [ -z "${FAKE_BRIDGE_KEY:-}" ] || echo sample-bridge ;;
@@ -435,6 +444,21 @@ esac
         self.assertIn("192.168.1.8", calls)
         self.assertNotIn(bearer, calls + result.stdout + result.stderr)
         self.assertEqual(identity.read_text().splitlines()[2], name)
+        # A rename that never reached the settings leaves their name an earlier
+        # one; its address must still follow this computer.
+        api = identity.read_text().splitlines()[0]
+        renamed = f"{api}\n{bearer}\nnew-name.names.example.test\n{name}\n"
+        identity.write_text(renamed)
+        again = subprocess.run(
+            refreshed.args,
+            env=self.install_env(FAKE_LAN_IP="192.168.1.20"),
+            capture_output=True,
+            text=True,
+            timeout=20,
+        )
+        self.assertEqual(again.returncode, 0, again.stderr)
+        self.assertIn("192.168.1.20", self.broker_calls())
+        self.assertEqual(identity.read_text(), renamed)
 
     def stub_broker(self, *, refuse: bool = False, friendly: bool = False) -> str:
         """Stub the host route, timers and broker; returns the name it grants."""
@@ -1021,6 +1045,49 @@ esac
         self.assertFalse(self.env_file.exists())
         self.assertEqual(self.bootstrap_calls(), [])
 
+    def test_a_mac_is_kept_awake_for_as_long_as_the_installer_runs(self):
+        calls = self.root / "home/caffeinate-calls"
+        self._exe(
+            self.bin / "caffeinate",
+            '#!/bin/sh\necho "$*" >> "$HOME/caffeinate-calls"\n',
+        )
+        self._exe(
+            self.bin / "pmset",
+            "#!/bin/sh\necho \"Now drawing from '${FAKE_POWER:-AC Power}'\"\n",
+        )
+        self.run_install("install")
+        self.assertFalse(calls.exists(), "only a Mac has caffeinate")
+
+        self._exe(
+            self.bin / "uname",
+            '#!/bin/sh\ncase "$1" in -s) echo Darwin;; *) echo arm64;; esac\n',
+        )
+        result = self.run_install("update")
+        self.assertIn("Keeping this Mac awake", result.stderr)
+        result = self.run_install("update", FAKE_POWER="Battery Power")
+        self.assertIn("on battery", result.stderr)
+        self.assertNotIn("Keeping this Mac awake", result.stderr)
+        deadline = time.monotonic() + 5  # it runs beside the installer
+        while not calls.exists() or calls.read_text().count("\n") < 2:
+            self.assertLess(time.monotonic(), deadline, "caffeinate never ran")
+            time.sleep(0.05)
+        self.assertRegex(calls.read_text(), r"\A(-s -i -w [0-9]+\n){2}\Z")
+
+        # The release's own installer runs under the first one's hold.
+        calls.unlink()
+        self.run_install("update", BAWTHUB_AWAKE="1")
+        self.run_install("uninstall")
+        self.assertFalse(calls.exists())
+
+    def test_help_after_an_action_shows_help_and_changes_nothing(self):
+        for action in ("install", "update", "configure", "uninstall"):
+            for flag in ("--help", "-h"):
+                result = self.run_install(action, flag)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("Usage: install.sh", result.stdout)
+        self.assertFalse(self.dir.exists())
+        self.assertEqual(self.bootstrap_calls(), [])
+
     def test_fresh_install_refuses_existing_project_and_secrets_even_with_free_ports(
         self,
     ):
@@ -1551,6 +1618,46 @@ esac
             f"#!/bin/sh\ncase \"$*\" in -L) echo 'GPU 0: Sample GPU' ;; *) echo {free_mib} ;; esac\n",
         )
 
+    def install_facts(self) -> dict:
+        path = self.dir / "deploy/.install-facts.json"
+        self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+        return json.loads(path.read_text())["install_facts"]
+
+    def test_first_install_keeps_what_the_hardware_check_read(self):
+        self._exe(
+            self.bin / "nvidia-smi",
+            "#!/bin/sh\ncase \"$*\" in -L) echo 'GPU 0: Sample' ;;\n"
+            "*memory.total*) printf '8192, Small Card\\n24564, Big \"<Card>\" `9`\\n' ;;\n"
+            "*) echo 30000 ;; esac\n",
+        )
+        result = self.run_install(
+            FAKE_MEMORY=str(16 * 1024**3), FAKE_CDI_DEVICES="nvidia.com/gpu=all"
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        facts = self.install_facts()
+        self.assertEqual(facts["graphics"], "Big Card 9")
+        self.assertEqual(facts["graphics_memory_gb"], 24)
+        self.assertIs(facts["graphics_usable"], True)
+        self.assertRegex(facts["system"], r"^Linux ")
+        self.assertIsInstance(facts["memory_gb"], int)
+        self.assertIsInstance(facts["disk_free_gb"], int)
+        self.assertIn("account", facts)
+        # A later run is not a first install and records nothing new.
+        (self.dir / "deploy/.install-facts.json").unlink()
+        self.assertEqual(self.run_install().returncode, 0)
+        self.assertFalse((self.dir / "deploy/.install-facts.json").exists())
+
+    def test_a_card_docker_cannot_use_is_kept_as_not_usable(self):
+        self._exe(
+            self.bin / "nvidia-smi",
+            "#!/bin/sh\ncase \"$*\" in -L) echo 'GPU 0: Sample' ;;\n"
+            "*memory.total*) echo '8192, Small Card' ;; *) echo 8000 ;; esac\n",
+        )
+        self.assertEqual(self.run_install().returncode, 0)
+        facts = self.install_facts()
+        self.assertEqual(facts["graphics"], "Small Card")
+        self.assertNotIn("graphics_usable", facts)
+
     def test_gpu_that_can_run_moshi_is_set_up_by_default(self):
         self.fake_gpu(30000)
         result = self.run_install(
@@ -2065,6 +2172,37 @@ esac
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("\nHTTPS_DOMAIN=\n", self.env_file.read_text())
         self.assertTrue(saved.exists())
+
+    def test_https_keys_that_did_not_start_are_taken_back(self):
+        self.assertEqual(self.run_install().returncode, 0)
+        saved = self.env_file.parent / "https-dns.env"
+        https = ("configure", "--https-domain", "hub.example.test", "--port", "3111")
+        porkbun = "PORKBUN_API_KEY=pk1\nPORKBUN_SECRET_API_KEY=sk1\n"
+        # None before: none after.
+        failed = self.run_install(
+            *https,
+            "--https-dns",
+            "porkbun",
+            "--https-credentials",
+            str(self.https_credentials(porkbun)),
+            FAKE_BAD_PORT="3111",
+        )
+        self.assertEqual(failed.returncode, 1, failed.stderr)
+        self.assertFalse(saved.exists())
+        # The working keys come back.
+        saved.write_text("CF_Token=working\n")
+        saved.chmod(0o600)
+        failed = self.run_install(
+            *https,
+            "--https-dns",
+            "porkbun",
+            "--https-credentials",
+            str(self.https_credentials(porkbun)),
+            FAKE_BAD_PORT="3111",
+        )
+        self.assertEqual(failed.returncode, 1, failed.stderr)
+        self.assertEqual(saved.read_text(), "CF_Token=working\n")
+        self.assertEqual(saved.stat().st_mode & 0o777, 0o600)
 
     def test_configure_https_refuses_incomplete_requests_without_changes(self):
         self.assertEqual(self.run_install().returncode, 0)
@@ -3243,6 +3381,72 @@ esac
         ran = [call.split()[0] for call in self.bootstrap_calls()[calls:]]
         self.assertEqual(ran, ["up", "up", "up", "update"])
         self.assertFalse((self.dir / ".bawthub-swap").exists())
+
+    def test_a_cut_off_update_that_runs_after_all_is_kept(self):
+        _, two = self.two_releases()
+        before = self.env_file.read_text()
+        self.run_bundle(two, "update", FAKE_UPDATE_CUT_OFF="1")
+        updated = self.pin("APP_IMAGE_REF")
+        self.assertNotEqual(updated, self.pin("APP_IMAGE_REF", before))
+        calls = len(self.bootstrap_calls())
+        # Someone ran bootstrap by hand and the new version works.
+        changed = self.run_install(
+            "configure", "--microphone", "off", FAKE_RUNS_PINS="1"
+        )
+        self.assertEqual(changed.returncode, 0, changed.stderr)
+        self.assertIn("keeping it", changed.stderr)
+        self.assertNotIn("Starting the version you had", changed.stderr)
+        self.assertEqual(self.pin("APP_IMAGE_REF"), updated)
+        self.assertTrue((self.dir / "deploy/added-later/new.txt").exists())
+        self.assertFalse((self.dir / ".bawthub-swap").exists())
+        self.assertEqual(self.bootstrap_calls()[calls], "verify")
+
+    def test_a_failed_way_back_names_the_first_copy_of_the_databases(self):
+        # Releases before v0.1.222 refuse a database a newer one changed.
+        _, two = self.two_releases()
+        copies = self.dir / "deploy/.update/databases/sample"
+        stuck = {"FAKE_UPDATE_RC": "5", "FAKE_BAD_PORT": "3000"}
+        failed = self.run_bundle(
+            two, "update", FAKE_DB_COPY="20260101T000000Z", **stuck
+        )
+        self.assertEqual(failed.returncode, 1, failed.stderr)
+        self.assertIn(str(copies / "20260101T000000Z"), failed.stderr)
+        self.assertIn("#put-back-a-copy-of-the-databases", failed.stderr)
+        again = self.run_install("install", FAKE_BAD_PORT="3000")
+        self.assertIn(str(copies / "20260101T000000Z"), again.stderr)
+        # Trying the update again copies data the first try may have changed.
+        shutil.rmtree(self.dir / ".bawthub-swap")
+        again = self.run_bundle(two, "update", FAKE_DB_COPY="20260102T000000Z", **stuck)
+        self.assertIn(str(copies / "20260101T000000Z"), again.stderr)
+        self.assertNotIn("update, in " + str(copies / "20260102"), again.stderr)
+        shutil.rmtree(self.dir / ".bawthub-swap")
+        # Cut off this time, and the way back still fails.
+        self.run_bundle(
+            two, "update", FAKE_DB_COPY="20260103T000000Z", FAKE_UPDATE_CUT_OFF="1"
+        )
+        again = self.run_install("install", FAKE_BAD_PORT="3000")
+        self.assertIn(str(copies / "20260101T000000Z"), again.stderr)
+        # An older release's bootstrap leaves the record to the installer.
+        back = self.run_install("install")
+        self.assertIn("Starting the version you had", back.stderr)
+        self.assertFalse((copies / "first-copy").exists())
+
+    def test_the_update_that_limits_names_says_so_once(self):
+        example = self.src / "deploy/tenant.env.example"
+        full = example.read_text()
+        example.write_text(full.replace("BAWTHUB_ALLOWED_ORIGINS", "ELSEWHERE"))
+        self.commit_src("a release from before the setting")
+        self.existing_install()
+        self.env_file.write_text(self.env_file.read_text() + "ACCESS=trusted-lan\n")
+        example.write_text(full)
+        self.publish_release("d")
+        first = self.run_install("update")
+        self.assertEqual(first.returncode, 0, first.stderr)
+        self.assertIn("BAWTHUB_ALLOWED_ORIGINS=http://NAME:PORT", first.stderr)
+        self.publish_release("e")
+        second = self.run_install("update")
+        self.assertEqual(second.returncode, 0, second.stderr)
+        self.assertNotIn("BAWTHUB_ALLOWED_ORIGINS", second.stderr)
 
     def test_a_failed_way_back_is_tried_again_and_can_be_skipped(self):
         _, two = self.two_releases()
@@ -4823,6 +5027,103 @@ class WindowsStartupTaskTests(unittest.TestCase):
 
     def test_nothing_runs_outside_the_windows_install(self):
         self.assertEqual(self.refresh(wsl=False), ("", None))
+
+
+class WindowsMemoryTimerTests(unittest.TestCase):
+    """TASK-3673: Linux's unused file cache goes back to Windows."""
+
+    INSTALL = (DEPLOY / "install.sh").read_text()
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.unit = self.root / "bawthub-free-cache"
+        (self.root / "marker").touch()
+        bin_dir = self.root / "bin"
+        bin_dir.mkdir()
+        for name, body in {
+            "sudo": '[ ! -e "$ROOT/no-sudo" ] || exit 1\n[ "$1" = -n ] || exit 9\nshift\nexec "$@"',
+            "systemctl": 'echo "$*" >> "$ROOT/calls"',
+        }.items():
+            (bin_dir / name).write_text(f"#!/bin/sh\n{body}\n")
+            (bin_dir / name).chmod(0o755)
+
+    def run_step(self, name: str) -> tuple[str, list[str]]:
+        found = re.search(
+            r"(?ms)^WSL_CACHE_UNIT=.*?^remove_wsl_cache_timer\(\) \{\n.*?^\}\n",
+            self.INSTALL,
+        )
+        assert found
+        code = found[0].replace("/etc/bawthub-wsl", str(self.root / "marker"))
+        code = code.replace("/etc/systemd/system/bawthub-free-cache", str(self.unit))
+        calls = self.root / "calls"
+        calls.unlink(missing_ok=True)
+        result = subprocess.run(
+            [BASH, "-c", f'set -Eeuo pipefail\nlog() {{ echo "$*"; }}\n{code}\n{name}'],
+            env={
+                **os.environ,
+                "ROOT": str(self.root),
+                "PATH": f"{self.root / 'bin'}:{os.environ['PATH']}",
+                "LOG_FILE": str(self.root / "log"),
+            },
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout, calls.read_text().splitlines() if calls.exists() else []
+
+    def files(self) -> list[Path]:
+        return sorted(self.root.glob("bawthub-free-cache.*"))
+
+    def test_it_is_added_once_and_uninstall_removes_it(self):
+        output, calls = self.run_step("free_wsl_cache")
+        self.assertEqual(output, "")
+        self.assertIn("enable bawthub-free-cache.timer", calls)
+        self.assertIn("restart bawthub-free-cache.timer", calls)
+        self.assertEqual(len(self.files()), 2)
+        # Every update runs it again: a working timer is left alone.
+        _, calls = self.run_step("free_wsl_cache")
+        self.assertEqual([c for c in calls if not c.startswith("is-")], [])
+        # One from an older release is replaced.
+        self.unit.with_suffix(".timer").write_text("old\n")
+        _, calls = self.run_step("free_wsl_cache")
+        self.assertIn("restart bawthub-free-cache.timer", calls)
+        output, calls = self.run_step("remove_wsl_cache_timer")
+        self.assertEqual((output, self.files()), ("", []))
+        self.assertIn("disable --now bawthub-free-cache.timer", calls)
+        self.assertEqual(self.run_step("remove_wsl_cache_timer"), ("", []))
+
+    def test_only_a_large_file_cache_is_dropped(self):
+        self.run_step("free_wsl_cache")
+        service = self.unit.with_suffix(".service").read_text()
+        found = re.search(r"(?m)^ExecCondition=\S+ '(.*)' /proc/meminfo$", service)
+        assert found
+        for active, inactive, shared, status in (
+            (1500000, 1500000, 0, 0),
+            (500000, 500000, 0, 1),
+            # Shared memory is in Cached but can't be dropped.
+            (500000, 500000, 9000000, 1),
+        ):
+            meminfo = (
+                f"Cached: {active + inactive + shared} kB\nActive(anon): 9000000 kB\n"
+                f"Active(file): {active} kB\nInactive(file): {inactive} kB\nShmem: {shared} kB\n"
+            )
+            done = subprocess.run(
+                ["awk", found[1].replace("$$", "$")], input=meminfo, text=True
+            )
+            self.assertEqual(done.returncode, status)
+
+    def test_a_failure_says_so_and_does_not_fail_the_update(self):
+        (self.root / "no-sudo").touch()
+        output, _ = self.run_step("free_wsl_cache")
+        self.assertIn("run the Windows install line again", output)
+
+    def test_nothing_runs_outside_the_windows_install(self):
+        (self.root / "marker").unlink()
+        self.assertEqual(self.run_step("free_wsl_cache"), ("", []))
+        self.assertEqual(self.files(), [])
 
 
 if __name__ == "__main__":

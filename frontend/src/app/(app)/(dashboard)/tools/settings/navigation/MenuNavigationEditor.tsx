@@ -15,7 +15,7 @@ import {
   type ResolvedMainMenuItem,
 } from "@/lib/navigation/types";
 import { useBots } from "@/lib/useBots";
-import ImpactNotice from "../_components/ImpactNotice";
+import { Notice } from "@/lib/ui/Notice";
 import {
   CustomTargetField,
   DeleteConfirmSheet,
@@ -50,6 +50,8 @@ import {
   removeEntry,
   reorderEntry,
   resolveAddPlacement,
+  shownEntries,
+  shownPlacements,
   ungroupEntry,
   type EntryRef,
 } from "./menuTree";
@@ -77,6 +79,8 @@ export default function MenuNavigationEditor() {
   const selectedView = resolvedLink ?? resolvedGroup;
   const selectedCustom = customFor(selectedLink?.item.target, draft.customDestinations);
   const locked = isLockedEntry(selected?.item);
+  const isShown = (entry: MainMenuEntryConfig) => isMainMenuGroup(entry) || resolveMainMenuItem(entry, draftPayload) !== null;
+  const shownItems = shownEntries(items, isShown);
   const usedTargets = useMemo(() => navigationTargetIdentities(flattenLinks(items)), [items]);
   const placement = resolveAddPlacement(items, targetParentId);
 
@@ -131,7 +135,7 @@ export default function MenuNavigationEditor() {
       placement={(
         <div className="space-y-2">
           <Field label="Place under" hint="Top bar creates a primary navigation item. Picking a section adds the page to its menu.">
-            <Select value={placement} onChange={setTargetParentId} options={addPlacementOptions(items)} className="w-full" />
+            <Select value={placement} onChange={setTargetParentId} options={shownPlacements(addPlacementOptions(items), shownItems)} className="w-full" />
           </Field>
         </div>
       )}
@@ -142,7 +146,7 @@ export default function MenuNavigationEditor() {
       selected={selectedGroup}
       resolved={resolvedGroup}
       locked={locked}
-      parentOptions={movePlacementOptions(items, selectedGroup.item.id)}
+      parentOptions={shownPlacements(movePlacementOptions(items, selectedGroup.item.id), shownItems)}
       onPatch={(patch) => setItems((current) => patchEntry(current, selectedGroup.item.id, patch))}
       onMoveParent={(parent) => setItems((current) => moveEntryToParent(current, selectedGroup.item.id, parentValue(parent)))}
       onUngroup={() => ungroup(selectedGroup.item.id)}
@@ -155,7 +159,7 @@ export default function MenuNavigationEditor() {
       resolved={resolvedLink}
       custom={selectedCustom}
       locked={locked}
-      parentOptions={selectedLink ? movePlacementOptions(items, selectedLink.item.id) : []}
+      parentOptions={selectedLink ? shownPlacements(movePlacementOptions(items, selectedLink.item.id), shownItems) : []}
       onPatch={(patch) => selectedLink && setItems((current) => patchEntry(current, selectedLink.item.id, patch))}
       onPatchCustom={(patch) => selectedCustom && editor.patchCustom(selectedCustom.id, patch)}
       onMoveParent={(parent) => selectedLink && setItems((current) => moveEntryToParent(current, selectedLink.item.id, parentValue(parent)))}
@@ -166,30 +170,30 @@ export default function MenuNavigationEditor() {
 
   return (
     <div className="pb-20">
-      <EditorHeader title="Top bar & menus" description="One hierarchy drives the top navigation, submenus, and Settings rail." badge={<DraftBadge dirty={editor.dirty} count={flattenEntries(items).length} noun="items" />} />
+      <EditorHeader title="Top bar & menus" description="One hierarchy drives the top navigation, submenus, and Settings rail." badge={<DraftBadge dirty={editor.dirty} count={flattenEntries(shownItems).length} noun="items" />} />
       <div className="mb-4">
-        <ImpactNotice tone="info">
+        <Notice tone="info" size="sm">
           Top-level items appear in the main bar. Their children become page submenus; a third level becomes a section rail such as Settings. A group gathers pages under one name at any level and opens as a list; it doesn’t add a level.
-        </ImpactNotice>
+        </Notice>
       </div>
       <EditorAlerts editor={editor} />
 
       <EditorWorkspace wideInspector library={{ title: "Add destination", content: library(false) }} inspector={{ title: selectedGroup ? "Group settings" : "Item settings", content: inspector(false) }}>
         <PreviewSection label="Main menu structure" title="Menu structure" badge={<Badge tone="stale">3 link levels max</Badge>} hint="Select an item or group to edit it. Use the arrows to change order; groups don’t count as a level." editLabel="Edit item" canEdit={Boolean(selected)} onAdd={() => setMobileSheet("library")} onEdit={() => setMobileSheet("inspector")}>
           <div className="space-y-2 p-3 sm:p-4">
-            {items.map((item, index) => (
+            {shownItems.map((item, index) => (
               <MenuTreeBranch
                 key={item.id}
                 item={item}
                 index={index}
-                siblingCount={items.length}
+                siblingCount={shownItems.length}
                 depth={1}
                 level={1}
                 payload={draftPayload}
                 selectedId={selectedId}
                 onSelect={setSelectedId}
                 onEdit={(id) => { setSelectedId(id); setMobileSheet("inspector"); }}
-                onMove={(id, direction) => setItems((current) => reorderEntry(current, id, direction))}
+                onMove={(id, direction) => setItems((current) => reorderEntry(current, id, direction, isShown))}
               />
             ))}
           </div>

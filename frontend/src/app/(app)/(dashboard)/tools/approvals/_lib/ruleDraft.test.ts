@@ -4,8 +4,10 @@ import test from "node:test";
 import { governedSlugs, resolveGate, type GatePolicy } from "../../_lib/approvalGate";
 import {
   EMPTY_RULE,
+  draftChanges,
   draftToBody,
   draftToPolicy,
+  missesCodex,
   patternForSlugs,
   policyToDraft,
   scopeOf,
@@ -28,6 +30,11 @@ test("scopeOf reads the editor shape off the stored tool name", () => {
   assert.equal(scopeOf("mcp__bawthub__ops_run"), "operation");
   assert.equal(scopeOf("ops_run"), "operation");
   assert.equal(scopeOf("*"), "shell");
+});
+
+test("a rule for every backend, or for codex, says it misses Codex bots", () => {
+  for (const scope of ["*", "", "codex", " Codex "]) assert.equal(missesCodex(scope), true, scope);
+  for (const scope of ["mcp", "claude-code", "direct"]) assert.equal(missesCodex(scope), false, scope);
 });
 
 test("operation policy drafts are rejected in favor of catalog approval", () => {
@@ -203,4 +210,16 @@ test("unticking one slug in 'All' mode keeps every other slug, not only that one
   assert.deepEqual(toggleSlugIn(["llm-bawt.restart-app", "bawthub.rebuild-prod"], "llm-bawt.restart-app", SLUGS), [
     "bawthub.rebuild-prod",
   ]);
+});
+
+test("an edit sends only what changed, so another window's change survives", () => {
+  const loaded = draft({ id: "r1", rawPattern: true, pattern: "rm", category: "files", approval_prompt: "Sure?" });
+  assert.deepEqual(draftChanges({ ...loaded }, loaded, SLUGS), {});
+  assert.deepEqual(draftChanges({ ...loaded, order: 5 }, loaded, SLUGS), { order: 5 });
+  // Emptied texts are cleared, not left out.
+  assert.deepEqual(draftChanges({ ...loaded, category: "", approval_prompt: "" }, loaded, SLUGS), {
+    category: null, approval_prompt: null,
+  });
+  // A pattern never lands under a matcher somebody else picked.
+  assert.deepEqual(draftChanges({ ...loaded, pattern: "rm -rf" }, loaded, SLUGS), { matcher_type: "regex", pattern: "rm -rf" });
 });

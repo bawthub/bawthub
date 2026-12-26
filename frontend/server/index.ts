@@ -1,5 +1,5 @@
 // TASK-2842: DATABASE_URL from its mounted file, before anything reads it.
-import "./loadSecretFiles";
+import "./lib/loadSecretFiles";
 // Must stay first after it: regenerates a stale dev Prisma client before it loads (TASK-1498).
 import "./devPrismaPreflight";
 // Replaces Node's bundled undici for every outgoing fetch (TASK-2429).
@@ -11,11 +11,11 @@ import "./installLlmApiKey";
 import type { Server } from "node:http";
 import { serve } from "@hono/node-server";
 import { app, authRuntime, internalApp, isProd, originPolicy, sessionsOn, trustProxy, voiceUpgrade } from "./app";
+import { applyDataChanges } from "./lib/dataChanges";
 import { seedStarterAvatars, seedStarterGestures } from "./lib/avatarAssets";
 import { prepareOwnerSetup, publishOwner } from "./lib/auth/bootstrap";
 import { gracefulShutdown } from "./lib/gracefulShutdown";
 import { isHousePreview } from "./lib/isHousePreview";
-import { moveOldClipVotes } from "./lib/oldClipVotes";
 import { createOriginUpgradeHandler } from "./lib/originRequest";
 import { createStreamUpgradeHandler } from "./lib/streamSocket";
 import { prisma } from "./lib/prisma";
@@ -43,9 +43,7 @@ void seedStarterGestures({
 })
   .then((added) => { if (added) console.log(`[avatars] added ${added} starter gestures`); })
   .catch((err) => console.error("[avatars] starter gesture seeding failed:", err));
-void moveOldClipVotes()
-  .then((moved) => { if (moved) console.log(`[avatars] moved ${moved} old animation votes into feedback`); })
-  .catch((err) => console.error("[avatars] moving old animation votes failed:", err));
+applyDataChanges();
 
 const publicServer = serve(
   {
@@ -70,7 +68,8 @@ startSystemHealthTimer();
 // TASK-3976: settle handoffs whose send was uncertain, without anyone opening the card.
 startTaskDispatchSweep();
 // TASK-3722: read every repository now, so the Repos page has its answer before anyone opens it.
-repoWork().start();
+// A house preview reads them only while its page is open (F126).
+if (!isHousePreview()) repoWork().start();
 
 const internalServer = serve(
   { fetch: internalApp.fetch, port: internalPort },

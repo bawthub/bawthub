@@ -1,7 +1,7 @@
 /**
  * Grafana alert bell entries (TASK-2066). Client-safe helpers for the bell.
  */
-import { formatDuration } from "../(app)/(dashboard)/tools/_lib/dates";
+import { formatDuration } from "@/lib/dates";
 
 type AlertMetadata = { type?: unknown; link?: unknown; status?: unknown; startsAt?: unknown; endsAt?: unknown } | null | undefined;
 

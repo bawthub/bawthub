@@ -8,7 +8,8 @@
  */
 import { useCallback } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { notify } from "@/app/notifications";
+import { notify } from "@/lib/notifications/notify";
+import { serverErrorAlreadyShown } from "@/lib/requestError";
 import { batchState, deleteForever, setArtifactState, type PlaygroundAction, type PlaygroundArtifact, type PlaygroundView } from "./api";
 
 /** Every Playground query key starts with one of these. */
@@ -27,6 +28,11 @@ export const UNDO: Partial<Record<PlaygroundAction, PlaygroundAction>> = {
   trash: "restore",
 };
 
+/** Say what failed, unless the app-wide server error notice already did. */
+function reportFailed(err: unknown, message: string) {
+  if (!serverErrorAlreadyShown(err)) notify.error(message);
+}
+
 export function useMailbox() {
   const queryClient = useQueryClient();
   const refresh = useCallback(() => {
@@ -36,8 +42,8 @@ export function useMailbox() {
   const act = useCallback(async (item: Pick<PlaygroundArtifact, "id" | "title">, action: PlaygroundAction) => {
     try {
       await setArtifactState(item.id, action);
-    } catch {
-      notify.error(`Couldn't update "${item.title}".`);
+    } catch (err) {
+      reportFailed(err, `Couldn't update "${item.title}".`);
       return false;
     } finally {
       refresh();
@@ -47,11 +53,13 @@ export function useMailbox() {
     if (done) {
       notify.info(`${done}: ${item.title}`, {
         dedupeKey: `playground-${item.id}`,
+        // Restoring what was just deleted must not keep that notice's Undo.
+        replace: true,
         action: undo ? {
           label: "Undo",
           onClick: () => {
             setArtifactState(item.id, undo)
-              .catch(() => notify.error(`Couldn't undo for "${item.title}".`))
+              .catch((err: unknown) => reportFailed(err, `Couldn't undo for "${item.title}".`))
               .finally(refresh);
           },
         } : undefined,
@@ -65,8 +73,8 @@ export function useMailbox() {
       await deleteForever(item.id);
       notify.success(`Deleted forever: ${item.title}`);
       return true;
-    } catch {
-      notify.error(`Couldn't delete "${item.title}".`);
+    } catch (err) {
+      reportFailed(err, `Couldn't delete "${item.title}".`);
       return false;
     } finally {
       refresh();
@@ -83,13 +91,13 @@ export function useMailbox() {
           label: "Undo",
           onClick: () => {
             batchState(action === "archive" ? "archive" : "trash", ids, undo)
-              .catch(() => notify.error("Couldn't undo. Check the list and try again."))
+              .catch((err: unknown) => reportFailed(err, "Couldn't undo. Check the list and try again."))
               .finally(refresh);
           },
         } : undefined,
       });
-    } catch {
-      notify.error("Couldn't update the selection. Check the list and try again.");
+    } catch (err) {
+      reportFailed(err, "Couldn't update the selection. Check the list and try again.");
     } finally {
       refresh();
     }

@@ -14,22 +14,22 @@
 import { useRef, useState, type CSSProperties, type MouseEvent } from "react";
 import { createPortal } from "react-dom";
 import { Check, MessageSquareShare, Reply, ThumbsUp } from "lucide-react";
-import { QuickBotChat } from "@/app/(app)/FloatingBotList";
-import { useAppStore } from "@/app/useAppStore";
-import { useBotColors } from "@/app/chat/useBotColors";
+import { QuickBotChat } from "@/app/chat/quickReply/QuickBotChat";
+import { useAppStore } from "@/lib/useAppStore";
+import { useBotColors } from "@/lib/bots/useBotColors";
 import { useChatUiStore } from "@/app/chat/useChatUiStore";
 import { getPalette } from "@/lib/botColorUtils";
 import { useRouter } from "@/lib/routing";
 import { isAgentBot, useBots, type BotRecord } from "@/lib/useBots";
 import { usePreference } from "@/lib/preferences";
-import { notify } from "@/app/notifications";
+import { notify } from "@/lib/notifications/notify";
 import { useInjectUserPrefix } from "@/app/chat/chatPreferences";
 import { sendDirectMessage } from "@/app/chat/directMessage/sendDirectMessage";
 import { useChatStreamActions } from "@/app/chat/stream/chatStreamActions";
 import { sendsInlineAttachments } from "@/app/chat/stream/privateAttachments";
 import { useViewerAuthor } from "@/app/chat/useViewerAuthor";
 import { STREAMING_VOICE_PREF_KEY } from "@/app/chat/voice/voicePrefs";
-import { recordApproval, revisionOf, type PlaygroundArtifact } from "./api";
+import { getArtifact, recordApproval, revisionOf, type PlaygroundArtifact } from "./api";
 import { ApprovePopup } from "./ApprovePopup";
 import { approvalOf, approveArtifact, keyOf, setComment, useApprovals } from "./approveArtifact";
 import { artifactReference, draftWithReference } from "./artifactReply";
@@ -78,6 +78,7 @@ export function ApproveButton({ artifact, bot, variant, className, style }: {
   const approve = async () => {
     if (inert) return;
     const error = await approveArtifact(artifact, {
+      look: getArtifact,
       send: (body) => sendDirectMessage({
         recipient: { ...bot, isAgent: isAgentBot(bot), isPrivate: sendsInlineAttachments(bot) },
         body, userId, viewerAuthor, injectUserPrefix, ttsMode: ttsByBot[bot.slug] ?? false, chatStream,
@@ -121,7 +122,7 @@ export function ApproveButton({ artifact, bot, variant, className, style }: {
  * Both reply actions for one artifact, for any control that offers them.
  * Null when its bot no longer exists. Render `popover` beside the controls.
  */
-export function useArtifactReply(artifact: Artifact, onNavigate?: () => void) {
+export function useArtifactReply(artifact: Artifact) {
   const { bots } = useBots();
   const colors = useBotColors();
   const router = useRouter();
@@ -145,7 +146,6 @@ export function useArtifactReply(artifact: Artifact, onNavigate?: () => void) {
     replyInChat: () => {
       const store = useChatUiStore.getState();
       store.setDraft(bot.slug, draftWithReference(store.byBot[bot.slug]?.draft ?? "", artifact));
-      onNavigate?.();
       router.push(`/chat/${encodeURIComponent(bot.slug)}`);
     },
     popover: anchor && typeof document !== "undefined" ? createPortal(
@@ -156,7 +156,7 @@ export function useArtifactReply(artifact: Artifact, onNavigate?: () => void) {
         selectedUser={selectedUser}
         initialDraft={artifactReference(artifact)}
         onClose={() => setAnchor(null)}
-        onOpenFullChat={() => { setAnchor(null); onNavigate?.(); router.push(`/chat/${encodeURIComponent(bot.slug)}`); }}
+        onOpenFullChat={() => { setAnchor(null); router.push(`/chat/${encodeURIComponent(bot.slug)}`); }}
         onOpenBotEditor={() => { setAnchor(null); router.push(`/bots?bot=${encodeURIComponent(bot.slug)}`); }}
       />,
       document.body,

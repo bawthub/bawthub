@@ -4,7 +4,7 @@ import { Info, CheckCircle2, AlertTriangle, AlertCircle, X } from "lucide-react"
 import Link from "@/lib/AppLink";
 import { RelayLane } from "./InterBotRelay";
 import { RelayDeliveryControls } from "./RelayDeliveryControls";
-import type { NotificationEvent, NotificationTone } from "./useNotificationStore";
+import type { NotificationEvent, NotificationTone } from "@/lib/notifications/useNotificationStore";
 
 export const TONE = {
   info: { Icon: Info, color: "text-sky-300", label: "Info" },

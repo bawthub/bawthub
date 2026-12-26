@@ -8,7 +8,7 @@ import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import type { AgentTask, TaskStatus } from "@/app/tasks/api";
-import { useAppStore } from "@/app/useAppStore";
+import { useAppStore } from "@/lib/useAppStore";
 import { BOTS_QUERY_KEY, type BotRecord } from "@/lib/useBots";
 
 // The page's writes announce themselves with `new Event`, which happy-dom only takes as its own.
@@ -22,7 +22,7 @@ const dispatches: Record<string, unknown>[] = [];
 const serverMessages: string[] = [];
 let card: AgentTask;
 
-mock.module("@/app/chat/useBotIcon", { namedExports: { useBotIcon: () => () => null } });
+mock.module("@/lib/bots/useBotIcon", { namedExports: { useBotIcon: () => () => null } });
 mock.module(new URL("./BotSelector.tsx", import.meta.url).href, {
   defaultExport: ({ onSelect }: { onSelect: (slug: string) => void }) =>
     <button type="button" onClick={() => onSelect("coder")}>Pick coder</button>,
@@ -64,6 +64,7 @@ beforeEach(() => {
       card = { ...card, status: refusal ? "FAILED" : "IN_PROGRESS" } as AgentTask;
       return refusal ? Response.json({ error: refusal, code: "dispatch_failed" }, { status: 502 }) : Response.json({ ok: true, status: "dispatched" });
     }
+    if (url.endsWith("/api/tasks/projects")) return Response.json([]);
     if (url.includes("turn-logs")) return Response.json({ turns: [] });
     if (url.includes("/api/tasks/tasks/")) return Response.json(card);
     return Response.json({});

@@ -13,20 +13,14 @@ import type {
   SkillMode,
   SkipReason,
 } from "./api";
+import { formatTokens } from "@/lib/format";
 
 /** Show a per-bot budget bar in lists only once the bot is this close to its cap. */
 export const NEAR_CAP_RATIO = 0.8;
 
-/** "850", "3.3k", "16.0k": one decimal once in thousands, so totals line up. */
-export function formatTokens(tokens: number): string {
-  if (tokens < 1000) return String(Math.round(tokens));
-  return `${(tokens / 1000).toFixed(1)}k`;
-}
-
 /** A cap reads as a round figure when it is one: 25000 → "25k", 12500 → "12.5k". */
 export function formatCap(tokens: number): string {
-  if (tokens < 1000) return String(tokens);
-  return tokens % 1000 === 0 ? `${tokens / 1000}k` : `${(tokens / 1000).toFixed(1)}k`;
+  return formatTokens(tokens).replace(/\.0+(?=[kM])/, "");
 }
 
 export function budgetLabel(used: number, cap: number): string {

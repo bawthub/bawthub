@@ -1,5 +1,6 @@
 import type { ThreadMeta } from "./useThreadStore";
 import { modelSlug } from "../modelLabel";
+import { toEpochMs } from "@/lib/dates";
 
 export interface ThreadGroup {
   label: string;
@@ -7,9 +8,8 @@ export interface ThreadGroup {
 }
 
 function parseDate(iso: string | null | undefined): Date | null {
-  if (!iso) return null;
-  const date = new Date(iso);
-  return Number.isNaN(date.getTime()) ? null : date;
+  const at = toEpochMs(iso);
+  return at === null ? null : new Date(at);
 }
 
 export function formatExactDateTime(iso: string): string {
@@ -23,17 +23,6 @@ export function formatExactDateTime(iso: string): string {
     hour: "numeric",
     minute: "2-digit",
   });
-}
-
-export function formatRelativeTime(iso: string, now = Date.now()): string {
-  const date = parseDate(iso);
-  if (!date) return "";
-  const seconds = Math.max(0, Math.floor((now - date.getTime()) / 1000));
-  if (seconds < 60) return "just now";
-  if (seconds < 3600) return `${Math.floor(seconds / 60)}m ago`;
-  if (seconds < 86400) return `${Math.floor(seconds / 3600)}h ago`;
-  if (seconds < 7 * 86400) return `${Math.floor(seconds / 86400)}d ago`;
-  return date.toLocaleDateString(undefined, { month: "short", day: "numeric" });
 }
 
 export function formatThreadDuration(thread: ThreadMeta): string | null {

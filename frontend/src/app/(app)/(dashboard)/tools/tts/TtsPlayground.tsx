@@ -1,5 +1,6 @@
 "use client";
 
+import { apiError } from "@/lib/apiClient";
 import {
   AudioLines,
   CheckCircle2,
@@ -15,8 +16,9 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import { Textarea } from "@/lib/ui";
+import { Textarea, Notice } from "@/lib/ui";
 import { compareProviders, providerLabel } from "@/lib/ttsProviders";
+import { formatBytes } from "@/lib/format";
 
 const MAX_TEXT_LENGTH = 4_000;
 
@@ -58,12 +60,6 @@ type Props = {
   savedOutputGain: number;
 };
 
-function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
-
 function voiceLabel(voice: CatalogVoice): string {
   return voice.name?.trim() || voice.id;
 }
@@ -75,12 +71,6 @@ function wavFilename(voice: CatalogVoice): string {
     .replace(/^-+|-+$/g, "")
     .slice(0, 60);
   return `tts-${stem || "voice"}.wav`;
-}
-
-async function responseError(response: Response): Promise<string> {
-  const payload = await response.json().catch(() => null) as { detail?: unknown } | null;
-  if (typeof payload?.detail === "string") return payload.detail;
-  return `Synthesis failed (${response.status})`;
 }
 
 export default function TtsPlayground({
@@ -236,7 +226,7 @@ export default function TtsPlayground({
         }),
         signal: controller.signal,
       });
-      if (!response.ok) throw new Error(await responseError(response));
+      if (!response.ok) throw await apiError(response, "Synthesis failed");
 
       const blob = await response.blob();
       const url = URL.createObjectURL(blob);
@@ -473,9 +463,9 @@ export default function TtsPlayground({
           </div>
 
           {catalogWarning && !voicesLoading ? (
-            <div role="status" className="mt-3 rounded-xl border border-amber-300/25 bg-amber-400/8 px-3 py-3 text-body text-amber-100">
+            <Notice tone="warning" className="mt-3">
               {catalogWarning}
-            </div>
+            </Notice>
           ) : null}
 
           {voicesLoading ? (
@@ -484,9 +474,9 @@ export default function TtsPlayground({
               Loading available voices…
             </div>
           ) : voicesError ? (
-            <div className="mt-3 rounded-xl border border-rose-300/25 bg-rose-400/8 px-3 py-3 text-caption text-rose-100">
+            <Notice tone="error" size="sm" className="mt-3">
               {voicesError}
-            </div>
+            </Notice>
           ) : selectedVoice ? (
             <div className="mt-3 rounded-xl border border-white/8 bg-white/4 p-3">
               <div className="flex items-start justify-between gap-3">
@@ -520,10 +510,7 @@ export default function TtsPlayground({
 
       <div className="relative border-t border-white/8 bg-black/18 p-4 sm:p-5">
         {generationError ? (
-          <div className="mb-3 flex items-start gap-2 rounded-xl border border-rose-300/25 bg-rose-400/8 px-3 py-2.5 text-body text-rose-100" role="alert">
-            <span className="mt-0.5 h-2 w-2 shrink-0 rounded-full bg-rose-300" />
-            <span>{generationError}</span>
-          </div>
+          <Notice tone="error" className="mb-3">{generationError}</Notice>
         ) : null}
 
         <div className="flex flex-col gap-3 xl:flex-row xl:items-center">

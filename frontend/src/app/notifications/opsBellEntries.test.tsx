@@ -3,11 +3,11 @@ import test from "node:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
-import type { OpsJob } from "../(app)/(dashboard)/tools/approvals/_lib/types";
+import type { OpsJob } from "@/lib/opsApi";
 import { recordOpsJobEvents, type ObservedOpsJob } from "../system/opsJobNotifications";
 import OpsJobHistorySection from "./OpsJobHistorySection";
 import { MAX_RECENT_OPS_BELL_ENTRIES, opsBellEntries } from "./opsBellEntries";
-import { MAX_NOTIFICATION_HISTORY, useNotificationStore } from "./useNotificationStore";
+import { MAX_NOTIFICATION_HISTORY, useNotificationStore } from "@/lib/notifications/useNotificationStore";
 
 const store = () => useNotificationStore.getState();
 const base: OpsJob = {

@@ -1,6 +1,6 @@
 # TASK-2589: public frontend image. A public repository's releases are cut
-# in the private development repository, which bumps the version and runs
-# release-frontend.yml; the exported commit then already carries its version.
+# in the private development repository (release-frontend.yml), so the version
+# is an input: the exported commit gets its tag only once its images exist.
 # This workflow only builds that exact commit on GitHub-hosted runners (native
 # amd64 and arm64), smokes each image, publishes one multiarch index tagged
 # sha-<commit> and signs its digest with GitHub's Sigstore attestation. It
@@ -14,6 +14,10 @@ on:
     inputs:
       sha:
         description: Full 40-character commit SHA on main to build (main's current head)
+        required: true
+        type: string
+      version:
+        description: Release version of that commit (X.Y.Z)
         required: true
         type: string
 
@@ -48,29 +52,25 @@ jobs:
       - name: The SHA is main's head
         env:
           SHA: ${{ inputs.sha }}
+          VERSION: ${{ inputs.version }}
         run: |
           set -euo pipefail
           [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::sha must be a full 40-character commit SHA"; exit 1; }
           [ "$GITHUB_SHA" = "$SHA" ] || { echo "::error::main moved: dispatched at $GITHUB_SHA, asked for $SHA"; exit 1; }
-      - uses: actions/checkout@v5
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::version must be X.Y.Z"; exit 1; }
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           ref: ${{ inputs.sha }}
           persist-credentials: false
-      - name: Version from the source
-        id: version
-        run: |
-          set -euo pipefail
-          version=$(jq -er '.version | select(test("^[0-9]+\\.[0-9]+\\.[0-9]+$"))' frontend/package.json)
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-      - uses: docker/setup-buildx-action@v4
-      - uses: docker/login-action@v4
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Build and push by digest (no mutable architecture tags)
         id: build
-        uses: docker/build-push-action@v7
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: frontend
           file: frontend/Dockerfile.vite
@@ -80,8 +80,8 @@ jobs:
           sbom: false
           # Identity only. No secrets/env are passed into the build.
           build-args: |
-            SOURCE_VERSION=${{ steps.version.outputs.version }}-${{ inputs.sha }}-run${{ github.run_id }}
-            RELEASE_VERSION=${{ steps.version.outputs.version }}
+            SOURCE_VERSION=${{ inputs.version }}-${{ inputs.sha }}-run${{ github.run_id }}
+            RELEASE_VERSION=${{ inputs.version }}
             SOURCE_SHA=${{ inputs.sha }}
             WORKFLOW_RUN_ID=${{ github.run_id }}
             WORKFLOW_RUN_ATTEMPT=${{ github.run_attempt }}
@@ -91,7 +91,7 @@ jobs:
         env:
           ARCH: ${{ matrix.arch }}
           DIGEST: ${{ steps.build.outputs.digest }}
-          VERSION: ${{ steps.version.outputs.version }}
+          VERSION: ${{ inputs.version }}
           RELEASE_SHA: ${{ inputs.sha }}
         run: |
           set -euo pipefail
@@ -123,7 +123,7 @@ jobs:
           done
           [ "$ready" = 1 ] || { docker logs "$cid"; exit 1; }
           printf '%s\n' "$DIGEST" > "frontend-$ARCH.digest"
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: frontend-digest-${{ matrix.arch }}
           path: frontend-${{ matrix.arch }}.digest
@@ -141,13 +141,13 @@ jobs:
       id-token: write
       attestations: write
     steps:
-      - uses: docker/setup-buildx-action@v4
-      - uses: docker/login-action@v4
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - uses: actions/download-artifact@v7
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: frontend-digest-*
           path: digests
@@ -184,7 +184,7 @@ jobs:
           fi
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
           echo "TENANT_FRONTEND_IMAGE_REF=$IMAGE_REPOSITORY@$digest" >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           ref: ${{ inputs.sha }}
           path: attest-action

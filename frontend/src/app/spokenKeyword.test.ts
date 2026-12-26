@@ -1,29 +1,17 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import { MAX_KEYWORD_CHARS, takeEndKeyword, usableKeyword } from "./spokenKeyword";
 
-test("the phrase counts only on its own or as the last sentence, and is left out", () => {
-  assert.deepEqual(takeEndKeyword("Is that all? Send it"), { text: "Is that all?", matched: true });
-  assert.deepEqual(takeEndKeyword("Buy milk. Send it!"), { text: "Buy milk.", matched: true });
-  assert.deepEqual(takeEndKeyword("Send it"), { text: "", matched: true });
-  assert.deepEqual(takeEndKeyword("SEND, it"), { text: "", matched: true });
-});
+const { rows } = JSON.parse(readFileSync(new URL("../../../tests/send_keyword_cases.json", import.meta.url), "utf8")) as {
+  rows: [spoken: string, keyword: string, left: string | null][];
+};
 
-test("a sentence that ends in the phrase is an instruction for the bot", () => {
-  for (const text of ["Draft the email to Scout and send it", "If the tests pass, send it.", "and eggs send it"]) {
-    assert.deepEqual(takeEndKeyword(text), { text, matched: false }, text);
+test("the phrase is heard by the same rule as in a call, and left out", () => {
+  assert.ok(rows.length > 20);
+  for (const [spoken, keyword, left] of rows) {
+    assert.deepEqual(takeEndKeyword(spoken, keyword), { text: left ?? spoken, matched: left !== null }, `${spoken} / ${keyword}`);
   }
-});
-
-test("the words elsewhere, or split over two sentences, stay in the message", () => {
-  for (const text of ["send it to Alex tomorrow", "did you send? It broke", "resend it", "send its", "please send", "it", ""]) {
-    assert.deepEqual(takeEndKeyword(text), { text, matched: false }, text);
-  }
-});
-
-test("another phrase works the same way; an empty one never matches", () => {
-  assert.deepEqual(takeEndKeyword("Call the shop. Over and out", "Over and out"), { text: "Call the shop.", matched: true });
-  assert.deepEqual(takeEndKeyword("hello", " "), { text: "hello", matched: false });
 });
 
 test("TASK-4094: a saved phrase is trimmed and capped; one with nothing to say is refused", () => {

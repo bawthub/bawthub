@@ -6,10 +6,12 @@
  * Lanes are learned from exact ids (a send, a turn event, a history row's
  * session), never guessed from what is running. Anything unknown is Main.
  */
+import { apiError } from "@/lib/apiClient";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 import type { Message } from "../messageTypes";
 import { useChatUiStore } from "../useChatUiStore";
+import { RequestError } from "@/lib/requestError";
 import { isSideRefusalCode, SIDE_REFUSAL_TEXT, type ChatLane } from "./lanes";
 
 export type { ChatLane };
@@ -206,9 +208,8 @@ export async function loadSide(botId: string, userId: string): Promise<void> {
 }
 
 async function refusal(res: Response): Promise<string> {
-  const body = await res.json().catch(() => null) as { detail?: unknown } | null;
-  if (isSideRefusalCode(body?.detail)) return SIDE_REFUSAL_TEXT[body.detail];
-  return typeof body?.detail === "string" ? body.detail : `HTTP ${res.status}`;
+  const { detail, message } = await apiError(res);
+  return isSideRefusalCode(detail) ? SIDE_REFUSAL_TEXT[detail] : message;
 }
 
 /** Open a side (or join the one already open) and write to it. */
@@ -217,7 +218,7 @@ export async function startSide(botId: string, userId: string): Promise<void> {
   store.patchBot(botId, userId, { starting: true });
   try {
     const res = await fetch(sideUrl(botId, userId), { method: "POST" });
-    if (!res.ok) throw new Error(await refusal(res));
+    if (!res.ok) throw new RequestError(await refusal(res), res.status);
     const side: unknown = await res.json();
     if (!isSideChat(side) || side.status !== "open") throw new Error("The server did not open a side chat.");
     store.applySide(botId, userId, side);
@@ -231,7 +232,7 @@ export async function startSide(botId: string, userId: string): Promise<void> {
 export async function endSide(botId: string, userId: string): Promise<void> {
   const res = await fetch(sideUrl(botId, userId, "/end"), { method: "POST" });
   // 404: it already ended, in another window or with /new.
-  if (!res.ok && res.status !== 404) throw new Error(await refusal(res));
+  if (!res.ok && res.status !== 404) throw new RequestError(await refusal(res), res.status);
   const side: unknown = res.ok ? await res.json() : null;
   const store = useSideChats.getState();
   store.applySide(botId, userId, isSideChat(side) ? side : null);

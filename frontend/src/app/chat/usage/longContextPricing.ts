@@ -2,7 +2,7 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { toolsApi } from "../../tools/api";
-import { fmtTokens } from "./contextUsage";
+import { formatTokens } from "@/lib/format";
 
 /**
  * Long-context pricing tier (TASK-923). Some providers bill a request at a
@@ -19,7 +19,7 @@ export function exceedsPricingThreshold(
 }
 
 export function pricingThresholdNote(threshold: number): string {
-  return `At ${fmtTokens(threshold)}+ tokens this model bills its long-context rate, which can reprice every token in the request, not just the excess`;
+  return `At ${formatTokens(threshold)}+ tokens this model bills its long-context rate, which can reprice every token in the request, not just the excess`;
 }
 
 /**

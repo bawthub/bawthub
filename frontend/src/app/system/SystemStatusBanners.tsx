@@ -5,8 +5,8 @@ import { usePathname } from "@/lib/routing";
 import { currentFreezeStatus, useSystemFreeze } from "@/lib/systemFreezeApi";
 import { freezesShownAt } from "@/lib/systemGate";
 import { MOBILE_CHROME_ATTR, MOBILE_CHROME_OFFSET_VAR } from "@/lib/mobileChrome";
-import type { OpsJob } from "../(app)/(dashboard)/tools/approvals/_lib/types";
-import { useNotificationStore } from "../notifications/useNotificationStore";
+import type { OpsJob } from "@/lib/opsApi";
+import { useNotificationStore } from "@/lib/notifications/useNotificationStore";
 import { activeOpsJobs, operationTerminal } from "./liveOpsJobs";
 import { recordOpsJobEvents, type ObservedOpsJob } from "./opsJobNotifications";
 import { OPS_OUTCOME_LINGER_MS, opsStripRows, restartBannerRows } from "./opsStrip";
@@ -89,7 +89,7 @@ export default function SystemStatusBanners() {
   }, [active.length]);
   return (
     <div
-      className="pointer-events-none fixed z-[90] min-w-0 has-[[data-ops-jobs-strip][data-expanded]]:z-[112]"
+      className="pointer-events-none fixed z-[90] min-w-0 has-[[data-ops-jobs-strip][data-expanded]]:z-notice"
       {...{ [MOBILE_CHROME_ATTR]: "sticky" }}
       style={{
         // TASK-3580: a folded menu leaves reopen tabs in the top corners.

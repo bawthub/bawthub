@@ -1,5 +1,5 @@
 import { ChevronRight, MapPin } from "lucide-react";
-import { useBotIcon } from "@/app/chat/useBotIcon";
+import { useBotIcon } from "@/lib/bots/useBotIcon";
 import { readCheckLinks } from "@/lib/taskCheckLinks";
 import type { AllTasksRow } from "../_components/useTasksGrid";
 

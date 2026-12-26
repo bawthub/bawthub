@@ -10,16 +10,18 @@
  * check marks it looked at, with a few seconds of Undo. Nothing renders when
  * the list is empty.
  */
+import { requestJson } from "@/lib/apiClient";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, ChevronRight, Eye } from "lucide-react";
 import Link from "@/lib/AppLink";
-import { useAppStore } from "@/app/useAppStore";
+import { useAppStore } from "@/lib/useAppStore";
 import { useBots } from "@/lib/useBots";
 import { usePreferences } from "@/lib/preferences";
-import { useTaskModalStore } from "@/app/tasks/useTaskModalStore";
+import { useTaskModalStore } from "@/lib/useTaskModalStore";
 import { lookAtTaskRef, lookAtWhere, type LookAtItem } from "@/lib/lookAt";
-import { LOOK_AT_CHANGED_WINDOW_EVENT, parseLookAtChanged } from "@/lib/lookAtLive";
+import { parseLookAtChanged } from "@/lib/lookAtLive";
+import { onAppEvent } from "@/lib/appEvents";
 
 const UNDO_MS = 6000;
 const LOOK_AT_PATH = "/api/preferences/look-at";
@@ -35,11 +37,8 @@ async function fetchLookAt(signal: AbortSignal): Promise<LookAtReply> {
 }
 
 async function postDismissed(id: string, dismissed: boolean): Promise<LookAtReply> {
-  const response = await fetch(`${LOOK_AT_PATH}/${encodeURIComponent(id)}/dismiss`, {
-    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ dismissed }),
-  });
-  if (!response.ok) throw new Error((await response.json().catch(() => null))?.error ?? "Couldn't save");
-  return response.json();
+  return requestJson<LookAtReply>(`${LOOK_AT_PATH}/${encodeURIComponent(id)}/dismiss`,
+    { method: "POST", body: JSON.stringify({ dismissed }) }, "Couldn't save");
 }
 
 interface ListProps {
@@ -132,14 +131,12 @@ export default function HomeLookAt() {
 
   // The event carries the whole active list; keep whichever snapshot is newer.
   useEffect(() => {
-    const onChanged = (event: Event) => {
-      const changed = parseLookAtChanged((event as CustomEvent).detail);
+    return onAppEvent("app:look-at-changed", (detail) => {
+      const changed = parseLookAtChanged(detail);
       if (!changed || (owner && changed.user_id !== owner)) return;
       qc.setQueryData<LookAtReply>(key, (current) =>
         current && current.at > changed.at ? current : { at: changed.at, items: changed.items });
-    };
-    window.addEventListener(LOOK_AT_CHANGED_WINDOW_EVENT, onChanged);
-    return () => window.removeEventListener(LOOK_AT_CHANGED_WINDOW_EVENT, onChanged);
+    });
   }, [qc, key, owner]);
 
   useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);

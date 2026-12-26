@@ -1,5 +1,5 @@
 import { useCallback } from "react";
-import { notify } from "../../notifications/notify";
+import { notify } from "@/lib/notifications/notify";
 import { resolvedAuthorOr } from "../messageAuthor";
 import { getLiveUpstreamStatuses } from "../status/liveUpstreamStatus";
 import { describeSteerRefusal } from "../stream/steerCaps";

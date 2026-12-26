@@ -1,14 +1,15 @@
 "use client";
 
-import { MESSAGES_REMOVED_WINDOW_EVENT, type MessagesRemovedEvent } from "@/app/chat/history/messagesRemoved";
 import { useState, useCallback, useRef, useEffect, useMemo } from "react";
-import { useAppStore } from "@/app/useAppStore";
+import { useAppStore } from "@/lib/useAppStore";
 import { useChatStream } from "@/app/chat/stream/ChatStreamContext";
 import { makeMessageId as mintMessageId } from "@/app/chat/makeMessageId";
 import {
   buildProjectChatSystemMessage,
   type ProjectChatPromptProject,
 } from "@/app/tasks/projectChatPrompt";
+import { toEpochSeconds } from "@/lib/dates";
+import { onAppEvent } from "@/lib/appEvents";
 
 export interface ProjectChatMessage {
   id: string;
@@ -33,10 +34,6 @@ type HistoryRecord = {
   timestamp?: unknown;
 };
 
-type TurnCompleteDetail = {
-  bot_id?: string;
-  user_id?: string;
-};
 
 function hashString(input: string): string {
   let hash = 0;
@@ -46,20 +43,7 @@ function hashString(input: string): string {
   return Math.abs(hash).toString(36);
 }
 
-function parseTimestamp(value?: string): number {
-  if (!value) return 0;
-  const trimmed = value.trim();
-  const normalized =
-    /^\d{4}-\d{2}-\d{2}[T\s]\d{2}:\d{2}(?::\d{2}(?:\.\d{1,6})?)?$/.test(trimmed)
-      ? `${trimmed.replace(" ", "T")}Z`
-      : trimmed;
-  const numeric = Number(normalized);
-  if (Number.isFinite(numeric)) {
-    return numeric > 10_000_000_000 ? numeric / 1000 : numeric;
-  }
-  const parsed = Date.parse(normalized);
-  return Number.isFinite(parsed) ? parsed / 1000 : 0;
-}
+const parseTimestamp = (value?: string): number => toEpochSeconds(value) ?? 0;
 
 function normalizeText(value: string): string {
   return value.replace(/\s+/g, " ").trim();
@@ -364,29 +348,24 @@ export function useProjectChat(
   }, [botId, selectedUser, stream, loadHistory, chatStream]);
 
   useEffect(() => {
-    const handleRemoved = (event: Event) => {
-      const detail = (event as CustomEvent<MessagesRemovedEvent>).detail;
+    return onAppEvent("app:messages-removed", (detail) => {
       if (detail.bot_id !== botId) return;
       const gone = new Set(detail.message_ids);
       setHistoryMessages((prev) => prev.filter((m) => !m.id || !gone.has(m.id)));
-    };
-    window.addEventListener(MESSAGES_REMOVED_WINDOW_EVENT, handleRemoved);
-    return () => window.removeEventListener(MESSAGES_REMOVED_WINDOW_EVENT, handleRemoved);
+    });
   }, [botId]);
 
   useEffect(() => {
     if (!botId || !selectedUser) return;
 
-    const handleTurnComplete = (event: Event) => {
-      const detail = (event as CustomEvent<TurnCompleteDetail>).detail;
+    const offTurnComplete = onAppEvent("app:turn-complete", (detail) => {
       if (!detail || detail.bot_id !== botId || detail.user_id !== selectedUser) return;
       if (stream && stream.userId === selectedUser) return;
       void loadHistory(true);
-    };
+    });
 
-    window.addEventListener("app:turn-complete", handleTurnComplete);
     return () => {
-      window.removeEventListener("app:turn-complete", handleTurnComplete);
+      offTurnComplete();
     };
   }, [botId, selectedUser, stream, loadHistory]);
 

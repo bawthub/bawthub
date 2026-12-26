@@ -1,3 +1,5 @@
+import { asRecord, unwrapToolResult } from "./toolResults/parse";
+
 export interface TaskResultInfo {
   id: string;
   shortId: string;
@@ -22,12 +24,6 @@ function taskInfoFromRecord(record: Record<string, unknown>): TaskResultInfo | n
   return null;
 }
 
-/**
- * Extract task metadata from direct task-tool results and MCP transport wrappers.
- * Some MCP clients preserve a content block's `type: "text"`; others flatten it
- * to `{ text: "<json>" }`, so text payloads are identified by value rather than
- * by requiring the optional type marker.
- */
 function extractQuotedField(source: string, field: string): string | undefined {
   const escaped = source.match(new RegExp(`\\\\"${field}\\\\"\\s*:\\s*\\\\"([^"\\\\]*)\\\\"`));
   if (escaped?.[1]) return escaped[1];
@@ -49,43 +45,22 @@ function extractTaskInfoFromTruncatedJson(source: string): TaskResultInfo | null
   };
 }
 
+function isJson(text: string): boolean {
+  try {
+    JSON.parse(text);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** The task a task-tool result names, from inside any transport wrapping. */
 export function extractTaskInfo(result: unknown): TaskResultInfo | null {
-  if (result == null) return null;
-
-  let data = result;
-  if (typeof result === "string") {
-    try {
-      data = JSON.parse(result);
-    } catch {
-      // Historical tool-call rows keep a bounded result preview. Large task
-      // responses can therefore end mid-JSON after the identifying fields.
-      return extractTaskInfoFromTruncatedJson(result);
-    }
-  }
-
-  if (Array.isArray(data)) {
-    for (const item of data) {
-      const payload =
-        typeof item === "string"
-          ? item
-          : item && typeof item === "object" && typeof (item as Record<string, unknown>).text === "string"
-            ? (item as Record<string, unknown>).text
-            : null;
-      const taskInfo = extractTaskInfo(payload);
-      if (taskInfo) return taskInfo;
-    }
-    return null;
-  }
-
-  if (!data || typeof data !== "object") return null;
-
-  const record = data as Record<string, unknown>;
-  const direct = taskInfoFromRecord(record);
-  if (direct) return direct;
-
-  if (Array.isArray(record.content)) {
-    return extractTaskInfo(record.content);
-  }
-
-  return null;
+  return unwrapToolResult(result, (value) => {
+    // Historical tool-call rows keep a bounded result preview. Large task
+    // responses can therefore end mid-JSON after the identifying fields.
+    if (typeof value === "string") return isJson(value) ? null : extractTaskInfoFromTruncatedJson(value);
+    const record = asRecord(value);
+    return record ? taskInfoFromRecord(record) : null;
+  });
 }

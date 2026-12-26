@@ -19,6 +19,7 @@
 [data-call-light="paused"], [data-call-glow="paused"] { --call-aura: #94a3b8; }
 [data-call-light="stalled"], [data-call-glow="stalled"] { --call-aura: #f59e0b; }
 [data-call-light="connecting"], [data-call-glow="connecting"] { --call-aura: #94a3b8; }
+[data-call-light="reconnecting"], [data-call-glow="reconnecting"] { --call-aura: #f59e0b; }
 [data-call-light="muted"], [data-call-glow="muted"] { --call-aura: #f59e0b; }
 
 /* The 1.5 px light travelling round the composer: [data-call-ring] is the

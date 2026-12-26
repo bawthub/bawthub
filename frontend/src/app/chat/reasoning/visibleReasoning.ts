@@ -46,7 +46,7 @@ export function selectVisibleReasoning(
   const deferred = stale(deferredStream) ? null : deferredStream;
   const phaseOnly: ActiveReasoningView | null = phase ? {
     userMessageId: phase.userMessageId, turnId: phase.turnId, live: true,
-    reasoning: "", reasoningUpdatedAt: phase.updatedAt, reasoningBreakOffsets: [],
+    reasoning: "", reasoningUpdatedAt: phase.updatedAt,
   } : null;
   if (current?.live) return current;
   if (phase && current?.userMessageId === phase.userMessageId) return { ...current, live: true };

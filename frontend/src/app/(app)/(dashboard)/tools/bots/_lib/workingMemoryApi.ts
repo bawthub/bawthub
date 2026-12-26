@@ -3,6 +3,7 @@
 // Refusals come back as values, not throws: the UI shows a protected-bot
 // refusal and a revision conflict in place, and needs the conflict's item.
 
+import { formatApiError, readJson } from "@/lib/apiClient";
 import type { WorkingMemoryChanges, WorkingMemoryItem, WorkingMemoryList } from "./workingMemory";
 
 const BASE = "/api/chat/proxy/v1/working-memory";
@@ -47,12 +48,6 @@ function path(...parts: string[]): string {
   return [BASE, ...parts.map((part) => encodeURIComponent(part))].join("/");
 }
 
-function refusalMessage(payload: Record<string, unknown>, status: number): string {
-  if (typeof payload.message === "string" && payload.message) return payload.message;
-  if (typeof payload.detail === "string" && payload.detail) return payload.detail;
-  return `Request failed (${status})`;
-}
-
 async function call<T>(url: string, init?: RequestInit): Promise<WorkingMemoryResult<T>> {
   let response: Response;
   try {
@@ -61,6 +56,7 @@ async function call<T>(url: string, init?: RequestInit): Promise<WorkingMemoryRe
       ...init,
       headers: { "Content-Type": "application/json", ...(init?.headers || {}) },
     });
+    if (response.ok) return { ok: true, data: await readJson<T>(response) };
   } catch (error) {
     return {
       ok: false,
@@ -68,9 +64,8 @@ async function call<T>(url: string, init?: RequestInit): Promise<WorkingMemoryRe
     };
   }
   const payload = (await response.json().catch(() => ({}))) as Record<string, unknown>;
-  if (response.ok) return { ok: true, data: payload as T };
   const code = typeof payload.error === "string" ? payload.error : "http_error";
-  const refusal = { status: response.status, code, message: refusalMessage(payload, response.status) };
+  const refusal = { status: response.status, code, message: formatApiError(payload, response.status) };
   const item = payload.item && typeof payload.item === "object" ? (payload.item as WorkingMemoryItem) : undefined;
   return item ? { ok: false, refusal, item } : { ok: false, refusal };
 }

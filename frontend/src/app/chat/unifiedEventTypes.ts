@@ -224,6 +224,10 @@ export interface TurnCompleteEvent {
   /** Set in the page, never on the wire: until this event, the chat showed the
    *  turn as running under its user message. */
   was_shown_running?: boolean;
+  /** Set in the page, never on the wire: rebuilt from the turn's saved row
+   *  because the live event was missed, so its tool calls and reasoning may
+   *  have been missed too. */
+  from_saved_row?: boolean;
   turn_id: string;
   /** Canonical persisted assistant-row UUID for server-originated turns. */
   assistant_message_id?: string | null;

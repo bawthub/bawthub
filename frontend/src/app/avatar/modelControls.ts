@@ -348,17 +348,6 @@ export function applyControl(
   return next;
 }
 
-/** Style control values the menu sets: they override the saved Style values,
- *  and the Style list hides those controls since the menu row owns them. */
-export function styleValuesFromControls(spec: ControlsSpec | null, values: ControlValues | undefined): Record<string, number> {
-  const out: Record<string, number> = {};
-  if (!spec) return out;
-  for (const a of computeActions(spec, resolveControlValues(spec, values)).values()) {
-    if (a.kind === "style") out[a.control] = a.value;
-  }
-  return out;
-}
-
 /** A saved Style value as it renders: a switched-off slider counts as 0. */
 function savedStyleValue(style: Record<string, number> | undefined, id: string): number | undefined {
   if (!style) return undefined;

@@ -1,6 +1,6 @@
 import clsx from "clsx";
 import type { ReactNode } from "react";
-import { ApiError } from "@/app/tools/api";
+import { ApiError } from "@/lib/apiClient";
 
 /** A request failure as one readable line; a missing route reads as "not deployed yet". */
 export function errorText(error: unknown): string {

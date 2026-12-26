@@ -21,6 +21,7 @@ test("TASK-3046: the light follows the call state", () => {
   assert.equal(at({ paused: true, phase: "speaking_tts" }), "speaking", "a reply already under way still shows");
   assert.equal(at({ stalled: true, phase: "waiting_llm" }), "stalled");
   assert.equal(at({ muted: true, stalled: true }), "muted");
+  assert.equal(at({ reconnecting: true, muted: true, paused: true }), "reconnecting");
 });
 
 test("TASK-3046: the placeholder says the state in words", () => {
@@ -29,6 +30,7 @@ test("TASK-3046: the placeholder says the state in words", () => {
   assert.equal(callPlaceholder("thinking", "Ada"), "Ada is thinking…");
   assert.equal(callPlaceholder("paused", "Ada"), "Paused. Ada waits");
   assert.equal(callPlaceholder("muted", "Ada"), "You're muted");
+  assert.equal(callPlaceholder("reconnecting", "Ada"), "Reconnecting…");
 });
 
 test("TASK-3046: the capsule has Mute, the time that opens the menu, and End", () => {

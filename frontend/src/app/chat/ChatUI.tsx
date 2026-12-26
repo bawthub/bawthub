@@ -2,7 +2,7 @@
 
 import type { FC } from "react";
 import { usePathname } from "@/lib/routing";
-import { useAppStore } from "../useAppStore";
+import { useAppStore } from "@/lib/useAppStore";
 import { useActiveBot } from "../useSelectedBot";
 import { ChatUIBody, type ChatUIProps } from "./ChatUIBody";
 import { isUrlChatPane } from "./history/usePaneAnchor";

@@ -5,7 +5,7 @@
  * (Read-aloud on silent is refused by the app's playback lock itself.)
  * In a browser or an older app nothing is known and chimes stay sounds.
  */
-import { hasCapability, onShellEvent, shellCall, type ShellInfo } from "./nativeShell";
+import { hasCapability, onShellEvent, shellCall, type ShellInfo } from "@/lib/nativeShell";
 
 export type Ringer = "normal" | "vibrate" | "silent";
 

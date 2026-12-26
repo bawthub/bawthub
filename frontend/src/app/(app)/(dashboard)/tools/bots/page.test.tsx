@@ -20,7 +20,7 @@ for (const [path, name] of [
   ["./_components/BotEditorHeader", "BotEditorHeader"], ["./_components/NewBotEditor", "NewBotEditor"],
   ["./_components/BotIdentityHeader", "BotEditorTags"], ["./_components/ConfigurationSection", "ConfigurationSection"],
   ["./_components/MaintenancePanel", "MaintenancePanel"], ["./_components/WorkingMemorySection", "WorkingMemorySection"],
-  ["./_components/BotSkillsSection", "BotSkillsSection"], ["./_components/BotPromptOverridesSection", "BotPromptOverridesSection"],
+  ["./_components/BotSkillsSection", "BotSkillsSection"], ["./_components/ReadyToolsSection", "ReadyToolsSection"], ["./_components/BotPromptOverridesSection", "BotPromptOverridesSection"],
 ]) mock.module(path, { namedExports: { [name]: nothing } });
 mock.module("./_components/SystemPromptSection", {
   namedExports: {
@@ -60,10 +60,7 @@ async function server(input: string, init?: RequestInit): Promise<Response> {
     if (slug) profiles[slug] = { ...profiles[slug], ...body };
   }
   if (slug) return Response.json(profiles[slug]);
-  if (input.startsWith(`${API}/bots/profiles`)) {
-    const list = Object.values(profiles);
-    return Response.json({ profiles: list, total_count: list.length });
-  }
+  if (input === "/api/chat/bots") return Response.json({ data: Object.values(profiles) });
   if (input.startsWith(`${API}/models`)) return Response.json({ data: [] });
   if (input.startsWith(`${API}/config/schema`)) return Response.json({ settings: [] });
   if (input === "/api/bot-colors") return Response.json({ colors: [] });

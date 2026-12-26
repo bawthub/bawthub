@@ -11,7 +11,7 @@ test("a migrated frontend can be restarted without rewriting its data", () => {
 });
 
 test("mixed app/frontend database is refused before migration", () => {
-  assert.throws(() => assertFrontendOwnership(["sessions", "AgentTask"], []), /shared-DB tenants.*TASK-1127/);
+  assert.throws(() => assertFrontendOwnership(["sessions", "AgentTask"], []), /need separate databases/);
 });
 
 test("an old db-push frontend requires explicit baselining", () => {
@@ -31,7 +31,7 @@ test("a newer release's tables are accepted only when its migrations are recorde
   assert.deepEqual(newer, ["2_future"]);
   assert.doesNotThrow(() => assertFrontendOwnership([], ["_prisma_migrations", "Future"], newer));
   assert.throws(() => assertFrontendOwnership([], ["_prisma_migrations", "Future"], newerMigrations(["1_base"], ["1_base"])), /unmanaged tables/);
-  assert.throws(() => assertFrontendOwnership(["AgentTask"], ["_prisma_migrations", "Future"], newer), /shared-DB tenants/);
+  assert.throws(() => assertFrontendOwnership(["AgentTask"], ["_prisma_migrations", "Future"], newer), /separate databases/);
   assert.throws(() => assertFrontendOwnership([], ["Future"]), /unmanaged tables/);
 });
 
@@ -53,6 +53,8 @@ test("going back is refused for what a newer release removed or tightened, not f
     Task: [...same, column("extra"), column("count", { notNull: true, default: "0" })], Link, Future: [column("id", { notNull: true })],
   }, { Color: ["RED", "BLUE"] })), []);
   assert.deepEqual(incompatibleChanges(expected, catalog({ Task: same })), ["table Link is gone"]);
+  // One this version already runs without may be dropped by the next.
+  assert.deepEqual(incompatibleChanges(catalog({ Task: same, AvatarClipVote: Link }), catalog({ Task: same })), []);
   assert.deepEqual(incompatibleChanges(expected, catalog({ Task: [same[0]], Link })), ["column Task.note is gone"]);
   assert.deepEqual(incompatibleChanges(expected, catalog({ Task: [same[0], column("note", { type: "integer" })], Link })), ["column Task.note changed type"]);
   assert.deepEqual(incompatibleChanges(expected, catalog({ Task: [same[0], column("note", { notNull: true })], Link })), ["column Task.note is now required"]);

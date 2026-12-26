@@ -14,6 +14,7 @@ import React from "react";
 import { type ToolActivityCall } from "./activity/agentActivity";
 import { isMcpStyleToolName, normalizeToolName, summarizeScalarArgs, toolNamespaceDescriptor } from "./toolPresentation";
 import { isRecallToolName, parseRecallRequest } from "./recallResult";
+import { getToolMeta } from "./toolRegistry";
 import { toolResultSummary } from "./toolResults/summaries";
 
 /* ─── Generic arg helpers (shared with ClaudeToolCallCard body renderers) ── */
@@ -159,6 +160,9 @@ export function toolDetail(call: ToolActivityCall): string {
     if (summary) return summary;
   }
   if (!args) return "";
+  const { pathDetail, detailArg } = getToolMeta(call.name);
+  if (pathDetail) return str(args.file_path);
+  if (detailArg) return str(args[detailArg]);
   switch (name) {
     case "Bash": {         // also codex `shell`
       // Canonicalize first: strips codex's `/bin/bash -lc "…"` wrapper (string
@@ -167,31 +171,12 @@ export function toolDetail(call: ToolActivityCall): string {
       const remote = extractSshRemoteCommand(cmd);
       return (remote ?? cmd).replace(/\s+/g, " ");
     }
-    case "Read":
-    case "View":
-    case "NotebookRead":
-    case "Write":
-    case "Edit":
-    case "MultiEdit":
-    case "NotebookEdit":
-    case "file_change": // registry pathDetail mirrors this case list
-      return str(args.file_path);
-    case "Glob":
-      return str(args.pattern);
     case "Grep": {
       const pattern = str(args.pattern);
       if (!pattern) return "";
       const where = args.path ? ` in ${str(args.path)}` : "";
       return `/${pattern}/${where}`;
     }
-    case "WebFetch":
-      return str(args.url);
-    case "WebSearch":
-      return str(args.query);
-    // Skill — surface WHICH skill was invoked so a minimized card isn't just
-    // a bare "Skill" badge. Args shape: { skill: "<name>", args?: "..." }.
-    case "Skill":
-      return str(args.skill);
     // Task/TodoWrite: `description`/todo list already covered by the
     // descriptor or too structured for a one-liner.
     case "Task":

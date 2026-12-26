@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { beforeEach, test } from "node:test";
-import { useNotificationStore, type PersistedToastRow } from "./useNotificationStore";
+import { useNotificationStore, type PersistedToastRow } from "@/lib/notifications/useNotificationStore";
 import { QueryClient, QueryObserver } from "@tanstack/react-query";
-import { reloadNotificationFeed, watchPersistedToasts } from "./notificationFeed";
+import { reloadNotificationFeed, watchPersistedToasts } from "./notificationFeedStore";
 
 const store = () => useNotificationStore.getState();
 const row = (over: Partial<PersistedToastRow> = {}): PersistedToastRow => ({

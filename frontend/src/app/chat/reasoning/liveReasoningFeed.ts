@@ -1,5 +1,4 @@
 import { useSyncExternalStore } from "react";
-import { updateReasoningBurstSnapshot } from "./reasoningBursts";
 
 export interface LiveReasoningEntry {
   botId: string;
@@ -7,7 +6,6 @@ export interface LiveReasoningEntry {
   turnId: string;
   reasoning: string;
   updatedAt: number;
-  reasoningBreakOffsets: number[];
 }
 
 type Feed = Record<string, LiveReasoningEntry>;
@@ -32,9 +30,7 @@ export function getLiveReasoningFeed(): Feed {
   return feed;
 }
 
-export function publishLiveReasoning(
-  entry: Omit<LiveReasoningEntry, "reasoningBreakOffsets">,
-): void {
+export function publishLiveReasoning(entry: LiveReasoningEntry): void {
   const entryKey = key(entry.botId, entry.turnId);
   const previous = feed[entryKey];
   if (
@@ -44,28 +40,7 @@ export function publishLiveReasoning(
   ) {
     return;
   }
-  const snapshot = updateReasoningBurstSnapshot(
-    previous
-      ? {
-          userMessageId: previous.userMessageId,
-          reasoning: previous.reasoning,
-          updatedAt: previous.updatedAt,
-          breakOffsets: previous.reasoningBreakOffsets,
-        }
-      : null,
-    {
-      userMessageId: entry.userMessageId,
-      reasoning: entry.reasoning,
-      reasoningUpdatedAt: entry.updatedAt,
-    },
-  );
-  feed = {
-    ...feed,
-    [entryKey]: {
-      ...entry,
-      reasoningBreakOffsets: snapshot.breakOffsets,
-    },
-  };
+  feed = { ...feed, [entryKey]: entry };
   emit();
 }
 

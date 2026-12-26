@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { BARGE_IN_HOLD_MS, bargeInStep, decodeNativeFrame, ECHO_TAIL_MS, handsFreeForThisCall, heldToSend, micGated, newBargeInState, phoneMicOn, savePhoneMic } from "./handsFree";
-import { resetShellInfoForTests } from "./nativeShell";
+import { BARGE_IN_HOLD_MS, bargeInStep, decodeNativeFrame, ECHO_TAIL_MS, handsFreeForThisCall, heldTalk, heldToSend, micGated, newBargeInState, phoneMicOn, savePhoneMic } from "./handsFree";
+import { resetShellInfoForTests } from "@/lib/nativeShell";
 
 describe("which mic a call uses", () => {
   it("is the phone mic by default on iPhone only, and a pick wins", (t) => {
@@ -80,6 +80,38 @@ describe("hands-free barge-in (TASK-3668)", () => {
     assert.equal(bargeInStep(s, 0.4, 0.5, 2060), false);
   });
 
+  // The caller at one level from 2020 to [until], then quiet; what the call log is told.
+  const talk = (mic: number, until: number) => {
+    const s = learnEcho(0.02);
+    const notes = [];
+    for (let t = 2020; t <= until + 1000; t += 20) {
+      const level = t <= until ? mic : 0.001;
+      const wasOpen = t < s.openUntil;
+      const open = bargeInStep(s, level, 0.5, t);
+      const note = wasOpen ? null : heldTalk(s, level, t, open);
+      if (note) notes.push(note);
+    }
+    return notes;
+  };
+
+  it("tells the call log about talking too quiet to open it, once (TASK-4083)", () => {
+    const [note, ...more] = talk(0.06, 3020);
+    assert.equal(more.length, 0);
+    assert.equal(note.opened, false);
+    assert.equal(note.heldMs, 1000);
+    assert.equal(note.mic, 0.06);
+    assert.ok(note.needed > 0.06);
+  });
+
+  it("tells the call log how long it held talking that opened it", () => {
+    assert.deepEqual(talk(0.3, 3020).map((n) => [n.opened, n.heldMs]), [[true, 200]]);
+  });
+
+  it("logs neither a click nor the bot's own echo", () => {
+    assert.deepEqual(talk(0.06, 2100), []);
+    assert.deepEqual(talk(0.02, 3020), []);
+  });
+
   it("does not open before any echo is learned", () => {
     const s = newBargeInState();
     for (let t = 20; t <= 400; t += 20) assert.equal(bargeInStep(s, 0.3, 0, t), false);
@@ -140,6 +172,19 @@ describe("hands-free barge-in (TASK-3668)", () => {
     now += 5000;
     for (let i = 0; i < 15; i++, now += 80) bargeInStep(s, Math.max(0.002, word(i - 3) * 0.05), word(i), now);
     for (let i = 0; i < 8; i++, now += 80) opened = bargeInStep(s, 0.2, 0, now);
+    assert.equal(opened, true);
+  });
+
+  it("does not learn a caller already talking when the reply starts as its echo (TASK-4142)", () => {
+    const s = newBargeInState();
+    let now = 0;
+    for (let i = 0; i < 60; i++, now += 80) bargeInStep(s, Math.max(0.002, word(i - 3) * 0.05), word(i), now);
+    for (let i = 0; i < 9; i++, now += 80) bargeInStep(s, 0.4, 0, now);
+    now += 5000;
+    // Only their voice is heard before the reply's first word.
+    for (let i = 0; i < 3; i++, now += 80) bargeInStep(s, 0.4, 0, now);
+    let opened = false;
+    for (let i = 0; i < 40; i++, now += 80) opened = bargeInStep(s, 0.4, word(i), now); // past the hold
     assert.equal(opened, true);
   });
 

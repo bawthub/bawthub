@@ -80,8 +80,14 @@ export function applyGridChanges(client: QueryClient, changes: readonly GridChan
       newer.set(id, entry);
     }
   }
+  // Some rows are newer; the list as a whole is no fresher. A reload it was
+  // already due (after a reconnect, say) still has to happen.
+  const before = client.getQueryState(TASKS_GRID_QUERY_KEY);
+  const due = before?.isInvalidated;
   client.setQueryData<TasksGrid>(TASKS_GRID_QUERY_KEY, (grid) =>
-    grid && withRows(grid, new Map([...newer].filter(([, entry]) => entry.at > grid.at))));
+    grid && withRows(grid, new Map([...newer].filter(([, entry]) => entry.at > grid.at))),
+  { updatedAt: before?.dataUpdatedAt });
+  if (due) client.getQueryCache().find({ queryKey: TASKS_GRID_QUERY_KEY, exact: true })?.invalidate();
 }
 
 /** A full read, with any row streamed since the server read it kept on top. */

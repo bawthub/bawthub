@@ -96,11 +96,13 @@ export function ReasoningPane({
   botId,
   turnKey,
   index = 0,
+  turnStreaming = false,
   runStreaming,
   minimized = false,
   tuckAway = false,
   marker = false,
   keepOpen = false,
+  foldAtEnd = false,
 }: {
   reasoning: string;
   botId?: string | null;
@@ -108,7 +110,7 @@ export function ReasoningPane({
   turnKey?: string;
   /** Which of the turn's thoughts this is. */
   index?: number;
-  /** The whole turn is still being written (kept for callers; no effect). */
+  /** The whole turn is still being written. */
   turnStreaming?: boolean;
   /** This run is still receiving text: follow its newest line. */
   runStreaming: boolean;
@@ -122,6 +124,8 @@ export function ReasoningPane({
   /** TASK-3150: the quick menu's lightbulb; finished thoughts stay expanded
    *  until tapped closed. */
   keepOpen?: boolean;
+  /** TASK-4077: the reply's end cuts the reading time short. */
+  foldAtEnd?: boolean;
 }) {
   const [run] = React.useState(() => runFor(`${botId ?? ""}:${turnKey ?? ""}`, index, reasoning));
   const [manualPick, setManualOpen] = React.useState<boolean | null>(() => (marker ? run.picked ?? null : null));
@@ -166,7 +170,7 @@ export function ReasoningPane({
     }, Math.max(0, lingerUntil - Date.now()));
     return () => { clearTimeout(timer); stopWatching?.(); };
   }, [run, lingerUntil, hovered, foldsOutOfView]);
-  const lingering = !runStreaming && lingerUntil > 0;
+  const lingering = !runStreaming && lingerUntil > 0 && !(foldAtEnd && !turnStreaming);
   const open = minimized ? manualOpen : runStreaming || manualOpen || lingering;
   const toggle = () => {
     if (runStreaming && !minimized) { return; }

@@ -8,12 +8,12 @@ import HighlightedCode from "@/app/chat/HighlightedCode";
 import PathTreeView from "@/app/diffs/PathTreeView";
 import { buildPathTree } from "@/app/diffs/pathTree";
 import type { SkillCatalogEntry, SkillFileNode } from "@/app/tools/skills/api";
-import { formatTokens } from "@/app/tools/skills/model";
 import { useSkillFile, useSkillTree } from "@/app/tools/skills/useSkills";
 import Link from "@/lib/AppLink";
 import { RichMarkdown } from "@/lib/MarkdownRenderer";
 import { serializeWorkspaceQuery } from "../../../repos/workspace/queryState";
 import { PaneMessage, errorText } from "./PaneMessage";
+import { formatBytes, formatTokens } from "@/lib/format";
 
 const MONO = "font-[family-name:'SF_Mono','Fira_Code','Cascadia_Code','JetBrains_Mono','Consolas',monospace]";
 const SKILL_FILE = "SKILL.md";
@@ -22,11 +22,6 @@ const SKILL_FILE = "SKILL.md";
 function splitFrontmatter(text: string): { front: string | null; body: string } {
   const match = /^---\r?\n([\s\S]*?)\r?\n---\r?\n/.exec(text);
   return match ? { front: match[1], body: text.slice(match[0].length) } : { front: null, body: text };
-}
-
-function formatBytes(size: number): string {
-  if (size < 1024) return `${size} B`;
-  return `${(size / 1024).toFixed(1)} KB`;
 }
 
 function relativeAge(iso: string | null): string | null {

@@ -10,7 +10,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef } from "react";
 import { usePreferences } from "@/lib/preferences";
 import { legacyPreferenceOwner } from "@/lib/legacyPreferenceOwner";
-import { useAppStore } from "@/app/useAppStore";
+import { useAppStore } from "@/lib/useAppStore";
 
 export function localViewPrefsKey(key: string, user: string): string {
   return `bawthub-view-prefs:${key}:${user}`;

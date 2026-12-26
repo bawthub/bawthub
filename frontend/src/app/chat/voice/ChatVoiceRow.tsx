@@ -1,5 +1,6 @@
 "use client";
 
+import { Switch } from "@/lib/ui/Switch";
 import type { Ref } from "react";
 import { ChevronRight, Volume2 } from "lucide-react";
 import { useBotBySlug } from "@/lib/useBots";
@@ -55,24 +56,8 @@ export default function ChatVoiceRow({ selectedBot, onOpen, ref, flush = false }
           <ChevronRight aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-white/40" />
         </span>
       </button>
-      <button
-        type="button"
-        role="switch"
-        aria-checked={canToggle && enabled}
-        aria-label="Speak responses"
-        title={enabled ? "Speaking responses: on" : "Speaking responses: off"}
-        disabled={!canToggle}
-        onClick={toggle}
-        className="flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300/70 disabled:opacity-40"
-      >
-        <span aria-hidden="true" className={`relative h-5 w-9 rounded-full transition-colors ${
-          canToggle && enabled ? "bg-cyan-500/80" : "bg-white/15"
-        }`}>
-          <span className={`absolute left-0.5 top-0.5 h-4 w-4 rounded-full bg-white shadow transition-transform ${
-            canToggle && enabled ? "translate-x-4" : "translate-x-0"
-          }`} />
-        </span>
-      </button>
+      <Switch label="Speak responses" title={enabled ? "Speaking responses: on" : "Speaking responses: off"}
+        on={canToggle && enabled} disabled={!canToggle} onChange={toggle} className="mx-1" />
       </div>
       {!voiceLoading && !effectiveVoiceId && (
         <span className="block pb-1 pl-5 text-caption text-white/50">Set a default in TTS settings</span>

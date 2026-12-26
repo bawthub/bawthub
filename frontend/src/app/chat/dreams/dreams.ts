@@ -5,7 +5,7 @@
  */
 import { create } from "zustand";
 import type { Message } from "../messageTypes";
-import { messageTimestampToEpochSeconds } from "../chatTimestamps";
+import { toEpochSeconds } from "@/lib/dates";
 
 export interface Dream {
   id: string;
@@ -46,7 +46,7 @@ export function placeDreams(
   if (!all.length) return placed;
   const ids = new Set(loaded.map((m) => m.id));
   for (const dream of all.filter((d) => ids.has(d.anchorId)).sort((a, b) => a.at - b.at)) {
-    const index = shown.findIndex((m) => (messageTimestampToEpochSeconds(m.timestamp) ?? 0) > dream.at);
+    const index = shown.findIndex((m) => (toEpochSeconds(m.timestamp) ?? 0) > dream.at);
     if (index >= 0) (placed.before[index] ??= []).push(dream);
     else if (!hasNewer) placed.after.push(dream);
   }

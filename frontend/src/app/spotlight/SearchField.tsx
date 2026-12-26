@@ -3,7 +3,7 @@ import { Search, X } from "lucide-react";
 
 export const CONTROL = "min-h-11 rounded-lg px-3 text-body text-white/75 transition-colors hover:bg-white/[0.07] hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-300";
 
-export const SEARCH_BACKDROP = "fixed inset-0 z-[2000] flex items-start justify-center bg-slate-950/75 px-2 pt-[max(0.5rem,env(safe-area-inset-top))] pb-2 sm:px-6 sm:pt-[8dvh]";
+export const SEARCH_BACKDROP = "fixed inset-0 z-popup flex items-start justify-center bg-slate-950/75 px-2 pt-[max(0.5rem,env(safe-area-inset-top))] pb-2 sm:px-6 sm:pt-[8dvh]";
 export const SEARCH_PANEL = "floating-glass-surface relative flex max-h-[calc(100dvh-1rem)] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border sm:max-h-[82dvh]";
 
 /** Keeps Tab inside `panel`. */

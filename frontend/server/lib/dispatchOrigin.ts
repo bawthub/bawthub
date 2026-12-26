@@ -1,3 +1,5 @@
+import { llmFetch } from "./llmFetch";
+
 export const DISPATCH_URL_OVERRIDE_KEY = "agent.dispatch_url_override";
 
 type RuntimeSettingsResponse = {
@@ -36,9 +38,9 @@ export async function resolveDispatchOrigin({
   const normalizedFallback = normalizeDispatchOrigin(fallbackOrigin) ?? fallbackOrigin;
 
   try {
-    const response = await fetchImpl(`${llmUrl}/v1/settings?scope_type=global`, {
-      cache: "no-store",
-      signal: AbortSignal.timeout(3000),
+    const response = await llmFetch(null, `${llmUrl}/v1/settings?scope_type=global`, {
+      fetchImpl,
+      timeoutMs: 3000,
     });
     if (!response.ok) return normalizedFallback;
 

@@ -13,8 +13,6 @@ import { fileURLToPath } from "node:url";
  *   - `refetchInterval` with anything but `false`,
  *   - `setInterval(`,
  *   - raw `visibilitychange` / `focus` / `pageshow` / `online` listeners,
- *   - listeners on the stream's hello events (`app:sse-connected`,
- *     `app:bot-config-connected`); subscribe to `app:resync` instead,
  *   - TASK-3691: timer schedules that re-read data, which slipped past the
  *     `setInterval` rule (a 0/3/10/30/75/150s re-fetch array survived for
  *     months): a `setTimeout` whose inline callback fetches, refetches or
@@ -28,7 +26,7 @@ import { fileURLToPath } from "node:url";
 
 const SRC = fileURLToPath(new URL("../../..", import.meta.url));
 
-type Rule = "interval" | "refetchInterval" | "wakeListener" | "helloListener" | "timedRead" | "delaySchedule";
+type Rule = "interval" | "refetchInterval" | "wakeListener" | "timedRead" | "delaySchedule";
 
 const ALLOW: Record<Rule, Record<string, string>> = {
   interval: {
@@ -54,7 +52,7 @@ const ALLOW: Record<Rule, Record<string, string>> = {
     "app/chat/useQuestionCountdown.ts": "UI clock: question countdown",
     "app/chat/useStreamingVoice.ts": "audio: streaming voice scheduler",
     "app/chat/useUnifiedEventStream.ts": "transport: the stream's idle watchdog, the owner of reconnect detection",
-    "app/setup/page.tsx": "exception: first-run setup renders before the app event stream exists (no user, no AppLayout); its readiness checks have no event source",
+    "app/setup/useInstallStatus.ts": "exception: first-run setup renders before the app event stream exists (no user, no AppLayout); its readiness checks have no event source",
     "app/system/SystemStatusBanners.tsx": "UI clock: banner countdowns",
     "lib/useMinuteNow.ts": "UI clock: shared minute tick",
     "lib/htmlCard/document.ts": "UI: sandboxed card resize fallback when ResizeObserver is missing",
@@ -79,7 +77,6 @@ const ALLOW: Record<Rule, Record<string, string>> = {
     "lib/htmlCard/HtmlCard.tsx": "UI: pause sandboxed card rendering while hidden",
     "lib/motion.ts": "UI: pause or cancel motion while hidden",
   },
-  helloListener: {},
   timedRead: {
     "app/AnimationTriggersAdmin.tsx": "debounce: saves an edit after typing stops (a write, not a read)",
     "app/chat/keyDiagnostics.ts": "diagnostics: batches debug lines and posts them to the log (a write, not a read)",
@@ -89,6 +86,7 @@ const ALLOW: Record<Rule, Record<string, string>> = {
   },
   delaySchedule: {
     "lib/staleChunkRecovery.ts": "exception: after a failed code-chunk load, probes whether a new build is up before reloading the page; the app stream may be part of what broke",
+    "app/callReconnect.ts": "transport: redials a running call's dropped voice socket for up to 30 s; reads no data",
   },
 };
 
@@ -138,7 +136,6 @@ const PATTERNS: Record<Exclude<Rule, "timedRead" | "delaySchedule">, RegExp> = {
   interval: /\bsetInterval\s*\(/,
   refetchInterval: /\brefetchInterval\b(?!\s*:\s*false\b)/,
   wakeListener: /addEventListener\(\s*["'](?:visibilitychange|focus|pageshow|online)["']/,
-  helloListener: /addEventListener\(\s*["']app:(?:sse-connected|bot-config-connected)["']/,
 };
 
 function sources(dir: string): string[] {
@@ -169,7 +166,7 @@ for (const rule of Object.keys(ALLOW) as Rule[]) {
     const unexpected = hits.filter((rel) => !(rel in ALLOW[rule]));
     assert.deepEqual(unexpected, [],
       `${rule} found outside the allowlist. Data must refresh from server events plus app:resync `
-      + "(app/chat/stream/appResync.ts), never a timer or a raw wake listener. A pure UI timer may be "
+      + "(lib/appResync.ts), never a timer or a raw wake listener. A pure UI timer may be "
       + "allowlisted with its reason.");
     const stale = Object.keys(ALLOW[rule]).filter((rel) => !hits.includes(rel));
     assert.deepEqual(stale, [], `${rule} allowlist entries no longer needed; remove them`);

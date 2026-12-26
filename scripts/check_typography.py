@@ -47,7 +47,7 @@ ROLES = {
     "display",
 }
 COLOR_VARS = {"primary", "secondary", "tertiary", "muted"}
-AVATAR = "frontend/src/app/chat/BotAvatar.tsx"
+AVATAR = "frontend/src/lib/bots/BotAvatar.tsx"
 CHAT = "frontend/src/app/chat/chatBubbleSize.ts"
 CHAT_SIZES = {
     "12.5px",
@@ -94,7 +94,6 @@ def maintained(path: str) -> bool:
         and Path(path).suffix in {".ts", ".tsx", ".css", ".html", ".svg"}
     ) or path in {
         "frontend/index.html",
-        "deploy/setup-wizard.html",
         "bawthub/main_websocket.py",
     }
 

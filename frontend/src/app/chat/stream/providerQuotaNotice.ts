@@ -9,7 +9,7 @@
  * can be found later. The bubble owns the live view (historyOnly); repeats for
  * the same bot coalesce on one dedupe key and one bell entry.
  */
-import { notify } from "../../notifications";
+import { notify } from "@/lib/notifications/notify";
 import { fetchLatestTurnModel } from "../turnLogs";
 
 const QUOTA_RE = new RegExp([

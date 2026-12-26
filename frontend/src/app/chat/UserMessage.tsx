@@ -11,10 +11,10 @@ import {
   hasWellFormedCodeSyntax,
   sanitizeMessageContent,
 } from "@/lib/chatUtils";
-import { BotAvatar } from "./BotAvatar";
+import { BotAvatar } from "@/lib/bots/BotAvatar";
 import { MessageAuthorHeader } from "./MessageAuthorHeader";
 import { useIsOpsApprover } from "./OpsApproverBadge";
-import { copyText } from "./clipboard";
+import { copyToClipboard } from "@/lib/clipboard";
 import { ForkMessageButton } from "./threads/forkThread";
 import { RECEIPT_BUTTONS } from "./turnStatsLayout";
 import { bubbleStyle, getBubbleShapeClass, type BotColorPalette } from "./botColors";
@@ -114,7 +114,7 @@ export function UserMessage({
                   aria-hidden={streamState.isStreaming || undefined}
                   tabIndex={streamState.isStreaming ? -1 : undefined}
                   onClick={async () => {
-                    if (await copyText(message.content)) {
+                    if (await copyToClipboard(message.content)) {
                       setCopiedMsg(true);
                       setTimeout(() => setCopiedMsg(false), 2000);
                     }
@@ -228,10 +228,10 @@ export function UserMessage({
 
 /** Row width of a user message: the one width source for sent and live bubbles (TASK-3044). */
 export const userMessageRowWidth = (hasWideContent: boolean) =>
-  hasWideContent ? "max-w-[98%] sm:max-w-[94%]" : "max-w-[90%] sm:max-w-[80%]";
+  hasWideContent ? "max-w-[98%] wide-chat:max-w-[94%]" : "max-w-[90%] wide-chat:max-w-[80%]";
 /** Shape, ring and padding of a user bubble, shared with the call's live bubble. */
 export const userBubbleClass = (palette: BotColorPalette | null, isOutgoing: boolean, padding: string) =>
-  `relative mt-4 inline-block max-w-full overflow-hidden ${padding} text-left ${palette ? `ring-1 ring-inset ring-slate-950/45 ${getBubbleShapeClass(isOutgoing)}` : ""}`;
+  `relative inline-block wide-chat:mt-4 max-w-full overflow-hidden ${padding} text-left ${palette ? `ring-1 ring-inset ring-slate-950/45 ${getBubbleShapeClass(isOutgoing)}` : ""}`;
 /** Body text of a plain (non-markdown) user bubble. */
 export const userPlainBodyClass = (userBody: string) =>
   `whitespace-pre-wrap break-words [overflow-wrap:anywhere] ${userBody} font-medium text-white [text-shadow:0_1px_0_rgba(0,0,0,0.35)] [font-family:var(--font-ui)]`;
@@ -240,7 +240,8 @@ export const userPlainBodyClass = (userBody: string) =>
  * The user message's frame: row width, avatar, author tab and the bubble. The
  * call's live message (TASK-3044) renders through the same frame so the swap
  * to the sent message changes nothing. `fill` "ghost" keeps the fill at about
- * 35% behind the text.
+ * 35% behind the text. A wide chat hangs the tab on the bubble and gives the
+ * avatar its own column; a narrow one puts both above the bubble, as a reply does.
  */
 export function UserBubbleFrame({ author, palette, isOutgoing, hasWideContent, animation = "", fill = "full", bubbleClassName = "", bubbleRef, below, children }: {
   author: MessageAuthor;
@@ -267,7 +268,7 @@ export function UserBubbleFrame({ author, palette, isOutgoing, hasWideContent, a
         {/* TASK-1699: the offset sits on a wrapper. BotAvatar's className styles
             only the inner bubble, so a margin there slid it inside the mark's box.
             Seal only, no ring, so every bot's bubble avatar lines up the same. */}
-        {palette && <div className="mt-4 shrink-0">
+        {palette && <div className="mt-4 hidden shrink-0 wide-chat:block">
           <BotAvatar
             size="lg"
             avatar={author.avatar}
@@ -282,7 +283,8 @@ export function UserBubbleFrame({ author, palette, isOutgoing, hasWideContent, a
             <MessageAuthorHeader
               author={author}
               palette={palette}
-              className={`floating-glass-surface chat-author-tab absolute top-0 z-20 rounded-full border px-2 py-0.5 uppercase ${isOutgoing ? "right-0 justify-end" : "left-0 justify-start"}`}
+              showCompactAvatar={!!palette}
+              className={`floating-glass-surface chat-author-tab relative z-20 mb-[5px] rounded-full border px-2 py-0.5 uppercase wide-chat:absolute wide-chat:top-0 wide-chat:mb-0 ${isOutgoing ? "ml-auto flex-row-reverse wide-chat:right-0 wide-chat:flex-row wide-chat:justify-end" : "wide-chat:left-0"}`}
             />
             <div
               ref={bubbleRef}

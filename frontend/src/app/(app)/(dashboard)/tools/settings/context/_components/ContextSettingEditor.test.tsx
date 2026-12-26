@@ -250,3 +250,16 @@ test("TASK-3717 advanced edits must be an object with a usable minimum; labels d
   assert.equal(contextSettingLabel(meta("history_max_age_hours"), "Raw history max age (hours)"), "Raw history max age");
   assert.equal(contextSettingLabel(meta("agent_auto_new_percent"), "Start fresh at (% of compact size)"), "Start fresh at (% of compact size)");
 });
+
+test("an untouched number never overwrites a value changed elsewhere while it was focused", async (t) => {
+  const h = await harness(t);
+  const calls: unknown[] = [];
+  const render = (value: number) => h.render(<Editor meta={numberMeta} value={value} disabled={false} onCommit={(next) => calls.push(next)} />);
+  await render(30000);
+  const input = h.input("History tokens");
+  await act(async () => input.focus());
+  await render(12000);
+  await blur(input);
+  assert.deepEqual(calls, []);
+  assert.equal(input.value, "12000");
+});

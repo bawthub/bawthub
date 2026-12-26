@@ -2,7 +2,7 @@
 
 import { forwardRef } from "react";
 import clsx from "clsx";
-import { BotPickerAvatar } from "@/app/chat/BotAvatar";
+import { BotPickerAvatar } from "@/lib/bots/BotAvatar";
 import {
   profileHighlightStripStyle,
   type BotColorPalette,

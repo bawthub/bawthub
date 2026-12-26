@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { beforeEach, test } from "node:test";
+import { RequestError } from "@/lib/requestError";
 import { approvalOf, approveArtifact, keyOf, setComment, useApprovals } from "./approveArtifact";
 
 const art = { id: "pg_01EXAMPLE", title: "Menu mockup", revision: 3, task_id: "TASK-3614" };
@@ -10,19 +11,21 @@ function deps({ failSend = false, failRecord = false } = {}) {
   const recorded: Array<[string, number]> = [];
   return {
     sent, recorded, failSend, failRecord,
+    current: { can_approve: true } as { can_approve?: boolean } | null,
+    refusal: new Error("503"),
     async send(body: string) {
       if (this.failSend) return { ok: false as const, message: "Couldn't send to Bot A" };
       sent.push(body);
       return { ok: true as const };
     },
     async record(id: string, revision: number) {
-      if (this.failRecord) throw new Error("503");
+      if (this.failRecord) throw this.refusal;
       recorded.push([id, revision]);
     },
   };
 }
 const run = (d: ReturnType<typeof deps>, artifact: Parameters<typeof approveArtifact>[0] = art) =>
-  approveArtifact(artifact, { send: (body) => d.send(body), record: (id, revision) => d.record(id, revision) });
+  approveArtifact(artifact, { look: async () => d.current, send: (body) => d.send(body), record: (id, revision) => d.record(id, revision) });
 const comment = (artifact = art) => useApprovals.getState().comments[keyOf(artifact)];
 
 beforeEach(() => useApprovals.setState({ steps: {}, comments: {} }));
@@ -84,6 +87,27 @@ test("a send that worked but couldn't be saved is never sent twice", async () =>
   assert.equal(await run(d), null);
   assert.equal(d.sent.length, 1);
   assert.equal(step(), "approved");
+});
+
+test("an account that may not approve sends nothing and is told so (TASK-4189)", async () => {
+  const d = deps();
+  setComment(keyOf(art), "Option B");
+  d.current = { can_approve: false };
+  assert.match((await run(d)) ?? "", /can't approve/);
+  d.current = null;
+  assert.match((await run(d)) ?? "", /nothing was sent\. Try again/);
+  assert.deepEqual([d.sent, d.recorded, step(), comment()], [[], [], undefined, "Option B"]);
+});
+
+test("only a failure a retry can fix says to tap again (TASK-4189)", async () => {
+  for (const [status, again] of [[403, false], [404, false], [401, true], [429, true], [503, true]] as const) {
+    useApprovals.setState({ steps: {}, comments: {} });
+    const d = deps({ failRecord: true });
+    d.refusal = new RequestError("refused", status);
+    assert.equal(/Tap again/.test((await run(d)) ?? ""), again, String(status));
+    await run(d);
+    assert.equal(d.sent.length, 1, String(status));
+  }
 });
 
 test("the server's record shows after a reload, and a new revision can be approved", async () => {

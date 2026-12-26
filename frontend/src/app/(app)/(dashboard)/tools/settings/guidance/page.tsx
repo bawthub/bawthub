@@ -4,9 +4,9 @@ import { Check, ChevronDown, Loader2, X } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import SectionHeader from "../_components/SectionHeader";
-import { useLiveRefresh } from "@/app/notifications/liveRefresh";
-import { useBotIcon } from "@/app/chat/useBotIcon";
-import { api } from "../../approvals/_lib/types";
+import { useLiveRefresh } from "@/lib/notifications/liveRefresh";
+import { useBotIcon } from "@/lib/bots/useBotIcon";
+import { api } from "@/lib/opsApi";
 import { changeLabel, decisionMessage, type Change, type Evidence, type GuidanceView, type Proposal } from "./guidanceModel";
 
 /**

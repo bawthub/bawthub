@@ -13,6 +13,8 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
+const FIRST_JOB = { topic: null, local_time: "07:00", timezone: "America/Chicago" };
+
 test("saves run one at a time and the newest choice is the one stored", async () => {
   const sent: string[][] = [];
   const pending: Array<ReturnType<typeof deferred<string[]>>> = [];
@@ -64,7 +66,8 @@ test("a pending lineup round-trips through storage and bad entries are ignored",
   assert.equal(readPendingLineup(storage), null);
   writePendingLineup(storage, { slug: "ally", selection: ["starter/critic"] });
   assert.deepEqual(readPendingLineup(storage), { slug: "ally", selection: ["starter/critic"] });
-  const submitted = { mode: "presets", slug: null, selection: ["starter/snark", "starter/caid"], guideMe: false } as const;
+  const submitted = { mode: "presets", slug: null, selection: ["starter/snark", "starter/caid"],
+    firstJob: { topic: "space", local_time: "06:30", timezone: "America/Chicago" } } as const;
   writePendingLineup(storage, { ...submitted, selection: [...submitted.selection] });
   assert.deepEqual(readPendingLineup(storage), submitted);
   for (const bad of ["{", "{\"slug\":\"\",\"selection\":[\"a\"]}", "{\"slug\":\"a\",\"selection\":[1]}", "{\"slug\":\"a\",\"selection\":[]}"]) {
@@ -128,17 +131,17 @@ test("custom names and icons travel with the create request, so the name sets th
     sent = JSON.parse(String(init?.body));
     return new Response(JSON.stringify({ results: [] }), { status: 200 });
   }) as typeof fetch;
-  await applyBotPresets(["stock/a"], fetcher, false, { "stock/a": { name: "Cool Guy" } });
-  assert.deepEqual(sent, { selection: ["stock/a"], guide_me: false, identities: { "stock/a": { name: "Cool Guy" } } });
+  await applyBotPresets(["stock/a"], fetcher, FIRST_JOB, { "stock/a": { name: "Cool Guy" } });
+  assert.deepEqual(sent, { selection: ["stock/a"], first_job: FIRST_JOB, identities: { "stock/a": { name: "Cool Guy" } } });
 });
 
 test("the create reply says which bot to open, and when the coordinator is missing (TASK-4069)", async () => {
   const { applyBotPresets } = await import("./api");
   const reply = (body: unknown) => (async () => Response.json(body)) as unknown as typeof fetch;
   const rows = [{ ref: "stock/a", slug: "a", name: "A", action: "created" }];
-  assert.deepEqual(await applyBotPresets(["stock/a"], reply({ results: rows, open_bot: "a", coordinator_missing: false }), false),
+  assert.deepEqual(await applyBotPresets(["stock/a"], reply({ results: rows, open_bot: "a", coordinator_missing: false })),
     { rows, openBot: "a", coordinatorMissing: false });
-  assert.deepEqual(await applyBotPresets(["stock/a"], reply({ results: [], open_bot: null, coordinator_missing: true }), false),
+  assert.deepEqual(await applyBotPresets(["stock/a"], reply({ results: [], open_bot: null, coordinator_missing: true })),
     { rows: [], openBot: null, coordinatorMissing: true });
 });
 

@@ -1,18 +1,19 @@
 "use client";
 
 import clsx from "clsx";
-import { AlertTriangle, Info } from "lucide-react";
+import { Info } from "lucide-react";
 import Link from "@/lib/AppLink";
 import type { OverCapDetail, SkillMode } from "./api";
 import {
   botSkillsHref,
   budgetLabel,
   formatCap,
-  formatTokens,
   segmentHue,
   type BudgetSegment,
   type Caveat,
 } from "./model";
+import { formatTokens } from "@/lib/format";
+import { Notice } from "@/lib/ui/Notice";
 
 const MODES: { key: SkillMode; label: string; active: string }[] = [
   { key: "disable", label: "Off", active: "bg-white/15 text-white/90" },
@@ -157,12 +158,9 @@ export function CaveatChips({ caveats, className }: { caveats: Caveat[]; classNa
 /** A refused write: which bots it would push over a cap, each linking to its Skills panel. */
 export function OverCapNotice({ detail, nameOf }: { detail: OverCapDetail; nameOf: (slug: string) => string }) {
   return (
-    <div role="alert" className="space-y-1 rounded-lg border border-rose-400/25 bg-rose-500/10 px-3 py-2 text-label text-rose-100/90">
-      <p className="flex items-start gap-1.5">
-        <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
-        <span>Not saved: {detail.message}</span>
-      </p>
-      <ul className="space-y-0.5 pl-5">
+    <Notice tone="error" size="sm">
+      <p>Not saved: {detail.message}</p>
+      <ul className="space-y-0.5">
         {detail.bots.map((bot) => (
           <li key={bot.bot}>
             <Link
@@ -176,7 +174,7 @@ export function OverCapNotice({ detail, nameOf }: { detail: OverCapDetail; nameO
           </li>
         ))}
       </ul>
-    </div>
+    </Notice>
   );
 }
 

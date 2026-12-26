@@ -1,6 +1,7 @@
+import type { FirstJob } from "./firstJob";
 import { backgroundRequest } from "@/lib/backgroundRequest";
 import { isNewBotSlug, NEW_BOT_SLUG_RULE } from "@/lib/botSlug";
-import type { ModelAccessPath, ModelEndpoint } from "../tools/api-types";
+import type { ModelEndpoint } from "@/lib/api-types";
 
 export interface TenantSeedReport {
   [section: string]: unknown;
@@ -9,23 +10,12 @@ export interface TenantSeedReport {
 /** Defaults the first-agent step starts from (`GET /v1/setup/first-bot`). */
 export interface FirstBotDefaults {
   default_system_prompt: string;
-  supports_orientation?: boolean;
   bot_type: string;
   agent_backend: string;
 }
 
 /** The tenant's single bridge; the admin access-path list is filtered to what it can run. */
 export const TENANT_AGENT_BACKEND = "claude-code";
-
-/** One credential (subscription or API key) and the access paths it unlocks. */
-export interface ProviderRoute {
-  providerId: string;
-  label: string;
-  state: string;
-  detail: string | null;
-  connected: boolean;
-  accessPaths: string[];
-}
 
 export interface AgentRuntime {
   ready: boolean;
@@ -57,7 +47,8 @@ export interface FirstBotInput {
   systemPrompt: string;
   avatar?: string;
   color?: string;
-  guideMe?: boolean;
+  /** What the first bot on a new install watches for the user. */
+  firstJob?: FirstJob;
   /** Legacy wizard metadata; the installer decides real network access. */
   exposure?: "private" | "public";
   domains?: string[];
@@ -104,32 +95,6 @@ export async function getFirstBotDefaults(fetcher: typeof fetch = fetch): Promis
   const payload = await responsePayload(response);
   if (!response.ok) throw new Error(detailOf(payload, `First-agent defaults failed (${response.status})`));
   return payload as unknown as FirstBotDefaults;
-}
-
-/**
- * Group the admin access-path list by the credential that owns each path.
- * Paths with no credential (local engines) aren't provider accounts.
- */
-export function providerRoutes(paths: readonly ModelAccessPath[]): ProviderRoute[] {
-  const routes = new Map<string, ProviderRoute>();
-  for (const path of paths) {
-    const connection = path.connection;
-    if (!connection) continue;
-    const route = routes.get(connection.provider_id);
-    if (route) {
-      route.accessPaths.push(path.key);
-      continue;
-    }
-    routes.set(connection.provider_id, {
-      providerId: connection.provider_id,
-      label: connection.label,
-      state: connection.state,
-      detail: connection.detail,
-      connected: connection.connected,
-      accessPaths: [path.key],
-    });
-  }
-  return [...routes.values()];
 }
 
 export interface AddedEndpointSelection {
@@ -321,7 +286,7 @@ export async function createFirstBot(input: FirstBotInput, fetcher: typeof fetch
       system_prompt: input.systemPrompt,
       ...(input.avatar?.trim() ? { avatar: input.avatar.trim() } : {}),
       ...(input.color?.trim() ? { color: input.color.trim() } : {}),
-      ...(input.guideMe !== undefined ? { guide_me: input.guideMe } : {}),
+      ...(input.firstJob ? { first_job: input.firstJob } : {}),
       exposure: input.exposure,
       domains: input.domains,
       voice_enabled: input.voiceEnabled,
@@ -528,7 +493,7 @@ export async function saveBotPresetSelection(
 export async function applyBotPresets(
   selection: string[],
   fetcher: typeof fetch = fetch,
-  guideMe?: boolean,
+  firstJob?: FirstJob,
   identities?: Record<string, { name?: string; avatar?: string }>,
   endpoints?: PresetEndpoints,
 ): Promise<BotPresetsResult> {
@@ -537,7 +502,7 @@ export async function applyBotPresets(
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       selection,
-      ...(guideMe !== undefined ? { guide_me: guideMe } : {}),
+      ...(firstJob ? { first_job: firstJob } : {}),
       ...(identities ? { identities } : {}),
       ...(endpoints && Object.keys(endpoints).length ? { endpoints } : {}),
     }),

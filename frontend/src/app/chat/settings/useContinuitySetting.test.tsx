@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { useNotificationStore } from "@/app/notifications/useNotificationStore";
+import { useNotificationStore } from "@/lib/notifications/useNotificationStore";
 import test, { before, mock } from "node:test";
 import React, { act } from "react";
 import { Window } from "happy-dom";

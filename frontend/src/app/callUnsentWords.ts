@@ -6,23 +6,34 @@
  * in another window of this browser that was showing the call.
  */
 import { appendToDraft } from "./chat/appendToDraft";
-import { notify } from "./notifications/notify";
+import { notify } from "@/lib/notifications/notify";
 import { takeEndKeyword } from "./spokenKeyword";
-import { readDevicePreference, writeDevicePreference } from "@/app/devicePreference";
+import { readDevicePreference, writeDevicePreference } from "@/lib/devicePreference";
 import { DEVICE_PREF_KEYS } from "@/lib/prefKeys";
 import { useVoiceCallControls } from "./voiceCallControls";
 
 /** Both the saved words and the lock its window holds while it runs a call. */
 const KEY = DEVICE_PREF_KEYS.callUnsentWords;
-const UNSENT_PHASES = new Set(["listening", "captured", "review"]);
+/** Words can wait for an upload in "waiting_llm" (TASK-4209); the live line clears when they go out. */
+const UNSENT_PHASES = new Set(["listening", "captured", "review", "waiting_llm"]);
 
 type CallState = ReturnType<typeof useVoiceCallControls.getState>;
+
+/** Everything heard since the last message, in a call whose phase is `phase`. */
+export function wordsNotSent(s: Pick<CallState, "pendingSubmit" | "liveUserText">, phase: string): string {
+  return s.pendingSubmit?.text.trim() || (UNSENT_PHASES.has(phase) ? s.liveUserText.trim() : "");
+}
+
+/** The caller's words this window must keep: they wait for the send keyword, the connection (TASK-4199) or an upload (TASK-4209). */
+const keepsLiveWords = (s: CallState, c: CallState["controls"]) =>
+  s.sendOnKeyword || !!c?.reconnecting || c?.conversationPhase === "waiting_llm";
 
 /** What the caller said that no message carries yet; "" when nothing waits. */
 export function unsentCallWords(s: CallState): string {
   if (s.pendingSubmit?.text.trim()) return s.pendingSubmit.text.trim();
-  if (!s.sendOnKeyword || !UNSENT_PHASES.has(s.controls?.conversationPhase ?? "")) return "";
-  return takeEndKeyword(s.liveUserText, s.sendKeyword).text;
+  if (!keepsLiveWords(s, s.controls)) return "";
+  const words = wordsNotSent(s, s.controls?.conversationPhase ?? "");
+  return s.sendOnKeyword ? takeEndKeyword(words, s.sendKeyword).text : words;
 }
 
 /** Save them while this window runs a call. Returns the stop. */
@@ -34,7 +45,7 @@ export function keepUnsentCallWords(): () => void {
   void globalThis.navigator?.locks?.request(KEY, () => (stopped ? undefined : new Promise<void>((done) => { release = done; })));
   const save = (s: CallState) => {
     // A private conversation is never saved.
-    const bot = s.callThread || !s.sendOnKeyword ? null : s.localControls?.callBot;
+    const bot = s.callThread || !keepsLiveWords(s, s.localControls) ? null : s.localControls?.callBot;
     const text = bot ? unsentCallWords(s) : "";
     if (text === saved) return;
     saved = text;

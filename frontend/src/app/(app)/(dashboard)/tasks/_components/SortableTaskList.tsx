@@ -24,7 +24,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { GripVertical } from "lucide-react";
 import TaskRow from "./TaskRow";
 import { agentsApi } from "@/app/tasks/api";
-import { notifyRequestFailure } from "@/app/notifications/notifyRequestFailure";
+import { notifyRequestFailure } from "@/lib/notifications/notifyRequestFailure";
 import { changeCachedTasks } from "@/app/tasks/taskEdits";
 import { createReorderReconciler } from "./reorderReconciler";
 import type { ProjectTask, TaskSortMode } from "../projects/projectsView";

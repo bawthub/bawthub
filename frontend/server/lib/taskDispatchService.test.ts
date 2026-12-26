@@ -410,6 +410,33 @@ test("a project whose rules can't be read fails the dispatch before anything is 
   } finally { read.mock.restore(); await cleanupTask(task.id); }
 });
 
+test("a start that fails before the bot has the message loses no answer the card held", async () => {
+  const answer = "Here is what I changed.";
+  for (const [status, response, expected] of [
+    ["REVIEW", answer, { status: "REVIEW", response: answer, agentBotId: "bot-z", modelId: "model-z" }],
+    ["COMPLETED", null, { status: "COMPLETED", response: null, agentBotId: "bot-z", modelId: "model-z" }],
+    ["BUG", answer, { status: "BUG", response: answer, agentBotId: "bot-z", modelId: "model-z" }],
+    ["IN_PROGRESS", answer, { status: "FAILED", response: answer, agentBotId: "bot-a", modelId: null }],
+    ["QUEUED", null, { status: "FAILED", response: "Could not resolve llm-bawt URL: no address", agentBotId: "bot-a", modelId: null }],
+    ["FAILED", answer, { status: "FAILED", response: answer, agentBotId: "bot-a", modelId: null }],
+    ["FAILED", null, { status: "FAILED", response: "Could not resolve llm-bawt URL: no address", agentBotId: "bot-a", modelId: null }],
+  ] as const) {
+    const task = await createFixtureTask(`failed-start-${status}`);
+    await claimTaskForDispatch(task.id, "bot-a", { actorType: "user", actorId: "u1" });
+    try {
+      const outcome = await dispatchTaskToLlmBawt({
+        taskId: task.id, botId: "bot-a", userId: "user-a", fallbackOrigin: "http://origin",
+        before: { status, response, agentBotId: "bot-z", modelId: "model-z" },
+        fetchImpl: stubFetch({}).fetchImpl, resolveLlmUrlImpl: async () => { throw new Error("no address"); },
+      });
+      assert.equal(outcome.status, "failed");
+      const row = await prisma.agentTask.findUniqueOrThrow({ where: { id: task.id } });
+      assert.deepEqual(
+        { status: row.status, response: row.response, agentBotId: row.agentBotId, modelId: row.modelId ?? null }, expected, status);
+    } finally { await cleanupTask(task.id); }
+  }
+});
+
 test("a chat bot's 202 completion is not an answer and never settles the task", async () => {
   const task = await createFixtureTask("chat-202");
   await claimTaskForDispatch(task.id, "bot-a", { actorType: "user", actorId: "u1" });

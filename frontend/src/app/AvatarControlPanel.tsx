@@ -1,8 +1,10 @@
 "use client";
 
+import { confirmAction } from "@/lib/ui/confirmAction";
+import { openModalOverlays, pushOverlayEscape } from "@/lib/ui/overlayStack";
 import ClipVotesReview from "./avatar/clipReview/ClipVotesReview";
 import ColorSwatchInput from "./_components/ColorSwatchInput";
-import { type PointerEvent as ReactPointerEvent, type ReactNode, useState, useEffect, useRef, useMemo, useCallback } from "react";
+import { type PointerEvent as ReactPointerEvent, type ReactNode, useState, useEffect, useRef, useCallback } from "react";
 import {
   Bone,
   Camera,
@@ -21,14 +23,12 @@ import {
   Search,
   RotateCcw,
   Trash2,
-  Wand2,
   X,
   Aperture,
   Pencil,
 } from "lucide-react";
 import { useAvatarStore } from "./useAvatarStore";
 import { CameraReadoutText } from "./avatar/cameraReadout";
-import { onBackButton } from "./nativeShell/backButton";
 import type {
   ModelDiscovery,
   MaterialOverrides,
@@ -36,9 +36,7 @@ import type {
 import type { ModelSettingsPreset } from "./AvatarSettingsPanel";
 import { PresetBar } from "./AvatarSettingsPanel";
 import { BodySettings, ClothingSettings, MoreShapes } from "./avatar/StudioSettings";
-import RetryButton from "./(app)/(dashboard)/tasks/_components/RetryButton";
-import type { MorphTargetMappings } from "./avatar/types";
-import { fetchBoneMapping } from "./avatar/persistence";
+import BonesTab from "./avatar/BonesTab";
 import AnimationTriggersAdmin from "./AnimationTriggersAdmin";
 import type { SceneSettings } from "./SceneLighting";
 import { DEFAULT_SCENE_SETTINGS } from "./SceneLighting";
@@ -56,19 +54,9 @@ const SHADOW_RES_OPTIONS: SelectOption[] = [512, 1024, 2048, 4096].map((s) => ({
   value: String(s),
   label: `${s}×${s}`,
 }));
-import {
-  STANDARD_BONE_GROUPS,
-  ALL_STANDARD_BONES,
-  VRM_BONE_TO_MIXAMO,
-  autoMapBones,
-} from "@/lib/boneMapping";
-import {
-  extractModelBones,
-  type ModelBoneData,
-  type MorphTargetEntry,
-} from "@/lib/modelBoneExtractor";
-import { choiceFormat, useDevicePreference } from "@/app/devicePreference";
+import { choiceFormat, useDevicePreference } from "@/lib/devicePreference";
 import { DEVICE_PREF_KEYS } from "@/lib/prefKeys";
+import { onAppEvent } from "@/lib/appEvents";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -300,636 +288,6 @@ function SceneTab({
       >
         <RotateCcw className="h-3 w-3" /> Reset to Defaults
       </button>
-    </div>
-  );
-}
-
-// ─── Bones tab ──────────────────────────────────────────────────────────────
-
-/** Known mouth morph names in priority order */
-const MOUTH_MORPH_NAMES = [
-  "JawOpen", "jawOpen", "Jaw_Open", "Mouth-Open", "mouthOpen", "Mouth_Open",
-  "vrc.v_aa", "AA", "A", "viseme_aa", "viseme_AA",
-  "Fcl_MTH_A", "MTH_A", "mouth_a", "\u3042",
-];
-const MOUTH_PATTERNS = [/jaw.?open/i, /mouth.?open/i, /^vrc\.v_aa$/i, /viseme.*aa/i, /^fcl.*mth.*a$/i];
-
-const BLINK_MORPH_NAMES = [
-  "EyeClosed", "Eyes-Blink", "eyesClosed", "Blink",
-  "Fcl_EYE_Close", "EYE_Close", "eye_close",
-];
-const BLINK_PATTERNS = [/blink/i, /eye.?close/i];
-
-function autoDetectMorphs(morphs: MorphTargetEntry[]): MorphTargetMappings {
-  const result: MorphTargetMappings = {};
-  const lowerMap = new Map(morphs.map((m) => [m.morphName.toLowerCase(), m.key]));
-
-  for (const name of MOUTH_MORPH_NAMES) {
-    const key = lowerMap.get(name.toLowerCase());
-    if (key) { result.mouthOpen = key; break; }
-  }
-  if (!result.mouthOpen) {
-    for (const m of morphs) {
-      if (MOUTH_PATTERNS.some((p) => p.test(m.morphName))) { result.mouthOpen = m.key; break; }
-    }
-  }
-
-  for (const name of BLINK_MORPH_NAMES) {
-    const key = lowerMap.get(name.toLowerCase());
-    if (key) { result.blink = key; break; }
-  }
-  if (!result.blink) {
-    for (const m of morphs) {
-      if (BLINK_PATTERNS.some((p) => p.test(m.morphName))) { result.blink = m.key; break; }
-    }
-  }
-
-  return result;
-}
-
-function BonesTab({
-  modelPath,
-  isVrm,
-  onMorphTargetOverrideChange,
-  onMorphPreview,
-  onBoneTest,
-}: {
-  modelPath: string;
-  isVrm: boolean;
-  discovery: ModelDiscovery | null;
-  onMorphTargetOverrideChange: (mt: { mouthOpen?: string; blink?: string } | null) => void;
-  /** Show a morph at 1.0 on the live avatar without persisting it */
-  onMorphPreview: (key: string, active: boolean) => void;
-  /** Temporarily rotate a bone on the live avatar to preview it */
-  onBoneTest: (boneName: string, active: boolean) => void;
-}) {
-  const [boneData, setBoneData] = useState<ModelBoneData | null>(null);
-  const [loading, setLoading] = useState(!!modelPath);
-  const [boneMapping, setBoneMapping] = useState<Record<string, string>>({});
-  const [morphTargets, setMorphTargets] = useState<MorphTargetMappings>({});
-  const [saving, setSaving] = useState(false);
-  const [dirty, setDirty] = useState(false);
-  const [saved, setSaved] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [previewKey, setPreviewKey] = useState<string | null>(null);
-  const [testingBone, setTestingBone] = useState<string | null>(null);
-  const [expandedGroup, setExpandedGroup] = useState<string | null>(null);
-  const [loadTry, setLoadTry] = useState(0);
-
-  // Load bone data + saved mapping. The tab is keyed by model, so a new model starts fresh.
-  useEffect(() => {
-    if (!modelPath) return;
-    let cancelled = false;
-
-    (async () => {
-      try {
-        const [savedRes, extracted] = await Promise.all([
-          fetchBoneMapping(modelPath).catch((err: unknown) => {
-            console.error("Couldn't load the saved bone mapping:", err);
-            throw new Error("Couldn't load this avatar's saved bone mapping.");
-          }),
-          extractModelBones(modelPath),
-        ]);
-        if (cancelled) return;
-        setBoneData(extracted);
-
-        // Bone mapping
-        if (extracted.vrmHumanoidMapping) {
-          const vrmMap: Record<string, string> = {};
-          for (const [vrmBone, nodeName] of Object.entries(extracted.vrmHumanoidMapping)) {
-            const mixamoName = VRM_BONE_TO_MIXAMO[vrmBone];
-            if (mixamoName) vrmMap[mixamoName] = nodeName;
-          }
-          setBoneMapping(vrmMap);
-        } else if (savedRes?.mapping && Object.keys(savedRes.mapping).length > 0) {
-          setBoneMapping(savedRes.mapping);
-        } else {
-          setBoneMapping(autoMapBones(new Set(extracted.allBoneNames)));
-        }
-
-        // Morph targets
-        if (savedRes?.morphTargets) {
-          setMorphTargets(savedRes.morphTargets);
-          setSaved(true);
-        } else {
-          setMorphTargets(autoDetectMorphs(extracted.allMorphTargets));
-        }
-      } catch (err) {
-        if (!cancelled) setError(err instanceof Error ? err.message : "Failed to load");
-      } finally {
-        if (!cancelled) setLoading(false);
-      }
-    })();
-    return () => { cancelled = true; };
-  }, [modelPath, loadTry]);
-
-  const handleSave = async () => {
-    if (!boneData) return;
-    setSaving(true);
-    setError(null);
-    try {
-      const res = await fetch("/api/avatar/bone-mapping", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          modelPath,
-          rigType: boneData.rigType,
-          mapping: boneMapping,
-          allBoneNames: boneData.allBoneNames,
-          morphTargets,
-        }),
-      });
-      if (!res.ok) throw new Error("Save failed");
-      setSaved(true);
-      setDirty(false);
-      // Propagate to viewer so it uses the new morph targets immediately
-      onMorphTargetOverrideChange(morphTargets);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Save failed");
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const handleAutoDetect = () => {
-    if (!boneData) return;
-    setMorphTargets(autoDetectMorphs(boneData.allMorphTargets));
-    if (!isVrm) {
-      setBoneMapping(autoMapBones(new Set(boneData.allBoneNames)));
-    }
-    setDirty(true);
-  };
-
-  const handleBoneChange = (mixamoName: string, modelBone: string | undefined) => {
-    setBoneMapping((prev) => {
-      const next = { ...prev };
-      if (modelBone) next[mixamoName] = modelBone;
-      else delete next[mixamoName];
-      return next;
-    });
-    setDirty(true);
-  };
-
-  // Preview: toggle a morph to 1.0 on the live avatar
-  const togglePreview = useCallback((key: string | undefined) => {
-    if (!key) return;
-    // Stop any active bone test
-    if (testingBone) {
-      onBoneTest(testingBone, false);
-      setTestingBone(null);
-    }
-    if (previewKey === key) {
-      onMorphPreview(key, false);
-      setPreviewKey(null);
-    } else {
-      if (previewKey) onMorphPreview(previewKey, false);
-      onMorphPreview(key, true);
-      setPreviewKey(key);
-    }
-  }, [previewKey, testingBone, onMorphPreview, onBoneTest]);
-
-  // Clean up preview morph/bone when leaving the tab or changing model
-  useEffect(() => {
-    return () => {
-      if (previewKey) onMorphPreview(previewKey, false);
-      if (testingBone) onBoneTest(testingBone, false);
-    };
-  }, [previewKey, testingBone, onMorphPreview, onBoneTest]);
-
-  const testingBoneRef = useRef<string | null>(null);
-  const toggleBoneTest = useCallback((boneName: string | undefined) => {
-    if (!boneName) return;
-    if (previewKey) {
-      onMorphPreview(previewKey, false);
-      setPreviewKey(null);
-    }
-    const prev = testingBoneRef.current;
-    if (prev === boneName) {
-      // Toggle off
-      onBoneTest(boneName, false);
-      testingBoneRef.current = null;
-      setTestingBone(null);
-    } else {
-      // Stop current first
-      if (prev) onBoneTest(prev, false);
-      testingBoneRef.current = null;
-      setTestingBone(null);
-      // Start new after a frame so BoneTestEffect processes the stop
-      requestAnimationFrame(() => {
-        onBoneTest(boneName, true);
-        testingBoneRef.current = boneName;
-        setTestingBone(boneName);
-      });
-    }
-  }, [previewKey, onBoneTest, onMorphPreview]);
-
-  const handleMorphChange = (field: keyof MorphTargetMappings, value: string | undefined) => {
-    setMorphTargets((prev) => {
-      const next = { ...prev };
-      if (value) next[field] = value;
-      else delete next[field];
-      return next;
-    });
-    setDirty(true);
-  };
-
-  const mappedCount = Object.keys(boneMapping).length;
-
-  if (loading) {
-    return (
-      <div className="flex items-center justify-center gap-2 py-8 text-white/40">
-        <Loader2 className="h-4 w-4 animate-spin" />
-        <span className="text-caption">Loading bones…</span>
-      </div>
-    );
-  }
-
-  return (
-    <div className="flex flex-col gap-4">
-      {error && (
-        <div className="rounded-lg border border-red-400/20 bg-red-950/40 px-2 py-1.5 text-caption text-red-200 flex items-center justify-between">
-          <span>{error}</span>
-          {boneData
-            ? <button onClick={() => setError(null)}><X className="h-3 w-3" /></button>
-            : <RetryButton label="Retry loading the bones" onRetry={() => {
-                setLoading(true);
-                setError(null);
-                setLoadTry((n) => n + 1);
-              }} />}
-        </div>
-      )}
-
-      {/* Bone mapping */}
-      {boneData && (
-        <div>
-          <p className="text-caption font-semibold text-white/50 mb-2">Bone Mapping</p>
-          <div className="space-y-1 text-caption text-white/40 font-mono mb-2">
-            <p>
-              <span className="text-white/60">{boneData.allBoneNames.length}</span> bones ·{" "}
-              <span className="text-white/60">{mappedCount}</span>/{ALL_STANDARD_BONES.length} mapped
-              {" · "}
-              <span className={`px-1 py-0.5 rounded text-caption ${
-                boneData.rigType === "unknown" ? "bg-white/10 text-white/50" : "bg-cyan-500/15 text-cyan-300"
-              }`}>
-                {boneData.rigType}
-              </span>
-              {isVrm && <span className="ml-1 text-violet-300/60">VRM</span>}
-            </p>
-          </div>
-
-          {/* Bone groups — collapsible */}
-          <div className="space-y-0.5">
-            {STANDARD_BONE_GROUPS.map((group) => {
-              const groupMapped = group.bones.filter((b) => boneMapping[b.mixamoName]).length;
-              const isExpanded = expandedGroup === group.label;
-
-              return (
-                <div key={group.label}>
-                  <button
-                    onClick={() => setExpandedGroup(isExpanded ? null : group.label)}
-                    className="flex w-full items-center gap-1.5 rounded px-1 py-0.5 text-left hover:bg-white/5 transition"
-                  >
-                    <ChevronRight className={`h-3 w-3 text-white/30 transition-transform ${isExpanded ? "rotate-90" : ""}`} />
-                    <span className="text-caption text-white/60 flex-1">{group.label}</span>
-                    <span className={`text-caption font-mono ${
-                      groupMapped === group.bones.length ? "text-emerald-400" : groupMapped > 0 ? "text-amber-400" : "text-white/20"
-                    }`}>
-                      {groupMapped}/{group.bones.length}
-                    </span>
-                  </button>
-
-                  {isExpanded && (
-                    <div className="ml-2 mt-0.5 mb-1 space-y-0.5">
-                      {group.bones.map((bone) => {
-                        const mapped = boneMapping[bone.mixamoName];
-                        return (
-                          <div key={bone.mixamoName} className="flex items-center gap-1">
-                            <BonePicker
-                              label={bone.mixamoName}
-                              required={bone.required}
-                              value={mapped}
-                              allBones={boneData.allBoneNames}
-                              onChange={(v) => handleBoneChange(bone.mixamoName, v)}
-                              testing={testingBone === mapped}
-                              onToggleTest={() => toggleBoneTest(mapped)}
-                            />
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      )}
-
-      {/* Morph target mapping */}
-      {boneData && boneData.allMorphTargets.length > 0 && (
-        <div className="border-t border-white/10 pt-3">
-          <p className="text-caption font-semibold text-white/50 mb-2">Lip Sync & Blink</p>
-
-          {boneData.vrmExpressions && boneData.vrmExpressions.length > 0 && (
-            <div className="mb-2 flex flex-wrap gap-1">
-              {boneData.vrmExpressions.filter((e) => ["aa", "blink", "happy", "angry", "sad", "relaxed", "surprised"].includes(e)).map((e) => (
-                <span
-                  key={e}
-                  className={`rounded px-1 py-0.5 text-caption font-mono ${
-                    e === "aa" || e === "blink"
-                      ? "bg-emerald-500/15 text-emerald-300 border border-emerald-400/20"
-                      : "bg-white/5 text-white/40 border border-white/10"
-                  }`}
-                >
-                  {e}
-                </span>
-              ))}
-            </div>
-          )}
-
-          <div className="space-y-2">
-            <MorphPicker
-              label="Mouth open"
-              value={morphTargets.mouthOpen}
-              allMorphs={boneData.allMorphTargets}
-              onChange={(v) => handleMorphChange("mouthOpen", v)}
-              previewing={previewKey === morphTargets.mouthOpen}
-              onTogglePreview={() => togglePreview(morphTargets.mouthOpen)}
-            />
-            <MorphPicker
-              label="Blink"
-              value={morphTargets.blink}
-              allMorphs={boneData.allMorphTargets}
-              onChange={(v) => handleMorphChange("blink", v)}
-              previewing={previewKey === morphTargets.blink}
-              onTogglePreview={() => togglePreview(morphTargets.blink)}
-            />
-          </div>
-
-          <div className="flex gap-1.5 mt-3">
-            <button
-              onClick={handleAutoDetect}
-              className="flex items-center gap-1 px-2 py-1 rounded-lg text-caption text-white/50 border border-white/10 hover:bg-white/5 transition"
-            >
-              <Wand2 className="h-3 w-3" /> Auto
-            </button>
-            <button
-              onClick={handleSave}
-              disabled={saving || !dirty}
-              className="flex items-center gap-1 px-2 py-1 rounded-lg text-caption font-medium border transition disabled:opacity-30 bg-emerald-500/10 border-emerald-400/20 text-emerald-200 hover:bg-emerald-500/20"
-            >
-              {saving ? <Loader2 className="h-3 w-3 animate-spin" /> : <Save className="h-3 w-3" />}
-              Save
-            </button>
-            {saved && !dirty && (
-              <span className="flex items-center gap-1 text-caption text-emerald-300/60">
-                <Check className="h-3 w-3" /> Saved
-              </span>
-            )}
-          </div>
-        </div>
-      )}
-
-      {boneData && boneData.allMorphTargets.length === 0 && (
-        <div className="border-t border-white/10 pt-3">
-          <p className="text-caption text-white/30">No morph targets in this model.</p>
-        </div>
-      )}
-
-      {!boneData && !loading && (
-        <p className="text-caption text-white/30 text-center py-4">Load a model to inspect bones.</p>
-      )}
-    </div>
-  );
-}
-
-/** Searchable bone picker with TEST toggle */
-function BonePicker({
-  label,
-  required,
-  value,
-  allBones,
-  onChange,
-  testing,
-  onToggleTest,
-}: {
-  label: string;
-  required: boolean;
-  value: string | undefined;
-  allBones: string[];
-  onChange: (v: string | undefined) => void;
-  testing: boolean;
-  onToggleTest: () => void;
-}) {
-  const [open, setOpen] = useState(false);
-  const [search, setSearch] = useState("");
-  const ref = useRef<HTMLDivElement>(null);
-  const btnRef = useRef<HTMLButtonElement>(null);
-  const dropdownRef = useRef<HTMLDivElement>(null);
-  const [dropPos, setDropPos] = useState<{ top: number; left: number; width: number }>({ top: 0, left: 0, width: 200 });
-
-  const filtered = useMemo(() => {
-    const lower = search.toLowerCase();
-    const unique = [...new Set(allBones)];
-    const list = search ? unique.filter((n) => n.toLowerCase().includes(lower)) : unique;
-    return list.slice(0, 30);
-  }, [search, allBones]);
-
-  // Position dropdown using fixed positioning to escape overflow:hidden
-  useEffect(() => {
-    if (!open || !btnRef.current) return;
-    const rect = btnRef.current.getBoundingClientRect();
-    setDropPos({ top: rect.bottom + 2, left: rect.left, width: Math.max(rect.width, 180) });
-  }, [open]);
-
-  useEffect(() => {
-    if (!open) return;
-    const h = (e: MouseEvent) => {
-      if (
-        ref.current && !ref.current.contains(e.target as Node) &&
-        dropdownRef.current && !dropdownRef.current.contains(e.target as Node)
-      ) {
-        setOpen(false);
-        setSearch("");
-      }
-    };
-    document.addEventListener("mousedown", h);
-    return () => document.removeEventListener("mousedown", h);
-  }, [open]);
-
-  return (
-    <div ref={ref} className="relative flex items-center gap-1 w-full">
-      <span className={`text-caption w-20 shrink-0 truncate font-mono ${required ? "text-white/60" : "text-white/35"}`} title={label}>
-        {label}
-      </span>
-      <button
-        ref={btnRef}
-        onClick={() => setOpen(!open)}
-        className={`flex-1 min-w-0 text-left px-1 py-0.5 rounded border text-caption font-mono truncate transition ${
-          value ? "border-white/10 bg-black/30 text-white/60" : "border-white/7 bg-black/20 text-white/20"
-        }`}
-      >
-        {value ?? "—"}
-      </button>
-      {value && (
-        <button
-          onClick={onToggleTest}
-          title={testing ? "Stop" : "Wiggle this bone"}
-          className={`rounded px-1 py-0.5 text-caption font-bold shrink-0 transition ${
-            testing ? "bg-amber-500/20 text-amber-200" : "text-white/20 hover:text-white/50 hover:bg-white/5"
-          }`}
-        >
-          {testing ? "ON" : "TEST"}
-        </button>
-      )}
-      {value ? (
-        <Check className="h-2.5 w-2.5 text-emerald-400 shrink-0" />
-      ) : required ? (
-        <X className="h-2.5 w-2.5 text-red-400/50 shrink-0" />
-      ) : (
-        <span className="w-2.5 shrink-0" />
-      )}
-      {open && (
-        <div
-          ref={dropdownRef}
-          className="fixed z-[100] rounded-lg border border-white/15 bg-gray-900 shadow-xl max-h-44 flex flex-col"
-          style={{ top: dropPos.top, left: dropPos.left, width: dropPos.width }}
-        >
-          <input
-            type="text"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search bones…"
-            autoFocus
-            className="w-full px-2 py-1 text-caption bg-transparent border-b border-white/10 text-white placeholder-white/25 focus:outline-none"
-          />
-          <div className="overflow-y-auto flex-1">
-            <button
-              onClick={() => { onChange(undefined); setOpen(false); setSearch(""); }}
-              className="w-full px-2 py-1 text-left text-caption text-red-300/60 hover:bg-red-500/10 transition"
-            >
-              Clear
-            </button>
-            {filtered.map((n) => (
-              <button
-                key={n}
-                onClick={() => { onChange(n); setOpen(false); setSearch(""); }}
-                className={`w-full px-2 py-1 text-left text-caption font-mono truncate transition hover:bg-white/10 ${
-                  n === value ? "text-emerald-300 bg-emerald-500/10" : "text-white/60"
-                }`}
-              >
-                {n}
-              </button>
-            ))}
-            {filtered.length === 0 && <p className="px-2 py-2 text-caption text-white/25">No matches</p>}
-          </div>
-        </div>
-      )}
-    </div>
-  );
-}
-
-/** Compact morph target picker for the panel */
-function MorphPicker({
-  label,
-  value,
-  allMorphs,
-  onChange,
-  previewing,
-  onTogglePreview,
-}: {
-  label: string;
-  value: string | undefined;
-  allMorphs: MorphTargetEntry[];
-  onChange: (v: string | undefined) => void;
-  previewing?: boolean;
-  onTogglePreview?: () => void;
-}) {
-  const [open, setOpen] = useState(false);
-  const [search, setSearch] = useState("");
-  const ref = useRef<HTMLDivElement>(null);
-
-  const filtered = useMemo(() => {
-    const lower = search.toLowerCase();
-    const list = search
-      ? allMorphs.filter((m) => m.key.toLowerCase().includes(lower))
-      : allMorphs;
-    return list.slice(0, 25);
-  }, [search, allMorphs]);
-
-  useEffect(() => {
-    if (!open) return;
-    const h = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) { setOpen(false); setSearch(""); }
-    };
-    document.addEventListener("mousedown", h);
-    return () => document.removeEventListener("mousedown", h);
-  }, [open]);
-
-  const current = allMorphs.find((m) => m.key === value);
-
-  return (
-    <div ref={ref} className="relative">
-      <div className="flex items-center gap-1.5">
-        <span className="text-caption text-white/40 w-16 shrink-0">{label}</span>
-        <button
-          onClick={() => setOpen(!open)}
-          className={`flex-1 text-left px-2 py-1 rounded-md text-caption font-mono truncate border transition ${
-            value
-              ? "border-emerald-400/20 bg-emerald-500/5 text-emerald-300"
-              : "border-white/10 bg-black/30 text-white/30"
-          }`}
-        >
-          {current?.morphName ?? "not set"}
-        </button>
-        {value && onTogglePreview && (
-          <button
-            onClick={onTogglePreview}
-            title={previewing ? "Stop preview" : "Preview on avatar"}
-            className={`rounded p-0.5 transition ${
-              previewing
-                ? "bg-amber-500/20 text-amber-200"
-                : "text-white/20 hover:text-white/50"
-            }`}
-          >
-            <span className="text-caption font-bold">{previewing ? "ON" : "TEST"}</span>
-          </button>
-        )}
-        {value && (
-          <button
-            onClick={() => onChange(undefined)}
-            className="text-white/20 hover:text-white/50 transition"
-          >
-            <X className="h-3 w-3" />
-          </button>
-        )}
-      </div>
-      {open && (
-        <div className="absolute left-16 right-0 top-full z-50 mt-1 rounded-lg border border-white/15 bg-gray-900 shadow-xl max-h-40 flex flex-col">
-          <input
-            type="text"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search…"
-            autoFocus
-            className="w-full px-2 py-1 text-caption bg-transparent border-b border-white/10 text-white placeholder-white/25 focus:outline-none"
-          />
-          <div className="overflow-y-auto flex-1">
-            {filtered.map((m) => (
-              <button
-                key={m.key}
-                onClick={() => { onChange(m.key); setOpen(false); setSearch(""); }}
-                className={`w-full px-2 py-1 text-left text-caption font-mono truncate transition hover:bg-white/10 ${
-                  m.key === value ? "text-emerald-300 bg-emerald-500/10" : "text-white/60"
-                }`}
-              >
-                <span className="text-white/25">{m.meshName}::</span>{m.morphName}
-              </button>
-            ))}
-            {filtered.length === 0 && <p className="px-2 py-2 text-caption text-white/25">No matches</p>}
-          </div>
-        </div>
-      )}
     </div>
   );
 }
@@ -1207,7 +565,11 @@ export default function AvatarControlPanel({
 
   const handleDeleteModel = async () => {
     if (deletingModel || availableModels.length <= 1) return;
-    const confirmed = window.confirm(`Delete avatar "${modelDisplayName}"? This removes the model file and its saved avatar metadata.`);
+    const confirmed = await confirmAction({
+      title: `Delete avatar “${modelDisplayName}”?`,
+      description: "This removes the model file and its saved avatar metadata.",
+      confirmLabel: "Delete avatar",
+    });
     if (!confirmed) return;
 
     setDeletingModel(true);
@@ -1229,28 +591,24 @@ export default function AvatarControlPanel({
   const sheetRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!show) return;
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
     const onDown = (e: PointerEvent) => {
-      if (!isMobile) return;
+      // A dialog asked from the sheet covers it; its taps are its own.
+      if (!isMobile || openModalOverlays()) return;
       const t = e.target as Element | null;
-      if (!t || sheetRef.current?.contains(t) || t.closest?.('[aria-label="Studio"]') || t.closest?.("[data-color-popover]")) return;
+      if (!t || sheetRef.current?.contains(t) || t.closest?.('[aria-label="Studio"]') || t.closest?.("[data-portaled-popover]")) return;
       onClose();
     };
-    window.addEventListener("keydown", onKey);
     document.addEventListener("pointerdown", onDown, true);
-    const offBack = onBackButton(onClose);
-    return () => {
-      window.removeEventListener("keydown", onKey);
-      document.removeEventListener("pointerdown", onDown, true);
-      offBack();
-    };
+    return () => document.removeEventListener("pointerdown", onDown, true);
   }, [show, isMobile, onClose]);
+  const closeRef = useRef(onClose);
+  useEffect(() => { closeRef.current = onClose; }, [onClose]);
+  useEffect(() => (show ? pushOverlayEscape(window, () => closeRef.current()) : undefined), [show]);
 
   // Ctrl/Cmd+Shift+D on the avatar page opens Studio on Debug.
   useEffect(() => {
     const onDebug = () => setActiveTab("bones");
-    window.addEventListener("bawthub:avatar-studio-debug", onDebug);
-    return () => window.removeEventListener("bawthub:avatar-studio-debug", onDebug);
+    return onAppEvent("bawthub:avatar-studio-debug", onDebug);
   }, [setActiveTab]);
 
   // Debug holds the avatar still, so it only counts while Studio is open.
@@ -1798,7 +1156,6 @@ export default function AvatarControlPanel({
               key={modelPath}
               modelPath={modelPath}
               isVrm={isVrm}
-              discovery={discovery}
               onMorphTargetOverrideChange={onMorphTargetOverrideChange}
               onMorphPreview={onMorphPreview}
               onBoneTest={onBoneTest}

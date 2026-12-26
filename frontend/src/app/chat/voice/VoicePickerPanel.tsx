@@ -10,13 +10,14 @@
  * grouped by provider.
  */
 
+import { Switch } from "@/lib/ui/Switch";
 import React, { useMemo, useState } from "react";
 import { Check, ChevronRight, Plus, Search, Square, Star, Volume2, X } from "lucide-react";
 import VoiceRow, { previewPlay, useVoicePanels } from "./VoiceRow";
 import { voiceActions, type VoiceManagement } from "./useRenameVoice";
 import { favoritesFirst, useVoiceFavorites, voiceFavoriteKey, voiceGender, voiceTagLine, type VoiceGender } from "./voiceTags";
 export { voiceGender } from "./voiceTags";
-import type { VoicePreview } from "@/lib/voiceCatalog/VoicePreviewButton";
+import type { VoicePreview } from "@/app/voiceCatalog/VoicePreviewButton";
 import type { MultiProviderVoice } from "../../BawtHubConfigurator";
 import { compareProviders, providerLabel } from "@/lib/ttsProviders";
 import { MENU_GROUP_HEADING } from "../ComposerMenuSections";
@@ -327,22 +328,7 @@ export default function VoicePickerPanel({
         <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
           <div className="flex min-h-11 items-center gap-2">
             <span className="text-label text-white/90">Speak responses</span>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={enabled}
-              aria-label="Toggle streaming voice"
-              onClick={onToggleEnabled}
-              className={`relative h-5 w-9 flex-shrink-0 rounded-full transition-colors ${
-                enabled ? "bg-cyan-500/80" : "bg-white/15"
-              }`}
-            >
-              <span
-                className={`absolute left-0.5 top-0.5 h-4 w-4 rounded-full bg-white shadow transition-transform ${
-                  enabled ? "translate-x-4" : "translate-x-0"
-                }`}
-              />
-            </button>
+            <Switch label="Speak responses" on={enabled} onChange={onToggleEnabled} />
             {speaking && (
               <button
                 type="button"

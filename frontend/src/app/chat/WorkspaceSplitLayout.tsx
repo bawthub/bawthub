@@ -15,6 +15,7 @@ import { useRoutePaneNavDock } from "./useRoutePaneNavDock";
 import PinnedPaneUnpinButton from "./PinnedPaneUnpinButton";
 import AutopilotToggle from "./AutopilotToggle";
 import { useAvatarChatSide, useWorkspaceChatPane } from "./workspaceChatPane";
+import { isStartRoute } from "../start/startPane";
 import { DEVICE_PREF_KEYS } from "@/lib/prefKeys";
 import { ChatRecoveryContext } from "@/lib/RecoverySurface";
 
@@ -50,9 +51,9 @@ export default function WorkspaceSplitLayout({
   children: ReactNode;
   pathname: string;
 }) {
-  const { pinnedBot, avatarOnly, split } = useWorkspaceChatPane(pathname);
-  // The avatar page's own conversation and the rail's extra panes are not pins.
-  const shownPin = split && !avatarOnly ? pinnedBot : null;
+  const { pinnedBot, ownChat, split } = useWorkspaceChatPane(pathname);
+  // A page's own conversation and the rail's extra panes are not pins.
+  const shownPin = split && !ownChat ? pinnedBot : null;
   const setPinnedBot = useSplitView((state) => state.setPinnedBot);
   const removeExtraPane = useSplitView((state) => state.removeExtraPane);
   const setOrientation = useSplitView((state) => state.setOrientation);
@@ -62,10 +63,16 @@ export default function WorkspaceSplitLayout({
   const { bots } = useBots();
   const chatSplit = useChatSplitState(pathname);
   const { onChat, urlBot, lead, sizes } = chatSplit;
-  const { containerRef, leftPct, isDragging, handleProps } = useDragResize(
-    DEVICE_PREF_KEYS.chatSplitRatio,
-    55,
-  );
+  // The start page is the main thing on screen, so it keeps its own, wider share.
+  const usual = useDragResize(DEVICE_PREF_KEYS.chatSplitRatio, 55);
+  const start = useDragResize(DEVICE_PREF_KEYS.startSplitRatio, 40);
+  const { leftPct, isDragging, handleProps } = isStartRoute(pathname) ? start : usual;
+  const { containerRef: usualRef } = usual;
+  const { containerRef: startRef } = start;
+  const containerRef = useCallback((el: HTMLDivElement | null) => {
+    usualRef.current = el;
+    startRef.current = el;
+  }, [usualRef, startRef]);
   const routePaneRef = useRef<HTMLElement>(null);
   const lastPaneRef = useRef<HTMLDivElement>(null);
 
@@ -117,7 +124,7 @@ export default function WorkspaceSplitLayout({
           data-lead-pane={(workspaceSplit && !!shownPin) || undefined}
           className={`${workspaceSplit ? "workspace-chat-pane" : ""} relative min-h-0 min-w-0 overflow-hidden ${rows ? "w-full" : "h-full"} ${page && !besidePage ? "hidden" : ""}`}
           style={workspaceSplit ? { width: `${leftPct}%` } : { flex: `${besidePage ? sizes[0]! : 100} 1 0%` }}
-          aria-label={onChat ? undefined : sidePanes.length > 1 ? "Chat panes" : avatarOnly ? `${pinnedBot} chat` : `Pinned ${pinnedBot} chat`}
+          aria-label={onChat ? undefined : sidePanes.length > 1 ? "Chat panes" : ownChat ? `${pinnedBot} chat` : `Pinned ${pinnedBot} chat`}
         >
           <PaneRow order={chats.map((slug) => keys.byBot[slug]).join()} className={`flex h-full min-h-0 w-full ${rows ? "flex-col" : "flex-row"}`}>
             {chats.map((slug, i) => {
@@ -183,8 +190,8 @@ export default function WorkspaceSplitLayout({
               );
             })}
           </PaneRow>
-          {/* The avatar toolbar's conversation button closes its own pane. */}
-          {workspaceSplit && !avatarOnly && pinnedBot && <PinnedPaneUnpinButton botName={nameOf(pinnedBot)} onUnpin={() => setPinnedBot(null)} />}
+          {/* A page's own conversation isn't a pin; the page decides when it shows. */}
+          {workspaceSplit && !ownChat &&pinnedBot && <PinnedPaneUnpinButton botName={nameOf(pinnedBot)} onUnpin={() => setPinnedBot(null)} />}
           {workspaceSplit && pinnedBot && sidePanes.length <= 1 && <AutopilotToggle botId={pinnedBot} botName={nameOf(pinnedBot)} />}
         </section>
       ) : null}

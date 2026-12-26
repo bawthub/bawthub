@@ -11,7 +11,7 @@
  * page's current owner. A late grant for a turn that was already dropped, or a
  * cleanup from an older surface, can then never release a newer grant.
  */
-import { hasCapability, inNativeShell, onShellEvent, shellCall, shellInfo } from "./nativeShell";
+import { hasCapability, inNativeShell, onShellEvent, shellCall, shellInfo } from "@/lib/nativeShell";
 
 export type PlaybackToken = number;
 
@@ -70,11 +70,6 @@ export function releasePlayback(token: PlaybackToken | null): void {
 /** The token that owns this page's grant right now. */
 export function currentPlaybackOwner(): PlaybackToken | null {
   return owner;
-}
-
-/** Silences every spoken reply in the app, on every page. */
-export function stopAllPlayback(): void {
-  void lockAvailable().then((ok) => ok && shellCall("playbackStopAll").catch(() => {}));
 }
 
 /**

@@ -5,10 +5,14 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Loader2, Search } from "lucide-react";
 import clsx from "clsx";
 import SectionHeader from "../_components/SectionHeader";
-import { useLiveRefresh } from "@/app/notifications/liveRefresh";
-import { notify } from "@/app/notifications/notify";
+import { useLiveRefresh } from "@/lib/notifications/liveRefresh";
+import { notify } from "@/lib/notifications/notify";
+import { INSTALL_CAPABILITIES_QUERY_KEY } from "@/app/installCapabilitiesQuery";
+import { NAVIGATION_QUERY_KEY } from "@/lib/navigation/client";
 import { copyToClipboard } from "@/lib/clipboard";
-import { ApiError, requestApi } from "../../approvals/_lib/types";
+import { ApiError } from "@/lib/apiClient";
+import { serverErrorAlreadyShown } from "@/lib/requestError";
+import { requestApi } from "@/lib/opsApi";
 import {
   NAME_SERVICE_API, STATUS_LABEL, filterNames, invalidWords, nameFacts, nameParts, parseWords, problemText, sortNames, when,
   type IssuedName, type NamePolicy, type NameServiceView,
@@ -30,8 +34,8 @@ const quiet = "inline-flex min-h-11 items-center justify-center rounded-lg borde
 
 function codeOf(err: unknown): string | null {
   // Our routes answer `{ error: "<code>" }`, which requestApi keeps as the detail.
-  if (err instanceof ApiError && typeof err.detail === "string") return err.detail;
-  return null;
+  if (!(err instanceof ApiError)) return null;
+  return err.code ?? (typeof err.detail === "string" ? err.detail : null);
 }
 
 function Card({ title, aside, children }: { title: string; aside?: ReactNode; children: ReactNode }) {
@@ -234,7 +238,7 @@ function DeletedRow({ row, suffix, onChanged }: { row: IssuedName; suffix: strin
       notify.success(`Released ${row.name}.`);
       onChanged();
     } catch (err) {
-      notify.error(problemText(codeOf(err)));
+      if (!serverErrorAlreadyShown(err)) notify.error(problemText(codeOf(err)));
     } finally {
       setBusy(false);
     }
@@ -253,10 +257,13 @@ function DeletedRow({ row, suffix, onChanged }: { row: IssuedName; suffix: strin
   );
 }
 
-function PolicyForm({ policy, onSaved }: { policy: NamePolicy; onSaved: () => void }) {
-  const [blocked, setBlocked] = useState(policy.blocked.join("\n"));
-  const [reserved, setReserved] = useState(policy.reserved.join("\n"));
-  const [disclaimer, setDisclaimer] = useState(policy.disclaimer);
+function PolicyForm({ policy, onSaved }: { policy: NamePolicy; onSaved: (saved: NamePolicy) => void }) {
+  // Only what was typed here. A field nobody touched follows the saved rules,
+  // so a change made in another window neither wipes this text nor is undone.
+  const [draft, setDraft] = useState<{ blocked?: string; reserved?: string; disclaimer?: string }>({});
+  const blocked = draft.blocked ?? policy.blocked.join("\n");
+  const reserved = draft.reserved ?? policy.reserved.join("\n");
+  const disclaimer = draft.disclaimer ?? policy.disclaimer;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const next = { blocked: parseWords(blocked), reserved: parseWords(reserved), disclaimer: disclaimer.trim() };
@@ -269,7 +276,9 @@ function PolicyForm({ policy, onSaved }: { policy: NamePolicy; onSaved: () => vo
     try {
       await requestApi(`${NAME_SERVICE_API}/policy`, { method: "PUT", body: JSON.stringify({ policy: next }) });
       notify.success("Name rules saved.");
-      onSaved();
+      onSaved(next);
+      // Keep anything typed while the save was on its way.
+      setDraft((now) => (now === draft ? {} : now));
     } catch (err) {
       setError(problemText(codeOf(err)));
     } finally {
@@ -280,19 +289,19 @@ function PolicyForm({ policy, onSaved }: { policy: NamePolicy; onSaved: () => vo
     <form className="flex flex-col gap-3" onSubmit={(event) => { event.preventDefault(); void save(); }}>
       <label className="flex flex-col gap-1 text-caption text-white/60">
         Blocked words
-        <textarea className={clsx(field, "min-h-24 font-mono")} value={blocked} onChange={(e) => setBlocked(e.target.value)}
+        <textarea className={clsx(field, "min-h-24 font-mono")} value={blocked} onChange={(e) => setDraft((d) => ({ ...d, blocked: e.target.value }))}
           spellCheck={false} placeholder={"bank\nlogin"} />
         <span className="text-white/45">One per line. A name containing one is refused, even with hyphens, digits or doubled letters in between.</span>
       </label>
       <label className="flex flex-col gap-1 text-caption text-white/60">
         Reserved names
-        <textarea className={clsx(field, "min-h-20 font-mono")} value={reserved} onChange={(e) => setReserved(e.target.value)}
+        <textarea className={clsx(field, "min-h-20 font-mono")} value={reserved} onChange={(e) => setDraft((d) => ({ ...d, reserved: e.target.value }))}
           spellCheck={false} placeholder="family" />
         <span className="text-white/45">Exact names kept for you. Service names like www, app, api, mail and admin are always reserved.</span>
       </label>
       <label className="flex flex-col gap-1 text-caption text-white/60">
         Public-name disclaimer
-        <textarea className={clsx(field, "min-h-24")} value={disclaimer} onChange={(e) => setDisclaimer(e.target.value)} maxLength={2000}
+        <textarea className={clsx(field, "min-h-24")} value={disclaimer} onChange={(e) => setDraft((d) => ({ ...d, disclaimer: e.target.value }))} maxLength={2000}
           placeholder="Shown when someone picks a name: it is public, visible in certificate logs, and may be suspended if it misleads." />
       </label>
       {bad.length ? (
@@ -381,7 +390,13 @@ export default function NameServicePage() {
               For whoever runs the name service that gives installs their address. Paste its admin token to manage the names it has issued.
             </p>
           ) : null}
-          <ConnectForm url={view.url} onDone={() => { setChanging(false); refresh(); }}
+          <ConnectForm url={view.url} onDone={() => {
+              setChanging(false);
+              refresh();
+              // A first connection adds this page to the menus and search.
+              void client.invalidateQueries({ queryKey: INSTALL_CAPABILITIES_QUERY_KEY });
+              void client.invalidateQueries({ queryKey: NAVIGATION_QUERY_KEY });
+            }}
             onCancel={working ? () => setChanging(false) : undefined} />
         </Card>
       ) : null}
@@ -414,7 +429,10 @@ export default function NameServicePage() {
             )}
           </Card>
           <Card title="Rules for new names">
-            <PolicyForm key={JSON.stringify(working.policy)} policy={working.policy} onSaved={refresh} />
+            <PolicyForm policy={working.policy} onSaved={(policy) => {
+              client.setQueryData<NameServiceView>(KEY, (old) => (old?.connected ? { ...old, policy } : old));
+              refresh();
+            }} />
           </Card>
         </>
       ) : null}

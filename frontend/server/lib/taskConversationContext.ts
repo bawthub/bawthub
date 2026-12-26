@@ -4,6 +4,7 @@ import {
   type BatchAssociationResolution,
   type TaskAssociationList,
 } from "./taskConversationStore";
+import { llmFetch } from "./llmFetch";
 import { resolveLlmUrl } from "./llmUrl";
 import { MAX_TASK_CONTEXT_TURNS, TaskConversationContextError } from "./taskConversationContextLimits";
 export { MAX_TASK_CONTEXT_TURNS, TaskConversationContextError } from "./taskConversationContextLimits";
@@ -225,9 +226,9 @@ async function fetchChangedFilesChunk(
 ): Promise<Map<string, TaskChangedFilesSummary>> {
   const params = new URLSearchParams();
   for (const id of triggerMessageIds) params.append("message_ids", id);
-  const response = await fetchImpl(`${baseUrl}/v1/turn-changed-files?${params}`, {
-    cache: "no-store",
-    signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
+  const response = await llmFetch(null, `${baseUrl}/v1/turn-changed-files?${params}`, {
+    fetchImpl,
+    timeoutMs: UPSTREAM_TIMEOUT_MS,
   });
   if (!response.ok) {
     throw new Error(`llm-bawt changed-files request returned ${response.status}`);
@@ -261,14 +262,14 @@ async function fetchTurnIdentities(
   identities: Map<string, UpstreamTurnIdentity | null>;
   failures: Set<string>;
 }> {
-  const response = await fetchImpl(
+  const response = await llmFetch(null,
     `${baseUrl}/v1/turn-logs/identities`,
     {
+      fetchImpl,
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ turn_ids: turnIds }),
-      cache: "no-store",
-      signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
+      timeoutMs: UPSTREAM_TIMEOUT_MS,
     },
   );
   if (!response.ok) throw new Error(`llm-bawt turn lookup returned ${response.status}`);

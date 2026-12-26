@@ -8,15 +8,16 @@ import { fetchRunningTurns } from "./chat/turnLogs";
 import { recoveryBotIds } from "./chat/history/longGapRecovery";
 import { forEachDisplayedThread } from "./chat/threads/currentDisplayedThread";
 import { getPalette } from "@/lib/botColorUtils";
-import { useBotColors } from "./chat/useBotColors";
+import { useBotColors } from "@/lib/bots/useBotColors";
 import { registerChatDebugBotColors } from "./chat/chatDebug";
 import { useUnifiedEventStream } from "./chat/useUnifiedEventStream";
 import { useProviderBalanceEvents } from "./chat/usage/useProviderBalanceEvents";
-import { useAppStore } from "./useAppStore";
+import { useAppStore } from "@/lib/useAppStore";
 import { useTaskChangedEvents } from "./tasks/useTaskChangedEvents";
 import { useSystemEventHistory } from "./notifications/useSystemEventHistory";
-import { onAppResync } from "./chat/stream/appResync";
+import { onAppResync } from "@/lib/appResync";
 import { reconcileBotTalking } from "./notifications/reconcileBotTalking";
+import { emitAppEvent, onAppEvent } from "@/lib/appEvents";
 
 /**
  * App-level SSE connection. Mounts once inside the provider tree and writes
@@ -53,13 +54,13 @@ export default function AppEventStream() {
     // Profiles are global, unlike turn events. One shared query invalidation
     // updates every mounted model picker/nav without refetching on a timer.
     const onProfileChanged = () => { void invalidateBots(); };
-    window.addEventListener("app:bot-profile-changed", onProfileChanged);
+    const offProfileChanged = onAppEvent("app:bot-profile-changed", onProfileChanged);
     // Reconcile after a disconnected tab missed a change (and at first connect,
     // closing the race between the initial bots fetch and SSE subscription).
     const offTalking = onAppResync(() => { void reconcileBotTalking(); });
     const offResync = onAppResync(() => { void invalidateBots(); void refreshSavingEntries(); }, undefined, { spread: true });
     return () => {
-      window.removeEventListener("app:bot-profile-changed", onProfileChanged);
+      offProfileChanged();
       offTalking();
       offResync();
     };
@@ -68,8 +69,8 @@ export default function AppEventStream() {
   useEffect(() => {
     let disposed = false;
     let inFlight = false;
-    const onLongGap = (event: Event) => {
-      if (inFlight || (event as CustomEvent<{ userId: string }>).detail?.userId !== userId) return;
+    const offLongGap = onAppEvent("app:sse-long-gap", (detail) => {
+      if (inFlight || detail?.userId !== userId) return;
       inFlight = true;
       void (async () => {
         // A missed turn_start is absent from the local store. Ask the DB which
@@ -87,15 +88,12 @@ export default function AppEventStream() {
         // Never sweep the full bot catalog. A mounted pane does a scoped DB
         // rebase; an off-screen bot's cache reloads on its next visit.
         for (const id of targets) useChatStore.getState().setHistoryLoaded(id, false);
-        window.dispatchEvent(new CustomEvent("app:active-history-reconcile", {
-          detail: { botIds: targets, userId },
-        }));
+        emitAppEvent("app:active-history-reconcile", { botIds: targets, userId });
       })().finally(() => { inFlight = false; });
-    };
-    window.addEventListener("app:sse-long-gap", onLongGap);
+    });
     return () => {
       disposed = true;
-      window.removeEventListener("app:sse-long-gap", onLongGap);
+      offLongGap();
     };
   }, [userId]);
 

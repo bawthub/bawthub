@@ -1,4 +1,4 @@
-import { toEpochMs } from "./dates";
+import { toEpochMs } from "@/lib/dates";
 
 export type DataFreshnessState = "fresh" | "stale" | "error" | "unknown";
 

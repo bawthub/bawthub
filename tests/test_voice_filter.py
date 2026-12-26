@@ -415,3 +415,41 @@ def test_silence_is_not_learned_as_the_bots_voice() -> None:
         assert vf.bot_print is None
 
     asyncio.run(run())
+
+
+def test_a_missed_ending_must_be_the_caller_all_the_way() -> None:
+    """TASK-4115: words are added only over the caller's own voice."""
+
+    async def run() -> None:
+        vf, _ = await make(enrolled())
+        feed(vf, 0, 4, 1)
+        feed(vf, 4, 4, -1)
+        assert await vf.caller_throughout(1.0, 3.5)
+        assert await vf.caller_throughout(1.0, 1.4)
+        assert not await vf.caller_throughout(5.0, 7.0)
+        assert not await vf.caller_throughout(1.0, 7.0)  # someone talked on
+        assert not await vf.caller_throughout(1.0, 1.1)  # too short to tell
+        assert not await vf.caller_throughout(20.0, 21.0)  # no audio
+        assert vf.profile is not None and vf.profile.seconds == ENROLL_SEC
+
+    asyncio.run(run())
+
+
+def test_a_missed_ending_is_left_out_when_the_voice_is_unknown() -> None:
+    async def run() -> None:
+        vf, _ = await make()  # nobody enrolled
+        feed(vf, 0, 4, 1)
+        assert not await vf.caller_throughout(1.0, 3.0)
+        vf, _ = await make(enrolled())
+        feed(vf, 0, 4, 1)
+        vf.enabled = False
+        assert not await vf.caller_throughout(1.0, 3.0)
+        vf = VoiceFilter(
+            embedder=raising_embedder, store=MemoryStore(enrolled()), threshold=0.35
+        )
+        vf.set_user("user-a")
+        await vf.wait_loaded()
+        feed(vf, 0, 4, 1)
+        assert not await vf.caller_throughout(1.0, 3.0)
+
+    asyncio.run(run())

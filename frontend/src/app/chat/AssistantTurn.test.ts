@@ -7,9 +7,6 @@ import type { ToolActivityCall } from "./activity/agentActivity";
 import type { TurnInterrupt } from "./interruptTimeline";
 import type { MessageAuthor } from "./messageAuthor";
 
-// The changed-files card pulls Vite-only asset queries (`*.svg?no-inline`) that
-// bare node cannot load; these turns render no changed files.
-mock.module("./changedFiles/ChangedFilesTurnCard", { defaultExport: () => null });
 // These turns check where thoughts sit, so render with thoughts shown; the
 // default Auto mode tucks settled thoughts behind the reply's lightbulb.
 before(async () => {

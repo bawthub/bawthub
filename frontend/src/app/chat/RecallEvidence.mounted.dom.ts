@@ -13,5 +13,6 @@ Object.defineProperties(globalThis, {
   navigator: { configurable: true, value: win.navigator },
   localStorage: { configurable: true, value: win.localStorage },
   HTMLElement: { configurable: true, value: win.HTMLElement },
+  CustomEvent: { configurable: true, value: win.CustomEvent },
   IS_REACT_ACT_ENVIRONMENT: { configurable: true, value: true },
 });

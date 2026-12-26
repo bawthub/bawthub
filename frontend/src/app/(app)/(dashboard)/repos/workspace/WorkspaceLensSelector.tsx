@@ -1,4 +1,4 @@
-import type { WorkspaceLens } from "./types";
+import type { WorkspaceLens } from "@/lib/repoWorkspace";
 
 /** Repos › Changes' views, shown as header-row view tabs (TASK-2168). */
 export const LENSES: Array<{ id: WorkspaceLens; label: string }> = [

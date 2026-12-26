@@ -5,7 +5,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Window } from "happy-dom";
 import type { ToolActivityCall } from "../activity/agentActivity";
 import { ChatPaneBotContext } from "../chatPaneBot";
-import { useAppStore } from "../../useAppStore";
+import { useAppStore } from "@/lib/useAppStore";
 import { useParsedToolResult } from "./ToolResultParts";
 import { useSensedToolResult } from "./useSensedToolResult";
 

@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useChatStore } from "../chat/useChatStore";
 import { agentsApi, BOT_ACTION_TASKS_QUERY_KEY } from "../tasks/api";
 import { TaskStatusBadge, TaskTag } from "../tasks/TaskTag";
-import { useTaskModalStore } from "../tasks/useTaskModalStore";
+import { useTaskModalStore } from "@/lib/useTaskModalStore";
 
 /** Mounted only inside the open action card, never alongside each avatar. */
 export function BotActionTaskRows({ bot, onOpen }: { bot: string; onOpen: () => void }) {

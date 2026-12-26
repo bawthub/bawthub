@@ -102,7 +102,8 @@ const dispatchFallbackOrigin = (c: Context) =>
  * Start a bot on a task: { botId, mode: execute|plan|review, note,
  * freshContext, reopen }. The one way in for every button. Answers once the
  * bot has the message; a send that definitely failed is a 502 with the
- * reason, and the task already reads FAILED.
+ * reason: finished work is back as it was, and an open task reads FAILED with
+ * the answer it had.
  */
 taskRoutes.post("/api/tasks/tasks/:id/dispatch", async (c) => {
   const id = c.req.param("id");
@@ -134,14 +135,15 @@ taskRoutes.post("/api/tasks/tasks/:id/dispatch", async (c) => {
   // Carry this attempt's identity, not a clock or physical row version.
   // Re-dispatch and lifecycle edits invalidate it; embedding maintenance does not.
   const claimed = await TaskUpdateHandler.run(actor, async (ctx) => {
-    const before = await ctx.tx.agentTask.findUniqueOrThrow({ where: { id }, select: { status: true, response: true } });
+    const before = await claims.readClaimedFrom(ctx.tx, id);
     if (!(await ctx.writeStatus(claims.dispatchClaim(id, botId, dispatchedModel, {
       mode, allowBug: byPerson, reopen: byPerson && body.reopen === true,
     })))) return null;
     const { dispatchClaimId } = await ctx.tx.agentTask.findUniqueOrThrow({ where: { id }, select: { dispatchClaimId: true } });
     await ctx.record({
       type: "task.dispatched", taskId: id, projectId: existing.projectId,
-      meta: { botId, userId: dispatchUserId, mode, triggerMessageId: dispatchClaimId },
+      // replacedAnswer: a delivery that dies later puts the answer back.
+      meta: { botId, userId: dispatchUserId, mode, triggerMessageId: dispatchClaimId, ...(before.response?.trim() ? { replacedAnswer: true } : {}) },
     });
     // This message is the bot's one message (TASK-3969): no waiting handoff follows it.
     await settlePendingHandoff(ctx, id, botId);

@@ -17,7 +17,7 @@ import { useBotBySlug } from "@/lib/useBots";
 import { useStreamingVoice } from "../useStreamingVoice";
 import { useChatVoiceControls } from "../useChatVoiceControls";
 import { useVoiceCall } from "../../VoiceCallContext";
-import { notify } from "../../notifications";
+import { notify } from "@/lib/notifications/notify";
 import { isSoundBlocked, onSoundBlockedChange } from "../../useRealtimeAudioOutput";
 import { botVoice } from "./botVoice";
 import { useSpeakerMuted } from "./speakerMute";

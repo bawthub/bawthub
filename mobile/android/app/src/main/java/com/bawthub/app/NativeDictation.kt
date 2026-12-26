@@ -19,8 +19,7 @@ import java.util.concurrent.TimeUnit
  * swapping it needs no app change. No per-phrase restarts and no chimes: one
  * capture from start until [finish].
  *
- * Emits the same events AssistSpeech's continuous mode did, so the page is
- * unchanged: `listening` with `text` (every word so far), `final` with the
+ * Emits `listening` with `text` (every word so far), `final` with the
  * text (the server's cleaned wording when it sent one), or `error`.
  */
 class NativeDictation(

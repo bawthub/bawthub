@@ -67,6 +67,8 @@ test("bootstrap routes are first-run setup only", () => {
   for (const [m, u] of [
     ["GET", "/api/chat/bots"], ["GET", "/api/chat/proxy/v1/setup/first-bot"], ["POST", "/api/chat/proxy/v1/setup/first-bot"],
     ["GET", "/api/chat/proxy/v1/setup/agent-runtime"], ["POST", "/api/chat/proxy/v1/setup/seed"], ["PATCH", "/api/chat/proxy/v1/profiles/user/alice"],
+    ["GET", "/api/chat/proxy/v1/setup/connection"], ["POST", "/api/chat/proxy/v1/setup/connection"],
+    ["DELETE", "/api/chat/proxy/v1/setup/connection/check"],
   ]) assert.equal(isBootstrapRoute(route(m, u)), true, `${m} ${u}`);
   for (const [m, u] of [
     ["POST", "/api/chat/bots"], ["PATCH", "/api/chat/proxy/v1/profiles/bot/alice"], ["PATCH", "/api/chat/proxy/v1/profiles/user/default"],

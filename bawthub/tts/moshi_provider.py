@@ -20,13 +20,11 @@ import msgpack
 import websockets
 from pydantic import BaseModel, Field, TypeAdapter
 
-import bawthub.openai_realtime_api_events as ora
 from bawthub.constants import (
     SAMPLE_RATE,
     TEXT_TO_SPEECH_PATH,
 )
 from bawthub.exceptions import MissingServiceAtCapacity, MissingServiceUnavailable
-from bawthub.recorder import Recorder
 from bawthub.timer import Stopwatch
 from bawthub.tts.base_provider import (
     BaseTTSProvider,
@@ -200,7 +198,6 @@ class MoshiTTSProvider(BaseTTSProvider):
     def __init__(
         self,
         tts_instance: str | None = None,
-        recorder: Recorder | None = None,
         get_time: Callable[[], float] | None = None,
         voice: str | None = None,
         cfg_alpha: float = 1.5,
@@ -220,7 +217,6 @@ class MoshiTTSProvider(BaseTTSProvider):
         # None follows the configured server (TASK-3023: local or remote).
         self._tts_instance = tts_instance
         self._last_server = LOCAL
-        self.recorder = recorder
         self.websocket: websockets.ClientConnection | None = None
 
         self.time_since_first_text_sent = Stopwatch(autostart=False)
@@ -498,7 +494,6 @@ class MoshiTTSProvider(BaseTTSProvider):
         self,
         *,
         voice: str | None = None,
-        recorder: Recorder | None = None,
         get_time: Callable[[], float] | None = None,
         paced: bool = True,
         lead_s: float = DEFAULT_LEAD_S,
@@ -515,7 +510,6 @@ class MoshiTTSProvider(BaseTTSProvider):
         cfg_alpha = self.query.cfg_alpha if self.query.cfg_alpha is not None else 1.5
         return MoshiTTSProvider(
             tts_instance=self._tts_instance,
-            recorder=recorder,
             get_time=get_time,
             voice=voice if voice is not None else self.voice,
             cfg_alpha=cfg_alpha,
@@ -978,11 +972,6 @@ class MoshiTTSProvider(BaseTTSProvider):
             queue.start_if_not_started()
             queue.put(message, self.received_samples / SAMPLE_RATE)
         self.received_samples += len(pcm)
-        if self.recorder is not None:
-            await self.recorder.add_event(
-                "server",
-                ora.BawtHubResponseAudioDeltaReady(number_of_samples=len(pcm)),
-            )
         return None if self.paced else message
 
     def _ease_in(self, pcm: list[float]) -> list[float]:

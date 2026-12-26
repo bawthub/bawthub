@@ -1,4 +1,4 @@
-import type { OpsJob } from "../(app)/(dashboard)/tools/approvals/_lib/types";
+import type { OpsJob } from "@/lib/opsApi";
 import { isRestartOperation, restartTarget } from "./restartNames";
 import { releaseState } from "../(app)/(dashboard)/tools/approvals/_lib/releases";
 
@@ -15,11 +15,6 @@ export function operationSucceeded(job: OpsJob): boolean {
 
 export function activeOpsJobs(jobs: readonly OpsJob[]): OpsJob[] {
   return jobs.filter((job) => !operationTerminal(job) && (job.release || ACTIVE_STATES.has(job.state)));
-}
-
-export function recentOpsOutcome(jobs: readonly OpsJob[], seen: ReadonlySet<string>): OpsJob | null {
-  return jobs.filter((job) => operationTerminal(job) && job.finished_at && !seen.has(job.id))
-    .sort((a, b) => Date.parse(b.finished_at!) - Date.parse(a.finished_at!))[0] ?? null;
 }
 
 export function operationLabel(job: Pick<OpsJob, "operation" | "args">): string {

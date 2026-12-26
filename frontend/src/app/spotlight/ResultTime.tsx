@@ -1,4 +1,4 @@
-import { formatResultTime } from "./resultTime";
+import { formatResultTime } from "./formatResultTime";
 import { useMinuteNow } from "@/lib/useMinuteNow";
 
 /** "Oct 24 · 12:19 PM · 8m ago" in the user's locale/timezone; the relative part ticks each minute. */

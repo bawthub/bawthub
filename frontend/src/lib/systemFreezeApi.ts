@@ -1,9 +1,9 @@
+import { onAppEvent } from "./appEvents";
 import { useEffect } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { APP_RESYNC_EVENT } from "@/app/chat/stream/appResync";
-import { STATE_CHANGED_WINDOW_EVENT, stateTopicsOf } from "@/app/notifications/liveRefresh";
+import { stateTopicsOf } from "@/lib/notifications/liveRefresh";
 import { backgroundRequest } from "./backgroundRequest";
-import { systemApiCall as call } from "./systemApi";
+import { requestJson } from "./apiClient";
 import {
   isSystemFreeze,
   parseSystemFreezeStatus,
@@ -22,13 +22,13 @@ export const FREEZE_QUERY_KEY = ["system-freeze"] as const;
 
 /** The status poll: a background request, so a failure never toasts (the panel shows it inline). */
 export const fetchSystemFreeze = async () =>
-  parseSystemFreezeStatus(await call("/api/system/freeze", backgroundRequest()));
+  parseSystemFreezeStatus(await requestJson<unknown>("/api/system/freeze", backgroundRequest()));
 
 export const freezeSystem = async (input: FreezeInput) =>
-  freezeFrom(await call("/api/system/freeze", { method: "POST", body: JSON.stringify(input) }));
+  freezeFrom(await requestJson<unknown>("/api/system/freeze", { method: "POST", body: JSON.stringify(input) }));
 
 export const thawFreeze = async (gateId: number, override: boolean) =>
-  freezeFrom(await call(`/api/system/freeze/${gateId}/thaw`, {
+  freezeFrom(await requestJson<unknown>(`/api/system/freeze/${gateId}/thaw`, {
     method: "POST", body: JSON.stringify(override ? { override: true } : {}),
   }));
 
@@ -52,15 +52,12 @@ export function useSystemFreeze() {
   const queryClient = useQueryClient();
   const query = useQuery(systemFreezeQueryOptions);
   useEffect(() => {
-    const refresh = (event: Event) => {
-      if (event.type === STATE_CHANGED_WINDOW_EVENT && !stateTopicsOf((event as CustomEvent).detail).includes("freeze")) return;
+    return onAppEvent(["app:state-changed", "app:resync"], (detail, event) => {
+      if (event.type === "app:state-changed" && !stateTopicsOf(detail).includes("freeze")) return;
       if (handledEvents.has(event)) return; // one request per event across consumers
       handledEvents.add(event);
       void queryClient.invalidateQueries({ queryKey: FREEZE_QUERY_KEY, exact: true });
-    };
-    const events = [STATE_CHANGED_WINDOW_EVENT, APP_RESYNC_EVENT];
-    for (const name of events) window.addEventListener(name, refresh);
-    return () => { for (const name of events) window.removeEventListener(name, refresh); };
+    });
   }, [queryClient]);
   const nextExpiry = query.data?.freezes.reduce<number | null>((soonest, freeze) => {
     const at = Date.parse(freeze.expiresAt);

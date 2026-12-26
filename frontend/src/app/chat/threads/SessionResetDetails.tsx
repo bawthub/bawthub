@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { BookOpen } from "lucide-react";
-import { useAppStore } from "@/app/useAppStore";
+import { useAppStore } from "@/lib/useAppStore";
 import { SessionDetailsDialog } from "./SessionDetailsDialog";
 import { fetchSessionDetails, hasRecordedContinuity, sessionDetailsUrl } from "./sessionDetailsApi";
 

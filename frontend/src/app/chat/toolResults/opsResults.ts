@@ -5,6 +5,7 @@
  */
 
 import { asRecord, clip, finishedResult, humanize, num, str, toolArgs, unwrapToolResult } from "./parse";
+import { formatSeconds } from "@/lib/format";
 
 export interface DeliveryView {
   target?: string;
@@ -146,13 +147,6 @@ export const parseOpsJob = (raw: unknown) => unwrapToolResult(raw, opsShape);
 /** `ops_run` and `ops_job_status` states that ended badly. */
 export function opsFailed(job: OpsJobView): boolean {
   return /fail|error|denied|cancel|timeout|lost/i.test(job.state) || (job.exitCode != null && job.exitCode !== 0);
-}
-
-export function formatSeconds(total: number): string {
-  if (total < 60) return `${Math.round(total)}s`;
-  const minutes = Math.floor(total / 60);
-  const rest = Math.round(total % 60);
-  return rest > 0 ? `${minutes}m ${rest}s` : `${minutes}m`;
 }
 
 /**

@@ -8,8 +8,9 @@
  *
  *   --model    the VRM the clips play on (the body surface comes from its mesh)
  *   --motion   a creature motion file (models/motion/*.json), built the way the viewer builds it
- *   --idles    a private idle pack (private-idles/<Model>.json). Without --live its raw data is checked,
- *              before the viewer's arm clearance; use --live for what the viewer shows
+ *   --idles    a private idle pack, or a model's adapter with its library in the same folder
+ *              (private-idles/<Model>.json). Without --live its raw data is checked, before the
+ *              viewer's arm clearance; use --live for what the viewer shows
  *   --clip     check only this clip (repeatable; idle packs accept "01" or "pidle-01")
  *   --tol-cm   how deep a limb may sink into the body before a clip fails (default 2.5 cm; fingertips
  *              resting on a thigh sink about 2)
@@ -53,16 +54,26 @@ const { GLTFLoader } = await import("three/examples/jsm/loaders/GLTFLoader.js");
 const { configureModelReader } = await import("../src/app/avatar/loaderSetup.ts");
 const { buildClips, isVrm0 } = await import("../src/app/avatar/creature/motionData.ts");
 const { decodeIdles } = await import("../src/app/avatar/creature/privateIdles.ts");
+const { adaptIdles, readIdleAdapter } = await import("../src/app/avatar/creature/idleAdapter.ts");
 type VRM = import("@pixiv/three-vrm").VRM;
 type BoneName = import("@pixiv/three-vrm").VRMHumanBoneName;
 type Object3D = import("three").Object3D;
 type Vector3 = import("three").Vector3;
 
-const USAGE = fs.readFileSync(new URL(import.meta.url), "utf8").split("\n").slice(4, 29).map((l) => l.replace(/^ \* ?/, "")).join("\n");
+const USAGE = fs.readFileSync(new URL(import.meta.url), "utf8").split("\n").slice(4, 30).map((l) => l.replace(/^ \* ?/, "")).join("\n");
 
 function usage(msg: string): never {
   console.error(`avatar-collision-check: ${msg}\n\n${USAGE}`);
   process.exit(2);
+}
+
+/** An idle pack, or a model's adapter over the library next to it, as the viewer fits it to this model. */
+function readIdles(file: string, vrm: VRM, origin: Vector3) {
+  const raw = JSON.parse(fs.readFileSync(file, "utf8"));
+  const adapter = readIdleAdapter(raw);
+  const base = decodeIdles(adapter ? JSON.parse(fs.readFileSync(path.join(path.dirname(file), `${adapter.base}.json`), "utf8")) : raw);
+  const pack = base && adapter ? adaptIdles(base, adapter, vrm, origin) : base;
+  return pack ?? usage(`${file} is not a valid idle pack or adapter`);
 }
 
 function parseArgs(argv: string[]) {
@@ -573,8 +584,7 @@ async function runLive(opt: ReturnType<typeof parseArgs>, vrm: VRM, body: BodyMo
   let pack: ReturnType<typeof decodeIdles> = null;
   let heldLabel = "", heldStart = 0;
   if (opt.idles && origin) {
-    pack = decodeIdles(JSON.parse(fs.readFileSync(opt.idles, "utf8")));
-    if (!pack) usage(`${opt.idles} is not a valid idle pack`);
+    pack = readIdles(opt.idles, vrm, origin);
     motion.privateIdles = new PrivateIdles(vrm, pack, selector, origin);
   }
   const facing = isVrm0(vrm) ? -1 : 1;
@@ -625,7 +635,7 @@ async function runLive(opt: ReturnType<typeof parseArgs>, vrm: VRM, body: BodyMo
   };
   // Settle in (the body outline is measured over the first frames), then record.
   for (let i = 0; i < 300; i++) step();
-  const sil = (motion as unknown as { silhouette?: { measured?: boolean } | null }).silhouette;
+  const sil = (motion as unknown as { arms: { silhouette: { measured: boolean } | null } }).arms.silhouette;
   const relaxed = (motion as unknown as { relaxed?: boolean }).relaxed;
   console.error(`live: relaxed=${relaxed} silhouette.measured=${sil?.measured ?? "none"} after 300 settle frames`);
   recording = true;
@@ -872,8 +882,8 @@ async function main() {
     }
   }
   if (opt.idles && !opt.live) {
-    const pack = decodeIdles(JSON.parse(fs.readFileSync(opt.idles, "utf8")));
-    if (!pack) usage(`${opt.idles} is not a valid idle pack`);
+    vrm.humanoid.resetNormalizedPose();
+    const pack = readIdles(opt.idles, vrm, vrm.humanoid.getNormalizedBoneNode("hips")!.position);
     const nodes = pack.bones.map((b) => vrm.humanoid.getNormalizedBoneNode(b as BoneName));
     if (nodes.some((n) => !n)) usage("the idle pack's bones don't match this model");
     vrm.humanoid.resetNormalizedPose();

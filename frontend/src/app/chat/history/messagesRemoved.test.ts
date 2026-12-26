@@ -6,7 +6,6 @@ Object.defineProperty(globalThis, "window", { value: new EventTarget(), configur
 import type { ToolActivityCall } from "../activity/agentActivity";
 import { useChatStore } from "../useChatStore";
 import { dispatchUnifiedEvent } from "../useUnifiedEventStream";
-import { MESSAGES_REMOVED_WINDOW_EVENT } from "./messagesRemoved";
 
 const bot = "sample-bot";
 const call = (messageId: string, turnId: string) => ({ key: `${messageId}-${turnId}`, messageId, turnId }) as ToolActivityCall;
@@ -45,7 +44,7 @@ test("a kept prompt loses only the wiped turn's tool calls", () => {
 test("ids this window doesn't hold change nothing, and other views still hear of them", () => {
   seed();
   const heard: Event[] = [];
-  window.addEventListener(MESSAGES_REMOVED_WINDOW_EVENT, (event) => heard.push(event));
+  window.addEventListener("app:messages-removed", (event) => heard.push(event));
   const before = state();
   removed(["elsewhere"]);
   removed(["elsewhere"], null, "other-bot");

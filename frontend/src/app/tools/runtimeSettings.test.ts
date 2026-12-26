@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { QueryClient } from "@tanstack/react-query";
 import { toolsApi } from "./api";
-import type { RuntimeSettingsResponse, SettingsResponse } from "./api-types";
+import type { RuntimeSettingsResponse, SettingsResponse } from "@/lib/api-types";
 import {
   ALL_SETTINGS_KEY, clearRuntimeSetting, fetchRuntimeSettings, GLOBAL_SETTINGS, runtimeSetting, runtimeSettingsKey,
   runtimeSettingsQuery, saveRuntimeSetting, type SettingsScope,

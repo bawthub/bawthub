@@ -183,11 +183,13 @@ function sanitizeEntry(value: unknown, allowOpacity = false): ToolChipColor | nu
 }
 
 /** Keep only known families (and the pane entry) with valid colors; drops anything else. */
+export const isToolColorKey = (key: string): key is ToolColorKey => isToolChipFamily(key) || key === TOOL_PANE_KEY;
+
 export function sanitizeToolChipColors(value: unknown): ToolChipColors {
   const out: ToolChipColors = {};
   if (!value || typeof value !== "object" || Array.isArray(value)) return out;
   for (const [family, entry] of Object.entries(value)) {
-    if (!isToolChipFamily(family) && family !== TOOL_PANE_KEY) continue;
+    if (!isToolColorKey(family)) continue;
     const parsed = sanitizeEntry(entry, family === TOOL_PANE_KEY);
     if (parsed) out[family] = parsed;
   }

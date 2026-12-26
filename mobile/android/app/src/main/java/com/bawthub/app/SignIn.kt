@@ -17,6 +17,9 @@ import java.security.MessageDigest
 import java.security.SecureRandom
 import kotlin.concurrent.thread
 
+/** Whether an answer means "not signed in": refused, or sent to a sign-in proxy's page (a redirect). */
+internal fun isSignedOut(status: Int): Boolean = status == 401 || status == 403 || status in 300..399
+
 /**
  * Sign-in through the system browser (RFC 8252). Identity providers such as
  * Google refuse to sign in inside a WebView, so when the web app gets sent to a

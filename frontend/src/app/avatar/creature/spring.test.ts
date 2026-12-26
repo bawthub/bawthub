@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { Spring } from "./CreatureMotion";
+import { Spring } from "./spring";
 
 // Speech beats kick the nod spring every ~0.3 s; at a slow frame rate the
 // old Euler step grew without bound and turned the head right round.

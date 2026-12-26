@@ -10,7 +10,6 @@
  * says so instead of offering controls; voice is never substituted.
  */
 
-import LiveAvatarRow from "./LiveAvatarRow";
 import { useCallback, useMemo, useRef, useState, type ReactNode } from "react";
 import { useSheetPullToClose } from "../useSheetPullToClose";
 
@@ -21,7 +20,7 @@ import { PopupShell } from "@/lib/ui";
 import { useBotBySlug } from "@/lib/useBots";
 import { useChatVoiceControls } from "../useChatVoiceControls";
 import { useBackendServerUrl } from "../../useBackendServerUrl";
-import { pickerVoiceId, type AddableVoice } from "@/lib/voiceCatalog/addableVoices";
+import { pickerVoiceId, type AddableVoice } from "@/app/voiceCatalog/addableVoices";
 import VoiceBrowser, { PROVIDER_HINTS, TOOL_BUTTON, type ProviderExtras } from "./VoiceBrowser";
 import { Settings2 } from "lucide-react";
 import { useHoldMenuLayout } from "../AnchoredChatActionsPanel";
@@ -31,7 +30,7 @@ import { useChatVoicePrefs } from "./useChatVoicePrefs";
 import { useSpeakToggle } from "./useSpeakToggle";
 import { useVoicePlaybackStore } from "./voicePlaybackStore";
 import VoicePickerPanel from "./VoicePickerPanel";
-import { useVoicePreview } from "@/lib/voiceCatalog/VoicePreviewButton";
+import { useVoicePreview } from "@/app/voiceCatalog/VoicePreviewButton";
 import { useVoiceManagement } from "./useRenameVoice";
 import VoiceSpeedSlider from "./VoiceSpeedSlider";
 
@@ -172,7 +171,6 @@ function ChatVoiceControls({ selectedBot, onClose, dense = false, listOnly = fal
           <NoVoiceNotice />
         </>
       )}
-      {!voiceLoading && !listOnly && <div className="shrink-0"><LiveAvatarRow selectedBot={selectedBot} /></div>}
       {extra && <div className="shrink-0 border-t border-white/10">{extra}</div>}
   </>;
   if (!onClose) return body;
@@ -180,7 +178,7 @@ function ChatVoiceControls({ selectedBot, onClose, dense = false, listOnly = fal
     // TASK-2138: a popup, full screen on phones and a wide grid on desktop.
     // TASK-2616: Add voice replaces the grid in place; Back returns to it,
     // and a voice added there is already listed (reloadVoices).
-    <PopupShell onClose={onClose} label="Voice" zClassName="z-[1010]"
+    <PopupShell onClose={onClose} label="Voice"
       overlayClassName="bg-black/70"
       panelClassName="!bg-slate-900"
       dataAttribute="voice-picker"

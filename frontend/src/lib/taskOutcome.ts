@@ -9,7 +9,3 @@
  */
 export const OUTCOME_FIELD_RULE =
   "`outcome` = 1-3 plain-language sentences a non-engineer understands: what now behaves differently for the user. No file names, code, or checklists.";
-
-/** Appended to every "Finish → REVIEW" instruction. */
-export const OUTCOME_FINISH_CLAUSE =
-  `Also set \`outcome\` to what actually shipped (overwrite any planning draft). ${OUTCOME_FIELD_RULE}`;

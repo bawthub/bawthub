@@ -2,12 +2,12 @@
 
 import { useState, useCallback, useEffect, useMemo, useRef } from "react";
 import { Link, useLocation } from "react-router-dom";
-import { useAppStore } from "@/app/useAppStore";
-import { useLiveRefresh } from "@/app/notifications/liveRefresh";
-import { notifyRequestFailure } from "@/app/notifications/notifyRequestFailure";
+import { useAppStore } from "@/lib/useAppStore";
+import { useLiveRefresh } from "@/lib/notifications/liveRefresh";
+import { notifyRequestFailure } from "@/lib/notifications/notifyRequestFailure";
 import { LocalVideoFlow, waitForSwitch, type FlowResult, type PendingHandoff } from "./_lib/localVideoFlow";
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { Sparkles, X } from "lucide-react";
+import { useInfiniteQuery, useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { Sparkles } from "lucide-react";
 import {
   FALLBACK_MEDIA_PROVIDERS,
   mediaApi,
@@ -21,11 +21,15 @@ import {
   buildAlternateProviderRequest,
   providerOffReason,
 } from "./_lib/providerSettings";
+import {
+  addItem, galleryItems, GENERATIONS_PER_PAGE, nextOffset, removeItem, replaceItems, type GenerationPages,
+} from "./_lib/generationPages";
 import { studioScope, supportedChoice, supportedDuration, useStudioPreferences } from "./_lib/useStudioPreferences";
 import PromptBar from "./_components/PromptBar";
 import { modeFromPath } from "./StudioSubNav";
 import GenerationCard from "./_components/GenerationCard";
-import ErrorState from "../tools/_components/ErrorState";
+import GalleryColumns from "./_components/GalleryColumns";
+import { Notice } from "@/lib/ui/Notice";
 import RetryButton from "../tasks/_components/RetryButton";
 import MediaLightbox from "./_components/MediaLightbox";
 import LocalVideoPanel from "./_components/LocalVideoPanel";
@@ -214,20 +218,26 @@ export default function StudioPage() {
   const handleDraftChange = useCallback((value: string) => setDraft(scope, value), [scope, setDraft]);
   const handleOriginalChange = useCallback((value: string | null) => setOriginal(scope, value), [scope, setOriginal]);
 
-  const { data, isLoading, error: loadError, isFetching, refetch } = useQuery({
+  const {
+    data, isLoading, error: loadError, isFetching, refetch, hasNextPage, isFetchingNextPage, isFetchNextPageError, fetchNextPage,
+  } = useInfiniteQuery({
     queryKey,
-    queryFn: () => mediaApi.list({ media_type: mode, limit: 60 }),
+    queryFn: ({ pageParam }) => mediaApi.list({ media_type: mode, limit: GENERATIONS_PER_PAGE, offset: pageParam }),
+    initialPageParam: 0,
+    getNextPageParam: nextOffset,
   });
 
-  const generations = useMemo(() => data?.items ?? [], [data?.items]);
-  const sortedGenerations = useMemo(
-    () =>
-      [...generations].sort(
-        (a, b) =>
-          new Date(b.created_at).getTime() - new Date(a.created_at).getTime(),
-      ),
-    [generations],
-  );
+  const generations = useMemo(() => galleryItems(data), [data]);
+
+  // Older ones load as the end of the gallery comes near; the button is the retry.
+  const loadMoreRef = useCallback((element: HTMLButtonElement | null) => {
+    if (!element || isFetching || isFetchNextPageError) return;
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) void fetchNextPage();
+    }, { rootMargin: "100% 0px" });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [isFetching, isFetchNextPageError, fetchNextPage]);
 
   const inProgress = generations.filter(
     (g) => g.status === "pending" || g.status === "processing",
@@ -239,14 +249,7 @@ export default function StudioPage() {
       const results = await Promise.all(inProgress.map((g) => mediaApi.get(g.id)));
       queryClient.setQueryData(
         queryKey,
-        (old: { items: MediaGeneration[]; total: number } | undefined) => {
-          if (!old) return old;
-          const updated = new Map(results.map((r) => [r.id, r]));
-          return {
-            ...old,
-            items: old.items.map((item) => updated.get(item.id) ?? item),
-          };
-        },
+        (old: GenerationPages | undefined) => old && replaceItems(old, results),
       );
       return results;
     },
@@ -265,14 +268,7 @@ export default function StudioPage() {
       setRerunningId(null);
       queryClient.setQueryData(
         ["media-generations", newGen.media_type],
-        (old: { items: MediaGeneration[]; total: number } | undefined) => {
-          if (!old) return { items: [newGen], total: 1 };
-          // The row's own `media` state event can refetch the list before
-          // this response lands; replace rather than duplicate it.
-          const rest = old.items.filter((item) => item.id !== newGen.id);
-          const added = rest.length === old.items.length ? 1 : 0;
-          return { ...old, items: [newGen, ...rest], total: old.total + added };
-        },
+        (old: GenerationPages | undefined) => addItem(old, newGen),
       );
     },
     onError: (error: Error) => {
@@ -421,24 +417,17 @@ export default function StudioPage() {
   );
 
   const handleDelete = useCallback(
-    async (id: string) => {
+    async ({ id, made_in_chat }: MediaGeneration) => {
       setConfirmDeleteId(null);
       try {
         await mediaApi.delete(id);
         queryClient.setQueryData(
           queryKey,
-          (old: { items: MediaGeneration[]; total: number } | undefined) => {
-            if (!old) return old;
-            return {
-              ...old,
-              items: old.items.filter((item) => item.id !== id),
-              total: Math.max(old.total - 1, 0),
-            };
-          },
+          (old: GenerationPages | undefined) => old && removeItem(old, id),
         );
       } catch (err) {
         console.error("Failed to delete generation:", err);
-        notifyRequestFailure(err, "Couldn't delete the generation", { source: "Studio" });
+        notifyRequestFailure(err, made_in_chat ? "Couldn't remove it from Studio" : "Couldn't delete the generation", { source: "Studio" });
       }
     },
     [queryClient, queryKey, setConfirmDeleteId],
@@ -451,7 +440,7 @@ export default function StudioPage() {
 
   // A failed load is not an empty gallery; items already loaded stay on screen.
   const loadFailed = !!loadError && !data;
-  const isEmpty = !isLoading && !loadFailed && sortedGenerations.length === 0;
+  const isEmpty = !isLoading && !loadFailed && generations.length === 0;
 
   // Everything transient lives in the composer's fixed dock, never in the
   // page flow, so status changes don't shove the gallery around.
@@ -492,22 +481,11 @@ export default function StudioPage() {
           }} />
       )}
       {(submissionNotice || submissionError) && (
-        <div
-          className={`flex items-start gap-2 rounded-xl border px-3 py-2 text-body ${
-            submissionError
-              ? "border-red-300/25 bg-red-950/80 text-red-100"
-              : "border-cyan-300/25 bg-slate-900/90 text-cyan-100"
-          }`}
-          role={submissionError ? "alert" : "status"}
-        >
-          <span className="min-w-0 flex-1 break-words py-1">{submissionError || submissionNotice}</span>
-          {!handoffBusy && (
-            <button type="button" aria-label="Dismiss"
-              onClick={() => { setSubmissionError(null); setSubmissionNotice(null); }}
-              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-white/60 hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300/70">
-              <X className="h-4 w-4" />
-            </button>
-          )}
+        <div className="rounded-xl bg-slate-900/90">
+          <Notice tone={submissionError ? "error" : "info"} live
+            onDismiss={handoffBusy ? undefined : () => { setSubmissionError(null); setSubmissionNotice(null); }}>
+            {submissionError || submissionNotice}
+          </Notice>
         </div>
       )}
     </>
@@ -546,18 +524,14 @@ export default function StudioPage() {
 
       {loadFailed && (
         <div className="mx-auto max-w-xl px-3 py-10 sm:px-4">
-          <ErrorState
-            title={mode === "image" ? "Couldn't load your images" : "Couldn't load your videos"}
-            message={loadError.message}
-            action={<RetryButton onRetry={() => void refetch()} retrying={isFetching} />}
-          />
+          <Notice tone="error" title={mode === "image" ? "Couldn't load your images" : "Couldn't load your videos"} action={<RetryButton onRetry={() => void refetch()} retrying={isFetching} />}>{loadError.message}</Notice>
         </div>
       )}
 
       {!isEmpty && !loadFailed && (
-        <div className="px-3 pb-6 sm:px-4 lg:px-6">
-          <div className="columns-2 gap-3 sm:columns-3 lg:columns-4 [&>*]:mb-3">
-            {sortedGenerations.map((gen) => {
+        <div className="@container px-3 pb-6 sm:px-4 lg:px-6">
+          <GalleryColumns>
+            {generations.map((gen) => {
               const alternate = gen.media_type === "image" ? alternateProvider(gen.provider, imageProviders) : undefined;
               return (
                 <GenerationCard
@@ -568,7 +542,7 @@ export default function StudioPage() {
                   onOpen={() => setSelectedGen(gen)}
                   onUsePrompt={() => handleUsePrompt(gen.prompt)}
                   onAskDelete={() => setConfirmDeleteId(gen.id)}
-                  onConfirmDelete={() => handleDelete(gen.id)}
+                  onConfirmDelete={() => handleDelete(gen)}
                   onCancelDelete={() => setConfirmDeleteId(null)}
                   alternateLabel={alternate?.label}
                   onRerun={() => handleAlternateRerun(gen)}
@@ -577,7 +551,13 @@ export default function StudioPage() {
                 />
               );
             })}
-          </div>
+          </GalleryColumns>
+          {hasNextPage && (
+            <button ref={loadMoreRef} type="button" onClick={() => void fetchNextPage()} disabled={isFetchingNextPage}
+              className="mx-auto flex min-h-11 items-center px-4 text-caption text-white/55 hover:text-white/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300/70">
+              {isFetchingNextPage ? "Loading…" : isFetchNextPageError ? "Couldn't load more. Try again" : "Show more"}
+            </button>
+          )}
         </div>
       )}
 
@@ -616,9 +596,9 @@ export default function StudioPage() {
         <MediaLightbox
           generation={selectedGen}
           onClose={() => setSelectedGen(null)}
-          onDelete={(id) => {
+          onDelete={() => {
             setSelectedGen(null);
-            handleDelete(id);
+            handleDelete(selectedGen);
           }}
           onUsePrompt={(text) => {
             setSelectedGen(null);

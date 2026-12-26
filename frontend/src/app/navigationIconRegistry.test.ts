@@ -5,7 +5,6 @@ import * as catalog from "@/lib/navigation/catalog";
 import * as home from "@/lib/navigation/home";
 import * as main from "@/lib/navigation/main";
 import * as targets from "@/lib/navigation/targets";
-import * as tools from "@/lib/navigation/tools";
 import { NAVIGATION_ICON_REFS } from "./navigationIconRegistry";
 
 function iconRefs(value: unknown, found = new Set<string>(), seen = new Set<unknown>()): Set<string> {
@@ -18,7 +17,7 @@ function iconRefs(value: unknown, found = new Set<string>(), seen = new Set<unkn
 }
 
 test("every icon the menus ship with is one the app can draw", () => {
-  const used = iconRefs([{ ...productDefaults }, { ...catalog }, { ...home }, { ...main }, { ...targets }, { ...tools }]);
+  const used = iconRefs([{ ...productDefaults }, { ...catalog }, { ...home }, { ...main }, { ...targets }]);
   assert.ok(used.size > 20, `found ${used.size}`);
   assert.deepEqual([...used].filter((ref) => !NAVIGATION_ICON_REFS.includes(ref)), []);
 });

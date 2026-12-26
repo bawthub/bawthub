@@ -8,6 +8,7 @@ import tseslint from "typescript-eslint";
 import reactHooks from "eslint-plugin-react-hooks";
 import globals from "globals";
 import { domAssertConfig } from "./scripts/dom-assert-rule.mjs";
+import { importBoundariesConfig } from "./scripts/import-boundaries-rule.mjs";
 
 const eslintConfig = tseslint.config(
   {
@@ -18,12 +19,23 @@ const eslintConfig = tseslint.config(
       "node_modules/**",
     ],
   },
-  js.configs.recommended,
-  ...tseslint.configs.recommended,
-  // NOTE: configs["recommended-latest"] (no .flat) is the LEGACY eslintrc
-  // shape in v7 (plugins as a string array) and crashes flat-config ESLint;
-  // the flat variants live under configs.flat.*.
-  reactHooks.configs.flat["recommended-latest"],
+  {
+    // The server is linted for import boundaries only (TASK-3984).
+    ignores: ["server/**"],
+    extends: [
+      js.configs.recommended,
+      ...tseslint.configs.recommended,
+      // NOTE: configs["recommended-latest"] (no .flat) is the LEGACY eslintrc
+      // shape in v7 (plugins as a string array) and crashes flat-config ESLint;
+      // the flat variants live under configs.flat.*.
+      reactHooks.configs.flat["recommended-latest"],
+    ],
+  },
+  {
+    files: ["server/**"],
+    plugins: { "@typescript-eslint": tseslint.plugin },
+    linterOptions: { reportUnusedDisableDirectives: "off" },
+  },
   {
     languageOptions: {
       globals: {
@@ -63,8 +75,10 @@ const eslintConfig = tseslint.config(
     // localhost). Self-hosted tenants serve plain HTTP on a LAN IP, where it
     // is undefined and crashed the app shell. Browser code goes through the
     // getRandomValues-backed helper. Browser tests run on localhost (secure).
+    // TASK-3981: navigator.clipboard is missing there for the same reason, so
+    // copy buttons go through the helper that has a plain-HTTP path.
     files: ["src/**/*.{ts,tsx}"],
-    ignores: ["src/lib/randomUuid.ts", "src/**/*.test.ts", "src/**/*.browser.tsx"],
+    ignores: ["src/lib/randomUuid.ts", "src/lib/clipboard.ts", "src/**/*.test.ts", "src/**/*.browser.tsx"],
     rules: {
       // Any `<x>.randomUUID` (crypto, window.crypto, globalThis.crypto, aliases),
       // its computed forms `<x>["randomUUID"]` / `<x>[`randomUUID`]`, and
@@ -82,6 +96,23 @@ const eslintConfig = tseslint.config(
           selector,
           message: "Use randomUuid() from @/lib/randomUuid; crypto.randomUUID is undefined over plain HTTP.",
         })),
+        ...[
+          "MemberExpression[object.name='navigator'][property.name='clipboard']",
+          "MemberExpression[object.property.name='navigator'][property.name='clipboard']",
+          "VariableDeclarator[init.name='navigator'] > ObjectPattern > Property[key.name='clipboard']",
+          "CallExpression[callee.property.name='execCommand']",
+        ].map((selector) => ({
+          selector,
+          message: "Use copyToClipboard() from @/lib/clipboard; navigator.clipboard is undefined over plain HTTP.",
+        })),
+        // TASK-3984: in-app events go through one typed map.
+        ...[
+          "CallExpression[callee.object.name='window'][callee.property.name=/^(add|remove)EventListener$/][arguments.0.value=/^(?!vite:)[a-z-]+:/]",
+          "CallExpression[callee.object.name='window'][callee.property.name='dispatchEvent'] > NewExpression[arguments.0.value=/^[a-z-]+:/]",
+        ].map((selector) => ({
+          selector,
+          message: "Use emitAppEvent/onAppEvent from @/lib/appEvents and declare the event in AppEvents.",
+        })),
       ],
     },
   },
@@ -96,22 +127,19 @@ const eslintConfig = tseslint.config(
       ],
     },
   },
-  {
-    // TODO(TASK-193): legacy pre-decomposition files. Shrink each below 500
-    // effective lines, then DELETE its entry here. Do NOT add new files.
-    files: [
-      "src/app/chat/AgentActivityRow.tsx", // 1353
-      "src/app/chat/ClaudeToolCallCard.tsx", // 854
-      "src/app/chat/MessageList.tsx", // 679
-      "src/app/chat/useChatStore.ts", // 588
-      "src/app/chat/stream/ChatStreamContext.tsx", // 527
-      "src/app/chat/activity/agentActivity.ts", // 516
-    ],
-    rules: {
-      "max-lines": "off",
-    },
-  },
+  // Over the limit when it was set. Each is held at its present size, so it can
+  // only shrink: lower its number as it does, and delete the entry below 500.
+  // Do NOT add files or raise a number.
+  ...Object.entries({
+    "src/app/chat/MessageList.tsx": 796,
+    "src/app/chat/useChatStore.ts": 1026,
+    "src/app/chat/activity/agentActivity.ts": 578,
+  }).map(([file, max]) => ({
+    files: [file],
+    rules: { "max-lines": ["error", { max, skipBlankLines: true, skipComments: true }] },
+  })),
   domAssertConfig,
+  importBoundariesConfig,
 );
 
 export default eslintConfig;

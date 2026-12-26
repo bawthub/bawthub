@@ -20,17 +20,17 @@ import { useBots } from "@/lib/useBots";
 import { asBotSlug } from "@/lib/botSlug";
 import { getPalette } from "@/lib/botColorUtils";
 import { LazyRichMarkdown } from "@/lib/LazyMarkdown";
-import { notify } from "@/app/notifications";
+import { notify } from "@/lib/notifications/notify";
 import { useNavigateToBot } from "../../useNavigateToBot";
-import { BotChip } from "../BotChip";
-import { useBotColors } from "../useBotColors";
+import { BotChip } from "@/lib/bots/BotChip";
+import { useBotColors } from "@/lib/bots/useBotColors";
 import { useChatStore } from "../useChatStore";
 import { chatRouteBot } from "@/lib/botRoute";
 import { isBotDisplayed } from "../threads/currentDisplayedThread";
 import { previewSnippet } from "../../(app)/botRailPreviews";
 import { useDirectReplies, type ShownDirectReply } from "./directReplies";
-import type { TurnCompleteEvent } from "../unifiedEventTypes";
 import { directReplyRim } from "./directReplyRim";
+import { onAppEvent } from "@/lib/appEvents";
 
 /** At or below this width only the newest reply shows (the approved phone fold). */
 const PHONE_MAX = 700;
@@ -143,19 +143,17 @@ export default function DirectReplyPopups() {
     };
     // Lite mode projects nothing for an off-screen bot, so also take the
     // server's terminal text for a tracked /msg straight from turn_complete.
-    const onTurnComplete = (event: Event) => {
-      const detail = (event as CustomEvent<TurnCompleteEvent>).detail;
+    const offTurnComplete = onAppEvent("app:turn-complete", (detail) => {
       if (!detail || detail.status !== "completed" || !detail.response_text?.trim()) return;
       const messageId = useChatStore.getState().getBotState(detail.bot_id).turnToMessageId[detail.turn_id];
       if (!messageId) return;
       announce(useDirectReplies.getState().resolveTerminal(
         { messageId, content: detail.response_text, replyId: detail.assistant_message_id ?? null }, isVisible));
-    };
+    });
     check(true);
     const offChat = useChatStore.subscribe(() => check());
     const offReplies = useDirectReplies.subscribe((s, prev) => { if (s.pending !== prev.pending) check(true); });
-    window.addEventListener("app:turn-complete", onTurnComplete);
-    return () => { offChat(); offReplies(); window.removeEventListener("app:turn-complete", onTurnComplete); };
+    return () => { offChat(); offReplies(); offTurnComplete(); };
   }, [navigateToBot]);
 
   // Opening a bot's chat puts its replies on screen: clear their callouts.

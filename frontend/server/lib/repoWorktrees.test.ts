@@ -9,7 +9,6 @@ import {
   aheadBehind,
   branchClaim,
   discoverWorktrees,
-  isWorktreeId,
   worktreeId,
   worktreeOwnership,
   worktreeParentId,
@@ -81,7 +80,6 @@ test("worktree ids are stable, URL-safe and carry their parent", () => {
   assert.equal(id, worktreeId("cmrepo1", "/host/dev/.wt-x"));
   assert.notEqual(id, worktreeId("cmrepo1", "/host/dev/.wt-y"));
   assert.match(id, /^[A-Za-z0-9-]+$/);
-  assert.equal(isWorktreeId(id), true);
   assert.equal(worktreeParentId(id), "cmrepo1");
   assert.equal(worktreeParentId("cmrepo1"), null);
 });

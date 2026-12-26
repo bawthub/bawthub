@@ -5,6 +5,7 @@
  * value is cached briefly in memory and never logged or put in a reason.
  * Rotating it is a PUT of the same name; a 401 drops the cached copy.
  */
+import { llmFetch } from "./llmFetch";
 import { resolveLlmUrl } from "./llmUrl";
 import { readServiceToken } from "./auth/serviceToken";
 
@@ -24,8 +25,8 @@ export async function monitorCredential(name: string, deps: Deps = defaults): Pr
   if (!token) throw new CredentialUnavailable("no service token");
   let res: Response;
   try {
-    res = await deps.fetch(`${(await deps.baseUrl()).replace(/\/+$/, "")}/v1/internal/secrets/bawthub-auth/monitor/${encodeURIComponent(name)}`, {
-      headers: { Authorization: `Bearer ${token}` }, cache: "no-store", redirect: "error", signal: AbortSignal.timeout(TIMEOUT_MS),
+    res = await llmFetch(null, `${(await deps.baseUrl()).replace(/\/+$/, "")}/v1/internal/secrets/bawthub-auth/monitor/${encodeURIComponent(name)}`, {
+      fetchImpl: deps.fetch, headers: { Authorization: `Bearer ${token}` }, redirect: "error", timeoutMs: TIMEOUT_MS,
     });
   } catch {
     throw new CredentialUnavailable("secret store unreachable");

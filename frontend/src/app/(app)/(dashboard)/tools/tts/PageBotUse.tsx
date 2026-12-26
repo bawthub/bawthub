@@ -4,7 +4,7 @@ import { useEffect } from "react";
 import { useBotBySlug } from "@/lib/useBots";
 import { useChatVoiceControls } from "@/app/chat/useChatVoiceControls";
 import { botVoice } from "@/app/chat/voice/botVoice";
-import { pickerVoiceId } from "@/lib/voiceCatalog/addableVoices";
+import { pickerVoiceId } from "@/app/voiceCatalog/addableVoices";
 import type { AddedVoice } from "@/app/chat/voice/useAddVoice";
 
 export type SwitchBotVoice = (added: AddedVoice) => Promise<void>;

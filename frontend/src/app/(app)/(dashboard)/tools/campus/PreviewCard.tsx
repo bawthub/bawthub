@@ -5,7 +5,7 @@
  * and the house's own report), never derived here.
  */
 import { TaskTag } from "@/app/tasks/TaskTag";
-import { useTaskModalStore } from "@/app/tasks/useTaskModalStore";
+import { useTaskModalStore } from "@/lib/useTaskModalStore";
 import { TONE_TEXT, hostLabel, previewLinkable, previewOpenUrl, previewTone, type PlacePreview } from "./campusPreview";
 
 export function PreviewCard({ p, compact = false }: { p: PlacePreview; compact?: boolean }) {

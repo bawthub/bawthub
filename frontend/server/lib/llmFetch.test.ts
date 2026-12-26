@@ -60,3 +60,38 @@ test("a browser that leaves cancels a read but not a write", async () => {
     fetchMock.mock.restore();
   }
 });
+
+test("startTimeoutMs times only the start, so a long body plays to its end", async () => {
+  const signals: (AbortSignal | null | undefined)[] = [];
+  const answer = async (_url: unknown, init?: RequestInit) => { signals.push(init?.signal); return new Response("video"); };
+  await llmFetch(null, "http://llm.test/v1/x", { startTimeoutMs: 5, fetchImpl: answer as typeof fetch });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(signals[0]?.aborted, false);
+  await assert.rejects(llmFetch(null, "http://llm.test/v1/x", { startTimeoutMs: 5, fetchImpl: silent as typeof fetch }), { name: "TimeoutError" });
+});
+
+test("a read made for a write, or one marked signal: null, outlives the browser", async () => {
+  const signals: (AbortSignal | null | undefined)[] = [];
+  const fetchImpl = (async (_url: unknown, init?: RequestInit) => { signals.push(init?.signal); return Response.json({}); }) as typeof fetch;
+  const own = new Hono();
+  own.put("/link", async (c) => llmFetch(c, "http://llm.test/v1/x", { fetchImpl }));
+  own.get("/callback", async (c) => llmFetch(c, "http://llm.test/v1/x", { fetchImpl, signal: null }));
+  for (const [path, method] of [["/link", "PUT"], ["/callback", "GET"]]) {
+    const leave = new AbortController();
+    await own.request(path, { method, signal: leave.signal });
+    leave.abort();
+  }
+  assert.deepEqual(signals.map((s) => s?.aborted), [false, false]);
+});
+
+test("a call that isn't handed the request still carries its id", async () => {
+  let sent: Headers | undefined;
+  const fetchImpl = (async (_url: unknown, init?: RequestInit) => { sent = new Headers(init?.headers); return Response.json({}); }) as typeof fetch;
+  const own = new Hono();
+  own.use("*", requestLogger);
+  own.get("/deep", async () => llmFetch(null, "http://llm.test/v1/x", { fetchImpl }));
+  await own.request("/deep", { headers: { "x-request-id": "req-2" } });
+  assert.equal(sent?.get("x-request-id"), "req-2");
+  await llmFetch(null, "http://llm.test/v1/x", { fetchImpl });
+  assert.equal(sent?.get("x-request-id"), null);
+});

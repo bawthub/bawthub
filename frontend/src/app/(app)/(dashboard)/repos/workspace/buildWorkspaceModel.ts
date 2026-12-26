@@ -10,7 +10,7 @@ import {
   type WorkspaceProjection,
   type WorkspaceProvenanceResponse,
   type WorkspaceStatusResponse,
-} from "./types";
+} from "@/lib/repoWorkspace";
 
 function orderedKeys(files: WorkspaceFile[]): string[] {
   return orderRepoFiles(files).map(repoFileIdentityKey);

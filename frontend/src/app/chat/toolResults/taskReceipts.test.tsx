@@ -1,7 +1,7 @@
 import React from "react";
 import assert from "node:assert/strict";
 import test from "node:test";
-import { useAppStore } from "../../useAppStore";
+import { useAppStore } from "@/lib/useAppStore";
 import { ClaudeToolBodyFullscreen } from "../ClaudeToolCallCard";
 import { ToolCardHeaderSummary } from "../ToolCardHeaderInfo";
 import { TOOL_RESULT_PAGE_CHARS } from "../activity/toolResultApi";

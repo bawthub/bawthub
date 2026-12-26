@@ -111,13 +111,6 @@ export const ALL_STANDARD_BONES: string[] = STANDARD_BONE_GROUPS.flatMap(
   (g) => g.bones.map((b) => b.mixamoName),
 );
 
-/** Set of required bone names (hips, spine, head, 12 limb bones) */
-export const REQUIRED_BONES = new Set(
-  STANDARD_BONE_GROUPS.flatMap((g) =>
-    g.bones.filter((b) => b.required).map((b) => b.mixamoName),
-  ),
-);
-
 // ─── Mixamo → VRM Humanoid bone mapping ─────────────────────────────────────
 // VRM normalized humanoid uses standardized bone names. Mixamo uses its own
 // naming. This map lets us retarget any Mixamo FBX animation to any VRM model.

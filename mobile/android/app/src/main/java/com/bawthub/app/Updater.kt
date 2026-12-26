@@ -16,30 +16,56 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 /**
- * The app icon's "Update app" shortcut: asks the main server which app
- * build it offers (`/api/shell/app`), and when that's newer than this one,
- * downloads it and hands it to Android's installer. The requests carry the
- * web view's cookies, so they're signed in the same way the app is.
+ * The app icon's "Update app" shortcut: asks the server the app is on which
+ * app build it offers (`/api/shell/app`), then the main server if that one has
+ * none to give (TASK-4235). A newer build than this one is downloaded and
+ * handed to Android's installer. The requests carry the web view's cookies, so
+ * each server sees the sign-in the app has there.
  */
 object Updater {
     private const val TAG = "BawtHubUpdater"
 
     @Volatile private var running = false
 
-    fun check(activity: Activity) {
-        if (running) return
-        running = true
-        // Always the main (production) server: a switched-to server such as dev
-        // may serve no app build, and updates must come from one place.
-        val server = Servers.list(activity).first()
-        if (server.url.isEmpty()) {
-            running = false
-            return toast(activity, "Enter your server address first.")
+    /** What a server said about the app build it offers. */
+    internal sealed interface Answer {
+        /** [certs]: the signing certificates it may have; empty from a server that doesn't say. */
+        data class Offer(val versionCode: Long, val name: String, val certs: List<String>) : Answer
+        object NoApp : Answer
+        object SignedOut : Answer
+        data class Failed(val why: String) : Answer
+    }
+
+    /**
+     * The first of [servers] that offers an app, with its offer. When none does,
+     * the first one's answer, unless it simply has no app: then the last one's.
+     */
+    internal fun <S> pick(servers: List<S>, ask: (S) -> Answer): Pair<S, Answer> {
+        var told: Pair<S, Answer>? = null
+        for (server in servers) {
+            val answer = ask(server)
+            if (answer is Answer.Offer) return server to answer
+            if (told == null || told.second is Answer.NoApp) told = server to answer
         }
-        toast(activity, "Checking ${server.name} for an update…")
+        return told!!
+    }
+
+    fun check(activity: MainActivity) {
+        if (running) return
+        val current = Servers.current(activity)
+        if (current.url.isEmpty()) return toast(activity, "Enter your server address first.")
+        running = true
+        toast(activity, "Checking for an update…")
         Thread {
             try {
-                run(activity, server.url)
+                val servers = listOf(current, Servers.list(activity).first()).distinctBy { it.url }
+                val (server, answer) = pick(servers) { ask(it.url) }
+                when (answer) {
+                    is Answer.Offer -> install(activity, server, answer)
+                    Answer.NoApp -> toast(activity, "This server has no app download.")
+                    Answer.SignedOut -> signIn(activity, server)
+                    is Answer.Failed -> toast(activity, "Couldn't check ${server.name} for an update (${answer.why}).")
+                }
             } catch (e: Exception) {
                 Log.w(TAG, "update failed", e)
                 toast(activity, "Couldn't update: ${e.message ?: "network error"}")
@@ -49,35 +75,55 @@ object Updater {
         }.start()
     }
 
-    private fun run(activity: Activity, base: String) {
-        val meta = open("$base/api/shell/app")
-        val info = meta.use { c ->
-            when (c.responseCode) {
-                200 -> JSONObject(c.inputStream.bufferedReader().use { it.readText() })
-                401, 403 -> return toast(activity, "Sign in to the app first, then try again.")
-                else -> return toast(activity, "Couldn't check for an update (${c.responseCode}).")
+    private fun ask(base: String): Answer = try {
+        open("$base/api/shell/app").use { c ->
+            val status = c.responseCode
+            when {
+                status == 200 -> offer(JSONObject(c.inputStream.bufferedReader().use { it.readText() }))
+                status == 404 -> Answer.NoApp
+                isSignedOut(status) -> Answer.SignedOut
+                else -> Answer.Failed("error $status")
             }
         }
-        if (!info.optBoolean("available")) return toast(activity, "This server has no app download.")
-        val offered = info.optLong("versionCode")
-        val name = info.optString("versionName").ifEmpty { offered.toString() }
+    } catch (e: Exception) {
+        Log.w(TAG, "no answer from $base", e)
+        Answer.Failed("no answer")
+    }
+
+    private fun offer(info: JSONObject): Answer {
+        if (!info.optBoolean("available")) return Answer.NoApp
+        val code = info.optLong("versionCode")
+        val certs = info.optJSONArray("certSha256")
+        return Answer.Offer(code, info.optString("versionName").ifEmpty { code.toString() },
+            (0 until (certs?.length() ?: 0)).map { certs!!.optString(it) })
+    }
+
+    /** Opens the app's sign-in for the server it is on; another server has to be switched to first. */
+    private fun signIn(activity: MainActivity, server: Servers.Server) {
+        val host = Uri.parse(server.url).host
+        if (server.url != Servers.current(activity).url) {
+            return toast(activity, "The update is on ${server.name} ($host). Switch to it and sign in, then choose Update app again.")
+        }
+        toast(activity, "Sign in to $host, then choose Update app again.")
+        activity.runOnUiThread { activity.openSignIn() }
+    }
+
+    private fun install(activity: MainActivity, server: Servers.Server, offer: Answer.Offer) {
+        val (offered, name, certs) = offer
         val installed = installedVersionCode(activity)
         if (offered <= installed) return toast(activity, "The app is up to date ($name).")
         // TASK-3057: a server's own build and the published general app are signed
         // differently; Android rejects an update signed by another key.
-        val certs = info.optJSONArray("certSha256")
-        if (certs != null && certs.length() > 0) {
-            val mine = installedCertSha256(activity)
-            if ((0 until certs.length()).none { certs.optString(it) in mine }) {
-                return toast(activity, "This server offers a differently signed app. Uninstall this one to switch.")
-            }
+        if (certs.isNotEmpty() && installedCertSha256(activity).none { it in certs }) {
+            return toast(activity, "This server offers a differently signed app. Uninstall this one to switch.")
         }
 
         toast(activity, "Downloading $name…")
         val dir = File(activity.cacheDir, "updates").apply { mkdirs() }
         dir.listFiles()?.forEach { it.delete() }
         val apk = File(dir, "bawthub-$offered.apk")
-        open("$base/api/shell/app/download").use { c ->
+        open("${server.url}/api/shell/app/download").use { c ->
+            if (isSignedOut(c.responseCode)) return signIn(activity, server)
             if (c.responseCode != 200) return toast(activity, "Download failed (${c.responseCode}).")
             c.inputStream.use { input -> apk.outputStream().use { input.copyTo(it) } }
         }
@@ -121,6 +167,6 @@ object Updater {
     }
 
     private fun toast(activity: Activity, text: String) {
-        activity.runOnUiThread { Toast.makeText(activity, text, Toast.LENGTH_SHORT).show() }
+        activity.runOnUiThread { Toast.makeText(activity, text, if (text.length > 40) Toast.LENGTH_LONG else Toast.LENGTH_SHORT).show() }
     }
 }

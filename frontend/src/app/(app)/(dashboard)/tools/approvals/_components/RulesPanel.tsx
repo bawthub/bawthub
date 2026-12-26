@@ -1,8 +1,8 @@
 import clsx from "clsx";
 import { Plus, RefreshCw, Sprout, Terminal, Zap } from "lucide-react";
 
-import { scopeOf, type RuleScope } from "../_lib/ruleDraft";
-import { ACTION_COLOR, SEV_COLOR, type Policy } from "../_lib/types";
+import { missesCodex, scopeOf, type RuleScope } from "../_lib/ruleDraft";
+import { ACTION_COLOR, SEV_COLOR, type Policy } from "@/lib/opsApi";
 
 const GROUPS: { key: RuleScope; label: string; blurb: string; icon: typeof Terminal }[] = [
   {
@@ -87,6 +87,12 @@ export default function RulesPanel({
           <Sprout className="h-3.5 w-3.5" /> Seed defaults
         </button>
       </div>
+
+      {policies.some((p) => missesCodex(p.backend_scope)) && (
+        <p className="px-1 text-caption text-white/60">
+          These rules don&apos;t apply to bots that run on Codex.
+        </p>
+      )}
 
       {grouped.map((g) => (
         <div key={g.key} className="rounded-2xl border border-white/10 bg-black/20 p-3">

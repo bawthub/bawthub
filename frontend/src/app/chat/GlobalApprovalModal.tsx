@@ -6,7 +6,7 @@ import dynamic from "@/lib/lazyImport";
 import { useApprovalModalStore } from "./useApprovalModalStore";
 import { usePendingApprovalsHydration } from "./usePendingApprovalsHydration";
 import { useChatStore } from "./useChatStore";
-import { baseToolName } from "./approvalFacts";
+import { baseToolName } from "./approvalSummary";
 
 const ApprovalCard = dynamic(async () => ({ default: (await import("./ApprovalCard")).ApprovalCard }), {
   preload: true,
@@ -43,7 +43,7 @@ export default function GlobalApprovalModal() {
   if (!open) return null;
 
   return (
-    <PopupShell onClose={closeApproval} labelledBy="approval-modal-title" zClassName="z-[1000]"
+    <PopupShell onClose={closeApproval} labelledBy="approval-modal-title"
       overlayClassName="bg-black/60 backdrop-blur-sm"
       // Desktop uses the space: long mount/env/digest values need width, so the
       // panel fills up to 56rem instead of shrinking to the 65ch prose column.

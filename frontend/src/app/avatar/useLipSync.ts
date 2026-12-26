@@ -10,7 +10,7 @@ import type { ModelType, MorphRef, BonesState } from "./types";
 import type { CreatureMotion } from "./creature/CreatureMotion";
 import type { PoseDriver } from "./pose/poseDriver";
 import { frameDrivers } from "./motionRecorder";
-import { GLANCE_HEAD_SHARE, GlanceController, type GlanceOffsets } from "./glance";
+import { GLANCE_HEAD_SHARE, GlanceController, lookUp, type GlanceOffsets } from "./glance";
 import { conversationState, type CreatureConversation } from "./creature/useCreatureMotion";
 
 // Reused scratch objects for the per-frame camera look-at math (avoid per-frame
@@ -68,9 +68,10 @@ interface UseLipSyncArgs {
   /** Read per frame, so a change in loudness never re-renders the viewer. */
   audioAmplitudeRef: React.RefObject<number>;
   analyserRef: React.MutableRefObject<AnalyserNode | null>;
-  mixerRef: React.MutableRefObject<THREE.AnimationMixer | null>;
-  actionsRef: React.MutableRefObject<Map<string, THREE.AnimationAction>>;
-  activeClipNameRef: React.MutableRefObject<string | null>;
+  /** FBX/GLB clip playback; a VRM's motion comes from `creatureRef`. */
+  mixerRef?: React.MutableRefObject<THREE.AnimationMixer | null>;
+  actionsRef?: React.MutableRefObject<Map<string, THREE.AnimationAction>>;
+  activeClipNameRef?: React.MutableRefObject<string | null>;
   meshMapRef: React.MutableRefObject<Map<string, THREE.Mesh>>;
   bonesRef: React.MutableRefObject<BonesState>;
   /** FBX/GLB direct morph ref for lip sync */
@@ -181,7 +182,7 @@ export function useLipSync({
     const posing = modelType === "vrm" && !!pose?.ownsBody;
 
     // Tick animation mixer
-    if (!posing) mixerRef.current?.update(delta);
+    if (!posing) mixerRef?.current?.update(delta);
 
     const t = elapsedRef.current += delta;
     if (!glanceRef.current) glanceRef.current = new GlanceController(Math.random, t);
@@ -206,8 +207,8 @@ export function useLipSync({
     // (T-)pose — the "T-pose flash after an animation." A clamped hold is still
     // enabled with weight>0, so weight-based detection keeps clipPlaying true
     // through both the hold and the crossfade back to idle.
-    const activeAction = activeClipNameRef.current
-      ? actionsRef.current.get(activeClipNameRef.current)
+    const activeAction = activeClipNameRef?.current
+      ? actionsRef?.current.get(activeClipNameRef.current)
       : null;
     const clipPlaying = !!activeAction && activeAction.enabled && activeAction.getEffectiveWeight() > 0;
 
@@ -396,7 +397,7 @@ export function useLipSync({
       if (vrm?.expressionManager) {
         const blinkT = t % 4.3;
         const blink = creature
-          ? creature.blink.value
+          ? creature.gaze.blink.value
           : Math.max(blinkT < 0.14 ? Math.sin((blinkT / 0.14) * Math.PI) : 0, glanceNowRef.current.blink);
         vrm.expressionManager.setValue(VRMExpressionPresetName.Blink, blink);
       }
@@ -584,7 +585,7 @@ export function useLipSync({
     // motion, and animation clips alike. VRM-only: the axis conventions here
     // (raw-bone forward = -Z) are the VRM rig convention, verified live.
     // Retargeted humanoids solve head and eye contact together in CreatureMotion.
-    if (modelType === "vrm" && vrm && head && headRest && !creature?.tracksFace && !posing) {
+    if (modelType === "vrm" && vrm && head && headRest && !creature?.gaze.tracksFace && !posing) {
       // Direction from head to camera, in world space. The head's *world
       // position* must come from the RAW bone — the normalized bone we rotate
       // lives in a compressed proxy space where world positions are garbage.
@@ -598,6 +599,7 @@ export function useLipSync({
         const talking = isSpeaking || speaking;
         if (talking) audibleAtRef.current = t;
         glance = glanceRef.current!.update(t, talking || t - audibleAtRef.current < 0.9);
+        glance = { ...glance, pitch: glance.pitch - lookUp.pitch };
         if (!eyeTargetRef.current) eyeTargetRef.current = new THREE.Object3D();
         aimVrmEyes(vrm, state.camera, eyeTargetRef.current, _lookHeadPos, glance);
       }

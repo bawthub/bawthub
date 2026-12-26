@@ -7,12 +7,13 @@ import type { ConversationPhase } from "../useVoiceCallEngine";
 import { callStallNotice, useVoiceCallControls } from "../voiceCallControls";
 import { useBotBySlug } from "@/lib/useBots";
 import { getPalette } from "@/lib/botColorUtils";
-import { useBotColors } from "./useBotColors";
+import { useBotColors } from "@/lib/bots/useBotColors";
 
-export type CallLight = "connecting" | "listening" | "talking" | "review" | "thinking" | "speaking" | "muted" | "paused" | "stalled";
+export type CallLight = "connecting" | "reconnecting" | "listening" | "talking" | "review" | "thinking" | "speaking" | "muted" | "paused" | "stalled";
 
-export function callLight({ starting, muted, phase, hearing, paused = false, stalled = false }: { starting: boolean; muted: boolean; phase: ConversationPhase; hearing: boolean; paused?: boolean; stalled?: boolean }): CallLight {
+export function callLight({ starting, reconnecting = false, muted, phase, hearing, paused = false, stalled = false }: { starting: boolean; reconnecting?: boolean; muted: boolean; phase: ConversationPhase; hearing: boolean; paused?: boolean; stalled?: boolean }): CallLight {
   if (starting) return "connecting";
+  if (reconnecting) return "reconnecting";
   if (muted) return "muted";
   if (stalled) return "stalled";
   if (paused && phase === "listening") return "paused";
@@ -36,6 +37,8 @@ export function callPlaceholder(light: CallLight, bot: string, keyword?: string,
   switch (light) {
     case "connecting":
       return "Connecting…";
+    case "reconnecting":
+      return "Reconnecting…";
     case "muted":
       return "You're muted";
     case "paused":
@@ -69,7 +72,7 @@ export function useCallLight(bot: string): { light: CallLight; placeholder: stri
   const label = controls.botLabel || bot;
   const inPhase = Math.max(0, controls.callDuration - mark.at);
   const stall = controls.inCall ? callStallNotice(controls.conversationPhase, inPhase, label) : null;
-  const light = callLight({ starting: !controls.inCall, muted: controls.isMuted, phase: controls.conversationPhase, hearing, paused: controls.isPaused, stalled: !!stall });
+  const light = callLight({ starting: !controls.inCall, reconnecting: controls.reconnecting, muted: controls.isMuted, phase: controls.conversationPhase, hearing, paused: controls.isPaused, stalled: !!stall });
   // Short so it fits the 390 px row; the amber light carries the rest.
   return { light, placeholder: stall ? `No answer for ${inPhase}s` : callPlaceholder(light, label, keyword, controls.isPaused) };
 }

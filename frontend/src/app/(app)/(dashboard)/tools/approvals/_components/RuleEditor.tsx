@@ -1,13 +1,15 @@
+import { confirmAction } from "@/lib/ui/confirmAction";
 import clsx from "clsx";
 import { Check, ChevronDown, ChevronRight, Loader2, Terminal, Trash2, X, Zap } from "lucide-react";
 import { useMemo, useState } from "react";
 
-import { EditorDialog, Select, Textarea } from "@/lib/ui";
+import { EditorDialog, Select, Textarea, Notice } from "@/lib/ui";
 import type { SelectOption } from "@/lib/ui";
 
 import type { GatePolicy } from "../../_lib/gatePolicy";
 import {
   draftToPolicy,
+  missesCodex,
   patternForSlugs,
   toggleSlugIn,
   validateDraft,
@@ -19,7 +21,7 @@ import {
   MATCHER_TYPES,
   SEVERITIES,
   type Operation,
-} from "../_lib/types";
+} from "@/lib/opsApi";
 import PolicyPreview from "./PolicyPreview";
 import RevisionsPanel from "./RevisionsPanel";
 
@@ -102,7 +104,7 @@ export default function RuleEditor({
   // Pinned footer: Save is always reachable without scrolling.
   const footer = (
     <>
-      {saveError && <p role="alert" className="w-full text-caption text-red-300">Server validation/save failed: {saveError}</p>}
+      {saveError && <p role="alert" className="w-full text-caption text-red-300">Not saved: {saveError}</p>}
       {problem ? (
         <span className="text-caption text-red-400">{problem}</span>
       ) : (
@@ -187,8 +189,13 @@ export default function RuleEditor({
                     key={s.key}
                     type="button"
                     disabled={s.key === "operation"}
-                    onClick={() => {
-                      if (draft.id && !window.confirm("Convert this rule to a guided scope? This explicitly replaces its tool, matcher, field and pattern.")) return;
+                    onClick={async () => {
+                      if (draft.id && !(await confirmAction({
+                        title: "Convert this rule to a guided scope?",
+                        description: "This replaces its tool, matcher, field and pattern.",
+                        confirmLabel: "Convert rule",
+                        tone: "warn",
+                      }))) return;
                       onChange({ ...draft, scope: s.key, rawPattern: false, field: "", slugs: [], pattern: "", tool_name: s.key === "operation" ? "ops_run" : "Bash", matcher_type: s.key === "operation" ? "always" : "regex" });
                     }}
                     className={clsx(
@@ -276,6 +283,10 @@ export default function RuleEditor({
             />
           </div>
 
+          {missesCodex(draft.backend_scope) && (
+            <p className="text-caption text-white/60">This rule doesn&apos;t apply to bots that run on Codex.</p>
+          )}
+
           {/* ---- advanced ---- */}
           <div className="rounded-xl border border-white/10 bg-black/20">
             <button
@@ -326,9 +337,15 @@ export default function RuleEditor({
                     <input
                       type="checkbox"
                       checked={draft.rawPattern}
-                      onChange={(e) => {
-                        if (!e.target.checked && !window.confirm("Convert to checklist? This replaces the matcher, pattern and field. Empty selection means all operations, including future ones.")) return;
-                        onChange({ ...draft, rawPattern: e.target.checked, ...(e.target.checked ? {} : { field: "", slugs: [] }) });
+                      onChange={async (e) => {
+                        const rawPattern = e.target.checked;
+                        if (!rawPattern && !(await confirmAction({
+                          title: "Convert to the checklist?",
+                          description: "This replaces the matcher, pattern and field. An empty selection means all operations, including future ones.",
+                          confirmLabel: "Convert rule",
+                          tone: "warn",
+                        }))) return;
+                        onChange({ ...draft, rawPattern, ...(rawPattern ? {} : { field: "", slugs: [] }) });
                       }}
                     />
                     Write the pattern by hand instead of using the checklist
@@ -364,9 +381,9 @@ function OperationPicker({
   if (draft.rawPattern) {
     return (
       <div className="space-y-2">
-        <div className="rounded-lg border border-amber-500/20 bg-amber-500/[0.06] px-3 py-2 text-caption text-amber-300/90">
+        <Notice tone="warning" size="sm">
           Existing matcher, tool, field and pattern are preserved verbatim. Use Advanced to explicitly convert to a checklist; conversion changes semantics.
-        </div>
+        </Notice>
         <div className="grid gap-3 sm:grid-cols-3">
           <label className="block">
             <span className="mb-1 block text-caption font-medium uppercase tracking-wide text-white/40">

@@ -1,12 +1,16 @@
 import assert from "node:assert/strict";
-import { afterEach, test } from "node:test";
+import { afterEach, before, mock, test } from "node:test";
 import React, { act } from "react";
 import { Window } from "happy-dom";
-import { usePromptEditor, type PromptEditorScope } from "./usePromptEditor";
+import type { PromptEditorScope } from "./usePromptEditor";
 import type { PromptRecord } from "@/app/tools/api";
 
+let agree = true;
+mock.module("@/lib/ui/confirmAction", { namedExports: { confirmAction: async () => agree } });
+let usePromptEditor: typeof import("./usePromptEditor").usePromptEditor;
+before(async () => { ({ usePromptEditor } = await import("./usePromptEditor")); });
+
 const window = new Window({ url: "http://localhost/" });
-const dom = window as unknown as { confirm: (message?: string) => boolean };
 Object.defineProperties(globalThis, {
   window: { configurable: true, value: window },
   document: { configurable: true, value: window.document },
@@ -15,7 +19,6 @@ Object.defineProperties(globalThis, {
   localStorage: { configurable: true, value: window.localStorage },
   IS_REACT_ACT_ENVIRONMENT: { configurable: true, value: true },
 });
-dom.confirm = () => true;
 const originalFetch = globalThis.fetch;
 afterEach(() => { globalThis.fetch = originalFetch; });
 
@@ -89,6 +92,29 @@ test("bot controller scopes detail, history, preview, save and remove to the sam
       assert.equal(request.url.searchParams.get("scope_id"), "example-bot", request.url.href);
     }
     assert.equal(app.changed(), 2);
+  } finally { await app.unmount(); }
+});
+
+test("a prompt someone else saved meanwhile is kept until the user saves again", async () => {
+  const app = await mount({ scopeType: "bot", scopeId: "example-bot" });
+  try {
+    const answer = globalThis.fetch;
+    const sent: Array<{ body: string; expected_body?: string }> = [];
+    globalThis.fetch = async (input, init) => {
+      if (init?.method === "PATCH") {
+        sent.push(JSON.parse(String(init.body)));
+        if (sent.length === 1) return Response.json({ detail: { code: "prompt_changed", message: "Changed", current_body: "Theirs {messages}", updated_by: "byte" } }, { status: 409 });
+      }
+      return answer(input, init);
+    };
+    await act(async () => { app.state().setEditor((draft) => draft && { ...draft, body: "Mine {messages}" }); });
+    await act(async () => { await app.state().saveDraft(); });
+    assert.match(app.state().notice?.message ?? "", /^byte saved a newer version, so yours wasn't saved/);
+    assert.equal(app.state().editor?.body, "Mine {messages}");
+    assert.equal(app.state().hasUnsavedChanges, true);
+    await act(async () => { await app.state().saveDraft(); });
+    assert.deepEqual(sent.map((save) => save.expected_body), ["Summary {messages}", "Theirs {messages}"]);
+    assert.equal(app.state().hasUnsavedChanges, false);
   } finally { await app.unmount(); }
 });
 
@@ -187,13 +213,13 @@ test("scoped editor dismissal guards unsaved changes", async () => {
   const app = await mount({ scopeType: "bot", scopeId: "example-bot" });
   try {
     await act(async () => { app.state().setEditor((draft) => draft && { ...draft, body: "unsaved" }); });
-    dom.confirm = () => false;
-    app.state().closeEditor();
+    agree = false;
+    await act(async () => { await app.state().closeEditor(); });
     assert.equal(app.closed(), 0);
-    dom.confirm = () => true;
-    app.state().closeEditor();
+    agree = true;
+    await act(async () => { await app.state().closeEditor(); });
     assert.equal(app.closed(), 1);
-  } finally { dom.confirm = () => true; await app.unmount(); }
+  } finally { agree = true; await app.unmount(); }
 });
 
 test("missing bot scope fails closed without fetching or writing another scope", async () => {

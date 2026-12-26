@@ -4,7 +4,7 @@
  *  - ACCOUNT_PREF_KEYS are saved on the server for the signed-in user and
  *    follow them to every device: read and write them with `usePreference`.
  *  - DEVICE_PREF_KEYS stay in this browser, because they depend on its screen,
- *    speakers or microphone: use `useDevicePreference` (src/app/devicePreference.ts).
+ *    speakers or microphone: use `useDevicePreference` (src/lib/devicePreference.ts).
  *  - DEVICE_STORE_KEYS stay in this browser too, as shared stores.
  *
  * A new setting starts here, so where it is kept is a choice somebody made.
@@ -24,6 +24,7 @@ export const ACCOUNT_PREF_KEYS = {
   homePinnedBots: "bawthub-home-pinned-bots",
   // App
   homeWidgets: "home.widgets",
+  comingUpExamplesHidden: "home.coming-up-examples-hidden",
   minimumTextSize: "minimum-text-size",
   notificationPlacement: "notifications.placement",
   showOpsStrip: "show-ops-strip",
@@ -43,6 +44,8 @@ export const ACCOUNT_PREF_KEYS = {
   toolCardAutoDensity: "chat-tool-card-auto-density",
   reasoningWindowMode: "chat-reasoning-window-mode",
   reasoningKeepOpen: "chat-reasoning-keep-open",
+  reasoningModeBeforeHide: "chat-reasoning-mode-before-hide",
+  reasoningFoldAtEnd: "chat-reasoning-fold-at-end",
   reasoningDockExpanded: "chat-reasoning-dock-expanded",
   reasoningDockMaxHeight: "chat-reasoning-dock-max-height-vh",
   reasoningPopoutExpanded: "chat-reasoning-popout-expanded",
@@ -84,6 +87,7 @@ export const DEVICE_PREF_KEYS = {
   botBarExpanded: "floating-bots-expanded",
   chatWidth: "bawthub-chat-content-width",
   chatSplitRatio: "chat-split-ratio",
+  startSplitRatio: "start-split-ratio",
   relaySplitRatio: "relay-split-ratio",
   repoFileWidth: "repos-workspace-file-width",
   repoLens: "repos-workspace-lens",
@@ -139,7 +143,6 @@ export const DEVICE_STORE_KEYS = {
   avatarFrameRate: "bawthub-avatar-frame-rate",
   boardColumns: "bawthub-board-columns",
   healthDismissals: "health-alert-dismissals-v1",
-  liveAvatar: "bawthub-live-avatar",
   speakerMute: "bawthub-speaker-mute",
   splitView: "chat-split-view",
   studio: "bawthub-studio-preferences",

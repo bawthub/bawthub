@@ -119,22 +119,18 @@ Unset, the pinned frontend image is used as before.
 
 Optional embeddings overlay precedes voice. Every overlay is committed. The core app, frontend, Pocket worker, CPU STT worker and voice API run from **immutable, digest-pinned GHCR images** by default; no local build is required. Test tenants may opt into images built on their own host instead (see *Local images* below). `ghcr.io/bawthub/app` is the standard llm-bawt image. Frontend publication now uses the single `ghcr.io/bawthub/frontend` package: an explicitly authorized release builds and smokes native amd64/arm64 images, publishes one index digest, and writes a release receipt **without deploying production**. Production deployment remains separately gated. The voice CI workflow publishes Pocket, voice-backend and cpu-stt for an exact canonical source SHA after green CI. The example manifest pins the canonical v0.1.108 frontend index digest, including the corrected browser recorder and proxy credential required by the bundled voice backend. Repin the frontend with the voice backend when upgrading from older manifests. Bootstrap still accepts legacy `tenant-frontend` digests so existing installations can migrate without losing their old pin. Never replace a pin with a tag or an unverified amd64-only image. Private packages require the tenant host's normal read-only registry access.
 
-### Updating an install: `./bootstrap.sh update`
+### Updating an install: `./install.sh update`
 
-Most installs update by re-running `install.sh` (or `install.sh update`): it
-plans only pins this repository has published in `tenant.env.example`, keeps
-custom and commented-out (turned-off) pins, and calls `update --pins` below.
-By hand, after `git pull`, apply the checkout's newer image pins:
+`install.sh update` plans the update: only pins this repository has published in
+`tenant.env.example`; custom and commented-out (turned-off) pins are kept. Then
+it calls bootstrap, which applies a plan and can also be given one by hand:
 
 ```sh
-./deploy/bootstrap.sh update                  # pins from deploy/tenant.env.example
-./deploy/bootstrap.sh update --pins FILE      # explicit lines: KEY FROM TO (FROM - = absent)
+./deploy/bootstrap.sh update --pins FILE      # lines: KEY FROM TO (FROM - = absent)
 ```
 
-Without `--pins` it plans every image pin whose example value differs from your
-manifest, custom ones included; parts you turned off stay off. It refuses
-unless each target is digest-pinned, each pin is a plain `KEY=value` line and
-each FROM still matches the manifest, then backs the manifest up to `.update/` beside it (owner-only; the
+It refuses unless each target is digest-pinned, each pin is a plain `KEY=value`
+line and each FROM still matches the manifest, then backs the manifest up to `.update/` beside it (owner-only; the
 backup holds your secrets), rewrites only those lines, and runs `up` (which
 ends with `verify`). Every other byte of the manifest is kept. If `up` fails,
 it restores the backup and runs `up` again. The installer replaces the
@@ -174,7 +170,8 @@ and recovery did not verify (run `verify`, inspect the logs); `1` refused with
 nothing changed. Recovery restores image pins only: database migrations the new
 release applied stay applied. So `up` first saves a copy of both databases in
 `.update/databases/TENANT/` whenever it starts another release on existing data,
-and keeps the newest two once that start succeeds. An external database
+and keeps the newest two once that start succeeds. Repeated failures keep at
+most four: the first ones and the latest. An external database
 needs its own backups. When the disk has less room than the databases take, the
 update stops before it changes or downloads anything and says how much it needs. See
 [putting one back](../docs/INSTALL.md#put-back-a-copy-of-the-databases).
@@ -387,8 +384,8 @@ the app, it checks that the connections resolve to different databases,
 rejects frontend DBs with unmanaged/unbaselined tables, and runs
 `prisma migrate deploy` against the frontend database from the **committed**
 baseline. Reruns apply only pending migrations and preserve existing rows.
-The migration includes pgvector HNSW indexes and the partial unique task
-session index that Prisma cannot express in its schema.
+The migrations include the partial unique task session index, which Prisma
+cannot express in its schema.
 
 Tables of removed models (`HISTORIC_FRONTEND_TABLES`) are accepted, so an old
 install can update. When the database's history lists migrations the image does
@@ -397,14 +394,16 @@ skipped once this image's own are all applied, so a failed migration of the
 newer release does not stop the older one. That failed migration may be half
 applied and stays recorded; updating to it again needs it resolved first. The
 check is the older image's own, so going back works only to a release that
-already has it (v0.1.222 and older refuse a newer database).
+already has it (v0.1.221 and older refuse a newer database; when that happens the
+installer names the saved copy of the databases and how to put it back).
 
 Before skipping, the older image compares the database with its own expected
 catalog and refuses to start, changing nothing, if the newer release removed or
 retyped a table, column or enum value it needs, or added a column every new row
 must fill. Constraints and indexes are not compared. So to keep an update
-reversible, ship the release that stops using a table or column first and drop
-it in a later one.
+reversible, ship the release that stops using a table first, with the table in
+`RETIRED_FRONTEND_TABLES` (its catalog still lists it), and drop it in a later one.
+There is no such list for columns: dropping one always stops going back.
 
 External PostgreSQL requires a **pre-created, dedicated** frontend database
 and `EXTERNAL_FRONTEND_DATABASE_URL` with a user permitted to run the Prisma
@@ -414,47 +413,15 @@ both connections, including aliases pointing to the same database; it does not
 create external databases. Only the `public` frontend schema is supported.
 
 An old installation with frontend tables in the app DB, or frontend tables
-without Prisma migration history, **fails before migration** with a
-`TASK-1127` pointer. Do not attempt `db push` or mark an unknown schema as
-migrated. Migrate existing data through the separately reviewed cutover in
-TASK-1127; bootstrap deliberately never copies or drops it.
-
-### `./bootstrap.sh migrate-db` (inventory only)
-
-`migrate-db` reports what such an old installation holds and whether its rows
-fit the migrated schema. It changes no database contents in either mode: all
-reads run in read-only transactions, and in local mode it only starts the
-PostgreSQL container (as `up` does first). It reports:
-
-- the layout: `mixed` (frontend tables in the app DB), `db-push` (a frontend
-  DB without Prisma history), `separated` or `fresh`;
-- every source table as moved, historic (a removed model), app (left alone)
-  or unknown, with row counts;
-- each compatibility, data and dependency problem the cutover would refuse
-  (type changes, dropped columns that still hold data, NULLs into NOT NULL,
-  duplicate or orphan rows, sequence differences, new columns whose values
-  would be computed per row, publications, views, triggers, foreign keys
-  across the moved/not-moved boundary, and so on); a target constraint form
-  it has no data check for blocks rather than passing unchecked;
-- a verdict: `nothing-to-do`, `compatible` or `blocked`.
-
-Copying old rows into a freshly migrated database is only equivalent to
-migrating them in place if no migration transforms existing data. Every
-migration therefore has an entry in `frontend/prisma/tenant-migration-audit.json`
-pinning the sha256 of its `migration.sql` and a human classification,
-`schema-additive`, `table-removal` (drops only whole tables of a removed
-model, each listed in `HISTORIC_FRONTEND_TABLES`) or `transforming`. CI fails
-until a new or edited migration is audited, and the inventory blocks on any
-migration that is unaudited, changed since its audit, or `transforming`.
+without Prisma migration history, **fails before migration**. No released
+version ever created one. Do not attempt `db push` or mark an unknown schema as
+migrated; bootstrap deliberately never copies or drops its data.
 
 The expected schema is `frontend/prisma/tenant-expected-catalog.json`, baked
-into the pinned frontend image next to its migrations. CI regenerates it from
-a real `prisma migrate deploy` and fails on any difference (after changing a
+into the frontend image next to its migrations. CI regenerates it from a real
+`prisma migrate deploy` and fails on any difference (after changing a
 migration: `DATABASE_URL=<empty DB> node scripts/check-tenant-migrations.mjs
---write-catalog`). The JSON report is saved, mode 0600, under
-`${TENANT_STATE_DIR:-~/.local/share/bawthub/<tenant>}/` and records the
-frontend image ref and the sha256 of the catalog and of the audit file. The cutover itself (`--apply`,
-rollback) is TASK-1289 and is not implemented; `migrate-db` refuses options.
+--write-catalog`).
 
 ---
 
@@ -534,7 +501,8 @@ give its service's own authentication refusal: the frontend's `user_required`
 `missing_credentials` 401 (or the host guard's 421), and the house preview
 gate's 401. WebSocket upgrades must be refused too. Anything else, such as a
 200, a redirect, a 404, a 101 or no answer, fails `verify`, and so does a
-published port the probe doesn't know. Only `/api/health`, the sign-in and setup
+published port the probe doesn't know. A port that gives no answer is asked
+again for up to a minute first. Only `/api/health`, the sign-in and setup
 pages, static assets and the preview gate's one-use link are meant to answer
 without a session. Under an opt-out above (`ACCESS=trusted-lan`, an app auth
 mode, `BAWT_HOUSE_PREVIEW_GATE=off`), that service's finding is a warning.
@@ -777,6 +745,16 @@ the manifest. Its digest-pinned inspection renderer has no network and shares
 only a dedicated socket with the frontend (read-only mount there), independent
 of `AGENT_TOOLS`. It needs neither the key nor any login credentials. Do not
 publish a port for the renderer or share either inspection volume with bots.
+
+## The user the containers run as
+
+The app and the embeddings container start as root only to hand their volumes
+to a normal user, then run as that user (uid 1000). On the first start after an
+update they take over files the older root containers left; contents and
+permissions stay as they are, and an older image can still use the volumes.
+To run as someone else, set `LLM_BAWT_UID` (and `LLM_BAWT_GID`) in `tenant.env`
+before the first start. Changing it later needs a `chown -R` of the volumes; the
+app's log names each folder it can't write.
 
 ## GPU and optional services
 

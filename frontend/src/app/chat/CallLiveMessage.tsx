@@ -16,6 +16,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { Pencil, RotateCcw, Send, Square, X } from "lucide-react";
 import { useVoiceCallControls, type PendingSubmit } from "../voiceCallControls";
+import { RECONNECTING } from "../callReconnect";
 import { callComposerEdit, useCallComposerHeld } from "../callComposer";
 import type { BotColorPalette } from "./botColors";
 import { useCallEditsQueued } from "./queuedEdit";
@@ -139,9 +140,9 @@ export function newestUserMessage(
   return null;
 }
 
-function Chip({ icon, label, onClick, primary = false }: { icon: React.ReactNode; label: string; onClick: () => void; primary?: boolean }) {
+function Chip({ icon, label, onClick, primary = false, disabled = false }: { icon: React.ReactNode; label: string; onClick: () => void; primary?: boolean; disabled?: boolean }) {
   return (
-    <button type="button" onClick={onClick} title={label} className={`call-live-chip${primary ? " pri" : ""}`}>
+    <button type="button" onClick={onClick} disabled={disabled} title={label} className={`call-live-chip${primary ? " pri" : ""}`}>
       {icon}{label}
     </button>
   );
@@ -325,7 +326,7 @@ export function CallLiveMessage({ botId, lastUser, author, palette, isOutgoing, 
   const words = (
     <>
       <span data-testid="call-live-text">{body}</span>
-      {shown.kind === "speaking" && <span className="call-live-eq" aria-hidden="true"><i /><i /><i /></span>}
+      {shown.kind === "speaking" && !controls.reconnecting && <span className="call-live-eq" aria-hidden="true"><i /><i /><i /></span>}
     </>
   );
   return (
@@ -349,7 +350,8 @@ export function CallLiveMessage({ botId, lastUser, author, palette, isOutgoing, 
           {follower?.wordsOnly
             ? <LiveWords className={bodyClass} text={body}>{words}</LiveWords>
             : <div className={bodyClass} aria-live="polite">{words}</div>}
-          {waitsFor && <div className="call-live-unsent" data-testid="call-live-unsent">{controls.isPaused ? "Not sent yet. Auto-reply is paused, so press Send now." : `Not sent yet. Say “${waitsFor}” to send.`}</div>}
+          {controls.reconnecting && <div className="call-live-unsent" role="status" data-testid="call-live-reconnecting">{RECONNECTING}</div>}
+          {waitsFor && !controls.reconnecting && <div className="call-live-unsent" data-testid="call-live-unsent">{controls.isPaused ? "Not sent yet. Auto-reply is paused, so press Send now." : `Not sent yet. Say “${waitsFor}” to send.`}</div>}
         </UserBubbleFrame>
         {shown.kind === "speaking" && held && (
           <div className="call-live-acts"><span className="call-live-note">{editingQueued ? "Adding to your queued message" : "Adding to your draft"}</span></div>
@@ -363,7 +365,7 @@ export function CallLiveMessage({ botId, lastUser, author, palette, isOutgoing, 
               <Chip icon={<Pencil {...ICON} />} label="Edit" onClick={edit} />
             </span>
             <span className={shown.kind === "settling" ? "invisible" : undefined}>
-              <Chip icon={<Send {...ICON} />} label="Send now" onClick={sendNow} primary={!!review} />
+              <Chip icon={<Send {...ICON} />} label="Send now" onClick={sendNow} disabled={controls.reconnecting} primary={!!review} />
             </span>
           </div>
         )}
@@ -372,7 +374,7 @@ export function CallLiveMessage({ botId, lastUser, author, palette, isOutgoing, 
             <Chip icon={<RotateCcw {...ICON} />} label="Start over" onClick={startOver} />
             {/* Settling keeps Send now's space, so Start over never slides under a thumb aimed at it. */}
             <span className={shown.kind === "settling" ? "invisible" : undefined}>
-              <Chip icon={<Send {...ICON} />} label="Send now" onClick={sendNow} />
+              <Chip icon={<Send {...ICON} />} label="Send now" onClick={sendNow} disabled={controls.reconnecting} />
             </span>
           </div>
         )}
@@ -381,7 +383,7 @@ export function CallLiveMessage({ botId, lastUser, author, palette, isOutgoing, 
             {!follower?.wordsOnly &&<span className="call-live-cd" data-testid="call-live-countdown"><span className="call-live-cd-words">Sending in </span><span data-s={Math.ceil(reviewing.seconds)} /></span>}
             <Chip icon={<X {...ICON} />} label="Cancel" onClick={cancel} />
             <Chip icon={<Pencil {...ICON} />} label="Edit" onClick={edit} />
-            <Chip icon={<Send {...ICON} />} label="Send now" onClick={sendNow} primary />
+            <Chip icon={<Send {...ICON} />} label="Send now" onClick={sendNow} disabled={controls.reconnecting} primary />
           </div>
         )}
       </div>

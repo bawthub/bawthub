@@ -1,15 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowUpRight, Check, Circle, Loader2, LockKeyhole, RefreshCw } from "lucide-react";
-import { Button, Input } from "@/lib/ui";
-import { BotSelect } from "@/app/chat/BotSelect";
-import { BotChip } from "@/app/chat/BotChip";
-import { useBotColors } from "@/app/chat/useBotColors";
+import { Button, Input, Notice } from "@/lib/ui";
+import { BotSelect } from "@/lib/bots/BotSelect";
+import { BotChip } from "@/lib/bots/BotChip";
+import { useBotColors } from "@/lib/bots/useBotColors";
 import { getPalette } from "@/lib/botColorUtils";
 import { useBots } from "@/lib/useBots";
 import { isPrivateBot } from "@/lib/botTags";
-import { useAppStore } from "@/app/useAppStore";
-import { useLiveRefresh } from "@/app/notifications/liveRefresh";
+import { useAppStore } from "@/lib/useAppStore";
+import { useLiveRefresh } from "@/lib/notifications/liveRefresh";
 import { nextcloudApi, talkBindingHealth, talkConnectionLabel, talkDisconnectNotice, type TalkBootstrap, type TalkStatus } from "./nextcloudApi";
 
 const field = "grid min-w-0 gap-2 text-body text-white/75";
@@ -161,7 +161,7 @@ export default function NextcloudTalkPanel({ onChanged, client = nextcloudApi, s
       <span className="self-start rounded-full border border-sky-200/15 bg-sky-400/5 px-3 py-1.5 text-caption text-sky-100">Built into BawtHub · no extra service</span>
     </header>
     <SetupProgress status={data} />
-    {(error || notice) && <p role={error ? "alert" : "status"} className={`rounded-xl border p-3 text-body leading-relaxed ${error ? "border-red-300/20 bg-red-400/5 text-red-100" : "border-sky-300/20 bg-sky-400/5 text-sky-100"}`}>{error ?? notice}</p>}
+    {(error || notice) && <Notice tone={error ? "error" : "info"} live>{error ?? notice}</Notice>}
 
     <section className={pane} aria-labelledby="talk-account-title">
       <div className="mb-4 flex items-center gap-2"><LockKeyhole className="h-4 w-4 text-sky-200" /><h4 id="talk-account-title" className="text-body font-semibold text-white/90">1. Authorize your account</h4></div>
@@ -235,7 +235,7 @@ export default function NextcloudTalkPanel({ onChanged, client = nextcloudApi, s
 
 export function ProvisioningNotice({ status }: { status: TalkStatus }) {
   if (status.provisioning.available) return null;
-  return <aside className="rounded-xl border border-amber-200/20 bg-amber-300/[0.04] p-4"><h4 className="text-body font-semibold text-amber-100">Bot registration is not ready yet</h4><p className="mt-2 text-body leading-relaxed text-white/70">Account login and room discovery work independently. Automatic bot registration isn't available yet; reconnect a room with its bot's existing signing secret instead.</p><p className="mt-2 text-caption leading-relaxed text-white/55">No extra service will be required. Existing rooms and registrations remain untouched.</p></aside>;
+  return <Notice tone="warning" title="Bot registration is not ready yet"><p>Account login and room discovery work independently. Automatic bot registration isn't available yet; reconnect a room with its bot's existing signing secret instead.</p><p className="text-caption">No extra service will be required. Existing rooms and registrations remain untouched.</p></Notice>;
 }
 
 export function SetupProgress({ status }: { status: TalkStatus }) {

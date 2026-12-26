@@ -1,3 +1,4 @@
+import type { MaterialOverrides } from "@/lib/avatarSettings";
 import * as THREE from "three";
 import type { StyleControlSpec } from "./styleLayers";
 import type { ControlsSpec } from "./modelControls";
@@ -7,6 +8,20 @@ export interface Preset {
   name: string;
   pos: [number, number, number];
   tgt: [number, number, number];
+  /** Full only: what must stay in view, so it can be refitted as the bars over the canvas change. */
+  body?: BodyExtent;
+}
+
+/** The standing model's measured size, and the canvas it was measured for. */
+export interface BodyExtent {
+  minY: number;
+  maxY: number;
+  cx: number;
+  halfW: number;
+  /** Its nearest point to the camera. */
+  frontZ: number;
+  fov: number;
+  aspect: number;
 }
 
 export interface MeshInfo {
@@ -58,22 +73,7 @@ export interface AnimationClipConfig {
   path: string;
 }
 
-export interface MaterialOverrides {
-  /** Per-material visibility: key = "meshName::materialName" → false = hidden */
-  materialVisibility: Record<string, boolean>;
-  /** Per-material color tint: key = "meshName::materialName" → hex color */
-  colorTints: Record<string, string>;
-  /** Global shininess override */
-  shininess: number;
-  /** Model-declared style control values by id (0..1); missing = model default */
-  styleControls?: Record<string, number>;
-  /** Imported menu parameter values by name; missing = model default */
-  modelControls?: Record<string, number>;
-  /** What the menu builds on: "startup" (the menu's startup look) or "file"
-   *  (a look from before the model had a menu, on the file's state). Chosen
-   *  when a look loads and saved with it; missing = inferred on load. */
-  modelControlsBase?: "file" | "startup";
-}
+export type { MaterialOverrides };
 
 export interface PersistedSettings {
   meshVisibility: Record<string, boolean>;
@@ -93,12 +93,6 @@ export interface OrigMaterialProps {
   shininess: number;
   colorWrite: boolean;
   depthWrite: boolean;
-}
-
-/** Which of a model's shapes drive lip sync and blinking, as "MeshName::MorphName". */
-export interface MorphTargetMappings {
-  mouthOpen?: string;
-  blink?: string;
 }
 
 export interface MorphRef {

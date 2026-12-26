@@ -7,7 +7,7 @@ import { toolsApi } from "@/app/tools/api";
 import { runtimeSetting } from "@/app/tools/runtimeSettings";
 import { useClearVoiceOverrides } from "../useChatVoiceControls";
 import { fetchBots, type BotRecord } from "@/lib/useBots";
-import { forgetListedClips } from "@/lib/voiceCatalog/useVoiceAudition";
+import { forgetListedClips } from "@/app/voiceCatalog/useVoiceAudition";
 import type { ManagedVoice } from "./VoiceRow";
 
 export function canRenameVoice(voice: MultiProviderVoice): boolean {

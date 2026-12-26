@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { lockedCoordinator, mainContact, proposeTeam, reportsTo, roleOf, suggestedEndpoints, teamFlow, withCoordinator, type TeamPreset } from "./teamPlan";
+import { lockedCoordinator, mainContact, proposeTeam, purposes, reportsTo, roleOf, startingCoordinator, suggestedEndpoints, teamFlow, withCoordinator, type TeamPreset } from "./teamPlan";
 
 // A catalog shaped like the stock pack: alphabetical, roles only in tags.
 const catalog: TeamPreset[] = [
@@ -91,7 +91,10 @@ test("teamFlow describes the chain in plain words", () => {
   const small = proposeTeam(catalog, "software", "small");
   assert.equal(teamFlow(small, proposed(small), nameOf), "You tell Jo what you want. Jo hands work to Ada. Di reviews each change.");
   const everyday = proposeTeam(catalog, "everyday");
-  assert.equal(teamFlow(everyday, proposed(everyday), nameOf), "You tell Jo what you want. Ed is there for everyday questions and writing.");
+  assert.equal(teamFlow(everyday, proposed(everyday), nameOf),
+    "Give Jo the jobs that take a while, like “compare laptops for school and pick one”. Ask Ed quick questions, like “what goes with salmon?”. If you’re not sure, start with Jo.");
+  assert.equal(teamFlow(everyday, new Set(["p/jo"]), nameOf), "You tell Jo what you want.");
+  assert.equal(teamFlow(everyday, new Set(["p/ed"]), nameOf), "You tell Ed what you want.");
   assert.equal(teamFlow(team, new Set(), nameOf), "Pick at least one bot.");
 });
 
@@ -104,4 +107,18 @@ test("a new install's selection always has a coordinator, and the last one is lo
   assert.equal(lockedCoordinator(["p/jo", "p/ed"], catalog, true), "p/jo");
   assert.equal(lockedCoordinator(["p/jo", "p/kit"], catalog, true), null, "with two, either may go");
   assert.equal(lockedCoordinator(["p/jo"], catalog, false), null);
+});
+
+test("one coordinator alone is the first team on offer, by its own name", () => {
+  assert.deepEqual(purposes({ name: "Jo", icon: "🦊" }).map((p) => [p.id, p.title]), [
+    ["solo", "Just Jo"], ["everyday", "Everyday help"], ["software", "Building software"]]);
+  assert.equal(purposes(null)[0].title, "Just a coordinator");
+  const on = proposeTeam(catalog, "solo").filter((m) => m.proposed).map((m) => `${m.role}:${nameOf(m.ref)}`);
+  assert.deepEqual(on, ["coordinator:Jo"]);
+});
+
+test("the coordinator setup talks about is the checked one, else the one it would add", () => {
+  assert.equal(startingCoordinator([], catalog)?.name, "Jo");
+  assert.equal(startingCoordinator(["p/ada", "p/kit"], catalog)?.name, "Kit");
+  assert.equal(startingCoordinator([], catalog.filter((p) => !p.coordinates)), null);
 });

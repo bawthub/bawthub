@@ -2,14 +2,15 @@ import clsx from "clsx";
 import { Ban, Loader2 } from "lucide-react";
 import { useState } from "react";
 
-import { BotChip } from "@/app/chat/BotChip";
+import { BotChip } from "@/lib/bots/BotChip";
 import { useRelayParty } from "@/app/notifications/InterBotRelay";
-import { useAppStore } from "@/app/useAppStore";
+import { useAppStore } from "@/lib/useAppStore";
 
-import { formatFullTimestamp, formatRelativeTime } from "../../_lib/dates";
+import { formatFullTimestamp, formatRelativeTime } from "@/lib/dates";
 import { cancelOutcome, untilLabel } from "../_lib/quiesce";
-import type { OpsJob, QuiesceMember } from "../_lib/types";
+import type { OpsJob, QuiesceMember } from "@/lib/opsApi";
 import { ops } from "../_lib/useGovernance";
+import { emitAppEvent } from "@/lib/appEvents";
 
 /**
  * TASK-1233 (f) — a quiesce job's hold, as llm-bawt reports it: the driver's
@@ -37,7 +38,7 @@ export default function QuiesceJobStatus({ job, now }: { job: OpsJob; now: numbe
     try {
       const res = await ops.cancel(job.id, operator);
       setResult({ tone: "ok", text: res.cancelled ? "Cancelled — holds released, no action submitted" : "Already cancelled" });
-      window.dispatchEvent(new Event("approvals:refresh"));
+      emitAppEvent("approvals:refresh");
     } catch (e) {
       setResult({ tone: "error", text: cancelOutcome(e) });
     } finally {

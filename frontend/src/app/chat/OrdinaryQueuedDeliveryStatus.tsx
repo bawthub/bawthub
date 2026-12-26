@@ -8,7 +8,7 @@ import { useSideChats } from "./sideChat/sideChatStore";
 import { retrySender } from "./stream/sendAnyway";
 import { useChatStore } from "./useChatStore";
 import type { Message } from "./messageTypes";
-import { useAppStore } from "../useAppStore";
+import { useAppStore } from "@/lib/useAppStore";
 import { QueuedButton, QueuedButtons } from "./QueuedButtons";
 import { canEditQueued, startQueuedEdit, useQueuedEdit } from "./queuedEdit";
 import { useCachedLiveOpsJobs } from "../system/useLiveOpsJobs";

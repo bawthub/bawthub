@@ -17,13 +17,14 @@ from bawthub.constants import (
     FINAL_ONLY_STT_PROVIDERS,
     MIN_SILENCE_BEFORE_PAUSE_SEC,
     MIN_SILENCE_INCOMPLETE_SEC,
+    MIN_SILENCE_UNFINISHED_SEC,
     MIN_SPEECH_SEC,
     MIN_SPEECH_WORDS,
     PAUSE_THRESHOLD,
-    RECORDINGS_DIR,
     SAMPLE_RATE,
     SAMPLES_PER_FRAME,
     SHORT_TURN_WORDS,
+    VOICE_WITHOUT_WORDS_MAX_SEC,
 )
 from bawthub.exceptions import make_ora_error
 from bawthub.heard_cut import HeardTracker, post_heard_cut
@@ -36,7 +37,6 @@ from bawthub.llm.llm_utils import (
 )
 from bawthub.llm.spoken_answer import answer_spoken, last_user_text, say
 from bawthub.quest_manager import Quest, QuestManager
-from bawthub.recorder import Recorder
 from bawthub.reply import HandlerOutput, Reply
 from bawthub.speaker_level_gate import (
     SpeakerLevelGate,
@@ -66,7 +66,7 @@ from bawthub.tts.call_turns import (
 )
 from bawthub.tts.idle_sleep import get_tts_power
 from bawthub.tts.realtime_queue import CALL_LEAD_S, DEFAULT_LEAD_S
-from bawthub.tts.segmented import SEGMENT_IDLE_S, SegmentedTTS
+from bawthub.tts.segmented import SegmentedTTS, segment_idle_s
 from bawthub.tts.standin import reply_voice
 from bawthub.tts.stream_line import open_stream
 from bawthub.tts.utterance import (
@@ -131,6 +131,21 @@ def ends_sentence(word: str) -> bool:
     return word.endswith((".", "?", "!"))
 
 
+# English words that always lead on to another one. Only sure ones: "to", "for"
+# and "with" do end sentences.
+_LEADS_ON = frozenset(
+    "a an the and or but because if my your our their every than".split()
+)
+
+
+def leaves_unfinished(words: str) -> bool:
+    """TASK-4142: True when the last word heard can't end a sentence."""
+    said = words.lower().split()
+    if not said or ends_sentence(said[-1]):
+        return False
+    return said[-1].strip(_CLOSERS + ",;:.…") in _LEADS_ON
+
+
 def _exception_has_cause(exc: BaseException, target_type: type[BaseException]) -> bool:
     current: BaseException | None = exc
     while current is not None:
@@ -187,7 +202,9 @@ def _refused_before_admission(exc: BaseException) -> bool:
 
 
 class BawtHubHandler(AsyncStreamHandler):
-    def __init__(self) -> None:
+    def __init__(self, page_id: str = "") -> None:
+        # The page running this call, as it names itself.
+        self.page_id = page_id
         super().__init__(
             input_sample_rate=SAMPLE_RATE,
             # IMPORTANT! If set to a higher value, will lead to choppy audio. 🤷‍♂️
@@ -199,7 +216,6 @@ class BawtHubHandler(AsyncStreamHandler):
         # TASK-3867: what is in the caller's message box, for their next words.
         self.attachments = CallAttachments()
         self._leave_attachments = False
-        self.recorder = Recorder(RECORDINGS_DIR) if RECORDINGS_DIR else None
 
         self.quest_manager = QuestManager()
 
@@ -261,6 +277,14 @@ class BawtHubHandler(AsyncStreamHandler):
         # TASK-3252: input-clock times of the words accepted into the current
         # user message; the final speech pass keeps only re-read words there.
         self.turn_word_secs: list[float] = []
+        # The words as first heard: a review replaces the message's own text
+        # with corrected wording, which no longer lines up with their times.
+        self.turn_live_words: list[str] = []
+        # TASK-4199: the start of this message, said before the connection
+        # dropped; its audio is gone, so it is never read again.
+        self.turn_carried_text = ""
+        # TASK-4115: input-clock times of recent words a filter turned away.
+        self.rejected_secs: collections.deque[float] = collections.deque(maxlen=200)
         # TASK-2612: last ASR word, so a mid-sentence pause waits longer. Only
         # for STT that punctuates (known per provider, or seen in this call):
         # Vosk never does, and its bare words would all look unfinished.
@@ -373,6 +397,10 @@ class BawtHubHandler(AsyncStreamHandler):
                     self._delivered.appendleft((text, started_at, turn_id))
             await asyncio.sleep(0.2)
 
+    def stop_sending(self) -> None:
+        """TASK-4199: this call goes on in another connection of its page."""
+        self.ended = True
+
     def _release_unspoken(self) -> None:
         """Leave what this call hasn't spoken to chat voice.
 
@@ -458,8 +486,6 @@ class BawtHubHandler(AsyncStreamHandler):
                 heard_sec,
                 self.input_peak_rms,
             )
-        if self.recorder is not None:
-            await self.recorder.shutdown()
 
     @property
     def turn_in_flight(self) -> bool:
@@ -541,6 +567,9 @@ class BawtHubHandler(AsyncStreamHandler):
     async def _begin_reply(self, scripted: str | None = None) -> Reply:
         """Take the turn for a new reply. Call with the transition lock held."""
         self.reply = reply = Reply(self.output_queue, scripted=scripted)
+        if scripted is None:
+            said = last_user_text(self.chatbot.chat_history).strip()
+            reply.unsent_words = "" if said == USER_SILENCE_MARKER else said
         # TASK-299 — LLM request about to start; first token still pending.
         await self.set_phase("waiting_llm")
         # Empty message to signal we've started responding.
@@ -555,15 +584,6 @@ class BawtHubHandler(AsyncStreamHandler):
     async def _generate_response_task(self, reply: Reply):
         scripted = reply.scripted
         output_queue = reply.output_queue
-
-        await output_queue.put(
-            ora.ResponseCreated(
-                response=ora.Response(
-                    status="in_progress",
-                    voice=self.tts_voice or "missing",
-                )
-            )
-        )
 
         llm_stopwatch = Stopwatch()
 
@@ -626,6 +646,7 @@ class BawtHubHandler(AsyncStreamHandler):
         # opens a new segment and prebuffers again.
         speak_lock = asyncio.Lock()
         idle_task: asyncio.Task | None = None
+        last_text = ""
 
         async def flush_prebuffer() -> None:
             nonlocal tts_prebuffer, tts_prebuffer_chars
@@ -635,7 +656,7 @@ class BawtHubHandler(AsyncStreamHandler):
 
         async def end_segment_when_idle() -> None:
             nonlocal tts_prebuffer_flushed, idle_task
-            await asyncio.sleep(SEGMENT_IDLE_S)
+            await asyncio.sleep(segment_idle_s(last_text))
             # Past the wait, finish even if more text or the reply's end
             # arrives: they queue on speak_lock behind this segment's EOS.
             if idle_task is asyncio.current_task():
@@ -721,6 +742,27 @@ class BawtHubHandler(AsyncStreamHandler):
                 self.output_queue.put_nowait(
                     ora.BawtHubAttachmentsClaimed(keys=[i.key for i in taken.items])
                 )
+        if scripted is None and self.ended:
+            # TASK-4199: the call went on in another connection, which has
+            # these words and sends them itself.
+            settle_attachments(asyncio.CancelledError())
+            reply.answer_ready.set()
+            return
+        # The page drops the caller's words when it hears of the reply, so it
+        # hears only now that they go out: an upload can hold them for seconds
+        # (TASK-4209). The form check below is the first to carry them; once it
+        # has, sending them again could answer the form and post a message.
+        created = ora.ResponseCreated(
+            response=ora.Response(
+                status="in_progress",
+                voice=self.tts_voice or "missing",
+            )
+        )
+        reply.unsent_words = ""
+        voice_sessions.reply_begun(
+            self.page_id, created.event_id, words_sent=scripted is None
+        )
+        await output_queue.put(created)
         spoken = (
             None
             if scripted is not None or (taken is not None and taken.items)
@@ -818,6 +860,8 @@ class BawtHubHandler(AsyncStreamHandler):
                                 tts_prebuffer_flushed = True
                         else:
                             await tts.send(delta)
+                    if delta.strip():
+                        last_text = delta
                     arm_idle()
                 else:
                     # No TTS this turn — the _tts_loop normally appends each
@@ -993,6 +1037,7 @@ class BawtHubHandler(AsyncStreamHandler):
         float_audio = audio_to_float32(array)
         self.speaker_gate.add_frame(self.audio_received_sec(), float_audio)
         self.voice_filter.add_audio(self.audio_received_sec(), float_audio)
+        self.review.read_ahead()
 
         amplitude = float(np.sqrt((float_audio**2).mean()))
         self.input_peak_rms = max(self.input_peak_rms, amplitude)
@@ -1021,7 +1066,6 @@ class BawtHubHandler(AsyncStreamHandler):
             await self.review.hold_on_speech(stt)
 
             if self.determine_pause():
-                logger.info("Pause detected (bot=%s)", self.bot_id)
                 await self.output_queue.put(ora.InputAudioBufferSpeechStopped())
                 # TASK-299 — end-of-turn captured; flushing STT before the LLM.
                 await self.set_phase("captured")
@@ -1035,7 +1079,7 @@ class BawtHubHandler(AsyncStreamHandler):
             if stt.current_time > self.stt_link.end_of_flush_time:
                 self.stt_link.end_of_flush_time = None
                 elapsed = self.stt_link.flush_timer.time()
-                rtf = stt.delay_sec / elapsed
+                rtf = self.stt_link.flush_sec / elapsed
                 logger.info(
                     "Flushing finished, took %.1f ms, RTF: %.1f", elapsed * 1000, rtf
                 )
@@ -1090,36 +1134,44 @@ class BawtHubHandler(AsyncStreamHandler):
             self.user_turn_word_count >= MIN_SPEECH_WORDS
             and speech_duration >= MIN_SPEECH_SEC
         )
-        required_silence = (
-            MIN_SILENCE_BEFORE_PAUSE_SEC
-            if not self.stt_link.punctuates
-            or self.review.keyword_said()
-            or (
-                ends_sentence(self.user_turn_last_word)
-                # TASK-2963: Moshi puts a full stop on a mid-sentence breath,
-                # so a turn of a word or two ("I.") waits the longer silence.
-                and self.user_turn_word_count >= SHORT_TURN_WORDS
-            )
-            else max(MIN_SILENCE_BEFORE_PAUSE_SEC, MIN_SILENCE_INCOMPLETE_SEC)
+        if self.review.keyword_said():
+            required_silence = MIN_SILENCE_BEFORE_PAUSE_SEC
+        elif leaves_unfinished(self.user_turn_last_word):
+            required_silence = MIN_SILENCE_UNFINISHED_SEC
+        elif not self.stt_link.punctuates or (
+            ends_sentence(self.user_turn_last_word)
+            # TASK-2963: Moshi puts a full stop on a mid-sentence breath,
+            # so a turn of a word or two ("I.") waits the longer silence.
+            and self.user_turn_word_count >= SHORT_TURN_WORDS
+        ):
+            required_silence = MIN_SILENCE_BEFORE_PAUSE_SEC
+        else:
+            required_silence = MIN_SILENCE_INCOMPLETE_SEC
+        required_silence = max(MIN_SILENCE_BEFORE_PAUSE_SEC, required_silence)
+        if (
+            not enough_speech
+            or stt.pause_prediction.value <= PAUSE_THRESHOLD
+            or time_since_last_message < required_silence
+        ):
+            return False
+        # TASK-4142: the recognizer can go quiet on speech the mic still hears.
+        if (
+            time_since_last_message < required_silence + VOICE_WITHOUT_WORDS_MAX_SEC
+            and self.review.caller_voice_in_last(MIN_SILENCE_BEFORE_PAUSE_SEC)
+        ):
+            return False
+        # Enough to tell a caller who paused from words that were never heard.
+        now = self.audio_received_sec()
+        logger.info(
+            "Pause detected (bot=%s): %.1fs since the last word (needs %.1fs), "
+            "mic peak %.0f dB since then, caller's level %s dB",
+            self.bot_id,
+            time_since_last_message,
+            required_silence,
+            self.speaker_gate.peak_db(now - time_since_last_message, now),
+            self.speaker_gate.reference_db,
         )
-        sustained_pause = (
-            stt.pause_prediction.value > PAUSE_THRESHOLD
-            and time_since_last_message >= required_silence
-        )
-
-        if enough_speech and sustained_pause:
-            logger.debug(
-                "Pause detected: prediction=%.2f > threshold=%.2f, "
-                "silence=%.2fs >= %.2fs, words=%d, speech=%.2fs",
-                stt.pause_prediction.value,
-                PAUSE_THRESHOLD,
-                time_since_last_message,
-                MIN_SILENCE_BEFORE_PAUSE_SEC,
-                self.user_turn_word_count,
-                speech_duration,
-            )
-            return True
-        return False
+        return True
 
     async def emit(  # pyright: ignore[reportIncompatibleMethodOverride]
         self,
@@ -1173,6 +1225,7 @@ class BawtHubHandler(AsyncStreamHandler):
                 if data.text and not await self.barge_in.heard_is_caller(
                     data.text, word_input_sec
                 ):
+                    self.rejected_secs.append(word_input_sec)
                     continue
                 if data.text and not self.speaker_gate.accept_word(word_input_sec):
                     gate = self.speaker_gate
@@ -1183,6 +1236,7 @@ class BawtHubHandler(AsyncStreamHandler):
                         gate.threshold_db(word_input_sec) or 0.0,
                         gate.reference_db or 0.0,
                     )
+                    self.rejected_secs.append(word_input_sec)
                     continue
                 # Checked after the awaits above: Start over can land meanwhile.
                 if data.text and word_input_sec < self._start_over_sec:
@@ -1223,10 +1277,14 @@ class BawtHubHandler(AsyncStreamHandler):
                     self.stt_link.punctuates = True
                 is_new_message = await self.add_chat_message_delta(data.text, "user")
                 if is_new_message:
+                    self.turn_carried_text = ""
                     self.turn_word_secs = []
+                    self.turn_live_words = []
                 # One time per word: an event can carry several ("AdGuard and"),
                 # and the final pass needs a time for every word of the text.
-                self.turn_word_secs.extend([word_input_sec] * len(data.text.split()))
+                live_words = data.text.split()
+                self.turn_word_secs.extend([word_input_sec] * len(live_words))
+                self.turn_live_words.extend(live_words)
                 if is_new_message:
                     # Ensure we don't stop after the first word if the VAD didn't have
                     # time to react.
@@ -1343,7 +1401,6 @@ class BawtHubHandler(AsyncStreamHandler):
             def new_session() -> BaseTTSProvider:
                 return template.new_session(
                     voice=session_voice,
-                    recorder=self.recorder,
                     # Pace reply audio by wall clock, not mic samples: the
                     # phone pauses its mic for 2.5 s when the first reply
                     # starts (echo calibration), and a mic-sample clock froze
@@ -1471,7 +1528,8 @@ class BawtHubHandler(AsyncStreamHandler):
     async def interrupt_bot(self, *, keep_unheard: bool = True):
         """Cut off the reply in flight.
 
-        ``keep_unheard`` False drops it even if the caller heard none of it.
+        ``keep_unheard`` False drops it even if the caller heard none of it,
+        along with words of theirs that hadn't gone out yet.
         """
         # TASK-298 — hold the turn-transition lock so an interrupt can't
         # interleave with a turn being started by generate_response (the two
@@ -1497,9 +1555,15 @@ class BawtHubHandler(AsyncStreamHandler):
             dropped, self.output_queue = self.output_queue, asyncio.Queue()
             reply.cancelled = True
             while not dropped.empty():
-                # The page must still hear which attachments went (TASK-3867).
+                # The page must still hear which attachments went (TASK-3867),
+                # that words went out, and the word that interrupts (TASK-4209).
                 item = dropped.get_nowait()
-                if isinstance(item, ora.BawtHubAttachmentsSent):
+                if isinstance(
+                    item,
+                    ora.BawtHubAttachmentsSent
+                    | ora.ResponseCreated
+                    | ora.ConversationItemInputAudioTranscriptionDelta,
+                ):
                     self.output_queue.put_nowait(item)
 
             # Push some silence to flush the Opus state.
@@ -1517,6 +1581,11 @@ class BawtHubHandler(AsyncStreamHandler):
             reply.over = True
             # It is the caller's turn, so a second interruption finds nothing.
             await self.add_chat_message_delta("", "user")
+            if reply.unsent_words and keep_unheard:
+                # TASK-4209: they never went out; what comes next joins them.
+                await self._take_back(reply.unsent_words)
+            elif reply.unsent_words:
+                await self.output_queue.put(ora.BawtHubUtteranceDiscarded())
             # TASK-299 — bot turn cancelled; we're listening to the user again.
             await self.set_phase("listening")
 
@@ -1566,6 +1635,8 @@ class BawtHubHandler(AsyncStreamHandler):
             self.user_turn_started_sec = self.waiting_for_user_start_time
 
     async def update_session(self, session: ora.SessionConfig):
+        if self.bot_id is None and session.resumed is None:
+            voice_sessions.forget_replies(self.page_id)
         voice_set = "voice" in session.model_fields_set
         # A partial update leaves the selected voice alone. A null value
         # deliberately returns the call to its provider's default voice.
@@ -1657,11 +1728,47 @@ class BawtHubHandler(AsyncStreamHandler):
             self.avatar_visible = session.avatar_visible
             logger.info(f"Avatar visible set to: {self.avatar_visible}")
 
-        if not session.allow_recording and self.recorder:
-            await self.recorder.add_event("client", ora.SessionUpdate(session=session))
-            await self.recorder.shutdown(keep_recording=False)
-            self.recorder = None
-            logger.info("Recording disabled for a session.")
+        if session.resumed is not None:
+            await self._resume(session.resumed)
+
+    async def _resume(self, resumed: ora.ResumedCall) -> None:
+        """TASK-4199: take back the words a dropped connection left unsent."""
+        text = resumed.unsent_text.strip()
+        logger.info("Call resumed after a dropped connection (%d chars)", len(text))
+        # They may have gone out in the moment the connection died.
+        sent = bool(text) and voice_sessions.sent_unseen(
+            self.page_id, resumed.last_response
+        )
+        await self.output_queue.put(
+            ora.BawtHubCallResumed(
+                last_response=voice_sessions.newest_reply(self.page_id),
+                words_sent=sent,
+            )
+        )
+        if sent:
+            logger.info("Those words had already been sent")
+            return
+        if not text or self.chatbot.conversation_state() != "waiting_for_user":
+            return
+        await self._take_back(text)
+
+    async def _take_back(self, text: str) -> None:
+        """The caller's turn starts with words that never went out.
+
+        They stand as if just said: a pause reviews and sends them, the next
+        words join them, and pause or the send keyword holds them.
+        """
+        await self.add_chat_message_delta(text, "user")
+        self.turn_carried_text = text
+        self.turn_word_secs = []
+        self.turn_live_words = []
+        words = text.split()
+        self.user_turn_word_count = max(len(words), MIN_SPEECH_WORDS)
+        self.user_turn_last_word = words[-1]
+        self.user_turn_started_sec = self.audio_received_sec() - MIN_SPEECH_SEC
+        if self.stt_link.stt is not None:
+            # As for a first word: the caller may be mid-sentence.
+            self.stt_link.stt.pause_prediction.value = 0.0
 
     async def receive_text_prompt(self, text: str, attachments: bool = True):
         prompt = text.strip()
@@ -1752,7 +1859,7 @@ class BawtHubHandler(AsyncStreamHandler):
         # TASK-299 — user-forced end-of-turn captured; flushing before the LLM.
         await self.set_phase("captured")
 
-        await self.stt_link.flush(self.stt_link.stt)
+        await self.stt_link.flush(self.stt_link.stt, mid_speech=True)
 
     async def start_over(self) -> None:
         """TASK-3883: drop everything heard so far and keep listening.
@@ -1784,6 +1891,8 @@ class BawtHubHandler(AsyncStreamHandler):
         self.user_turn_word_count = 0
         self.user_turn_last_word = ""
         self.turn_word_secs = []
+        self.turn_live_words = []
+        self.turn_carried_text = ""
         # The caller just acted: the long-silence nudge counts from now, not
         # from the end of the last reply.
         self.waiting_for_user_start_time = self.audio_received_sec()

@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "@/lib/AppLink";
-import DiffView from "@/lib/DiffView";
+import DiffView from "@/app/diffs/DiffView";
 import { toolsApi, type PromptRecord, type PromptSummary } from "@/app/tools/api";
 import { getErrorMessage, type EditorTab } from "../_lib/promptEditor";
 import { usePromptEditor, type PromptEditorScope } from "../_lib/usePromptEditor";

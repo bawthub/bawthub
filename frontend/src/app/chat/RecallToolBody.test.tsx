@@ -6,7 +6,7 @@ import { MemoryRouter } from "react-router-dom";
 import { renderToStaticMarkup } from "react-dom/server";
 import RecallToolBody, { RecallResultView } from "./RecallToolBody";
 import { ChatPaneBotContext } from "./chatPaneBot";
-import { useAppStore } from "../useAppStore";
+import { useAppStore } from "@/lib/useAppStore";
 import { parseRecallRequest, parseRecallResult } from "./recallResult";
 import type { ToolActivityCall } from "./activity/agentActivity";
 import { TOOL_RESULT_BODIES, toolResultRendererId } from "./toolResults/registry";

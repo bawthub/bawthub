@@ -23,7 +23,8 @@ import {
 import type { Message, MessageAttachment, TokenUsage } from "./messageTypes";
 export type { Message, MessageAttachment, TokenUsage } from "./messageTypes";
 export { imageAttachments } from "./messageTypes";
-import { deduplicateMessages, sortMessages, parseTimestamp } from "./history/messageMerge";
+import { deduplicateMessages, sortMessages } from "./history/messageMerge";
+import { toEpochSeconds } from "@/lib/dates";
 export { deduplicateMessages, sortMessages } from "./history/messageMerge";
 
 export interface BotChatState {
@@ -272,7 +273,8 @@ interface ChatStore {
    * Called after its turns finish; a missing result must not imply success. */
   resolvePendingActivity: (botId: string) => void;
 
-  /** Set the partial response text for a user message (resume case). */
+  /** Set the partial response text for a user message (resume case). Keeps the
+   *  live text already past the end of `content`; "" clears. */
   setPartialResponse: (botId: string, userMessageId: string, content: string) => void;
   /** TASK-360 (P4): stash resumed partial reasoning for a user message. */
   setPartialReasoning: (botId: string, userMessageId: string, reasoning: string) => void;
@@ -516,7 +518,7 @@ function decayBot(bot: BotChatState, botId: string): BotChatState {
 
   // Derive new oldest timestamp from the first retained message.
   const newOldestTs = trimmed[0]?.timestamp != null
-    ? parseTimestamp(trimmed[0].timestamp)
+    ? toEpochSeconds(trimmed[0].timestamp)
     : bot.oldestTimestamp;
 
   return {
@@ -537,6 +539,12 @@ function decayBot(bot: BotChatState, botId: string): BotChatState {
 
 function ensureBot(bots: Record<string, BotChatState>, botId: string): BotChatState {
   return bots[botId] ?? { ...DEFAULT_BOT_STATE };
+}
+
+/** A turn's saved text, plus the live text that streamed past it while it was
+ *  being read. Both count from the turn's start, so the tail lines up. */
+function withNewerTail(saved: string, live: string | undefined): string {
+  return saved && live && live.length > saved.length ? saved + live.slice(saved.length) : saved;
 }
 
 function updateBot(
@@ -1238,12 +1246,14 @@ const _createStore = () => create<ChatStore>((set, get) => ({
 
   setPartialResponse: (botId, userMessageId, content) =>
     set((s) => updateBot(s, botId, (bot) => {
-      if (bot.partialResponseByUserMsgId[userMessageId] === content) return bot;
+      const existing = bot.partialResponseByUserMsgId[userMessageId];
+      const next = withNewerTail(content, existing);
+      if (existing === next) return bot;
       return {
         ...bot,
         partialResponseByUserMsgId: {
           ...bot.partialResponseByUserMsgId,
-          [userMessageId]: content,
+          [userMessageId]: next,
         },
       };
     })),
@@ -1251,12 +1261,14 @@ const _createStore = () => create<ChatStore>((set, get) => ({
   // TASK-360 (P4): stash resumed partial reasoning for a user message.
   setPartialReasoning: (botId, userMessageId, reasoning) =>
     set((s) => updateBot(s, botId, (bot) => {
-      if (bot.partialReasoningByUserMsgId[userMessageId] === reasoning) return bot;
+      const existing = bot.partialReasoningByUserMsgId[userMessageId];
+      const next = withNewerTail(reasoning, existing);
+      if (existing === next) return bot;
       return {
         ...bot,
         partialReasoningByUserMsgId: {
           ...bot.partialReasoningByUserMsgId,
-          [userMessageId]: reasoning,
+          [userMessageId]: next,
         },
       };
     })),

@@ -225,7 +225,7 @@ export default function AnchoredChatActionsPanel({ triggerRef, children, maxColu
       }}
       data-composer-actions-panel
       data-menu-columns={layout.columns}
-      className="chat-settings-popover fixed z-[1000] rounded-xl border border-cyan-200/15 shadow-xl overflow-x-hidden overflow-y-auto overscroll-contain"
+      className="chat-settings-popover fixed z-popup rounded-xl border border-cyan-200/15 shadow-xl overflow-x-hidden overflow-y-auto overscroll-contain"
       // Inline pickers scroll inside their column, sized from the menu's room.
       style={{ ...layout.position, "--chat-menu-h": `${layout.position.maxHeight}px` } as CSSProperties}
     >

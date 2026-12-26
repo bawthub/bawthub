@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
-import type { PreviewBody } from "@/lib/voiceCatalog/audition";
-import { useVoiceAudition } from "@/lib/voiceCatalog/useVoiceAudition";
+import type { PreviewBody } from "@/app/voiceCatalog/audition";
+import { useVoiceAudition } from "@/app/voiceCatalog/useVoiceAudition";
 
 /**
  * TASK-3472: the mixer's clips (the mix, a solo voice, a picker audition) in
@@ -68,5 +68,3 @@ export function useMixPreview(backendServerUrl: string) {
 
   return { toggle, stop, playingKey, loadingKey, error, wave, progress, seconds };
 }
-
-export type MixPreview = ReturnType<typeof useMixPreview>;

@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { X, Check } from "lucide-react";
-import { notify } from "@/app/notifications";
+import { notifyRequestFailure } from "@/lib/notifications/notifyRequestFailure";
 import { feedbackApi, feedbackWhere, onPage, type FeedbackItem, type FeedbackStatus } from "@/lib/feedback";
 import { clipVoteImageUrl } from "../avatar/clipReview/clipShot";
 import { useFeedbackStore } from "./feedbackStore";
@@ -112,7 +112,7 @@ function Row({ item, current, onLoop }: { item: FeedbackItem; current: boolean; 
   const run = async (fn: () => Promise<void>) => {
     if (busy) return;
     setBusy(true);
-    try { await fn(); } catch (e) { notify.error(e instanceof Error ? e.message : "Couldn't save"); } finally { setBusy(false); }
+    try { await fn(); } catch (e) { notifyRequestFailure(e, "Couldn't save"); } finally { setBusy(false); }
   };
   const setStatus = (s: FeedbackStatus) => run(async () => put(await feedbackApi.setStatus(item.id, s)));
   const remove = () => run(async () => { await feedbackApi.remove(item.id); drop(item.id); });

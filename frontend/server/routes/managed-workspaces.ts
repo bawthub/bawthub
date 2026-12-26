@@ -6,7 +6,7 @@ import {
   canonicalWorkspaceId, resolveWorkspaceIdentity, workspaceCaptureRoots, type WorkspaceRecord,
   type WorkspaceRepo,
 } from "../lib/managedWorkspaceIdentity";
-import { repoAbsPath } from "./repos";
+import { repoAbsPath } from "../lib/repoGit";
 import { BOT_SLUG_RE } from "../../src/lib/botSlug";
 
 /** TASK-1275 S1: internal registry, not a second repository catalog. */

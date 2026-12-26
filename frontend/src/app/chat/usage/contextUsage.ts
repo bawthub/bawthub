@@ -1,13 +1,6 @@
 import type { TokenUsage } from "../messageTypes";
 import { nativeContextTotal } from "./contextBreakdown";
 
-/** Compact token count for chat usage surfaces: "131", "88.9k", "1.20M". */
-export function fmtTokens(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(2)}M`;
-  if (n >= 1000) return `${(n / 1000).toFixed(1)}k`;
-  return `${n}`;
-}
-
 /** The turn's reasoning share of output, clamped to 0..output; null when unreported. */
 export function reasoningShare(u: TokenUsage): { tokens: number; pct: number; exact: boolean } | null {
   const raw = u.reasoning_tokens;
@@ -42,12 +35,6 @@ export function contextFillTone(pct: number | null): string {
   if (pct == null || pct < 60) return "text-white/65";
   if (pct < 80) return "text-amber-300/90";
   return "text-red-300/90";
-}
-
-/** Share of this turn's context served from the prompt cache, or null. */
-export function cacheHitPercent(u: TokenUsage): number | null {
-  const total = u.input_tokens + u.cache_read_tokens + u.cache_creation_tokens;
-  return total > 0 ? (u.cache_read_tokens / total) * 100 : null;
 }
 
 /** A reset seed is a character-based estimate, not a provider usage report. */

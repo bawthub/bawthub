@@ -36,16 +36,16 @@ mock.module("@/app/tasks/taskContext/useTaskConversationContext", { namedExports
   useUnlinkTaskConversationSession: mutation("unlink"),
 } });
 mock.module("@/lib/useBots", { namedExports: { useBots: () => ({ bots: [{ slug: "nova", name: "Nova" }, { slug: "snark", name: "Snark" }] }) } });
-mock.module("@/app/chat/useBotColors", { namedExports: { useBotColors: () => ({}) } });
-mock.module("@/app/chat/BotAvatar", { namedExports: { BotAvatar: () => null } });
+mock.module("@/lib/bots/useBotColors", { namedExports: { useBotColors: () => ({}) } });
+mock.module("@/lib/bots/BotAvatar", { namedExports: { BotAvatar: () => null } });
 mock.module("@/app/tasks/link/LinkToTaskModal", { defaultExport: () => null });
+mock.module("@/lib/ui/confirmAction", { namedExports: { confirmAction: async () => true } });
 let TaskConversationSection: typeof import("./TaskConversationSection").default;
 before(async () => { ({ default: TaskConversationSection } = await import("./TaskConversationSection")); });
 
 for (const unlinkResult of ["succeeds", "fails"] as const) {
   test(`a failed promote then an unlink that ${unlinkResult} shows only the unlink outcome`, async () => {
     outcome.promote = "fail"; outcome.unlink = unlinkResult === "fails" ? "fail" : "ok";
-    (window as unknown as { confirm: () => boolean }).confirm = () => true;
     const { createRoot } = await import("react-dom/client");
     const host = document.createElement("div"); document.body.append(host); const root = createRoot(host);
     const alert = () => host.querySelector('[role="alert"]')?.textContent ?? null;

@@ -17,8 +17,8 @@ Object.defineProperties(globalThis, {
 mock.module("@/app/tools/useToolsContext", { namedExports: { useToolsContext: () => ({ selectedUser: "fixture-user" }) } });
 mock.module("@/app/tools/useBotTagCatalog", { namedExports: { useBotTagCatalog: () => ({ data: [{ slug: "coder", name: "Coder", kind: "role" }] }) } });
 mock.module("@/lib/useBots", { namedExports: { useBots: () => ({ bots: [] }) } });
-mock.module("@/app/chat/useBotColors", { namedExports: { useBotColors: () => ({}) } });
-mock.module("@/app/chat/BotAvatar", { namedExports: { BotAvatar: () => null } });
+mock.module("@/lib/bots/useBotColors", { namedExports: { useBotColors: () => ({}) } });
+mock.module("@/lib/bots/BotAvatar", { namedExports: { BotAvatar: () => null } });
 mock.module("@/app/_components/FileTypeIcon", { defaultExport: () => null });
 mock.module("@/app/chat/HighlightedCode", { defaultExport: ({ code }: { code: string }) => <code>{code}</code> });
 mock.module("@/lib/MarkdownRenderer", { namedExports: { RichMarkdown: ({ content }: { content: string }) => <div>{content}</div> } });

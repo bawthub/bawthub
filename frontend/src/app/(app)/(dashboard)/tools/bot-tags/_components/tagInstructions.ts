@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
-import { ApiError, toolsApi } from "@/app/tools/api";
+import { ApiError } from "@/lib/apiClient";
+import { toolsApi } from "@/app/tools/api";
 
 /** Server limit for a tag's instructions (llm-bawt bot_tags.store.MAX_INSTRUCTIONS). */
 export const MAX_TAG_INSTRUCTIONS = 20_000;

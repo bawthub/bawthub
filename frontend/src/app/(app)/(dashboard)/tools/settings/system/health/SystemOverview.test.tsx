@@ -34,10 +34,10 @@ const CHECKS: HealthCheckResult[] = [
 const payload = (checks: HealthCheckResult[]): SystemHealthPayload => ({
   status: "ok", checkedAt: new Date().toISOString(), summary: { ok: checks.length, degraded: 0, down: 0 }, checks,
 });
-const render = (checks: HealthCheckResult[]) => renderToStaticMarkup(
+const render = (checks: HealthCheckResult[], servicesPage = true) => renderToStaticMarkup(
   <MemoryRouter>
     <SystemOverview payload={payload(checks)} loading={false} error={null} checking={false}
-      onCheckNow={() => {}} onConfigure={() => {}} maintenance={<div data-maintenance />} />
+      onCheckNow={() => {}} onConfigure={() => {}} servicesPage={servicesPage} maintenance={<div data-maintenance />} />
   </MemoryRouter>,
 );
 
@@ -103,4 +103,9 @@ test("a down container says how long it's been down, never its uptime; a lower-b
   assert.doesNotMatch(html, /up 7d/);
   const web = html.match(/data-health-problem="web".*?<\/li>/s)?.[0] ?? "";
   assert.doesNotMatch(web, /since/);
+});
+
+test("Containers links to Services only when this install has that page", () => {
+  assert.match(render(CHECKS), /href="\/ops\/services"/);
+  assert.doesNotMatch(render(CHECKS, false), /href="\/ops\/services"/);
 });

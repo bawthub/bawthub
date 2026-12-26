@@ -2,7 +2,7 @@ import { useEffect } from "react";
 import { useChatStore } from "@/app/chat/useChatStore";
 import { rowToPending } from "@/app/chat/usePendingQuestionsHydration";
 import { fetchPendingQuestions } from "@/app/chat/attentionQueueFetch";
-import { onAppResync } from "@/app/chat/stream/appResync";
+import { onAppResync } from "@/lib/appResync";
 import { groupRowsByBot } from "./homeAttentionRows";
 
 /**

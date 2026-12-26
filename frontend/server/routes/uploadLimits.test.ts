@@ -6,9 +6,9 @@ import type { AppEnv } from "../lib/env";
 const app = new Hono<AppEnv>();
 before(async () => {
   mock.module("../lib/prisma", { namedExports: { prisma: {} } });
-  app.route("/", (await import("./remaining")).remainingRoutes);
+  app.route("/", (await import("./uploads")).uploadRoutes);
+  app.route("/", (await import("./avatar")).avatarRoutes);
   app.route("/", (await import("./feedback")).feedbackRoutes);
-  app.route("/", (await import("./avatar-live")).avatarLiveRoutes);
 });
 
 const MB = 1024 * 1024;
@@ -28,14 +28,13 @@ for (const { name, method, path, max, error } of [
   { name: "image upload", method: "POST", path: "/api/uploads", max: 15, error: "File too large (max 10MB)" },
   { name: "model photo", method: "POST", path: "/api/avatar/model-photos", max: 15, error: "File too large (max 10MB)" },
   { name: "motion recording", method: "POST", path: "/api/feedback/motion-recordings", max: 40, error: "Recording is missing or too large" },
-  { name: "portrait", method: "PUT", path: "/api/avatar-live/portraits/helper", max: 15, error: "portrait must be an image up to 15 MB" },
 ]) {
   test(`an oversized ${name} is refused while it is still arriving`, async () => {
     const { body, sent } = endless();
     const res = await app.request(path, { method, body, duplex: "half" } as RequestInit);
     assert.equal(res.status, 413);
-    const answer = await res.json() as { error?: string; detail?: string };
-    assert.equal(answer.error ?? answer.detail, error);
+    const answer = await res.json() as { error?: string };
+    assert.equal(answer.error, error);
     assert.ok(sent() <= (max + 3) * MB, `read ${sent() / MB} MB`);
   });
 

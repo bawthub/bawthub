@@ -7,7 +7,7 @@
  */
 import { Hono } from "hono";
 import type { AppEnv } from "../lib/env";
-import { resolveLlmUrl } from "../lib/llmUrl";
+import { LLM_TIMEOUT_MS, llmFetch, logLlmFailure } from "../lib/llmFetch";
 
 const TOKEN = /^[A-Za-z0-9_-]{1,64}$/;
 const REPLY_HEADERS = ["content-type", "content-length", "content-range", "accept-ranges", "etag"];
@@ -27,8 +27,8 @@ speakerAudioRoutes.get("/v1/uploads/:id", async (c) => {
   if (!path) return c.json({ error: "not found" }, 404);
   const range = c.req.header("range");
   try {
-    const upstream = await fetch(`${await resolveLlmUrl()}${path}`, {
-      headers: range ? { range } : {}, redirect: "manual", signal: c.req.raw.signal,
+    const upstream = await llmFetch(c, path, {
+      headers: range ? { range } : {}, redirect: "manual", startTimeoutMs: LLM_TIMEOUT_MS,
     });
     if (!upstream.ok) {
       await upstream.body?.cancel();
@@ -41,7 +41,7 @@ speakerAudioRoutes.get("/v1/uploads/:id", async (c) => {
     }
     return new Response(upstream.body, { status: upstream.status, headers });
   } catch (err) {
-    console.error("GET /v1/uploads (speaker audio) error:", err instanceof Error ? err.name : "unknown");
+    logLlmFailure(c, err);
     return c.json({ error: "not available" }, 502);
   }
 });

@@ -1,11 +1,11 @@
 import { useCallback, useState } from "react";
 import { useChatStore, deduplicateMessages } from "../useChatStore";
-import { messageTimestampToEpochSeconds } from "../chatTimestamps";
 import { normalizeHistoryPayload } from "./normalize";
 import { HISTORY_PAGE_SIZE } from "./constants";
 import type { UseChatHistoryArgs } from "./useChatHistory";
 import type { HistoryRequest, HistoryRequestOwner } from "./historyRequestOwner";
 import type { HistoryPageOutcome } from "../viewport/promptSeek";
+import { toEpochSeconds } from "@/lib/dates";
 
 type Args = Pick<UseChatHistoryArgs, "selectedBot" | "selectedUser" | "sessionId" | "fetchToolActivity"> & {
   owner: HistoryRequestOwner;
@@ -27,7 +27,7 @@ export function useHistoryPagination({ selectedBot, selectedUser, sessionId, fet
       // tail rows outside that boundary must not move the paging cursor.
       const boundaryRows = state.messages.filter(message =>
         message.id && !message.id.startsWith("history:")
-          && (message.historyTimestamp ?? messageTimestampToEpochSeconds(message.timestamp)) === cursor);
+          && (message.historyTimestamp ?? toEpochSeconds(message.timestamp)) === cursor);
       const persistedRows = boundaryRows.filter(message => message.historyTimestamp !== undefined);
       const boundaryIds = (persistedRows.length ? persistedRows : boundaryRows).map(message => message.id!);
       boundaryIds.sort();
@@ -56,10 +56,10 @@ export function useHistoryPagination({ selectedBot, selectedUser, sessionId, fet
       if (normalized.messages.length > 0) useChatStore.getState().setMessages(selectedBot, merged);
       if (newer) {
         const last = normalized.messages.at(-1);
-        const newest = last?.historyTimestamp ?? messageTimestampToEpochSeconds(last?.timestamp) ?? cursor;
+        const newest = last?.historyTimestamp ?? toEpochSeconds(last?.timestamp) ?? cursor;
         useChatStore.getState().setNewerPagination(selectedBot, hasMore, newest);
       } else {
-        const oldest = normalized.oldestTimestamp ?? messageTimestampToEpochSeconds(merged[0]?.timestamp) ?? cursor;
+        const oldest = normalized.oldestTimestamp ?? toEpochSeconds(merged[0]?.timestamp) ?? cursor;
         useChatStore.getState().setPagination(selectedBot, hasMore, oldest);
       }
       if (normalized.messages.length > 0) void fetchToolActivity(merged, state.historyUsesUserFilter, true);

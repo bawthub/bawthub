@@ -36,7 +36,7 @@ mock.module("./useScheduleShortcut", { namedExports: { useScheduleShortcut: () =
 mock.module("@/lib/chatUtils", { namedExports: { emojiizeText: (s: string) => s } });
 mock.module("./useChatUiStore", { namedExports: { useChatDraft: () => { const [draft, setter] = useState("retained draft"); setDraft = setter; return [draft, setter]; } } });
 mock.module("./settings/useContinuitySetting", { namedExports: { useContinuitySetting: () => ({}) } });
-mock.module("../useAppStore", { namedExports: { useAppStore: (fn: (s: object) => unknown) => fn({ botBarHidden: false }) } });
+mock.module("@/lib/useAppStore", { namedExports: { useAppStore: (fn: (s: object) => unknown) => fn({ botBarHidden: false }) } });
 mock.module("./useChatStore", { namedExports: { useChatStore: (fn: (s: object) => unknown) => fn({ pendingQuestionsByBot: {} }) } });
 mock.module("./turns/useTurnActive", { namedExports: { useTurnActive: () => turnActive } });
 mock.module("./turns/stopTurn", { namedExports: { selectBotStopping: () => noop, useStopRequests: () => false } });

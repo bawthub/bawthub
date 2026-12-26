@@ -11,10 +11,10 @@ import { SectionCardOpen } from "./SectionCard";
  * dialog has its own save bar, and closing with unsaved edits asks first.
  */
 export default function VoiceToolDialog({ title, onClose, size = "form", children }: { title: string; onClose: () => void; size?: EditorDialogSize; children: ReactNode }) {
-  const guardRef = useRef<() => boolean>(() => true);
-  const close = () => { if (guardRef.current()) onClose(); };
+  const guardRef = useRef<() => Promise<boolean>>(async () => true);
+  const close = async () => { if (await guardRef.current()) onClose(); };
   return (
-    <EditorDialog label={title} onClose={close} size={size} zClassName="z-[120]"
+    <EditorDialog label={title} onClose={close} size={size}
       header={<>
         <h2 className="flex-1 text-body font-semibold">{title}</h2>
         <button type="button" onClick={close} aria-label="Close" className="flex min-h-8 min-w-8 items-center justify-center rounded-md text-white/75 hover:bg-white/10 hover:text-white pointer-coarse:min-h-11 pointer-coarse:min-w-11">
@@ -31,7 +31,7 @@ export default function VoiceToolDialog({ title, onClose, size = "form", childre
   );
 }
 
-function LeaveGuard({ guardRef }: { guardRef: { current: () => boolean } }) {
+function LeaveGuard({ guardRef }: { guardRef: { current: () => Promise<boolean> } }) {
   const { confirmLeave } = useUnsavedChanges();
   useEffect(() => { guardRef.current = confirmLeave; }, [guardRef, confirmLeave]);
   return null;

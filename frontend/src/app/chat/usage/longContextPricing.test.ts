@@ -32,7 +32,7 @@ test("a catalog save's invalidation reaches the threshold query", async () => {
   const { QueryClient } = await import("@tanstack/react-query");
   const qc = new QueryClient();
   qc.setQueryData(PRICING_THRESHOLDS_QUERY_KEY, new Map());
-  await qc.invalidateQueries({ queryKey: ["model-catalog"] }); // ModelCatalogAdmin refresh()
+  await qc.invalidateQueries({ queryKey: ["model-catalog"] }); // what a model catalog save does
   assert.equal(qc.getQueryState(PRICING_THRESHOLDS_QUERY_KEY)?.isInvalidated, true);
 });
 

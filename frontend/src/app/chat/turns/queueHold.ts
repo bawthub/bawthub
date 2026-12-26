@@ -10,8 +10,9 @@
  *
  * One store per app, keyed by bot: a Stop from the bot list seeds the same
  * entry the chat pane reads. */
+import { apiError } from "@/lib/apiClient";
 import { create } from "zustand";
-import { notify } from "../../notifications/notify";
+import { notify } from "@/lib/notifications/notify";
 
 export interface QueueHold {
   gateId: number;
@@ -80,9 +81,7 @@ async function postHoldAction(botId: string, action: "resume" | "cancel-all"): P
       setQueueHold(botId, null);
       return res.ok;
     }
-    const body = await res.json().catch(() => null) as { detail?: unknown } | null;
-    const detail = typeof body?.detail === "string" ? body.detail : res.statusText;
-    notify.error(`HTTP ${res.status}${detail ? `: ${detail}` : ""}`, { title, source: "chat", dedupeKey });
+    notify.error((await apiError(res)).message, { title, source: "chat", dedupeKey });
   } catch (err) {
     notify.error(err instanceof Error ? err.message : "Please retry.", { title, source: "chat", dedupeKey });
   }

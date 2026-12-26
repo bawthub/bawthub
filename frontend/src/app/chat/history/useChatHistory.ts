@@ -21,7 +21,6 @@ import { useLongGapHistoryRebase } from "./useLongGapHistoryRebase";
 import { useAnchorCurtainLifecycle } from "./useAnchorCurtainLifecycle";
 import { oldestForPage, resolveRecentHistory } from "./rebaseRecentTail";
 import { useChatStore, type Message } from "../useChatStore";
-import { messageTimestampToEpochSeconds } from "../chatTimestamps";
 import { normalizeHistoryPayload, parseHistoryScope } from "./normalize";
 import { refreshHistoryAuthorPresentations } from "./refreshAuthorPresentations";
 import { runResumeScan } from "./resumeScan";
@@ -34,6 +33,7 @@ import type { ToolActivityCall } from "../activity/agentActivity";
 import { hydrateOrdinaryQueuedDeliveries } from "../turns/hydrateOrdinaryQueuedDeliveries";
 import { useOrdinaryQueuedDeliveries } from "../turns/ordinaryQueuedDeliveries";
 import { repaintHeldSends } from "../stream/appDownHold";
+import { toEpochSeconds } from "@/lib/dates";
 
 
 export interface UseChatHistoryArgs {
@@ -208,7 +208,7 @@ export function useChatHistory({
       if (showLoading && mappedMessages.length > HISTORY_INITIAL_MAX_MESSAGES) {
         mappedMessages = mappedMessages.slice(-HISTORY_INITIAL_MAX_MESSAGES);
         nextHasMore = true;
-        const localOldest = messageTimestampToEpochSeconds(mappedMessages[0]?.timestamp);
+        const localOldest = toEpochSeconds(mappedMessages[0]?.timestamp);
         if (localOldest !== null) {
           nextOldestTimestamp = localOldest;
         }
@@ -263,7 +263,7 @@ export function useChatHistory({
       // Without this, MessageList's `onScrollCombined` near-bottom hook
       // keeps firing `loadNewerMessages` and the appended pages destabilize
       // the virtualizer's totalSize during scroll-to-bottom.
-      const tailNewest = messageTimestampToEpochSeconds(nextMessages[nextMessages.length - 1]?.timestamp);
+      const tailNewest = toEpochSeconds(nextMessages[nextMessages.length - 1]?.timestamp);
       useChatStore.getState().setNewerPagination(selectedBot, false, tailNewest);
       useChatStore.getState().setHistoryUsesUserFilter(selectedBot, usedUserFilter);
       lastLoadedScopeKeyRef.current = `${selectedBot}::${selectedUser || "*"}::${sessionId ?? "-"}`;
@@ -574,7 +574,7 @@ export function useChatHistory({
         !!payload.has_newer,
         typeof payload.newest_timestamp === "number"
           ? payload.newest_timestamp
-          : messageTimestampToEpochSeconds(normalized.messages[normalized.messages.length - 1]?.timestamp),
+          : toEpochSeconds(normalized.messages[normalized.messages.length - 1]?.timestamp),
       );
       useChatStore.getState().setHistoryLoaded(selectedBot, true);
       // An owned jump must keep that owner on both subsequent page directions.

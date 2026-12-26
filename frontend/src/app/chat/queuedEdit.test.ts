@@ -8,7 +8,7 @@ import {
 } from "./queuedEdit";
 import { getChatDraft, useChatUiStore } from "./useChatUiStore";
 import { useChatStore } from "./useChatStore";
-import { useAppStore } from "../useAppStore";
+import { useAppStore } from "@/lib/useAppStore";
 import { restoreTypedTextOnRefusal, settleTypedTextAdmitted, useVoiceCallControls } from "../voiceCallControls";
 import { callComposerFinal, callComposerKeepOnHangUp } from "../callComposer";
 import { useQueuedSteers } from "./turns/queuedSteers";

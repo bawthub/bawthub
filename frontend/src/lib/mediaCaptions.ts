@@ -1,13 +1,13 @@
 import { useSyncExternalStore } from "react";
+import { onAppEvent } from "./appEvents";
 
-/**
+/*
  * TASK-3611: the backend captions each uploaded image in the background and
  * sends the uploader's windows a `media_caption_changed` frame carrying the
- * caption. windowRelays relays it as this window event; the store below keeps
+ * caption. windowRelays relays it as "app:media-caption-changed"; the store below keeps
  * captions that arrived after a message was loaded, so the attachment shows
  * one without refetching history.
  */
-export const MEDIA_CAPTION_CHANGED_WINDOW_EVENT = "app:media-caption-changed";
 
 const captions = new Map<string, string>();
 const listeners = new Set<() => void>();
@@ -30,8 +30,8 @@ export function noteMediaCaption(assetId: string, caption: string): void {
 function ensureListening(): void {
   if (listening || typeof window === "undefined") return;
   listening = true;
-  window.addEventListener(MEDIA_CAPTION_CHANGED_WINDOW_EVENT, (e) => {
-    const parsed = parseMediaCaptionChanged((e as CustomEvent).detail);
+  onAppEvent("app:media-caption-changed", (detail) => {
+    const parsed = parseMediaCaptionChanged(detail);
     if (parsed) noteMediaCaption(parsed.assetId, parsed.caption);
   });
 }

@@ -51,12 +51,16 @@ class CallAudioCheck(private val context: Context) {
 
     private val deviceListener: Any? =
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) AudioManager.OnCommunicationDeviceChangedListener {
-            // Telecom's endpoint and the device change in either order; judge once both settle.
-            main.removeCallbacks(settled)
-            main.postDelayed(settled, 800)
+            verifySoon()
         } else null
 
-    private val settled = Runnable { verify("device-changed") }
+    private val settled = Runnable { verify() }
+
+    /** Telecom's endpoint and the device change in either order, up to about 0.75 s apart; judge once both settle. */
+    private fun verifySoon() {
+        main.removeCallbacks(settled)
+        main.postDelayed(settled, 1_000)
+    }
 
     /** True when the device playing the call is the one [endpoint] stands for (or it can't be told). */
     fun matches(endpoint: CallEndpointCompat?): Boolean {
@@ -67,11 +71,11 @@ class CallAudioCheck(private val context: Context) {
     }
 
     /** Checks the real device against Telecom's endpoint and reports a mismatch. */
-    fun verify(reason: String) {
+    private fun verify() {
         if (ended) return
         val e = expected ?: return
         if (matches(e)) return
-        log("route-mismatch", JSONObject().put("reason", reason).put("endpoint", e.type).put("commDevice", commDevice(audio)))
+        log("route-mismatch", JSONObject().put("endpoint", e.type).put("commDevice", commDevice(audio)))
         onMismatch?.invoke()
     }
 
@@ -102,6 +106,7 @@ class CallAudioCheck(private val context: Context) {
     fun follow(endpoint: CallEndpointCompat?) {
         if (ended || endpoint == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
         expected = endpoint
+        verifySoon()
         val types = typesFor(endpoint) ?: return
         val before = audio.communicationDevice
         val candidates = audio.availableCommunicationDevices.filter { it.type in types }

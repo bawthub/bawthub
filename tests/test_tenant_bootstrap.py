@@ -8,6 +8,7 @@ import shutil
 import signal as os_signal
 import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -1117,103 +1118,11 @@ class BootstrapTests(unittest.TestCase):
         args = self.docker_calls()[-1]["args"]
         self.assertFalse(any("voice" in a for a in args))
 
-    # ── migrate-db (TASK-1127): read-only inventory ────────────────────────
     EXTERNAL_DB = (
         "EXTERNAL_POSTGRES_HOST=db.example\nEXTERNAL_POSTGRES_USER=u\n"
         "EXTERNAL_POSTGRES_PASSWORD='s3cr#t'\nEXTERNAL_POSTGRES_DATABASE=app\n"
         "EXTERNAL_FRONTEND_DATABASE_URL=postgresql://u:x@db.example:5432/fe\n"
     )
-
-    def fake_inventory(self, stdout: str, exit_code: int = 0) -> None:
-        """Replace docker with one that answers the inventory run."""
-        docker = self.bin / "docker"
-        docker.write_text(
-            "#!/usr/bin/env python3\n"
-            "import json, os, sys\n"
-            "with open(os.environ['DOCKER_CALLS'], 'a') as f: f.write(json.dumps({\n"
-            "  'args': sys.argv[1:], 'mode': os.environ.get('TENANT_DB_MODE'),\n"
-            "  'app_host': os.environ.get('DB_APP_HOST'),\n"
-            "  'image': os.environ.get('TENANT_FRONTEND_IMAGE_REF'),\n"
-            "}) + '\\n')\n"
-            "if 'scripts/tenant-db-inventory.mjs' in sys.argv:\n"
-            f"    sys.stdout.write({stdout!r}); sys.exit({exit_code})\n"
-        )
-
-    def report_files(self, tenant: str = "bawthub"):
-        state = self.root / ".local/share/bawthub" / tenant
-        return (
-            sorted(state.glob("migrate-db-inventory-*.json")) if state.exists() else []
-        )
-
-    def test_migrate_db_local_runs_only_the_read_only_inventory(self):
-        self.fake_inventory('{"verdict": "compatible"}\n')
-        result = self.run_bootstrap(
-            "MODE=prod\nTENANT_NAME=old1\nLLM_BAWT_POSTGRES_PASSWORD='p@ss'\n",
-            "migrate-db",
-        )
-        self.assertEqual(result.returncode, 0, result.stderr)
-        calls = self.docker_calls()
-        # Only the DB container is started, exactly as `up` does first.
-        self.assertEqual(calls[0]["args"][-4:], ["up", "-d", "--wait", "postgres"])
-        run = calls[-1]
-        self.assertIn("run", run["args"])
-        self.assertIn("-T", run["args"])
-        self.assertEqual(
-            run["args"][-2:], ["frontend", "scripts/tenant-db-inventory.mjs"]
-        )
-        self.assertEqual(run["mode"], "local")
-        self.assertEqual(run["app_host"], "postgres")
-        self.assertTrue(run["image"].startswith("ghcr.io/bawthub/"))
-        self.assertNotIn("p@ss", json.dumps(calls))  # passed by name, never in argv
-        flat = [a for c in calls for a in c["args"]]
-        for forbidden in ("pull", "stop", "down", "tenant-db-init.mjs", "migrate"):
-            self.assertNotIn(forbidden, flat)
-        self.assertEqual(len(calls), 2)
-        (report,) = self.report_files("old1")
-        self.assertEqual(json.loads(report.read_text()), {"verdict": "compatible"})
-        self.assertEqual(report.stat().st_mode & 0o777, 0o600)
-        self.assertEqual(report.parent.stat().st_mode & 0o777, 0o700)
-        self.assertIn("report sha256:", result.stderr)
-
-    def test_migrate_db_external_starts_nothing(self):
-        self.fake_inventory('{"verdict": "blocked"}\n')
-        result = self.run_bootstrap("MODE=prod\n" + self.EXTERNAL_DB, "migrate-db")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        calls = self.docker_calls()
-        self.assertEqual(len(calls), 1)
-        self.assertIn("run", calls[0]["args"])
-        self.assertEqual(calls[0]["mode"], "external")
-        self.assertEqual(calls[0]["app_host"], "db.example")
-        self.assertNotIn("s3cr#t", json.dumps(calls))
-        self.assertEqual(len(self.report_files()), 1)
-
-    def test_migrate_db_refuses_options_before_docker(self):
-        for option in ("--apply", "rollback"):
-            env = self.env.copy()
-            path = self.root / "alternate.env"
-            path.write_text("MODE=prod\nLLM_BAWT_POSTGRES_PASSWORD=sample\n")
-            env["TENANT_ENV"] = str(path)
-            result = subprocess.run(
-                [str(self.root / "deploy/bootstrap.sh"), "migrate-db", option],
-                env=env,
-                text=True,
-                capture_output=True,
-                timeout=10,
-            )
-            self.assertNotEqual(result.returncode, 0)
-            self.assertIn("TASK-1289", result.stderr)
-        self.assertEqual(self.docker_calls(), [])
-
-    def test_migrate_db_failure_or_empty_output_leaves_no_report(self):
-        for stdout, code, message in (
-            ("partial", 3, "inventory failed; nothing was changed"),
-            ("", 0, "inventory produced no report"),
-        ):
-            self.fake_inventory(stdout, code)
-            result = self.run_bootstrap("MODE=prod\n" + self.EXTERNAL_DB, "migrate-db")
-            self.assertNotEqual(result.returncode, 0)
-            self.assertIn(message, result.stderr)
-            self.assertEqual(self.report_files(), [])
 
     # ── TASK-1293: agent bridge + agent-runtime secrets ──────────────────────
     TENANT = "MODE=prod\nVOICE=off\nTENANT_NAME=agenttenant\nLLM_BAWT_POSTGRES_PASSWORD=sample\n"
@@ -1485,6 +1394,31 @@ class BootstrapTests(unittest.TestCase):
         result = self.run_bootstrap(self.TENANT, "verify")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("agent runtime : OK", result.stderr)
+
+    def test_the_installers_facts_reach_the_app_once(self):
+        facts = self.root / "deploy/.install-facts.json"
+        facts.write_text('{"install_facts": {"memory_gb": 16}}\n')
+        sent = self.root / "sent.json"
+        self.write_curl('{"ready": true, "backend": "claude-code"}')
+        # The app refuses: the start still succeeds and the facts are kept.
+        result = self.run_bootstrap(self.TENANT, "verify")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(facts.exists())
+        curl = self.bin / "curl"
+        curl.write_text(
+            curl.read_text().replace(
+                'for a in "$@"; do case "$a" in\n',
+                'for a in "$@"; do case "$a" in\n'
+                f"  @/*) cp \"${{a#@}}\" '{sent}'; exit 0;;\n",
+                1,
+            )
+        )
+        result = self.run_bootstrap(self.TENANT, "verify")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            json.loads(sent.read_text()), {"install_facts": {"memory_gb": 16}}
+        )
+        self.assertFalse(facts.exists())
 
     # ── TASK-2129: houses in the default install ─────────────────────────────
     def houses_files(self):
@@ -2203,7 +2137,7 @@ class BootstrapTests(unittest.TestCase):
             env=env,
             text=True,
             capture_output=True,
-            timeout=10,
+            timeout=90,  # only a hang should reach this
             preexec_fn=lambda: os_signal.signal(os_signal.SIGTERM, os_signal.SIG_IGN),
         )
         # Reaching the final check (which fails here, as in every fake up)
@@ -2412,6 +2346,36 @@ class BootstrapTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("needs the DNS provider credentials", result.stderr)
 
+    def test_a_rename_that_never_took_effect_keeps_the_name_in_use(self):
+        # The service already moved to the new name; the settings did not.
+        identity = self.secrets_dir() / ".lan-name"
+        identity.parent.mkdir(parents=True, exist_ok=True)
+        head = f"https://names.example.test\n{'a' * 64}\n"
+        identity.write_text(
+            head + "new.names.example.test\nold.names.example.test hub.example.test\n"
+        )
+        identity.chmod(0o600)
+        managed = (
+            self.TENANT
+            + "HTTPS_DOMAIN=hub.example.test\nHTTPS_DNS_PROVIDER=dns_bawthub\n"
+        )
+        for _ in range(2):
+            result = self.run_bootstrap(managed, "config")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(
+                identity.read_text(),
+                head
+                + "hub.example.test\nnew.names.example.test old.names.example.test\n",
+            )
+            self.assertEqual(identity.stat().st_mode & 0o777, 0o600)
+            self.assertNotIn("a" * 64, result.stderr)
+        # A name the service never gave this install is still refused.
+        result = self.run_bootstrap(
+            managed.replace("hub.example.test", "other.example.test"), "config"
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("saved LAN identity", result.stderr)
+
     def test_https_stop_works_without_dns_credentials(self):
         # Stopping needs no DNS key; Compose reads an empty env file instead.
         result = self.run_bootstrap(self.TENANT + self.HTTPS, "down")
@@ -2552,6 +2516,40 @@ class BootstrapTests(unittest.TestCase):
         base = (self.root / "deploy/compose/docker-compose.base.yml").read_text()
         self.assertIn('"${FRONTEND_PUBLISH_PREFIX-}${FRONTEND_PORT:-3000}:3000"', base)
         self.assertTrue((self.root / "deploy/compose/https/acme-run.sh").exists())
+
+    def test_https_name_can_be_changed_back_to_one_used_before(self):
+        """acme.sh --remove leaves the key, which --issue refuses to reuse."""
+        box = self.root / "acme-box"
+        script = (self.root / "deploy/compose/https/acme-run.sh").read_text()
+        script = re.sub(r"/acme\.sh/", f"{box}/state/", script)
+        script = script.replace("edge=/edge", f"edge={box}/edge")
+        script = script.replace("exec /entry.sh daemon", "exit 0")
+        for name, conf in (
+            ("left.example", "Le_Domain='left.example'\n"),
+            ("kept.example", "Le_Domain='kept.example'\nLe_Keylength='ec-256'\n"),
+        ):
+            state = box / "state" / f"{name}_ecc"
+            state.mkdir(parents=True)
+            (state / f"{name}.key").write_text("key")
+            (state / f"{name}.conf").write_text(conf)
+        (box / "bin").mkdir()
+        stub = box / "bin/acme.sh"
+        stub.write_text("#!/bin/sh\nexit 0\n")
+        stub.chmod(0o755)
+        (box / "run.sh").write_text(script)
+        for name, survives in (("left.example", False), ("kept.example", True)):
+            result = subprocess.run(
+                ["sh", str(box / "run.sh")],
+                env={
+                    "PATH": f"{box}/bin:{os.environ['PATH']}",
+                    "HTTPS_DOMAIN": name,
+                    "HTTPS_DNS_PROVIDER": "dns_cf",
+                },
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual((box / "state" / f"{name}_ecc").exists(), survives)
 
     def test_sign_in_origin_is_the_public_origin_when_only_it_is_set(self):
         self.env.pop("ACCESS", None)
@@ -2711,7 +2709,9 @@ class BootstrapTests(unittest.TestCase):
         self.assertIn("--no-deps", args)
         self.assertIn(f"{key}:/run/bawthub-vault/master-key:ro", args)
         self.assertIn("BAWTHUB_MASTER_KEY_FILE=/run/bawthub-vault/master-key", args)
-        self.assertEqual(args[-4:], ["app", "python", "-m", "llm_bawt.vault_import"])
+        self.assertEqual(args[-3:], ["app", "-m", "llm_bawt.vault_import"])
+        # As root: the app's own entrypoint drops root and couldn't read the key.
+        self.assertEqual(args[args.index("--entrypoint") + 1], "python")
         # The key reaches the container only as a mounted file, never argv.
         self.assertNotIn(self.MASTER, json.dumps(calls))
         self.assertIn('"outcome": "imported"', result.stdout)
@@ -3020,6 +3020,10 @@ class BootstrapTests(unittest.TestCase):
             "  if '-w' in a: print('000', end='')\n"
             "  sys.exit(int(os.environ.get('FAKE_UNREACHABLE_EXIT', '56')))  # 56: reset\n"
             "if url.endswith('/health'): sys.exit(0)\n"
+            "slow = os.environ.get('FAKE_SLOW_PORT')\n"
+            "if slow and f':{slow}/' in url:\n"
+            "  seen = os.environ['FAKE_SLOW_SEEN']\n"
+            "  if not os.path.exists(seen): open(seen, 'w').close(); print('000', end=''); sys.exit(28)\n"
             "host = next((x[6:] for x in a if x.startswith('Host: ')), '')\n"
             "upgrade = 'Upgrade: websocket' in a\n"
             "tls = '-k' in a\n"
@@ -3126,7 +3130,7 @@ class BootstrapTests(unittest.TestCase):
             log.unlink(missing_ok=True)
             result = self.signin_verify()
             self.assertNotEqual(result.returncode, 0)
-            self.assertIn("answered 000", result.stderr)
+            self.assertIn("did not answer", result.stderr)
             self.assertFalse(log.exists() and "//127.0.0.1:" in log.read_text())
 
         # One address or IPv6 only: 127.0.0.1 may be some other listener.
@@ -3140,6 +3144,36 @@ class BootstrapTests(unittest.TestCase):
         self.env["FAKE_UNREACHABLE_EXIT"] = "56"
         self.write_uname("6.8.0-generic")
         assert_no_fallback()
+
+    def test_exposure_probe_asks_again_when_a_port_is_slow_to_answer(self):
+        # TASK-4228: a house that had just started missed the 5 second limit, so
+        # a good install failed as if the port were open to everyone.
+        self.write_probe_curl()
+        self.env["FAKE_DOCKER_PUBLISHERS"] = self.PUBLISHED
+        self.env["FAKE_SLOW_PORT"] = "3101"
+        seen = self.root / "slow-seen"
+        self.env["FAKE_SLOW_SEEN"] = str(seen)
+        result = self.signin_verify()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(seen.exists())
+        # A slow port that turns out to be open still fails.
+        seen.unlink()
+        self.env["FAKE_OPEN_PORTS"] = "3101"
+        result = self.signin_verify()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(
+            "house preview :3101 / (Host 192.0.2.10:3101) answered 200", result.stderr
+        )
+        self.assertIn("a published port answers without credentials", result.stderr)
+
+    def test_exposure_probe_says_when_a_port_never_answered(self):
+        self.write_probe_curl()
+        self.env["FAKE_DOCKER_PUBLISHERS"] = self.PUBLISHED
+        self.env["FAKE_UPGRADE_CLOSED_PORTS"] = "3101"
+        result = self.signin_verify("HOUSE_PREVIEW=on\n")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("a published port did not answer", result.stderr)
+        self.assertNotIn("without credentials", result.stderr)
 
     def test_exposure_probe_on_wsl_still_reports_an_open_lan_port(self):
         log = self.write_probe_curl()
@@ -3296,7 +3330,7 @@ class BootstrapTests(unittest.TestCase):
         result = self.signin_verify("VOICE=pocket\n" + self.POCKET_REFS)
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertIn(
-            "exposure : FAIL (frontend :3000 WebSocket upgrade (Host 192.0.2.10:3000) answered 000",
+            "exposure : FAIL (frontend :3000 WebSocket upgrade (Host 192.0.2.10:3000) did not answer",
             result.stderr,
         )
         # A closed upgrade is never accepted on a running house preview.
@@ -4316,25 +4350,90 @@ class BootstrapTests(unittest.TestCase):
         # One copy, from before the attempt; the recovery start added none.
         self.assertEqual(len(list(copies.iterdir())), 1)
 
-    def test_update_defaults_to_the_checkouts_example_pins(self):
-        example = (self.root / "deploy/tenant.env.example").read_text()
-        pins = dict(
-            line.split("=", 1)
-            for line in example.splitlines()
-            if line.split("=", 1)[0].endswith("_IMAGE_REF") and not line.startswith("#")
-        )
-        pins.pop("CPU_STT_IMAGE_REF", None)  # no line for it means off
+    def test_failed_tries_keep_the_first_copies_and_the_latest(self):
         self.write_update_curl()
-        result, path = self.run_update(self.update_manifest())
+        copies = self.fake_databases()
+        old = [f"2025010{day}T000000Z" for day in range(1, 5)]
+        for name in old:
+            (copies / name).mkdir(parents=True)
+        self.env["FAKE_DOCKER_FAIL_APP_REF"] = self.NEW_APP
+        result, _ = self.run_update(self.update_manifest(), self.both_pins())
+        self.assertEqual(result.returncode, 3, result.stderr)
+        kept = sorted(p.name for p in copies.iterdir())
+        self.assertEqual(len(kept), 4)
+        self.assertEqual(kept[:3], old[:3])
+        self.assertTrue((copies / kept[3] / "app.dump").exists())
+
+    def test_the_first_copy_is_on_record_before_anything_can_change_it(self):
+        self.write_update_curl()
+        copies = self.fake_databases()
+        docker = self.bin / "docker"
+        # The migration is cut off after it began, like a computer turned off.
+        docker.write_text(
+            docker.read_text().replace(
+                'case "$*" in\n',
+                'case "$*" in\n'
+                f'  *"prisma frontend migrate deploy"*) cat "{copies}/first-copy" '
+                f'> "{self.root}/seen"; [ -z "$FAKE_CUT_OFF" ] || kill -9 $PPID; exit 0;;\n',
+                1,
+            )
+        )
+        self.env["FAKE_CUT_OFF"] = "1"
+        manifest = self.update_manifest()
+        self.run_update(manifest, self.both_pins())
+        first = Path((self.root / "seen").read_text().strip())
+        self.assertEqual(first.parent, copies)
+        self.assertTrue((first / "frontend.dump").exists())
+        # The next try copies what the first may have changed.
+        for day in range(1, 4):
+            (copies / f"2025010{day}T000000Z").mkdir()
+        time.sleep(1.1)
+        self.run_update(manifest, self.both_pins())
+        self.assertEqual((self.root / "seen").read_text().strip(), str(first))
+        self.assertTrue((first / "app.dump").exists())
+        # A start that works ends the record.
+        del self.env["FAKE_CUT_OFF"]
+        time.sleep(1.1)
+        result, _ = self.run_update(manifest, self.both_pins())
         self.assertEqual(result.returncode, 0, result.stderr)
-        receipt = json.loads(result.stdout)
-        self.assertEqual({p["key"]: p["to"] for p in receipt["pins"]}, pins)
-        text = path.read_text()
-        for key, ref in pins.items():
-            self.assertIn(f"{key}={ref}\n", text)
-        result, _ = self.run_update(None)
-        self.assertEqual(json.loads(result.stdout)["outcome"], "current")
-        self.assertNotIn("EMBED_IMAGE=", text)  # opted out stays opted out
+        self.assertFalse((copies / "first-copy").exists())
+
+    def test_databases_the_new_release_refuses_are_not_copied(self):
+        self.write_update_curl()
+        copies = self.fake_databases()
+        self.env["FAKE_DOCKER_DB_PREFLIGHT_RC"] = "1"
+        result, _ = self.run_update(self.update_manifest(), self.both_pins())
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("database preflight failed", result.stderr)
+        self.assertEqual(list(copies.iterdir()), [])
+
+    def test_a_bundles_copy_of_the_house_image_is_not_a_change(self):
+        houses = self.root / "deploy/.generated/agenttenant"
+        houses.mkdir(parents=True)
+        (houses / "houses.json").write_text("{}")
+        (self.root / "deploy/house_reconcile_host.py").write_text(
+            "import json, os\n"
+            "ref = os.environ['AGENT_BRIDGE_IMAGE_REF']\n"
+            "changes = [{'house': 'h1', 'action': 'refuse', 'reason': 'has a tenant'}]\n"
+            "print(json.dumps({'changes': changes if ref.startswith('ghcr.io/') else []}))\n"
+        )
+        self.env["FAKE_DOCKER_RUNNING"] = "container"
+        self.env["FAKE_DOCKER_NO_IMAGE"] = "1"
+        manifest = self.TENANT + "HOUSES=1\n"
+        result = self.run_bootstrap(manifest, "houses --check")
+        self.assertIn("this needs to replace h1", result.stderr)
+        self.env["FAKE_DOCKER_LOCAL_DIGESTS"] = (
+            "127.0.0.1:40001/bawthub/agent-bridge " + self.BRIDGE_REF.split("@")[1]
+        )
+        result = self.run_bootstrap(manifest, "houses --check")
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_update_needs_a_plan(self):
+        before = self.update_manifest()
+        result, path = self.run_update(before)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("install.sh update", result.stderr)
+        self.assertEqual(path.read_text(), before)
 
     def test_update_repins_the_embed_image_and_recovery_restores_it(self):
         # TASK-3134: EMBED_IMAGE is an image pin even without the _IMAGE_REF suffix.
@@ -4345,7 +4444,7 @@ class BootstrapTests(unittest.TestCase):
         old_embed = "ghcr.io/bawthub/embed@sha256:" + "e" * 64
         before = self.update_manifest() + f"EMBED_IMAGE={old_embed}\n"
         self.write_update_curl()
-        result, path = self.run_update(before)
+        result, path = self.run_update(before, f"EMBED_IMAGE {old_embed} {new_embed}\n")
         self.assertEqual(result.returncode, 0, result.stderr)
         pins = {
             p["key"]: (p["from"], p["to"]) for p in json.loads(result.stdout)["pins"]

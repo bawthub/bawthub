@@ -46,10 +46,6 @@ export function saveBotDraft(storage: Pick<Storage, "setItem">, user: string, dr
   try { storage.setItem(KEY_PREFIX + user, JSON.stringify(draft)); } catch { /* storage may be unavailable or full */ }
 }
 
-export function clearBotDraft(storage: Pick<Storage, "removeItem">, user: string): void {
-  try { storage.removeItem(KEY_PREFIX + user); } catch { /* storage may be unavailable */ }
-}
-
 export function sameBotDraft(a: SavedBotDraft, b: SavedBotDraft): boolean {
   const fields = Object.keys({ ...a.form, ...b.form }) as Array<keyof BotEditorForm>;
   return a.slug === b.slug && fields.every((key) => JSON.stringify(a.form[key]) === JSON.stringify(b.form[key]));

@@ -11,5 +11,5 @@ test("clip key changes when clips arrive after the rig is ready", () => {
 
 test("clip loader effect re-runs on clip-list changes", () => {
   const source = readFileSync(new URL("./useAnimations.ts", import.meta.url), "utf8");
-  assert.match(source, /loadAnimationClips\(\);\s*return cleanup;\s*\}, \[meshMapVersion, setupDone, modelType, clipsKey\]\);/);
+  assert.match(source, /loadAnimationClips\(\);\s*return cleanup;\s*\}, \[meshMapVersion, modelType, clipsKey\]\);/);
 });

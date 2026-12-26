@@ -4,7 +4,7 @@ import { createElement } from "react";
 import { renderToString } from "react-dom/server";
 import { useAbortTurns, useStopReply, type AbortTurnsApi, type UseAbortTurnsArgs } from "./useAbortTurns";
 import { useChatStore } from "../useChatStore";
-import { useNotificationStore } from "../../notifications/useNotificationStore";
+import { useNotificationStore } from "@/lib/notifications/useNotificationStore";
 import { useStartingOrdinaryTurns } from "./startingQueuedTurns";
 import type { ActiveStream } from "../stream/ChatStreamContext";
 
@@ -39,7 +39,6 @@ for (const status of [503, 404, 409, 500]) {
     assert.equal(useChatStore.getState().getBotState(botId).partialResponseByUserMsgId["user-a"], "keep this partial");
     const error = useNotificationStore.getState().notifications[0];
     assert.equal(error.tone, "error");
-    assert.match(error.message, new RegExp(`HTTP ${status}`));
     assert.match(error.message, /may still be running/);
     assert.match(error.message, /Cancellation unavailable/);
   });
@@ -52,7 +51,7 @@ test("network and non-JSON failures remain visible and retryable", async (t) => 
   assert.match(useNotificationStore.getState().notifications[0].message, /Network offline/);
   fetch.mock.mockImplementation(async () => new Response("unavailable", { status: 503 }));
   assert.equal(await api.abortTurn("turn-a"), false);
-  assert.match(useNotificationStore.getState().notifications[0].message, /HTTP 503/);
+  assert.match(useNotificationStore.getState().notifications[0].message, /may still be running\. unavailable/);
   fetch.mock.mockImplementation(async () => Response.json({ status: "cancelling" }));
   assert.equal(await api.abortTurn("turn-a"), true);
   assert.deepEqual(useChatStore.getState().turnCompletions, {}, "acceptance must not fake completion");
@@ -229,4 +228,30 @@ test("a page with only the composer stops an agent's turn on the server, and a p
   assert.deepEqual([stopped, cancelled], [["turn-a"], []]);
   await stopFor(false)();
   assert.deepEqual([stopped, cancelled], [["turn-a"], [botId]]);
+});
+
+test("a page with only the composer stops the newest turn that was already running when it loaded", async (t) => {
+  setup();
+  // As after a reload: the server's list says the bot is busy, and no message is loaded.
+  const store = useChatStore.getState();
+  store.addActiveTurn(botId, "turn-old", { sessionId: "thread-a", userMessageId: "user-old" });
+  store.addActiveTurn(botId, "turn-new", { sessionId: "thread-b", userMessageId: "user-new" });
+  const stopped: string[] = [];
+  const listed = [
+    { id: "turn-new", trigger_message_id: "user-new", created_at: "2026-01-01T00:00:02Z" },
+    { id: "turn-old", trigger_message_id: "user-old", created_at: "2026-01-01T00:00:01Z" },
+    { id: "turn-side", trigger_message_id: "user-side", created_at: "2026-01-01T00:00:03Z", lane: "side" },
+  ];
+  t.mock.method(globalThis, "fetch", async (_url: unknown, init?: RequestInit) => {
+    if (init?.method === "POST") stopped.push(JSON.parse(String(init.body)).turn_id);
+    return Response.json(init?.method === "POST" ? { status: "cancelling" } : { turns: listed });
+  });
+  let stop!: ReturnType<typeof useStopReply>;
+  function Capture() {
+    stop = useStopReply({ selectedBot: botId, selectedUser: "operator", isAgentBot: true, chatStream: { getStreamsForBot: () => [], cancelStream: noop } });
+    return null;
+  }
+  renderToString(createElement(Capture));
+  await stop();
+  assert.deepEqual(stopped, ["turn-new"]);
 });

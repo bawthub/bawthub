@@ -5,7 +5,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import type { ComponentProps } from "react";
 import { countByStatus } from "@/app/tasks/taskStatus";
 import type { TaskPriority, TaskStatus } from "@/app/tasks/api";
-import { BotCell, comparePriority, compareStatus } from "./AllTasksGrid";
+import { BotCell, comparePriority, compareStatus } from "./AllTasksTable";
 import { sortRows } from "./AllTasksMobileList";
 import type { AllTasksRow } from "./useTasksGrid";
 

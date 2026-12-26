@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { VRM } from "@pixiv/three-vrm";
 import * as THREE from "three";
+import type { ArmSolver } from "./armSolver";
 import { CreatureMotion } from "./CreatureMotion";
 
 // A forward-bowed talk clip and an upright idle. Keep one arm track so
@@ -94,7 +95,8 @@ test("a low inside finger clears clothing without constraining a raised hand", (
   const camera = new THREE.PerspectiveCamera();
   camera.position.z = 4;
   camera.updateMatrixWorld();
-  motion.silhouette = { measured: true, at: () => 0.5, update: () => {} } as unknown as NonNullable<typeof motion.silhouette>;
+  const { arms } = motion as unknown as { arms: ArmSolver };
+  arms.silhouette = { measured: true, at: () => 0.5, update: () => {} } as unknown as NonNullable<ArmSolver["silhouette"]>;
   // The swing settles over several frames and never jumps in one (TASK-4015).
   let last = leftUpperArm.rotation.z;
   const settle = (frames: number) => {
@@ -113,7 +115,7 @@ test("a low inside finger clears clothing without constraining a raised hand", (
   assert.ok(Math.abs(leftUpperArm.rotation.z) < 1e-2);
   settle(48);
   assert.ok(Math.abs(leftUpperArm.rotation.z) < 1e-3);
-  // A hand lifting quickly has let go by the time it leaves the band (Idle 11).
+  // A hand lifting quickly has let go by the time it leaves the band.
   hand.position.y = -0.44;
   settle(60);
   assert.ok(Math.abs(leftUpperArm.rotation.z) > 0.1);
@@ -165,32 +167,32 @@ test("previousClip names what showed before the current clip", () => {
   const { motion } = rig(true);
   const camera = new THREE.PerspectiveCamera();
   for (let i = 0; i < 30; i++) motion.update({ camera, delta: 1 / 60, speaking: false, open: 0, energy: 0 });
-  assert.equal(motion.previousClip(), null);
+  assert.equal(motion.review.previousClip(), null);
   const before = motion.nowPlaying()!;
   assert.equal(before.clipId, "Idle_4");
   assert.ok(motion.playGesture("Stand_and_Chat"));
   motion.update({ camera, delta: 1 / 60, speaking: false, open: 0, energy: 0 });
   assert.equal(motion.nowPlaying()!.clipId, "Stand_and_Chat");
-  assert.equal(motion.previousClip()!.clipId, "Idle_4");
+  assert.equal(motion.review.previousClip()!.clipId, "Idle_4");
   // Not asked while the gesture shows: once it expires back to the idle, the gesture is the one before.
   for (let i = 0; i < 600 && motion.nowPlaying()!.clipId !== "Idle_4"; i++) motion.update({ camera, delta: 1 / 60, speaking: false, open: 0, energy: 0 });
   assert.equal(motion.nowPlaying()!.clipId, "Idle_4");
-  assert.equal(motion.previousClip()!.clipId, "Stand_and_Chat");
+  assert.equal(motion.review.previousClip()!.clipId, "Stand_and_Chat");
 });
 
 test("an idle pack loading late drops the shared idle history but keeps a hold (TASK-3626, TASK-3642)", () => {
   const { motion } = rig(true);
   const camera = new THREE.PerspectiveCamera();
   for (let i = 0; i < 30; i++) motion.update({ camera, delta: 1 / 60, speaking: false, open: 0, energy: 0 });
-  assert.deepEqual(motion.idleHistory().map((c) => c.clipId), ["Idle_4"]);
-  assert.ok(motion.holdIdle("Idle_4"));
+  assert.deepEqual(motion.review.idleHistory().map((c) => c.clipId), ["Idle_4"]);
+  assert.ok(motion.review.holdIdle("Idle_4"));
   let notified = 0;
-  motion.onShownChange(() => notified++);
+  motion.review.onShownChange(() => notified++);
   motion.privateIdles = { playing: undefined, heldId: null, clips: [{ id: "pidle-01", label: "Idle 01" }], update() {} } as never;
-  assert.deepEqual(motion.idleHistory(), []);
-  assert.equal(motion.heldIdle, "Idle_4");
+  assert.deepEqual(motion.review.idleHistory(), []);
+  assert.equal(motion.review.heldId, "Idle_4");
   assert.equal(motion.nowPlaying()?.clipId, "Idle_4");
-  assert.deepEqual(motion.idleClips(), [{ clipId: "pidle-01", label: "Idle 01" }]);
+  assert.deepEqual(motion.review.idleClips(), [{ clipId: "pidle-01", label: "Idle 01" }]);
   assert.equal(notified, 1);
 });
 
@@ -207,21 +209,21 @@ test("the shared idle under an idle pack can be held as itself; the pack steps a
   } as never;
   frame();
   assert.equal(active.at(-1), true);
-  assert.ok(motion.holdIdle("Idle_4"));
-  assert.equal(motion.heldIdle, "Idle_4");
+  assert.ok(motion.review.holdIdle("Idle_4"));
+  assert.equal(motion.review.heldId, "Idle_4");
   frame();
   assert.equal(active.at(-1), false); // the pack stays faded out
   assert.equal(motion.nowPlaying()?.clipId, "Idle_4");
   // A pack clip takes over the hold; releasing lets the pack choose again.
-  assert.ok(motion.holdIdle("pidle-01"));
-  assert.equal(motion.heldIdle, "pidle-01");
+  assert.ok(motion.review.holdIdle("pidle-01"));
+  assert.equal(motion.review.heldId, "pidle-01");
   frame();
   assert.equal(active.at(-1), true);
-  assert.ok(motion.holdIdle("Idle_4"));
+  assert.ok(motion.review.holdIdle("Idle_4"));
   assert.equal(packHeld, null);
-  assert.ok(motion.holdIdle(null));
-  assert.equal(motion.heldIdle, null);
-  assert.equal(motion.holdIdle("nope"), false);
+  assert.ok(motion.review.holdIdle(null));
+  assert.equal(motion.review.heldId, null);
+  assert.equal(motion.review.holdIdle("nope"), false);
   motion.dispose();
 });
 

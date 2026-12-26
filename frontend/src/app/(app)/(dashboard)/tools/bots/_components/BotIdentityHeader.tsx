@@ -6,6 +6,7 @@ import { tagChipClassName } from "@/lib/botTagColors";
 import { useBotTagCatalog } from "@/app/tools/useBotTagCatalog";
 import { addableTagOptions, currentTagChips, ungrantedGrantTags, type TagChip } from "../_lib/tagChips";
 import type { BotEditorForm } from "../_lib/types";
+import { Notice } from "@/lib/ui/Notice";
 
 const NEUTRAL_CHIP = "border-white/15 bg-white/[0.06] text-white/80";
 
@@ -50,9 +51,9 @@ export function BotEditorTags({ form, setForm }: {
       {(tags === null || catalog.error || catalog.isPending || (tagPickerOpen && editable)) && (
         <div className="order-last min-w-0 basis-full space-y-2">
         {tags === null && (
-          <p role="status" className="rounded-md border border-amber-300/25 bg-amber-400/10 px-2 py-1.5 text-caption text-amber-100">
+          <Notice tone="warning" size="sm">
             This bot&apos;s tags couldn&apos;t be read. Reload the profile before changing them; saving leaves them untouched.
-          </p>
+          </Notice>
         )}
         {catalog.error && (
           <p role="alert" className="text-caption text-red-300">

@@ -15,7 +15,7 @@ from unittest.mock import AsyncMock
 import pytest
 import sphn
 
-from bawthub.tts import chat_turn
+from bawthub.tts import chat_turn, segmented
 from bawthub.tts.base_provider import TTSAudioChunk, TTSWordTiming
 
 
@@ -89,7 +89,8 @@ def make_turn(template: Template, drained: asyncio.Event) -> tuple[Turn, AsyncMo
 
 @pytest.fixture(autouse=True)
 def short_pause(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(chat_turn, "SEGMENT_IDLE_S", 0.05)
+    monkeypatch.setattr(segmented, "SEGMENT_IDLE_S", 0.05)
+    monkeypatch.setattr(segmented, "SENTENCE_IDLE_S", 0.05)
     monkeypatch.setattr(chat_turn, "OPENING_HOLD_CHARS", 0)
 
 

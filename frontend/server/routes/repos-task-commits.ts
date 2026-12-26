@@ -13,7 +13,7 @@ import {
   parseTaskRef,
   type TaskCommitsInRepo,
 } from "../lib/taskCommits";
-import { repoAbsPath } from "./repos";
+import { repoAbsPath } from "../lib/repoGit";
 
 const MAX_FOREIGN = 50;
 // Commits made a little before the task row (e.g. created after the fact) still count.

@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { trackResizePointer } from "./resizePointer";
-import { readDevicePreference, writeDevicePreference } from "@/app/devicePreference";
+import { readDevicePreference, writeDevicePreference } from "@/lib/devicePreference";
 import type { DevicePrefKey } from "@/lib/prefKeys";
 
 const CLAMP_MIN = 30; // % — never let either pane collapse past this

@@ -2,7 +2,7 @@
 
 import { useState, useCallback } from "react";
 import { GitBranch, Loader2, Check } from "lucide-react";
-import { useAppStore } from "@/app/useAppStore";
+import { useAppStore } from "@/lib/useAppStore";
 import DispatchNoteDialog from "@/app/_components/DispatchNoteDialog";
 
 export type PlanDispatch = (input: { botId: string; userId: string; note?: string; clearContext: boolean }) => Promise<void>;

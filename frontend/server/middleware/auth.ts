@@ -14,7 +14,7 @@
  */
 
 import type { Context, Next } from "hono";
-import { resolveLlmUrl } from "../lib/llmUrl";
+import { llmFetch } from "../lib/llmFetch";
 import { provenProxyIdentity } from "../lib/identity/headerTrust";
 import { setProxyIdentity, type ProxyIdentity } from "../lib/identity/requestUser";
 import { ANONYMOUS_ENTITY } from "../lib/identity/subject";
@@ -47,10 +47,9 @@ export async function lookupEntityByEmail(
   if (cached && cached.expiresAt > Date.now()) return cached.entityId;
 
   try {
-    const llmUrl = await resolveLlmUrl();
-    const res = await fetch(
-      `${llmUrl}/v1/profiles/lookup?email=${encodeURIComponent(email)}`,
-      { cache: "no-store", signal: AbortSignal.timeout(LOOKUP_TIMEOUT_MS) },
+    const res = await llmFetch(null,
+      `/v1/profiles/lookup?email=${encodeURIComponent(email)}`,
+      { timeoutMs: LOOKUP_TIMEOUT_MS },
     );
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = (await res.json()) as { found?: boolean; entity_id?: string };

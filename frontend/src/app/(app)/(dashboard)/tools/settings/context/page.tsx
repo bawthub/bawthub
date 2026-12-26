@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { Loader2 } from "lucide-react";
-import type { RuntimeSettingsResponse } from "@/app/tools/api-types";
+import type { RuntimeSettingsResponse } from "@/lib/api-types";
 import { GLOBAL_SETTINGS, useConfigSchema, useRuntimeSettings } from "@/app/tools/runtimeSettings";
 import SectionHeader from "../_components/SectionHeader";
 import BotPreviewStrip from "./_components/BotPreviewStrip";
@@ -11,6 +11,7 @@ import { ProvenanceLegend } from "./_components/ProvenanceMark";
 import SeedPreviewModal from "./_components/SeedPreviewModal";
 import InfoTip from "@/app/_components/InfoTip";
 import { ALL_CONTEXT_KEYS } from "./_lib/contextModel";
+import { Notice } from "@/lib/ui/Notice";
 
 interface SchemaEntry {
   label?: string;
@@ -47,9 +48,9 @@ export default function ContextSettingsPage() {
         <BotPreviewStrip selected={previewSlug} onSelect={setPreviewSlug} />
 
         {error ? (
-          <div className="rounded-xl border border-red-400/25 bg-red-500/10 px-3 py-2 text-caption text-red-100">
+          <Notice tone="error" size="sm">
             {error.message}
-          </div>
+          </Notice>
         ) : null}
 
         {loading ? (

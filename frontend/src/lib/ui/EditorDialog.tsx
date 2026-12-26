@@ -22,7 +22,6 @@ export function EditorDialog({
   footer,
   children,
   bodyClassName = "px-4 py-4 sm:px-6",
-  zClassName = "z-[100]",
 }: {
   /** Accessible name of the dialog. */
   label: string;
@@ -33,16 +32,10 @@ export function EditorDialog({
   footer?: ReactNode;
   children: ReactNode;
   bodyClassName?: string;
-  /**
-   * Stacking layer. The default sits under the live-events ticker (z-[9995]);
-   * a dialog whose header the ticker must never cover passes "z-[9999]", as the
-   * full-screen modals do.
-   */
-  zClassName?: string;
 }) {
   return (
     <PopupShell label={label} onClose={onClose} closeDisabled={closeDisabled}
-      presentation={PRESENTATION[size]} zClassName={zClassName}>
+      presentation={PRESENTATION[size]}>
       <div className="flex shrink-0 items-center gap-2 border-b border-white/[0.08] px-4 py-3 sm:px-6">{header}</div>
       {/* Never data-popup-prose here: that caps paragraphs, and would squeeze every field with them. */}
       <div className={`min-h-0 flex-1 overflow-y-auto overscroll-contain ${size === "editor" ? "" : "[overflow-wrap:anywhere]"} ${bodyClassName}`}>{children}</div>

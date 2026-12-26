@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
 
-import { BOT_IDENTITY_SIZES } from "./BotAvatar";
+import { BOT_IDENTITY_SIZES } from "@/lib/bots/BotAvatar";
 import { BotBadge } from "./BotBadge";
 import { derivePalette } from "@/lib/botColorUtils";
 

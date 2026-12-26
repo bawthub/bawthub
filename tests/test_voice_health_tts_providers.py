@@ -143,3 +143,13 @@ def test_repeated_probes_reuse_one_billed_call(monkeypatch: pytest.MonkeyPatch) 
     p.speech_key = "other"  # a new key is probed fresh
     assert asyncio.run(p._probe_availability())
     assert len(calls) == 2
+
+
+def test_azure_claims_its_voices_until_the_full_list_has_loaded():
+    provider = az.AzureTTSProvider(speech_key="k", speech_region="eastus")
+    ids = ("en-US-Ava:DragonHDLatestNeural", "zh-CN-liaoning-XiaobeiNeural")
+    assert all(provider.owns_voice(voice) for voice in ids)
+    assert not provider.owns_voice("eve")
+    assert not provider.owns_voice("moshi/en-US-reader.wav")
+    provider._full_catalog = True
+    assert not provider.owns_voice("en-US-GoneNeural")

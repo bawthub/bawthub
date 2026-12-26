@@ -11,10 +11,9 @@ import {
   getFirstBotDefaults,
   getSignInPosture,
   getVoiceStatus,
-  providerRoutes,
   selectAddedEndpoint,
 } from "./api";
-import type { ModelAccessPath, ModelEndpointRow } from "../tools/api-types";
+import type { ModelEndpointRow } from "@/lib/api-types";
 import { NEW_BOT_SLUG_RULE } from "@/lib/botSlug";
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -72,36 +71,6 @@ test("loads first-agent defaults from the setup route", async () => {
     () => getFirstBotDefaults((async () => jsonResponse({ detail: "down" }, 502)) as typeof fetch),
     /down/,
   );
-});
-
-function accessPath(key: string, connection: ModelAccessPath["connection"]): ModelAccessPath {
-  return {
-    id: 1,
-    key,
-    vendor: "x",
-    protocol: "responses",
-    base_url: null,
-    auth_mechanism: "oauth",
-    engine_kind: null,
-    system_prompt_overrides: {},
-    connection,
-  };
-}
-
-test("groups admin access paths by the credential that owns them", () => {
-  const codex = { provider_id: "codex", label: "ChatGPT", state: "ok", detail: null, connected: true };
-  const xai = { provider_id: "xai", label: "xAI", state: "unconfigured", detail: "No API key", connected: false };
-  const routes = providerRoutes([
-    accessPath("openai-oauth", codex),
-    accessPath("ollama-local", null),
-    accessPath("xai-responses", xai),
-    accessPath("openai-codex", codex),
-    accessPath("legacy", undefined),
-  ]);
-  assert.deepEqual(routes, [
-    { providerId: "codex", label: "ChatGPT", state: "ok", detail: null, connected: true, accessPaths: ["openai-oauth", "openai-codex"] },
-    { providerId: "xai", label: "xAI", state: "unconfigured", detail: "No API key", connected: false, accessPaths: ["xai-responses"] },
-  ]);
 });
 
 test("creates the first bot with its chosen avatar and color", async () => {
@@ -310,12 +279,12 @@ test("first-bot failures before the write never mark the bot as possibly saved",
   assert.equal(firstBotMayExist(new TypeError("Failed to fetch")), true);
 });
 
-test("first-bot create sends explicit consent or refusal without naming a user", async () => {
-  for (const guideMe of [true, false, undefined]) {
-    await createFirstBot({ ...FIRST_BOT, guideMe }, (async (_input, init) => {
+test("first-bot create carries the first job without naming a user", async () => {
+  const when = { local_time: "07:00", timezone: "America/Chicago" };
+  for (const firstJob of [{ topic: "space", ...when }, { topic: null, ...when }, undefined]) {
+    await createFirstBot({ ...FIRST_BOT, firstJob }, (async (_input, init) => {
       const body = JSON.parse(String(init?.body));
-      assert.equal(body.guide_me, guideMe);
-      assert.equal(Object.hasOwn(body, "guide_me"), guideMe !== undefined);
+      assert.deepEqual(body.first_job, firstJob);
       assert.equal(Object.hasOwn(body, "user_id"), false);
       return jsonResponse({ ok: true, bot: {}, preferences: {} });
     }) as typeof fetch);

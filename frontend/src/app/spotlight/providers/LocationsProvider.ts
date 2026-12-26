@@ -17,7 +17,7 @@ export function buildLocationIndex(payload: NavigationPayload): LocationEntry[] 
   const entries = new Map<string, LocationEntry>();
   function add(target: NavigationTarget, label?: string, description?: string, favorite = false, terms: string[] = [], section?: NavigationSectionDefinition) {
     // Canonicalize legacy paths so a menu alias and catalog entry aren't duplicates.
-    const canonical = target.kind === "PATH" ? targetFromHref(target.path, payload.catalog) : target;
+    const canonical = target.kind === "PATH" ? targetFromHref(target.path) : target;
     if (!canonical) return;
     const resolved = resolveNavigationTarget(canonical, payload);
     if (!resolved) return; // Parameterized templates without concrete params are not links.
@@ -31,8 +31,10 @@ export function buildLocationIndex(payload: NavigationPayload): LocationEntry[] 
     } else {
       const safe = normalizeSiteHref(href);
       if (!safe) return;
-      const target = targetFromHref(safe, payload.catalog);
-      href = target ? resolveNavigationTarget(target, payload)?.href ?? safe : safe;
+      const page = targetFromHref(safe);
+      const pageHref = page && resolveNavigationTarget(page, payload)?.href;
+      if (!pageHref) return; // A link to a page this install lacks.
+      href = pageHref;
     }
     const definition = payload.catalog.find((item) => item.key === resolved.destinationKey);
     const searchTerms = [label ?? resolved.label, resolved.label, description ?? resolved.description, href,
@@ -63,9 +65,7 @@ export function buildLocationIndex(payload: NavigationPayload): LocationEntry[] 
   payload.home.rows.forEach((row) => row.items.forEach((item) => {
     if (!item.hidden) add(item.target, item.label, item.description, false, [row.label]);
   }));
-  payload.tools.items.forEach((item) => {
-    if (!item.hidden) add(item.target, item.label, item.description);
-  });
+  payload.customDestinations.forEach((custom) => add({ kind: "CUSTOM", customId: custom.id }));
   payload.catalog.forEach((entry) => {
     add({ kind: "DESTINATION", destinationKey: entry.key });
     entry.sections?.forEach((section) => add(

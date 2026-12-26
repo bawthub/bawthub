@@ -18,7 +18,7 @@ import {
 import { formatMessageTimestamp } from "./chatTimestamps";
 import type { ParsedApprovalContinuation } from "./approvalContinuation";
 import type { ApprovalContinuationKind } from "./approvalContinuation";
-import { api } from "@/app/(app)/(dashboard)/tools/approvals/_lib/types";
+import { api } from "@/lib/opsApi";
 import { ApprovalContinuationDetails } from "./ApprovalContinuationDetails";
 import { opsHeadline, parseContinuationJob, type OpsCatalogLabel } from "./approvalContinuationView";
 

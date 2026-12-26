@@ -14,6 +14,7 @@ import {
   saveNavigationMenu,
   saveNavigationShortcuts,
 } from "../lib/navigation/store";
+import { NAVIGATION_CATALOG } from "@/lib/navigation/catalog";
 import {
   MAX_NAV_FAVORITES,
   parseNavigationFavoriteTargets,
@@ -88,7 +89,11 @@ navigationRoutes.put("/api/preferences/navigation/shortcuts", async (c) => {
   try {
     const body: unknown = await c.req.json();
     const current = await loadNavigationPayload(guardedUser(c));
-    const validation = validateNavigationShortcuts(isRecord(body) ? body.shortcuts : undefined, current);
+    const validation = validateNavigationShortcuts(isRecord(body) ? body.shortcuts : undefined, {
+      ...current,
+      // A saved shortcut to a page this install lacks stays saved, like a menu entry.
+      catalog: [...NAVIGATION_CATALOG],
+    });
     if (!validation.ok) {
       return c.json({ error: "Invalid shortcuts", details: validation.errors }, 400);
     }

@@ -12,7 +12,7 @@ class Unused extends Error {}
 before(async () => {
   mock.module("../lib/navigation/store", { namedExports: {
     listNavigationRevisions: async () => [],
-    loadNavigationPayload: async (entity: string) => ({ entity }),
+    loadNavigationPayload: async (entity: string) => ({ entity, catalog: [], customDestinations: [], shortcuts: [] }),
     NavigationPermissionError: Unused,
     NavigationRevisionNotFoundError: Unused,
     NavigationVersionConflictError: Unused,
@@ -35,7 +35,7 @@ test("a bot-driven browser reads navigation but can't save over it (TASK-3314)",
   const bot = { cookie: "bawthub-automation=1", "content-type": "application/json" };
   const read = await app.request("/api/preferences/navigation", { headers: bot });
   assert.equal(read.status, 200);
-  assert.deepEqual(await read.json(), { entity: "navigation-test-user" });
+  assert.equal((await read.json() as { entity: string }).entity, "navigation-test-user");
 
   const favorites = await app.request("/api/preferences/navigation/favorites", {
     method: "PUT", headers: bot, body: JSON.stringify({ favorites: [] }),
@@ -61,4 +61,14 @@ test("a headless browser without the cookie is still treated as bot-driven (TASK
   });
   assert.equal(shortcuts.status, 403);
   assert.equal(saves.length, before);
+});
+
+test("shortcuts still save when one opens a page this install lacks the feature for", async () => {
+  const before = saves.length;
+  const response = await app.request("/api/preferences/navigation/shortcuts", {
+    method: "PUT", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ shortcuts: [{ id: "voices", chord: "alt+KeyV", target: { kind: "DESTINATION", destinationKey: "voice.voices" }, enabled: true, source: "USER" }] }),
+  });
+  assert.equal(response.status, 200);
+  assert.equal(saves.length, before + 1);
 });

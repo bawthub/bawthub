@@ -9,7 +9,6 @@ import {
 const MENU_VERSION_FIELD = {
   home: "version",
   main: "mainVersion",
-  tools: "toolsVersion",
 } as const satisfies Record<NavigationMenuKey, keyof NavigationPayload>;
 
 export function isNavigationMenuKey(value: unknown): value is NavigationMenuKey {

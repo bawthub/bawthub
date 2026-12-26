@@ -16,7 +16,7 @@ import { prisma } from "../prisma";
 import { releaseInfo } from "../releaseInfo";
 import { defaultNotificationRecipients } from "../notificationRecipients";
 import { publishNotificationRows } from "../notificationEvents";
-import { resolveLlmUrl } from "../llmUrl";
+import { llmFetch } from "../llmFetch";
 import {
   RELEASE_FEED_URL, compareUpdate, isUpdateChannel, newestPerChannel, updateNotificationTurnId,
   type FeedRelease, type NewestReleases, type UpdateChannel, type UpdateStatus,
@@ -174,9 +174,9 @@ export const defaultDiscoveryDeps: DiscoveryDeps = {
  */
 export async function announceToClients(): Promise<void> {
   try {
-    const res = await fetch(`${(await resolveLlmUrl()).replace(/\/+$/, "")}/v1/state/release-updates`, {
+    const res = await llmFetch(null, "/v1/state/release-updates", {
       method: "POST",
-      signal: AbortSignal.timeout(5_000),
+      timeoutMs: 5_000,
     });
     if (!res.ok) console.warn(`[updates] announce returned ${res.status}; clients refresh on resync`);
   } catch {

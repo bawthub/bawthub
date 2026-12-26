@@ -19,19 +19,18 @@ const OAuthConsentPage = lazy(() => import("@/app/oauth/consent/page"));
 const DesktopSignInPage = lazy(() => import("@/app/auth/DesktopSignInPage"));
 const OAuthLoginPage = lazy(() => import("@/app/oauth/login/page"));
 // TASK-2951: the phone app's assistant sheet; no nav or app shell around it.
-const AssistPage = lazy(() => import("@/app/nativeShell/assist/AssistPage"));
 
 // ── Real page components (lazy-loaded per route) ─────────────────────
 // Chat module — the most-used page
 const ChatLayout = lazy(() => import("@/app/(app)/(fullscreen)/chat/layout"));
-const ChatIndexPage = lazy(() => import("@/compat/pages/ChatLandingPage"));
+const ChatIndexPage = lazy(() => import("@/app/chat/ChatLandingPage"));
 // These tiny route synchronizers render no chat surface. Loading them lazily
 // can leave a route fallback above the independently mounted conversation.
 const ChatThreadsIndexPage = lazy(() => import("@/app/(app)/(fullscreen)/chat/[bot]/threads/page"));
 
 
 // Dashboard pages
-const HomePage = lazy(() => import("@/compat/pages/HomePage"));
+const HomePage = lazy(() => import("@/app/(app)/(dashboard)/HomePage"));
 const RelayPage = lazy(() => import("@/app/(app)/(dashboard)/relay/page"));
 const StudioPage = lazy(() => import("@/app/(app)/(dashboard)/studio/page"));
 const StudioEntry = lazy(() => import("@/app/(app)/(dashboard)/studio/StudioEntry"));
@@ -46,7 +45,6 @@ const ToolsSchedulesPage = lazy(() => import("@/app/(app)/(dashboard)/tools/sche
 const ToolsCampusPage = lazy(() => import("@/app/(app)/(dashboard)/tools/campus/page"));
 const ToolsGovernancePage = lazy(() => import("@/app/(app)/(dashboard)/tools/approvals/page"));
 const ToolsAvatarAnimationsPage = lazy(() => import("@/app/(app)/(dashboard)/tools/avatar/animations/page"));
-const ToolsAvatarBonesPage = lazy(() => import("@/app/(app)/(dashboard)/tools/avatar/bones/page"));
 const ToolsBotsPage = lazy(() => import("@/app/(app)/(dashboard)/tools/bots/page"));
 const ToolsBotTagsPage = lazy(() => import("@/app/(app)/(dashboard)/tools/bot-tags/page"));
 const ToolsSkillsPage = lazy(() => import("@/app/(app)/(dashboard)/tools/skills/page"));
@@ -58,7 +56,7 @@ const ToolsMediaPage = lazy(() => import("@/app/(app)/(dashboard)/tools/media/pa
 const ToolsUsersPage = lazy(() => import("@/app/(app)/(dashboard)/tools/users/page"));
 const YouProfileRoute = lazy(() => import("@/app/(app)/(dashboard)/tools/users/page").then((module) => ({ default: module.YouProfileRoute })));
 const ToolsPromptsPage = lazy(() => import("@/app/(app)/(dashboard)/tools/prompts/page"));
-const ToolsRawPage = lazy(() => import("@/compat/pages/RawApiPage"));
+const ToolsRawPage = lazy(() => import("@/app/tools/RawApiPage"));
 const ToolsTtsPage = lazy(() => import("@/app/(app)/(dashboard)/tools/tts/page"));
 const ToolsVoiceMixerPage = lazy(() => import("@/app/(app)/(dashboard)/tools/tts/VoiceMixerPage"));
 const ToolsTurnLogsPage = lazy(() => import("@/app/(app)/(dashboard)/tools/turn-logs/page"));
@@ -73,6 +71,7 @@ const ToolsSettingsGuidancePage = lazy(() => import("@/app/(app)/(dashboard)/too
 const ToolsSettingsSystemPage = lazy(() => import("@/app/(app)/(dashboard)/tools/settings/system/page"));
 const ToolsSettingsTuningPage = lazy(() => import("@/app/(app)/(dashboard)/tools/settings/tuning/page"));
 const ToolsSettingsHostAccessPage = lazy(() => import("@/app/(app)/(dashboard)/tools/settings/host-access/page"));
+const StartPage = lazy(() => import("@/app/start/page"));
 const ToolsSettingsPhoneAppPage = lazy(() => import("@/app/(app)/(dashboard)/tools/settings/phone-app/page"));
 const ToolsSettingsSecretsPage = lazy(() => import("@/app/(app)/(dashboard)/tools/settings/secrets/page"));
 const ToolsSettingsNameServicePage = lazy(() => import("@/app/(app)/(dashboard)/tools/settings/name-service/page"));
@@ -230,7 +229,6 @@ export const routes: RouteObject[] = [
       { path: "login", element: <S startup><OAuthLoginPage /></S> },
       // TASK-3949: SignInGate signs the browser in here for the desktop app.
       { path: "desktop-sign-in", element: <S startup><DesktopSignInPage /></S> },
-      { path: "assist", element: <FirstRunGate><S startup><AssistPage /></S></FirstRunGate> },
       {
         element: <AppLayout />,
         children: [
@@ -240,6 +238,8 @@ export const routes: RouteObject[] = [
             children: [
               // Home shows the shared menu bar too (TASK-2962); its tiles stay below.
               { index: true, element: <S startup><HomePage /></S> },
+              // TASK-4073: the first report, the first task and what this install runs on.
+              { path: "start", element: <S><StartPage /></S> },
 
               { path: "docker", element: <LegacyNavigationRedirect /> },
 
@@ -351,7 +351,8 @@ export const routes: RouteObject[] = [
                   { path: "voice/voices", element: <S><ToolsTtsPage /></S> },
                   { path: "voice/voices/mixer", element: <S><ToolsVoiceMixerPage /></S> },
                   { path: "avatar/animations", element: <S><ToolsAvatarAnimationsPage /></S> },
-                  { path: "avatar/bones", element: <S><ToolsAvatarBonesPage /></S> },
+                  // Bones are mapped in the avatar's Studio (TASK-3983).
+                  { path: "avatar/bones", element: <LegacyNavigationRedirect /> },
                   { path: "studio/media", element: <S><ToolsMediaPage /></S> },
                 ],
               },

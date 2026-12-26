@@ -18,7 +18,8 @@ function fakeDb(opts: { linked?: string; pref?: string; active?: string } = {}) 
     avatarSettingsPreset: { findMany: async () => PRESETS },
     userPreference: { findUnique: async () => (opts.pref === undefined ? null : { value: opts.pref }) },
   };
-  return { db: db as never, upsert };
+  const tx = { ...db, $executeRaw: async () => 0 };
+  return { db: { ...db, $transaction: (run: (t: typeof tx) => unknown) => run(tx) } as never, upsert };
 }
 
 describe("bot avatar presets (TASK-3460)", () => {

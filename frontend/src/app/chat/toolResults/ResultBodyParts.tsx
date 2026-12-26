@@ -8,13 +8,13 @@
 import React from "react";
 import { ArrowUpRight, Loader2 } from "lucide-react";
 import type { ToolActivityCall } from "../activity/agentActivity";
-import { BotChip } from "../BotChip";
+import { BotChip } from "@/lib/bots/BotChip";
 import { formatMessageTimestamp } from "../chatTimestamps";
 import { extractTaskInfo } from "../taskResult";
 import { useRelayParty } from "../../notifications/InterBotRelay";
 import { RecordParty, useOpenRecord } from "../RecallEvidence";
 import { TaskStatusBadge, TaskTag } from "@/app/tasks/TaskTag";
-import { useTaskModalStore } from "@/app/tasks/useTaskModalStore";
+import { useTaskModalStore } from "@/lib/useTaskModalStore";
 import { TASK_STATUSES, type TaskStatus } from "@/lib/taskStatuses";
 import { ToolBodyFooter, ToolNotes, ToolResultFrame, useParsedToolResult } from "./ToolResultParts";
 import type { MessageRow } from "./messageResults";

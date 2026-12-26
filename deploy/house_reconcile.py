@@ -9,9 +9,15 @@ from __future__ import annotations
 import re
 from dataclasses import asdict, dataclass
 from typing import Any, Protocol
+from urllib.request import HTTPRedirectHandler
 
 _SERVICE = re.compile(r"house-(h[1-9][0-9]*)\Z")
 RESUME_HOLD = "resume_own_hold"
+
+
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
 
 
 @dataclass(frozen=True)

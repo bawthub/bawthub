@@ -1,14 +1,15 @@
 import assert from "node:assert/strict";
-import test, { after, before } from "node:test";
+import test, { after, before, mock } from "node:test";
 import { act } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Window } from "happy-dom";
 import { schedulesKey } from "./api";
 import type { Initiative } from "./InitiativesView";
+import type { ConfirmRequest } from "@/lib/ui/confirmAction";
 
-const window = new Window({ url: "http://localhost/ops/schedules?view=initiatives" }) as Window & {
-  confirm: (message?: string) => boolean;
-};
+const window = new Window({ url: "http://localhost/ops/schedules?view=initiatives" });
+let answerConfirm: (request: ConfirmRequest) => boolean = () => false;
+mock.module("@/lib/ui/confirmAction", { namedExports: { confirmAction: async (request: ConfirmRequest) => answerConfirm(request) } });
 Object.defineProperties(globalThis, {
   window: { configurable: true, value: window },
   document: { configurable: true, value: window.document },
@@ -79,11 +80,11 @@ test("Stop targets only the leased turn, honors denial and shows pending state w
   try {
     const button = [...view.container.querySelectorAll("button")].find((b) => b.textContent === "Stop current turn")!;
     assert.ok(button);
-    window.confirm = () => false;
+    answerConfirm = () => false;
     await act(async () => button.click());
     assert.deepEqual(requests, []);
-    window.confirm = (message?: string) => {
-      assert.match(message ?? "", /does not pause future runs/);
+    answerConfirm = ({ description }) => {
+      assert.match(String(description), /does not pause future runs/);
       return true;
     };
     await act(async () => button.click());
@@ -121,7 +122,7 @@ test("expiry during confirmation never sends an abort", async () => {
   globalThis.fetch = (async (url) => { requests.push(String(url)); return new Response("{}"); }) as typeof fetch;
   const view = await render([checkpoint({ leaseOwner: "fixture-bot", leaseExpiresAt: "2026-11-16T04:01:00Z" })]);
   try {
-    window.confirm = () => { clock += 61_000; return true; };
+    answerConfirm = () => { clock += 61_000; return true; };
     const button = [...view.container.querySelectorAll("button")].find((b) => b.textContent === "Stop current turn")!;
     await act(async () => button.click());
     assert.deepEqual(requests, []);

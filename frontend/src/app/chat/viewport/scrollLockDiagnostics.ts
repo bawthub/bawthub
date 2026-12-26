@@ -1,3 +1,5 @@
+import { copyToClipboard } from "@/lib/clipboard";
+
 /**
  * scrollLockDiagnostics.ts — diagnostic instrumentation for the scroll lock bug.
  *
@@ -605,18 +607,11 @@ function exportData() {
   };
 
   const json = JSON.stringify(data, null, 2);
-  if (navigator.clipboard) {
-    navigator.clipboard.writeText(json).then(
-      () => console.log(`[scrollDiag] ${json.length} chars copied to clipboard.`),
-      () => {
-        console.log("[scrollDiag] Clipboard write failed. Logging to console:");
-        console.log(json);
-      },
-    );
-  } else {
-    console.log("[scrollDiag] No clipboard API. Full JSON:");
+  void copyToClipboard(json).then((ok) => {
+    if (ok) return console.log(`[scrollDiag] ${json.length} chars copied to clipboard.`);
+    console.log("[scrollDiag] Clipboard write failed. Logging to console:");
     console.log(json);
-  }
+  });
 }
 
 function clear() {

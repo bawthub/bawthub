@@ -6,7 +6,7 @@
  * eligible only when it is published (not a draft), tagged `vX.Y.Z` or
  * `vX.Y.Z-rc.N`, and GitHub reports it immutable, so its tag and files can't
  * change after the fact. The stable channel takes non-prereleases only; the
- * preview channel takes both. Version rules match deploy/tenant-release.py.
+ * preview channel takes both.
  */
 
 export const UPDATE_CHANNELS = ["stable", "preview"] as const;
@@ -54,8 +54,7 @@ export function parseFeedRelease(raw: unknown): FeedRelease | null {
   const version = tag.slice(1);
   const rank = versionRank(version);
   if (!rank) return null;
-  // A prerelease must carry an rc version and a final version must not, as
-  // tenant-release.py's validate_version_channel requires.
+  // A prerelease must carry an rc version and a final version must not.
   const channel: UpdateChannel = r.prerelease ? "preview" : "stable";
   if ((rank[3] === 1) !== (channel === "stable")) return null;
   // Built from the fixed publisher and tag, never taken from the record.

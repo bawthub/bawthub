@@ -192,7 +192,7 @@ async def test_moshi_flush_stays_silence_only(monkeypatch: pytest.MonkeyPatch):
     assert stt.sent == []  # Existing no-speech gate is unchanged.
     handler.chatbot.chat_history = [{"role": "user", "content": "earlier"}]
     await handler.force_response()
-    assert len(stt.sent) == 8
+    assert len(stt.sent) == 28  # 0.5 s, and 1.6 s for a word just said (TASK-4035)
     assert all(message["type"] == "Audio" for message in stt.sent)
 
 

@@ -1,6 +1,6 @@
 import type { Message } from "../messageTypes";
-import { parseTimestamp } from "../history/messageMerge";
 import { isSideMessage, type SideChat } from "./sideChatStore";
+import { toEpochSeconds } from "@/lib/dates";
 
 export interface SideMarker {
   sessionId: string;
@@ -42,7 +42,7 @@ export function sideSessionsOf(
 }
 
 const seconds = (value: string | number | null | undefined): number | null =>
-  value == null || value === "" ? null : parseTimestamp(value);
+  value == null || value === "" ? null : toEpochSeconds(value);
 
 /**
  * Where "Side chat started" and "Side chat ended" go. They follow the clock,
@@ -50,15 +50,18 @@ const seconds = (value: string | number | null | undefined): number | null =>
  * so a Main reply that was already running stays above the start.
  *
  * `sideSessions[i]` is the side a message belongs to, or null for Main.
+ * `inThread`: one opened conversation, private ones included. The bot's sides
+ * happened elsewhere, so only a side with messages here is marked.
  */
 export function sideTimeline(
   messages: readonly Message[],
   sideSessions: readonly (string | null)[],
-  sides: readonly SideChat[],
-  { hasOlder, hasNewer }: { hasOlder: boolean; hasNewer: boolean },
+  allSides: readonly SideChat[],
+  { hasOlder, hasNewer, inThread = false }: { hasOlder: boolean; hasNewer: boolean; inThread?: boolean },
 ): SideTimeline {
   const before: SideTimeline["before"] = [];
   const after: SideMarker[] = [];
+  const sides = inThread ? allSides.filter((side) => sideSessions.includes(side.session_id)) : allSides;
   if (!sides.length || !messages.length) return { before, after };
   const own = messages.map((message) => seconds(message.timestamp));
   const byId = new Map<string, number>();

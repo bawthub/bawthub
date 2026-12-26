@@ -6,6 +6,7 @@ import ToolResultViewer from "@/app/tools/ToolResultViewer";
 import RawResultFullscreenModal from "./RawResultFullscreenModal";
 import { useToolsContext } from "@/app/tools/useToolsContext";
 import { Textarea } from "@/lib/ui";
+import { copyToClipboard } from "@/lib/clipboard";
 
 type OpenApiDocument = {
   paths?: Record<string, Record<string, unknown>>;
@@ -271,7 +272,8 @@ export default function RawApiSwaggerClient({ spec }: { spec: OpenApiDocument })
   const copyEndpoint = (operationId: string, path: string, event: React.MouseEvent) => {
     event.stopPropagation();
     const proxyPath = `${PROXY_PREFIX}${path}`;
-    void navigator.clipboard.writeText(proxyPath).then(() => {
+    void copyToClipboard(proxyPath).then((ok) => {
+      if (!ok) return;
       setCopiedId(operationId);
       setTimeout(() => setCopiedId((current) => (current === operationId ? null : current)), 1500);
     });

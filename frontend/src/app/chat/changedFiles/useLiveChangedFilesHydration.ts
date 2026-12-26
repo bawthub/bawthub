@@ -1,9 +1,9 @@
 "use client";
-import { APP_RESYNC_EVENT } from "@/app/chat/stream/appResync";
 
 import { useEffect } from "react";
 import { useChatStore } from "../useChatStore";
 import { fetchTurnLogs, type TurnLogRecord } from "../turnLogs";
+import { onAppEvent } from "@/lib/appEvents";
 
 /** Apply a turn-logs snapshot. The stream is newer than any snapshot
  * (TASK-3179): an entry a live event touched after the request started is
@@ -52,10 +52,10 @@ export function useLiveChangedFilesHydration(botId: string): void {
     };
 
     hydrate();
-    window.addEventListener(APP_RESYNC_EVENT, hydrate);
+    const offHydrate = onAppEvent("app:resync", hydrate);
     return () => {
       controller?.abort();
-      window.removeEventListener(APP_RESYNC_EVENT, hydrate);
+      offHydrate();
     };
   }, [botId]);
 }

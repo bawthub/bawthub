@@ -6,6 +6,10 @@
  * that is not listed gets its family color (sections 1–3 below) and the
  * generic body.
  *
+ * How an MCP tool's finished card behaves (outcome in the header, opens by
+ * itself, body always shown) is on its entry in toolResults/summaries.ts; what
+ * it draws under the body is in TOOL_FOOTERS (toolResults/registry.tsx).
+ *
  * Body renderers dispatch on the same normalized name in ClaudeToolCallCard
  * (a switch, because AgentSubagentBody imports the card back and a module-level
  * component map would hit that cycle during evaluation).
@@ -42,8 +46,10 @@ export type ToolMeta = Tint & {
   defaultWrap?: boolean;
   /** Request-first layout with a live preview while the call runs. */
   inputFirst?: boolean;
-  /** Header detail is a file path (filename-priority truncation). */
+  /** Header detail is `args.file_path` (filename-priority truncation). */
   pathDetail?: boolean;
+  /** Header detail is this argument, as sent. */
+  detailArg?: string;
   /** Container for a sub-agent's nested tool cards. */
   container?: boolean;
   /** Output has no wrap control (path/status only). */
@@ -77,11 +83,6 @@ const TOOL_FAMILIES = {
 
 export type ToolFamily = keyof typeof TOOL_FAMILIES;
 
-/** Default icon for a family (Settings → Appearance chip previews). */
-export function toolFamilyIcon(family: ToolFamily): LucideIcon {
-  return TOOL_FAMILIES[family].icon;
-}
-
 type ToolEntry = Omit<ToolMeta, keyof Tint | "icon" | "family"> & { family: ToolFamily; icon?: LucideIcon };
 
 /*
@@ -102,10 +103,11 @@ const TOOL_REGISTRY: Readonly<Record<string, ToolEntry>> = {
   NotebookEdit: { family: "file", pathDetail: true },
   file_change:  { family: "file", pathDetail: true, noWrap: true },
   Grep:         { family: "search" },
-  Glob:         { family: "search", icon: FolderSearch },
+  Glob:         { family: "search", icon: FolderSearch, detailArg: "pattern" },
   LS:           { family: "search", icon: FolderSearch },
-  WebFetch:     { family: "web" },
-  WebSearch:    { family: "web" },
+  WebFetch:     { family: "web", detailArg: "url" },
+  WebSearch:    { family: "web", detailArg: "query" },
+  Skill:        { family: "harness", detailArg: "skill" },
   TodoWrite:    { family: "tasks", icon: ListTodo },
   Task:         { family: "agents" },
   Agent:        { family: "agents", container: true },
@@ -125,7 +127,7 @@ const FAMILY_BY_NAME: Readonly<Record<string, ToolFamily>> = {
   TaskCreate: "tasks", TaskUpdate: "tasks", TaskGet: "tasks", TaskList: "tasks", update_plan: "tasks",
   SendMessage: "messaging", AskUserQuestion: "messaging", ListAgents: "messaging", notify_user: "messaging",
   profile: "memory", activity_get: "memory",
-  ToolSearch: "harness", Skill: "harness", ScheduleWakeup: "harness", schedule_wakeup: "harness",
+  ToolSearch: "harness", ScheduleWakeup: "harness", schedule_wakeup: "harness",
   Monitor: "harness", TaskStop: "harness", CronCreate: "harness", CronDelete: "harness", CronList: "harness",
   EnterPlanMode: "harness", ExitPlanMode: "harness", initiative_state: "harness",
 };

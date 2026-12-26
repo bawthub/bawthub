@@ -22,7 +22,7 @@ import { useTimelineRangePreference } from "./useTimelineRangePreference";
 import { useTouchDevice } from "../viewport/useTouchDevice";
 import TimelineDetailCard from "./TimelineDetailCard";
 import TimelineRangePicker from "./TimelineRangePicker";
-import type { TimelineSession } from "./timelineApi";
+import type { TimelineSession } from "@/lib/timelineTypes";
 import { isFocusableMark } from "./timelineMarks";
 import { rangeLabel } from "./timelineRange";
 import { timelineToday, useTimelineIndex } from "./useTimelineIndex";

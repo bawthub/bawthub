@@ -4,7 +4,8 @@
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { viewerTimeZone } from "@/lib/viewerTimeZone";
-import { fetchTimelineIndex, type TimelineIndex, type TimelinePage } from "./timelineApi";
+import { fetchTimelineIndex } from "./timelineApi";
+import type { TimelineIndex, TimelinePage } from "@/lib/timelineTypes";
 import { localDateKey } from "./timelineDates";
 import { buildTimelineMarks, type TimelineMark } from "./timelineMarks";
 import { rangeClocks, resolveRange, type TimelineRange } from "./timelineRange";

@@ -2,11 +2,11 @@
 
 import { useEffect, useMemo } from "react";
 import { isAgentBot, useBots } from "@/lib/useBots";
-import { useAppStore } from "../useAppStore";
+import { useAppStore } from "@/lib/useAppStore";
 import { useChatStore } from "../chat/useChatStore";
 import { useCatalogProposals, usePendingCatalogBatchCount } from "./catalogProposals";
-import { useLiveRefresh } from "./liveRefresh";
-import { useNotificationFeedSync } from "./notificationFeed";
+import { useLiveRefresh } from "@/lib/notifications/liveRefresh";
+import { useNotificationFeedSync } from "./notificationFeedStore";
 import { countPendingApprovals, listPendingApprovals } from "./pendingApprovals";
 import { useCrossBotApprovalsHydration } from "./useCrossBotApprovalsHydration";
 

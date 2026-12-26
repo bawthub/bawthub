@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { ApiError, toolsApi } from "@/app/tools/api";
+import { ApiError } from "@/lib/apiClient";
+import { toolsApi } from "@/app/tools/api";
 import { formatCapabilities, parseCapabilities, tagPatch } from "./capabilities";
 import { instructionLength, loadInstructions } from "./tagInstructions";
 import { draftFrom, planTagSave, removeTagEverywhere, runTagSave, slugFromName, type TagPanelBase, type TagRemoveApi, type TagSaveApi, type TagSavePlan } from "./tagPanelState";
@@ -110,7 +111,7 @@ function recorder(fail?: keyof TagSaveApi) {
     calls.push(`${name}:${JSON.stringify(args[0])}`);
     if (name === fail) throw new Error(`${name} refused`);
   };
-  const api: TagSaveApi = { create: step("create"), update: step("update"), saveInstructions: step("saveInstructions"), clearInstructions: step("clearInstructions") };
+  const api: TagSaveApi = { create: step("create"), update: step("update"), saveTools: step("saveTools"), saveInstructions: step("saveInstructions"), clearInstructions: step("clearInstructions") };
   return { api, calls };
 }
 
@@ -135,12 +136,40 @@ test("an instructions failure reports the details as saved, on the new slug", as
     { ok: false, slug: "fixture_renamed", failed: "instructions", detailsSaved: true, error: "saveInstructions refused" });
 });
 
+test("instructions are saved against the text the dialog opened with, and a newer one is reported", async () => {
+  let sent: unknown[] = [];
+  const { api } = recorder();
+  const refused = new ApiError("Changed", 409, { code: "prompt_changed", current_body: "Theirs.", updated_by: "byte", updated_at: null });
+  const result = await runTagSave(saved, renameAndRewrite, { ...api, saveInstructions: async (...args) => { sent = args; throw refused; } });
+  assert.deepEqual(sent, ["fixture_renamed", "Be brief.", saved.instructions]);
+  assert.deepEqual(result, {
+    ok: false, slug: "fixture_renamed", failed: "instructions", detailsSaved: true, newerInstructions: "Theirs.",
+    error: "byte saved a newer version, so yours wasn't saved. Your text is still here. Save again to replace theirs.",
+  });
+});
+
 test("after a partial save, only the failed part is still dirty", () => {
   const draft = { ...draftFrom(saved), slug: "fixture_renamed", instructions: "Be brief." };
   const after: TagPanelBase = { ...saved, tag: { ...saved.tag!, slug: "fixture_renamed" } };
   const plan = planTagSave(after, draft);
   assert.deepEqual(plan.patch, {});
   assert.deepEqual(plan.instructions, { action: "save", body: "Be brief." });
+});
+
+test("TASK-4141: ready tools save between details and instructions, as a change rather than a whole list", async () => {
+  const base: TagPanelBase = { ...saved, tools: ["alpha_tool", "beta_tool"] };
+  const plan = planTagSave(base, { ...draftFrom(base), slug: "fixture_renamed", instructions: "Be brief.", tools: ["beta_tool", "gamma_tool"] });
+  assert.deepEqual(plan.tools, { add: ["gamma_tool"], remove: ["alpha_tool"] });
+  const ok = recorder();
+  await runTagSave(base, plan, ok.api);
+  assert.deepEqual(ok.calls, ['update:"fixture_tag"', 'saveTools:"fixture_renamed"', 'saveInstructions:"fixture_renamed"']);
+  const refused = recorder("saveTools");
+  assert.deepEqual(await runTagSave(base, plan, refused.api),
+    { ok: false, slug: "fixture_renamed", failed: "tools", detailsSaved: true, error: "saveTools refused" });
+  assert.equal(refused.calls.length, 2); // the instructions wait for the next Save
+  // Untouched, or put back as it was, is no change.
+  assert.equal(planTagSave(base, draftFrom(base)).dirty, false);
+  assert.equal(planTagSave(base, { ...draftFrom(base), tools: ["beta_tool", "alpha_tool"] }).dirty, false);
 });
 
 test("a new tag is created before its instructions", async () => {

@@ -6,11 +6,11 @@ import {
   chatUploadImage,
   uploadImages,
   type ChatUploadResult,
-  type ChatUploadSource,
+  type ChatUploadOptions,
   type UploadResult,
 } from "../../lib/uploads";
 import { UNREADABLE_IMAGE_MESSAGE, readImageFile } from "../../lib/readImageFile";
-import { notify } from "../notifications/notify";
+import { notify } from "@/lib/notifications/notify";
 import { useChatImages } from "./useChatUiStore";
 import { forgetSaved, keepWhileSending } from "./savedAttachments";
 import { forgetSharedFiles } from "./sharedImages";
@@ -233,13 +233,11 @@ function nextId(): string {
   return `img-${Date.now()}-${_nextId++}`;
 }
 
-type UploadOptions = { source?: ChatUploadSource; entityId?: string; targetBot?: string };
-
 /** TASK-3867: a call uploads the box early; a typed send then reuses that upload. */
 const uploadsByFile = new WeakMap<File, Map<string, Promise<ChatUploadResult>>>();
 
-function uploadOnce(img: ImageAttachment, opts?: UploadOptions): Promise<ChatUploadResult> {
-  const target = JSON.stringify([opts?.source, opts?.entityId, opts?.targetBot]);
+function uploadOnce(img: ImageAttachment, opts?: ChatUploadOptions): Promise<ChatUploadResult> {
+  const target = JSON.stringify([opts?.source, opts?.entityId, opts?.targetBot, opts?.sessionId ?? null]);
   const uploads = uploadsByFile.get(img.file) ?? new Map<string, Promise<ChatUploadResult>>();
   uploadsByFile.set(img.file, uploads);
   const earlier = uploads.get(target);
@@ -263,7 +261,7 @@ function uploadOnce(img: ImageAttachment, opts?: UploadOptions): Promise<ChatUpl
  */
 export async function uploadAttachmentsForSend(
   images: readonly ImageAttachment[],
-  opts?: { source?: ChatUploadSource; entityId?: string; targetBot?: string },
+  opts?: ChatUploadOptions,
 ): Promise<{ results: ChatUploadResult[]; failed: ImageAttachment[] }> {
   const settled = await Promise.allSettled(images.map((img) => uploadOnce(img, opts)));
   const results: ChatUploadResult[] = [];

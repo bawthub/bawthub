@@ -183,7 +183,13 @@ async def speak_list_items(iterator: AsyncIterator[str]) -> AsyncIterator[str]:
 
 
 _SENTENCE_END_RE = re.compile(r"[.!?:;][\"')\]]*$")
-RECHUNK_IDLE_FLUSH_S = 0.8
+# The speech session's own wait for more text follows this one, and both must
+# pass before the words already playing run out (about 1.4 s, TASK-4083).
+RECHUNK_IDLE_FLUSH_S = 0.3
+
+
+def ends_sentence(text: str) -> bool:
+    return _SENTENCE_END_RE.search(text.rstrip()) is not None
 
 
 async def _stop_read(read: asyncio.Future[Any]) -> None:
@@ -259,7 +265,7 @@ async def rechunk_to_words(
             word = buffer.strip()
             if (
                 word
-                and _SENTENCE_END_RE.search(word)
+                and ends_sentence(word)
                 and _strip_safe_cut(buffer + " ") == len(buffer) + 1
             ):
                 word = _strip_urls(word)

@@ -1,29 +1,21 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import clsx from "clsx";
 import { type Dispatch, type SetStateAction, useEffect, useRef, useState } from "react";
-import {
-  AddModelDialog,
-  ModelSelect,
-  Select,
-  agentBackendForRuntime,
-  endpointScopeFor,
-  fetchModelEndpoints,
-  harnessForPick,
-  runtimeForAgentBackend,
-  runtimeHarnesses,
-  runtimeLabel,
-  useModelEndpoints,
-} from "@/lib/ui";
-import type { EndpointScope, SelectOption } from "@/lib/ui";
-import { endpointForRuntime, isSelectable } from "@/lib/ui/endpointOptions";
-import { backendLabel } from "@/lib/ui/modelGrouping";
+import { Select, Notice } from "@/lib/ui";
+import type { SelectOption } from "@/lib/ui";
+import { AddModelDialog } from "@/app/models/AddModelDialog";
+import { ModelSelect } from "@/app/models/ModelSelect";
+import { agentBackendForRuntime, endpointScopeFor, harnessForPick, isSelectable, runtimeForAgentBackend, runtimeHarnesses, runtimeLabel, type EndpointScope } from "@/app/models/endpointOptions";
+import { fetchModelEndpoints, useModelEndpoints } from "@/app/models/useModelEndpoints";
+import { backendLabel } from "@/app/models/modelGrouping";
 import type { ModelRecord } from "@/lib/useModels";
 import { useRouter } from "@/lib/routing";
 import { toolsApi, type ModelEndpoint } from "@/app/tools/api";
+import type { RuntimeChoice } from "@/lib/api-types";
 import { missingModel, supportsQuotaFallback } from "../_lib/modelRule";
 import { useBackendServerUrl } from "@/app/useBackendServerUrl";
 import { useVoiceCapability, VoiceOffNote } from "@/app/VoiceCapability";
-import { useVoicePreview, VoicePreviewButton } from "@/lib/voiceCatalog/VoicePreviewButton";
+import { useVoicePreview, VoicePreviewButton } from "@/app/voiceCatalog/VoicePreviewButton";
+import { clearedForRuntime, runtimeFields, runtimePick, type RuntimeFields } from "../_lib/runtimeSwitch";
 import type { BotEditorForm } from "../_lib/types";
 import {
   PROMPT_CACHE_TTLS,
@@ -35,15 +27,6 @@ import {
   ttlSelectValue,
   type StoredSettingRow,
 } from "../_lib/promptCacheTtl";
-
-/** Fields that only mean something to one agent backend. */
-const AGENT_CONFIG_RESET = {
-  agent_session_key: "",
-  agent_timeout: "",
-  agent_effort: "",
-  agent_max_turns: "",
-  agent_subagent_model: "",
-} as const;
 
 function idleHarness(scope: EndpointScope): string {
   return scope.kind === "chat" ? "chat" : scope.backend;
@@ -60,6 +43,8 @@ export function ConfigurationSection({
   allowCatalogMutation = true,
   modelRequired = false,
   modelIssue,
+  saved = null,
+  lastUsed,
 }: {
   form: BotEditorForm;
   setForm: Dispatch<SetStateAction<BotEditorForm | null>>;
@@ -76,6 +61,10 @@ export function ConfigurationSection({
   modelRequired?: boolean;
   /** Why the draft's model can't be used, when nothing more specific is shown. */
   modelIssue?: string;
+  /** The form as last loaded or saved; null for a new-bot draft. */
+  saved?: BotEditorForm | null;
+  /** What the bot last ran with on each runtime, from the server. */
+  lastUsed?: Record<string, RuntimeChoice> | null;
 }) {
   const queryClient = useQueryClient();
   const router = useRouter();
@@ -143,43 +132,53 @@ export function ConfigurationSection({
     });
   };
 
-  // Clear the old route immediately so Save cannot race a compatibility lookup.
-  // Keep the exact usable endpoint, otherwise remap only a unique same-model route.
+  // Picks made on each runtime since the form last matched the saved bot, so
+  // going back and forth returns to them. A save, discard or other bot starts over.
+  const picks = useRef<Record<string, RuntimeFields>>({});
+  // The last form that had a model, so passing through a runtime without one
+  // still carries it over.
+  const carried = useRef<{ from: BotEditorForm; auth: string | null } | null>(null);
+  const cleanForm = form === saved ? saved : null;
+  const [lastClean, setLastClean] = useState(cleanForm);
+  if (cleanForm !== lastClean) {
+    setLastClean(cleanForm);
+    if (cleanForm) setNotice(null);
+  }
+  useEffect(() => {
+    if (!cleanForm) return;
+    picks.current = {};
+    carried.current = null;
+    runtimeRequest.current += 1;
+  }, [cleanForm]);
+
   const changeRuntime = async (nextRuntime: string) => {
     if (nextRuntime === runtime) return;
     const request = ++runtimeRequest.current;
+    if (form.endpoint_id !== null) {
+      picks.current[runtime] = runtimeFields(form);
+      carried.current = { from: form, auth: selected?.auth_mechanism ?? null };
+    }
+    const { from, auth } = carried.current ?? { from: form, auth: null };
+    const pick = picks.current[nextRuntime];
+    if (pick) {
+      setNotice(null);
+      setForm({ ...form, ...pick });
+      return;
+    }
     const agentBackend = agentBackendForRuntime(nextRuntime);
-    const nextScope = endpointScopeFor(agentBackend);
-    const pendingForm = {
-      ...form,
-      ...AGENT_CONFIG_RESET,
-      // An agent brings its own tools; the same bot on Chat needs llm-bawt's,
-      // or it writes tool calls as text (TASK-3471).
-      ...(nextScope.kind === "chat" && scope.kind === "agent" ? { uses_tools: true } : {}),
-      agent_backend: agentBackend,
-      harness: idleHarness(nextScope),
-      endpoint_id: null,
-      default_model: "",
-    };
-    setForm(pendingForm);
-    setNotice("Checking compatible model routes…");
+    const last = lastUsed?.[nextRuntime];
+    setForm(clearedForRuntime(form, agentBackend, last));
+    setNotice("Finding a model…");
     try {
-      const choices = await fetchModelEndpoints(queryClient, nextScope);
+      const choices = await fetchModelEndpoints(queryClient, endpointScopeFor(agentBackend));
+      // Any newer model pick, switch, discard or bot owns the form now.
       if (request !== runtimeRequest.current) return;
-      const kept = endpointForRuntime(form, choices);
-      // Any newer edit (or a different bot) owns the form now: never overwrite it.
-      setForm((prev) => prev !== pendingForm ? prev : {
-        ...prev,
-        harness: kept ? harnessForPick(kept, nextScope) : idleHarness(nextScope),
-        endpoint_id: kept?.id ?? null,
-        default_model: kept?.model_key ?? "",
-      });
-      setNotice(kept
-        ? "Choose a compatible model route before saving."
-        : `Choose a compatible model for ${runtimeLabel(nextRuntime)} before saving.`);
+      const found = runtimePick(from, auth, last, agentBackend, choices);
+      if (found) setForm((prev) => prev && { ...prev, ...found });
+      setNotice(found ? null : `Choose a model for ${runtimeLabel(nextRuntime)} before saving.`);
     } catch {
       if (request === runtimeRequest.current) {
-        setNotice("Couldn't check compatible routes. Choose a model before saving.");
+        setNotice("Couldn't load the models. Choose one before saving.");
       }
     }
   };
@@ -247,19 +246,11 @@ export function ConfigurationSection({
             onAdded={onModelAdded}
           />}
           {refusal || needsModel || notice || modelIssue ? (
-            <p
-              role={refusal ? "alert" : "status"}
-              className={clsx(
-                "mt-1 rounded-md border px-2 py-1 text-caption",
-                refusal
-                  ? "border-red-500/30 bg-red-500/10 text-red-200"
-                  : "border-amber-400/30 bg-amber-400/10 text-amber-100",
-              )}
-            >
+            <Notice tone={refusal ? "error" : "warning"} size="sm" live className="mt-1">
               {refusal
                 ? `This bot's route can't be used: ${refusal}`
                 : notice ?? (needsModel ? `${runtimeLabel(runtime)} bots need a model.` : modelIssue)}
-            </p>
+            </Notice>
           ) : null}
         </div>
         {fallbackCapable && (

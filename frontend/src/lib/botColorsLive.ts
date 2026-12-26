@@ -5,8 +5,6 @@
  */
 import type { BotColorRecord } from "@/lib/botColorUtils";
 
-export const BOT_COLORS_CHANGED_WINDOW_EVENT = "app:bot-colors-changed";
-
 export interface BotColorsChangedEvent {
   at: number;
   colors: BotColorRecord[];

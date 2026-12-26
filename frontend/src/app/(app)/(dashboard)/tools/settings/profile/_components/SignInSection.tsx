@@ -5,7 +5,7 @@ import { Fingerprint, Loader2, Pencil, Plus, Trash2 } from "lucide-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button, Input } from "@/lib/ui";
 import { addPasskey, deletePasskey, listPasskeys, PROXY_ENROLL_UNAVAILABLE, renamePasskey, signInWithPasskey, startOwnerEnroll } from "@/lib/auth/authClient";
-import { formatRelativeTime } from "@/app/(app)/(dashboard)/tools/_lib/dates";
+import { formatRelativeTime } from "@/lib/dates";
 import { OidcButtons } from "@/app/auth/OidcButtons";
 
 /**
@@ -22,7 +22,7 @@ const PASSKEYS_KEY = ["auth", "passkeys"] as const;
 export default function SignInSection({ enrollOnly = false }: { enrollOnly?: boolean }) {
   const queryClient = useQueryClient();
   // The passkey row being renamed, and its draft name.
-  const [editing, setEditing] = useState<{ id: string; name: string } | null>(null);
+  const [editing, setEditing] = useState<{ id: string; name: string; from: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [needsSignIn, setNeedsSignIn] = useState(false);
   const [proxySignInUrl, setProxySignInUrl] = useState<string>();
@@ -74,8 +74,8 @@ export default function SignInSection({ enrollOnly = false }: { enrollOnly?: boo
   const saveRename = () => {
     if (!editing) return;
     const name = editing.name.trim();
-    const current = passkeys.data?.find((key) => key.id === editing.id)?.name ?? "";
-    if (!name || name === current) setEditing(null);
+    // Compared with what editing began from, so an untouched name never undoes a rename made elsewhere.
+    if (!name || name === editing.from.trim()) setEditing(null);
     else rename.mutate({ id: editing.id, name });
   };
 
@@ -132,7 +132,7 @@ export default function SignInSection({ enrollOnly = false }: { enrollOnly?: boo
                       value={editing.name}
                       maxLength={64}
                       disabled={rename.isPending}
-                      onChange={(e) => setEditing({ id: key.id, name: e.target.value })}
+                      onChange={(e) => setEditing({ ...editing, name: e.target.value })}
                       onBlur={saveRename}
                       onKeyDown={(e) => {
                         if (e.key === "Enter") {
@@ -156,7 +156,7 @@ export default function SignInSection({ enrollOnly = false }: { enrollOnly?: boo
                     variant="ghost"
                     size="sm"
                     aria-label={`Rename ${key.name || "passkey"}`}
-                    onClick={() => setEditing({ id: key.id, name: key.name ?? "" })}
+                    onClick={() => setEditing({ id: key.id, name: key.name ?? "", from: key.name ?? "" })}
                   >
                     <Pencil aria-hidden className="h-4 w-4" />
                   </Button>

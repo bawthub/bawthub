@@ -2,13 +2,13 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
-  AppStillDownError, HeldSenderChangedError, chatPostFailedBeforeAppReached, failedBeforeAppReached, heldSendCount, holdSend,
+  AppStillDownError, HeldSenderChangedError, HeldSendRefusedError, HeldSendUnconfirmedError, heldBotsKey, registerHeldStandIn, watchHeldSends, chatPostFailedBeforeAppReached, chatPostUnconfirmed, failedBeforeAppReached, heldSendCount, holdSend,
   registerHeldSender, repaintHeldSends, resetHeldSendsForTest, uploadsFailedBeforeAppReached,
   type HeldSend, type HeldSender, type HeldStore,
 } from "./appDownHold";
-import type { onAppResync } from "./appResync";
+import type { onAppResync } from "@/lib/appResync";
 import { SteerRequestError } from "./steerRequest";
-import { AppUnreachableError, responseFailure } from "./streamFailure";
+import { AppUnreachableError, responseFailure, SendUnconfirmedError } from "./streamFailure";
 
 const lookup = (detail: string) => new SteerRequestError(null, `Could not verify the active turn: ${detail}`, "lookup");
 const settle = async () => { for (let i = 0; i < 20; i++) await new Promise((resolve) => setTimeout(resolve, 0)); };
@@ -44,7 +44,7 @@ const entry = (text: string, botId = "b"): HeldSend => ({
 function sender(resend: HeldSender["resend"], log: string[] = []): HeldSender {
   return {
     userId: "u", resend, showHeld: (e) => log.push(`held:${e.text}`),
-    clearHeld: (e) => log.push(`cleared:${e.text}`), showUncertain: (e) => log.push(`uncertain:${e.text}`),
+    clearHeld: (e) => log.push(`cleared:${e.text}`),
   };
 }
 
@@ -62,11 +62,19 @@ test("does not hold other failures", () => {
   assert.equal(failedBeforeAppReached(new Error("turn-state lookup failed: HTTP 502")), false);
 });
 
-test("a chat POST is held only when the web server says it never reached the app", async () => {
+test("a dropped connection or a gateway error is unconfirmed; the app's own answer is not", async () => {
+  assert.equal(chatPostUnconfirmed(new SendUnconfirmedError("Failed to fetch")), true);
+  for (const [body, status, expected] of [["Bad Gateway", 502, true], ["", 504, true],
+    ["LLM Error: {}", 502, false], ["{}", 500, false], ["", 401, false]] as const) {
+    assert.equal(chatPostUnconfirmed(await responseFailure(new Response(body, { status }))), expected, `${status} ${body}`);
+  }
+});
+
+test("a chat POST never reached the app only when the web server says it never reached the app", async () => {
   const unreachable = await responseFailure(new Response(JSON.stringify({ error: "app_unreachable" }), { status: 503 }));
   assert.ok(unreachable instanceof AppUnreachableError);
   assert.equal(chatPostFailedBeforeAppReached(unreachable), true);
-  // A gateway error or dropped connection may follow delivery: never replayed.
+  // A gateway error or dropped connection may follow delivery.
   for (const response of [new Response("Bad Gateway", { status: 502 }), new Response("", { status: 504 }),
     new Response("LLM Error: {}", { status: 502 }), new Response("{}", { status: 500 })]) {
     assert.equal(chatPostFailedBeforeAppReached(await responseFailure(response)), false, String(response.status));
@@ -167,7 +175,40 @@ test("a history load that replaced the transcript gets every held message painte
   assert.deepEqual(log, ["held:one", "held:two"]);
 });
 
-test("a re-send a reload cut off is shown, never sent again", async () => {
+for (const [arrived, sentTexts, left] of [[true, [], 0], [false, ["one"], 0], [null, [], 1]] as const) {
+  test(`an unconfirmed send is looked up first: arrived=${arrived}`, async () => {
+    const store = memoryStore();
+    resetHeldSendsForTest({ store, listen: resyncSource().listen, arrived: async () => arrived });
+    const sent: string[] = [];
+    const log: string[] = [];
+    registerHeldSender("b", sender(async (e) => { sent.push(e.text); }, log));
+    await settle();
+    await holdSend({ ...entry("one"), inflight: true }); // no resync needed
+    await settle();
+    assert.deepEqual(sent, sentTexts);
+    assert.equal(store.rows.size, left);
+    assert.equal(heldSendCount(), left);
+    assert.deepEqual(log, left ? [] : ["cleared:one"]);
+  });
+}
+
+test("a re-send whose connection drops is looked up before the next try", async () => {
+  const store = memoryStore();
+  const { source, listen } = resyncSource();
+  let lookups = 0;
+  resetHeldSendsForTest({ store, listen, arrived: async () => { lookups++; return true; } });
+  let sends = 0;
+  registerHeldSender("b", sender(async () => { sends++; throw new HeldSendUnconfirmedError(); }));
+  await holdSend(entry("one"));
+  source.fire();
+  await settle();
+  assert.deepEqual([sends, lookups, store.rows.get("one")?.inflight], [1, 0, true]);
+  source.fire();
+  await settle();
+  assert.deepEqual([sends, lookups, store.rows.size], [1, 1, 0], "it had arrived: not sent twice");
+});
+
+test("a re-send a reload cut off is looked up, not sent blindly", async () => {
   const store = memoryStore();
   const { source, listen } = resyncSource();
   resetHeldSendsForTest({ store, listen });
@@ -177,12 +218,12 @@ test("a re-send a reload cut off is shown, never sent again", async () => {
   await settle();
   assert.equal(store.rows.get("one")?.inflight, true);
 
-  resetHeldSendsForTest({ store, listen: resyncSource().listen });
+  resetHeldSendsForTest({ store, listen: resyncSource().listen, arrived: async () => true });
   const sent: string[] = [];
   const log: string[] = [];
   registerHeldSender("b", sender(async (e) => { sent.push(e.text); }, log));
   await settle();
-  assert.deepEqual(log, ["held:one", "uncertain:one"]);
+  assert.deepEqual(log, ["held:one", "cleared:one"]);
   assert.deepEqual(sent, []);
   assert.equal(store.rows.size, 0);
 });
@@ -205,15 +246,54 @@ test("nothing is sent while the page is reloading onto a new build", async () =>
   assert.deepEqual(sent, ["one"]);
 });
 
-test("two pages sharing the saved queue send each held message once", async () => {
-  const store = memoryStore();
-  // A fake Web Lock: a later request queues until the holder finishes.
+/** A fake Web Lock: a later request queues until the holder finishes. */
+function sharedLock() {
   const tails = new Map<string, Promise<unknown>>();
-  const withLock = <T,>(name: string, work: () => Promise<T>): Promise<T | null> => {
+  return <T,>(name: string, work: () => Promise<T>): Promise<T | null> => {
     const run = (tails.get(name) ?? Promise.resolve()).catch(() => {}).then(work);
     tails.set(name, run);
     return run;
   };
+}
+
+// Two tabs that both read the saved queue while it was empty, then each held a
+// message: neither has loaded the other's. Tab B, with the newer one, goes first.
+for (const trigger of ["opening its chat", "its own retry"] as const) {
+  test(`a tab sends another tab's older message before its own, on ${trigger}`, async () => {
+    const store = memoryStore();
+    const withLock = sharedLock();
+    resetHeldSendsForTest({ store, listen: resyncSource().listen, withLock });
+    const otherPage: string = `./appDownHold.ts?page=order-${trigger === "its own retry" ? "retry" : "open"}`;
+    const b = await import(otherPage) as typeof import("./appDownHold");
+    b.resetHeldSendsForTest({ store, listen: resyncSource().listen, withLock, arrived: async () => false });
+    const sent: string[] = [];
+    const logB: string[] = [];
+    watchHeldSends(() => {});
+    b.watchHeldSends(() => {});
+    await settle();
+    const senderB = sender(async (e) => { sent.push(`B:${e.text}`); }, logB);
+    if (trigger === "its own retry") b.registerHeldSender("b", senderB);
+    await settle();
+
+    await holdSend(entry("one"));
+    await b.holdSend({ ...entry("two"), inflight: trigger === "its own retry" ? true : undefined });
+    if (trigger === "opening its chat") b.registerHeldSender("b", senderB);
+    await settle(); // no resync in either tab
+    assert.deepEqual(sent, ["B:one", "B:two"]);
+    assert.ok(logB.includes("held:one"), "B's open chat shows the message it picked up");
+    assert.equal(store.rows.size, 0);
+
+    // A still has its copy: it finds the row gone and sends nothing.
+    registerHeldSender("b", sender(async (e) => { sent.push(`A:${e.text}`); }));
+    await settle();
+    assert.deepEqual(sent, ["B:one", "B:two"]);
+    assert.equal(heldSendCount(), 0);
+  });
+}
+
+test("two pages sharing the saved queue send each held message once", async () => {
+  const store = memoryStore();
+  const withLock = sharedLock();
   const sent: string[] = [];
   const pageA = resyncSource();
   resetHeldSendsForTest({ store, listen: pageA.listen, withLock });
@@ -279,4 +359,109 @@ test("reopening the chat mid-send hands the rest of the queue to the new chat", 
   assert.deepEqual(sent, ["A:one", "A2:two"]);
   assert.ok(log.includes("cleared:one"), "the reopened chat's repainted notice is cleared");
   assert.equal(heldSendCount(), 0);
+});
+
+/** A stand-in for a closed chat: sends into `sent`, or fails with what `fail` returns. */
+const standIn = (sent: string[], refused: string[] = [], fail: (e: HeldSend) => Error | null = () => null) => ({
+  ...sender(async (e) => { const error = fail(e); if (error) throw error; sent.push(e.text); }),
+  onRefused: (e: HeldSend) => { refused.push(e.text); },
+});
+
+test("with the chat closed its stand-in sends, in order, when the app is back", async () => {
+  const { source, listen } = resyncSource();
+  resetHeldSendsForTest({ store: memoryStore(), listen });
+  let changes = 0;
+  const stop = watchHeldSends(() => { changes++; });
+  const close = registerHeldSender("b", sender(async () => { throw new AppStillDownError(); }));
+  await holdSend(entry("one"));
+  await holdSend(entry("two"));
+  assert.equal(heldBotsKey("u"), '["b"]');
+  assert.equal(heldBotsKey("someone else"), "[]");
+  const sent: string[] = [];
+  registerHeldStandIn("b", standIn(sent));
+  await settle();
+  assert.deepEqual(sent, [], "the open chat goes first");
+  close();
+  source.fire();
+  await settle();
+  assert.deepEqual(sent, ["one", "two"]);
+  assert.equal(heldBotsKey("u"), "[]");
+  assert.ok(changes >= 4);
+  assert.equal(source.listening, 1, "still watching for messages other tabs hold");
+  stop();
+  assert.equal(source.listening, 0);
+});
+
+test("opening the chat while its stand-in is sending hands it the rest", async () => {
+  resetHeldSendsForTest({ store: memoryStore(), listen: resyncSource().listen });
+  await holdSend(entry("one"));
+  await holdSend(entry("two"));
+  const sent: string[] = [];
+  let release: () => void = () => {};
+  registerHeldStandIn("b", { ...standIn(sent), resend: async (e) => { sent.push(`closed:${e.text}`); await new Promise<void>((r) => { release = r; }); } });
+  await settle();
+  registerHeldSender("b", sender(async (e) => { sent.push(`open:${e.text}`); }));
+  await settle();
+  release();
+  await settle();
+  assert.deepEqual(sent, ["closed:one", "open:two"]);
+});
+
+test("a message refused while its chat is closed is said once and kept, in order, for its chat", async () => {
+  const store = memoryStore();
+  const { source, listen } = resyncSource();
+  resetHeldSendsForTest({ store, listen });
+  await holdSend(entry("one"));
+  await holdSend(entry("two"));
+  const sent: string[] = [];
+  const refused: string[] = [];
+  registerHeldStandIn("b", standIn(sent, refused, (e) => (e.text === "one" ? new HeldSendRefusedError("no", true) : null)));
+  await settle();
+  source.fire();
+  await settle();
+  assert.deepEqual([sent, refused], [[], ["one"]], "the next message doesn't jump ahead");
+  assert.equal(store.rows.get("one")?.inflight, undefined);
+
+  // A reload elsewhere doesn't repeat the notice or the try; opening the chat sends both.
+  resetHeldSendsForTest({ store, listen: resyncSource().listen });
+  registerHeldStandIn("b", standIn(sent, refused));
+  await settle();
+  assert.deepEqual([sent, refused], [[], ["one"]]);
+  registerHeldSender("b", sender(async (e) => { sent.push(e.text); }));
+  await settle();
+  assert.deepEqual(sent, ["one", "two"]);
+  assert.equal(store.rows.size, 0);
+});
+
+test("a refusal that may have arrived is looked up before the chat sends it", async () => {
+  const store = memoryStore();
+  resetHeldSendsForTest({ store, listen: resyncSource().listen, arrived: async () => true });
+  await holdSend(entry("one"));
+  registerHeldStandIn("b", standIn([], [], () => new HeldSendRefusedError("HTTP 500", false)));
+  await settle();
+  assert.equal(store.rows.get("one")?.inflight, true);
+  const sent: string[] = [];
+  registerHeldSender("b", sender(async (e) => { sent.push(e.text); }));
+  await settle();
+  assert.deepEqual(sent, []);
+  assert.equal(store.rows.size, 0);
+});
+
+test("messages another tab held and left behind are found when the app is back", async () => {
+  const store = memoryStore();
+  const { source, listen } = resyncSource();
+  resetHeldSendsForTest({ store, listen });
+  const sent: string[] = [];
+  let bots = "";
+  watchHeldSends(() => {
+    bots = heldBotsKey("u");
+    if (bots === '["b"]') registerHeldStandIn("b", standIn(sent));
+  });
+  await settle();
+  await store.put(entry("theirs"));
+  await store.put(entry("theirs too"));
+  source.fire();
+  await settle();
+  assert.deepEqual(sent, ["theirs", "theirs too"]);
+  assert.equal(bots, "[]");
 });

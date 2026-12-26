@@ -10,7 +10,7 @@ import { createAdminGatesClient } from "../../../server/lib/auth/adminGates";
 import { setRequestUser } from "../../../server/lib/identity/requestUser";
 import { createSystemFreezeRoutes } from "../../../server/routes/system-freeze";
 import { fetchNotifierSettled, installGlobalFetchNotifier } from "../notifications/installGlobalFetchNotifier";
-import { useNotificationStore } from "../notifications/useNotificationStore";
+import { useNotificationStore } from "@/lib/notifications/useNotificationStore";
 import { currentFreezeStatus, systemFreezeQueryOptions } from "@/lib/systemFreezeApi";
 import { SystemFreezeRowView } from "./SystemFreezeRow";
 

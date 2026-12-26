@@ -46,3 +46,44 @@ test("a save left in flight by a previous page visit never overwrites a newer ed
     client.clear();
   }
 });
+
+test("a save sends only the changed families, and a failed one rides along with the next (TASK-4161)", async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  client.setQueryData<ToolLook>(TOOL_CHIP_COLORS_QUERY_KEY, { colors: { ops: { text: "#aaaaaa" }, read: { text: "#bbbbbb" } }, outline: true });
+  const sent: unknown[] = [];
+  const answers: Array<(status: number) => void> = [];
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async (_url: string, init?: RequestInit) => {
+    sent.push(JSON.parse(String(init?.body)).colors);
+    const status = await new Promise<number>((resolve) => answers.push(resolve));
+    return new Response(JSON.stringify({ colors: { shell: { text: "#cccccc" } } }), { status });
+  }) as typeof fetch;
+  const tick = () => new Promise((r) => setImmediate(r));
+  try {
+    queueToolChipColorSave(client, { ops: { text: "#aaaaaa" }, read: { text: "#bbbbbb" }, tasks: { text: "#111111" } }, 60_000);
+    const first = flushToolChipColorSave(client);
+    await tick();
+    assert.deepEqual(sent[0], { tasks: { text: "#111111" } });
+    queueToolChipColorSave(client, { ops: { text: "#aaaaaa" }, tasks: { text: "#111111" } }, 60_000);
+    answers.shift()!(500);
+    await first;
+    const second = flushToolChipColorSave(client);
+    await tick();
+    assert.deepEqual(sent[1], { tasks: { text: "#111111" }, read: null });
+    answers.shift()!(200);
+    await second;
+    assert.deepEqual(client.getQueryData<ToolLook>(TOOL_CHIP_COLORS_QUERY_KEY)?.colors, { shell: { text: "#cccccc" } }, "another window's color arrives with the reply");
+
+    queueToolChipColorSave(client, {}, 60_000);
+    const third = flushToolChipColorSave(client);
+    await tick();
+    const reset = sent[2] as Record<string, unknown>;
+    assert.equal(reset.ops, null);
+    assert.equal(reset.pane, null);
+    answers.shift()!(200);
+    await third;
+  } finally {
+    globalThis.fetch = originalFetch;
+    client.clear();
+  }
+});

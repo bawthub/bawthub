@@ -2,6 +2,8 @@
 """TASK-4094 — a call that sends only when the caller says a phrase."""
 
 import asyncio
+import json
+from pathlib import Path
 
 import pytest
 
@@ -11,51 +13,20 @@ from bawthub.llm.llm_utils import USER_SILENCE_MARKER
 from bawthub.send_keyword import take_send_keyword, usable
 from bawthub.transcript_cleanup import Cleanup
 
-
-@pytest.mark.parametrize(
-    ("heard", "left"),
-    [
-        ("Buy milk. Send it.", "Buy milk."),
-        ("Buy milk, send it", "Buy milk"),
-        ("buy milk send it", "buy milk"),  # an engine without punctuation
-        ("buy milk sendit", "buy milk"),
-        ("Buy milk. Sent it.", "Buy milk."),  # one wrong letter
-        ("SEND, it!", ""),
-        ("Tell her and wait. And. Send it", "Tell her and wait. And."),
-    ],
-)
-def test_keyword_at_the_end_is_taken_off(heard: str, left: str) -> None:
-    assert take_send_keyword(heard, "send it") == left
+# The browser's rule (frontend/src/app/spokenKeyword.ts) runs the same rows.
+CASES = json.loads(
+    (Path(__file__).parent / "send_keyword_cases.json").read_text("utf-8")
+)["rows"]
 
 
-@pytest.mark.parametrize(
-    "heard",
-    [
-        "send it to John",
-        "Draft the email and send it",
-        "I'll send it.",
-        "Did you send? It broke",
-        "Did you send? It",
-        "resend it",
-        "how should we spend it",
-        "it",
-        "",
-    ],
-)
-def test_keyword_elsewhere_stays_in_the_message(heard: str) -> None:
-    assert take_send_keyword(heard, "send it") is None
+@pytest.mark.parametrize(("heard", "keyword", "left"), CASES)
+def test_only_a_closing_keyword_is_taken_off(
+    heard: str, keyword: str, left: str | None
+) -> None:
+    assert take_send_keyword(heard, keyword) == left
 
 
-def test_any_phrase_works_and_an_empty_one_never_matches() -> None:
-    assert take_send_keyword("Call the shop. Over and out.", "Over & out") is None
-    assert take_send_keyword("Call the shop over an out", "over and out") is None
-    assert take_send_keyword("Call the shop, over ant out", "Over and out") == (
-        "Call the shop"
-    )
-    assert take_send_keyword("Appelle Léa, terminé", "termine") == "Appelle Léa"
-    assert take_send_keyword("hello", " ") is None
-    # Too short to forgive a wrong letter.
-    assert take_send_keyword("buy milk dune", "done") is None
+def test_a_keyword_with_nothing_to_say_is_unusable() -> None:
     assert not usable("?!")
 
 
@@ -119,9 +90,7 @@ async def test_keyword_mid_sentence_keeps_waiting() -> None:
 @pytest.mark.asyncio
 async def test_a_changed_keyword_replaces_the_old_one() -> None:
     handler, sent = _handler("Buy milk. Send it.")
-    await handler.update_session(
-        ora.SessionConfig(allow_recording=False, send_keyword="over and out")
-    )
+    await handler.update_session(ora.SessionConfig(send_keyword="over and out"))
     await handler.review.submit_or_review()
     assert (sent, handler.phase) == ([], "review")
 
@@ -155,9 +124,7 @@ async def test_send_now_sends_what_is_held() -> None:
 async def test_turning_it_off_sends_held_words_the_usual_way() -> None:
     handler, sent = _handler("Buy milk.")
     await handler.review.submit_or_review()
-    await handler.update_session(
-        ora.SessionConfig(allow_recording=False, send_keyword="")
-    )
+    await handler.update_session(ora.SessionConfig(send_keyword=""))
     assert handler.review.submit_task is not None
     await handler.review.submit_task
     assert (sent, handler.phase) == ([], "review")

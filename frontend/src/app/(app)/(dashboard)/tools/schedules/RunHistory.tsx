@@ -1,3 +1,4 @@
+import { confirmAction } from "@/lib/ui/confirmAction";
 import { useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { ChevronDown, ExternalLink, MessageSquare, RefreshCw } from "lucide-react";
@@ -20,7 +21,11 @@ function RunRow({ run, schedule, user, showSchedule, onSelect }: { run: Schedule
   const conversation = runConversationUrl(bot, run);
   const turn = runTurnUrl(bot, run);
   async function cancel() {
-    if (lock.current || !window.confirm("Cancel this queued occurrence? Already-running work continues.")) return;
+    if (lock.current || !(await confirmAction({
+      title: "Cancel this queued run?",
+      description: "Work that is already running continues.",
+      confirmLabel: "Cancel run", cancelLabel: "Keep it",
+    })) || lock.current) return;
     lock.current = true; setBusy(true); setError(null);
     try {
       await scheduleMutation(user, `/${encodeURIComponent(schedule.id)}/runs/${encodeURIComponent(run.id)}/cancel`);

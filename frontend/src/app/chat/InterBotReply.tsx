@@ -7,14 +7,14 @@ import { RichMarkdown } from "@/lib/MarkdownRenderer";
 import { emojiizeText, sanitizeMessageContent } from "@/lib/chatUtils";
 import { asBotSlug } from "@/lib/botSlug";
 import { useNavigateToBot } from "@/app/useNavigateToBot";
-import { useAppStore } from "@/app/useAppStore";
+import { useAppStore } from "@/lib/useAppStore";
 import { useRelayParty } from "../notifications/InterBotRelay";
-import { useLiveRefresh } from "../notifications/liveRefresh";
-import { BotChip } from "./BotChip";
+import { useLiveRefresh } from "@/lib/notifications/liveRefresh";
+import { BotChip } from "@/lib/bots/BotChip";
 import { useChatPaneBot } from "./chatPaneBot";
-import { fetchInterBotReply, interBotReplyCaption, resolveInterBotSendReceipt, shouldShowInterBotReply, type InterBotSendReceipt } from "./interBotReply";
+import { fetchInterBotReply, interBotReplyCaption, isBotSendCall, resolveInterBotSendReceipt, shouldShowInterBotReply, type InterBotSendReceipt } from "./interBotSend";
 import type { ToolActivityCall } from "./activity/agentActivity";
-import type { InterBotDeliveryEvent } from "./unifiedEventTypes";
+import { onAppEvent } from "@/lib/appEvents";
 
 const ACTION = "inline-flex min-h-11 items-center gap-1.5 rounded-md px-3 text-caption font-medium text-sky-200 hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-sky-300";
 
@@ -28,7 +28,7 @@ export default function InterBotReply({ call }: { call: ToolActivityCall }) {
   const receipt = useQuery({
     queryKey: ["inter-bot-send-receipt", call.key, ownerBotId, userId],
     queryFn: ({ signal }) => resolveInterBotSendReceipt(call, ownerBotId!, userId!, signal),
-    enabled: !!userId && !!ownerBotId,
+    enabled: isBotSendCall(call) && !!userId && !!ownerBotId,
     staleTime: Infinity,
   });
   if (receipt.isError) return <p className="px-3 py-2 text-caption text-white/65">Couldn’t read this send receipt.</p>;
@@ -58,15 +58,12 @@ function VerifiedInterBotReply({ receipt, userId }: { receipt: InterBotSendRecei
   });
   useEffect(() => {
     if (!userId || receipt.duplicate) return;
-    const onDelivery = (event: Event) => {
-      const detail = (event as CustomEvent<InterBotDeliveryEvent>).detail;
+    return onAppEvent("app:inter-bot-delivery", (detail) => {
       if ((detail?.delivery_id === receipt.deliveryId || detail?.retry_of_delivery_id === receipt.deliveryId)
         && detail.sender_bot_id === receipt.senderBotId && detail.user_id === userId) {
         void queryClient.invalidateQueries({ queryKey: ["inter-bot-answer", receipt.deliveryId, receipt.senderBotId, userId] });
       }
-    };
-    window.addEventListener("app:inter-bot-delivery", onDelivery);
-    return () => window.removeEventListener("app:inter-bot-delivery", onDelivery);
+    });
   }, [receipt.deliveryId, receipt.senderBotId, receipt.duplicate, queryClient, userId]);
 
   if (receipt.duplicate) return null; // Same idempotent delivery, already shown at its original send.

@@ -13,7 +13,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { Check, Columns3, SquareKanban, Columns4, Info, RotateCcw, Search, X } from "lucide-react";
-import AnchoredPopover from "@/app/AnchoredPopover";
+import AnchoredPopover from "@/lib/ui/AnchoredPopover";
 import { FilterCount } from "@/app/SecondaryNavRows";
 import { PRIORITY_FILTER_OPTIONS } from "@/app/tasks/taskPriority";
 import { TASK_WAITING_ON, TASK_WAITING_ON_LABEL } from "@/lib/taskStatuses";
@@ -41,7 +41,7 @@ import { useTasksGrid } from "../_components/useTasksGrid";
 import { canHideLane, laneLook } from "./boardModel";
 import { useBoardColumns } from "./useBoardColumns";
 import { usePreferences } from "@/lib/preferences";
-import { useAppStore } from "@/app/useAppStore";
+import { useAppStore } from "@/lib/useAppStore";
 import {
   BOARD_PREFS_KEY,
   boardPrefsToSave,
@@ -208,7 +208,7 @@ function UpdatedInfo() {
       >
         <Info className="h-3.5 w-3.5" aria-hidden />
       </button>
-      <AnchoredPopover open={open} onClose={close} anchorRef={trigger} align="right" offset={6} className="floating-glass-surface z-[220] w-64 rounded-xl border p-3 text-white/90 shadow-xl">
+      <AnchoredPopover open={open} onClose={close} anchorRef={trigger} align="right" offset={6} className="floating-glass-surface w-64 rounded-xl border p-3 text-white/90 shadow-xl">
         <p role="note" className="text-caption leading-relaxed text-white/75">{UPDATED_HINT}</p>
       </AnchoredPopover>
     </>
@@ -349,7 +349,7 @@ function ColumnsMenu({ view }: { view: BoardView }) {
         anchorRef={trigger}
         align="right"
         offset={6}
-        className="floating-glass-surface z-[220] w-64 rounded-xl border p-2 text-white/90 shadow-xl"
+        className="floating-glass-surface w-64 rounded-xl border p-2 text-white/90 shadow-xl"
       >
         <div role="dialog" aria-label="Board columns">
           <p className="px-2 pb-1 text-caption font-semibold uppercase tracking-[0.12em] text-white/50">Columns</p>

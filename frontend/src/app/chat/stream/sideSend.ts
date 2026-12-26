@@ -1,5 +1,5 @@
 import { GateRefusedError } from "@/lib/systemGate";
-import { notify } from "../../notifications/notify";
+import { notify } from "@/lib/notifications/notify";
 import { SIDE_REFUSAL_TEXT } from "../sideChat/lanes";
 import { isSideTurn, useSideChats } from "../sideChat/sideChatStore";
 import { useChatStore } from "../useChatStore";

@@ -171,6 +171,30 @@ class UpdateRunnerTest(RunnerHarness):
         # The downloaded release is not left behind.
         self.assertEqual(list(self.tmp.glob("bawthub-release.*")), [])
 
+    def test_a_mac_is_held_awake_before_the_release_downloads(self):
+        bin_dir = self.tmp / "bin"
+        held = self.tmp / "held"
+        for name, body in (
+            ("uname", "#!/bin/sh\necho Darwin\n"),
+            (
+                "caffeinate",
+                f'#!/bin/sh\necho "$*" > "{held}.tmp"; mv "{held}.tmp" "{held}"\n',
+            ),
+            # The download waits for the hold, and fails if it never comes.
+            (
+                "curl",
+                "#!/usr/bin/env bash\n"
+                f'for _ in $(seq 100); do [[ -f "{held}" ]] && break; sleep 0.05; done\n'
+                f'[[ -f "{held}" ]] || exit 22\n' + STUB_CURL.split("\n", 1)[1],
+            ),
+        ):
+            (bin_dir / name).write_text(body)
+            (bin_dir / name).chmod(0o755)
+        self.request("0.1.161")
+        self.run_runner()
+        self.assertEqual(self.status()["state"], "updated", self.log())
+        self.assertRegex(held.read_text(), r"\A-s -i -w [0-9]+\n\Z")
+
     def test_rollback_is_reported_with_the_receipt(self):
         receipt = {"schema": "bawthub.tenant-update/v1", "outcome": "update_failed"}
         self.request("v0.1.161")

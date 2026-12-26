@@ -3,6 +3,7 @@ import * as THREE from "three";
 import type { GLTFParser } from "three/examples/jsm/loaders/GLTFLoader.js";
 import type { VRM } from "@pixiv/three-vrm";
 import type { ControlsSpec } from "./modelControls";
+import { tileSource } from "./utils";
 
 /**
  * TASK-3641: a wrap skirt follows the hips with smooth weights while the thigh
@@ -147,32 +148,43 @@ function innerThigh(mesh: THREE.SkinnedMesh, bones: ThighBones): (i: number) => 
  * follows the hips and thighs, or null for anything but the body. The body is
  * what reaches both the hands and the feet: a dress or a long sweater follows
  * the thighs and, at the cuffs, the hands. Clothes can't be told by the
- * wardrobe alone: a model's menu may leave some out.
+ * wardrobe alone: a model's menu may leave some out. A body cut into pieces is
+ * judged whole (`pieces`): a hip patch that stopped yielding on its own would
+ * draw in front of cloth its neighbour is behind, a crack along the cut.
  */
-export function thighYield(mesh: THREE.SkinnedMesh, bones: ThighBones): Float32Array | null {
+export function thighYield(mesh: THREE.SkinnedMesh, bones: ThighBones, pieces: THREE.SkinnedMesh[] = [mesh]): Float32Array | null {
   const { skinIndex, skinWeight } = mesh.geometry.attributes;
   if (!skinIndex || !skinWeight) return null;
   const hipSet = bonesUnder(bones.hips, [bones.spine, ...bones.lowerLegs]);
-  const handSet = new Set(bones.hands.flatMap((h) => [...bonesUnder(h, [])]));
-  const footSet = new Set(bones.feet.flatMap((f) => [...bonesUnder(f, [])]));
   const legSet = new Set(bones.upperLegs.flatMap((l) => [...bonesUnder(l, bones.lowerLegs)]));
+  const reaches = (ends: THREE.Object3D[]) => {
+    const set = new Set(ends.flatMap((e) => [...bonesUnder(e, [])]));
+    return pieces.some((p) => follows(p, set));
+  };
+  if (!reaches(bones.hands) || !reaches(bones.feet)) return null;
   const inHips = mesh.skeleton.bones.map((b) => hipSet.has(b));
-  const inHands = mesh.skeleton.bones.map((b) => handSet.has(b));
-  const inFeet = mesh.skeleton.bones.map((b) => footSet.has(b));
   const inLegs = mesh.skeleton.bones.map((b) => legSet.has(b));
   const out = new Float32Array(skinIndex.count);
   const inner = innerThigh(mesh, bones);
-  let hands = false, feet = false;
   for (let i = 0; i < out.length; i++) for (let k = 0; k < 4; k++) {
     const w = skinWeight.getComponent(i, k);
     if (!(w > 0)) continue;
     const b = skinIndex.getComponent(i, k);
     if (inHips[b]) out[i] += w * THIGH_DEPTH_YIELD;
     if (inLegs[b]) out[i] += w * (INNER_THIGH_DEPTH_YIELD - THIGH_DEPTH_YIELD) * inner(i);
-    if (inHands[b]) hands = true;
-    if (inFeet[b]) feet = true;
   }
-  return hands && feet ? out : null;
+  return out;
+}
+
+/** Whether any vertex of the mesh follows one of these bones. */
+function follows(mesh: THREE.SkinnedMesh, bones: Set<THREE.Object3D>): boolean {
+  const { skinIndex, skinWeight } = mesh.geometry.attributes;
+  if (!skinIndex || !skinWeight) return false;
+  const inSet = mesh.skeleton.bones.map((b) => bones.has(b));
+  for (let i = 0; i < skinIndex.count; i++) for (let k = 0; k < 4; k++) {
+    if (skinWeight.getComponent(i, k) > 0 && inSet[skinIndex.getComponent(i, k)]) return true;
+  }
+  return false;
 }
 
 /** Let hip and thigh skin lose the depth test to cloth just behind it. Returns a cleanup. */
@@ -191,9 +203,11 @@ export function installThighYield(scene: THREE.Object3D, garments: THREE.Object3
     undo.push(() => { geometry.deleteAttribute(YIELD_ATTRIBUTE); });
   };
   const patched = new Set<THREE.Material>();
+  const pieces = new Map<THREE.Object3D, THREE.SkinnedMesh[]>();
+  for (const mesh of skins) pieces.set(tileSource(mesh), [...(pieces.get(tileSource(mesh)) ?? []), mesh]);
   for (const mesh of skins) {
     const mats = materialsOf(mesh).filter((m) => m && !m.userData[MARK]);
-    const metres = mats.length && !mesh.geometry.getAttribute(YIELD_ATTRIBUTE) ? thighYield(mesh, bones) : null;
+    const metres = mats.length && !mesh.geometry.getAttribute(YIELD_ATTRIBUTE) ? thighYield(mesh, bones, pieces.get(tileSource(mesh))) : null;
     if (!metres) continue;
     setYield(mesh.geometry, metres);
     for (const mat of mats) {

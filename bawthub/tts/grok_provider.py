@@ -553,7 +553,6 @@ class GrokTTSProvider(BaseTTSProvider):
         self,
         *,
         voice: str | None = None,
-        recorder: Any = None,  # noqa: ARG002 - registry contract
         get_time: Callable[[], float] | None = None,
         paced: bool = True,
         lead_s: float = DEFAULT_LEAD_S,

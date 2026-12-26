@@ -6,7 +6,7 @@ import { isSwipeGesture, isUpwardDrag, releaseVelocity, swipeOffset, swipeOutcom
 import Link from "@/lib/AppLink";
 import { RelayLane } from "./InterBotRelay";
 import { TONE } from "./NotificationItem";
-import type { Notification } from "./useNotificationStore";
+import type { Notification } from "@/lib/notifications/useNotificationStore";
 
 const BAR = {
   info: "bg-sky-300/70",
@@ -176,7 +176,7 @@ export default function NotificationToast({ notification, onOpen, onDismiss, onD
   const headline = notification.title ?? notification.message;
   const detail = notification.title ? notification.message : undefined;
   return (
-    <li className="event-toast-enter floating-glass-surface pointer-events-auto relative flex max-w-[min(100%,26rem)] sm:max-w-[min(100%,44rem)] shrink-0 items-center overflow-hidden rounded-xl border">
+    <li data-has-action={notification.action ? "" : undefined} className="event-toast-enter floating-glass-surface pointer-events-auto relative flex max-w-[min(100%,26rem)] sm:max-w-[min(100%,44rem)] shrink-0 items-center overflow-hidden rounded-xl border">
       <button type="button" onClick={onOpen} title="Open event log"
         aria-label={foldedCount ? `Open event log: ${foldedCount} earlier live events` : undefined}
         className="flex min-h-11 min-w-0 flex-1 items-center gap-2.5 py-2 pl-3 pr-1 text-left hover:bg-white/5 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-sky-300">

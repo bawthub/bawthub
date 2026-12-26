@@ -3,7 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, History, Loader2, RotateCcw, Undo2 } from "lucide-react";
 import { useState } from "react";
-import { Badge, Button, FormSheet } from "@/lib/ui";
+import { Badge, Button, FormSheet, Notice } from "@/lib/ui";
 import {
   fetchNavigationRevisions,
   NAVIGATION_QUERY_KEY,
@@ -21,7 +21,6 @@ import type {
 const MENU_LABELS: Record<NavigationMenuKey, string> = {
   home: "Home",
   main: "Menu",
-  tools: "Tools",
 };
 
 type PendingAction =
@@ -91,15 +90,11 @@ export default function NavigationHistoryControls({ menuKey }: { menuKey: Naviga
         >
           <div className="mx-auto max-w-2xl">
             {error ? (
-              <div role="alert" className="mb-4 rounded-xl border border-amber-300/20 bg-amber-400/[0.08] p-4 text-body text-amber-50">
-                <p className="font-semibold">Could not update {label.toLowerCase()} navigation</p>
-                <p className="mt-1 text-amber-100/70">{error.message}</p>
-                {error.status === 409 ? (
-                  <Button type="button" variant="secondary" size="md" className="mt-3 min-h-11" onClick={() => void revisions.refetch()}>
+              <Notice tone="error" className="mb-4" title={<>Could not update {label.toLowerCase()} navigation</>} action={error.status === 409 ? (
+                  <Button type="button" variant="secondary" size="md" className="min-h-11" onClick={() => void revisions.refetch()}>
                     Reload history
                   </Button>
-                ) : null}
-              </div>
+                ) : null}>{error.message}</Notice>
             ) : null}
 
             {pendingAction ? (
@@ -136,7 +131,7 @@ export default function NavigationHistoryControls({ menuKey }: { menuKey: Naviga
                 {revisions.isLoading ? (
                   <div className="flex min-h-32 items-center justify-center text-white/50"><Loader2 className="h-5 w-5 animate-spin" /></div>
                 ) : revisions.isError ? (
-                  <div className="rounded-xl border border-amber-300/20 bg-amber-400/[0.08] p-4 text-body text-amber-50">Could not load revision history.</div>
+                  <Notice tone="error">Could not load revision history.</Notice>
                 ) : (
                   <div className="space-y-2">
                     {(revisions.data ?? []).map((revision) => {

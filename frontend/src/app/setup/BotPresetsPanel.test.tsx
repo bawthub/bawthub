@@ -4,8 +4,8 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { BotPresetsPanel, presetRowNote } from "./BotPresetsPanel";
 import type { BotPresetsState } from "./api";
-import { automaticLabel } from "./TeamPanel";
-import { LOCKED_COORDINATOR_NOTE } from "./teamPlan";
+import { automaticLabel, TeamPanel } from "./TeamPanel";
+import { LOCKED_COORDINATOR_NOTE, ONLY_COORDINATOR_NOTE } from "./teamPlan";
 
 const state: BotPresetsState = {
   packs: [{
@@ -105,4 +105,20 @@ test("a new install's only checked coordinator can't be unchecked and says why (
   assert.deepEqual(locked(["stock/helper"]), [1, true]);
   assert.deepEqual(locked(["stock/helper", "stock/critic"]), [0, false]);
   assert.deepEqual(locked(["stock/helper"], false), [0, false]);
+});
+
+test("a team offers a second coordinator only where it is already chosen (TASK-4077)", () => {
+  const [helper, critic] = state.packs[0].presets;
+  const packs = [{ ...state.packs[0], presets: [
+    { ...helper, tags: ["coordinator"], coordinates: true },
+    { ...critic, tags: ["coordinator"], coordinates: true },
+  ] }];
+  const team = (selection: string[]) => renderToStaticMarkup(createElement(TeamPanel, {
+    state: { ...state, packs, coordinator_required: true }, purpose: "everyday", size: "full", onSize: () => undefined,
+    selection, onToggle: () => undefined, identities: {}, onIdentityChange: () => undefined, models: [], endpoints: {}, onEndpoint: () => undefined,
+  }));
+  const alone = team(["stock/helper"]);
+  assert.ok(!alone.includes("Critic") && !alone.includes("More you can add"));
+  assert.ok(alone.includes(ONLY_COORDINATOR_NOTE) && !alone.includes(LOCKED_COORDINATOR_NOTE), "it names no other coordinator to check");
+  assert.ok(team(["stock/critic"]).includes(LOCKED_COORDINATOR_NOTE), "both are on screen, so it can be swapped");
 });

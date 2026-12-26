@@ -4,10 +4,10 @@ import test from "node:test";
 import {
   STEP_STATUSES,
   STEP_TYPES,
+  normalizeStepStatus,
   validateStepBatchUpdates,
   validateStepInputs,
   validateStepPatch,
-  validateStepStatus,
   validateStepType,
 } from "./taskStepValidation";
 
@@ -90,7 +90,7 @@ test("status normalization returns copies without mutating inputs or normalizing
 
 test("step IN_PROGRESS is a diagnostic, never an alias", () => {
   for (const status of ["IN_PROGRESS", "in_progress", "In_PrOgReSs"]) {
-    assert.equal(validateStepStatus(status), `status ${STATUS_ERROR_TAIL}; use RUNNING for a step in progress`);
+    assert.deepEqual(normalizeStepStatus(status), { ok: false, error: `status ${STATUS_ERROR_TAIL}; use RUNNING for a step in progress` });
   }
 });
 
@@ -102,7 +102,6 @@ test("accepts every canonical step status", () => {
       ok: true,
       steps: [{ title: status, status }],
     });
-    assert.equal(validateStepStatus(status), null);
   }
 });
 

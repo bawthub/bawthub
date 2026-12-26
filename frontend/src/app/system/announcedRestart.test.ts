@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { afterEach, describe, it, mock } from "node:test";
-import type { OpsJob } from "../(app)/(dashboard)/tools/approvals/_lib/types";
-import { notify } from "../notifications/notify";
+import type { OpsJob } from "@/lib/opsApi";
+import { notify } from "@/lib/notifications/notify";
 import { enterServerOutage, isServerOutage, resetServerOutage } from "../notifications/serverOutage";
 import { announcedRestart, announcedRestartOf, resetAnnouncedRestart, updateAnnouncedRestart } from "./announcedRestart";
 import { restartTarget } from "./restartNames";

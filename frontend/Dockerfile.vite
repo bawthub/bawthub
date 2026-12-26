@@ -47,8 +47,7 @@ RUN apk add --no-cache curl git
 # ── Release provenance (TASK-997) ─────────────────────────────────────
 # Identity only — NEVER secrets. Runtime secrets arrive as container env from
 # Compose at run time and are not build args; .env is excluded by .dockerignore.
-# Actions supplies the workflow fields; local `make rebuild-prod` supplies the
-# tagged version and source SHA, leaving workflow fields empty.
+# The release workflow supplies all of them; a local build keeps the defaults.
 ARG RELEASE_VERSION=dev
 ARG SOURCE_SHA=unknown
 ARG WORKFLOW_RUN_ID=
@@ -85,7 +84,6 @@ COPY --from=builder --chown=hono:nodejs /app/prisma ./prisma
 COPY --from=builder --chown=hono:nodejs /app/prisma.config.ts ./prisma.config.ts
 COPY --from=builder --chown=hono:nodejs /app/scripts/tenant-db-catalog.mjs ./scripts/tenant-db-catalog.mjs
 COPY --from=builder --chown=hono:nodejs /app/scripts/tenant-db-init.mjs ./scripts/tenant-db-init.mjs
-COPY --from=builder --chown=hono:nodejs /app/scripts/tenant-db-inventory.mjs ./scripts/tenant-db-inventory.mjs
 COPY --from=builder --chown=hono:nodejs /app/scripts/tenant-db-preview-role.mjs ./scripts/tenant-db-preview-role.mjs
 
 # Copy package.json + tsconfig for tsx resolution. tsconfig.json is REQUIRED:

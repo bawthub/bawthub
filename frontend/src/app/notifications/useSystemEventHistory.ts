@@ -1,18 +1,13 @@
 "use client";
-import { onAppResync } from "@/app/chat/stream/appResync";
+import { onAppResync } from "@/lib/appResync";
 
 import { useEffect } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { watchPersistedToasts } from "./notificationFeed";
-import {
-  MAX_CATCH_UP_PAGES,
-  SYSTEM_EVENT_WINDOW_EVENT,
-  SystemEventsUnsupported,
-  fetchSystemEvents,
-  parseSystemEvent,
-} from "./systemEvents";
-import { useNotificationStore } from "./useNotificationStore";
-import type { SystemEventReceipt } from "./systemEvents";
+import { watchPersistedToasts } from "./notificationFeedStore";
+import { MAX_CATCH_UP_PAGES, SystemEventsUnsupported, fetchSystemEvents, parseSystemEvent } from "@/lib/notifications/systemEvents";
+import { useNotificationStore } from "@/lib/notifications/useNotificationStore";
+import type { SystemEventReceipt } from "@/lib/notifications/systemEvents";
+import { onAppEvent } from "@/lib/appEvents";
 
 /**
  * Read `after=cursor` pages up to MAX_CATCH_UP_PAGES. No cursor reads the
@@ -82,17 +77,16 @@ export function useSystemEventHistory(userId: string | null | undefined): void {
       });
     };
 
-    const onLive = (event: Event) => {
-      const receipt = parseSystemEvent((event as CustomEvent).detail);
+    const offLive = onAppEvent("app:system-event", (detail) => {
+      const receipt = parseSystemEvent(detail);
       if (receipt) store().ingestSystemEvents([receipt], { live: true });
-    };
+    });
     const offToasts = watchPersistedToasts(queryClient, userId, (rows) => store().ingestPersistedToasts(rows));
-    window.addEventListener(SYSTEM_EVENT_WINDOW_EVENT, onLive);
     const offResync = onAppResync(schedule, undefined, { spread: true });
     schedule();
     return () => {
       controller.abort();
-      window.removeEventListener(SYSTEM_EVENT_WINDOW_EVENT, onLive);
+      offLive();
       offResync();
       offToasts();
     };

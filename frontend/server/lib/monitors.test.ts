@@ -50,7 +50,7 @@ test("evaluateBodyRules: freshness by timestamp, epoch and age", () => {
   assert.equal(evaluateBodyRules({ last: new Date(now - 60_000).toISOString() }, fresh, now), null);
   assert.equal(evaluateBodyRules({ last: (now - 60_000) / 1000 }, fresh, now), null);
   assert.equal(evaluateBodyRules({ last: now - 60_000 }, fresh, now), null);
-  assert.match(evaluateBodyRules({ last: new Date(now - 3_600_000).toISOString() }, fresh, now)!.reason!, /^stale: last is 3600s old/);
+  assert.match(evaluateBodyRules({ last: new Date(now - 3_600_000).toISOString() }, fresh, now)!.reason!, /^stale: last is 60 minutes old \(max 10 minutes\)/);
   assert.match(evaluateBodyRules({ last: "never" }, fresh, now)!.reason!, /not a timestamp/);
   const age = { freshness: { path: "age", maxAgeSeconds: 10, value: "age" as const } };
   assert.equal(evaluateBodyRules({ age: 5 }, age, now), null);

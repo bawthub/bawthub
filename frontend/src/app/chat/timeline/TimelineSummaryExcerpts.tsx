@@ -1,6 +1,6 @@
 "use client";
 
-import type { TimelineDay, TimelineSession, TimelineStoredSummary } from "./timelineApi";
+import type { TimelineDay, TimelineSession, TimelineStoredSummary } from "@/lib/timelineTypes";
 import { formatClock } from "./timelineDates";
 import { sessionLabel } from "./timelineMarks";
 

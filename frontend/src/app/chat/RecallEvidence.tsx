@@ -14,14 +14,14 @@
 import React, { useEffect, useId, useMemo, useState } from "react";
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowUpRight, ChevronDown, Loader2 } from "lucide-react";
-import { BotChip } from "./BotChip";
+import { BotChip } from "@/lib/bots/BotChip";
 import { formatMessageTimestamp } from "./chatTimestamps";
 import { useChatPaneBot } from "./chatPaneBot";
-import { useAppStore } from "../useAppStore";
+import { useAppStore } from "@/lib/useAppStore";
 import { useRelayParty } from "../notifications/InterBotRelay";
 import { asBotSlug } from "@/lib/botSlug";
 import { useNavigateToBot } from "../useNavigateToBot";
-import { useTaskModalStore } from "@/app/tasks/useTaskModalStore";
+import { useTaskModalStore } from "@/lib/useTaskModalStore";
 import { TaskStatusBadge, TaskTag } from "@/app/tasks/TaskTag";
 import { TASK_STATUSES, type TaskStatus } from "@/lib/taskStatuses";
 import { coverageTone, humanizeCode, recallSourceLabel, type CoverageTone, type RecallCoverage } from "./recallResult";

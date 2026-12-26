@@ -190,7 +190,7 @@ async def test_send_now_during_swap_flushes_the_fresh_stt(
     handler.stt_link.reconnect_task = asyncio.create_task(swap())  # pyright: ignore[reportPrivateUsage]
     assert handler.stt_link.stt is None  # the closing connection is never handed out
     await handler.force_response()
-    flush.assert_awaited_once_with(fresh)
+    flush.assert_awaited_once_with(fresh, mid_speech=True)
 
 
 @pytest.mark.asyncio

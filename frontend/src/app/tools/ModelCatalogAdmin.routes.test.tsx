@@ -4,13 +4,12 @@ import React, { act } from "react";
 import { Window } from "happy-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
-import { ApiError, toolsApi, type CatalogModel, type ModelEndpoint } from "./api";
-import { providersApi, providerDisconnectMessage } from "@/app/providers/useProviders";
-import { useNotificationStore } from "@/app/notifications/useNotificationStore";
+import { ApiError } from "@/lib/apiClient";
+import { toolsApi, type CatalogModel, type ModelEndpoint } from "./api";
+import { providersApi, providerDisconnectEffect } from "@/app/providers/useProviders";
+import { useNotificationStore } from "@/lib/notifications/useNotificationStore";
 
-const window = Object.assign(new Window({ url: "http://localhost/tools/settings/models" }), {
-  confirm: (message?: string): boolean => { void message; return false; },
-});
+const window = new Window({ url: "http://localhost/tools/settings/models" });
 Object.defineProperties(globalThis, {
   window: { configurable: true, value: window }, document: { configurable: true, value: window.document },
   navigator: { configurable: true, value: window.navigator }, HTMLElement: { configurable: true, value: window.HTMLElement },
@@ -41,7 +40,6 @@ test("provider model row removes only its route after confirmation, preserving t
   t.mock.method(providersApi, "list", async () => []);
   const remove = t.mock.method(toolsApi, "deleteModelEndpoint", async (id: number) => { routes = routes.filter(r => r.id !== id); return {}; });
   const deleteModel = t.mock.method(toolsApi, "deleteCatalogModel", async () => { throw new Error("model must be retained"); });
-  const confirm = t.mock.method(window, "confirm", () => true);
   window.localStorage.setItem("bawthub.models.providerExpansion", JSON.stringify({ anthropic: true }));
   const { default: ModelCatalogAdmin } = await import("./ModelCatalogAdmin");
   const { createRoot } = await import("react-dom/client");
@@ -63,7 +61,7 @@ test("provider model row removes only its route after confirmation, preserving t
     assert.ok(button() === null);
     await act(async () => manage()!.click());
     await act(async () => button()!.click()); await settle(); await settle();
-    assert.equal(confirm.mock.callCount(), 0, "the options dialog is the confirmation");
+    // No ConfirmHost is mounted, so a second question would have failed: the options dialog is the confirmation.
     assert.deepEqual(remove.mock.calls.map(c => c.arguments), [[101]]);
     assert.equal(useNotificationStore.getState().notifications.length, 1, "one action produces one shared toast");
     assert.equal(useNotificationStore.getState().notifications[0].tone, "success");
@@ -179,6 +177,6 @@ test("model editor validation stays inline while save outcomes go to shared noti
 });
 
 test("disconnect explains retained routes only for model accounts", () => {
-  assert.match(providerDisconnectMessage({ label: "Anthropic API" }), /routes are kept but hidden.*Reconnect/);
-  assert.doesNotMatch(providerDisconnectMessage({ label: "GitHub", category: "git" }), /routes/);
+  assert.match(providerDisconnectEffect({}), /routes are kept but hidden.*Reconnect/);
+  assert.doesNotMatch(providerDisconnectEffect({ category: "git" }), /routes/);
 });

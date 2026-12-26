@@ -13,7 +13,7 @@
  * lasts only as long as the app's window: a killed page comes back in the same
  * window and finds it, a new launch doesn't.
  */
-import { DESKTOP_AVATAR } from "./desktopMode";
+import { DESKTOP_AVATAR } from "@/lib/desktopMode";
 
 const KEY = "bawthub-avatar-loading";
 const store = (): Storage => (DESKTOP_AVATAR ? sessionStorage : localStorage);

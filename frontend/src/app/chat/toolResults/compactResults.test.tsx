@@ -20,7 +20,7 @@ import {
 } from "./compactResultFixtures";
 import { parseBotsAvailable } from "./botsResults";
 import type { ToolActivityCall } from "../activity/agentActivity";
-import { useAppStore } from "../../useAppStore";
+import { useAppStore } from "@/lib/useAppStore";
 import { toolCallFailed } from "../activity/agentActivity";
 import ClaudeToolCallCard from "../ClaudeToolCallCard";
 

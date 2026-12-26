@@ -15,7 +15,7 @@
 import { Hono } from "hono";
 import type { Context } from "hono";
 import type { AppEnv } from "../lib/env";
-import { resolveLlmUrl } from "../lib/llmUrl";
+import { llmFetch, logLlmFailure } from "../lib/llmFetch";
 import { guardedUser } from "../lib/identity/requestUser";
 import { mintPreviewNonce } from "../lib/auth/housePreviewGate";
 
@@ -47,11 +47,12 @@ housePreviewLinkRoutes.get("/api/campus/houses/:id/preview", async (c) => {
 
   let row: { preview_host?: unknown; preview?: unknown } | undefined;
   try {
-    const res = await fetch(`${await resolveLlmUrl()}/v1/campus`, { cache: "no-store", signal: c.req.raw.signal });
+    const res = await llmFetch(c, "/v1/campus");
     if (!res.ok) return fail(c, 502, "Campus is unavailable right now.");
     const snap = await res.json() as { houses?: Array<{ id?: unknown; preview_host?: unknown; preview?: unknown }> };
     row = snap.houses?.find((h) => h.id === house);
-  } catch {
+  } catch (err) {
+    logLlmFailure(c, err);
     return fail(c, 502, "Campus is unavailable right now.");
   }
   if (!row) return fail(c, 404, "No such house.");

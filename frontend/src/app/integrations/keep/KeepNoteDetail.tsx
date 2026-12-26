@@ -2,7 +2,7 @@ import { useState } from "react";
 import clsx from "clsx";
 import { Check, Copy, Download, Paperclip, Pencil, Trash2, UserPlus, Users, X } from "lucide-react";
 import { Badge, Button, Input } from "@/lib/ui";
-import { formatFullTimestamp, formatRelativeTime } from "@/app/(app)/(dashboard)/tools/_lib/dates";
+import { formatFullTimestamp, formatRelativeTime } from "@/lib/dates";
 import { keepApi, type KeepItem, type KeepNote } from "../api";
 
 const section = "text-caption font-medium uppercase tracking-[0.14em] text-white/35";

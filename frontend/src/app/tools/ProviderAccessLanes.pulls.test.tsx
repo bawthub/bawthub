@@ -5,7 +5,7 @@ import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
 import type { CatalogModel, ModelAccessPath, ModelEndpoint } from "@/app/tools/api";
-import type { OllamaPull } from "@/lib/ui/ollamaPullsLive";
+import type { OllamaPull } from "@/app/models/ollamaPullsLive";
 import { buildAccessLanes, laneInUse, ProviderAccessLanes } from "./ProviderAccessLanes";
 
 const access = (key: string) => ({ id: 1, key, vendor: "ollama", protocol: "ollama", engine_kind: "ollama", auth_mechanism: "none" }) as unknown as ModelAccessPath;

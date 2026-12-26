@@ -1,8 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import {
-  OPEN_THREAD_SWITCHER_EVENT,
-  type OpenThreadSwitcherDetail,
-} from "./threadSwitcherEvents";
+import { onAppEvent } from "@/lib/appEvents";
 
 export function useThreadSwitcherControl() {
   const [open, setOpen] = useState(false);
@@ -19,16 +16,13 @@ export function useThreadSwitcherControl() {
   }, []);
 
   useEffect(() => {
-    const openFromApp = (event: Event) => {
+    return onAppEvent("app:open-thread-switcher", (detail, event) => {
       // Acknowledge the request so openThreadSwitcher() reports it handled and
       // external callers (bot rail on non-chat pages) skip their navigation
       // fallback.
       event.preventDefault();
-      const detail = (event as CustomEvent<OpenThreadSwitcherDetail>).detail;
       show(detail?.botId);
-    };
-    window.addEventListener(OPEN_THREAD_SWITCHER_EVENT, openFromApp);
-    return () => window.removeEventListener(OPEN_THREAD_SWITCHER_EVENT, openFromApp);
+    });
   }, [show]);
 
   return { open, initialBot, show, close };

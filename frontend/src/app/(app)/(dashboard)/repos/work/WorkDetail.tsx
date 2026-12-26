@@ -4,13 +4,13 @@ import { useMemo, useState } from "react";
 import { ArrowLeft, GitBranch, SquareCheckBig } from "lucide-react";
 import Link from "@/lib/AppLink";
 import { isDone, type WorkRow } from "@/lib/repoWork";
-import { timeAgo } from "@/lib/timeAgo";
+import { timeAgo } from "@/lib/dates";
 import { ViewTabs } from "@/lib/ui/ViewTabs";
 import ContinuousDiffViewer from "@/app/diffs/ContinuousDiffViewer";
 import DiffDocumentModal from "@/app/diffs/DiffDocumentModal";
 import { shortHash } from "@/app/tasks/taskCommits/entries";
 import { TaskTag } from "@/app/tasks/TaskTag";
-import { useTaskModalStore } from "@/app/tasks/useTaskModalStore";
+import { useTaskModalStore } from "@/lib/useTaskModalStore";
 import { WORKSPACE_HEIGHT } from "../pageScroll";
 import RepoFileTreeView from "../RepoFileTreeView";
 import { PaneResizeHandle } from "../RepoWorkspaceChrome";
@@ -18,11 +18,12 @@ import { useRepoPaneWidths } from "../useRepoPaneWidths";
 import { useRepoWorkspaceLayout } from "../useRepoWorkspaceLayout";
 import { workspaceDiffEntries } from "../workspace/diffDocument";
 import GroupedFileRail from "../workspace/GroupedFileRail";
-import type { WorkspaceModel } from "../workspace/types";
+import type { WorkspaceModel } from "@/lib/repoWorkspace";
 import { commitEntries, commitFiles, useCommitSet } from "./commitSet";
 import { limitGroups, rowGroup } from "./rowGroups";
 import { useMinuteNow } from "@/lib/useMinuteNow";
 import { unexplainedText, WorkOwners, WorkStatus } from "./WorkRowParts";
+import { Notice } from "@/lib/ui/Notice";
 
 const PANE = "rounded-xl border border-sky-200/[0.12] shadow-[0_6px_18px_rgba(2,6,23,0.18)]";
 const LINK = "inline-flex min-h-9 items-center gap-1.5 rounded-md px-1.5 text-body text-[#89daff] hover:bg-white/[0.05] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70";
@@ -133,9 +134,9 @@ export default function WorkDetail({ row, repoName, model, fingerprint, userId, 
           {row.task?.id && <button type="button" onClick={() => openTask(row.task!.id!)} className={LINK}><SquareCheckBig className="h-3.5 w-3.5" aria-hidden />View task</button>}
         </div>
         {(!current || row.stale) && row.fileKeys.length > 0 && (
-          <p role="status" className="mt-1.5 rounded-lg border border-amber-400/30 bg-amber-400/[0.05] px-3 py-2 text-body text-[#ffda94]">
+          <Notice tone="warning" className="mt-1.5">
             Saved copy. Commits can be requested once this is up to date.
-          </p>
+          </Notice>
         )}
         {views.length > 1 && <div className="mt-1.5"><ViewTabs label="Changes shown" idBase="repo-work" panel={false} items={views} value={view} onChange={setPicked} /></div>}
       </header>

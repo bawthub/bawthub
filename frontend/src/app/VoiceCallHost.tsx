@@ -8,7 +8,7 @@ import { consumeStartRequest, SPEED_PROVIDERS, useVoiceCallControls } from "./vo
 import { useBackendServerUrl } from "./useBackendServerUrl";
 import { useBots } from "@/lib/useBots";
 import { useVoiceCall } from "./VoiceCallContext";
-import { useAppStore } from "./useAppStore";
+import { useAppStore } from "@/lib/useAppStore";
 import { botVoice } from "./chat/voice/botVoice";
 import { useChatVoiceControls } from "./chat/useChatVoiceControls";
 
@@ -41,10 +41,9 @@ export default function VoiceCallHost() {
     userId: selectedUser,
     ...voiceArgs,
     backendServerUrl,
-    minimized: true,
   });
   const {
-    callDuration, shouldConnect, isStartingCall, isPaused, setIsPaused, isMuted, setIsMuted,
+    callDuration, shouldConnect, isStartingCall, reconnecting, isPaused, setIsPaused, isMuted, setIsMuted,
     conversationPhase, transportReady, onConnectButtonPress: toggleCall, sendNow, sendText, sendAttachment,
     cancelPending, startOver, stopTalking, micLevel,
   } = engine;
@@ -88,6 +87,7 @@ export default function VoiceCallHost() {
     setCallControls({
       inCall: shouldConnect,
       isStarting: isStartingCall,
+      reconnecting,
       botLabel: callBotLabel,
       callDuration,
       isMuted,
@@ -109,7 +109,7 @@ export default function VoiceCallHost() {
       voiceId: callVoice.effectiveVoiceId,
       setVoice: (voiceId) => setVoiceRef.current(voiceId),
     });
-  }, [setCallControls, callSession, activeCallBot, shouldConnect, isStartingCall, callBotLabel, callDuration, isMuted, isPaused, conversationPhase, setIsMuted, setIsPaused, voiceChoices, callVoice.effectiveVoiceId]);
+  }, [setCallControls, callSession, activeCallBot, shouldConnect, isStartingCall, reconnecting, callBotLabel, callDuration, isMuted, isPaused, conversationPhase, setIsMuted, setIsPaused, voiceChoices, callVoice.effectiveVoiceId]);
   useEffect(() => () => setCallControls(null), [setCallControls]);
   // TASK-2990: the caller's words go into the call bot's composer.
   useEffect(() => startCallComposer(), []);

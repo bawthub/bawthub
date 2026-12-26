@@ -7,6 +7,7 @@ let menuReads = 0;
 let failSeed = true;
 before(async () => {
   mock.module("../../lib/prisma", { namedExports: { prisma: {
+    dataChange: { findUnique: async ({ where }: { where: { name: string } }) => where },
     navConfig: { findUnique: async ({ include }: { include?: unknown }) => {
       if (!include) {
         seedReads++;
@@ -33,12 +34,12 @@ test("navigation initialization retries failure, coalesces success and keeps pay
   const payloads = await Promise.all([
     store.loadNavigationPayload("fixture"), store.loadNavigationPayload("other-user"),
   ]);
-  assert.equal(seedReads, 4, "one retry must check all three menus exactly once");
+  assert.equal(seedReads, 3, "one retry must check both menus exactly once");
   assert.deepEqual(payloads.map(payload => payload.entityId), ["fixture", "other-user"]);
-  assert.equal(menuReads, 6);
+  assert.equal(menuReads, 4);
   await store.loadNavigationPayload("fixture");
-  assert.equal(seedReads, 4, "successful seed must not repeat on each GET");
-  assert.equal(menuReads, 9, "navigation data must not be cached");
+  assert.equal(seedReads, 3, "successful seed must not repeat on each GET");
+  assert.equal(menuReads, 6, "navigation data must not be cached");
 });
 
 test("an admin-role account administers navigation without a NavigationAdmin row", async () => {
@@ -47,4 +48,21 @@ test("an admin-role account administers navigation without a NavigationAdmin row
   assert.equal(await canAdmin("member"), false);
   assert.equal(await canAdmin("banned-admin"), false);
   assert.equal(await canAdmin("no-account"), false);
+});
+
+test("the catalog leaves out pages this install has no feature for, and the menus keep their rows", async () => {
+  const keys = async () => new Set((await store.loadNavigationPayload("fixture")).catalog.map((page) => page.key));
+  const saved = process.env.BAWTHUB_OPS;
+  try {
+    delete process.env.BAWTHUB_OPS;
+    const full = await keys();
+    assert.ok(full.has("ops.services"));
+    assert.ok(full.has("settings.name-service"), "an unreadable connection must not hide the page");
+    process.env.BAWTHUB_OPS = "0";
+    const without = await store.loadNavigationPayload("fixture");
+    assert.deepEqual([...full].filter((key) => !without.catalog.some((page) => page.key === key)), ["ops.services"]);
+    assert.match(JSON.stringify(without.main), /"ops\.services"/);
+  } finally {
+    if (saved === undefined) delete process.env.BAWTHUB_OPS; else process.env.BAWTHUB_OPS = saved;
+  }
 });

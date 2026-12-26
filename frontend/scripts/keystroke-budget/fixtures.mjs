@@ -92,12 +92,12 @@ function toolResult(id) {
 let navigationPayload;
 async function navigation(server) {
   const load = (path) => server.ssrLoadModule(`/src/lib/navigation/${path}.ts`);
-  navigationPayload ??= Promise.all(["catalog", "favorites", "styles", "home", "main", "tools", "shortcuts"].map(load))
-    .then(([catalog, favorites, styles, home, main, tools, shortcuts]) => ({
-      version: 1, mainVersion: 1, toolsVersion: 1, entityId: USER, canAdmin: false,
+  navigationPayload ??= Promise.all(["catalog", "favorites", "styles", "home", "main", "shortcuts"].map(load))
+    .then(([catalog, favorites, styles, home, main, shortcuts]) => ({
+      version: 1, mainVersion: 1, entityId: USER, canAdmin: false,
       catalog: [...catalog.NAVIGATION_CATALOG], launcherStyles: [...styles.LAUNCHER_STYLES], customDestinations: [],
       favorites: [...favorites.DEFAULT_NAV_FAVORITE_TARGETS], shortcuts: shortcuts.withDefaultActionShortcuts([]),
-      home: home.DEFAULT_HOME_MENU, main: main.DEFAULT_MAIN_MENU, tools: tools.DEFAULT_TOOLS_MENU,
+      home: home.DEFAULT_HOME_MENU, main: main.DEFAULT_MAIN_MENU,
     }));
   return navigationPayload;
 }

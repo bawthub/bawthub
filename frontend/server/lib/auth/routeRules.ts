@@ -271,8 +271,7 @@ export const HUB_RULES = new RuleTable()
     "GET /api/chat/sessions/search",
     "GET /api/chat/sessions/:sessionId/details",
     "GET /api/chat/sessions/by-message/:messageId/details",
-    "POST /api/chat/profile-summary/regenerate",
-    "GET /api/chat/voice-capability")
+    "POST /api/chat/profile-summary/regenerate")
   .add(PERSON, "POST /api/chat/approvals/:id/resolve")
   .add(PROVEN_ADMIN, "POST /api/chat/ops/run")
 
@@ -292,11 +291,6 @@ export const HUB_RULES = new RuleTable()
 
   // ── Avatars ──
   .add(USER,
-    "GET /api/avatar-live/health",
-    "POST /api/avatar-live/warm",
-    "POST /api/avatar-live/offer",
-    "POST /api/avatar-live/session/stop",
-    "GET /api/avatar-live/portraits/:bot",
     "GET /api/avatar/private-idles/:model",
     "GET /api/avatar/clip-tuning",
     "GET /api/avatar/clip-votes",
@@ -325,8 +319,6 @@ export const HUB_RULES = new RuleTable()
     "DELETE /api/avatar/animation-triggers/:id",
     "POST /api/avatar/model-photos")
   .add(ADMIN,
-    "PUT /api/avatar-live/portraits/:bot",
-    "DELETE /api/avatar-live/portraits/:bot",
     "PATCH /api/avatar/models",
     "DELETE /api/avatar/models")
 
@@ -398,12 +390,16 @@ export const HUB_RULES = new RuleTable()
   .add(USER,
     "GET /api/system/freeze",
     "GET /api/system/bot-grants",
+    "GET /api/computer-access",
+    "GET /api/system/capabilities",
     "GET /api/system/updates")
   // Overriding someone else's freeze also needs an admin (routes/system-freeze.ts).
   .add(PROVEN_PERSON_OR_BOT,
     "POST /api/system/freeze",
     "POST /api/system/freeze/:gateId/thaw")
   .add(PROVEN_ADMIN, "PUT /api/system/bot-grants/:tag/bots/:bot")
+  // TASK-4073: bots ask for the computer in chat; only a person can allow it.
+  .add(PROVEN_ADMIN, "PUT /api/computer-access")
   .add(RENAME,
     "GET /api/system/address/name",
     "POST /api/system/address/rename")
@@ -423,22 +419,10 @@ export const HUB_RULES = new RuleTable()
     "GET /api/clog",
     "DELETE /api/clog",
     "GET /api/campus/houses/:id/preview",
-    "POST /api/docker/containers",
-    "POST /api/docker/containers/:id/:action",
-    "POST /api/unraid/container-groups",
-    "PATCH /api/unraid/container-groups",
-    "DELETE /api/unraid/container-groups",
-    "POST /api/unraid/containers",
-    "PATCH /api/unraid/containers",
-    "DELETE /api/unraid/containers",
     "POST /api/repos",
     "POST /api/repos/clone",
     "DELETE /api/repos/:id")
   .add(USER,
-    "GET /api/docker/containers",
-    "GET /api/unraid/container-groups",
-    "GET /api/unraid/containers",
-    "GET /api/unraid/overview",
     "GET /api/repos/work",
     "GET /api/repos/workspace/events",
     "GET /api/repos/task-commits",
@@ -475,15 +459,21 @@ const BOT_SECRET = ":name{[a-z0-9][a-z0-9_.-]{0,62}}";
  */
 export const LLM_RULES = new RuleTable()
   .add(USER, "GET /*")
-  .add(ADMIN, "ALL /*", "GET /admin/*", "GET /v1/admin/*", "GET /v1/internal/*")
+  .add(ADMIN, "ALL /*", "GET /admin/*", "GET /v1/admin/*", "GET /v1/internal/*",
+    // The connected account is an admin's, so its notes are too; and what a purge would delete.
+    "GET /v1/integrations/:id/keep/*",
+    "GET /v1/bots/:slug/purge-preview")
 
   // ── Choosing a user, and first-run setup ──
   .add({ who: "user", open: "picker" }, "GET /v1/profiles")
   .add({ who: "user", open: "first-run" },
     "GET /v1/bots",
     "GET /v1/setup/first-bot",
-    "GET /v1/setup/agent-runtime")
+    "GET /v1/setup/agent-runtime",
+    "GET /v1/setup/connection")
   .add({ who: "admin", open: "first-run" },
+    "POST /v1/setup/connection",
+    "DELETE /v1/setup/connection/check",
     "POST /v1/setup/first-bot",
     "POST /v1/setup/seed")
   .add({ who: "admin", open: "first-run", own: "profile" }, `PATCH /v1/profiles/user/${USER_ID}`)
@@ -528,6 +518,10 @@ export const LLM_RULES = new RuleTable()
     "POST /v1/task-retros/read",
     "POST /v1/turn-changed-files/commit-requested",
     "POST /v1/turn-changed-files/decision",
+    "POST /v1/topic-reports/:bot/opened/:id",
+    "PUT /v1/topic-reports/:bot",
+    "PUT /v1/topic-reports/:bot/phone-offer",
+    "POST /v1/topic-reports/:bot/retry",
     "POST /v1/turn-logs/identities",
     "POST /v1/ui/computer/:id/reply",
     "POST /v1/ui/navigate/:id/ack",
@@ -559,7 +553,9 @@ export const LLM_RULES = new RuleTable()
     "POST /v1/memory/forget",
     "POST /v1/memory/restore",
     "PATCH /v1/memory/companion/moments/:id",
-    "DELETE /v1/memory/companion/moments/:id")
+    "DELETE /v1/memory/companion/moments/:id",
+    "POST /v1/memory/companion/moments/:id/restore",
+    "POST /v1/memory/companion/update")
   .add(PERSON_BEARER,
     "POST /v1/chat/approvals/:id/resolve",
     "POST /v1/guidance/proposals/:id/decide")
@@ -625,7 +621,6 @@ export const LLM_RULES = new RuleTable()
     "POST /v1/integrations/:id/keep/notes/:note/permissions/remove",
     "POST /v1/integrations/nextcloud-talk/login",
     "POST /v1/integrations/nextcloud-talk/login/poll",
-    "POST /v1/integrations/nextcloud-talk/bindings",
     "POST /v1/integrations/nextcloud-talk/bindings/:bot/reconnect",
     "POST /v1/integrations/nextcloud-talk/bindings/:bot/bootstrap",
     "POST /v1/integrations/nextcloud-talk/bindings/:bot/bootstrap/complete",
@@ -676,8 +671,8 @@ export const LLM_RULES = new RuleTable()
   .add({ ...ADMIN_BEARER, via: ["session", "proxy"] }, `POST /v1/internal/bot-secrets/${BOT_SECRET}/reveal`);
 
 /**
- * The voice backend's routes. BawtHub's own services use them too. Reads of
- * memory and profiles are also pinned to the user (voiceRoutePolicy).
+ * The voice backend's routes. BawtHub's own services use them too. Per-user
+ * routes are also pinned to the user (voiceRoutePolicy).
  */
 export const VOICE_RULES = new RuleTable()
   .add(USER_OR_SERVICE,

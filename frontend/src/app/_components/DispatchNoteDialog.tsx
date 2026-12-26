@@ -2,10 +2,10 @@
 
 import { useState, useRef, useEffect, useCallback, useMemo, useId } from "react";
 import { X, Loader2, ChevronDown } from "lucide-react";
-import { Button, PopupShell, Textarea } from "@/lib/ui";
+import { Button, PopupShell, Textarea, Notice } from "@/lib/ui";
 import { isAgentBot, useBots } from "@/lib/useBots";
-import { useBotColors } from "@/app/chat/useBotColors";
-import { BotAvatar } from "@/app/chat/BotAvatar";
+import { useBotColors } from "@/lib/bots/useBotColors";
+import { BotAvatar } from "@/lib/bots/BotAvatar";
 import { getPalette } from "@/lib/botColorUtils";
 
 export interface DispatchNoteDialogProps {
@@ -217,9 +217,9 @@ export default function DispatchNoteDialog({
           </label>
 
           {error && (
-            <p role="alert" className="rounded-lg border border-rose-400/20 bg-rose-400/10 px-3 py-2 text-caption text-rose-200">
+            <Notice tone="error" size="sm">
               {error}
-            </p>
+            </Notice>
           )}
         </div>
 

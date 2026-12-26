@@ -2,17 +2,19 @@
  * Keeps the Repos page's answer ready (TASK-3722).
  *
  * One watcher per process follows every tracked repository and every bot's copy
- * of it. A change re-reads only the checkout it happened in; opening the page
- * reads nothing. The last answer is saved, so it shows at once after a restart
- * while everything is read again.
+ * of it. While someone has the page open, a change re-reads only the checkout it
+ * happened in. With nobody there, changes gather and are read every ten minutes;
+ * opening the page shows the last answer at once and reads what gathered. That
+ * answer is also saved, so it shows at once after a restart.
  */
 import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import type { WorkRepo, WorkRow, WorkTask } from "../../../src/lib/repoWork";
-import type { RepoWorkFrame, WorkspaceTask, WorkTreeFrame } from "../../../src/app/(app)/(dashboard)/repos/workspace/types";
+import type { RepoWorkFrame, WorkspaceTask, WorkTreeFrame } from "../../../src/lib/repoWorkspace";
 import { runGit } from "../git";
+import { isHousePreview } from "../isHousePreview";
 import { mapLimit } from "../mapLimit";
 import { prisma } from "../prisma";
 import { listBots } from "../botInfo";
@@ -22,7 +24,7 @@ import { beginScan } from "../workspaceScanProgress";
 import {
   countScratchFiles, discoverRepoCheckouts, loadRepoDiff, loadRepoStatus, repoAbsPath, runTreeGit,
   toHostPath, worktreeAheadBehind, type FileEntry, type RepoStatusData,
-} from "../../routes/repos";
+} from "../repoGit";
 import { loadTasks, taskLinks, turnsOf, UserAttribution, type MatchTarget } from "./attribution";
 import { readRepoCommits, refsKey, type RepoCommits } from "./commits";
 import { composeRows, taskRefsOf, type ComposeInput, type ComposeTree } from "./compose";
@@ -131,7 +133,7 @@ export class RepoWorkService {
   private reads = 0;
   private restored: Promise<void> | null = null;
 
-  constructor(private readonly options: { snapshotFile?: string | null; reconcileMs?: number; debounceMs?: number; idleUserMs?: number } = {}) {
+  constructor(private readonly options: { snapshotFile?: string | null; reconcileMs?: number; debounceMs?: number; idleUserMs?: number; onlyWhileOpen?: boolean } = {}) {
     this.watcher = new WorkspaceWatcher({
       listTrees: () => this.list(),
       fingerprint: async (changed) => {
@@ -143,6 +145,7 @@ export class RepoWorkService {
       watch: watchDirectory,
       reconcileMs: options.reconcileMs ?? RECONCILE_MS,
       debounceMs: options.debounceMs,
+      idle: () => !this.watched,
       log: (message) => console.warn(message),
     });
   }
@@ -151,6 +154,11 @@ export class RepoWorkService {
     if (this.stopWatching) return;
     this.restored ??= this.restore();
     this.stopWatching = this.watcher.subscribe(() => {});
+  }
+
+  /** Someone has the page open. */
+  private get watched(): boolean {
+    return [...this.users.values()].some((user) => user.listeners.size > 0);
   }
 
   stop(): void {
@@ -180,10 +188,22 @@ export class RepoWorkService {
     } else {
       listener(user.payload ?? await this.compose(user));
     }
+    void this.catchUp();
     return () => {
       user.listeners.delete(listener);
       user.seenAt = Date.now();
+      if (this.options.onlyWhileOpen && !this.watched) this.stop();
     };
+  }
+
+  /** Reads what changed while nobody had the page open; it says it is updating until then. */
+  private async catchUp(): Promise<void> {
+    if (!this.ready || this.updating || !this.watcher.behind) return;
+    this.updating = true;
+    await this.publishAll();
+    await this.watcher.wake();
+    this.updating = false;
+    await this.publishAll();
   }
 
   async current(userId: string): Promise<Payload> {
@@ -599,5 +619,5 @@ export class RepoWorkService {
 let shared: RepoWorkService | null = null;
 
 export function repoWork(): RepoWorkService {
-  return shared ??= new RepoWorkService();
+  return shared ??= new RepoWorkService({ onlyWhileOpen: isHousePreview() });
 }

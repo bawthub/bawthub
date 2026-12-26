@@ -7,6 +7,8 @@
  * those settings are switched off. The operator's own global config still applies.
  */
 import { execFile, spawn } from "node:child_process";
+import fs from "node:fs/promises";
+import path from "node:path";
 import { checkoutArgs } from "./checkoutGit";
 
 const TIMEOUT_MS = 10_000;
@@ -74,23 +76,80 @@ function exec(cwd: string, args: string[], env: NodeJS.ProcessEnv, timeout: numb
   });
 }
 
-/** Settings that switch off every filter the repository itself defines. */
+/** Kept answers of [filtersOff], each with the config files it was read from. */
+const keptFilters = new Map<string, { files: string; settings: [string, string][] }>();
+const MAX_KEPT_FILTERS = 200;
+/** A file changed this recently could change again without its timestamp moving. */
+const SETTLED_MS = 2_000;
+
+/**
+ * The exact version of every file a repository's own config is read from, found
+ * afresh each time. Null when that can't be told, so the config is read again.
+ */
+async function configFiles(cwd: string): Promise<string | null> {
+  try {
+    let gitDir = checkoutArgs(cwd)[0]?.slice("--git-dir=".length);
+    if (!gitDir) {
+      const entry = path.join(cwd, ".git");
+      gitDir = (await fs.stat(entry)).isDirectory() ? entry
+        : path.resolve(cwd, /^gitdir: (.+?)\n?$/s.exec(await fs.readFile(entry, "utf8"))![1]);
+    }
+    const common = await fs.readFile(path.join(gitDir, "commondir"), "utf8").catch(missing);
+    const files = [path.join(path.resolve(gitDir, common?.trimEnd() ?? ""), "config"), path.join(gitDir, "config.worktree")];
+    const versions = await Promise.all(files.map(async (file) => {
+      const stat = await fs.stat(file, { bigint: true }).catch(missing);
+      if (stat && Date.now() - Number(stat.ctimeMs) < SETTLED_MS) throw new Error("just changed");
+      return [file, stat && [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(":")];
+    }));
+    // Without a config of its own, Git may be reading an outer repository's.
+    return versions[0][1] ? JSON.stringify(versions) : null;
+  } catch {
+    return null;
+  }
+}
+
+function missing(error: NodeJS.ErrnoException): null {
+  if (error.code === "ENOENT") return null;
+  throw error;
+}
+
+/**
+ * Settings that switch off every filter the repository itself defines. Git is
+ * asked again whenever its config files changed; a config that includes another
+ * file is never kept, since that file may be anywhere.
+ */
 async function filtersOff(cwd: string, timeout: number): Promise<[string, string][]> {
+  // Before Git reads them, so a change during the read is a new version.
+  const files = await configFiles(cwd);
+  const kept = keptFilters.get(cwd);
+  if (files && kept?.files === files) return kept.settings;
+  const { settings, includes } = await readFilters(cwd, timeout);
+  keptFilters.delete(cwd);
+  if (files && !includes) keptFilters.set(cwd, { files, settings });
+  if (keptFilters.size > MAX_KEPT_FILTERS) keptFilters.delete(keptFilters.keys().next().value!);
+  return settings;
+}
+
+async function readFilters(cwd: string, timeout: number): Promise<{ settings: [string, string][]; includes: boolean }> {
   const listed = await exec(cwd, ["config", "--list", "--includes", "--show-scope", "--name-only", "-z"], gitEnv(), timeout, MAX_BUFFER);
   if (listed.error) throw listed.error;
   const tokens = listed.stdout.toString("utf8").split("\0");
   const names = new Set<string>();
+  let includes = false;
   for (let index = 0; index + 1 < tokens.length; index += 2) {
     const [scope, key] = [tokens[index], tokens[index + 1]];
+    if (scope === "system" || scope === "global" || scope === "command") continue;
+    if (/^include(if)?\./i.test(key)) includes = true;
     const name = /^filter\.(.*)\.(?:clean|smudge|process|required)$/s.exec(key)?.[1];
-    if (name !== undefined && scope !== "system" && scope !== "global" && scope !== "command") names.add(name);
+    if (name !== undefined) names.add(name);
   }
-  return [...names].flatMap((name): [string, string][] => [
+  const settings = [...names].flatMap((name): [string, string][] => [
     [`filter.${name}.clean`, ""],
     [`filter.${name}.smudge`, ""],
     [`filter.${name}.process`, ""],
     [`filter.${name}.required`, "false"],
   ]);
+  return { settings, includes };
 }
 
 async function start(cwd: string, args: string[], timeout: number, maxBuffer: number): Promise<Raw> {

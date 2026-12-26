@@ -1,7 +1,6 @@
 import type { PromptRecord, PromptTemplateValidateResponse } from "@/app/tools/api";
 
-export type NoticeTone = "success" | "error";
-export type PromptNoticeState = { tone: NoticeTone; message: string };
+export type PromptNoticeState = { tone: "success" | "error"; message: string };
 export type EditorTab = "validate" | "preview" | "history";
 
 export type EditorState = {

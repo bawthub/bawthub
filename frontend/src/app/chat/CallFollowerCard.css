@@ -27,6 +27,7 @@
 .call-fol-live .call-fol-reply { max-height: none; overflow: visible; }
 .call-fol-live .call-live-slot { padding: 2px; }
 .call-fol-live .call-live { view-transition-name: none; }
+.call-fol-live .group > div { max-width: 90%; }
 /* The bot's reply while it speaks (prototype .bub.bot), the spoken word lit as in the chat. */
 /* column-reverse keeps a long reply scrolled to the word being said. */
 .call-fol-reply { display: flex; flex-direction: column-reverse; align-self: flex-start; max-width: 100%; max-height: 9.5em; overflow-y: auto; padding: 7px 11px; border-radius: 14px 14px 14px 4px; background: #ffffff12; color: rgba(255, 255, 255, 0.92); font-size: max(var(--text-caption), 13px); line-height: 1.5; overflow-wrap: break-word; }

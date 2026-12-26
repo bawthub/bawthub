@@ -28,10 +28,9 @@ import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { useVoiceCall } from "../VoiceCallContext";
 import { isSoundBlocked } from "../useRealtimeAudioOutput";
 import { toWsUrl, useBackendServerUrl } from "../useBackendServerUrl";
-import { useAppStore } from "../useAppStore";
-import { interruptAvatarSpeech } from "../avatar/live/liveAvatarSink";
+import { useAppStore } from "@/lib/useAppStore";
 import { reportSpeechPlaying } from "../nativeShell/speechActivity";
-import { notify } from "../notifications/notify";
+import { notify } from "@/lib/notifications/notify";
 import { PlaybackCheck } from "./voice/playbackAudible";
 import { reconnectDelayMs, speechActive, turnStalled } from "./voice/speechTiming";
 import { openChatVoiceSocket } from "./voice/speakerClaims";
@@ -286,7 +285,6 @@ export function useStreamingVoice({
 
   const flushLocalAudio = useCallback(() => {
     outputRef.current?.outputWorklet.port.postMessage({ type: "reset" });
-    interruptAvatarSpeech();
     bufferedSecondsRef.current = 0;
   }, [outputRef, bufferedSecondsRef]);
 

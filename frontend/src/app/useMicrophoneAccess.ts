@@ -1,12 +1,7 @@
-import { useState, useCallback, useRef } from "react";
+import { useCallback, useRef } from "react";
 import { openMicStream } from "./micOpusRecorder";
 
-type MicrophoneAccessType = "unknown" | "granted" | "refused";
-
 export const useMicrophoneAccess = () => {
-  const [microphoneAccess, setMicrophoneAccess] =
-    useState<MicrophoneAccessType>("unknown");
-
   const mediaStream = useRef<MediaStream | null>(null);
 
   // TASK-2997: the probe stream stays open until the caller has opened its
@@ -23,19 +18,12 @@ export const useMicrophoneAccess = () => {
     releaseMicrophoneProbe();
     try {
       mediaStream.current = await openMicStream();
-      setMicrophoneAccess("granted");
       return true;
     } catch (e) {
       console.error(e);
-      setMicrophoneAccess("refused");
       return false;
     }
   }, [releaseMicrophoneProbe]);
 
-  return {
-    microphoneAccess,
-    askMicrophoneAccess,
-    releaseMicrophoneProbe,
-    mediaStream,
-  };
+  return { askMicrophoneAccess, releaseMicrophoneProbe };
 };

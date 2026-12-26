@@ -1,6 +1,6 @@
 import OpusRecorder from "opus-recorder";
 import { chosenMic } from "./audioDevices";
-import { inNativeShell } from "./nativeShell/nativeShell";
+import { inNativeShell } from "@/lib/nativeShell";
 
 /** The call/dictation mic track constraints (getUserMedia `audio`). */
 export const micTrackConstraints = (deviceId: ConstrainDOMString): MediaTrackConstraints => ({

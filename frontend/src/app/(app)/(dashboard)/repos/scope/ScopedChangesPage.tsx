@@ -21,6 +21,7 @@ import { useTaskConversationContext } from "@/app/tasks/taskContext/useTaskConve
 import { parseTaskRef, useTaskCommits } from "@/app/tasks/taskCommits/api";
 import { classifyTaskTurnFiles } from "@/app/tasks/taskCommits/scope";
 import { commitDiffEntries } from "@/app/tasks/taskCommits/entries";
+import { Notice } from "@/lib/ui/Notice";
 
 export const MAX_SCOPED_TURNS = 50;
 
@@ -49,10 +50,10 @@ function ScopeFrame({ heading, entries, title, loading, error, notice = null, em
         <span className="flex min-w-0 items-center gap-2 border-l border-white/[0.07] pl-2 text-caption text-white/70">{heading}</span>
       </header>
       {notice && !error && !loading && (
-        <div role="alert" className="mx-1.5 mt-1.5 rounded-xl border border-amber-400/20 bg-amber-400/10 px-3 py-2 text-caption text-amber-200">{notice}</div>
+        <Notice tone="warning" size="sm" live className="mx-1.5 mt-1.5">{notice}</Notice>
       )}
       {error ? (
-        <div className="m-3 rounded-xl border border-rose-400/20 bg-rose-400/10 px-4 py-3 text-body text-rose-200">{error.message}</div>
+        <Notice tone="error" className="m-3">{error.message}</Notice>
       ) : loading ? (
         <div className="flex min-h-[22rem] items-center justify-center text-body text-white/40">Loading changes…</div>
       ) : (

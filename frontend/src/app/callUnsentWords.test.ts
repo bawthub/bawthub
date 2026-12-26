@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test, { beforeEach } from "node:test";
 import "./chat/testLocalStorage";
-import { readDevicePreference, writeDevicePreference } from "./devicePreference";
+import { readDevicePreference, writeDevicePreference } from "@/lib/devicePreference";
 import { DEVICE_PREF_KEYS } from "@/lib/prefKeys";
 import { keepUnsentCallWords, recoverUnsentCallWords, unsentCallWords } from "./callUnsentWords";
 import { getChatDraft, useChatUiStore } from "./chat/useChatUiStore";
@@ -38,6 +38,8 @@ test("held words are the server's transcript; sent words leave nothing behind", 
   store.setState({ liveUserText: "uh buy milk", pendingSubmit: { text: "Buy milk.", seconds: 0, deadline: 0, keyword: "send it" } });
   assert.equal(unsentCallWords(store.getState()), "Buy milk.");
   store.setState({ pendingSubmit: null, controls: inPhase("waiting_llm") });
+  assert.equal(unsentCallWords(store.getState()), "uh buy milk", "TASK-4209: they can wait for an upload");
+  store.getState().clearLiveUserText(); // response.created: they went out
   stop();
   await recovered();
   assert.equal(getChatDraft(BOT), "");
@@ -62,4 +64,17 @@ test("another window never takes the words of a call that is still going", async
   stop();
   await recovered();
   assert.equal(getChatDraft(BOT), "buy milk");
+});
+
+test("TASK-4199: words waiting for a dropped connection are kept, whatever sends them", () => {
+  const dropped = { callBot: BOT, conversationPhase: "listening", reconnecting: true } as never;
+  store.setState({ sendOnKeyword: false, controls: dropped, localControls: dropped });
+  const stop = keepUnsentCallWords();
+  store.setState({ liveUserText: "buy milk send it" });
+  assert.equal(unsentCallWords(store.getState()), "buy milk send it");
+  assert.deepEqual(JSON.parse(readDevicePreference(KEY)!), { bot: BOT, text: "buy milk send it" });
+  store.setState({ controls: inPhase("listening"), localControls: inPhase("listening") });
+  assert.equal(unsentCallWords(store.getState()), "", "connected again: the server has them");
+  assert.equal(readDevicePreference(KEY), null);
+  stop();
 });

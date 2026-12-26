@@ -1,10 +1,9 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
-import type { OpsJob, QuiesceMember } from "../(app)/(dashboard)/tools/approvals/_lib/types";
+import type { OpsJob, QuiesceMember } from "@/lib/opsApi";
 import { queuedLabel } from "../chat/turns/queuedWaitReason";
-import { activeOpsJobs, holdingJobForBot, operationLabel, operationPhase, operationSucceeded, operationTerminal, recentOpsOutcome } from "./liveOpsJobs";
+import { activeOpsJobs, holdingJobForBot, operationLabel, operationPhase, operationSucceeded, operationTerminal } from "./liveOpsJobs";
 
-const now = Date.parse("2026-10-29T01:00:00Z");
 function job(state: string, extra: Partial<OpsJob> = {}): OpsJob {
   return {
     id: state, operation: "service.restart-bridge", state, args: {}, terminal: false,
@@ -13,20 +12,11 @@ function job(state: string, extra: Partial<OpsJob> = {}): OpsJob {
   };
 }
 
-test("all active job phases stay visible; terminal flashes only briefly", () => {
+test("all active job phases stay visible; finished jobs drop out", () => {
   const active = ["queued", "quiescing", "dispatching", "accepted", "running"].map((state) => job(state));
   const fresh = job("succeeded", { terminal: true, finished_at: "2026-10-29T00:59:58Z" });
   const stale = job("failed", { terminal: true, finished_at: "2026-10-29T00:59:40Z" });
   assert.deepEqual(activeOpsJobs([...active, fresh, stale]).map((row) => row.state), active.map((row) => row.state));
-  // A job finishing twelve seconds before an idle poll still flashes once
-  // when observed; subsequent polls must not reset its brief flash.
-  const delayed = job("succeeded", { id: "short-job", terminal: true, finished_at: new Date(now - 12000).toISOString() });
-  const seen = new Set<string>();
-  assert.equal(recentOpsOutcome([stale, delayed, fresh], seen)?.id, fresh.id);
-  seen.add(fresh.id);
-  assert.equal(recentOpsOutcome([delayed], seen)?.id, "short-job");
-  seen.add(delayed.id);
-  assert.equal(recentOpsOutcome([delayed], seen), null);
 });
 
 test("quiesce status labels the actual job, not an unrelated bot's turn", () => {
@@ -60,7 +50,6 @@ test("authoritative release lifecycle overrides generic parent runtime and keeps
     assert.equal(operationPhase(row), label);
     assert.equal(operationTerminal(row), false);
     assert.deepEqual(activeOpsJobs([row]), [row]);
-    assert.equal(recentOpsOutcome([row], new Set()), null);
   }
   const failed = job("running", { release: { id: "r-1", state: "build_failed_safe", terminal: true, error_code: "bad_receipt" } });
   assert.equal(operationPhase(failed), "build failed safely");

@@ -10,11 +10,10 @@ import { PopupShell } from "@/lib/ui/PopupShell";
 import { Phone, MessageSquare } from "lucide-react";
 import { useBots } from "@/lib/useBots";
 import { useVoiceCallControls } from "../voiceCallControls";
-import { callTapBlockedBy } from "../dictation/dictationTapGuard";
-import { callStartNote } from "../callAudioDiagnostics";
+import { refuseMissedMicTap } from "./callTapNotice";
 import { type DeviceKind, useAudioDeviceView } from "../audioDeviceView";
-import { inNativeShell } from "../nativeShell/nativeShell";
-import { BotAvatar } from "./BotAvatar";
+import { inNativeShell } from "@/lib/nativeShell";
+import { BotAvatar } from "@/lib/bots/BotAvatar";
 import { CallDeviceChooser, CallDeviceRows } from "./CallDevices";
 import { useMicTest } from "./useMicTest";
 
@@ -111,7 +110,7 @@ export default function PreCallView({ slug, onClose: close, overlayClassName }: 
     <PopupShell
       label={`Voice call with ${name}`}
       onClose={close}
-      zClassName="z-40"
+      layer="page"
       overlayClassName={overlayClassName}
       panelClassName="!w-auto !overflow-visible !border-0 !bg-transparent !shadow-none"
       dataAttribute="pre-call"
@@ -124,8 +123,8 @@ export default function PreCallView({ slug, onClose: close, overlayClassName }: 
         busyWith={busyWith}
         onStart={() => {
           if (startRequested || controls?.inCall) return;
-          const blocked = callTapBlockedBy();
-          if (blocked) { callStartNote("pre-call", { blocked, bot: slug }); return; }
+          // This card covers the composer's mic, so say how to reach it.
+          if (refuseMissedMicTap("pre-call", slug, "Dictation is on. Tap Text instead, then tap the mic to stop it.")) return;
           requestStart(slug, "pre-call");
         }}
         onText={close}

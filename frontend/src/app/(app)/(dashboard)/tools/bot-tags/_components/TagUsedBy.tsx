@@ -5,9 +5,9 @@ import {
   assignableBots, botSettingsHref, confirmCopy, needsConfirm, protectsRetainedData, RETAINED_PRIVACY_NOTE,
 } from "@/app/tools/botTagAssignment";
 import { splitRetired } from "./builtinTagCopy";
-import { BotChip } from "@/app/chat/BotChip";
-import { BotSelect } from "@/app/chat/BotSelect";
-import { useBotColors } from "@/app/chat/useBotColors";
+import { BotChip } from "@/lib/bots/BotChip";
+import { BotSelect } from "@/lib/bots/BotSelect";
+import { useBotColors } from "@/lib/bots/useBotColors";
 import Link from "@/lib/AppLink";
 import { botChipStyle, getPalette } from "@/lib/botColorUtils";
 import type { BotRecord } from "@/lib/useBots";

@@ -1,3 +1,4 @@
+import { confirmAction } from "@/lib/ui/confirmAction";
 import { useState } from "react";
 import { ExternalLink } from "lucide-react";
 import { CALLBACK_BASE, integrationsApi, type IntegrationDescriptor } from "./api";
@@ -33,7 +34,11 @@ export default function IntegrationCard({ item, returnTo, onChanged }: { item: I
     finally { setBusy(false); }
   };
   const disconnect = async () => {
-    if (!window.confirm(`Disconnect ${item.label}? Stored account tokens will be removed. ${keep ? "Notes stay untouched." : "Nothing on the account is changed."} Google access can also be revoked in your Google account.`)) return;
+    if (!(await confirmAction({
+      title: `Disconnect ${item.label}?`,
+      description: `Stored account tokens will be removed. ${keep ? "Notes stay untouched." : "Nothing on the account is changed."} Google access can also be revoked in your Google account.`,
+      confirmLabel: "Disconnect",
+    }))) return;
     setBusy(true); setError(null);
     try { await integrationsApi.disconnect(item.id); await onChanged(); }
     catch (e) { setError(e instanceof Error ? e.message : "Disconnect failed."); }

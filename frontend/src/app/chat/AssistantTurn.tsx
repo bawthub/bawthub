@@ -32,6 +32,7 @@ import { ReplyFoldContext, ReplyFoldPreview, type ReplyFoldState } from "./Reply
 import AgentReportCard from "./agentDock/AgentReportCard";
 import { AgentReportOwnsResponseContext, ChildToolCallsContext } from "./toolMeta";
 import { ReasoningLane } from "./ReasoningLane";
+import { useReasoningWindowMode } from "./reasoning/reasoningWindowMode";
 import { reasoningSegmentsFromCalls, type ReasoningSegment } from "./interleave";
 import { buildTurnModel, needsTrailingShell, type TurnRenderItem } from "./turnModel";
 import { QuestionRecord } from "./InlineQuestion";
@@ -197,6 +198,7 @@ function AssistantTurnImpl({
   // card can still be toggled individually (it escapes the group locally).
   // Auto (TASK-2834) resolves each card by its tool family.
   const { densityFor } = useToolCardDensityResolver();
+  const [reasoningMode] = useReasoningWindowMode();
 
   // TASK-3062: the turn's work (thinking and tool steps, in order) sits on one
   // 2 px rail in the bot's accent colour. typingColor is the palette's
@@ -429,6 +431,13 @@ function AssistantTurnImpl({
       thoughtsAt.set(slot, [...(thoughtsAt.get(slot) ?? []), ...trailing]);
       trailing = [];
     }
+    // TASK-4149: Hide leaves thoughts out here, not in the lane, so they leave no
+    // empty rail and don't split a tool run. The typing dots still follow them.
+    const hasTrailingThought = trailing.length > 0;
+    if (reasoningMode === "hidden") {
+      thoughtsAt.clear();
+      trailing = [];
+    }
     const pushThoughts = (ts: Array<Thought & { key: string }> | undefined) => {
       for (const t of ts ?? []) push(thoughtLane(t.key, t, t.streaming && !!streaming), { rail: true });
     };
@@ -454,7 +463,7 @@ function AssistantTurnImpl({
           const between = c < item.calls.length ? thoughtsAt.get(`${i}:${c}`) : undefined;
           if (c < item.calls.length && !between) continue;
           const part = { ...item, calls: item.calls.slice(from, c) };
-          const followed = c < item.calls.length || i < renderItems.length - 1 || trailing.length > 0;
+          const followed = c < item.calls.length || i < renderItems.length - 1 || hasTrailingThought;
           push(renderItem(part, i, followed), { rail: true });
           pushThoughts(between);
           from = c;
@@ -466,7 +475,7 @@ function AssistantTurnImpl({
     pushThoughts(trailing);
     // ONE trailing shell (see needsTrailingShell). A stable key keeps it mounted
     // as reasoning starts after a steer, instead of remounting it.
-    if (streaming && showTyping && needsTrailingShell({ streaming, items: renderItems, hasTrailingThought: trailing.length > 0 })) {
+    if (streaming && showTyping && needsTrailingShell({ streaming, items: renderItems, hasTrailingThought })) {
       push(shellBubble("trailing-shell"));
     }
     return rows;
@@ -495,8 +504,7 @@ function AssistantTurnImpl({
             <MessageAuthorHeader
               author={author}
               palette={palette}
-              showMobileAvatar={!!palette}
-              mobileAvatarSize="lg"
+              showCompactAvatar={!!palette}
               className="floating-glass-surface chat-author-tab w-fit justify-start rounded-full border px-2 py-0.5 uppercase"
             />
           </GutterRow>

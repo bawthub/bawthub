@@ -26,7 +26,7 @@ export function CampusMapFrame({ portrait, aspectRatio, children }: {
 
   return (
     <>
-      <div className={`campus-map-frame min-w-0 ${portrait ? "campus-map-portrait" : "campus-map-wide"}`}
+      <div className={`campus-map-frame isolate min-w-0 ${portrait ? "campus-map-portrait" : "campus-map-wide"}`}
         style={portrait ? { aspectRatio, paddingBottom: 56 } : undefined}>
         {!fullscreen && children(portrait)}
         <button type="button" className={`${button} absolute bottom-3 left-3 z-[1001]`}

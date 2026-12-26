@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useAppResync } from "@/app/chat/stream/appResync";
-import { useBotIcon } from "@/app/chat/useBotIcon";
+import { useAppResync } from "@/lib/appResync";
+import { useBotIcon } from "@/lib/bots/useBotIcon";
 import { actionFailed } from "../_lib/actionNotices";
-import { api } from "../_lib/types";
+import { api } from "@/lib/opsApi";
 
 type Access = {
   enabled: boolean;

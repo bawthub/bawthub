@@ -1,6 +1,6 @@
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { Layers, MoreHorizontal, RefreshCw, Trash2 } from "lucide-react";
-import { BotAvatar } from "@/app/chat/BotAvatar";
+import { BotAvatar } from "@/lib/bots/BotAvatar";
 import { OpsApproverBadge, useOpsApproverGrant } from "@/app/chat/OpsApproverBadge";
 import type { BotProfileDetail } from "@/app/tools/api";
 import { bubbleStyle, derivePalette, getBubbleShapeClass, type BotColorPalette } from "@/lib/botColorUtils";

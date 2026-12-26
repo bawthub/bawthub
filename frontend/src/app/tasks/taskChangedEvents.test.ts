@@ -3,10 +3,7 @@ import test from "node:test";
 import { QueryClient } from "@tanstack/react-query";
 
 import { dispatchUnifiedEvent } from "../chat/useUnifiedEventStream";
-import {
-  TASK_CHANGED_WINDOW_EVENT, TASK_COLLECTION_QUERY_KEYS, createTaskChangeCoalescer, invalidateTaskQueries,
-  applyBlockedCount, applyDispatchDelivery, isChangedTaskDetail, taskChangedBlockedCount, taskChangedIds, taskChangedRows, TASK_HISTORY_ROOT,
-} from "./taskChangedEvents";
+import { TASK_COLLECTION_QUERY_KEYS, createTaskChangeCoalescer, invalidateTaskQueries, applyBlockedCount, applyDispatchDelivery, isChangedTaskDetail, taskChangedBlockedCount, taskChangedIds, taskChangedRows, TASK_HISTORY_ROOT } from "./taskChangedEvents";
 import { BLOCKED_TASK_COUNT_QUERY_KEY, newerBlockedCount } from "./useBlockedTaskCount";
 import {
   TASKS_GRID_QUERY_KEY, TASKS_TEXT_QUERY_KEY, applyGridChanges, reconcileGrid, type AllTasksRow, type TasksGrid,
@@ -30,7 +27,7 @@ test("dispatchUnifiedEvent re-emits task_changed to the window handler", () => {
   const target = new EventTarget();
   Object.defineProperty(globalThis, "window", { configurable: true, value: target });
   const events: Event[] = [];
-  target.addEventListener(TASK_CHANGED_WINDOW_EVENT, (event) => events.push(event));
+  target.addEventListener("app:task-changed", (event) => events.push(event));
   try {
     dispatchUnifiedEvent(JSON.stringify({ _type: "task_changed", task_ids: ["c1"] }));
     dispatchUnifiedEvent(JSON.stringify({ _type: "task_changed", task_ids: null }));
@@ -300,6 +297,19 @@ test("TASK-3987: streamed rows replace, add and remove cards, newest update firs
   const grid = client.getQueryData<TasksGrid>(TASKS_GRID_QUERY_KEY);
   assert.deepEqual(titles(grid), ["a edited", "new", "b"]);
   assert.equal(grid?.total, 3);
+});
+
+test("a streamed row doesn't pass the whole list off as freshly read", () => {
+  const client = new QueryClient();
+  client.setQueryData<TasksGrid>(TASKS_GRID_QUERY_KEY, { tasks: [gridRow("a", "1")], total: 1, at: 10 }, { updatedAt: 1000 });
+  const state = () => client.getQueryState(TASKS_GRID_QUERY_KEY);
+  applyGridChanges(client, [{ ids: ["a"], rows: [gridRow("a", "2", "edited")], at: 20 }]);
+  assert.equal(state()?.dataUpdatedAt, 1000);
+  assert.equal(state()?.isInvalidated, false);
+  void client.invalidateQueries({ queryKey: TASKS_GRID_QUERY_KEY });
+  applyGridChanges(client, [{ ids: ["a"], rows: [gridRow("a", "3", "again")], at: 30 }]);
+  assert.deepEqual(titles(client.getQueryData<TasksGrid>(TASKS_GRID_QUERY_KEY)), ["again"]);
+  assert.equal(state()?.isInvalidated, true, "the reload it was due still happens");
 });
 
 test("TASK-3987: a late event or a slow full read never brings back an older row", () => {

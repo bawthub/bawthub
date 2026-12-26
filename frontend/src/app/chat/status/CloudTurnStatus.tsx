@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Loader2, Play, Square } from "lucide-react";
 import type { TurnActivity } from "../reasoning/turnActivity";
 import type { LiveUpstreamStatus } from "./liveUpstreamStatus";
-import { cloudTurnStatus, stalledTurnTarget } from "./cloudTurnStatus";
+import { cloudTurnStatus, stalledTurnTarget } from "./turnStatusText";
 import { useQueuedSteers } from "../turns/queuedSteers";
 import { recoveryForTurn } from "../turns/resumeTurn";
 import { ResumeTurnDialog } from "../turns/ResumeTurnDialog";

@@ -1,3 +1,4 @@
+import { withArtifactPopup } from "@/lib/artifactPopupUrl";
 import { isTaskRef, normalizeTaskRef } from "@/lib/taskLink";
 
 /**
@@ -26,6 +27,16 @@ const PLAIN_ID_RE = /^[A-Za-z0-9_-]{1,100}$/;
 export function readTaskModalParam(search: string): string | null {
   const raw = new URLSearchParams(search).get(TASK_MODAL_PARAM)?.trim();
   return raw && (isTaskRef(raw) || PLAIN_ID_RE.test(raw)) ? normalizeTaskRef(raw) : null;
+}
+
+/** The page's own query: `search` without the task popup or a Playground item over it. */
+export function pageSearch(search: string): string {
+  return withArtifactPopup(withTaskModalParam(search, null), null);
+}
+
+/** `search` with `ref` opened on top of everything, including an open Playground item. */
+export function withTaskOnTop(search: string, ref: string): string {
+  return withTaskModalParam(withTaskModalParam(search, null), ref);
 }
 
 /** `search` with the popup param set to `ref`, or removed when `ref` is null. */
@@ -142,8 +153,8 @@ export function pageRewriteOnClose(
   closing: { pathname: string; search: string },
 ): string | null {
   if (opening.pathname !== closing.pathname) return null;
-  const search = withTaskModalParam(closing.search, null);
-  return search === withTaskModalParam(opening.search, null) ? null : search;
+  const search = pageSearch(closing.search);
+  return search === pageSearch(opening.search) ? null : search;
 }
 
 type HistoryWrites = Pick<History, "pushState" | "replaceState">;
