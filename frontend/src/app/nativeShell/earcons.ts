@@ -1,4 +1,4 @@
-import type { ConversationPhase } from "@/app/useVoiceCallEngine";
+import type { ConversationPhase } from "@/lib/wire/voice";
 import { followSpeaker } from "@/app/audioDevices";
 import { useVoiceCallControls } from "@/app/voiceCallControls";
 import { shellCall } from "@/lib/nativeShell";
@@ -9,9 +9,10 @@ import { DEVICE_PREF_KEYS } from "@/lib/prefKeys";
 /**
  * TASK-4101: a call's sounds. It connects, ends or fails with one each, and a
  * soft tone now and then says the bot is still working while nobody speaks.
+ * Another says a turn failed and no answer comes, while the call goes on.
  * They are the only sign of it: the call itself never says so in words.
  */
-export type Earcon = "connected" | "working" | "ended" | "failed";
+export type Earcon = "connected" | "working" | "ended" | "failed" | "no-reply";
 
 export interface CallSnapshot {
   inCall: boolean;
@@ -21,6 +22,8 @@ export interface CallSnapshot {
   failed?: boolean;
   /** The bot's voice is coming out of the speakers. */
   botSpeaking?: boolean;
+  /** The failure tone played for this turn, so nothing says the bot still works on it. */
+  turnFailed?: boolean;
   /** What the caller has been heard saying. */
   heard?: string;
 }
@@ -98,13 +101,14 @@ export function setChimesEnabled(on: boolean): void {
 /**
  * TASK-2966: each cue as a vibration, for a phone on vibrate: `[off, on, …]`
  * in ms. Two pulses for connected and ended, a long double buzz for failed,
- * one light tap for working.
+ * one light tap for working, one dull bump for a turn that failed.
  */
 export const HAPTICS: Record<Earcon, number[]> = {
   connected: [0, 40, 90, 60],
   working: [0, 12],
   ended: [0, 60, 90, 40],
   failed: [0, 160, 110, 160],
+  "no-reply": [0, 90],
 };
 
 /** Plays one cue; returns what fades it out early. */
@@ -175,7 +179,7 @@ export function createEarconPlayer(play: (e: Earcon) => (() => void) | void = pl
       const cue = silent ? null : earconFor(prev, next);
       const callerSpoke = Boolean(next.heard) && next.heard !== prev.heard;
       prev = next;
-      const quiet = next.inCall && next.phase !== null && BOT_TURN.has(next.phase) && !next.botSpeaking;
+      const quiet = next.inCall && next.phase !== null && BOT_TURN.has(next.phase) && !next.botSpeaking && !next.turnFailed;
       if (working && (!quiet || callerSpoke)) stop();
       if (cue) play(cue);
       if (quiet && !working) {

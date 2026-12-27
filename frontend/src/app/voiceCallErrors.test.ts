@@ -18,3 +18,7 @@ test("the server's own reason is shown; a close code never is", () => {
 test("microphone rejection keeps its actual error", () => {
   assert.match(voiceStartupMessage(new DOMException("Permission denied", "NotAllowedError")), /Could not start voice call: Permission denied/);
 });
+test("being offline is said plainly, without the browser's wording", () => {
+  assert.equal(voiceStartupMessage(new TypeError("Importing a module script failed.")),
+    "Couldn't start the call. Check your connection and try again.");
+});

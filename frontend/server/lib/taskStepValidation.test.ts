@@ -1,9 +1,8 @@
+import { STEP_STATUSES, STEP_TYPES } from "@/lib/wire/tasks";
 import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
-  STEP_STATUSES,
-  STEP_TYPES,
   normalizeStepStatus,
   validateStepBatchUpdates,
   validateStepInputs,

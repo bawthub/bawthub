@@ -11,7 +11,7 @@
 import React, { createContext, useCallback, useContext, useState } from "react";
 import { GitBranch, Loader2 } from "lucide-react";
 import { useRouter } from "@/lib/routing";
-import { sessionBackHref } from "./SessionBackLink";
+import { sessionBackHref } from "@/lib/SessionBackLink";
 import { useThreadStore } from "./useThreadStore";
 
 type ForkAction = (messageId: string) => Promise<boolean>;

@@ -1,8 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { placeFocused } from "@/lib/taskFocus";
-import { pushOverlayEscape } from "@/lib/ui/overlayStack";
-import { listenTopmostEscape } from "@/lib/ui/topmostEscape";
 import { focusChipState, focusListEntries, focusOpForSlot, focusStep, optimisticFocusRank } from "./focusChipState";
 
 test("an open unfocused task gets the Focus chip, only where it can be edited", () => {
@@ -72,23 +70,4 @@ test("focusStep moves one place and stops at the ends", () => {
   assert.equal(focusStep(["a", "b", "c"], "a", -1), null);
   assert.equal(focusStep(["a", "b", "c"], "c", 1), null);
   assert.equal(focusStep(["a", "b"], "x", 1), null);
-});
-
-test("Escape on the open focus list closes only the list, not the task popup under it", () => {
-  // The list claims Escape in the capture phase (listenTopmostEscape). Node's
-  // EventTarget has no capture phase, so registering it first models that.
-  const win = new EventTarget();
-  const closed: string[] = [];
-  const escape = () => Object.assign(new Event("keydown", { cancelable: true }), { key: "Escape" });
-  const stopList = listenTopmostEscape(win, () => closed.push("list"));
-  win.addEventListener("keydown", (e) => { if ((e as KeyboardEvent).key === "Escape") closed.push("task popup"); });
-  // Below sm the list is a ViewportOverlay sheet, which also listens for Escape.
-  const stopSheet = pushOverlayEscape(win, () => closed.push("sheet"));
-  win.dispatchEvent(escape());
-  assert.deepEqual(closed, ["list"]);
-  // With the list closed, Escape reaches the popup again.
-  stopList();
-  stopSheet();
-  win.dispatchEvent(escape());
-  assert.deepEqual(closed, ["list", "task popup"]);
 });

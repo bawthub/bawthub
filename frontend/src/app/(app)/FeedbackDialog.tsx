@@ -175,7 +175,7 @@ export default function FeedbackDialog() {
           <Button type="button" onClick={() => fileRef.current?.click()} disabled={uploading} className="min-h-9"><ImagePlus className="h-3.5 w-3.5" /> Attach image</Button>
           {uploading && <Loader2 className="h-4 w-4 animate-spin text-blue-300" />}
           <Button type="button" aria-expanded={showList} onClick={() => setShowList((v) => !v)} className="ml-auto min-h-9">
-            {showList ? "Hide list" : `See list (${hereCount} here)`}
+            {showList ? "Hide list" : items ? `See list (${hereCount} here)` : "See list"}
           </Button>
           <input ref={fileRef} type="file" accept="image/jpeg,image/png,image/gif,image/webp" className="hidden"
             onChange={(e) => { attachFile(e.target.files?.[0]); e.target.value = ""; }} />

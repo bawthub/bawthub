@@ -1,5 +1,6 @@
 /* TASK-2484: plain-language reading of the delivery queue snapshot. Pure, so
    the page renders interpretation and keeps raw transport text as detail. */
+import { senderKind } from "@/lib/bots/senderName";
 
 export interface Head {
   id: string; sender: string; author_type: string; author: string; kind: string | null;
@@ -23,11 +24,10 @@ export interface BotQueue {
 /** Busy means work now. Past problems never make a bot look busy. */
 export const isActive = (q: BotQueue) => q.waiting.count > 0 || q.in_flight.length > 0 || q.open_turn;
 
-/** Who sent it, in words. Scheduler IDs are hashes, not names. */
+/** Who sent it, worded for the middle of a sentence. */
 export function senderLabel(sender: string): string {
-  if (sender.startsWith("scheduler:")) return "a scheduled prompt";
-  if (sender === "system") return "the system";
-  return sender;
+  const kind = senderKind(sender);
+  return kind === "scheduler" ? "a scheduled prompt" : kind === "system" ? "the system" : sender;
 }
 
 export type IssueKind = "routine" | "unconfirmed" | "problem";

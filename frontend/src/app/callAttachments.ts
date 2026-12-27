@@ -27,6 +27,7 @@ import {
 } from "./chat/useImageAttachments";
 import { notify } from "@/lib/notifications/notify";
 import { useVoiceCallControls } from "./voiceCallControls";
+import type { ServerVoiceEvent } from "@/lib/wire/voice";
 
 /** One attachment as the voice server hears of it. */
 export interface CallAttachmentReport {
@@ -37,8 +38,8 @@ export interface CallAttachmentReport {
   part?: InlinePart;
 }
 
-interface SentEvent { type: "bawthub.attachments_sent"; keys: string[]; unsent: string[]; rejected?: string[]; user_message_id: string; text: string }
-export type CallAttachmentEvent = SentEvent | { type: "bawthub.attachments_claimed"; keys: string[] };
+type SentEvent = Extract<ServerVoiceEvent, { type: "bawthub.attachments_sent" }>;
+export type CallAttachmentEvent = SentEvent | Extract<ServerVoiceEvent, { type: "bawthub.attachments_claimed" }>;
 
 const listeners = new Set<(event: CallAttachmentEvent) => void>();
 
@@ -172,7 +173,7 @@ export function startCallAttachments({ bot, userId, inline, isAgent, send }: Cal
       const reason = entry.reason ?? "uploading";
       left.set(reason, [...(left.get(reason) ?? []), entry]);
     }
-    const rejected = mine(event.rejected ?? []).map(({ entry }) => entry);
+    const rejected = mine(event.rejected).map(({ entry }) => entry);
     if (rejected.length) left.set("rejected", rejected);
     for (const [reason, group] of left) {
       notify.warning(NOTICES[reason](group.map((e) => e.image.file.name).join(", ")), {

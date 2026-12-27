@@ -2,9 +2,10 @@
 
 **Read this before touching anything in `src/app/chat/`.** (TASK-193)
 
-`ChatUI.tsx` is a thin **orchestrator**: it composes hooks, threads their
+`ChatUI.tsx` decides whether this tab may show the thread, then mounts
+`ChatUIBody.tsx`, a thin **orchestrator**: it composes hooks, threads their
 returns into child props, and renders layout. It must NOT contain business
-logic. If your change makes ChatUI.tsx longer, you are probably editing the
+logic. If your change makes ChatUIBody.tsx longer, you are probably editing the
 wrong file.
 
 ## Decision table
@@ -14,20 +15,20 @@ wrong file.
 | History loading, pagination, payload normalization, turn-log→message mapping | `history/` |
 | Anything about pending agent turns, turn_complete SSE, abort/stop behavior | `turns/` |
 | Tool-call activity fetching, merging, dedup, per-message activity derivation | `activity/` |
-| HTTP stream lifecycle, stream→store projection, resume polling | `stream/` (a new response event: `applyStreamEvent.ts`; a request field: `chatRequestBody.ts`) |
+| HTTP stream lifecycle, stream→store projection, resuming after a reconnect | `stream/` (a new response event: `applyStreamEvent.ts`; a request field: `chatRequestBody.ts`) |
 | Scroll, keyboard inset, viewport/touch behavior | `viewport/` |
 | Thread (session) metadata, selection from the URL, sessions API calls | `threads/` |
 | A new visual element (bubble, card, popup, button) | A new `.tsx` component at chat root (≤500 lines) |
 | Something other parts of the app use too (bot chips, colours, resync) | `src/lib/`, not chat |
-| A new cross-cutting concern that fits none of the above | A NEW directory with its own `use*.ts` hook — not ChatUI.tsx |
+| A new cross-cutting concern that fits none of the above | A NEW directory with its own `use*.ts` hook — not ChatUIBody.tsx |
 
 ## Rules (enforced by ESLint `max-lines` — error at 500)
 
-1. **ChatUI composes; it never implements.** No `useEffect` with business
-   logic, no `fetch` calls, no SSE handlers directly in ChatUI.tsx.
+1. **ChatUIBody composes; it never implements.** No `useEffect` with business
+   logic, no `fetch` calls, no SSE handlers directly in ChatUIBody.tsx.
 2. **Each hook owns its state.** State and refs live inside the hook that is
    their source of truth. Cross-cluster needs are passed as explicit hook
-   parameters — never via shared mutable refs declared at ChatUI scope.
+   parameters — never via shared mutable refs declared at ChatUIBody scope.
 3. **File kinds:** pure logic → `.ts` module · stateful logic → `use*.ts`
    hook · visual chrome → `.tsx` component. Don't mix.
 4. **500-line budget per file.** Three older files are over it and held at
@@ -93,7 +94,7 @@ bot-scoped unified SSE and MUST route to the correct thread.
   `background_service.py`). Older producers or the reap path may emit
   `session_id: null` — that falls back to per-bot adoption (backward-compat).
 - **`threads/currentDisplayedThread.ts`** — module map of on-screen
-  `(bot → session)`, published by a one-line `ChatUI` effect on selection
+  `(bot → session)`, published by a one-line `ChatUIBody` effect on selection
   change. SSE handlers read it synchronously (they aren't hooks). `null`
   means either "no pane mounted for this bot" or "continuous view", both of
   which collapse to "adopt every event for that bot".
@@ -122,7 +123,7 @@ bot-scoped unified SSE and MUST route to the correct thread.
   join would inject the user bubble into the wrong pane. Common case
   (one thread per bot) is covered.
 
-**Do not:** put session-gating decisions inside `ChatUI.tsx`, add a second
+**Do not:** put session-gating decisions inside `ChatUIBody.tsx`, add a second
 "which thread am I on" map, or persist external-turn state to disk (it's
 transient — recon repairs it on reconnect).
 
@@ -142,7 +143,7 @@ state in `useChatStore`. Concretely:
   UI sends `/api/chat` normally; there is no per-message task-binding UI
   or state to add here.
 - **User-driven attach / link / unlink / set-primary** lives on the Task
-  detail view (`(app)/(dashboard)/tasks/…`), calling
+  detail view (`src/app/tasks/taskContext/`), calling
   `/api/tasks/tasks/:ref/conversation-context*` routes. Also not here.
 - **Task-bound chat continuation** — opening a task's linked conversation
   navigates to the chat page with the session preselected. The chat module

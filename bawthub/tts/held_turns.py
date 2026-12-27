@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import collections
 import dataclasses
+import re
 import time
 from collections.abc import Iterator
 from typing import Any
@@ -18,6 +19,41 @@ from typing import Any
 from bawthub.tts.call_turns import take_release
 
 _MAX = 256
+_WORD = re.compile(r"\w+")
+# How far apart the same word may stand in what was written and what was said:
+# list numbers, links and markdown differ between the two.
+_WORDS_APART = 8
+
+
+def call_handoff_text(event: dict) -> str:
+    """What a call speaks for a finished reply it didn't start.
+
+    TASK-3700: when llm-bawt sent scrubbed speech (``tts_text``), that is the
+    answer even if empty (a code-only reply); raw ``response_text`` would
+    read the code aloud. Raw text is only for events that carry no speech.
+    """
+    if event.get("tts_text") is not None or event.get("tts_scrubbed"):
+        return event.get("tts_text") or ""
+    return event.get("response_text") or ""
+
+
+def skip_heard(text: str, heard: list[str]) -> tuple[int, list[str]]:
+    """Where in ``text`` the words after ``heard`` start, and the heard words
+    ``text`` is too short to have yet."""
+    words = list(_WORD.finditer(text))
+    said = [word.group().lower() for word in words]
+    next_word = passed = 0
+    while passed < len(heard) and next_word < len(said):
+        near = said[next_word : next_word + _WORDS_APART]
+        if heard[passed] in near:
+            next_word += near.index(heard[passed]) + 1
+        passed += 1
+    if not next_word:
+        return 0, heard[passed:]
+    end = words[next_word - 1].end()
+    while end < len(text) and not text[end].isspace():
+        end += 1  # its punctuation
+    return end, heard[passed:]
 
 
 @dataclasses.dataclass(eq=False)
@@ -43,6 +79,11 @@ class HeldTurn:
     # Connections that already took it, and the speech one of them opened.
     takers: list[Any] = dataclasses.field(default_factory=list)
     synth: Any = None
+    # The last release: its ref, ``base`` before it, and the words the caller
+    # had heard that aren't in the text so far (TASK-4301).
+    freed_ref: str | None = None
+    freed_base: int | None = None
+    heard: list[str] = dataclasses.field(default_factory=list)
 
     @property
     def turn_id(self) -> str:
@@ -54,6 +95,7 @@ class HeldTurn:
             self.complete = event
             if self.completed_at is None:  # every open page reports it
                 self.completed_at = time.time()
+            self._skip_heard()
             return
         if event.get("_type") != "tts_delta":
             return
@@ -66,6 +108,23 @@ class HeldTurn:
         if offset + len(text) > self.base:
             self.blocks[offset] = text
             self.arrived.setdefault(offset, time.time())
+            self._skip_heard()
+
+    def _skip_heard(self) -> None:
+        """Move past the words the caller heard, as far as they are written."""
+        if not self.heard:
+            return
+        base = self.base or 0
+        done = self.complete is not None
+        text = (
+            call_handoff_text(self.complete)[base:]
+            if self.complete is not None
+            else self.unspoken_text()
+        )
+        skipped, left = skip_heard(text, self.heard)
+        self.heard = [] if done else left
+        if skipped:
+            self.base = base + skipped
 
     def steered(self, message_id: str) -> str:
         """A call utterance joined this turn: the call speaks what follows.
@@ -80,6 +139,7 @@ class HeldTurn:
         missed = self.unspoken_text() if unspoken else ""
         self.call_ref = message_id
         self.base = None if self.base is None else self.end
+        self.heard = []
         self._restart()
         return missed
 
@@ -102,15 +162,25 @@ class HeldTurn:
             self.complete = self.completed_at = None
 
     def free(self) -> bool:
-        """Whether no call holds this turn any more."""
-        if self.call_ref is None:
-            return True
-        released = take_release(self.call_ref)
+        """Whether no call holds this turn any more.
+
+        A call that goes on after its line dropped releases a reply again, now
+        knowing what the caller heard of it.
+        """
+        ref = self.call_ref or self.freed_ref
+        released = take_release(ref) if ref else None
         if released is None:
-            return False
-        self.call_ref = None
+            return self.call_ref is None
+        if self.call_ref is not None:
+            self.freed_ref, self.freed_base = ref, self.base
+            self.call_ref = None
         self.position = max(self.position, released.position)
-        if released.heard_until is not None:
+        if released.heard_text is not None:
+            if self.freed_base is not None or not self.blocks:
+                self.base = self.freed_base
+            self.heard = [w.lower() for w in _WORD.findall(released.heard_text)]
+            self._skip_heard()
+        elif released.heard_until is not None:
             # The call spoke everything written up to then.
             self.base = min(
                 (
@@ -128,23 +198,29 @@ _HELD: collections.OrderedDict[tuple[str, str, str], HeldTurn] = (
 )
 
 
+def chat_key(user_id: str, bot_id: str) -> tuple[str, str]:
+    # A page and the call itself may name one chat in different case.
+    return user_id.strip().lower(), bot_id.strip().lower()
+
+
 def hold(user_id: str, bot_id: str, turn: HeldTurn) -> HeldTurn:
-    """Hold ``turn``; the first page to see it wins, later ones get the same."""
-    held = _HELD.setdefault((user_id, bot_id, turn.turn_id), turn)
+    """Hold ``turn``; the first to see it wins, later ones get the same."""
+    held = _HELD.setdefault((*chat_key(user_id, bot_id), turn.turn_id), turn)
     while len(_HELD) > _MAX:
         _HELD.popitem(last=False)
     return held
 
 
 def held_turn(user_id: str, bot_id: str, turn_id: Any) -> HeldTurn | None:
-    return _HELD.get((user_id, bot_id, turn_id))
+    return _HELD.get((*chat_key(user_id, bot_id), turn_id))
 
 
 def held_turns(user_id: str, bot_id: str) -> Iterator[HeldTurn]:
     """This chat's held turns, in chat order."""
-    mine = [turn for key, turn in _HELD.items() if key[:2] == (user_id, bot_id)]
+    chat = chat_key(user_id, bot_id)
+    mine = [turn for key, turn in _HELD.items() if key[:2] == chat]
     return iter(sorted(mine, key=lambda turn: turn.position))
 
 
 def drop(user_id: str, bot_id: str, turn_id: str) -> None:
-    _HELD.pop((user_id, bot_id, turn_id), None)
+    _HELD.pop((*chat_key(user_id, bot_id), turn_id), None)

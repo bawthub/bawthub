@@ -231,7 +231,7 @@ test("old aggregate response cached for an unknown route never crashes or shows 
   assert.doesNotMatch(html, /Quota |5h |87%|Claude ·/);
 });
 
-test("no anchor prompts to set balance instead of showing monthly spend", () => {
+test("no anchor leaves the balance out of the line; its button still opens the panel that sets one", () => {
   const client = new QueryClient();
   client.setQueryData(usageQueryOptions("caid", null, "anthropic-api").queryKey, {
     provider: "anthropic_api", display_name: "Anthropic API", kind: "spend", available: true,
@@ -241,9 +241,8 @@ test("no anchor prompts to set balance instead of showing monthly spend", () => 
   const html = renderToStaticMarkup(<QueryClientProvider client={client}>
     <ProviderQuota model="claude-opus@anthropic-api" modelLabel="claude-opus" selectedBot="caid" provider={null} />
   </QueryClientProvider>);
-  assert.match(html, /API: set balance/);
-  assert.match(html, /Set API balance/);
-  assert.match(html, /text-cyan-300 underline decoration-cyan-300/);
+  assert.match(html, /aria-label="[^"]*Set API balance"/);
+  assert.doesNotMatch(html, /set balance|unavailable|·<\/span><\/button>/);
   assert.doesNotMatch(html, /2970|API month|Quota /);
 });
 
@@ -272,8 +271,8 @@ test("missing Admin report never invents a balance or subscription quota", () =>
       <ProviderQuota model="claude-opus@anthropic-api" modelLabel="claude-opus" selectedBot="caid" provider={null} />
     </QueryClientProvider>,
   );
-  assert.match(html, /API: set balance/);
-  assert.doesNotMatch(html, /Quota /);
+  assert.match(html, /Set API balance/);
+  assert.doesNotMatch(html, /Quota |\$/);
 });
 
 test("unknown legacy model does not borrow the current bot subscription", () => {
@@ -353,7 +352,7 @@ test("long Claude model keeps both quota windows and uses a shorter mobile label
   assert.match(html, /title="claude-opus-5-5"/);
   // TASK-3062: one short model label at every width, then a dot before the quota.
   assert.match(html, /title="claude-opus-5-5">opus-5-5<\/span><span aria-hidden="true"[^>]*data-stats-separator/);
-  assert.match(html, /shrink-0 whitespace-nowrap text-white\/65/);
+  assert.match(html, /shrink-0 whitespace-nowrap [^"]*text-white\/65/);
   assert.match(html, />5 h 4%<\/span>/);
   assert.match(text(html), /week 7%/);
 });
@@ -491,6 +490,8 @@ test("TASK-3614: a narrow line leaves the date out today, and drops the model be
 });
 
 test("TASK-3614: a fact shows only where it fits whole, and by the wide layout at the latest", () => {
+  // A 360 px phone with every reply button leaves the line about 127 px.
+  assert.match(statsShowFrom(127), /@min-\[8rem\]/);
   assert.match(statsShowFrom(160), /@min-\[10rem\]/);
   assert.match(statsShowFrom(161), /@min-\[10\.25rem\]/);
   assert.match(statsShowFrom(9_999), /@min-\[25\.5rem\]/);
@@ -499,4 +500,29 @@ test("TASK-3614: a fact shows only where it fits whole, and by the wide layout a
 test("TASK-3614: a reply with only its time can still be tapped", () => {
   const timestamp = { short: "10:15 PM", full: "10:15 PM", withDay: "Sat, Dec 19, 10:15 PM", day: null, time: "10:15 PM" };
   assert.match(render({ usage: null, timestamp }), /<button[^>]*data-turn-metrics[^>]*aria-haspopup="dialog"/);
+});
+
+test("TASK-4232: a phone-width balance is whole dollars from $100, and hides whole instead of being cut", () => {
+  const timestamp = { short: "10:15 PM", full: "10:15 PM", withDay: "Sat, Dec 19, 10:15 PM", day: null, time: "10:15 PM" };
+  const line = (remaining_usd: number, liveQuota = true) => {
+    const client = new QueryClient();
+    const balance = { amount_usd: 2_000, remaining_usd, used_usd: 1, as_of: 1_760_000_000, source: "bawt_recorded_estimate" };
+    const report = { provider: "anthropic_api", display_name: "Anthropic API", kind: "balance", available: true, status: "ok",
+      fetched_at: 1_760_000_000, cached: true, limits: [], balance_supported: true, manual_balance_supported: true, balance };
+    client.setQueryData(usageQueryOptions("caid", null, "anthropic-api").queryKey, report);
+    return renderToStaticMarkup(<QueryClientProvider client={client}>
+      <TurnStats {...props} model="claude-opus@anthropic-api" timestamp={timestamp} liveQuota={liveQuota}
+        quotaSnapshot={liveQuota ? null : report as unknown as React.ComponentProps<typeof TurnStats>["quotaSnapshot"]} />
+    </QueryClientProvider>);
+  };
+  for (const live of [true, false]) {
+    const html = line(1_234.56, live);
+    assert.match(html, /@min-\[25\.5rem\]\/stats:hidden">\$1,235<\/span>/);
+    assert.match(html, /hidden @min-\[25\.5rem\]\/stats:inline">\$1,234\.56<\/span>/);
+    // The amount and the dot before it appear at the same width.
+    const steps = [...html.slice(html.indexOf("data-provider-quota")).matchAll(/text-white\/(?:35|65) hidden @min-\[([\d.]+)rem\]/g)].map((m) => m[1]);
+    assert.equal(steps.at(-1), steps.at(-2));
+    assert.ok(Number(steps.at(-1)) < 25.5);
+    assert.equal(text(line(12.5, live)).match(/\$12\.50/g)?.length, 1);
+  }
 });

@@ -41,6 +41,7 @@ logger = logging.getLogger(__name__)
 
 ConnectionKey = Literal[
     "provider/xai",
+    "provider/openai-api",
     "integration/object-store",
     "integration/azure-speech",
     "integration/moshi",

@@ -1,6 +1,6 @@
 "use client";
 
-import { confirmAction } from "@/lib/ui/confirmAction";
+import { confirmAction, mayDiscard } from "@/lib/ui/confirmAction";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { promptChanged, toolsApi, type PromptRecord, type PromptScopeType, type PromptTemplateValidateResponse, type PromptVersionsResponse } from "@/app/tools/api";
 import {
@@ -8,8 +8,11 @@ import {
   isRetiredPrompt, parseDelimitedList, parseMetadataInput, parseVariablesInput,
   type EditorState, type EditorTab, type PromptNoticeState,
 } from "./promptEditor";
+import { failureShownByCaller } from "@/lib/backgroundRequest";
 import { readDevicePreference, writeDevicePreference } from "@/lib/devicePreference";
 import { DEVICE_PREF_KEYS } from "@/lib/prefKeys";
+import { keepLaterEdits } from "@/lib/keepLaterEdits";
+import { useSaveSection } from "@/lib/ui/SaveBar";
 
 export type PromptEditorScope = { scopeType: PromptScopeType; scopeId?: string };
 
@@ -26,6 +29,8 @@ export function usePromptEditor({
   const [editor, setEditor] = useState<EditorState | null>(null);
   const [detailLoading, setDetailLoading] = useState(true);
   const [detailError, setDetailError] = useState<string | null>(null);
+  /** Counts Retry presses on a prompt that didn't load. */
+  const [attempt, setAttempt] = useState(0);
   const [versions, setVersions] = useState<PromptVersionsResponse | null>(null);
   const [versionsLoading, setVersionsLoading] = useState(true);
   const [versionsError, setVersionsError] = useState<string | null>(null);
@@ -75,7 +80,7 @@ export function usePromptEditor({
         setVersionsLoading(false);
         return;
       }
-      void toolsApi.getPrompt(promptKey, { scopeType, scopeId }).then((data) => {
+      void toolsApi.getPrompt(promptKey, { scopeType, scopeId }, failureShownByCaller()).then((data) => {
         if (current !== generation.current) return;
         openedBody.current = data.body;
         setSelectedPrompt(data);
@@ -88,7 +93,7 @@ export function usePromptEditor({
       void loadVersions();
     });
     return () => { generation.current += 1; };
-  }, [promptKey, scopeType, scopeId, loadVersions]);
+  }, [promptKey, scopeType, scopeId, loadVersions, attempt]);
 
   useEffect(() => {
     const stored = readDevicePreference(DEVICE_PREF_KEYS.promptsUpdatedBy);
@@ -102,12 +107,15 @@ export function usePromptEditor({
     JSON.stringify({ ...editor, changeNote: "" }) !==
     JSON.stringify({ ...createEditorState(selectedPrompt), changeNote: "" }));
 
+  // Saved from this dialog; leaving the page with an edit open asks first.
+  useSaveSection({
+    dirty: hasUnsavedChanges,
+    discard: () => { if (selectedPrompt) setEditor(createEditorState(selectedPrompt)); },
+  });
+
   const closeEditor = async () => {
     if (mutation.current) return;
-    if (hasUnsavedChanges && !(await confirmAction({
-      title: "Discard your changes to this prompt?",
-      confirmLabel: "Discard", cancelLabel: "Keep editing", tone: "warn",
-    }))) return;
+    if (!(await mayDiscard(hasUnsavedChanges, { title: "Discard your changes to this prompt?" }))) return;
     onClose();
   };
 
@@ -166,7 +174,8 @@ export function usePromptEditor({
         }
       }
       setSelectedPrompt(saved);
-      setEditor(createEditorState(saved));
+      const stored = createEditorState(saved);
+      setEditor((current) => current && keepLaterEdits(current, editor, stored));
       setValidation(null); setPreview(null);
       setNotice(classificationError
         ? { tone: "error", message: "Prompt saved as a tenant override, but the export eligibility update could not be confirmed. Reload to check it before retrying." }
@@ -196,7 +205,9 @@ export function usePromptEditor({
     try {
       const reset = await toolsApi.resetPrompt(promptKey, { scopeType, scopeId });
       openedBody.current = reset.body;
-      setSelectedPrompt(reset); setEditor(createEditorState(reset));
+      const stored = createEditorState(reset);
+      setSelectedPrompt(reset);
+      setEditor((current) => (current && editor ? keepLaterEdits(current, editor, stored) : stored));
       setValidation(null); setPreview(null);
       setNotice({ tone: "success", message: `Override removed. Using ${fallback}.` });
       await Promise.all([loadVersions(), onChanged?.()]);
@@ -210,6 +221,7 @@ export function usePromptEditor({
     notice, setNotice, showAdvanced, setShowAdvanced, updatedBy, setUpdatedBy, activeTab, setActiveTab,
     validation, validationLoading, validateDraft: () => checkDraft(false),
     variablesText, setVariablesText, preview, previewLoading, previewDraft: () => checkDraft(true),
+    retryDetail: () => setAttempt((n) => n + 1), retryVersions: () => void loadVersions(),
     versions, versionsLoading, versionsError, saveDraft, saveLoading, resetOverride, resetLoading, closeEditor,
   };
 }

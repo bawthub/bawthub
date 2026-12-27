@@ -2,6 +2,7 @@
 
 import { useEffect, useRef } from "react";
 import { Columns2, Minus, Plus, RotateCcw, Rows2, WrapText } from "lucide-react";
+import { useOverlayEscape } from "@/lib/ui/useOverlayEscape";
 import type { DiffViewPrefs } from "./useDiffViewPrefs";
 
 /** Secondary reading controls for the continuous document. */
@@ -18,6 +19,7 @@ export default function DiffViewMenu({
   const panelRef = useRef<HTMLDivElement>(null);
   const onCloseRef = useRef(onClose);
   useEffect(() => { onCloseRef.current = onClose; }, [onClose]);
+  useOverlayEscape(true, () => onClose(true));
 
   useEffect(() => {
     panelRef.current?.querySelector<HTMLElement>("button")?.focus();
@@ -41,12 +43,6 @@ export default function DiffViewMenu({
       ref={panelRef}
       role="group"
       aria-label="View options"
-      onKeyDown={(event) => {
-        if (event.key === "Escape") {
-          event.stopPropagation();
-          onClose(true);
-        }
-      }}
       className="absolute right-2 top-full z-40 mt-1 w-[min(18rem,calc(100vw-1rem))] space-y-3 rounded-xl border border-white/10 bg-slate-900 p-3 shadow-2xl"
     >
       <button

@@ -2,7 +2,7 @@
 
 import { useBots } from "@/lib/useBots";
 import { useIsWide, useSplitView } from "./useSplitView";
-import { supportsWorkspaceSplit } from "./workspaceRoutes";
+import { supportsWorkspaceSplit } from "@/lib/workspaceRoutes";
 import { isStartRoute, useStartPane } from "../start/startPane";
 import { isAvatarRoute, useAvatarChatSidePanes, useAvatarPane, useAvatarSplitWide } from "../avatar/avatarPane";
 

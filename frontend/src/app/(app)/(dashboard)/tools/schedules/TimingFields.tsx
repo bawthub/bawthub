@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useState } from "react";
-import { LocalTimeError, localOffsetChoices, resolveTiming, type TimingDraft } from "./timing";
+import { exactTime, LocalTimeError, localOffsetChoices, resolveTiming, type TimingDraft } from "./timing";
 import { scheduleRequest, type ScheduleTiming, type TimingPreview } from "./api";
 import CronBoundary from "./CronBoundary";
 const CronEditor = lazy(() => import("./CronEditor"));
@@ -74,7 +74,7 @@ export default function TimingFields({ value, onChange, preview }: { value: Timi
     <div className="rounded-lg border border-cyan-300/15 bg-cyan-400/5 p-3 space-y-2" aria-live="polite" aria-busy={preview.loading}>
       <h3 className="font-medium">Next {value.kind === "once" ? "run" : "five runs"} · server preview</h3>
       {preview.loading ? <p className="text-white/60">Validating timing…</p> : preview.error ? <div role="alert" className="schedule-error">{preview.error.message}</div> : <>
-        {preview.result?.occurrences.length ? <ol className="space-y-2">{preview.result.occurrences.map((o) => <li key={o.utc} className="text-body break-words"><div>{o.local}</div><div className="text-white/60 font-mono text-caption">{o.utc} UTC</div></li>)}</ol> : <p>No future occurrences within these bounds. Adjust the timing before saving.</p>}
+        {preview.result?.occurrences.length ? <ol className="space-y-2">{preview.result.occurrences.map((o) => <li key={o.utc} className="text-body break-words">{exactTime(o.utc, preview.result?.timezone)}</li>)}</ol> : <p>No future occurrences within these bounds. Adjust the timing before saving.</p>}
         <p className="text-caption text-white/60">{preview.result?.timezone} · Execution times are saved in UTC.</p>
       </>}
     </div>

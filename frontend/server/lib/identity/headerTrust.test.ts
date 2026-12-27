@@ -70,7 +70,7 @@ test("only the existing root production surface opts into header trust, with a s
   const [before, after] = compose.split("\n  frontend-prod:");
   assert.ok(after);
   assert.doesNotMatch(before, /BAWTHUB_IDENTITY_HEADERS=trusted/);
-  const prod = after.split(/\n  [a-zA-Z][\w-]*:/)[0];
+  const prod = after.split(/\n {2}[a-zA-Z][\w-]*:/)[0];
   assert.match(prod, /- BAWTHUB_IDENTITY_HEADERS=trusted/);
   assert.match(prod, /- BAWTHUB_IDENTITY_PROXY_SECRET_FILE=\S/);
   assert.equal(compose.match(/BAWTHUB_IDENTITY_HEADERS=trusted/g)?.length, 1);

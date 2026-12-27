@@ -31,6 +31,22 @@ export class ApiError extends RequestError {
   }
 }
 
+/** Shown when a request never got an answer, instead of the browser's own words. */
+export const UNREACHABLE = "Couldn't reach BawtHub. Check your connection and try again.";
+/**
+ * A request to our own API that got no answer, in words. The global fetch wrapper
+ * throws it in place of the browser's TypeError ("Failed to fetch"), which stays its
+ * `cause`; it is still a TypeError, so callers that tell "no answer" apart that way work.
+ */
+export class UnreachableError extends TypeError {
+  constructor(cause: unknown) { super(UNREACHABLE, { cause }); }
+}
+/** Why a read failed, in words. fetch reports no connection as a TypeError ("Failed to fetch"). */
+export function failureText(error: unknown): string | null {
+  if (error instanceof TypeError) return UNREACHABLE;
+  return error instanceof Error ? error.message : null;
+}
+
 function readable(raw: unknown): string | null {
   if (typeof raw === "string") return raw.trim() || null;
   if (Array.isArray(raw)) {
@@ -69,7 +85,8 @@ export function apiErrorFrom(payload: ApiErrorShape | null | undefined, status: 
 /** Longer plain text is a log or a proxy's page, not a message. */
 const MAX_TEXT_ERROR = 300;
 
-function errorBody(text: string): ApiErrorShape {
+/** The error shape in a refused reply's text; `{}` when it holds no message. */
+export function errorBody(text: string): ApiErrorShape {
   try {
     const parsed: unknown = JSON.parse(text);
     if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) return parsed;

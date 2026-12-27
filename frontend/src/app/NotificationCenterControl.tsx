@@ -12,6 +12,9 @@ import {
 import { useSystemHealth } from "@/app/system/useSystemHealth";
 import CredentialGuide, { needsCredentialGuide } from "./system/CredentialGuide";
 import AnchoredPopover from "@/lib/ui/AnchoredPopover";
+import { failureText } from "@/lib/apiClient";
+import { failureShownByCaller } from "@/lib/backgroundRequest";
+import LoadError from "@/app/(app)/(dashboard)/tools/_components/LoadError";
 import { useAppStore } from "@/lib/useAppStore";
 import { useSetSelectedBot } from "./useSetSelectedBot";
 import { useTaskModalStore } from "@/lib/useTaskModalStore";
@@ -26,7 +29,7 @@ import { openArtifactPopup } from "@/lib/openArtifactPopup";
 import { PLAYGROUND_PATH, UPDATES_PATH, entryArtifactId, isPlaygroundEntry, isPushEntry, isReleaseUpdateEntry, pushEntryLink } from "./notifications/pushEntry";
 import { alertEntryLink, alertLasted, alertResolved, isAlertEntry } from "./notifications/alertEntry";
 import { isOpsJobEntry, opsJobEntryLink, opsJobFinished } from "./notifications/opsJobEntry";
-import { reloadNotificationFeed, useNotificationFeed } from "./notifications/notificationFeedStore";
+import { reloadNotificationFeed, retryNotificationFeed, useNotificationFeed } from "./notifications/notificationFeedStore";
 import { markAllDisabled as isMarkAllDisabled } from "./notifications/markAll";
 import { anyBotRailUnread, useBotRailUnread } from "./(app)/botRailUnread";
 import { computeBotPreviews } from "./(app)/botRailPreviews";
@@ -78,7 +81,20 @@ export default function NotificationCenterControl() {
     if (healthLoaded && healthView.status !== "unknown") reconcileHealth(allHealthAlerts, healthUser);
   }, [allHealthAlerts, healthLoaded, healthView.status, healthUser, reconcileHealth]);
 
-  const { data, isLoading } = useNotificationFeed(selectedUser);
+  const feedLoad = useNotificationFeed(selectedUser);
+  const { data, isLoading } = feedLoad;
+  const bellOpenRef = useRef(open);
+  useEffect(() => {
+    bellOpenRef.current = open;
+    return () => { bellOpenRef.current = false; };
+  }, [open]);
+  const retryFeed = async () => {
+    const error = await retryNotificationFeed(queryClient, selectedUser);
+    // Closed before the answer: the panel isn't there to say it. An outage has its own notice.
+    if (error && !bellOpenRef.current && !isServerOutage()) {
+      notify.error(failureText(error) ?? "The server gave no reason", { title: "Notifications couldn't be loaded", source: "bell" });
+    }
+  };
   // The feed holds more, for the Events log.
   const items = useMemo(() => data?.items.slice(0, 25) ?? [], [data?.items]);
 
@@ -131,7 +147,7 @@ export default function NotificationCenterControl() {
   }, [approvalCount]);
 
   const markRead = useCallback(async (ids?: string[], botId?: string) => {
-    const res = await fetch("/api/notifications/mark-read", {
+    const res = await fetch("/api/notifications/mark-read", failureShownByCaller({
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(
@@ -141,7 +157,7 @@ export default function NotificationCenterControl() {
             ? { bot_id: botId, user_id: selectedUser || undefined }
             : { all: true, user_id: selectedUser || undefined }
       ),
-    }).catch(() => null);
+    })).catch(() => null);
     // The feed refresh below shows the true state either way; say why the
     // items stayed unread instead of failing silently.
     if (!res?.ok && !isServerOutage() && !(res && isOutageStatus(res.status))) notify.error("Couldn't mark notifications read", { dedupeKey: "notifications-mark-read" });
@@ -167,10 +183,8 @@ export default function NotificationCenterControl() {
   // leave a phantom badge after the pinned approval has been viewed.
   const markedPinnedRequestIds = useRef(new Set<string>());
   const readUserRef = useRef(selectedUser);
-  const bellOpenRef = useRef(open);
   const readRetryTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [pendingReadRetry, setPendingReadRetry] = useState(0);
-  useEffect(() => { bellOpenRef.current = open; }, [open]);
   useEffect(() => () => {
     if (readRetryTimer.current) clearTimeout(readRetryTimer.current);
   }, []);
@@ -374,8 +388,15 @@ export default function NotificationCenterControl() {
                     })}
                   </div>
                 )}
+                <LoadError what="Notifications" load={{ ...feedLoad, refetch: retryFeed }} className="mb-1" />
+                {/* Said even beside an alert or operation: alone, those read as the whole list. */}
+                {feedLoad.isPending ? (
+                  <div role="status" className="mb-1 rounded-lg border border-white/8 px-2 py-4 text-center text-white/45">Loading notifications…</div>
+                ) : null}
                 {visibleItems.length === 0 && healthAlerts.length === 0 && approvalCount === 0 && opsEntries.length === 0 ? (
-                  <div className="rounded-lg border border-white/8 px-2 py-4 text-center text-white/45">No notifications yet</div>
+                  data ? (
+                    <div className="rounded-lg border border-white/8 px-2 py-4 text-center text-white/45">No notifications yet</div>
+                  ) : null
                 ) : (
                   <div className="space-y-1">
                     {visibleItems.map((item) => (

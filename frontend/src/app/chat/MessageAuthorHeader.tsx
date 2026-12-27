@@ -12,6 +12,8 @@ interface MessageAuthorHeaderProps {
   /** Show the avatar beside the name while the chat is too narrow for its side
    *  column (`wide-chat`, globals.css). */
   showCompactAvatar?: boolean;
+  /** A user message: phones keep its side column too (`own-column`). */
+  ownColumn?: boolean;
   className?: string;
 }
 
@@ -19,6 +21,7 @@ export function MessageAuthorHeader({
   author,
   palette,
   showCompactAvatar = false,
+  ownColumn = false,
   className = "",
 }: MessageAuthorHeaderProps) {
   const isSide = useContext(SideRowContext);
@@ -34,7 +37,7 @@ export function MessageAuthorHeader({
       {showCompactAvatar && (
         // Hide the whole avatar, gold ring included: BotAvatar's className
         // styles only the bubble inside the ring.
-        <span className="shrink-0 wide-chat:hidden">
+        <span className={`shrink-0 ${ownColumn ? "own-column:hidden" : "wide-chat:hidden"}`}>
           <BotAvatar
             size="lg"
             avatar={author.avatar}

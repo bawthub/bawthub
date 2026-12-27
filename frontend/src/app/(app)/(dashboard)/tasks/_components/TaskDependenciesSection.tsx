@@ -14,6 +14,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Loader2, Plus, X } from "lucide-react";
 import { agentsApi, type TaskDependencySummary } from "@/app/tasks/api";
 import { TaskStatusBadge, TaskTag } from "@/app/tasks/TaskTag";
+import { useOverlayEscape } from "@/lib/ui/useOverlayEscape";
 
 const SECTION_LABEL = "text-caption font-semibold uppercase tracking-[0.14em] text-white/55";
 const SUBHEADING = "text-caption font-medium text-white/60";
@@ -58,20 +59,6 @@ function DependencyRow({ dep, onOpen, onRemove, busy }: {
   );
 }
 
-/**
- * Escape anywhere in the picker (input, a result, its Close button) closes
- * only the picker. Stopping propagation keeps it from reaching TaskModal's
- * window Escape handler, which would close the whole popup.
- */
-export function closePickerOnEscape(
-  e: { key: string; stopPropagation: () => void },
-  onClose: () => void,
-): void {
-  if (e.key !== "Escape") return;
-  e.stopPropagation();
-  onClose();
-}
-
 function DependencyPicker({ taskId, dependsOn, onPick, onClose, busy }: {
   taskId: string;
   dependsOn: readonly TaskDependencySummary[];
@@ -79,6 +66,7 @@ function DependencyPicker({ taskId, dependsOn, onPick, onClose, busy }: {
   onClose: () => void;
   busy: boolean;
 }) {
+  useOverlayEscape(true, onClose);
   const inputId = useId();
   const [query, setQuery] = useState("");
   const deferredQuery = useDeferredValue(query.trim());
@@ -91,10 +79,7 @@ function DependencyPicker({ taskId, dependsOn, onPick, onClose, busy }: {
   const candidates = dependencyCandidates(search.data?.tasks ?? [], taskId, dependsOn).slice(0, PICKER_RESULT_LIMIT);
 
   return (
-    <div
-      className="space-y-2 rounded-xl border border-white/10 bg-white/[0.02] p-2"
-      onKeyDown={(e) => closePickerOnEscape(e, onClose)}
-    >
+    <div className="space-y-2 rounded-xl border border-white/10 bg-white/[0.02] p-2">
       <label htmlFor={inputId} className={SUBHEADING}>Add a task this one depends on</label>
       <div className="flex items-center gap-2">
         <input

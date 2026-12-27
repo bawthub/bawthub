@@ -8,6 +8,7 @@
  */
 import { useEffect, useRef, useState, type HTMLAttributes, type ReactNode } from "react";
 import { Check, Gauge, Loader2, Pencil, Play, Square, Star, Trash2 } from "lucide-react";
+import { useOverlayEscape } from "@/lib/ui/useOverlayEscape";
 import type { VoicePreview, VoicePreviewState } from "@/app/voiceCatalog/VoicePreviewButton";
 import { DeleteVoicePanel, RenameVoiceForm, VoiceSpeedPanel } from "./VoiceRowForms";
 
@@ -90,6 +91,7 @@ export default function VoiceRow({
   deleteBlocked = null, provider = "", trailing, compact = false, panel = null, onPanel = () => {}, children, className = "", ...rest
 }: VoiceRowProps) {
   const root = useRef<HTMLElement | null>(null);
+  useOverlayEscape(!!panel, () => onPanel(null), { within: root });
   // Closing a panel gives focus back to the button that opened it, unless
   // focus already moved on (another row's panel opened).
   const last = useRef(panel);
@@ -132,13 +134,6 @@ export default function VoiceRow({
   const nameArea = `flex min-w-[min(100%,6.5rem)] flex-1 items-center gap-2 rounded-lg px-2 py-1.5 text-left ${compact ? "min-h-8" : "min-h-11"}`;
   return (
     <Tag {...rest} ref={(el: HTMLElement | null) => { root.current = el; }} aria-current={selected || undefined}
-      onKeyDown={(e) => {
-        // Escape closes the open panel first, not the picker around it.
-        if (e.key !== "Escape" || !panel) return;
-        e.preventDefault();
-        e.stopPropagation();
-        onPanel(null);
-      }}
       className={`rounded-lg border ${selected ? "border-cyan-300/40 bg-cyan-500/15" : panel ? "border-white/25 bg-white/[0.03]" : "border-white/[0.06] bg-white/[0.01] hover:bg-white/5"} ${className}`}>
       {panel === "rename" && managed ? (
         <RenameVoiceForm name={name} savedId={managed.savedId} onSave={managed.onRename} onClose={() => onPanel(null)} />

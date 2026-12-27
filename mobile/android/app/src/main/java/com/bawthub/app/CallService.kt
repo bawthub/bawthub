@@ -43,10 +43,11 @@ class CallService : Service() {
         fun intent(context: Context, label: String, handsFree: Boolean = false): Intent =
             Intent(context, CallService::class.java).putExtra(EXTRA_LABEL, label).putExtra(EXTRA_HANDS_FREE, handsFree)
 
-        /** The call's one-word state and mute, from the web engine; redraws the notification. */
-        fun update(context: Context, status: String, muted: Boolean) {
+        /** The call's one-word state, mute and the bot now on it, from the web engine; redraws the notification. */
+        fun update(context: Context, status: String, muted: Boolean, bot: String?) {
             this.status = status
             this.muted = muted
+            bot?.let { label = it }
             if (!running) return
             context.getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, build(context))
         }
@@ -72,6 +73,7 @@ class CallService : Service() {
                 .setSmallIcon(R.drawable.ic_call_notification)
                 .setContentIntent(open)
                 .setOngoing(true)
+                .setGroup(CHANNEL) // else Android folds it, and its buttons, in with the app's messages
                 .setOnlyAlertOnce(true)
                 .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
                 .setContentText(status)

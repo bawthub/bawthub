@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Pencil } from "lucide-react";
 import { type ProjectWithTasks } from "./projectsView";
 import { CoreMarkdown } from "@/lib/MarkdownRenderer";
+import { EditConflictNotice } from "@/lib/EditConflictNotice";
 import { useEditDraft } from "@/lib/useEditDraft";
 import { countByStatus, STATUS_META } from "@/app/tasks/taskStatus";
 import { ProjectCopyButtons } from "./ProjectCopyButtons";
@@ -40,6 +41,7 @@ export function ProjectOverview({ project, totalSuffix, onPatch }: {
               placeholder="Project description (supports markdown)..."
               className="w-full rounded-xl border border-blue-400/40 bg-white/[0.06] px-3 py-2 text-caption text-white font-mono min-h-[120px] resize-y focus:outline-none"
             />
+            <EditConflictNotice conflict={descEdit.conflict} />
           </div>
         ) : (
           <div

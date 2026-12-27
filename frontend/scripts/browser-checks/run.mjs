@@ -2,34 +2,67 @@
 // Runs the chat's in-page layout checks (*.browser.tsx) in headless Chrome.
 //
 // Each check mounts real components on fixture data and samples them frame by
-// frame. This boots Vite on the keystroke budget test's fixture backend, imports
-// each check in the page and fails if it reports anything but ok.
+// frame. This builds the app once with the checks in it, serves it on the
+// keystroke budget test's fixture backend, runs each check in a page of its own
+// and fails if it reports anything but ok. (Loading the app unbuilt costs 15
+// seconds of CPU a page, which starves the checks running beside it.)
 //
-// Adding a check: export an async function returning { ok, checks } (or
-// { ok, results: [{ ok, checks }] }), append it to CHECKS, then
+// Checks run side by side, each in a Chrome of its own: tabs of one Chrome share
+// its frame clock, focus and mouse. As many run at once as this machine's (or
+// container's) CPUs and memory carry; BROWSER_CHECK_WORKERS=1 runs them one by one.
+//
+// Adding a check: export a function from a *.browser.ts(x) file that returns
+// { ok, checks }, or named results ({ name, ok }) in a list or under `results`
+// or `checks`; append it to CHECKS, then
 //   make ci-browser-checks
+// `once` runs it at the first width only, for a check that sets its own widths
+// or measures no layout. registered.test.mjs fails on a file missing from CHECKS.
 //
 // Run: node scripts/browser-checks/run.mjs [name ...]   (no name = all)
 // Chrome: $CHROME_PATH, else /usr/bin/google-chrome.
 
-import { createServer } from "vite";
+import { mkdtempSync, rmSync } from "node:fs";
+import { availableParallelism, tmpdir, totalmem } from "node:os";
+import { extname, join } from "node:path";
+import { build, createServer } from "vite";
 import { chromium } from "playwright-core";
 import { createFixtureBackend } from "../keystroke-budget/fixtures.mjs";
 
 const VIEWPORTS = [{ width: 1440, height: 900 }, { width: 390, height: 844 }];
+// `seconds`: roughly how long a slow check takes, to start it first.
 const CHECKS = [
   { name: "sent-message-stays", module: "/src/app/chat/viewport/sentMessageStays.browser.tsx", run: "verifySentMessageStays" },
+  { name: "queued-rows-stay", module: "/src/app/chat/viewport/queuedRowsStay.browser.tsx", run: "verifyQueuedRowsStay", seconds: 70 },
   { name: "image-send-stays", module: "/src/app/chat/viewport/imageSendStays.browser.tsx", run: "verifyImageSendStays" },
   { name: "first-message-clears-bar", module: "/src/app/chat/viewport/firstMessageClearsBar.browser.tsx", run: "verifyFirstMessageClearsBar" },
-  { name: "nothing-moves", module: "/src/app/chat/viewport/nothingMoves.browser.tsx", run: "verifyAllWidths" },
-  { name: "live-card-folds", module: "/src/app/chat/viewport/liveCardFolds.browser.tsx", run: "verifyLiveCardFolds" },
+  { name: "nothing-moves", module: "/src/app/chat/viewport/nothingMoves.browser.tsx", run: "verifyAllWidths", seconds: 35 },
+  { name: "live-card-folds", module: "/src/app/chat/viewport/liveCardFolds.browser.tsx", run: "verifyLiveCardFolds", seconds: 115 },
   { name: "first-thought-stays", module: "/src/app/chat/viewport/firstThoughtStays.browser.tsx", run: "verifyFirstThoughtStays" },
-  { name: "thought-marker", module: "/src/app/chat/viewport/thoughtMarker.browser.tsx", run: "verifyThoughtMarker" },
-  { name: "offscreen-thoughts", module: "/src/app/chat/viewport/offscreenThoughts.browser.tsx", run: "verifyOffscreenThoughts" },
+  { name: "thought-marker", module: "/src/app/chat/viewport/thoughtMarker.browser.tsx", run: "verifyThoughtMarker", seconds: 35 },
+  { name: "offscreen-thoughts", module: "/src/app/chat/viewport/offscreenThoughts.browser.tsx", run: "verifyOffscreenThoughts", seconds: 50 },
   { name: "compaction-markers", module: "/src/app/chat/status/inlineCompaction.browser.tsx", run: "verifyCompactionMarkers" },
-  { name: "deferred-tool-cards", module: "/src/app/chat/viewport/deferredToolCards.browser.tsx", run: "verifyDeferredToolCards" },
+  { name: "deferred-tool-cards", module: "/src/app/chat/viewport/deferredToolCards.browser.tsx", run: "verifyDeferredToolCards", seconds: 27 },
   { name: "narrow-pane", module: "/src/app/chat/viewport/narrowPane.browser.tsx", run: "verifyNarrowPane" },
-  { name: "pills-clear-pointer", module: "/src/app/notifications/pillsClearPointer.browser.tsx", run: "verifyPillsClearPointer" },
+  { name: "author-tab-overlap", module: "/src/app/chat/viewport/authorTabOverlap.browser.tsx", run: "verifyAuthorTabOverlap", seconds: 31 },
+  { name: "pills-clear-pointer", module: "/src/app/notifications/pillsClearPointer.browser.tsx", run: "verifyPillsClearPointer", seconds: 24 },
+  { name: "menu-still-mouse", module: "/src/app/_components/menuStillMouse.browser.tsx", run: "verifyMenuStillMouse" },
+  { name: "typing-popup-notices", module: "/src/app/notifications/typingPopupNotices.browser.tsx", run: "verifyTypingPopupNotices" },
+  { name: "mermaid-diagram", module: "/src/lib/mermaidDiagram.browser.tsx", run: "verifyMermaidDiagram" },
+  { name: "page-chrome", module: "/src/app/pageChrome.browser.tsx", run: "verifyPageChrome" },
+  { name: "flush-bars", module: "/src/app/flushBars.browser.tsx", run: "verifyFlushBars", seconds: 30 },
+  { name: "history-scroll", module: "/src/app/chat/history/historyScroll.browser.tsx", run: "runHistoryScrollBrowserTests", once: true },
+  { name: "history-under-stream", module: "/src/app/chat/history/historyUnderStream.browser.tsx", run: "runHistoryUnderStreamBrowserTests", once: true },
+  { name: "latest-navigation", module: "/src/app/chat/history/latestNavigation.browser.tsx", run: "runLatestNavigationBrowserTests", once: true },
+  { name: "activity-refresh", module: "/src/app/chat/activity/activityRefresh.browser.tsx", run: "runActivityRefreshBrowserTest", once: true },
+  { name: "content-anchor", module: "/src/app/chat/viewport/contentAnchor.browser.ts", run: "runContentAnchorBrowserTests", once: true },
+  { name: "compact-results", module: "/src/app/chat/toolResults/compactResults.browser.tsx", run: "runCompactResultBrowserTests", once: true },
+  { name: "outgoing-message", module: "/src/app/chat/toolResults/outgoingMessage.browser.tsx", run: "runOutgoingMessageBrowserTests", once: true },
+  { name: "tool-diff-wrap", module: "/src/app/chat/viewport/toolDiffWrap.browser.tsx", run: "verifyToolDiffWrap", once: true },
+  { name: "tab-return", module: "/src/app/chat/viewport/tabReturn.browser.tsx", run: "verifyAllWidths", once: true, seconds: 30 },
+  { name: "tool-grid-row", module: "/src/app/chat/toolGridRow.browser.tsx", run: "runToolGridRowBrowserTests" },
+  { name: "completion-handoff", module: "/src/app/chat/viewport/completionHandoff.browser.tsx", run: "verifyCompletionHandoff" },
+  { name: "question-bar", module: "/src/app/chat/questionBar.browser.tsx", run: "verifyQuestionBar" },
+  { name: "scroll-lock", module: "/src/app/chat/viewport/scrollLock.browser.tsx", run: "runScrollLockBrowserTests", seconds: 25 },
 ];
 
 const names = process.argv.slice(2);
@@ -42,39 +75,103 @@ const selected = names.length ? CHECKS.filter((check) => names.includes(check.na
 
 const started = Date.now();
 const fx = createFixtureBackend();
+const app = await buildApp();
 const server = await createServer({
   configFile: "vite.config.ts",
-  plugins: [fx.plugin],
+  plugins: [fx.plugin, serveApp(app)],
   server: { port: 0, host: "127.0.0.1", strictPort: false },
   logLevel: "error",
 });
 await server.listen();
 const origin = `http://127.0.0.1:${server.httpServer.address().port}`;
-const browser = await chromium.launch({
+const launch = () => chromium.launch({
   executablePath: process.env.CHROME_PATH || "/usr/bin/google-chrome",
   args: ["--no-sandbox", "--disable-dev-shm-usage"],
 });
 
+const queue = VIEWPORTS.flatMap((viewport) => selected
+  .filter((check) => !check.once || viewport === VIEWPORTS[0])
+  .map((check) => ({ check, viewport })))
+  // The longest first, so none is left running alone at the end.
+  .sort((a, b) => (b.check.seconds ?? 0) - (a.check.seconds ?? 0));
 const failures = [];
 try {
-  for (const viewport of VIEWPORTS) for (const check of selected) await runCheck(check, viewport);
+  await Promise.all(Array.from({ length: Math.min(workerCount(), queue.length) }, worker));
 } finally {
-  await browser.close();
   await server.close();
 }
 console.log(`browser checks: ${failures.length ? `FAIL (${failures.length})` : "pass"} in ${((Date.now() - started) / 1000).toFixed(1)}s`);
 for (const failure of failures) console.log(`  ✗ ${failure}`);
 process.exit(failures.length ? 1 : 0);
 
-async function runCheck({ name, module, run }, viewport) {
+/** A check averages half a CPU with bursts above one, and its Chrome takes about 500 MB beside the 2 GB that isn't a check's. */
+function workerCount() {
+  const asked = Number(process.env.BROWSER_CHECK_WORKERS);
+  if (asked >= 1) return Math.floor(asked);
+  const memoryGb = Math.min(totalmem(), process.constrainedMemory() || Infinity) / 1024 ** 3;
+  return Math.max(1, Math.floor(Math.min(availableParallelism() * 1.25, (memoryGb - 2) / 0.6)));
+}
+
+/** The app's files by path, built in memory. `window.__browserChecks` imports a check by its module path. */
+async function buildApp() {
+  const imports = selected.map(({ module }) => `${JSON.stringify(module)}: () => import(${JSON.stringify(module)})`);
+  const outDir = mkdtempSync(join(tmpdir(), "browser-checks-"));
+  try {
+    const { output } = await build({
+      configFile: "vite.config.ts",
+      logLevel: "error",
+      plugins: [{
+        name: "browser-checks",
+        transform: (code, id) => id.endsWith("/src/main.tsx") ? `${code}\nwindow.__browserChecks = {${imports.join(", ")}};` : null,
+      }],
+      build: { outDir, write: false, minify: false, cssMinify: false, sourcemap: false, copyPublicDir: false, reportCompressedSize: false },
+    });
+    return new Map(output.map((file) => [`/${file.fileName}`, file.code ?? file.source]));
+  } finally {
+    rmSync(outDir, { recursive: true, force: true });
+  }
+}
+
+/** Answers with the built app; what it doesn't have (`/api`, public files) is Vite's and the fixtures' to answer. */
+function serveApp(files) {
+  const types = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".wasm": "application/wasm" };
+  return {
+    name: "browser-checks-app",
+    configureServer(server) {
+      server.middlewares.use((req, res, next) => {
+        const path = req.url.split("?")[0].replace(/^\/chat\/.*/, "/index.html");
+        if (!files.has(path)) return next();
+        res.setHeader("content-type", types[extname(path)] ?? "application/octet-stream");
+        res.end(files.get(path));
+      });
+    },
+  };
+}
+
+async function worker() {
+  const browser = await launch();
+  try {
+    for (let next = queue.shift(); next; next = queue.shift()) await runCheck(browser, next.check, next.viewport);
+  } finally {
+    await browser.close();
+  }
+}
+
+async function runCheck(browser, { name, module, run }, viewport) {
   const page = await browser.newPage({ viewport });
   // The real mouse, for checks where what is under a resting pointer matters.
   await page.exposeFunction("__movePointer", (x, y) => page.mouse.move(x, y));
+  // A shorter window, and the edges a phone keeps for its notch and home bar.
+  const cdp = await page.context().newCDPSession(page);
+  await page.exposeFunction("__setScreen", async (height, insets) => {
+    await page.setViewportSize({ width: viewport.width, height: height ?? viewport.height });
+    await cdp.send("Emulation.setSafeAreaInsetsOverride", { insets });
+  });
   const began = Date.now();
   const took = () => `${((Date.now() - began) / 1000).toFixed(1)}s`;
   try {
     const result = await evaluate(page, module, run);
-    const problems = result?.ok === true ? [] : describe(result);
+    const problems = describe(result);
     console.log(`${problems.length ? "✗" : "✓"} ${viewport.width}px ${name} (${took()})`);
     for (const problem of problems) failures.push(`${name} at ${viewport.width}px: ${problem}`);
   } catch (error) {
@@ -86,24 +183,30 @@ async function runCheck({ name, module, run }, viewport) {
 }
 
 async function evaluate(page, module, run) {
-  for (let attempt = 0; ; attempt++) {
-    try {
-      await page.goto(`${origin}/chat/alpha`);
-      await page.waitForSelector("[data-composer-enter-background]", { timeout: 15_000 });
-      return await page.evaluate(async ([path, fn]) => (await import(path))[fn](), [module, run]);
-    } catch (error) {
-      // Vite may reload once while it optimizes dependencies on a cold cache.
-      // A check that threw is a real failure, never retried.
-      if (attempt === 2 || !/context was destroyed|dynamically imported module|Timeout/i.test(String(error))) throw error;
-    }
-  }
+  await page.goto(`${origin}/chat/alpha`);
+  await page.waitForSelector("[data-composer-enter-background]", { timeout: 30_000 });
+  return await page.evaluate(async ([path, fn]) => (await window.__browserChecks[path]())[fn](), [module, run]);
 }
 
+/** What failed in a result, or why it proves nothing. */
 function describe(result) {
-  const parts = result?.results ?? [result];
-  return parts.filter((part) => part?.ok !== true).map((part) => {
-    const failed = Object.entries(part?.checks ?? {}).filter(([, ok]) => !ok).map(([key]) => key);
-    const where = [part?.width && `${part.width}px pane`, part?.scrolledUp && "scrolled up"].filter(Boolean).join(", ");
-    return `${failed.join(", ") || "returned no passing result"}${where ? ` (${where})` : ""}`;
-  });
+  const failed = [];
+  let seen = 0;
+  const visit = (part, where) => {
+    if (!part || typeof part !== "object") return;
+    const nested = [part, part.results, part.checks].find(Array.isArray);
+    const pane = [where, part.width && `${part.width}px pane`, part.scrolledUp && "scrolled up"].filter(Boolean).join(", ");
+    const checks = nested ? [] : Object.entries(part.checks ?? {});
+    const before = failed.length;
+    for (const child of nested ?? []) visit(child, pane);
+    for (const [key, ok] of checks) if (!ok) failed.push(pane ? `${key} (${pane})` : key);
+    seen += checks.length;
+    if (!("ok" in part)) return;
+    seen += 1;
+    if (part.ok !== true && failed.length === before) {
+      failed.push(`${part.name ?? "not ok"}${pane ? ` (${pane})` : ""}${part.detail ? ` ${JSON.stringify(part.detail).slice(0, 300)}` : ""}`);
+    }
+  };
+  visit(result, "");
+  return seen ? failed : ["returned no result"];
 }

@@ -41,9 +41,9 @@ test("a bubble authored by an ops-approver bot carries one mark in each layout, 
     color: "sky", avatar: "🤖", avatarRender: null, presentationResolved: true,
   });
   assert.doesNotMatch(html.slice(html.indexOf("Bot A")), /grant-gold/);
-  // The column (wide chat) and the avatar by the name (narrow) never show together.
-  const columnAt = html.indexOf('class="mt-4 hidden shrink-0 wide-chat:block"');
-  const compactAt = html.indexOf('class="shrink-0 wide-chat:hidden"');
+  // The column (wide chat or phone) and the avatar by the name (narrow) never show together.
+  const columnAt = html.indexOf('class="mt-4 hidden shrink-0 own-column:block"');
+  const compactAt = html.indexOf('class="shrink-0 own-column:hidden"');
   assert.ok(columnAt > 0 && compactAt > columnAt);
   const column = html.slice(columnAt, compactAt);
   const compact = html.slice(compactAt, html.indexOf("Bot A"));

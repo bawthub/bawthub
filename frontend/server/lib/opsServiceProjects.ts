@@ -9,8 +9,9 @@ import type { OpsServiceDetails } from "./opsHealth";
 const PROJECT_RE = /^[a-z0-9][a-z0-9_-]{0,62}$/;
 
 export function opsServiceProjects(env: NodeJS.ProcessEnv = process.env): ReadonlySet<string> {
+  // Compose passes an unset setting on as an empty string.
   const configured = env.BAWTHUB_DOCKER_PROJECTS;
-  if (configured !== undefined) {
+  if (configured) {
     const projects = configured.split(",").map((part) => part.trim());
     if (projects.length === 0 || projects.some((part) => !PROJECT_RE.test(part))) {
       throw new Error("BAWTHUB_DOCKER_PROJECTS must list valid Compose project names");

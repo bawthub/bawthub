@@ -7,6 +7,7 @@
  * dismiss.
  */
 import { useEffect, type Dispatch, type RefObject, type SetStateAction } from "react";
+import { useOverlayEscape } from "@/lib/ui/useOverlayEscape";
 
 export function useDismissComposerActions(
   composerActionsOpen: boolean,
@@ -29,16 +30,8 @@ export function useDismissComposerActions(
       }
     };
 
-    const onEscape = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      setComposerActionsOpen(false);
-    };
-
     document.addEventListener("pointerdown", onPointerDown);
-    document.addEventListener("keydown", onEscape);
-    return () => {
-      document.removeEventListener("pointerdown", onPointerDown);
-      document.removeEventListener("keydown", onEscape);
-    };
+    return () => document.removeEventListener("pointerdown", onPointerDown);
   }, [composerActionsOpen, composerActionsRef, setComposerActionsOpen]);
+  useOverlayEscape(composerActionsOpen, () => setComposerActionsOpen(false));
 }

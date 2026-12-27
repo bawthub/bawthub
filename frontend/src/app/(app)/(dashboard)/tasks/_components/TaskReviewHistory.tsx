@@ -9,6 +9,7 @@ import { BotChip } from "@/lib/bots/BotChip";
 import { useBotColors } from "@/lib/bots/useBotColors";
 import { getPalette, type BotColorPalette } from "@/lib/botColorUtils";
 import { useBots } from "@/lib/useBots";
+import { useKeepTextWhenDeleted } from "@/lib/unsavedText";
 import { ReviewFindings } from "./ReviewFindings";
 import TaskHistoryDisclosure from "./TaskHistoryDisclosure";
 
@@ -119,6 +120,7 @@ export default function TaskReviewHistory({ taskId, description, editable = fals
   const queryClient = useQueryClient();
   const [expanded, setExpanded] = useState(false);
   const [draft, setDraft] = useState("");
+  useKeepTextWhenDeleted(draft);
   const [stage, setStage] = useState<TaskReviewStage>("DESIGN");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);

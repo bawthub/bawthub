@@ -4,6 +4,8 @@
  * only meaningful when sessions are on (signInState.sessionsEnabled()).
  */
 
+import { failureShownByCaller } from "@/lib/backgroundRequest";
+import type { ConnectedApp } from "@/lib/wire/settings";
 import { showSignInScreen } from "./autoSignIn";
 import { passkeySignInProblem } from "./passkeySignInProblem";
 import { createAuthClient } from "better-auth/client";
@@ -122,7 +124,7 @@ export interface SignInSecurity {
 
 /** What sign-in protection this install enforces, as the server reports it. */
 export async function getSignInSecurity(): Promise<SignInSecurity> {
-  const response = await fetch("/api/auth/sign-in-security", { credentials: "same-origin", cache: "no-store" });
+  const response = await fetch("/api/auth/sign-in-security", failureShownByCaller({ credentials: "same-origin", cache: "no-store" }));
   if (!response.ok) throw new Error(`Couldn't load sign-in security (HTTP ${response.status})`);
   return (await response.json()) as SignInSecurity;
 }
@@ -152,7 +154,7 @@ export interface PersonalToken {
 
 /** TASK-2897: personal connection tokens, plus this install's MCP URL. */
 export async function listPersonalTokens(): Promise<{ tokens: PersonalToken[]; mcpUrl: string | null }> {
-  const response = await fetch("/api/auth/personal-tokens", { credentials: "same-origin", cache: "no-store" });
+  const response = await fetch("/api/auth/personal-tokens", failureShownByCaller({ credentials: "same-origin", cache: "no-store" }));
   if (!response.ok) throw new Error("Couldn't load connection tokens");
   return await response.json();
 }
@@ -180,15 +182,8 @@ export function claudeCodeTokenCommand(mcpUrl: string, token: string): string {
   return `claude mcp add --scope user --transport http bawthub ${quote(mcpUrl)} --header ${quote(`Authorization: Bearer ${token}`)}`;
 }
 
-export interface ConnectedApp {
-  clientId: string;
-  name: string | null;
-  scopes: string[];
-  connectedAt: string | null;
-}
-
 export async function listConnectedApps(): Promise<{ apps: ConnectedApp[]; claudeCodeResource: string | null }> {
-  const response = await fetch("/api/auth/connected-apps", { credentials: "same-origin", cache: "no-store" });
+  const response = await fetch("/api/auth/connected-apps", failureShownByCaller({ credentials: "same-origin", cache: "no-store" }));
   if (!response.ok) throw new Error("Couldn't load connected apps");
   return await response.json();
 }

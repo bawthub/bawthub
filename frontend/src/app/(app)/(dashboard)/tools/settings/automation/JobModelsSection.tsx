@@ -5,7 +5,9 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Loader2 } from "lucide-react";
 
 import { Notice } from "@/lib/ui";
+import { useIsAdmin } from "@/lib/useIsAdmin";
 import { ModelSelect } from "@/app/models/ModelSelect";
+import { endpointName } from "@/app/models/endpointOptions";
 import type { ConfigSchemaEntry, ModelEndpoint } from "@/lib/api-types";
 import { jobModelEndpoint, useJobEndpoints } from "@/app/tools/jobModel";
 import { endpointRef } from "@/app/tools/routing/api";
@@ -43,6 +45,7 @@ const ORDER = [
 
 
 export default function JobModelsSection() {
+  const isAdmin = useIsAdmin();
   const queryClient = useQueryClient();
   const [notice, setNotice] = useState<{ tone: "success" | "error"; message: string } | null>(null);
 
@@ -112,8 +115,8 @@ export default function JobModelsSection() {
         <span className="text-caption text-[var(--text-muted)]">global · applies system-wide</span>
       </div>
       <p className="mt-1 text-caption text-[var(--text-secondary)]">
-        The default job model applies to every LLM-using background job; each job
-        can override it below, and inherits the default when left unset.
+        The default job model applies to every LLM-using background job
+        {isAdmin ? "; each job can override it below, and inherits the default when left unset." : " that doesn't name its own."}
       </p>
 
       {notice ? (
@@ -175,7 +178,11 @@ export default function JobModelsSection() {
                     </p>
                   ) : null}
                 </div>
-                <ModelSelect
+                {!isAdmin ? (
+                  <p className="min-w-0 text-body text-white/85 [overflow-wrap:anywhere]">
+                    {endpoint ? endpointName(endpoint) : value || (inheriting ? (base ? endpointName(base) : maintValue) : "") || (key === "subagent_model" ? "Same as the main model" : "None")}
+                  </p>
+                ) : <ModelSelect
                   mode="endpoint"
                   // -1: a saved model this list can't match still shows by name.
                   value={endpoint?.id ?? (value ? -1 : null)}
@@ -194,7 +201,7 @@ export default function JobModelsSection() {
                         ? `Inherits default (${maintValue || "unset"})`
                         : "None"
                   }
-                />
+                />}
               </div>
             );
           })}

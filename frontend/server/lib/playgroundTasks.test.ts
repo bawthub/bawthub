@@ -1,0 +1,40 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { applyCards, type CardRow } from "./playgroundTasks";
+
+const ID = "pg_01JABCDEFGHJKMNPQRSTVWXYZ0";
+const card = (over: Partial<CardRow>): CardRow => ({ shortId: "TASK-1", status: "IN_PROGRESS", specArtifacts: [], checkLinks: [], ...over });
+const link = [{ label: "Mockup", path: `/bots/playground?open=${ID}`, steps: ["Look"] }];
+const filled = (artifact: object, ...cards: CardRow[]) => {
+  const result = { id: ID, revision: 3, approved_revisions: [] as number[], task_id: null as string | null, card_state: undefined as unknown, ...artifact };
+  applyCards(result, cards);
+  return result;
+};
+
+test("a design spec on a card approves exactly the revision it names", () => {
+  const spec = (revision?: number) => card({ status: "WAITING", specArtifacts: [{ id: ID, revision }], checkLinks: link });
+  assert.deepEqual(filled({}, spec(3)).approved_revisions, [3]);
+  assert.deepEqual(filled({ revision: 4, approved_revisions: [2] }, spec(3)).approved_revisions, [2, 3], "a newer draft isn't approved");
+  assert.deepEqual(filled({}, spec()).approved_revisions, []);
+  assert.deepEqual(filled({}, card({ specArtifacts: [{ id: `${ID}9`, revision: 3 }] })).approved_revisions, []);
+});
+
+test("a draft spec whose card still asks about it is not approved", () => {
+  const item = filled({}, card({ status: "REVIEW", specArtifacts: [{ id: ID, revision: 3 }], checkLinks: link }));
+  assert.deepEqual([item.card_state, item.approved_revisions], ["needs_you", []]);
+});
+
+test("needs you only when a card in review links to this item", () => {
+  assert.equal(filled({ task_id: "TASK-1" }, card({ status: "REVIEW" })).card_state, null);
+  assert.equal(filled({ task_id: "TASK-1" }, card({ checkLinks: link })).card_state, null);
+  assert.equal(filled({ task_id: "TASK-1" }, card({ status: "COMPLETED" })).card_state, "done");
+  assert.equal(filled({ task_id: "TASK-1" }, card({}), card({ shortId: "TASK-2", status: "COMPLETED", checkLinks: link })).card_state, null, "another card finishing isn't this one");
+});
+
+test("an item sent without a task takes the newest card naming it; one with a task keeps it", () => {
+  const naming = card({ shortId: "TASK-2", checkLinks: link });
+  assert.equal(filled({}, card({}), naming).task_id, "TASK-2");
+  assert.equal(filled({ task_id: "TASK-1" }, naming, card({})).task_id, "TASK-1");
+  const none = filled({});
+  assert.deepEqual([none.task_id, none.card_state], [null, null]);
+});

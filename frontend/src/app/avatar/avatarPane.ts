@@ -4,6 +4,7 @@ import { useEffect, useLayoutEffect, useState, type RefObject } from "react";
 import { create } from "zustand";
 import { readDevicePreference, writeDevicePreference } from "@/lib/devicePreference";
 import { DEVICE_PREF_KEYS } from "@/lib/prefKeys";
+import { SPLIT_WIDE_QUERY, useSplitView } from "../chat/useSplitView";
 
 /**
  * TASK-3272: the avatar page's conversation is the real chat (ChatUI), not a
@@ -70,6 +71,14 @@ export function avatarChatRemembered(): boolean {
 
 export function rememberAvatarChat(open: boolean): void {
   writeDevicePreference(DEVICE_PREF_KEYS.avatarChatOpen, open ? "1" : null);
+}
+
+/** TASK-3272: beside the avatar the pinned chat is the conversation, so choosing
+ *  another bot there moves the pin; the avatar follows it via the URL. A pin
+ *  that stepped aside (TASK-3927) is left alone. */
+export function switchPinBesideAvatar(slug: string): void {
+  const { pinnedBot, setPinnedBot } = useSplitView.getState();
+  if (pinnedBot && !useAvatarPane.getState().aside && window.matchMedia(SPLIT_WIDE_QUERY).matches) setPinnedBot(slug);
 }
 
 /** Arrange the avatar page (TASK-3927), whether it is open now or about to be. */

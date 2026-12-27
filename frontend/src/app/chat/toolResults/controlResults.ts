@@ -4,6 +4,7 @@
  * React-free.
  */
 
+import { cronText } from "@/lib/comingUp";
 import { asRecord, clip, everyRow, finishedResult, humanize, list, num, plural, str, toolArgs, unwrapToolResult, type Json } from "./parse";
 
 type Call = { status?: string; error?: boolean; result?: unknown; arguments?: unknown };
@@ -110,7 +111,7 @@ function wakeupRow(raw: Json): WakeupRow | null {
     lifecycle: str(raw.lifecycle),
     at: str(raw.next_run_at) ?? str(timing?.once_at),
     taskId: str(raw.description)?.match(/task_id=(TASK-\d+)/)?.[1],
-    repeat: cron ? `cron ${cron}` : interval ? `every ${interval}s` : undefined,
+    repeat: cron ? cronText(cron) ?? `cron ${cron}` : interval ? `every ${interval}s` : undefined,
   };
 }
 

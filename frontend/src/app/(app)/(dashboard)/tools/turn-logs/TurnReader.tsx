@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ArrowDown, ArrowUp, ChevronLeft, Layers, MessageSquareText, Trash2, User, type LucideIcon } from "lucide-react";
 import { Notice } from "@/lib/ui/Notice";
+import { useIsAdmin } from "@/lib/useIsAdmin";
 import LoadingState from "@/app/(app)/(dashboard)/tools/_components/LoadingState";
 import { formatFullTimestamp } from "@/lib/dates";
 import type { TurnLogDetailResponse, TurnLogListResponse } from "@/app/tools/api";
@@ -65,6 +66,7 @@ function ContextText({ body }: { body: string }) {
 }
 
 function TurnCards({ detail, messages }: { detail: TurnLogDetailResponse; messages: TurnLogMessage[] }) {
+  const isAdmin = useIsAdmin();
   const prompt = turnPrompt(detail.user_prompt, messages);
   const note = messages.find((message) => message.isTurnContext);
   return <>
@@ -80,7 +82,8 @@ function TurnCards({ detail, messages }: { detail: TurnLogDetailResponse; messag
         </div>)}
       </dl>
     </TurnCard> : <p className="mx-1 mb-4 mt-1 text-caption text-slate-300/90">
-      {messages.length ? "No context note for this turn." : "The request wasn't saved, so its context can't be shown."}
+      {!isAdmin ? "Only an admin can see the full request."
+        : messages.length ? "No context note for this turn." : "The request wasn't saved, so its context can't be shown."}
     </p>}
     <ResponseCard detail={detail} />
   </>;
@@ -95,8 +98,10 @@ export default function TurnReader({ turn, detail, loading, error, onBack, onWip
   error: string | null;
   /** Set when the list is hidden behind the reader. */
   onBack?: () => void;
-  onWipe: (turnId: string) => void;
+  /** Left out for someone who isn't an admin: they can't wipe a turn. */
+  onWipe?: (turnId: string) => void;
 }) {
+  const isAdmin = useIsAdmin();
   const flowRef = useRef<HTMLDivElement>(null);
   const rawRef = useRef<HTMLDivElement>(null);
   const [atRaw, setAtRaw] = useState(false);
@@ -144,10 +149,10 @@ export default function TurnReader({ turn, detail, loading, error, onBack, onWip
         <button type="button" onClick={jump} disabled={!detail} className={PLAIN_ACTION}>
           {atRaw ? <>Top<ArrowUp className="h-4 w-4" aria-hidden="true" /></> : <>Raw detail<ArrowDown className="h-4 w-4" aria-hidden="true" /></>}
         </button>
-        <button type="button" disabled={!detail || turnState(status) === "running"} onClick={() => detail && onWipe(detail.id)}
+        {onWipe ? <button type="button" disabled={!detail || turnState(status) === "running"} onClick={() => detail && onWipe(detail.id)}
           className={`${ACTION} border-red-400/25 bg-red-500/[0.055] text-red-200 hover:bg-red-500/[0.14]`}>
           <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />Wipe
-        </button>
+        </button> : null}
       </div>
     </header>
     {/* A size container, so Raw detail can fill the view and the jump always lands on it. */}
@@ -168,9 +173,9 @@ export default function TurnReader({ turn, detail, loading, error, onBack, onWip
               </div>
               <button type="button" onClick={() => setViewerOpen(true)} className={PLAIN_ACTION}>View JSON</button>
             </div>
-            <TurnRequestMessages messages={messages} />
+            {isAdmin && <TurnRequestMessages messages={messages} />}
             <TurnToolCalls detail={detail} />
-            <TurnEgressRequests detail={detail} />
+            {isAdmin && <TurnEgressRequests detail={detail} />}
           </div>
         </> : null}
       </div>

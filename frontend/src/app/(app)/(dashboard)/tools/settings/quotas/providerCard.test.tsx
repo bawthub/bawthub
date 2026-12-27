@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createElement } from "react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
 import { AccountDetails, accountIssue, AccountLists, AccountRow, headlineLimit, isApiCredit, USAGE_TO_ADAPTER, type Account } from "./accounts";
 import { balanceRequest } from "@/app/providers/ProviderBalanceControl";
@@ -23,9 +24,9 @@ const descriptor: ProviderDescriptor = {
 const account = (usage: Partial<ProviderUsage> = {}, connected = true, over: Partial<Account> = {}): Account => ({
   provider: { ...report, ...usage }, descriptor: { ...descriptor, connection: { ...descriptor.connection, connected } }, ...over,
 });
-const details = (value: Account, editBalance = false) => renderToStaticMarkup(createElement(AccountDetails, {
+const details = (value: Account, editBalance = false) => renderToStaticMarkup(createElement(QueryClientProvider, { client: new QueryClient() }, createElement(AccountDetails, {
   account: value, onBalanceSaved: () => {}, onVisibility: () => {}, updating: false, editBalance,
-}));
+})));
 const row = (value: Account) => renderToStaticMarkup(createElement(AccountRow, { account: value, onOpen: () => {} }));
 
 const windows: Partial<ProviderUsage> = { kind: "subscription_windows", balance: null, balance_supported: false, limits: [

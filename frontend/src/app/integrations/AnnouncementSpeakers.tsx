@@ -75,7 +75,9 @@ export function useAnnouncementSpeakers(home: string | null) {
     setChosen((now) => (now.includes(id) ? now.filter((other) => other !== id) : [...now, id]));
   };
 
-  return { list, chosen, failure, result, retrying, dirty, load, retry, save, toggle };
+  const reset = () => setChosen(list?.allowed ?? []);
+
+  return { list, chosen, failure, result, retrying, dirty, load, retry, save, toggle, reset };
 }
 
 export default function AnnouncementSpeakers({ state, disabled, readdressed }: {

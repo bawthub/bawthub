@@ -10,6 +10,7 @@
  */
 import { randomUUID } from "node:crypto";
 import type { Prisma } from "@prisma/client";
+import { llmFetch } from "./llmFetch";
 import { prisma } from "./prisma";
 import { publishLookAtChanged } from "./taskWrites/publish";
 import { artifactIdFromLink } from "@/lib/playgroundPath";
@@ -81,10 +82,57 @@ export async function readReviewItems(): Promise<LookAtItem[]> {
   return reviewLookAtItems(cards.map((card): ReviewCardLinks => ({ ...card, updatedAt: card.updatedAt.toISOString() })));
 }
 
-/** What the home page shows: active coordinator items, then undismissed review items. */
-export async function readActiveLookAt(entityId: string): Promise<LookAtItem[]> {
-  const [stored, review] = await Promise.all([readIn(prisma, entityId), readReviewItems()]);
-  return withReview(stored, review);
+/** `user artifactId` to whether that user has the item. It never changes hands, so each is asked once. */
+const canOpen = new Map<string, boolean>();
+const CAN_OPEN_KEPT = 5000;
+
+/** Whether this user has the Playground item a line opens. Only llm-bawt's own "not found" hides the line. */
+async function opensFor(entityId: string, link: string | null): Promise<boolean> {
+  const id = link && artifactIdFromLink(link, "http://app.invalid/");
+  if (!id) return true;
+  const key = `${entityId} ${id}`;
+  const known = canOpen.get(key);
+  if (known !== undefined) return known;
+  try {
+    const { status } = await llmFetch(null, `/v1/playground/${encodeURIComponent(id)}?${new URLSearchParams({ user: entityId })}`, { timeoutMs: 5000 });
+    if (status !== 200 && status !== 404) return true;
+    if (canOpen.size >= CAN_OPEN_KEPT) canOpen.clear();
+    canOpen.set(key, status === 200);
+    return status === 200;
+  } catch {
+    return true;
+  }
+}
+
+/** The review items one user can act on: a mockup sent to someone else won't open for them (TASK-4308). */
+export async function reviewItemsFor(entityId: string): Promise<LookAtItem[]> {
+  const items = await readReviewItems();
+  const opens = await Promise.all(items.map((item) => opensFor(entityId, item.link)));
+  return items.filter((_, index) => opens[index]);
+}
+
+/** A user's list as it stood at `at`. */
+export interface LookAtNow { at: number; items: LookAtItem[]; dismissed: LookAtItem[] }
+
+const lookAtNow = (at: number, stored: Stored, review: LookAtItem[]): LookAtNow =>
+  ({ at, items: withReview(stored, review), dismissed: stored.items.filter((item) => item.dismissedAt) });
+
+/**
+ * What the home page shows: active coordinator items, then undismissed review
+ * items. `at` is taken before anything is read and windows keep the newest, so
+ * a read that finishes late can't bring back a line dismissed meanwhile.
+ */
+export async function readActiveLookAt(entityId: string): Promise<LookAtNow> {
+  const at = Date.now();
+  const [stored, review] = await Promise.all([readIn(prisma, entityId), reviewItemsFor(entityId)]);
+  return lookAtNow(at, stored, review);
+}
+
+/** Send one user's open windows the list as it is now. */
+async function publishNow(entityId: string): Promise<LookAtNow> {
+  const now = await readActiveLookAt(entityId);
+  await publishLookAtChanged({ _type: "look_at_changed", user_id: entityId, at: now.at, items: now.items });
+  return now;
 }
 
 function withReview(stored: Stored, review: LookAtItem[]): LookAtItem[] {
@@ -94,7 +142,7 @@ function withReview(stored: Stored, review: LookAtItem[]): LookAtItem[] {
 }
 
 /** Read-modify-write one user's list under a per-user lock, then publish it. */
-async function mutate(entityId: string, change: (items: LookAtItem[], stored: Stored) => LookAtItem[], dryRun = false): Promise<LookAtItem[]> {
+async function mutate(entityId: string, change: (items: LookAtItem[], stored: Stored) => LookAtItem[], dryRun = false): Promise<LookAtNow> {
   const saved = await prisma.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`${LOOK_AT_PREF_KEY}:${entityId}`}))`;
     const stored = await readIn(tx, entityId);
@@ -118,10 +166,7 @@ async function mutate(entityId: string, change: (items: LookAtItem[], stored: St
     });
     return kept;
   });
-  if (dryRun) return withReview(saved, await readReviewItems());
-  const shown = withReview(saved, await readReviewItems());
-  await publishLookAtChanged({ _type: "look_at_changed", user_id: entityId, at: Date.now(), items: shown });
-  return [...shown, ...saved.items.filter((item) => item.dismissedAt)];
+  return dryRun ? lookAtNow(Date.now(), saved, await reviewItemsFor(entityId)) : publishNow(entityId);
 }
 
 /**
@@ -129,7 +174,7 @@ async function mutate(entityId: string, change: (items: LookAtItem[], stored: St
  * link match a current one keeps its id, so a window's row doesn't flicker.
  * The cap and item shape are checked before anything is written.
  */
-export async function replaceLookAt(entityId: string, input: unknown, setBy: string): Promise<LookAtItem[]> {
+export async function replaceLookAt(entityId: string, input: unknown, setBy: string): Promise<LookAtNow> {
   const parsed = parseLookAtInput(input);
   if ("error" in parsed) throw new LookAtError(parsed.error, 400);
   const wanted = parsed.items;
@@ -148,7 +193,7 @@ export async function replaceLookAt(entityId: string, input: unknown, setBy: str
  * The user marks an item looked at (or Undo brings it back). `dryRun` (a
  * bot-driven browser, lib/automationSession) answers without saving.
  */
-export function setLookAtDismissed(entityId: string, id: string, dismissed: boolean, dryRun = false): Promise<LookAtItem[]> {
+export function setLookAtDismissed(entityId: string, id: string, dismissed: boolean, dryRun = false): Promise<LookAtNow> {
   return mutate(entityId, (items, stored) => {
     // The user's own tick stays, whatever happens to the item.
     stored.approved = stored.approved.filter((line) => line.id !== id);
@@ -225,18 +270,19 @@ export function refreshReviewLookAt(): Promise<void> {
     if (key === lastReviewKey) return;
     lastReviewKey = key;
     const rows = await prisma.userPreference.findMany({ where: { key: LOOK_AT_PREF_KEY }, select: { entityId: true, value: true } });
-    const waiting = new Set(review.map((item) => item.id));
+    // Read after the dismissals: one missing here belongs to a card that has left REVIEW.
+    const waiting = new Set((await readReviewItems()).map((item) => item.id));
     for (const row of rows) {
-      const isWaiting = (id: string) => waiting.has(id);
-      if (!parseStored(row.value).reviewDismissed.every(isWaiting)) {
-        // Its card left REVIEW, so the next time it asks, the line shows again. This publishes too.
-        await mutate(row.entityId, (items, stored) => {
-          stored.reviewDismissed = stored.reviewDismissed.filter(isWaiting);
-          return items;
-        });
+      const gone = parseStored(row.value).reviewDismissed.filter((id) => !waiting.has(id));
+      if (gone.length === 0) {
+        await publishNow(row.entityId);
         continue;
       }
-      await publishLookAtChanged({ _type: "look_at_changed", user_id: row.entityId, at: Date.now(), items: withReview(parseStored(row.value), review) });
+      // The next time that card asks, the line shows again. This publishes too.
+      await mutate(row.entityId, (items, stored) => {
+        stored.reviewDismissed = stored.reviewDismissed.filter((id) => !gone.includes(id));
+        return items;
+      });
     }
   })();
   return pending;

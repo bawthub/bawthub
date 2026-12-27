@@ -19,6 +19,7 @@ import { useEndTapGuard } from "./endTapGuard";
 import { CallMenu } from "./CallMenu";
 import { RECONNECTING } from "../callReconnect";
 import { CallDeviceNotice, useDeviceNotice } from "./CallDeviceNotice";
+import { useWordsAwaitKeyword } from "./CallLiveMessage";
 import { useCallDeviceView } from "../audioDeviceView";
 import { cancelCappedFrame, requestCappedFrame } from "@/lib/cappedFrame";
 import { formatClock } from "@/lib/format";
@@ -97,7 +98,8 @@ export function CallCapsule({ controls }: { controls: VoiceCallControls }) {
   const deviceNotice = useDeviceNotice(devices, isMuted, menuOpen);
   // The caller's unsent words say it themselves (CallLiveMessage), so nothing covers their buttons.
   const words = useVoiceCallControls((s) => !!s.liveUserText);
-  const notice = reconnecting ? (menuOpen || words ? null : RECONNECTING) : deviceNotice;
+  const awaitKeyword = useWordsAwaitKeyword(controls.callBot);
+  const notice = reconnecting ? (menuOpen || words ? null : RECONNECTING) : noSignal && awaitKeyword ? null : deviceNotice;
   return (
     <>
       <span data-testid="call-capsule" style={{ viewTransitionName: "call-capsule" }} className="flex h-[34px] @[40rem]/composer:h-9 shrink-0 items-center rounded-full bg-[#13233c] px-0.5 @[22rem]/composer:gap-0.5">

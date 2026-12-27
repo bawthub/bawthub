@@ -1,5 +1,5 @@
 /** TASK-3871: the password card shows, copies, hides and refuses as designed. */
-import { win } from "./RecallEvidence.mounted.dom";
+import { win } from "@/lib/testing/dom";
 import assert from "node:assert/strict";
 import test, { beforeEach, mock } from "node:test";
 import React, { act } from "react";

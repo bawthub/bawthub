@@ -47,7 +47,7 @@ test("scope failures explain read/write delegation instead of another blind retr
 
 test("upstream failure text is not reflected into UI", async (t) => {
   t.mock.method(globalThis, "fetch", async () => Response.json({ detail: "SECRET" }, { status: 400 }));
-  await assert.rejects(integrationsApi.list(), /integration request failed/);
+  await assert.rejects(integrationsApi.list(), /didn't get an answer/);
   assert.doesNotMatch(integrationError("SECRET"), /SECRET/);
   assert.match(integrationError("keep_access_denied"), /Workspace edition eligibility/);
 });

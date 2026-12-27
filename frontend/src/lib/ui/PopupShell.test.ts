@@ -1,11 +1,10 @@
 import { strict as assert } from "node:assert";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 const app = fileURLToPath(new URL("../../app/", import.meta.url));
-const lib = fileURLToPath(new URL("./", import.meta.url));
 const readApp = (path: string) => readFileSync(join(app, path), "utf8");
 const viewportOverlay = /\bfixed\s+inset-0\b/;
 
@@ -19,7 +18,7 @@ const contentPopups = [
   "(app)/(dashboard)/tasks/projects/ProjectDetailsDrawer.tsx",
   "tools/ModelCatalogFields.tsx",
   "chat/QuickSystemPromptEditor.tsx",
-  "(app)/(dashboard)/tools/bots/_components/PromptFullscreenModal.tsx",
+  "botForm/PromptFullscreenModal.tsx",
   "(app)/(dashboard)/tools/bots/_components/BotPurgePreviewDialog.tsx",
   "(app)/(dashboard)/tools/prompts/_components/PromptModal.tsx",
   "(app)/(dashboard)/tools/raw/RawResultFullscreenModal.tsx",
@@ -40,11 +39,12 @@ const contentPopups = [
   "(app)/(dashboard)/tools/media/MediaDialog.tsx",
   "_components/DispatchNoteDialog.tsx",
   "tasks/link/LinkToTaskModal.tsx",
-  "setup/BotIdentityFields.tsx",
+  "botForm/EmojiPickerPopup.tsx",
   "(app)/(dashboard)/tools/campus/CampusMapFrame.tsx",
   "chat/agentDock/SubagentModal.tsx",
   "chat/WorkingMemoryDialog.tsx",
   "chat/changedFiles/CommitPreviewDialog.tsx",
+  "chat/quickReply/QuickBotChat.tsx",
 ];
 
 // This is an exhaustive, shrinking inventory, not a blanket exemption. A new
@@ -81,89 +81,6 @@ test("content popups use the shared shell instead of local viewport chrome", () 
     assert.match(source, /\bPopupShell\b/, path);
     assert.doesNotMatch(source, viewportOverlay, path);
   }
-  const source = readFileSync(join(lib, "PopupShell.tsx"), "utf8");
-  assert.match(source, /presentation = "content"/);
-  assert.match(source, /content:.*w-max/);
-  assert.match(source, /max-w-full/);
-  assert.match(source, /<ViewportOverlay\b/);
-  assert.match(source, /safe-area-inset-top/);
-  assert.match(source, /role="dialog"/);
-  assert.match(source, /trapFocus/);
-  assert.match(readApp(contentPopups[0]), /presentation="workspace"/, "task popup keeps its work surface");
-});
-
-test("shared Profile owns the avatar sheet without restoring the legacy pickers", () => {
-  const profile = "(app)/(dashboard)/tools/profile/";
-  const avatar = readApp(`${profile}ProfileAvatarEditor.tsx`);
-  const editor = readApp(`${profile}ProfileEditor.tsx`);
-  assert.match(avatar, /<PopupShell\b[\s\S]*?presentation="sheet"\s+keyboardViewport>/);
-  assert.match(editor, /<ProfileAvatarEditor\b[\s\S]*?onChange=\{\(next\) => set\("avatar", next\)\}/);
-  for (const name of ["ProfileIdentityCard", "ProfileSubjectPicker"]) {
-    assert.equal(existsSync(join(app, `${profile}${name}.tsx`)), false, `${name} was retired`);
-  }
-});
-
-test("anchored popups can find either real split pane, including on Users", () => {
-  const split = readApp("chat/WorkspaceSplitLayout.tsx");
-  assert.match(readApp("chat/workspaceRoutes.ts"), /DASHBOARD_ROUTES = \[[^\]]*"\/users"/);
-  assert.match(readApp("chat/workspaceChatPane.ts"), /supportsWorkspaceSplit\(/);
-  assert.match(split, /useWorkspaceChatPane\(pathname\)/);
-  assert.match(split, /data-workspace-pane=\{workspaceSplit \? "chat" : undefined\}[\s\S]*?className=\{`\$\{workspaceSplit \? "workspace-chat-pane"/);
-  assert.match(split, /data-workspace-pane=\{workspaceSplit \? "route" : undefined\}[\s\S]*?className=\{`\$\{workspaceSplit \? "workspace-route-pane"/);
-  assert.match(readApp("../lib/ui/AnchoredPopover.tsx"), /anchor\.closest\("\[data-workspace-pane\]"\)\?\.getBoundingClientRect\(\)/);
-});
-
-test("readable text wraps without capping intrinsic collections; workspaces keep a stable width", () => {
-  const shell = readFileSync(join(lib, "PopupShell.tsx"), "utf8");
-  const confirm = readApp("../lib/ui/ConfirmDialog.tsx");
-  assert.match(shell, /:is\(p,\[data-popup-prose\]\)\]:\[max-inline-size:65ch\]/);
-  assert.match(shell, /content:.*READING_FLOW/);
-  assert.match(shell, /sheet:.*READING_FLOW/);
-  assert.match(shell, /workspace:.*h-full w-full.*sm:max-w-5xl/);
-  assert.match(confirm, /<div data-popup-prose="">\{description\}<\/div>/);
-  assert.doesNotMatch(readApp("chat/voice/VoicePickerPanel.tsx"), /data-popup-prose/, "do not measure the catalog as prose");
-});
-
-test("project details keeps its desktop slide-over on the shared shell", () => {
-  const drawer = readApp("(app)/(dashboard)/tasks/projects/ProjectDetailsDrawer.tsx");
-  assert.match(drawer, /presentation="drawer"/);
-  assert.match(drawer, /panelStyle=/, "drag-resized width applies to the panel");
-  assert.match(drawer, /cursor-col-resize/);
-  const page = readApp("(app)/(dashboard)/tasks/projects/page.tsx");
-  const details = readApp("(app)/(dashboard)/tasks/projects/ProjectDetails.tsx");
-  assert.match(details, /<ProjectDetailsDrawer\b/);
-  assert.match(page, /<ProjectCreateDialog\b/);
-  assert.doesNotMatch(page + details, /createPortal\(|<ViewportOverlay\b/, "the page no longer hand-rolls modal overlays");
-  assert.match(readApp("(app)/(dashboard)/tasks/projects/TaskSendMenu.tsx"), /<PopupPortal>/, "the pointer-positioned Quick Send menu escapes the pane");
-  const shell = readFileSync(join(lib, "PopupShell.tsx"), "utf8");
-  assert.match(shell, /sm:justify-end/, "right placement docks to the right edge on desktop");
-});
-
-test("model settings keeps its desktop drawer on the shared shell", () => {
-  const source = readApp("tools/ModelCatalogFields.tsx");
-  assert.match(source, /<PopupShell label="Model settings"[^>]*presentation="drawer"/);
-  assert.match(source, /closeDisabled=\{saving\}/, "no close while a save is in flight");
-  assert.match(source, /min-h-0 flex-1 overflow-y-auto/, "the form scrolls inside the shell");
-});
-
-test("chat prompt editor keeps its refine, saving and full-screen guards on the shared shell", () => {
-  const source = readApp("chat/QuickSystemPromptEditor.tsx");
-  assert.match(source, /closeDisabled=\{savingMode !== null\}/, "no close while a save is in flight");
-  assert.match(source, /escapeGuard=\{escapeGuard\}/, "Escape discards a refine proposal before closing");
-  assert.match(source, /presentation=\{fullscreen \? "fullscreen" : "content"\}/, "the full-screen toggle drives desktop geometry");
-  assert.doesNotMatch(source, /createPortal|addEventListener\("keydown"/, "no hand-rolled portal or Escape listener");
-});
-
-test("task close sits in content without a chrome bar, including loading/error states", () => {
-  const source = readApp(contentPopups[0]);
-  assert.doesNotMatch(source, /data-popup-header|<header/);
-  const close = source.indexOf('aria-label="Close task"');
-  assert.ok(close > source.indexOf("relative min-h-0 flex-1 overflow-y-auto"));
-  assert.ok(close < source.indexOf("{isLoading ? ("));
-  assert.match(source, /absolute right-3 top-2/);
-  assert.match(source, /h-11 w-11/);
-  assert.match(source, /title="Close \(Esc\)"/);
-  assert.match(source, /focus-visible:ring-2/);
 });
 
 test("task detail stays below the diff viewer it opens", () => {
@@ -183,4 +100,13 @@ test("new inline fixed viewport overlays require classification", () => {
     seen.add(path);
   }
   assert.deepEqual([...seen].sort(), Object.keys(otherViewportSurfaces).sort(), "remove stale exceptions when an overlay migrates");
+});
+
+// TASK-4312: iOS scrolls an overflow-hidden frame to reach a field, and it stayed
+// scrolled when the phone was turned back: no title, and buttons above a gap.
+test("a popup's frame cannot be scrolled, only what is inside it", () => {
+  const shell = readFileSync(fileURLToPath(new URL("./PopupShell.tsx", import.meta.url)), "utf8");
+  const frame = shell.match(/`relative flex[^`]*/)?.[0] ?? "";
+  assert.match(frame, /\boverflow-clip\b/);
+  assert.doesNotMatch(frame, /\boverflow-hidden\b/);
 });

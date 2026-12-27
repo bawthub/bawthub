@@ -1,23 +1,9 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import type { FleetView } from "@/lib/wire/tasks";
 
 // TASK-1754: GET /api/tasks/fleet (server/routes/task-fleet.ts): the task
 // each agent's running (or last) turn is on, resolved by llm-bawt from the
 // turn's own records, and the Doing tasks no turn has touched in the window.
-
-export interface FleetTaskRef { id: string; shortId: string; title: string; status: string }
-export interface FleetBotTask {
-  task: FleetTaskRef;
-  source: "association" | "delivery" | "mutation" | "active_assignment";
-  running: boolean;
-  at: string | null;
-}
-export interface FleetView {
-  available: boolean;
-  windowHours: number;
-  bots: Record<string, FleetBotTask>;
-  executing: string[] | null;
-  stale: string[];
-}
 
 export const FLEET_QUERY_KEY = ["tasks-fleet"] as const;
 

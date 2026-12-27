@@ -1,9 +1,13 @@
 "use client";
 
+import { failureShownByCaller } from "@/lib/backgroundRequest";
+import type { IssuedName, NamePolicy } from "@/lib/wire/settings";
 import { Fragment, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Loader2, Search } from "lucide-react";
 import clsx from "clsx";
+import { useSaveSection } from "@/lib/ui/SaveBar";
+import LoadError from "../../_components/LoadError";
 import SectionHeader from "../_components/SectionHeader";
 import { useLiveRefresh } from "@/lib/notifications/liveRefresh";
 import { notify } from "@/lib/notifications/notify";
@@ -15,7 +19,7 @@ import { serverErrorAlreadyShown } from "@/lib/requestError";
 import { requestApi } from "@/lib/opsApi";
 import {
   NAME_SERVICE_API, STATUS_LABEL, filterNames, invalidWords, nameFacts, nameParts, parseWords, problemText, sortNames, when,
-  type IssuedName, type NamePolicy, type NameServiceView,
+  type NameServiceView,
 } from "./nameServiceView";
 
 /**
@@ -55,11 +59,12 @@ function ConnectForm({ url: initialUrl, onDone, onCancel }: { url: string; onDon
   const [token, setToken] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  useSaveSection({ dirty: url !== initialUrl || !!token, discard: () => { setUrl(initialUrl); setToken(""); onCancel?.(); } });
   const submit = async () => {
     setBusy(true);
     setError(null);
     try {
-      await requestApi(`${NAME_SERVICE_API}/connection`, { method: "PUT", body: JSON.stringify({ url, token }) });
+      await requestApi(`${NAME_SERVICE_API}/connection`, failureShownByCaller({ method: "PUT", body: JSON.stringify({ url, token }) }));
       setToken("");
       notify.success("Name service connected.");
       onDone();
@@ -86,7 +91,7 @@ function ConnectForm({ url: initialUrl, onDone, onCancel }: { url: string; onDon
         <button type="submit" className={primary} disabled={busy || !url.trim() || token.trim().length < 32}>
           {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : null}Connect
         </button>
-        {onCancel ? <button type="button" className={quiet} onClick={onCancel}>Cancel</button> : null}
+        {onCancel ? <button type="button" className={quiet} disabled={busy} onClick={onCancel}>Cancel</button> : null}
       </div>
     </form>
   );
@@ -123,12 +128,14 @@ function NameRow({ row, suffix, pending, setPending, onChanged }: {
   const [error, setError] = useState<string | null>(null);
   const asking = pending?.id === row.id ? pending.kind : null;
   const facts = nameFacts(row);
+  const cancel = () => { setPending(null); setReason(""); setError(null); };
+  useSaveSection({ dirty: asking !== null && asking !== "release" && !!reason.trim(), discard: cancel });
 
   const run = async (path: string, init: RequestInit, done: string) => {
     setBusy(true);
     setError(null);
     try {
-      await requestApi(path, init);
+      await requestApi(path, failureShownByCaller(init));
       notify.success(done);
       setPending(null);
       setReason("");
@@ -187,7 +194,7 @@ function NameRow({ row, suffix, pending, setPending, onChanged }: {
             <button type="button" disabled={busy} className={danger} onClick={() => void confirm()}>
               {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : null}Release
             </button>
-            <button type="button" className={quiet} onClick={() => { setPending(null); setError(null); }}>Cancel</button>
+            <button type="button" className={quiet} disabled={busy} onClick={cancel}>Cancel</button>
           </div>
         </div>
       ) : asking ? (
@@ -204,7 +211,7 @@ function NameRow({ row, suffix, pending, setPending, onChanged }: {
               className={asking === "delete" ? danger : primary}>
               {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : null}{asking === "suspend" ? "Suspend" : "Delete"}
             </button>
-            <button type="button" className={quiet} onClick={() => { setPending(null); setError(null); }}>Cancel</button>
+            <button type="button" className={quiet} disabled={busy} onClick={cancel}>Cancel</button>
           </div>
         </form>
       ) : row.status !== "deleted" ? (
@@ -250,7 +257,7 @@ function DeletedRow({ row, suffix, onChanged }: { row: IssuedName; suffix: strin
         {row.released ? "Released" : "Deleted"} {when(row.changed)}{row.reason ? `: ${row.reason}` : ""}
       </span>
       {row.released ? null : (
-        <button type="button" className="ml-auto shrink-0 text-white/60 underline-offset-2 hover:underline" disabled={busy}
+        <button type="button" className="ml-auto shrink-0 px-2 text-white/60 underline-offset-2 hover:underline pointer-coarse:min-h-11" disabled={busy}
           onClick={() => void release()}>{busy ? "Releasing…" : "Release"}</button>
       )}
     </li>
@@ -269,12 +276,13 @@ function PolicyForm({ policy, onSaved }: { policy: NamePolicy; onSaved: (saved: 
   const next = { blocked: parseWords(blocked), reserved: parseWords(reserved), disclaimer: disclaimer.trim() };
   const bad = invalidWords([...next.blocked, ...next.reserved]);
   const dirty = JSON.stringify(next) !== JSON.stringify({ ...policy, disclaimer: policy.disclaimer.trim() });
+  useSaveSection({ dirty, discard: () => setDraft({}) });
 
   const save = async () => {
     setBusy(true);
     setError(null);
     try {
-      await requestApi(`${NAME_SERVICE_API}/policy`, { method: "PUT", body: JSON.stringify({ policy: next }) });
+      await requestApi(`${NAME_SERVICE_API}/policy`, failureShownByCaller({ method: "PUT", body: JSON.stringify({ policy: next }) }));
       notify.success("Name rules saved.");
       onSaved(next);
       // Keep anything typed while the save was on its way.
@@ -319,8 +327,8 @@ function PolicyForm({ policy, onSaved }: { policy: NamePolicy; onSaved: (saved: 
   );
 }
 
-function NameList({ names, suffix, showDeleted, setShowDeleted, pending, setPending, onChanged }: {
-  names: IssuedName[]; suffix: string; showDeleted: boolean; setShowDeleted: (show: boolean) => void;
+function NameList({ names, suffix, showDeleted, setShowDeleted, pending, setPending, onChanged, search }: {
+  search: string; names: IssuedName[]; suffix: string; showDeleted: boolean; setShowDeleted: (show: boolean) => void;
   pending: Pending; setPending: (p: Pending) => void; onChanged: () => void;
 }) {
   const live = names.filter((row) => row.status !== "deleted");
@@ -334,7 +342,7 @@ function NameList({ names, suffix, showDeleted, setShowDeleted, pending, setPend
           ))}
         </ul>
       ) : (
-        <p className="text-caption text-white/55">No names in use.</p>
+        <p className="text-caption text-white/55">{search.trim() ? `No name in use matches “${search.trim()}”.` : "No names in use."}</p>
       )}
       {deleted.length ? (
         <>
@@ -355,7 +363,7 @@ function NameList({ names, suffix, showDeleted, setShowDeleted, pending, setPend
 
 export default function NameServicePage() {
   const client = useQueryClient();
-  const query = useQuery({ queryKey: KEY, queryFn: () => requestApi<NameServiceView>(NAME_SERVICE_API), retry: false });
+  const query = useQuery({ queryKey: KEY, queryFn: () => requestApi<NameServiceView>(NAME_SERVICE_API, failureShownByCaller()), retry: false });
   useLiveRefresh(() => { void query.refetch(); }, {});
   const refresh = () => { void client.invalidateQueries({ queryKey: KEY }); };
   const [changing, setChanging] = useState(false);
@@ -372,13 +380,11 @@ export default function NameServicePage() {
         description="Install names issued under your domain. Suspend or delete a name that misleads, and set what new names may be."
       />
       {query.isPending ? <p className="text-caption text-white/50">Loading…</p> : null}
-      {query.error ? (
+      {query.error instanceof ApiError && query.error.status === 403 ? (
         <p role="alert" className="rounded-lg bg-red-500/10 p-2 text-caption text-red-300">
-          {query.error instanceof ApiError && query.error.status === 403
-            ? "Only the owner of this BawtHub can manage the name service."
-            : problemText(codeOf(query.error))}
+          Only the owner of this BawtHub can manage the name service.
         </p>
-      ) : null}
+      ) : <LoadError what="Names" load={query}>{problemText(codeOf(query.error))}</LoadError>}
 
       {view && (!view.connected || view.problem || changing) ? (
         <Card title={view.connected ? "Connection" : "Connect your name service"}>
@@ -425,7 +431,7 @@ export default function NameServicePage() {
               <p className="text-caption text-white/55">No names issued yet.</p>
             ) : (
               <NameList names={sortNames(filterNames(working.list.names, search))} suffix={working.list.suffix}
-                showDeleted={showDeleted} setShowDeleted={setShowDeleted} pending={pending} setPending={setPending} onChanged={refresh} />
+                search={search} showDeleted={showDeleted} setShowDeleted={setShowDeleted} pending={pending} setPending={setPending} onChanged={refresh} />
             )}
           </Card>
           <Card title="Rules for new names">

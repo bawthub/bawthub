@@ -32,6 +32,15 @@ test("rich adds GFM tables and highlighted copyable code", () => {
   assert.match(html, /aria-label="Copy code"/);
 });
 
+test("numbers show as written: a list keeps its first number and a bare one is not a list", () => {
+  for (const render of [renderCore, renderRich]) {
+    assert.match(render("3. three\n4. four"), /<ol class="md-ol" start="3">/);
+    assert.match(render("1. one\n2. two"), /<ol class="md-ol">/);
+    assert.match(render("4."), /<p[^>]*>4\.<\/p>/);
+    assert.match(render("It is\n\n4.\n\nEasy."), /<p[^>]*>4\.<\/p>/);
+  }
+});
+
 test("a code block without a language is one block, not inline code per line", () => {
   for (const render of [renderCore, renderRich]) {
     for (const content of ["```\none\n\ntwo\n```", "    one\n    two", "- item\n\n  ```\n  one\n  ```"]) {

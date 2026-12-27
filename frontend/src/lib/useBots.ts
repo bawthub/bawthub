@@ -32,7 +32,6 @@ export interface BotRecord {
   steer_capabilities?: string[];
   agent_backend_config?: {
     session_key?: string;
-    timeout_seconds?: number;
     [key: string]: unknown;
   } | null;
   /** Active persona override (persona id). Null/undefined = base system_prompt. See TASK-477. */
@@ -46,6 +45,7 @@ export interface BotRecord {
   voice_optimized?: boolean;
   tts_mode?: boolean;
   include_summaries?: boolean;
+  uses_tools?: boolean;
   include_in_global_search?: boolean;
   /** Assigned bot tags (TASK-1329), sorted. Null = tags unreadable, never "no tags". See `@/lib/botTags`. */
   tags?: string[] | null;

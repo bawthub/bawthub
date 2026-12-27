@@ -185,7 +185,7 @@ class TypographyCheckTests(unittest.TestCase):
         css = (ROOT / "frontend/src/app/globals.css").read_text()
         self.assertIn("@supports (-webkit-touch-callout: none)", css)
         self.assertIn("@media (pointer: coarse)", css)
-        self.assertIn("font-size: 16px;", css)
+        self.assertIn("font-size: 16px !important;", css)
         self.assertIn(
             "MIN_DIFF_FONT_SCALE = 0.5",
             (ROOT / "frontend/src/app/diffs/useDiffViewPrefs.ts").read_text(),

@@ -2,29 +2,37 @@
 
 import { confirmAction } from "@/lib/ui/confirmAction";
 import { requestJson } from "@/lib/apiClient";
-import { useId, useState, type FormEvent } from "react";
-import { canSetManualBalance, type ProviderUsage } from "@/app/chat/useUsage";
+import { failureShownByCaller } from "@/lib/backgroundRequest";
+import { notify } from "@/lib/notifications/notify";
+import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { canSetManualBalance, reportsOwnBalance, type ProviderUsage } from "@/app/chat/useUsage";
 import { formatUsd, uncountedTurnsNote } from "@/app/chat/usage/providerQuota";
-import { forgetRecentBalanceUpdate } from "@/app/chat/usage/balanceEvents";
+import { applySavedBalance } from "@/app/chat/usage/balanceEvents";
+import { useIsAdmin } from "@/lib/useIsAdmin";
+import { useQueryClient } from "@tanstack/react-query";
 
 const BASE = "/api/chat/proxy/v1/usage";
 
-export async function balanceRequest(provider: ProviderUsage, amount: number | null): Promise<void> {
-  await requestJson<unknown>(`${BASE}/${encodeURIComponent(provider.provider)}/balance`, {
+/** Resolves with the server's fresh usage report for the account. */
+export function balanceRequest(provider: ProviderUsage, amount: number | null): Promise<unknown> {
+  return requestJson<unknown>(`${BASE}/${encodeURIComponent(provider.provider)}/balance`, failureShownByCaller({
     method: amount == null ? "DELETE" : "PUT",
     body: amount == null ? undefined : JSON.stringify({ amount_usd: amount }),
-  }, "Balance request failed");
+  }), "Balance request failed");
 }
 
-/** One balance writer shared by connected account cards and the chat popover.
+/** One balance writer shared by connected account cards, Home and the chat popover.
  * Only the server stamps the anchor time; native credit remains authoritative. */
 export default function ProviderBalanceControl({ provider, onSaved, compact = false, anchorId, focusOnMount = false }: {
   provider: ProviderUsage;
+  /** The saved balance is already in place everywhere it's shown when this runs. */
   onSaved: () => void | Promise<void>;
   compact?: boolean;
   anchorId?: string;
   focusOnMount?: boolean;
 }) {
+  const canManage = useIsAdmin();
+  const queryClient = useQueryClient();
   const inputId = useId();
   const [amount, setAmount] = useState("");
   const [saving, setSaving] = useState(false);
@@ -32,8 +40,19 @@ export default function ProviderBalanceControl({ provider, onSaved, compact = fa
   const supported = canSetManualBalance(provider);
   // An estimate missing uncounted turns is an upper bound: never suggest it as the credit to re-enter.
   const uncounted = provider.balance ? uncountedTurnsNote(provider.balance) : null;
-  const native = provider.balance?.source === "provider_reported" ||
-    (provider.balance_supported === true && provider.manual_balance_supported === false);
+  const native = reportsOwnBalance(provider);
+  const onScreen = useRef(false);
+  useEffect(() => {
+    onScreen.current = true;
+    return () => { onScreen.current = false; };
+  }, []);
+
+  /** The server refused: said in the form, or as a notice once the form is closed. */
+  function refused(title: string, error: unknown) {
+    const text = error instanceof Error ? error.message : "The server gave no reason";
+    if (onScreen.current) setMessage({ text, error: true });
+    else notify.error(text, { title, source: "usage" });
+  }
 
   async function refreshNative() {
     setSaving(true);
@@ -59,15 +78,15 @@ export default function ProviderBalanceControl({ provider, onSaved, compact = fa
     setMessage(null);
     let saved = false;
     try {
-      await balanceRequest(provider, value);
+      const reply = await balanceRequest(provider, value);
       saved = true;
-      forgetRecentBalanceUpdate(provider.provider);
+      applySavedBalance(queryClient, provider.provider, reply);
       setAmount("");
       await onSaved();
       setMessage({ text: "Balance set as of now. New recorded API turns reduce the estimate.", error: false });
     } catch (error) {
-      setMessage({ text: saved ? "Balance saved, but current credit could not be refreshed. Refresh the account to see it."
-        : error instanceof Error ? error.message : "Could not set balance", error: true });
+      if (!saved) refused(`${provider.display_name} balance wasn't saved`, error);
+      else setMessage({ text: "Balance saved, but current credit could not be refreshed. Refresh the account to see it.", error: true });
     } finally {
       setSaving(false);
     }
@@ -79,14 +98,15 @@ export default function ProviderBalanceControl({ provider, onSaved, compact = fa
     setMessage(null);
     let cleared = false;
     try {
-      await balanceRequest(provider, null);
+      const reply = await balanceRequest(provider, null);
       cleared = true;
-      forgetRecentBalanceUpdate(provider.provider);
+      applySavedBalance(queryClient, provider.provider, reply);
       setAmount("");
       await onSaved();
       setMessage({ text: "Balance estimate removed.", error: false });
     } catch (error) {
-      setMessage({ text: cleared ? "Balance removed, but the account could not be refreshed." : error instanceof Error ? error.message : "Could not clear balance", error: true });
+      if (!cleared) refused(`${provider.display_name} balance wasn't removed`, error);
+      else setMessage({ text: "Balance removed, but the account could not be refreshed.", error: true });
     } finally {
       setSaving(false);
     }
@@ -100,6 +120,9 @@ export default function ProviderBalanceControl({ provider, onSaved, compact = fa
     </button>
     {message && <p role={message.error ? "alert" : "status"} className="mt-2 text-caption text-white/75">{message.text}</p>}
   </div>;
+
+  // Reading the provider's own credit is anyone's; setting an estimate is not.
+  if (!canManage) return <p id={anchorId} className="mt-3 scroll-mt-24 text-caption text-white/60">Only an admin can set this balance.</p>;
 
   return <form id={anchorId} onSubmit={(event) => void save(event)} className="mt-3 scroll-mt-24 border-t border-white/10 pt-3">
     <label htmlFor={inputId} className="block text-body font-medium text-white/85">

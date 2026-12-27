@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { helloLine } from "@/app/start/hello";
 import {
-  clockLabel, isFirstReportDue, missingLine, nextDailyLabel, reportHeading, reportLine, reportTimes, whenLabel, zoneLabel,
+  clockLabel, fewLine, isFirstReportDue, missingLine, nextDailyLabel, noSourcesLine, reportHeading, reportLine, reportName, reportTimes, topicChoice,
+  topicFindings, whenLabel, zoneLabel,
   type ReportStatus, type ReportWatch, type TopicReport,
 } from "./topicReports";
 
@@ -76,4 +79,81 @@ test("the bot says hello once the first report is out, however it went", () => {
   assert.equal(isFirstReportDue(watch()), true, "not started yet");
   assert.equal(helloLine(watch({ report: report("written") }), "Jo").line, "Hi, I’m Jo. Your first space report is ready.");
   assert.equal(helloLine(null, "Jo").line, "Hi, I’m Jo. I’m here when you need me.");
+});
+
+test("a topic is a ready-made one or whatever was typed", () => {
+  assert.deepEqual(["space", " World News ", "AI", "  Formula 1 ", " ? ", ""].map(topicChoice), ["space", "world", "AI", "Formula 1", null, null]);
+});
+
+test("the topic box says what a topic finds, and plainly when that is nothing", () => {
+  const check = { topic: "AI", label: "AI", ready_made: false, answered: true };
+  assert.equal(topicFindings({ ...check, count: 23 }), "23 stories about “AI” in the last 24 hours.");
+  assert.equal(topicFindings({ ...check, label: "Railway museums and heritage steam trains", count: 0 }),
+    "No stories in the last 24 hours. You can still use it.", "a long name is left out, so the buttons stay put");
+  assert.equal(topicFindings({ refused: "Keep it shorter." }), "Keep it shorter.");
+  assert.match(topicFindings({ ...check, count: 0 }), /^No stories about “AI” in the last 24 hours\./);
+  assert.match(topicFindings({ ...check, answered: false, count: 0 }), /^Couldn’t find stories/);
+});
+
+test("a typed topic counts the sources its stories came from, and a short report says that was all", () => {
+  const item = (source: string) => ({ text: "A line.", source, url: `https://example.com/${source}` });
+  const told = (items: TopicReport["items"]) => watch({ topic: "AI", label: "AI", noun: "AI", report: report("written", { topic: "AI", source_count: 0, noun: "AI", items }) });
+  const subtitle = (value: ReportWatch) => reportHeading(value, { bot: "Jo", localModel: false }).subtitle;
+  assert.match(subtitle(told([item("A"), item("B"), item("A")])), /Written by Jo from 2 sources\.$/);
+  assert.equal(fewLine(told([item("A"), item("B"), item("C")])), null);
+  assert.equal(fewLine(told([item("A")])), "That’s all I found worth telling from the last 24 hours.");
+  assert.equal(fewLine(watch({ report: report("written", { items: [item("A")] }) })), "That’s all I found worth telling.");
+  assert.doesNotMatch(subtitle(watch({ report: report("nothing_new", { source_count: 0 }) })), /0 sources/);
+});
+
+test("an earlier report is named by when it really came", () => {
+  const name = (slot: string) => reportName(slot, ZONE, NOW);
+  assert.equal(name("2026-12-24T12:00:00Z"), "today’s 7:00 AM report");
+  // Already the 24th in UTC, still the 23rd here.
+  assert.equal(name("2026-12-24T03:00:00Z"), "yesterday’s report");
+  assert.equal(name("2026-12-21T12:00:00Z"), "Monday’s report");
+  assert.equal(name("2026-12-17T12:00:00Z"), "the December 17 report");
+});
+
+test("a quiet second run doesn't deny the news the first one had", () => {
+  const quiet = (slot: string) => watch({ first: false, report: report("nothing_new"), previous: report("written", { id: "r0", slot }) });
+  assert.equal(reportHeading(quiet("2026-12-24T12:00:00Z"), { bot: "Jo", localModel: false }).title, "Nothing else new in space today");
+  assert.equal(helloLine(quiet("2026-12-23T12:00:00Z"), "Jo").line, "Nothing new in space today.");
+});
+
+test("stories the model picked none of are shown, never told as no news", async () => {
+  const items = [{ text: "Sixers win at home", source: "A", url: "https://example.com/a" }];
+  const value = watch({ topic: "ferrets", report: report("nothing_new", { source_count: 0, items }) });
+  assert.deepEqual(reportHeading(value, { bot: "Jo", localModel: true }), {
+    title: "Today’s space headlines are in", subtitle: "Thursday, December 24. From 1 source, not written up." });
+  assert.equal(helloLine(value, "Jo").line, "Today’s headlines are in.");
+  const { default: ReportCard } = await import("@/app/start/ReportCard");
+  const card = (shown: ReportWatch) => renderToStaticMarkup(createElement(ReportCard, { watch: shown, bot: "Jo", model: "M" }));
+  assert.match(card(value), /Jo didn’t pick any of these.*href="https:\/\/example\.com\/a"/s);
+  assert.doesNotMatch(card(value), /I found no|didn’t answer/);
+  assert.match(card(watch({ report: report("nothing_new") })), /I found no space news from the last 24 hours/);
+});
+
+test("earlier stories on a quiet day are labelled as earlier, never as today's", async () => {
+  const items = ["a", "b"].map((id) => ({ text: `Story ${id}`, source: id, url: `https://example.com/${id}`, earlier: true }));
+  const value = watch({ first: false, report: report("nothing_new", { source_count: 0, items }), previous: report("written", { id: "r0", slot: "2026-12-23T12:00:00Z" }) });
+  assert.deepEqual(reportHeading(value, { bot: "Jo", localModel: false }), {
+    title: "Nothing new in space today", subtitle: "Thursday, December 24. Checked at 9:00 AM." });
+  assert.equal(helloLine(value, "Jo").line, "Nothing new in space today.");
+  const { default: ReportCard } = await import("@/app/start/ReportCard");
+  const card = renderToStaticMarkup(createElement(ReportCard, { watch: value, bot: "Jo", model: "M" }));
+  assert.match(card, /Nothing new since .*A few earlier stories that didn’t make a report:.*href="https:\/\/example\.com\/a"/s);
+  assert.doesNotMatch(card, /didn’t pick any/);
+});
+
+test("a failed second run doesn't say the day's report is still to come", () => {
+  const subtitle = (slot: string) => reportHeading(
+    watch({ first: false, report: report("no_sources"), previous: report("written", { id: "r0", slot }) }), { bot: "Jo", localModel: false }).subtitle;
+  assert.equal(subtitle("2026-12-24T12:00:00Z"), "Thursday, December 24. An earlier report came at 7:00 AM.");
+  assert.equal(subtitle("2026-12-23T12:00:00Z"), "Thursday, December 24. Today’s report is still to come.");
+});
+
+test("a search that found nothing isn't told as no news", () => {
+  assert.equal(noSourcesLine(report("no_sources", { noun: "AI", source_count: 0 })), "I couldn’t find any AI news just now");
+  assert.equal(noSourcesLine(report("no_sources")), "I couldn’t get today’s news");
 });

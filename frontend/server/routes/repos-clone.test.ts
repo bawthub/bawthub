@@ -160,7 +160,7 @@ for (const [code, pattern, expected] of [
 ] as const) {
   test(`a classified clone failure ${code} gets its own static reason`, async () => {
     status = 502;
-    payload = { detail: "git https://secret-token@host/repo failed", code };
+    payload = { detail: { code, message: "git https://secret-token@host/repo failed" } };
     const response = await request();
     assert.equal(response.status, expected);
     const body = (await response.json()) as { code?: string; error: string };
@@ -173,7 +173,7 @@ for (const [code, pattern, expected] of [
 test("an unknown or inherited clone failure code keeps the generic message", async () => {
   for (const code of ["made_up", "constructor", "__proto__"]) {
     status = 502;
-    payload = { code };
+    payload = { detail: { code, message: "sensitive" } };
     const body = await (await request()).json();
     assert.deepEqual(body, { error: "Git could not clone this repository. Check access, URL and branch." });
   }
@@ -181,7 +181,7 @@ test("an unknown or inherited clone failure code keeps the generic message", asy
 
 test("GitHub disconnection gets safe actionable connection help", async () => {
   status = 503;
-  payload = { detail: "secret", code: "github_not_connected" };
+  payload = { detail: { code: "github_not_connected", message: "secret" } };
   const response = await request();
   assert.deepEqual(await response.json(), {
     error: "GitHub is not connected. Connect GitHub in Providers, then try again.",
@@ -199,7 +199,7 @@ test("an unconfigured service bearer never sends an unauthenticated clone", asyn
 for (const statusCode of [401, 403, 422, 500]) {
   test(`unexpected upstream ${statusCode} becomes a safe gateway error`, async () => {
     status = statusCode;
-    payload = { detail: "sensitive upstream diagnostics", code: "sensitive-code" };
+    payload = { detail: { code: "sensitive-code", message: "sensitive upstream diagnostics" } };
     const response = await request();
     assert.equal(response.status, statusCode === 401 || statusCode === 500 ? 503 : 502);
     assert.doesNotMatch(await response.text(), /sensitive/);

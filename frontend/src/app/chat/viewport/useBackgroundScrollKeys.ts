@@ -1,4 +1,5 @@
 import { useEffect, type RefObject } from "react";
+import { isAtFollowedEnd, readScrollGeometry } from "./followedEnd";
 import { backgroundScrollAction } from "./scrollInput";
 
 /** Arrow-key step when the transcript scrolls from the page background. */
@@ -37,7 +38,7 @@ export function useBackgroundScrollKeys({ scrollContainerRef, scrollPage, scroll
       else if (action.kind === "top") scrollUserTo(() => 0);
       else scrollUserTo((node) => Math.max(0, Math.min(node.scrollHeight - node.clientHeight, node.scrollTop + action.direction * KEYBOARD_LINE_PX)));
       const downward = (action.kind === "page" && action.direction === "next") || (action.kind === "line" && action.direction === 1);
-      if (downward && el.scrollHeight - el.scrollTop - el.clientHeight < threshold) unlockAndFollow();
+      if (downward && isAtFollowedEnd(readScrollGeometry(el), threshold)) unlockAndFollow();
     };
     window.addEventListener("keydown", handleBackgroundKey);
     return () => window.removeEventListener("keydown", handleBackgroundKey);

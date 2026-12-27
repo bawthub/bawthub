@@ -107,6 +107,7 @@ export default function QuickContinuityControls({
         onMouseDown={(event) => event.preventDefault()}
         disabled={isLoading}
         aria-label={`Continuity: ${label}`}
+        aria-haspopup="true"
         aria-expanded={open}
         aria-controls={open ? panelId : undefined}
         title={`Continuity: ${label}`}
@@ -133,12 +134,6 @@ export default function QuickContinuityControls({
           id={panelId}
           role="group"
           aria-label="Continuity settings"
-          onKeyDown={(event) => {
-            if (event.key === "Escape") {
-              setOpen(false);
-              anchorRef.current?.focus();
-            }
-          }}
         >
           {options.map(({ label: optionLabel, active, icon: OptionIcon, toggle, color }, index) => (
             <button

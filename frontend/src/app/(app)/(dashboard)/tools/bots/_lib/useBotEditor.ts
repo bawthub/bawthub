@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useSearchParams } from "@/lib/routing";
+import { usePathname, useRouter, useSearchParams } from "@/lib/routing";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toolsApi, type BotProfileDetail } from "@/app/tools/api";
 import { useToolsContext } from "@/app/tools/useToolsContext";
@@ -10,12 +10,13 @@ import { BOTS_QUERY_KEY, useBots, type BotRecord } from "@/lib/useBots";
 import type { PurgeReceipt } from "./purgePreview";
 import { notify } from "@/lib/notifications/notify";
 import { notifyRequestFailure } from "@/lib/notifications/notifyRequestFailure";
+import { failureShownByCaller } from "@/lib/backgroundRequest";
 import { serverErrorAlreadyShown } from "@/lib/requestError";
 import { BEHAVIOR_TAG, withTag } from "@/lib/botTags";
 import { tagSetChanged } from "@/app/tools/botTagAssignment";
 import { useBotTagCatalog } from "@/app/tools/useBotTagCatalog";
 import type { BotEditorForm, PromptRevision } from "./types";
-import { toForm } from "./botForm";
+import { TIMEOUT_KEY, timeoutSetting, toForm } from "./botForm";
 import { runtimeFields, withRemoteRuntime } from "./runtimeSwitch";
 import { profilePayload } from "./botPayload";
 import { PROMPT_CACHE_TTL_KEY, storedRow, type StoredSettingRow } from "./promptCacheTtl";
@@ -23,6 +24,8 @@ import { missingModel } from "./modelRule";
 import { persistRevisions, readRevisions } from "./revisions";
 import { isSelectionCurrent } from "./selectionGuard";
 import { emitAppEvent, onAppEvent } from "@/lib/appEvents";
+import { keepLaterEdits } from "@/lib/keepLaterEdits";
+import { asSentence } from "@/lib/asSentence";
 
 /** `bot_profile_changed`: `runtime` is present when a profile save sent it. */
 interface BotRuntimeChanged {
@@ -34,7 +37,10 @@ interface BotRuntimeChanged {
 /** The bot being edited: which one, its form against what the server has, and saving, reactivating or deleting it. */
 export function useBotEditor() {
   const queryClient = useQueryClient();
-  const requestedSlug = useSearchParams().get("bot")?.trim() || "";
+  const searchParams = useSearchParams();
+  const pathname = usePathname();
+  const router = useRouter();
+  const requestedSlug = searchParams.get("bot")?.trim() || "";
   const { selectedBot: navbarSelectedBot, selectedUser } = useToolsContext();
   const sharedSelectedSlug = navbarSelectedBot.trim();
   const { bots, error: botsError } = useBots({ includeInactive: true });
@@ -74,7 +80,7 @@ export function useBotEditor() {
 
       try {
         const [detail, botSettings, globalSettings] = await Promise.all([
-          toolsApi.getBotProfile(slug),
+          toolsApi.getBotProfile(slug, failureShownByCaller()), // The page shows it, with Retry.
           fetchRuntimeSettings(queryClient, { type: "bot", slug }),
           fetchRuntimeSettings(queryClient, GLOBAL_SETTINGS),
         ]);
@@ -126,6 +132,18 @@ export function useBotEditor() {
       return bots[0].slug;
     });
   }, [bots, requestedSlug, sharedSelectedSlug]);
+
+  // An address that names a bot follows the one opened here (picked, created, or left
+  // after a delete), so a reload, a shared link and the tabs' links keep that bot.
+  const addressedSlugRef = useRef("");
+  useEffect(() => {
+    if (addressedSlugRef.current === selectedSlug) return;
+    addressedSlugRef.current = selectedSlug;
+    if (!selectedSlug || !requestedSlug || requestedSlug === selectedSlug) return;
+    const next = new URLSearchParams(searchParams);
+    next.set("bot", selectedSlug);
+    router.replace(`${pathname}?${next}${window.location.hash}`);
+  }, [selectedSlug, requestedSlug, searchParams, pathname, router]);
 
   useEffect(() => {
     if (!selectedSlug) return;
@@ -190,6 +208,15 @@ export function useBotEditor() {
       notify.error(noModel);
       return "refused";
     }
+    // Chat has no Timeout field, so an edit left behind by a runtime switch isn't saved.
+    const timeoutEdited = form.agent_backend !== "default" && form.agent_timeout !== baselineForm?.agent_timeout;
+    let timeout: number | null = null;
+    try {
+      if (timeoutEdited) timeout = timeoutSetting(form.agent_timeout);
+    } catch (err) {
+      notify.error((err as Error).message);
+      return "refused";
+    }
     setSaving(true);
     setError(null);
     try {
@@ -202,10 +229,15 @@ export function useBotEditor() {
       // not send it again, or its own tags would come back as a conflict.
       if (isSelectionCurrent(slug, selectedSlugRef.current)) setBaselineForm((current) => current && {
         ...form,
+        agent_timeout: current.agent_timeout,
         agent_prompt_cache_ttl: current.agent_prompt_cache_ttl,
         history_scope: current.history_scope,
         history_scope_override: current.history_scope_override,
       });
+      if (timeoutEdited) {
+        if (timeout === null) await clearRuntimeSetting(queryClient, scope, TIMEOUT_KEY);
+        else await saveRuntimeSetting(queryClient, scope, TIMEOUT_KEY, timeout);
+      }
       // prompt_cache_ttl (TASK-1636): null (explicit Inherit) deletes the bot row;
       // a present row is written with its value as is.
       const ttlOverride = form.agent_prompt_cache_ttl;
@@ -234,7 +266,7 @@ export function useBotEditor() {
 
       setActiveProfile(refreshed);
       const savedForm = toForm(refreshed, refreshed.default_voice || "", savedSettings.settings);
-      setForm(savedForm);
+      setForm((current) => current && keepLaterEdits(current, form, savedForm));
       setBaselineForm(savedForm);
       onSaveRevision("Saved to server", refreshed.system_prompt);
       if (tags) void invalidateTagCatalog();
@@ -252,7 +284,7 @@ export function useBotEditor() {
       // A tags_changed 409 saved nothing; the form keeps every unsaved edit.
       const changed = tagSetChanged(err);
       if (!serverErrorAlreadyShown(err)) notify.error(changed
-        ? `${changed.message}. Your edits are still here. Current tags: ${changed.currentTags.join(", ") || "none"}; reload this bot, then reapply your tag change.`
+        ? `${asSentence(changed.message)} Your edits are still here. Current tags: ${changed.currentTags.join(", ") || "none"}; reload this bot, then reapply your tag change.`
         : err instanceof Error ? err.message : "Failed to save profile");
       return false;
     } finally {
@@ -299,7 +331,7 @@ export function useBotEditor() {
       if (!isSelectionCurrent(slug, selectedSlugRef.current)) return;
       const changed = tagSetChanged(err);
       if (!serverErrorAlreadyShown(err)) notify.error(changed
-        ? `${changed.message}. Reload this bot to see its current tags.`
+        ? `${asSentence(changed.message)} Reload this bot to see its current tags.`
         : err instanceof Error ? err.message : "Failed to reactivate bot");
     } finally {
       setReactivating(false);

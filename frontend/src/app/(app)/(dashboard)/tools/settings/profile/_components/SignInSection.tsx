@@ -4,6 +4,8 @@ import { useState } from "react";
 import { Fingerprint, Loader2, Pencil, Plus, Trash2 } from "lucide-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button, Input } from "@/lib/ui";
+import { confirmAction } from "@/lib/ui/confirmAction";
+import LoadError from "../../../_components/LoadError";
 import { addPasskey, deletePasskey, listPasskeys, PROXY_ENROLL_UNAVAILABLE, renamePasskey, signInWithPasskey, startOwnerEnroll } from "@/lib/auth/authClient";
 import { formatRelativeTime } from "@/lib/dates";
 import { OidcButtons } from "@/app/auth/OidcButtons";
@@ -99,6 +101,16 @@ export default function SignInSection({ enrollOnly = false }: { enrollOnly?: boo
     onError: (err) => setError(err.message),
   });
 
+  const askRemove = async (key: { id: string; name?: string | null }) => {
+    if (await confirmAction({
+      title: `Remove ${key.name ? `the passkey “${key.name}”` : "this passkey"}?`,
+      description: passkeys.data?.length === 1
+        ? "It's your only passkey. You'll need another way to sign in, such as your password."
+        : "It stops working for signing in here. Your other passkeys stay.",
+      confirmLabel: "Remove passkey",
+    })) remove.mutate(key.id);
+  };
+
   return (
     <section className="rounded-2xl border border-[var(--border-default)] bg-[var(--surface-2)] p-4 sm:p-5" aria-labelledby="sign-in-methods-title">
       <h2 id="sign-in-methods-title" className="text-reading font-semibold text-[var(--text-primary)]">
@@ -115,12 +127,12 @@ export default function SignInSection({ enrollOnly = false }: { enrollOnly?: boo
           </p>
         ) : passkeys.isError && enrollOnly ? (
           <p className="text-body text-white/60">Not signed in. Sign in with a passkey you already have, or add one for this device.</p>
-        ) : passkeys.isError ? (
-          <p role="alert" className="text-body text-rose-200">{passkeys.error.message}</p>
+        ) : !passkeys.data ? (
+          <LoadError what="Passkeys" load={passkeys} />
         ) : passkeys.data.length === 0 ? (
           <p className="text-body text-white/60">No passkeys yet.</p>
         ) : (
-          <ul className="space-y-2">
+          <><LoadError what="Passkeys" load={passkeys} /><ul className="space-y-2">
             {passkeys.data.map((key) => (
               <li key={key.id} className="flex items-center gap-3 rounded-xl border border-white/10 px-3 py-2">
                 <Fingerprint aria-hidden className="h-4 w-4 shrink-0 text-white/60" />
@@ -155,6 +167,7 @@ export default function SignInSection({ enrollOnly = false }: { enrollOnly?: boo
                   <Button
                     variant="ghost"
                     size="sm"
+                    className="pointer-coarse:min-h-11 pointer-coarse:min-w-11"
                     aria-label={`Rename ${key.name || "passkey"}`}
                     onClick={() => setEditing({ id: key.id, name: key.name ?? "", from: key.name ?? "" })}
                   >
@@ -164,15 +177,16 @@ export default function SignInSection({ enrollOnly = false }: { enrollOnly?: boo
                 <Button
                   variant="ghost"
                   size="sm"
+                  className="pointer-coarse:min-h-11 pointer-coarse:min-w-11"
                   aria-label={`Remove ${key.name || "passkey"}`}
                   disabled={remove.isPending}
-                  onClick={() => remove.mutate(key.id)}
+                  onClick={() => void askRemove(key)}
                 >
                   <Trash2 aria-hidden className="h-4 w-4" />
                 </Button>
               </li>
             ))}
-          </ul>
+          </ul></>
         )}
       </div>
 

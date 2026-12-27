@@ -10,6 +10,7 @@ import { openCallMic, type CallMic } from "./callMic";
 import { followSpeaker } from "./audioDevices";
 import { CallWordClock } from "./chat/voice/callWordClock";
 import { startNativeMicSource, type NativeMicSource } from "./nativeShell/handsFree";
+import { connectNativeSpeech, nativeSpeechAvailable, newSpeechContext, NATIVE_LEAD_SECONDS, type NativeSpeech } from "./nativeShell/nativeSpeech";
 
 const getAudioWorkletNode = async (
   audioContext: AudioContext,
@@ -43,6 +44,8 @@ export interface AudioProcessor {
   stopKeepAlive?: () => void;
   /** TASK-3383: the hands-free call's native phone mic, instead of getUserMedia. */
   nativeMic?: NativeMicSource;
+  /** TASK-4503: the iPhone app plays the bot's voice instead of the page. */
+  nativeSpeech?: NativeSpeech;
   /** TASK-3385: the call's mic, owned here and fed to the encoder on audioContext. */
   mic?: CallMic;
   /** TASK-3870: shows the reply's words as their audio is heard. */
@@ -73,6 +76,7 @@ async function disposeAudio(processor: Partial<AudioProcessor>) {
   processor.mic?.stop();
   processor.stopSpeaker?.();
   processor.stopVolume?.();
+  processor.nativeSpeech?.close();
   try { processor.outputWorklet?.disconnect(); } catch { /* already detached */ }
   try { processor.outputGain?.disconnect(); } catch { /* already detached */ }
   try { processor.micAnalyser?.disconnect(); } catch { /* already detached */ }
@@ -104,7 +108,9 @@ export const useAudioProcessor = (
       try {
         if (existing) await disposeAudio(existing);
         if (attempt.cancelled) throw new Error("Voice startup cancelled");
-        const audioContext = resources.audioContext = new AudioContext();
+        // TASK-4503: iOS doesn't play the page's own sound during a phone call the app makes.
+        const appPlays = handsFree && nativeSpeechAvailable();
+        const audioContext = resources.audioContext = appPlays ? newSpeechContext() : new AudioContext();
         resources.stopSpeaker = followSpeaker(audioContext);
         const outputWorklet = resources.outputWorklet = await getAudioWorkletNode(audioContext, "audio-output-processor", {
           // TASK-2949: 240 ms default still chopped the first word of call replies.
@@ -114,14 +120,22 @@ export const useAudioProcessor = (
         const outputGain = resources.outputGain = audioContext.createGain();
         outputGain.gain.value = useVoiceCallControls.getState().volume;
         outputWorklet.connect(outputGain);
-        outputGain.connect(audioContext.destination);
+        const nativeSpeech = resources.nativeSpeech = appPlays ? await connectNativeSpeech(audioContext, "live") : undefined;
+        outputGain.connect(nativeSpeech?.input ?? audioContext.destination);
         resources.stopVolume = useVoiceCallControls.subscribe((s) => {
           outputGain.gain.setValueAtTime(s.volume, audioContext.currentTime);
         });
         const outputAnalyser = resources.outputAnalyser = audioContext.createAnalyser();
         // Hands-free compares both levels once per 80 ms mic page, so it needs the whole page.
         outputAnalyser.fftSize = handsFree ? 4096 : mobileOptimized ? 256 : 1024;
-        outputWorklet.connect(outputAnalyser);
+        if (nativeSpeech) {
+          // The echo gate and the mouth go by what is heard, which is this much later.
+          const delay = audioContext.createDelay(1);
+          delay.delayTime.value = NATIVE_LEAD_SECONDS;
+          outputWorklet.connect(delay).connect(outputAnalyser);
+        } else {
+          outputWorklet.connect(outputAnalyser);
+        }
         resources.inputAnalyser = outputAnalyser;
         const diagnostics = resources.diagnostics = startCallAudioDiagnostics({
           audioContext, outputGain, outputAnalyser, mobileOptimized,
@@ -134,7 +148,7 @@ export const useAudioProcessor = (
           onWord: (text) => useVoiceCallControls.getState().appendBotSpeech(text),
           onHeard: (hearing) => useVoiceCallControls.getState().setBotHeard(hearing),
           onSpeaking: (botSpeaking) => useVoiceCallControls.setState({ botSpeaking }),
-          outputLatency: () => (audioContext.baseLatency || 0) + (audioContext.outputLatency || 0),
+          outputLatency: () => (audioContext.baseLatency || 0) + (audioContext.outputLatency || 0) + (nativeSpeech ? NATIVE_LEAD_SECONDS : 0),
         });
         outputWorklet.port.onmessage = (event: MessageEvent<unknown>) => {
           const played = (event.data as { playedSamples?: unknown } | null)?.playedSamples;
@@ -148,7 +162,9 @@ export const useAudioProcessor = (
         const cutReply = resources.cutReply = () => {
           replyCut = true;
           outputWorklet.port.postMessage({ type: "reset" });
-          words.clear();
+          // After the reset, so nothing queued before it follows.
+          nativeSpeech?.clear();
+          words.cut();
         };
         const replyStarted = resources.replyStarted = () => { replyCut = false; words.clear(); };
         decoder.onmessage = (event: MessageEvent<unknown>) => {
@@ -189,7 +205,7 @@ export const useAudioProcessor = (
           };
           await opusRecorder.start();
           if (attempt.cancelled) throw new Error("Voice startup cancelled");
-          diagnostics.note({ handsFree: true });
+          diagnostics.note({ handsFree: true, sink: nativeSpeech ? "app" : "destination" });
           const micAnalyser = resources.micAnalyser = audioContext.createAnalyser();
           micAnalyser.fftSize = 4096;
           nativeMic.node.connect(micAnalyser);
@@ -197,7 +213,7 @@ export const useAudioProcessor = (
             audioContext, opusRecorder, decoder, outputWorklet,
             inputAnalyser: outputAnalyser, outputAnalyser, micAnalyser, inputBuffer,
             outputGain, stopVolume: resources.stopVolume, diagnostics,
-            stopKeepAlive: resources.stopKeepAlive, words, cutReply, replyStarted, nativeMic, stopSpeaker: resources.stopSpeaker,
+            stopKeepAlive: resources.stopKeepAlive, words, cutReply, replyStarted, nativeMic, nativeSpeech, stopSpeaker: resources.stopSpeaker,
           };
           audioProcessorRef.current = processor;
           return processor;

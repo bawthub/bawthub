@@ -37,7 +37,6 @@ export interface ActiveStream {
   userId: string;
   userMessageId: string;
   assistantMessageId: string;
-  taskId?: string;
   sessionId?: string | null;
   status: StreamStatus;
   content: string;
@@ -52,6 +51,9 @@ export interface ActiveStream {
   /** The stream ended on a protocol terminal ([DONE] or a final
    *  finish_reason), so the reply arrived whole; a bare EOF leaves it unset. */
   protocolComplete?: boolean;
+  /** The app stream announced this reply's turn, so the message arrived even if
+   *  the request itself never gets an answer (TASK-4261). */
+  turnStarted?: boolean;
   startedAt: number;
 }
 
@@ -71,8 +73,6 @@ export interface StartStreamParams {
   /** TASK-269: continuation turn answering a deferred AskUserQuestion. */
   parentTurnId?: string;
   answeredQuestionId?: string;
-  /** Ties the live reply to its task row (TASK-217). */
-  taskId?: string;
   /** TASK-254: the selected thread. */
   sessionId?: string | null;
   /** TASK-3888: "side" sends to the open side chat in `sessionId`. */

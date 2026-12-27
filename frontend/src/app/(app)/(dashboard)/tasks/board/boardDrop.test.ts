@@ -17,11 +17,12 @@ test("dropSlot: before a card above its middle, after it below; the column ancho
 });
 
 /** A droppable for collision tests: its rect, data, the scroll box and the column frame its node sits in. */
-function target(id: string, r: ClientRect, data: BoardDropData, scrollBox?: ClientRect, frameBox?: ClientRect) {
+function target(id: string, r: ClientRect, data: BoardDropData, scrollBox?: ClientRect, frameBox?: ClientRect, stripBox?: ClientRect) {
   const column = frameBox && {
     querySelector: (sel: string) => (sel === `[${BOARD_FRAME_ATTR}]` ? { getBoundingClientRect: () => frameBox } : null),
   };
   const node = {
+    parentElement: stripBox && { getBoundingClientRect: () => stripBox },
     closest: (sel: string) =>
       sel === `[${CARD_SCROLL_ATTR}]` && scrollBox ? { getClientRects: () => [scrollBox] }
       : sel === "[data-lane]" ? column ?? null
@@ -56,6 +57,30 @@ test("boardCollision: a card scrolled out of its column under the drawer is not 
   const hidden = target("card:TASK-9", rect(560, 80), { lane: todo, cardId: "TASK-9" }, scroll);
   const drawer = target("drawer:backlog", rect(560, 200), { lane: BACKLOG_LANE, drawer: true });
   assert.deepEqual(collide({ x: 50, y: 600 }, [column, hidden, drawer]), ["drawer:backlog", "col:todo"]);
+});
+
+test("boardCollision: the space under a short column is that column, inside the strip of columns only", () => {
+  const strip = rect(100, 700, 0, 500);
+  const short = target("col:doing", rect(100, 90), { lane: todo }, undefined, undefined, strip);
+  const tall = target("col:todo", rect(100, 700, 290), { lane: todo }, undefined, undefined, strip);
+  const tab = target("tab:todo", rect(20, 40), { lane: todo }, undefined, undefined, strip);
+  assert.deepEqual(collide({ x: 50, y: 500 }, [tab, short, tall]), ["col:doing"]);
+  assert.deepEqual(collide({ x: 300, y: 500 }, [tab, short, tall]), ["col:todo"]);
+  assert.deepEqual(collide({ x: 285, y: 500 }, [tab, short, tall]), [], "between two columns");
+  assert.deepEqual(collide({ x: 50, y: 80 }, [tab, short, tall]), [], "above it");
+  assert.deepEqual(collide({ x: 50, y: 850 }, [tab, short, tall]), [], "below the board");
+  assert.deepEqual(collide({ x: 520, y: 850 }, [tab, short, tall]), [], "beside the board, where a scrolled column would be");
+});
+
+test("boardCollision: letting go in the margin beside the board is the column at that edge", () => {
+  const strip = rect(100, 700, 24, 836);
+  const first = target("col:review", rect(100, 90, 24, 264), { lane: todo }, undefined, undefined, strip);
+  const last = target("col:done", rect(100, 90, 596, 264), { lane: todo }, undefined, undefined, strip);
+  assert.deepEqual(collide({ x: 862, y: 120 }, [first, last]), ["col:done"]);
+  assert.deepEqual(collide({ x: 862, y: 450 }, [first, last]), ["col:done"], "under a short column");
+  assert.deepEqual(collide({ x: 10, y: 450 }, [first, last]), ["col:review"]);
+  assert.deepEqual(collide({ x: 900, y: 120 }, [first, last]), [], "a pinned chat, not the margin");
+  assert.deepEqual(collide({ x: 862, y: 90 }, [first, last]), [], "above the board");
 });
 
 test("boardCollision: on phones a column under the pager tabs leaves the tabs the target", () => {

@@ -3,6 +3,7 @@ import type { Dispatch, ReactNode, SetStateAction } from "react";
 import { Textarea, Notice } from "@/lib/ui";
 import StatusBadge from "@/app/(app)/(dashboard)/tools/_components/StatusBadge";
 import { formatShortTimestamp } from "@/lib/dates";
+import { ADMIN_ONLY_NOTE } from "@/lib/useIsAdmin";
 import type {
   PromptRecord,
   PromptScopeType,
@@ -29,8 +30,11 @@ import {
 } from "../_lib/promptEditor";
 import { Btn, VersionCard } from "./PromptControls";
 import PromptModal from "./PromptModal";
+import RetryButton from "../../../tasks/_components/RetryButton";
 
 export type PromptEditorDialogProps = {
+  /** The text and its history, for someone who isn't an admin. */
+  readOnly?: boolean;
   promptKey: string;
   scopeType?: PromptScopeType;
   scopeId?: string;
@@ -41,6 +45,7 @@ export type PromptEditorDialogProps = {
   hasUnsavedChanges: boolean;
   detailLoading: boolean;
   detailError: string | null;
+  retryDetail: () => void;
   notice: PromptNoticeState | null;
   setNotice: Dispatch<SetStateAction<PromptNoticeState | null>>;
   showAdvanced: boolean;
@@ -60,6 +65,7 @@ export type PromptEditorDialogProps = {
   versions: PromptVersionsResponse | null;
   versionsLoading: boolean;
   versionsError: string | null;
+  retryVersions: () => void;
   saveDraft: () => Promise<void>;
   saveLoading: boolean;
   resetOverride: () => Promise<void>;
@@ -69,6 +75,7 @@ export type PromptEditorDialogProps = {
 
 /** Shared prompt editor popup; the scoped controller owns state and writes. */
 export default function PromptEditorDialog({
+  readOnly = false,
   promptKey,
   scopeType = "global",
   scopeId,
@@ -79,6 +86,7 @@ export default function PromptEditorDialog({
   hasUnsavedChanges,
   detailLoading,
   detailError,
+  retryDetail,
   notice,
   setNotice,
   showAdvanced,
@@ -98,6 +106,7 @@ export default function PromptEditorDialog({
   versions,
   versionsLoading,
   versionsError,
+  retryVersions,
   saveDraft,
   saveLoading,
   resetOverride,
@@ -110,13 +119,41 @@ export default function PromptEditorDialog({
     && selectedPrompt.scope_type === scopeType
     && (scopeType !== "bot" || selectedPrompt.scope_id === scopeId);
   const working = saveLoading || resetLoading;
+  const history = (
+    <div className="grid gap-2">
+      {versionsLoading ? (
+        <div className="flex items-center gap-2 py-8 text-body text-white/40">
+          <Loader2 className="h-4 w-4 animate-spin" /> Loading history…
+        </div>
+      ) : versionsError ? (
+        <Notice tone="error" action={<RetryButton onRetry={retryVersions} label="Retry loading history" />}>
+          {versionsError}
+        </Notice>
+      ) : versions?.versions.length ? (
+        versions.versions.map((version) => (
+          <VersionCard
+            key={version.version}
+            version={version}
+            onRestore={readOnly ? undefined : () => {
+              setEditor((current) => (current
+                ? { ...current, body: version.body, changeNote: `Restored v${version.version}` }
+                : null));
+              setNotice({ tone: "success", message: `Loaded v${version.version} into the editor. Save to apply it.` });
+            }}
+          />
+        ))
+      ) : (
+        <p className="py-8 text-center text-body text-white/35">No versions yet.</p>
+      )}
+    </div>
+  );
   return (
     <PromptModal
       title={selectedPrompt?.title || promptKey}
       description={promptKey}
       onClose={closeEditor}
       footer={
-        editor && selectedPrompt ? (
+        editor && selectedPrompt && !readOnly ? (
           <div className="grid grid-cols-3 gap-2 sm:grid-cols-[auto_auto_1fr_auto]">
             <Btn
               onClick={() => {
@@ -148,7 +185,7 @@ export default function PromptEditorDialog({
           <Loader2 className="h-5 w-5 animate-spin" /> Loading prompt…
         </div>
       ) : detailError ? (
-        <Notice tone="error">
+        <Notice tone="error" action={<RetryButton onRetry={retryDetail} label="Retry loading this prompt" />}>
           {detailError}
         </Notice>
       ) : editor && selectedPrompt ? (
@@ -168,16 +205,18 @@ export default function PromptEditorDialog({
             </span>
           </div>
           <p className="text-body text-white/60">
-            Saving any change creates a tenant override, even if the text is unchanged.{" "}
-            {scopeType === "bot" ? "Remove override returns to the global prompt." : "Reset follows the current and future product defaults."}
-            {selectedPrompt.default_version ? ` Current product version: ${selectedPrompt.default_version.slice(0, 8)}.` : ""}
+            {readOnly ? ADMIN_ONLY_NOTE : <>
+              Saving any change creates a tenant override, even if the text is unchanged.{" "}
+              {scopeType === "bot" ? "Remove override returns to the global prompt." : "Reset follows the current and future product defaults."}
+              {selectedPrompt.default_version ? ` Current product version: ${selectedPrompt.default_version.slice(0, 8)}.` : ""}
+            </>}
           </p>
 
           {retired ? (
             <Notice tone="warning">{retiredPromptMessage(selectedPrompt)}</Notice>
           ) : null}
 
-          <label className="flex items-start gap-2 rounded-xl border border-white/[0.08] bg-white/[0.025] px-3 py-2 text-body text-white/70">
+          {!readOnly && <label className="flex items-start gap-2 rounded-xl border border-white/[0.08] bg-white/[0.025] px-3 py-2 text-body text-white/70">
             <input
               type="checkbox"
               className="mt-1 h-4 w-4 shrink-0"
@@ -200,7 +239,7 @@ export default function PromptEditorDialog({
                   : "Saving does not publish this text or remove your override. Export requires explicit key selection and approval."}
               </span>
             </span>
-          </label>
+          </label>}
 
           {notice ? (
             <Notice tone={notice.tone} onDismiss={() => setNotice(null)}>{notice.message}</Notice>
@@ -210,6 +249,13 @@ export default function PromptEditorDialog({
           {scopeDetails}
 
           <div className="grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1.65fr)_minmax(18rem,0.75fr)]">
+            {readOnly ? <>
+              <pre className={`min-w-0 self-start whitespace-pre-wrap break-words rounded-2xl border border-white/[0.08] bg-slate-950/70 p-4 ${promptMonoClass} text-body leading-relaxed text-white/85`}>{selectedPrompt.body || "This prompt is empty."}</pre>
+              <section aria-label="History" className="grid min-w-0 content-start gap-3 rounded-2xl border border-white/[0.08] bg-white/[0.025] p-4">
+                <h3 className="text-body font-medium text-white/80">History</h3>
+                {history}
+              </section>
+            </> : <>
             <div className="grid min-w-0 gap-4 rounded-2xl border border-white/[0.08] bg-white/[0.025] p-3 sm:p-4">
               <div className="grid min-w-0 gap-3 sm:grid-cols-2">
                 <label className="grid gap-1.5 text-body text-white/50">
@@ -463,44 +509,11 @@ export default function PromptEditorDialog({
                 ) : null}
 
                 {activeTab === "history" ? (
-                  <div className="grid gap-2">
-                    {versionsLoading ? (
-                      <div className="flex items-center gap-2 py-8 text-body text-white/40">
-                        <Loader2 className="h-4 w-4 animate-spin" /> Loading history…
-                      </div>
-                    ) : versionsError ? (
-                      <Notice tone="error">
-                        {versionsError}
-                      </Notice>
-                    ) : versions?.versions.length ? (
-                      versions.versions.map((version) => (
-                        <VersionCard
-                          key={version.version}
-                          version={version}
-                          onRestore={() => {
-                            setEditor((current) =>
-                              current
-                                ? {
-                                    ...current,
-                                    body: version.body,
-                                    changeNote: `Restored v${version.version}`,
-                                  }
-                                : null,
-                            );
-                            setNotice({
-                              tone: "success",
-                              message: `Loaded v${version.version} into the editor. Save to apply it.`,
-                            });
-                          }}
-                        />
-                      ))
-                    ) : (
-                      <p className="py-8 text-center text-body text-white/35">No versions yet.</p>
-                    )}
-                  </div>
+                  history
                 ) : null}
               </div>
             </aside>
+            </>}
           </div>
         </div>
       ) : null}

@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { AlertTriangle, CloudOff, ExternalLink, Loader2 } from "lucide-react";
-import { clockAt, missingLine, type ReportItem, type ReportWatch, type TopicReport } from "@/lib/topicReports";
+import { clockAt, earlierLine, fewLine, missingLine, newsAbout, noSourcesLine, pickedNone, reportName, type ReportItem, type ReportWatch, type TopicReport } from "@/lib/topicReports";
 import ReportControls from "./ReportControls";
 import { tryReportNow } from "./reportStore";
 import { CARD, SECONDARY, TEXT_LINK } from "./styles";
@@ -68,10 +68,10 @@ function NoSources({ watch, report }: { watch: ReportWatch; report: TopicReport 
     <div className="flex flex-wrap items-start gap-3.5 px-4 py-4 sm:flex-nowrap sm:items-center sm:px-5">
       <CloudOff className="mt-0.5 h-5 w-5 shrink-0 text-amber-200" aria-hidden="true" />
       <div className="min-w-0 flex-1 basis-[calc(100%-40px)] sm:basis-auto" role="status">
-        <h2 className="text-reading font-semibold text-white/90">I couldn’t get today’s news</h2>
+        <h2 className="text-reading font-semibold text-white/90">{noSourcesLine(report)}</h2>
         <p className="mt-1 text-body leading-6 text-white/65">
-          {error ?? (tried ? `Tried just now: still no answer from the ${sources} sources.${again}`
-            : `None of the ${sources} sources answered, so this computer may be offline.${again}`)}
+          {error ?? (tried ? `Tried just now: still ${sources ? `no answer from the ${sources} sources` : "nothing"}.${again}`
+            : `${sources ? `None of the ${sources} sources answered, so this computer may be offline.` : "The news search may have missed some, or isn’t working right now."}${again}`)}
         </p>
       </div>
       <button type="button" className={`${SECONDARY} max-sm:w-full`} disabled={trying} onClick={() => void attempt()}>{trying ? "Trying…" : "Try now"}</button>
@@ -84,7 +84,8 @@ function Body({ watch, bot, model }: { watch: ReportWatch; bot: string; model: s
   switch (report?.status) {
     case "written": {
       const missing = missingLine(report);
-      return <><Told items={report.items} />{missing && <p className={`${AMBER} border-t`}><AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />{missing}</p>}</>;
+      const few = fewLine(watch);
+      return <><Told items={report.items} />{few && <p className="border-t border-white/10 px-4 py-3 text-body text-white/65 sm:px-5">{few}</p>}{missing && <p className={`${AMBER} border-t`}><AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />{missing}</p>}</>;
     }
     case "writing":
       return <><Running over>{`${bot} is writing your report. These are the headlines it’s working from.`}</Running><Headlines items={report.items} /></>;
@@ -95,18 +96,30 @@ function Body({ watch, bot, model }: { watch: ReportWatch; bot: string; model: s
           <Headlines items={report.items} />
         </>
       );
-    case "nothing_new":
+    case "nothing_new": {
+      if (pickedNone(report)) {
+        return (
+          <>
+            <p className="border-b border-white/10 px-4 py-3 text-body text-white/65 sm:px-5">{`${bot} didn’t pick any of these for a written report. They’re the headlines it found.`}</p>
+            <Headlines items={report.items} />
+          </>
+        );
+      }
+      const earlier = earlierLine(report);
       return (
         <>
-          <p className="px-4 py-4 text-reading text-white/80 sm:px-5">Nothing new since {watch.cadence === "weekly" ? "last week’s" : "yesterday’s"} report.</p>
+          <p className={`px-4 py-4 text-reading text-white/80 sm:px-5 ${earlier ? "border-b border-white/10" : ""}`}>{previous ? `Nothing new since ${reportName(previous.slot, watch.timezone)}.`
+            : `I found no ${newsAbout(report.noun)} from the last ${watch.cadence === "weekly" ? "week" : "24 hours"}.`}{earlier && ` ${earlier}`}</p>
+          {earlier && <Headlines items={report.items} />}
           {!!previous?.items.length && (
             <details className="border-t border-white/10">
-              <summary className="min-h-11 cursor-pointer px-4 py-3 text-body text-white/70 sm:px-5">{watch.cadence === "weekly" ? "Last week’s" : "Yesterday’s"} report</summary>
+              <summary className="min-h-11 cursor-pointer px-4 py-3 text-body text-white/70 sm:px-5 first-letter:uppercase">{reportName(previous.slot, watch.timezone)}</summary>
               <div className="border-t border-white/[0.06]"><Told items={previous.items} /></div>
             </details>
           )}
         </>
       );
+    }
     case "no_sources":
       // A new attempt starts the note over.
       return <NoSources key={report.id} watch={watch} report={report} />;
@@ -114,7 +127,7 @@ function Body({ watch, bot, model }: { watch: ReportWatch; bot: string; model: s
       if (!report && watch.state !== "on") return <p className="px-4 py-4 text-reading text-white/80 sm:px-5">No report yet.</p>;
       return (
         <div className="min-h-[264px]">
-          <Running over={false}>{`Collecting today’s ${report?.noun ?? watch.noun} news${report?.source_count ? ` from ${report.source_count} sources` : ""}.`}</Running>
+          <Running over={false}>{`Collecting today’s ${newsAbout(report?.noun ?? watch.noun)}${report?.source_count ? ` from ${report.source_count} sources` : ""}.`}</Running>
         </div>
       );
   }

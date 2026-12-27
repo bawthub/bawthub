@@ -20,6 +20,8 @@ interface AvatarStore {
   animationClips: AnimationClipConfig[];
   modelsLoaded: boolean;
   animationsLoaded: boolean;
+  /** The last read failed, so an empty list isn't an answer. */
+  animationsFailed: boolean;
   /** Map of modelPath → timestamp, incremented when a photo is saved. Used to bust image cache in cards. */
   photoVersions: Record<string, number>;
   /** Animation a bot's reply chose — consumed by the AvatarViewer showing that bot, cleared after playing. */
@@ -44,6 +46,7 @@ export const useAvatarStore = create<AvatarStore>()((set, get) => ({
   animationClips: [],
   modelsLoaded: false,
   animationsLoaded: false,
+  animationsFailed: false,
   photoVersions: {},
   pendingAnimation: null,
   triggerAnimation: (name, botId) => set({ pendingAnimation: { name, botId } }),
@@ -65,11 +68,12 @@ export const useAvatarStore = create<AvatarStore>()((set, get) => ({
 
   fetchAnimations: async () => {
     if (get().animationsLoaded) return;
+    set({ animationsFailed: false });
     try {
       const r = await fetch("/api/avatar/animations");
-      if (!r.ok) return;
-      const data: AnimationClipConfig[] = await r.json();
-      if (Array.isArray(data)) {
+      const data: AnimationClipConfig[] | null = r.ok ? await r.json() : null;
+      if (!Array.isArray(data)) set({ animationsFailed: true });
+      else {
         // Sort alphabetically, then promote DEFAULT_IDLE_ANIMATION to front
         const sorted = [...data].sort((a, b) => a.name.localeCompare(b.name));
         const idleIdx = sorted.findIndex((c) => c.name === DEFAULT_IDLE_ANIMATION);
@@ -78,6 +82,7 @@ export const useAvatarStore = create<AvatarStore>()((set, get) => ({
       }
     } catch (err) {
       console.error("[AvatarStore] Failed to fetch animations:", err);
+      set({ animationsFailed: true });
     }
   },
 

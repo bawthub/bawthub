@@ -48,13 +48,21 @@ test("a long message is shortened to Apple's limit without cutting an emoji", ()
   assert.equal(server, SERVER, "a tap must open the server that sent it");
 });
 
+test("a picture's path is there for the app to load, and only then may it change the notification", () => {
+  const push = { title: "Fixture", body: "hi", url: "/chat/fixture", server: SERVER };
+  const withPicture = JSON.parse(applePayload({ ...push, image: "/api/chat/uploads/ma_1/preview" }));
+  assert.equal(withPicture.image, "/api/chat/uploads/ma_1/preview");
+  assert.equal(withPicture.aps["mutable-content"], 1);
+  assert.equal("mutable-content" in JSON.parse(applePayload(push)).aps, false);
+});
+
 test("a device is the app's only on Apple's own address, and needs the app's ID", () => {
   assert.ok(isAppleDevice(DEVICE));
   assert.ok(isAppleDevice(SANDBOX));
   assert.equal(isAppleDevice(WEB), false);
   assert.equal(isAppleDevice(`${DEVICE}/../x`), false);
   assert.deepEqual(parseSubscription({ endpoint: DEVICE, topic: "com.example.app", server: SERVER }),
-    { endpoint: DEVICE, p256dh: "", auth: "", apnsTopic: "com.example.app", appServer: SERVER });
+    { endpoint: DEVICE, p256dh: "", auth: "", apnsTopic: "com.example.app", appServer: SERVER, rings: false });
   for (const server of [undefined, "", `${SERVER}/`, `${SERVER}/chat`, "one.example.test", "capacitor://localhost"]) {
     assert.ok("error" in parseSubscription({ endpoint: DEVICE, topic: "com.example.app", server }), String(server));
   }
@@ -77,8 +85,8 @@ function deps(over: Partial<WebPushDeps>) {
   const all: WebPushDeps = {
     vapid: async () => ({ publicKey: "pub", privateKey: "priv" }),
     list: async () => [
-      { id: "app", endpoint: DEVICE, p256dh: "", auth: "", apnsTopic: "com.example.app", appServer: SERVER },
-      { id: "web", endpoint: "https://fcm.googleapis.com/x", p256dh: "k", auth: "a", apnsTopic: null, appServer: null },
+      { id: "app", endpoint: DEVICE, p256dh: "", auth: "", apnsTopic: "com.example.app", appServer: SERVER, rings: false },
+      { id: "web", endpoint: "https://fcm.googleapis.com/x", p256dh: "k", auth: "a", apnsTopic: null, appServer: null, rings: false },
     ],
     remove: async (ids) => void removed.push(...ids),
     markSent: async () => {},
@@ -94,13 +102,13 @@ const MESSAGE = { title: "Fixture", body: "Done", url: "/chat/fixture" };
 
 test("one message reaches the app and the browsers", async () => {
   const d = deps({});
-  assert.deepEqual(await pushToUsers(["user-a"], MESSAGE, d.all), { devices: 2, sent: 2, failed: 0, pruned: 0 });
+  assert.deepEqual(await pushToUsers(["user-a"], MESSAGE, d.all), { devices: 2, sent: 2, rang: 0, failed: 0, pruned: 0 });
   assert.deepEqual(d.sent.sort(), [`app com.example.app ${SERVER}/chat/fixture`, "web"]);
 });
 
 test("without an Apple key the browsers still get it and the phone stays on", async () => {
   const d = deps({ appleKey: async () => null });
-  assert.deepEqual(await pushToUsers(["user-a"], MESSAGE, d.all), { devices: 2, sent: 1, failed: 1, pruned: 0 });
+  assert.deepEqual(await pushToUsers(["user-a"], MESSAGE, d.all), { devices: 2, sent: 1, rang: 0, failed: 1, pruned: 0 });
   assert.deepEqual(d.removed, []);
 });
 

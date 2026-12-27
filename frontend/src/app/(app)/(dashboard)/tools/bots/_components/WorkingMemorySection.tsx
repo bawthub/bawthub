@@ -4,6 +4,8 @@ import { useMemo, useState } from "react";
 import { RefreshCw } from "lucide-react";
 import { useBotIcon } from "@/lib/bots/useBotIcon";
 import { Button, Notice } from "@/lib/ui";
+import { useIsAdmin } from "@/lib/useIsAdmin";
+import { asSentence } from "@/lib/asSentence";
 import { SettingSwitch } from "../../settings/context/_components/ContextSettingEditor";
 import { ContextFold } from "../../settings/context/_components/ContextSection";
 import { ToggleButton } from "./ToggleButton";
@@ -52,7 +54,9 @@ export function WorkingMemorySection({ botId, user, number }: { botId: string; u
       <RefreshCw className={`h-3.5 w-3.5 ${memory.loading ? "animate-spin" : ""}`} />
     </Button>
   );
-  const optIn = "Per-bot opt-in (working_memory_enabled): the bot's working_memory_* tools, prompt section and change notice";
+  // Whether the bot has one at all is an admin's setting; the items are the user's own.
+  const isAdmin = useIsAdmin();
+  const optIn ="Per-bot opt-in (working_memory_enabled): the bot's working_memory_* tools, prompt section and change notice";
   const body = (
     <>
       {memory.enabledError && (
@@ -70,7 +74,7 @@ export function WorkingMemorySection({ botId, user, number }: { botId: string; u
       {memory.refusal ? (
         <Notice tone="warning" size="sm">
           {memory.refusal.code === "protected_bot"
-            ? `Working memory is refused for ${botId}: ${memory.refusal.message}.`
+            ? `Working memory is refused for ${botId}: ${asSentence(memory.refusal.message)}`
             : `Working memory unavailable: ${memory.refusal.message}`}
         </Notice>
       ) : (
@@ -146,8 +150,8 @@ export function WorkingMemorySection({ botId, user, number }: { botId: string; u
             </div>
           )}
           <div className="ml-auto flex items-center gap-2.5">
-            <SettingSwitch label="Working memory" title={optIn} on={memory.enabled === true}
-              disabled={memory.enabled === null || memory.savingEnabled} onChange={(on) => void memory.setEnabled(on)} />
+            {isAdmin && <SettingSwitch label="Working memory" title={optIn} on={memory.enabled === true}
+              disabled={memory.enabled === null || memory.savingEnabled} onChange={(on) => void memory.setEnabled(on)} />}
             {refresh}
           </div>
         </div>
@@ -165,13 +169,13 @@ export function WorkingMemorySection({ botId, user, number }: { botId: string; u
           {memory.list ? ` · v${memory.list.version}` : ""}
         </span>
         <div className="ml-auto flex items-center gap-1.5">
-          <ToggleButton
+          {isAdmin ? <ToggleButton
             label={memory.enabled ? "Enabled" : "Disabled"}
             active={memory.enabled === true}
             disabled={memory.enabled === null || memory.savingEnabled}
             onClick={() => void memory.setEnabled(!memory.enabled)}
             title={optIn}
-          />
+          /> : memory.enabled !== null && <span className="text-caption text-white/60">{memory.enabled ? "On" : "Off"}</span>}
           {refresh}
         </div>
       </div>

@@ -3,6 +3,7 @@
  * dispatched task ends. One shape per write, for its writer and for the tests that hold it to its guard.
  */
 
+import type { DispatchMode } from "@/lib/wire/tasks";
 import { randomUUID } from "node:crypto";
 import type { Prisma, TaskStatus } from "@prisma/client";
 import { DISPATCH_ACTOR } from "../agentActivity";
@@ -13,10 +14,6 @@ import type { TaskStatusWrite } from "./status";
  * COMPLETED, CANCELLED) comes back only when asked for; BUG only by a human.
  */
 export const DISPATCHABLE_STATUSES = ["QUEUED", "PLANNING", "REFINED", "IN_PROGRESS", "FAILED", "BLOCKED", "WAITING"] as const;
-
-/** What a dispatched bot is asked to do: the work, a plan for it, or the changes a reviewer asked for. */
-export const DISPATCH_MODES = ["execute", "plan", "review"] as const;
-export type DispatchMode = typeof DISPATCH_MODES[number];
 
 /** The status a dispatch holds the task in while its bot works. */
 export const DISPATCH_CLAIMED_STATUS: Record<DispatchMode, "IN_PROGRESS" | "PLANNING"> = {

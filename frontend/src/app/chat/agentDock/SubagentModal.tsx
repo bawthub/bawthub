@@ -2,6 +2,7 @@
 
 import React, { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { PopupShell } from "@/lib/ui";
+import { useBackClosesViewer } from "@/lib/navigationGuard";
 import { X, Check, Loader2, Zap, Minus } from "lucide-react";
 import { ChildToolCallsContext } from "../toolMeta";
 import { AgentSubagentBody } from "../ClaudeToolCallCard";
@@ -28,6 +29,7 @@ export default function SubagentModal({ entries, initialId, onClose }: SubagentM
 
   // If the active tab disappears (rare), fall back to the first entry.
   const active = entries.find((e) => e.id === activeId) ?? entries[0];
+  useBackClosesViewer(!!active);
   const scrollRef = useRef<HTMLDivElement>(null);
   // TASK-2367: the main chat's scroll owner — follow-tail, locked reading
   // that holds the reader's anchor while cards expand, and jump-to-tail.

@@ -1,27 +1,31 @@
-import { clockLabel, REPORT_TOPICS, reportTimes } from "@/lib/topicReports";
+import { clockLabel, pickedTopic, REPORT_TOPICS, reportTimes } from "@/lib/topicReports";
 import { RadioGroup } from "@/lib/ui/RadioGroup";
 import { SELECT } from "@/app/start/styles";
+import TopicField from "@/app/start/TopicField";
+import type { TopicState } from "@/app/start/useTopicCheck";
 import { reportCostLine, reportZones, type FirstJobDraft } from "./firstJob";
 
 const NOTHING = "nothing";
 const OPTIONS = [
-  ...REPORT_TOPICS.map((topic) => ({ value: topic.id as string, label: topic.label, icon: topic.icon, description: topic.about })),
+  ...REPORT_TOPICS.map((topic) => ({ value: topic.label as string, label: topic.label, icon: topic.icon, description: topic.about })),
   { value: NOTHING, label: "Nothing yet", icon: "💬", description: "No daily report for now. You can pick a topic later.", apart: true },
 ];
 
 /** What the first bot keeps an eye on, and when it reports. */
-export function FirstJobStep({ value, onChange, use, disabled }: {
+export function FirstJobStep({ value, onChange, check, use, disabled }: {
   value: FirstJobDraft;
   onChange: (next: FirstJobDraft) => void;
+  check: TopicState;
   use: { report: string } | null;
   disabled?: boolean;
 }) {
   return (
     <>
       <section className="space-y-3">
-        <h3 className="text-title font-semibold text-white/85">Topic</h3>
-        <RadioGroup cards label="Topic" options={OPTIONS} disabled={disabled}
-          value={value.topic === undefined ? null : value.topic ?? NOTHING}
+        <TopicField picks={false} value={value.topic ?? ""} check={check} disabled={disabled}
+          onChange={(topic) => onChange({ ...value, topic: topic || undefined })} />
+        <RadioGroup cards label="Ready-made topics" options={OPTIONS} disabled={disabled}
+          value={value.topic === null ? NOTHING : pickedTopic(value.topic ?? "")?.label ?? null}
           onChange={(topic) => onChange({ ...value, topic: topic === NOTHING ? null : topic })} />
       </section>
       {value.topic !== null && (

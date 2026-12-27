@@ -9,27 +9,24 @@
 
 /* The roster owns the full width. Quotas sit beside the launcher only when
    both have room; narrow screens keep the same agents → menu → quotas order. */
+/* One ordered column, so a section with nothing to show leaves no gap. Not a
+   grid that drops the row with :has(): when Coming up arrived after the page,
+   iPhones kept the old rows and squeezed every section to a strip (TASK-4312). */
 .home-content-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  grid-template-areas: "agents" "comingup" "lookat" "tiles" "activity" "quotas";
-  align-items: start;
+  display: flex;
+  flex-direction: column;
   gap: 20px;
 }
-/* No empty row, and so no double gap, while Coming up has nothing to show. */
-.home-content-grid:not(:has(.home-content-grid__comingup)) {
-  grid-template-areas: "agents" "lookat" "tiles" "activity" "quotas";
-}
-.home-content-grid__agents { grid-area: agents; }
-.home-content-grid__tiles { grid-area: tiles; }
-.home-content-grid__quotas { grid-area: quotas; }
 /* TASK-3335/4086: Coming up and Look at sit under Needs you on narrow screens and top the side
    column on wide ones. The side wrapper is layout-free until then, so each
    element renders once and only reflows. */
-.home-content-grid__comingup { grid-area: comingup; }
-.home-content-grid__lookat { grid-area: lookat; }
 .home-content-grid__side { display: contents; }
-.home-task-activity { grid-area: activity; }
+.home-content-grid__agents { order: 1; }
+.home-content-grid__comingup { order: 2; }
+.home-content-grid__lookat { order: 3; }
+.home-content-grid__tiles { order: 4; }
+.home-task-activity { order: 5; }
+.home-content-grid__quotas { order: 6; }
 
 .home-coming-up { border-color: rgba(196, 181, 253, 0.18); background: rgba(167, 139, 250, 0.05); }
 .home-coming-up__icon { width: 26px; height: 26px; }
@@ -97,8 +94,9 @@
 }
 
 @container home-shell (min-width: 1200px) {
-  .home-content-grid,
-  .home-content-grid:not(:has(.home-content-grid__comingup)) {
+  .home-content-grid {
+    display: grid;
+    align-items: start;
     /* TASK-3335: the side column (Coming up, Look at, Quotas) grows with the screen. */
     grid-template-columns: minmax(0, 1.95fr) minmax(340px, 1fr);
     /* The tall quotas column spans a trailing 1fr row, so its height doesn't
@@ -106,6 +104,9 @@
     grid-template-rows: auto auto auto 1fr;
     grid-template-areas: "agents agents" "tiles side" "activity side" ". side";
   }
+  .home-content-grid__agents { grid-area: agents; }
+  .home-content-grid__tiles { grid-area: tiles; }
+  .home-task-activity { grid-area: activity; }
   .home-content-grid__side {
     grid-area: side;
     display: flex;

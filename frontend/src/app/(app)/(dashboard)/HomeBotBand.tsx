@@ -130,12 +130,13 @@ export default function HomeBotBand() {
 
   return (
     <section aria-label="Chat with a bot" className="relative min-w-0 rounded-2xl border border-white/10 bg-slate-900/45 px-3 py-2 sm:px-4">
-      {working > 0 && (
-        <div className="flex items-center gap-1.5 px-0.5 text-caption text-cyan-200/85" role="status" aria-label={`${working} working`}>
+      {/* Keeps its line when nobody is working, so the page below stays put. */}
+      <div className="flex min-h-[1lh] items-center gap-1.5 px-0.5 text-caption text-cyan-200/85" role="status" aria-label={working > 0 ? `${working} working` : undefined}>
+        {working > 0 && <>
           <span className="h-2 w-2 rounded-full bg-cyan-400" aria-hidden="true" />
           {working} working
-        </div>
-      )}
+        </>}
+      </div>
       <div
         ref={stripRef}
         role="group"

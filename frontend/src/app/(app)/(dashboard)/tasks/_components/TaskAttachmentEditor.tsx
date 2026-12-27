@@ -4,6 +4,7 @@ import { useId, useState } from "react";
 import type { TaskImageEdit } from "@/app/tasks/taskImageEdit";
 import { MAX_IMAGE_CAPTION, type ImageGroupKey, type ImageLabel, type ImageLabelChange } from "@/lib/taskImageLabels";
 import { EditorDialog } from "@/lib/ui/EditorDialog";
+import { useKeepTextWhenDeleted } from "@/lib/unsavedText";
 
 const CATEGORIES: { key: ImageGroupKey; label: string }[] = [
   { key: "requirement", label: "Requirement" },
@@ -37,6 +38,7 @@ export default function TaskAttachmentEditor({ url, label, onEdit, onClose }: {
   if (role !== null && role !== currentRole) change.role = role === "unsorted" ? null : role;
   if (caption !== null && caption.trim() !== currentCaption) change.caption = caption.trim() || null;
   const changed = change.role !== undefined || change.caption !== undefined;
+  useKeepTextWhenDeleted(change.caption ?? "");
 
   async function submit(edit: TaskImageEdit) {
     if (saving) return;

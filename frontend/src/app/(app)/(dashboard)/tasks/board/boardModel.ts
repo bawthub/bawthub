@@ -42,6 +42,18 @@ export interface DropSlot {
   anchorId: string;
 }
 
+/**
+ * The slot for `task` beside a card that may not be in focus. To do shows
+ * unfocused cards under the focused ones, and those have no place in the order
+ * to land next to, so such a drop goes after the last focused card (none: the
+ * bottom). A card dropped on itself keeps its slot, which moves nothing.
+ */
+export function focusSlot(slot: DropSlot | null, taskId: string, order: readonly string[]): DropSlot | null {
+  if (!slot || slot.anchorId === taskId || order.includes(slot.anchorId)) return slot;
+  const last = order.at(-1);
+  return last ? { placement: "after", anchorId: last } : null;
+}
+
 /** What a move changes: a status, a focus change, an archive change, or several in one PATCH. */
 export interface MoveIntent {
   status?: TaskStatus;

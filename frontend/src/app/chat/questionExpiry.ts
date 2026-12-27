@@ -44,8 +44,9 @@ export function mergeQuestionSnapshot(
   };
 }
 
-/** Statuses that mean the user (here or in another window) closed the question. */
-const USER_CLOSED = new Set(["answered", "skipped"]);
+/** Statuses that mean the user (here or in another window) closed the question,
+ *  by answering, skipping or starting a new chat instead. */
+const USER_CLOSED = new Set(["answered", "skipped", "unanswered"]);
 
 /**
  * TASK-3306: the ids of questions that left the pending set without the user

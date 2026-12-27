@@ -74,6 +74,8 @@ interface TeamPanelProps {
   identities: Record<string, PresetIdentity>;
   onIdentityChange: (ref: string, fields: PresetIdentity) => void;
   models: TeamModelOption[];
+  /** The model picked in step 1, which every bot gets unless another is chosen. */
+  stepOneModel?: number | null;
   endpoints: PresetEndpoints;
   onEndpoint: (ref: string, id: number | null) => void;
   /** Opens the Add model dialog for a bot nothing in the library can run yet. */
@@ -84,12 +86,22 @@ interface TeamPanelProps {
 /** The coordinator's job when no other bot is there to hand work to. */
 const SOLO_JOB = "Turns what you ask into tasks and gets them done.";
 
-/** "Automatic" names the model it resolves to, so nothing is picked out of sight (TASK-3524). */
-export function automaticLabel(row: BotPresetRow | undefined, models: readonly TeamModelOption[]): string {
-  const model = models.find((m) => m.id === row?.endpoint_id);
-  if (model) return `Automatic: ${model.label}`;
+/** Why a list can hold a Claude or GPT model when only OpenRouter is connected (TASK-4380). */
+const OPENROUTER_NOTE = "Your OpenRouter key gives you access to models from several companies.";
+
+/**
+ * The option that leaves the model to setup. It names the model (TASK-3524) and
+ * where it came from, so it reads differently from the same model further down
+ * the list (TASK-4380). `picked`: the user chose another model, so the plan
+ * no longer says what this option would give.
+ */
+export function automaticLabel(row: BotPresetRow | undefined, models: readonly TeamModelOption[],
+  stepOneModel: number | null = null, picked = false): string {
+  const id = picked ? stepOneModel : row?.endpoint_id;
+  const model = models.find((m) => m.id === id);
+  if (model) return `${model.id === stepOneModel ? "From step 1" : "Picked for you"}: ${model.label}`;
   // An existing bot is skipped and keeps its model, so only a real gap asks for one.
-  return row?.code === "no_chat_model" ? "Automatic: choose a model" : "Automatic";
+  return !picked && row?.code === "no_chat_model" ? "Choose a model" : "Automatic";
 }
 
 /**
@@ -111,6 +123,9 @@ export function TeamPanel(props: TeamPanelProps) {
 
   const coordinators = [...proposed, ...more].filter((m) => m.role === "coordinator").length;
   const solo = purpose === "solo";
+  // Said once, under the first model list on screen.
+  const openRouterNoteOn = props.models.length > 1 && props.models.some((model) => model.vendor === "openrouter")
+    ? [...proposed, ...more].find((m) => checked.has(m.ref))?.ref : undefined;
 
   const memberRow = (m: TeamMember) => {
     const preset = byRef.get(m.ref);
@@ -158,11 +173,12 @@ export function TeamPanel(props: TeamPanelProps) {
             <select value={props.endpoints[m.ref] ?? ""} disabled={disabled}
               onChange={(event) => props.onEndpoint(m.ref, event.target.value ? Number(event.target.value) : null)}
               className="min-h-11 w-full min-w-0 rounded-lg border border-white/15 bg-slate-950/70 px-3 text-body text-white focus-visible:outline-2 focus-visible:outline-cyan-300 sm:flex-1">
-              <option value="">{props.endpoints[m.ref] ? "Automatic" : automaticLabel(rows.get(m.ref), props.models)}</option>
+              <option value="">{automaticLabel(rows.get(m.ref), props.models, props.stepOneModel, !!props.endpoints[m.ref])}</option>
               {props.models.map((model) => <option key={model.id} value={model.id}>{model.label}</option>)}
             </select>
           </label>
         )}
+        {m.ref === openRouterNoteOn && <p className="px-4 pb-3 text-caption text-white/60">{OPENROUTER_NOTE}</p>}
         {on && <PresetIdentityEditor preset={preset} value={custom} disabled={disabled}
           onChange={(fields) => props.onIdentityChange(m.ref, fields)} />}
       </li>

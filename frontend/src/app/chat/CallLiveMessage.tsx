@@ -18,6 +18,7 @@ import { Pencil, RotateCcw, Send, Square, X } from "lucide-react";
 import { useVoiceCallControls, type PendingSubmit } from "../voiceCallControls";
 import { RECONNECTING } from "../callReconnect";
 import { callComposerEdit, useCallComposerHeld } from "../callComposer";
+import { useNoMicSignal } from "../audioDeviceView";
 import type { BotColorPalette } from "./botColors";
 import { useCallEditsQueued } from "./queuedEdit";
 import { useChatBubbleSizeClasses } from "./chatBubbleSize";
@@ -39,6 +40,10 @@ export interface LiveSlot {
   pending?: PendingSubmit;
   /** The newest user message when the utterance began; a newer one is its sent copy. */
   after: { id: string; content: string } | null;
+  /** "sent": the live words it was sent with, "" once they clear. Any others are new speech. */
+  live?: string;
+  /** "speaking": said while the bot works or replies, so it isn't sent yet. */
+  over?: boolean;
 }
 export interface LastUserMessage {
   id: string;
@@ -47,7 +52,9 @@ export interface LastUserMessage {
   self?: boolean;
 }
 
-export const SENT_PHASES = new Set(["waiting_llm", "streaming_text", "speaking_tts"]);
+const SENT_PHASES = new Set(["waiting_llm", "streaming_text", "speaking_tts"]);
+/** The live line has cleared by now (response.created), unless a live voice still holds a line. */
+const REPLYING = new Set(["streaming_text", "speaking_tts"]);
 const norm = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 
 /** Next slot from the call's state. Pure, so the hand-offs are testable. */
@@ -77,13 +84,22 @@ export function nextLiveSlot(
     return { kind: "review", text: pending.text, pending, after };
   }
   if (SENT_PHASES.has(phase)) {
-    // Sent: live words are the stale copy of what was sent, not new speech.
-    if (!fresh) return slot.kind === "sent" ? slot : { kind: "sent", text: slot.text, after };
-    if (slot?.kind === "done") return slot;
+    // TASK-4338: words said over the bot show as they are heard. Until the live line clears,
+    // it still holds what was sent, and that isn't new speech.
+    const over: LiveSlot = { kind: "speaking", text: live, after: lastUser, over: true };
+    if (slot?.kind === "speaking" && slot.over) return liveT ? { ...over, after } : { kind: "sent", text: slot.text, after, live: "" };
+    const was = slot?.kind === "done" ? slot.text : slot?.kind === "sent" ? slot.live ?? liveT : null;
+    if (liveT && was !== null && liveT !== was && (!was || REPLYING.has(phase))) return over;
+    if (!fresh) {
+      if (slot.kind !== "sent") return { kind: "sent", text: slot.text, after, live: slot.kind === "speaking" ? slot.text.trim() : liveT };
+      return { ...slot, live: liveT ? was! : "" };
+    }
+    if (slot?.kind === "done") return liveT ? slot : { ...slot, text: "" };
     if (!liveT) return null;
     // Mounted mid-turn: the canonical message may already be the newest.
     if (lastUser?.self && norm(lastUser.content) === norm(liveT)) return done();
-    return { kind: "sent", text: liveT, after };
+    if (REPLYING.has(phase)) return over;
+    return { kind: "sent", text: liveT, after, live: liveT };
   }
   if (phase === "review" && !fresh) return slot; // review cleared, phase event a microtask behind
   // Send now marks the slot sent and the engine moves to "captured" while the
@@ -223,6 +239,17 @@ function LiveWords({ className, text, children }: { className: string; text: str
   );
 }
 
+/** The call's words on screen wait for the send keyword, so their bubble says why they aren't sent. */
+export function useWordsAwaitKeyword(botId: string | null | undefined): boolean {
+  const editingQueued = useCallEditsQueued(botId);
+  const held = useCallComposerHeld((s) => !!botId && s.bot === botId) || editingQueued;
+  // Once sent, the live words and payload can linger, but nothing waits any more (nextLiveSlot).
+  // "captured": between the live words and their transcript, when neither is set.
+  return useVoiceCallControls((s) => !SENT_PHASES.has(s.controls?.conversationPhase ?? "") && (s.pendingSubmit
+    ? !!s.pendingSubmit.keyword
+    : s.sendOnKeyword && !held && (!!s.liveUserText || s.controls?.conversationPhase === "captured")));
+}
+
 export function CallLiveMessage({ botId, lastUser, author, palette, isOutgoing, follower }: {
   botId: string;
   /** TASK-3047: shown in the follower card, away from the chat. There is no
@@ -245,6 +272,8 @@ export function CallLiveMessage({ botId, lastUser, author, palette, isOutgoing, 
   // spoken reply itself (the chat lights the word in MessageList instead).
   const reply = useVoiceCallControls((s) => (follower ? s.botReply : ""));
   const stillHeard = useVoiceCallControls((s) => follower && s.botHeard);
+  // The bubble under the call bar keeps its wording; only the call's chat says this.
+  const noSignal = useNoMicSignal() && !follower;
   const editingQueued = useCallEditsQueued(botId);
   const held = useCallComposerHeld((s) => s.bot === botId) || editingQueued;
   // TASK-3130: the composer row's Stop interrupts the call reply too, so the
@@ -257,7 +286,7 @@ export function CallLiveMessage({ botId, lastUser, author, palette, isOutgoing, 
   // Derived in render too, so the sent copy and the live bubble never both show.
   const next = nextLiveSlot(slot, { here, live, pending, phase, lastUser });
   // Keep what was derived (React's "adjust state during render" pattern).
-  if (next?.kind !== slot?.kind || next?.text !== slot?.text || next?.pending !== slot?.pending) setSlot(next);
+  if (next?.kind !== slot?.kind || next?.text !== slot?.text || next?.pending !== slot?.pending || next?.live !== slot?.live || next?.over !== slot?.over) setSlot(next);
   const shown = next?.kind === "done" || (follower && next?.kind === "sent") ? null : next;
   const bubRef = useRef<HTMLDivElement>(null);
   const msgRef = useRef<HTMLDivElement>(null);
@@ -301,7 +330,7 @@ export function CallLiveMessage({ botId, lastUser, author, palette, isOutgoing, 
 
   const sendNow = () => {
     const text = shown.text;
-    if (controls.sendNow()) setSlot({ kind: "sent", text, after: shown.after });
+    if (controls.sendNow()) setSlot({ kind: "sent", text, after: shown.after, live: live.trim() });
   };
   const cancel = () => { if (controls.cancelPending()) setSlot(null); };
   const startOver = () => { if (controls.startOver()) setSlot(null); };
@@ -351,7 +380,7 @@ export function CallLiveMessage({ botId, lastUser, author, palette, isOutgoing, 
             ? <LiveWords className={bodyClass} text={body}>{words}</LiveWords>
             : <div className={bodyClass} aria-live="polite">{words}</div>}
           {controls.reconnecting && <div className="call-live-unsent" role="status" data-testid="call-live-reconnecting">{RECONNECTING}</div>}
-          {waitsFor && !controls.reconnecting && <div className="call-live-unsent" data-testid="call-live-unsent">{controls.isPaused ? "Not sent yet. Auto-reply is paused, so press Send now." : `Not sent yet. Say “${waitsFor}” to send.`}</div>}
+          {waitsFor && !controls.reconnecting && <div className="call-live-unsent" data-testid="call-live-unsent">{controls.isPaused ? "Not sent yet. Auto-reply is paused, so press Send now." : noSignal ? "Not sent yet. No mic signal, so press Send now." : `Not sent yet. Say “${waitsFor}” to send.`}</div>}
         </UserBubbleFrame>
         {shown.kind === "speaking" && held && (
           <div className="call-live-acts"><span className="call-live-note">{editingQueued ? "Adding to your queued message" : "Adding to your draft"}</span></div>

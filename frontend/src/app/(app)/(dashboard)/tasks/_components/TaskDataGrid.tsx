@@ -56,7 +56,7 @@ export default function TaskDataGrid({ tasks, searchQuery = "", maxHeightClass =
     <div ref={containerRef} className="@container">
       {table
         ? <TaskTable tasks={tasks} searchQuery={searchQuery} maxHeightClass={maxHeightClass} />
-        : <AllTasksMobileList rows={tasks} bots={bots} colorMap={colorMap} loading={false} error={false} onOpenTask={openTask} showProject={false} />}
+        : <AllTasksMobileList rows={tasks} bots={bots} colorMap={colorMap} loading={false} onOpenTask={openTask} showProject={false} />}
     </div>
   );
 }

@@ -5,6 +5,7 @@ import { RuntimeStatus } from "./RuntimeStatus";
 import { BotPresetsPanel } from "./BotPresetsPanel";
 import { PresetModelPrompt } from "./PresetModelPrompt";
 import { PurposePicker, TeamPanel } from "./TeamPanel";
+import { lineupNeedsAttention } from "./presetLineup";
 import { Notice } from "@/lib/ui/Notice";
 import type { SetupConnections } from "./useSetupConnections";
 import type { SetupLineup } from "./useSetupLineup";
@@ -30,11 +31,11 @@ export function BotsStep({ botMode, onBotMode, locked, finalizing, connections, 
   const {
     lineupPending, presets, presetSelection, presetIdentities, presetEndpoints, presetError,
     togglePreset, editPresetIdentity, chooseEndpoint, recheckLineup,
-    purpose, choosePurpose, teamSize, chooseTeamSize, modelPromptOpen, setModelPromptOpen, starter, starterName,
+    purpose, choosePurpose, teamSize, chooseTeamSize, modelPromptOpen, setModelPromptOpen, starter, starterName, plannedRows,
   } = lineup;
   return (
     <div className="space-y-6">
-      <RuntimeStatus runtime={runtime} lineup={botMode === "presets"} />
+      {runtime && <RuntimeStatus runtime={runtime} lineup={botMode === "presets"} />}
       <div className="flex flex-wrap gap-2" role="group" aria-label="How to create bots">
         {([ ["presets", "Choose presets"], ["custom", "Create a custom bot"] ] as const).map(([mode, label]) => (
           <button key={mode} type="button" aria-pressed={botMode === mode} disabled={locked}
@@ -67,7 +68,7 @@ export function BotsStep({ botMode, onBotMode, locked, finalizing, connections, 
             <TeamPanel state={presets} purpose={purpose} size={teamSize} onSize={chooseTeamSize}
               selection={presetSelection} onToggle={togglePreset}
               identities={presetIdentities} onIdentityChange={editPresetIdentity}
-              models={teamModels} endpoints={presetEndpoints} onEndpoint={chooseEndpoint}
+              models={teamModels} stepOneModel={connections.connection?.endpoint_id} endpoints={presetEndpoints} onEndpoint={chooseEndpoint}
               onAddModel={() => setModelPromptOpen(true)}
               disabled={finalizing || lineupPending} />
           )}
@@ -75,9 +76,9 @@ export function BotsStep({ botMode, onBotMode, locked, finalizing, connections, 
             identities={presetIdentities} onIdentityChange={editPresetIdentity}
             disabled={finalizing || lineupPending} />}
           {presetError && <Notice tone="error">{presetError}</Notice>}
-          <button type="button" disabled={lineupPending} onClick={recheckLineup} className="min-h-11 rounded-lg border border-white/20 px-4 text-body text-cyan-100 focus-visible:outline-2 focus-visible:outline-cyan-300 disabled:opacity-50">
+          {(presetError || lineupNeedsAttention(plannedRows)) && <button type="button" disabled={lineupPending} onClick={recheckLineup} className="min-h-11 rounded-lg border border-white/20 px-4 text-body text-cyan-100 focus-visible:outline-2 focus-visible:outline-cyan-300 disabled:opacity-50">
             {presets ? "Check connected models again" : "Reload presets"}
-          </button>
+          </button>}
         </>
       )}
     </div>

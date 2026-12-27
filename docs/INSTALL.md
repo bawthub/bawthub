@@ -67,7 +67,7 @@ Other useful options:
 
 ### What bots can reach
 
-**By default, agent bots can run commands and use Docker on the computer you install on, as your user.** That lets them look after BawtHub and work on your projects, but it also means they can change anything you can. To keep them out, add `--host-access off` when you install, or turn it off later:
+**On a new install, bots can't use the computer you install on until you allow it in BawtHub.** The installer only prepares a login for them. If you allow it, they can run commands and use Docker as your user. That lets them look after BawtHub and work on your projects, but it also means they can change anything you can. Installs from before this choice existed have it on, and the installer says so when it finishes. To leave the login out entirely, add `--host-access off` when you install, or remove it later:
 
 ```bash
 bash ~/bawthub/deploy/install.sh configure --host-access off

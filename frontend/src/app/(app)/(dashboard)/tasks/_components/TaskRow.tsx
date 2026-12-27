@@ -13,16 +13,15 @@ import {
 } from "lucide-react";
 import { useTaskModalStore } from "@/lib/useTaskModalStore";
 import { useQuery } from "@tanstack/react-query";
-import { PROJECT_LIST_QUERY, agentsApi, type AgentTask, type TaskStatus, type TaskPriority } from "@/app/tasks/api";
+import { PROJECT_LIST_QUERY, type TaskStatus, type TaskPriority } from "@/app/tasks/api";
 import { useTaskMutation, type TaskEdit } from "@/app/tasks/taskEdits";
 import { Select } from "@/lib/ui";
 import type { SelectOption } from "@/lib/ui";
+import { useOverlayEscape } from "@/lib/ui/useOverlayEscape";
 import { useBotBySlug } from "@/lib/useBots";
 import { useBotColors } from "@/lib/bots/useBotColors";
 import { BotAvatar } from "@/lib/bots/BotAvatar";
 import { getPalette } from "@/lib/botColorUtils";
-import { useChatStream } from "@/app/chat/stream/ChatStreamContext";
-import { useAppStore } from "@/lib/useAppStore";
 import { taskStatusLabel } from "./TaskStatusIcon";
 import { STATUS_BADGE_STYLES, PICKABLE_STATUSES } from "@/app/tasks/taskStatus";
 import { BlockedReason, useBlockedStatusChange, type StatusChange } from "./BlockedReasonDialog";
@@ -33,6 +32,7 @@ import { useTaskCopyActions } from "./useTaskCopyActions";
 import type { ProjectTask } from "../projects/projectsView";
 import HighlightMatch from "./HighlightMatch";
 import TaskDetailView from "./TaskDetailView";
+import { TaskLoadError, useTaskLoad } from "./TaskLoad";
 import { rowHeaderToggles } from "./rowHeaderKey";
 import { notifyRequestFailure } from "@/lib/notifications/notifyRequestFailure";
 import { timeAgo } from "@/lib/dates";
@@ -67,6 +67,7 @@ function StatusPicker({
       disabled={disabled}
       size="sm"
       className="shrink-0"
+      triggerClassName="disabled:cursor-not-allowed disabled:opacity-50"
       renderTrigger={() => <StatusBadge status={status} />}
     />
   );
@@ -90,6 +91,7 @@ function PriorityPicker({
       disabled={disabled}
       size="sm"
       className="shrink-0"
+      triggerClassName="disabled:cursor-not-allowed disabled:opacity-50"
       renderTrigger={() => (
         <>
           <PriorityBadge priority={priority} />
@@ -109,11 +111,13 @@ function ProjectCombobox({
   projectId,
   project,
   onChange,
+  disabled,
   variant = "badge",
 }: {
   projectId: string | null;
   project: ProjectTask["project"];
   onChange: (projectId: string | null) => void;
+  disabled?: boolean;
   variant?: "badge" | "select";
 }) {
   const { data: projects } = useQuery(PROJECT_LIST_QUERY);
@@ -179,17 +183,17 @@ function ProjectCombobox({
     } else if (e.key === "Enter") {
       e.preventDefault();
       if (filtered[highlightIdx]) select(filtered[highlightIdx].id);
-    } else if (e.key === "Escape") {
-      setOpen(false);
     }
   }, [filtered, highlightIdx, select]);
+  useOverlayEscape(open, () => setOpen(false));
 
   const trigger = variant === "badge" ? (
     project ? (
       <button
         type="button"
+        disabled={disabled}
         onClick={(e) => { e.stopPropagation(); setOpen(!open); }}
-        className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.04] px-2 py-0.5 text-caption font-medium text-white/70 hover:border-white/20 transition cursor-pointer"
+        className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.04] px-2 py-0.5 text-caption font-medium text-white/70 hover:border-white/20 transition cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
       >
         <span className="inline-block h-2 w-2 rounded-full shrink-0" style={{ backgroundColor: project.color }} />
         <span className="truncate max-w-[8rem]">{project.name}</span>
@@ -197,8 +201,9 @@ function ProjectCombobox({
     ) : (
       <button
         type="button"
+        disabled={disabled}
         onClick={(e) => { e.stopPropagation(); setOpen(!open); }}
-        className="inline-flex items-center rounded-full border border-dashed border-white/15 bg-white/[0.02] px-2 py-0.5 text-caption font-medium text-white/30 hover:border-white/25 hover:text-white/50 transition cursor-pointer"
+        className="inline-flex items-center rounded-full border border-dashed border-white/15 bg-white/[0.02] px-2 py-0.5 text-caption font-medium text-white/30 hover:border-white/25 hover:text-white/50 transition cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
       >
         No project
       </button>
@@ -206,8 +211,9 @@ function ProjectCombobox({
   ) : (
     <button
       type="button"
-      onClick={(e) => { e.stopPropagation(); setOpen(!open); }}
-      className="max-w-[10rem] truncate rounded-lg border border-white/15 bg-white/[0.06] px-2.5 py-1.5 text-caption text-white hover:border-white/25 transition cursor-pointer text-left"
+      disabled={disabled}
+        onClick={(e) => { e.stopPropagation(); setOpen(!open); }}
+      className="max-w-[10rem] truncate rounded-lg border border-white/15 bg-white/[0.06] px-2.5 py-1.5 text-caption text-white hover:border-white/25 transition cursor-pointer disabled:cursor-not-allowed disabled:opacity-50 text-left"
     >
       {project ? project.name : "No project"}
     </button>
@@ -267,7 +273,6 @@ function ProjectCombobox({
 /* ─── Main component ────────────────────────────────────── */
 export default function TaskRow({
   task: t,
-  draggable,
   targetTaskId,
   onTargetReached,
   searchQuery,
@@ -276,7 +281,6 @@ export default function TaskRow({
   dependencyWarning,
 }: {
   task: ProjectTask;
-  draggable?: boolean;
   targetTaskId?: string | null;
   onTargetReached?: () => void;
   searchQuery?: string;
@@ -287,6 +291,12 @@ export default function TaskRow({
   const isTarget = t.id === targetTaskId;
   const openTaskModal = useTaskModalStore((s) => s.openTask);
   const [expanded, setExpanded] = useState(isTarget);
+  // The row holds counts and excerpts; the expanded view reads the whole task,
+  // under the popup's key, so edits and task_changed keep it current the same way.
+  // A task found missing can't be changed from its row either.
+  const { load: fullLoad, task: fullTask, missing } = useTaskLoad(t.id, expanded);
+  // Every row can be dragged to another project (useTaskDrop). Not while open, where a drag selects text.
+  const draggable = !expanded && !missing;
 
   // Notify parent of expand/collapse changes. useEffectEvent captures the
   // latest onExpandChange without forcing it into the dep array.
@@ -300,23 +310,11 @@ export default function TaskRow({
   const dependenciesResolved = hasDependencies && t.dependsOn.every((dep) => dep.status === "COMPLETED");
 
   const { flashing, flash } = useMutationFlash();
-  const chatStream = useChatStream();
-  const selectedUser = useAppStore((s) => s.selectedUser);
 
   // Bot avatar for the row header
   const colorMap = useBotColors();
   const { bot: assignedBot } = useBotBySlug(t.agentBotId);
   const assignedPalette = assignedBot ? getPalette(colorMap, assignedBot.color) : null;
-
-  const activeTaskStream = useMemo(() => {
-    if (!t.agentBotId || !selectedUser) return null;
-    const stream = chatStream.streams[t.agentBotId] ?? null;
-    if (!stream || stream.userId !== selectedUser) return null;
-    // Bind by the explicit task association carried on the stream (EPIC
-    // TASK-217 / P3) instead of parsing a synthetic `local-task-user-*` id.
-    if (stream.taskId !== t.id) return null;
-    return stream;
-  }, [chatStream.streams, t.agentBotId, selectedUser, t.id]);
 
   // Auto-expand, scroll, and highlight when this is the deep-link target.
   // Expand-on-mount setState is queued via queueMicrotask so it lives in a
@@ -348,14 +346,6 @@ export default function TaskRow({
   }, [isTarget, onTargetReached]);
 
 
-  // The row holds counts and excerpts; the expanded view reads the whole task,
-  // under the popup's key, so edits and task_changed keep it current the same way.
-  const { data: fullTask, isError: fullTaskFailed } = useQuery<AgentTask>({
-    queryKey: ["task", t.id],
-    queryFn: () => agentsApi.getTask(t.id),
-    enabled: expanded,
-  });
-
   const { copied, linkCopied, handleCopy, handleCopyLink } = useTaskCopyActions(t, fullTask);
 
   // Status changes report their rejection through useBlockedStatusChange.
@@ -365,9 +355,11 @@ export default function TaskRow({
   const { mutateAsync: saveEdit } = edit;
   /** Resolves to the server's error message, or null once saved. */
   const patchTask = useCallback((data: Omit<TaskEdit, "id">): Promise<string | null> => {
+    // A Blocked or Waiting reason can still be on screen when the task goes missing.
+    if (missing) return Promise.resolve("This task can’t be found.");
     flash();
     return saveEdit({ ...data, id: t.id }).then(() => null, (err: Error) => err.message || "The task service rejected the change.");
-  }, [t.id, flash, saveEdit]);
+  }, [t.id, missing, flash, saveEdit]);
 
   const handleDragStart = useCallback((e: React.DragEvent) => {
     e.dataTransfer.setData(TASK_DRAG_TYPE, JSON.stringify({ taskId: t.id, sourceProjectId: t.projectId }));
@@ -383,11 +375,11 @@ export default function TaskRow({
   const statusChange = useBlockedStatusChange(t.shortId, applyStatus);
 
   const handleContextMenu = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
-    if (!onOpenAppContextMenu) return;
+    if (!onOpenAppContextMenu || missing) return;
     e.preventDefault();
     e.stopPropagation();
     onOpenAppContextMenu(t, { x: e.clientX, y: e.clientY });
-  }, [onOpenAppContextMenu, t]);
+  }, [onOpenAppContextMenu, missing, t]);
 
   const taskSearchMatch = Boolean(searchQuery?.trim()) && (
     t.textMatch ||
@@ -437,11 +429,14 @@ export default function TaskRow({
           )}
           <div className="min-w-0 flex-1">
             <div className={`flex flex-wrap items-center gap-x-2 gap-y-1 text-caption text-white/38 sm:gap-x-3 transition-opacity ${expanded ? "opacity-70 hover:opacity-100 focus-within:opacity-100" : ""}`}>
-            <span className="pt-0.5">
+            {/* Picking an option isn't a click on the header, which would open or close the row.
+                The pickers' keys close a menu left open when the task goes missing. */}
+            <span className="pt-0.5" onClick={(e) => e.stopPropagation()}>
               <StatusPicker
+                key={`status-${missing}`}
                 status={t.status}
                 onChange={(s) => { if (s !== t.status) statusChange.change(s); }}
-                disabled={false}
+                disabled={missing}
               />
             </span>
             <span className="font-mono text-white/42">
@@ -452,7 +447,7 @@ export default function TaskRow({
               <span className="inline-flex items-center gap-1.5 text-white/42" title={`Assigned: ${assignedBot.name}`}>
                 <span className="relative">
                   <BotAvatar avatar={assignedBot.avatar} palette={assignedPalette} size="xs" />
-                  {(t.status === "IN_PROGRESS" || activeTaskStream?.status === "streaming") && (
+                  {t.status === "IN_PROGRESS" && (
                     <span className="absolute -top-0.5 -right-0.5 flex h-2 w-2">
                       <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-blue-400 opacity-75" />
                       <span className="relative inline-flex rounded-full h-2 w-2 bg-blue-400" />
@@ -476,18 +471,21 @@ export default function TaskRow({
               </span>
             )}
 
-            <span className="inline-flex">
+            <span className="inline-flex" onClick={(e) => e.stopPropagation()}>
               <PriorityPicker
+                key={`priority-${missing}`}
                 priority={t.priority}
                 onChange={(p) => patchTask({ priority: p })}
-                disabled={false}
+                disabled={missing}
               />
             </span>
 
             <ProjectCombobox
+              key={`project-${missing}`}
               projectId={t.projectId}
               project={t.project}
               onChange={(pid) => patchTask({ projectId: pid })}
+              disabled={missing}
               variant="badge"
             />
 
@@ -575,6 +573,7 @@ export default function TaskRow({
       {/* ── Expanded detail (shared view) ── */}
       {expanded && (
         <div className="border-t border-white/10 bg-slate-950/30 px-3 py-4 overflow-hidden sm:px-5 sm:py-5">
+          <TaskLoadError load={fullLoad} className="mb-3" />
           {fullTask ? (
             <TaskDetailView
               task={fullTask}
@@ -582,8 +581,8 @@ export default function TaskRow({
               searchQuery={searchQuery}
               variant="embedded"
             />
-          ) : (
-            <p className="py-4 text-center text-caption text-white/40">{fullTaskFailed ? "Failed to load this task." : "Loading task…"}</p>
+          ) : fullLoad.error || missing ? null : (
+            <p className="py-4 text-center text-caption text-white/40">Loading task…</p>
           )}
         </div>
       )}

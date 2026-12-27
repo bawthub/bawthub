@@ -18,6 +18,7 @@ import {
   STATS_DOTS_WRAP,
   STATS_METRICS_ROW,
   STATS_PROVIDER_NAME_INLINE,
+  STATS_BALANCE_ROOM,
   STATS_CONTEXT_PCT_INLINE,
   STATS_FACT_GAP,
   STATS_NARROW_CHROME,
@@ -119,9 +120,10 @@ export function TurnStats({
   // then tokens, "week" over "wk", the date, a second quota window, the model.
   const textScale = Math.max(1, minimumTextSize / 13);
   const metered = provider?.billingMode === "metered";
-  const quota = metered ? "API $000.00" : "week 00%";
+  const quota = metered ? STATS_BALANCE_ROOM : "week 00%";
   const tokensText = ctxTokens > 0 ? formatTokens(ctxTokens) : "";
-  const timeRoom = timestamp ? statsTextWidth(timestamp.time) : 0;
+  // "Cache TTL" stands in for missing tokens and never hides.
+  const timeRoom = (timestamp ? statsTextWidth(timestamp.time) : 0) + (!tokensText && hasCacheTtl ? statsTextWidth("Cache TTL") + STATS_FACT_GAP : 0);
   const tokensAt = timeRoom + (tokensText ? statsTextWidth(tokensText) + STATS_FACT_GAP : 0);
   const metricsRoom = tokensAt + (timestamp?.day ? statsTextWidth(`${timestamp.day} `) : 0);
   const showFrom = (room: number, quotaText = quota) => statsShowFrom((room + statsTextWidth(quotaText) + STATS_PROVIDER_GAP) * textScale + STATS_NARROW_CHROME);
@@ -170,7 +172,7 @@ export function TurnStats({
           </button>
           <ProviderQuota model={model} modelLabel={modelLabel} selectedBot={selectedBot} provider={provider} boundsRef={boundsRef}
             live={liveQuota} snapshot={quotaSnapshot} running={live} userMessageId={userMessageId}
-            tokensRoom={tokensAt} metricsRoom={metricsRoom} textScale={textScale} />
+            timeRoom={timeRoom} tokensRoom={tokensAt} metricsRoom={metricsRoom} textScale={textScale} />
         </div>
       </div>
       {interactive && (

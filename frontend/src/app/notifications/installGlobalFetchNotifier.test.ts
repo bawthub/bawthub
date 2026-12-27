@@ -9,6 +9,7 @@ test("API failures trigger document login only when the auth probe redirects", a
   const calls: string[] = [];
   let reloads = 0;
   let expired = false;
+  let unreachable = false;
   const values = new Map<string, string>();
   const fakeWindow = {
     location: { origin: "https://app.bawthub.com", reload: () => { reloads++; } },
@@ -21,11 +22,12 @@ test("API failures trigger document login only when the auth probe redirects", a
       const url = String(input);
       calls.push(url);
       if (url === "/api/chat/auth") {
+        if (unreachable) throw new TypeError("Failed to fetch");
         return expired
           ? { type: "opaqueredirect", status: 0, ok: false } as Response
           : Response.json({ entity_id: "operator" });
       }
-      if (url === "/api/down") throw new TypeError("Failed to fetch");
+      if (url === "/api/down" || url.startsWith("https://elsewhere.example")) throw new TypeError("Failed to fetch");
       if (url === "/api/aborted") throw new DOMException("aborted", "AbortError");
       if (url === "/api/failure" && expired) throw new TypeError("Load failed");
       if (url === "/api/invalid") return Response.json({ detail: "invalid" }, { status: 400 });
@@ -50,26 +52,35 @@ test("API failures trigger document login only when the auth probe redirects", a
     assert.equal((await window.fetch("/api/rate-limited")).status, 429);
     assert.equal(calls.filter((url) => url === "/api/chat/auth").length, 2);
 
+    // TASK-4264: the server answered the sign-in check, so there is no banner
+    // and the caller reports its own failure.
+    const blip = await window.fetch("/api/down").catch((e: unknown) => e);
+    assert.equal(unreportedFailureCount([{ status: "rejected", reason: blip }]), 1);
     // TASK-2329: an unreachable backend gets the coalesced banner only; the
     // rethrown error is marked so callers and batch counts don't toast it again.
+    unreachable = true;
     const down = await window.fetch("/api/down").catch((e: unknown) => e);
     assert.ok(down instanceof TypeError);
+    assert.match(down.message, /^Couldn't reach BawtHub/);
+    assert.equal((down.cause as Error).message, "Failed to fetch");
+    await assert.rejects(window.fetch("https://elsewhere.example/api/x"), { message: "Failed to fetch" }, "another site's failure is left alone");
     assert.equal(notifyRequestFailure(down, "Couldn't save"), false);
     assert.equal(unreportedFailureCount([{ status: "rejected", reason: down }]), 0);
+    unreachable = false;
     const aborted = await window.fetch("/api/aborted").catch((e: unknown) => e);
     assert.equal((aborted as Error).name, "AbortError");
     assert.equal(unreportedFailureCount([{ status: "rejected", reason: aborted }]), 1);
 
     expired = true;
     const ssoFailure = await window.fetch("/api/failure").catch((e: unknown) => e);
-    assert.match((ssoFailure as Error).message, /Load failed/);
+    assert.match((ssoFailure as Error).message, /^Couldn't reach BawtHub/);
     assert.equal(unreportedFailureCount([{ status: "rejected", reason: ssoFailure }]), 0);
     assert.equal(reloads, 1);
-    assert.equal(calls.filter((url) => url === "/api/chat/auth").length, 4);
+    assert.equal(calls.filter((url) => url === "/api/chat/auth").length, 5);
 
-    await assert.rejects(window.fetch("/api/failure"), /Load failed/);
+    await assert.rejects(window.fetch("/api/failure"), { message: /^Couldn't reach BawtHub/ });
     assert.equal(reloads, 1);
-    assert.equal(calls.filter((url) => url === "/api/chat/auth").length, 4);
+    assert.equal(calls.filter((url) => url === "/api/chat/auth").length, 5);
   } finally {
     Object.defineProperty(globalThis, "window", { configurable: true, value: originalWindow });
   }

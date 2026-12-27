@@ -72,6 +72,20 @@ export async function getReleaseJob(id: string): Promise<OpsJob> {
   return result;
 }
 
+/** The release is ready to deploy and holds until a live call ends. */
+export function releaseWaitsForCall(release: { terminal: boolean; error_code?: string | null }): boolean {
+  return !release.terminal && release.error_code === "live_call";
+}
+
+/** What to say about a release now: its state, or the call it waits for. */
+export function releaseStatus(release: Pick<ReleaseRun, "state" | "terminal" | "error_code">): ReturnType<typeof releaseState> {
+  if (!releaseWaitsForCall(release)) return releaseState(release.state);
+  return {
+    label: "Waiting for a call to end", tone: "text-amber-300 bg-amber-500/15",
+    note: "The deploy starts by itself when the call ends. If the call runs too long, the release stops and production stays as it is.",
+  };
+}
+
 export function releaseState(state: string): { label: string; tone: string; note: string } {
   switch (state) {
     case "queued": return { label: "Queued", tone: "text-sky-300 bg-sky-500/15", note: "Waiting to check the frozen release inputs." };

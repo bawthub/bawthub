@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { usePathname } from "@/lib/routing";
+import { useOverlayEscape } from "@/lib/ui/useOverlayEscape";
 import { activeGroupMember, groupTriggerLabel } from "@/lib/navigation/main";
 import type { ResolvedMainMenuGroup, ResolvedMainMenuItem } from "@/lib/navigation/types";
 import { flushAnchor, navPanelSize, headingStyle, NAV_PANEL_FLOATING_CLASS, NAV_PANEL_FLUSH_CLASS, NavPanelLink, NavPanelTabs, type NavPanelTab } from "./navPanel";
@@ -110,9 +111,6 @@ export default function NavGroupMenu({
       if (panelRef.current?.contains(target) || triggerRef.current?.contains(target)) return;
       setOpen(false);
     };
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") close(true);
-    };
     const onFocusIn = (event: FocusEvent) => {
       const target = event.target as Node;
       if (panelRef.current?.contains(target) || triggerRef.current?.contains(target)) return;
@@ -121,16 +119,15 @@ export default function NavGroupMenu({
     window.addEventListener("resize", place);
     window.addEventListener("scroll", place, true);
     document.addEventListener("pointerdown", onDown);
-    document.addEventListener("keydown", onKey);
     document.addEventListener("focusin", onFocusIn);
     return () => {
       window.removeEventListener("resize", place);
       window.removeEventListener("scroll", place, true);
       document.removeEventListener("pointerdown", onDown);
-      document.removeEventListener("keydown", onKey);
       document.removeEventListener("focusin", onFocusIn);
     };
-  }, [open, place, close, setOpen]);
+  }, [open, place, setOpen]);
+  useOverlayEscape(open, () => close(true));
 
   const openWithFocus = () => {
     focusOnOpen.current = true;

@@ -27,8 +27,8 @@ class FakeWS {
 Object.defineProperty(globalThis, "WebSocket", { configurable: true, value: FakeWS });
 
 const audioOutput = {
-  outputRef: { current: { outputWorklet: { port: { postMessage() {} } } } },
-  bufferedSecondsRef: { current: 0 },
+  outputRef: { current: {} },
+  resetOutput() {},
   getBufferedSeconds: () => 0,
   setupOutput: async () => {},
   playOpusChunk() {},
@@ -89,7 +89,7 @@ test("a refused speaker grant keeps read-aloud silent", async () => {
 test("TASK-3892: read-aloud during a call opens no stream and leaves the audio alone", async () => {
   const { setCallActive } = await import("./responseAudio/responseAudioStore");
   let resets = 0;
-  audioOutput.outputRef.current.outputWorklet.port.postMessage = () => { resets++; };
+  audioOutput.resetOutput = () => { resets++; };
   let ctl!: ReturnType<typeof mod.useManualSpeakContext>;
   function Probe() { ctl = mod.useManualSpeakContext(); return null; }
   const root = createRoot(document.createElement("div") as unknown as Element);

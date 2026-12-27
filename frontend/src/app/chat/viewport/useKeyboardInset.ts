@@ -16,12 +16,13 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
 import type { ChatScrollSnapshot } from "./useChatScrollLock";
 import { installSubmitViewportTrace } from "./submitViewportTrace";
+import { readVisibleViewport, type VisibleViewport } from "@/lib/ui/visibleViewport";
 
 const KEYBOARD_OPEN_THRESHOLD = 100;
 
-function getKeyboardHeight(vv: VisualViewport | null): number {
-  if (!vv) return 0;
-  return Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop));
+function getKeyboardHeight(visible: VisibleViewport | null): number {
+  if (!visible) return 0;
+  return Math.max(0, Math.round(visible.innerHeight - visible.height - visible.offsetTop));
 }
 
 
@@ -53,9 +54,9 @@ export function useKeyboardInset({
 
   useEffect(() => {
     const update = () => {
-      const vv = window.visualViewport;
-      viewportHeightRef.current = Math.round(vv ? vv.height : window.innerHeight);
-      const nextInset = getKeyboardHeight(vv);
+      const visible = readVisibleViewport();
+      viewportHeightRef.current = Math.round(visible ? visible.height : window.innerHeight);
+      const nextInset = getKeyboardHeight(visible);
       setKeyboardInset(nextInset);
 
       if (
@@ -101,7 +102,7 @@ export function useKeyboardInset({
     if (!vv) return;
     const root = document.documentElement;
     const update = () => {
-      const kbH = getKeyboardHeight(vv);
+      const kbH = getKeyboardHeight(readVisibleViewport());
       if (kbH > KEYBOARD_OPEN_THRESHOLD) {
         root.style.setProperty("--app-content-top-inset", "0px");
       } else {

@@ -19,16 +19,13 @@ Audio frames arrive as base64-encoded PCM in ``{"type": "audio.delta",
 Word timing (estimated)
 -----------------------
 
-xAI's TTS API does not emit word-boundary events. We estimate them on the
-fly using a self-calibrating characters-per-second model:
+xAI's TTS API does not emit word-boundary events. We estimate them from
+a fixed speech rate, then correct at the end:
 
   - On each audio chunk we update ``received_samples`` (cumulative).
-  - Pending words are released into the paced queue when the running rate
-    estimate suggests their start time has been reached.
-  - The rate estimate floats between bounded ratios of
-    ``chars_already_committed_to_audio / audio_seconds_received``, with a
-    sane default (14 cps ≈ 165 wpm) used until enough audio has accumulated
-    to calibrate.
+  - Pending words are released into the paced queue once enough audio has
+    arrived to cover them at 14 characters per second (≈ 165 wpm). The live
+    rate stays fixed; ``_seconds_per_char`` says why.
   - On EOS / ``audio.done``, any words still pending are emitted with their
     times stretched/compressed to fit the actual total audio duration.
 
@@ -99,8 +96,7 @@ assert SAMPLE_RATE == _GROK_SAMPLE_RATE, (
 _GROK_WS_URL = "wss://api.x.ai/v1/tts"
 _GROK_VOICES_URL = "https://api.x.ai/v1/tts/voices"
 
-# Default conservative speech rate used until audio has flowed long enough
-# to calibrate. ~165 wpm × ~5 chars/word ÷ 60 = ~13.7 cps. We use 14 cps
+# Speech rate used while audio is still arriving. ~165 wpm × ~5 chars/word ÷ 60 = ~13.7 cps. We use 14 cps
 # as a baseline that's slightly faster than typical so word timings emit
 # *just* before audio rather than well after — PacedOutput will hold
 # them at the right release time anyway.
@@ -108,17 +104,13 @@ _DEFAULT_CHARS_PER_SEC = 14.0
 
 # Lookahead for emitting word timings: a word may be enqueued this many
 # seconds before its estimated audio time. The paced queue still releases
-# it at the right moment; this just lets us feed the heap eagerly so a
-# rate adjustment does not strand words.
+# it at the right moment; this just lets us feed the heap eagerly.
 _WORD_LOOKAHEAD_SEC = 0.5
 
-# Sanity bounds on the calibrated rate so a transient burst doesn't push
-# the estimate to absurd values (1 char/sec or 100 chars/sec).
+# Bounds on the rate the last words get at the end of the audio, so silence
+# or a burst can't push it to absurd values (1 char/sec or 100 chars/sec).
 _RATE_MIN_CPS = 8.0
 _RATE_MAX_CPS = 30.0
-
-# Threshold of audio time before we trust the live rate estimate.
-_RATE_CALIBRATION_MIN_SEC = 0.6
 
 # Voice list TTL — xAI's catalog rarely changes; cache the result so the
 # admin UI doesn't hammer the endpoint.
@@ -208,9 +200,9 @@ class GrokTTSProvider(BaseTTSProvider):
         # speech-onset gain isn't worth the artifact.
         latency_mode: int = 0,
         # text_normalization: when True, xAI normalizes numbers, dates, and
-        # abbreviations before synthesis ("$5" → "five dollars"). Off by
-        # default since the LLM has usually already done the heavy lifting.
-        text_normalization: bool = False,
+        # abbreviations before synthesis ("$5" → "five dollars"). On by
+        # default: replies are written with digits (TASK-4243).
+        text_normalization: bool = True,
         # TASK-1476: re-reads the key from llm-bawt on each health probe so a
         # rotated, revoked or late-arriving connection takes effect. None for
         # session instances and tests (the key is fixed).
@@ -460,7 +452,7 @@ class GrokTTSProvider(BaseTTSProvider):
           ``GROK_TTS_DEFAULT_VOICE``      (default ``eve``)
           ``GROK_TTS_LATENCY_MODE``       (``0``=quality default, ``1``=low latency
                                            — has audible crackle on first chunk)
-          ``GROK_TTS_TEXT_NORMALIZATION`` (``true``/``false`` — default false)
+          ``GROK_TTS_TEXT_NORMALIZATION`` (``true``/``false`` — default true)
         """
 
         def legacy_key() -> str | None:
@@ -484,7 +476,7 @@ class GrokTTSProvider(BaseTTSProvider):
             latency_mode = int(os.environ.get("GROK_TTS_LATENCY_MODE", "0"))
         except ValueError:
             latency_mode = 0
-        text_norm = os.environ.get("GROK_TTS_TEXT_NORMALIZATION", "false").lower() in (
+        text_norm = os.environ.get("GROK_TTS_TEXT_NORMALIZATION", "true").lower() in (
             "1",
             "true",
             "yes",
@@ -579,9 +571,7 @@ class GrokTTSProvider(BaseTTSProvider):
         # PCM at 24kHz keeps us in the pipeline's native format.
         # optimize_streaming_latency: 0 = quality (default); 1 = low
         # latency, but ships a tiny first chunk before xAI's decoder
-        # finishes smoothing — audible as crackle. text_normalization
-        # off by default; the LLM has usually already normalized
-        # numbers/dates/abbreviations.
+        # finishes smoothing — audible as crackle.
         from urllib.parse import urlencode
 
         params = {

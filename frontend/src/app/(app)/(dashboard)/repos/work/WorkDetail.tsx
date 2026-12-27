@@ -24,6 +24,7 @@ import { limitGroups, rowGroup } from "./rowGroups";
 import { useMinuteNow } from "@/lib/useMinuteNow";
 import { unexplainedText, WorkOwners, WorkStatus } from "./WorkRowParts";
 import { Notice } from "@/lib/ui/Notice";
+import RetryButton from "../../tasks/_components/RetryButton";
 
 const PANE = "rounded-xl border border-sky-200/[0.12] shadow-[0_6px_18px_rgba(2,6,23,0.18)]";
 const LINK = "inline-flex min-h-9 items-center gap-1.5 rounded-md px-1.5 text-body text-[#89daff] hover:bg-white/[0.05] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70";
@@ -94,10 +95,10 @@ export default function WorkDetail({ row, repoName, model, fingerprint, userId, 
         ))}
         {row.commitCount > row.commits.length && <li className="py-1 text-caption text-white/60">Newest {row.commits.length} of {row.commitCount} commits</li>}
       </ul>
-      {error ? <p role="alert" className="px-2 py-4 text-body text-rose-200">{error}</p>
+      {error ? <Notice tone="error" size="sm" className="my-2" action={<RetryButton onRetry={() => void commits.refetch()} retrying={commits.isFetching} />}>{error}</Notice>
         : commits.isLoading ? <p role="status" className="px-2 py-4 text-body text-white/60">Reading commits…</p>
           : <div className="pt-1.5"><RepoFileTreeView files={committed} groupKey="commits" activeKey={activeKey} collapsedPaths={collapsed} forceExpanded={false}
-            getIdentityKey={(file) => file.id} onSelect={(file) => select(file.id, true)}
+            getIdentityKey={(file) => file.id} getCommit={(file) => file.commit} onSelect={(file) => select(file.id, true)}
             onToggle={(key) => setCollapsed((before) => { const next = new Set(before); if (!next.delete(key)) next.add(key); return next; })} /></div>}
     </div>
   ) : (
@@ -110,7 +111,7 @@ export default function WorkDetail({ row, repoName, model, fingerprint, userId, 
   const branch = row.branch ?? (row.mainFolder ? "Main folder" : null);
   const emptyState = (
     <div className="px-4 py-12 text-center text-body text-white/60">
-      {view === "commits" ? error ?? (commits.isLoading ? "Reading commits…" : "These commits changed no files.") : "These changes are no longer here."}
+      {view === "commits" ? (error ? "The commits didn't load." : commits.isLoading ? "Reading commits…" : "These commits changed no files.") : "These changes are no longer here."}
     </div>
   );
 

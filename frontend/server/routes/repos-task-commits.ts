@@ -2,16 +2,18 @@
  * TASK-1599: a task's own committed changes across tracked repos (read-only).
  * Lookup rules live in `server/lib/taskCommits.ts`.
  */
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
+import type { ForeignCommit, TaskCommitsRepo, TaskCommitsResponse } from "@/lib/wire/tasks";
+import { requestUserIsAdmin } from "../lib/identity/requestUser";
 import { prisma } from "../lib/prisma";
 import {
+  allCommitsListed,
   COMMIT_HASH_PATTERN,
   commitTaskRef,
   loadCommitSet,
   loadTaskCommitFileContent,
   loadTaskCommits,
   parseTaskRef,
-  type TaskCommitsInRepo,
 } from "../lib/taskCommits";
 import { repoAbsPath } from "../lib/repoGit";
 
@@ -25,7 +27,21 @@ async function taskSince(taskRef: string): Promise<string | null> {
   return new Date(task.createdAt.getTime() - SINCE_SLACK_MS).toISOString();
 }
 
-export type TaskCommitsRepoResult = TaskCommitsInRepo & { repoId: string; repoName: string };
+/**
+ * Whether this person may read these commits (TASK-4321). An admin reads any.
+ * Anyone else reads only what is on a branch or tag: Git also keeps commits
+ * that were taken off every branch, such as a settings file added by mistake.
+ */
+async function mayReadCommits(c: Context, abs: string, hashes: string[]): Promise<boolean> {
+  return requestUserIsAdmin(c) || allCommitsListed(abs, hashes);
+}
+
+/** The same answer for a commit that doesn't exist, so it can't be used to look for one. */
+function refuseCommits(c: Context): Response {
+  const error = "Only an admin can open these commits, because they're not on a branch or tag.";
+  c.header("Cache-Control", "no-store");
+  return c.json({ error, code: "admin_required", detail: error }, 403);
+}
 
 export const repoTaskCommitRoutes = new Hono();
 
@@ -40,8 +56,8 @@ repoTaskCommitRoutes.get("/api/repos/task-commits", async (c) => {
   if (since === null) return c.json({ error: "task not found" }, 404);
 
   const tracked = await prisma.trackedRepo.findMany({ orderBy: { createdAt: "asc" } });
-  const repos: TaskCommitsRepoResult[] = [];
-  const errors: Array<{ repoId: string; repoName: string; message: string }> = [];
+  const repos: TaskCommitsRepo[] = [];
+  const errors: TaskCommitsResponse["errors"] = [];
   const absById = new Map<string, string>();
   await Promise.all(tracked.map(async (repo) => {
     const found = await repoAbsPath(repo.id);
@@ -56,15 +72,15 @@ repoTaskCommitRoutes.get("/api/repos/task-commits", async (c) => {
   }));
   repos.sort((a, b) => a.repoName.localeCompare(b.repoName));
 
-  const foreignCommits: Record<string, { hash: string; taskRef: string | null; subject: string }> = {};
+  const foreignCommits: Record<string, ForeignCommit> = {};
   await Promise.all([...new Set(foreign)].map(async (item) => {
     const [repoId, hash] = item.split(":");
     const abs = absById.get(repoId);
-    const resolved = abs ? await commitTaskRef(abs, hash) : null;
+    const resolved = abs && await mayReadCommits(c, abs, [hash]) ? await commitTaskRef(abs, hash) : null;
     if (resolved) foreignCommits[item] = resolved;
   }));
 
-  return c.json({ task: taskRef, repos, errors, foreign: foreignCommits });
+  return c.json({ task: taskRef, repos, errors, foreign: foreignCommits } satisfies TaskCommitsResponse);
 });
 
 repoTaskCommitRoutes.get("/api/repos/task-commits/diff", async (c) => {
@@ -104,6 +120,7 @@ repoTaskCommitRoutes.get("/api/repos/commits", async (c) => {
   if (!hashes) return c.json({ error: `commits must be 1 to ${MAX_SET} hashes` }, 400);
   const found = await repoAbsPath(c.req.query("repo") ?? "");
   if (!found) return c.json({ error: "repo not found" }, 404);
+  if (!await mayReadCommits(c, found.abs, hashes)) return refuseCommits(c);
   try {
     return c.json(await loadCommitSet(found.abs, hashes));
   } catch {
@@ -118,6 +135,7 @@ repoTaskCommitRoutes.get("/api/repos/commits/diff", async (c) => {
   if (!hashes || !file || file.includes("\0")) return c.json({ error: "file and commits are required" }, 400);
   const found = await repoAbsPath(c.req.query("repo") ?? "");
   if (!found) return c.json({ error: "repo not found" }, 404);
+  if (!await mayReadCommits(c, found.abs, hashes)) return refuseCommits(c);
   try {
     const entry = (await loadCommitSet(found.abs, hashes)).files.find((item) => item.path === file);
     return entry ? c.json(await loadTaskCommitFileContent(found.abs, entry)) : c.json({ error: "file is not part of these commits" }, 404);

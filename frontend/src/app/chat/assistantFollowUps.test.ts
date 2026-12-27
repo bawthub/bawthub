@@ -42,6 +42,21 @@ test("missing timestamps or impossible spans produce no duration", () => {
   assert.equal(durations.size, 0);
 });
 
+test("a line the live call voice spoke itself never takes the turn's tools or its reply slot", async () => {
+  const { assistantFollowUpUserIds } = await import("./assistantFollowUps");
+  const { turnToolCalls } = await import("./interleave");
+  const { completionRows } = await import("./viewport/completionRows");
+  const { turnScrollKeys } = await import("./viewport/turnScrollKeys");
+  const waiting = [user("p1", 100), assistant("lv-1")];
+  assert.ok(!assistantFollowUpUserIds(waiting).has("p1"), "the bot is still working");
+  assert.equal(turnScrollKeys(waiting)[1].liveAlias, undefined);
+  assert.equal(completionRows(waiting, 0).at(-1)?.key, "reply:p1:0");
+  const done = [...waiting, assistant("a1", 130, "p1")];
+  const calls = { p1: [{ index: 0 }] } as unknown as Parameters<typeof turnToolCalls>[2];
+  assert.equal(turnToolCalls(done, 1, calls), undefined);
+  assert.equal(turnToolCalls(done, 2, calls), calls.p1);
+});
+
 test("TASK-1982: a local send notice never answers the prompt it follows", async () => {
   const { assistantFollowUpUserIds } = await import("./assistantFollowUps");
   const { turnToolCalls } = await import("./interleave");

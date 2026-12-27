@@ -68,7 +68,8 @@ const isTestOrFixture = (name: string) => /\.test\.m?tsx?$/.test(name) || /\.(br
 function sources(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
     const path = join(dir, entry.name);
-    if (entry.isDirectory()) return entry.name === "node_modules" ? [] : sources(path);
+    // src/lib/testing holds the tests' own helpers, such as their fake browser.
+    if (entry.isDirectory()) return ["node_modules", "testing"].includes(entry.name) ? [] : sources(path);
     return /\.m?tsx?$/.test(entry.name) && !entry.name.endsWith(".generated.ts") && !isTestOrFixture(entry.name) ? [path] : [];
   });
 }

@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import { callStartNote } from "./callAudioDiagnostics";
 import type { CallAttachmentReport } from "./callAttachments";
-import type { ConversationPhase } from "./useVoiceCallEngine";
+import type { ConversationPhase } from "@/lib/wire/voice";
 import { readDevicePreference, writeDevicePreference } from "@/lib/devicePreference";
 import { DEVICE_PREF_KEYS, type DevicePrefKey } from "@/lib/prefKeys";
 import { DEFAULT_SEND_KEYWORD, usableKeyword } from "./spokenKeyword";
@@ -122,6 +122,11 @@ export function showPrivateThread(bot: string, threadId: string): () => void {
   return () => { if (privateOnScreen.get(bot) === threadId) privateOnScreen.delete(bot); };
 }
 
+/** `bot`'s private conversation on screen, if any. */
+export function privateThreadOnScreen(bot: string): string | null {
+  return privateOnScreen.get(bot) ?? null;
+}
+
 /**
  * A private conversation ended: hang up the call in it, so what is said next
  * isn't saved to the ordinary chat. True when there was one. `callThread`
@@ -154,8 +159,12 @@ interface VoiceCallControlsState {
   callError: string | null;
   /** This window's call has its realtime socket open (TASK-3794). */
   callConnected: boolean;
+  /** The bot's turn failed and the failure tone said so: no working tone until the next turn. */
+  turnFailed: boolean;
   /** Id of this window's call once its server session is set up. */
   callSession: string | null;
+  /** TASK-4241: the bot this window's call is about to go on with. */
+  callSwitch: { id: string; bot: string } | null;
   startRequested: boolean;
   /** Bot of the pane that asked for the call; the call binds to it, not the primary pane. */
   requestedBot: string | null;
@@ -173,8 +182,15 @@ interface VoiceCallControlsState {
   /** `source` names what asked (composer-button, composer-menu, assist-pending, assist-event). */
   requestStart: (botId?: string | null, source?: string) => void;
   clearStartRequest: () => void;
-  appendLiveUserText: (delta: string) => void;
+  /** `item` names the line of the caller's these words belong to, on a call a live voice answers. */
+  appendLiveUserText: (delta: string, item?: string) => void;
+  /** The heard words by line, oldest first. Empty when they weren't heard as lines. */
+  heardItems: { item: string; text: string }[];
+  /** These lines are dealt with; words of any other line stay. */
+  dropLiveUserItems: (items: string[]) => void;
   clearLiveUserText: () => void;
+  /** A reply began: the words it answers are dealt with. A live voice's lines stay until they are saved. */
+  replyBegan: () => void;
   /** The bot's whole reply so far, shown above the bar; "" between replies. */
   botReply: string;
   /** TASK-3870: the reply is still coming out of the speakers. The server's
@@ -230,11 +246,12 @@ interface VoiceCallControlsState {
   setCallBarClearance: (v: { bot: string; px: number } | null) => void;
 }
 
-/** Join STT word deltas the way the retired voice page's transcript did. */
-export function joinTranscript(text: string, delta: string): string {
-  if (!text) return delta.trimStart();
-  const space = !/\s$/.test(text) && !/^[\s.,!?;:)\]}]/.test(delta);
-  return text + (space ? " " : "") + delta;
+/** Add a piece with the spaces it came with (a word of its own starts with one),
+ *  leaving no doubled space and none before punctuation. */
+export function joinTranscript(text: string, piece: string): string {
+  if (!text) return piece.trimStart();
+  if (/^\s*(?:[.,!?;:)\]}]+(?:\s|$)|—\w)/.test(piece)) return text.trimEnd() + piece.trimStart();
+  return text + (/\s$/.test(text) ? piece.trimStart() : piece);
 }
 
 export const useVoiceCallControls = create<VoiceCallControlsState>((set, get) => ({
@@ -247,12 +264,15 @@ export const useVoiceCallControls = create<VoiceCallControlsState>((set, get) =>
   volumeShared: false,
   callError: null,
   callConnected: false,
+  turnFailed: false,
   callSession: null,
+  callSwitch: null,
   startRequested: false,
   requestedBot: null,
   callThread: null,
   liveUserText: "",
   heardUserText: "",
+  heardItems: [],
   liveUserPartial: "",
   setControls: (c) => set((s) => {
     const localControls = s.movingCall && !c?.inCall ? { ...s.movingCall, inCall: false, isStarting: true } : c;
@@ -264,7 +284,7 @@ export const useVoiceCallControls = create<VoiceCallControlsState>((set, get) =>
     callStartNote(source, { bot: botId });
     if (source !== START_FROM_CALL_WINDOW) {
       // A call already on keeps its conversation; only a new one picks it here.
-      if (!get().controls?.callBot) set({ callThread: (botId && privateOnScreen.get(botId)) || null });
+      if (!get().controls?.callBot) set({ callThread: botId ? privateThreadOnScreen(botId) : null });
       if (callStarter?.(botId)) return;
     }
     set({ startRequested: true, requestedBot: botId });
@@ -275,15 +295,31 @@ export const useVoiceCallControls = create<VoiceCallControlsState>((set, get) =>
     return { startRequested: false, resume: null, movingCall: null, localControls, controls: s.remoteControls ?? localControls };
   }),
   // A heard word replaces the guess (the recognizer sends a new one after it).
-  appendLiveUserText: (delta) => set((s) => {
-    const heardUserText = joinTranscript(s.heardUserText, delta);
-    return { heardUserText, liveUserPartial: "", liveUserText: heardUserText };
+  appendLiveUserText: (delta, item = "") => set((s) => {
+    const heardItems = s.heardItems.length || !s.heardUserText ? [...s.heardItems] : [{ item: "", text: s.heardUserText }];
+    const last = heardItems.at(-1);
+    const heardUserText = joinTranscript(s.heardUserText, last?.item === item ? delta : ` ${delta}`);
+    if (last?.item === item) heardItems[heardItems.length - 1] = { item, text: joinTranscript(last.text, delta) };
+    else heardItems.push({ item, text: delta });
+    return { heardUserText, heardItems, liveUserPartial: "", liveUserText: heardUserText };
+  }),
+  dropLiveUserItems: (items) => set((s) => {
+    const heardItems = s.heardItems.filter(({ item }) => !items.includes(item));
+    if (heardItems.length === s.heardItems.length) return {};
+    const heardUserText = heardItems.reduce((text, part) => joinTranscript(text, ` ${part.text}`), "");
+    return { heardItems, heardUserText, liveUserText: s.liveUserPartial ? joinTranscript(heardUserText, ` ${s.liveUserPartial}`) : heardUserText };
   }),
   setLiveUserPartial: (text) => set((s) => {
     const partial = text.trim();
-    return { liveUserPartial: partial, liveUserText: partial ? joinTranscript(s.heardUserText, partial) : s.heardUserText };
+    return { liveUserPartial: partial, liveUserText: partial ? joinTranscript(s.heardUserText, ` ${partial}`) : s.heardUserText };
   }),
-  clearLiveUserText: () => set({ liveUserText: "", heardUserText: "", liveUserPartial: "" }),
+  replyBegan: () => {
+    get().setLiveUserPartial("");
+    // Only a live voice names its lines; the caller may still be in the middle of one.
+    if (get().heardItems.some(({ item }) => item)) get().dropLiveUserItems([""]);
+    else get().clearLiveUserText();
+  },
+  clearLiveUserText: () => set({ liveUserText: "", heardUserText: "", heardItems: [], liveUserPartial: "" }),
   botReply: "",
   botHeard: false,
   setBotHeard: (botHeard) => set({ botHeard }),
@@ -445,10 +481,11 @@ export function settleTypedTextAdmitted(): void {
 }
 
 /** Engine: the call refused before admission; return the text to the composer. */
-export function restoreTypedTextOnRefusal(): void {
+export function restoreTypedTextOnRefusal(): boolean {
   const p = pendingTypedText;
   pendingTypedText = null;
   p?.restore?.(p.text);
+  return !!p?.restore;
 }
 
 /** App shell: once its committed in-call state is true, the request is done. */

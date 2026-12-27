@@ -13,6 +13,7 @@ import { useBotTagCatalog } from "@/app/tools/useBotTagCatalog";
 import { notify } from "@/lib/notifications/notify";
 import { tagChipClassName } from "@/lib/botTagColors";
 import { Button } from "@/lib/ui";
+import { useIsAdmin } from "@/lib/useIsAdmin";
 import { TagEditDialog } from "../../bot-tags/_components/TagEditDialog";
 import { TAG_INSTRUCTIONS_QUERY_KEY } from "../../bot-tags/_components/tagInstructions";
 import { ContextFold } from "../../settings/context/_components/ContextSection";
@@ -38,6 +39,7 @@ export function ReadyToolsSection({ slug, name, number: at, active, user, onTagR
   onTagRenamed: OnTagRenamed;
 }) {
   const bot = useBotReadyTools(slug);
+  const readOnly = !useIsAdmin();
   const catalog = useToolCatalog(active && bot.data?.supported ? { kind: "bot", slug } : null);
   const index = useMemo(() => indexCatalog(catalog.data), [catalog.data]);
   const listed = bot.data ? readyNames(bot.data) : [];
@@ -65,9 +67,9 @@ export function ReadyToolsSection({ slug, name, number: at, active, user, onTagR
             </p>
           ) : !bot.data.supported ? (
             <p className="text-body text-white/70">
-              {bot.data.reason}{bot.data.kind === "chat" ? " Switch on Tools under “Chat bots only” and save to choose its tools." : ""}
+              {bot.data.reason}{bot.data.kind === "chat" && !readOnly ? " Switch on Tools under “Chat bots only” and save to choose its tools." : ""}
             </p>
-          ) : <ReadyToolsBody key={slug} bot={bot.data} name={name} user={user} onTagRenamed={onTagRenamed} />}
+          ) : <ReadyToolsBody key={slug} bot={bot.data} name={name} user={user} readOnly={readOnly} onTagRenamed={onTagRenamed} />}
       </div>
     </ContextFold>
   );
@@ -102,7 +104,14 @@ const MARK = {
 };
 const Mark = ({ kind }: { kind: keyof typeof MARK }) => <span aria-hidden className={`inline-block h-2 w-2 shrink-0 ${MARK[kind]}`} />;
 
-function ReadyToolsBody({ bot, name, user, onTagRenamed }: { bot: BotReadyTools; name: string; user: string; onTagRenamed: OnTagRenamed }) {
+const OnOff = ({ on }: { on: boolean }) => <span className="shrink-0 text-caption text-white/75">{on ? "On" : "Off"}</span>;
+
+function ReadyToolsBody({ bot, name, user, readOnly, onTagRenamed }: {
+  bot: BotReadyTools; name: string; user: string;
+  /** Just the lists, for someone who isn't an admin. */
+  readOnly: boolean;
+  onTagRenamed: OnTagRenamed;
+}) {
   const slug = bot.bot;
   const client = useQueryClient();
   const catalog = useToolCatalog({ kind: "bot", slug });
@@ -139,8 +148,8 @@ function ReadyToolsBody({ bot, name, user, onTagRenamed }: { bot: BotReadyTools;
     <ToolRows>
       {inOrder(list).map(({ tool, text }) => (
         <ToolRow key={tool.name} name={tool.name} text={text} error={refused[tool.name]} on={tool.on} narrow={!folded || text.problem || touched.includes(tool.name)}>
-          <SettingSwitch bare label={`${text.title} for ${name}`} on={tool.on}
-            onChange={(on) => { setTouched((t) => t.includes(tool.name) ? t : [...t, tool.name]); set(tool.name, on); }} />
+          {readOnly ? <OnOff on={tool.on} /> : <SettingSwitch bare label={`${text.title} for ${name}`} on={tool.on}
+            onChange={(on) => { setTouched((t) => t.includes(tool.name) ? t : [...t, tool.name]); set(tool.name, on); }} />}
         </ToolRow>
       ))}
     </ToolRows>
@@ -170,7 +179,7 @@ function ReadyToolsBody({ bot, name, user, onTagRenamed }: { bot: BotReadyTools;
     <div className="flex min-h-8 flex-wrap items-center gap-x-4 gap-y-1 text-caption text-white/65">
       <span className="tabular-nums"><b className="font-semibold text-white/90">{ready.length}</b> of {bot.max} tools{unusable > 0 && <span className="text-amber-200"> · {unusable} can’t be used now</span>}</span>
       {catalog.data && <span className="tabular-nums"><b className="font-semibold text-white/90">≈{number(tokensOf(ready, index))}</b> tokens in every message</span>}
-      {bot.changed && (
+      {bot.changed && !readOnly && (
         <button type="button" disabled={reset.isPending} title={`Clear what was added or switched off for ${name}`}
           onClick={() => { setTouched([]); setRefused({}); reset.mutate(); }}
           className="inline-flex min-h-11 items-center gap-1.5 text-emerald-200 transition hover:text-white focus-visible:outline-2 focus-visible:outline-cyan-300 disabled:opacity-50 @[40rem]:min-h-8 pointer-coarse:min-h-11">
@@ -198,12 +207,12 @@ function ReadyToolsBody({ bot, name, user, onTagRenamed }: { bot: BotReadyTools;
         <ToolRows>
           {inOrder(own).map(({ tool, text }) => (
             <ToolRow key={tool.name} name={tool.name} text={text} error={refused[tool.name]}>
-              <RemoveToolButton title={text.title} onClick={() => set(tool.name, false)} />
+              {!readOnly && <RemoveToolButton title={text.title} onClick={() => set(tool.name, false)} />}
             </ToolRow>
           ))}
         </ToolRows>
       ) : <p className="pb-1 text-caption text-white/65">Nothing yet. Tools added here are only for {name}.</p>}
-      <AddToolsButton onClick={() => setOpen("add")} />
+      {!readOnly && <AddToolsButton onClick={() => setOpen("add")} />}
     </Group>
 
     {bot.local_model ? (
@@ -217,18 +226,18 @@ function ReadyToolsBody({ bot, name, user, onTagRenamed }: { bot: BotReadyTools;
         return (
           <Group key={chip.slug} count={tools.length}
             title={<><span className="shrink-0">From tag</span><span className={`inline-flex min-h-6 min-w-0 items-center rounded-full border px-2.5 text-caption font-medium ${tagChipClassName(chip.slug, chip.catalog)}`}><span className="truncate">{chip.name}</span></span></>}
-            edit={chip.kind === "role" && chip.catalog ? { label: `Edit the ${chip.name} tag`, text: "Edit tag", onClick: () => setOpen({ tag: chip.slug }) } : undefined}>
+            edit={!readOnly && chip.kind === "role" && chip.catalog ? { label: `Edit the ${chip.name} tag`, text: "Edit tag", onClick: () => setOpen({ tag: chip.slug }) } : undefined}>
             {tools.length ? switches(tools) : (
               <p className="pb-1 text-caption text-white/65">
                 {giving.includes(chip.slug) ? "Everything on this tag’s list is shown under another list here."
-                  : `This tag adds no tools yet. Edit it to give ${count > 1 ? `all ${count} bots` : "every bot"} with it the same ones.`}
+                  : readOnly ? "This tag adds no tools yet." : `This tag adds no tools yet. Edit it to give ${count > 1 ? `all ${count} bots` : "every bot"} with it the same ones.`}
               </p>
             )}
           </Group>
         );
       })}
       <Group title={<><Mark kind={lists.data?.defaults[bot.kind].changed ? "global" : "builtIn"} /><span>Default for all {KIND_LABEL[bot.kind]}</span></>} count={defaults.length}
-        edit={{ label: `Edit the default list for ${KIND_LABEL[bot.kind]}`, text: "Edit default", onClick: () => setOpen("default") }}>
+        edit={readOnly ? undefined : { label: `Edit the default list for ${KIND_LABEL[bot.kind]}`, text: "Edit default", onClick: () => setOpen("default") }}>
         {defaults.length ? switches(defaults, !showAll) : <p className="pb-1 text-caption text-white/65">The default list is empty.</p>}
         {(inFold > 0 || showAll) && (
           <button type="button" aria-expanded={showAll} onClick={() => setShowAll(!showAll)} className={`${ROW_BUTTON} @[56rem]:hidden`}>
@@ -239,7 +248,7 @@ function ReadyToolsBody({ bot, name, user, onTagRenamed }: { bot: BotReadyTools;
       </Group>
     </>)}
     <p className="border-t border-white/[0.06] pt-2 text-caption text-white/60">
-      Changes save now and start with {name}’s next message. A longer list costs more every message. Tools that need your approval still ask.
+      {!readOnly && `Changes save now and start with ${name}’s next message. `}A longer list costs more every message. Tools that need your approval still ask.
     </p>
 
     {open === "add" && (

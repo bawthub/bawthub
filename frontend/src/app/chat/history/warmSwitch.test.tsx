@@ -6,6 +6,7 @@ import { useChatHistory, type ChatHistoryApi, type UseChatHistoryArgs } from "./
 import { useChatStore } from "../useChatStore";
 import type { ChatStreamContextValue } from "../stream/ChatStreamContext";
 import { emitAppEvent } from "@/lib/appEvents";
+import { useNotificationStore } from "@/lib/notifications/useNotificationStore";
 
 const window = new Window({ url: "http://localhost/chat/warm-fixture-a" });
 Object.defineProperties(globalThis, {
@@ -24,6 +25,7 @@ test("warm switches reuse fresh history, preserve active turns, and still repair
   useChatStore.setState({ bots: {} });
   const requests: URL[] = [];
   const failing = new Set<string>();
+  let aroundStatus = 404;
   let now = Date.now();
   t.mock.method(Date, "now", () => now);
   t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
@@ -36,6 +38,7 @@ test("warm switches reuse fresh history, preserve active turns, and still repair
         has_more: false,
       });
     }
+    if (url.pathname === "/api/chat/history/around") return new Response("{}", { status: aroundStatus });
     if (url.pathname.includes("turn-logs")) return Response.json({ turns: [] });
     if (url.pathname.endsWith("/inter-bot-deliveries")) return Response.json({ deliveries: [] });
     throw new Error(`Unmocked fixture request: ${url}`);
@@ -116,6 +119,21 @@ test("warm switches reuse fresh history, preserve active turns, and still repair
     const beforeAnchor = requests.length;
     await show(b);
     assert.equal(requests.length, beforeAnchor + 1, "Anchored cache is not reused as a complete tail");
+
+    // TASK-4368: a link to a deleted message opens the end of the chat and says so.
+    const notices = () => useNotificationStore.getState().notifications.map((n) => n.message);
+    const warn = t.mock.method(console, "warn", noop);
+    aroundStatus = 503;
+    await show(b, { anchorMessageId: "unreachable" });
+    assert.deepEqual(notices(), [], "a failed load doesn't call the message deleted");
+    aroundStatus = 404;
+    const beforeGone = requests.length;
+    await show(b, { anchorMessageId: "deleted" });
+    assert.equal(notices().length, 1);
+    assert.match(notices()[0] ?? "", /isn't here any more/);
+    assert.equal(requests.length, beforeGone + 1, "and loads the end of the chat");
+    assert.equal(api.anchorLandingId, null, "with no loading cover left over it");
+    warn.mock.restore();
   } finally {
     await act(async () => root.unmount());
     host.remove();

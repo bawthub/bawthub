@@ -6,8 +6,9 @@
  * enabling/disabling them for this device against
  * /api/notifications/web-push/*.
  *
- * TASK-4005: inside the iPhone app Apple delivers them instead, to the app. The
- * app asks permission and names the phone's Apple address; saving, testing and
+ * Inside the phone app the pushes go to the app instead: through Apple on an
+ * iPhone (TASK-4005), as web push the app itself receives on Android (TASK-4260).
+ * The app asks permission and names the phone's address; saving, testing and
  * turning off go through the same routes.
  */
 import { useAppStore } from "@/lib/useAppStore";
@@ -70,27 +71,30 @@ export type DevicePush =
 /** The app's answer to `pushState` and `pushEnable`. */
 interface AppPush {
   permission: "granted" | "denied" | "prompt";
-  /** Apple's address for this phone, once it is registered. */
+  /** This phone's address, once it is registered. */
   endpoint?: string;
+  /** iPhone: the app's bundle ID. */
   topic?: string;
+  /** Android: a web push address comes with its keys. */
+  keys?: { p256dh: string; auth: string };
 }
 
-/** The address last saved, and for whom: Apple can change it at any app start. */
+/** The address last saved, for whom, and whether that said the phone can ring: each can change at any app start. */
 const APP_DEVICE_KEY = "bawthub.shell.push";
 
-function savedAppDevice(): { endpoint: string; user: string } | null {
+function savedAppDevice(): { endpoint: string; user: string; rings: boolean } | null {
   try {
-    const value = JSON.parse(localStorage.getItem(APP_DEVICE_KEY) ?? "null") as { endpoint?: unknown; user?: unknown } | null;
+    const value = JSON.parse(localStorage.getItem(APP_DEVICE_KEY) ?? "null") as { endpoint?: unknown; user?: unknown; rings?: unknown } | null;
     return typeof value?.endpoint === "string" && typeof value.user === "string"
-      ? { endpoint: value.endpoint, user: value.user } : null;
+      ? { endpoint: value.endpoint, user: value.user, rings: value.rings === true } : null;
   } catch {
     return null;
   }
 }
 
-function rememberAppDevice(endpoint: string | null): void {
+function rememberAppDevice(endpoint: string | null, rings = false): void {
   try {
-    if (endpoint) localStorage.setItem(APP_DEVICE_KEY, JSON.stringify({ endpoint, user: useAppStore.getState().selectedUser }));
+    if (endpoint) localStorage.setItem(APP_DEVICE_KEY, JSON.stringify({ endpoint, user: useAppStore.getState().selectedUser, rings }));
     else localStorage.removeItem(APP_DEVICE_KEY);
   } catch {
     // Storage off: a changed address needs turning on again.
@@ -107,16 +111,20 @@ const appDevice = (endpoint: string): DeviceSubscription => ({
 });
 
 const appCanPush = async () => hasCapability(await shellInfo(), "push");
+const appCanRing = async () => hasCapability(await shellInfo(), "ring");
+const onIphone = async () => (await shellInfo())?.platform === "ios";
 
 async function appPush(): Promise<DevicePush> {
   if (!(await appCanPush())) return { state: "app-unsupported" };
-  const res = await fetch("/api/notifications/apple-push");
-  if (!res.ok) throw new RequestError(`Couldn't check notifications (HTTP ${res.status})`, res.status);
-  const { ready, owner } = (await res.json()) as { ready: boolean; owner?: boolean };
-  if (!ready) return { state: "app-needs-key", owner: owner === true };
+  if (await onIphone()) {
+    const res = await fetch("/api/notifications/apple-push");
+    if (!res.ok) throw new RequestError(`Couldn't check notifications (HTTP ${res.status})`, res.status);
+    const { ready, owner } = (await res.json()) as { ready: boolean; owner?: boolean };
+    if (!ready) return { state: "app-needs-key", owner: owner === true };
+  }
   const { permission, endpoint } = await shellCall<AppPush>("pushState");
   if (permission === "denied") return { state: "app-blocked" };
-  // Offline, Apple doesn't answer; the address saved last still says whether this phone is on.
+  // Offline, the phone may not know its address; the one saved last still says whether it is on.
   const saved = savedAppDevice();
   const at = endpoint ?? (saved?.user === useAppStore.getState().selectedUser ? saved.endpoint : undefined);
   if (permission === "granted" && at && (await isSaved(at))) return { state: "on", subscription: appDevice(at) };
@@ -134,17 +142,31 @@ export async function devicePush(): Promise<DevicePush> {
   return subscription ? { state: "on", subscription } : { state: "off" };
 }
 
-/** At app start: an address Apple changed since this account turned it on is saved again. */
-export async function refreshAppDevice(): Promise<void> {
+/** Saving a changed address and turning off wait for each other: neither undoes the other halfway. */
+let appTurn: Promise<unknown> = Promise.resolve();
+function inTurn<T>(work: () => Promise<T>): Promise<T> {
+  const result = appTurn.then(work);
+  appTurn = result.catch(() => undefined);
+  return result;
+}
+
+/** At app start, and when the app says so: an address that changed since this account turned it on is saved again,
+ *  and so is a phone whose app has since learned to ring. */
+export const refreshAppDevice = (): Promise<void> => inTurn(saveChangedAddress);
+
+async function saveChangedAddress(): Promise<void> {
   const saved = savedAppDevice();
   if (!saved || saved.user !== useAppStore.getState().selectedUser || !(await appCanPush())) return;
-  const { endpoint, topic } = await shellCall<AppPush>("pushState");
-  if (!endpoint || endpoint === saved.endpoint) return;
-  // Turned off meanwhile, here or by the Home Screen web app: stays off.
-  if (!(await isSaved(saved.endpoint))) return rememberAppDevice(null);
-  await saveApp(endpoint, topic);
-  rememberAppDevice(endpoint);
-  await forget(saved.endpoint);
+  const now = await shellCall<AppPush>("pushState");
+  const { endpoint } = now;
+  const moved = endpoint !== saved.endpoint;
+  if (!endpoint || (!moved && saved.rings === (await appCanRing()))) return;
+  // iPhone: turned off meanwhile by the Home Screen web app, so it stays off. On Android only this
+  // app turns itself off, which clears `saved`: an old address that is gone was dropped by the
+  // server because it had expired, and the new one takes its place.
+  if (!now.keys && !(await isSaved(saved.endpoint))) return rememberAppDevice(null);
+  await saveApp(endpoint, now);
+  if (moved) await forget(saved.endpoint);
 }
 
 /** VAPID public key (base64url) → the bytes PushManager.subscribe wants. */
@@ -156,16 +178,28 @@ export function keyBytes(base64url: string): Uint8Array {
   return bytes;
 }
 
-async function registration(): Promise<ServiceWorkerRegistration> {
+/** This server's key: a device takes pushes signed with it and no other. */
+async function publicKey(): Promise<string> {
+  const res = await fetch(`${BASE}/public-key`);
+  if (!res.ok) throw new RequestError(`Push isn't available right now (HTTP ${res.status})`, res.status);
+  return ((await res.json()) as { publicKey: string }).publicKey;
+}
+
+async function registration():Promise<ServiceWorkerRegistration> {
   // main.tsx registers the worker at boot; register again is a no-op if so.
   await navigator.serviceWorker.register("/share-target-sw.js").catch(() => undefined);
   return navigator.serviceWorker.ready;
 }
 
-/** With the app's address for this server, so a tapped notification opens here and not on another one. */
-const saveApp = (endpoint: string, topic?: string) => save({ endpoint, topic, server: window.location.origin });
+/** On an iPhone with the app's address for this server, so a tapped notification opens here and
+ *  not on another one. The Android app has an address per server and knows it by that. */
+async function saveApp(endpoint: string, { topic, keys }: AppPush): Promise<void> {
+  const rings = await appCanRing();
+  await save(keys ? { endpoint, keys, rings } : { endpoint, topic, server: window.location.origin });
+  rememberAppDevice(endpoint, rings);
+}
 
-async function save(device: PushSubscriptionJSON | { endpoint: string; topic?: string; server: string }): Promise<void> {
+async function save(device: PushSubscriptionJSON | { endpoint: string; keys: object; rings: boolean } | { endpoint: string; topic?: string; server: string }): Promise<void> {
   const res = await fetch(`${BASE}/subscriptions`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -209,35 +243,38 @@ async function currentSubscription(): Promise<PushSubscription | null> {
 
 /** Called before sign-out: this device stops receiving the account's pushes.
  *  There is no retry after it, so the device lets go even if the server didn't hear. */
-export async function dropDeviceSubscription(): Promise<void> {
+export const dropDeviceSubscription = (): Promise<void> => inTurn(async () => {
   const saved = inNativeShell() ? savedAppDevice() : null;
   const subscription = saved ? appDevice(saved.endpoint) : await browserSubscription().catch(() => null);
   if (!subscription) return;
   await forget(subscription.endpoint).catch(() => undefined);
   await subscription.unsubscribe().catch(() => undefined);
-}
+});
 
 /** Ask permission (call straight from a tap: iOS requires it), subscribe, save. */
 export async function enablePush(): Promise<"enabled" | "denied"> {
   if (inNativeShell()) {
-    const { permission, endpoint, topic } = await shellCall<AppPush>("pushEnable");
+    const iphone = await onIphone();
+    const now = await shellCall<AppPush>("pushEnable", iphone ? {} : { vapid: await publicKey() });
+    const { permission, endpoint } = now;
     if (permission !== "granted") return "denied";
-    if (!endpoint) throw new Error("Apple didn't register this iPhone. Check its connection and try again.");
-    await saveApp(endpoint, topic);
-    rememberAppDevice(endpoint);
+    if (!endpoint) {
+      throw new Error(iphone
+        ? "Apple didn't register this iPhone. Check its connection and try again."
+        : "Google didn't register this phone. Check its connection and that Google Play services is on, then try again.");
+    }
+    await saveApp(endpoint, now);
     return "enabled";
   }
   const permission = await Notification.requestPermission();
   if (permission !== "granted") return "denied";
-  const res = await fetch(`${BASE}/public-key`);
-  if (!res.ok) throw new RequestError(`Push isn't available right now (HTTP ${res.status})`, res.status);
-  const { publicKey } = (await res.json()) as { publicKey: string };
+  const vapid = await publicKey();
   const reg = await registration();
   let subscription = await reg.pushManager.getSubscription();
   // A subscription made with another key can't receive our pushes.
   if (subscription) {
     const existing = subscription.options.applicationServerKey;
-    const wanted = keyBytes(publicKey);
+    const wanted = keyBytes(vapid);
     const same = existing && new Uint8Array(existing).length === wanted.length
       && new Uint8Array(existing).every((b, i) => b === wanted[i]);
     if (!same) {
@@ -247,18 +284,21 @@ export async function enablePush(): Promise<"enabled" | "denied"> {
   }
   subscription ??= await reg.pushManager.subscribe({
     userVisibleOnly: true,
-    applicationServerKey: keyBytes(publicKey) as BufferSource,
+    applicationServerKey: keyBytes(vapid) as BufferSource,
   });
   await save(subscription.toJSON());
   return "enabled";
 }
 
 /** Rejects when the server didn't confirm; the device is kept, so it can be tried again. */
-export async function disablePush(subscription: DeviceSubscription): Promise<void> {
+export const disablePush = (subscription: DeviceSubscription): Promise<void> => inTurn(async () => {
+  // The app's address may have changed since the page read it.
+  const now = inNativeShell() ? savedAppDevice()?.endpoint : undefined;
+  if (now && now !== subscription.endpoint) await forget(now);
   await forget(subscription.endpoint);
   // The server no longer sends to it, whatever the device answers.
   await subscription.unsubscribe().catch(() => undefined);
-}
+});
 
 export async function sendTestPush(): Promise<{ devices: number; sent: number }> {
   const res = await fetch(`${BASE}/test`, { method: "POST" });

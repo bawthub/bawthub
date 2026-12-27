@@ -47,6 +47,10 @@ class Reply:
     # TASK-4091: (text, place in the chat, id) this turn wrote before the
     # caller's words joined it, not heard yet: spoken just before the answer.
     lead_in: tuple[str, float, str] | None = None
+    # TASK-4241: the first line of a bot this call was just moved to.
+    opening: bool = False
+    # TASK-4241: the call moves on after the words said so far.
+    handed_off: asyncio.Event = field(default_factory=asyncio.Event)
     # Whether the answer's own words have begun.
     answering: bool = False
     over: bool = False

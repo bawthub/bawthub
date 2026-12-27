@@ -37,6 +37,20 @@ unfinished scope setup on a live-stream remount.
   growth changes `scrollHeight`. Re-anchor when movement matches the gesture
   direction; do not re-anchor on terminal shrink/clamp. Keep touch direction
   through the momentum window so its final position becomes the held anchor.
+- With messages queued below the running reply (TASK-4269), "the bottom" a
+  follower rests at is the end of that reply plus at most a third of the pane of
+  queue (`followedEnd.ts`), never the foot of a tall queue. A queue that fits is
+  shown whole. Room only the navigation bar adds under the last message is never
+  part of that end, or the bar would move the line that decides whether it shows. A queued message whose turn has begun still counts as queue until
+  its reply shows something, so starting moves nothing. Scrolling past the
+  followed end parks the reader in the queue (locked); one parked at its foot
+  follows again once the queue has drained. While the reader edits a queued
+  message or is in a call, that sits below the queue and the true bottom wins.
+  A send that failed isn't queue (TASK-4423): the followed end includes it, so
+  its Retry shows whole, and only what waits below it counts towards the third.
+- A queued message the reader opened and scrolled past the peek is the locked
+  anchor, not the reply text still in view above it (TASK-4283): that reply is
+  growing, and holding it would push the opened message off screen.
 - The 100px bottom threshold is re-follow stickiness only. A verified move up
   (>2px off the true bottom, stable viewport, no current downward gesture) locks
   even inside it. Leaving the bottom needs reader input (wheel, key, touch or a
@@ -146,23 +160,16 @@ pnpm exec tsx --test src/app/chat/viewport/*.test.ts \
   src/app/chat/inFlightGrace.test.ts
 ```
 
-In a browser on dev Vite, run these imports from DevTools or Playwright's
-`page.evaluate`. Fixtures use production React hooks, AssistantTurn/tool cards,
-TanStack Virtual, actual ResizeObserver, and browser scroll clamping. They do
-not start bot turns or modify backend data. History/activity fixtures intercept
-only their isolated fake bot's requests and remove that temporary store bucket.
+Then run the same rules in headless Chrome. It mounts production React hooks,
+AssistantTurn/tool cards, TanStack Virtual, actual ResizeObserver, and browser
+scroll clamping on fixture data, and never touches a backend:
 
-```js
-await (await import('/src/app/chat/viewport/scrollLock.browser.tsx')).runScrollLockBrowserTests(900)
-await (await import('/src/app/chat/viewport/pendingToolPreview.browser.tsx')).runPendingToolPreviewBrowserTests(900)
-await (await import('/src/app/chat/history/historyScroll.browser.tsx')).runHistoryScrollBrowserTests()
-await (await import('/src/app/chat/history/historyUnderStream.browser.tsx')).runHistoryUnderStreamBrowserTests()
-(await import('/src/app/chat/viewport/contentAnchor.browser.ts')).runContentAnchorBrowserTests()
-await (await import('/src/app/chat/activity/activityRefresh.browser.tsx')).runActivityRefreshBrowserTest()
+```sh
+node scripts/browser-checks/run.mjs            # every check, or name some
 ```
 
-Repeat viewport tests at a **375px browser viewport**, passing 375 to the test.
-Container width alone does not activate mobile media queries. The handoff tests
+It runs at a desktop and a phone browser width, since container width alone does
+not activate mobile media queries. The handoff tests
 sample the commit and 12 subsequent animation frames (≤1px permitted), not only
 the settled result. They cover reasoning insertion, expanded tools, shrink,
 resize, queued follows, navigation suspension, wheel intent, return-to-bottom,

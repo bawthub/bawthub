@@ -43,6 +43,8 @@ services:
       interval: 10s
       timeout: 3s
       retries: 3
+      # A slow computer may need minutes; a healthy start is not held up.
+      start_period: 300s
     restart: unless-stopped
 
   app:
@@ -196,6 +198,8 @@ services:
     logging: *logging
     container_name: ${TENANT_NAME:-bawthub}-frontend
     dns_search: ["."]
+    healthcheck:  # the image's own check, with more time to start
+      start_period: 300s
     environment:
       - BAWTHUB_LLM_URL=http://app:8642
       # A tenant's one frontend records outages and wakes bots (TASK-3813).
@@ -223,6 +227,21 @@ services:
       # these, AGENT_ORIGIN, IP addresses and local-only names.
       - LLM_BAWT_PUBLIC_ORIGIN=${LLM_BAWT_PUBLIC_ORIGIN:-}
       - BAWTHUB_ALLOWED_ORIGINS=${BAWTHUB_ALLOWED_ORIGINS:-}
+      # Refuse writes other websites send: enforce (default) | report | off.
+      - BAWTHUB_ORIGIN_CHECK=${BAWTHUB_ORIGIN_CHECK:-}
+      # Client address ranges trusted like private ones (comma-separated CIDRs).
+      - BAWTHUB_SUBJECT_SOURCE_ALLOW=${BAWTHUB_SUBJECT_SOURCE_ALLOW:-}
+      # enforce = block what the page policy forbids; else only report it
+      # (docs/CONTENT_SECURITY.md).
+      - BAWTHUB_CSP_MODE=${BAWTHUB_CSP_MODE:-}
+      # Sign-in proxy cookies the phone app copies, if not the usual ones.
+      - BAWTHUB_SHELL_HANDOFF_COOKIES=${BAWTHUB_SHELL_HANDOFF_COOKIES:-}
+      # Where the published Android app is fetched from; off = offer none.
+      - BAWTHUB_ANDROID_APP_URL=${BAWTHUB_ANDROID_APP_URL:-}
+      # User who gets notices addressed to nobody. Empty = everyone.
+      - NOTIFICATION_ENTITY_ID=${NOTIFICATION_ENTITY_ID:-}
+      # Compose projects System shows as BawtHub's own. Empty = the usual ones.
+      - BAWTHUB_DOCKER_PROJECTS=${BAWTHUB_DOCKER_PROJECTS:-}
       - BAWTHUB_IDENTITY_HEADERS=${BAWTHUB_IDENTITY_HEADERS:-}
       - BAWTHUB_IDENTITY_HEADER=${BAWTHUB_IDENTITY_HEADER:-}
       - BAWTHUB_IDENTITY_PROXY_SECRET=${BAWTHUB_IDENTITY_PROXY_SECRET:-}
@@ -362,6 +381,7 @@ services:
       interval: 15s
       timeout: 5s
       retries: 3
+      start_period: 300s
     restart: unless-stopped
 
 

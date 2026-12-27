@@ -22,6 +22,8 @@ import {
 } from "lucide-react";
 import FeedbackList, { type FeedbackClip } from "./feedback/FeedbackList";
 import { getActiveMotion, requestClipHold, shownClips } from "./avatar/clipReview/activeMotion";
+import { useBackClosesViewer } from "@/lib/navigationGuard";
+import { useOverlayEscape } from "@/lib/ui/useOverlayEscape";
 import { useAvatarStore } from "./useAvatarStore";
 import { useBesideBotStrip } from "@/app/(app)/botStrip";
 import { useMoreRoom } from "./system/opsStripVisibility";
@@ -121,9 +123,11 @@ function ModelCard({
       <button
         onClick={(e) => { e.stopPropagation(); onRename(); }}
         title="Rename"
-        className="absolute top-1.5 right-1.5 opacity-0 group-hover:opacity-100 transition-opacity rounded-md bg-black/60 border border-white/15 p-1 text-white/50 hover:text-white/90"
+        aria-label={`Rename ${model.name}`}
+        // Touch: a full-size target round the small badge, or a near miss switches the avatar.
+        className="absolute top-1.5 right-1.5 pointer-coarse:top-0 pointer-coarse:right-0 pointer-coarse:flex pointer-coarse:h-11 pointer-coarse:w-11 pointer-coarse:items-start pointer-coarse:justify-end pointer-coarse:p-1.5 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100 transition-opacity rounded-md text-white/50 hover:text-white/90"
       >
-        <Pencil className="h-3 w-3" />
+        <span className="block rounded-md bg-black/60 border border-white/15 p-1"><Pencil className="h-3 w-3" /></span>
       </button>
     </div>
   );
@@ -173,6 +177,8 @@ function ModelPickerDropdown({
     document.addEventListener("mousedown", handler);
     return () => document.removeEventListener("mousedown", handler);
   }, [onClose, triggerRef]);
+  useOverlayEscape(true, onClose);
+  useBackClosesViewer();
 
   const filtered = search
     ? models.filter((m) => m.name.toLowerCase().includes(search.toLowerCase()))
@@ -206,16 +212,16 @@ function ModelPickerDropdown({
             onChange={(e) => setEditName(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Enter") void handleRenameConfirm();
-              if (e.key === "Escape") { setEditingPath(null); setEditName(""); }
+              if (e.key === "Escape") { e.preventDefault(); setEditingPath(null); setEditName(""); }
             }}
             autoFocus
             disabled={renaming}
             className="flex-1 min-w-0 px-2 py-0.5 bg-black/40 border border-white/15 rounded text-caption text-white focus:outline-none focus:border-cyan-500/50 disabled:opacity-50"
           />
-          <button onClick={() => void handleRenameConfirm()} disabled={renaming} className="text-emerald-400/70 hover:text-emerald-400 disabled:opacity-40 p-0.5">
+          <button onClick={() => void handleRenameConfirm()} disabled={renaming} aria-label="Save name" className="flex shrink-0 items-center justify-center pointer-coarse:h-11 pointer-coarse:w-11 text-emerald-400/70 hover:text-emerald-400 disabled:opacity-40 p-0.5">
             {renaming ? <Loader2 className="h-3 w-3 animate-spin" /> : <Check className="h-3 w-3" />}
           </button>
-          <button onClick={() => { setEditingPath(null); setEditName(""); }} disabled={renaming} className="text-white/40 hover:text-white/70 p-0.5">
+          <button onClick={() => { setEditingPath(null); setEditName(""); }} disabled={renaming} aria-label="Cancel rename" className="flex shrink-0 items-center justify-center pointer-coarse:h-11 pointer-coarse:w-11 text-white/40 hover:text-white/70 p-0.5">
             <X className="h-3 w-3" />
           </button>
         </div>
@@ -335,11 +341,10 @@ function FeedbackButton({ modelPath, open, setOpen, folded = false }: { modelPat
   useEffect(() => {
     if (!open) return undefined;
     const onDown = (e: PointerEvent) => { if (!boxRef.current?.contains(e.target as Node)) setOpen(() => false); };
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setOpen(() => false); };
     document.addEventListener("pointerdown", onDown);
-    document.addEventListener("keydown", onKey);
-    return () => { document.removeEventListener("pointerdown", onDown); document.removeEventListener("keydown", onKey); };
+    return () => document.removeEventListener("pointerdown", onDown);
   }, [open, setOpen]);
+  useOverlayEscape(open, () => setOpen(() => false));
   return (
     <div ref={boxRef} className={folded ? "contents" : "shrink-0"}>
       {!folded && <button
@@ -504,11 +509,10 @@ export default function AvatarToolbar({
   useEffect(() => {
     if (!overflowOpen) return undefined;
     const onDown = (e: PointerEvent) => { if (!overflowRef.current?.contains(e.target as Node)) setOverflowOpen(false); };
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setOverflowOpen(false); };
     document.addEventListener("pointerdown", onDown);
-    document.addEventListener("keydown", onKey);
-    return () => { document.removeEventListener("pointerdown", onDown); document.removeEventListener("keydown", onKey); };
+    return () => document.removeEventListener("pointerdown", onDown);
   }, [overflowOpen]);
+  useOverlayEscape(overflowOpen, () => setOverflowOpen(false));
   const closeAnd = (fn: () => void) => () => { setOverflowOpen(false); fn(); };
 
   // Pose mode frames both figures itself, so the framing presets would do nothing.
@@ -541,8 +545,9 @@ export default function AvatarToolbar({
   return (
     <div
       ref={barRef}
+      data-typing-fold=""
       className={`absolute top-0 left-0 right-0 ${modelPickerOpen || feedbackOpen || overflowOpen ? "z-50" : "z-40"} pointer-events-none`}
-      style={{ paddingTop: "calc(var(--app-nav-cover, var(--app-nav-height, 56px)) + var(--event-row-offset, 0px) + var(--ops-strip-offset, 0px))", right: "var(--app-bot-row-clear, 0px)" }}
+      style={{ paddingTop: "calc(var(--app-nav-cover, var(--app-nav-height, 56px)) + var(--event-row-offset, 0px) + var(--ops-strip-offset, 0px))", right: "var(--app-bot-row-clear, 0px)", transition: "var(--typing-fold-transition)" }}
     >
       <div
         ref={rowRef}

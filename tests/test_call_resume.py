@@ -2,6 +2,8 @@
 """TASK-4199: a call goes on in a new connection after the old one dropped."""
 
 import asyncio
+import functools
+from collections.abc import AsyncIterator
 from types import SimpleNamespace
 from typing import Any, cast
 from unittest.mock import AsyncMock
@@ -13,8 +15,11 @@ import bawthub.openai_realtime_api_events as ora
 from bawthub import main_websocket as ws
 from bawthub import stt_final_pass
 from bawthub.exceptions import WebSocketClosedError
-from bawthub.handler import BawtHubHandler
+from bawthub.handler import BawtHubHandler, _carry_on
+from bawthub.heard_cut import HeardTracker
+from bawthub.reply import Reply
 from bawthub.transcript_cleanup import Cleanup
+from bawthub.tts.call_turns import Release, take_release
 from bawthub.voice_sessions import MAX_PAGE_REPLIES, VoiceSessions, voice_sessions
 
 
@@ -246,3 +251,90 @@ async def test_a_replaced_connection_stops_without_a_close_handshake(
         socket.close.assert_not_awaited()
     finally:
         voice_sessions.disconnect(connection)
+
+
+WORDS = "One two three. Four five."
+
+
+async def _dropped(text: str = WORDS, **fields: Any) -> tuple[BawtHubHandler, Reply]:
+    """A call whose line died while it spoke ``text``."""
+    old = BawtHubHandler("page")
+    reply = Reply(old.output_queue, chat_ref=("msg", 5.0), answering=True, **fields)
+    heard = reply.heard = HeardTracker("", "bot", "user")
+
+    async def written() -> AsyncIterator[str]:
+        yield text
+
+    async for _ in heard.capture(written()):
+        pass
+    for i, word in enumerate(text.split(), 1):
+        heard.add_word(word)
+        heard.add_timing(word, float(i))
+        heard.add_audio(1.0)
+    old.reply = reply
+    voice_sessions.reply_begun(
+        "page",
+        "cut",
+        words_sent=True,
+        carry_on=functools.partial(_carry_on, reply),
+    )
+    return old, reply
+
+
+async def _redial(
+    words: int | None, text: str = "", last: str | None = "cut"
+) -> BawtHubHandler:
+    handler = BawtHubHandler("page")
+    resumed = ora.ResumedCall(unsent_text=text, last_response=last, heard_words=words)
+    await handler.update_session(_config(user_id="user", resumed=resumed))
+    await handler.sync_front()
+    return handler
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("words", "last", "heard"),
+    [(4, "cut", "One two three. Four"), (0, "cut", ""), (0, "before it", "")],
+)
+async def test_the_rest_of_a_cut_reply_is_left_to_the_next_connection(
+    words: int, last: str, heard: str
+) -> None:
+    await _dropped()
+    await _redial(words, last=last)
+    assert take_release("msg") == Release(5.0, None, heard)
+    # A second redial that still names it leaves it where it is.
+    await _redial(words, last=last)
+    assert take_release("msg") is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("why", ["all heard", "words waiting", "asked more", "old app"])
+async def test_a_reply_is_not_carried_on(why: str) -> None:
+    await _dropped()
+    if why == "asked more":
+        voice_sessions.reply_begun("page", "newer", words_sent=True)
+    await _redial(
+        {"all heard": 5, "old app": None}.get(why, 2),
+        text="And then?" if why == "words waiting" else "",
+    )
+    assert take_release("msg") is None
+
+
+@pytest.mark.asyncio
+async def test_a_reply_the_caller_stopped_stays_stopped() -> None:
+    old, _ = await _dropped()
+    old.chatbot.chat_history = [{"role": "assistant", "content": "One"}]
+    await old.interrupt_bot(keep_unheard=False)
+    await _redial(2)
+    assert take_release("msg") is None
+
+
+@pytest.mark.asyncio
+async def test_news_ahead_of_an_answer_is_finished_first() -> None:
+    news = "Mail came. Two letters."
+    await _dropped(f"{news}\n\nIt is noon.", lead_in=(news, 4.0, "mail"))
+    handler = await _redial(3)
+    assert [d[:2] for d in handler._delivered] == [(" letters.", 4.0)]
+    assert take_release("msg") == Release(5.0, None, "")
+    assert handler._delivered_task is not None
+    handler._delivered_task.cancel()

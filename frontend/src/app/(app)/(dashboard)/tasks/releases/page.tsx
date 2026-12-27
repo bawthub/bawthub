@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { TaskStatusBadge, TaskTag } from "@/app/tasks/TaskTag";
 import { withTaskModalParam } from "@/app/tasks/taskModalUrl";
+import { failureInWords } from "@/lib/requestError";
 import type { TaskStatus } from "@/lib/taskStatuses";
 import { RELEASES_QUERY_KEY } from "./releasesQueryKey";
 
@@ -24,7 +25,7 @@ type Page = { next: Release | null; planned: Release[]; history: Release[] };
 
 async function readReleases(signal: AbortSignal): Promise<Page> {
   const res = await fetch("/api/tasks/releases", { cache: "no-store", signal });
-  if (!res.ok) throw new Error("Releases are temporarily unavailable.");
+  if (!res.ok) throw failureInWords(res, new Error("Releases are temporarily unavailable."));
   return res.json() as Promise<Page>;
 }
 

@@ -8,6 +8,8 @@ import clsx from "clsx";
 import SectionHeader from "../_components/SectionHeader";
 import JobModelsSection from "./JobModelsSection";
 import AutoRoutingSection from "@/app/tools/routing/AutoRoutingSection";
+import { failureShownByCaller } from "@/lib/backgroundRequest";
+import { useIsAdmin } from "@/lib/useIsAdmin";
 import JobConfiguration from "./JobConfiguration";
 import { ParameterValues } from "./SchemaParametersEditor";
 import type { JobConfigurationValue } from "./jobConfigurationDraft";
@@ -16,8 +18,10 @@ import type { SelectOption } from "@/lib/ui";
 import { formatRelativeTime, toEpochMs } from "@/lib/dates";
 import { requestJson } from "@/lib/apiClient";
 import { useLiveRefresh } from "@/lib/notifications/liveRefresh";
+import { notify } from "@/lib/notifications/notify";
+import { notifyActionFailure } from "@/lib/notifications/notifyRequestFailure";
 import { useBotIcon } from "@/lib/bots/useBotIcon";
-import RetryButton from "../../../tasks/_components/RetryButton";
+import LoadError from "../../_components/LoadError";
 import { formatSeconds } from "@/lib/format";
 
 /* ── Types ──────────────────────────────────────────────────────── */
@@ -70,7 +74,6 @@ interface BotsResponse {
 
 const JOB_TYPE_OPTIONS: SelectOption[] = [
   { value: "all", label: "All job types" },
-  { value: "profile_maintenance", label: "Profile Maintenance" },
   { value: "history_summarization", label: "History Summarization" },
   { value: "idle_context_reset", label: "Idle Context Reset" },
   { value: "media_gc", label: "Media GC" },
@@ -152,11 +155,11 @@ function StatusDot({ tone, label }: { tone: RunTone; label?: string }) {
 /* ── Page ───────────────────────────────────────────────────────── */
 
 export default function AutomationSettingsPage() {
+  const isAdmin = useIsAdmin();
   const queryClient = useQueryClient();
   const [botFilter, setBotFilter] = useState<string>("all"); // "all" | "global" | <slug>
   const [jobTypeFilter, setJobTypeFilter] = useState<string>("all");
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
-  const [notice, setNotice] = useState<{ tone: "success" | "error"; message: string } | null>(null);
 
   const jobsQuery = useQuery<JobsResponse>({
     queryKey: ["settings-automation", "jobs", botFilter, jobTypeFilter],
@@ -165,7 +168,7 @@ export default function AutomationSettingsPage() {
       if (jobTypeFilter !== "all") params.set("job_type", jobTypeFilter);
       if (botFilter !== "all" && botFilter !== "global") params.set("bot_id", botFilter);
       const qs = params.toString();
-      return requestJson<JobsResponse>(`/api/chat/proxy/v1/jobs${qs ? `?${qs}` : ""}`);
+      return requestJson<JobsResponse>(`/api/chat/proxy/v1/jobs${qs ? `?${qs}` : ""}`, failureShownByCaller());
     },
     staleTime: 10_000,
     // No timer: run start/finish arrives as state_changed maintenance_jobs,
@@ -190,18 +193,11 @@ export default function AutomationSettingsPage() {
         { method: "POST", body: JSON.stringify(body) }, "Trigger failed");
     },
     onSuccess: (_data, variables) => {
-      setNotice({
-        tone: "success",
-        message: `Triggered ${titleCase(variables.jobType)} — should run within seconds.`,
-      });
+      // A notification, not a line above the list: the button can be many screens below it.
+      notify.success(`Triggered ${titleCase(variables.jobType)} — should run within seconds.`);
       void queryClient.invalidateQueries({ queryKey: ["settings-automation", "jobs"] });
     },
-    onError: (err) => {
-      setNotice({
-        tone: "error",
-        message: err instanceof Error ? err.message : "Trigger failed.",
-      });
-    },
+    onError: (err, { jobType }) => notifyActionFailure(err, `Couldn't trigger ${titleCase(jobType)}`),
   });
 
   const bots = useMemo(() => botsQuery.data?.data ?? [], [botsQuery.data?.data]);
@@ -237,8 +233,8 @@ export default function AutomationSettingsPage() {
   return (
     <>
       <SectionHeader
-        title="Automation"
-        description="Scheduled jobs and recurring background tasks."
+        title="System jobs"
+        description={`Scheduled jobs and recurring background tasks.${isAdmin ? "" : " Only an admin can change or run them."}`}
         rightSlot={
           <Button
             variant="secondary"
@@ -260,16 +256,12 @@ export default function AutomationSettingsPage() {
       />
 
       <div className="space-y-4">
-        <Notice tone="info" size="sm">
+        {isAdmin ? <Notice tone="info" size="sm">
           Scheduled jobs run in the background. Trigger-now forces a run within seconds.
-        </Notice>
+        </Notice> : null}
 
         <AutoRoutingSection />
         <JobModelsSection />
-
-        {notice ? (
-          <Notice tone={notice.tone} size="sm" onDismiss={() => setNotice(null)}>{notice.message}</Notice>
-        ) : null}
 
         {/* Filter bar: two equal dropdowns use the full content width (TASK-1406). */}
         <div className="grid gap-2 sm:grid-cols-2">
@@ -289,15 +281,14 @@ export default function AutomationSettingsPage() {
 
         {/* Jobs list */}
         <div className="space-y-3">
+          {/* A failed refresh keeps the loaded jobs: dropping them would close an open editor and lose its changes. */}
+          <LoadError what="Jobs" load={jobsQuery} />
           {jobsQuery.isLoading ? (
             <div className="flex items-center gap-2 rounded-2xl border border-[var(--border-default)] bg-[var(--surface-3)] p-4 text-caption text-[var(--text-secondary)]">
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
               Loading jobs…
             </div>
-          ) : jobsQuery.isError ? (
-            <Notice tone="error" title="Jobs couldn't be loaded." action={<RetryButton label="Retry loading jobs"
-              onRetry={() => void jobsQuery.refetch()} retrying={jobsQuery.isFetching} />} />
-          ) : filteredJobs.length === 0 ? (
+          ) : !jobsQuery.data ? null : filteredJobs.length === 0 ? (
             <div className="rounded-2xl border border-[var(--border-default)] bg-[var(--surface-3)] p-6 text-center text-body text-[var(--text-secondary)]">
               No jobs scheduled.
             </div>
@@ -308,9 +299,9 @@ export default function AutomationSettingsPage() {
                 job={job}
                 expanded={expanded.has(job.id)}
                 onToggleExpanded={() => toggleExpanded(job.id)}
-                onTrigger={() =>
+                onTrigger={isAdmin ? () =>
                   triggerMutation.mutate({ jobType: job.job_type, botId: job.bot_id })
-                }
+                : undefined}
                 triggering={
                   triggerMutation.isPending &&
                   triggerMutation.variables?.jobType === job.job_type &&
@@ -337,7 +328,8 @@ function JobCard({
   job: ScheduledJob;
   expanded: boolean;
   onToggleExpanded: () => void;
-  onTrigger: () => void;
+  /** Left out for someone who can't run or change jobs. */
+  onTrigger?: () => void;
   triggering: boolean;
 }) {
   const botIcon = useBotIcon();
@@ -397,6 +389,7 @@ function JobCard({
 
       <JobConfiguration
         job={job}
+        readOnly={!onTrigger}
         actions={
           <>
             <Button
@@ -417,7 +410,7 @@ function JobCard({
                 </>
               )}
             </Button>
-            <Button
+            {onTrigger ? <Button
               variant="primary"
               size="md"
               onClick={onTrigger}
@@ -426,7 +419,7 @@ function JobCard({
               className="min-h-11 flex-1 sm:flex-none"
             >
               Trigger now
-            </Button>
+            </Button> : null}
           </>
         }
       />
@@ -448,7 +441,8 @@ function RunsPanel({ jobId }: { jobId: string }) {
     queryKey: ["settings-automation", "runs", jobId],
     queryFn: () =>
       requestJson<JobRunsResponse>(
-        `/api/chat/proxy/v1/jobs/runs?${new URLSearchParams({ job_id: jobId, limit: "10", include_result: "true" }).toString()}`
+        `/api/chat/proxy/v1/jobs/runs?${new URLSearchParams({ job_id: jobId, limit: "10", include_result: "true" }).toString()}`,
+        failureShownByCaller(),
       ),
     staleTime: 5_000,
   });
@@ -462,22 +456,23 @@ function RunsPanel({ jobId }: { jobId: string }) {
     );
   }
 
-  if (runsQuery.isError) {
-    return (
-      <Notice tone="error" title="Runs couldn't be loaded." action={<RetryButton label="Retry loading runs"
-        onRetry={() => void runsQuery.refetch()} retrying={runsQuery.isFetching} />} />
-    );
-  }
+  const failure = <LoadError what="Runs" kept="runs" load={runsQuery} className="mb-2" />;
+  if (!runsQuery.data) return failure;
 
-  const runs = runsQuery.data?.runs ?? [];
+  const runs = runsQuery.data.runs ?? [];
 
   if (runs.length === 0) {
     return (
-      <div className="text-caption text-[var(--text-muted)]">No runs yet.</div>
+      <>
+        {failure}
+        <div className="text-caption text-[var(--text-muted)]">No runs yet.</div>
+      </>
     );
   }
 
   return (
+    <>
+    {failure}
     <ul className="space-y-1.5">
       {runs.map((run) => {
         const tone = runTone(run.status);
@@ -519,5 +514,6 @@ function RunsPanel({ jobId }: { jobId: string }) {
         );
       })}
     </ul>
+    </>
   );
 }

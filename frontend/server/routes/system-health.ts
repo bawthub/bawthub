@@ -20,11 +20,14 @@ import {
   listHealthChecks,
   restoreDefaultHealthChecks,
   getSystemHealth,
+  healthForNonAdmin,
   invalidateSystemHealthCache,
   toDefinition,
 } from "../lib/systemHealth";
 import { validateHealthCheckInput, validateTarget, type HealthCheckKind } from "@/lib/systemHealth";
 import { publicErrorText } from "../lib/publicError";
+import { requestUserIsAdmin } from "../lib/identity/requestUser";
+import { verifiedServiceCaller } from "../lib/identity/serviceCaller";
 import { rotateHeartbeatToken } from "../lib/monitorHeartbeat";
 
 export const systemHealthRoutes = new Hono<AppEnv>();
@@ -41,6 +44,9 @@ function failure(c: Context<AppEnv>, error: unknown, route: string) {
   return c.json({ error: publicErrorText(error, `system-health ${route}`, "internal error") }, 500);
 }
 
+/** Admins, bots and jobs read everything; anyone else is a signed-in non-admin. */
+const seesEverything = (c: Context<AppEnv>) => !!verifiedServiceCaller(c) || requestUserIsAdmin(c);
+
 async function readJson(c: Context<AppEnv>): Promise<unknown> {
   try { return await c.req.json(); } catch { return null; }
 }
@@ -56,13 +62,15 @@ systemHealthRoutes.get("/api/system/health", async (c) => {
     const { payload, cached } = await getSystemHealth({ fresh: c.req.query("fresh") === "1", probe: c.req.query("probe") || undefined });
     // Visible in the network panel: a shared run vs. one this request started.
     c.header("X-System-Health", cached ? "shared" : "run");
-    return c.json(payload);
+    return c.json(seesEverything(c) ? payload : await healthForNonAdmin(payload));
   } catch (error) {
     return failure(c, error, "aggregate");
   }
 });
 
+// Every check's address, credential name and who it wakes: only the admin's Configure sheet and bots use it.
 systemHealthRoutes.get("/api/system/health/checks", async (c) => {
+  if (!seesEverything(c)) return c.json({ error: "Only an admin can do this", code: "admin_required", detail: "Only an admin can do this" }, 403);
   try {
     return c.json({ checks: await listHealthChecks() });
   } catch (error) {

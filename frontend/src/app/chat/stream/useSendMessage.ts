@@ -12,7 +12,7 @@
  */
 import { useEffect, useRef, type Dispatch, type RefObject, type SetStateAction } from "react";
 import { getChatDraft } from "../useChatUiStore";
-import { giveBackSideSend, refusedBeforeRun, refuseNewChat } from "./sideSend";
+import { giveBackRefusedSend, giveBackUnlessArrived, refusedBeforeRun, refuseNewChat, takeOutOfDraft } from "./sideSend";
 import { laneKey, useSideChats, type ChatLane } from "../sideChat/sideChatStore";
 import { notify } from "@/lib/notifications/notify";
 import { emojiizeText } from "@/lib/chatUtils";
@@ -26,7 +26,7 @@ import {
 import { chatUploadImage, PRIVATE_TARGET, PrivateTargetError } from "@/lib/uploads";
 import { BOTS_QUERY_KEY, fetchBots, type BotRecord } from "@/lib/useBots";
 import { useQuery } from "@tanstack/react-query";
-import { PRIVATE_UNSENT_NOTICE, buildInlineParts, heldImagesInline, inlineChips, inlineRefusalNotice, withdrawUnsentSend, sendsInlineAttachments, type InlinePart } from "./privateAttachments";
+import { PRIVATE_UNSENT_NOTICE, buildInlineParts, heldImagesInline, inlineChips, inlineRefusalNotice, clearStreamPointers, withdrawUnsentSend, sendsInlineAttachments, type InlinePart } from "./privateAttachments";
 import { useOptimisticReply } from "./optimisticReply";
 import { restoreRefusedSteer, settleRefusedSteer } from "./gateNotice";
 import { showHeldSend, upsertSendNotice, useResendRegistrations, type HeldRefusal } from "./useResendRegistrations";
@@ -163,9 +163,9 @@ export function useSendMessage({
     const typed = overrideText ?? getChatDraft(draftKey);
     // TASK-3888: /new starts Main over, so it is refused on Side and while the
     // side is still replying. The draft stays where it was typed.
-    if (isNewConversationCommand(emojiizeText(typed.trim())) && refuseNewChat(selectedBot, side)) return;
+    if (isNewConversationCommand(emojiizeText(typed.trim())) && refuseNewChat(selectedBot, side, !!options.held)) return;
     if (side && !sessionId) {
-      notify.warning("This side chat has ended. Your message is still in the box.", { source: "chat", dedupeKey: `side-ended:${selectedBot}` });
+      notify.warning("This side chat has ended. Your message is still in the message box.", { source: "chat", dedupeKey: `side-ended:${selectedBot}` });
       return;
     }
     const newChat = isBareNewConversationCommand(typed);
@@ -269,8 +269,9 @@ export function useSendMessage({
     const startsNewConversation = isNewConversationCommand(normalizedInput);
     // Agent /new may queue behind another turn: do not leave this pane's
     // archived thread until the exact reset request actually starts. Non-agent
-    // sends retain their existing immediate navigation behavior.
-    if (startsNewConversation && !isAgentBot) onNewConversation?.();
+    // sends retain their existing immediate navigation behavior; a held one
+    // already left when it was typed.
+    if (startsNewConversation && !isAgentBot && !held) onNewConversation?.();
 
     // TASK-2428: during a call with this bot, typed text joins the call's
     // turn (one turn in flight, reply spoken once). The call's SSE turn
@@ -316,6 +317,7 @@ export function useSendMessage({
     // arrival, so the finished upload has nothing left to move. `giveBack`
     // returns them if the message is not sent.
     const taken = willAttachImages ? imageAttach.takeImages() : [];
+    let posted = taken; // less any whose upload failed: those are back in the box already
     if (willAttachImages && !taken.length && !normalizedInput) return;
     const currentImages = taken.filter((img) => img.kind === "image" && img.dataUrl)
       .map((img) => ({ dataUrl: img.dataUrl, filename: img.file.name }));
@@ -425,7 +427,8 @@ export function useSendMessage({
           console.warn(`[ChatUI] sending with partial attachments: ${results.length}/${taken.length} uploaded`);
           imageAttach.putBack(failed);
         }
-        imageAttach.releaseImages(taken.filter((img) => !failed.some((f) => f.id === img.id)));
+        posted = taken.filter((img) => !failed.some((f) => f.id === img.id));
+        imageAttach.releaseImages(posted);
         // MessageAttachment[] from upload results, so the bubble shows the
         // stable proxy URL instead of base64 (TASK-229 round-trip).
         const uploadedAttachments = results.map(uploadResultToAttachment);
@@ -454,7 +457,9 @@ export function useSendMessage({
     // TASK-3718: a bot with a live turn is an agent even before the roster
     // loads (a send seconds after a page reload skipped the steer and fenced
     // every later message behind it). The lookup below is the authority.
-    const mayHaveRun = isAgentBot || (useChatStore.getState().activeTurnsByBot[selectedBot]?.length ?? 0) > 0;
+    // TASK-4439: a bot the roster knows is no agent never steers. Two quick
+    // sends leave two live turns, and the lookup refused the third.
+    const mayHaveRun = isAgentBot || (!targetBot && (useChatStore.getState().activeTurnsByBot[selectedBot]?.length ?? 0) > 0);
     if (mayHaveRun && canSteer && !startsNewConversation && (normalizedInput || hasAttachments) && !sendPastFreeze && !afterTurn
       && !inlineToPrivate && !heldInlineParts.length) {
       // The steer path anchors its own bubble, so uploads don't repaint it.
@@ -568,27 +573,25 @@ export function useSendMessage({
     // would abort this one's stream.
     let streamEnded: () => void = () => {};
     const ended = new Promise<void>((resolve) => { streamEnded = resolve; });
-    const giveBackSide = (error: unknown) => side && giveBackSideSend(selectedBot, sendSessionId, error, () => {
+    const withdraw = () => {
       chatStream.clearStream(selectedBot, localUserMessageId);
       withdrawUnsentSend(selectedBot, localUserMessageId, !isAgentBot);
-      restoreDraft(rawText);
-      if (taken.length) void imageAttach.addFiles(taken.map((img) => img.file));
-    });
+    };
+    const putBack = () => { restoreDraft(rawText); if (posted.length) imageAttach.putBack(posted, true); };
+    const takeOut = () => { for (const { id } of posted) imageAttach.removeImage(id); return takeOutOfDraft(draftKey, rawText); };
+    const returnToBox = () => { withdraw(); putBack(); };
+    const giveBackSide = (error: unknown) => side && giveBackRefusedSend(selectedBot, sendSessionId, error, returnToBox);
     let delivered: (outcome: DeliveryOutcome) => void = () => {}, gaveBack = false;
     const delivery = new Promise<DeliveryOutcome>((resolve) => { delivered = resolve; });
     const giveBackHeld = (error: unknown) => {
       if (!onNotSent || chatPostFailedBeforeAppReached(error)) return false;
-      gaveBack = true;
-      chatStream.clearStream(selectedBot, localUserMessageId); setIsLoading(false);
-      withdrawUnsentSend(selectedBot, localUserMessageId, !isAgentBot);
+      gaveBack = true; withdraw(); setIsLoading(false);
       onNotSent(error instanceof Error ? error.message : String(error), refusedBeforeRun(error), error);
       return true;
     };
     // TASK-3316: hold it instead of showing the failure. An unconfirmed one is
-    // looked up before it goes again; a side send or a private attachment
-    // can't be held, so those keep the failure.
-    const unconfirmed = (error: unknown) => !side && !inlineParts?.length && chatPostUnconfirmed(error);
-    const holds = (error: unknown) => !reset && !startsNewConversation && (unconfirmed(error) || chatPostFailedBeforeAppReached(error));
+    // looked up before it goes again. A bare /new has no words to keep.
+    const holds = (error: unknown) => !reset && (chatPostUnconfirmed(error) || chatPostFailedBeforeAppReached(error));
     const started = chatStream.startStream({
       botId: selectedBot,
       userId: selectedUser,
@@ -619,19 +622,19 @@ export function useSendMessage({
         stopWatchingNew?.();
         // Settle only this send's loading and stream pointers; startStream dropped its slot.
         setIsLoading(false);
-        const store = useChatStore.getState();
-        const pointers = store.getBotState(selectedBot);
-        if (pointers.lastStreamUserMsgId === localUserMessageId) store.setLastStreamUserMsgId(selectedBot, null);
-        if (pointers.activeStreamMessageId === localUserMessageId) store.setActiveStreamMessageId(selectedBot, null);
-        if (held) throw unconfirmed(error) ? new HeldSendUnconfirmedError() : new AppStillDownError();
+        clearStreamPointers(selectedBot, localUserMessageId);
+        if (held) throw chatPostUnconfirmed(error) ? new HeldSendUnconfirmedError() : new AppStillDownError();
+        // TASK-4239: a side send or a private attachment can't be held: back in the box unless it arrived.
+        if ((side || inlineParts?.length) && chatPostUnconfirmed(error)) {
+          return giveBackUnlessArrived({ messageId: localUserMessageId, botId: selectedBot, userId: selectedUser }, { box: draftKey, putBack, takeOut, withdraw });
+        }
         if (inlineParts?.length) {
           // Private attachments are never saved, so they can't be held: hand them back.
-          useChatStore.getState().removeMessage(selectedBot, localUserMessageId);
-          restoreDraft(rawText); void imageAttach.addFiles(taken.map((img) => img.file));
+          returnToBox();
           upsertSendNotice(selectedBot, `private-unsent-${localUserMessageId}`, PRIVATE_UNSENT_NOTICE);
           return;
         }
-        return holdForApp(uploadedAttachments ?? [], unconfirmed(error));
+        return holdForApp(uploadedAttachments ?? [], chatPostUnconfirmed(error));
       }
       reset?.fail(error instanceof Error ? error.message : String(error));
       stopWatchingNew?.();

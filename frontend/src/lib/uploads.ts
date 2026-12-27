@@ -1,4 +1,5 @@
 import { apiError, readJson } from "@/lib/apiClient";
+import { failureShownByCaller } from "@/lib/backgroundRequest";
 import { proxifyUploadUrl } from "./uploadUrls";
 
 export interface UploadResult {
@@ -156,7 +157,8 @@ async function readChatUploadResponse(res: Response, filename: string | undefine
  * Upload a general file (PDF, text, archive, …) to the chat media store as
  * multipart, so a large file is streamed instead of held as base64 (TASK-2795).
  * `library` adds it to the media library instead: a picture keeps its full
- * resolution, and it stays until its owner deletes it.
+ * resolution, and it stays until its owner deletes it. The library page lists
+ * each picture it couldn't add; chat leaves a server error to the global toast.
  */
 export async function chatUploadFile(
   file: File,
@@ -164,11 +166,8 @@ export async function chatUploadFile(
 ): Promise<ChatUploadResult> {
   const form = new FormData();
   form.append("file", file, file.name);
-  const res = await fetch(chatUploadUrl(opts), {
-    method: "POST",
-    headers: chatUploadHeaders(opts?.entityId),
-    body: form,
-  });
+  const init: RequestInit = { method: "POST", headers: chatUploadHeaders(opts?.entityId), body: form };
+  const res = await fetch(chatUploadUrl(opts), opts?.library ? failureShownByCaller(init) : init);
   return readChatUploadResponse(res, file.name);
 }
 

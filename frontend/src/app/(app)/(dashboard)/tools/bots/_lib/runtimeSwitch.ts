@@ -1,12 +1,12 @@
 import type { ModelEndpoint, RuntimeChoice } from "@/lib/api-types";
-import { endpointForRuntime, endpointScopeFor, harnessForPick, isSelectable } from "@/app/models/endpointOptions";
+import { endpointForRuntime, endpointScopeFor, harnessForPick, isSelectable, visiblePickerEndpoints } from "@/app/models/endpointOptions";
 import { agentConfigFields } from "./botForm";
 import type { BotEditorForm } from "./types";
 
 /** The form fields that belong to one runtime and change together when a bot switches (TASK-4152). */
 const RUNTIME_FIELDS = [
   "agent_backend", "harness", "endpoint_id", "default_model", "secondary_endpoint_id", "uses_tools",
-  "agent_session_key", "agent_timeout", "agent_effort", "agent_max_turns", "agent_subagent_model",
+  "agent_session_key","agent_effort", "agent_max_turns", "agent_subagent_model",
 ] as const;
 
 export type RuntimeFields = Pick<BotEditorForm, (typeof RUNTIME_FIELDS)[number]>;
@@ -34,11 +34,33 @@ export function clearedForRuntime(
     // otherwise write tool calls as text (TASK-3471).
     uses_tools: toChat && !fromChat ? last?.uses_tools ?? true : form.uses_tools,
     agent_backend: agentBackend,
-    harness: toChat ? "chat" : agentBackend,
-    endpoint_id: null,
+    ...modelFields(null, agentBackend),
     secondary_endpoint_id: null,
-    default_model: "",
   };
+}
+
+/** The fields one model pick sets together; no model leaves the runtime idle on its own harness. */
+export function modelFields(
+  endpoint: ModelEndpoint | null,
+  agentBackend: string,
+): Pick<RuntimeFields, "endpoint_id" | "default_model" | "harness"> {
+  const scope = endpointScopeFor(agentBackend);
+  return {
+    endpoint_id: endpoint?.id ?? null,
+    default_model: endpoint?.model_key ?? "",
+    harness: endpoint ? harnessForPick(endpoint, scope) : scope.kind === "chat" ? "chat" : scope.backend,
+  };
+}
+
+/** The models someone can pick right now. */
+export function usableModels(choices: ModelEndpoint[]): ModelEndpoint[] {
+  return visiblePickerEndpoints(choices, null).filter(isSelectable);
+}
+
+/** The one usable model, when there is nothing to choose between. */
+export function soleModel(choices: ModelEndpoint[]): ModelEndpoint | null {
+  const usable = usableModels(choices);
+  return usable.length === 1 ? usable[0] : null;
 }
 
 /**
@@ -56,9 +78,7 @@ export function runtimePick(
   const endpoint = previous ?? endpointForRuntime(from, choices, fromAuth);
   if (!endpoint) return null;
   return {
-    endpoint_id: endpoint.id,
-    default_model: endpoint.model_key,
-    harness: harnessForPick(endpoint, endpointScopeFor(agentBackend)),
+    ...modelFields(endpoint, agentBackend),
     ...(previous ? {
       ...agentConfigFields(last.agent_backend_config),
       secondary_endpoint_id: last.secondary_endpoint_id,

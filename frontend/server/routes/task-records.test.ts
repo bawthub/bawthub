@@ -87,6 +87,7 @@ before(async () => {
       },
       getTaskPatchState: async () => current,
       getMaxTaskPosition: async () => 0,
+      projectExists: async (id: string) => id !== "gone",
       getTaskDeleteState: async () => current,
     },
   });
@@ -283,6 +284,36 @@ for (const method of ["POST", "PATCH"]) {
     assertNoWrites();
   });
 }
+
+for (const method of ["POST", "PATCH"]) {
+  test(`${method} task names the field that is wrong and writes nothing`, async () => {
+    for (const [field, value, pattern] of [
+      ["priority", "SOON", /^priority must be one of: URGENT, HIGH/],
+      ["imageUrls", "/a.png", /^imageUrls must be an array/],
+      ["imageUrls", [7], /^imageUrls must be an array/],
+      ["description", { a: 1 }, /^description must be text or null/],
+      ["projectId", 4, /^projectId must be text or null/],
+      ["projectId", "gone", /^No project has the id gone/],
+      ["planned", "yes", /^planned must be true or false/],
+      ["title", "  ", /^title must be non-empty text/],
+      ["title", 3, /^title must be non-empty text/],
+    ] as const) {
+      const response = await request(method, method === "POST" ? "" : "/TASK-1", { title: "Fixture", [field]: value });
+      await assertBadRequest(response, pattern);
+    }
+    for (const body of [null, [], "x"]) await assertBadRequest(await request(method, method === "POST" ? "" : "/TASK-1", body), /JSON object/);
+    assertNoWrites();
+  });
+}
+
+test("a null list clears nothing: create ignores it, edit refuses it", async () => {
+  assert.equal((await request("POST", "", { title: "Fixture", imageUrls: null, priority: null })).status, 201);
+  assert.deepEqual([writes[0].data.imageUrls, writes[0].data.priority], [[], "MEDIUM"]);
+  assert.equal((await request("PATCH", "/TASK-1", { imageUrls: null })).status, 400);
+  assert.equal((await request("PATCH", "/TASK-1", { priority: "high", projectId: "" })).status, 200);
+  assert.deepEqual([writes.at(-1)?.data.priority, writes.at(-1)?.data.projectId], ["HIGH", null]);
+  assert.equal(writes.length, 2);
+});
 
 test("PATCH omitted assignment stays omitted and preserves the owner", async () => {
   const response = await request("PATCH", "/TASK-1", { title: "Renamed" });

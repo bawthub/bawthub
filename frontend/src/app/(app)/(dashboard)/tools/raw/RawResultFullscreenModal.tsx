@@ -3,6 +3,7 @@
 import { CheckCircle2, CircleSlash2, X } from "lucide-react";
 import ToolResultViewer from "@/app/tools/ToolResultViewer";
 import { PopupShell } from "@/lib/ui";
+import { useBackClosesViewer } from "@/lib/navigationGuard";
 
 type RawResult = {
   success: boolean;
@@ -33,6 +34,7 @@ export default function RawResultFullscreenModal({
   botId,
   onClose,
 }: RawResultFullscreenModalProps) {
+  useBackClosesViewer();
   return (
     <PopupShell onClose={onClose} label="Raw API response"
       overlayClassName="tools-raw-browser bg-black/85 backdrop-blur-xl"

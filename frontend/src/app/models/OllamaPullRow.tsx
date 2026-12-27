@@ -24,7 +24,7 @@ function statusText(pull: OllamaPull): string {
  * finished model with Add, or what went wrong with Try again. The same row
  * shows in the Add model window and in the account's section on Models.
  */
-export function OllamaPullRow({ pull, onAdd, className }: { pull: OllamaPull; onAdd?: () => void; className?: string }) {
+export function OllamaPullRow({ pull, onAdd, readOnly = false, className }: { pull: OllamaPull; onAdd?: () => void; readOnly?: boolean; className?: string }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const running = pull.state === "running";
@@ -41,11 +41,13 @@ export function OllamaPullRow({ pull, onAdd, className }: { pull: OllamaPull; on
           <p className="truncate text-body font-medium text-white/85" title={pull.model}>{pull.model}</p>
           <p role={failed ? "alert" : undefined} className={clsx("text-caption tabular-nums [overflow-wrap:anywhere]", failed ? "text-red-300/80" : "text-white/60")}>{error ?? statusText(pull)}</p>
         </div>
+        {readOnly ? null : <>
         {pull.state === "done" && onAdd ? <button type="button" onClick={onAdd} aria-label={`Add ${pull.model}`} className={mainClass}>Add</button> : null}
         {pull.state === "failed" ? <button type="button" disabled={busy} onClick={() => void run(() => startOllamaPull(pull.access, pull.model, pull.context_length))} aria-label={`Try downloading ${pull.model} again`} className={mainClass}>Try again</button> : null}
         {running
           ? <button type="button" disabled={busy} onClick={() => void run(() => removeOllamaPull(pull.id))} aria-label={`Cancel downloading ${pull.model}`} className={quietClass}>Cancel</button>
           : <button type="button" disabled={busy} onClick={() => void run(() => removeOllamaPull(pull.id))} aria-label={`Dismiss ${pull.model}`} title="Dismiss" className={`${quietClass} w-11 justify-center`}><X className="h-4 w-4" /></button>}
+        </>}
       </div>
       {running ? (
         <div role="progressbar" aria-label={`Downloading ${pull.model}`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={pull.percent} className="mb-2 mr-2 h-1 overflow-hidden rounded-full bg-white/[0.08]">

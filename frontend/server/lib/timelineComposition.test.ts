@@ -39,6 +39,7 @@ function fixture(n: number, missing = false) {
       return new Response(JSON.stringify(response), { status: 200 });
     }) as typeof fetch,
     associations: (async () => { associationReads++; return { sessions, turns }; }) as TimelineDependencies["associations"],
+    request: null,
   };
   return { index, sessions, turns, dependencies, counts: () => ({ calls, associationReads }) };
 }

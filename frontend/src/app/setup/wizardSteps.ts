@@ -40,6 +40,6 @@ export const STEPS: Record<StepName, WizardStep> = {
 export const firstJobStep = (bot: string | null): WizardStep => ({
   title: `What should ${bot ?? "your bot"} keep an eye on?`,
   shortTitle: "First job",
-  description: `Pick a topic and ${bot ?? "your bot"} writes you a short report every day, starting with one right now.`,
+  description: `Name a topic and ${bot ?? "your bot"} writes you a short report every day, starting with one right now.`,
   icon: Newspaper,
 });

@@ -26,11 +26,13 @@ import { BOT_EDITOR_VIEWS_ID, BotEditorTabPanel, botEditorViewOptions } from "./
 import { ViewTabPanel } from "@/lib/ui/ViewTabs";
 import { SaveBarScope, useSaveSection, useUnsavedChanges } from "@/lib/ui/SaveBar";
 import { ConfigurationSection } from "./_components/ConfigurationSection";
+import { ConfigurationValues } from "./_components/ConfigurationValues";
 import { CHAT_TOOL_NAMES, ChatToolFlags, VoiceOutputFlags } from "./_components/FeatureFlagsSection";
 import { ContextIncludedRows } from "./_components/ContextIncludedRows";
 import { parseBotEditorTab, searchWithTab, type BotEditorTab } from "./_lib/editorTabs";
 import { SystemPromptSection } from "./_components/SystemPromptSection";
-import { PromptFullscreenModal } from "./_components/PromptFullscreenModal";
+import { PromptFullscreenModal } from "@/app/botForm/PromptFullscreenModal";
+import { insertSnippet } from "@/app/botForm/promptSnippets";
 import { MaintenancePanel } from "./_components/MaintenancePanel";
 import { useOrphanCleanup } from "./_lib/useOrphanCleanup";
 import { SettingsGroup } from "./_components/SettingsGroup";
@@ -41,9 +43,10 @@ import { BotPromptOverridesSection } from "./_components/BotPromptOverridesSecti
 import { InactiveBotBanner } from "./_components/InactiveBotBanner";
 import DesktopColumns from "../_components/DesktopColumns";
 import { BEHAVIOR_TAG, hasBotTag } from "@/lib/botTags";
-import type { BotEditorForm, PromptSnippet } from "./_lib/types";
+import type { BotEditorForm } from "./_lib/types";
 import { buildVoiceSelectOptions } from "./_lib/voiceOptions";
 import RetryButton from "../../tasks/_components/RetryButton";
+import { ADMIN_ONLY_NOTE, useIsAdmin } from "@/lib/useIsAdmin";
 
 export default function ToolsBotsPage() {
   return (
@@ -77,6 +80,7 @@ function ToolsBotsPageInner() {
   const setActiveTab = (tab: BotEditorTab) => router.replace(`${pathname}${searchWithTab(searchParams, tab)}`);
   const setSelectedBot = useSetSelectedBot();
   const { selectedUser } = useToolsContext();
+  const readOnly = !useIsAdmin();
   const editor = useBotEditor();
   const {
     selectedSlug, setSelectedSlug, activeProfile, form, setForm, baselineForm, onTagRenamed, hasChanges, error, loadFailed, reload,
@@ -96,7 +100,7 @@ function ToolsBotsPageInner() {
   const editorRuntime = newBotOpen ? newBotDraft : form;
   const botType: "chat" | "agent" = editorRuntime && editorRuntime.agent_backend !== "default" ? "agent" : "chat";
   const {
-    colorMap, botColorOptions, voices, loadNotices, routeEndpoints, setRouteEndpoints, subagentModels, settingApplies,
+    colorMap, voices, loadNotices, routeEndpoints, setRouteEndpoints, subagentModels, settingApplies,
   } = useEditorLookups(botType);
   const [revisionsOpen, setRevisionsOpen] = useState(false);
   const [promptFullscreen, setPromptFullscreen] = useState(false);
@@ -111,27 +115,7 @@ function ToolsBotsPageInner() {
     setForm({ ...form, [field]: !form[field] });
   };
 
-  const onInsertSnippet = (snippet: PromptSnippet) => {
-    if (!form) return;
-    const textarea = promptRef.current;
-    const text = form.system_prompt;
-
-    if (!textarea) {
-      setForm({ ...form, system_prompt: `${text}${snippet.body}` });
-      return;
-    }
-
-    const start = textarea.selectionStart ?? text.length;
-    const end = textarea.selectionEnd ?? text.length;
-    const next = `${text.slice(0, start)}${snippet.body}${text.slice(end)}`;
-    setForm({ ...form, system_prompt: next });
-
-    requestAnimationFrame(() => {
-      const pos = start + snippet.body.length;
-      textarea.focus();
-      textarea.setSelectionRange(pos, pos);
-    });
-  };
+  const setPrompt = (system_prompt: string) => setForm((prev) => prev && { ...prev, system_prompt });
 
   const formDefaultVoice = form?.default_voice;
   const voiceSelectOptions = useMemo(
@@ -164,11 +148,16 @@ function ToolsBotsPageInner() {
       options: botEditorViewOptions, onChange: (tab) => setActiveTab(parseBotEditorTab(tab)),
     }] : undefined,
     // TASK-3231: the hero card is gone; Users stays one tap away in the header row.
-    actions: [{ label: "Users", Icon: Users, href: "/users" }, {
+    actions: [{ label: "Users", Icon: Users, href: "/users" }, ...(!readOnly ? [{
       label: "New Bot", Icon: Plus, disabled: creating || !draft.ready,
       pressed: newBotOpen,
-      onClick: () => { setNewBotOpen((prev) => !prev); setConfirmDelete(false); },
-    }],
+      // The bot's editors close behind the new bot, and their edits with them.
+      onClick: () => void (newBotOpen ? Promise.resolve(true) : unsaved.confirmLeave()).then((ok) => {
+        if (!ok) return;
+        setNewBotOpen((prev) => !prev);
+        setConfirmDelete(false);
+      }),
+    }] : [])],
   });
 
   // Folds under the Context tab's five sections, numbered on from them.
@@ -177,7 +166,7 @@ function ToolsBotsPageInner() {
       ? [(number: number) => <WorkingMemorySection key="memory" number={number} botId={selectedSlug} user={selectedUser} />] : []),
     (number) => (
       <ContextFold key="chat" number={number} title="Chat bots only" end={CHAT_TOOL_NAMES}>
-        <ChatToolFlags form={form} onToggle={onToggle} />
+        <ChatToolFlags form={form} onToggle={onToggle} readOnly={readOnly} />
       </ContextFold>
     ),
     (number) => (
@@ -203,13 +192,12 @@ function ToolsBotsPageInner() {
 
       {newBotOpen && newBotDraft && draft.ready && (
         <NewBotEditor
+          key={draft.version}
           typedSlug={newBotSlug} setTypedSlug={setNewBotSlug} draft={newBotDraft} setDraft={setNewBotDraft}
           onClose={() => setNewBotOpen(false)}
-          onDiscard={draft.discard}
-          colorMap={colorMap} botColorOptions={botColorOptions} voices={voices}
+          onStartOver={draft.startOver} voices={voices}
           routeEndpoints={routeEndpoints} onVisibleEndpointsChange={setRouteEndpoints}
           subagentModels={subagentModels} globalPromptCacheTtl={globalPromptCacheTtl}
-          settingApplies={settingApplies}
           creating={creating} createError={createError} onCreate={(payload) => void onCreate(payload)}
         />
       )}
@@ -222,17 +210,20 @@ function ToolsBotsPageInner() {
               hasChanges={hasChanges}
               onReload={() => {
                 if (!selectedSlug) return;
-                void reload(selectedSlug, { showReloadMessage: true });
+                void unsaved.confirmLeave("Reload").then((ok) => {
+                  if (ok) void reload(selectedSlug, { showReloadMessage: true });
+                });
               }}
               confirmDelete={confirmDelete}
               onRequestDelete={() => { setConfirmDelete(true); setNewBotOpen(false); }}
               onCancelDelete={() => setConfirmDelete(false)}
               onDelete={() => void onDelete()}
+              readOnly={readOnly}
               deleting={deleting}
               onPurged={onPurged}
               onInspect={() => setInspectorOpen(true)}
               resolvePalette={(color) => getPalette(colorMap, color)}
-              tags={activeTab === "context" ? <BotEditorTags key={selectedSlug} form={form} setForm={setForm} /> : undefined}
+              tags={activeTab === "context" ? <BotEditorTags key={selectedSlug} form={form} setForm={setForm} readOnly={readOnly} /> : undefined}
               action={activeTab === "context"
                 ? <Button variant="accent" size="sm" className="min-h-11 shrink-0" onClick={() => setSeedPreviewOpen(true)}>Preview /new</Button>
                 : undefined}
@@ -240,7 +231,7 @@ function ToolsBotsPageInner() {
           )}
 
           {form && hasBotTag(activeProfile, BEHAVIOR_TAG.inactive) && (
-            <InactiveBotBanner onReactivate={() => void onReactivate()} reactivating={reactivating} />
+            <InactiveBotBanner onReactivate={readOnly ? undefined : () => void onReactivate()} reactivating={reactivating} />
           )}
 
           <EffectiveConfigDrawer
@@ -267,6 +258,7 @@ function ToolsBotsPageInner() {
           <BotEditorTabPanel tab="profile" active={activeTab}>
             {/* TASK-3231: identity left, prompt right on wide panes; one column
                 (identity → prompt → summary & attributes) when narrow. */}
+            {readOnly && <p className="mb-3 text-body text-white/60">{ADMIN_ONLY_NOTE}</p>}
             <ProfileEditor target={{ type: "bot", id: selectedSlug }} aside={
               <SystemPromptSection
                 form={form}
@@ -275,25 +267,28 @@ function ToolsBotsPageInner() {
                 setPromptPreview={setPromptPreview}
                 setPromptFullscreen={setPromptFullscreen}
                 promptRef={promptRef}
-                onInsertSnippet={onInsertSnippet}
+                onInsertSnippet={(snippet) => insertSnippet(promptRef.current, form.system_prompt, snippet, setPrompt)}
                 onSaveRevision={onSaveRevision}
                 revisions={revisions}
                 setRevisions={setRevisions}
                 revisionsOpen={revisionsOpen}
                 setRevisionsOpen={setRevisionsOpen}
-                footer={<BotPromptOverridesSection key={selectedSlug} slug={selectedSlug} row />}
+                readOnly={readOnly}
+                footer={<BotPromptOverridesSection key={selectedSlug} slug={selectedSlug} row readOnly={readOnly} />}
               />
             } />
           </BotEditorTabPanel>
 
-          {/* TASK-3963 Context: what the bot gets. Scope, long-term memory and the chat
+          {/* TASK-3963 Context: what the bot gets. Scope and the chat
               tools are part of the form (Save); every other control saves at once. */}
           <BotEditorTabPanel tab="context" active={activeTab}>
             <BotContextPanel
               key={selectedSlug}
               slug={selectedSlug}
               name={activeProfile?.name || selectedSlug}
-              included={<ContextIncludedRows form={form} setForm={setForm} botName={activeProfile?.name || selectedSlug} isAgent={botType === "agent"} />}
+              adminOnlyNote={settingApplies("working_memory_enabled")
+                ? "Only an admin can change these settings. You can still edit working memory items." : undefined}
+              included={<ContextIncludedRows slug={selectedSlug} form={form} setForm={setForm} botName={activeProfile?.name || selectedSlug} isAgent={botType === "agent"} readOnly={readOnly} />}
             >
               {contextFolds.map((fold, index) => fold(index + 6))}
             </BotContextPanel>
@@ -302,8 +297,11 @@ function ToolsBotsPageInner() {
           {/* TASK-2800 Model: how the bot runs. Model/runtime on the left; voice output
               and read-only settings stacked on the right; maintenance below. */}
           <BotEditorTabPanel tab="model" active={activeTab}>
+              {readOnly && <p className="mb-3 text-body text-white/60">{ADMIN_ONLY_NOTE}</p>}
               <DesktopColumns>
-              <ConfigurationSection
+              {readOnly ? (
+                <ConfigurationValues form={form} voiceSelectOptions={voiceSelectOptions} globalPromptCacheTtl={globalPromptCacheTtl} />
+              ) : <ConfigurationSection
                 form={form}
                 setForm={setForm}
                 onVisibleEndpointsChange={setRouteEndpoints}
@@ -313,12 +311,12 @@ function ToolsBotsPageInner() {
                 globalPromptCacheTtl={globalPromptCacheTtl}
                 saved={baselineForm}
                 lastUsed={activeProfile?.last_choice_by_runtime}
-              />
+              />}
               {/* Right column: what the bot sounds like, then its read-only
                   config values, so the column carries weight beside the form. */}
               <div className="flex min-w-0 flex-col gap-4">
                 <EditorCard title="Voice output">
-                  <VoiceOutputFlags form={form} onToggle={onToggle} />
+                  <VoiceOutputFlags form={form} onToggle={onToggle} readOnly={readOnly} />
                 </EditorCard>
                 {settingRows.length > 0 && (
                   <EditorCard title="Bot settings">
@@ -343,7 +341,7 @@ function ToolsBotsPageInner() {
       )}
       </section>}
 
-      {!newBotOpen && (activeTab === "model" || !form) && (
+      {!readOnly && !newBotOpen && (activeTab === "model" || !form) && (
         <details className="group min-w-0">
           <summary className="inline-flex min-h-11 cursor-pointer items-center px-1 text-caption uppercase tracking-[0.14em] text-white/45 hover:text-white/70">Maintenance</summary>
           <MaintenancePanel cleanup={orphans} />
@@ -353,16 +351,13 @@ function ToolsBotsPageInner() {
       {/* Fullscreen system prompt modal */}
       {!newBotOpen && promptFullscreen && form && (
         <PromptFullscreenModal
-          form={form}
-          setForm={setForm}
-          promptPreview={promptPreview}
-          setPromptPreview={setPromptPreview}
-          setPromptFullscreen={setPromptFullscreen}
-          onInsertSnippet={onInsertSnippet}
-          onSave={onSave}
-          hasChanges={hasChanges}
-          saving={saving}
-          promptRef={promptRef}
+          name={form.name}
+          text={form.system_prompt}
+          onText={readOnly ? undefined : setPrompt}
+          preview={promptPreview}
+          onPreview={setPromptPreview}
+          onClose={() => setPromptFullscreen(false)}
+          save={readOnly ? undefined : { onSave, hasChanges, saving }}
         />
       )}
     </ToolsPageShell>

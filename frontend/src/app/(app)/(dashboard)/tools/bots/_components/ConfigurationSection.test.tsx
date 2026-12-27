@@ -6,6 +6,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 import { toolsApi, type ModelEndpoint, type ModelHarness } from "@/app/tools/api";
 import { modelEndpointsQueryKey } from "@/app/models/useModelEndpoints";
+import { GLOBAL_SETTINGS, runtimeSettingsKey } from "@/app/tools/runtimeSettings";
 import { blankBotDraft } from "../_lib/createDraft";
 import { profilePayload } from "../_lib/botPayload";
 import type { RuntimeChoice } from "@/lib/api-types";
@@ -56,7 +57,11 @@ async function mount(
   options: { lastUsed?: Record<string, RuntimeChoice>; start?: Partial<BotEditorForm>; startEndpoints?: ModelEndpoint[] } = {},
 ) {
   // Fail closed: no component in this tree may escape the offline API fixtures.
-  const network = t.mock.method(globalThis, "fetch", async () => {
+  let unexpected = 0;
+  t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
+    // The Add model dialog reads the connected providers.
+    if (String(input).endsWith("/v1/providers")) return Response.json({ providers: [] });
+    unexpected += 1;
     throw new Error("Unexpected network request in offline component test");
   });
   const requests = t.mock.method(toolsApi, "getModelEndpoints", lookup);
@@ -66,6 +71,8 @@ async function mount(
   });
   query.setQueryData(modelEndpointsQueryKey({ kind: "chat" }), [oldEndpoint]);
   query.setQueryData(["model-catalog", "harnesses"], { harnesses });
+  query.setQueryData(runtimeSettingsKey(GLOBAL_SETTINGS), { settings: [] });
+  query.setQueryData(["config-schema"], { settings: { timeout_seconds: { default: 600 } } });
   // TASK-2836: the fallback picker's own (harness-scoped) list.
   query.setQueryData(["model-catalog", "endpoints", "harness", "claude-code"], []);
   if (options.start?.agent_backend) {
@@ -88,7 +95,7 @@ async function mount(
     return <ConfigurationSection form={form} setForm={setForm}
       onVisibleEndpointsChange={ignoreVisibleEndpoints} subagentModels={[]} routeEndpoints={[]}
       voiceSelectOptions={[{ value: "", label: "None" }, { value: "fixture-voice", label: "Fixture voice" }]}
-      globalPromptCacheTtl={null} allowCatalogMutation={false} saved={saved} lastUsed={options.lastUsed} />;
+      globalPromptCacheTtl={null} saved={saved} lastUsed={options.lastUsed} />;
   }
   const { createRoot } = await import("react-dom/client");
   const host = document.createElement("div");
@@ -103,7 +110,7 @@ async function mount(
       await act(async () => root.unmount());
       query.clear();
       host.remove();
-      assert.equal(network.mock.callCount(), 0, "All requests must stay inside mocked toolsApi");
+      assert.equal(unexpected, 0, "All requests must stay inside mocked toolsApi");
     },
   };
 }
@@ -129,6 +136,21 @@ function assertCannotSave(form: BotEditorForm) {
   assert.throws(() => profilePayload(form, null, null, null), /compatible model/i);
 }
 
+test("TASK-4345: the effort choice offers only the picked model's levels", async (t) => {
+  const picked = endpoint(31, { harness: "claude-proxy", reasoning_efforts: ["low", "high"] });
+  const ui = await mount(t, async () => ({ endpoints: [picked] }), {
+    start: { agent_backend: "claude-code", harness: "claude-proxy", endpoint_id: picked.id, agent_effort: "xhigh" },
+    startEndpoints: [picked],
+  });
+  try {
+    const field = [...ui.host.querySelectorAll("label")].find((node) => node.firstElementChild?.textContent === "Effort");
+    const trigger = field?.querySelector<HTMLButtonElement>('button[role="combobox"]');
+    assert.match(trigger?.textContent ?? "", /SDK default/);
+    await act(async () => trigger?.click());
+    assert.deepEqual([...document.querySelectorAll('[role="option"]')].map((node) => node.textContent), ["SDK default (high)", "Low", "High"]);
+  } finally { await ui.cleanup(); }
+});
+
 test("TASK-1769: runtime switch clears the old endpoint, then remaps a unique model with the server harness", async (t) => {
   const pending = deferred<{ endpoints: ModelEndpoint[] }>();
   const ui = await mount(t, async (filters) => {
@@ -141,9 +163,10 @@ test("TASK-1769: runtime switch clears the old endpoint, then remaps a unique mo
     assert.equal(ui.form.harness, "claude-code");
     assertCannotSave(ui.form);
     assert.match(status(ui.host), /Finding a model/);
-    for (const key of ["agent_session_key", "agent_timeout", "agent_effort", "agent_max_turns", "agent_subagent_model"] as const) {
+    for (const key of ["agent_session_key", "agent_effort", "agent_max_turns", "agent_subagent_model"] as const) {
       assert.equal(ui.form[key], "", `${key} belongs to the previous runtime`);
     }
+    assert.equal(ui.form.agent_timeout, "45", "the timeout is the bot's on every runtime");
     const refused = endpoint(23, {
       harness: "claude-code", eligibility: { eligible: false, state: "broken", reason: "Fixture route unavailable" },
     });
@@ -303,15 +326,31 @@ test("TASK-4152: with no Chat model to return to, a subscription model asks inst
 test("TASK-4152: returning to an agent brings back its settings and fallback, never its old session", async (t) => {
   const ui = await mount(t, listFor([oldEndpoint], [proxyEndpoint, subscription]), {
     lastUsed: { "claude-code": choice(40, {
-      secondary_endpoint_id: 77, agent_backend_config: { effort: "max", max_turns: 9, timeout_seconds: 30 },
+      secondary_endpoint_id: 77, agent_backend_config: { effort: "max", max_turns: 9 },
     }) },
   });
   try {
     await choose(ui.host, "Runtime", "Claude Code");
-    const { endpoint_id, secondary_endpoint_id, agent_effort, agent_max_turns, agent_timeout, agent_session_key } = ui.form;
-    assert.deepEqual({ endpoint_id, secondary_endpoint_id, agent_effort, agent_max_turns, agent_timeout, agent_session_key }, {
-      endpoint_id: 40, secondary_endpoint_id: 77, agent_effort: "max", agent_max_turns: "9", agent_timeout: "30", agent_session_key: "",
+    const { endpoint_id, secondary_endpoint_id, agent_effort, agent_max_turns, agent_session_key } = ui.form;
+    assert.deepEqual({ endpoint_id, secondary_endpoint_id, agent_effort, agent_max_turns, agent_session_key }, {
+      endpoint_id: 40, secondary_endpoint_id: 77, agent_effort: "max", agent_max_turns: "9", agent_session_key: "",
     });
+  } finally { await ui.cleanup(); }
+});
+
+test("TASK-3996: an empty Timeout shows what the bot inherits: the default, or the global setting over it", async (t) => {
+  const ui = await mount(t, listFor([proxyEndpoint], [proxyEndpoint]), {
+    start: { ...agentStart, endpoint_id: 22, default_model: "fixture-model", agent_timeout: "" }, startEndpoints: [proxyEndpoint],
+  });
+  try {
+    const field = [...ui.host.querySelectorAll("label")].find((node) => node.firstElementChild?.textContent === "Timeout (seconds)");
+    const input = field?.querySelector("input");
+    assert.equal(input?.placeholder, "600");
+    await act(async () => {
+      ui.query.setQueryData(runtimeSettingsKey(GLOBAL_SETTINGS), { settings: [{ key: "timeout_seconds", value: 900 }] });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    assert.equal(input?.placeholder, "900");
   } finally { await ui.cleanup(); }
 });
 

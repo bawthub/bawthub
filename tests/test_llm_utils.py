@@ -632,6 +632,25 @@ async def test_cancelled_or_merged_message_ends_with_no_words_and_no_notice(
     assert llm.settled
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("finish,settled", [("cancelled", True), ("stop", False)])
+async def test_only_a_reply_the_caller_cut_off_is_settled_without_words(
+    monkeypatch: pytest.MonkeyPatch, finish: str, settled: bool
+):
+    """TASK-4344: a newer request ended this one; a plain empty reply is still lost."""
+    end = {
+        "object": "chat.completion.chunk",
+        "choices": [{"index": 0, "delta": {}, "finish_reason": finish}],
+    }
+    wire = "data: " + json.dumps(end) + "\n\ndata: [DONE]\n\n"
+    llm = _stream_llm(monkeypatch, wire, [])
+    output = [
+        text async for text in llm.chat_completion([{"role": "user", "content": "Hi"}])
+    ]
+    assert output == []
+    assert llm.settled is llm.replaced is settled and not llm.failed
+
+
 def _stream_llm(
     monkeypatch: pytest.MonkeyPatch, wire: str, seen: list, **kwargs: Any
 ) -> StatelessLLMStream:
@@ -665,13 +684,12 @@ def _chunk(content: str) -> str:
 
 
 @pytest.mark.asyncio
-async def test_voice_reads_animation_from_negotiated_extension_comment(
+async def test_voice_never_speaks_the_animation_event(
     monkeypatch: pytest.MonkeyPatch,
 ):
-    """TASK-1144: a plain OpenAI stream drops the animation sidecar, so voice
-    negotiates it as a ': llm-bawt-event ' comment and still captures it."""
+    """TASK-1144: voice asks for llm-bawt's own events as comments beside a
+    plain OpenAI stream; they are never read out."""
     seen: list = []
-    holder: list = [None]
     wire = (
         ": connected\n\n"
         + _chunk("Hello")
@@ -681,12 +699,11 @@ async def test_voice_reads_animation_from_negotiated_extension_comment(
         + _chunk(" there.")
         + "data: [DONE]\n\n"
     )
-    llm = _stream_llm(monkeypatch, wire, seen, animation_holder=holder)
+    llm = _stream_llm(monkeypatch, wire, seen)
     result = [
         text async for text in llm.chat_completion([{"role": "user", "content": "Hi"}])
     ]
     assert "".join(result) == "Hello there."
-    assert holder[0] == "wave"
     assert seen[0].headers["X-LLM-Bawt-Extension-Events"] == "comment"
 
 
@@ -1004,9 +1021,7 @@ async def test_rechunk_collects_a_read_that_failed_as_it_was_stopped(
         yield "Done. "
         raise httpx.ReadError("")
 
-    marked = llm_utils._idle_marked(  # pyright: ignore[reportPrivateUsage]
-        stream(), 0.05
-    )
+    marked = llm_utils.idle_marked(stream(), 0.05)
     assert await anext(marked) == "Done. "
     waiting = asyncio.ensure_future(anext(marked))
     await asyncio.sleep(0)

@@ -5,6 +5,7 @@ import { createPortal } from "react-dom";
 import { Bookmark, BookmarkCheck, ChevronLeft, Ellipsis } from "lucide-react";
 import Link from "@/lib/AppLink";
 import { usePathname } from "@/lib/routing";
+import { useOverlayEscape } from "@/lib/ui/useOverlayEscape";
 import { NAV_TONE_COLORS, type SecondaryNavTone } from "../SecondaryNav";
 import { navigationIconFor } from "../navigationIconRegistry";
 
@@ -70,7 +71,7 @@ export default function PhoneNavMore({
       const items = panelRef.current?.querySelectorAll<HTMLElement>("a[href], button:not([disabled])");
       const atEdge = event.key === "Tab" && items && items.length > 0
         && document.activeElement === (event.shiftKey ? items[0] : items[items.length - 1]);
-      if (event.key !== "Escape" && !atEdge) return;
+      if (!atEdge) return;
       event.preventDefault();
       setOpen(false);
       buttonRef.current?.focus();
@@ -82,6 +83,7 @@ export default function PhoneNavMore({
       document.removeEventListener("keydown", onKey);
     };
   }, [open]);
+  useOverlayEscape(open, () => { setOpen(false); buttonRef.current?.focus(); });
 
   const activeInside = sections.some((section) => section.active);
   const row = "flex min-h-11 w-full items-center gap-3 rounded-xl px-3 text-left text-label transition-colors";

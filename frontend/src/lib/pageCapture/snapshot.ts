@@ -42,7 +42,15 @@ export async function capturePage(args: CaptureArgs): Promise<PageSnapshot | nul
   const reply = (body: object) => { if (id) parent.postMessage({ type: "playground:captured", id, ...body }, "*"); };
   reply({ started: true });
 
-  const wait = (ms: number) => new Promise<null>((resolve) => { setTimeout(() => resolve(null), ms); });
+  /** Wait for something, but no longer than `ms`. */
+  const atMost = async (ms: number, work: Promise<unknown>): Promise<void> => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([work, new Promise((resolve) => { timer = setTimeout(resolve, ms); })]);
+    } finally {
+      clearTimeout(timer);
+    }
+  };
   const px = (value: string) => parseFloat(value) || 0;
   const SVG = "http://www.w3.org/2000/svg";
   let missing = 0;
@@ -106,7 +114,7 @@ export async function capturePage(args: CaptureArgs): Promise<PageSnapshot | nul
     const loaded = new Promise<null>((resolve) => { copy.onload = () => resolve(null); });
     document.body.append(copy);
     try {
-      await Promise.race([loaded, wait(10_000)]);
+      await atMost(10_000, loaded);
       return await askFrame(copy, name, 1_000);
     } finally {
       copy.remove();
@@ -124,7 +132,7 @@ export async function capturePage(args: CaptureArgs): Promise<PageSnapshot | nul
     const visible = Array.from(page.querySelectorAll("iframe")).filter((frame) => frame.clientWidth && frame.clientHeight);
     const places = new Map<Element, [number, number]>();
     const scroll = (el: Element, left: number, top: number) => el.scrollTo({ left, top, behavior: "instant" });
-    const drawn = () => Promise.race([new Promise((resolve) => { requestAnimationFrame(() => requestAnimationFrame(resolve)); }), wait(100)]);
+    const drawn = () => atMost(100, new Promise((resolve) => { requestAnimationFrame(() => requestAnimationFrame(resolve)); }));
     try {
       if (!root) {
         // Pages often draw a part only once it's scrolled to, so go past all of it first.
@@ -153,12 +161,12 @@ export async function capturePage(args: CaptureArgs): Promise<PageSnapshot | nul
     // What just came into view may still be fading or sliding in.
     const moving = (document.getAnimations?.() || []).filter((animation) => animation.playState === "running"
       && animation.timeline === document.timeline && Number.isFinite(Number(animation.effect?.getComputedTiming().endTime)));
-    await Promise.race([Promise.all(moving.map((animation) => animation.finished.catch(() => null))), wait(3_000)]);
+    await atMost(3_000, Promise.all(moving.map((animation) => animation.finished.catch(() => null))));
 
     // Pictures below the fold may not have loaded yet.
     const images = Array.from(page.querySelectorAll("img"));
     for (const image of images) if (image.loading === "lazy") image.loading = "eager";
-    await Promise.race([Promise.all([document.fonts?.ready, ...images.map((image) => image.decode?.().catch(() => null))]), wait(10_000)]);
+    await atMost(10_000, Promise.all([document.fonts?.ready, ...images.map((image) => image.decode?.().catch(() => null))]));
 
     // Nothing below awaits until the page is put back, so none of it is ever painted.
     const restore: [HTMLElement, string | null][] = [];
@@ -254,10 +262,11 @@ export async function capturePage(args: CaptureArgs): Promise<PageSnapshot | nul
             if (style.perspective === "none") return;
           } else if (value === defaults[index]) {
             // These defaults read differently from what they do: a line is medium, not 0, once it has a style;
-            // its color follows the text; and a flex item's smallest size is its content, not 0.
+            // its color follows the text; a flex item's smallest size is its content, not 0; and Safari gives
+            // the page's own font as the default one.
             const line = /^(border-.*|outline|column-rule)-width$/.test(name) && style.getPropertyValue(name.replace("width", "style")) !== "none";
             const follows = /color$/.test(name) && name !== "color" && name !== "background-color" && value !== style.color;
-            if (!line && !follows && !/^min-/.test(name)) return;
+            if (!line && !follows && !/^(min-|font-family$)/.test(name)) return;
           }
           if (/^overflow-/.test(name) && /auto|scroll/.test(value)) value = "hidden";
           text += `${name}:${links(value)};`;
@@ -334,6 +343,8 @@ export async function capturePage(args: CaptureArgs): Promise<PageSnapshot | nul
 
       const picture = (src: string | null) => {
         const image = out.createElement("img");
+        // Drawn along with the page, instead of some time after it.
+        image.setAttribute("decoding", "sync");
         if (src) image.setAttribute("src", src);
         return image;
       };
@@ -362,8 +373,10 @@ export async function capturePage(args: CaptureArgs): Promise<PageSnapshot | nul
           children = false;
         } else if (el instanceof HTMLImageElement) {
           const src = el.currentSrc || el.src;
-          copy = picture(src && el.naturalWidth ? token(src) : null);
-          if (src && !el.naturalWidth) missing++;
+          // A very narrow drawing can round to 0 one way.
+          const loaded = el.naturalWidth > 0 || el.naturalHeight > 0;
+          copy = picture(src && loaded ? token(src) : null);
+          if (src && !loaded) missing++;
         } else if (el instanceof HTMLVideoElement || el instanceof HTMLCanvasElement) {
           const poster = el instanceof HTMLVideoElement && el.poster ? token(el.poster) : null;
           const shown = pixels(el) || poster;

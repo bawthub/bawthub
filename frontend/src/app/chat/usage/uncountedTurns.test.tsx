@@ -106,7 +106,7 @@ test("summary identifies app estimates and the ledger time, not the report fetch
   assert.match(html, /Last ledger update/);
   assert.match(html, new RegExp(`datetime="${new Date(estimate.updated_at! * 1000).toISOString()}"`, "i"));
   assert.doesNotMatch(html, new RegExp(`datetime="${new Date(report.fetched_at! * 1000).toISOString()}"`, "i"));
-  assert.match(html, /Refreshing quotas cannot reconstruct missing final costs/);
+  assert.match(html, /a model has no known price or a turn(?:&#x27;|&#39;|')s token counts never arrived/);
   assert.match(html, /1 turn uncounted/);
   assert.match(html, /≈/);
 });
@@ -130,12 +130,13 @@ test("provider-reported credit is not mislabeled as an app estimate", () => {
 });
 
 test("the balance form never suggests an uncounted upper bound as the credit to re-enter", () => {
-  const html = renderToStaticMarkup(createElement(ProviderBalanceControl, { provider: report, onSaved: () => {} }));
+  const form = (provider: typeof report) => renderToStaticMarkup(createElement(QueryClientProvider, { client: new QueryClient() },
+    createElement(ProviderBalanceControl, { provider, onSaved: () => {} })));
+  const html = form(report);
   assert.match(html, /placeholder="USD"/);
   assert.doesNotMatch(html, /placeholder="\$52\.60"/);
   assert.match(html, /The current estimate has 1 turn uncounted and may be too high/);
-  const priced = renderToStaticMarkup(createElement(ProviderBalanceControl,
-    { provider: { ...report, balance: { ...estimate, unpriced_turns: 0 } }, onSaved: () => {} }));
+  const priced = form({ ...report, balance: { ...estimate, unpriced_turns: 0 } });
   assert.match(priced, /placeholder="\$52\.60"/);
   assert.doesNotMatch(priced, /uncounted/);
 });

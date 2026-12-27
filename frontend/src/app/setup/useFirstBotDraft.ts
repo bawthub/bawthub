@@ -1,29 +1,19 @@
-import { useEffect, useState } from "react";
-import { getFirstBotDefaults } from "./api";
+import { useEffect, useMemo, useState } from "react";
+import { useBots } from "@/lib/useBots";
 import { type FirstBotDraft } from "./FirstBotPanel";
-import { DRAFT_STORAGE_KEY, readStoredDraft } from "./wizardStorage";
+import { withFollowedId } from "./followedDraftId";
+import { DRAFT_STORAGE_KEY, PENDING_BOT_STORAGE_KEY, readStoredDraft } from "./wizardStorage";
 
 /** The custom bot being filled in, kept across reloads. */
-export function useFirstBotDraft(pastConnect: boolean) {
-  const [draft, setDraft] = useState<FirstBotDraft>(readStoredDraft);
+export function useFirstBotDraft() {
+  const [stored, setDraft] = useState<FirstBotDraft>(readStoredDraft);
+  const { bots, isLoading } = useBots({ includeInactive: true });
+  const draft = useMemo(() => withFollowedId(stored, bots, window.localStorage.getItem(PENDING_BOT_STORAGE_KEY)), [stored, bots]);
 
   useEffect(() => {
-    window.localStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(draft));
-  }, [draft]);
+    window.localStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(stored));
+  }, [stored]);
 
-  // Load the editable prompt; never overwrite what was typed.
-  useEffect(() => {
-    if (!pastConnect) return;
-    let active = true;
-    void getFirstBotDefaults().then(
-      (defaults) => {
-        if (!active) return;
-        setDraft((current) => ({ ...current, systemPrompt: current.systemPrompt || defaults.default_system_prompt }));
-      },
-      () => undefined, // the prompt field stays editable and required
-    );
-    return () => { active = false; };
-  }, [pastConnect]);
-
-  return { draft, setDraft };
+  // Until the bots are known, an ID that follows the name may still change.
+  return { draft, setDraft, idPending: isLoading && !stored.slugTouched };
 }

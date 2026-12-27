@@ -24,6 +24,9 @@ export interface CardDropData {
 
 export type BoardDropData = LaneDropData | CardDropData;
 
+/** Starts the drop target id of a column, as opposed to a tab, drawer or card. */
+export const COLUMN_DROP_PREFIX = "col:";
+
 /** Marks card viewports: targets must be inside every ancestor with a layout box.
  * Responsive display:contents wrappers have no client rects and do not clip. */
 export const CARD_SCROLL_ATTR = "data-board-scroll";
@@ -47,9 +50,45 @@ const isDrawer = (data: unknown) => !!(data as LaneDropData | undefined)?.drawer
  * pointer; such a card is dropped unless the pointer is also inside the
  * card's scroll container. Likewise a target in a column counts only inside
  * the column's frame: on phones the column reaches under the pager tabs, which
- * must stay drop targets.
+ * must stay drop targets. Columns are only as tall as their cards, so letting
+ * go in the space under a short one counts as that column. Holding a card at
+ * the screen's edge scrolls the strip and leaves the pointer in the margin
+ * beside it, so letting go there counts as the column at that edge.
  */
 export const boardCollision: CollisionDetection = (args) => {
+  const { pointerCoordinates } = args;
+  const hits = columnHits(args);
+  if (hits.length || !pointerCoordinates) return hits;
+  const strip = args.droppableContainers
+    .find(({ id }) => String(id).startsWith(COLUMN_DROP_PREFIX))
+    ?.node.current?.parentElement?.getBoundingClientRect();
+  if (!strip) return hits;
+  const x = Math.min(Math.max(pointerCoordinates.x, strip.left), strip.right);
+  const beside = Math.abs(x - pointerCoordinates.x);
+  if (beside === 0 || beside > STRIP_MARGIN) return hits;
+  return columnHits({ ...args, pointerCoordinates: { x, y: pointerCoordinates.y } });
+};
+
+/** The page margin beside the strip of columns, at its widest (px). */
+const STRIP_MARGIN = 24;
+
+/** The targets under the pointer, else the short column whose space it is in. */
+const columnHits: CollisionDetection = (args) => {
+  const { pointerCoordinates } = args;
+  const hits = hitTargets(args);
+  if (hits.length || !pointerCoordinates) return hits;
+  const { x, y } = pointerCoordinates;
+  const above = args.droppableContainers.find(({ id, node }) => {
+    const box = String(id).startsWith(COLUMN_DROP_PREFIX) ? args.droppableRects.get(id) : undefined;
+    if (!box || y <= box.bottom || x < box.left || x > box.right) return false;
+    // Only in the strip of columns: not over what is beside or below the board.
+    const strip = node.current?.parentElement?.getBoundingClientRect();
+    return !!strip && contains(strip, pointerCoordinates);
+  });
+  return above ? [{ id: above.id, data: { droppableContainer: above, value: 0 } }] : [];
+};
+
+const hitTargets: CollisionDetection = (args) => {
   const { pointerCoordinates } = args;
   const rank = (c: Collision) => {
     const data = c.data?.droppableContainer?.data?.current;

@@ -18,6 +18,14 @@
   @container messages (width >= 640px) { @slot; }
   :is(.call-words, .call-fol) & { @slot; }
 }
+/* TASK-4259: a user message keeps its avatar column on phones as well, where the
+   column holds the bubble clear of the bot rail. Only a narrow pane in a wider
+   window puts that avatar above the bubble. */
+@custom-variant own-column {
+  @container messages (width >= 640px) { @slot; }
+  @media (width < 48rem) { @slot; }
+  :is(.call-words, .call-fol) & { @slot; }
+}
 
 /* Tabs are menus: a shared recessed track, never a transparent row of labels.
    The class covers segmented menus which are not ARIA tab widgets. */
@@ -111,7 +119,9 @@ html, body {
   --touch-min: 44px;
   --transition-fast: 150ms ease;
   --transition-default: 200ms ease;
-  --app-chat-right-gutter: 0px;
+  /* A phone held sideways has its camera cutout at one side. */
+  --app-chat-left-gutter: env(safe-area-inset-left, 0px);
+  --app-chat-right-gutter: env(safe-area-inset-right, 0px);
   /* Bot-rail width reservation in chat: retired. Chat content is centred and
      drag-resizable, so reserving the rail's width there just wasted space.
      Pinned to 0 here so every consumer's `var(…, 0px)` reads 0. Dashboard
@@ -167,14 +177,36 @@ select optgroup {
 }
 
 /* iOS Safari auto-zooms focused form controls below 16px. Raise the effective
- * mobile control font size instead of disabling pinch-zoom globally. */
-@supports (-webkit-touch-callout: none) {
-  @media (pointer: coarse) {
-    input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="button"]):not([type="submit"]):not([type="reset"]):not([type="file"]),
-    textarea,
-    select {
-      font-size: 16px;
+ * mobile control font size instead of disabling pinch-zoom globally. In the
+ * base layer, !important also beats a field's own `!text-caption`. */
+@layer base {
+  @supports (-webkit-touch-callout: none) {
+    @media (pointer: coarse) {
+      input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="button"]):not([type="submit"]):not([type="reset"]):not([type="file"]),
+      textarea,
+      select {
+        font-size: 16px !important;
+      }
     }
+  }
+}
+@supports (-webkit-touch-callout: none) {
+  /* TASK-4265: when a reply finished while you were typing, iOS redrew the
+   * composer's typing cursor below the text until the next key. Keeping the
+   * box on its own layer stops that (0 of 8 runs, against 7 of 8 without). */
+  textarea[data-chat-composer] {
+    will-change: transform;
+  }
+
+  /* iOS fixes its own menu button at 29px tall whatever height we ask for.
+   * Dropping its look restores ours, so the arrow has to come from here,
+   * over any screen's own `background` or `padding`. */
+  select:not([class*="appearance-none"]) {
+    appearance: none;
+    padding-right: 1.75rem !important;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%2394a3b8' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") !important;
+    background-repeat: no-repeat !important;
+    background-position: right 0.5rem center !important;
   }
 }
 
@@ -298,8 +330,7 @@ select optgroup {
    so dense headers can stay visually thin without losing tap reach.
    The hit area sits under every box in its row (z-index -1, in a stacking
    context on the row), so it takes only the gaps and padding: a neighbour's
-   visible pixels stay that neighbour's (TASK-1514; check:
-   src/lib/touchHit.browser.ts). */
+   visible pixels stay that neighbour's (TASK-1514). */
 .touch-hit {
   position: relative;
 }
@@ -501,21 +532,135 @@ select optgroup {
   to { opacity: 1; transform: none; }
 }
 
-/* Overlap only when navigation (or the changed-files dock, which takes its
-   place at the latest message) is the first visible docked row. Keep the
-   original scroll range by adding the same space back inside the transcript;
-   its final message clears the glass and the composer stays in place. The
-   strip is a 2.25rem control + .5rem padding + top border, with another 2px
-   for the step group's borders (including when the strip is collapsed). */
-.chat-history-pane:has(> [data-chat-bottom-stack] > :first-child > :first-child > [data-chat-navigator]:first-child) {
-  --chat-history-overlap: calc(2.75rem + 1px);
-}
-.chat-history-pane:has(> [data-chat-bottom-stack] > :first-child > :first-child > :is([data-chat-navigator][data-with-steps], [data-changed-files-dock]):first-child) {
-  --chat-history-overlap: calc(2.75rem + 3px);
-}
+/* The messages slide under the docked bar (navigation or changed files) while
+   it is the first visible row; useBottomStack measures it. Keep the original
+   scroll range by adding the same space back inside the transcript; its final
+   message clears the glass and the composer stays in place. */
 .chat-history-pane > .chat-transcript {
   margin-block-end: calc(-1 * var(--chat-history-overlap, 0px));
   padding-block-end: calc(0.5rem + var(--chat-history-overlap, 0px));
+}
+
+/* TASK-4255: writing on an iPhone held sideways. The keyboard leaves about
+   110px, so the bars slide out, the strips above the box fold and the composer
+   becomes one row: controls, photo, text, mic and call, Send. The shell sets
+   data-typing-short (AppLayoutClient.tsx). Only styles change, never the DOM:
+   the box keeps its focus, and so its keyboard. On other pages the bars fold
+   the same way and a pinned button row scrolls with the page (TASK-4312).
+   Bars move by margin: a transform on them turns off the glass inside. */
+html {
+  --typing-fold-transition: margin-top 0.25s ease-out, visibility 0.25s;
+}
+html[data-typing-short] [data-typing-fold] {
+  margin-top: -9rem;
+  visibility: hidden;
+}
+html[data-soft-keyboard] [data-floats-over-page] { display: none; }
+html[data-typing-short="page"] [data-pinned-bar] { position: static; }
+/* A dialog's title and buttons alone are taller than the room left, so it
+   scrolls as one page: whatever sits beside the field stays next to it. */
+html[data-typing-short="popup"] [data-popup-panel]:focus-within {
+  overflow-y: auto;
+  & > * { flex: none; }
+}
+html[data-typing-short="popup"] [data-viewport-overlay] { padding-block: 0; }
+html[data-typing-short="chat"] {
+  /* Who the message goes to (side chat, /msg) stays above the box. */
+  & [data-composer-stack] > :not([data-composer-root]),
+  & [data-changed-files-dock],
+  & [data-chat-navigator],
+  & .composer-glass-panel > [role="note"],
+  & [data-composer-turn-slot] > button,
+  & [data-last-row] :is([data-turn-receipt], [data-user-receipt]),
+  & [data-attachment-strip] > button {
+    display: none;
+  }
+  /* The / and /msg lists end at the top of the screen. */
+  & [data-composer-menu] {
+    max-height: calc(var(--shell-height) - 3.5rem);
+    margin-bottom: 2px;
+  }
+
+  & .chat-history-pane > .chat-transcript {
+    margin-block-end: 0;
+    padding-block-end: 0;
+    clip-path: none;
+    -webkit-mask-image: none;
+    mask-image: none;
+  }
+  & [data-chat-end] { height: 4px; }
+
+  & .composer-glass-panel {
+    flex-direction: row;
+    align-items: flex-end;
+    gap: 2px;
+    padding-bottom: 0;
+    border-radius: 0.75rem;
+  }
+  & [data-composer-text-row],
+  & [data-composer-controls] { display: contents; }
+
+  /* Controls first. A wrapper that is display:contents passes this to its child. */
+  & [data-composer-controls] > * {
+    order: 1;
+    margin-bottom: 6px;
+  }
+  & [data-composer-controls] > .hidden > * {
+    order: 1;
+    margin-bottom: 6px;
+  }
+  /* The call pill and End are 36px tall, the rest 30px. */
+  & [data-composer-controls] > [data-testid="call-capsule"],
+  & [data-composer-controls] > [data-testid="call-end"] { margin-bottom: 3px; }
+  & [data-composer-middle] {
+    flex: none;
+    gap: 8px;
+    padding-left: 4px;
+  }
+  & [data-attachment-strip] {
+    order: 2;
+    flex: none;
+    max-width: 6rem;
+    margin: -6px 0 0 6px;
+    padding: 6px 6px 6px 4px;
+  }
+  & [data-attachment-kind] {
+    width: 30px;
+    min-width: 30px;
+    height: 30px;
+  }
+  & [data-attachment-kind="file"] > :first-child > * {
+    justify-content: center;
+    padding: 0;
+  }
+  & [data-attachment-kind="file"] > :first-child > * > div { display: none; }
+  & [data-attachment-kind] > button {
+    /* Ends short of the thumbnail's centre, which opens the photo. */
+    top: -7px;
+    right: -7px;
+    width: 21px;
+    height: 21px;
+  }
+  & [data-composer-text-row] > :first-child {
+    order: 3;
+    margin-left: 6px;
+    padding-left: 4px;
+    box-shadow: -1px 0 0 rgb(255 255 255 / 0.12);
+  }
+  & [data-composer-middle] ~ * { order: 4; }
+  & [data-composer-text-row] > :last-child {
+    order: 5;
+    margin-left: 4px;
+  }
+  & [data-composer-turn-slot] { position: absolute; }
+  /* The space around the text is margin: as padding it shows a sliver of the
+     line scrolled out above. */
+  & textarea[data-chat-composer] {
+    min-height: 1lh;
+    max-height: 2lh !important;
+    margin-block: 1px 9px;
+    padding-block: 0;
+  }
 }
 
 /* TASK-3925: a button reached by mouse or touch keeps focus without a ring
@@ -556,13 +701,35 @@ select optgroup {
 }
 
 /* A side chat's tab also carries its badge (TASK-3888): more room so the name
-   survives, and where the tab hangs on the bubble (a wide chat) the bubble
+   survives, and where the tab hangs on the bubble (`own-column`) the bubble
    drops so the tab clears even a one-word message. */
 .chat-author-tab[data-side-chat] {
   max-width: min(19rem, calc(100vw - 7.5rem));
 }
 .chat-author-tab[data-side-chat] + [data-bubble-fill] {
-  @variant wide-chat { margin-top: 1.25rem; }
+  @variant own-column { margin-top: 1.25rem; }
+}
+
+/* TASK-4259: a reply's tab overlaps the top edge of a bubble straight after it by
+   6px. The first 5px undoes the turn's row gap; in a wide chat the 40px avatar
+   makes the tab's row taller than the tab, so the bubble also climbs that. */
+[data-assistant-turn] {
+  --turn-row-gap: 5px;
+  --tab-overlap: 6px;
+}
+[data-turn-row="author"] + [data-turn-row="bubble"],
+[data-turn-row="author"] + [data-turn-row="work"]:not(:has([data-turn-work] > :not([data-thought-tucked]))) + [data-turn-row="bubble"] {
+  margin-top: calc(-1 * (var(--turn-row-gap) + var(--tab-overlap) + var(--tab-inset, 0px)));
+}
+[data-avatar-row] ~ [data-turn-row] {
+  @variant wide-chat { --tab-inset: 7px; }
+}
+/* A rail whose thoughts all draw nothing (popped out, tucked away, wordless)
+   takes no room. The tucked thoughts' zero-height scroll anchors stay,
+   at their width: the follow pin ignores a fold that also changes width. */
+[data-turn-row="work"]:not(:has([data-turn-work] > :not([data-thought-tucked]))) {
+  margin-top: calc(-1 * var(--turn-row-gap));
+  & > * > [data-turn-work] { margin-block: 0; gap: 0; }
 }
 
 /* Chat settings panel: intentionally more opaque than the transcript glass so
@@ -1206,6 +1373,45 @@ html[data-desktop-avatar] {
   --ops-chat-top-room: 0px;
 }
 
+/* Where the strip's left and right edges sit. TASK-3580: a folded menu leaves
+   reopen tabs in the top corners. Held sideways, a phone's camera cutout sits
+   at one end of the strip. */
+.ops-strip-dock {
+  --strip-clear-left: max(var(--app-nav-tab-left, 0px), env(safe-area-inset-left, 0px));
+  --strip-clear-right: calc(max(var(--app-bot-row-clear, 0px), env(safe-area-inset-right, 0px)) + var(--app-nav-tab-right, 0px));
+  left: calc(var(--workspace-route-pane-left, 0px) + var(--strip-clear-left));
+  right: var(--strip-clear-right);
+}
+
+/* TASK-4350: joined to the bars above it, solid from edge to edge, so no page
+   shows between or beside them. Its text stays where it was. Over a chat only
+   while the call row shows: a chat's own top edge is otherwise left as it is.
+   The 1px shadow hides the seam under a fractional menu height. The open list
+   lies above everything, so with the menu folded it keeps clear of the tabs. */
+html:not([data-primary-nav-hidden]) .ops-strip-dock:not([data-over-chat]),
+.ops-strip-dock:not([data-over-chat]):not(:has([data-expanded])),
+html[data-call-row]:not([data-primary-nav-hidden]) .ops-strip-dock {
+  left: var(--workspace-route-pane-left, 0px);
+  right: var(--app-bot-rail-width, 0px);
+
+  [data-ops-jobs-strip] {
+    --strip-bleed-left: var(--strip-clear-left);
+    --strip-bleed-right: calc(var(--strip-clear-right) - var(--app-bot-rail-width, 0px));
+    padding: 0 var(--strip-bleed-right) 0 var(--strip-bleed-left);
+    background: #101e34;
+    box-shadow: 0 -1px 0 #101e34;
+  }
+
+  .ops-strip-raised {
+    margin: 0 calc(-1 * var(--strip-bleed-right)) 0 calc(-1 * var(--strip-bleed-left));
+
+    &::before {
+      inset: 0;
+      border-radius: 0;
+    }
+  }
+}
+
 /* The row belongs to the page beside a pinned chat, not to that chat. */
 .workspace-chat-pane {
   --ops-row-height: 0px;
@@ -1282,6 +1488,13 @@ html[data-bot-strip] {
 html[data-device-fullscreen] .app-primary-nav {
   padding-top: 0.5625rem;
   padding-bottom: 0.5625rem;
+}
+
+/* SolidNavWhileTurning: iOS colours the strip behind the clock from this. */
+html[data-turning] .app-primary-nav {
+  background: #0f172a !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
 }
 
 /* Outline-only bridge: the header spans both columns, the rail owns the right
@@ -2121,6 +2334,9 @@ nextjs-portal {
 .md-link:hover {
   color: #93c5fd;
 }
+/* On a bubble's own color blue may not be readable; the underline marks it. */
+.filled-bubble .md-link { color: inherit; }
+.filled-bubble .md-link:hover { text-decoration-thickness: 2px; }
 
 /* Lists – use inherited font instead of forcing monospace */
 .md-ul,

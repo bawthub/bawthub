@@ -4,7 +4,7 @@ import { before, beforeEach, mock, test } from "node:test";
 /** TASK-4144: approving a Playground item drops every Look at line that opens it. */
 let stored = "";
 let cards: { shortId: string; title: string; checkLinks: unknown; updatedAt: Date; agentBotId: string | null }[] = [];
-const published: { items: { text: string }[] }[] = [];
+const published: { at: number; items: { text: string }[] }[] = [];
 const userPreference = {
   findUnique: async () => ({ value: stored }),
   findMany: async () => [{ entityId: "test-user", value: stored }],
@@ -16,6 +16,9 @@ mock.module("./prisma", { namedExports: { prisma: {
   $transaction: async (run: (tx: unknown) => Promise<unknown>) => run({ userPreference, $executeRaw: async () => 0 }),
 } } });
 mock.module("./taskWrites/publish", { namedExports: { publishLookAtChanged: async (body: never) => { published.push(body); } } });
+/** What llm-bawt says when asked for the item on this user's behalf. */
+let playground: (path: string) => number | Promise<number> = () => 200;
+mock.module("./llmFetch", { namedExports: { llmFetch: async (_c: unknown, path: string) => ({ status: await playground(path) }) } });
 let store: typeof import("./lookAtStore");
 before(async () => { store = await import("./lookAtStore"); });
 
@@ -23,7 +26,7 @@ const ID = "pg_01JABCDEFGHJKMNPQRSTVWXYZ0";
 const LINK = `/bots/playground?open=${ID}`;
 const line = (id: string, text: string, link: string | null) => ({ id, text, link, setBy: "examplebot", setAt: "2026-01-01T00:00:00Z", dismissedAt: null });
 const review = { shortId: "TASK-1", title: "Card", checkLinks: [{ label: "Mockup", path: LINK }], updatedAt: new Date(0), agentBotId: null };
-const texts = async () => (await store.readActiveLookAt("test-user")).map((item) => item.text);
+const texts = async () => (await store.readActiveLookAt("test-user")).items.map((item) => item.text);
 
 beforeEach(() => {
   published.length = 0;
@@ -72,8 +75,51 @@ test("a line listed again since the approval is not doubled by a new version", a
 
 test("a line the user ticked off stays off when the item gets a new version", async () => {
   await store.setLookAtDismissed("test-user", "1", true);
-  const [reviewLine] = (await store.readActiveLookAt("test-user")).filter((item) => item.text === "Mockup");
+  const [reviewLine] = (await store.readActiveLookAt("test-user")).items.filter((item) => item.text === "Mockup");
   await store.setLookAtDismissed("test-user", reviewLine.id, true);
   await store.restoreRevisedLookAt("test-user", ID);
   assert.deepEqual(await texts(), ["Something else"]);
+});
+
+test("a review line shows only to someone who has the item it opens", async () => {
+  const asked: string[] = [];
+  playground = (path) => { asked.push(path); return path.endsWith("user=other-user") ? 404 : 200; };
+  stored = "";
+  assert.deepEqual((await store.readActiveLookAt("other-user")).items.map((item) => item.text), []);
+  assert.deepEqual((await store.reviewItemsFor("other-user")).length, 0);
+  assert.deepEqual((await store.readActiveLookAt("item-owner")).items.map((item) => item.text), ["Mockup"]);
+  assert.equal(asked.length, 2, "each answer is asked for once");
+});
+
+test("a review line stays when llm-bawt can't be asked, and is asked about again", async () => {
+  stored = "";
+  playground = () => { throw new Error("away"); };
+  assert.equal((await store.readActiveLookAt("late-user")).items.length, 1);
+  playground = () => 503;
+  assert.equal((await store.readActiveLookAt("late-user")).items.length, 1);
+  playground = () => 404;
+  assert.equal((await store.readActiveLookAt("late-user")).items.length, 0);
+});
+
+test("a refresh held up by a slow lookup can't bring back a line approved meanwhile", async (t) => {
+  let clock = 1000;
+  t.mock.method(Date, "now", () => ++clock);
+  const slow = "pg_01JABCDEFGHJKMNPQRSTVWXYZ7";
+  cards = [{ ...review, shortId: "TASK-7", checkLinks: [{ label: "Slow mockup", path: `/bots/playground?open=${slow}` }] }];
+  stored = "";
+  let asked = () => {};
+  const waiting = new Promise<void>((resolve) => { asked = resolve; });
+  let answer = (_status: number) => {};
+  playground = () => new Promise<number>((resolve) => { answer = resolve; asked(); });
+  const refresh = store.refreshReviewLookAt();
+  await waiting;
+  playground = () => 200;
+  await store.dismissLookAtArtifact("test-user", slow);
+  answer(200);
+  await refresh;
+  assert.equal(published.length, 2);
+  // Windows keep the list with the newest `at`.
+  const kept = published.reduce((best, body) => (best.at > body.at ? best : body));
+  assert.deepEqual(kept.items, []);
+  assert.deepEqual(published[1].items.map((item) => item.text), ["Slow mockup"], "the late list is the old one");
 });

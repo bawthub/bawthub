@@ -125,10 +125,12 @@ export default function GenerationCard(p: Props) {
                 <Repeat2 className={`h-4 w-4 ${p.rerunning ? "animate-pulse" : ""}`} />
               </button>
             )}
-            <button type="button" onClick={p.onAskDelete} className={`${ICON_BUTTON} hover:bg-red-500/30`}
-              title={deleteLabel(gen)} aria-label={deleteLabel(gen)}>
-              <Trash2 className="h-4 w-4" />
-            </button>
+            {gen.can_delete !== false && (
+              <button type="button" onClick={p.onAskDelete} className={`${ICON_BUTTON} hover:bg-red-500/30`}
+                title={deleteLabel(gen)} aria-label={deleteLabel(gen)}>
+                <Trash2 className="h-4 w-4" />
+              </button>
+            )}
           </div>
         )}
       </div>

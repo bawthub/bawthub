@@ -343,6 +343,13 @@ class BaseTTSProvider(abc.ABC):
         """
         return prepare_text_for_tts(text)
 
+    def follow(self, previous: BaseTTSProvider) -> None:  # noqa: B027
+        """Called when this session speaks the part of a reply after ``previous``.
+
+        A provider that can only make one session's speech at a time uses it to
+        make them in order.
+        """
+
     @abc.abstractmethod
     async def send(self, text: str) -> None:
         """Stream a text fragment (typically a single word/token) for synthesis.

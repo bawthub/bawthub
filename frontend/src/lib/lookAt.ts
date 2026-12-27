@@ -13,6 +13,7 @@ export interface LookAtItem {
   text: string;
   /** An app path ("/tasks/tasks/TASK-12"), or null for a plain line. */
   link: string | null;
+  /** The bot that added it, or the owner of the card it came from; empty when that card has no owner. */
   setBy: string;
   setAt: string;
   dismissedAt: string | null;
@@ -97,7 +98,7 @@ export function reviewLookAtItems(cards: ReviewCardLinks[]): LookAtItem[] {
         id: `${REVIEW_ID_PREFIX}${card.shortId}:${linkHash(link.path)}`,
         text: label.replace(/\s+/g, " ").slice(0, LOOK_AT_TEXT_MAX),
         link: link.path,
-        setBy: card.agentBotId ?? "review",
+        setBy: card.agentBotId ?? "",
         setAt: card.updatedAt,
         dismissedAt: null,
       });

@@ -2,14 +2,12 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { toolsApi, type ConfigSchemaResponse, type ModelEndpoint, type ModelsResponse } from "@/app/tools/api";
 import { settingAppliesTo } from "@/app/tools/configSchema";
 import { useBotColors } from "@/lib/bots/useBotColors";
-import { type BotColorRecord } from "@/lib/botColorUtils";
 import { proxyProviderPrefix } from "@/lib/agentHarness";
 import { useBotVoiceList } from "./useBotVoiceList";
 
-/** What both bot forms choose from: colours, voices, models, and which settings the bot's type has. */
+/** What both bot forms choose from: voices, models, and which settings the bot's type has. */
 export function useEditorLookups(botType: "chat" | "agent") {
   const colorMap = useBotColors();
-  const [botColorOptions, setBotColorOptions] = useState<BotColorRecord[]>([]);
   const [models, setModels] = useState<ModelsResponse | null>(null);
   const [routeEndpoints, setRouteEndpoints] = useState<ModelEndpoint[]>([]);
   // What didn't load. Kept apart from the editor's `error`, which selecting a bot clears.
@@ -45,16 +43,6 @@ export function useEditorLookups(botType: "chat" | "agent") {
     });
   }, [addLoadNotice]);
 
-  useEffect(() => {
-    fetch("/api/bot-colors")
-      .then((res) => { if (!res.ok) throw new Error(`HTTP ${res.status}`); return res.json(); })
-      .then((data) => setBotColorOptions(data.colors || []))
-      .catch((err: unknown) => {
-        const reason = err instanceof Error ? err.message : "request failed";
-        addLoadNotice(`Couldn't load bot colours (${reason}).`);
-      });
-  }, [addLoadNotice]);
-
   // Whether a registry-declared setting applies to the selected bot's type.
   // Shared with chat's actions popover (settingAppliesTo).
   const settingApplies = useCallback(
@@ -86,5 +74,5 @@ export function useEditorLookups(botType: "chat" | "agent") {
     });
   }, [modelsData, routeEndpoints]);
 
-  return { colorMap, botColorOptions, voices, loadNotices, routeEndpoints, setRouteEndpoints, subagentModels, settingApplies };
+  return { colorMap, voices, loadNotices, routeEndpoints, setRouteEndpoints, subagentModels, settingApplies };
 }

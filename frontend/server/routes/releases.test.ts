@@ -4,7 +4,7 @@ import { createReleaseRoutes, releaseEventId } from "./releases";
 import { arrangeReleases, parseTaskTags, parseVersions, ReleaseInputError, type ReleaseView } from "../lib/releases";
 
 const view = (name: string, status: "PLANNED" | "RELEASED", at: string | null): ReleaseView => ({
-  id: name, name, status, targetAt: status === "PLANNED" ? at : null, releasedAt: status === "RELEASED" ? at : null,
+  id: name, name, status, targetAt: status === "PLANNED" ? at : null, pickedAt: null, releasedAt: status === "RELEASED" ? at : null,
   versions: [], tasks: [], done: 0, total: 0,
 });
 
@@ -42,7 +42,7 @@ function appWith(calls: unknown[][], recordUpdates = false) {
   return createReleaseRoutes({
     listReleases: rec("list"), createRelease: rec("create"), updateRelease: rec("update"),
     deleteRelease: async (...args: unknown[]) => { calls.push(["delete", ...args]); if (args[0] === "0.1.1") throw new ReleaseInputError("shipped", 409); },
-    tagTasks: rec("tag"), untagTask: rec("untag"), shipRelease: rec("ship"), releasesForTask: async () => [],
+    tagTasks: rec("tag"), untagTask: rec("untag"), shipRelease: rec("ship"), pickRelease: rec("pick"), releasesForTask: async () => [],
     readRecordUpdates: async () => recordUpdates, writeRecordUpdates: async (on) => { calls.push(["recordUpdates", on]); },
   });
 }
@@ -55,6 +55,22 @@ test("recording BawtHub's own versions is a setting that takes only true or fals
   assert.equal((await put({ recordUpdates: "yes" })).status, 400);
   assert.deepEqual(await (await put({ recordUpdates: true })).json(), { recordUpdates: true });
   assert.deepEqual(calls, [["recordUpdates", true]]);
+});
+
+test("a picked release still comes first, before the one taking later work (TASK-4253)", () => {
+  const picked = { ...view("v0.1.999", "PLANNED", null), pickedAt: "2026-12-03T05:00:00Z" };
+  assert.deepEqual(arrangeReleases([view("v0.1.1000", "PLANNED", null), picked]).next?.name, "v0.1.999");
+});
+
+test("pick takes both card lists and names the following release itself (TASK-4253)", async () => {
+  const calls: unknown[][] = [];
+  const app = appWith(calls);
+  const pick = (ref: string, body: unknown) => app.request(`/api/tasks/releases/${ref}/pick`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  const at = "2026-12-03T05:00:00.000Z";
+  assert.equal((await pick("v0.1.139", { pickedAt: at, shipping: ["TASK-1"], later: ["task-2"] })).status, 200);
+  assert.deepEqual(calls, [["pick", "v0.1.139", { pickedAt: new Date(at), shipping: ["TASK-1"], later: ["TASK-2"], next: { name: "v0.1.140", targetAt: null } }]]);
+  assert.equal((await pick("v0.1.139", { shipping: ["TASK-1"] })).status, 400);
+  assert.equal((await pick("Spring", { shipping: [], later: [] })).status, 400);
 });
 
 test("ship parses versions, cards and the next planned release", async () => {

@@ -425,7 +425,7 @@ export default function AvatarControlPanel({
   const [searchFilter, setSearchFilter] = useState("");
   const [newCamName, setNewCamName] = useState("");
   // Info tab — rename + snap state
-  const { renameModel, deleteModel, availableModels } = useAvatarStore();
+  const { renameModel, deleteModel, availableModels, animationsLoaded, animationsFailed } = useAvatarStore();
   const [renameEditing, setRenameEditing] = useState(false);
   const [renameName, setRenameName] = useState("");
   const [renaming, setRenaming] = useState(false);
@@ -674,7 +674,7 @@ export default function AvatarControlPanel({
           <button
             onClick={onClose}
             aria-label="Close Studio"
-            className="text-white/40 hover:text-white/80 transition ml-auto"
+            className="touch-hit text-white/40 hover:text-white/80 transition ml-auto"
           >
             <X className="h-4 w-4" />
           </button>
@@ -1043,8 +1043,11 @@ export default function AvatarControlPanel({
                         </div>
                       );
                     })}
-                  {availableClips.length === 0 && (
-                    <p className="text-caption text-white/30 text-center py-4">No animations available</p>
+                  {/* Saved clips load on their own, so rows alone don't mean the list was read. */}
+                  {(availableClips.length === 0 || !animationsLoaded) && (
+                    <p className="text-caption text-white/30 text-center py-4">
+                      {animationsLoaded ? "No animations available" : animationsFailed ? "Couldn't load animations" : "Loading animations…"}
+                    </p>
                   )}
                 </div>
               )}

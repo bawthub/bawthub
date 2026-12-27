@@ -3,6 +3,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { ArrowLeft, ChevronRight } from "lucide-react";
 import { Navigate, useSearchParams } from "react-router-dom";
+import { useState } from "react";
 import Link from "@/lib/AppLink";
 import { BotAvatar } from "@/lib/bots/BotAvatar";
 import { getPalette } from "@/lib/botColorUtils";
@@ -13,6 +14,7 @@ import { useAppStore } from "@/lib/useAppStore";
 import { requestJson } from "@/lib/apiClient";
 import { toolsApi } from "@/app/tools/api";
 import { userProfilesKey } from "@/app/tools/profileEditorApi";
+import LoadError from "../_components/LoadError";
 import PageHeader from "../_components/PageHeader";
 import ToolsPageShell from "../_components/ToolsPageShell";
 import ProfileEditor from "../profile/ProfileEditor";
@@ -48,7 +50,7 @@ function useCurrentIdentity() {
   return {
     id: id || null,
     waiting: auth.isPending || (Boolean(email) && lookup.isPending),
-    error: auth.error ?? lookup.error,
+    failed: auth.error ? auth : lookup.error ? lookup : null,
   };
 }
 
@@ -63,9 +65,9 @@ export function YouProfileRoute() {
   if (identity.id) return <Navigate to={usersEditorHref(identity.id)} replace />;
   return <ToolsPageShell header={<PageHeader title="Users" />}>
     <Link href="/users" className={backClass}><ArrowLeft size={16} aria-hidden /> Back to Users</Link>
-    {identity.waiting ? <p role="status">Opening your profile…</p> : <p role="status">
-      {identity.error ? "Could not resolve your current user." : "Sign in or choose your user to open your profile."}
-    </p>}
+    {identity.waiting ? <p role="status">Opening your profile…</p>
+      : identity.failed ? <LoadError what="Your user details" load={identity.failed} />
+      : <p role="status">Sign in or choose your user to open your profile.</p>}
   </ToolsPageShell>;
 }
 
@@ -75,6 +77,10 @@ export default function UsersPage() {
   const identity = useCurrentIdentity();
   const self = Boolean(id && id === identity.id);
   const tab = self && search.get("tab") === "account" ? "account" : "profile";
+
+  // Once opened it stays, like the profile, so switching tabs keeps what was typed.
+  const [accountOpened, setAccountOpened] = useState(tab === "account");
+  if (tab === "account" && !accountOpened) setAccountOpened(true);
 
   return <ToolsPageShell
     header={<PageHeader title="Users" description={id ? "Edit this user's profile" : "Choose a user to edit their profile"}
@@ -91,8 +97,8 @@ export default function UsersPage() {
           return params;
         }, { replace: true })} />
       <ViewTabPanel idBase={tabsId} value={tab}>
-        <div hidden={tab !== "profile"}><ProfileEditor target={{ type: "user", id }} self={self} /></div>
-        {self && tab === "account" && <div className="space-y-3">
+        <div hidden={tab !== "profile"}><ProfileEditor target={{ type: "user", id }} /></div>
+        {self && accountOpened && <div hidden={tab !== "account"} className="space-y-3">
           {passkeysEnabled() && <SignInSection enrollOnly={!sessionsEnabled()} />}
           {sessionsEnabled() && <ConnectedAppsSection />}
           {passkeysEnabled() && <PersonalTokensSection />}
@@ -115,11 +121,11 @@ function UserList({ selfId }: { selfId: string | null }) {
   const users = useQuery({ queryKey: userProfilesKey, queryFn: () => toolsApi.getProfiles("user"), retry: false });
   const colors = useIdentityColorMap();
   if (users.isPending) return <p role="status">Loading users…</p>;
-  if (users.isError) return <p role="alert">Could not load users: {users.error.message}</p>;
+  if (!users.data) return <LoadError what="Users" load={users} />;
   const profiles = [...users.data.profiles].filter((row) => row.entity_type === "user").sort((a, b) =>
     (a.display_name || a.entity_id).localeCompare(b.display_name || b.entity_id));
   if (!profiles.length) return <p>No user profiles are available.</p>;
-  return <ul className="grid min-w-0 gap-2 @[32rem]:grid-cols-2">
+  return <><LoadError what="Users" load={users} /><ul className="grid min-w-0 gap-2 @[32rem]:grid-cols-2">
     {profiles.map((user) => <li key={user.entity_id} className="min-w-0">
       <Link href={usersEditorHref(user.entity_id)} className="flex min-h-16 min-w-0 items-center gap-3 rounded-xl border border-white/10 bg-white/[0.03] px-3 py-2 hover:border-cyan-300/45 focus-visible:ring-2 focus-visible:ring-cyan-300">
         <BotAvatar avatar={user.avatar} avatarRender={user.avatar_render} entityType="user" palette={getPalette(colors, user.color)} size="row" />
@@ -130,5 +136,5 @@ function UserList({ selfId }: { selfId: string | null }) {
         <ChevronRight className="shrink-0 text-white/65" size={18} aria-hidden />
       </Link>
     </li>)}
-  </ul>;
+  </ul></>;
 }

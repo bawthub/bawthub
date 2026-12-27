@@ -1,4 +1,5 @@
 /** Narrow read-only ops health client. Never forwards Docker API paths or commands. */
+import type { OpsServiceCapability } from "@/lib/opsServiceLink";
 import type { HealthCheckChild, HealthStatus } from "@/lib/systemHealth";
 import { SERVICE_ID_RE, worstStatus } from "@/lib/systemHealth";
 
@@ -29,7 +30,6 @@ export type OpsServiceInstance = {
   startedAt: string | null;
   restartCount: number | null;
 };
-export type OpsServiceCapability = { operation: string; action: string; args: Record<string, string> };
 export type OpsServiceEntry = {
   id: string;
   project: string;

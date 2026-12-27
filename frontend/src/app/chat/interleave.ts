@@ -14,6 +14,7 @@
 import type { ToolActivityCall } from "./activity/agentActivity";
 import type { TurnInterrupt } from "./interruptTimeline";
 import type { CompactionMarker } from "./status/inlineCompaction";
+import { replySourceId } from "./assistantFollowUps";
 import { toEpochSeconds } from "@/lib/dates";
 
 export type InterleavePart =
@@ -57,11 +58,10 @@ function orderKey(c: ToolActivityCall): [number, number, number] {
 
 /**
  * Resolve an assistant turn's tool calls for interleaving. Tools are bucketed
- * on the PRECEDING user message (index-1), so for an assistant message this
- * returns that user message's calls, AskUserQuestion included — the turn model
+ * on the prompt the turn answers (`replySourceId`), so for an assistant message
+ * this returns that prompt's calls, AskUserQuestion included — the turn model
  * places each ask at its own chronological slot as a question record. Returns
- * undefined for non-assistant messages or when there's no preceding user
- * message. Array identity from the activity map is preserved so
+ * undefined for any row that answers no prompt. Array identity from the activity map is preserved so
  * AssistantTurn.memo doesn't thrash.
  */
 /** Shared empty result: a fresh `[]` per call would defeat AssistantTurn.memo on every flush. */
@@ -72,16 +72,7 @@ export function turnToolCalls(
   index: number,
   activityByMessage: Record<string, ToolActivityCall[]>,
 ): ToolActivityCall[] | undefined {
-  const msg = messages[index];
-  if (!msg || msg.role !== "assistant") return undefined;
-
-  // Canonical rows carry the exact triggering user-message UUID. Adjacency is
-  // retained only for legacy rows written before reply links existed.
-  const sourceMessageId = msg.replyToMessageId || (() => {
-    if (index <= 0 || msg.localNotice) return undefined;
-    const previous = messages[index - 1];
-    return previous?.role === "user" ? previous.id : undefined;
-  })();
+  const sourceMessageId = replySourceId(messages, index);
   if (!sourceMessageId) return undefined;
 
   return activityByMessage[sourceMessageId] || NO_CALLS;

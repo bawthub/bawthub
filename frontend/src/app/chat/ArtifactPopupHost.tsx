@@ -1,8 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef } from "react";
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useLocation, useNavigate } from "react-router-dom";
+import { useLocation, useNavigate, useNavigationType } from "react-router-dom";
 import { openArtifact, PlaygroundOpenError } from "@/app/(app)/(dashboard)/playground/api";
 import { useMailbox } from "@/app/(app)/(dashboard)/playground/mailbox";
 import { notify } from "@/lib/notifications/notify";
@@ -21,6 +21,9 @@ const PlaygroundViewer = dynamic(
   { preload: true, loading: ({ onClosed }) => <LoadingPopup label="Playground item" onClose={onClosed} /> },
 );
 
+/** Browsers stop counting here, so a full history can't show whether anything was added. */
+const HISTORY_LIMIT = 50;
+
 /** On the history entry an item was opened with: closing steps back off it. */
 type PopupState = { artifactPopup?: { beside: boolean } } | null;
 
@@ -32,9 +35,20 @@ type PopupState = { artifactPopup?: { beside: boolean } } | null;
 export default function ArtifactPopupHost() {
   const location = useLocation();
   const navigate = useNavigate();
+  const navigationType = useNavigationType();
   const queryClient = useQueryClient();
-  const id = readArtifactPopup(location.search);
+  const id= readArtifactPopup(location.search);
   const pushed = (location.state as PopupState)?.artifactPopup;
+
+  // Closing hides the item at once, whatever the browser's history does after.
+  const [closed, setClosed] = useState<string | null>(null);
+  if (closed && closed !== id) setClosed(null);
+  // How long the history was right after the item's entry was added. A framed
+  // page adds its own steps to it, which the page around it can't see (TASK-4273).
+  const added = useRef<{ key: string; length: number } | null>(null);
+  useLayoutEffect(() => {
+    if (id && navigationType === "PUSH") added.current = { key: location.key, length: window.history.length };
+  }, [id, navigationType, location.key]);
 
   const open = useEffectEvent((request: { id: string; beside: boolean }) => {
     // The live address, so a page write not yet rendered is kept.
@@ -43,6 +57,7 @@ export default function ArtifactPopupHost() {
     if (readArtifactPopup(search) === request.id) {
       // Under a task: closing the task brings it back up.
       if (!onTop) useTaskModalStore.getState().closeTask();
+      setClosed(null);
       return;
     }
     navigate(
@@ -54,18 +69,22 @@ export default function ArtifactPopupHost() {
   });
   useEffect(() => onArtifactPopupRequest((request) => open(request)), []);
 
-  // Stepping back is not instant; a second close must not step back again.
-  const closing = useRef(false);
-  useEffect(() => { closing.current = false; }, [location]);
+  // The step back below is the item closing, not the user pressing Back.
+  const leavingRef = useRef(false);
   const close = useCallback(() => {
-    if (closing.current) return;
-    closing.current = true;
-    if (pushed) navigate(-1);
+    if (closed) return;
+    leavingRef.current = true;
+    setClosed(id);
+    const length = window.history.length;
+    // One step back leaves the item's entry only if nothing was added since.
+    // Otherwise the item comes out of the address where it is: Back may then do
+    // nothing once or twice, but never brings the item back.
+    if (pushed && added.current?.key === location.key && added.current.length === length && length < HISTORY_LIMIT) navigate(-1);
     else {
       navigate({ pathname: location.pathname, search: withArtifactPopup(window.location.search, null), hash: location.hash },
         { replace: true, state: location.state });
     }
-  }, [pushed, navigate, location]);
+  }, [id, closed, pushed, navigate, location]);
 
   // A link inside the item to the task right under it goes back to that task.
   const taskAsked = useEffectEvent((asked: string | null, openTask: string | null) => {
@@ -78,16 +97,19 @@ export default function ArtifactPopupHost() {
   });
   useEffect(() => useTaskModalStore.subscribe((state, previous) => taskAsked(state.taskId, previous.taskId)), []);
 
-  if (!id) return null;
+  if (!id || closed === id) return null;
   return (
-    <ArtifactPopup key={id} id={id} beside={!!pushed?.beside} covered={!artifactPopupOnTop(location.search)} onClose={close} />
+    <ArtifactPopup key={id} id={id} beside={!!pushed?.beside} covered={!artifactPopupOnTop(location.search)} leavingRef={leavingRef} onClose={close} />
   );
 }
 
 const besidePinned = () => paneBesidePinned(document);
 const wholeWindow = () => null;
 
-function ArtifactPopup({ id, beside, covered, onClose }: { id: string; beside: boolean; covered: boolean; onClose: () => void }) {
+function ArtifactPopup({ id, beside, covered, leavingRef, onClose }: {
+  id: string; beside: boolean; covered: boolean; leavingRef: RefObject<boolean>; onClose: () => void;
+}) {
+  useLayoutEffect(() => { leavingRef.current = false; }, [leavingRef]);
   const { bots } = useBots();
   const { refresh } = useMailbox();
   // Opening marks it read. Not under the "playground" keys, which refresh would reopen.
@@ -128,6 +150,6 @@ function ArtifactPopup({ id, beside, covered, onClose }: { id: string; beside: b
   const sender = opened.artifact.sender_bot_id;
   return (
     <PlaygroundViewer opened={opened} senderName={bots.find((bot) => bot.slug === sender)?.name ?? sender}
-      onClosed={onClose} covered={covered} anchor={beside ? besidePinned : wholeWindow} />
+      onClosed={onClose} leavingRef={leavingRef} covered={covered} anchor={beside ? besidePinned : wholeWindow} />
   );
 }

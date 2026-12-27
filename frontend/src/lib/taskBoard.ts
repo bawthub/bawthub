@@ -34,6 +34,13 @@ export interface BoardRow {
   waitingOn?: string | null;
   /** Latest transition into this status, not the most recent card edit. */
   statusSince?: string | null;
+  /** TASK-4359: how many cards this row stands for, when the server folded finished ones into it. */
+  count?: number;
+}
+
+/** How many cards the rows stand for. */
+export function cardCount(rows: readonly Pick<BoardRow, "count">[]): number {
+  return rows.reduce((total, row) => total + (row.count ?? 1), 0);
 }
 
 export type BoardView = "kanban" | "status";
@@ -316,7 +323,7 @@ export function splitByUpdated<T extends BoardRow>(
   if (ms === null) return { recent: items, older: 0 };
   const since = nowMs - ms;
   const recent = items.filter((t) => timestamp(t) >= since);
-  return { recent: recent.length === items.length ? items : recent, older: items.length - recent.length };
+  return { recent: recent.length === items.length ? items : recent, older: cardCount(items) - cardCount(recent) };
 }
 
 /** A lane's cards to show: windowed lanes only those updated within the time filter. */

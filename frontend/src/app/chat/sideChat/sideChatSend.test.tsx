@@ -8,7 +8,9 @@ import { VoiceCallProvider } from "../../VoiceCallContext";
 import { ChatStreamProvider, useChatStream } from "../stream/ChatStreamContext";
 import { useChatSenders } from "../stream/useChatSenders";
 import type { UseSendMessageArgs } from "../stream/useSendMessage";
+import { resetHeldSendsForTest } from "../stream/appDownHold";
 import { refusedMessageAction } from "../stream/gateNotice";
+import { useNotificationStore } from "@/lib/notifications/useNotificationStore";
 import { useChatStore } from "../useChatStore";
 import { getChatDraft, useChatUiStore } from "../useChatUiStore";
 import { isSideMessage, laneKey, useSideChats } from "./sideChatStore";
@@ -35,7 +37,7 @@ const SIDE_KEY = laneKey(BOT, "side");
 type Body = { session_id?: string; lane?: string; messages: { content: string }[]; user_message_id: string };
 type Turn = { id: string; lane?: string; session_id?: string; status: string; steer_caps: string[]; trigger_message_id: string };
 
-function fakeServer(t: TestContext, turns: Turn[] = [], refuse?: { status: number; detail: string }, inStream?: string) {
+function fakeServer(t: TestContext, turns: Turn[] = [], refuse?: { status: number; detail: string }, inStream?: string, dropped = false) {
   const chats: Body[] = [];
   const steers: { turnId: string; message: string }[] = [];
   t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -45,8 +47,13 @@ function fakeServer(t: TestContext, turns: Turn[] = [], refuse?: { status: numbe
       steers.push(JSON.parse(String(init?.body)));
       return Response.json({ ok: true, persisted: true });
     }
+    if (url.pathname === "/api/chat/uploads") {
+      if (String(init?.body).includes("dG9vYmln")) return Response.json({ detail: "Too large" }, { status: 413 });
+      return Response.json({ asset_id: "asset-1", kind: "image", sha256: "x", mime_type: "image/png", size_bytes: 1, urls: { original: "/v1/uploads/asset-1" } });
+    }
     if (url.pathname === "/api/chat") {
       chats.push(JSON.parse(String(init?.body)) as Body);
+      if (dropped) throw new TypeError("Failed to fetch");
       if (refuse) return new Response(`LLM Error: ${JSON.stringify({ detail: refuse.detail })}`, { status: refuse.status });
       if (inStream) {
         const frame = { object: "service.warning", warnings: [`request_failed: ${inStream}`] };
@@ -59,7 +66,7 @@ function fakeServer(t: TestContext, turns: Turn[] = [], refuse?: { status: numbe
   return { chats, steers };
 }
 
-async function mount(sideSession: string | null = SIDE) {
+async function mount(sideSession: string | null = SIDE, sideImages?: UseSendMessageArgs["imageAttach"]) {
   useChatStore.setState({ bots: {}, activeTurnsByBot: {}, turnCompletions: {} });
   useSideChats.setState({ byBot: {}, sessions: {}, sideTurns: {}, sideMessages: {} });
   if (sideSession) {
@@ -72,6 +79,7 @@ async function mount(sideSession: string | null = SIDE) {
   const host = document.createElement("div");
   const root = createRoot(host);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  client.setQueryData(["bots"], [{ slug: BOT, name: "Side bot", tags: [] }]);
   let sender!: ReturnType<typeof useChatSenders>;
   const noImages = { hasImages: false, images: [], clearImages() {} } as unknown as UseSendMessageArgs["imageAttach"];
   function Pane() {
@@ -80,7 +88,7 @@ async function mount(sideSession: string | null = SIDE) {
       selectedBot: BOT, selectedUser: USER, sessionId: null, isAgentBot: true, steerCapabilities: ["next"],
       injectUserPrefix: false, ttsMode: false, isTouchDevice: true, chatStream: stream, imageAttach: noImages,
       setInputValue: (value) => useChatUiStore.getState().setDraft(MAIN_KEY, value), setIsLoading() {},
-      side: { sessionId: sideSession, imageAttach: noImages, setInputValue: (value) => useChatUiStore.getState().setDraft(SIDE_KEY, value) },
+      side: { sessionId: sideSession, imageAttach: sideImages ?? noImages, setInputValue: (value) => useChatUiStore.getState().setDraft(SIDE_KEY, value) },
     });
     useLayoutEffect(() => { sender = next; });
     return null;
@@ -196,6 +204,75 @@ for (const [why, open] of [
     } finally { await ui.dispose(); }
   });
 }
+
+for (const arrived of [true, false, null]) {
+  test(`a side message whose connection drops ${arrived ? "stays sent when it arrived" : "comes back to Side's box"} (${arrived})`, async (t) => {
+    const none = async () => {};
+    resetHeldSendsForTest({
+      arrived: async () => arrived,
+      store: { load: async () => [], get: async () => undefined, put: async () => assert.fail("a side message is never held"), remove: none },
+    });
+    const server = fakeServer(t, [], undefined, undefined, true);
+    const ui = await mount();
+    try {
+      await ui.sendSide();
+      assert.equal(server.chats.length, 1);
+      assert.equal(getChatDraft(SIDE_KEY), arrived ? "" : "for side");
+      assert.equal(getChatDraft(MAIN_KEY), "for main");
+      const shown = useChatStore.getState().getBotState(BOT).messages;
+      assert.deepEqual(shown.map((m) => m.content), arrived ? ["for side"] : [], "no error, and no bubble for an unsent message");
+      assert.ok(useSideChats.getState().byBot[BOT].side, "the side chat stays open");
+    } finally { await ui.dispose(); }
+  });
+}
+
+for (const [typed, left, told] of [
+  ["for side\n\nand more", "and more", false],
+  ["for side Keep it short.", "for side Keep it short.", true],
+  ["", "", false],
+] as const) test(`a dropped side message that arrived, with the box now ${JSON.stringify(typed)}`, async (t) => {
+  useNotificationStore.getState().clear();
+  let answer!: (arrived: boolean) => void;
+  const none = async () => {};
+  resetHeldSendsForTest({
+    arrived: () => new Promise((resolve) => { answer = resolve; }),
+    store: { load: async () => [], get: async () => undefined, put: none, remove: none },
+  });
+  const server = fakeServer(t, [], undefined, undefined, true);
+  const ui = await mount();
+  try {
+    await ui.sendSide();
+    assert.equal(getChatDraft(SIDE_KEY), "for side", "a reload now keeps it");
+    await ui.sendSide();
+    assert.equal(server.chats.length, 1, "Send waits for the answer");
+    useChatUiStore.getState().setDraft(SIDE_KEY, typed);
+    await act(async () => { answer(true); await new Promise((resolve) => setTimeout(resolve, 20)); });
+    assert.equal(getChatDraft(SIDE_KEY), left, "only what was typed since stays");
+    assert.equal(useNotificationStore.getState().notifications.some((n) => n.message.includes("sent after all")), told);
+  } finally { await ui.dispose(); }
+});
+
+test("a side picture that never uploaded stays in the box when the rest did arrive", async (t) => {
+  t.mock.method(console, "warn", () => {});
+  resetHeldSendsForTest({ arrived: async () => true, store: { load: async () => [], get: async () => undefined, put: async () => {}, remove: async () => {} } });
+  const server = fakeServer(t, [], undefined, undefined, true);
+  const picture = (id: string, data: string) => ({ id, kind: "image" as const, file: new File([id], `${id}.png`, { type: "image/png" }), previewUrl: "", dataUrl: `data:image/png;base64,${data}` });
+  let box = [picture("fine", "Zm9v"), picture("big", "dG9vYmln")];
+  const images = {
+    get images() { return box; }, get hasImages() { return box.length > 0; },
+    takeImages: () => { const taken = box; box = []; return taken; },
+    putBack: (back: typeof box) => { box = [...back.filter((img) => !box.some((there) => there.id === img.id)), ...box]; },
+    removeImage: (id: string) => { box = box.filter((img) => img.id !== id); },
+    releaseImages() {}, clearImages() {},
+  } as unknown as UseSendMessageArgs["imageAttach"];
+  const ui = await mount(SIDE, images);
+  try {
+    await ui.sendSide();
+    assert.equal(server.chats.length, 1);
+    assert.deepEqual(box.map((img) => img.id), ["big"]);
+    assert.equal(getChatDraft(SIDE_KEY), "");
+  } finally { await ui.dispose(); }
+});
 
 test("a refused side message never offers Main's Send anyway", async (t) => {
   fakeServer(t);

@@ -213,7 +213,7 @@ export async function appendRecheck(task: TaskRef, actor: Actor, r1Id: string, i
         return { review, resolved: resolvedFindings, deferred, replayed: true };
       }
 
-      if (r1.recheckedBy) throw new ReviewRuleError(409, "recheck_exists", "This review already has its recheck; there is no r3");
+      if (r1.recheckedBy) throw new ReviewRuleError(409, "recheck_exists", "This review already has its recheck; recheck that newer round instead");
       // TASK-3035: any round's REQUEST_CHANGES can be rechecked (r2 of an r1,
       // r3 of an r2, ...); each review still takes at most one recheck.
       if (r1.round == null || r1.verdict !== "REQUEST_CHANGES") {
@@ -303,7 +303,7 @@ export async function appendRecheck(task: TaskRef, actor: Actor, r1Id: string, i
     // The r1 lock makes this unreachable for rechecks of one r1; a unique
     // violation still means another write already holds the slot.
     if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
-      throw new ReviewRuleError(409, "recheck_exists", "This review already has its recheck; there is no r3");
+      throw new ReviewRuleError(409, "recheck_exists", "This review already has its recheck; recheck that newer round instead");
     }
     throw error;
   }

@@ -4,24 +4,28 @@ import { useRef, useState, type ComponentProps } from "react";
 import type { SkillCatalogEntry } from "@/app/tools/skills/api";
 import { useSkillTree, useSkillWritePending } from "@/app/tools/skills/useSkills";
 import { Button, EditorDialog } from "@/lib/ui";
-import { PaneMessage, errorText } from "./PaneMessage";
+import { ADMIN_ONLY_NOTE } from "@/lib/useIsAdmin";
+import { PaneLoadError, PaneMessage } from "./PaneMessage";
 import { SkillAssignments } from "./SkillAssignments";
 import { SKILL_FILE, SkillFileTree, SkillFileView, SkillHeader } from "./SkillDetail";
 import { useSkillDialogEnvironment } from "./useSkillDialogEnvironment";
 
-type AssignmentProps = Omit<ComponentProps<typeof SkillAssignments>, "skill" | "onWriteStateChange">;
+type AssignmentProps = Omit<ComponentProps<typeof SkillAssignments>, "skill" | "readOnly" | "onWriteStateChange">;
 
 /** One dialog for every width. Retain its mutation/result owner when browser
  * history moves during an immediate save; never discard a late failure. */
-export function SkillDialog({ selectedRef, catalog, loading, problem, onSelect, assignments, assignmentsLoading, assignmentsProblem }: {
+export function SkillDialog({ readOnly = false, selectedRef, catalog, loading, catalogQuery, onSelect, assignments, assignmentsLoading, assignmentsFailed }: {
+  /** Assignments shown, not changeable: the person isn't an admin. */
+  readOnly?: boolean;
   selectedRef: string | null;
   catalog: SkillCatalogEntry[];
   loading: boolean;
-  problem: unknown;
+  catalogQuery: ComponentProps<typeof PaneLoadError>["query"];
   onSelect: (ref: string | null) => void;
   assignments: AssignmentProps | null;
   assignmentsLoading: boolean;
-  assignmentsProblem: unknown;
+  /** The read that failed, if one did. */
+  assignmentsFailed: ComponentProps<typeof PaneLoadError>["query"] | null;
 }) {
   const [shownRef, setShownRef] = useState(selectedRef);
   const [view, setView] = useState<"files" | "assignments">("files");
@@ -47,7 +51,7 @@ export function SkillDialog({ selectedRef, catalog, loading, problem, onSelect, 
   };
   return (
     <EditorDialog label={skill ? `Skill: ${skill.name}` : `Skill: ${shownRef}`}
-      onClose={close} closeDisabled={pending} bodyClassName="p-0"
+      onClose={close} closeDisabled={pending} bodyClassName="p-0" ownAddress
       header={<>
         <h2 className="min-w-0 flex-1 break-words text-title font-semibold text-[var(--text-primary)]">{skill?.name ?? shownRef}</h2>
         <Button type="button" variant="ghost" size="lg" className="min-h-11 min-w-11 shrink-0"
@@ -57,7 +61,7 @@ export function SkillDialog({ selectedRef, catalog, loading, problem, onSelect, 
         <p role="status" className="min-w-0 flex-1 text-body text-[var(--text-secondary)]">
           {pending ? "Saving assignment… Keep this dialog open until it finishes."
             : result.failed ? "Assignment not saved. See Assignments for the error; retry there or close."
-              : "Source is read-only. Assignment changes save immediately."}
+              : readOnly ? ADMIN_ONLY_NOTE : "Source is read-only. Assignment changes save immediately."}
         </p>
         {result.failed && view !== "assignments" && <Button type="button" variant="secondary" size="lg"
           onClick={() => setView("assignments")}>Show error</Button>}
@@ -79,11 +83,11 @@ export function SkillDialog({ selectedRef, catalog, loading, problem, onSelect, 
           <div hidden={view !== "files"}><SkillReader key={skill.ref} skill={skill} /></div>
           <div hidden={view !== "assignments"}>
             {assignmentsLoading ? <PaneMessage>Loading assignments…</PaneMessage>
-              : assignmentsProblem ? <PaneMessage tone="error">Can't load assignments: {errorText(assignmentsProblem)}</PaneMessage>
-                : assignments ? <SkillAssignments key={skill.ref} skill={skill} {...assignments} onWriteStateChange={setResult} /> : null}
+              : assignmentsFailed ? <PaneLoadError what="Can't load assignments" query={assignmentsFailed} />
+                : assignments ? <SkillAssignments key={skill.ref} skill={skill} readOnly={readOnly} {...assignments} onWriteStateChange={setResult} /> : null}
           </div>
         </> : loading ? <PaneMessage>Loading skill…</PaneMessage>
-          : problem ? <PaneMessage tone="error">Can't load skill: {errorText(problem)}</PaneMessage>
+          : catalogQuery.error ? <PaneLoadError what="Can't load skill" query={catalogQuery} />
             : <PaneMessage tone="error">Skill not found: {shownRef}. Close to browse the catalog.</PaneMessage>}
       </div>
     </EditorDialog>
@@ -98,7 +102,7 @@ function SkillReader({ skill }: { skill: SkillCatalogEntry }) {
   return <div className="min-w-0">
     <SkillHeader skill={skill} filesCount={files?.length} />
     {tree.isLoading ? <PaneMessage>Loading files…</PaneMessage>
-      : tree.error ? <PaneMessage tone="error">Can't list files: {errorText(tree.error)}</PaneMessage>
+      : tree.error ? <PaneLoadError what="Can't list files" query={tree} />
         : !files?.length ? <PaneMessage>This skill has no files.</PaneMessage>
           : <div className="grid min-w-0 grid-cols-1 border-t border-[var(--border-default)] @[44rem]:grid-cols-[13rem_minmax(0,1fr)]">
             <div className="min-w-0 border-b border-[var(--border-default)] @[44rem]:border-b-0 @[44rem]:border-r">

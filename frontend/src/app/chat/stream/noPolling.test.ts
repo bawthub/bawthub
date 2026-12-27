@@ -75,7 +75,9 @@ const ALLOW: Record<Rule, Record<string, string>> = {
     "app/useWakeLock.ts": "UI: re-acquire the screen wake lock on return",
     "lib/clientConsoleLog.ts": "diagnostics: flush the client log buffer on hide",
     "lib/htmlCard/HtmlCard.tsx": "UI: pause sandboxed card rendering while hidden",
+    "lib/ui/keyboardFocusRelease.ts": "UI: Android brings the keyboard back a moment after the page",
     "lib/motion.ts": "UI: pause or cancel motion while hidden",
+    "lib/ui/visibleViewport.ts": "UI: an iPhone can leave out the bar above the keyboard after a return",
   },
   timedRead: {
     "app/AnimationTriggersAdmin.tsx": "debounce: saves an edit after typing stops (a write, not a read)",

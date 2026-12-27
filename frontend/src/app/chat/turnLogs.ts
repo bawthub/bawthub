@@ -32,6 +32,8 @@ export interface TurnLogRecord extends TurnLogLifecycle {
   trigger_message_id?: string | null;
   /** The trigger user message was hidden (ignored); history omits it on purpose. */
   trigger_hidden?: boolean;
+  /** List only: the same for the reply. */
+  reply_hidden?: boolean;
   /** List only: who wrote the trigger, as history and turn_start carry it. */
   trigger_author?: unknown;
   assistant_message_id?: string | null;

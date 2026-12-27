@@ -4,7 +4,8 @@
  * and optionally what it is about (an avatar clip, with its thumbs rating).
  *
  *   GET    /api/feedback?page=&subjectKind=&subjectScope=&subjectId=&status=open|done&mine=1
- *                         newest first; every filter optional; bots may read it too
+ *                         newest first; every filter optional; bots may read it too.
+ *                         Anyone but an admin or a bot reads and changes only their own (TASK-4321).
  *   POST   /api/feedback  {text, page, imageAssetId?}  (the Feedback button)
  *   PATCH  /api/feedback/:id {text?, status?: open|fixed|done, fixNote?}
  *     fixed needs a fixNote (what changed and where) and closes the item as done
@@ -47,6 +48,11 @@ function callingBot(c: Context): string | null {
   return caller?.kind === "bot" ? caller.botId : null;
 }
 
+/** Whose feedback this request may reach: every row for an admin or a bot, else the person's own. */
+function readable(c: Context, user: string): { userId?: string } {
+  return callingBot(c) || requestUserIsAdmin(c) ? {} : { userId: user };
+}
+
 feedbackRoutes.get("/api/feedback", async (c) => {
   const user = callingBot(c) ?? boundUser(c);
   if (user instanceof Response) return user;
@@ -59,7 +65,7 @@ feedbackRoutes.get("/api/feedback", async (c) => {
       ...(q("subjectScope") ? { subjectScope: q("subjectScope") } : {}),
       ...(q("subjectId") ? { subjectId: q("subjectId") } : {}),
       ...(status && STATUSES.has(status) ? { status } : {}),
-      ...(q("mine") === "1" ? { userId: user } : {}),
+      ...(q("mine") === "1" ? { userId: user } : readable(c, user)),
     },
     orderBy: { createdAt: "desc" },
     take: 500,
@@ -159,12 +165,10 @@ feedbackRoutes.post("/api/feedback/motion-recordings", recordingLimit, async (c)
 feedbackRoutes.get("/api/feedback/:id/motion-recording", async (c) => {
   // A verified bot (service token + X-Agent-Bot-Id, via the llm-bawt relay)
   // fetches recordings by id to debug motion; everyone else needs a user.
-  if (verifiedServiceCaller(c)?.kind !== "bot") {
-    const user = boundUser(c);
-    if (user instanceof Response) return user;
-  }
+  const user = callingBot(c) ?? boundUser(c);
+  if (user instanceof Response) return user;
   const id = c.req.param("id");
-  const found = await prisma.feedback.findUnique({ where: { id }, select: { subjectKind: true } });
+  const found = await prisma.feedback.findUnique({ where: { id, ...readable(c, user) }, select: { subjectKind: true } });
   if (!found || found.subjectKind !== MOTION_RECORDING_KIND) return c.json({ error: "Not found" }, 404);
   const { gunzipSync } = await import("node:zlib");
   const { getStorage, BlobNotFoundError } = await import("../lib/storage");
@@ -206,7 +210,7 @@ feedbackRoutes.patch("/api/feedback/:id", async (c) => {
     }
   }
   if (!Object.keys(data).length) return c.json({ error: "Nothing to change" }, 400);
-  const found = await prisma.feedback.findUnique({ where: { id: c.req.param("id") }, select: { id: true } });
+  const found = await prisma.feedback.findUnique({ where: { id: c.req.param("id"), ...readable(c, user) }, select: { id: true } });
   if (!found) return c.json({ error: "Not found" }, 404);
   const item = await prisma.feedback.update({ where: { id: found.id }, data });
   void publishFeedbackChanged(item.userId, { item });

@@ -20,6 +20,7 @@ import {
   originalKey,
   shaHex,
 } from "./storage";
+import { announceTaskChange } from "./taskWrites/announce";
 import sharp from "sharp";
 
 export const MAX_FILE_SIZE = 10 * 1024 * 1024; // 10 MB
@@ -185,6 +186,8 @@ export async function persistImageBuffer(
     if (!winner) throw err;
     return dedupedResult(winner);
   }
+  // The task's row counts its uploads.
+  if (upload.taskId) void announceTaskChange(new Set([upload.taskId]));
 
   return {
     id: upload.id,

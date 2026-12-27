@@ -46,8 +46,8 @@ export function parseSystemHealth(value: unknown): SystemHealthPayload {
 export const fetchSystemHealth = async (fresh = false) => parseSystemHealth(await requestJson<unknown>(
   fresh ? "/api/system/health?fresh=1" : "/api/system/health", { signal: AbortSignal.timeout(35_000) },
 ));
-export const fetchHealthChecks = () =>
-  requestJson<{ checks: HealthCheckDefinition[] }>("/api/system/health/checks").then((r) => r.checks);
+export const fetchHealthChecks = (init?: RequestInit) =>
+  requestJson<{ checks: HealthCheckDefinition[] }>("/api/system/health/checks", init).then((r) => r.checks);
 export const createHealthCheck = (input: Partial<HealthCheckInput>) =>
   requestJson<{ check: HealthCheckDefinition }>("/api/system/health/checks", { method: "POST", body: JSON.stringify(input) });
 export const updateHealthCheck = (id: string, patch: Partial<HealthCheckInput>) =>

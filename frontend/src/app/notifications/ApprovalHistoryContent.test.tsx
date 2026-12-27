@@ -34,6 +34,13 @@ test("history renders decision, scoped context, requester and stable request suf
   assert.doesNotMatch(html, /MEDIUM|Approval needed|succeeded|completed/);
 });
 
+test("a request its own bot took back says so, without the stored code", () => {
+  const html = markup([{ ...row, status: "cancelled", resolved_by_bot: null, resolved_by: "requester:worker" }]);
+  assert.match(html, /Withdrawn/);
+  assert.match(html, /Taken back by the bot that asked/);
+  assert.doesNotMatch(html, /requester:|Cancelled/);
+});
+
 test("unknown history cannot look like a confirmed decision; pending fallback stays explicit", () => {
   assert.match(markup([]), /Status unavailable/);
   assert.match(markup([]), /Open to check current status/);

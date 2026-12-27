@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import React, { act, useState } from "react";
 import { Window } from "happy-dom";
-import type { FirstJobDraft } from "./firstJob";
+import { chosenFirstJob, type FirstJobDraft } from "./firstJob";
 
 const window = new Window({ url: "http://localhost/setup" });
 Object.defineProperties(globalThis, {
@@ -16,11 +16,12 @@ Object.defineProperties(globalThis, {
 test("a topic is picked by the person, by mouse or keys, and Nothing yet has no time", async () => {
   const { createRoot } = await import("react-dom/client");
   const { FirstJobStep } = await import("./FirstJobStep");
+  const { useTopicCheck } = await import("@/app/start/useTopicCheck");
   let draft: FirstJobDraft = { local_time: "07:00", timezone: "America/New_York" };
   function Fixture() {
     const [value, setValue] = useState(draft);
     draft = value;
-    return <FirstJobStep value={value} onChange={setValue} use={{ report: "Each report is one short request on your Claude plan." }} />;
+    return <FirstJobStep value={value} onChange={setValue} check={useTopicCheck(value.topic ?? "")} use={{ report: "Each report is one short request on your Claude plan." }} />;
   }
   const host = document.body.appendChild(document.createElement("div"));
   const root = createRoot(host);
@@ -33,13 +34,15 @@ test("a topic is picked by the person, by mouse or keys, and Nothing yet has no 
     assert.match(host.textContent ?? "", /one short request on your Claude plan/);
 
     await act(async () => radio("Space").click());
-    assert.equal(draft.topic, "space");
+    assert.equal(chosenFirstJob(draft)?.topic, "space");
+    assert.equal(host.querySelector("input")?.value, "Space", "the box shows what was picked");
     await act(async () => { radio("Space").dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }) as unknown as Event); });
-    assert.equal(draft.topic, "tech");
+    assert.equal(chosenFirstJob(draft)?.topic, "tech");
 
     await act(async () => radio("Nothing yet").click());
     assert.equal(draft.topic, null);
     assert.equal(checked(), 1);
+    assert.equal(host.querySelector("input")?.value, "");
     assert.ok(host.querySelector("select") === null, "no report, so no time to pick");
   } finally {
     await act(async () => root.unmount());

@@ -11,6 +11,7 @@ test("shrink below a reader with sufficient content leaves no artificial floor",
 test("only the current anchor deficit is preserved, not the old transcript peak", () => {
   assert.equal(requiredScrollFloor(2000, 1500, 600), 2100);
   assert.equal(requiredScrollFloor(2000, 1400, 600), 0);
+  assert.equal(requiredScrollFloor(2000, 1400.6, 600), 0);
   assert.equal(requiredScrollFloor(2300, 1500, 600), 0);
 });
 test("a stale anchor cannot create multiple screens of blank space", () => {

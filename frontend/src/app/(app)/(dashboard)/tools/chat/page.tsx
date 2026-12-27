@@ -14,6 +14,7 @@ import { Suspense, useState, type ReactNode } from "react";
 import { Navigate } from "react-router-dom";
 import { Notice } from "@/lib/ui";
 import { formatFullTimestamp, toEpochMs } from "@/lib/dates";
+import { failureShownByCaller } from "@/lib/backgroundRequest";
 import { toolsApi } from "@/app/tools/api";
 import { type DateSortDirection } from "@/app/tools/DateSortIndicator";
 import { useToolsPageControls } from "@/app/tools/toolsPageControls";
@@ -153,7 +154,7 @@ function mapTurnLogsToHistoryItems(turns: TurnLogFallbackRecord[]): ToolsHistory
 
 async function fetchHistory(bot: string, user: string, limit: number, signal: AbortSignal): Promise<ToolsHistoryResponse> {
   const queries = historyQueries(bot, user, limit);
-  const response = await fetch(`/api/chat/history?${queries.history}`, { cache: "no-store", signal });
+  const response = await fetch(`/api/chat/history?${queries.history}`, failureShownByCaller({ cache: "no-store", signal }));
   if (!response.ok) throw new Error((await response.text()).trim() || "Failed to load history");
   const history = normalizeHistoryPayload(await response.json(), bot);
   if (history.messages.length > 0) return history;

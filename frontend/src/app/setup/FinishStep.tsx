@@ -1,20 +1,22 @@
 import { modelUse } from "@/app/start/installRows";
 import { Notice } from "@/lib/ui/Notice";
-import { BotIdentityPreview } from "./BotIdentityFields";
+import { BotIdentityPreview } from "./BotIdentityPreview";
+import { presetRowNote } from "./BotPresetsPanel";
 import type { BotMode } from "./BotsStep";
 import type { FirstBotDraft } from "./FirstBotPanel";
 import { FirstJobStep } from "./FirstJobStep";
 import type { FirstJobDraft } from "./firstJob";
 import { keptCopy } from "./firstRun";
-import { lineupNeedsAttention, presetModelLabel } from "./presetLineup";
+import { lineupNeedsAttention } from "./presetLineup";
 import { RuntimeStatus } from "./RuntimeStatus";
 import { signInSummary, voiceSummary } from "./SelectionPanels";
 import type { InstallStatus } from "./useInstallStatus";
 import type { SetupConnections } from "./useSetupConnections";
+import type { TopicState } from "@/app/start/useTopicCheck";
 import type { SetupLineup } from "./useSetupLineup";
 
 /** Pick the first job, review the choices, and finish or retry a lineup that is being created. */
-export function FinishStep({ botMode, contactName, newInstall, adminReady, connections, lineup, install, draft, firstJob, onFirstJob, finalizing, finalizeError, agentCreated, onEditBots, onRecheck, onOpenBot }: {
+export function FinishStep({ botMode, contactName, newInstall, adminReady, connections, lineup, install, draft, firstJob, onFirstJob, topicCheck, finalizing, finalizeError, agentCreated, onEditBots, onRecheck, onOpenBot }: {
   botMode: BotMode;
   /** The bot the person will talk to. */
   contactName: string | null;
@@ -26,6 +28,7 @@ export function FinishStep({ botMode, contactName, newInstall, adminReady, conne
   draft: FirstBotDraft;
   firstJob: FirstJobDraft;
   onFirstJob: (next: FirstJobDraft) => void;
+  topicCheck: TopicState;
   finalizing: boolean;
   finalizeError: string | null;
   agentCreated: boolean;
@@ -42,22 +45,29 @@ export function FinishStep({ botMode, contactName, newInstall, adminReady, conne
   const contactEndpoint = botMode === "custom" ? draft.endpointId
     : starter && (presetEndpoints[starter.ref] ?? presets?.plan.find((row) => row.ref === starter.ref)?.endpoint_id);
   const contactRoute = eligibleEndpoints.find((endpoint) => endpoint.id === contactEndpoint);
+  const toCreate = plannedRows.filter((row) => row.action === "create");
+  const existing = plannedRows.filter((row) => row.action === "skip");
+  const stuck = plannedRows.filter((row) => row.action === "blocked" || row.action === "failed");
   const contactModel = teamModels.find((model) => model.id === contactEndpoint)?.label ?? null;
   return (
     <div className="space-y-6">
       {lineupPending && <h3 className="text-title font-semibold text-white/85">Finish the lineup</h3>}
-      {/* A ready bot service needs no words here. */}
-      {!runtimeReady && <RuntimeStatus runtime={runtime} lineup={botMode === "presets"} />}
+      <RuntimeStatus runtime={runtime} lineup={botMode === "presets"} />
       {newInstall && !lineupPending && !agentCreated && (
-        <FirstJobStep value={firstJob} onChange={onFirstJob} disabled={finalizing}
+        <FirstJobStep value={firstJob} onChange={onFirstJob} check={topicCheck} disabled={finalizing}
           use={contactRoute ? modelUse(contactRoute) : null} />
       )}
       {botMode === "custom" && !newInstall && <BotIdentityPreview draft={draft} />}
-      {botMode === "presets" && !lineupPending && plannedRows.length > 1 && (
+      {botMode === "presets" && !lineupPending && stuck.length > 0 && (
+        <Notice tone="warning" action={
+          <button type="button" disabled={finalizing} onClick={onEditBots} className="min-h-11 rounded-lg border border-white/20 px-3 focus-visible:outline-2 focus-visible:outline-cyan-300 disabled:opacity-50">Change bots</button>
+        }>
+          {stuck.map((row) => <p key={row.ref}>{[`${presetName(row)} won’t be created.`, presetRowNote(row)].filter(Boolean).join(" ")}</p>)}
+        </Notice>
+      )}
+      {botMode === "presets" && !lineupPending && existing.length > 0 && (
         <ul className="space-y-2 text-body text-white/80">
-          {plannedRows.map((row) => (
-            <li key={row.ref}>{presetName(row)} · {presetModelLabel(row, teamModels) ?? row.reason ?? "Checking model…"}</li>
-          ))}
+          {existing.map((row) => <li key={row.ref}>{presetName(row)}: {presetRowNote(row) ?? "already exists"}</li>)}
         </ul>
       )}
       <dl className="flex flex-wrap gap-x-6 gap-y-1 rounded-lg border border-white/10 bg-white/[0.025] p-3 text-body">
@@ -65,6 +75,9 @@ export function FinishStep({ botMode, contactName, newInstall, adminReady, conne
           <div className="flex gap-2"><dt className="text-white/45">Bot:</dt> <dd className="font-medium text-white/80">{contactName}{botMode === "presets" || presets?.coordinator_required ? ", your coordinator" : ""}</dd></div>
           <div className="flex gap-2"><dt className="text-white/45">Model:</dt> <dd className="font-medium text-white/80">{contactModel ?? "Checking…"}</dd></div>
         </>)}
+        {botMode === "presets" && !lineupPending && plannedRows.length > 1 && toCreate.length > 0 && (
+          <div className="flex gap-2"><dt className="text-white/45">Bots:</dt> <dd className="font-medium text-white/80">{toCreate.map(presetName).join(", ")}</dd></div>
+        )}
         <div className="flex gap-2"><dt className="text-white/45">Sign-in:</dt> <dd className="font-medium text-white/80">{signInSummary(posture)}</dd></div>
         <div className="flex gap-2"><dt className="text-white/45">Voice:</dt> <dd className="font-medium text-white/80">{voiceSummary(voice)}</dd></div>
       </dl>

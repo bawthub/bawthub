@@ -16,7 +16,8 @@ export function useHoldPress<T extends HTMLElement>({
   onHold,
 }: {
   blocked: boolean;
-  onHold: () => void;
+  /** Left out: a hold is a slow tap, and releasing it clicks. */
+  onHold?: () => void;
 }) {
   const ref = useRef<T>(null);
   const holdTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -110,13 +111,14 @@ export function useHoldPress<T extends HTMLElement>({
         cancelHold();
         held.current = false;
         pressStart.current = { x: event.clientX, y: event.clientY };
+        if (!onHoldRef.current) return;
         holdTimer.current = setTimeout(() => {
           holdTimer.current = null;
           held.current = true;
           try { navigator.vibrate?.(10); } catch { /* Unsupported devices stay silent. */ }
           // Show the action WHILE the finger is down: iOS may cancel pointerup
           // on a hold, and a delayed action has no user activation.
-          onHoldRef.current();
+          onHoldRef.current?.();
         }, HOLD_MS);
       },
       onPointerMove: (event: React.PointerEvent) => {

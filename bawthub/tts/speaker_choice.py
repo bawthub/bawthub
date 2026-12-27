@@ -16,6 +16,7 @@ from typing import Any
 
 from bawthub.call_windows import call_windows
 from bawthub.page_place import Place
+from bawthub.tts.held_turns import chat_key
 
 logger = logging.getLogger(__name__)
 
@@ -105,6 +106,30 @@ class Listener:
 
 # TASK-3276: open pages by (user, bot), to pick the one that speaks a reply.
 LISTENERS: dict[tuple[str, str], list[Listener]] = {}
+
+
+def page_listening(user_id: str, bot_id: str) -> bool:
+    """Whether any page reads this chat's replies, however it spells the ids."""
+    chat = chat_key(user_id, bot_id)
+    return any(pages and chat_key(*key) == chat for key, pages in LISTENERS.items())
+
+
+def page_has_turn(user_id: str, bot_id: str, turn_id: str, started_at: float) -> bool:
+    """Whether a page took this turn or gets it from its start: one still
+    connecting then never receives the turn (see ``speaker_for``)."""
+    chat = chat_key(user_id, bot_id)
+    if any(
+        chosen[0] is not None and key[2] == turn_id and chat_key(*key[:2]) == chat
+        for key, chosen in CHOSEN.items()
+    ):
+        return True
+    return any(
+        page.attached and page.attached_at <= started_at
+        for key, pages in LISTENERS.items()
+        if chat_key(*key) == chat
+        for page in pages
+    )
+
 
 # TASK-3504: input on a page newer than this moves desktop windows to its bot.
 _FOLLOW_INPUT_S = 15.0

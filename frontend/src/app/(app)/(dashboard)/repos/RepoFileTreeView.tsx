@@ -6,6 +6,7 @@ import { buildPathTree, compactPathTree, type PathTreeNode } from "@/app/diffs/p
 import type { RepoFileEntry } from "./api";
 import ChangeSummaryBadge from "./ChangeSummaryBadge";
 import { summarizeTreeNode } from "./changeSummary";
+import { shortHash } from "@/app/tasks/taskCommits/entries";
 import { projectTreeFiles, type TreeProjection } from "./workspace/treeProjection";
 
 const STATUS_STYLE: Record<string, { label: string; className: string }> = {
@@ -26,6 +27,7 @@ function FileRow<T extends RepoFileEntry>({
   activeKey,
   selectedKeys,
   twoParts,
+  commit,
   onSelect,
   onShiftSelect,
 }: {
@@ -35,6 +37,8 @@ function FileRow<T extends RepoFileEntry>({
   selectedKeys?: Set<string>;
   /** Listed twice: once for its staged part, once for its unstaged one. */
   twoParts: boolean;
+  /** The commit this row's change came from, when its path has a row per commit. */
+  commit?: string;
   onSelect: (file: T) => void;
   onShiftSelect?: (file: T) => void;
 }) {
@@ -66,8 +70,10 @@ function FileRow<T extends RepoFileEntry>({
         </span>
       )}
       <FileTypeIcon path={file.sourcePath} className="h-[18px] w-[18px]" />
-      <span className="min-w-0 flex-1 truncate font-[family-name:'SF_Mono','Fira_Code','Consolas',monospace] text-caption font-medium leading-5 text-white/88">
-        {basename}
+      <span className="min-w-0 flex-1">
+        <span className="block truncate font-[family-name:'SF_Mono','Fira_Code','Consolas',monospace] text-caption font-medium leading-5 text-white/88">{basename}</span>
+        {/* Under the name: beside it, a deep folder in the desktop rail leaves no room for the name. */}
+        {commit && <code className="block pb-1 text-caption leading-4 text-white/60">{shortHash(commit)}</code>}
       </span>
       {file.submodule && <span className="shrink-0 rounded bg-white/10 px-1 text-caption text-white/50">sub</span>}
       {/* A file with staged and unstaged edits has two rows; name both parts so they don't read as duplicates. */}
@@ -96,6 +102,7 @@ export default function RepoFileTreeView<T extends RepoFileEntry>({
   getIdentityKey,
   getRepoName,
   getSecondary,
+  getCommit,
   onToggle,
   onSelect,
   onShiftSelect,
@@ -110,6 +117,7 @@ export default function RepoFileTreeView<T extends RepoFileEntry>({
   getIdentityKey: (file: T) => string;
   getRepoName?: (file: T) => string;
   getSecondary?: (file: T) => string | undefined;
+  getCommit?: (file: T) => string | undefined;
   onToggle: (key: string) => void;
   onSelect: (file: T) => void;
   onShiftSelect?: (file: T) => void;
@@ -141,6 +149,7 @@ export default function RepoFileTreeView<T extends RepoFileEntry>({
           activeKey={activeKey}
           selectedKeys={selectedKeys}
           twoParts={stagedPaths.has(file.treePath)}
+          commit={getCommit?.(file.originalFile)}
           onSelect={onSelect}
           onShiftSelect={onShiftSelect}
         />

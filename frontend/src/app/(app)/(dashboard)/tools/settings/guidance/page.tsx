@@ -3,7 +3,10 @@
 import { Check, ChevronDown, Loader2, X } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
+import LoadError from "../../_components/LoadError";
 import SectionHeader from "../_components/SectionHeader";
+import { failureShownByCaller } from "@/lib/backgroundRequest";
+import { Notice } from "@/lib/ui/Notice";
 import { useLiveRefresh } from "@/lib/notifications/liveRefresh";
 import { useBotIcon } from "@/lib/bots/useBotIcon";
 import { api } from "@/lib/opsApi";
@@ -77,10 +80,10 @@ function PendingCard({ p, onDecide, busy }: { p: Proposal; onDecide: (approve: b
 }
 
 export default function GuidancePage() {
-  const query = useQuery({ queryKey: ["guidance"], queryFn: () => api<GuidanceView>("/guidance") });
+  const query = useQuery({ queryKey: ["guidance"], queryFn: () => api<GuidanceView>("/guidance", failureShownByCaller()) });
   useLiveRefresh(() => { void query.refetch(); }, { stateTopics: ["guidance"] });
   const [busy, setBusy] = useState<number | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [notice, setNotice] = useState<{ failed: boolean; text: string } | null>(null);
   const [showRetired, setShowRetired] = useState(false);
   const data = query.data;
   const prefs = data?.current?.preferences ?? [];
@@ -94,9 +97,9 @@ export default function GuidancePage() {
       const r = await api<{ status: string }>(`/guidance/proposals/${p.id}/decide`, {
         method: "POST", body: JSON.stringify({ approve }),
       });
-      setNotice(decisionMessage(r.status));
+      setNotice({ failed: false, text: decisionMessage(r.status) });
     } catch (e) {
-      setNotice(e instanceof Error ? e.message : String(e));
+      setNotice({ failed: true, text: e instanceof Error ? e.message : String(e) });
     } finally {
       setBusy(null);
       await query.refetch();
@@ -106,8 +109,8 @@ export default function GuidancePage() {
   return (
     <div className="flex flex-col gap-4">
       <SectionHeader title="Guidance" description="Suggested changes to your saved preferences. Nothing changes until you approve it." />
-      {query.error && <p role="alert" className="rounded-lg bg-red-500/10 px-3 py-2 text-caption text-red-300">{String((query.error as Error).message ?? query.error)}</p>}
-      {notice && <p role="status" className="rounded-lg bg-white/5 px-3 py-2 text-caption text-white/80">{notice}</p>}
+      <LoadError what="Suggestions" load={query} />
+      {notice && <Notice tone={notice.failed ? "error" : "info"} size="sm" live>{notice.text}</Notice>}
       {query.isPending && <Loader2 className="h-5 w-5 animate-spin text-white/50" />}
 
       {data && (

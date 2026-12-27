@@ -8,6 +8,7 @@
 import { useEffect } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { repairedSelection } from "@/app/AppPreferencesSync";
+import { useIsAdmin } from "@/lib/useIsAdmin";
 import { usePreferences } from "@/lib/preferences";
 import { useBots } from "@/lib/useBots";
 import { SHARED_PARAM } from "@/app/chat/sharedImages";
@@ -19,6 +20,7 @@ export default function ChatLandingPage() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const prefs = usePreferences();
+  const isAdmin = useIsAdmin();
   const { bots, isLoading, isFetching, initialLookupFailed, invalidateBots } = useBots();
   const { bots: allBots } = useBots({ includeInactive: true });
 
@@ -57,8 +59,8 @@ export default function ChatLandingPage() {
   return (
     <Centered>
       <div className="space-y-2 text-center">
-        <h1 className="text-subtitle font-semibold">No bots configured</h1>
-        <p className="text-body opacity-80">Create a bot on the Bots page, then return here.</p>
+        <h1 className="text-subtitle font-semibold">{isAdmin ? "No bots configured" : "No bots yet"}</h1>
+        <p className="text-body opacity-80">{isAdmin ? "Create a bot on the Bots page, then return here." : "An admin can add one."}</p>
       </div>
     </Centered>
   );

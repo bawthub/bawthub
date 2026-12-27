@@ -11,6 +11,8 @@ import { createFailureMessage, submitBotDraft, withCreatedBot } from "./createRe
 import { useBotTagCatalog } from "@/app/tools/useBotTagCatalog";
 import type { BotEditorForm } from "./types";
 import { emitAppEvent } from "@/lib/appEvents";
+import { unsafeBotSlug } from "@/lib/botSlug";
+import { useNavigateToBot } from "@/app/useNavigateToBot";
 
 interface NewBotDraftInput {
   selectedUser: string;
@@ -22,6 +24,7 @@ interface NewBotDraftInput {
 export function useNewBotDraft({ selectedUser, onCreated }: NewBotDraftInput) {
   const queryClient = useQueryClient();
   const { invalidate: invalidateTagCatalog } = useBotTagCatalog();
+  const navigateToBot = useNavigateToBot();
   const [newBotOpen, setNewBotOpen] = useState(false);
   // Only an ID the user typed; null follows the name.
   const [newBotSlug, setNewBotSlug] = useState<string | null>(null);
@@ -29,6 +32,8 @@ export function useNewBotDraft({ selectedUser, onCreated }: NewBotDraftInput) {
   const [newBotDraft, setNewBotDraft] = useState<BotEditorForm | null>(blankBotDraft);
   const [draftOwner, setDraftOwner] = useState("");
   const [draftReady, setDraftReady] = useState(false);
+  // Start over mounts a fresh form, so nothing it had open or running survives.
+  const [version, setVersion] = useState(0);
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
   const createInFlight = useRef(false);
@@ -112,13 +117,20 @@ export function useNewBotDraft({ selectedUser, onCreated }: NewBotDraftInput) {
       setNewBotDraft(blankBotDraft());
       setNewBotOpen(false);
     }
-    notify.success(`Created ${created.slug}. Profile, tags and explicit settings were saved together.`);
+    notify.success(`${created.name} is ready`, {
+      action: { label: "Start chatting", onClick: () => navigateToBot(unsafeBotSlug(created.slug), { surface: "chat" }) },
+    });
   };
 
-  const discard = () => { setNewBotSlug(null); setNewBotDraft(blankBotDraft()); setNewBotOpen(false); };
+  const startOver = () => {
+    setNewBotSlug(null);
+    setNewBotDraft(blankBotDraft());
+    setCreateError(null);
+    setVersion((current) => current + 1);
+  };
 
   return {
     newBotOpen, setNewBotOpen, newBotSlug, setNewBotSlug, newBotDraft, setNewBotDraft,
-    ready, creating, createError, isCreating: () => createInFlight.current, onCreate, discard,
+    ready, version, creating, createError, isCreating: () => createInFlight.current, onCreate, startOver,
   };
 }

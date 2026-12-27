@@ -137,6 +137,16 @@ export function measureAnchorDelta(container: HTMLElement, anchor: ScrollAnchor)
   return anchorDelta(currentTop, container.getBoundingClientRect().top, anchor);
 }
 
+/** After a hold: note where the row sits now, so if the content block goes (a
+ *  cancelled message, TASK-4283) the row holds from here, not from where it was
+ *  at capture. */
+export function refreshRowFallback(container: HTMLElement, anchor: ScrollAnchor): void {
+  if (!anchor.content || Math.abs(measureAnchorDelta(container, anchor)) > 1) return;
+  if (contentAnchorTop(container, anchor.content) === null) return;
+  const row = container.querySelector<HTMLElement>(rowSelectorFor(anchor.msgId));
+  if (row) anchor.offset = row.getBoundingClientRect().top - container.getBoundingClientRect().top;
+}
+
 /** Row-only anchor (no content block). Follow-room accounting needs one fixed
  *  coordinate basis across captures; content anchors can fall back to the row
  *  offset mid-hold, which would read as a phantom shift. */

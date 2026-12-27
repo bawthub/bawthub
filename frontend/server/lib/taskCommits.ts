@@ -17,54 +17,17 @@
  * - Results are cached by (repo, branch tips, task), so reopening the popup does
  *   not rerun `git log` for every tracked repo.
  */
+import type { TaskCommit, TaskCommitChange, TaskCommitFile, TaskCommitsInRepo } from "@/lib/wire/tasks";
 import { readGit } from "./git";
+import { mapLimit } from "./mapLimit";
 
 export const TASK_REF_PATTERN = /^TASK-\d+$/;
 const MAX_COMMITS = 200;
 const MAX_FILES = 400;
 const MAX_BYTES = 1_048_576;
 const CACHE_LIMIT = 100;
-
-export type TaskCommitChange = {
-  hash: string;
-  /** Path after this commit (the old path for a delete). */
-  path: string;
-  /** Rename source in this commit. */
-  oldPath: string | null;
-  status: "A" | "M" | "D" | "R" | "T";
-  /** Line counts for this commit's change; null for binary files. */
-  additions: number | null;
-  deletions: number | null;
-};
-
-export type TaskCommit = {
-  hash: string;
-  subject: string;
-  committedAt: string;
-  pushed: boolean;
-};
-
-export type TaskCommitFile = {
-  /** Path at the task's last commit touching it. */
-  path: string;
-  /** Path before the task's first commit, when the task renamed it. */
-  oldPath: string | null;
-  changeKind: "added" | "modified" | "deleted" | "renamed";
-  /** This file's task commits, oldest first. */
-  commits: TaskCommitChange[];
-  /** Another commit touched the file between the task's first and last commit. */
-  includesOtherCommits: boolean;
-  /** Net line counts across the task's span; null for binary or unknown. */
-  additions: number | null;
-  deletions: number | null;
-};
-
-export type TaskCommitsInRepo = {
-  branch: string;
-  commits: TaskCommit[];
-  files: TaskCommitFile[];
-  truncated: boolean;
-};
+/** Files measured at once: each takes a few Git runs, and a task can touch hundreds. */
+const FILE_CONCURRENCY = 8;
 
 export type CommitFileContent = {
   oldText: string;
@@ -258,7 +221,7 @@ async function commitFiles(cwd: string, newestFirst: string[]): Promise<{ files:
   const all = aggregateTaskFiles(changes);
   const files = all.slice(0, MAX_FILES);
   const hashes = new Set(newestFirst);
-  for (const file of files) await measureSpan(cwd, file, hashes);
+  await mapLimit(files, FILE_CONCURRENCY, (file) => measureSpan(cwd, file, hashes));
   return { files, truncated: all.length > MAX_FILES };
 }
 
@@ -278,11 +241,19 @@ export async function loadCommitSet(cwd: string, hashes: string[]): Promise<{ co
     return { hash, committedAt, subject: subject.join("\x1f") };
   });
   const { files, truncated } = await commitFiles(cwd, commits.map((commit) => commit.hash));
-  const split = await Promise.all(files.map(async (file) => {
+  const split = await mapLimit(files, FILE_CONCURRENCY, async (file) => {
     if (file.commits.length < 2 || !file.includesOtherCommits && await follows(cwd, file.commits)) return [file];
     return file.commits.flatMap((change) => aggregateTaskFiles([change]));
-  }));
+  });
   return { commits, files: split.flat(), truncated: truncated || hashes.length > MAX_COMMITS };
+}
+
+/** Whether every commit is on a branch or tag here (TASK-4321). Unknown, or anything unclear, is a no. */
+export async function allCommitsListed(cwd: string, hashes: string[]): Promise<boolean> {
+  if (!hashes.length || !hashes.every((hash) => COMMIT_HASH_PATTERN.test(hash))) return false;
+  const commits = hashes.map((hash) => `${hash}^{commit}`);
+  return gitText(cwd, ["rev-list", "--max-count=1", ...commits, "--not", "--branches", "--tags", "--remotes", "--"])
+    .then((unlisted) => !unlisted.trim(), () => false);
 }
 
 async function follows(cwd: string, commits: TaskCommitChange[]): Promise<boolean> {

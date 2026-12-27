@@ -3,6 +3,10 @@ import { useLocation, useParams } from "react-router-dom";
 import clsx from "clsx";
 import { ChevronLeft, Loader2 } from "lucide-react";
 import Link from "@/lib/AppLink";
+import { useIsAdmin } from "@/lib/useIsAdmin";
+import { Notice } from "@/lib/ui/Notice";
+import { useUnsavedChanges } from "@/lib/ui/SaveBar";
+import LoadError from "@/app/(app)/(dashboard)/tools/_components/LoadError";
 import { useToolsPageControls } from "@/app/tools/toolsPageControls";
 import {
   hasKeepViews, IntegrationBody, integrationMeta, IntegrationNotice, integrationStatus, useIntegrations,
@@ -18,10 +22,12 @@ import { INTEGRATION_VIEWS, INTEGRATIONS_PATH, isIntegrationView, OAUTH_RETURN_P
 export default function IntegrationDetailPage() {
   const { integrationId = "" } = useParams();
   const { pathname } = useLocation();
-  const { items, loading, refresh, notice, setNotice, notify } = useIntegrations(integrationId);
+  const { items, loading, load, refresh, notice, setNotice, notify } = useIntegrations(integrationId);
   const item = items.find((candidate) => candidate.id === integrationId);
   const [view, setView] = useState<IntegrationView>("notes");
-  const views = Boolean(item && hasKeepViews(item));
+  const isAdmin = useIsAdmin();
+  const { confirmLeave } = useUnsavedChanges();
+  const views = Boolean(isAdmin && item && hasKeepViews(item));
   const meta = item ? integrationMeta(item) : null;
 
   const [keepFilter, setKeepFilter] = useState<KeepFilter>("all");
@@ -29,7 +35,7 @@ export default function IntegrationDetailPage() {
   useToolsPageControls(pathname, views && meta ? {
     choices: [{
       label: `${meta.name} views`, view: true, value: view,
-      onChange: (next) => { if (isIntegrationView(next)) setView(next); },
+      onChange: (next) => { if (isIntegrationView(next)) void confirmLeave("Switch").then((ok) => { if (ok) setView(next); }); },
       options: INTEGRATION_VIEWS.map(({ key, label }) => ({ value: key, label })),
     }, ...(view === "notes" ? [{
       // The notes filter is a header-row filter control, not another view layer.
@@ -45,7 +51,9 @@ export default function IntegrationDetailPage() {
     <Link href={INTEGRATIONS_PATH} className="inline-flex items-center gap-1 text-caption text-white/50 hover:text-white">
       <ChevronLeft className="h-3.5 w-3.5" aria-hidden />Integrations
     </Link>
+    <LoadError what={meta?.name ?? "This app"} kept="details" load={load} />
     {loading ? <div className="flex min-h-32 items-center justify-center gap-2 rounded-2xl border border-white/[0.08] bg-white/[0.025] text-body text-white/40"><Loader2 className="h-4 w-4 animate-spin" />Loading integration…</div>
+      : !item && load.error ? null
       : !item || !meta || !status ? <div role="status" className="rounded-2xl border border-white/[0.08] bg-white/[0.025] px-4 py-8 text-body text-white/55">
         This integration isn't available. <Link href={INTEGRATIONS_PATH} className="underline decoration-white/20 underline-offset-2 hover:text-white">See all integrations</Link>.
       </div>
@@ -61,8 +69,9 @@ export default function IntegrationDetailPage() {
           </span>
         </header>
         <section className="rounded-xl border border-white/[0.08] bg-white/[0.025] p-3 sm:p-4">
-          <IntegrationBody item={item} view={views ? view : "connection"} returnTo={OAUTH_RETURN_PATH} onChanged={refresh} notify={notify}
-            keepFilter={{ value: keepFilter, onChange: setKeepFilter }} />
+          {!isAdmin ? <Notice tone="info">Only an admin can change this connection or open its data.</Notice>
+            : <IntegrationBody item={item} view={views ? view : "connection"} returnTo={OAUTH_RETURN_PATH} onChanged={refresh} notify={notify}
+            keepFilter={{ value: keepFilter, onChange: setKeepFilter }} />}
         </section>
       </>}
     <IntegrationNotice notice={notice} onDismiss={() => setNotice(null)} />

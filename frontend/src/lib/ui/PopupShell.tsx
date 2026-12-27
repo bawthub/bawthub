@@ -3,6 +3,8 @@
 import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { lockOverlayScroll } from "./overlayScrollLock";
 import { ViewportOverlay } from "./ViewportOverlay";
+import { useMarkTypingPopup } from "./typingPopup";
+import { isIphoneHomeScreenApp, readVisibleViewport } from "./visibleViewport";
 
 export type PopupPresentation = "content" | "form" | "sheet" | "workspace" | "fullscreen" | "drawer";
 
@@ -24,7 +26,21 @@ function useKeyboardViewport(enabled: boolean) {
   useEffect(() => {
     const viewport = enabled ? window.visualViewport : null;
     if (!viewport) return;
-    const update = () => setStyle({ top: viewport.offsetTop, height: viewport.height, bottom: "auto" });
+    // An iOS home-screen app shrinks innerHeight along with the visible area, so
+    // the keyboard is measured from the tallest the window has been at this width.
+    const tallest = new Map<number, number>();
+    const update = () => {
+      const width = window.innerWidth;
+      const full = Math.max(tallest.get(width) ?? 0, window.innerHeight);
+      tallest.set(width, full);
+      const { height, offsetTop } = readVisibleViewport()!;
+      setStyle({
+        top: offsetTop, height, bottom: "auto",
+        "--popup-visible-height": `${height}px`,
+        // What the keyboard covers below; the panel needs no home-indicator room there.
+        "--popup-covered-bottom": `${Math.max(0, full - height - offsetTop)}px`,
+      } as CSSProperties);
+    };
     update();
     viewport.addEventListener("resize", update);
     viewport.addEventListener("scroll", update);
@@ -69,6 +85,8 @@ export function PopupShell({
   escapeGuard,
   onKeyDown,
   ownerDocument,
+  inPlace = false,
+  floating,
 }: {
   label?: string;
   labelledBy?: string;
@@ -97,11 +115,25 @@ export function PopupShell({
   onKeyDown?: (event: KeyboardEvent<HTMLDivElement>) => void;
   /** The document to open in (a Document PiP window's); defaults to the page (TASK-3047). */
   ownerDocument?: Document | null;
+  /** The caller already portaled it where it belongs. */
+  inPlace?: boolean;
+  /**
+   * While set, a small panel with this look and place over a page that stays
+   * usable, not a modal. Switching keeps the same elements, so a box being
+   * typed in keeps its keyboard when a phone folds: Android closes it when the
+   * box leaves the page.
+   */
+  floating?: { className: string; style: CSSProperties };
 }) {
   const internalRef = useRef<HTMLDivElement>(null);
-  const viewportStyle = useKeyboardViewport(keyboardViewport);
+  const modal = !floating;
+  // Turned once, a home-screen app sizes the window as if part of the keyboard
+  // were not there, so there every popup needs the corrected height.
+  const viewportStyle = useKeyboardViewport(modal && (keyboardViewport || isIphoneHomeScreenApp()));
+  useMarkTypingPopup(modal && keyboardViewport && (!ownerDocument || ownerDocument === document));
 
   useEffect(() => {
+    if (!modal) return;
     // The scroll lock and popup marker belong to the page; a popup in another
     // window (Document PiP) leaves the page alone.
     const doc = ownerDocument ?? document;
@@ -120,7 +152,7 @@ export function PopupShell({
       }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the document is fixed for the popup's life
-  }, []);
+  }, [modal]);
 
   function trapFocus(event: KeyboardEvent<HTMLDivElement>) {
     // React events from a nested portal bubble here even though its DOM is outside.
@@ -160,24 +192,28 @@ export function PopupShell({
       onClose={onClose}
       closeDisabled={closeDisabled}
       ownerDocument={ownerDocument}
-      className={`fixed inset-0 ${layer === "page" ? "z-40" : "z-popup"} flex justify-center ${geometry.overlay} ${overlayClassName}`}
+      covers={modal}
+      inPlace={inPlace}
+      data-viewport-overlay={modal ? "" : undefined}
+      className={modal ? `fixed inset-0 ${layer === "page" ? "z-40" : "z-popup"} flex justify-center ${geometry.overlay} ${overlayClassName}` : "contents"}
       style={viewportStyle ? { ...style, ...viewportStyle } : style}
       onPointerDown={stopPointerDown ? (event) => event.stopPropagation() : undefined}
       data-composer-actions-panel={composerActionsPanel || undefined}
     >
+      {/* overflow-clip, not hidden: iOS scrolls a hidden box to reach a field, and it stays scrolled (TASK-4312). */}
       <div
         ref={(node) => { internalRef.current = node; if (panelRef) panelRef.current = node; }}
         role="dialog"
-        aria-modal="true"
+        aria-modal={modal || undefined}
         aria-label={label}
         aria-labelledby={labelledBy}
         aria-describedby={describedBy}
-        tabIndex={-1}
-        data-popup-panel=""
+        tabIndex={modal ? -1 : undefined}
+        data-popup-panel={modal ? "" : undefined}
         data-popup-kind={dataAttribute}
-        onKeyDown={trapFocus}
-        style={presentation === "drawer" ? panelStyle : undefined}
-        className={`relative flex min-h-0 min-w-0 max-w-full flex-col overflow-hidden border-white/15 bg-slate-900/95 pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] pt-[env(safe-area-inset-top)] text-white outline-none shadow-2xl ${presentation === "sheet" ? "max-h-[min(100%,96dvh)] sm:max-h-full" : "max-h-full"} ${geometry.panel} ${panelClassName}`}
+        onKeyDown={modal ? trapFocus : undefined}
+        style={floating?.style ?? (presentation === "drawer" ? panelStyle : undefined)}
+        className={floating?.className ?? `relative flex min-h-0 min-w-0 max-w-full flex-col overflow-clip border-white/15 bg-slate-900/95 pb-[max(0px,calc(env(safe-area-inset-bottom)-var(--popup-covered-bottom,0px)))] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] pt-[env(safe-area-inset-top)] text-white outline-none shadow-2xl ${presentation === "sheet" ? "max-h-[min(100%,96dvh)] sm:max-h-full" : "max-h-full"} ${geometry.panel} ${panelClassName}`}
       >
         {children}
       </div>

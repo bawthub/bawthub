@@ -17,6 +17,27 @@ Object.defineProperties(globalThis, {
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 5));
 
+test("a failed load shows only the error, not an empty persona list", async (t) => {
+  t.mock.method(globalThis, "fetch", async () => Response.json({ detail: "Personas unavailable" }, { status: 503 }));
+  const { createRoot } = await import("react-dom/client");
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<PersonaSwitcher
+      selectedBot="fixture" botName="Fixture" isAgentBot={false} onClose={() => {}} onChanged={() => {}}
+    />));
+    await act(tick); await act(tick);
+    const text = document.body.textContent!;
+    assert.match(text, /Personas unavailable/);
+    assert.doesNotMatch(text, /No personas yet|Loading personas/);
+    assert.equal(document.querySelector('button[aria-label="Edit base prompt"]') === null, true);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+  }
+});
+
 test("opening and closing the prompt editor does not leave body scroll locked after the switcher closes", async () => {
   const originalFetch = globalThis.fetch;
   globalThis.fetch = async (input) => {

@@ -3,14 +3,12 @@ import base64
 import io
 import json
 import logging
-import os
 import uuid
 import wave
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from functools import partial
 from typing import Annotated, Any, NoReturn
-from urllib.parse import quote
 
 import httpx
 import numpy as np
@@ -30,9 +28,10 @@ from pydantic import BaseModel, Field, TypeAdapter, ValidationError, computed_fi
 from starlette.requests import Request
 
 import bawthub.openai_realtime_api_events as ora
+from bawthub.bot_profile import call_bot_profile, has_live_voice, is_private
+from bawthub.call_switch import router as call_switch_router
 from bawthub.call_windows import router as call_windows_router
 from bawthub.constants import (
-    LLM_API_KEY,
     LLM_SERVER,
     SAMPLE_RATE,
     STT_FALLBACK_SERVER,
@@ -48,7 +47,6 @@ from bawthub.exceptions import (
     make_ora_error,
 )
 from bawthub.handler import BawtHubHandler
-from bawthub.llm_client import client as llm_client
 from bawthub.llm_client import sync_client
 from bawthub.log_format import configure_voice_logging, log_probe_state
 from bawthub.proxy_auth import VOICE_USER_HEADER, ProxyTokenMiddleware
@@ -56,7 +54,7 @@ from bawthub.service_discovery import async_ttl_cached
 from bawthub.stream_types import CloseStream, audio_to_float32
 from bawthub.stt.dictation_route import router as stt_dictation_router
 from bawthub.stt.opus_input import OpusInput, float32_to_pcm16, pcm16_to_float32
-from bawthub.tts import get_registry, initialize_registry
+from bawthub.tts import call_follow, get_registry, initialize_registry
 from bawthub.tts import restart as tts_restart
 from bawthub.tts.base_provider import TTSProviderError
 from bawthub.tts.catalog_route import router as tts_catalog_router
@@ -145,6 +143,7 @@ app.include_router(tts_chat_turns_router)
 app.include_router(voice_sessions_router)
 # One call shared by the avatar window and the browser: ws /v1/calls/windows.
 app.include_router(call_windows_router)
+app.include_router(call_switch_router)
 app.include_router(stt_dictation_router)
 
 logger = logging.getLogger(__name__)
@@ -168,6 +167,9 @@ TTS_RESTART_MAX_WAIT_SEC = 30.0
 ClientEventAdapter = TypeAdapter(
     Annotated[ora.ClientEvent, Field(discriminator="type")]
 )
+
+TTS_RESTART_TIMEOUT_SEC = 180.0
+TTS_RESTART_POLL_SEC = 2.0
 
 # Allow CORS for local development
 CORS_ALLOW_ORIGINS = ["http://localhost", "http://localhost:3000"]
@@ -414,10 +416,8 @@ async def _run_tts_restart(operation_id: str) -> None:
             client=tts_restart.RestartClient(),
             healthy=healthy,
             pacing=tts_restart.Pacing(
-                timeout_s=float(
-                    os.environ.get("BAWTHUB_TTS_RESTART_TIMEOUT_SEC", "180")
-                ),
-                poll_s=float(os.environ.get("BAWTHUB_TTS_RESTART_POLL_SEC", "2")),
+                timeout_s=TTS_RESTART_TIMEOUT_SEC,
+                poll_s=TTS_RESTART_POLL_SEC,
                 clock=loop.time,
             ),
             log=lambda line: _append_restart_log(operation, line),
@@ -462,9 +462,6 @@ async def _get_health(
             asyncio.to_thread(
                 _check_server_status,
                 ws_to_http(LLM_SERVER) + "/v1/models",
-                # The default vLLM server doesn't use auth, but this is needed if you
-                # use OpenAI or another LLM server.
-                headers={"Authorization": f"Bearer {LLM_API_KEY}"},
             )
         )
         tts_up_res = await tts_up
@@ -558,6 +555,11 @@ def tts_admin_capabilities():
 
 @app.post("/v1/tts/admin/restart")
 async def restart_tts_service(force: bool = False):
+    """Ask llm-bawt to restart the TTS service; returns the tracked operation.
+
+    It ends as ``completed``, ``failed``, ``timeout`` (restarted but never
+    healthy) or ``uncertain`` (no proof by the deadline; never retried).
+    """
     global _tts_latest_restart_operation_id
 
     if not force:
@@ -840,7 +842,10 @@ async def websocket_route(websocket: WebSocket):
 
             handler = BawtHubHandler(page_id)
             voice_sessions.set_speaker(
-                connection_id, handler.speak_delivered, handler.stop_sending
+                connection_id,
+                handler.speak_delivered,
+                handler.stop_sending,
+                handler.switch,
             )
             async with handler:
                 await handler.start_up()
@@ -938,6 +943,9 @@ async def _run_route(websocket: WebSocket, handler: BawtHubHandler, connection_i
     watcher = asyncio.create_task(
         _close_when_ended(websocket, connection_id), name="close_when_ended()"
     )
+    bot_watcher = asyncio.create_task(
+        voice_sessions.watch_bot(connection_id), name="watch_bot()"
+    )
     try:
         async with asyncio.TaskGroup() as tg:
             receiving = tg.create_task(
@@ -960,6 +968,7 @@ async def _run_route(websocket: WebSocket, handler: BawtHubHandler, connection_i
                 tg.create_task(debug_running_tasks(), name="debug_running_tasks()")
     finally:
         watcher.cancel()
+        bot_watcher.cancel()
         logger.info("websocket_route() finished")
 
 
@@ -982,29 +991,6 @@ async def _refuse(websocket: WebSocket, reason: str) -> NoReturn:
     except RuntimeError:
         logger.warning("Socket already closed.")
     raise WebSocketClosedError()
-
-
-async def call_bot_profile(bot_id: str) -> dict[str, Any] | None:
-    """This bot's profile, or None when llm-bawt no longer has it (TASK-3317).
-
-    Only a definite 404 refuses; if llm-bawt can't be asked, the profile is
-    empty, the call goes on and llm-bawt still refuses any turn for a missing bot.
-    """
-    try:
-        async with llm_client(3) as http:
-            response = await http.get(
-                f"{LLM_SERVER}/v1/bots/{quote(bot_id.lower(), safe='')}/profile"
-            )
-    except httpx.HTTPError as exc:
-        logger.warning("Could not check bot %s exists (%s)", bot_id, type(exc).__name__)
-        return {}
-    if response.status_code == 404:
-        return None
-    try:
-        profile = response.json() if response.is_success else {}
-    except ValueError:
-        profile = {}
-    return profile if isinstance(profile, dict) else {}
 
 
 async def _close_when_ended(websocket: WebSocket, connection_id: str) -> None:
@@ -1090,22 +1076,30 @@ async def receive_loop(
                     await _refuse(websocket, "Voice session not admitted")
                 if not voice_sessions.is_admitted(connection_id):
                     message.session.user_id = pinned
+                handler.open_bots_only = True
             previous_bot = voice_sessions.bot_of(connection_id)
             try:
                 voice_sessions.admit(
-                    connection_id, message.session.bot_id, message.session.user_id
+                    connection_id,
+                    message.session.bot_id,
+                    message.session.user_id,
+                    open_bots_only=bool(pinned),
                 )
             except AdmissionDenied:
                 await _refuse(websocket, "Voice session not admitted")
             # TASK-3317: refuse a bot that no longer exists. Checked after
-            # admit registers it, so a deletion landing during the check is
-            # caught by its end-calls signal instead.
+            # admit registers it, so a deletion (or a bot turning private)
+            # during the check is caught by its end-calls signal instead.
             admitted_bot = voice_sessions.bot_of(connection_id)
             if admitted_bot != previous_bot and admitted_bot is not None:
                 profile = await call_bot_profile(admitted_bot)
-                if profile is None:
+                if profile is None or (pinned and is_private(profile)):
                     await _refuse(websocket, BOT_GONE_REASON)
                 handler.agent_bot = bool(profile.get("agent_backend"))
+                handler.live_voice = has_live_voice(profile)
+                call_follow.follow_call(
+                    message.session.user_id or handler.user_id or "", admitted_bot
+                )
         elif not voice_sessions.is_admitted(connection_id):
             await _refuse(websocket, "Voice session not configured")
 
@@ -1123,6 +1117,7 @@ async def receive_loop(
                 await handler.receive((SAMPLE_RATE, pcm[np.newaxis, :]))
         elif isinstance(message, ora.SessionUpdate):
             await handler.update_session(message.session)
+            await handler.sync_front()
             await emit_queue.put(
                 ora.SessionUpdated(
                     session=message.session, audio_format="pcm16" if pcm16 else "opus"
@@ -1150,6 +1145,9 @@ async def receive_loop(
 
         elif isinstance(message, ora.BawtHubInterrupt):
             await handler.stop_talking()
+
+        elif isinstance(message, ora.BawtHubCallSwitchReady):
+            handler.switch.page_ready(message)
 
         else:
             logger.info("Ignoring message: %s", str(message)[:100])
@@ -1208,12 +1206,14 @@ async def emit_loop(
                 break
             elif isinstance(emitted_by_handler, ora.ServerEvent):
                 to_emit = emitted_by_handler
-                if (
-                    isinstance(to_emit, ora.ResponseTextDelta)
-                    and to_emit.at is not None
-                ):
+                if isinstance(to_emit, ora.ResponseTextDelta):
+                    places = to_emit.model_dump(include={"at", "end"})
                     to_emit = to_emit.model_copy(
-                        update={"at": max(0.0, audio_sent_s + to_emit.at)}
+                        update={
+                            key: max(0.0, audio_sent_s + place)
+                            for key, place in places.items()
+                            if place is not None
+                        }
                     )
             else:
                 _sr, audio = emitted_by_handler

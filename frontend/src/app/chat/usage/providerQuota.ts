@@ -22,7 +22,7 @@ export function balanceLeftText(balance: UsageBalance): string {
 export function uncountedTurnsDetail(balance: UsageBalance): string | null {
   const n = uncountedTurns(balance);
   if (n <= 0) return null;
-  return `${n === 1 ? "1 turn" : `${n} turns`} since the balance was set had no recorded cost and ${n === 1 ? "is" : "are"} not subtracted, so the real balance may be lower. Refreshing quotas cannot reconstruct missing final costs, for example from interrupted turns.`;
+  return `${n === 1 ? "1 turn" : `${n} turns`} since the balance was set had no recorded cost and ${n === 1 ? "is" : "are"} not subtracted, so the real balance may be lower. This happens when a model has no known price or a turn's token counts never arrived. Refreshing doesn't add them.`;
 }
 
 /** Send the actual turn route; never infer an account from the model vendor.
@@ -39,6 +39,11 @@ export function usageAccessPath(model: string | null | undefined, frozenKey?: st
 export function formatUsd(value: number): string {
   if (!Number.isFinite(value)) return "—";
   return `$${value.toLocaleString(undefined, { minimumFractionDigits: value > 0 && value < 0.01 ? 3 : 2, maximumFractionDigits: value > 0 && value < 0.01 ? 4 : 2 })}`;
+}
+
+/** A balance on a phone-width row: whole dollars from $100 up. */
+export function formatUsdShort(value: number): string {
+  return Math.abs(value) >= 100 ? `$${Math.round(value).toLocaleString()}` : formatUsd(value);
 }
 
 const mostUsed = (limits: UsageLimit[]) => limits.reduce<UsageLimit | null>(

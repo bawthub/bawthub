@@ -48,7 +48,7 @@ export function writeAvatarNames(names: Record<string, string>): void {
  * starter the operator deleted is not brought back on the next boot.
  */
 export const starterAvatarsDir = () =>
-  process.env.STARTER_AVATARS_DIR?.trim() || path.join(process.cwd(), "starter-avatars");
+  path.join(process.cwd(), "starter-avatars");
 export const STARTER_MARKER = ".starter-avatars.json";
 
 function listFiles(root: string, rel = ""): string[] {

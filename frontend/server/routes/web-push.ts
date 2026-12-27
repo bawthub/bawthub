@@ -12,6 +12,7 @@
  *
  * Internal port, service-authenticated:
  * - POST /internal/web-push/send         llm-bawt's notify_user channel; returns counts
+ * - GET  /internal/web-push/can-ring     ?user=: has this user a device that rings for a call?
  *
  * Quiet hours, rate limits and dedupe are llm-bawt's (notify.py); this only delivers.
  */
@@ -22,25 +23,21 @@ import { boundUser } from "../lib/identity/requestUser";
 import { mayUse } from "../middleware/routeGuard";
 import { defaultNotificationRecipients } from "../lib/notificationRecipients";
 import { isAppleDevice, parseAppleKey, readAppleKey, writeAppleKey } from "../lib/applePush";
-import { isPushServiceEndpoint, loadVapid, pushToUsers, type PushMessage } from "../lib/webPush";
+import { isAppPath } from "../lib/pushNotifications";
+import { canRing, isPushServiceEndpoint, loadVapid, pushToUsers, type PushMessage } from "../lib/webPush";
 
 const USER_ID = /^[A-Za-z0-9_.@:-]{1,128}$/;
 const KEY = /^[A-Za-z0-9_-]{8,256}={0,2}$/;
 const TOPIC = /^[A-Za-z0-9.-]{1,155}$/;
 const TAG = /^[A-Za-z0-9_.:-]{1,80}$/;
 
-export function isAppPath(value: unknown): value is string {
-  return typeof value === "string" && value.length <= 2000 && value.startsWith("/")
-    && !value.startsWith("//") && !/[\\\u0000-\u001f\u007f]/.test(value);
-}
-
 function isWebOrigin(value: string): boolean {
   return value.length <= 300 && /^https?:/.test(value) && URL.canParse(value) && new URL(value).origin === value;
 }
 
 export function parseSubscription(raw: unknown):
-  { endpoint: string; p256dh: string; auth: string; apnsTopic: string | null; appServer: string | null } | { error: string } {
-  const body = raw as { endpoint?: unknown; topic?: unknown; server?: unknown; keys?: { p256dh?: unknown; auth?: unknown } } | null;
+  { endpoint: string; p256dh: string; auth: string; apnsTopic: string | null; appServer: string | null; rings: boolean } | { error: string } {
+  const body = raw as { endpoint?: unknown; topic?: unknown; server?: unknown; rings?: unknown; keys?: { p256dh?: unknown; auth?: unknown } } | null;
   const endpoint = body?.endpoint;
   if (typeof endpoint !== "string" || endpoint.length > 2048) return { error: "endpoint is required" };
   if (!isPushServiceEndpoint(endpoint)) return { error: "endpoint must be a browser push service" };
@@ -49,14 +46,14 @@ export function parseSubscription(raw: unknown):
     if (typeof topic !== "string" || !TOPIC.test(topic)) return { error: "topic is required" };
     const server = body?.server;
     if (typeof server !== "string" || !isWebOrigin(server)) return { error: "server is required" };
-    return { endpoint, p256dh: "", auth: "", apnsTopic: topic, appServer: server };
+    return { endpoint, p256dh: "", auth: "", apnsTopic: topic, appServer: server, rings: false };
   }
   const p256dh = body?.keys?.p256dh;
   const auth = body?.keys?.auth;
   if (typeof p256dh !== "string" || !KEY.test(p256dh) || typeof auth !== "string" || !KEY.test(auth)) {
     return { error: "keys.p256dh and keys.auth are required" };
   }
-  return { endpoint, p256dh, auth, apnsTopic: null, appServer: null };
+  return { endpoint, p256dh, auth, apnsTopic: null, appServer: null, rings: body?.rings === true };
 }
 
 /**
@@ -83,9 +80,13 @@ export function parseSend(raw: unknown): { userId: string | null; message: PushM
   if (!isAppPath(url)) return { error: "url must be an app path" };
   if (tag !== undefined && tag !== null && (typeof tag !== "string" || !TAG.test(tag))) return { error: "invalid tag" };
   if (urgency !== undefined && urgency !== "normal" && urgency !== "high") return { error: "invalid urgency" };
+  const { image, icon, ring } = body;
+  if (image !== undefined && !isAppPath(image)) return { error: "image must be an app path" };
+  if (icon !== undefined && !isAppPath(icon)) return { error: "icon must be an app path" };
+  if (ring !== undefined && typeof ring !== "boolean") return { error: "ring must be true or false" };
   return {
     userId: userId as string | null,
-    message: { title, body: text, url, tag: (tag as string | null | undefined) ?? undefined, urgency: urgency ?? "normal" },
+    message: { title, body: text, url, tag: (tag as string | null | undefined) ?? undefined, urgency: urgency ?? "normal", image, icon, ring },
   };
 }
 
@@ -205,4 +206,10 @@ internalWebPushRoutes.post("/internal/web-push/send", async (c) => {
     console.error("POST /internal/web-push/send:", err instanceof Error ? err.name : "unknown");
     return c.json({ error: "push unavailable" }, 503);
   }
+});
+
+internalWebPushRoutes.get("/internal/web-push/can-ring", async (c) => {
+  const user = c.req.query("user") ?? "";
+  if (!USER_ID.test(user)) return c.json({ error: "invalid user" }, 400);
+  return c.json({ canRing: await canRing(user) });
 });

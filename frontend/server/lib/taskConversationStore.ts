@@ -1,8 +1,7 @@
 import { Prisma, type TaskAssociationSource } from "@prisma/client";
 import { prisma } from "./prisma";
 import { taskWhere } from "./taskLookup";
-import { publishTaskChanged } from "./taskWrites/publish";
-import { readTaskChange } from "./taskWrites/taskChange";
+import { announceTaskChange } from "./taskWrites/announce";
 import { MAX_TASK_CONTEXT_TURNS, TaskConversationContextError } from "./taskConversationContextLimits";
 
 const sessionInclude = {
@@ -140,10 +139,7 @@ async function writeTaskLinks<T>(
     const task = await lockTask(tx, taskRef);
     return { taskId: task.id, result: await write(tx, task) };
   });
-  if (changed(result)) {
-    const ids = new Set([taskId]);
-    void readTaskChange(ids).then((change) => publishTaskChanged(ids, change));
-  }
+  if (changed(result)) void announceTaskChange(new Set([taskId]));
   return result;
 }
 

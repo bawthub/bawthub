@@ -2,13 +2,14 @@
 // the client object + helpers stay here.
 export * from "@/lib/api-types";
 import { ApiError, requestJson } from "@/lib/apiClient";
+import { failureShownByCaller } from "@/lib/backgroundRequest";
 import type {
   DeleteSummaryResponse,
   SummariesResponse,
   CompanionMoment,
-  CompanionMomentStatus,
   CompanionMomentsResponse,
-  MemoryStatsResponse,
+  CompanionMemoryStatus,
+  CompanionSourceMessage,
   SummarizePreviewResponse,
   SummarizeRunResponse,
   ModelsResponse,
@@ -47,6 +48,7 @@ import type {
   PromptVersionsResponse,
   PromptSeedDefaultsResponse,
 } from "@/lib/api-types";
+import { asSentence } from "@/lib/asSentence";
 import { sortByMostRecent } from "./sortByMostRecent";
 
 export interface OrphanOutcome {
@@ -147,7 +149,7 @@ export function formatOrphanExecutionNotice(result: OrphanCleanupResult | Orphan
 } {
   const count = result.committed_count ?? result.outcomes?.length ?? 0;
   if (result.journal_incomplete) {
-    return { tone: "error", message: `Cleanup ${result.status}: ${count} partitions committed. Journal incomplete: ${result.journal_error}. Journal: ${result.journal}. Reconcile before retrying.` };
+    return { tone: "error", message: `Cleanup ${result.status}: ${count} partitions committed. Journal incomplete: ${asSentence(String(result.journal_error))} Journal: ${result.journal}. Reconcile before retrying.` };
   }
   if (result.status === "completed") {
     return { tone: "success", message: `Dropped ${count} orphan partitions.` };
@@ -181,13 +183,18 @@ export function q(params: Record<string, string | number | boolean | null | unde
   return search.toString();
 }
 
+const momentPath = (id: string) => `/moments/${encodeURIComponent(id)}`;
+const companionUrl = (botId: string, path: string, params: Parameters<typeof q>[0] = {}) =>
+  `/api/chat/proxy/v1/memory/companion${path}?${q({ bot_id: botId, ...params })}`;
+
+/** A read or write shared by several screens takes `init`, so a caller that shows its failure can say so (`failureShownByCaller`). */
 export const toolsApi = {
   getModels: () => requestJson<ModelsResponse>("/api/chat/proxy/v1/models"),
 
   deleteHistoryMessage: (messageId: string, botId: string) =>
-    requestJson<unknown>(`/api/chat/history/${encodeURIComponent(messageId)}?${q({ bot_id: botId })}`, {
+    requestJson<unknown>(`/api/chat/history/${encodeURIComponent(messageId)}?${q({ bot_id: botId })}`, failureShownByCaller({
       method: "DELETE",
-    }),
+    })),
   getSummaries: async (botId: string) => {
     const data = await requestJson<SummariesResponse>(`/api/chat/proxy/v1/history/summaries?${q({ bot_id: botId })}`);
     return {
@@ -202,19 +209,31 @@ export const toolsApi = {
 
   // What a chat bot remembers (operator-only upstream).
   getCompanionMoments: (botId: string) =>
-    requestJson<CompanionMomentsResponse>(`/api/chat/proxy/v1/memory/companion/moments?${q({ bot_id: botId })}`),
-  updateCompanionMoment: (botId: string, id: string, patch: { what?: string; status?: CompanionMomentStatus }) =>
-    requestJson<CompanionMoment>(`/api/chat/proxy/v1/memory/companion/moments/${encodeURIComponent(id)}?${q({ bot_id: botId })}`, {
-      method: "PATCH",
-      body: JSON.stringify(patch),
-    }),
+    requestJson<CompanionMomentsResponse>(companionUrl(botId, "/moments")),
+  getCompanionSources: (botId: string, id: string) =>
+    requestJson<{ id: string; messages: CompanionSourceMessage[] }>(companionUrl(botId, `${momentPath(id)}/sources`)),
+  updateCompanionMoment: (botId: string, id: string, patch: { what?: string; status?: "active" | "muted" }) =>
+    requestJson<CompanionMoment>(companionUrl(botId, momentPath(id)), { method: "PATCH", body: JSON.stringify(patch) }),
   forgetCompanionMoment: (botId: string, id: string) =>
-    requestJson<{ id: string }>(`/api/chat/proxy/v1/memory/companion/moments/${encodeURIComponent(id)}?${q({ bot_id: botId })}`, {
-      method: "DELETE",
+    requestJson<CompanionMoment>(companionUrl(botId, momentPath(id)), { method: "DELETE" }),
+  restoreCompanionMoment: (botId: string, id: string, muted = false) =>
+    requestJson<CompanionMoment>(companionUrl(botId, `${momentPath(id)}/restore`, { muted: muted || null }), { method: "POST" }),
+  /** Back to the wording before this one. */
+  revertCompanionMoment: (botId: string, id: string) =>
+    requestJson<CompanionMoment>(companionUrl(botId, `${momentPath(id)}/revert`), { method: "POST" }),
+  deleteCompanionMomentForever: (botId: string, id: string) =>
+    requestJson<{ id: string; deleted: boolean }>(companionUrl(botId, `${momentPath(id)}/forever`), { method: "DELETE" }),
+  startCompanionUpdate: (botId: string) =>
+    requestJson<{ bot_id: string; started: boolean; status: CompanionMemoryStatus }>(companionUrl(botId, "/update"), { method: "POST" }),
+  settleCompanionUpdate: (botId: string, updateId: string, choice: "apply" | "discard") =>
+    requestJson<{ bot_id: string; status: CompanionMemoryStatus; moments: CompanionMoment[] }>(
+      companionUrl(botId, `/update/${encodeURIComponent(updateId)}/${choice}`), { method: "POST" }),
+  switchCompanionMemory: (botId: string, on: boolean) =>
+    requestJson<{ bot_id: string; status: CompanionMemoryStatus }>(companionUrl(botId, "/switch"), {
+      method: "PUT",
+      body: JSON.stringify({ on }),
     }),
 
-  getMemoryStats: (botId: string) =>
-    requestJson<MemoryStatsResponse>(`/api/chat/proxy/v1/memory/stats?${q({ bot_id: botId })}`),
   getSummarizePreview: (botId: string) =>
     requestJson<SummarizePreviewResponse>(`/api/chat/proxy/v1/history/summarize/preview?${q({ bot_id: botId })}`),
   runSummarize: (
@@ -256,8 +275,8 @@ export const toolsApi = {
       if (page.profiles.length < pageSize) return { ...page, profiles };
     }
   },
-  getBotProfile: (slug: string) =>
-    requestJson<BotProfileDetail>(`/api/chat/proxy/v1/bots/${encodeURIComponent(slug)}/profile`),
+  getBotProfile: (slug: string, init?: RequestInit) =>
+    requestJson<BotProfileDetail>(`/api/chat/proxy/v1/bots/${encodeURIComponent(slug)}/profile`, init),
   /** One transaction for the complete profile, tags and explicit runtime overrides. */
   createBot: (payload: BotCreateRequest) =>
     requestJson<BotProfileDetail>("/api/chat/proxy/v1/bots", {
@@ -337,14 +356,15 @@ export const toolsApi = {
     scopeType?: PromptScopeType;
     scopeId?: string;
     includeDefaults?: boolean;
-  }) =>
+  }, init?: RequestInit) =>
     requestJson<PromptListResponse>(
       `/api/chat/proxy/v1/prompts?${q({
         category: params?.category,
         scope_type: params?.scopeType ?? "global",
         scope_id: params?.scopeId,
         include_defaults: params?.includeDefaults ?? true,
-      })}`
+      })}`,
+      init,
     ),
   listPromptIndex: (params?: {
     scopeType?: PromptScopeType;
@@ -368,14 +388,16 @@ export const toolsApi = {
       scopeType?: PromptScopeType;
       scopeId?: string;
       exact?: boolean;
-    }
+    },
+    init?: RequestInit,
   ) =>
     requestJson<PromptRecord>(
       `/api/chat/proxy/v1/prompts/${encodeURIComponent(key)}?${q({
         scope_type: params?.scopeType ?? "global",
         scope_id: params?.scopeId,
         exact: params?.exact ?? false,
-      })}`
+      })}`,
+      init,
     ),
   savePrompt: (
     key: string,
@@ -487,8 +509,9 @@ export const toolsApi = {
     }),
 
   // Screens read and save settings through ./runtimeSettings, which keeps their caches in step.
+  /** Only Settings › Tuning reads this, and it shows the failure. */
   getAllRuntimeSettings: () =>
-    requestJson<SettingsResponse>(`/api/chat/proxy/v1/settings/all?${q({ limit: 1000 })}`),
+    requestJson<SettingsResponse>(`/api/chat/proxy/v1/settings/all?${q({ limit: 1000 })}`, failureShownByCaller()),
   getRuntimeSettings: (scopeType: "global" | "bot", scopeId?: string) =>
     requestJson<RuntimeSettingsResponse>(
       `/api/chat/proxy/v1/settings?${q({ scope_type: scopeType, scope_id: scopeId })}`
@@ -545,7 +568,7 @@ export const toolsApi = {
     ),
 
   getProfiles: (entityType?: "user" | "bot") =>
-    requestJson<ProfilesListResponse>(`/api/chat/proxy/v1/profiles${entityType ? `?${q({ entity_type: entityType })}` : ""}`),
+    requestJson<ProfilesListResponse>(`/api/chat/proxy/v1/profiles${entityType ? `?${q({ entity_type: entityType })}` : ""}`, failureShownByCaller()),
   getProfileByEntity: (entityType: "user" | "bot", entityId: string) =>
     requestJson<ProfileDetail>(`/api/chat/proxy/v1/profiles/${entityType}/${encodeURIComponent(entityId)}`),
   updateProfile: (
@@ -564,19 +587,6 @@ export const toolsApi = {
       method: "PATCH",
       body: JSON.stringify(payload),
     }),
-  rebuildProfile: (entityType: "user" | "bot", entityId: string) =>
-    requestJson<{ task_id: string }>("/api/chat/proxy/v1/tasks", {
-      method: "POST",
-      body: JSON.stringify({
-        task_type: "profile_maintenance",
-        user_id: entityId,
-        payload: { entity_type: entityType, entity_id: entityId },
-      }),
-    }),
-  getProfileRebuildStatus: (taskId: string) =>
-    requestJson<{ status: string; error?: string | null; result?: { error?: string | null; attributes_before?: number } | null }>(
-      `/api/chat/proxy/v1/tasks/${encodeURIComponent(taskId)}`,
-    ),
   upsertProfileAttribute: (payload: {
     entity_type: "user" | "bot";
     entity_id: string;
@@ -609,12 +619,14 @@ export const toolsApi = {
   // Normalized model catalog CRUD + cascade
   getModelHarnesses: () =>
     requestJson<{ harnesses: ModelHarness[] }>("/api/chat/proxy/v1/models/catalog/harnesses"),
-  getCatalogModels: (accessPath?: string) =>
+  getCatalogModels: (accessPath?: string, init?: RequestInit) =>
     requestJson<{ models: CatalogModel[] }>(
-      `/api/chat/proxy/v1/models/catalog/models${accessPath ? `?${q({ access_path: accessPath })}` : ""}`
+      `/api/chat/proxy/v1/models/catalog/models${accessPath ? `?${q({ access_path: accessPath })}` : ""}`,
+      init,
     ),
-  putCatalogModel: (key: string, payload: CatalogModelWrite) =>
+  putCatalogModel: (key: string, payload: CatalogModelWrite, init?: RequestInit) =>
     requestJson<CatalogModel>(`/api/chat/proxy/v1/models/catalog/models/${encodeURIComponent(key)}`, {
+      ...init,
       method: "PUT",
       body: JSON.stringify(payload),
     }),
@@ -623,11 +635,12 @@ export const toolsApi = {
       method: "DELETE",
     }),
   /** `agentBackend` filters to paths any harness of that bridge can run (e.g. claude-code covers claude-proxy too). */
-  getModelAccessPaths: (harness?: string, agentBackend?: string) =>
+  getModelAccessPaths: (harness?: string, agentBackend?: string, init?: RequestInit) =>
     requestJson<{ access_paths: ModelAccessPath[] }>(
       `/api/chat/proxy/v1/models/catalog/access-paths${
         harness || agentBackend ? `?${q({ harness, agent_backend: agentBackend })}` : ""
-      }`
+      }`,
+      init,
     ),
   putModelAccessPath: (
     key: string,
@@ -648,6 +661,7 @@ export const toolsApi = {
    */
   getModelEndpoints: (
     filters: { harness?: string; agentBackend?: string; accessPath?: string; model?: string } = {},
+    init?: RequestInit,
   ) =>
     requestJson<{ endpoints: ModelEndpoint[] }>(
       `/api/chat/proxy/v1/models/catalog/endpoints?${q({
@@ -655,16 +669,18 @@ export const toolsApi = {
         agent_backend: filters.agentBackend,
         access_path: filters.accessPath,
         model: filters.model,
-      })}`
+      })}`,
+      init,
     ),
   putModelEndpoint: (
     modelKey: string,
     accessKey: string,
-    payload: Partial<Pick<ModelEndpoint, "upstream_model_id" | "serving_config" | "context_window_override" | "tool_support_override" | "pricing" | "legacy_type">> & { endpoint_id?: number }
+    payload: Partial<Pick<ModelEndpoint, "upstream_model_id" | "serving_config" | "context_window_override" | "tool_support_override" | "pricing" | "legacy_type">> & { endpoint_id?: number },
+    init?: RequestInit,
   ) =>
     requestJson<ModelEndpointRow>(
       `/api/chat/proxy/v1/models/catalog/endpoints/${encodeURIComponent(modelKey)}/${encodeURIComponent(accessKey)}`,
-      { method: "PUT", body: JSON.stringify(payload) }
+      { ...init, method: "PUT", body: JSON.stringify(payload) }
     ),
   deleteModelEndpoint: (id: number) =>
     requestJson<{ ok: boolean }>(`/api/chat/proxy/v1/models/catalog/endpoints/${id}`, {

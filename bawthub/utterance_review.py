@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Sequence
+from dataclasses import dataclass
 from logging import getLogger
 from typing import TYPE_CHECKING
 
@@ -17,7 +18,7 @@ from bawthub.constants import REVIEW_BEFORE_SEND_SEC, SPEECH_RESUMED_PREDICTION
 from bawthub.llm.llm_utils import USER_SILENCE_MARKER
 from bawthub.send_keyword import take_send_keyword, usable
 from bawthub.stt.speech_to_text import SpeechToText
-from bawthub.transcript_cleanup import clean_transcript
+from bawthub.transcript_cleanup import Cleanup, clean_transcript
 
 if TYPE_CHECKING:
     from bawthub.handler import BawtHubHandler
@@ -29,13 +30,34 @@ logger = getLogger(__name__)
 # it sent half the sentence. If the caller's voice is in that last stretch when
 # the countdown ends, it waits this long for the score to catch up first.
 REVIEW_RESUME_GRACE_SEC = 1.0
+# TASK-4338: a line with this many words in the caller's voice is never noise. A
+# shorter one ("um", "and so") can still be a breath or a filler.
+CALLER_WORDS_KEPT = 3
 # TASK-4115: checking whose voice re-read words are in may hold a turn this long.
 CONFIRM_VOICE_TIMEOUT_SEC = 1.5
+# TASK-4338: the sound judged on each side of a live word.
+CONFIRM_WORD_PAD_SEC = 0.5
 # TASK-4151: a phrase shorter than this is checked with the sound around it.
 MIN_CONFIRM_SEC = 1.0
 # TASK-4115: a word's level is the loudest sound this close to it. A sentence
 # has words far under its others ("you're"), and one of them refused it all.
 WORD_LEVEL_PAD_SEC = 0.25
+# TASK-4250: the end of a turn is prepared only once the caller has been quiet
+# this long, not between the sentences of someone still talking.
+PREPARE_QUIET_SEC = 0.3
+
+
+@dataclass
+class Early:
+    """TASK-4250: the re-read started while the pause was still running."""
+
+    # The live words it read; it is of no use once they change.
+    heard: tuple[object, ...]
+    # The audio it covers.
+    end_sec: float
+    ahead: stt_final_pass.ReadAhead
+    # The better reading, and whether words in it were confirmed as theirs.
+    reread: asyncio.Task[tuple[str | None, bool]]
 
 
 class UtteranceReview:
@@ -49,13 +71,19 @@ class UtteranceReview:
         # TASK-3031: the transcript cleanup in flight; it runs off the receive
         # loop so audio and controls keep flowing while the model answers.
         self.submit_task: asyncio.Task[None] | None = None
-        self.pending_learn: tuple[float, float] | None = None
+        # When the caller's words in the turn to be sent were spoken.
+        self.pending_learn: list[float] | None = None
         self._learn_tasks: set[asyncio.Task[None]] = set()
         # TASK-4115: this turn got back words confirmed as the caller's.
         self._voice_confirmed = False
         # TASK-4151: the re-read of the current turn, under way as they speak.
         self._ahead: stt_final_pass.ReadAhead | None = None
         self._ahead_turn: float | None = None
+        self._early: Early | None = None
+        self._prepared_for: tuple[object, ...] | None = None
+        self._prepare_task: asyncio.Task[None] | None = None
+        # The latest cleanup request and what it was asked.
+        self._cleaning: tuple[object, asyncio.Task[Cleanup]] | None = None
 
     @property
     def submitting(self) -> bool:
@@ -76,12 +104,21 @@ class UtteranceReview:
         self.stop_timer()
         self.cancel_submit()
         self._drop_ahead()
+        early, self._early = self._early, None
+        if early is not None:
+            early.reread.cancel()
+            early.ahead.close()
+        if self._prepare_task is not None:
+            self._prepare_task.cancel()
+        if self._cleaning is not None:
+            self._cleaning[1].cancel()
 
     def learn_pending(self) -> None:
         """The utterance is being sent: its audio may teach the voice filter."""
         pending, self.pending_learn = self.pending_learn, None
         if pending is not None:
-            self._spawn_learn(*pending)
+            # Read now, so a voice turned away during the countdown counts too.
+            self._spawn_learn(pending, list(self._call.rejected_secs))
 
     def caller_voice_in_last(self, seconds: float) -> bool:
         """Audio at the caller's speaking level arrived in the last ``seconds``.
@@ -175,11 +212,9 @@ class UtteranceReview:
         # TASK-2957: the turn's audio teaches the voice filter only once it is
         # actually sent; a cancelled review (maybe a bystander) teaches nothing.
         self.pending_learn = (
-            (self._call.user_turn_started_sec, self._call.audio_received_sec())
-            if text
-            and text != USER_SILENCE_MARKER
-            # Words from before a dropped connection have no audio here.
-            and (self._call.turn_word_secs or not self._call.turn_carried_text)
+            # Empty for typed words and those from before a dropped connection.
+            list(self._call.turn_word_secs)
+            if text and text != USER_SILENCE_MARKER and self._call.turn_word_secs
             else None
         )
         if (
@@ -254,23 +289,137 @@ class UtteranceReview:
             return text
         # TASK-4151: always from the words as first heard. After an earlier
         # review of this same turn, ``text`` starts with corrected wording.
-        reread = await stt_final_pass.reread(
-            ahead,
-            " ".join(self._call.turn_live_words) or text,
-            source=source,
-            end_sec=end_sec,
-            word_secs=secs,
-            confirm_spoken=self._caller_said,
-        )
+        early = self._early
+        if (
+            early is not None
+            and early.heard == self._heard()
+            and self._quiet_since(early.end_sec)
+        ):
+            reading = asyncio.shield(early.reread)
+        else:
+            reading = self._reread(ahead, text, end_sec)
+        reread, self._voice_confirmed = await reading
         history = self._call.chatbot.chat_history
         if not history or history[-1] is not last or last["content"].strip() != text:
             return text
         if not reread:
             return text
-        # TASK-4199: only the words said on this connection were read again.
-        reread = f"{self._call.turn_carried_text} {reread}".strip()
-        last["content"] = reread
-        return reread
+        last["content"] = self._with_carried(reread)
+        return last["content"]
+
+    async def _reread(
+        self, ahead: stt_final_pass.ReadAhead, text: str, end_sec: float
+    ) -> tuple[str | None, bool]:
+        """The better reading, if any, and whether it has words the live
+        recognizer missed that were confirmed as the caller's."""
+        confirmed = False
+
+        async def caller_said(
+            spans: Sequence[tuple[float, float]], within: bool
+        ) -> bool:
+            nonlocal confirmed
+            said = await self._caller_said(spans, within)
+            confirmed = confirmed or said
+            return said
+
+        reread = await stt_final_pass.reread(
+            ahead,
+            " ".join(self._call.turn_live_words) or text,
+            source=f"call bot={self._call.bot_id}",
+            end_sec=end_sec,
+            word_secs=list(self._call.turn_word_secs),
+            confirm_spoken=caller_said,
+        )
+        return reread, confirmed
+
+    def _with_carried(self, reread: str) -> str:
+        """TASK-4199: only the words said on this connection were read again."""
+        return f"{self._call.turn_carried_text} {reread}".strip()
+
+    def _heard(self) -> tuple[object, ...]:
+        call = self._call
+        return (
+            tuple(call.turn_word_secs),
+            tuple(call.turn_live_words),
+            len(call.rejected_secs),
+        )
+
+    def _quiet_since(self, start_sec: float) -> bool:
+        """Nothing at the caller's level since then; False when unknown."""
+        gate = self._call.speaker_gate
+        now = self._call.audio_received_sec()
+        threshold = gate.threshold_db(now)
+        return threshold is not None and gate.peak_db(start_sec, now) < threshold
+
+    def prepare(self) -> None:
+        """TASK-4250: per mic frame near the end of a turn's pause. Re-reads and
+        cleans up the words before the turn ends, changing nothing on screen.
+
+        ``submit_or_review`` takes the result if the caller added nothing.
+        """
+        call = self._call
+        heard = self._heard()
+        if (
+            self.keyword
+            or heard == self._prepared_for
+            or (self._prepare_task is not None and not self._prepare_task.done())
+            or self.caller_voice_in_last(PREPARE_QUIET_SEC)
+        ):
+            return
+        last = call.chatbot.chat_history[-1]
+        text = last["content"].strip()
+        if not text or text == USER_SILENCE_MARKER:
+            return
+        early = None
+        if (
+            stt_final_pass.configured()
+            and call.turn_word_secs
+            and call.stt_link.provider != "whisper"
+            and (ahead := self._current_ahead()) is not None
+        ):
+            fork = ahead.fork()
+            if fork is None:
+                return  # A window is still being read; try on the next frame.
+            end_sec = call.audio_received_sec()
+            early = Early(
+                heard,
+                end_sec,
+                fork,
+                asyncio.create_task(self._reread(fork, text, end_sec)),
+            )
+        self._early = early
+        self._prepared_for = heard
+        self._prepare_task = asyncio.create_task(self._prepare(early, text, heard))
+
+    async def _prepare(
+        self, early: Early | None, text: str, heard: tuple[object, ...]
+    ) -> None:
+        if early is not None:
+            reread, _ = await asyncio.shield(early.reread)
+            if reread:
+                text = self._with_carried(reread)
+        if self._heard() == heard:
+            self._start_cleanup(text)
+
+    def _recent(self) -> list[dict[str, str]]:
+        return [
+            {"role": m["role"], "content": m["content"]}
+            for m in self._call.chatbot.chat_history[:-1]
+            if m["role"] in ("user", "assistant") and m["content"].strip()
+        ][-2:]
+
+    def _start_cleanup(self, text: str) -> asyncio.Task[Cleanup]:
+        """Ask for the cleanup, or join the same request already made."""
+        recent = self._recent()
+        asked = (text, recent)
+        if self._cleaning is None or self._cleaning[0] != asked:
+            self._cleaning = (
+                asked,
+                asyncio.create_task(
+                    clean_transcript(text, recent, self._call.bot_id or None)
+                ),
+            )
+        return self._cleaning[1]
 
     def read_ahead(self) -> None:
         """TASK-4151: per mic frame; re-read long speech while it goes on."""
@@ -361,8 +510,32 @@ class UtteranceReview:
         except TimeoutError:
             logger.info("Checking whose voice it was took too long; left out")
             return False
-        self._voice_confirmed = self._voice_confirmed or said
         return said
+
+    async def _in_callers_voice(self) -> bool:
+        """TASK-4338: whether this turn has [CALLER_WORDS_KEPT] words that each
+        sound like the caller. No profile, or no time to tell, is a no."""
+        secs = list(self._call.turn_word_secs)
+        voice = self._call.voice_filter
+
+        async def enough() -> bool:
+            theirs = 0
+            for at in dict.fromkeys(secs):
+                if await voice.caller_throughout(
+                    max(0.0, at - CONFIRM_WORD_PAD_SEC), at + CONFIRM_WORD_PAD_SEC
+                ):
+                    theirs += secs.count(at)
+                    if theirs >= CALLER_WORDS_KEPT:
+                        return True
+            return False
+
+        if not voice.active or len(secs) < CALLER_WORDS_KEPT:
+            return False
+        try:
+            return await asyncio.wait_for(enough(), CONFIRM_VOICE_TIMEOUT_SEC)
+        except TimeoutError:
+            logger.info("Checking whose voice it was took too long")
+            return False
 
     async def _clean_utterance(self, last: dict, text: str, *, keep: bool) -> str:
         """TASK-3031: fix the transcript, or drop noise; "" when dropped.
@@ -370,18 +543,18 @@ class UtteranceReview:
         ``keep`` never drops: the caller asked for exactly this to go (Send
         now, the send keyword), or was confirmed to be saying it (TASK-4115).
         """
-        recent = [
-            {"role": m["role"], "content": m["content"]}
-            for m in self._call.chatbot.chat_history[:-1]
-            if m["role"] in ("user", "assistant") and m["content"].strip()
-        ][-2:]
         # Fetched before cleanup so nothing awaits after the history check.
         vocabulary: tuple[str, ...] = ()
         if stt_final_pass.configured():
             current = await stt_final_pass.settings()
             if current.enabled:
                 vocabulary = current.words
-        result = await clean_transcript(text, recent, self._call.bot_id or None)
+        result = await asyncio.shield(self._start_cleanup(text))
+        self._cleaning = None
+        if result.drop and not keep and await self._in_callers_voice():
+            # TASK-4338: the caller, misheard; the cleanup only sees odd text.
+            logger.info("Cleanup called the caller's own words noise; kept")
+            keep = True
         history = self._call.chatbot.chat_history
         if not history or history[-1] is not last or last["content"].strip() != text:
             # The caller kept talking while the model ran; that turn's own
@@ -401,10 +574,8 @@ class UtteranceReview:
             last["content"] = cleaned
         return cleaned
 
-    def _spawn_learn(self, start_sec: float, end_sec: float) -> None:
-        task = asyncio.create_task(
-            self._call.voice_filter.learn_turn(start_sec, end_sec)
-        )
+    def _spawn_learn(self, words: list[float], rejected: list[float]) -> None:
+        task = asyncio.create_task(self._call.voice_filter.learn_turn(words, rejected))
         self._learn_tasks.add(task)
         task.add_done_callback(self._learn_tasks.discard)
 

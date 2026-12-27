@@ -82,7 +82,8 @@ const plural = (count: number, word: string) => `${count} ${word}${count === 1 ?
  * Every model row is one route: a bot dropped on it runs that model on that
  * exact account.
  */
-export function ProviderAccessLanes({ lanes, movingSlug, onMoveBot, onAddToLane, onAddDownloaded, onManage }: {
+export function ProviderAccessLanes({ canManage, lanes, movingSlug, onMoveBot, onAddToLane, onAddDownloaded, onManage }: {
+  canManage: boolean;
   lanes: AccessLane[];
   movingSlug: string | null;
   onMoveBot: (bot: MovableBot) => void;
@@ -101,23 +102,23 @@ export function ProviderAccessLanes({ lanes, movingSlug, onMoveBot, onAddToLane,
             {lane.access.eligibility && !lane.access.eligibility.eligible ? <span className="text-amber-300/85"> · not ready</span> : null}
           </p>
         </div>
-        <button type="button" onClick={() => onAddToLane(lane.access)} aria-label={`Add model to ${lane.label}`} className="inline-flex min-h-10 shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-2 text-caption font-medium text-cyan-200 hover:bg-cyan-400/10">
+        {canManage ? <button type="button" onClick={() => onAddToLane(lane.access)} aria-label={`Add model to ${lane.label}`} className="inline-flex min-h-10 shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-2 text-caption font-medium text-cyan-200 hover:bg-cyan-400/10">
           <Plus className="h-3.5 w-3.5" /> Add model
-        </button>
+        </button> : null}
       </header>
       {lane.pulls.length ? <div className={clsx("divide-y divide-white/[0.06]", lane.rows.length > 0 && "border-b border-white/[0.06]")}>
-        {lane.pulls.map((pull) => <OllamaPullRow key={pull.id} pull={pull} onAdd={() => onAddDownloaded(pull)} className="pl-3 pr-1" />)}
+        {lane.pulls.map((pull) => <OllamaPullRow key={pull.id} pull={pull} readOnly={!canManage} onAdd={() => onAddDownloaded(pull)} className="pl-3 pr-1" />)}
       </div> : null}
       {lane.rows.length ? <div className="divide-y divide-white/[0.06]">{lane.rows.map((row) => {
         const name = row.model.display_name || row.model.key;
         return <DroppableRouteRow key={row.route.id} modelKey={row.model.key} endpointId={row.route.id}
-          title={`${name}: drop a bot here to run it on ${lane.label}`}
+          title={canManage ? `${name}: drop a bot here to run it on ${lane.label}` : undefined}
           className={(isOver) => clsx("min-w-0 pl-3 pr-1 transition-colors", isOver ? DROP_HIGHLIGHT : "hover:bg-white/[0.02]")}>
           <div className="flex min-h-11 items-center gap-1">
             <h4 className="min-w-0 flex-1 truncate text-body font-medium text-white/85" title={row.model.description || row.model.key}>{name}</h4>
-            <button type="button" onClick={() => onManage(lane, row)} aria-label={`Manage ${name} on ${lane.label}`} title="Model options" className="grid h-10 w-10 shrink-0 place-items-center rounded-md text-white/45 hover:bg-white/[0.07] hover:text-white">
+            {canManage ? <button type="button" onClick={() => onManage(lane, row)} aria-label={`Manage ${name} on ${lane.label}`} title="Model options" className="grid h-10 w-10 shrink-0 place-items-center rounded-md text-white/45 hover:bg-white/[0.07] hover:text-white">
               <Ellipsis className="h-4.5 w-4.5" />
-            </button>
+            </button> : null}
           </div>
           {row.bots.length ? <div className="-mt-1 flex flex-wrap gap-1.5 pb-2 pr-2 pointer-coarse:gap-2">
             {row.bots.map((bot) => <MovableBotChip key={bot.slug} bot={bot} moving={movingSlug === bot.slug} onMove={onMoveBot} />)}
@@ -140,7 +141,8 @@ export function UnusedAccessShortcuts({ lanes, onAddToLane }: { lanes: AccessLan
   </div>;
 }
 
-function DialogFrame({ title, subtitle, onClose, busy, children }: { title: string; subtitle?: string; onClose: () => void; busy?: boolean; children: React.ReactNode }) {
+/** The small window for one model's options. */
+export function DialogFrame({ title, subtitle, onClose, busy, children }: { title: string; subtitle?: string; onClose: () => void; busy?: boolean; children: React.ReactNode }) {
   return <PopupShell label={title} onClose={onClose} closeDisabled={busy} overlayClassName="bg-black/60 backdrop-blur-sm" panelClassName="!bg-slate-950/95">
     <div className="flex items-start gap-3 border-b border-white/10 py-2 pl-5 pr-2">
       <div className="min-w-0 flex-1 py-1.5"><h2 className="break-words text-body font-semibold text-white">{title}</h2>{subtitle ? <p className="mt-0.5 text-caption text-white/50">{subtitle}</p> : null}</div>

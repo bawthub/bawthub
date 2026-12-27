@@ -15,6 +15,7 @@ import { type DateSortDirection } from "@/app/tools/DateSortIndicator";
 import { useToolsContext } from "@/app/tools/useToolsContext";
 import { useSetSelectedBot } from "@/app/useSetSelectedBot";
 import { Badge } from "@/lib/ui";
+import { useIsAdmin } from "@/lib/useIsAdmin";
 import ContextTrendPanel from "./ContextTrendPanel";
 import TurnReader from "./TurnReader";
 import TurnStatusBadge from "./TurnStatusBadge";
@@ -95,6 +96,7 @@ function TurnLogsForBot({ selectedBot, onBotChange }: {
   }
   const showList = wide || !reading;
   const showReader = wide || reading;
+  const isAdmin = useIsAdmin();
   const [wipeTurnId, setWipeTurnId] = useState<string | null>(null);
   const [wiping, setWiping] = useState(false);
 
@@ -566,7 +568,7 @@ function TurnLogsForBot({ selectedBot, onBotChange }: {
               loading={detailLoading}
               error={detailError}
               onBack={wide ? undefined : backToList}
-              onWipe={setWipeTurnId}
+              onWipe={isAdmin ? setWipeTurnId : undefined}
             /> : null}
           </div>
           <ConfirmDialog

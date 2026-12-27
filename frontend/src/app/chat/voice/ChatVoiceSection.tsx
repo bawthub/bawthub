@@ -18,6 +18,7 @@ import { Plus, VolumeX, X } from "lucide-react";
 import { Link } from "react-router-dom";
 import { PopupShell } from "@/lib/ui";
 import { useBotBySlug } from "@/lib/useBots";
+import { useIsAdmin } from "@/lib/useIsAdmin";
 import { useChatVoiceControls } from "../useChatVoiceControls";
 import { useBackendServerUrl } from "../../useBackendServerUrl";
 import { pickerVoiceId, type AddableVoice } from "@/app/voiceCatalog/addableVoices";
@@ -37,11 +38,14 @@ import VoiceSpeedSlider from "./VoiceSpeedSlider";
 export const NO_VOICE_REASON =
   "No voice: this bot has none and no global default voice is set.";
 
-export function NoVoiceNotice() {
+/** Only an admin can use TTS settings, so anyone else is pointed to an admin. */
+export function NoVoiceNotice({ isAdmin }: { isAdmin: boolean }) {
   return (
     <section aria-label="Voice" className="flex items-start gap-2 border-t border-white/5 px-3 py-2">
       <VolumeX aria-hidden="true" className="mt-0.5 h-4 w-4 flex-shrink-0 text-white/40" />
-      <span className="text-caption leading-snug text-white/55">{NO_VOICE_REASON} <Link to="/voice/voices" className="text-cyan-200 underline">TTS settings</Link></span>
+      <span className="text-caption leading-snug text-white/55">{isAdmin
+        ? <>{NO_VOICE_REASON} <Link to="/voice/voices" className="text-cyan-200 underline">TTS settings</Link></>
+        : "No voice is set for this bot. Ask an admin to set one."}</span>
     </section>
   );
 }
@@ -73,7 +77,7 @@ function ChatVoiceControls({ selectedBot, onClose, dense = false, listOnly = fal
   const { voice: baseVoice, source } = botVoice(bot);
   const { volume, setVolume } = useChatVoicePrefs(selectedBot);
   const { enabled, toggle: onToggleEnabled, claim } = useSpeakToggle(selectedBot);
-  const { ttsUp, voiceUnavailableReason, voices, voicesLoading, voiceLoading, overrideVoiceId, effectiveVoiceId, setOverrideVoiceId, reloadVoices } =
+  const { ttsUp, voiceUnavailableReason, voices, voicesLoading, voicesFailed, voiceLoading, overrideVoiceId, effectiveVoiceId, setOverrideVoiceId, reloadVoices } =
     useChatVoiceControls(selectedBot, baseVoice, botLoading);
   const backendServerUrl = useBackendServerUrl();
   const manage = useVoiceManagement(backendServerUrl, voices, reloadVoices);
@@ -82,6 +86,7 @@ function ChatVoiceControls({ selectedBot, onClose, dense = false, listOnly = fal
   const spokenVoice = compact ? undefined : voices.find((v) => v.id === effectiveVoiceId);
   const speaking = spokenVoice && manage.speaking(spokenVoice);
   const preview = useVoicePreview(backendServerUrl);
+  const isAdmin = useIsAdmin();
   const [adding, setAdding] = useState(false);
   // Inline in the wide menu: a resize must not swap the layout out from under the sheet.
   useHoldMenuLayout(adding);
@@ -120,9 +125,10 @@ function ChatVoiceControls({ selectedBot, onClose, dense = false, listOnly = fal
     return list;
   }, [voices, baseVoice, effectiveVoiceId]);
 
-  const onAddVoice = !voiceLoading && backendServerUrl ? () => setAdding(true) : undefined;
+  // Adding a voice is admin-only (TASK-4453), like Rename, Delete and Speed.
+  const onAddVoice = isAdmin && !voiceLoading && backendServerUrl ? () => setAdding(true) : undefined;
 
-  const body = adding && backendServerUrl ? (
+  const body = adding && isAdmin && backendServerUrl ? (
     // TASK-3711: the same browser as the Voices page; its provider tools open there.
     <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 py-3">
       <VoiceBrowser backendServerUrl={backendServerUrl} onAdded={onAdded} onUse={onUseAdded} onLeave={onClose}
@@ -141,6 +147,7 @@ function ChatVoiceControls({ selectedBot, onClose, dense = false, listOnly = fal
           voiceUnavailableReason={voiceUnavailableReason}
           voices={displayVoices}
           voicesLoading={voicesLoading}
+          voicesFailed={voicesFailed}
           enabled={enabled}
           onToggleEnabled={onToggleEnabled}
           volume={volume}
@@ -168,7 +175,7 @@ function ChatVoiceControls({ selectedBot, onClose, dense = false, listOnly = fal
       ) : (
         <>
           <PickerHeader onClose={onClose} onAddVoice={onAddVoice} />
-          <NoVoiceNotice />
+          <NoVoiceNotice isAdmin={isAdmin} />
         </>
       )}
       {extra && <div className="shrink-0 border-t border-white/10">{extra}</div>}

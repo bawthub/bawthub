@@ -8,7 +8,7 @@ import type { ReleaseInfo } from "./releaseInfo";
 const info = (version: string): ReleaseInfo =>
   ({ schema: 1, version, sourceSha: "abc", workflowRunId: "", workflowRunAttempt: "", workflowRunUrl: "" });
 
-type Row = { id: string; name: string; status: "PLANNED" | "RELEASED"; releasedAt: Date | null };
+type Row = { id: string; name: string; status: "PLANNED" | "RELEASED"; releasedAt: Date | null; pickedAt?: Date | null };
 
 function fakeDb(rows: Row[], landed: string[], setting: string | null = "true") {
   const calls: unknown[] = [];
@@ -18,7 +18,7 @@ function fakeDb(rows: Row[], landed: string[], setting: string | null = "true") 
       findUnique: async ({ where }: { where: { name: string } }) => rows.find((r) => r.name === where.name) ?? null,
       findFirst: async ({ where }: { where: { status: string } }) => {
         const list = rows.filter((r) => r.status === where.status);
-        return where.status === "RELEASED" ? list.sort((a, b) => +b.releasedAt! - +a.releasedAt!)[0] ?? null : list[0] ?? null;
+        return where.status === "RELEASED" ? list.sort((a, b) => +b.releasedAt! - +a.releasedAt!)[0] ?? null : list.sort((a, b) => Number(!a.pickedAt) - Number(!b.pickedAt))[0] ?? null;
       },
       update: async ({ where, data }: { where: { id: string }; data: { name: string } }) => {
         const r = rows.find((x) => x.id === where.id)!; r.name = data.name; calls.push(["rename", data.name]); return r;
@@ -78,6 +78,32 @@ test("the planned release becomes this one, landed cards are tagged and the next
     releasedAt: NOW, versions: [{ component: "frontend", version: "0.1.144" }],
     tasks: [{ task: "TASK-7", components: [] }], next: { name: "v0.1.145", targetAt: null },
   }]]);
+});
+
+test("the picked release ships, and only cards completed between the two picks are added (TASK-4253)", async () => {
+  const [lastPick, pick] = [new Date("2026-12-01T15:00:00Z"), new Date("2026-12-02T15:00:00Z")];
+  const rows: Row[] = [
+    { id: "old", name: "v0.1.142", status: "RELEASED", releasedAt: new Date("2026-12-01T20:00:00Z"), pickedAt: lastPick },
+    { id: "later", name: "v0.1.144", status: "PLANNED", releasedAt: null },
+    { id: "picked", name: "v0.1.143", status: "PLANNED", releasedAt: null, pickedAt: pick },
+  ];
+  const f = fakeDb(rows, []);
+  await recordBootRelease(info("0.1.143"), NOW, f.db, f.ship);
+  const where = (f.calls[0] as [string, { where: { createdAt: unknown } }])[1].where;
+  assert.deepEqual(where.createdAt, { gt: lastPick, lte: pick });
+  assert.deepEqual(rows.map((r) => r.name), ["v0.1.142", "v0.1.144", "v0.1.143"]);
+});
+
+test("picked code that ships under the next number keeps its cards (TASK-4253)", async () => {
+  const pick = new Date("2026-12-02T15:00:00Z");
+  const rows: Row[] = [
+    { id: "later", name: "v0.1.144", status: "PLANNED", releasedAt: null },
+    { id: "picked", name: "v0.1.143", status: "PLANNED", releasedAt: null, pickedAt: pick },
+  ];
+  const f = fakeDb(rows, []);
+  await recordBootRelease(info("0.1.144"), NOW, f.db, f.ship);
+  assert.deepEqual(Object.fromEntries(rows.map((r) => [r.id, r.name])), { later: "v0.1.145", picked: "v0.1.144" });
+  assert.equal((f.shipped[0] as [string])[0], "v0.1.144");
 });
 
 test("the landed-card queries validate against the real Prisma schema (TASK-2743)", async () => {

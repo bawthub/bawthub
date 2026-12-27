@@ -7,6 +7,7 @@
 import assert from "node:assert/strict";
 import { after, before, mock, test } from "node:test";
 import { createPgTestDatabase, pgTestSkip as skip, type PgTestDatabase } from "../pgTestDatabase";
+import type { PatchTaskInput } from "./patch";
 
 let db: PgTestDatabase | undefined;
 let handler: typeof import("./handler");
@@ -43,7 +44,7 @@ async function events(id: string) {
 }
 
 const user = { actorType: "user", actorId: "operator" } as const;
-const patch = (taskId: string, fields: Record<string, unknown>, extra: Record<string, unknown> = {}) =>
+const patch = (taskId: string, fields: PatchTaskInput["fields"], extra: Record<string, unknown> = {}) =>
   handler.TaskUpdateHandler.run(user, (ctx) => ctx.patchTask({ taskId, fields, ...extra }));
 
 test("a field edit records compact changes; re-sending the same values records nothing", { skip }, async () => {

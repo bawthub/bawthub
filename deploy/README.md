@@ -117,7 +117,7 @@ Dockerfile changed), or when the frontend is stopped, it rebuilds, syncs
 `DEV_RELOAD_PYTHON=0` skips the app/bridge restart for a frontend-only push.
 Unset, the pinned frontend image is used as before.
 
-Optional embeddings overlay precedes voice. Every overlay is committed. The core app, frontend, Pocket worker, CPU STT worker and voice API run from **immutable, digest-pinned GHCR images** by default; no local build is required. Test tenants may opt into images built on their own host instead (see *Local images* below). `ghcr.io/bawthub/app` is the standard llm-bawt image. Frontend publication now uses the single `ghcr.io/bawthub/frontend` package: an explicitly authorized release builds and smokes native amd64/arm64 images, publishes one index digest, and writes a release receipt **without deploying production**. Production deployment remains separately gated. The voice CI workflow publishes Pocket, voice-backend and cpu-stt for an exact canonical source SHA after green CI. The example manifest pins the canonical v0.1.108 frontend index digest, including the corrected browser recorder and proxy credential required by the bundled voice backend. Repin the frontend with the voice backend when upgrading from older manifests. Bootstrap still accepts legacy `tenant-frontend` digests so existing installations can migrate without losing their old pin. Never replace a pin with a tag or an unverified amd64-only image. Private packages require the tenant host's normal read-only registry access.
+Optional embeddings overlay precedes voice. Every overlay is committed. The core app, frontend, Pocket worker, CPU STT worker and voice API run from **immutable, digest-pinned GHCR images** by default; no local build is required. Test tenants may opt into images built on their own host instead (see *Local images* below). `ghcr.io/bawthub/app` is the standard llm-bawt image. Frontend publication now uses the single `ghcr.io/bawthub/frontend` package: an explicitly authorized release builds and smokes native amd64/arm64 images, publishes one index digest, and writes a release receipt **without deploying production**. Production deployment remains separately gated. The voice CI workflow publishes Pocket, voice-backend and cpu-stt for an exact canonical source SHA after green CI. The example manifest pins the current frontend release's index digest. When upgrading from an older manifest, repin the frontend and the voice backend together. Bootstrap still accepts legacy `tenant-frontend` digests so existing installations can migrate without losing their old pin. Never replace a pin with a tag or an unverified amd64-only image. Private packages require the tenant host's normal read-only registry access.
 
 ### Updating an install: `./install.sh update`
 
@@ -896,16 +896,8 @@ the token was created. Never paste a token into a clone URL or shell command.
 (when present), retaining volumes and the project network; it is not a house
 resize operation. Use `houses --apply` for count changes.
 `config` can
-print credentials; treat its output as secret. No images are rebuilt by
-bootstrap. The example's app, agent-bridge and ops-worker digests come from llm-bawt
-Tenant app image run 42430558928 (source
-fa92936460cea0ed34766cd726e7ad23680d264e); repin them together. The frontend digest is
-the v0.1.108 release (run 43801859062 attempt 1, source
-c0d723ddaae386aa1ae6aab4a32e26011b52d2aa). The previous compatible v0.1.107 frontend
-pin remains available for rollback:
-`ghcr.io/bawthub/frontend@sha256:d52999e06383e194b98259d32fcdf1c8ee1fa128306d6193d8d7571efdceaa33`.
-Pocket retains Tenant voice images run
-39699527448 (source 4ef148c3548a14546c49518b7d26c73172206b95).
-The voice-backend and cpu-stt digests come from Tenant voice images run
-43757946293 (source 2059204af1c5a555622c153fb2c024871aeaef0e). All three workflows verify
-linux/amd64 and linux/arm64 before publishing the multiarch manifests.
+print credentials; treat its output as secret. Bootstrap never
+builds images. `tenant.env.example` holds the pinned digests, and the comment above
+each pin names its release and run. The app, agent-bridge and ops-worker digests
+come from one llm-bawt Tenant app image run, so repin them together. Every workflow
+that publishes them verifies linux/amd64 and linux/arm64 first.

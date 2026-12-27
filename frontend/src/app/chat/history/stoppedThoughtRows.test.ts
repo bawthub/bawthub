@@ -35,6 +35,7 @@ test("only ended, stopped, answer-less turns with a visible trigger and no row q
     { ...stoppedTurn, response_preview: "partial answer" },
     { ...stoppedTurn, trigger_message_id: "foreign-user" },
     { ...stoppedTurn, assistant_message_id: undefined },
+    { ...stoppedTurn, reply_hidden: true }, // TASK-4223: deleted by the user
   ]) {
     assert.deepEqual(stoppedThoughtCandidates(history, [turn]), []);
   }

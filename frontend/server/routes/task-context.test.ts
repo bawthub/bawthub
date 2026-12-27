@@ -1,9 +1,9 @@
+import type { TaskConversationContext } from "@/lib/wire/tasks";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { Hono } from "hono";
 import type { AppEnv } from "../lib/env";
 import { setRequestUser } from "../lib/identity/requestUser";
-import type { TaskConversationContext } from "../lib/taskConversationContext";
 import { TaskConversationContextError } from "../lib/taskConversationContext";
 import { TaskConversationStoreError } from "../lib/taskConversationStore";
 import { createTaskContextRoutes } from "./task-context";

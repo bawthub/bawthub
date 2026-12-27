@@ -8,16 +8,28 @@ export function settingValue(settings: Array<{ key: string; value: unknown }> | 
 
 /** The form's agent fields from a stored `agent_backend_config`; empty = not set. */
 export function agentConfigFields(config: BotProfileDetail["agent_backend_config"]): Pick<BotEditorForm,
-  "agent_session_key" | "agent_timeout" | "agent_effort" | "agent_max_turns" | "agent_subagent_model"> {
-  const text = (value: unknown) => typeof value === "string" ? value : "";
-  const amount = (value: unknown) => typeof value === "number" ? String(value) : text(value);
+  "agent_session_key" | "agent_effort" | "agent_max_turns" | "agent_subagent_model"> {
   return {
     agent_session_key: text(config?.session_key),
-    agent_timeout: amount(config?.timeout_seconds),
     agent_effort: text(config?.effort),
     agent_max_turns: amount(config?.max_turns),
     agent_subagent_model: text(config?.subagent_model),
   };
+}
+
+const text = (value: unknown) => typeof value === "string" ? value : "";
+const amount = (value: unknown) => typeof value === "number" ? String(value) : text(value);
+
+/** The turn timeout is a bot setting, not part of a runtime's config, so it survives a runtime switch. */
+export const TIMEOUT_KEY = "timeout_seconds";
+
+/** The Timeout field as the setting to store; null = no row, so the bot inherits. Throws on anything else. */
+export function timeoutSetting(field: string): number | null {
+  const typed = field.trim();
+  if (!typed) return null;
+  const seconds = Number(typed);
+  if (!Number.isSafeInteger(seconds) || seconds < 1) throw new Error("Timeout must be a whole number of seconds, 1 or more.");
+  return seconds;
 }
 
 export function toForm(
@@ -67,6 +79,7 @@ export function toForm(
     uses_home_assistant: homeAssistantEnabled,
     agent_backend: profile.agent_backend || "default",
     ...agentConfigFields(profile.agent_backend_config),
+    agent_timeout: amount(settingValue(botRuntimeSettings, TIMEOUT_KEY)),
     agent_prompt_cache_ttl: storedRow(botRuntimeSettings, PROMPT_CACHE_TTL_KEY),
   };
 }

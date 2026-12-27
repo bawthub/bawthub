@@ -24,10 +24,15 @@ test("normal urgency is INFO, partial delivery counts, link is optional", () => 
   assert.equal(row.metadata.link, null);
 });
 
-test("a reminder is recorded before its push", () => {
-  const row = parsePushNotification({ ...valid, result: "reminder" });
-  assert.ok(!("error" in row));
-  assert.equal(row.metadata.result, "reminder");
+test("a reminder and a notice are recorded before their push", () => {
+  for (const [result, pushId] of [
+    ["reminder", valid.pushId], ["notice", "memory-update:3c70fba1-25db-4642-bfb7-5b9f19da9ec8"],
+  ]) {
+    const row = parsePushNotification({ ...valid, result, pushId });
+    assert.ok(!("error" in row));
+    assert.equal(row.metadata.result, result);
+    assert.equal(row.metadata.pushId, pushId);
+  }
 });
 
 test("undelivered, malformed or off-origin pushes are refused", () => {

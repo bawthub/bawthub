@@ -1,10 +1,14 @@
 "use client";
 
+import { failureShownByCaller } from "@/lib/backgroundRequest";
 import { confirmAction } from "@/lib/ui/confirmAction";
 import { Check, Copy, Loader2, Pencil, Plus, ShieldCheck, Trash2, X } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { useCallback, useEffect, useState } from "react";
+import { ADMIN_ONLY_NOTE, useIsAdmin } from "@/lib/useIsAdmin";
 import { randomUuid } from "@/lib/randomUuid";
+import { useSaveSection, useUnsavedChanges } from "@/lib/ui/SaveBar";
+import LoadError from "../../_components/LoadError";
 import SectionHeader from "../_components/SectionHeader";
 import { LOGIN_OK, describeFailure, hostCheckAccess, type HostCheckAccess } from "./hostAccessState";
 import { useLiveRefresh } from "@/lib/notifications/liveRefresh";
@@ -140,6 +144,8 @@ function errorText(e: unknown): string {
 function HostForm({ initial, onSave, onCancel }: { initial: Draft; onSave: (d: Draft) => Promise<void>; onCancel: () => void }) {
   const [draft, setDraft] = useState(initial);
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  useSaveSection({ dirty: (Object.keys(initial) as (keyof Draft)[]).some((key) => draft[key] !== initial[key]), discard: onCancel });
   const field = (key: keyof Draft, label: string, placeholder: string, mode?: "numeric") => (
     <label className="flex min-w-0 flex-col gap-1 text-caption text-white/60">
       {label}
@@ -157,19 +163,22 @@ function HostForm({ initial, onSave, onCancel }: { initial: Draft; onSave: (d: D
       className="grid gap-3 rounded-xl border border-white/10 bg-white/[0.03] p-3 @sm:grid-cols-2"
       onSubmit={async (e) => {
         e.preventDefault();
+        if (busy) return;
         setBusy(true);
-        try { await onSave(draft); } finally { setBusy(false); }
+        setError(null);
+        try { await onSave(draft); } catch (failure) { setError(errorText(failure)); } finally { setBusy(false); }
       }}
     >
       {field("label", "Label", "nas")}
       {field("host", "Host", "nas.lan")}
       {field("login_user", "Login user", "deploy")}
       {field("port", "Port", "22", "numeric")}
+      {error && <p role="alert" className="rounded-lg bg-red-500/10 px-3 py-2 text-caption text-red-300 @sm:col-span-2">Couldn’t save this host: {error}</p>}
       <div className="flex gap-2 @sm:col-span-2">
         <button type="submit" disabled={busy} className="inline-flex min-h-[44px] items-center gap-2 rounded-lg bg-violet-500/80 px-4 text-body text-white disabled:opacity-50">
           {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />} Save
         </button>
-        <button type="button" onClick={onCancel} className="inline-flex min-h-[44px] items-center gap-2 rounded-lg border border-white/10 px-4 text-body text-white/70">
+        <button type="button" disabled={busy} onClick={onCancel} className="inline-flex min-h-[44px] items-center gap-2 rounded-lg border border-white/10 px-4 text-body text-white/70 disabled:opacity-50">
           <X className="h-4 w-4" /> Cancel
         </button>
       </div>
@@ -180,21 +189,23 @@ function HostForm({ initial, onSave, onCancel }: { initial: Draft; onSave: (d: D
 export default function HostAccessPage() {
   const query = useQuery({
     queryKey: ["host-access"],
-    queryFn: () => api<{ hosts: Host[]; bot_key: BotKeyResponse }>("/ops/host-access"),
+    queryFn: () => api<{ hosts: Host[]; bot_key: BotKeyResponse }>("/ops/host-access", failureShownByCaller()),
   });
   const hosts = query.data?.hosts ?? [];
   const botKey = usableBotKey(query.data?.bot_key ?? null);
   const botKeyError = query.data?.bot_key?.error;
   const loaded = !query.isPending;
-  const [actionError, setError] = useState<string | null>(null);
-  const error = actionError ?? (query.error ? errorText(query.error) : null);
+  const [error, setError] = useState<string | null>(null);
   const [editing, setEditing] = useState<number | "new" | null>(null);
+  const [deleting, setDeleting] = useState<number | null>(null);
   const [running, setRunning] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [testing, setTesting] = useState<number | null>(null);
   const [access, setAccess] = useState<AccessState>("checking");
   const [checkPrevented, setCheckPrevented] = useState(false);
-  const canCheck = access === "verified";
+  const canManage = useIsAdmin();
+  // A signed-in person who isn't an admin is "verified" too, but every check would be refused.
+  const canCheck = canManage && access === "verified";
 
   useEffect(() => {
     let active = true;
@@ -208,21 +219,26 @@ export default function HostAccessPage() {
     setAccess(await probeHostAccess());
   };
 
+  // One form at a time: opening another asks before dropping what was typed.
+  const { confirmLeave } = useUnsavedChanges();
+  const edit = async (id: number | "new") => {
+    if (editing !== null && !(await confirmLeave("Switch"))) return;
+    setError(null);
+    setEditing(id);
+  };
+
   const load = useCallback(async () => { await query.refetch(); }, [query]);
   useLiveRefresh(() => { void load(); }, { systemKinds: ["ops_job"] });
 
   const save = async (id: number | "new", d: Draft) => {
     const body = { label: d.label.trim(), host: d.host.trim(), port: Number(d.port) || 22, login_user: d.login_user.trim() };
-    try {
-      await api(id === "new" ? "/ops/host-access" : `/ops/host-access/${id}`, {
-        method: id === "new" ? "POST" : "PATCH",
-        body: JSON.stringify(body),
-      });
-      setEditing(null);
-      await load();
-    } catch (e) {
-      setError(errorText(e));
-    }
+    // A failure is the form's to show, beside its Save button.
+    await api(id === "new" ? "/ops/host-access" : `/ops/host-access/${id}`, {
+      method: id === "new" ? "POST" : "PATCH",
+      body: JSON.stringify(body),
+    });
+    setEditing(null);
+    await load();
   };
 
   const remove = async (h: Host) => {
@@ -231,11 +247,15 @@ export default function HostAccessPage() {
       description: "This does not remove the key from the host.",
       confirmLabel: "Delete host",
     }))) return;
+    setError(null);
+    setDeleting(h.id);
     try {
       await api(`/ops/host-access/${h.id}`, { method: "DELETE" });
       await load();
     } catch (e) {
-      setError(errorText(e));
+      setError(`Couldn’t delete ${h.label}: ${errorText(e)}`);
+    } finally {
+      setDeleting(null);
     }
   };
 
@@ -313,15 +333,16 @@ export default function HostAccessPage() {
     <div className="@container flex flex-col gap-4">
       <SectionHeader
         title="Host access"
-        description="Manage registered hosts and check whether bots can sign in over SSH with this installation’s key."
-        rightSlot={editing === null && (
-          <button onClick={() => setEditing("new")} className="inline-flex min-h-[44px] items-center gap-2 rounded-lg border border-white/10 px-3 text-body text-white/80">
+        description={canManage ? "Manage registered hosts and check whether bots can sign in over SSH with this installation’s key."
+          : `The computers bots may sign in to over SSH. ${ADMIN_ONLY_NOTE}`}
+        rightSlot={canManage && editing === null && (
+          <button onClick={() => void edit("new")} className="inline-flex min-h-[44px] items-center gap-2 rounded-lg border border-white/10 px-3 text-body text-white/80">
             <Plus className="h-4 w-4" /> Add host
           </button>
         )}
       />
 
-      <div className={`rounded-lg px-3 py-2 text-body ${canCheck || access === "checking" ? "border border-white/10 text-white/80" : "bg-amber-500/10 text-amber-200"}`}>
+      {canManage && <div className={`rounded-lg px-3 py-2 text-body ${canCheck || access === "checking" ? "border border-white/10 text-white/80" : "bg-amber-500/10 text-amber-200"}`}>
         <p role="status">{CHECK_ACCESS[access]}{checkPrevented && " No host check was started."}</p>
         {access === "sign-in" && (
           <button type="button" onClick={() => window.location.reload()} className="mt-2 min-h-[44px] rounded-lg border border-white/20 px-3 text-white">Return to sign-in</button>
@@ -329,8 +350,9 @@ export default function HostAccessPage() {
         {access === "unavailable" && (
           <button type="button" disabled={running !== null} onClick={() => void retryAccess()} className="mt-2 min-h-[44px] rounded-lg border border-white/20 px-3 text-white disabled:opacity-50">Check access again</button>
         )}
-      </div>
+      </div>}
 
+      <LoadError what="Hosts" load={query} />
       {error && <p role="alert" className="rounded-lg bg-red-500/10 px-3 py-2 text-caption text-red-300">{error}</p>}
 
       {canCheck && (
@@ -362,8 +384,8 @@ export default function HostAccessPage() {
 
       {editing === "new" && <HostForm initial={EMPTY} onSave={(d) => save("new", d)} onCancel={() => setEditing(null)} />}
 
-      {loaded && hosts.length === 0 && editing !== "new" && (
-        <p className="text-caption text-white/50">No hosts yet. Add one; the defaults point at the computer running this installation.</p>
+      {query.data && hosts.length === 0 && editing !== "new" && (
+        <p className="text-caption text-white/50">No hosts yet.{canManage && " Add one; the defaults point at the computer running this installation."}</p>
       )}
 
       {/* Desktop uses the space: host cards flow into columns. */}
@@ -419,7 +441,7 @@ export default function HostAccessPage() {
                   );
                 })()}
                 {canCheck && <p className="mt-2 text-caption text-white/70">{pinned ? "Host key trusted. Test with the existing bot key." : "No host key trusted yet. Start a test to read and confirm it."}</p>}
-                <div className="mt-3 flex flex-wrap gap-2">
+                {canManage && <div className="mt-3 flex flex-wrap gap-2">
                   {canCheck && (
                     <button type="button" disabled={running !== null}
                       aria-expanded={pinned ? undefined : guidanceOpen}
@@ -434,9 +456,9 @@ export default function HostAccessPage() {
                     </button>
                   )}
                   {canCheck && pinned && opButton(h, "remove", "Revoke key")}
-                  <button aria-label={`Edit ${h.label}`} onClick={() => setEditing(h.id)} className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg border border-white/10 text-white/70"><Pencil className="h-4 w-4" /></button>
-                  <button aria-label={`Delete ${h.label}`} onClick={() => remove(h)} className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg border border-white/10 text-red-300/80"><Trash2 className="h-4 w-4" /></button>
-                </div>
+                  <button aria-label={`Edit ${h.label}`} onClick={() => void edit(h.id)} className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg border border-white/10 text-white/70"><Pencil className="h-4 w-4" /></button>
+                  <button aria-label={`Delete ${h.label}`} disabled={deleting === h.id} onClick={() => remove(h)} className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg border border-white/10 text-red-300/80 disabled:opacity-50">{deleting === h.id ? <Loader2 className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />}</button>
+                </div>}
                 {canCheck && !pinned && (
                   <div id={`host-trust-${h.id}`} hidden={!guidanceOpen} className="mt-3 rounded-lg border border-white/10 p-3 text-body text-white/80">
                     <p>Read the host key first. Compare its fingerprint on that computer before trusting it. Then choose <strong>Test SSH login</strong> again. If the bot key is already authorized, don’t install it again.</p>

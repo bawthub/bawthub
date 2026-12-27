@@ -104,8 +104,8 @@ function useManualSpeak(selectedBot: string): ManualSpeak {
   const arbiter = voiceCall.outputArbiter.arbiter;
   const {
     outputRef,
-    bufferedSecondsRef,
     getBufferedSeconds,
+    resetOutput,
     setupOutput,
     playOpusChunk,
     setOutputGain,
@@ -151,9 +151,8 @@ function useManualSpeak(selectedBot: string): ManualSpeak {
 
   const flushLocalAudio = useCallback(() => {
     pendingAudioRef.current = [];
-    outputRef.current?.outputWorklet.port.postMessage({ type: "reset" });
-    bufferedSecondsRef.current = 0;
-  }, [outputRef, bufferedSecondsRef]);
+    resetOutput();
+  }, [resetOutput]);
 
   // Tear down the current utterance's WS + drain loop. `finished` distinguishes
   // a natural end (leave the pipeline warm, release the iOS audio session) from

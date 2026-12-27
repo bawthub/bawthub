@@ -263,3 +263,14 @@ test("an untouched number never overwrites a value changed elsewhere while it wa
   assert.deepEqual(calls, []);
   assert.equal(input.value, "12000");
 });
+
+test("someone who isn't an admin reads every value in the list, with nothing to edit or reset", async (t) => {
+  const h = await harness(t);
+  const resolved = new Map<string, ResolvedSetting>([["history_tokens", { value: 30000, source: "bot" }]]);
+  for (const scope of [{ type: "global" }, { type: "bot", slug: "fixture" }] as const) {
+    await h.render(<List scope={scope} schema={{}} resolved={resolved} readOnly />);
+    assert.match(h.host.textContent ?? "", /History tokens.*30,000/);
+    assert.equal(h.host.querySelectorAll("input, select, textarea, [role=switch], [aria-haspopup=listbox], [aria-label^=Reset]").length, 0);
+    assert.doesNotMatch(h.host.textContent ?? "", /Advanced job parameters/);
+  }
+});

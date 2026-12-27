@@ -7,11 +7,13 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ChatStreamProvider, useChatStream } from "./ChatStreamContext";
 import { VoiceCallProvider } from "../../VoiceCallContext";
 import { useSendMessage } from "./useSendMessage";
-import { resetHeldSendsForTest, type HeldSend } from "./appDownHold";
+import { useSideChats } from "../sideChat/sideChatStore";
+import { AppStillDownError, resetHeldSendsForTest, type HeldSend } from "./appDownHold";
 import { useImageAttachments, type ImageAttachment } from "../useImageAttachments";
 import { useChatStore } from "../useChatStore";
 import { getChatDraft, useChatUiStore } from "../useChatUiStore";
 import { randomUuid } from "@/lib/randomUuid";
+import { emitAppEvent } from "@/lib/appEvents";
 
 // TASK-3749: a send takes its attachments out of the composer as its bubble
 // appears, and whatever is not sent comes back.
@@ -34,7 +36,8 @@ const attachment = (name: string, kind: "image" | "file" = "image"): ImageAttach
   dataUrl: kind === "image" ? `data:image/png;base64,${btoa(name)}` : "",
 });
 
-async function fixture(t: TestContext, { tags = [], running = false, dropped = false, sessionId }: { tags?: string[]; running?: boolean; dropped?: boolean; sessionId?: string } = {}) {
+/** `announced`: the turn the app stream announces before a `dropped` send loses its connection. */
+async function fixture(t: TestContext, { tags = [], running = false, dropped = false, arrived = null, sessionId, isAgentBot = true, announced }: { tags?: string[]; running?: boolean; dropped?: boolean; arrived?: boolean | null; sessionId?: string; isAgentBot?: boolean; announced?: "this message" | "another message" | "another reply" } = {}) {
   const { createRoot } = await import("react-dom/client");
   const bot = `image-send-${randomUuid()}`;
   const host = document.createElement("div"); document.body.append(host);
@@ -45,7 +48,7 @@ async function fixture(t: TestContext, { tags = [], running = false, dropped = f
   const chats: string[] = [];
   const steers: string[] = [];
   const held: HeldSend[] = [];
-  resetHeldSendsForTest({ listen: () => noop, store: {
+  resetHeldSendsForTest({ listen: () => noop, arrived: async () => arrived, store: {
     load: async () => [], get: async id => held.find(h => h.messageId === id), put: async entry => { held.push(entry); }, remove: async () => {},
   } });
   let uploads = 0;
@@ -63,6 +66,12 @@ async function fixture(t: TestContext, { tags = [], running = false, dropped = f
     }
     if (path === "/api/chat" && init?.method === "POST") {
       chats.push(String(init.body));
+      const sent = JSON.parse(String(init.body));
+      if (announced) emitAppEvent("app:turn-announced", {
+        _type: "turn_start", turn_id: "started-turn", bot_id: bot, user_id: "fixture-user", role: "user", ts: 1,
+        trigger_message_id: announced === "another message" ? randomUuid() : sent.user_message_id,
+        assistant_message_id: announced === "another reply" ? randomUuid() : sent.assistant_message_id,
+      });
       if (dropped) throw new TypeError("Failed to fetch");
       return new Response(new ReadableStream(), { headers: { "Content-Type": "text/event-stream" } });
     }
@@ -78,7 +87,7 @@ async function fixture(t: TestContext, { tags = [], running = false, dropped = f
     const chatStream = useChatStream();
     const imageAttach = useImageAttachments(bot, { allowFiles: true });
     const send = useSendMessage({
-      selectedBot: bot, selectedUser: "fixture-user", sessionId, isAgentBot: true, canSteer: running,
+      selectedBot: bot, selectedUser: "fixture-user", sessionId, isAgentBot, canSteer: running,
       injectUserPrefix: false, ttsMode: false, isTouchDevice: true, imageAttach, chatStream,
       setInputValue: value => useChatUiStore.getState().setDraft(bot, value), setIsLoading: noop,
     });
@@ -96,6 +105,7 @@ async function fixture(t: TestContext, { tags = [], running = false, dropped = f
     attach: (...items: ImageAttachment[]) => act(async () => useChatUiStore.getState().setImages(bot, prev => [...prev, ...items])),
     /** Click Send, and stop while the uploads are still running. */
     async send() { await act(async () => { void api(); await Promise.resolve(); }); await settle(); },
+    resend: (entry: HeldSend) => api(entry.text, { held: entry }),
     /** Press Enter as a browser does: React paints between the send's steps. */
     async pressEnter() {
       Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: false });
@@ -199,6 +209,32 @@ test("a send whose connection drops is held to be checked, not failed", async t 
   } finally { await f.dispose(); }
 });
 
+// TASK-4261: a reply that has started proves its message was sent.
+for (const isAgentBot of [false, true]) {
+  const kind = isAgentBot ? "agent" : "plain";
+  test(`a ${kind} bot's send whose reply started is not held when its connection drops`, async t => {
+    const f = await fixture(t, { dropped: true, isAgentBot, announced: "this message" });
+    try {
+      await f.type("sent"); await f.send(); await settle();
+      assert.equal(f.chats.length, 1); assert.equal(f.held.length, 0);
+      assert.deepEqual(useChatStore.getState().getBotState(f.bot).messages.map(m => [m.role, m.content]), [["user", "sent"]]);
+      assert.equal(f.draft(), "");
+      assert.equal(f.statuses.at(-1), "error", "left for the pane to pick the reply up again");
+    } finally { await f.dispose(); }
+  });
+
+  for (const announced of ["another message", "another reply"] as const) {
+    test(`a ${kind} bot's send still waits when only ${announced} started`, async t => {
+      const f = await fixture(t, { dropped: true, isAgentBot, announced });
+      try {
+        await f.type("lost"); await f.send(); await settle();
+        assert.deepEqual(f.held.map(h => [h.text, h.inflight]), [["lost", true]]);
+        assert.match(useChatStore.getState().getBotState(f.bot).messages[1].content, /waits here/);
+      } finally { await f.dispose(); }
+    });
+  }
+}
+
 test("a held send never shows as failed and leaves no reply running", async t => {
   const f = await fixture(t, { dropped: true });
   try {
@@ -220,4 +256,39 @@ test("a private bot's image shows as not stored from the first paint and is neve
     assert.deepEqual(f.bubbles()[0].attachments?.map(a => [a.filename, a.inline]), [["a.png", true]]);
     assert.ok(!f.bubbles()[0].uploading);
   } finally { await f.dispose(); }
+});
+
+for (const arrived of [true, false, null]) {
+  test(`a private bot's image whose connection drops ${arrived ? "stays sent when it arrived" : "comes back to the box"} (${arrived})`, async t => {
+    const f = await fixture(t, { tags: ["private"], dropped: true, arrived });
+    try {
+      await f.type("keep this here"); await f.attach(attachment("a.png"));
+      await f.send(); await settle();
+      assert.equal(f.chats.length, 1); assert.equal(f.held.length, 0, "never saved");
+      assert.equal(f.draft(), arrived ? "" : "keep this here");
+      assert.deepEqual(f.composer().map(i => i.file.name), arrived ? [] : ["a.png"]);
+      assert.equal(f.bubbles().length, arrived ? 1 : 0);
+      assert.ok(!f.statuses.includes("error"), f.statuses.join("|"));
+    } finally { await f.dispose(); }
+  });
+}
+
+test("the words sent with /new are held like any others", async t => {
+  const f = await fixture(t, { dropped: true });
+  try {
+    await f.type("/new start here"); await f.send(); await settle();
+    assert.equal(f.chats.length, 1);
+    assert.deepEqual(f.held.map(h => [h.text, h.inflight, h.messageId]), [["/new start here", true, JSON.parse(f.chats[0]).user_message_id]]);
+    assert.equal(f.bubbles().length, 1);
+  } finally { await f.dispose(); }
+});
+
+test("a waiting /new that the side chat's reply blocks keeps waiting", async t => {
+  const f = await fixture(t);
+  const entry: HeldSend = { messageId: randomUuid(), userId: "fixture-user", botId: f.bot, sessionId: null, text: "/new start here", timestamp: "t", images: [], attachments: [], heldAt: 1 };
+  try {
+    await act(async () => { useSideChats.setState({ sideTurns: { "side-turn": f.bot } } as never); useChatStore.getState().addActiveTurn(f.bot, "side-turn"); });
+    await assert.rejects(f.resend(entry), AppStillDownError);
+    assert.equal(f.chats.length, 0);
+  } finally { useSideChats.setState({ sideTurns: {} }); await f.dispose(); }
 });

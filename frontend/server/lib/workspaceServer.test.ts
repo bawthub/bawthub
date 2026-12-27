@@ -28,10 +28,10 @@ test("TASK-3922: a workspace server keeps its health and inventory to itself; a 
     if (init?.method === "POST") sent.push(String(url).split("/v1/events/")[1]);
     return new Response("{}", { status: 202 });
   });
-  await publishHealthChanged({ status: "ok" }, true);
+  await publishHealthChanged({ status: "ok" }, { status: "ok" }, true);
   await publishServicesChanged({}, true);
   assert.deepEqual(sent, []);
-  await publishHealthChanged({ status: "ok" }, false);
+  await publishHealthChanged({ status: "ok" }, { status: "ok" }, false);
   await publishServicesChanged({}, false);
   // A write is real wherever it was made.
   await publishTaskChanged(new Set(["task"]));

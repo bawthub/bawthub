@@ -7,6 +7,7 @@ import {
   type SlashCommand,
 } from "@/lib/slashCommands";
 import { APP_ACTIONS, type AppActionId } from "@/lib/appActions";
+import { useOverlayEscape } from "@/lib/ui/useOverlayEscape";
 import type { SlashCommandInput } from "./useSlashCommands";
 
 export interface SlashCommandEditorProps {
@@ -41,6 +42,7 @@ function SlashCommandEditor({
   const [color, setColor] = useState(initial?.color ?? COLOR_CHOICES[0]);
   const [actionId, setActionId] = useState<AppActionId | null>(initial?.actionId ?? null);
 
+  useOverlayEscape(true, onCancel);
   const runsAction = actionId !== null;
   const canSave = trigger.trim().length > 0 && (runsAction || template.trim().length > 0) && !busy;
 
@@ -73,12 +75,6 @@ function SlashCommandEditor({
       className="absolute bottom-full left-0 mb-2 z-40 w-[22rem] max-w-[calc(100vw-1.5rem)] max-h-[24rem] overflow-y-auto rounded-2xl border border-white/15 bg-slate-900/95 backdrop-blur-md shadow-xl p-3 space-y-2.5"
       role="dialog"
       aria-label={initial ? "Edit slash command" : "New slash command"}
-      onKeyDown={(e) => {
-        if (e.key === "Escape") {
-          e.preventDefault();
-          onCancel();
-        }
-      }}
     >
       <div className="flex items-center justify-between">
         <span className="text-body font-medium text-white/85">

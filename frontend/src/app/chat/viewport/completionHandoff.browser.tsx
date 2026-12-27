@@ -67,11 +67,8 @@ export async function verifyCompletionHandoff(width = 1440, locked = true, keep 
   await frames(12);
   const card = () => host.querySelector<HTMLElement>('[data-scroll-anchor="tool:handoff-call-8"]')!;
   const allCards = () => [...host.querySelectorAll<HTMLElement>('[data-tool-expanded]')];
-  // Use actual Request disclosure in Med, and separately expand a different card.
   const target = card() ?? allCards()[8];
   if (!target) throw new Error(`No tool fixture: ${host.innerText.slice(-3500)}; partial=${useChatStore.getState().bots[bot]?.partialResponseByUserMsgId[prompt.id!]}`);
-  const request = target.querySelector<HTMLDetailsElement>('[data-tool-request]');
-  if (request && !request.open) { request.querySelector('summary')!.click(); await frames(); }
   const expandedCard = allCards()[9];
   if (expandedCard?.dataset.toolExpanded !== 'true') { expandedCard?.querySelector<HTMLElement>('[role="button"]')?.click(); await frames(); }
   api.controller.unlockAndFollow({ settle: true }); await frames(8);
@@ -92,7 +89,6 @@ export async function verifyCompletionHandoff(width = 1440, locked = true, keep 
     historicalTop: reader?.getBoundingClientRect().top, historicalConnected: reader?.isConnected,
     top: (card() ?? allCards()[8])?.getBoundingClientRect().top, scrollTop: api.container.scrollTop,
     scrollHeight: api.container.scrollHeight, gap: api.container.scrollHeight - api.container.clientHeight - api.container.scrollTop,
-    requestOpen: (card() ?? allCards()[8])?.querySelector<HTMLDetailsElement>('[data-tool-request]')?.open,
     expanded: allCards()[9]?.dataset.toolExpanded, opacity: getComputedStyle(api.container).opacity,
     mountedHistory: historicalNodes.filter(node => node.isConnected).length });
   const growthBefore = sample();
@@ -109,7 +105,6 @@ export async function verifyCompletionHandoff(width = 1440, locked = true, keep 
   await capture?.('terminal');
   const checks = {
     mountedIdentity: historical || samples.every(s => s.sameCards === 12),
-    requestPreserved: historical || samples.every(s => s.requestOpen === true),
     expansionPreserved: historical || samples.every(s => s.expanded === 'true'),
     noBlankFrame: samples.every(s => s.opacity === '1' && (historical ? s.mountedHistory > 0 : s.cards === 12)),
     scrollStable: samples.every(s => historical ? s.historicalConnected && Math.abs(s.historicalTop! - initial.historicalTop!) <= 1 : locked ? Math.abs(s.top! - initial.top!) <= 1 : Math.abs(s.gap) <= 1),

@@ -1,18 +1,23 @@
 "use client";
 
+import { failureText } from "@/lib/apiClient";
 import { SwitchTrack } from "@/lib/ui/Switch";
-import { Check, Copy, ExternalLink, Loader2, RefreshCw } from "lucide-react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import type { UpdateChannel } from "@/lib/wire/settings";
+import { ExternalLink, Loader2, RefreshCw } from "lucide-react";
+import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import clsx from "clsx";
+import PhoneAccessSetup from "../_components/PhoneAccessSetup";
 import SectionHeader from "../_components/SectionHeader";
-import { copyToClipboard } from "@/lib/clipboard";
+import LoadError from "../../_components/LoadError";
+import { useSaveSection } from "@/lib/ui/SaveBar";
+import { CopyLine } from "@/lib/ui/CopyLine";
 import { CoreMarkdown } from "@/lib/MarkdownRenderer";
-import { useLiveRefresh } from "@/lib/notifications/liveRefresh";
 import { requestApi } from "@/lib/opsApi";
 import {
-  addressPanel, labelProblem, liveCallWarning, PHONE_ACCESS_COMMAND, updateCommands, updateHeadline, upgradePanel, type UpdatesView, type UpdateChannel,
+  addressPanel, labelProblem, liveCallWarning, updateCommands, updateHeadline, upgradePanel, type UpdatesView,
 } from "./updatesView";
+import { UPDATES_API, UPDATES_KEY, useUpdatesView } from "./useUpdatesView";
 
 /**
  * Settings › Updates (TASK-2532): the installed release, the newest one on
@@ -25,34 +30,8 @@ import {
  * status shows here again after the update restarts BawtHub.
  */
 
-const UPDATES_API = "/api/system/updates";
-const KEY = ["system-updates"];
-
 function errorText(err: unknown) {
-  return err instanceof Error ? err.message : "Something went wrong.";
-}
-
-function CopyLine({ command, label = "Copy command", large = false }: { command: string; label?: string; large?: boolean }) {
-  const [copied, setCopied] = useState(false);
-  return (
-    <div className="flex items-center gap-2 rounded-lg border border-white/10 bg-black/30 p-2">
-      <code className={clsx("min-w-0 flex-1 font-mono [overflow-wrap:anywhere]", large ? "text-body font-semibold text-white" : "text-caption text-white/80")}>{command}</code>
-      <button
-        type="button"
-        aria-label={label}
-        className="flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-white/60 hover:bg-white/10 hover:text-white"
-        onClick={() => {
-          void copyToClipboard(command).then((ok) => {
-            if (!ok) return;
-            setCopied(true);
-            setTimeout(() => setCopied(false), 1500);
-          });
-        }}
-      >
-        {copied ? <Check className="h-4 w-4 text-emerald-400" /> : <Copy className="h-4 w-4" />}
-      </button>
-    </div>
-  );
+  return failureText(err) ?? "Something went wrong.";
 }
 
 function Card({ title, children }: { title: string; children: ReactNode }) {
@@ -89,6 +68,7 @@ function AddressCard({ view, busy, onRename }: { view: UpdatesView; busy: boolea
   const [confirming, setConfirming] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
+  useSaveSection({ dirty: editing && !!label, discard: () => { setEditing(false); setLabel(""); } });
   if (!panel.origin) return null;
 
   const problem = labelProblem(label);
@@ -122,14 +102,7 @@ function AddressCard({ view, busy, onRename }: { view: UpdatesView; busy: boolea
       </p>
       <CopyLine command={panel.origin} label="Copy address" large />
       {panel.thisComputerOnly ? (
-        <div className="mt-3">
-          <p className="mb-1 text-caption text-white/60">
-            For phone access on the same network, run this in a terminal on the BawtHub computer. On Windows, open
-            BawtHub&apos;s Linux terminal first (<code className="whitespace-nowrap font-mono">wsl -d BawtHub</code>). Once
-            setup succeeds, the new address appears here.
-          </p>
-          <CopyLine command={PHONE_ACCESS_COMMAND} />
-        </div>
+        <div className="mt-3"><PhoneAccessSetup /></div>
       ) : null}
       {panel.renaming ? (
         <p role="status" className="mt-2 flex items-start gap-2 text-body text-sky-200">
@@ -157,7 +130,7 @@ function AddressCard({ view, busy, onRename }: { view: UpdatesView; busy: boolea
         <button
           type="button"
           onClick={() => { setEditing(true); setLabel(""); setCheck(null); }}
-          className="mt-2 min-h-9 rounded-lg border border-white/15 px-3 text-caption text-white/80 hover:bg-white/10"
+          className="mt-2 min-h-9 pointer-coarse:min-h-11 rounded-lg border border-white/15 px-3 text-caption text-white/80 hover:bg-white/10"
         >
           Rename
         </button>
@@ -176,7 +149,7 @@ function AddressCard({ view, busy, onRename }: { view: UpdatesView; busy: boolea
               autoCorrect="off"
               spellCheck={false}
               maxLength={30}
-              className="min-h-9 min-w-[4rem] flex-1 bg-transparent text-body text-white outline-none"
+              className="min-h-9 pointer-coarse:min-h-11 min-w-[4rem] flex-1 bg-transparent text-body text-white outline-none"
             />
             <span className="truncate text-caption text-white/40">{suffix}</span>
           </div>
@@ -192,11 +165,11 @@ function AddressCard({ view, busy, onRename }: { view: UpdatesView; busy: boolea
                   type="button"
                   disabled={busy || !ready}
                   onClick={() => { setConfirming(false); setEditing(false); onRename(label); }}
-                  className="min-h-9 rounded-lg bg-emerald-600 px-3 text-caption font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
+                  className="min-h-9 pointer-coarse:min-h-11 rounded-lg bg-emerald-600 px-3 text-caption font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
                 >
                   Change to {label}{suffix}
                 </button>
-                <button type="button" onClick={() => setConfirming(false)} className="min-h-9 rounded-lg border border-white/15 px-3 text-caption text-white/80 hover:bg-white/10">
+                <button type="button" onClick={() => setConfirming(false)} className="min-h-9 pointer-coarse:min-h-11 rounded-lg border border-white/15 px-3 text-caption text-white/80 hover:bg-white/10">
                   Back
                 </button>
               </div>
@@ -207,11 +180,11 @@ function AddressCard({ view, busy, onRename }: { view: UpdatesView; busy: boolea
                 type="button"
                 disabled={busy || !ready}
                 onClick={() => setConfirming(true)}
-                className="min-h-9 rounded-lg border border-emerald-400/40 bg-emerald-500/15 px-3 text-caption font-semibold text-emerald-200 hover:bg-emerald-500/25 disabled:opacity-50"
+                className="min-h-9 pointer-coarse:min-h-11 rounded-lg border border-emerald-400/40 bg-emerald-500/15 px-3 text-caption font-semibold text-emerald-200 hover:bg-emerald-500/25 disabled:opacity-50"
               >
                 Rename
               </button>
-              <button type="button" onClick={() => setEditing(false)} className="min-h-9 rounded-lg border border-white/15 px-3 text-caption text-white/80 hover:bg-white/10">
+              <button type="button" onClick={() => setEditing(false)} className="min-h-9 pointer-coarse:min-h-11 rounded-lg border border-white/15 px-3 text-caption text-white/80 hover:bg-white/10">
                 Cancel
               </button>
             </div>
@@ -272,14 +245,14 @@ function UpgradeCard({ view, busy, onAsk, onUpgrade }: {
                 type="button"
                 disabled={busy}
                 onClick={() => { setConfirming(null); onUpgrade(offer); }}
-                className="inline-flex min-h-9 items-center gap-2 rounded-lg bg-emerald-600 px-3 text-caption font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
+                className="inline-flex min-h-9 pointer-coarse:min-h-11 items-center gap-2 rounded-lg bg-emerald-600 px-3 text-caption font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
               >
                 Update now
               </button>
               <button
                 type="button"
                 onClick={() => setConfirming(null)}
-                className="min-h-9 rounded-lg border border-white/15 px-3 text-caption text-white/80 hover:bg-white/10"
+                className="min-h-9 pointer-coarse:min-h-11 rounded-lg border border-white/15 px-3 text-caption text-white/80 hover:bg-white/10"
               >
                 Cancel
               </button>
@@ -289,7 +262,7 @@ function UpgradeCard({ view, busy, onAsk, onUpgrade }: {
               type="button"
               disabled={busy}
               onClick={() => { setConfirming(offer); onAsk(); }}
-              className="inline-flex min-h-9 items-center gap-2 rounded-lg border border-emerald-400/40 bg-emerald-500/15 px-3 text-caption font-semibold text-emerald-200 hover:bg-emerald-500/25 disabled:opacity-50"
+              className="inline-flex min-h-9 pointer-coarse:min-h-11 items-center gap-2 rounded-lg border border-emerald-400/40 bg-emerald-500/15 px-3 text-caption font-semibold text-emerald-200 hover:bg-emerald-500/25 disabled:opacity-50"
             >
               {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
               Update to {offer}
@@ -333,20 +306,16 @@ function AutoCheckRow({ on, canManage, busy, onChange }: { on: boolean; canManag
 
 export default function UpdatesPage() {
   const client = useQueryClient();
-  const query = useQuery({ queryKey: KEY, queryFn: () => requestApi<UpdatesView>(UPDATES_API) });
+  const query = useUpdatesView();
   const view = query.data;
   const [busy, setBusy] = useState<"check" | "channel" | "auto" | "upgrade" | "rename" | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
-  const error = actionError ?? (query.error ? errorText(query.error) : null);
-
-  // The server's scheduled check marks release_updates when its result moves.
-  useLiveRefresh(() => { void query.refetch(); }, { stateTopics: ["release_updates"] });
 
   const act = async (kind: "check" | "channel" | "auto" | "upgrade" | "rename", init: RequestInit, path: string) => {
     setBusy(kind);
     setActionError(null);
     try {
-      client.setQueryData(KEY, await requestApi<UpdatesView>(path, init));
+      client.setQueryData(UPDATES_KEY, await requestApi<UpdatesView>(path, init));
     } catch (err) {
       setActionError(errorText(err));
     } finally {
@@ -377,7 +346,7 @@ export default function UpdatesPage() {
             type="button"
             onClick={checkNow}
             disabled={busy !== null}
-            className="inline-flex min-h-9 items-center gap-2 rounded-lg border border-white/15 px-3 text-caption text-white/80 hover:bg-white/10 disabled:opacity-50"
+            className="inline-flex min-h-9 pointer-coarse:min-h-11 items-center gap-2 rounded-lg border border-white/15 px-3 text-caption text-white/80 hover:bg-white/10 disabled:opacity-50"
           >
             {busy === "check" ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
             Check now
@@ -385,7 +354,8 @@ export default function UpdatesPage() {
         ) : null}
       />
 
-      {error ? <p role="alert" className="rounded-lg bg-red-500/10 p-2 text-caption text-red-300">{error}</p> : null}
+      <LoadError what="Update details" kept="details" load={query}>{query.error ? errorText(query.error) : null}</LoadError>
+      {actionError ? <p role="alert" className="rounded-lg bg-red-500/10 p-2 text-caption text-red-300">{actionError}</p> : null}
       {query.isPending ? <p className="text-caption text-white/50">Checking…</p> : null}
 
       {view && headline ? (
@@ -414,7 +384,7 @@ export default function UpdatesPage() {
                   aria-pressed={view.channel === channel}
                   onClick={() => { if (channel !== view.channel) void setChannel(channel); }}
                   className={clsx(
-                    "min-h-9 rounded-lg border px-3",
+                    "min-h-9 pointer-coarse:min-h-11 rounded-lg border px-3",
                     view.channel === channel ? "border-sky-400/50 bg-sky-500/15 text-sky-200" : "border-white/10 text-white/60",
                     view.canManage ? "hover:bg-white/10" : "cursor-default",
                   )}

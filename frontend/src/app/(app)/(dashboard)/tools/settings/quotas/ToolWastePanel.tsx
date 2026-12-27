@@ -1,5 +1,6 @@
 "use client";
 
+import { failureInWords } from "@/lib/requestError";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { useBotColors } from "@/lib/bots/useBotColors";
@@ -79,7 +80,7 @@ export const toolRangeText = (days: number) => days === 1 ? "24 hours" : `${days
 async function fetchToolWaste(days: number): Promise<ToolWasteReport> {
   const res = await fetch(`/api/chat/proxy/v1/usage/tool-waste?days=${days}`, { cache: "no-store" });
   if (res.status === 503) throw new Error("Tool waste report unavailable");
-  if (!res.ok) throw new Error(`Tool waste request failed (${res.status})`);
+  if (!res.ok) throw failureInWords(res, new Error(`Tool waste request failed (${res.status})`));
   const json = (await res.json()) as Partial<ToolWasteReport>;
   return { days, bots: json.bots ?? [], ranked: json.ranked ?? [], low_sample: json.low_sample ?? [] };
 }

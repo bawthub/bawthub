@@ -1,8 +1,9 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
+import { toEpochMs } from "@/lib/dates";
 import { useBotBySlug } from "@/lib/useBots";
 import { cancelQueuedDelivery } from "./cancelQueuedDelivery";
 import { useOrdinaryQueuedDeliveries, type QueuedDelivery } from "./turns/ordinaryQueuedDeliveries";
-import { canSendNow, queuedLabel, sendNowCopy, STEERING_LABEL } from "./turns/queuedWaitReason";
+import { canSendNow, queuedLabel, queuedRunLabel, sendNowCopy, STEERING_LABEL } from "./turns/queuedWaitReason";
 import { sendQueuedDeliveryNow } from "./sendQueuedDeliveryNow";
 import { useSideChats } from "./sideChat/sideChatStore";
 import { retrySender } from "./stream/sendAnyway";
@@ -14,40 +15,63 @@ import { canEditQueued, startQueuedEdit, useQueuedEdit } from "./queuedEdit";
 import { useCachedLiveOpsJobs } from "../system/useLiveOpsJobs";
 import { holdingJobForBot, operationLabel } from "../system/liveOpsJobs";
 
-type Props = { messageId: string; entry: QueuedDelivery; /** Its content; with it the row offers Edit. */ message?: Message; /** The bubble's side. */ align?: "start" | "end" };
+type Props = { messageId: string; entry: QueuedDelivery; /** Its content; with it the row offers Edit. */ message?: Message; /** The bubble's side. */ align?: "start" | "end"; /** How many messages from others this label speaks for, once they wait for sure. */ run?: number };
 
 /** Idle sends use ordinary admission, not QueuedSteerStatus. Suppress its whole
  * transient row for the same second, without delaying authoritative state.
  * Unmount/identity changes cancel the timer; no stale Cancel control survives. */
-export function SettledOrdinaryQueuedDeliveryStatus({ messageId, entry, message, align }: Props) {
+export function SettledOrdinaryQueuedDeliveryStatus({ messageId, entry, message, align, run }: Props) {
   const { bot } = useBotBySlug(entry.botId);
-  if (entry.state === "failed") return <FailedDeliveryStatus messageId={messageId} entry={entry} text={message?.content ?? ""} />;
+  if (entry.state === "failed") return <FailedDeliveryStatus messageId={messageId} entry={entry} message={message} />;
   if (entry.state === "cancelled") return <CancelledDeliveryStatus messageId={messageId} entry={entry} />;
+  // Behind a running turn there is no quick admission to wait out, and a label
+  // that came a second late would move the queue under the reader.
+  if (run) return <OrdinaryQueuedDeliveryStatus messageId={messageId} entry={entry} botName={bot?.name} botBackend={bot?.agent_backend} align={align} run={run} />;
   return <DelayedOrdinaryQueuedDeliveryStatus key={JSON.stringify([messageId, entry.botId, entry.deliveryId])}
     messageId={messageId} entry={entry} message={message} botName={bot?.name} botBackend={bot?.agent_backend} align={align} />;
 }
 
 const ROW_BUTTON = "min-h-11 rounded-lg px-3 ring-1 transition-colors hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/80";
 
+/** What a Retry sends again. Files given inline to a private bot were never stored. */
+const storedFiles = (message?: Message) => (message?.attachments ?? []).filter((file) => !file.inline);
+const sameSend = (a: Message, b: Message) => a.content.trim() === b.content.trim()
+  && storedFiles(a).map((file) => file.assetId).join() === storedFiles(b).map((file) => file.assetId).join();
+
+/** TASK-4439: the same message went out again after this one failed, from any device. */
+function sentAgain(messages: Message[], failed: Message | undefined, entry: QueuedDelivery): boolean {
+  const failedAt = toEpochMs(entry.failedAt);
+  if (!failed || failedAt === null) return false;
+  return messages.some((other) => other.role === "user" && other.id !== failed.id
+    && (toEpochMs(other.timestamp) ?? 0) > failedAt && sameSend(other, failed));
+}
+
 /** TASK-3484: a FAILED delivery stays on its bubble, never silently lost.
- * Retry is an ordinary send of the same text; this local bubble goes with it. */
-export function FailedDeliveryStatus({ messageId, entry, text }: { messageId: string; entry: QueuedDelivery; text: string }) {
+ * Retry is an ordinary send of the same text and files; this local bubble goes
+ * with it, here and on every other device showing it. */
+export function FailedDeliveryStatus({ messageId, entry, message }: { messageId: string; entry: QueuedDelivery; message?: Message }) {
   // Retry is an ordinary send to Main, so a side chat's message never offers it (TASK-3888).
   const isSide = useSideChats((state) => !!state.sideMessages[messageId]);
   const sender = isSide ? null : retrySender(entry.botId);
-  function dismiss() {
-    useOrdinaryQueuedDeliveries.getState().retire(messageId, entry.deliveryId);
-    useChatStore.getState().removeMessage(entry.botId, messageId);
-  }
+  const text = message?.content ?? "";
+  const files = storedFiles(message);
+  const canRetry = !!sender && (!!text.trim() || files.length > 0);
+  const resent = useChatStore((state) => !isSide && sentAgain(state.bots[entry.botId]?.messages ?? [], message, entry));
+  const { botId, deliveryId } = entry;
+  const dismiss = useCallback(() => {
+    useOrdinaryQueuedDeliveries.getState().retire(messageId, deliveryId);
+    useChatStore.getState().removeMessage(botId, messageId);
+  }, [messageId, botId, deliveryId]);
+  useEffect(() => { if (resent) dismiss(); }, [resent, dismiss]);
   function retry() {
-    if (!sender || !text.trim()) return;
+    if (!sender || !canRetry) return;
     dismiss();
-    void sender(text);
+    void sender(text, files);
   }
   return (
-    <div className="mt-1 flex flex-wrap items-center justify-end gap-2 text-caption text-rose-200" role="alert">
+    <div className="mt-1 flex flex-wrap items-center justify-end gap-2 text-caption text-rose-200" role="alert" data-send-failed="">
       <span>Not delivered{entry.lastError ? ` · ${entry.lastError}` : ""}</span>
-      {sender && text.trim() && (
+      {canRetry && (
         <button type="button" onClick={retry} className={`${ROW_BUTTON} text-white ring-white/50`}>Retry</button>
       )}
       <button type="button" onClick={dismiss} className={`${ROW_BUTTON} text-white/80 ring-white/30`}>Dismiss</button>
@@ -83,7 +107,7 @@ function DelayedOrdinaryQueuedDeliveryStatus(props: Parameters<typeof OrdinaryQu
  * can't take a steer) or for a system hold (TASK-1676: a restart or freeze,
  * not the bot), so the label says when it goes, not just that it waits. */
 export function OrdinaryQueuedDeliveryStatus(
-  { messageId, entry, message, botName, botBackend, align }: Props & { botName?: string; botBackend?: string | null },
+  { messageId, entry, message, botName, botBackend, align, run = 1 }: Props & { botName?: string; botBackend?: string | null },
 ) {
 
   const jobs = useCachedLiveOpsJobs();
@@ -118,7 +142,7 @@ export function OrdinaryQueuedDeliveryStatus(
     : queuedLabel(entry.waitReason, botName || entry.botId, holdingJob ? operationLabel(holdingJob) : undefined, steerRefusal);
 
   // TASK-4004: a bot's or the system's message says where it is; it isn't the user's to cancel here.
-  if (entry.fromOther) return <div className={`mt-1 px-1 text-caption text-white/80 ${align === "start" ? "text-left" : "text-right"}`} role="status">{label}</div>;
+  if (entry.fromOther) return <div className={`mt-1 px-1 text-caption text-white/80 ${align === "start" ? "text-left" : "text-right"}`} role="status">{queuedRunLabel(label, run)}</div>;
 
   return (
     <div className="mt-1 flex flex-wrap items-center justify-end gap-2 text-caption text-white/80" role="status">

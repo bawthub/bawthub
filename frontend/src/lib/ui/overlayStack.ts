@@ -1,9 +1,9 @@
 /**
- * Escape closes only the topmost open ViewportOverlay (TASK-1407). One shared
- * window listener in the bubble phase walks a stack of open overlays, so a
- * nested overlay closes before the one under it, and a control that already
- * handled Escape (preventDefault, stopPropagation, or a listenTopmostEscape
- * child dialog) keeps the overlay open.
+ * Escape closes only the topmost open layer (TASK-1407): a dialog, menu or
+ * popover. One shared window listener in the bubble phase walks a stack of open
+ * layers, so a nested one closes before the one under it, and a control that
+ * already handled Escape (preventDefault or stopPropagation) keeps them open.
+ * Components register through useOverlayEscape.
  */
 /** `target`: the window the overlay opened in; each window's Escape closes only its own topmost overlay. */
 type Closer = { close: () => void; modal: boolean; target: EventTarget };
@@ -33,14 +33,12 @@ function notifyModal() {
 }
 
 /**
- * A popup control inside an overlay (Select, combobox) claims Escape only while
- * it is open. Consuming it while closed would leave the overlay unclosable.
- * Returns whether the control handled the key.
+ * Whether `target` has a layer open. For Escape that isn't about closing a layer
+ * (leaving a mode, clearing a selection, cancelling a row's edit): the open
+ * layer gets the key first.
  */
-export function consumeSelectEscape(event: { preventDefault(): void }, open: boolean): boolean {
-  if (!open) return false;
-  event.preventDefault();
-  return true;
+export function hasOpenOverlay(target: EventTarget): boolean {
+  return stack.some((entry) => entry.target === target);
 }
 
 /**
@@ -57,6 +55,18 @@ export function closeTopOverlay(target: EventTarget): boolean {
   return false;
 }
 
+/**
+ * Closes, topmost first, the overlays open in `target` now that are still open
+ * when the returned function runs. Each gets its own `close`, so one that asks
+ * before losing edits still asks.
+ */
+export function openOverlaysCloser(target: EventTarget): () => void {
+  const open = stack.filter((entry) => entry.target === target).reverse();
+  return () => {
+    for (const entry of open) if (stack.includes(entry)) entry.close();
+  };
+}
+
 /** `modal`: the overlay covers the page (counts toward openModalOverlays). */
 export function pushOverlayEscape(target: EventTarget, close: () => void, { modal = false }: { modal?: boolean } = {}): () => void {
   const entry: Closer = { close, modal, target };
@@ -65,7 +75,9 @@ export function pushOverlayEscape(target: EventTarget, close: () => void, { moda
   let l = listeners.get(target);
   if (!l) {
     const onKey = (event: Event) => {
-      if ((event as KeyboardEvent).key !== "Escape" || event.defaultPrevented) return;
+      // An Escape while composing text (IME) cancels the composition, not the layer.
+      const { key, isComposing } = event as KeyboardEvent;
+      if (key !== "Escape" || isComposing || event.defaultPrevented) return;
       if (closeTopOverlay(target)) event.preventDefault();
     };
     target.addEventListener("keydown", onKey);

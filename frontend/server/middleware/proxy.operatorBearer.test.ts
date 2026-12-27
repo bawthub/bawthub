@@ -10,6 +10,7 @@ import { TOKEN, withToken } from "../lib/auth/serviceTokenFixture";
 import { proxyRoutes } from "./proxy";
 import { routeGuard } from "./routeGuard";
 
+// "named": the person's own, but with no user_id; llm-bawt reads who it is from the headers.
 const MUTATIONS = [
   ["DELETE", "/v1/history", "own"],
   ["DELETE", "/v1/history/m1", "own"],
@@ -18,7 +19,7 @@ const MUTATIONS = [
   ["POST", "/v1/memory/restore", "own"],
   ["POST", "/v1/history/summarize", "admin"],
   ["POST", "/v1/history/summarize/rebuild", "admin"],
-  ["DELETE", "/v1/history/summary/s1", "admin"],
+  ["DELETE", "/v1/history/summary/s1", "named"],
 ] as const;
 const json = (schema: unknown) => ({ content: { "application/json": { schema } } });
 const OPENAPI = {
@@ -63,7 +64,7 @@ function appAs(identity: "person" | "bot" | "cron" | "nobody" | "member" | "admi
 }
 
 function mockBackend(t: TestContext) {
-  const calls: Array<{ url: URL; authorization: string | null; apiKey: string | null; body: unknown }> = [];
+  const calls: Array<{ url: URL; authorization: string | null; apiKey: string | null; user: string | null; admin: string | null; body: unknown }> = [];
   t.mock.method(globalThis, "fetch", async (input: string | URL | Request, options?: RequestInit) => {
     const url = new URL(String(input instanceof Request ? input.url : input));
     if (url.pathname === "/health") return Response.json({ ok: true });
@@ -71,6 +72,7 @@ function mockBackend(t: TestContext) {
     const sent = new Headers(options?.headers);
     calls.push({
       url, authorization: sent.get("authorization"), apiKey: sent.get("X-LLM-Bawt-Key"),
+      user: sent.get("X-BawtHub-User"), admin: sent.get("X-BawtHub-Admin"),
       body: typeof options?.body === "string" ? JSON.parse(options.body) : null,
     });
     return Response.json({ ok: true });
@@ -118,7 +120,7 @@ test("foreign owners are rejected before mutation credentials can be attached", 
   withToken(t);
   const calls = mockBackend(t);
   for (const [method, path, scope] of MUTATIONS) {
-    if (scope !== "own") continue;
+    if (scope === "admin") continue;
     const response = await appAs("member").request(`${origin}/api/chat/proxy${path}?user_id=bob`, {
       method, headers, body: method === "DELETE" ? undefined : "{}",
     });
@@ -186,7 +188,7 @@ test("all mutation routes carry both credentials, with own records bound before 
   assert.equal(calls.length, MUTATIONS.length * 3);
 });
 
-test("members can mutate their own records, but not unscoped summaries", async (t) => {
+test("members can mutate their own records, but not summarize for everyone", async (t) => {
   withToken(t);
   const calls = mockBackend(t);
   for (const [method, path, scope] of MUTATIONS) {
@@ -194,9 +196,10 @@ test("members can mutate their own records, but not unscoped summaries", async (
     const response = await appAs("member").request(`${origin}/api/chat/proxy${path}`, {
       method, headers, body: method === "DELETE" ? undefined : "{}",
     });
-    assert.equal(response.status, scope === "own" ? 200 : 403, path);
-    assert.equal(calls.length - before, scope === "own" ? 1 : 0, path);
+    assert.equal(response.status, scope === "admin" ? 403 : 200, path);
+    assert.equal(calls.length - before, scope === "admin" ? 0 : 1, path);
     if (scope === "admin") assert.equal((await response.json() as { code: string }).code, "admin_required");
+    if (scope === "named") assert.deepEqual([calls.at(-1)!.user, calls.at(-1)!.admin], ["alice", null], path);
   }
 });
 

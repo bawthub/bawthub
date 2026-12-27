@@ -9,7 +9,9 @@ import { useBots } from "@/lib/useBots";
 import { useMediaQuery } from "@/lib/useMediaQuery";
 import { useBotColors } from "@/lib/bots/useBotColors";
 import { useTaskModalStore } from "@/lib/useTaskModalStore";
+import { Notice } from "@/lib/ui/Notice";
 import AllTasksMobileList from "./AllTasksMobileList";
+import RetryButton from "./RetryButton";
 import { useTaskTextMatches, useTasksGrid } from "./useTasksGrid";
 import { filterAllTasks, projectOptionsFor, statusAndTimeRows, useAllTasksView } from "../all/allTasksView";
 
@@ -30,7 +32,7 @@ export default function AllTasksGrid() {
   const anchor = useAllTasksView((s) => s.anchor);
   const resetAnchor = useAllTasksView((s) => s.resetAnchor);
 
-  const { data, isLoading, isError } = useTasksGrid();
+  const { data, isLoading, isError, isFetching, refetch } = useTasksGrid();
   const textMatches = useTaskTextMatches(filters.query).matches;
   const rows = useMemo(
     () => filterAllTasks(data?.tasks ?? [], filters, anchor, textMatches),
@@ -53,7 +55,14 @@ export default function AllTasksGrid() {
   }, [projectGone, setFilter]);
 
   const table = useMediaQuery(TABLE_QUERY);
+  if (isError) {
+    return (
+      <Notice tone="error" title="Couldn’t load tasks" action={<RetryButton onRetry={() => void refetch()} retrying={isFetching} />}>
+        The task service did not return the All Tasks list.
+      </Notice>
+    );
+  }
   return table
-    ? <AllTasksTable rows={rows} bots={bots} colorMap={colorMap} error={isError} onOpenTask={openTask} />
-    : <AllTasksMobileList rows={rows} bots={bots} colorMap={colorMap} loading={isLoading} error={isError} onOpenTask={openTask} />;
+    ? <AllTasksTable rows={rows} bots={bots} colorMap={colorMap} onOpenTask={openTask} />
+    : <AllTasksMobileList rows={rows} bots={bots} colorMap={colorMap} loading={isLoading} onOpenTask={openTask} />;
 }

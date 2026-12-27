@@ -15,7 +15,10 @@ function download(blob: Blob, title: string) {
   const link = document.createElement("a");
   link.href = URL.createObjectURL(blob);
   link.download = `${title.replace(/[^\p{L}\p{N} ._-]+/gu, "").trim().slice(0, 80) || "screenshot"}.png`;
+  // In the page, so the iPhone app's download handler sees the click.
+  document.body.append(link);
   link.click();
+  link.remove();
   setTimeout(() => URL.revokeObjectURL(link.href), 60_000);
 }
 

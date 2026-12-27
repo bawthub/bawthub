@@ -23,6 +23,7 @@ import {
   type ValidatedStepInput,
 } from "../lib/taskStepValidation";
 import type { AppEnv } from "../lib/env";
+import { parseTaskFields } from "../lib/taskFields";
 import { normalizeTaskStatus, resolveStatusEntry } from "../lib/taskStatusValidation";
 import { parseFocusInput, type FocusOp } from "@/lib/taskFocus";
 import { archiveStatusError, parseArchivedInput } from "@/lib/taskArchive";
@@ -136,20 +137,17 @@ export function registerTaskRecordRoutes(taskRoutes: Hono<AppEnv>): void {
   // POST /api/tasks/tasks
   taskRoutes.post("/api/tasks/tasks", async (c) => {
     const body = await c.req.json();
-    const { title, description, outcome, imageUrls, status: rawStatus, priority, projectId, agentBotId: rawAgentBotId, steps, blockedReason: rawBlockedReason, waitingOn: rawWaitingOn, waitingReason: rawWaitingReason, checkLinks: rawCheckLinks } = body;
-    // Empty assignment is an explicit unassign, not a bot identifier.
-    const agentBotId = rawAgentBotId === "" ? null : rawAgentBotId;
-
-    if (!title) {
-      return c.json({ error: "title is required" }, 400);
-    }
+    const fields = parseTaskFields(body, "create");
+    if (!fields.ok) return c.json({ error: fields.error }, 400);
+    const { title = "", description, outcome, imageUrls = [], priority, projectId, agentBotId } = fields.value;
+    const { status: rawStatus, steps, blockedReason: rawBlockedReason, waitingOn: rawWaitingOn, waitingReason: rawWaitingReason, checkLinks: rawCheckLinks } = body;
     // TASK-2898: assignment hands the card over unless the assigner holds it.
     const holdInput = parseHold(body.hold);
     if (!holdInput.ok) return c.json({ error: holdInput.error }, 400);
     // TASK-2494: optional role/caption for the images the task is created with.
     const labelEdit = parseImageLabelsEdit({ imageLabelsSet: body.imageLabelsSet });
     if (!labelEdit.ok) return c.json({ error: labelEdit.error }, 400);
-    const createdLabels = applyImageLabelsEdit({}, Array.isArray(imageUrls) ? imageUrls : [], labelEdit.value);
+    const createdLabels = applyImageLabelsEdit({}, imageUrls, labelEdit.value);
     // TASK-3558: Playground artifacts that are the task's design spec.
     let specArtifacts: SpecArtifact[] | undefined;
     if (body.specArtifacts !== undefined) {
@@ -184,13 +182,14 @@ export function registerTaskRecordRoutes(taskRoutes: Hono<AppEnv>): void {
     // `current` so the rule has one source of truth.
     if (taskStore.reviewTransitionMissingBot({ status: "QUEUED", agentBotId: null }, { status, agentBotId })) {
       return c.json(
-        { error: "Cannot create a task in REVIEW without an assigned bot. Provide agentBotId." },
+        { error: "Cannot create a task in REVIEW without an assigned bot. Assign a bot first." },
         400,
       );
     }
 
     let position = 0;
     if (projectId) {
+      if (!(await taskStore.projectExists(projectId))) return c.json({ error: `No project has the id ${projectId}` }, 400);
       position = (await taskStore.getMaxTaskPosition(projectId)) + 1;
     }
 
@@ -203,7 +202,7 @@ export function registerTaskRecordRoutes(taskRoutes: Hono<AppEnv>): void {
         title,
         description: description ?? null,
         outcome: outcome ?? null,
-        imageUrls: Array.isArray(imageUrls) ? imageUrls : [],
+        imageUrls,
         ...(createdLabels.labels && { imageLabels: createdLabels.labels }),
         status: status ?? "QUEUED",
         blockedReason: rawBlockedReason,
@@ -265,14 +264,14 @@ export function registerTaskRecordRoutes(taskRoutes: Hono<AppEnv>): void {
   taskRoutes.patch("/api/tasks/tasks/:id", async (c) => {
     const id = c.req.param("id");
     const body = await c.req.json();
+    const fields = parseTaskFields(body, "edit");
+    if (!fields.ok) return c.json({ error: fields.error }, 400);
+    const { modelId, projectId, agentBotId } = fields.value;
     const {
-      title, description, outcome, imageUrls, status: rawStatus, priority, response,
-      modelId, projectId, agentBotId: rawAgentBotId, planned, dependsOnIds, position,
+      status: rawStatus, dependsOnIds, position,
       blockedReason: rawBlockedReason, waitingOn: rawWaitingOn, waitingReason: rawWaitingReason,
       checkLinks: rawCheckLinks, focus: rawFocus, archived: rawArchived,
     } = body;
-    // Preserve undefined (no change), while "" and null both unassign.
-    const agentBotId = rawAgentBotId === "" ? null : rawAgentBotId;
 
     // TASK-1526: image adds/removes, applied under the row lock.
     const imageEdit = parseImageUrlsEdit(body);
@@ -296,6 +295,9 @@ export function registerTaskRecordRoutes(taskRoutes: Hono<AppEnv>): void {
     const current = await taskStore.getTaskPatchState(id);
     if (!current) {
       return c.json({ error: "Task not found" }, 404);
+    }
+    if (projectId && projectId !== current.projectId && !(await taskStore.projectExists(projectId))) {
+      return c.json({ error: `No project has the id ${projectId}` }, 400);
     }
 
     // TASK-1380 focus: shape errors are 400 here; state (anchor focused, status
@@ -355,7 +357,7 @@ export function registerTaskRecordRoutes(taskRoutes: Hono<AppEnv>): void {
     const previewOwner = agentBotId !== undefined ? agentBotId : (current.agentBotId || fallbackAgentBotId);
     if (taskStore.reviewTransitionMissingBot(current, { status, agentBotId: previewOwner })) {
       return c.json(
-        { error: "Cannot move task to REVIEW without an assigned bot. Assign a bot (agentBotId) first." },
+        { error: "Cannot move task to REVIEW without an assigned bot. Assign a bot first." },
         400,
       );
     }
@@ -409,7 +411,7 @@ export function registerTaskRecordRoutes(taskRoutes: Hono<AppEnv>): void {
         const result = await ctx.patchTask({
           taskId,
           fields: {
-            title, description, outcome, imageUrls, status, priority, response, modelId, projectId, agentBotId, planned,
+            ...fields.value, status,
             blockedReason: rawBlockedReason,
             waitingOn: rawWaitingOn,
             waitingReason: rawWaitingReason,

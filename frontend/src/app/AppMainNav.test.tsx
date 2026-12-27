@@ -1,6 +1,6 @@
 // The main menu, mounted: one section lit for the page on screen, links that go where they say,
 // all on the default menu, because the saved layout can't be loaded here.
-import { win } from "./chat/RecallEvidence.mounted.dom";
+import { win } from "@/lib/testing/dom";
 import assert from "node:assert/strict";
 import test, { afterEach, before, beforeEach, mock } from "node:test";
 import React, { act, useEffect } from "react";

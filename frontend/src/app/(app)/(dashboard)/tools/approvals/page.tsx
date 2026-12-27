@@ -42,10 +42,11 @@ import { approvals, dispatchFailure, ops, reloadBridges, rules, useGovernance } 
 import { operationBody, type Operation, type Policy } from "@/lib/opsApi";
 import { randomUuid } from "@/lib/randomUuid";
 import { validateServiceRunTarget } from "@/lib/opsServiceLink";
-import { confirmAction } from "@/lib/ui/confirmAction";
+import { mayDiscard } from "@/lib/ui/confirmAction";
 import ConfirmDialog from "@/lib/ui/ConfirmDialog";
 import { useChatStore } from "@/app/chat/useChatStore";
 import { Notice } from "@/lib/ui/Notice";
+import { asSentence } from "@/lib/asSentence";
 
 const TABS = [
   { key: "pending", label: "Pending" },
@@ -78,11 +79,6 @@ const EMPTY_OPERATION: Draft = {
 };
 
 const sameDraft = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
-/** A stray Escape or click outside must not throw away a half-written rule or script. */
-const mayDiscard = async (dirty: boolean) => !dirty || confirmAction({
-  title: "Discard unsaved changes?", description: "The editor closes without saving.",
-  confirmLabel: "Discard", cancelLabel: "Keep editing", tone: "warn",
-});
 
 /**
  * TASK-859 — the single governance admin.
@@ -378,9 +374,11 @@ function GovernancePage() {
 
   // Catalog edit batches wait on the user too; each batch counts once (TASK-2713).
   const catalogCount = usePendingCatalogBatchCount();
+  // Until the first read succeeds, a count of 0 would be a guess.
+  const everRead = !!state.refreshedAt;
   const tabCounts: Record<TabKey, number | null> = {
-    pending: pending.length + catalogCount, rules: policies.length, operations: operations.length,
-    releases: null, audit: timeline.length,
+    pending: everRead ? pending.length + catalogCount : null, rules: everRead ? policies.length : null,
+    operations: everRead ? operations.length : null, releases: null, audit: everRead ? timeline.length : null,
   };
   const toolbarActions: ToolsAction[] = tab === "releases" ? releasesToolbar : [{
     label: "Refresh", Icon: RefreshCw, onClick: () => { setRefreshPresses((n) => n + 1); void reload(); }, disabled: loading, busy: loading,
@@ -400,7 +398,7 @@ function GovernancePage() {
       header={
         <PageHeader
           title="Approvals & Operations"
-          description={`${policies.length} rule${policies.length === 1 ? "" : "s"} · ${operations.length} operation${operations.length === 1 ? "" : "s"} · ${state.pages.pending.total != null ? state.pages.pending.total + catalogCount : `${pending.length + catalogCount} loaded`} waiting`}
+          description={!everRead ? "…" : `${policies.length} rule${policies.length === 1 ? "" : "s"} · ${operations.length} operation${operations.length === 1 ? "" : "s"} · ${state.pages.pending.total != null ? state.pages.pending.total + catalogCount : `${pending.length + catalogCount} loaded`} waiting`}
         />
       }
       sidebar={
@@ -413,24 +411,29 @@ function GovernancePage() {
       <ViewTabPanel idBase="approvals-view" value={tab}>
       {tab !== "releases" && <div className="mb-3 text-caption text-white/60">
         <span>{state.refreshedAt ? `Last refreshed ${new Date(state.refreshedAt).toLocaleTimeString()}` : "Not yet refreshed"} · updates live as approvals and ops jobs change</span>
-        {(error || (state.refreshedAt && !streamUp)) && <span className="text-amber-300">Stale data — refresh before deciding.</span>}
+        {state.refreshedAt && (error || !streamUp) && <span className="text-amber-300">{" "}Stale data — refresh before deciding.</span>}
       </div>}
-      {tab === "pending" && <PageControls label="pending requests" info={state.pages.pending} busy={loading} onPage={(d) => state.page("pending", d)} />}
-      {tab === "audit" && <>
-        {state.decisionError && <p className="text-caption text-amber-300">Policy decisions unavailable: {state.decisionError}. Legacy requests/jobs fallback is partial; automatic allow/deny evaluations are missing.</p>}
+      {tab === "pending" && everRead && <PageControls label="pending requests" info={state.pages.pending} busy={loading} onPage={(d) => state.page("pending", d)} />}
+      {tab === "audit" && everRead && <>
+        {state.decisionError && <p className="text-caption text-amber-300">Policy decisions unavailable: {asSentence(state.decisionError)} Legacy requests/jobs fallback is partial; automatic allow/deny evaluations are missing.</p>}
         <PageControls label="requests" info={state.pages.history} busy={loading} onPage={(d) => state.page("history", d)} />
         <PageControls label="jobs" info={state.pages.jobs} busy={loading} onPage={(d) => state.page("jobs", d)} />
         <PageControls label="policy decisions" info={state.pages.decisions} busy={loading} onPage={(d) => state.page("decisions", d)} />
       </>}
-      {error && tab !== "releases" && (
+      {/* Before the first good read, a new attempt replaces the last one's error. */}
+      {error && tab !== "releases" && (everRead || !loading) && (
         <Notice tone="error" size="sm" className="mb-3">
-          {error}
+          Couldn&apos;t load approvals: {error}
         </Notice>
       )}
-      {tab === "releases" ? <ReleasesPanel now={now} stale={!streamUp} onToolbar={setReleasesToolbar} /> : loading && policies.length === 0 && operations.length === 0 ? (
-        <div className="flex items-center gap-2 py-8 text-caption text-white/40">
-          <Loader2 className="h-4 w-4 animate-spin" /> Loading…
-        </div>
+      {tab === "releases" ? <ReleasesPanel now={now} stale={!streamUp} onToolbar={setReleasesToolbar} /> : !everRead ? (
+        <>
+          {loading && <div className={`flex items-center gap-2 text-caption text-white/40 ${tab === "pending" && catalogCount > 0 ? "mb-3 py-2" : "py-8"}`}>
+            <Loader2 className="h-4 w-4 animate-spin" /> Loading…
+          </div>}
+          {/* Catalog edits load on their own, so they stay reachable when the rest hasn't. */}
+          {tab === "pending" && <CatalogProposalsPanel />}
+        </>
       ) : (
         <>
           {tab === "pending" && (

@@ -1,3 +1,5 @@
+import { failureInWords } from "@/lib/requestError";
+import { failureShownByCaller } from "@/lib/backgroundRequest";
 import { rememberPendingConnect } from "./integrationPages";
 
 export interface IntegrationDescriptor {
@@ -141,17 +143,17 @@ export const INTEGRATION_ERRORS: Record<string, string> = {
 
 /** `sentence` is the server's own, for a code this list has no better words for. */
 export function integrationError(code: string, sentence?: string): string {
-  return INTEGRATION_ERRORS[code] || sentence || "The integration request failed. Try again or check backend availability.";
+  return INTEGRATION_ERRORS[code] || sentence || "BawtHub didn't get an answer. Try again in a moment.";
 }
 
-async function request(path = "", method = "GET", body?: unknown) {
+async function request(path = "", method = "GET", body?: unknown, init: RequestInit = {}) {
   const response = await fetch(`${BASE}${path}`, {
-    method, cache: "no-store",
+    ...init, method, cache: "no-store",
     ...(body ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {}),
   });
   const json = await response.json().catch(() => ({}));
   // The app server's own refusals name their code in `code`; llm-bawt's in `detail`.
-  if (!response.ok) throw new Error(json.code ? integrationError(json.code, json.error) : integrationError(json.detail));
+  if (!response.ok) throw failureInWords(response, new Error(json.code ? integrationError(json.code, json.error) : integrationError(json.detail)));
   return json;
 }
 
@@ -169,7 +171,7 @@ export interface KeepWriteResult { note: KeepNote; warning?: string; error?: str
 const keepPath = (id: string, rest = "") => `/${encodeURIComponent(id)}/keep/notes${rest}`;
 
 export const keepApi = {
-  list: async (id: string, trashed = false): Promise<KeepNote[]> => (await request(keepPath(id, trashed ? "?trashed=true" : ""))).notes,
+  list: async (id: string, trashed = false): Promise<KeepNote[]> => (await request(keepPath(id, trashed ? "?trashed=true" : ""), "GET", undefined, failureShownByCaller())).notes,
   create: (id: string, draft: KeepDraft): Promise<KeepWriteResult> => request(keepPath(id), "POST", draft),
   replace: (id: string, noteId: string, draft: KeepDraft): Promise<KeepWriteResult> =>
     request(keepPath(id, `/${encodeURIComponent(noteId)}/replace`), "POST", draft),
@@ -183,7 +185,7 @@ export const keepApi = {
 };
 
 export const integrationsApi = {
-  list: async (): Promise<IntegrationDescriptor[]> => (await request()).integrations,
+  list: async (): Promise<IntegrationDescriptor[]> => (await request("", "GET", undefined, failureShownByCaller())).integrations,
   configure: (id: string, body: { client_id: string; client_secret?: string; redirect_uri: string }) =>
     request(`/${encodeURIComponent(id)}/client`, "PUT", body),
   /** Starts OAuth; the callback names no integration, so remember which one this tab started. */
@@ -220,7 +222,7 @@ export const integrationTests: Partial<Record<string, () => Promise<ConnectionTe
   email: () => request("/email/test", "POST") as Promise<ConnectionTestResult>,
   moshi: async () => {
     const response = await fetch("/api/v1/tts/moshi/test", { cache: "no-store" });
-    if (!response.ok) throw new Error(`The voice service didn't answer (HTTP ${response.status}).`);
+    if (!response.ok) throw failureInWords(response, new Error(`The voice service didn't answer (HTTP ${response.status}).`));
     return describeMoshiTest(await response.json() as MoshiTest);
   },
 };

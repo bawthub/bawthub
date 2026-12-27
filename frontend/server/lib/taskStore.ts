@@ -202,6 +202,10 @@ export async function findProjectTaskOrder(projectId: string): Promise<string[]>
   return rows.map((row) => row.id);
 }
 
+export async function projectExists(projectId: string): Promise<boolean> {
+  return (await prisma.agentProject.count({ where: { id: projectId } })) > 0;
+}
+
 /** Max position within a project (append target for a new task). */
 export async function getMaxTaskPosition(projectId: string): Promise<number> {
   const maxPos = await prisma.agentTask.aggregate({

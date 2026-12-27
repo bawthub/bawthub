@@ -28,9 +28,13 @@ export function pendingQuestionForCall<T extends { toolUseId: string; turnId: st
 }
 
 /** Label for a closed question's read-only record: only an actual answer reads
- * "answered"; a Stop, restart or replacement closes it as "expired" (TASK-3306). */
-export function questionStatusLabel(status: string | null | undefined): "answered" | "skipped" | "expired" {
+ * "answered"; starting a new chat instead reads "not answered" (TASK-4464); a
+ * Stop, restart or replacement closes it as "expired" (TASK-3306). */
+export function questionStatusLabel(
+  status: string | null | undefined,
+): "answered" | "skipped" | "not answered" | "expired" {
   if (status === "answered") return "answered";
   if (status === "skipped") return "skipped";
+  if (status === "unanswered") return "not answered";
   return "expired";
 }

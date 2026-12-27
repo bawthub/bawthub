@@ -12,6 +12,7 @@ import { asBotSlug } from "@/lib/botSlug";
 import { BotAvatar } from "@/lib/bots/BotAvatar";
 import { getPalette } from "@/lib/botColorUtils";
 import { useStreamingBotIds } from "@/app/chat/stream/useStreamingBotIds";
+import { useRunningTurnsKnown } from "@/lib/runningTurnsKnown";
 import type { ProjectTask, ProjectWithTasks } from "./projectsView";
 
 type BotTaskInfo = { active: number; total: number; streaming: boolean; activeTasks: ProjectTask[] };
@@ -104,6 +105,7 @@ function BotAvatarWithPopover({
 
   const isActive = (status?.active ?? 0) > 0;
   const isStreaming = status?.streaming ?? false;
+  const runningTurnsKnown = useRunningTurnsKnown((s) => s.known);
   // Memoise to keep referential stability across renders (downstream useMemo
   // hooks dep on this array).
   const activeTasks = useMemo(() => status?.activeTasks ?? [], [status?.activeTasks]);
@@ -147,10 +149,10 @@ function BotAvatarWithPopover({
         lines.push(`${t.shortId}: ${t.title}`);
       }
     } else if (!isStreaming) {
-      lines.push("Idle");
+      lines.push(runningTurnsKnown ? "Idle" : "Checking…");
     }
     return lines;
-  }, [bot.name, isStreaming, activeTasks]);
+  }, [bot.name, isStreaming, runningTurnsKnown, activeTasks]);
 
   return (
     <div

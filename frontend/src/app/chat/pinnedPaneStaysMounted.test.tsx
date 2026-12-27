@@ -171,3 +171,48 @@ test("the start page has its coordinator's chat beside it, unless a bot is pinne
     useStartPane.setState({ bot: null });
   }
 });
+
+test("a page link in the pinned chat opens in the page beside it; every other press is the link's own", async () => {
+  win.happyDOM.setViewport({ width: 1440, height: 900 });
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  let at = "";
+  function Shell() {
+    const { pathname, search, hash } = useLocation();
+    useEffect(() => { at = pathname + search + hash; });
+    return <Workspace pathname={pathname}><p>page</p></Workspace>;
+  }
+  const show = (path: string) => act(async () => root.render(<MemoryRouter key={path} initialEntries={[path]}><Shell /></MemoryRouter>));
+  /** Presses a reply's link in `bot`'s chat; true when the app took it. */
+  const press = async (bot: string, href: string, init: MouseEventInit = {}) => {
+    const link = Object.assign(document.createElement("a"), { className: "md-link", target: "_blank" });
+    link.setAttribute("href", href);
+    host.querySelector(`textarea[aria-label="${bot}"]`)!.after(link);
+    const click = new win.MouseEvent("click", { bubbles: true, cancelable: true, button: 0, ...init as object });
+    await act(async () => { link.dispatchEvent(click as unknown as Event); });
+    link.remove();
+    return click.defaultPrevented;
+  };
+  try {
+    splitView.setState({ pinnedBot: "pinned", extraPanes: [], orientation: "columns" });
+    await show("/tasks");
+    for (const init of [{ ctrlKey: true }, { metaKey: true }, { shiftKey: true }, { button: 1 }]) assert.equal(await press("pinned", "/ops/turn-logs", init), false);
+    for (const href of ["https://example.com/tasks", "/api/chat/uploads/ma_1", "/v1/uploads/ma_1", "/icons/app.png", "/site-preview/", "/health", "/login", "#part", "mailto:a@example.com"]) {
+      assert.equal(await press("pinned", href), false, href);
+    }
+    assert.equal(at, "/tasks");
+    assert.equal(await press("pinned", "/ops/turn-logs?bot=nova#last"), true);
+    assert.equal(at, "/ops/turn-logs?bot=nova#last");
+
+    await show("/chat/scout");
+    assert.equal(await press("pinned", "/tasks"), false, "another chat beside it, not a page");
+    assert.equal(await press("scout", "/tasks"), false, "a chat that isn't pinned");
+    await act(async () => splitView.setState({ pinnedBot: null }));
+    assert.equal(await press("scout", "/tasks"), false, "a chat on its own");
+    assert.equal(at, "/chat/scout");
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+  }
+});

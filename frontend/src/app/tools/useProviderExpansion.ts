@@ -41,7 +41,9 @@ export function useProviderExpansion(providers: ProviderEntry[], accounts: Provi
 
   return {
     toggleProvider,
-    /** Reopened for a sign-in that was left half done. */
+    /** Opens a provider down to its accounts, without saving that as a choice. */
+    openAccounts: (key: string) => setRecoveryOpen((current) => new Set([...current, key])),
+    /** Open down to its accounts: a sign-in was left half done, or a key is needed. */
     isRecovering: (key: string) => recoveryOpen.has(key),
     isOpen: (provider: ProviderEntry) => recoveryOpen.has(provider.key) || isProviderExpanded(expansionShape(provider), providerExpansion),
   };

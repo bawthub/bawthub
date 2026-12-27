@@ -17,10 +17,10 @@
  * only the cards the Done column and its Archived drawer show, grouped by bot.
  */
 
-import { ARCHIVED_LANE, archiveAllTargets, boardLayout, boardScopeOf, isClosedLane, updatedWindow, type BoardRow, type BoardScope, type LaneSlice, type UpdatedWindow } from "@/lib/taskBoard";
+import { ARCHIVED_LANE, archiveAllTargets, boardLayout, boardScopeOf, cardCount, isClosedLane, updatedWindow, type BoardRow, type BoardScope, type LaneSlice, type UpdatedWindow } from "@/lib/taskBoard";
 import type { TaskPriority, TaskStatus } from "@/lib/taskStatuses";
 
-/** The task fields the board reads, as readGridRows returns them. */
+/** The task fields the board reads, as readBoardRows returns them. */
 export interface BoardSourceTask {
   id: string;
   shortId: string;
@@ -38,6 +38,8 @@ export interface BoardSourceTask {
   waitingSince: Date | null;
   statusSince: Date | null;
   project: { id: string; name: string } | null;
+  /** Set by readBoardRows: more than 1 on a row standing for a group of finished cards. */
+  count?: number;
 }
 
 /** One task on the board, as the endpoint returns it. */
@@ -155,6 +157,7 @@ function sourceRow(t: BoardSourceTask): SourceRow {
     statusSince: iso(t.statusSince),
     // TASK-2115: the "Waiting on" filter reads it.
     waitingOn: t.waitingOn,
+    count: t.count,
     source: t,
   };
 }
@@ -182,7 +185,7 @@ function laneView(
     label: slice.lane.label,
     ...(inColumn !== undefined && { in: inColumn }),
     windowed: slice.lane.windowed === true,
-    shown: slice.items.length,
+    shown: cardCount(slice.items),
     older: slice.older,
     active,
     ...(omitted && { rowsOmitted: true as const }),

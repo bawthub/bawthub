@@ -27,9 +27,11 @@ test("relayWindowFrame dispatches owned frames and ignores the rest", () => {
 
 const RELAYED: [name: string, event: string, frame: { _type: string }][] = [
   ["coming_up_changed is relayed with its list (TASK-4086)", "app:coming-up-changed", { _type: "coming_up_changed", items: [] } as { _type: string }],
+  ["companion_memory is relayed with its rows (TASK-4090)", "app:companion-memory-changed", { _type: "companion_memory", memories: [] } as { _type: string }],
   ["services_changed is relayed with its rows (TASK-3210)", "app:services-changed", { _type: "services_changed", services: { services: [] } } as { _type: string }],
   ["computer_access_changed is relayed with its state (TASK-4073)", "app:computer-access-changed", { _type: "computer_access_changed", access: { allowed: true } } as { _type: string }],
   ["media_library_changed is relayed with its item (TASK-4176)", "app:media-library-changed", { _type: "media_library_changed", change: "added", item: { asset_id: "ma_1" } } as { _type: string }],
+  ["media_models_changed is relayed with its library (TASK-4127)", "app:media-models-changed", { _type: "media_models_changed", models: [], defaults: { image: null, video: null } } as { _type: string }],
 ];
 for (const [name, event, frame] of RELAYED) test(name, () => {
   const target = new EventTarget();

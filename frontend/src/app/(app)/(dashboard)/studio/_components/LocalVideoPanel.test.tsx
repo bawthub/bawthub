@@ -46,3 +46,10 @@ test("the voice-pause warning only shows while voice owns the GPU", () => {
   const voice = { ...props, model: { ...model, installed: false }, gpu: { ...gpu, owner: "voice" as const } };
   assert.match(renderToStaticMarkup(<LocalVideoPanel {...voice} />), /Submitting pauses voice/);
 });
+
+test("without install and remove the state still shows, with nothing to press", () => {
+  const missing = { ...props, install: undefined, remove: undefined, model: { ...model, installed: false } };
+  const html = renderToStaticMarkup(<LocalVideoPanel {...missing} />);
+  assert.match(html, /Not installed/);
+  assert.doesNotMatch(html, /Install model|Resume download|Delete weights/);
+});

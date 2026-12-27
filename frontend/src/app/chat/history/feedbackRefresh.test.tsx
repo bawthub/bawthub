@@ -84,6 +84,40 @@ test("mounted reload before/after admission uses canonical history, not optimist
   } finally { await act(async () => root.unmount()); host.remove(); }
 });
 
+test("opening a Chat API bot's chat draws the bot messages still waiting for it", async t => {
+  const { createRoot } = await import("react-dom/client");
+  useChatStore.setState({ bots: {} });
+  t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
+    const url = new URL(String(input), "http://localhost");
+    if (url.pathname === "/api/chat/history") return Response.json({ messages: [canonical], has_more: false });
+    if (url.pathname.includes("turn-logs")) return Response.json({ turns: [] });
+    if (url.pathname.endsWith("/inter-bot-deliveries")) return Response.json({ deliveries: [{
+      delivery_id: "delivery-waiting", status: "QUEUED", target_bot_id: botId, user_message_id: "waiting-message",
+      created_at: "2026-10-22T10:00:00Z",
+      held_message: { message_id: "waiting-message", user_id: viewer, session_id: null, text: "A note from another bot",
+        author: { entity_type: "bot", entity_id: "sender-bot" } },
+    }] });
+    throw new Error(`Unmocked history request forbidden: ${url}`);
+  });
+  const args: UseChatHistoryArgs = {
+    selectedBot: botId, selectedUser: viewer, sessionId: null, anchorMessageId: null, anyBotStreamActive: false,
+    fetchToolActivity: async () => {}, suppressResumeRef: { current: true }, isAgentBotRef: { current: false },
+    chatStreamRef: { current: { getStreamsForBot: () => [] } as unknown as ChatStreamContextValue },
+    lastBackgroundSyncRef: { current: {} },
+    setPendingActivityByMessageId: noop, setIsLoading: noop,
+    scrollContainerRef: { current: null }, unlockAndFollow: noop, followBottom: noop,
+    lockScroll: noop, updateScrollGeometry: noop, setScrollSuspended: noop,
+  };
+  function Fixture() { useChatHistory(args); return null; }
+  const host = document.createElement("div"); document.body.append(host); const root = createRoot(host);
+  try {
+    await act(async () => root.render(<Fixture />)); await flush();
+    const waiting = useChatStore.getState().getBotState(botId).messages.find(row => row.id === "waiting-message");
+    assert.equal(waiting?.content, "A note from another bot");
+    assert.equal(waiting?.unsent, true);
+  } finally { await act(async () => root.unmount()); host.remove(); }
+});
+
 test("selected historical session cannot import a persisted feedback prompt from the actual destination", async t => {
   const { createRoot } = await import("react-dom/client");
   useChatStore.setState({ bots: {} });

@@ -2,12 +2,9 @@ import { NAVIGATION_CATALOG } from "./catalog";
 import { navigationTargetIdentity, parseNavigationTarget, resolveNavigationTarget } from "./targets";
 import { isRecord, NAVIGATION_ID_PATTERN } from "./types";
 import type { NavigationFavorite, NavigationPayload, ResolvedNavigationFavorite } from "./types";
-import { PRODUCT_DEFAULTS } from "../productDefaults";
 
 export const NAV_FAVORITES_SETTING_KEY = "nav_favorites";
 export const MAX_NAV_FAVORITES = 10;
-
-export const DEFAULT_NAV_FAVORITE_TARGETS: NavigationFavorite[] = PRODUCT_DEFAULTS.favorites;
 
 export function parseNavigationFavoriteTargets(rawValue: unknown): NavigationFavorite[] {
   let source: unknown = rawValue;

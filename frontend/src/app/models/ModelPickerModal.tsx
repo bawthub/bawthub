@@ -1,13 +1,12 @@
 "use client";
 
-import clsx from "clsx";
-import { Plus, Search, X } from "lucide-react";
 import { type ReactNode, useMemo, useState } from "react";
 
 import type { ModelEndpoint } from "@/lib/api-types";
 import type { ModelRecord } from "@/lib/useModels";
 
 import { EndpointPickerList } from "./EndpointPickerList";
+import { ModelPickerShell } from "./ModelPickerShell";
 import {
   backendLabel,
   compatibleModels,
@@ -15,15 +14,6 @@ import {
 } from "./modelGrouping";
 import { PROVIDER_META, ProviderIcon } from "./modelProviders";
 import { EligibilityDot, PickerRow } from "./pickerParts";
-import { PopupShell } from "@/lib/ui/PopupShell";
-
-/** Custom thin scrollbar (webkit + firefox) so the list never shows the fat
- *  default bar that looked chopped in the anchored dropdown. */
-const SCROLLBAR =
-  "[scrollbar-width:thin] [scrollbar-color:rgba(255,255,255,0.18)_transparent] " +
-  "[&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-track]:bg-transparent " +
-  "[&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-white/15 " +
-  "hover:[&::-webkit-scrollbar-thumb]:bg-white/25";
 
 interface PickerCommonProps {
   open: boolean;
@@ -97,95 +87,30 @@ export function ModelPickerModal(props: ModelPickerModalProps) {
       : backendLabel(props.agentBackend);
 
   return (
-    <PopupShell label="Select model" presentation="sheet" onClose={onClose} stopPointerDown
-      overlayClassName="bg-slate-950 sm:bg-slate-950/80" panelClassName="floating-glass-surface">
-        {/* Header (sticky visual via flex-none) */}
-        {/* sm+: a ~720 px dialog (the sheet panel sizes to its content). */}
-        <div className="flex-none border-b border-white/10 bg-white/[0.02] sm:w-[min(45rem,calc(100vw-2rem))]">
-          <div className="mx-auto mt-2 h-1 w-9 rounded-full bg-white/20 sm:hidden" />
-          <div className="flex items-start justify-between gap-3 px-4 py-3">
-            <div className="min-w-0">
-              <h2 className="text-body font-semibold text-white/90">Select model</h2>
-              {subtitle ? <p className="truncate text-caption text-white/40">{subtitle}</p> : null}
-            </div>
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="Close"
-              className="-mr-1 -mt-0.5 grid h-11 w-11 place-items-center rounded-lg text-white/50 transition-colors hover:bg-white/10 hover:text-white/90"
-            >
-              <X className="h-4 w-4" />
-            </button>
-          </div>
-          {/* Search */}
-          <div className="px-4 pb-3">
-            <div className="relative">
-              <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-white/30" />
-              <input
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                placeholder="Search models…"
-                aria-label="Search models"
-                className="w-full rounded-xl border border-white/10 bg-white/[0.04] py-2 pl-8 pr-3 text-body text-white/90 placeholder:text-white/30 focus:border-cyan-300/40 focus:outline-none focus:ring-2 focus:ring-cyan-400/15"
-              />
-            </div>
-          </div>
+    <ModelPickerShell subtitle={subtitle} query={query} onQuery={setQuery} onClose={onClose} onAddModel={onAddModel} footerNote={footerNote}>
+      {includeNone && !query && (
+        <div className="mb-1">
+          <PickerRow title={<span className="text-white/60">None</span>} selected={noneSelected} onClick={pickNone} />
         </div>
+      )}
 
-        {/* List */}
-        <div className={clsx("flex-1 overflow-y-auto overscroll-contain p-2", SCROLLBAR)}>
-          {includeNone && !query && (
-            <div className="mb-1">
-              <PickerRow title={<span className="text-white/60">None</span>} selected={noneSelected} onClick={pickNone} />
-            </div>
-          )}
-
-          {props.mode === "endpoint" ? (
-            <EndpointPickerList
-              endpoints={props.endpoints}
-              value={props.value}
-              query={query}
-              currentLabel={props.currentLabel}
-              loading={props.loading}
-              error={props.error}
-              onPick={(endpoint) => {
-                if (endpoint.id !== props.value) props.onChange(endpoint);
-                onClose();
-              }}
-            />
-          ) : (
-            <AliasPickerList {...props} query={query} />
-          )}
-        </div>
-
-        {(onAddModel || footerNote) && (
-          <div className="flex-none border-t border-white/10 bg-white/[0.02] px-4 py-2.5">
-            {onAddModel && (
-              <button
-                type="button"
-                onClick={() => {
-                  onClose();
-                  onAddModel();
-                }}
-                className="flex w-full items-center gap-1.5 rounded-lg px-2 py-1.5 text-caption font-medium text-cyan-300/85 transition-colors hover:bg-white/[0.06] hover:text-cyan-200"
-              >
-                <Plus className="h-3.5 w-3.5" />
-                Add model
-              </button>
-            )}
-            {footerNote && (
-              <div
-                className={clsx(
-                  "text-caption leading-snug text-white/40",
-                  onAddModel && "mt-1.5 border-t border-white/10 pt-2",
-                )}
-              >
-                {footerNote}
-              </div>
-            )}
-          </div>
-        )}
-    </PopupShell>
+      {props.mode === "endpoint" ? (
+        <EndpointPickerList
+          endpoints={props.endpoints}
+          value={props.value}
+          query={query}
+          currentLabel={props.currentLabel}
+          loading={props.loading}
+          error={props.error}
+          onPick={(endpoint) => {
+            if (endpoint.id !== props.value) props.onChange(endpoint);
+            onClose();
+          }}
+        />
+      ) : (
+        <AliasPickerList {...props} query={query} />
+      )}
+    </ModelPickerShell>
   );
 }
 
@@ -281,7 +206,7 @@ function AliasPickerList({
                 {g.models.length}
               </span>
             </div>
-            <div className="mt-0.5 grid gap-0.5 sm:grid-cols-2 sm:gap-x-1">
+            <div className="mt-0.5 grid grid-cols-1 gap-0.5 sm:grid-cols-2 sm:gap-x-1">
               {g.models.map((m) => row(m))}
             </div>
           </section>

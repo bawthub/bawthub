@@ -10,6 +10,7 @@ import { cancelCappedFrame, requestCappedFrame } from "@/lib/cappedFrame";
 import { type AudioDeviceView, type DeviceKind, type DeviceView, pickAudioDevice } from "../audioDeviceView";
 import type { AudioDevice } from "../audioDevices";
 import { DESKTOP_AVATAR } from "@/lib/desktopMode";
+import { useOverlayEscape } from "@/lib/ui/useOverlayEscape";
 import type { MicTest } from "./useMicTest";
 
 const TITLE: Record<DeviceKind, string> = { mic: "Microphone", speaker: "Speaker" };
@@ -136,11 +137,11 @@ function Choice({ checked, disabled, onPick, children }: { checked: boolean; dis
 export function CallDeviceChooser({ kind, view, onBack }: { kind: DeviceKind; view: DeviceView; onBack: () => void }) {
   const backRef = useRef<HTMLButtonElement>(null);
   useEffect(() => backRef.current?.focus({ preventScroll: true }), []);
+  useOverlayEscape(true, onBack, { within: backRef });
   const pick = (device: AudioDevice | null) => { pickAudioDevice(kind, device); onBack(); };
   const { devices, picked, disconnected } = view;
   return (
-    <div className="w-full text-left" data-testid="call-device-list"
-      onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); onBack(); } }}>
+    <div className="w-full text-left" data-testid="call-device-list">
       <div className="sticky -top-1 z-[1] flex items-center gap-2 bg-[#0a192c] pr-4">
         <button ref={backRef} type="button" onClick={onBack} aria-label="Back to call options" className={`grid h-11 w-11 place-items-center rounded-lg text-cyan-200 ${FOCUS}`}>
           <ChevronLeft aria-hidden="true" className="h-4 w-4" />

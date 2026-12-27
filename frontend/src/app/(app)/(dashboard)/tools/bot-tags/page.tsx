@@ -9,8 +9,10 @@ import { useToolsContext } from "@/app/tools/useToolsContext";
 import { useBotTagCatalog } from "@/app/tools/useBotTagCatalog";
 import { isGrantTag } from "@/lib/botGrants";
 import { tagBorderClassName, tagChipClassName } from "@/lib/botTagColors";
+import { BEHAVIOR_TAG } from "@/lib/botTags";
 import { useBots } from "@/lib/useBots";
 import { Button, Notice } from "@/lib/ui";
+import RetryButton from "../../tasks/_components/RetryButton";
 import ToolsPageShell from "../_components/ToolsPageShell";
 import { TagEditDialog, type TagDialogFocus } from "./_components/TagEditDialog";
 import { removeTagEverywhere } from "./_components/tagPanelState";
@@ -20,6 +22,7 @@ import { GrantUsedBy } from "./_components/GrantUsedBy";
 import { BEHAVIOR_ORDER } from "../bots/_lib/tagChips";
 import { hasTechnicalDetails, plainBuiltinSummary } from "./_components/builtinTagCopy";
 import { emitAppEvent } from "@/lib/appEvents";
+import { ADMIN_ONLY_NOTE, useIsAdmin } from "@/lib/useIsAdmin";
 
 /**
  * The open tag dialog: a slug to edit, or null for New tag. `seq` keys one
@@ -40,6 +43,7 @@ const TAG_LIST = "space-y-2 @[64rem]:space-y-0 @[64rem]:divide-y @[64rem]:divide
  */
 export default function ToolsBotTagsPage() {
   const catalog = useBotTagCatalog();
+  const isAdmin = useIsAdmin();
   const { bots } = useBots({ includeInactive: true });
   const { selectedUser } = useToolsContext();
   const botsBySlug = useMemo(() => new Map(bots.map((bot) => [bot.slug, bot])), [bots]);
@@ -123,10 +127,15 @@ export default function ToolsBotTagsPage() {
       () => emitAppEvent("app:bots-updated"));
   };
 
-  const usedBy = (tag: BotTag) => isGrantTag(tag.slug) ? (
+  /** Whose bots this person can't be shown: the server leaves private bots out, so a list or count here would be wrong. */
+  const usersHidden = (tag: BotTag) => !isAdmin && tag.slug === BEHAVIOR_TAG.private;
+
+  const usedBy = (tag: BotTag) => usersHidden(tag) ? (
+    <p className="text-body text-white/55">Only an admin can see which bots are private.</p>
+  ) : isGrantTag(tag.slug) ? (
     <GrantUsedBy tag={tag} bots={botsBySlug} allBots={bots} />
   ) : (
-    <TagUsedBy tag={tag} bots={botsBySlug} allBots={bots} busy={busy !== null}
+    <TagUsedBy tag={tag} bots={botsBySlug} allBots={bots} busy={busy !== null} readOnly={!isAdmin}
       onAssign={(bot, on) => assign(tag, bot, on)} onRemoveOrphan={(bot) => removeOrphan(tag, bot)} />
   );
 
@@ -137,7 +146,7 @@ export default function ToolsBotTagsPage() {
         ? <span className="min-w-0 truncate text-reading font-medium text-white/90" title={tag.slug}>{tag.name}</span>
         : <span data-tag-chip title={tag.slug} className={`min-w-0 truncate rounded border px-1.5 text-reading font-medium ${tagChipClassName(tag.slug, tag)}`}>{tag.name}</span>}
       {isGrantTag(tag.slug) && (
-        <span title="Only a signed-in person (or a bot allowed to manage grants) can give or take this, with a reason"
+        <span title="Only an admin (or a bot allowed to manage grants) can give or take this, with a reason"
           className="inline-flex items-center gap-1 rounded-full grant-gold-panel px-2 py-0.5 text-caption font-semibold uppercase tracking-wider">
           <span className="grant-gold-text">grant</span>
         </span>
@@ -171,7 +180,7 @@ export default function ToolsBotTagsPage() {
         <div className="flex flex-wrap items-center justify-end gap-x-2 gap-y-1 @[64rem]:contents">
           <div className="flex min-w-0 flex-1 items-center gap-2 @[64rem]:col-start-1 @[64rem]:row-start-1 @[64rem]:self-start">
             {tagHeader(tag, builtin)}
-            <span className="shrink-0 whitespace-nowrap text-caption text-white/50 @[64rem]:hidden">{count} {count === 1 ? "bot" : "bots"}</span>
+            {!usersHidden(tag) && <span className="shrink-0 whitespace-nowrap text-caption text-white/50 @[64rem]:hidden">{count} {count === 1 ? "bot" : "bots"}</span>}
           </div>
           {actions && (
             <div className="flex shrink-0 items-center justify-end gap-0.5 @[64rem]:col-start-3 @[64rem]:row-start-1 @[64rem]:self-start">{actions}</div>
@@ -194,7 +203,7 @@ export default function ToolsBotTagsPage() {
       header={
         <div className="px-1 pt-1">
           <h1 className="text-title font-semibold text-[var(--text-primary)]">Bot Tags</h1>
-          <p className="text-body text-white/60">Tags change how a bot behaves and what work it gets. Add or remove bots right on each row.</p>
+          <p className="text-body text-white/60">Tags change how a bot behaves and what work it gets. {isAdmin ? "Add or remove bots right on each row." : ADMIN_ONLY_NOTE}</p>
         </div>
       }
       contentClassName="block"
@@ -203,7 +212,7 @@ export default function ToolsBotTagsPage() {
       {message && <Notice tone="success">{message}</Notice>}
       {error && <Notice tone="error">{error}</Notice>}
       {catalog.error && (
-        <Notice tone="error">
+        <Notice tone="error" action={<RetryButton onRetry={() => void catalog.refetch()} retrying={catalog.isFetching} label="Retry loading tags" />}>
           Tag catalog unavailable: {catalog.error instanceof Error ? catalog.error.message : "request failed"}
         </Notice>
       )}
@@ -214,7 +223,7 @@ export default function ToolsBotTagsPage() {
           <h2 className="mb-1 flex items-center gap-1.5 text-label uppercase tracking-[0.12em] text-white/55">
             <Lock className="h-3 w-3" />Built-in
           </h2>
-          <p className="mb-2 text-body text-white/55">These come with BawtHub and can't be edited. They change who can see or reach a bot, so adding or removing one asks first.</p>
+          <p className="mb-2 text-body text-white/55">These come with BawtHub and can't be edited. They change who can see or reach a bot{isAdmin && ", so adding or removing one asks first"}.</p>
           <ul className={TAG_LIST}>
             {behavior.map((tag) => (
               <li key={tag.slug} className="@[64rem]:py-2.5">{tagRow(tag, true)}</li>
@@ -227,13 +236,13 @@ export default function ToolsBotTagsPage() {
         <section className="@container rounded-lg border border-white/10 bg-black/20 p-3">
           <div className="mb-2 flex items-center justify-between gap-2">
             <div>
-              <h2 className="text-label uppercase tracking-[0.12em] text-white/55">Your tags</h2>
-              <p className="text-body text-white/55">Roles you define. Each one gives its bots instructions and a kind of work to pick up.</p>
+              <h2 className="text-label uppercase tracking-[0.12em] text-white/55">{isAdmin ? "Your tags" : "Custom tags"}</h2>
+              <p className="text-body text-white/55">{isAdmin ? "Roles you define." : "Roles defined for this BawtHub."} Each one gives its bots instructions and a kind of work to pick up.</p>
             </div>
-            <Button size="sm" variant="accent" onClick={() => openDialog(null, "name")}>
+            {isAdmin && <Button size="sm" variant="accent" onClick={() => openDialog(null, "name")}>
               <Plus className="h-3.5 w-3.5" />
               New tag
-            </Button>
+            </Button>}
           </div>
           {roles.length === 0 && <p className="text-body text-white/55">No custom tags yet.</p>}
           <ul className={TAG_LIST}>
@@ -250,7 +259,7 @@ export default function ToolsBotTagsPage() {
                       </span>
                     ))
                   ) : (
-                    tagRow(tag, false, (
+                    tagRow(tag, false, isAdmin && (
                         <>
                           {/* Icon-only in the card layout; the words come back beside the bots column. */}
                           {tag.prompt_key && (

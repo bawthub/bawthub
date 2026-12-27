@@ -19,7 +19,9 @@ const MAX_CONTROL_HEIGHT = 72;
  *
  * A notice with its own button (Undo) is the one the mouse comes for, so it
  * stays put when the pointer moves up onto it from the page (TASK-4161). One
- * that arrives under a still pointer moves away like the rest.
+ * that arrives under a still pointer moves away like the rest. On the way up
+ * the pointer may cross a page button the row only clips: with most of it
+ * showing it can be pressed as it is, so the row stays put (TASK-4314).
  *
  * A finger never rests anywhere, so on touch the row instead stays below any
  * fixed page control its pills would land on. The app's own menu is the
@@ -45,14 +47,17 @@ export function useRowClearOfPointer(rowRef: RefObject<HTMLElement | null>, acti
       const at = pointer.current;
       const restBottom = restTop() + row.offsetHeight;
       let clear: number | null = null;
-      reaching.current = !!at && (reaching.current || (moved && top === null)) && onActionPill(row, at, restBottom);
+      const near = !!at && at.y < restBottom + MAX_CONTROL_HEIGHT * 2;
+      const stack = near ? document.elementsFromPoint(at.x, at.y) : [];
+      const under = stack.find((el) => !row.contains(el))?.closest(CONTROL)?.getBoundingClientRect();
+      const control = under && under.height <= MAX_CONTROL_HEIGHT ? under : null;
+      const clipped = control && control.top < restBottom && (control.top + control.bottom) / 2 >= restBottom;
+      const reach = clipped ? control.bottom : restBottom;
+      reaching.current = !!at && (reaching.current || (moved && top === null)) && onActionPill(row, at, reach);
       if (reaching.current) { setTop(null); return; }
       if (!at && (touch.current || window.matchMedia("(hover: none)").matches)) {
         clear = belowPageControls(row, restTop() + row.offsetHeight / 2);
-      } else if (at && at.y < restBottom + MAX_CONTROL_HEIGHT * 2) {
-        const stack = document.elementsFromPoint(at.x, at.y);
-        const under = stack.find((el) => !row.contains(el))?.closest(CONTROL)?.getBoundingClientRect();
-        const control = under && under.height <= MAX_CONTROL_HEIGHT ? under : null;
+      } else if (near) {
         if (at.y < restBottom || (control && control.top < restBottom - 1)) {
           clear = Math.max(restBottom, control?.bottom ?? 0);
         } else if (stack[0] && row.contains(stack[0])) {
@@ -96,11 +101,11 @@ export function useRowClearOfPointer(rowRef: RefObject<HTMLElement | null>, acti
   return active ? top : null;
 }
 
-/** Over a notice with its own button, or in the gap between it and the row's bottom edge. */
-function onActionPill(row: HTMLElement, at: { x: number; y: number }, restBottom: number): boolean {
+/** Over a notice with its own button, or straight below it, down to `bottom`. */
+function onActionPill(row: HTMLElement, at: { x: number; y: number }, bottom: number): boolean {
   return [...row.querySelectorAll("li[data-has-action]")].some((pill) => {
     const box = pill.getBoundingClientRect();
-    return at.x >= box.left && at.x < box.right && at.y >= box.top && at.y < Math.max(box.bottom, restBottom);
+    return at.x >= box.left && at.x < box.right && at.y >= box.top && at.y < Math.max(box.bottom, bottom);
   });
 }
 

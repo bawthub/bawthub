@@ -8,6 +8,7 @@ import NotificationFeed from "../notifications/NotificationFeed";
 import { useNotificationStore } from "@/lib/notifications/useNotificationStore";
 import type { OpsJob } from "@/lib/opsApi";
 import { recordOpsJobEvents, type ObservedOpsJob } from "./opsJobNotifications";
+import { operationPhase } from "./liveOpsJobs";
 import OpsJobsStrip from "./OpsJobsStrip";
 import { opsStripRows } from "./opsStrip";
 
@@ -139,4 +140,32 @@ test("strip: a job queued for a slot counts as waiting, not running (TASK-2862)"
   // Only queued jobs: no "0 running".
   assert.match(stripHtml(jobs.slice(4)), /2 waiting/);
   assert.doesNotMatch(stripHtml(jobs.slice(4)), /0 running/);
+});
+
+test("strip: a restart held for a live call says so and counts as waiting", () => {
+  const quiesce = { phase: { name: "waiting_call", since: null, drained: 0, total: 0, observed_at: null } } as OpsJob["quiesce"];
+  const jobs: OpsJob[] = [
+    { ...base, id: "a", progress: { state: "waiting", reason: "live_call", detail: "waiting for a call to end" } },
+    { ...base, id: "b", operation: "bawthub.restart-backend", state: "quiescing", quiesce },
+  ];
+  const rows = opsStripRows(jobs, null);
+  assert.deepEqual(rows.map((row) => [row.tone, row.waitingFor, row.phase]),
+    [["waiting", "call", "waiting for a call to end"], ["waiting", "call", "waiting for a call to end"]]);
+  assert.match(text(stripHtml([jobs[0]])), /waiting for a call to end/);
+  // Once it dispatches, the old reason no longer applies.
+  assert.equal(operationPhase({ ...jobs[0], state: "running" }), "restarting");
+});
+
+test("strip: folded, one running job beside call-held ones names the call, not a slot", () => {
+  const running = { ...base, id: "a", operation: "bawthub.run-tests", state: "running" };
+  const held = { ...base, id: "b", progress: { reason: "live_call" } };
+  const release = { ...base, id: "c", operation: "bawthub.release-prod", state: "running",
+    release: { id: "r", state: "deploying", terminal: false, error_code: "live_call", error_text: "waiting for a call to end" } };
+  for (const jobs of [[running, held], [running, release], [running, release, held]]) {
+    const html = text(stripHtml(jobs));
+    assert.match(html, new RegExp(`1 running · ${jobs.length - 1} waiting`));
+    assert.match(html, /Waiting for a call to end/);
+    assert.doesNotMatch(html, /Waiting for a slot|First in queue|deploying/i);
+  }
+  assert.match(text(stripHtml([running, { ...base, id: "d" }])), /Waiting for a slot/);
 });

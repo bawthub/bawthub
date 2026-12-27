@@ -15,7 +15,7 @@ import {
 import {
   SortableContext,
   sortableKeyboardCoordinates,
-  verticalListSortingStrategy,
+  rectSortingStrategy,
   useSortable,
   arrayMove,
 } from "@dnd-kit/sortable";
@@ -53,7 +53,8 @@ function SortableTaskItem({
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: task.id, disabled: !allowDrag });
 
   const style = {
-    transform: CSS.Transform.toString(transform),
+    // Position only: the strategy also scales a row to the slot it moves into, which squashes its text.
+    transform: CSS.Translate.toString(transform),
     transition,
     opacity: isDragging ? 0.5 : 1,
     zIndex: isDragging ? 50 : undefined,
@@ -67,7 +68,6 @@ function SortableTaskItem({
     >
       <TaskRow
         task={task}
-        draggable={false}
         targetTaskId={targetTaskId}
         onTargetReached={onTargetReached}
         searchQuery={searchQuery}
@@ -206,7 +206,6 @@ export default function SortableTaskList({
           <TaskRow
             key={task.id}
             task={task}
-            draggable={false}
             targetTaskId={targetTaskId}
             onTargetReached={onTargetReached}
             searchQuery={searchQuery}
@@ -234,7 +233,7 @@ export default function SortableTaskList({
         setOverTaskId(null);
       }}
     >
-      <SortableContext items={items.map((task) => task.id)} strategy={verticalListSortingStrategy}>
+      <SortableContext items={items.map((task) => task.id)} strategy={rectSortingStrategy}>
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-2">
           {items.map((task) => (
             <SortableTaskItem

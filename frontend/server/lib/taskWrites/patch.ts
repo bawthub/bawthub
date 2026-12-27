@@ -17,6 +17,7 @@ import { resolveStatusEntry } from "../taskStatusValidation";
 import { archiveMeta, archivesOnClose, writeArchivedAt, type ArchiveChange } from "./archive";
 import { applyFocusOp, FocusConflictError, lockFocus, lockedFocusOrder } from "./focus";
 import { assertBugLock, TaskWriteConflictError } from "./records";
+import type { TaskFields } from "../taskFields";
 import { updateTaskRow, writePositions } from "./rows";
 import type { ScopedActivity, WriteScope } from "./scope";
 import { statusExitAudits } from "./status";
@@ -25,19 +26,9 @@ import { keepReplacedText, replacedText } from "./textRevisions";
 
 export interface PatchTaskInput {
   taskId: string;
-  /** Raw field values from the request body (undefined = not provided). */
-  fields: {
-    title?: unknown;
-    description?: unknown;
-    outcome?: unknown;
-    imageUrls?: unknown;
-    status?: unknown;
-    priority?: unknown;
-    response?: unknown;
-    modelId?: unknown;
-    projectId?: unknown;
-    agentBotId?: unknown;
-    planned?: unknown;
+  /** The fields to change (undefined = not provided), checked by parseTaskFields. */
+  fields: TaskFields & {
+    status?: string;
     /** Raw request value; checked by the status entry rules against the locked row. */
     blockedReason?: unknown;
     /** Raw request values (TASK-2115); checked by the status entry rules against the locked row. */
@@ -115,7 +106,7 @@ export async function patchTask(s: WriteScope, input: PatchTaskInput): Promise<P
     FROM "AgentTask" WHERE "id" = ${taskId} FOR UPDATE`;
   if (!locked) throw new TaskWriteConflictError("Task no longer exists");
 
-  const status = fields.status as string | undefined;
+  const status = fields.status;
   assertBugLock(s.actor, locked.status, status);
   const resultingStatus = status ?? locked.status;
   const fallback = status === "REVIEW" && fields.agentBotId === undefined && !locked.agentBotId
@@ -157,7 +148,7 @@ export async function patchTask(s: WriteScope, input: PatchTaskInput): Promise<P
   const editedImageUrls = imageEdit ? applyImageUrlsEdit(locked.imageUrls, imageEdit) : null;
   // TASK-2494: labels follow the final list (a removed image loses its label).
   const finalImageUrls = editedImageUrls
-    ?? (fields.imageUrls !== undefined ? (Array.isArray(fields.imageUrls) ? fields.imageUrls as string[] : []) : locked.imageUrls);
+    ?? fields.imageUrls ?? locked.imageUrls;
   const labelResult = applyImageLabelsEdit(readImageLabels(locked.imageLabels), finalImageUrls, labelEdit);
   if (labelResult.missing.length > 0) {
     throw new TaskWriteConflictError(`Not an image on this task: ${labelResult.missing.join(", ")}`);
@@ -173,21 +164,21 @@ export async function patchTask(s: WriteScope, input: PatchTaskInput): Promise<P
     ...entryFields,
     ...(checkLinks && { checkLinks: checkLinks as unknown as Prisma.InputJsonValue }),
     ...(specArtifacts && { specArtifacts: specArtifacts as unknown as Prisma.InputJsonValue }),
-    ...(fields.title !== undefined && { title: fields.title as string }),
-    ...(fields.description !== undefined && { description: fields.description as string | null }),
-    ...(fields.outcome !== undefined && { outcome: fields.outcome as string | null }),
-    ...(fields.imageUrls !== undefined && { imageUrls: Array.isArray(fields.imageUrls) ? (fields.imageUrls as string[]) : [] }),
+    ...(fields.title !== undefined && { title: fields.title }),
+    ...(fields.description !== undefined && { description: fields.description }),
+    ...(fields.outcome !== undefined && { outcome: fields.outcome }),
+    ...(fields.imageUrls !== undefined && { imageUrls: fields.imageUrls }),
     ...(editedImageUrls && { imageUrls: editedImageUrls }),
     ...(labelResult.labels && { imageLabels: labelResult.labels as unknown as Prisma.InputJsonValue }),
     ...(status !== undefined && { status: status as Prisma.AgentTaskUncheckedUpdateInput["status"] }),
-    ...(fields.priority !== undefined && { priority: fields.priority as Prisma.AgentTaskUncheckedUpdateInput["priority"] }),
-    ...(fields.response !== undefined && { response: fields.response as string | null }),
-    ...(fields.modelId !== undefined && { modelId: fields.modelId as string | null }),
+    ...(fields.priority !== undefined && { priority: fields.priority }),
+    ...(fields.response !== undefined && { response: fields.response }),
+    ...(fields.modelId !== undefined && { modelId: fields.modelId }),
     ...(fields.modelId === undefined && autoModelId !== undefined && { modelId: autoModelId }),
     ...(fields.modelId === undefined && fallback && { modelId: fallback.modelId }),
-    ...(fields.projectId !== undefined && { projectId: fields.projectId as string | null }),
-    ...(agentBotId !== undefined && { agentBotId: agentBotId as string | null }),
-    ...(fields.planned !== undefined && { planned: fields.planned as boolean }),
+    ...(fields.projectId !== undefined && { projectId: fields.projectId }),
+    ...(agentBotId !== undefined && { agentBotId }),
+    ...(fields.planned !== undefined && { planned: fields.planned }),
     ...(dependsOnIds !== undefined && { dependsOn: { set: dependsOnIds.map((id) => ({ id })) } }),
   };
   // A focus-only PATCH leaves data empty; Prisma then writes nothing, so
@@ -288,11 +279,11 @@ async function placeInProject(
   s: WriteScope,
   taskId: string,
   locked: LockedTask,
-  rawProjectId: unknown,
+  newProjectId: string | null | undefined,
   position: number | undefined,
 ): Promise<void> {
-  const targetProjectId = rawProjectId !== undefined ? (rawProjectId as string | null) : locked.projectId;
-  const hasProjectChange = rawProjectId !== undefined && rawProjectId !== locked.projectId;
+  const targetProjectId = newProjectId !== undefined ? newProjectId : locked.projectId;
+  const hasProjectChange = targetProjectId !== locked.projectId;
   const siblingsOf = (projectId: string, exclude?: string) => s.tx.agentTask.findMany({
     where: { projectId, ...(exclude && { NOT: { id: exclude } }) },
     orderBy: [{ position: "asc" }, { createdAt: "desc" }],

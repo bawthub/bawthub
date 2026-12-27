@@ -375,7 +375,7 @@ export class RepoWorkService {
         path: file.path,
         staged: file.staged,
         status: file.status,
-        read: () => loadRepoDiff(tree.abs, file.path, file.staged, file),
+        read: () => loadRepoDiff(tree.abs, file.path, file.staged, { known: file }),
       };
     }));
   }

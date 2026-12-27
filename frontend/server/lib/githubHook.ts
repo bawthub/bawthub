@@ -45,7 +45,7 @@ const str = (v: unknown) => (typeof v === "string" ? v : "");
 /** A failed job on the repository's default branch, or null for anything else. */
 export function parseJobFailure(event: string | undefined, payload: unknown): JobFailure | null {
   if (event !== "workflow_job" || !payload || typeof payload !== "object") return null;
-  const p = payload as Record<string, any>;
+  const p = payload as { action?: unknown; workflow_job?: Record<string, unknown>; repository?: Record<string, unknown> };
   const job = p.workflow_job, repo = p.repository;
   if (p.action !== "completed" || !job || !repo) return null;
   if (!FAILED.has(str(job.conclusion))) return null;
@@ -66,7 +66,7 @@ export function parseJobFailure(event: string | undefined, payload: unknown): Jo
     url: str(job.html_url),
     conclusion: str(job.conclusion),
     failedSteps: steps
-      .filter((s): s is Record<string, unknown> => !!s && typeof s === "object" && FAILED.has(str((s as any).conclusion)))
+      .filter((s): s is Record<string, unknown> => !!s && typeof s === "object" && "conclusion" in s && FAILED.has(str(s.conclusion)))
       .map((s) => str(s.name))
       .filter(Boolean),
   };

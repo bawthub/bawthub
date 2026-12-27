@@ -6,7 +6,9 @@ import { ChevronDown, GitBranch, Plus } from "lucide-react";
 import clsx from "clsx";
 import type { SkillChanges, SkillSource, SourceCheck } from "@/app/tools/skills/api";
 import { useSkillSources, useSkillSourceWrites } from "@/app/tools/skills/useSkills";
-import { PaneMessage, errorText } from "./PaneMessage";
+import { useSaveSection } from "@/lib/ui/SaveBar";
+import { useIsAdmin } from "@/lib/useIsAdmin";
+import { PaneLoadError, PaneMessage, errorText } from "./PaneMessage";
 
 const short = (revision: string | null) => (revision ? revision.slice(0, 7) : "—");
 const plural = (count: number, noun: string) => `${count} ${noun}${count === 1 ? "" : "s"}`;
@@ -36,7 +38,7 @@ function ChangeList({ changes }: { changes: SkillChanges }) {
   );
 }
 
-function SourceRow({ source, writes }: { source: SkillSource; writes: ReturnType<typeof useSkillSourceWrites> }) {
+function SourceRow({ source, readOnly, writes }: { source: SkillSource; readOnly: boolean; writes: ReturnType<typeof useSkillSourceWrites> }) {
   const [check, setCheck] = useState<SourceCheck | null>(null);
   const [result, setResult] = useState<SkillChanges | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
@@ -67,7 +69,7 @@ function SourceRow({ source, writes }: { source: SkillSource; writes: ReturnType
             {source.shadowed.length > 0 && ` · ${source.shadowed.length} overridden`}
           </p>
         </div>
-        <div className="flex flex-wrap gap-2">
+        {!readOnly && <div className="flex flex-wrap gap-2">
           <button type="button" className={BUTTON} disabled={busy}
             onClick={() => run(() => writes.check.mutateAsync(source.id), (value) => { setCheck(value); setResult(null); })}>
             {writes.check.isPending && writes.check.variables === source.id ? "Checking…" : "Check"}
@@ -91,7 +93,7 @@ function SourceRow({ source, writes }: { source: SkillSource; writes: ReturnType
               Remove
             </button>
           )}
-        </div>
+        </div>}
       </div>
       {source.last_error && !problem && <p className="text-caption text-amber-200/80">Last refresh failed: {source.last_error}</p>}
       {problem && <p role="alert" className="text-caption text-rose-200/85">{problem}</p>}
@@ -123,6 +125,8 @@ function AddSource({ writes, onDone }: { writes: ReturnType<typeof useSkillSourc
   const [form, setForm] = useState({ label: "", url: "", ref: "", subdir: "", github: false });
   const [problem, setProblem] = useState<string | null>(null);
   const set = (key: keyof typeof form) => (value: string | boolean) => setForm((prev) => ({ ...prev, [key]: value }));
+  // Added from this form; leaving the page with something typed asks first.
+  useSaveSection({ dirty: [form.label, form.url, form.ref, form.subdir].some((text) => text.trim()), discard: onDone });
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     setProblem(null);
@@ -157,6 +161,7 @@ function AddSource({ writes, onDone }: { writes: ReturnType<typeof useSkillSourc
 
 /** Where the skills come from: Git sources, each updated on its own, plus the built-in bundle. */
 export function SkillSources() {
+  const isAdmin = useIsAdmin();
   const sources = useSkillSources();
   const writes = useSkillSourceWrites();
   const [open, setOpen] = useState(false);
@@ -170,18 +175,18 @@ export function SkillSources() {
         <GitBranch className="h-4 w-4 text-white/50" aria-hidden />
         <span className="text-body font-medium text-white/85">Sources</span>
         <span className="text-caption text-white/50">
-          {sources.isLoading ? "…" : sourceSummary(list)}
+          {sources.data ? sourceSummary(list) : sources.error ? "Couldn't load" : "…"}
           {updates > 0 && ` · ${updates} update${updates === 1 ? "" : "s"} available`}
         </span>
         <ChevronDown className={clsx("ml-auto h-4 w-4 text-white/50 transition-transform", open && "rotate-180")} aria-hidden />
       </button>
       {open && (
         <div className="border-t border-white/[0.06]">
-          {sources.error && <PaneMessage tone="error">Can't load sources: {errorText(sources.error)}</PaneMessage>}
+          {sources.error && <PaneLoadError what="Can't load sources" query={sources} />}
           {!sources.error && !sources.isLoading && !list.length && (
-            <PaneMessage>No Git sources yet. Add one to manage its revisions here.</PaneMessage>
+            <PaneMessage>No Git sources yet.{isAdmin && " Add one to manage its revisions here."}</PaneMessage>
           )}
-          <ul>{list.map((source) => <SourceRow key={source.id} source={source} writes={writes} />)}</ul>
+          <ul>{list.map((source) => <SourceRow key={source.id} source={source} readOnly={!isAdmin} writes={writes} />)}</ul>
           {sources.data?.pending_removals?.map((gone) => (
             <p key={gone.id} className="border-t border-white/[0.06] px-4 py-2 text-caption text-amber-200">
               Removed {gone.id}, but {gone.skills.length} of its skill{gone.skills.length === 1 ? " is" : "s are"} still loaded in the skill store until restart or the next source change.
@@ -192,7 +197,7 @@ export function SkillSources() {
               Built-in bundle: {sources.data.bundled.length} skill{sources.data.bundled.length === 1 ? "" : "s"} no source overrides.
             </p>
           )}
-          {adding ? <AddSource writes={writes} onDone={() => setAdding(false)} /> : (
+          {!isAdmin ? null : adding ? <AddSource writes={writes} onDone={() => setAdding(false)} /> : (
             <div className="border-t border-white/[0.06] px-4 py-2">
               <button type="button" className={clsx(BUTTON, "inline-flex items-center gap-1.5")} onClick={() => setAdding(true)}>
                 <Plus className="h-4 w-4" aria-hidden /> Add Git source

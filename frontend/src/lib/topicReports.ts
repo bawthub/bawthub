@@ -3,6 +3,8 @@
  * its `topic_report` events show it, and the words the page and chat share.
  */
 
+import { failureShownByCaller } from "./backgroundRequest";
+
 export type ReportState = "on" | "paused" | "stopped";
 export type ReportStatus = "collecting" | "writing" | "written" | "headlines" | "nothing_new" | "no_sources";
 
@@ -12,6 +14,8 @@ export interface ReportItem {
   url: string;
   /** A development of something an earlier report told. */
   update?: boolean;
+  /** Left out of an earlier report, and shown because nothing was new. */
+  earlier?: boolean;
 }
 
 export interface TopicReport {
@@ -63,6 +67,38 @@ export const REPORT_TOPICS = [
   { id: "sports", label: "Sports", icon: "🏆", about: "Results, fixtures and the big stories" },
   { id: "world", label: "World news", icon: "🌍", about: "The main stories from several outlets" },
 ] as const;
+
+/** The ready-made topic that `text` names, as picked or typed. */
+export const pickedTopic = (text: string) => {
+  const said = text.trim().toLowerCase();
+  return REPORT_TOPICS.find((topic) => said === topic.id || said === topic.label.toLowerCase());
+};
+
+/** The topic to send for what's in the box, or null when it says nothing yet. */
+export const topicChoice = (text: string): string | null =>
+  pickedTopic(text)?.id ?? (/[\p{L}\p{N}]/u.test(text) ? text.trim() : null);
+
+/** What a typed topic finds right now, or why it can't be used. */
+export type TopicCheck = { refused: string } | {
+  topic: string;
+  /** The topic as it was understood: "AI" for "AI news in the past 24 hours". */
+  label: string;
+  ready_made: boolean;
+  answered?: boolean;
+  count?: number;
+};
+
+/** The line under the topic box, before anyone waits a day to learn that a topic finds nothing. */
+export function topicFindings(check: TopicCheck): string {
+  if ("refused" in check) return check.refused;
+  const { label, ready_made, answered, count = 0 } = check;
+  if (ready_made) return `This is the ready-made ${label} report.`;
+  if (!answered) return "Couldn’t find stories just now. You can still use this topic.";
+  // A longer name would take a third line on a phone and move the buttons under it.
+  const about = label.length <= 20 ? ` about “${label}”` : "";
+  if (count === 0) return `No stories${about} in the last 24 hours. You can still use it.`;
+  return `${count === 1 ? "One story" : `${count} stories`}${about} in the last 24 hours.`;
+}
 
 export const DEFAULT_REPORT_TIME = "07:00";
 const REPORT_TIMES = ["06:00", "06:30", "07:00", "07:30", "08:00", "09:00", "12:00", "18:00"];
@@ -137,6 +173,50 @@ export function reportLine(watch: ReportWatch, now: Date = new Date()): ReportLi
   return { lead: watch.cadence === "weekly" ? "Next weekly report: " : "Next report: ", strong: whenLabel(watch.next_at, watch.timezone, now), ...(changed ? { topic: watch.label } : {}) };
 }
 
+/** "AI news", and "world news" as it is. */
+export const newsAbout = (noun: string): string => (/news$/i.test(noun) ? noun : `${noun} news`);
+
+/** An earlier report by when it came: "today’s 7:00 AM report", "yesterday’s report", "Monday’s report". */
+export function reportName(slot: string, timeZone: string, now: Date = new Date()): string {
+  const days = dayNumber(now, timeZone) - dayNumber(new Date(slot), timeZone);
+  if (days <= 0) return `today’s ${clockAt(slot, timeZone)} report`;
+  if (days === 1) return "yesterday’s report";
+  const [weekday, date] = dateLabel(slot, timeZone).split(", ");
+  return days < 7 ? `${weekday}’s report` : `the ${date} report`;
+}
+
+/** The report with news that came earlier on the same day as the current one. */
+function earlierThatDay({ report, previous, timezone }: ReportWatch): TopicReport | null {
+  if (!report || !previous) return null;
+  return dayNumber(new Date(report.slot), timezone) === dayNumber(new Date(previous.slot), timezone) ? previous : null;
+}
+
+/** "Nothing new in space today", or "Nothing else new" when an earlier report that day had news. */
+export const nothingNew = (watch: ReportWatch): string =>
+  `Nothing ${earlierThatDay(watch) ? "else " : ""}new in ${watch.report?.noun ?? watch.noun} today`;
+
+/** Stories were found and the model picked none, so the report is their headlines. */
+export const pickedNone = (report: TopicReport): boolean => report.status === "nothing_new" && report.items.length > 0 && !earlierLine(report);
+
+/** Over earlier stories on a day with nothing new. Their headlines may have shown while a report was being written. */
+export function earlierLine(report: TopicReport): string | null {
+  const count = report.items.filter((item) => item.earlier).length;
+  return count ? `${count === 1 ? "One earlier story" : "A few earlier stories"} that didn’t make a report:` : null;
+}
+
+/** An empty search doesn't prove there was no news, so this only says none was found. */
+export const noSourcesLine = (report: TopicReport): string =>
+  report.source_count ? "I couldn’t get today’s news" : `I couldn’t find any ${newsAbout(report.noun)} just now`;
+
+/** A written report this short says that was all there was. */
+export function fewLine(watch: ReportWatch): string | null {
+  const told = watch.report?.status === "written" ? watch.report.items.length : 0;
+  if (told < 1 || told > 2) return null;
+  // A ready-made topic's feeds reach further back than that.
+  const span = pickedTopic(watch.report!.topic) ? "" : ` from the last ${watch.cadence === "weekly" ? "week" : "24 hours"}`;
+  return `That’s all I found worth telling${span}.`;
+}
+
 const COUNTS = ["none", "one", "two", "three"];
 
 /** "NASA's feed didn't answer today. This is from the other three." */
@@ -165,18 +245,24 @@ export function reportHeading(watch: ReportWatch, { bot, localModel }: { bot: st
   const noun = report?.noun ?? watch.noun;
   const day = report ? `${dateLabel(report.slot, watch.timezone)}. ` : "";
   const first = watch.first;
-  const total = report?.source_count ?? 0;
-  const sources = report?.missing.length ? `${total - report.missing.length} of ${total} sources` : `${total} sources`;
+  // A typed topic has no set list of sources, so it counts the ones its stories came from.
+  const total = report?.source_count || new Set(report?.items.filter((item) => !item.earlier).map((item) => item.source)).size;
+  const sources = report?.missing.length ? `${total - report.missing.length} of ${total} sources` : `${total} ${total === 1 ? "source" : "sources"}`;
+  const headlines = { title: `Today’s ${noun} headlines are in`, subtitle: `${day}From ${sources}, not written up.` };
   switch (report?.status) {
     case "written":
       return { title: first ? `Your first ${noun} report is in` : `Your ${noun} report`, subtitle: `${day}Written by ${bot} from ${sources}.` };
     case "headlines":
-      return { title: `Today’s ${noun} headlines are in`, subtitle: `${day}From ${sources}, not written up.` };
+      return headlines;
     case "nothing_new":
-      return { title: `Nothing new in ${noun} today`, subtitle: `${day}Checked ${sources} at ${clockAt(report.updated_at, watch.timezone)}.` };
-    case "no_sources":
-      return first ? { title: "Your install is ready", subtitle: `${day}Your first ${noun} report is still to come.` }
-        : { title: `Your ${noun} report`, subtitle: `${day}Today’s report is still to come.` };
+      if (pickedNone(report)) return headlines;
+      return { title: nothingNew(watch), subtitle: `${day}Checked ${total ? `${sources} ` : ""}at ${clockAt(report.updated_at, watch.timezone)}.` };
+    case "no_sources": {
+      if (first) return { title: "Your install is ready", subtitle: `${day}Your first ${noun} report is still to come.` };
+      const earlier = earlierThatDay(watch);
+      return { title: `Your ${noun} report`,
+        subtitle: `${day}${earlier ? `An earlier report came at ${clockAt(earlier.slot, watch.timezone)}` : "Today’s report is still to come"}.` };
+    }
     case "writing":
       return { title: `Your ${first ? "first " : ""}${noun} report is on its way`,
         subtitle: localModel ? "It’s being written on this computer, which can take a few minutes. You don’t need to wait here."
@@ -203,6 +289,19 @@ async function reply(response: Response, failed: string): Promise<ReportWatch | 
 const json = (method: string, body: unknown): RequestInit => ({
   method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
 });
+
+export async function checkTopic(topic: string, signal?: AbortSignal): Promise<TopicCheck> {
+  const failed: TopicCheck = { topic, label: topic, ready_made: false, answered: false };
+  try {
+    const response = await fetch(`/api/chat/proxy/v1/topic-reports/topics/check?topic=${encodeURIComponent(topic)}`,
+      failureShownByCaller({ cache: "no-store", signal }));
+    const body = await response.json() as TopicCheck & { detail?: unknown };
+    if (response.status === 422) return { refused: typeof body.detail === "string" ? body.detail : "That topic can’t be used." };
+    return response.ok ? body : failed;
+  } catch {
+    return failed;
+  }
+}
 
 export async function fetchReportWatch(bot: string, user: string): Promise<ReportWatch | null> {
   return reply(await fetch(path(bot, user), { cache: "no-store" }), "Couldn’t load your report.");

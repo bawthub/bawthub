@@ -151,6 +151,8 @@ export interface InterBotDeliveryEvent {
   last_error?: string | null;
   /** The target turn started, then the user stopped it; DELIVERED is not a successful completion. */
   stopped_after_start?: boolean;
+  /** FAILED only: the target had the message and its turn broke, so it isn't "not delivered". */
+  failed_after_start?: boolean;
   project_id?: string | null;
   task_id?: string | null;
   message_kind?: string | null;
@@ -352,7 +354,7 @@ export interface ToolAwaitResolvedEvent {
   user_id: string;
   tool_use_id: string;
   turn_id?: string | null;
-  status: "answered" | "skipped" | "abandoned";
+  status: "answered" | "skipped" | "abandoned" | "superseded" | "unanswered";
   answer?: string | null;
   ts: number;
 }

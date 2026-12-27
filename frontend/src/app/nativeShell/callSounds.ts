@@ -38,6 +38,7 @@ export function connectCallSounds(play?: (e: Earcon) => (() => void) | void): ()
       phase: local?.conversationPhase ?? null,
       failed: Boolean(s.callError),
       botSpeaking: s.botSpeaking,
+      turnFailed: s.turnFailed,
       heard: s.liveUserText,
     }, silent);
   };

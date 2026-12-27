@@ -14,6 +14,7 @@ import { useAppStore } from "@/lib/useAppStore";
 import { toWsUrl, useBackendServerUrl } from "../useBackendServerUrl";
 import { useVoiceConfigured } from "../VoiceCapability";
 import { useVoiceCallControls } from "../voiceCallControls";
+import { showCallMoved } from "../callSwitch";
 import { cancelCappedFrame, requestCappedFrame } from "@/lib/cappedFrame";
 import { reportBotInUse } from "./botInUse";
 import { PAGE_ID } from "./pageId";
@@ -44,6 +45,7 @@ function connect(url: string): () => void {
     avatar: DESKTOP_AVATAR,
     send,
     chooseBot: desktopChooseBot,
+    callMoved: showCallMoved,
     notice: (message) => notify.warning(message, { durationMs: 30_000, source: "voice" }),
     silence: stopPlaybackForCall,
   });

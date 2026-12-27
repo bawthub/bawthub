@@ -32,16 +32,38 @@ export class CallWordClock {
   /** Words were released whose reply has not been seen to play out. */
   private unfinished = false;
   private lastDue = 0;
+  /** The current reply's words, by their place in the audio if they have one;
+   *  null once it was cut off. */
+  private reply: { count: number; at: number | null; end: number }[] | null = [];
+  private allSent = false;
   /** Waiting for the speaker's delay, oldest first. */
   private onOutput: { then: () => void; timer: ReturnType<typeof setTimeout> }[] = [];
 
   constructor(private readonly host: Host) {}
 
   /** A word of the reply. Without a place in the audio it shows at once. */
-  add(text: string, at?: unknown): void {
+  add(text: string, at?: unknown, end?: unknown): void {
     this.ended = false;
-    this.words.push({ text, at: typeof at === "number" && Number.isFinite(at) ? this.streamStart + at : 0 });
+    const place = (s: unknown) => (typeof s === "number" && Number.isFinite(s) ? this.streamStart + s : null);
+    const start = place(at);
+    this.words.push({ text, at: start ?? 0 });
+    this.reply?.push({ count: text.match(/\S+/g)?.length ?? 0, at: start, end: place(end) ?? start ?? 0 });
     this.release();
+  }
+
+  /** TASK-4301: how many of the reply's words are heard even if nothing more
+   *  arrives: audio already here still plays. A word cut partway is not heard:
+   *  saying it again beats losing it. Null for a reply that was cut off. */
+  heardWords(): number | null {
+    if (!this.reply) return null;
+    const arrived = (w: { at: number | null; end: number }) => w.at === null || (w.at < this.decoded && w.end <= this.decoded + SLACK_S);
+    return this.reply.reduce((sum, w) => sum + (this.allSent || arrived(w) ? w.count : 0), 0);
+  }
+
+  /** The next question about heard words is about a reply this page never got. */
+  forgetHeard(): void {
+    this.reply = [];
+    this.allSent = false;
   }
 
   /** TASK-4199: a new connection's audio follows on; the server counts it from zero. */
@@ -64,14 +86,23 @@ export class CallWordClock {
     this.checkSpeaking();
   }
 
-  /** The reply's audio is all sent: words placed past its end show with it. */
-  end(): void {
+  /** The reply's audio is all sent, or no more of it comes because the
+   *  connection `dropped`: words placed past its end show with it. */
+  end(dropped = false): void {
     this.ended = true;
+    if (!dropped) this.allSent = true;
     this.release();
   }
 
-  /** The reply was cut off or replaced: words not yet heard never show. */
+  /** The caller cut the reply off: it stays unsaid. */
+  cut(): void {
+    this.clear();
+    this.reply = null;
+  }
+
+  /** The reply was replaced: words not yet heard never show. */
   clear(): void {
+    this.forgetHeard();
     this.words = [];
     this.ended = false;
     this.lastDue = 0;

@@ -104,7 +104,7 @@ export function EndpointPickerList({
                 </p>
               ) : null}
             </div>
-            <div className={dense ? "mt-0.5 space-y-0.5" : "mt-0.5 grid gap-0.5 sm:grid-cols-2 sm:gap-x-1"}>
+            <div className={dense ? "mt-0.5 space-y-0.5" : "mt-0.5 grid grid-cols-1 gap-0.5 sm:grid-cols-2 sm:gap-x-1"}>
               {section.endpoints.map((endpoint) => {
                 const selected = endpoint.id === value;
                 const upstream = endpoint.upstream_model_id && endpoint.upstream_model_id !== endpoint.model_key

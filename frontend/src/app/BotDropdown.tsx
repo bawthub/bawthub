@@ -137,6 +137,8 @@ function BotDropdown({
         onClick={() => setOpen((prev) => !prev)}
         title={`Bot: ${selectedBotName}`}
         aria-label={`Selected bot: ${selectedBotName}`}
+        aria-haspopup="true"
+        aria-expanded={open}
         className={triggerClassName ?? defaultTriggerClass}
       >
         <BotAvatar size={avatarSize} avatar={selectedBotData?.avatar} palette={null} opsApprover={isOpsApprover(selectedBotData)} />

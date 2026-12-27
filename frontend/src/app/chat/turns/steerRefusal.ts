@@ -6,6 +6,7 @@
  * silent: every code, known or not, becomes a plain-words reason shown next
  * to an inline Stop. Only an outcome the bridge could not settle is reported
  * as uncertain rather than refused. */
+import { asSentence } from "@/lib/asSentence";
 
 export type EscalationFailure =
   | { kind: "started" }
@@ -51,7 +52,7 @@ export function classifyEscalationFailure(status: number | null, detail: string)
   const known = REASONS[code];
   if (known) {
     const blockers = describeBlockers(text.slice(code.length));
-    const reason = blockers ? `${known.replace(/\.$/, "")} (${blockers}).` : known.endsWith(".") ? known : `${known}.`;
+    const reason = blockers ? `${known.replace(/\.$/, "")} (${blockers}).` : asSentence(known);
     return { kind: "refused", reason: `Couldn't interrupt: ${reason}` };
   }
   return { kind: "refused", reason: `Couldn't interrupt${text ? ` (${text})` : ""}.` };

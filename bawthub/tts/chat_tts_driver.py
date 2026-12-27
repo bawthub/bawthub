@@ -85,7 +85,14 @@ from bawthub.tts.chat_turn import (
     shared_key,
     speech_error_message,
 )
-from bawthub.tts.held_turns import HeldTurn, drop, held_turn, held_turns, hold
+from bawthub.tts.held_turns import (
+    HeldTurn,
+    call_handoff_text,
+    drop,
+    held_turn,
+    held_turns,
+    hold,
+)
 from bawthub.tts.question_speech import QUESTION_TOOL, spoken_question
 from bawthub.tts.response_audio import ResponseRecorder
 from bawthub.tts.settings import PlaybackSettings, get_store
@@ -98,6 +105,7 @@ from bawthub.tts.speaker_choice import (
     follow_page,
     may_join,
     note_running,
+    page_has_turn,
     speaker_for_turn,
     speaks_beside,
 )
@@ -122,18 +130,6 @@ _SPEECH_ENDED = "_speech_ended"
 
 # Events carrying a running turn's text; one can start a midway join.
 _JOIN_EVENTS = frozenset({"text_delta", "tts_delta", "tool_await_result"})
-
-
-def call_handoff_text(event: dict) -> str:
-    """What a call speaks for a finished reply it didn't start.
-
-    TASK-3700: when llm-bawt sent scrubbed speech (``tts_text``), that is the
-    answer even if empty (a code-only reply); raw ``response_text`` would
-    read the code aloud. Raw text is only for events that carry no speech.
-    """
-    if event.get("tts_text") is not None or event.get("tts_scrubbed"):
-        return event.get("tts_text") or ""
-    return event.get("response_text") or ""
 
 
 async def _send_json(websocket: WebSocket, lock: asyncio.Lock, payload: dict) -> None:
@@ -177,6 +173,8 @@ class Connection:
     waiting_turns: dict[str, list[dict]] = dataclasses.field(default_factory=dict)
     # The events of such a turn being spoken, until its first sound.
     unheard: list[dict] = dataclasses.field(default_factory=list)
+    # TASK-4440: no page behind it; it only hands turns to a call.
+    for_call: bool = False
 
     @property
     def answer_first(self) -> bool:
@@ -191,7 +189,8 @@ class Connection:
         )
 
     async def send(self, payload: dict) -> None:
-        await _send_json(self.websocket, self.send_lock, payload)
+        if not self.for_call:
+            await _send_json(self.websocket, self.send_lock, payload)
 
     async def cancel_current(self) -> None:
         turn, self.speaking = self.speaking, None
@@ -495,6 +494,10 @@ async def _sse_loop(
         voice_sessions.on_call_open(conn.user_id, _call_changed),
         voice_sessions.on_call_end(conn.user_id, _call_changed),
     )
+    if voice_sessions.call_open(conn.user_id):
+        # TASK-4301: after a network loss the call can be back before its page,
+        # which then missed the word about a reply left for it to pass on.
+        _call_changed()
     reader = asyncio.current_task()
     worker = asyncio.create_task(_work(), name=f"tts_turns.events.{conn.bot_id}")
     # A handler failure ends the loop at once, as it did when handled inline.
@@ -574,6 +577,11 @@ async def _sse_loop(
     finally:
         for stop in unsubscribe:
             stop()
+
+
+async def follow_events(conn: Connection) -> None:
+    """Read the bot's events for a call, until the stream ends (TASK-4440)."""
+    await _sse_loop(conn, voice="", chat_gain=1.0)
 
 
 def _user_started(event: dict) -> bool:
@@ -753,7 +761,7 @@ async def _offer_held(held: HeldTurn, conn: Connection) -> None:
         else:
             drop(user_id, bot_id, turn_id)
         return
-    if websocket in held.takers or not (held.blocks or text):
+    if conn.for_call or websocket in held.takers or not (held.blocks or text):
         return
     listeners = LISTENERS.get((user_id, bot_id)) or []
     chosen = CHOSEN.get((user_id, bot_id, turn_id))
@@ -836,6 +844,15 @@ async def _start_turn(event: dict, conn: Connection) -> None:
         return
     if bot_id and user_id and not joined:
         note_running(user_id, bot_id, event)
+    if conn.for_call:
+        # The line dropped, or the call is over. A page speaks this one if one
+        # receives it; otherwise it is kept for the call that dials again.
+        began = _event_time(event, "ts") or time.time()
+        if event.get("speak") is not False and not page_has_turn(
+            user_id, bot_id, turn_id, began
+        ):
+            _hold_for_call(user_id, bot_id, event, began)
+        return
     # TASK-3276: every page with this chat open gets the turn, but only
     # one reads it aloud: the one that sent the message, else the one with
     # the latest input. The others show it with the normal Read aloud.
@@ -1074,6 +1091,7 @@ async def _handle_event(event: dict, conn: Connection) -> None:
     # in this connection's voice, as if its turn_start had just arrived.
     if (
         etype in _JOIN_EVENTS
+        and not conn.for_call
         and turn_id
         and (held is None or (held.takers and websocket not in held.takers))
         and conn.speaking is None

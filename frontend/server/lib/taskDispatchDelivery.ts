@@ -1,7 +1,7 @@
 import { prisma } from "./prisma";
 import { llmFetch } from "./llmFetch";
 import { DISPATCH_ACTOR } from "./agentActivity";
-import { TaskUpdateHandler, type TaskStatusWrite, type TaskWriteContext } from "./taskWrites/handler";
+import { TaskUpdateHandler, type TaskWriteContext } from "./taskWrites/handler";
 
 const TYPE = "task.dispatch_delivery";
 
@@ -404,9 +404,8 @@ export async function taskDispatchAdmissionCurrent(taskId: string, botId: string
 }
 
 export async function recordTaskDispatchChatFallback(taskId: string, triggerMessageId: string): Promise<void> {
-  await prisma.agentActivity.create({
-    data: { type: "task.dispatch_chat_fallback", taskId, actorType: "system", meta: { triggerMessageId } },
-  });
+  await TaskUpdateHandler.run(DISPATCH_ACTOR, (ctx) =>
+    ctx.record({ type: "task.dispatch_chat_fallback", taskId, meta: { triggerMessageId } }));
 }
 
 /** Lookup only: never POST or replay an uncertain dispatch. */
@@ -449,13 +448,13 @@ async function recoverTaskDispatchAdmission(taskId: string, receiptTrigger?: unk
         select: { id: true },
       });
       if (!current) return null;
-      const existing = await ctx.tx.agentActivity.findFirst({
+      const readReceipt = () => ctx.tx.agentActivity.findFirst({
         where: { taskId, type: TYPE, meta: { path: ["triggerMessageId"], equals: admission.triggerMessageId } },
       });
+      const existing = await readReceipt();
       if (existing) return existing;
-      const row = await ctx.tx.agentActivity.create({
-        data: { taskId, type: TYPE, actorType: "system", meta: { ...receipt } },
-      });
+      await ctx.record({ type: TYPE, taskId, meta: { ...receipt } });
+      const row = await readReceipt();
       if (receipt.status === "failed") {
         if (admission.origin === "handoff") await requeueMissedHandoff(ctx, taskId, admission.botId);
         await releaseDeadClaim(ctx, taskId, admission.origin, admission, `Dispatch admission absent: ${receipt.reason}`);

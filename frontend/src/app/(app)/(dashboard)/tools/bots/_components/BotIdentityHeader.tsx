@@ -15,18 +15,23 @@ const NEUTRAL_CHIP = "border-white/15 bg-white/[0.06] text-white/80";
  * items for the bot header's wrapping row: the chips, then a full-width line
  * for the picker and any problem.
  */
-export function BotEditorTags({ form, setForm }: {
+export function BotEditorTags({ form, setForm, draft = false, readOnly = false }: {
   form: BotEditorForm;
   setForm: Dispatch<SetStateAction<BotEditorForm | null>>;
+  /** A bot that doesn't exist yet: nothing can be granted to it, and Create saves its tags. */
+  draft?: boolean;
+  /** Just the tags, for someone who isn't an admin. */
+  readOnly?: boolean;
 }) {
   const ids = useId();
   const [tagPickerOpen, setTagPickerOpen] = useState(false);
   const catalog = useBotTagCatalog();
   const tags = form.tags;
-  const editable = tags !== null && !!catalog.data;
+  const known = tags !== null && !!catalog.data;
+  const editable = known && !readOnly;
   const chips = currentTagChips(tags, catalog.data);
   const options = addableTagOptions(tags, catalog.data);
-  const grantsToOffer = ungrantedGrantTags(tags, catalog.data);
+  const grantsToOffer = draft ? [] : ungrantedGrantTags(tags, catalog.data);
   const setTag = (tagSlug: string, on: boolean) =>
     setForm((prev) => (prev && prev.tags ? { ...prev, tags: withTag(prev.tags, tagSlug, on) } : prev));
 
@@ -34,7 +39,7 @@ export function BotEditorTags({ form, setForm }: {
     <>
       <div role="group" aria-label="Bot tags" className="order-last flex min-w-0 basis-full flex-wrap items-center gap-1.5 @[900px]:order-none @[900px]:flex-1 @[900px]:basis-0">
           {chips.map((chip) => <TagChipView key={chip.slug} chip={chip} editable={editable} onRemove={() => setTag(chip.slug, false)} />)}
-          {editable && chips.length === 0 && <span className="text-caption text-white/35">No tags</span>}
+          {known && chips.length === 0 && <span className="text-caption text-white/35">No tags</span>}
           {editable && (
             <button
               type="button"
@@ -52,7 +57,7 @@ export function BotEditorTags({ form, setForm }: {
         <div className="order-last min-w-0 basis-full space-y-2">
         {tags === null && (
           <Notice tone="warning" size="sm">
-            This bot&apos;s tags couldn&apos;t be read. Reload the profile before changing them; saving leaves them untouched.
+            This bot&apos;s tags couldn&apos;t be read. {readOnly ? "Reload the profile to try again." : "Reload the profile before changing them; saving leaves them untouched."}
           </Notice>
         )}
         {catalog.error && (
@@ -103,7 +108,7 @@ export function BotEditorTags({ form, setForm }: {
               </div>
             )}
             <div className="flex justify-between gap-2 px-1 pt-1">
-              <span className="text-caption text-white/35">Tag changes are saved with Save.</span>
+              <span className="text-caption text-white/35">{!draft && "Tag changes are saved with Save."}</span>
               <Link href="/bots/tags" className="text-caption text-white/45 underline-offset-2 hover:text-white/80 hover:underline">Manage tags</Link>
             </div>
           </div>
@@ -136,7 +141,7 @@ function TagChipView({ chip, editable, onRemove }: { chip: TagChip; editable: bo
   }
   const tone = chip.kind === "unknown" ? "border-amber-300/35 bg-amber-400/10 text-amber-100" : tagChipClassName(chip.slug, chip.catalog) ?? NEUTRAL_CHIP;
   return (
-    <span title={chip.description} className={`inline-flex min-h-7 max-w-full items-center gap-0.5 rounded-full border py-0.5 pl-2.5 pr-1 text-caption font-medium ${tone}`}>
+    <span title={chip.description} className={`inline-flex min-h-7 max-w-full items-center gap-0.5 rounded-full border py-0.5 pl-2.5 ${editable ? "pr-1" : "pr-2.5"} text-caption font-medium ${tone}`}>
       <span className="truncate">{chip.name}</span>
       {editable && (
         <button

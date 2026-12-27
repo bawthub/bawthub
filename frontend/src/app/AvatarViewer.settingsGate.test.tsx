@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test, { mock } from "node:test";
 import React, { act } from "react";
 import { Window } from "happy-dom";
+import { isFailureReported } from "@/lib/requestError";
 
 const window = new Window({ url: "http://localhost/avatar" });
 Object.defineProperties(globalThis, {
@@ -21,12 +22,21 @@ Object.defineProperties(globalThis, {
 type ModelProps = { modelPath: string; meshVisibility: Record<string, boolean>; onModelDiscovered?: (info: unknown) => void };
 const drawn: ModelProps[] = [];
 let lastModel: ModelProps | null = null;
+/** What the viewer does when the model's file can't be loaded. */
+let failModel: () => void = () => {};
+/** What React asks the viewer's error boundary first, before the canvas reports the error to the window. */
+let catchError: (error: Error) => void = () => {};
 function FakeModel() { return null; }
 function findModel(node: React.ReactNode): ModelProps | null {
   let hit: ModelProps | null = null;
   React.Children.forEach(node, (child) => {
     if (hit || !React.isValidElement(child)) return;
     const el = child as React.ReactElement<{ children?: React.ReactNode } & ModelProps>;
+    const { onError } = el.props as { onError?: () => void };
+    if (onError) {
+      failModel = onError;
+      catchError = (el.type as unknown as { getDerivedStateFromError: (error: Error) => void }).getDerivedStateFromError;
+    }
     if (el.type === FakeModel) hit = el.props;
     else hit = findModel(el.props.children);
   });
@@ -46,7 +56,10 @@ type Toolbar = { onModelSwitch: (path: string) => void; conversationOpen: boolea
 let toolbar: Toolbar | null = null;
 let sheet: { open: boolean; covered?: boolean } | null = null;
 mock.module("./AvatarToolbar", { defaultExport: (p: Toolbar) => { toolbar = p; switchModel = p.onModelSwitch; return null; } });
-for (const m of ["./AvatarControlPanel", "./chat/StandaloneComposer", "./avatar/CameraRig",
+type Panel = { onArmSpaceChange: (value: number) => void; onModelDeleted: (path: string) => void };
+let panel: Panel | null = null;
+mock.module("./AvatarControlPanel", { defaultExport: (p: Panel) => { panel = p; return null; } });
+for (const m of ["./chat/StandaloneComposer", "./avatar/CameraRig",
   "./avatar/BoneTestEffect", "./chat/DockedQuestion"]) {
   mock.module(m, { defaultExport: () => null });
 }
@@ -277,4 +290,72 @@ test("switching bots keeps the layout, and reopening the page restores it (TASK-
     assert.deepEqual(shown(), { chat: false, menu: null }, "reopening keeps Avatar");
     await act(async () => root.unmount());
   }
+});
+
+test("a missing avatar is replaced on screen only; a tweak is saved on leaving, but not after deleting", async (t) => {
+  const { default: AvatarViewer } = await import("./AvatarViewer");
+  const { createRoot } = await import("react-dom/client");
+  t.mock.method(console, "log", () => {});
+  t.mock.method(console, "warn", () => {});
+  const settingsWrites: string[] = [];
+  t.mock.method(globalThis, "fetch", async (input: unknown, init?: RequestInit) => {
+    if (init?.method && String(input).includes("/api/avatar/settings")) settingsWrites.push(JSON.parse(String(init.body)).modelPath);
+    return new Response(String(input).includes("presets") ? "[]" : "null");
+  });
+  const picks: unknown[] = [];
+  prefs = { get: () => "/models/gone.vrm", set: (_key, value) => picks.push(value), loading: false };
+  drawn.length = 0;
+  const open = async () => {
+    const root = createRoot(document.createElement("div") as unknown as Element);
+    await act(async () => root.render(<AvatarViewer />));
+    await settle();
+    await act(async () => lastModel!.onModelDiscovered!({ meshes: [], morphTargets: [], materials: [], boneCount: 0, embeddedAnimations: [], autoPresets: [] }));
+    await settle();
+    return root;
+  };
+  let root = await open();
+  assert.equal(drawn.at(-1)!.modelPath, "/models/A.vrm");
+  assert.deepEqual(picks, [], "every other device keeps the avatar the user picked");
+
+  await act(async () => panel!.onArmSpaceChange(0.3));
+  assert.deepEqual(settingsWrites, [], "still waiting for edits to pause");
+  await act(async () => root.unmount());
+  assert.deepEqual(settingsWrites, ["/models/A.vrm"]);
+
+  // The only avatar: there is no other one to switch to.
+  avatarStore.availableModels = [models[0]];
+  try {
+    root = await open();
+    await act(async () => panel!.onArmSpaceChange(0.6));
+    await act(async () => panel!.onModelDeleted("/models/A.vrm"));
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 450)); });
+    await act(async () => root.unmount());
+    assert.equal(settingsWrites.length, 1, "the deleted avatar's settings don't come back");
+  } finally {
+    avatarStore.availableModels = models;
+  }
+});
+
+test("an avatar that can't be loaded stays picked, named in the message, and Try again is for it (TASK-4306)", async (t) => {
+  const { default: AvatarViewer } = await import("./AvatarViewer");
+  const { createRoot } = await import("react-dom/client");
+  t.mock.method(console, "log", () => {});
+  t.mock.method(console, "warn", () => {});
+  t.mock.method(globalThis, "fetch", async (input: unknown) => new Response(String(input).includes("presets") ? "[]" : JSON.stringify(look("x"))));
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  const root = createRoot(host as unknown as Element);
+  await act(async () => root.render(<AvatarViewer modelPath="/models/B.vrm" />));
+  await settle();
+  const failure = new Error("Could not load /models/B.vrm");
+  catchError(failure);
+  assert.equal(isFailureReported(failure), true, "the loader shows it, so the global pop-up stays quiet");
+  await act(async () => failModel());
+  assert.equal(loader!.error, "B couldn't be loaded.");
+  assert.deepEqual(loader!.otherModels.map((m) => m.path), ["/models/A.vrm"]);
+  await act(async () => loader!.onRetry());
+  await settle();
+  assert.equal(loader!.error, null);
+  assert.equal(lastModel!.modelPath, "/models/B.vrm");
+  await act(async () => root.unmount());
 });

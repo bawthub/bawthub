@@ -58,3 +58,16 @@ test("a configured but unreachable Grok is described as unreachable", () => {
   assert.ok(addSources([{ name: "grok", configured: true, healthy: false }], false).unavailable
     .includes("Grok voices aren't reachable right now."));
 });
+
+test("a connected Azure that can't speak isn't offered, and says whether its plan ran out", () => {
+  const azure = (extras: { paused: boolean }) =>
+    addSources([{ name: "azure", configured: true, healthy: false, extras }], false);
+  const paused = azure({ paused: true });
+  assert.equal(paused.azureOn, false);
+  assert.equal(paused.needs.azure, "Your Azure plan is out of calls right now");
+  assert.ok(paused.unavailable.some((r) => r.startsWith("Azure voices can't speak right now: your Azure plan is out of calls.")));
+  const down = azure({ paused: false });
+  assert.equal(down.azureOn, false);
+  assert.equal(down.needs.azure, "Azure isn't reachable right now");
+  assert.ok(down.unavailable.includes("Azure voices aren't reachable right now."));
+});

@@ -109,7 +109,10 @@ export default function SecondaryNavRows({ left, views, right, rightLabel }: {
           // outside, they'd let focus scroll the whole bar, tabs included.
           // The minimized bot strip only covers the row above, so this row
           // runs the bar's full width under it (TASK-3882).
-          className={oneRow ? "relative shrink-0" : "relative overflow-x-auto overflow-y-hidden overscroll-x-contain border-t border-white/[0.07] [scrollbar-color:#547089_transparent] [html[data-bot-strip]_&]:mr-[calc(-1*var(--app-bot-row-clear,0px))]"}
+          // On a phone held sideways this row is level with the camera cutout,
+          // so it scrolls between the side safe areas. An open bot list
+          // already covers the right one.
+          className={oneRow ? "relative shrink-0" : "relative overflow-x-auto overflow-y-hidden overscroll-x-contain border-t border-white/[0.07] [scrollbar-color:#547089_transparent] ml-[env(safe-area-inset-left,0px)] mr-[max(0px,calc(env(safe-area-inset-right,0px)-var(--app-bot-row-clear,0px)))] [html[data-bot-strip]_&]:mr-[calc(env(safe-area-inset-right,0px)-var(--app-bot-row-clear,0px))]"}
           style={mask ? { maskImage: mask, WebkitMaskImage: mask } : undefined}
         >
           <div className={`flex min-h-11 items-center gap-2 ${oneRow ? "" : "w-max min-w-full px-1.5 py-0.5"}`}>

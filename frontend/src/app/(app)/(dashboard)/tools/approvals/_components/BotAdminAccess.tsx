@@ -3,6 +3,8 @@ import { useAppResync } from "@/lib/appResync";
 import { useBotIcon } from "@/lib/bots/useBotIcon";
 import { actionFailed } from "../_lib/actionNotices";
 import { api } from "@/lib/opsApi";
+import { asSentence } from "@/lib/asSentence";
+import { ADMIN_ONLY_NOTE, useAdminCheck } from "@/lib/useIsAdmin";
 
 type Access = {
   enabled: boolean;
@@ -30,8 +32,11 @@ export default function BotAdminAccess({ refreshPresses }: { refreshPresses: num
       (e: unknown) => { if (mine === sequence.current) setError(e instanceof Error ? e.message : "Unavailable"); },
     );
   }, []);
-  useEffect(load, [load, refreshPresses]);
-  useAppResync(({ reason }) => { if (reason !== "connect") load(); });
+  // The answer is an admin-only read; anyone else gets a note instead (TASK-4434).
+  const { isAdmin, checked } = useAdminCheck();
+  const mayLoad = checked && isAdmin;
+  useEffect(() => { if (mayLoad) load(); }, [load, mayLoad, refreshPresses]);
+  useAppResync(({ reason }) => { if (mayLoad && reason !== "connect") load(); });
 
   async function change(enabled: boolean) {
     setSaving(true);
@@ -47,19 +52,25 @@ export default function BotAdminAccess({ refreshPresses }: { refreshPresses: num
     }
   }
 
+  const about = <span>
+    <span className="block font-medium text-white/90">Let bots change admin settings</span>
+    Voices, preferences, models, skills, jobs, server access, updates, and deleting messages and memory. Any bot can
+    do this for whoever is chatting with it. Approvals, sign-in and saved keys always need a person.
+  </span>;
+  if (!isAdmin) return <div className="rounded-xl border border-white/10 p-3 text-caption text-white/60">
+    {about}
+    <p className="mt-2">{ADMIN_ONLY_NOTE}</p>
+  </div>;
+
   return <div className="rounded-xl border border-white/10 p-3 text-caption text-white/60">
     <label className={access ? "flex cursor-pointer items-start gap-3" : "flex items-start gap-3"}>
       {access && <input type="checkbox" className="mt-0.5 h-4 w-4 shrink-0" checked={access.enabled}
         disabled={saving} onChange={(e) => void change(e.target.checked)} />}
-      <span>
-        <span className="block font-medium text-white/90">Let bots change admin settings</span>
-        Voices, preferences, models, skills, jobs, server access, updates, and deleting messages and memory. Any bot can
-        do this for whoever is chatting with it. Approvals, sign-in and saved keys always need a person.
-      </span>
+      {about}
     </label>
     {!access && !error && <p className="mt-2">Checking whether this is on…</p>}
     {error && <p className="mt-2 text-amber-300">
-      {access ? "This may be out of date" : "Can't tell whether this is on"}: {error}. Press Refresh to try again.
+      {access ? "This may be out of date" : "Can't tell whether this is on"}: {asSentence(error)} Press Refresh to try again.
     </p>}
     {!!access?.recent.length && <details className="mt-3 border-t border-white/[0.06]">
       <summary className="min-h-11 cursor-pointer py-3">

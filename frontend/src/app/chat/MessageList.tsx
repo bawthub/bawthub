@@ -50,8 +50,7 @@ import { ToolCardExpansionMemory } from "./ToolCardExpansionMemory";
 import { DeferredToolCards } from "./deferredToolCards";
 import { useChatStore, type Message, type MessageAttachment } from "./useChatStore";
 import { startingQueuedMessageIds, useStartingOrdinaryTurns } from "./turns/startingQueuedTurns";
-import { useOrdinaryQueuedDeliveries } from "./turns/ordinaryQueuedDeliveries";
-import { splitHeldSends } from "./turns/heldRowsLast";
+import { useHeldRows } from "./turns/useHeldRows"; import { QueuedRunsContext } from "./turns/queuedRuns";
 import { getMessageStreamState, useStreamPhases, type MessageStreamState } from "./useMessageStreamState";
 import { formatMessageTimestamp } from "./chatTimestamps";
 import type { useChatStream } from "./stream/ChatStreamContext";
@@ -503,11 +502,7 @@ function MessageList(props: MessageListProps): React.ReactElement {
   // after the list instead of between the running prompt and its reply.
   // TASK-3743: every agent send is queued for a moment. One that is starting
   // now isn't held: it keeps its row instead of leaving the list and returning.
-  const heldSends = useOrdinaryQueuedDeliveries((store) => store.messages);
-  const { messages, heldTail } = useMemo(
-    () => splitHeldSends(timelineMessages, heldSends, selectedBot, inFlightUserMessageIds),
-    [timelineMessages, heldSends, selectedBot, inFlightUserMessageIds],
-  );
+  const { messages, heldTail, runs, startedFromQueueId } = useHeldRows(timelineMessages, rawMessages, selectedBot, inFlightUserMessageIds, startingTurns);
 
   const activeBotStreams = React.useMemo(
     () => Object.values(chatStream.streams).filter((stream) => stream.botId === selectedBot),
@@ -731,7 +726,7 @@ function MessageList(props: MessageListProps): React.ReactElement {
   }, [handleScroll, hasMoreNewer, loadNewerMessages, scrollContainerRef]);
 
   return (
-    <ToolCardExpansionMemory><DeferredToolCards scrollerRef={scrollContainerRef}><ManualSpeakProvider selectedBot={selectedBot}>
+    <ToolCardExpansionMemory><DeferredToolCards scrollerRef={scrollContainerRef}><ManualSpeakProvider selectedBot={selectedBot}><QueuedRunsContext.Provider value={runs}>
     <div
       ref={scrollContainerRef}
       tabIndex={0} aria-label="Conversation messages" data-composer-enter-background
@@ -776,17 +771,18 @@ function MessageList(props: MessageListProps): React.ReactElement {
       // the lane stays centered in the viewport while still clearing the rail on
       // the right. On wide screens the pad is absorbed by the natural gutters
       // (pixel-identical to no-rail centering); on mobile the rail var is forced
-      // to 0px so this collapses away. The mobile safe-area gutter stays right-only.
+      // to 0px so this collapses away. The chat gutters keep clear of a camera cutout.
       // `@container/messages` measures the width only, for `wide-chat` (globals.css).
       // Never make it a full size container: its height changes with every composer
       // line, and each change would restyle every mounted message (TASK-3863).
-      style={{ overflowAnchor: "none", scrollPaddingBottom: `calc(${messageBottomInset}px + var(--chat-history-overlap, 0px))`, paddingLeft: "var(--app-right-panel-width, 0px)", paddingRight: "calc(var(--app-right-panel-width, 0px) + var(--app-chat-right-gutter, 0px))", transform: "translateZ(0)" }}
+      style={{ overflowAnchor: "none", scrollPaddingBottom: `calc(${messageBottomInset}px + var(--chat-history-overlap, 0px))`, paddingLeft: "calc(var(--app-right-panel-width, 0px) + var(--app-chat-left-gutter, 0px))", paddingRight: "calc(var(--app-right-panel-width, 0px) + var(--app-chat-right-gutter, 0px))", transform: "translateZ(0)" }}
     >
       <div
         // A narrow chat has no avatar column for the open bot rail to lie over,
-        // so it keeps the rail's width clear, on a phone too: opened there, the
-        // rail stays open. A chat with something to its right reads it as 0.
-        className="relative mx-auto pl-3 pr-[calc(0.5rem+var(--app-bot-rail-width,0px))] wide-chat:px-4"
+        // so it keeps the rail's width clear. Below md messages keep their full
+        // width and run slightly under the rail: the operator's choice, don't
+        // narrow them (TASK-4197). A chat with something to its right reads it as 0.
+        className="relative mx-auto pl-3 pr-2 md:pr-[calc(0.5rem+var(--app-bot-rail-width,0px))] wide-chat:px-4"
         style={{ maxWidth: "var(--chat-content-max-width, 72rem)" }}
       >
         {/* Left/right gradient drag handles — resize --chat-content-max-width.
@@ -944,7 +940,11 @@ function MessageList(props: MessageListProps): React.ReactElement {
                     ref={virtualizer.measureElement}
                     data-index={index}
                     data-virtual-size={vi.size}
+                    // The user's message counts as last with its reply: while
+                    // that is awaited, or deleted, its row is empty.
+                    data-last-row={index === rows.length - 1 || (index === rows.length - 2 && message.role === "user") ? "" : undefined}
                     data-msg-id={messageId}
+                    data-queue-starting={!presentsLive && !livePrompt && messageId === startedFromQueueId ? "" : undefined}
                     // TASK-576: scroll-anchor identity. Must survive the
                     // live→committed swap at turn end or the locked-mode anchor
                     // dies mid-hold and silently re-bases at the shifted
@@ -1059,7 +1059,11 @@ function MessageList(props: MessageListProps): React.ReactElement {
           {dreams.after.map((dream) => <DreamLine key={dream.id} dream={dream} />)}
           {/* TASK-3660: sends held for the next turn, below the running turn. */}
           {heldTail.length > 0 && (
-            <div data-held-sends style={{ paddingTop: messages.length > 0 ? "22px" : 0 }}>
+            <div data-held-sends
+              // Following shows the reply and the start of this queue, unless the
+              // reader is writing or speaking below it (followedEnd.ts).
+              data-queue-below-reply={presentsLive ? undefined : ""}
+              style={{ paddingTop: messages.length > 0 ? "22px" : 0 }}>
               {heldTail.map((message, i) => (
                 <div key={message.id} data-msg-id={message.id}
                   style={{ paddingBottom: i === heldTail.length - 1 ? 0 : "22px" }}>
@@ -1114,11 +1118,11 @@ function MessageList(props: MessageListProps): React.ReactElement {
               blank band sits under the last row. Its own height then leaves one
               modest, fixed gap above the composer. A dock above the composer adds
               its own clearance (--chat-history-overlap in globals.css). */}
-          <div ref={messagesEndRef} className="-mt-2 h-3 wide-chat:-mt-3 wide-chat:h-4" />
+          <div ref={messagesEndRef} data-chat-end="" className="-mt-2 h-3 wide-chat:-mt-3 wide-chat:h-4" />
         </div>
       </div>
     </div>
-    </ManualSpeakProvider></DeferredToolCards></ToolCardExpansionMemory>
+    </QueuedRunsContext.Provider></ManualSpeakProvider></DeferredToolCards></ToolCardExpansionMemory>
   );
 }
 

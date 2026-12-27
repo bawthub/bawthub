@@ -47,9 +47,3 @@ export interface PromptRevision {
   prompt: string;
   label: string;
 }
-
-export interface PromptSnippet {
-  id: string;
-  label: string;
-  body: string;
-}

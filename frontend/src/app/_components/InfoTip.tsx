@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import { Info } from "lucide-react";
+import { useOverlayEscape } from "@/lib/ui/useOverlayEscape";
 
 const WIDTH = 256;
 /** Room a tip usually needs; with less below the icon it opens above instead. */
@@ -48,20 +49,18 @@ export default function InfoTip({
       : { left, top: r.bottom + 6 });
   };
 
-  // A tap doesn't always focus the button, so a tap elsewhere, Escape or a scroll closes it too.
+  useOverlayEscape(open, hide);
+  // A tap doesn't always focus the button, so a tap elsewhere or a scroll closes it too.
   useEffect(() => {
     if (!open) return;
     const onPointerDown = (event: PointerEvent) => {
       if (!triggerRef.current?.contains(event.target as Node)) setPos(null);
     };
-    const onKeyDown = (event: KeyboardEvent) => { if (event.key === "Escape") setPos(null); };
     const onScroll = () => setPos(null);
     document.addEventListener("pointerdown", onPointerDown);
-    document.addEventListener("keydown", onKeyDown);
     document.addEventListener("scroll", onScroll, true);
     return () => {
       document.removeEventListener("pointerdown", onPointerDown);
-      document.removeEventListener("keydown", onKeyDown);
       document.removeEventListener("scroll", onScroll, true);
     };
   }, [open]);

@@ -6,7 +6,8 @@ import type { AppEnv } from "../lib/env";
 import type { FinishedBoardReply } from "../lib/taskBoardView";
 
 // TASK-1460: GET /api/tasks/board lays out the board by the page's own rules.
-// The tasks come through a stubbed readGridRows (the grid's read); each case
+// The tasks come through a stubbed readBoardRows (its own SQL is covered by
+// lib/taskBoardRows.pg.test.ts); each case
 // checks the reply against boardLayout run on the same tasks as the page
 // receives them from /api/tasks/grid.
 
@@ -53,8 +54,8 @@ const TASKS = [
 let app: Hono<AppEnv>;
 
 before(async () => {
-  mock.module("../lib/taskGridRows", {
-    namedExports: { readGridRows: async () => TASKS.filter((t) => t.status !== "DELETED") },
+  mock.module("../lib/taskBoardRows", {
+    namedExports: { readBoardRows: async () => TASKS.filter((t) => t.status !== "DELETED") },
   });
   const { Hono } = await import("hono");
   const { taskRoutes } = await import("./tasks");

@@ -463,6 +463,8 @@ model WebPushSubscription {
   auth        String
   apnsTopic   String?
   appServer   String?
+  /// TASK-4242: this device can ring for a call from a bot.
+  rings       Boolean   @default(false)
   userAgent   String?
   createdAt   DateTime  @default(now())
   lastSentAt  DateTime?
@@ -959,6 +961,8 @@ model Release {
   name       String        @unique
   status     ReleaseStatus @default(PLANNED)
   targetAt   DateTime?
+  /// When its code was picked (TASK-4253); work landing later ships in the next one.
+  pickedAt   DateTime?
   releasedAt DateTime?
   createdAt  DateTime      @default(now())
   updatedAt  DateTime      @updatedAt

@@ -7,8 +7,9 @@ import { providersApi } from "@/app/providers/useProviders";
 import { PRIMARY, SECONDARY } from "@/app/start/styles";
 import { copyToClipboard } from "@/lib/clipboard";
 import { Notice } from "@/lib/ui";
+import { CopyLine } from "@/lib/ui/CopyLine";
 import {
-  addressProblem, COST, OPENROUTER_KEYS_URL, OPENROUTER_URL, providerForKey, REFUSED_CODE, saveKeyProblem, UNMARKED_KEYS,
+  addressProblem, COST, localServers, OPENROUTER_KEYS_URL, OPENROUTER_URL, providerForKey, REFUSED_CODE, saveKeyProblem, UNMARKED_KEYS,
   type Problem,
 } from "./connectOptions";
 
@@ -16,9 +17,26 @@ const FIELD = "min-h-11 w-full min-w-0 rounded-xl border border-white/15 bg-slat
 const FIELD_ROW = "flex max-w-xl flex-col gap-2 sm:flex-row";
 const NOTE = "text-caption leading-5 text-white/55";
 
-export function ProblemBox({ problem }: { problem: Problem }) {
+export function ProblemBox({ problem, onUseAnyway }: { problem: Problem; onUseAnyway?: (modelId: string) => void }) {
+  const [first, ...rest] = problem.help.split("\n\n");
   return (
-    <Notice tone="error"><b className="font-medium text-red-50">{problem.title}</b> {problem.help}</Notice>
+    <Notice data-setup-problem tone={problem.useAnyway ? "warning" : "error"} live
+      action={problem.useAnyway && onUseAnyway && (
+        <button type="button" onClick={() => onUseAnyway(problem.useAnyway!)} className={SECONDARY}>Use it anyway</button>
+      )}>
+      <p><b className={`font-medium ${problem.useAnyway ? "text-amber-50" : "text-red-50"}`}>{problem.title}</b> {first}</p>
+      {rest.map((paragraph) => <p key={paragraph}>{paragraph}</p>)}
+      {problem.command && <CopyLine command={problem.command} />}
+      {problem.linuxStep && (
+        <details>
+          <summary className="min-h-11 cursor-pointer content-center rounded-md font-medium text-red-50 focus-visible:outline-2 focus-visible:outline-cyan-300">Still can’t connect? Linux instructions</summary>
+          <div className="space-y-1.5">
+            <p>{problem.linuxStep.about}</p>
+            <CopyLine command={problem.linuxStep.command} />
+          </div>
+        </details>
+      )}
+    </Notice>
   );
 }
 
@@ -275,9 +293,9 @@ export function StartPanel(props: PanelProps) {
   );
 }
 
-const LOCAL_SERVERS = ["ollama", "llama-server"];
-
-export function LocalPanel({ provider, address, onConnected, problem }: PanelProps & {
+export function LocalPanel({ provider, address, onConnected, problem, onUseAnyway }: PanelProps & {
+  /** Connects a model that setup warned is slow. */
+  onUseAnyway: (modelId: string) => void;
   provider?: string;
   /** Where this server normally runs, as the install sees it. */
   address: string;
@@ -285,28 +303,34 @@ export function LocalPanel({ provider, address, onConnected, problem }: PanelPro
   const [typed, setTyped] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [saveProblem, setSaveProblem] = useState<Problem | null>(null);
+  // What went wrong was about the address before the edit, and so was its command.
+  const [edited, setEdited] = useState(false);
   const value = typed ?? address;
   const connect = async () => {
     setSaving(true);
+    setEdited(false);
     setSaveProblem(null);
     // One address box for both servers: whichever kind answers there is the one.
-    for (const kind of provider ? [provider] : LOCAL_SERVERS) {
+    const failures: string[] = [];
+    for (const kind of provider ? [provider] : localServers(value)) {
       try {
         await providersApi.setEndpoint(kind, value.trim());
         setSaving(false);
         onConnected(kind);
         return;
-      } catch { /* not this kind of server, or nothing there */ }
+      } catch (error) {
+        failures.push(error instanceof Error ? error.message : "Try again in a minute.");
+      }
     }
     setSaving(false);
-    setSaveProblem(addressProblem(provider));
+    setSaveProblem(addressProblem(failures));
   };
-  const shown = saving ? null : saveProblem ?? problem;
+  const shown = saving || edited ? null : saveProblem ?? problem;
   return (
     <div className="max-w-xl space-y-3 text-body">
       <label htmlFor="setup-address" className="block font-medium text-white/85">Address</label>
-      <ConnectField id="setup-address" value={value} onChange={setTyped} busy={saving} onConnect={() => void connect()} />
-      {shown && <ProblemBox problem={shown} />}
+      <ConnectField id="setup-address" value={value} onChange={(next) => { setTyped(next); setEdited(true); }} busy={saving} onConnect={() => void connect()} />
+      {shown && <ProblemBox problem={shown} onUseAnyway={onUseAnyway} />}
       <p className={NOTE}>{provider === "llama-server"
         ? "The address your llama.cpp server listens on."
         : "This is where Ollama normally runs. Change it only if you moved yours."}</p>

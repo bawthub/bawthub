@@ -45,7 +45,7 @@ const start = (opts: Partial<Parameters<typeof startCallAttachments>[0]> = {}) =
   stop = startCallAttachments({ bot: BOT, userId: "sam", inline: false, isAgent: true, send: (r) => { reports.push(r); }, ...opts });
 };
 const sent = (keys: string[], unsent: string[] = []) =>
-  emitCallAttachmentEvent({ type: "bawthub.attachments_sent", keys: keys.map(key), unsent: unsent.map(key), user_message_id: "m1", text: "what is this" });
+  emitCallAttachmentEvent({ type: "bawthub.attachments_sent", keys: keys.map(key), unsent: unsent.map(key), rejected: [], user_message_id: "m1", text: "what is this" });
 const statuses = (id: string) => reports.filter((r) => r.key === key(id)).map((r) => r.status);
 
 beforeEach(() => { reports = []; uploads.length = 0; uploadThreads.length = 0; notices.length = 0; online = true; });
@@ -146,7 +146,7 @@ it("ignores another window's attachments", async () => {
   start();
   attach(image("a.png"));
   await flush();
-  emitCallAttachmentEvent({ type: "bawthub.attachments_sent", keys: ["other:a.png"], unsent: [], user_message_id: "m1", text: "hi" });
+  emitCallAttachmentEvent({ type: "bawthub.attachments_sent", keys: ["other:a.png"], unsent: [], rejected: [], user_message_id: "m1", text: "hi" });
   assert.deepEqual(box(), ["a.png"]);
 });
 

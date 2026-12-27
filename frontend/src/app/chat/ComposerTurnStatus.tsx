@@ -15,7 +15,7 @@ import { useVoicePlaybackStore } from "./voice/voicePlaybackStore";
 import { useBotBySlug } from "@/lib/useBots";
 import { getPalette } from "@/lib/botColorUtils";
 import { useBotColors } from "@/lib/bots/useBotColors";
-import { listenTopmostEscape } from "@/lib/ui/topmostEscape";
+import { useOverlayEscape } from "@/lib/ui/useOverlayEscape";
 import { useSideChats } from "./sideChat/sideChatStore";
 import type { ChatLane } from "./sideChat/lanes";
 import "./ComposerTurnStatus.css";
@@ -160,12 +160,9 @@ export function StatusChip({ status, elapsed, beat = false }: { status: Pick<Tur
     const close = () => setHeldWidth(null);
     const onPointerDown = (event: Event) => { if (!slot.contains(event.target as Node)) close(); };
     view.addEventListener("pointerdown", onPointerDown, { capture: true });
-    const stopEscape = listenTopmostEscape(view, close);
-    return () => {
-      view.removeEventListener("pointerdown", onPointerDown, { capture: true });
-      stopEscape();
-    };
+    return () => view.removeEventListener("pointerdown", onPointerDown, { capture: true });
   }, [open]);
+  useOverlayEscape(open, () => setHeldWidth(null), { within: slotRef });
   const scrollWithArrows = (event: React.KeyboardEvent) => {
     if (!open || (event.key !== "ArrowUp" && event.key !== "ArrowDown")) return;
     event.preventDefault();
@@ -173,7 +170,7 @@ export function StatusChip({ status, elapsed, beat = false }: { status: Pick<Tur
   };
   const tone = TONE[status.tone];
   return (
-    <div ref={slotRef} className="relative mb-1.5 h-[30px] min-w-0 max-w-[75%] shrink" style={open ? { width: heldWidth } : undefined}>
+    <div ref={slotRef} data-composer-turn-slot="" className="relative mb-1.5 h-[30px] min-w-0 max-w-[75%] shrink" style={open ? { width: heldWidth } : undefined}>
       <span role="status" aria-live="polite" className="sr-only">{label}</span>
       <button type="button" aria-expanded={open} aria-label={label}
         title={open ? undefined : elapsed ? `${label} · ${elapsed}` : label}

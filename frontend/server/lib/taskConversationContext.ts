@@ -4,6 +4,11 @@ import {
   type BatchAssociationResolution,
   type TaskAssociationList,
 } from "./taskConversationStore";
+import type {
+  CommitEvidenceRef, CommitState, TaskChangedFileEntry, TaskChangedFilesSummary, TaskContextFailure,
+  TaskConversationContext, TaskConversationContextSession, TaskConversationContextTurn,
+  TaskTurnAssociationStatus, TaskTurnChangedFilesStatus,
+} from "@/lib/wire/tasks";
 import { llmFetch } from "./llmFetch";
 import { resolveLlmUrl } from "./llmUrl";
 import { MAX_TASK_CONTEXT_TURNS, TaskConversationContextError } from "./taskConversationContextLimits";
@@ -13,36 +18,7 @@ export { MAX_TASK_CONTEXT_TURNS, TaskConversationContextError } from "./taskConv
 export const TASK_CHANGED_FILES_CHUNK_SIZE = 50;
 const UPSTREAM_TIMEOUT_MS = 5_000;
 
-export interface TaskChangedFileEntry {
-  turn_id: string;
-  repo_key: string;
-  repo_label: string | null;
-  path: string;
-  old_path: string | null;
-  change_kind: string;
-  additions: number | null;
-  deletions: number | null;
-  binary: boolean;
-  truncated: boolean;
-  has_content: boolean;
-  content_type: string | null;
-  // TASK-1599: optional state, used to split task commits from other work.
-  created_at?: string;
-  snapshot_version?: string;
-  in_repo?: boolean | null;
-  ignored?: boolean;
-  commit_state?: CommitState;
-  commit_evidence?: CommitEvidenceRef;
-}
-
-type CommitState = "committed" | "pending" | "unknown" | "not_applicable";
 const COMMIT_STATES = new Set<string>(["committed", "pending", "unknown", "not_applicable"]);
-
-export interface CommitEvidenceRef {
-  repo_id?: string;
-  repo_path?: string;
-  commit_hash?: string;
-}
 
 /** Keeps only the evidence fields the UI uses, and only when they are strings. */
 function parseCommitEvidence(value: unknown): CommitEvidenceRef | undefined {
@@ -55,60 +31,10 @@ function parseCommitEvidence(value: unknown): CommitEvidenceRef | undefined {
   return Object.keys(out).length ? out : undefined;
 }
 
-export interface TaskChangedFilesSummary {
-  turn_id: string;
-  files: TaskChangedFileEntry[];
-  total_files: number;
-  total_additions: number;
-  total_deletions: number;
-}
-
-export type TaskTurnAssociationStatus = "unique" | "ambiguous" | "stale";
-export type TaskTurnChangedFilesStatus =
-  | "available"
-  | "no_changes"
-  | "missing_provenance"
-  | "unavailable";
-
 interface UpstreamTurnIdentity {
   id: string;
   botId: string;
   userId: string;
-}
-
-export interface TaskConversationContextTurn {
-  /** Real llm-bawt turn id used with the immutable diff-content endpoint. */
-  turnId: string | null;
-  linkedAt: string;
-  associationStatus: TaskTurnAssociationStatus;
-  ambiguousTaskRefs: string[];
-  changedFilesStatus: TaskTurnChangedFilesStatus;
-  changedFiles: TaskChangedFilesSummary | null;
-  /** True when llm-bawt resolved the trigger to a different real turn id. */
-  turnIdMismatch: boolean;
-}
-
-export interface TaskConversationContextSession {
-  sessionId: string;
-  botId: string;
-  isPrimary: boolean;
-  linkedAt: string;
-  lastUsedAt: string;
-  turns: TaskConversationContextTurn[];
-}
-
-export interface TaskContextFailure {
-  kind: "changed_files";
-  message: string;
-  affectedTurns: number;
-}
-
-export interface TaskConversationContext {
-  task: { shortId: string };
-  continuationSessionId: string | null;
-  sessions: TaskConversationContextSession[];
-  partial: boolean;
-  failures: TaskContextFailure[];
 }
 
 interface ContextDependencies {

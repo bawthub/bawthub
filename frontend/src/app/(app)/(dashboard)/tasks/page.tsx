@@ -17,6 +17,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation } from "react-router-dom";
 import { useBotColors } from "@/lib/bots/useBotColors";
 import { Notice } from "@/lib/ui/Notice";
+import { useOverlayEscape } from "@/lib/ui/useOverlayEscape";
 import RetryButton from "./_components/RetryButton";
 import { useTimelineData, ageLabel, type TimelineEntry as TEntry } from "./_components/useTimelineData";
 import TimelineEntry from "./_components/TimelineEntry";
@@ -39,6 +40,7 @@ import {
 } from "lucide-react";
 import { readDevicePreference, writeDevicePreference } from "@/lib/devicePreference";
 import { DEVICE_PREF_KEYS } from "@/lib/prefKeys";
+import { readVisibleViewport } from "@/lib/ui/visibleViewport";
 
 // ── Persistent split ratio ──
 
@@ -165,15 +167,7 @@ export default function RelayPage() {
     setComposerFocused(false);
     setActiveReplyBotSlug((cur) => (cur === slug ? null : slug));
   }, []);
-  // Dismiss on Escape.
-  useEffect(() => {
-    if (!activeReplyBotSlug) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setActiveReplyBotSlug(null);
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [activeReplyBotSlug]);
+  useOverlayEscape(activeReplyBotSlug !== null, () => setActiveReplyBotSlug(null));
 
   /** Live-measured height of the docked composer (0 when no card is
    *  active → composer isn't mounted → wall gets full viewport). Feeding
@@ -206,14 +200,15 @@ export default function RelayPage() {
    *  `position: fixed; top: 0` elements ABOVE the visible viewport. We use
    *  offsetTop to pin the isolate-mode wall back down to the visible top.
    *  Same fix AppMainNav uses for its right-panel top. */
-  const [visualHeight, setVisualHeight] = useState<number | null>(() => window.visualViewport?.height ?? null);
-  const [visualOffsetTop, setVisualOffsetTop] = useState<number>(() => Math.max(0, Math.round(window.visualViewport?.offsetTop ?? 0)));
+  const [visualHeight, setVisualHeight] = useState<number | null>(() => readVisibleViewport()?.height ?? null);
+  const [visualOffsetTop, setVisualOffsetTop] = useState<number>(() => Math.max(0, Math.round(readVisibleViewport()?.offsetTop ?? 0)));
   useEffect(() => {
     const vv = window.visualViewport;
     if (!vv) return;
     const update = () => {
-      setVisualHeight(vv.height);
-      setVisualOffsetTop(Math.max(0, Math.round(vv.offsetTop)));
+      const visible = readVisibleViewport()!;
+      setVisualHeight(visible.height);
+      setVisualOffsetTop(Math.max(0, Math.round(visible.offsetTop)));
     };
     vv.addEventListener("resize", update);
     vv.addEventListener("scroll", update);

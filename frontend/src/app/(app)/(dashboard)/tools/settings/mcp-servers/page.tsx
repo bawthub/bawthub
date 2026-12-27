@@ -1,14 +1,19 @@
 "use client";
 
+import { failureInWords } from "@/lib/requestError";
+import { failureShownByCaller } from "@/lib/backgroundRequest";
 import { confirmAction } from "@/lib/ui/confirmAction";
 import { Check, Loader2, Lock, LogIn, LogOut, Plus, Server, Trash2, Wrench, X } from "lucide-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
+import { useSaveSection } from "@/lib/ui/SaveBar";
 import { useLiveRefresh } from "@/lib/notifications/liveRefresh";
 import { useBotIcon } from "@/lib/bots/useBotIcon";
+import { ADMIN_ONLY_NOTE, useIsAdmin } from "@/lib/useIsAdmin";
 import { toolsApi } from "@/app/tools/api";
 import { useBots } from "@/lib/useBots";
+import LoadError from "../../_components/LoadError";
 import SectionHeader from "../_components/SectionHeader";
 import { serverStatus } from "./serverStatus";
 import { bridgesLabel, TRANSPORT, type BuiltInServer } from "./builtInServers";
@@ -76,20 +81,20 @@ function describeError(detail: unknown, fallback: string, sentence?: unknown): s
   return ERRORS[code] ?? (typeof sentence === "string" && sentence ? sentence : code || fallback);
 }
 
-async function call<T>(path = "", method = "GET", body?: unknown): Promise<T> {
+async function call<T>(path = "", method = "GET", body?: unknown, init: RequestInit = {}): Promise<T> {
   const response = await fetch(`${BASE}${path}`, {
-    method, cache: "no-store",
+    ...init, method, cache: "no-store",
     ...(body !== undefined ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {}),
   });
   const json = await response.json().catch(() => ({})) as { detail?: unknown; code?: unknown; error?: unknown };
-  if (!response.ok) throw new Error(describeError(json.code ?? json.detail, `HTTP ${response.status}`, json.error));
+  if (!response.ok) throw failureInWords(response, new Error(describeError(json.code ?? json.detail, `HTTP ${response.status}`, json.error)));
   return json as T;
 }
 
 const at = (slug: string, rest = "") => `/${encodeURIComponent(slug)}${rest}`;
 const api = {
   list: async () => {
-    const data = await call<{ servers: McpServer[]; built_in?: BuiltInServer[] | null }>();
+    const data = await call<{ servers: McpServer[]; built_in?: BuiltInServer[] | null }>("", "GET", undefined, failureShownByCaller());
     return { servers: data.servers, builtIn: data.built_in ?? null };
   },
   create: (body: Record<string, string>) => call<McpServer>("", "POST", body),
@@ -104,7 +109,7 @@ const api = {
 const BUTTON = "inline-flex min-h-[44px] items-center gap-2 rounded-lg border border-white/10 px-3 text-body text-white/80 disabled:opacity-50";
 const CARD = "rounded-xl border border-white/10 bg-white/[0.03] p-3";
 const INPUT = "min-h-[44px] w-full rounded-lg border border-white/10 bg-black/20 px-3 text-body text-white/90 placeholder:text-white/30";
-const CHIP = "inline-flex min-h-[36px] items-center gap-1 rounded-full border px-3 text-caption";
+const CHIP = "inline-flex min-h-[36px] items-center gap-1 rounded-full border px-3 text-caption pointer-coarse:min-h-11";
 const QUERY_KEY = ["mcp-servers"];
 type ServerList = Awaited<ReturnType<typeof api.list>>;
 
@@ -112,20 +117,33 @@ function errorText(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
 
-function AddServer({ onDone, onError }: { onDone: () => void; onError: (e: string) => void }) {
-  const [form, setForm] = useState({ slug: "", name: "", url: "", transport: "streamable_http", auth_kind: "oauth", bearer_token: "" });
+/** Why an action failed, beside the button that was pressed. */
+function ActionError({ text }: { text: string | null }) {
+  return text && <p role="alert" className="mt-3 flex items-start gap-2 rounded-lg bg-red-500/10 p-2 text-caption text-red-300"><X className="mt-0.5 h-4 w-4 shrink-0" /> {text}</p>;
+}
+
+const NO_SERVER = { slug: "", name: "", url: "", bearer_token: "" };
+
+function AddServer({ onDone }: { onDone: () => void }) {
+  const [form, setForm] = useState({ ...NO_SERVER, transport: "streamable_http", auth_kind: "oauth" });
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  useSaveSection({
+    dirty: [form.slug, form.name, form.url, form.bearer_token].some((text) => text.trim()),
+    discard: () => setForm((f) => ({ ...f, ...NO_SERVER })),
+  });
   const set = (key: keyof typeof form) => (e: { target: { value: string } }) => setForm((f) => ({ ...f, [key]: e.target.value }));
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     setBusy(true);
+    setError(null);
     try {
       const { bearer_token, ...rest } = form;
       await api.create(form.auth_kind === "bearer" ? { ...rest, bearer_token } : rest);
-      setForm((f) => ({ ...f, slug: "", name: "", url: "", bearer_token: "" }));
+      setForm((f) => ({ ...f, ...NO_SERVER }));
       onDone();
     } catch (err) {
-      onError(errorText(err));
+      setError(errorText(err));
     } finally {
       setBusy(false);
     }
@@ -165,20 +183,22 @@ function AddServer({ onDone, onError }: { onDone: () => void; onError: (e: strin
         </label>
       )}
       <p className="text-caption text-white/40">Bots see this server's tools as <span className="font-mono">{form.slug || "name"}__tool</span>. To change the URL, remove the server and add it again.</p>
-      <div><button type="submit" disabled={busy} className={BUTTON}>{busy && <Loader2 className="h-4 w-4 animate-spin" />} Add server</button></div>
+      <div><button type="submit" disabled={busy} className={BUTTON}>{busy && <Loader2 className="h-4 w-4 animate-spin" />} Add server</button><ActionError text={error} /></div>
     </form>
   );
 }
 
-function Grants({ server, onChange, onError }: { server: McpServer; onChange: () => void; onError: (e: string) => void }) {
+function Grants({ server, canManage, onChange }: { server: McpServer; canManage: boolean; onChange: () => void }) {
   const { bots } = useBots();
   const botIcon = useBotIcon();
   const tags = useQuery({ queryKey: ["bot-tags"], queryFn: toolsApi.listBotTags, staleTime: 5 * 60_000 });
   const qc = useQueryClient();
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const has = (g: Grant) => server.grants.some((x) => x.scope_type === g.scope_type && x.scope_id === g.scope_id);
   const toggle = async (g: Grant) => {
     setBusy(true);
+    setError(null);
     try {
       const saved = await api.setGrants(server.slug, has(g)
         ? server.grants.filter((x) => !(x.scope_type === g.scope_type && x.scope_id === g.scope_id))
@@ -189,13 +209,16 @@ function Grants({ server, onChange, onError }: { server: McpServer; onChange: ()
       });
       onChange();
     } catch (e) {
-      onError(errorText(e));
+      setError(errorText(e));
     } finally {
       setBusy(false);
     }
   };
   const chip = (g: Grant, label: string) => {
     const on = has(g);
+    if (!canManage) {
+      return on ? <span key={`${g.scope_type}:${g.scope_id}`} className={`${CHIP} border-white/10 text-white/70`}>{g.scope_type === "bot" && botIcon(g.scope_id)}{label}</span> : null;
+    }
     return (
       <button key={`${g.scope_type}:${g.scope_id}`} type="button" disabled={busy} aria-pressed={on} onClick={() => void toggle(g)}
         className={`${CHIP} ${on ? "border-emerald-400/40 bg-emerald-500/15 text-emerald-200" : "border-white/10 text-white/60"}`}>
@@ -205,38 +228,36 @@ function Grants({ server, onChange, onError }: { server: McpServer; onChange: ()
   };
   return (
     <div className="mt-3 grid gap-2">
-      <p className="text-caption text-white/50">Who can use it</p>
+      <p className="text-caption text-white/50">{canManage || server.grants.length ? "Who can use it" : "No bot can use it yet"}</p>
       <div className="flex flex-wrap gap-1.5" aria-label="Bots">{bots.map((b) => chip({ scope_type: "bot", scope_id: b.slug }, b.name || b.slug))}</div>
       {(tags.data?.length ?? 0) > 0 && (
         <div className="flex flex-wrap gap-1.5" aria-label="Tags">{tags.data!.map((t) => chip({ scope_type: "tag", scope_id: t.slug }, `#${t.slug}`))}</div>
       )}
+      <ActionError text={error} />
     </div>
   );
 }
 
-function ServerCard({ server, onChange, onError }: { server: McpServer; onChange: () => void; onError: (e: string) => void }) {
+function ServerCard({ server, canManage, onChange }: { server: McpServer; canManage: boolean; onChange: () => void }) {
   const [busy, setBusy] = useState<string | null>(null);
   const [tools, setTools] = useState<Tool[] | null>(null);
-  // The Test result shows on this card, where the tap was: pass with the tool list, or fail with why.
-  const [testError, setTestError] = useState<string | null>(null);
+  // Results show on this card, where the tap was: a passed test with its tool list, any failure with why.
+  const [error, setError] = useState<string | null>(null);
   const run = (label: string, fn: () => Promise<unknown>) => async () => {
     setBusy(label);
+    setError(null);
     try {
       await fn();
     } catch (e) {
-      onError(errorText(e));
+      setError(label === "test" ? `Test failed: ${errorText(e)}` : errorText(e));
     } finally {
       setBusy(null);
     }
   };
   const signIn = run("signin", async () => { window.location.assign((await api.connect(server.slug)).authorization_url); });
   const test = run("test", async () => {
-    setTools(null); setTestError(null);
-    try {
-      setTools(await api.tools(server.slug));
-    } catch (e) {
-      setTestError(errorText(e));
-    }
+    setTools(null);
+    setTools(await api.tools(server.slug));
   });
   const toggle = run("enable", async () => { await api.update(server.slug, { enabled: !server.enabled }); onChange(); });
   const signOut = run("signout", async () => { await api.signOut(server.slug); onChange(); });
@@ -259,7 +280,7 @@ function ServerCard({ server, onChange, onError }: { server: McpServer; onChange
         </div>
         <span className={`rounded-full px-2 py-0.5 text-caption ${state.tone}`}>{state.label}</span>
       </div>
-      <div className="mt-3 flex flex-wrap gap-2">
+      {canManage && <div className="mt-3 flex flex-wrap gap-2">
         {state.signIn && (
           <button onClick={signIn} disabled={!!busy} className={BUTTON}>{spin("signin") || <LogIn className="h-4 w-4" />} {state.signIn}</button>
         )}
@@ -269,10 +290,8 @@ function ServerCard({ server, onChange, onError }: { server: McpServer; onChange
           <button onClick={signOut} disabled={!!busy} className={BUTTON}>{spin("signout") || <LogOut className="h-4 w-4" />} Sign out</button>
         )}
         <button onClick={remove} disabled={!!busy} className={`${BUTTON} text-red-300`}>{spin("remove") || <Trash2 className="h-4 w-4" />} Remove</button>
-      </div>
-      {testError && (
-        <p role="alert" className="mt-3 flex items-start gap-2 rounded-lg bg-red-500/10 p-2 text-caption text-red-300"><X className="mt-0.5 h-4 w-4 shrink-0" /> Test failed: {testError}</p>
-      )}
+      </div>}
+      <ActionError text={error} />
       {tools && (
         <div className="mt-3 rounded-lg bg-black/20 p-2" aria-label="Tools">
           <p role="status" className="mb-1 flex items-center gap-1 text-caption text-emerald-300"><Check className="h-4 w-4" /> Connected · {tools.length} tool{tools.length === 1 ? "" : "s"}</p>
@@ -283,7 +302,7 @@ function ServerCard({ server, onChange, onError }: { server: McpServer; onChange
           </ul>
         </div>
       )}
-      <Grants server={server} onChange={onChange} onError={onError} />
+      <Grants server={server} canManage={canManage} onChange={onChange} />
     </li>
   );
 }
@@ -307,10 +326,11 @@ function BuiltInCard({ server }: { server: BuiltInServer }) {
 export default function McpServersPage() {
   const qc = useQueryClient();
   const [params, setParams] = useSearchParams();
+  const canManage = useIsAdmin();
   // The OAuth callback lands here with its result in the query string.
   const slug = params.get("mcp_server");
   const failure = params.get("mcp_error");
-  const [error, setError] = useState<string | null>(() => (slug && failure ? describeError(failure, "Sign-in failed.") : null));
+  const [signInError, setSignInError] = useState<string | null>(() => (slug && failure ? describeError(failure, "Sign-in failed.") : null));
   const [notice, setNotice] = useState<string | null>(() => (slug && params.get("mcp_result") ? `Signed in to ${slug}.` : null));
   const servers = useQuery({ queryKey: QUERY_KEY, queryFn: api.list });
   const refresh = () => { void qc.invalidateQueries({ queryKey: QUERY_KEY }); };
@@ -322,19 +342,19 @@ export default function McpServersPage() {
     setParams((p) => { p.delete("mcp_server"); p.delete("mcp_result"); p.delete("mcp_error"); return p; }, { replace: true });
   }, [params, setParams]);
 
-  const onError = (e: string) => { setNotice(null); setError(e); };
   return (
     <div className="grid gap-3">
-      <SectionHeader title="MCP servers" description="Give bots tools from any MCP server. Sign in once; choose which bots or tags may use it." />
-      {error && <p role="alert" className="rounded-lg bg-red-500/10 p-2 text-caption text-red-300">{error}</p>}
+      <SectionHeader title="MCP servers" description={canManage
+        ? "Give bots tools from any MCP server. Sign in once; choose which bots or tags may use it."
+        : `The MCP servers bots get tools from, and which bots or tags may use each. ${ADMIN_ONLY_NOTE}`} />
+      {signInError && <p role="alert" className="rounded-lg bg-red-500/10 p-2 text-caption text-red-300">{signInError}</p>}
       {notice && <p role="status" className="rounded-lg bg-emerald-500/10 p-2 text-caption text-emerald-300">{notice}</p>}
-      <AddServer onDone={() => { setError(null); refresh(); }} onError={onError} />
+      {canManage && <AddServer onDone={() => { setSignInError(null); setNotice(null); refresh(); }} />}
+      <LoadError what="MCP servers" load={servers} />
       {servers.isLoading ? (
         <p className="flex items-center gap-2 text-caption text-white/50"><Loader2 className="h-4 w-4 animate-spin" /> Loading…</p>
-      ) : servers.error ? (
-        <p role="alert" className="text-caption text-red-300">{errorText(servers.error)}</p>
-      ) : servers.data?.servers.length ? (
-        <ul className="grid gap-2">{servers.data.servers.map((s) => <ServerCard key={s.slug} server={s} onChange={refresh} onError={onError} />)}</ul>
+      ) : !servers.data ? null : servers.data.servers.length ? (
+        <ul className="grid gap-2">{servers.data.servers.map((s) => <ServerCard key={s.slug} server={s} canManage={canManage} onChange={refresh} />)}</ul>
       ) : (
         <p className="text-caption text-white/50">No servers added yet.</p>
       )}

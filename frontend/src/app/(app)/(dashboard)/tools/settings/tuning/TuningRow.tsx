@@ -4,9 +4,10 @@
 // the value comes from; the value is edited in place, typed by kind.
 
 import { Loader2, Pencil, Plus, X } from "lucide-react";
-import { useState, type KeyboardEvent } from "react";
+import { useEffect, useState, type KeyboardEvent } from "react";
 import type { BotIconFor } from "@/lib/bots/useBotIcon";
-import { Button, Input, Select, Textarea } from "@/lib/ui";
+import { Button, Input, Select, Textarea, useSaveSection } from "@/lib/ui";
+import { hasOpenOverlay } from "@/lib/ui/overlayStack";
 import {
   allBotsValue,
   formatValue,
@@ -62,7 +63,12 @@ function InlineEditor({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  // What the editor opened with, so leaving the page asks only when something was changed.
+  const [opened] = useState({ text, list });
+  useSaveSection({ dirty: text !== opened.text || list !== opened.list || !!draft.trim(), discard: onCancel });
+
   async function commit(input: unknown) {
+    if (saving) return;
     const parsed = parseEdit(kind, input);
     if (!parsed.ok) {
       setError(parsed.error);
@@ -80,6 +86,7 @@ function InlineEditor({
 
   function onKey(e: KeyboardEvent) {
     if (e.key === "Escape") {
+      if (hasOpenOverlay(window)) return; // an open Select closes first
       e.preventDefault();
       e.stopPropagation();
       onCancel();
@@ -107,7 +114,7 @@ function InlineEditor({
             {list.map((item, i) => (
               <span key={`${item}-${i}`} className="inline-flex items-center gap-1 rounded-full border border-[var(--border-default)] bg-[var(--surface-2)] px-2 py-0.5 font-mono text-caption">
                 {item}
-                <button type="button" aria-label={`Remove ${item}`} className="opacity-60 hover:opacity-100" onClick={() => setList(list.filter((_, j) => j !== i))}>
+                <button type="button" aria-label={`Remove ${item}`} disabled={saving} className="opacity-60 hover:opacity-100" onClick={() => setList(list.filter((_, j) => j !== i))}>
                   <X className="h-3 w-3" />
                 </button>
               </span>
@@ -116,10 +123,11 @@ function InlineEditor({
           <Input
             autoFocus
             value={draft}
+            readOnly={saving}
             onChange={(e) => setDraft(e.target.value)}
             placeholder="Add an item, press Enter"
             onKeyDown={(e) => {
-              if (e.key === "Enter" && draft.trim()) {
+              if (e.key === "Enter" && draft.trim() && !saving) {
                 e.preventDefault();
                 setList([...list, draft.trim()]);
                 setDraft("");
@@ -128,9 +136,9 @@ function InlineEditor({
           />
         </div>
       ) : kind === "json" ? (
-        <Textarea autoFocus autoGrow minRows={3} maxRows={18} value={text} onChange={(e) => setText(e.target.value)} className="font-mono" />
+        <Textarea autoFocus autoGrow minRows={3} maxRows={18} value={text} readOnly={saving} onChange={(e) => setText(e.target.value)} className="font-mono" />
       ) : (
-        <Input autoFocus value={text} onChange={(e) => setText(e.target.value)} inputMode={kind === "number" ? "decimal" : undefined} />
+        <Input autoFocus value={text} readOnly={saving} onChange={(e) => setText(e.target.value)} inputMode={kind === "number" ? "decimal" : undefined} />
       )}
       {error ? <div className="text-caption text-red-300">{error}</div> : null}
       <div className="flex items-center gap-2">
@@ -169,15 +177,25 @@ export function TuningRow({
   botIcon,
   bots,
   actions,
+  onEditing,
 }: {
   setting: TuningSetting;
   viewBot: string | null;
   botName: (slug: string) => string;
   botIcon: BotIconFor;
   bots: { slug: string; name: string }[];
-  actions: RowActions;
+  /** Null for someone who can't change settings: the row is just its values. */
+  actions: RowActions | null;
+  /** Told when this row's editor opens and closes. */
+  onEditing?: (key: string, open: boolean) => void;
 }) {
   const [editing, setEditing] = useState<Scope | null>(null);
+  const open = editing !== null;
+  useEffect(() => {
+    if (!open || !onEditing) return;
+    onEditing(setting.key, true);
+    return () => onEditing(setting.key, false);
+  }, [open, onEditing, setting.key]);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [picking, setPicking] = useState(false);
@@ -211,7 +229,7 @@ export function TuningRow({
   }
 
   async function save(scope: Scope, value: unknown) {
-    await actions.save(setting, scope, value);
+    await actions?.save(setting, scope, value);
     setEditing(null);
   }
 
@@ -243,6 +261,7 @@ export function TuningRow({
         </div>
         <div className="flex max-w-[45%] shrink-0 flex-col items-end gap-1">
           <div className="flex max-w-full items-start gap-1">
+          {!actions ? <span className="line-clamp-5 @md:line-clamp-2 min-w-0 [overflow-wrap:anywhere] text-right font-mono text-caption text-[var(--text-primary)]" title={fmt(view.value)}>{fmt(view.value)}</span> : <>
           <button
             type="button"
             onClick={() => setEditing(editing ? null : ownScope)}
@@ -254,6 +273,7 @@ export function TuningRow({
           <Button variant="icon" size="sm" className="shrink-0" aria-label={`Edit ${setting.key}`} onClick={() => setEditing(editing ? null : ownScope)}>
             <Pencil className="h-3.5 w-3.5" />
           </Button>
+          </>}
           </div>
           <SourcePill tone={pill.tone}>{pill.text}</SourcePill>
         </div>
@@ -263,18 +283,16 @@ export function TuningRow({
         {viewBot ? (
           view.source === "own" ? (
             <>
-              <span>All bots use {fmt(shared)} ·</span>
-              <LinkButton disabled={busy !== null} onClick={() => void run("own", () => actions.remove(setting, { type: "bot", bot: viewBot }))}>Remove</LinkButton>
+              <span>All bots use {fmt(shared)}{actions && " ·"}</span>
+              {actions && <LinkButton disabled={busy !== null} onClick={() => void run("own", () => actions.remove(setting, { type: "bot", bot: viewBot }))}>Remove</LinkButton>}
             </>
-          ) : (
-            <>
-              <LinkButton onClick={() => setEditing({ type: "bot", bot: viewBot })}>Set for {botName(viewBot)}</LinkButton>
-            </>
+          ) : actions && (
+            <LinkButton onClick={() => setEditing({ type: "bot", bot: viewBot })}>Set for {botName(viewBot)}</LinkButton>
           )
         ) : view.source === "changed" ? (
           <>
-            <span>Default {setting.defaultValue === undefined ? "not set" : fmt(setting.defaultValue)} ·</span>
-            <LinkButton disabled={busy !== null} onClick={() => void run("reset", () => actions.remove(setting, { type: "global" }))}>Reset</LinkButton>
+            <span>Default {setting.defaultValue === undefined ? "not set" : fmt(setting.defaultValue)}{actions && " ·"}</span>
+            {actions && <LinkButton disabled={busy !== null} onClick={() => void run("reset", () => actions.remove(setting, { type: "global" }))}>Reset</LinkButton>}
           </>
         ) : null}
         {busy ? <Loader2 className="h-3 w-3 animate-spin" aria-label="Saving" /> : null}
@@ -283,7 +301,9 @@ export function TuningRow({
       {!viewBot && !setting.globalOnly ? (
         <div className="mt-1.5 flex flex-wrap items-center gap-x-1 gap-y-1.5 text-caption">
           {setting.overrides.length > 0 ? <span className="text-[var(--text-secondary)]">Set differently for:</span> : null}
-          {setting.overrides.map((o) => (
+          {setting.overrides.map((o) => !actions ? (
+            <span key={o.bot} className="max-w-[16rem] truncate rounded-full border border-violet-300/40 bg-violet-400/10 px-1.5 py-0.5 text-violet-100">{botIcon(o.bot)} {botName(o.bot)}: {fmt(o.value)}</span>
+          ) : (
             <span key={o.bot} className="inline-flex items-center gap-0.5 rounded-full border border-violet-300/40 bg-violet-400/10 py-0.5 pl-0.5 pr-1 text-violet-100">
               <button type="button" onClick={() => setEditing({ type: "bot", bot: o.bot })} className="max-w-[16rem] truncate">
                 {botIcon(o.bot)} {botName(o.bot)}: {fmt(o.value)}
@@ -299,7 +319,7 @@ export function TuningRow({
               </button>
             </span>
           ))}
-          {picking ? (
+          {!actions ? null : picking ? (
             <Select
               size="sm"
               value=""

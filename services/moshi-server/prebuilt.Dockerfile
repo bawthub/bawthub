@@ -43,10 +43,11 @@ RUN . /app/.venv/bin/activate && \
     pip uninstall -y torch torchvision torchaudio 2>/dev/null; \
     pip install torch==2.7.0 torchvision torchaudio --index-url https://download.pytorch.org/whl/cu128
 
-# Upgrade moshi Python package to latest (RTX 50 compat).
+# Newer moshi Python package than the locked one (RTX 50 compat), pinned to the
+# commit (0.2.13) this image has been running with.
 # --no-deps prevents moshi's torch<2.10 constraint from downgrading our pinned torch.
 RUN . /app/.venv/bin/activate && \
-    pip install --no-deps -U "git+https://github.com/kyutai-labs/moshi.git#egg=moshi&subdirectory=moshi"
+    pip install --no-deps -U "git+https://github.com/kyutai-labs/moshi.git@e6a55d2722a65870ef52a6c9f6ecfc0e90f38362#egg=moshi&subdirectory=moshi"
 
 # ---------- Rust binary ----------
 # pyo3 needs Python visible during Rust compilation.

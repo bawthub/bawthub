@@ -73,7 +73,17 @@ async function verifyChat(width: number, size: 'short' | 'long') {
   const realFetch = window.fetch;
   const reads: string[] = [];
   // The host page's own sign-in probe is not chat data; everything else counts.
-  window.fetch = (input, init) => { if (!String(input).startsWith('/api/chat/auth')) reads.push(String(input)); return realFetch(input, init); };
+  let loading = 0;
+  window.fetch = async (input, init) => {
+    if (!String(input).startsWith('/api/chat/auth')) reads.push(String(input));
+    loading++;
+    try { return await realFetch(input, init); } finally { loading--; }
+  };
+  // The host page may still be finishing its own load; measure once it is quiet.
+  for (let quiet = 0, seen = -1; quiet < 5; seen = reads.length) {
+    await new Promise(r => setTimeout(r, 400));
+    quiet = loading === 0 && seen === reads.length ? quiet + 1 : 0;
+  }
   const signals: string[] = [];
   const onSignal = (e: Event) => signals.push(e.type === 'app:resync' ? `resync:${(e as CustomEvent).detail?.reason}` : e.type);
   window.addEventListener('app:resync', onSignal);

@@ -18,9 +18,9 @@ export type PushNotification = {
 };
 
 /** An app-relative path a browser can't reinterpret as another origin. */
-export function isAppPath(link: string): boolean {
-  // eslint-disable-next-line no-control-regex
-  return link.startsWith("/") && !link.startsWith("//") && !/[\\\u0000-\u001f\u007f]/.test(link);
+export function isAppPath(value: unknown): value is string {
+  return typeof value === "string" && value.length <= 2000 && value.startsWith("/")
+    && !value.startsWith("//") && !/[\\\u0000-\u001f\u007f]/.test(value);
 }
 
 function text(value: unknown, max: number): string | null {
@@ -46,15 +46,16 @@ export function parsePushNotification(raw: unknown): PushNotification | { error:
   const severity = SEVERITY[urgency];
   if (!severity) return { error: "urgency must be normal or high" };
   const result = text(body.result, 64);
-  // A reminder is recorded first, then pushed only if it stays unread (TASK-4087).
-  if (!result || !(result === "sent" || result === "reminder" || result.startsWith("partial:"))) {
-    return { error: "only delivered pushes (sent or partial) and reminders are recorded" };
+  // Two are recorded before their push: a reminder, pushed only if it stays unread
+  // (TASK-4087), and a notice, which must be found even with no phone set up (TASK-4090).
+  if (!result || !(["sent", "reminder", "notice"].includes(result) || result.startsWith("partial:"))) {
+    return { error: "only delivered pushes (sent or partial), reminders and notices are recorded" };
   }
   let link: string | null = null;
   if (body.link !== undefined && body.link !== null) {
     link = text(body.link, 2000);
     // In-app navigation only: an app-relative path, never another origin.
-    if (!link || !isAppPath(link)) {
+    if (!isAppPath(link)) {
       return { error: "link must be an app-relative path" };
     }
   }

@@ -1,5 +1,5 @@
 // The always-ready tools of one bot: what it shows, and exactly what each control saves.
-import { win } from "../../../../../chat/RecallEvidence.mounted.dom";
+import { win } from "@/lib/testing/dom";
 import assert from "node:assert/strict";
 import test, { afterEach, before, beforeEach, mock } from "node:test";
 import React, { act } from "react";

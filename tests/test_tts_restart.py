@@ -357,7 +357,7 @@ def test_endpoint_runs_one_operation_to_completion(
             transport=httpx.MockTransport(fake),
         ),
     )
-    monkeypatch.setenv("BAWTHUB_TTS_RESTART_POLL_SEC", "0")
+    monkeypatch.setattr(ws, "TTS_RESTART_POLL_SEC", 0.0)
 
     async def drive() -> dict[str, Any]:
         queued = await ws.restart_tts_service()

@@ -9,6 +9,7 @@ import { useEffect, useRef } from "react";
 import { CallLayer } from "./CallLayer";
 import { useCallBarClearance } from "./callBarClearance";
 import { useVoiceCallControls } from "../voiceCallControls";
+import { useComposerPresence } from "./callComposerPresence";
 import { useCallPopout } from "./callPopout";
 import { DroppedUtterance } from "./CallDroppedUtterance";
 
@@ -22,7 +23,9 @@ export function CallPaneLayer({ bottomOffset = 0, botId }: { bottomOffset?: numb
   const popped = useCallPopout((s) => !!s.win);
   const rootRef = useRef<HTMLDivElement>(null);
   const here = !!botId && !!controls?.inCall && controls.callBot === botId && !popped;
-  const show = here && !!dropped && !pending && !live;
+  // A dialog over the chat covers this too; it comes back when the dialog closes.
+  const covered = useComposerPresence((s) => s.covered);
+  const show = here && !!dropped && !pending && !live && !covered;
   useCallBarClearance(rootRef, show ? botId : null, bottomOffset, show);
   if (!show) return null;
   return (

@@ -5,7 +5,7 @@ import type { ToolsAction } from "@/app/tools/toolsPageControls";
 import { useLiveRefresh } from "@/lib/notifications/liveRefresh";
 
 import { formatFullTimestamp, formatRelativeTime } from "@/lib/dates";
-import { approvedSource, getRelease, getReleaseJob, listReleases, RELEASE_PAGE_SIZE, releaseState, shortIdentity, type ReleaseRun } from "../_lib/releases";
+import { approvedSource, getRelease, getReleaseJob, listReleases, RELEASE_PAGE_SIZE, releaseState, releaseStatus, releaseWaitsForCall, shortIdentity, type ReleaseRun } from "../_lib/releases";
 import type { OpsJob } from "@/lib/opsApi";
 import { Notice } from "@/lib/ui/Notice";
 
@@ -130,7 +130,7 @@ export default function ReleasesPanel({ now, stale = false, onToolbar }: {
         {releases.map((release) => {
           const open = selected === release.id;
           const current = open && detail?.id === release.id ? detail : release;
-          const phase = releaseState(current.state);
+          const phase = releaseStatus(current);
           return (
             <article key={release.id} className="min-w-0 rounded-xl border border-sky-200/[0.14] bg-white/[0.02]">
               <button type="button" aria-expanded={open} onClick={() => choose(open ? null : release.id)}
@@ -145,7 +145,9 @@ export default function ReleasesPanel({ now, stale = false, onToolbar }: {
                 {detailLoading && !detail && <p role="status" className="text-white/70">Loading events and jobs…</p>}
                 {detailError && <p role="alert" className="text-amber-300">{detailError}</p>}
                 <p className="text-white/70">{phase.note}</p>
-                {current.error_text && <p className="break-words rounded-lg bg-red-500/10 p-2 text-red-300">{current.error_code && `${current.error_code}: `}{current.error_text}</p>}
+                {current.error_text && !releaseWaitsForCall(current) && (current.terminal
+                  ? <p className="break-words rounded-lg bg-red-500/10 p-2 text-red-300">{current.error_code && `${current.error_code}: `}{current.error_text}</p>
+                  : <p className="break-words rounded-lg bg-amber-500/10 p-2 text-amber-300">{current.error_text}</p>)}
                 <div className="grid gap-3 md:grid-cols-2">
                   <Info title="Authorized remote source">
                     <p>{current.github_repository}@{current.canonical_branch} approved head <Identity value={approvedSource(current)} /></p>

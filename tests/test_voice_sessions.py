@@ -423,6 +423,28 @@ def test_end_calls_route(monkeypatch: pytest.MonkeyPatch):
         }
 
 
+def test_a_bot_made_private_ends_only_non_admin_calls(monkeypatch: pytest.MonkeyPatch):
+    """TASK-4325: to a non-admin the bot no longer exists; an admin talks on."""
+    registry = VoiceSessions()
+    monkeypatch.setattr(sessions_module, "voice_sessions", registry)
+    ended = {}
+    for caller, bot, limited in (
+        ("member", "Sample-Bot", True),
+        ("admin", "sample-bot", False),
+        ("elsewhere", "other-bot", True),
+    ):
+        ended[caller] = registry.connect(object())  # type: ignore[arg-type]
+        registry.admit(ended[caller], bot, caller, open_bots_only=limited)
+    app = FastAPI()
+    app.include_router(sessions_module.router)
+    path = "/v1/internal/voice/bots/sample-bot/end-calls"
+    with TestClient(app) as client:
+        assert client.post(f"{path}?now_private=true").json() == {"ended": 1}
+        assert client.post(f"{path}?now_private=true").json() == {"ended": 0}
+        # Deleting it still ends the admin's.
+        assert client.post(path).json() == {"ended": 1}
+
+
 def test_mixed_case_call_ends_on_canonical_delete():
     """A call admitted as 'Gone' ends when llm-bawt deletes 'gone'."""
     registry = VoiceSessions()
@@ -461,7 +483,10 @@ def _handler() -> Any:
     from unittest.mock import AsyncMock
 
     return SimpleNamespace(
-        update_session=AsyncMock(), tts_mode=False, tts_voice="unmute"
+        update_session=AsyncMock(),
+        sync_front=AsyncMock(),
+        tts_mode=False,
+        tts_voice="unmute",
     )
 
 
@@ -546,3 +571,93 @@ async def test_existence_is_checked_once_per_bot_not_per_update(
             _session_socket("kept", [partial]), _handler(), asyncio.Queue(), connection
         )
     assert asked == ["kept"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("caller", "profile", "refused"),
+    [
+        ("sample-user", {"tags": ["private"]}, True),
+        ("sample-user", {"tags": [], "include_in_global_search": False}, True),
+        ("sample-user", {}, True),
+        ("sample-user", {"tags": ["coder"]}, False),
+        ("", {"tags": ["private"]}, False),
+    ],
+)
+async def test_only_an_admin_can_call_a_private_bot(
+    monkeypatch: pytest.MonkeyPatch,
+    caller: str,
+    profile: dict[str, object],
+    refused: bool,
+):
+    """To anyone else it reads as deleted. The proxy names only non-admin callers."""
+    from bawthub.exceptions import WebSocketClosedError
+
+    registry = VoiceSessions()
+    monkeypatch.setattr(ws, "voice_sessions", registry)
+
+    async def found(_bot_id: str) -> dict[str, object]:
+        return profile
+
+    monkeypatch.setattr(ws, "call_bot_profile", found)
+    task = asyncio.current_task()
+    assert task is not None
+    socket = _session_socket("sample-bot", [])
+    socket.headers = {ws.VOICE_USER_HEADER: caller} if caller else {}
+    handler = _handler()
+    with pytest.raises(WebSocketClosedError):
+        await ws.receive_loop(socket, handler, asyncio.Queue(), registry.connect(task))
+    if refused:
+        reason = socket.close.await_args.kwargs["reason"]
+        assert reason == sessions_module.BOT_GONE_REASON
+        handler.update_session.assert_not_awaited()
+    else:
+        handler.update_session.assert_awaited_once()
+        # Turning private mid-call ends it for anyone but an admin.
+        ended = registry.end_calls_for_bot("sample-bot", now_private=True)
+        assert ended == (1 if caller else 0)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("last", "patience", "reason"),
+    [
+        ({"tags": ["private"]}, 60, sessions_module.BOT_GONE_REASON),
+        (None, 60, sessions_module.BOT_GONE_REASON),
+        ({}, 0.05, sessions_module.BOT_UNKNOWN_REASON),
+    ],
+)
+@pytest.mark.parametrize("admin", [False, True])
+async def test_a_call_ends_even_if_the_private_signal_never_arrives(
+    monkeypatch: pytest.MonkeyPatch,
+    last: dict[str, object] | None,
+    patience: float,
+    reason: str,
+    admin: bool,
+):
+    """One unanswered check changes nothing; no answer for long ends it too."""
+    answers: list[dict[str, object] | None] = [{"tags": []}, {}, {"tags": []}, last]
+    asked: list[str] = []
+
+    async def profile(bot_id: str) -> dict[str, object] | None:
+        asked.append(bot_id)
+        return answers[min(len(asked), len(answers)) - 1]
+
+    registry = VoiceSessions()
+    monkeypatch.setattr(sessions_module, "call_bot_profile", profile)
+    monkeypatch.setattr(sessions_module, "BOT_CHECK_SEC", 0.001)
+    monkeypatch.setattr(sessions_module, "BOT_UNKNOWN_SEC", patience)
+    task = asyncio.current_task()
+    assert task is not None
+    connection = registry.connect(task)
+    registry.admit(connection, "a", "sample-user", open_bots_only=not admin)
+    watching = asyncio.create_task(registry.watch_bot(connection))
+    try:
+        if admin:
+            await asyncio.sleep(0.1)
+            assert not asked and registry.calls_with("sample-user", "a")
+        else:
+            assert await asyncio.wait_for(registry.wait_ended(connection), 2) == reason
+            assert len(asked) >= 4
+    finally:
+        watching.cancel()

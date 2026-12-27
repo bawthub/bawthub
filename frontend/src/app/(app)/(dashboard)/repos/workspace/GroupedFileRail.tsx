@@ -1,6 +1,7 @@
 import { AlertTriangle, Bot, Check, ChevronLeft, ChevronRight, CircleHelp, FolderGit2, GitCommitHorizontal, Search, SquareCheckBig, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import WorkspaceCommitDialog from "../actions/WorkspaceCommitDialog";
+import { hasOpenOverlay } from "@/lib/ui/overlayStack";
 import { useTaskModalStore } from "@/lib/useTaskModalStore";
 import { useNavigateToBot } from "@/app/useNavigateToBot";
 import { BotPickerAvatar } from "@/lib/bots/BotAvatar";
@@ -192,11 +193,13 @@ export default function GroupedFileRail({
 
   const clearSelection = useCallback(() => setSelectedKeys(new Set()), []);
 
-  // Escape clears selection
+  // Escape clears the selection, once nothing is open over it (the commit review keeps it).
   useEffect(() => {
     if (selectedKeys.size === 0) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") { clearSelection(); event.preventDefault(); }
+      if (event.key !== "Escape" || event.defaultPrevented || hasOpenOverlay(window)) return;
+      clearSelection();
+      event.preventDefault();
     };
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);

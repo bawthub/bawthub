@@ -1,7 +1,7 @@
 import { useCallback, type RefObject } from "react";
 
 /**
- * Auto-size the composer's textarea to its content (capped at 160px).
+ * Auto-size a textarea to its content, up to its own CSS max-height.
  *
  * FALLBACK ONLY. Modern browsers grow the textarea via CSS
  * `field-sizing: content` (set on the element), which costs zero JS and no
@@ -16,6 +16,6 @@ export function useTextareaFallbackResize(textareaRef: RefObject<HTMLTextAreaEle
     const el = textareaRef.current;
     if (!el) return;
     el.style.height = "auto";
-    el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
+    el.style.height = `${el.scrollHeight + el.offsetHeight - el.clientHeight}px`;
   }, [textareaRef]);
 }

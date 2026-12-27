@@ -98,7 +98,7 @@ async function pendingRequest(dir: string): Promise<RunnerAction | null> {
 
 export async function readUpdateRunner(dir: string | null = runnerDir()): Promise<UpdateRunnerView> {
   if (!dir || !(await exists(path.join(dir, "public", "runner.json")))) return { available: false, pending: false, last: null };
-  let last: RunnerStatus | null = null;
+  let last: RunnerStatus | null;
   try {
     const handle = await fs.open(path.join(dir, "public", "status.json"), "r");
     try {

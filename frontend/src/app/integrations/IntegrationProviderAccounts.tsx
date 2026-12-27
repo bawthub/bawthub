@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import { Loader2 } from "lucide-react";
+import LoadError from "@/app/(app)/(dashboard)/tools/_components/LoadError";
 import { ProviderAccountCard } from "@/app/providers/ProviderConnections";
 import { groupIntegrationProviders, useProviders } from "@/app/providers/useProviders";
 
@@ -21,7 +22,7 @@ export default function IntegrationProviderAccounts() {
 
   return <div className="space-y-4">
     {loading && !providers ? <div className="flex items-center gap-2 px-1 text-caption text-white/40"><Loader2 className="h-3.5 w-3.5 animate-spin" />Loading accounts…</div> : null}
-    {error ? <div role="alert" className="px-1 text-caption text-red-400/80">{error}</div> : null}
+    <LoadError what="Accounts" load={{ error: error ? new Error(error) : null, data: providers, isFetching: loading, refetch: refresh }} />
     {groups.map((group) => <section key={group.category} aria-labelledby={`integration-accounts-${group.category}`} className="space-y-2">
       <div className="px-1">
         <h2 id={`integration-accounts-${group.category}`} className="scroll-mt-24 text-caption font-medium uppercase tracking-[0.14em] text-white/35">{group.title}</h2>

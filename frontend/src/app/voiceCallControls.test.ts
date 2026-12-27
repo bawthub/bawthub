@@ -60,3 +60,21 @@ test("a call takes the private conversation on screen, and ends with it (TASK-40
   assert.equal(endCallInThread("private-1"), false);
   store.setState(fresh, true);
 });
+
+test("TASK-4338: a reply that begins clears what it answers, not a line a live voice is still hearing", () => {
+  const s = () => useVoiceCallControls.getState();
+  s().clearLiveUserText();
+  s().appendLiveUserText(" ship it");
+  s().replyBegan();
+  assert.equal(s().liveUserText, "");
+  s().setLiveUserPartial("ship");
+  s().replyBegan();
+  assert.equal(s().liveUserText, "");
+
+  s().appendLiveUserText(" and then tell me", "lv-1");
+  s().replyBegan();
+  s().appendLiveUserText(" when", "lv-1");
+  assert.equal(s().liveUserText, "and then tell me when");
+  s().dropLiveUserItems(["lv-1"]);
+  assert.equal(s().liveUserText, "");
+});

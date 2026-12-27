@@ -79,6 +79,8 @@ class ResumedCall(BaseModel):
     unsent_text: str = ""
     # The newest ``response.created`` event the page received, if any.
     last_response: str | None = None
+    # TASK-4301: how many words of that reply reached the caller's speakers.
+    heard_words: int | None = Field(default=None, ge=0)
 
 
 class SessionConfig(BaseModel):
@@ -167,27 +169,18 @@ class BawtHubStartOver(BaseEvent[Literal["bawthub.start_over"]]):
     """TASK-3883: drop everything heard so far, mid-speech; keep listening."""
 
 
+class BawtHubCallSwitchReady(BaseEvent[Literal["bawthub.call_switch_ready"]]):
+    """TASK-4241: the page's answer to ``call_switch_prepare``."""
+
+    switch_id: str
+    # The new bot's voice on this page; None speaks with the default voice.
+    voice: str | None = None
+    # The private conversation open with that bot, if any.
+    session_id: str | None = None
+
+
 class BawtHubInterrupt(BaseEvent[Literal["bawthub.interrupt"]]):
     """TASK-2785: the caller pressed Stop talking; cut the bot's reply off."""
-
-
-class InputAudioBufferSpeechStarted(
-    BaseEvent[Literal["input_audio_buffer.speech_started"]]
-):
-    """Speech started according to the STT.
-
-    Note this is not symmetrical with `InputAudioBufferSpeechStopped` because it's based
-    on the STT and not the VAD signal. This is because sometimes the VAD will think
-    there is speech but then nothing will end up getting transcribed. If we were using
-    the VAD for both events we might get a start event without a stop event.
-    For VAD interruptions, see `BawtHubInterruptedByVAD`.
-    """
-
-
-class InputAudioBufferSpeechStopped(
-    BaseEvent[Literal["input_audio_buffer.speech_stopped"]]
-):
-    """A pause was detected by the VAD."""
 
 
 class Response(BaseModel):
@@ -207,10 +200,10 @@ class ResponseTextDelta(BaseEvent[Literal["response.text.delta"]]):
     # the call's audio stream. The handler sets it relative to the audio it has
     # queued so far; emit_loop makes it count from the start of the call.
     at: float | None = None
-
-
-class ResponseTextDone(BaseEvent[Literal["response.text.done"]]):
-    text: str
+    # TASK-4301: when it ends, counted the same way.
+    end: float | None = None
+    # The text has its own spaces and may be part of a word; otherwise it is a word.
+    spaced: bool = False
 
 
 class ResponseAudioDelta(BaseEvent[Literal["response.audio.delta"]]):
@@ -221,23 +214,24 @@ class ResponseAudioDone(BaseEvent[Literal["response.audio.done"]]):
     pass
 
 
-class TranscriptLogprob(BaseModel):
-    bytes: bytes
-    logprob: float
-    token: str
-
-
 class ConversationItemInputAudioTranscriptionDelta(
     BaseEvent[Literal["conversation.item.input_audio_transcription.delta"]]
 ):
     delta: str
     start_time: float  # BawtHub extension
+    # The caller's line these words belong to, on a call a live voice answers.
+    item_id: str = ""
+    spaced: bool = False  # as in ResponseTextDelta
 
 
-class BawtHubResponseTextDeltaReady(
-    BaseEvent[Literal["bawthub.response.text.delta.ready"]]
+class ConversationItemInputAudioTranscriptionCompleted(
+    BaseEvent[Literal["conversation.item.input_audio_transcription.completed"]]
 ):
-    delta: str
+    """A live voice is done with these lines of the caller's: saved, or sent to the bot."""
+
+    item_ids: list[str]
+    # Set when saving failed: the words, for the page to keep instead.
+    unsaved_text: str = ""
 
 
 class BawtHubInterruptedByVAD(BaseEvent[Literal["bawthub.interrupted_by_vad"]]):
@@ -248,16 +242,14 @@ class BawtHubVoiceNotice(BaseEvent[Literal["bawthub.voice_notice"]]):
     """Local service status, shown on screen; never an assistant answer."""
 
     text: str
-    # True only when llm-bawt definitely refused the turn before admission
-    # (HTTP 429/503 on the request itself), so the client may offer the
-    # typed text back. Queued, accepted or uncertain outcomes stay False.
+    # True only when the caller's words definitely never got in (no connection,
+    # or HTTP 429/503 on the request itself), so the client puts them back in
+    # the message box. Queued, accepted or uncertain outcomes stay False.
     refused: bool = False
-
-
-class ServiceAnimation(BaseEvent[Literal["service.animation"]]):
-    """Animation chosen by the LLM for the current response."""
-
-    animation: str
+    # With ``refused``: those words, for a turn that was spoken.
+    unsent_text: str = ""
+    # TASK-4301: no answer is coming, so the page plays a tone as well.
+    failed: bool = False
 
 
 # Explicit voice conversation phase (TASK-299).
@@ -352,6 +344,16 @@ class BawtHubUtteranceDiscarded(BaseEvent[Literal["bawthub.utterance_discarded"]
     """
 
 
+class BawtHubWordsWaiting(BaseEvent[Literal["bawthub.words_waiting"]]):
+    """TASK-4239: the caller's words answered no question form, so they
+    still have to go out as a message.
+
+    The page holds them as unsent, until the next ``response.created``.
+    """
+
+    text: str
+
+
 class BawtHubCallResumed(BaseEvent[Literal["bawthub.call_resumed"]]):
     """TASK-4199: the answer to ``SessionConfig.resumed``.
 
@@ -365,30 +367,44 @@ class BawtHubCallResumed(BaseEvent[Literal["bawthub.call_resumed"]]):
     words_sent: bool = False
 
 
+class BawtHubCallSwitchPrepare(BaseEvent[Literal["bawthub.call_switch_prepare"]]):
+    """TASK-4241: the call is about to move to ``bot_id``. The page answers with
+    ``call_switch_ready``; nothing changes on screen yet."""
+
+    switch_id: str
+    bot_id: str
+
+
+class BawtHubCallSwitched(BaseEvent[Literal["bawthub.call_switched"]]):
+    """TASK-4241: the call is ``bot_id``'s from here on."""
+
+    switch_id: str
+    bot_id: str
+
+
 # Server events (from OpenAI to client)
 ServerEvent = Union[
     Error,
     SessionUpdated,
     ResponseTextDelta,
-    ResponseTextDone,
     ResponseAudioDelta,
     ResponseAudioDone,
     ResponseCreated,
     ConversationItemInputAudioTranscriptionDelta,
-    InputAudioBufferSpeechStarted,
-    InputAudioBufferSpeechStopped,
-    BawtHubResponseTextDeltaReady,
+    ConversationItemInputAudioTranscriptionCompleted,
     BawtHubInterruptedByVAD,
-    ServiceAnimation,
     BawtHubConversationState,
     BawtHubPendingSubmit,
     BawtHubCallResumed,
     BawtHubUtteranceDiscarded,
+    BawtHubWordsWaiting,
     BawtHubUtteranceDropped,
     BawtHubTranscriptionPartial,
     BawtHubVoiceNotice,
     BawtHubAttachmentsClaimed,
     BawtHubAttachmentsSent,
+    BawtHubCallSwitchPrepare,
+    BawtHubCallSwitched,
 ]
 
 # Client events (from client to OpenAI)
@@ -401,4 +417,5 @@ ClientEvent = Union[
     BawtHubCancelPending,
     BawtHubStartOver,
     BawtHubInterrupt,
+    BawtHubCallSwitchReady,
 ]

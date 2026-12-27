@@ -1,4 +1,4 @@
-import { Check, GitBranch, Lock, Pencil, Trash2, X } from "lucide-react";
+import { Check, GitBranch, Loader2, Lock, Pencil, Trash2, X } from "lucide-react";
 import type { ReactNode } from "react";
 import type { ThreadMeta } from "./threads/useThreadStore";
 import { TaskLink } from "@/app/tasks/TaskLink";
@@ -17,6 +17,8 @@ interface ThreadCardProps {
   renaming: boolean;
   renameDraft: string;
   deleting: boolean;
+  /** The open rename or remove was sent and has no answer yet. */
+  saving: boolean;
   onSelect: () => void;
   onStartRename: () => void;
   onRenameDraftChange: (value: string) => void;
@@ -61,6 +63,7 @@ export default function ThreadCard({
   renaming,
   renameDraft,
   deleting,
+  saving,
   onSelect,
   onStartRename,
   onRenameDraftChange,
@@ -87,16 +90,17 @@ export default function ThreadCard({
             id={`thread-title-${thread.id}`}
             autoFocus
             value={renameDraft}
+            readOnly={saving}
             onChange={(event) => onRenameDraftChange(event.target.value)}
             onKeyDown={(event) => {
               if (event.key === "Enter") onCommitRename();
               if (event.key === "Escape") onCancelRename();
               event.stopPropagation();
             }}
-            className="h-11 min-w-0 flex-1 rounded-lg border border-white/15 bg-black/15 px-3 text-reading text-white/90 outline-none focus:border-violet-300/50 focus:ring-2 focus:ring-violet-400/20 sm:text-body"
+            className="h-11 min-w-0 flex-1 rounded-lg border border-white/15 bg-black/15 px-3 text-reading text-white/90 outline-none read-only:text-white/55 focus:border-violet-300/50 focus:ring-2 focus:ring-violet-400/20 sm:text-body"
           />
-          <button type="button" aria-label="Save name" onClick={onCommitRename} className="flex h-11 w-11 items-center justify-center rounded-lg text-emerald-300 hover:bg-white/10 focus:outline-none focus:ring-2 focus:ring-emerald-300/50">
-            <Check size={17} />
+          <button type="button" aria-label={saving ? "Saving name" : "Save name"} disabled={saving} onClick={onCommitRename} className="flex h-11 w-11 items-center justify-center rounded-lg text-emerald-300 hover:bg-white/10 focus:outline-none focus:ring-2 focus:ring-emerald-300/50 disabled:cursor-not-allowed disabled:opacity-50">
+            {saving ? <Loader2 size={17} className="animate-spin motion-reduce:animate-none" /> : <Check size={17} />}
           </button>
           <button type="button" aria-label="Cancel rename" onClick={onCancelRename} className="flex h-11 w-11 items-center justify-center rounded-lg text-white/60 hover:bg-white/10 focus:outline-none focus:ring-2 focus:ring-white/40">
             <X size={17} />
@@ -113,7 +117,11 @@ export default function ThreadCard({
         <p className="mt-0.5 text-caption text-white/55">Hidden from this list, not erased from storage.</p>
         <div className="mt-2 flex justify-end gap-2">
           <button type="button" onClick={onCancelDelete} className="min-h-11 rounded-lg px-3 text-body text-white/70 hover:bg-white/10 focus:outline-none focus:ring-2 focus:ring-white/40">Cancel</button>
-          <button type="button" onClick={onConfirmDelete} className="min-h-11 rounded-lg bg-red-400/15 px-3 text-body font-medium text-red-200 hover:bg-red-400/25 focus:outline-none focus:ring-2 focus:ring-red-300/60">Remove</button>
+          <button type="button" aria-label={saving ? "Removing" : undefined} disabled={saving} onClick={onConfirmDelete} className="relative min-h-11 rounded-lg bg-red-400/15 px-3 text-body font-medium text-red-200 hover:bg-red-400/25 focus:outline-none focus:ring-2 focus:ring-red-300/60 disabled:cursor-not-allowed disabled:opacity-60">
+            {/* The word keeps its room under the spinner, so the button keeps its width. */}
+            <span className={saving ? "invisible" : undefined}>Remove</span>
+            {saving ? <Loader2 size={17} className="absolute inset-0 m-auto animate-spin motion-reduce:animate-none" /> : null}
+          </button>
         </div>
       </div>
     );

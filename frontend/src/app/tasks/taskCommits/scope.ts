@@ -8,8 +8,8 @@
  * - no commit proof, but a task commit touched the same repo path → dropped
  * - outside Git or ignored → "Also edited"
  */
-import type { TaskChangedFileEntry, TaskConversationContext } from "@/app/tasks/taskContext/api";
-import type { TaskCommitsRepo } from "./api";
+import type { TaskChangedFileEntry, TaskCommitsRepo, TaskConversationContext } from "@/lib/wire/tasks";
+
 
 export type AlsoEditedReason = "other_commit" | "not_in_commit" | "outside_repo" | "ignored";
 

@@ -1,9 +1,9 @@
 /** A row's commits as diff documents (TASK-3722): one net diff per file over those commits. */
 import { requestJson } from "@/lib/apiClient";
+import type { TaskCommitFile } from "@/lib/wire/tasks";
 import { useQuery } from "@tanstack/react-query";
 import { diffEntryId, type DiffDocumentEntry } from "@/app/diffs/document";
 import type { FileDiffContent } from "@/app/diffs/types";
-import type { TaskCommitFile } from "@/app/tasks/taskCommits/api";
 import { shortHash } from "@/app/tasks/taskCommits/entries";
 import type { WorkRow } from "@/lib/repoWork";
 import type { RepoFileEntry } from "../api";
@@ -23,15 +23,20 @@ export function useCommitSet(row: WorkRow | null) {
 
 const KIND_LETTERS: Record<TaskCommitFile["changeKind"], string> = { added: "A", modified: "M", deleted: "D", renamed: "R" };
 
-export type CommitFileEntry = RepoFileEntry & { id: string };
+/** `commit` is set only on a path listed more than once, to tell its rows apart. */
+export type CommitFileEntry = RepoFileEntry & { id: string; commit?: string };
 
 const fileHashes = (file: TaskCommitFile) => file.commits.map((change) => change.hash);
 const entryId = (repoId: string, file: TaskCommitFile) => diffEntryId("commit", [repoId, file.path, fileHashes(file).join(",")]);
 
 export function commitFiles(repoId: string, set: CommitSet | undefined): CommitFileEntry[] {
-  return (set?.files ?? []).map((file) => ({
+  const files = set?.files ?? [];
+  const seen = new Set<string>();
+  const repeated = new Set(files.flatMap(({ path }) => seen.has(path) ? [path] : (seen.add(path), [])));
+  return files.map((file) => ({
     id: entryId(repoId, file), path: file.path, origPath: file.oldPath ?? undefined, status: KIND_LETTERS[file.changeKind],
     staged: false, submodule: false, added: file.additions, deleted: file.deletions,
+    commit: repeated.has(file.path) ? file.commits.at(-1)?.hash : undefined,
   }));
 }
 

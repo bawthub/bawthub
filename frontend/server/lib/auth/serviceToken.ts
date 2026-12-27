@@ -8,8 +8,9 @@
  *   BAWTHUB_SERVICE_TOKEN       the token itself
  *
  * The value is trimmed and re-read on every call, so rotating the file needs
- * no restart. Only the auth layer reads it (identitySeam.test.ts); the
- * llm-bawt proxy never forwards it.
+ * no restart. Only the auth layer reads it (identitySeam.test.ts). The llm-bawt
+ * proxy sends it only on routes whose rule asks for it (`bearer`), after
+ * checking that the person may use them.
  */
 
 import { createHash, timingSafeEqual } from "node:crypto";

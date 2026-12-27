@@ -9,6 +9,7 @@ import { loadRefinePrompt, RefineButton } from "@/app/refine";
 import { saveBaseSystemPrompt } from "./saveBaseSystemPrompt";
 import ToolDiffViewer from "./ToolDiffViewer";
 import { Notice } from "@/lib/ui/Notice";
+import { useOverlayEscape } from "@/lib/ui/useOverlayEscape";
 
 const REFINE_INSTRUCTION_KEY = "chat.system_prompt_refine_instruction";
 
@@ -97,12 +98,8 @@ export default function QuickSystemPromptEditor({
   }, [mode, draft, original, personaTitle, originalTitle]);
   const busy = loading || savingMode !== null;
 
-  // Escape backs out of a pending refine proposal before it closes the editor.
-  const escapeGuard = () => {
-    if (savingMode !== null || refinedProposal === null) return true;
-    setRefinedProposal(null);
-    return false;
-  };
+  // Escape and Back drop a pending refine proposal before they close the editor.
+  useOverlayEscape(refinedProposal !== null, () => { if (savingMode === null) setRefinedProposal(null); });
 
   // Load the thing we're editing. `create-persona` starts empty (no fetch).
   useEffect(() => {
@@ -290,7 +287,6 @@ export default function QuickSystemPromptEditor({
       describedBy={descriptionId}
       onClose={closeEditor}
       closeDisabled={savingMode !== null}
-      escapeGuard={escapeGuard}
       overlayClassName="bg-black/60 backdrop-blur-sm"
       panelClassName="!bg-[var(--surface-solid)]"
       presentation={fullscreen ? "fullscreen" : "content"}

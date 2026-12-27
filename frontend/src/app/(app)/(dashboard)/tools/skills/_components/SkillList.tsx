@@ -8,6 +8,8 @@ import { overCapDetail, type SkillCatalogEntry, type SkillMode } from "@/app/too
 import {
   emptyUsageLabel,
   matchesFilter,
+  modeLabel,
+  type BotsRead,
   type SkillFilter,
   type SkillUsage,
 } from "@/app/tools/skills/model";
@@ -33,22 +35,22 @@ export function SkillList({
   selected,
   onSelect,
   lookOf,
-  unreadable,
+  botsRead,
   onGlobalMode,
 }: {
-  /** Set a skill's all-bots rule; rejects on a failed save. */
-  onGlobalMode: (ref: string, mode: SkillMode) => Promise<unknown>;
+  /** Set a skill's all-bots rule; rejects on a failed save. Left out for someone who can't: the row says the rule in words. */
+  onGlobalMode?: (ref: string, mode: SkillMode) => Promise<unknown>;
   skills: SkillCatalogEntry[];
   usage: Map<string, SkillUsage>;
-  /** The bots couldn't be read, so "no exceptions" is unknown. */
-  unreadable: boolean;
+  /** Until the bots are read, "no exceptions" is unknown. */
+  botsRead: BotsRead;
   filter: SkillFilter;
   sort: "name" | "size";
   selected: string | null;
   onSelect: (ref: string) => void;
   lookOf: (slug: string) => BotLook;
 }) {
-  const filtered = skills.filter((skill) => matchesFilter(usage.get(skill.ref), filter));
+  const filtered = skills.filter((skill) => filter === "all" || (botsRead === "ready" && matchesFilter(usage.get(skill.ref), filter)));
   // Size = token estimate, largest first; skills without an estimate go last.
   const shown = sort === "size"
     ? [...filtered].sort((a, b) => (b.token_estimate ?? -1) - (a.token_estimate ?? -1))
@@ -58,7 +60,7 @@ export function SkillList({
     <div className="flex min-h-0 flex-col">
       {shown.length === 0 ? (
         <p className="px-4 py-3 text-body text-white/50">
-          {skills.length === 0 ? "No skills match your search." : "No skills in this filter."}
+          {skills.length === 0 ? "No skills match your search." : botsRead !== "ready" ? emptyUsageLabel(botsRead) : "No skills in this filter."}
         </p>
       ) : (
         // Phones: pb-20 leaves room for the floating scroll button below the last row.
@@ -115,11 +117,12 @@ export function SkillList({
                     {(use?.disabled.length ?? 0) > 0 && (
                       <span className="flex items-center gap-1"><span aria-hidden className="h-1.5 w-1.5 rounded-full bg-white/40" />{use?.disabled.length} off</span>
                     )}
-                    {faces.length === 0 && <span>{emptyUsageLabel(unreadable)}</span>}
+                    {faces.length === 0 && <span>{emptyUsageLabel(botsRead)}</span>}
                     <span className="ml-auto flex items-center gap-1"><FileText className="h-3 w-3" aria-hidden />{skill.file_count}</span>
                   </span>
+                  {!onGlobalMode && <span className="block text-caption text-white/55 sm:absolute sm:right-2.5 sm:top-2">All bots: {modeLabel(skill.global_mode ?? "enable")}</span>}
                 </button>
-                <AllBotsControl skill={skill} onGlobalMode={onGlobalMode} />
+                {onGlobalMode && <AllBotsControl skill={skill} onGlobalMode={onGlobalMode} />}
               </li>
             );
           })}

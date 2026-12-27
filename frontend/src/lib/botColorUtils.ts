@@ -169,9 +169,11 @@ export function accentStyle(palette: BotColorPalette | null): React.CSSPropertie
   return { color: palette?.accentColor ?? "#cbd5e1" };
 }
 
-/** Shape class (not color-dependent, keep as Tailwind) */
+/** Shape of a color-filled bubble; `filled-bubble` sets its links (globals.css). */
 export function getBubbleShapeClass(isUser: boolean): string {
-  return isUser ? "rounded-[1.22rem] rounded-br-[0.62rem]" : "rounded-[1.22rem] rounded-bl-[0.62rem]";
+  return isUser
+    ? "filled-bubble rounded-[1.22rem] rounded-br-[0.62rem]"
+    : "filled-bubble rounded-[1.22rem] rounded-bl-[0.62rem]";
 }
 
 export type BotChipVariant = "tint" | "outline" | "solid" | "plain" | "glass";
@@ -283,9 +285,12 @@ export function buildColorMap(records: BotColorRecord[]): BotColorMap {
   return map;
 }
 
+/** The color a bot is shown in, and saved with, until someone picks one. */
+export const UNSET_BOT_COLOR = "slate";
+
 /** Resolve a named palette assignment or a custom raw hex color. */
 export function getPalette(colorMap: BotColorMap, botColor: string | null | undefined): BotColorPalette {
-  const color = botColor?.trim() || "slate";
+  const color = botColor?.trim() || UNSET_BOT_COLOR;
   if (/^#[0-9a-f]{6}$/i.test(color)) return derivePalette(color);
   return colorMap[color.toLowerCase()] ?? derivePalette(DEFAULT_COLOR);
 }

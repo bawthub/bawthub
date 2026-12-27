@@ -8,6 +8,8 @@ export interface QueuedDelivery {
   state: "queued" | "cancelling" | "cancelled" | "failed";
   /** Why delivery failed (the lifecycle's last_error), when state is "failed". */
   lastError?: string | null;
+  /** When it failed, in epoch seconds, when state is "failed". */
+  failedAt?: number;
   /** TASK-1676: why it waits; null = unknown (keeps the turn wording). */
   waitReason: WaitReason | null;
   /** TASK-4004: from a bot or the system, not the user: label only, no controls. */
@@ -26,7 +28,7 @@ interface QueuedDeliveriesState {
   retryCancel: (messageId: string, deliveryId: string) => void;
   retire: (messageId: string, deliveryId: string) => void;
   /** TASK-3484: a FAILED delivery stays on its bubble until Retry or Dismiss. */
-  failed: (messageId: string, botId: string, deliveryId: string, lastError?: string | null) => void;
+  failed: (messageId: string, botId: string, deliveryId: string, lastError?: string | null, failedAt?: number) => void;
   /** TASK-3663: a CANCELLED delivery says so on its bubble until Dismiss or reload. */
   cancelled: (messageId: string, botId: string, deliveryId: string) => void;
   /** TASK-3406: why the composer couldn't steer this send (a steer refusal detail). */
@@ -68,8 +70,8 @@ export const useOrdinaryQueuedDeliveries = create<QueuedDeliveriesState>((set) =
     if (prior?.deliveryId !== deliveryId || prior.state !== "cancelling") return store;
     return { messages: { ...store.messages, [messageId]: { ...prior, state: "queued" } } };
   }),
-  failed: (messageId, botId, deliveryId, lastError) => set((store) => ({
-    messages: { ...store.messages, [messageId]: { botId, deliveryId, state: "failed", waitReason: null, lastError: lastError ?? null } },
+  failed: (messageId, botId, deliveryId, lastError, failedAt) => set((store) => ({
+    messages: { ...store.messages, [messageId]: { botId, deliveryId, state: "failed", waitReason: null, lastError: lastError ?? null, failedAt } },
   })),
   cancelled: (messageId, botId, deliveryId) => set((store) => ({
     messages: { ...store.messages, [messageId]: { botId, deliveryId, state: "cancelled", waitReason: null } },

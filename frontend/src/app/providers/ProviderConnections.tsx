@@ -21,7 +21,9 @@ import {
   formatTimeUntil,
   type ProviderDescriptor,
 } from "./useProviders";
+import { useIsAdmin } from "@/lib/useIsAdmin";
 import { emitAppEvent } from "@/lib/appEvents";
+import { useSaveSection } from "@/lib/ui/SaveBar";
 
 /**
  * Universal provider-account connection UI.
@@ -58,6 +60,7 @@ export function CliOauthFlow({
   onCancel?: () => void;
 }): React.ReactElement {
   const { phase, url, code, setCode, error, complete } = useCliLogin(providerId, onDone);
+  useSaveSection({ dirty: phase !== "done" && !!code.trim(), discard: () => setCode("") });
 
   if (phase === "done") {
     return <div className="text-caption text-emerald-300/90">Connected.</div>;
@@ -70,7 +73,7 @@ export function CliOauthFlow({
           <button
             type="button"
             onClick={onCancel}
-            className="min-h-9 text-caption text-white/40 transition-colors hover:text-white/70"
+            className="min-h-9 pointer-coarse:min-h-11 text-caption text-white/40 transition-colors hover:text-white/70"
           >
             Cancel
           </button>
@@ -92,7 +95,7 @@ export function CliOauthFlow({
           href={url}
           target="_blank"
           rel="noreferrer"
-          className="inline-flex min-h-9 items-center gap-1 text-caption font-medium text-cyan-300 underline-offset-2 hover:underline focus-visible:rounded focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-400/60"
+          className="inline-flex min-h-9 pointer-coarse:min-h-11 items-center gap-1 text-caption font-medium text-cyan-300 underline-offset-2 hover:underline focus-visible:rounded focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-400/60"
         >
           Open provider login
           <ExternalLink className="h-3 w-3" />
@@ -126,7 +129,7 @@ export function CliOauthFlow({
           type="button"
           onClick={onCancel}
           disabled={phase === "completing"}
-          className="min-h-9 text-caption text-white/40 transition-colors hover:text-white/70 disabled:opacity-40"
+          className="min-h-9 pointer-coarse:min-h-11 text-caption text-white/40 transition-colors hover:text-white/70 disabled:opacity-40"
         >
           cancel
         </button>
@@ -156,6 +159,7 @@ export function ApiKeyFlow({
   const [saving, setSaving] = useState(false);
   const [done, setDone] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  useSaveSection({ dirty: !done && !!key.trim(), discard: () => setKey("") });
 
   const submit = async () => {
     if (!key.trim() || saving) return;
@@ -213,13 +217,13 @@ export function ApiKeyFlow({
       <div className="text-caption text-white/30">
         Validated against the provider, then stored encrypted server-side.
       </div>
-      {error && <div className="text-caption text-red-400/80">{error}</div>}
+      {error && <div role="alert" className="text-caption text-red-400/80">{error}</div>}
       {onCancel && (
         <button
           type="button"
           onClick={onCancel}
           disabled={saving}
-          className="min-h-9 text-caption text-white/40 transition-colors hover:text-white/70 disabled:opacity-40"
+          className="min-h-9 pointer-coarse:min-h-11 text-caption text-white/40 transition-colors hover:text-white/70 disabled:opacity-40"
         >
           cancel
         </button>
@@ -256,6 +260,7 @@ export function EndpointFlow({
   const [saving, setSaving] = useState(false);
   const [done, setDone] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  useSaveSection({ dirty: !done && (url !== initialUrl || !!key), discard: () => { setUrl(initialUrl); setKey(""); } });
   const field = "min-h-11 w-full min-w-0 rounded-md border border-white/15 bg-white/5 px-2 font-mono text-reading text-white/90 placeholder:text-white/25 focus:border-cyan-400/40 focus:outline-none disabled:opacity-50";
 
   const submit = async () => {
@@ -318,7 +323,7 @@ export function EndpointFlow({
       <div className="text-caption text-white/30">{takesKey ? "The server is checked before anything is saved; a key is stored encrypted." : "The server is checked before anything is saved."}</div>
       {error && <div role="alert" className="select-text whitespace-pre-line text-caption text-red-400/80 [overflow-wrap:anywhere]">{error}</div>}
       {onCancel && (
-        <button type="button" onClick={onCancel} disabled={saving} className="min-h-9 text-caption text-white/40 transition-colors hover:text-white/70 disabled:opacity-40">
+        <button type="button" onClick={onCancel} disabled={saving} className="min-h-9 pointer-coarse:min-h-11 text-caption text-white/40 transition-colors hover:text-white/70 disabled:opacity-40">
           cancel
         </button>
       )}
@@ -362,7 +367,7 @@ export function DeviceOauthFlow({
               href={url}
               target="_blank"
               rel="noreferrer"
-              className="inline-flex min-h-9 items-center gap-1 text-caption font-medium text-cyan-300 underline-offset-2 hover:underline"
+              className="inline-flex min-h-9 pointer-coarse:min-h-11 items-center gap-1 text-caption font-medium text-cyan-300 underline-offset-2 hover:underline"
             >
               Open <ExternalLink className="h-3 w-3" />
             </a>
@@ -379,7 +384,7 @@ export function DeviceOauthFlow({
         <button
           type="button"
           onClick={onCancel}
-          className="min-h-9 text-caption text-white/40 transition-colors hover:text-white/70"
+          className="min-h-9 pointer-coarse:min-h-11 text-caption text-white/40 transition-colors hover:text-white/70"
         >
           cancel
         </button>
@@ -473,6 +478,7 @@ export function ProviderAccountCard({
   /** Called after connect/disconnect so the parent can refresh the list. */
   onChanged?: () => void;
 }): React.ReactElement {
+  const canManage = useIsAdmin();
   const method = descriptor.auth_methods[0] ?? null;
   // A reloaded tab resumes its pending browser login instead of a fresh Connect.
   const [connecting, setConnecting] = useState(
@@ -546,14 +552,14 @@ export function ProviderAccountCard({
           </div>
           <HealthLine health={descriptor.health} authMethod={connection.auth_method} />
         </div>
-        {!connecting && method && (
+        {canManage && !connecting && method && (
           <div className="flex shrink-0 items-center gap-1.5">
             <button
               type="button"
               onClick={() => setConnecting(true)}
               disabled={busy}
               className={clsx(
-                "min-h-9 rounded-md px-2.5 text-caption font-medium transition-colors focus-visible:outline-2 focus-visible:outline-cyan-300 disabled:opacity-40",
+                "min-h-9 pointer-coarse:min-h-11 rounded-md px-2.5 text-caption font-medium transition-colors focus-visible:outline-2 focus-visible:outline-cyan-300 disabled:opacity-40",
                 connection.connected
                   ? "border border-white/10 bg-white/5 text-white/60 hover:bg-white/10 hover:text-white"
                   : "border border-cyan-400/30 bg-cyan-400/10 text-cyan-300 hover:bg-cyan-400/20",
@@ -569,7 +575,7 @@ export function ProviderAccountCard({
                 disabled={busy}
                 aria-label={`Disconnect ${descriptor.label}`}
                 title="Disconnect"
-                className={"grid min-h-9 w-9 place-items-center rounded-md border border-white/10 text-white/40 transition-colors hover:bg-red-400/10 hover:text-red-300 focus-visible:outline-2 focus-visible:outline-cyan-300 disabled:opacity-40"}
+                className={"grid min-h-9 pointer-coarse:min-h-11 w-9 place-items-center rounded-md border border-white/10 text-white/40 transition-colors hover:bg-red-400/10 hover:text-red-300 focus-visible:outline-2 focus-visible:outline-cyan-300 disabled:opacity-40"}
               >
                 <Unplug className="h-3.5 w-3.5" />
               </button>
@@ -592,7 +598,7 @@ export function ProviderAccountCard({
         </div>
         <ProviderBalanceControl provider={reportForControl} onSaved={onBalanceSaved} />
       </div>}
-      {connecting && (
+      {canManage && connecting && (
         <div className="mt-3 border-t border-white/[0.06] pt-3">
           {method === "browser_oauth" ? (
             <BrowserOauthFlow providerId={descriptor.id} providerLabel={descriptor.label} onDone={finished} onCancel={() => setConnecting(false)} />

@@ -14,7 +14,7 @@ export interface ImageUrlsEdit {
 
 type Parsed = { ok: true; value: ImageUrlsEdit | undefined } | { ok: false; error: string };
 
-function stringList(name: string, raw: unknown): { ok: true; value: string[] } | { ok: false; error: string } {
+export function stringList(name: string, raw: unknown): { ok: true; value: string[] } | { ok: false; error: string } {
   if (raw === undefined) return { ok: true, value: [] };
   if (!Array.isArray(raw) || !raw.every((u) => typeof u === "string" && u.trim() !== "")) {
     return { ok: false, error: `${name} must be an array of non-empty strings` };

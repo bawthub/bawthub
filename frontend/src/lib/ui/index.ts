@@ -1,5 +1,5 @@
 export { Button } from "./Button";
-export { SaveBarScope, useSaveSection, useUnsavedChanges, type SaveSection } from "./SaveBar";
+export { SaveBarScope, useCloseEditor, useSaveSection, useUnsavedChanges, type SaveSection } from "./SaveBar";
 export { Switch, SwitchTrack } from "./Switch";
 export { Notice, type NoticeTone } from "./Notice";
 export { Input, Textarea } from "./Input";

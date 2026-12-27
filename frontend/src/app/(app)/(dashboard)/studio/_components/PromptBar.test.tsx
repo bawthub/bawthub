@@ -6,14 +6,13 @@ import PromptBar from "./PromptBar";
 import PromptSettings, { ASPECTS, DURATIONS, RESOLUTIONS, settingsSummary } from "./PromptSettings";
 
 for (const mode of ["image", "video"] as const) {
-  test(`${mode} mode renders the selected provider`, () => {
+  test(`${mode} mode renders the selected model`, () => {
     const html = renderToStaticMarkup(
       <PromptBar
         mode={mode}
         onSubmit={() => {}}
-        provider="test-provider"
-        providerOptions={[{ value: "test-provider", label: "Test Provider" }]}
-        onProviderChange={() => {}}
+        model={{ name: "Test Provider", provider: "test-provider" }}
+        onPickModel={() => {}}
         aspectRatio="16:9"
         onAspectRatioChange={() => {}}
         duration={5}
@@ -29,9 +28,8 @@ for (const mode of ["image", "video"] as const) {
 const baseProps = {
   mode: "video" as const,
   onSubmit: () => {},
-  provider: "local-video",
-  providerOptions: [{ value: "local-video", label: "Local (Wan 2.2)" }],
-  onProviderChange: () => {},
+  model: { name: "Local (Wan 2.2)", provider: "local-video" },
+  onPickModel: () => {},
   aspectRatio: "16:9",
   onAspectRatioChange: () => {},
   duration: 5,
@@ -80,6 +78,7 @@ test("provider duration options replace the default list", () => {
 
 test("summary names model, resolution, duration and aspect", () => {
   assert.equal(settingsSummary({ ...settingsProps, mode: "image" }), "Local (Wan 2.2) · 480p · 16:9");
+  assert.equal(settingsSummary({ ...settingsProps, mode: "image", model: null, resolutionOptions: [], aspectOptions: [] }), "", "names nothing that can't be set");
 });
 
 test("dock content renders inside the fixed composer, before the prompt", () => {

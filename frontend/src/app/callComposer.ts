@@ -118,6 +118,11 @@ export function callComposerKeepOnHangUp(): string | null {
   else state.controls?.startOver();
   state.setPendingSubmit(null);
   state.clearLiveUserText();
-  if (!queuedEditHears(bot, text, { finish: false })) appendToDraft(bot, text);
+  callComposerTakeBack(bot, text);
   return bot;
+}
+
+/** Words that never went out: into the bot's message box (TASK-4239). */
+export function callComposerTakeBack(bot: string, text: string): void {
+  if (!queuedEditHears(bot, text, { finish: false })) appendToDraft(bot, text);
 }

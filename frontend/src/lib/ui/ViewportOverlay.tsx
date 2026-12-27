@@ -37,6 +37,8 @@ type ViewportOverlayProps =Omit<HTMLAttributes<HTMLDivElement>, "onClick" | "onM
    * under it (see openModalOverlays).
    */
   covers?: boolean;
+  /** The caller already portaled it where it belongs. */
+  inPlace?: boolean;
   children: ReactNode;
 };
 
@@ -52,7 +54,7 @@ type ViewportOverlayProps =Omit<HTMLAttributes<HTMLDivElement>, "onClick" | "onM
  * (this element itself) closes it, and focus returns to the trigger on close.
  * `className` styles the backdrop/container; children are the panel.
  */
-export function ViewportOverlay({ onClose, closeDisabled = false, ownerDocument, covers = true, children, className, tabIndex = -1, ...rest }: ViewportOverlayProps) {
+export function ViewportOverlay({ onClose, closeDisabled = false, ownerDocument, covers = true, inPlace = false, children, className, tabIndex = -1, ...rest }: ViewportOverlayProps) {
   const ref = useRef<HTMLDivElement>(null);
   const onCloseRef = useRef(closeDisabled ? () => {} : onClose);
   const pressedBackdrop = useRef(false);
@@ -85,7 +87,7 @@ export function ViewportOverlay({ onClose, closeDisabled = false, ownerDocument,
     };
   }, [trigger]);
 
-  return <PopupPortal doc={doc}>
+  const overlay = (
     <div
       ref={ref}
       data-viewport-overlay=""
@@ -102,5 +104,6 @@ export function ViewportOverlay({ onClose, closeDisabled = false, ownerDocument,
     >
       {children}
     </div>
-  </PopupPortal>;
+  );
+  return inPlace ? overlay : <PopupPortal doc={doc}>{overlay}</PopupPortal>;
 }

@@ -10,7 +10,9 @@ import { useLongPress } from "@/app/(app)/longPress";
 import { pillLinkFor, sectionPillClick, submenuTabStep } from "./navSectionGesture";
 import { closestActivePage } from "@/lib/navigation/main";
 import type { ResolvedMainMenuItem } from "@/lib/navigation/types";
+import { mouseCameHere } from "@/lib/ui/mouseCameHere";
 import { openModalOverlays } from "@/lib/ui/overlayStack";
+import { useOverlayEscape } from "@/lib/ui/useOverlayEscape";
 import { flushAnchor, navPanelSize, headingStyle, NAV_PANEL_FLOATING_CLASS, NAV_PANEL_FLUSH_CLASS, NavPanelLink, NavPanelTabs, tint, toneOf, type NavPanelTab } from "./navPanel";
 import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent, ReactNode } from "react";
 
@@ -196,25 +198,19 @@ export default function NavSectionMenu({
     const inside = (target: Node) =>
       Boolean(panelRef.current?.contains(target) || flyoutRef.current?.contains(target) || anchorRef.current?.contains(target));
     const onDown = (event: PointerEvent) => { if (!inside(event.target as Node)) hideNow(); };
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      hideNow();
-      buttonRef.current?.focus();
-    };
     const onFocusIn = (event: FocusEvent) => { if (!inside(event.target as Node)) hideNow(); };
     window.addEventListener("resize", place);
     window.addEventListener("scroll", place, true);
     document.addEventListener("pointerdown", onDown);
-    document.addEventListener("keydown", onKey);
     document.addEventListener("focusin", onFocusIn);
     return () => {
       window.removeEventListener("resize", place);
       window.removeEventListener("scroll", place, true);
       document.removeEventListener("pointerdown", onDown);
-      document.removeEventListener("keydown", onKey);
       document.removeEventListener("focusin", onFocusIn);
     };
   }, [open, place, hideNow]);
+  useOverlayEscape(open, () => { hideNow(); buttonRef.current?.focus(); });
 
   // The panels are portaled to body, so Tab order out of them is restored by hand:
   // backwards returns to the disclosure button; forwards continues after it.
@@ -286,6 +282,7 @@ export default function NavSectionMenu({
   const submenu = subPage ? submenuFor?.(subPage) ?? null : null;
   const flyout = sub?.mode === "flyout" && submenu ? submenu : null;
   const drill = sub?.mode === "drill" && submenu ? submenu : null;
+  useOverlayEscape(open && !!submenu, () => { if (sub) closeSubTo(sub.pageId); });
 
   // Place the flyout beside its row (flipping left when it would overflow), then focus it if asked.
   useLayoutEffect(() => {
@@ -312,7 +309,7 @@ export default function NavSectionMenu({
   }, [flyout, sub, position]);
 
   const onSubKeyDown = (event: ReactKeyboardEvent<HTMLElement>, pageId: string) => {
-    if (event.key === "Escape" || event.key === "ArrowLeft") {
+    if (event.key === "ArrowLeft") {
       event.preventDefault();
       event.stopPropagation();
       closeSubTo(pageId);
@@ -425,7 +422,7 @@ export default function NavSectionMenu({
     <span
       ref={anchorRef}
       className={`relative select-none [-webkit-touch-callout:none] ${fill ? "flex w-full min-w-0" : "inline-flex shrink-0"}`}
-      onPointerEnter={(event) => { if (event.pointerType === "mouse") scheduleOpen(); }}
+      onPointerEnter={(event) => { if (event.pointerType === "mouse" && (open || mouseCameHere(event))) scheduleOpen(); }}
       onPointerLeave={(event) => { if (event.pointerType === "mouse") scheduleClose(); }}
       onPointerDownCapture={onLinkPointerDown}
       onPointerMoveCapture={(event) => hold.move(event)}

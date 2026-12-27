@@ -3,6 +3,7 @@
 import { usePathname } from "@/lib/routing";
 import type { ReactNode } from "react";
 import clsx from "clsx";
+import { SaveBarScope } from "@/lib/ui/SaveBar";
 
 /**
  * Settings shell: a single content column. The section bar above it is the
@@ -32,7 +33,8 @@ export default function SettingsLayout({ children }: { children: ReactNode }) {
     <div className="flex min-h-0 flex-col gap-4 pb-6">
       <main id="settings-main" className="min-w-0">
         <div className={clsx("mx-auto w-full", isWide ? "max-w-none" : "max-w-[760px]")}>
-          {children}
+          {/* Every page here asks before leaving with unsaved text. */}
+          <SaveBarScope>{children}</SaveBarScope>
         </div>
       </main>
     </div>

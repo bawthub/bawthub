@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { Loader2, X } from "lucide-react";
 import { Button, PopupShell, Notice } from "@/lib/ui";
+import { mayDiscard } from "@/lib/ui/confirmAction";
 import { agentsApi } from "@/app/tasks/api";
 
 export const COLOR_PRESETS = [
@@ -47,9 +48,14 @@ export default function ProjectCreateDialog({
     }
   };
 
+  const close = async () => {
+    const dirty = !!(name.trim() || description.trim() || contextPrompt.trim());
+    if (await mayDiscard(dirty, { title: "Discard this project?", description: "What you've written will be lost." })) onClose();
+  };
+
   return (
     <PopupShell
-      onClose={onClose}
+      onClose={close}
       closeDisabled={saving}
       labelledBy="project-create-title"
       overlayClassName="bg-black/60 backdrop-blur-sm"
@@ -57,7 +63,7 @@ export default function ProjectCreateDialog({
     >
       <div className="flex shrink-0 items-center justify-between border-b border-white/10 px-5 py-4">
         <h2 id="project-create-title" className="text-reading font-semibold text-white">New Project</h2>
-        <button type="button" onClick={onClose} disabled={saving} aria-label="Close" title="Close (Esc)" className="inline-flex h-11 w-11 items-center justify-center rounded-lg border border-white/10 text-white/50 transition hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300/60 disabled:opacity-40 sm:h-8 sm:w-8">
+        <button type="button" onClick={close} disabled={saving} aria-label="Close" title="Close (Esc)" className="inline-flex h-11 w-11 items-center justify-center rounded-lg border border-white/10 text-white/50 transition hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300/60 disabled:opacity-40 sm:h-8 sm:w-8">
           <X className="h-4 w-4" />
         </button>
       </div>
@@ -85,7 +91,7 @@ export default function ProjectCreateDialog({
         </div>
       </div>
       <div className="flex shrink-0 items-center justify-end gap-2 border-t border-white/10 px-5 py-3">
-        <Button type="button" onClick={onClose} disabled={saving} className="min-h-11">Cancel</Button>
+        <Button type="button" onClick={close} disabled={saving} className="min-h-11">Cancel</Button>
         <Button type="button" variant="primary" onClick={handleSave} disabled={!name.trim() || saving} className="min-h-11">
           {saving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
           Create Project

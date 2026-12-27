@@ -44,9 +44,12 @@ export interface SizeCheck {
   gpuKnown: boolean;
 }
 
+/** "128K", "1M", "1.05M". Local servers count in 1024s and providers in 1000s; 128000 is both, and means 128K. */
 export function sizeLabel(tokens: number): string {
-  if (tokens >= K * K && tokens % (K * K) === 0) return `${tokens / (K * K)}M`;
-  return tokens % K === 0 ? `${tokens / K}K` : tokens.toLocaleString("en-US");
+  if (tokens < 1000) return String(tokens);
+  const unit = tokens % 1000 !== 0 && tokens % K === 0 ? K : 1000;
+  const thousands = Math.round(tokens / unit);
+  return thousands < unit ? `${thousands}K` : `${Number((tokens / unit / unit).toFixed(2))}M`;
 }
 
 /** The sizes to offer before anything is known about the GPU. */

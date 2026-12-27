@@ -17,6 +17,7 @@ import type { Hono } from "hono";
 import type { Prisma } from "@prisma/client";
 import { TASK_STATUSES, TASK_STATUS_INFO } from "@/lib/taskStatuses";
 import type { BotActionTasks } from "@/lib/botActionTasks";
+import type { FleetBotTask, FleetView, TaskRef } from "@/lib/wire/tasks";
 import { prisma } from "../lib/prisma";
 import { llmFetch } from "../lib/llmFetch";
 import type { AppEnv } from "../lib/env";
@@ -33,34 +34,13 @@ export const STALE_HOURS = 4;
 const MAX_REFS = 500;
 const SHORT_ID_RE = /^TASK-(\d+)$/i;
 
-export interface TaskRef { id: string; shortId: string; title: string; status: string }
-
 export interface TurnTask {
   turn_id: string;
   bot_id: string;
   task_ref: string;
-  source: "association" | "delivery" | "mutation" | "active_assignment";
+  source: FleetBotTask["source"];
   started_at: string | null;
   ended_at: string | null;
-}
-
-export interface FleetBotTask {
-  task: TaskRef;
-  source: TurnTask["source"];
-  /** The bot's running turn is on it (false: its last turn was). */
-  running: boolean;
-  at: string | null;
-}
-
-export interface FleetView {
-  available: boolean;
-  /** The stale threshold in hours (the board's "no work in Nh" label). */
-  windowHours: number;
-  bots: Record<string, FleetBotTask>;
-  /** Bots with an accepted, unfinished turn. Null when the live read is unavailable. */
-  executing: string[] | null;
-  /** IN_PROGRESS task ids: owner idle, no turn on it or update for windowHours. */
-  stale: string[];
 }
 
 function canonicalRef(ref: string): string {

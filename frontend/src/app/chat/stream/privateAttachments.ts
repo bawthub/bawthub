@@ -83,7 +83,7 @@ export function heldImagesInline(images: ReadonlyArray<{ dataUrl: string; filena
 }
 
 export const PRIVATE_UNSENT_NOTICE =
-  "⚠️ The app couldn't be reached. This bot is private, so its attachments aren't kept for a retry; your message is back in the composer.";
+  "⚠️ The app couldn't be reached. This bot is private, so its attachments aren't kept for a retry; your message is back in the message box.";
 
 /** A send that never went out: withdraw its bubble (and, for a non-agent
  *  send, its stream pointer) so the caller can give the text back. */
@@ -91,4 +91,12 @@ export function withdrawUnsentSend(botId: string, messageId: string, clearPointe
   const store = useChatStore.getState();
   store.removeMessage(botId, messageId);
   if (clearPointer) store.setLastStreamUserMsgId(botId, null);
+}
+
+/** A send that ended without a reply here: later events aren't its own. */
+export function clearStreamPointers(botId: string, messageId: string): void {
+  const store = useChatStore.getState();
+  const { lastStreamUserMsgId, activeStreamMessageId } = store.getBotState(botId);
+  if (lastStreamUserMsgId === messageId) store.setLastStreamUserMsgId(botId, null);
+  if (activeStreamMessageId === messageId) store.setActiveStreamMessageId(botId, null);
 }

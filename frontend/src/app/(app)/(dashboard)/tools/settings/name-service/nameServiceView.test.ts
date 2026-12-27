@@ -1,6 +1,7 @@
+import type { IssuedName } from "@/lib/wire/settings";
 import assert from "node:assert/strict";
 import test from "node:test";
-import { filterNames, invalidWords, nameFacts, nameParts, parseWords, problemText, sortNames, when, type IssuedName } from "./nameServiceView";
+import { filterNames, invalidWords, nameFacts, nameParts, parseWords, problemText, sortNames, when } from "./nameServiceView";
 
 const row = (name: string, status: IssuedName["status"], created: number, extra: Partial<IssuedName> = {}): IssuedName => ({
   id: `i-${"a".repeat(32)}`, name, aliases: [], status, created, seen: null, country: null, ip: null, reason: null, changed: null, ...extra,

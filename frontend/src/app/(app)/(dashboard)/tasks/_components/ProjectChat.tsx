@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useRef, useEffect, useCallback } from "react";
+import { memo, useState, useRef, useEffect, useCallback } from "react";
 import { Send, Loader2, MessageSquare, Bot, ChevronDown } from "lucide-react";
 import { useBotBySlug } from "@/lib/useBots";
 import { useBotColors } from "@/lib/bots/useBotColors";
@@ -9,7 +9,9 @@ import { getPalette } from "@/lib/botColorUtils";
 import ChatBubble from "@/lib/ChatBubble";
 import type { AgentProject } from "@/app/tasks/api";
 import type { ProjectChatPromptProject } from "@/app/tasks/projectChatPrompt";
-import { useProjectChat, type ProjectChatMessage } from "./useProjectChat";
+import { useChatStreamSummary } from "@/app/chat/stream/ChatStreamContext";
+import { useActiveBotStream } from "@/app/chat/useMessageStreamState";
+import { useProjectChat } from "./useProjectChat";
 import { Notice } from "@/lib/ui/Notice";
 
 interface ProjectChatProps {
@@ -23,7 +25,7 @@ export default function ProjectChat({ project }: ProjectChatProps) {
   const palette = bot ? getPalette(colorMap, bot.color) : null;
   const {
     messages,
-    isStreaming,
+    isSending,
     isLoadingHistory,
     isLoadingOlder,
     hasMore,
@@ -44,13 +46,15 @@ export default function ProjectChat({ project }: ProjectChatProps) {
     node.scrollTop = node.scrollHeight;
   }, []);
 
-  // Auto-open when a stream starts (e.g. from Plan button). We detect the
-  // edge during render (not via useEffect → setState) to avoid the cascading
-  // render flagged by react-hooks/set-state-in-effect.
-  const [prevIsStreaming, setPrevIsStreaming] = useState(isStreaming);
-  if (prevIsStreaming !== isStreaming) {
-    setPrevIsStreaming(isStreaming);
-    if (isStreaming) setOpen(true);
+  // Auto-open when this window starts a turn (e.g. from Plan button), not when
+  // the bot is busy with someone else's. We detect the edge during render (not
+  // via useEffect → setState) to avoid the cascading render flagged by
+  // react-hooks/set-state-in-effect.
+  const startedHere = useChatStreamSummary().streamingBotIds.has(botId ?? "");
+  const [prevStartedHere, setPrevStartedHere] = useState(startedHere);
+  if (prevStartedHere !== startedHere) {
+    setPrevStartedHere(startedHere);
+    if (startedHere) setOpen(true);
   }
 
   useEffect(() => {
@@ -72,6 +76,10 @@ export default function ProjectChat({ project }: ProjectChatProps) {
       snapToBottom();
     });
   }, [messages, open, isLoadingOlder, snapToBottom]);
+
+  const followReply = useCallback(() => {
+    if (stickToBottomRef.current) requestAnimationFrame(snapToBottom);
+  }, [snapToBottom]);
 
   const handleScroll = useCallback(() => {
     const node = scrollRef.current;
@@ -115,7 +123,7 @@ export default function ProjectChat({ project }: ProjectChatProps) {
 
   const handleSend = () => {
     const draft = input.trim();
-    if (!draft || isStreaming) return;
+    if (!draft || isSending) return;
     void sendMessage(draft).then((sent) => {
       if (sent) setInput("");
     });
@@ -200,8 +208,9 @@ export default function ProjectChat({ project }: ProjectChatProps) {
             )}
 
             {messages.map((msg) => (
-              <ProjectChatBubble key={msg.id} message={msg} bot={bot} palette={palette} />
+              <ProjectChatBubble key={msg.id} role={msg.role === "user" ? "user" : "assistant"} content={msg.content} bot={bot} palette={palette} />
             ))}
+            <LiveReply botId={botId} bot={bot} palette={palette} onGrow={followReply} />
 
             {error && (
               <Notice tone="error" size="sm">
@@ -218,13 +227,13 @@ export default function ProjectChat({ project }: ProjectChatProps) {
               onChange={(e) => setInput(e.target.value)}
               onKeyDown={(e) => e.key === "Enter" && !e.shiftKey && handleSend()}
               placeholder={`Message ${bot?.name ?? "bot"}...`}
-              disabled={isStreaming || !selectedUser}
+              disabled={isSending || !selectedUser}
               className="flex-1 rounded-lg border border-white/10 bg-white/[0.03] px-2.5 py-1.5 text-caption text-white placeholder:text-white/25 focus:border-violet-400/30 focus:outline-none disabled:opacity-50"
             />
             <button
               type="button"
               onClick={handleSend}
-              disabled={!input.trim() || isStreaming || !selectedUser}
+              disabled={!input.trim() || isSending || !selectedUser}
               className="inline-flex items-center justify-center rounded-lg px-2.5 py-1.5 transition disabled:opacity-30"
               style={
                 palette
@@ -240,7 +249,7 @@ export default function ProjectChat({ project }: ProjectChatProps) {
                     }
               }
             >
-              {isStreaming ? (
+              {isSending ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
               ) : (
                 <Send className="h-3.5 w-3.5" />
@@ -253,27 +262,31 @@ export default function ProjectChat({ project }: ProjectChatProps) {
   );
 }
 
+/** The reply being written. It alone re-renders as the text arrives. */
+function LiveReply({ botId, bot, palette, onGrow }: Omit<BubbleProps, "role" | "content" | "isStreaming"> & {
+  botId: string;
+  onGrow: () => void;
+}) {
+  const { isStreaming, content } = useActiveBotStream(botId);
+  useEffect(() => { if (isStreaming) onGrow(); }, [isStreaming, content, onGrow]);
+  return isStreaming ? <ProjectChatBubble role="assistant" content={content} bot={bot} palette={palette} isStreaming /> : null;
+}
+
 /* ─── Chat bubble wrapper ─────────────────────────────── */
 
-function ProjectChatBubble({
-  message,
-  bot,
-  palette,
-}: {
-  message: ProjectChatMessage;
+interface BubbleProps {
+  role: "user" | "assistant";
+  content: string;
   bot: { avatar?: string | null; name: string } | null;
   palette: ReturnType<typeof getPalette> | null;
-}) {
-  if (message.role === "user") {
+  isStreaming?: boolean;
+}
+
+const ProjectChatBubble = memo(function ProjectChatBubble({ role, content, bot, palette, isStreaming }: BubbleProps) {
+  if (role === "user") {
     return (
       <div className="flex justify-end max-w-[90%] ml-auto">
-        <ChatBubble
-          content={message.content}
-          role="user"
-          palette={palette}
-          compact
-          isStreaming={message.isStreaming}
-        />
+        <ChatBubble content={content} role="user" palette={palette} compact />
       </div>
     );
   }
@@ -286,14 +299,8 @@ function ProjectChatBubble({
         </div>
       )}
       <div className="min-w-0 max-w-[90%]">
-        <ChatBubble
-          content={message.content}
-          role="assistant"
-          palette={palette}
-          compact
-          isStreaming={message.isStreaming}
-        />
+        <ChatBubble content={content} role="assistant" palette={palette} compact isStreaming={isStreaming} />
       </div>
     </div>
   );
-}
+});

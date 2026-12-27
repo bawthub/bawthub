@@ -38,6 +38,8 @@ export interface ApplePush {
   body: string;
   url: string;
   tag?: string;
+  /** App path of a picture. Today's app shows the text; one that can load it finds it here. */
+  image?: string;
   /** Seconds Apple keeps it for a phone that is off. */
   ttl: number;
 }
@@ -88,11 +90,17 @@ export function appleToken(key: AppleKey, now = Date.now()): string {
   return token.value;
 }
 
-export function applePayload(push: Pick<ApplePush, "title" | "body" | "url" | "server" | "tag">): string {
+export function applePayload(push: Pick<ApplePush, "title" | "body" | "url" | "server" | "tag" | "image">): string {
   const build = (body: string) => JSON.stringify({
-    aps: { alert: { title: push.title, body }, sound: "default", ...(push.tag ? { "thread-id": push.tag } : {}) },
+    aps: {
+      alert: { title: push.title, body }, sound: "default",
+      ...(push.tag ? { "thread-id": push.tag } : {}),
+      // Lets the app add the picture before the notification shows.
+      ...(push.image ? { "mutable-content": 1 } : {}),
+    },
     url: push.url,
     server: push.server,
+    image: push.image,
   });
   let body = push.body;
   let payload = build(body);

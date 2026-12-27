@@ -8,9 +8,6 @@
 import { useEffect } from "react";
 import { create } from "zustand";
 import { onAppResync } from "@/lib/appResync";
-import { eventTargetsDisplayedThread } from "@/app/chat/threads/currentDisplayedThread";
-import { useMessageSessions } from "@/app/chat/threads/messageSessions";
-import { useChatStore } from "@/app/chat/useChatStore";
 import { useAppStore } from "@/lib/useAppStore";
 import {
   changeReportWatch, fetchReportWatch, retryReport, setPhoneDeclined, type ReportChange, type ReportWatch,
@@ -79,25 +76,11 @@ export async function declinePhone(bot: string, declined: boolean): Promise<void
   apply(user, bot, await setPhoneDeclined(bot, user, declined));
 }
 
-/** The bot's own message that tells the report, in the chat it was sent to. */
-interface ReportMessage { id: string; content: string; timestamp: number; session_id: string; role: "assistant" }
-
-/** A `topic_report` frame: the report as it now is, and the message that told it. */
-export function handleTopicReport(event: {
-  bot_id?: unknown; user_id?: unknown; report?: ReportWatch | null; message?: ReportMessage | null;
-}): void {
+/** A `topic_report` frame: the report as it now is. The chat adds the message that told it. */
+export function handleTopicReport(event: { bot_id?: unknown; user_id?: unknown; report?: ReportWatch | null }): void {
   if (typeof event.bot_id !== "string" || typeof event.user_id !== "string") return;
   if (event.user_id.toLowerCase() !== currentUser().toLowerCase()) return;
   if (event.report !== undefined) apply(currentUser(), event.bot_id, event.report);
-  const { message } = event;
-  if (!message?.id || typeof message.content !== "string") return;
-  useMessageSessions.getState().record(event.bot_id, [message.id], message.session_id);
-  if (eventTargetsDisplayedThread(event.bot_id, message.session_id)) {
-    useChatStore.getState().upsertMessage(event.bot_id, {
-      id: message.id, role: "assistant", content: message.content, timestamp: message.timestamp,
-      historyTimestamp: message.timestamp, sessionId: message.session_id,
-    });
-  }
 }
 
 /** Keeps `bot`'s report loaded while a view that shows it is open. */

@@ -30,6 +30,7 @@ const OPENAPI = {
     "/v1/setup/bot-presets": { post: { parameters: [{ name: "user_id", in: "query" }] } },
     "/v1/turn-logs": { get: { parameters: [{ name: "user_id", in: "query" }, { name: "active_only", in: "query" }] } },
     "/v1/history": { get: { parameters: [{ name: "user_id", in: "query" }] } },
+    "/v1/integrations": { get: {} },
     "/v1/turn-logs/{turn_id}": { get: { parameters: [{ name: "turn_id", in: "path", required: true }] } },
     "/v1/turn-logs/{turn_id}/response": {
       get: { parameters: [{ name: "user_id", in: "query", required: true }, { name: "bot_id", in: "query", required: true }] },
@@ -140,6 +141,25 @@ test("llm-bawt is told a signed-in person is an admin only when they are", async
     caller.route("/", proxyRoutes);
     await caller.request("/api/chat/proxy/v1/turn-logs/turn", { headers: { "X-BawtHub-Admin": "1" } });
     assert.equal(new Headers(calls.at(-1)?.options?.headers).get("X-BawtHub-Admin"), told, `${role} ${via}`);
+  }
+  assert.equal(calls.length, 3);
+});
+
+test("the integrations proxy names the person too, and drops a client's own header", async (t) => {
+  const calls = mockBackend(t);
+  for (const [role, via, user, admin] of [
+    ["admin", "session", "alice", "1"], ["user", "session", "alice", null], ["user", "bot", null, null],
+  ] as const) {
+    const caller = new Hono<AppEnv>();
+    caller.use("*", async (c, next) => {
+      setSignInStatus(c, "user");
+      setRequestUser(c, { id: "alice", email: null, via, role });
+      await next();
+    });
+    caller.route("/", proxyRoutes);
+    await caller.request("/api/chat/proxy/v1/integrations", { headers: { "X-BawtHub-User": "operator", "X-BawtHub-Admin": "1" } });
+    const sent = new Headers(calls.at(-1)?.options?.headers);
+    assert.deepEqual([sent.get("X-BawtHub-User"), sent.get("X-BawtHub-Admin")], [user, admin], `${role} ${via}`);
   }
   assert.equal(calls.length, 3);
 });

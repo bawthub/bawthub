@@ -126,6 +126,8 @@ export function notificationsSummary(call: Call): string | null {
 export interface NotifyView {
   outcome: string;
   sent: boolean;
+  /** It was a call, and a phone rang. */
+  rang: boolean;
   refusal?: string;
   detail?: string;
   services: [string, string][];
@@ -143,6 +145,7 @@ export function parseNotify(raw: unknown, args?: unknown): NotifyView | null {
     return {
       outcome,
       sent: outcome === "sent",
+      rang: record.rang === true,
       refusal: outcome.startsWith("refused:") ? outcome.slice("refused:".length) : undefined,
       detail: str(record.detail),
       services: Object.entries(asRecord(record.services) ?? {}).flatMap(([name, state]): [string, string][] => (typeof state === "string" ? [[name, state]] : [])),
@@ -163,5 +166,5 @@ export function notifyOutcomeLabel(outcome: string): string {
 export function notifySummary(call: Call): string | null {
   const view = finishedResult(call, (raw) => parseNotify(raw, call.arguments));
   if (!view) return null;
-  return [view.sent ? "Sent" : notifyOutcomeLabel(view.outcome), view.title ? clip(view.title, 60) : null].filter(Boolean).join(" · ");
+  return [view.rang ? "Phone rang" : view.sent ? "Sent" : notifyOutcomeLabel(view.outcome), view.title ? clip(view.title, 60) : null].filter(Boolean).join(" · ");
 }

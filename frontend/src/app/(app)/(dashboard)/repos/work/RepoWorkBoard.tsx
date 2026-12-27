@@ -119,7 +119,8 @@ export default function RepoWorkBoard({ work, stream, repoId, filters, onFilters
   onFilters: (next: BoardFilters) => void;
   onRepo: (repoId: string | null) => void;
   onOpen: () => void;
-  onAdd: () => void;
+  /** Absent when this person can't add one. */
+  onAdd?: () => void;
   onRefresh: () => void;
   refreshing: boolean;
   refreshFailed: boolean;
@@ -245,8 +246,10 @@ export default function RepoWorkBoard({ work, stream, repoId, filters, onFilters
 
           {!work.repos.length && work.ready && (
             <div className="mt-2 rounded-lg border border-sky-200/[0.14] bg-[#081429] px-3.5 py-5 text-body text-[#c4d2e5]">
-              <p className="mb-3">Add a repository to see what is being worked on in it.</p>
-              <Button variant="primary" size="lg" onClick={onAdd}>Add repository</Button>
+              {onAdd ? <>
+                <p className="mb-3">Add a repository to see what is being worked on in it.</p>
+                <Button variant="primary" size="lg" onClick={onAdd}>Add repository</Button>
+              </> : <p>No repositories yet. An admin can add one here.</p>}
             </div>
           )}
         </div>

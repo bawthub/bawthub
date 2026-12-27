@@ -1,8 +1,10 @@
 "use client";
 
 import { useRef, useEffect, type ReactNode, type ClipboardEventHandler } from "react";
+import { createPortal } from "react-dom";
 import { Pencil } from "lucide-react";
 import { Textarea } from "@/lib/ui";
+import { EditConflictNotice } from "@/lib/EditConflictNotice";
 import { useEditDraft } from "@/lib/useEditDraft";
 
 export default function InlineEdit({
@@ -13,6 +15,7 @@ export default function InlineEdit({
   className,
   renderDisplay,
   onPaste,
+  noticeSlot,
 }: {
   value: string;
   placeholder: string;
@@ -21,8 +24,10 @@ export default function InlineEdit({
   className?: string;
   renderDisplay?: (val: string) => ReactNode;
   onPaste?: ClipboardEventHandler<HTMLInputElement | HTMLTextAreaElement>;
+  /** Where the held-save notice goes when the editor itself is too narrow for it. */
+  noticeSlot?: HTMLElement | null;
 }) {
-  const { editing, start, field } = useEditDraft(value, onSave, { multiline });
+  const { editing, start, field, conflict } = useEditDraft(value, onSave, { multiline });
   const ref = useRef<HTMLInputElement | HTMLTextAreaElement>(null);
 
   useEffect(() => {
@@ -63,29 +68,30 @@ export default function InlineEdit({
 
   const inputCls = "w-full rounded-lg border border-blue-400/40 bg-white/[0.06] px-2 py-1 text-caption text-white focus:outline-none";
 
-  if (multiline) {
-    return (
-      <Textarea
-        ref={ref as React.RefObject<HTMLTextAreaElement>}
-        autoGrow
-        minRows={2}
-        maxRows={10}
-        {...field}
-        className={`!rounded-lg !border-blue-400/40 !bg-white/[0.06] !px-2 !py-1 !text-caption`}
-        placeholder={placeholder}
-        onPaste={onPaste as ClipboardEventHandler<HTMLTextAreaElement> | undefined}
-      />
-    );
-  }
-
   return (
-    <input
-      ref={ref as React.RefObject<HTMLInputElement>}
-      type="text"
-      {...field}
-      className={inputCls}
-      placeholder={placeholder}
-      onPaste={onPaste as ClipboardEventHandler<HTMLInputElement> | undefined}
-    />
+    <div className="w-full min-w-0 space-y-2">
+      {multiline ? (
+        <Textarea
+          ref={ref as React.RefObject<HTMLTextAreaElement>}
+          autoGrow
+          minRows={2}
+          maxRows={10}
+          {...field}
+          className={`!rounded-lg !border-blue-400/40 !bg-white/[0.06] !px-2 !py-1 !text-caption`}
+          placeholder={placeholder}
+          onPaste={onPaste as ClipboardEventHandler<HTMLTextAreaElement> | undefined}
+        />
+      ) : (
+        <input
+          ref={ref as React.RefObject<HTMLInputElement>}
+          type="text"
+          {...field}
+          className={inputCls}
+          placeholder={placeholder}
+          onPaste={onPaste as ClipboardEventHandler<HTMLInputElement> | undefined}
+        />
+      )}
+      {noticeSlot ? createPortal(<EditConflictNotice conflict={conflict} />, noticeSlot) : <EditConflictNotice conflict={conflict} />}
+    </div>
   );
 }

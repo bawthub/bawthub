@@ -18,15 +18,31 @@ without a new app build. The shell adds what a browser tab can't do:
 - **Sharing.** BawtHub, and each bot as a Direct Share entry, appears in the
   share sheet; a share opens that bot's chat with the text in the composer and
   the files attached. Long-pressing the app icon lists the same bots.
+- **Notifications.** The phone registers with each server as a web push device
+  (Settings › Notifications), received by the app itself. A picture a bot sends
+  arrives like a picture text: its name and portrait, its line, the photo. The
+  message carries only paths; the app loads the pictures with its own sign-in
+  and shows the text alone when it can't. A tap opens that message.
+- **Incoming calls (Android).** A push with `ringUntil` rings the phone with
+  Android's own call notification: the bot's name and portrait, Answer and
+  Decline, the phone's ringtone and Do Not Disturb rules, on the lock screen
+  too. Answer opens the app in a call with the bot; a locked phone asks to
+  unlock first. Declined, unanswered, too late or during another call, it
+  leaves a missed call that opens the chat. Nothing sends one yet.
 - **Call sounds.** Short tones mark a call's progress for someone who can't
   look at the screen.
 - **Music around speech.** Spoken replies outside a call pause other apps' music
   and let it resume afterwards.
+- **Downloads.** A tapped download goes to the phone's Downloads, with Android's
+  own notice to open it.
 - **Sign-in.** Identity providers refuse WebView sign-in, so a sign-in redirect
   opens the server's handoff page in Chrome's Auth Tab (RFC 8252). The person
   confirms there; Chrome returns the one-time code only to this app (checked
   against the server's `/.well-known/assetlinks.json`), and the app redeems it
-  with its PKCE verifier. See `frontend/server/routes/shellHandoff.ts`. A server
+  with its PKCE verifier. See `frontend/server/routes/shellHandoff.ts`. A sign-in
+  that is closed, fails or can't start (no Chrome 137 or newer) shows
+  `www/index.html` with the reason and a Sign in button; the iPhone app asks in
+  an alert. A server
   behind a sign-in proxy must let `POST /api/shell/handoff/claim` and
   `GET /.well-known/assetlinks.json` through without the proxy's sign-in.
 
@@ -70,22 +86,32 @@ only: add methods, events and capabilities; never change an existing meaning.
 | `setServer({ url })` | switches the app to an offered server and reloads onto it |
 | `soundMode()` | `{ ringer: "normal" \| "vibrate" \| "silent", privateOutput }` (capability `soundMode`) |
 | `haptic({ pattern })` | one vibration, `[off, on, off, on, …]` in ms (capability `haptic`) |
-| `callStatus({ status, muted })` | the ongoing-call notification's one-word state (`Listening`, `Talking`, `Muted`) and its Mute/Unmute button (capability `callStatus`) |
-| `pushState()` / `pushEnable()` | `{ permission: "granted" \| "denied" \| "prompt", endpoint?, topic? }`: Apple's address for this phone and the app's ID, once notifications are allowed; only `pushEnable` asks (capability `push`, iPhone) |
-| `pushDisable()` | stops Apple's notifications to this phone (capability `push`) |
+| `callStatus({ status, muted, label? })` | the ongoing-call notification's one-word state (`Listening`, `Talking`, `Muted`) and its Mute/Unmute button; `label` is the bot now on the call, shown when the call goes to another one (capability `callStatus`) |
+| `pushState()` / `pushEnable()` | `{ permission: "granted" \| "denied" \| "prompt", endpoint?, topic? }`: Apple's address for this phone and the app's ID, once notifications are allowed; only `pushEnable` asks (capability `push`, iPhone). On Android the call is `pushEnable({ vapid })` with the server's web push key, and the answer is an ordinary web push device, `{ permission, endpoint?, keys?: { p256dh, auth } }`, one per server; Google carries the encrypted message, and the app needs no Google project |
+| `pushDisable()` | stops this server's notifications to this phone (capability `push`) |
+| capability `ring` | no method: a push with `ringUntil` rings this phone as an incoming call until then. The web app tells the server, which sends that to no other device |
+| `speechFrame({ pcm, stream })` | `{ left }`: seconds until all of it is heard. Plays a piece of a spoken reply over other apps' music, which iOS turns down meanwhile; `pcm` is base64 int16 mono at 24 kHz, sent as it should play; `stream` is `live` or `saved` (capability `speechOut`, iPhone) |
+| `speechHold({ on, stream })` / `speechClear({ stream })` | pauses or goes on with what hasn't been heard, or drops it (capability `speechOut`) |
 | `setFullscreen({ on })` / `fullscreen()` | `{ on }`: hides or shows the status and navigation bars, the app's full screen (WebView has no page full screen) (capability `fullscreen`) |
+| `download({ name, type?, url })` / `download({ name, type?, data })` | saves a file to the phone's Downloads: one from this server, fetched with the page's sign-in, or base64 `data` the page made. Resolves when it is saved (capability `download`, Android; the iPhone uses its share sheet) |
 
 Events: `callState { state }`, `hangupRequested { source }`, `muted { muted }`,
 `muteRequested { muted, source }` (the notification's Mute button; the web call
 engine applies it and answers with `callStatus`), `route { current }`,
 `routes { available[] }`, `action { action, bot?, muted?, url? }`, `soundMode { ringer, privateOutput }`, `fullscreen { on }`,
+`pushChanged` (Android: Google gave this phone a new address; `pushState` has it),
 `openResource { url }` (a link to an uploaded file, `/api/chat/uploads/…`, that
 the shell kept from loading in place of the app; the page shows it in its viewer).
 
 Back: the shell calls `window.__bawthubBack()` first; `true` means the page
 closed something on top (a menu, popup or viewer). Otherwise it goes back in the web
 view's history, and at its first page sends the app to the background rather
-than closing it.
+than closing it. On iPhone, Back is a swipe in from the left edge, and at the
+first page it does nothing.
+
+A page that can't load shows `www/index.html`, which opens the server again as
+soon as it answers. On iPhone a load that was only stopped (`NavigationFilter`)
+isn't a failure.
 
 On silent with no earbuds, car or headset connected, `playbackAcquire` refuses
 the main app's automatic read-aloud (a reply with a turn id); replies the user

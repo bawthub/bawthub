@@ -113,5 +113,6 @@ def test_unexpected_transition_is_applied_but_warned(caplog: LogCaptureFixture):
     assert phase == "speaking_tts"
     assert emitted == ["speaking_tts"]
     assert any(
-        "Unexpected conversation phase transition" in r.message for r in caplog.records
+        "Unexpected conversation phase transition" in r.getMessage()
+        for r in caplog.records
     )

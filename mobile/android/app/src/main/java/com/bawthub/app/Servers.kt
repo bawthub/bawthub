@@ -10,6 +10,10 @@ import com.getcapacitor.CapConfig
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.URI
+import java.net.URL
 
 /**
  * The BawtHub servers this app can open: the one it was built for, plus any
@@ -35,16 +39,51 @@ object Servers {
     fun general(context: Context): Boolean =
         baseConfig(context).optJSONObject("server")?.optString("url").isNullOrEmpty()
 
-    /** Sets the general app's server from its setup page; false for anything but an https origin. */
-    fun enter(context: Context, address: String): Boolean {
-        if (!general(context)) return false
+    /** The https origin of an address typed on the setup page; null for anything else. */
+    fun origin(address: String): String? {
         val uri = Uri.parse(address.trim().let { if ("://" in it) it else "https://$it" })
         val host = uri.host
-        if (uri.scheme != "https" || host.isNullOrEmpty()) return false
-        val origin = "https://$host" + (if (uri.port > 0) ":${uri.port}" else "")
+        if (uri.scheme != "https" || host.isNullOrEmpty()) return null
+        return "https://$host" + (if (uri.port > 0) ":${uri.port}" else "")
+    }
+
+    /**
+     * False when [origin] answers, but not as BawtHub: once it is saved, the app
+     * opens that site for good and never asks for an address again. A server that
+     * can't be reached passes, since the setup page keeps trying it. Blocking.
+     */
+    fun mayBeBawtHub(origin: String): Boolean {
+        val conn = URL("$origin/api/health").openConnection() as HttpURLConnection
+        return try {
+            conn.instanceFollowRedirects = false
+            conn.connectTimeout = 8_000
+            conn.readTimeout = 8_000
+            answersLikeBawtHub(URL(origin).host, conn.responseCode, conn.contentType, conn.getHeaderField("Location"))
+        } catch (_: IOException) {
+            true
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    /** What the health check's address answers: its JSON, a sign-in proxy's page, or an error that may pass. */
+    internal fun answersLikeBawtHub(host: String, status: Int, type: String?, location: String?): Boolean = when (status) {
+        in 200..299 -> type.orEmpty().startsWith("application/json")
+        // A proxy's sign-in page is on this host or names it as the place to return to; www.<host> is neither.
+        in 300..399 -> try {
+            val to = URI("https://$host/").resolve(location.orEmpty())
+            to.host == host || "${to.rawPath}?${to.rawQuery}".contains(host)
+        } catch (_: IllegalArgumentException) {
+            true
+        }
+        401, 403 -> true
+        else -> status >= 500
+    }
+
+    /** Saves the general app's server, an [origin] from its setup page. */
+    fun enter(context: Context, origin: String) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .putString(ENTERED, origin).putString(KEY, origin).apply()
-        return true
     }
 
     fun list(context: Context): List<Server> {

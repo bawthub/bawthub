@@ -30,10 +30,10 @@ export async function convertSavedMenus(tx: Prisma.TransactionClient): Promise<v
 }
 
 /**
- * Only the rows the conversion changed. A stored row this release can't read is
+ * Only the rows a change touched. A stored row this release can't read is
  * in neither list, and stays as it is for a release that can.
  */
-async function writeChangedRows(tx: Prisma.TransactionClient, stored: NavMenuItem[], before: MenuItemRowData[], after: MenuItemRowData[]) {
+export async function writeChangedRows(tx: Prisma.TransactionClient, stored: NavMenuItem[], before: MenuItemRowData[], after: MenuItemRowData[]) {
   const storedById = new Map(stored.map((row) => [row.id, row]));
   const beforeById = new Map(before.map((row) => [row.id, JSON.stringify(row)]));
   const kept = new Set(after.map((row) => row.id));

@@ -107,6 +107,8 @@ class SegmentedTTS:
                     return
                 if session is None:
                     return  # the reply was stopped meanwhile
+                if self._last is not None:
+                    session.follow(self._last)
                 self._opened.append(session)
                 self._current = self._last = session
                 self._has_text = False

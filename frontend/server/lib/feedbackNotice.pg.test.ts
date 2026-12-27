@@ -149,6 +149,44 @@ test("a bot reads the list and closes an item with a note, nothing else", { skip
   assert.equal((await app.request(`/api/feedback/${id}`, { method: "DELETE", headers: bot })).status, 401);
 });
 
+test("only an admin or a bot reaches other people's feedback", { skip }, async () => {
+  const left = (userId: string) => prisma.feedback.create({ data: {
+    text: `From ${userId}`, page: "/avatar", userId, subjectKind: "avatar_clip", subjectScope: "/m.vrm", subjectId: "idle-1",
+    details: { clipLabel: "Idle 1", slot: "idle", speed: 1 },
+  } });
+  const [alices, bobs] = [await left("alice"), await left("bob")];
+  const alice = { "test-user": "alice", "test-role": "user" };
+  const admin = { "test-user": "carol", "test-role": "admin" };
+  const bot = { "test-bot": "helper" };
+  const texts = async (path: string, headers: Record<string, string>) => (await app.request(path, { headers })).text();
+  for (const path of ["/api/feedback?status=all", "/api/feedback?status=all&subjectKind=avatar_clip", "/api/avatar/clip-votes?modelPath=/m.vrm"]) {
+    const own = await texts(path, alice);
+    assert.match(own, new RegExp(alices.id), path);
+    assert.doesNotMatch(own, /bob/, path);
+    assert.match(await texts(path, admin), new RegExp(bobs.id), `admin ${path}`);
+  }
+  assert.match(await texts("/api/feedback?status=all", bot), new RegExp(bobs.id), "bot");
+
+  const close = async (id: string, headers: Record<string, string>) =>
+    (await call(`/api/feedback/${id}`, "PATCH", { status: "done" }, headers)).status;
+  assert.equal(await close(bobs.id, alice), 404);
+  assert.equal((await row(bobs.id)).status, "open");
+  assert.equal(await close(alices.id, alice), 200);
+  assert.equal(await close(bobs.id, admin), 200);
+});
+
+test("a motion recording opens for its own person, an admin or a bot", { skip }, async () => {
+  const { id } = await prisma.feedback.create({ data: { text: "", page: "/avatar", userId: "bob", subjectKind: "avatar_motion_recording", subjectId: "r1" } });
+  const read = async (headers: Record<string, string>) =>
+    (await (await app.request(`/api/feedback/${id}/motion-recording`, { headers })).json() as { error: string }).error;
+  const missing = await read({ "test-user": "alice", "test-role": "user" });
+  assert.equal(missing, "Not found");
+  // The row holds no recording file, so reaching it gets a different answer.
+  for (const headers of [{ "test-user": "bob", "test-role": "user" }, { "test-user": "carol", "test-role": "admin" }, { "test-bot": "helper" }]) {
+    assert.notEqual(await read(headers as unknown as Record<string, string>), missing);
+  }
+});
+
 test("feedback is deleted only by the person who left it or an admin", { skip }, async () => {
   const left = () => prisma.feedback.create({ data: { text: "Too dark", page: "/chat", userId: "alice" } });
   const drop = async (id: string, user: string, role: string) => (await app.request(`/api/feedback/${id}`, {

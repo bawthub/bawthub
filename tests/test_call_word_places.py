@@ -38,6 +38,7 @@ async def test_handler_places_a_word_against_the_audio_queued(
         events.append(handler.output_queue.get_nowait())
     (word,) = [e for e in events if isinstance(e, ora.ResponseTextDelta)]
     assert word.at == pytest.approx(-0.75)
+    assert word.end == pytest.approx(-0.5)
 
 
 @pytest.mark.asyncio
@@ -47,7 +48,7 @@ async def test_emit_loop_counts_from_the_start_of_the_call():
         second,
         ora.ResponseTextDelta(delta="one", at=-0.75),
         second,  # e.g. a spoken status line between replies
-        ora.ResponseTextDelta(delta="two", at=-0.5),
+        ora.ResponseTextDelta(delta="two", at=-0.5, end=0.25),
         ora.ResponseTextDelta(delta="plain"),
         ws.CloseStream(),
     ]
@@ -75,3 +76,5 @@ async def test_emit_loop_counts_from_the_start_of_the_call():
     )
     words = {m["delta"]: m["at"] for m in sent if m["type"] == "response.text.delta"}
     assert words == {"one": 0.25, "two": 1.5, "plain": None}
+    ends = {m["delta"]: m["end"] for m in sent if m["type"] == "response.text.delta"}
+    assert ends == {"one": None, "two": 2.25, "plain": None}

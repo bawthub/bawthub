@@ -4,7 +4,9 @@ import { Navigate, useLocation } from "react-router-dom";
 import clsx from "clsx";
 import { AudioLines, ChevronRight, Database, House, Loader2, Mail, MessageCircle, Plug, StickyNote, TvMinimalPlay } from "lucide-react";
 import Link from "@/lib/AppLink";
+import { ADMIN_ONLY_NOTE, useIsAdmin } from "@/lib/useIsAdmin";
 import { Notice } from "@/lib/ui/Notice";
+import LoadError from "@/app/(app)/(dashboard)/tools/_components/LoadError";
 import NextcloudTalkPanel from "./NextcloudTalkPanel";
 import SectionHeader from "@/app/(app)/(dashboard)/tools/settings/_components/SectionHeader";
 import WorkspaceKeepCard from "./WorkspaceKeepCard";
@@ -18,7 +20,7 @@ import {
   pendingConnect, type IntegrationView,
 } from "./integrationPages";
 
-const NextcloudPreview = import.meta.env.DEV ? lazy(() => import("./NextcloudTalkPreview")) : null;
+const NextcloudPreview = import.meta.env?.DEV ? lazy(() => import("./NextcloudTalkPreview")) : null;
 
 const META: Record<string, { name: string; blurb: string; icon: React.ReactNode }> = {
   "google-keep": { name: "Google Keep", blurb: "Notes and checklists · Workspace", icon: <StickyNote className="h-4 w-4 text-amber-200" /> },
@@ -56,8 +58,9 @@ type IntegrationMessage = { tone: "success" | "error"; text: string };
 /** The integrations list plus the connect-result notice an OAuth return carries.
  *  `focusId` names the integration a success notice is about when the URL doesn't. */
 export function useIntegrations(focusId?: string) {
-  const [items, setItems] = useState<IntegrationDescriptor[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [items, setItems] = useState<IntegrationDescriptor[] | null>(null);
+  const [reading, setReading] = useState(true);
+  const [error, setError] = useState<Error | null>(null);
   const [notice, setNotice] = useState<IntegrationMessage | null>(() => {
     const url = new URL(window.location.href);
     const failure = url.searchParams.get("integration_error");
@@ -66,9 +69,10 @@ export function useIntegrations(focusId?: string) {
     return url.searchParams.get("integration_result") === "connected" ? { tone: "success", text: `${META[id]?.name ?? "Integration"} connected.` } : null;
   });
   const refresh = useCallback(async () => {
-    try { setItems(await integrationsApi.list()); }
-    catch (e) { setNotice({ tone: "error", text: e instanceof Error ? e.message : "Unable to load integrations." }); }
-    finally { setLoading(false); }
+    setReading(true);
+    try { setItems(await integrationsApi.list()); setError(null); }
+    catch (e) { setError(e instanceof Error ? e : new Error("The server gave no answer.")); }
+    finally { setReading(false); }
   }, []);
   useEffect(() => {
     const timer = window.setTimeout(() => void refresh(), 0);
@@ -86,7 +90,9 @@ export function useIntegrations(focusId?: string) {
     return () => window.clearTimeout(t);
   }, [notice]);
   const notify = useCallback<Notify>((tone, text) => setNotice({ tone, text }), []);
-  return { items, loading, refresh, notice, setNotice, notify };
+  /** For LoadError; the first read shows as `loading` until it answers or fails. */
+  const load = { error, data: items ?? undefined, isFetching: reading, refetch: refresh };
+  return { items: items ?? [], loading: !items && !error, load, refresh, notice, setNotice, notify };
 }
 
 export function IntegrationNotice({ notice, onDismiss }: { notice: IntegrationMessage | null; onDismiss: () => void }) {
@@ -121,18 +127,20 @@ export default function IntegrationConnections() {
 }
 
 function IntegrationList() {
-  const { items, loading, notice, setNotice } = useIntegrations();
+  const { items, loading, load, notice, setNotice } = useIntegrations();
+  const isAdmin = useIsAdmin();
   const connectedCount = items.filter((i) => i.connection.connected).length;
   const preview = !!NextcloudPreview && new URL(window.location.href).searchParams.get("preview") === "nextcloud";
 
   return <div className="space-y-4">
-    <SectionHeader title="Integrations" description="Connect external apps and manage their data from BawtHub." />
+    <SectionHeader title="Integrations" description={isAdmin ? "Connect external apps and manage their data from BawtHub." : `The external apps connected to BawtHub. ${ADMIN_ONLY_NOTE}`} />
     <div className="mx-auto max-w-5xl space-y-4 pb-8">
       <section className="flex items-end justify-between gap-3 px-1">
-        <div><h2 className="text-caption font-medium uppercase tracking-[0.14em] text-white/35">Apps</h2><p className="mt-1 text-caption text-white/45">Open an app to manage its data and connection.</p></div>
-        <span className="text-caption text-white/30">{connectedCount} connected</span>
+        <div><h2 className="text-caption font-medium uppercase tracking-[0.14em] text-white/35">Apps</h2><p className="mt-1 text-caption text-white/45">{isAdmin ? "Open an app to manage its data and connection." : "Which apps are connected."}</p></div>
+        {load.data && <span className="text-caption text-white/30">{connectedCount} connected</span>}
       </section>
       {preview && NextcloudPreview && <Suspense fallback={<p role="status">Loading Nextcloud preview…</p>}><NextcloudPreview /></Suspense>}
+      <LoadError what="Apps" load={load} />
       {loading ? <div className="flex min-h-32 items-center justify-center gap-2 rounded-2xl border border-white/[0.08] bg-white/[0.025] text-body text-white/40"><Loader2 className="h-4 w-4 animate-spin" />Loading integrations…</div>
         : <div className="space-y-1.5">
           {items.filter((item) => !preview || item.id !== "nextcloud-talk").map((item) => <IntegrationRowLink key={item.id} item={item} />)}

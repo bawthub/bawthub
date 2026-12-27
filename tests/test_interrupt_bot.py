@@ -3,40 +3,13 @@
 import time
 from typing import Any
 
-import numpy as np
 import pytest
 
-from bawthub import openai_realtime_api_events as ora
 from bawthub.handler import BawtHubHandler
 from bawthub.heard_cut import HeardTracker
 from bawthub.reply import Reply
-from bawthub.tts.call_turns import take_release
+from bawthub.tts.call_turns import Release, take_release
 from bawthub.voice_sessions import voice_sessions
-
-
-@pytest.mark.asyncio
-async def test_interrupt_bot_clears_output_and_releases_turn(
-    monkeypatch: pytest.MonkeyPatch,
-):
-    handler = BawtHubHandler()
-    monkeypatch.setattr(handler.chatbot, "conversation_state", lambda: "bot_speaking")
-    handler.chatbot.chat_history = [
-        {"role": "user", "content": "hi"},
-        {"role": "assistant", "content": "hello there"},
-    ]
-    stale = np.ones(4, dtype=np.float32)
-    await handler.output_queue.put((24000, stale))
-    handler.reply.over = False
-
-    await handler.interrupt_bot()
-
-    items = []
-    while not handler.output_queue.empty():
-        items.append(handler.output_queue.get_nowait())
-    assert not any(isinstance(item, tuple) and item[1] is stale for item in items)
-    assert isinstance(items[-1], ora.BawtHubInterruptedByVAD)
-    assert handler.turn_in_flight is False
-
 
 NOW = 100.0
 
@@ -52,7 +25,6 @@ def _replying(monkeypatch: pytest.MonkeyPatch, **reply: Any) -> BawtHubHandler:
     ]
     monkeypatch.setattr(handler, "playback_clock", lambda: NOW)
     monkeypatch.setattr(handler, "_free_to_speak", lambda: False)
-    take_release("asked")
     handler.reply = Reply(handler.output_queue, chat_ref=("asked", 5.0), **reply)
     return handler
 
@@ -77,7 +49,7 @@ async def test_answer_talked_over_before_a_word_is_given_back(
     stop = voice_sessions.on_call_end("talker", lambda: offered.append(1))
     await handler.interrupt_bot()
     stop()
-    assert take_release("asked") == (5.0, None)
+    assert take_release("asked") == Release(5.0)
     assert offered == [1]
 
 

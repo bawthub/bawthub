@@ -4,6 +4,7 @@ import { createElement, useCallback, useEffect, useMemo, useRef, useState } from
 import { useQueryClient } from "@tanstack/react-query";
 import { Check, CircleHelp, Keyboard, Loader2, Pencil, Plus, Power, Trash2 } from "lucide-react";
 import { FormSheet } from "@/lib/ui/FormSheet";
+import { useCloseEditor } from "@/lib/ui/SaveBar";
 import {
   NAVIGATION_QUERY_KEY,
   saveNavigationShortcuts,
@@ -130,7 +131,7 @@ export default function ShortcutNavigationEditor() {
                       {shortcut.source === "GLOBAL" ? <span className="rounded-full bg-violet-300/10 px-2 py-0.5 text-caption font-semibold uppercase tracking-wide text-violet-200/85">Default</span> : null}
                       <span className={`rounded-full px-2 py-0.5 text-caption font-semibold uppercase tracking-wide ${shortcut.enabled ? "bg-emerald-300/10 text-emerald-200" : "bg-white/[0.06] text-white/60"}`}>{shortcut.enabled ? "On" : "Off"}</span>
                     </div>
-                    <span className="mt-1 block break-all text-caption text-white/55">{destination?.detail ?? "This target no longer exists"}</span>
+                    <span className="mt-1 block text-caption [overflow-wrap:anywhere] text-white/55">{destination?.detail ?? "This target no longer exists"}</span>
                   </div>
                 </div>
                 <div className="grid min-w-0 grid-cols-2 gap-2 @[42rem]:contents">
@@ -201,6 +202,9 @@ function ShortcutForm({ existing, payload, bots, shortcuts, onClose, onSave }: {
   const [target, setTarget] = useState<ShortcutTarget | null>(existing?.target ?? null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const entered = JSON.stringify([macChord, windowsChord, target]);
+  const [opened] = useState(entered);
+  const close = useCloseEditor(entered !== opened, onClose);
 
   const usedTargets = useMemo(() => navigationTargetIdentities(target && target.kind !== "ACTION" ? [{ target }] : []), [target]);
 
@@ -219,7 +223,7 @@ function ShortcutForm({ existing, payload, bots, shortcuts, onClose, onSave }: {
   const hasAny = macChord.trim().length > 0 || windowsChord.trim().length > 0;
 
   return (
-    <FormSheet title={existing ? "Edit shortcut" : "Add shortcut"} description="Choose a shortcut for Mac, Windows, or both, then pick an action or a destination." icon={<span className="flex h-10 w-10 items-center justify-center rounded-xl bg-cyan-300/10 text-cyan-200"><Keyboard className="h-5 w-5" /></span>} onClose={onClose}
+    <FormSheet title={existing ? "Edit shortcut" : "Add shortcut"} description="Choose a shortcut for Mac, Windows, or both, then pick an action or a destination." icon={<span className="flex h-10 w-10 items-center justify-center rounded-xl bg-cyan-300/10 text-cyan-200"><Keyboard className="h-5 w-5" /></span>} onClose={close}
       toolbar={<div className="space-y-2">
         <div className="flex items-center justify-between gap-3">
           <span className="min-w-0 text-caption leading-relaxed text-white/60" aria-live="polite">{!hasAny ? "Enter at least one shortcut to save." : !target ? "Choose an action or a destination to enable Save." : "Ready to save."}</span>

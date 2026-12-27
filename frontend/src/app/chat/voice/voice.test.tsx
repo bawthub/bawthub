@@ -99,10 +99,13 @@ test("an llm-bawt without effective_voice falls back to the bot's own voice only
 });
 
 test("no voice renders a visible reason, not controls", () => {
-  const html = renderToStaticMarkup(<MemoryRouter><NoVoiceNotice /></MemoryRouter>);
-  assert.match(html, /No voice/);
-  assert.match(html, /href="\/voice\/voices"/);
-  assert.doesNotMatch(html, /role="switch"/);
+  const notice = (isAdmin: boolean) => renderToStaticMarkup(<MemoryRouter><NoVoiceNotice isAdmin={isAdmin} /></MemoryRouter>);
+  assert.match(notice(true), /No voice/);
+  assert.match(notice(true), /href="\/voice\/voices"/);
+  assert.doesNotMatch(notice(true), /role="switch"/);
+  // Someone who isn't an admin can't use TTS settings.
+  assert.match(notice(false), /No voice is set for this bot\. Ask an admin to set one\./);
+  assert.doesNotMatch(notice(false), /href=/);
 });
 
 test("playing covers both the streaming voice and bubble playback; stop stops both", () => {
@@ -163,6 +166,21 @@ test("voice drill-in owns service, playback, volume and grouped voices, but not 
   // Available width belongs to the voice catalog, not an expanding volume slider.
   assert.match(html, /<div class="w-72 max-w-full[^"]*"><label/);
   assert.match(html, /columns-\[340px\]/);
+});
+
+test("a voice list still loading or not loaded says so instead of offering only the bot's own voice", () => {
+  const render = (failed: boolean) => renderToStaticMarkup(
+    <VoicePickerPanel
+      ttsUp={null} voices={[{ id: "own", name: null, provider: "other", description: null, extras: {} }]} voicesLoading={!failed} voicesFailed={failed}
+      enabled onToggleEnabled={() => {}} volume={1} onVolumeChange={() => {}} speaking={false} onStop={() => {}}
+      effectiveVoiceId="own" botDefaultVoice="own" defaultLabel="default" hasOverride={false}
+      onSelect={() => {}} onUseDefault={() => {}}
+    />,
+  );
+  assert.match(render(true), /Couldn&#x27;t load voices\./);
+  assert.doesNotMatch(render(true), /No voices|Loading voices|Checking voice/);
+  assert.match(render(false), /Loading voices…/);
+  assert.doesNotMatch(render(false), /No voices|Couldn&#x27;t/);
 });
 
 test("a saved override can always be cleared, even when it is the only voice", () => {

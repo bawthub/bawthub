@@ -67,11 +67,14 @@ async def test_the_mic_comes_in_as_pcm16_and_the_format_is_confirmed(
     sessions = SimpleNamespace(
         is_admitted=lambda _id: True,
         bot_of=lambda _id: "sample-bot",
-        admit=lambda *_: None,
+        admit=lambda *_, **__: None,
     )
     monkeypatch.setattr(ws, "voice_sessions", sessions)
     handler = SimpleNamespace(
-        update_session=AsyncMock(), receive=AsyncMock(), tts_mode=False
+        update_session=AsyncMock(),
+        sync_front=AsyncMock(),
+        receive=AsyncMock(),
+        tts_mode=False,
     )
     queue: asyncio.Queue[Any] = asyncio.Queue()
     with pytest.raises(WebSocketClosedError):

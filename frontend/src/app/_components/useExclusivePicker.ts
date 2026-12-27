@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, type RefObject } from "react";
+import { useOverlayEscape } from "@/lib/ui/useOverlayEscape";
 
 /**
  * Popover behavior for in-app color pickers (TASK-2017): at most one picker is
@@ -17,6 +18,10 @@ export function useExclusivePicker(
   setOpen: (open: boolean) => void,
   refs: ReadonlyArray<RefObject<HTMLElement | null>>,
 ) {
+  useOverlayEscape(open, () => {
+    setOpen(false);
+    refs[0]?.current?.focus(); // the swatch; does nothing on a plain container
+  });
   useEffect(() => {
     if (!open) return;
     const close = () => setOpen(false);
@@ -31,16 +36,11 @@ export function useExclusivePicker(
       if (downOutside) close();
       downOutside = false;
     };
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") close();
-    };
     document.addEventListener("pointerdown", onPointerDown, true);
     document.addEventListener("click", onClick, true);
-    document.addEventListener("keydown", onKeyDown);
     return () => {
       document.removeEventListener("pointerdown", onPointerDown, true);
       document.removeEventListener("click", onClick, true);
-      document.removeEventListener("keydown", onKeyDown);
       if (closeActive === close) closeActive = null;
     };
     // refs are stable ref objects; listing them would re-run on every render.

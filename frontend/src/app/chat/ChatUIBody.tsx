@@ -33,6 +33,7 @@ import { usePendingQuestionsHydration } from "./usePendingQuestionsHydration";
 import { usePendingApprovalsHydration } from "./usePendingApprovalsHydration";
 import { useChatScrollLock } from "./viewport/useChatScrollLock";
 import { useChatNavigation } from "./viewport/useChatNavigation";
+import { useBottomStack } from "./viewport/useBottomStack";
 import ChatNavigatorBar from "./viewport/ChatNavigatorBar";
 import { useChatHistory } from "./history/useChatHistory";
 import { useFollowLatest } from "./history/useFollowLatest";
@@ -57,7 +58,7 @@ import { useToolActivityFetch } from "./activity/useToolActivityFetch";
 import { useActivityForMessage } from "./activity/useActivityForMessage";
 import { useOrphanedActivityReKey } from "./activity/useOrphanedActivityReKey";
 import { useBotBySlug } from "@/lib/useBots";
-import { usePublishDisplayedThread } from "./threads/usePublishDisplayedThread";
+import { usePublishDisplayedThread } from "./threads/currentDisplayedThread";
 import { useEarlierSession } from "./threads/useEarlierSession";
 import { EarlierSessionStrip } from "./EarlierSessionStrip";
 import { ForkProvider, useForkAction } from "./threads/forkThread";
@@ -197,8 +198,9 @@ export const ChatUIBody: React.FC<ChatUIProps> = ({ botId }) => {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const statusPopupRef = useRef<HTMLDivElement>(null);
   const composerActionsRef = useRef<HTMLDivElement>(null);
+  // The rows docked under the message list; scroll controls sit above them.
   const bottomStackRef = useRef<HTMLDivElement>(null);
-  const [bottomStackHeight, setBottomStackHeight] = useState(0);
+  const bottomStackHeight = useBottomStack(bottomStackRef);
   // TASK-1101: a live turn lets collapsing tool cards leave follow room.
   const turnActive = useTurnActive(selectedBot, isLoading);
   const scrollLock = useChatScrollLock({ scrollContainerRef, botId: selectedBot, liveTurn: turnActive });
@@ -223,17 +225,6 @@ export const ChatUIBody: React.FC<ChatUIProps> = ({ botId }) => {
     // still exactly one scrollTop-writing path.
     restoreLockedAnchor,
   } = scrollLock;
-
-  // Track bottom-stack height so scroll controls dock above the input bar
-  useEffect(() => {
-    const el = bottomStackRef.current;
-    if (!el) return;
-    const ro = new ResizeObserver(([entry]) => {
-      setBottomStackHeight(Math.round(entry.contentRect.height));
-    });
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, []);
 
   // When true, suppress the resume check in loadRecentHistory so abort cleanup doesn't re-enter streaming.
   const suppressResumeRef = useRef(false);
@@ -556,7 +547,7 @@ export const ChatUIBody: React.FC<ChatUIProps> = ({ botId }) => {
 
       <CallPaneLayer bottomOffset={bottomStackHeight} botId={selectedBot} />{/* TASK-3047: avatar dock and dropped words, out of layout */}
 
-      <div ref={bottomStackRef} data-chat-bottom-stack="true" className="shrink-0">
+      <div ref={bottomStackRef} data-chat-bottom-stack="true" data-composer-stack="" className="shrink-0">
         {/* Docked AskUserQuestion picker — pinned just above the composer so a
             live question stays on screen even as the agent streams follow-up
             text in the same turn. Renders nothing when no question is awaiting.

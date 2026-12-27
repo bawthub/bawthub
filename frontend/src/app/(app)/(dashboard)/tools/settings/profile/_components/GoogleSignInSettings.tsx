@@ -1,7 +1,7 @@
 import { useState, type ChangeEvent } from "react";
 import { GOOGLE_CLIENT_JSON_MAX_BYTES, parseGoogleClientJson } from "@/lib/auth/googleClientJson";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Button, EditorDialog } from "@/lib/ui";
+import { Button, EditorDialog, useCloseEditor } from "@/lib/ui";
 import { useLiveRefresh } from "@/lib/notifications/liveRefresh";
 import { OIDC_SETTINGS_KEY, readOidcSettings, saveGoogleSettings, type OidcSettings } from "@/lib/auth/oidcSettings";
 
@@ -89,6 +89,7 @@ function GoogleEditor({ settings, onClose, onSaved }: { settings: OidcSettings; 
   const [fileError, setFileError] = useState<string | null>(null);
   const [imported, setImported] = useState<{ redirectMatches: boolean } | null>(null);
   const invalid = enabled && (Boolean(settings.google.error) || !clientId.trim() || (!existing && !secret));
+  const close = useCloseEditor(!!secret || clientId !== (existing?.clientId ?? "") || enabled !== Boolean(existing), onClose);
   const upload = async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.currentTarget.files?.[0];
     event.currentTarget.value = "";
@@ -129,10 +130,11 @@ function GoogleEditor({ settings, onClose, onSaved }: { settings: OidcSettings; 
     } finally { setBusy(false); }
   };
   return (
-    <EditorDialog label="Configure Google sign-in" size="form" onClose={onClose} closeDisabled={busy}
+    <EditorDialog label="Configure Google sign-in" size="form" onClose={close} closeDisabled={busy}
       header={<h2 className="text-reading font-semibold">Configure Google sign-in</h2>}
       footer={<>
-        <Button className="min-h-11" variant="secondary" disabled={busy} onClick={onClose}>Cancel</Button>
+        {error ? <p role="alert" className="w-full text-reading text-rose-200">{error}</p> : null}
+        <Button className="min-h-11" variant="secondary" disabled={busy} onClick={close}>Cancel</Button>
         <Button className="min-h-11" disabled={busy || reading || invalid} onClick={() => void save()}>{busy ? "Saving…" : "Save Google settings"}</Button>
       </>}>
       <div className="space-y-4 text-reading text-[var(--text-primary)]">
@@ -162,7 +164,6 @@ function GoogleEditor({ settings, onClose, onSaved }: { settings: OidcSettings; 
           <p className="break-all text-[var(--text-secondary)]">Redirect URI: {settings.google.redirectUri}</p>
           {settings.google.error ? <p role="alert" className="text-rose-200">{settings.google.error}</p> : null}
         </> : null}
-        {error ? <p role="alert" className="text-rose-200">{error}</p> : null}
       </div>
     </EditorDialog>
   );

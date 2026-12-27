@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Loader2, Send, Sparkles, X } from "lucide-react";
+import { useOverlayEscape } from "@/lib/ui/useOverlayEscape";
 import { useRefineText } from "./useRefineText";
 import { loadRefinePrompt } from "./refineText";
 
@@ -127,6 +128,8 @@ export default function RefineButton({
     };
   }, [open]);
 
+  useOverlayEscape(editableInstruction && open, () => setOpen(false));
+
   const isDisabled = disabled || loading || isRefining || !text.trim();
   const displayError = lookupError || error;
 
@@ -157,8 +160,7 @@ export default function RefineButton({
           role="dialog"
           aria-label="Refine instruction"
           onKeyDown={(event) => {
-            if (event.key === "Escape") { event.stopPropagation(); setOpen(false); }
-            else if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
+            if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
               event.preventDefault(); submitComposer();
             }
           }}

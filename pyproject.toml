@@ -7,7 +7,6 @@ license = { file = "LICENSE" }
 requires-python = ">=3.12,<3.13"
 dependencies = [
     "fastapi[standard]>=0.136.0",
-    # Session recorder; previously arrived only through fastrtc/gradio.
     "msgpack>=1.1.2",
     "msgpack-types>=0.7.0",
     "sphn>=0.2.0",
@@ -48,7 +47,8 @@ pythonpath = ["."]
 typeCheckingMode = "strict"
 # Check the Python 3.12 app, tests, and scripts here. Home Assistant requires
 # Python 3.14 and is checked separately with its real types at the same gate.
-include = ["bawthub", "tests", "scripts", "frontend/scripts"]
+include = ["bawthub", "tests", "scripts", "frontend/scripts", "deploy"]
+exclude = ["**/node_modules", "**/__pycache__", "**/.*", "deploy/public-export/overlays"]
 
 # Unlike MyPy, Pyright makes an explicit distinction between "Unknown" (I don't know
 # what this is) and "Any" (I'll allow anything here). By default, "Unknown" is treated
@@ -69,6 +69,15 @@ reportUnusedImport = true # true in "strict", but make it explicit
 
 reportMissingTypeArgument = false
 
+# Deploy scripts run on a bare Python and read JSON they check by hand, so they
+# may leave types off; every type that is known is still checked.
+[[tool.pyright.executionEnvironments]]
+root = "deploy"
+extraPaths = ["."]
+reportMissingParameterType = false
+reportPrivateUsage = false
+reportUnnecessaryComparison = false
+reportUnnecessaryIsInstance = false
 
 [tool.ruff.lint]
 select = [
@@ -96,6 +105,8 @@ pydocstyle.convention = "google" # Google docstring style
 dev = [
     "pytest>=8.3.5",
     "pytest-asyncio>=0.26.0",
+    "pytest-xdist>=3.6.1",  # ci-backend-unit runs the suite in parallel
+    "aiohttp",  # the Mac speech worker's tests; not a runtime dependency
     "pyright",
     "ruff",
     "pre-commit",

@@ -7,7 +7,7 @@
  * sent and no state is cleared until the user confirms.
  */
 import { FileWarning, GitCommitHorizontal, Loader2, X } from "lucide-react";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { Button, PopupShell, Notice } from "@/lib/ui";
 import { splitCommittableFiles } from "./committable";
 import { buildChangedFileGroups, displayPathForChangedFile, workspaceTag } from "./fileTree";
@@ -56,18 +56,6 @@ function DialogBody({
   const [prompt, setPrompt] = useState(state.prompt);
   const sending = state.phase === "sending";
   const loading = state.phase === "loading";
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.stopPropagation();
-        event.preventDefault();
-        if (!sending) onCancel();
-      }
-    };
-    // Consume Escape before Repos' selection handler can clear the reviewed files.
-    window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
-  }, [onCancel, sending]);
 
   const { committable, scratch } = useMemo(
     () => splitCommittableFiles(state.summary.files),

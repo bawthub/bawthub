@@ -5,6 +5,7 @@ import android.webkit.CookieManager
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedReader
+import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
@@ -12,14 +13,14 @@ import java.net.URLEncoder
 import java.util.UUID
 
 /**
- * The assistant sheet's plain HTTP calls to the BawtHub server it was built
- * for, signed in with the main app's web view cookies (no login of its own).
+ * The app's own plain HTTP calls to a BawtHub server (the assistant sheet, a
+ * notification's pictures), signed in with the main app's web view cookies (no login of its own).
  * The same endpoints the web app uses: who you are, the bots, the last chat's
  * bot, sending a chat message, the app event stream for a queued reply, and
  * speech in the bot's voice. Blocking: call from a background thread.
  */
-class AssistClient(context: Context) {
-    val server: String = Servers.current(context).url.trimEnd('/')
+class AssistClient(context: Context, server: String = Servers.current(context).url) {
+    val server: String = server.trimEnd('/')
 
     data class Bot(val slug: String, val name: String, val voice: String?, val color: String?)
 
@@ -69,6 +70,7 @@ class AssistClient(context: Context) {
     private companion object {
         /** Same shape as the web app's USER_ID_RE. */
         val USER_ID = Regex("^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
+        const val MAX_PICTURE_BYTES = 10 * 1024 * 1024
     }
 
     /** Bots in the server's order, minus those tagged inactive. */
@@ -251,6 +253,30 @@ class AssistClient(context: Context) {
         try {
             if (c.responseCode !in 200..299) throw HttpError(c.responseCode, errorText(c))
             return c.inputStream.bufferedReader().use { it.readText() }
+        } finally {
+            c.disconnect()
+        }
+    }
+
+    /** A picture on this server; throws when it isn't one, is too large, or isn't here by [deadline] (nanoTime). */
+    fun picture(path: String, deadline: Long): ByteArray {
+        fun left() = ((deadline - System.nanoTime()) / 1_000_000).toInt().also { if (it <= 0) throw IOException("too slow") }
+        val c = open(path, read = left()).apply { connectTimeout = left() }
+        try {
+            if (c.responseCode != 200) throw HttpError(c.responseCode, "HTTP ${c.responseCode}")
+            if (c.contentType?.startsWith("image/") != true) throw IOException("not a picture: ${c.contentType}")
+            val out = ByteArrayOutputStream()
+            val buffer = ByteArray(64 * 1024)
+            c.inputStream.use { input ->
+                while (true) {
+                    left()
+                    val n = input.read(buffer)
+                    if (n < 0) break
+                    out.write(buffer, 0, n)
+                    if (out.size() > MAX_PICTURE_BYTES) throw IOException("too large")
+                }
+            }
+            return out.toByteArray()
         } finally {
             c.disconnect()
         }

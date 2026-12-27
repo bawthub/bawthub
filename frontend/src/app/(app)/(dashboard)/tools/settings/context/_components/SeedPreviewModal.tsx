@@ -13,6 +13,7 @@ import BudgetBreakdown from "./BudgetBreakdown";
 import ContextSettingsList from "./ContextSettingsList";
 import { buildResolvedFromBot, type ResolvedSetting } from "../_lib/contextModel";
 import { loadContextSeed } from "../_lib/contextSeed";
+import { useIsAdmin } from "@/lib/useIsAdmin";
 import { copyToClipboard } from "@/lib/clipboard";
 
 interface SchemaEntry {
@@ -66,6 +67,7 @@ export default function SeedPreviewModal({
   open: boolean;
   onClose: () => void;
 }) {
+  const isAdmin = useIsAdmin();
   const { data: preview, isPending: loading, error, refetch } = useQuery({
     queryKey: ["context-seed-preview", slug],
     enabled: open && Boolean(slug),
@@ -159,13 +161,14 @@ export default function SeedPreviewModal({
                 <div className="mb-2 flex items-center gap-1.5">
                   <SlidersHorizontal className="h-3.5 w-3.5 text-cyan-300" />
                   <h3 className="text-caption font-semibold uppercase tracking-wide text-white/70">
-                    Edit this bot&apos;s context
+                    {isAdmin ? "Edit this bot's context" : "This bot's context"}
                   </h3>
                 </div>
                 <ContextSettingsList
                   scope={{ type: "bot", slug }}
                   schema={schema}
                   resolved={resolved}
+                  readOnly={!isAdmin}
                   onSaved={refetch}
                   hideKeys={data && !data.unavailable ? [...hideKeys, "request_output_reserve"] : hideKeys}
                 />

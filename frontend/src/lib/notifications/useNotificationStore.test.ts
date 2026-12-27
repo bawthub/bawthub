@@ -109,6 +109,28 @@ test("deadline is inclusive and checks before it retain the exact state", () => 
   assert.equal(store().notifications.length, 0);
 });
 
+test("a notice with a button stays 10 seconds unless its caller says otherwise (TASK-4305)", () => {
+  store().clear();
+  const action = { label: "Undo", onClick: () => {} };
+  const last = () => store().notifications.at(-1)!;
+  store().notify("Saved", { tone: "success" });
+  assert.equal(last().durationMs, 4000);
+  for (const tone of ["info", "success", "warning", "error"] as const) {
+    store().notify("Archived", { tone, action });
+    assert.equal(last().durationMs, 10_000);
+  }
+  store().notify("Brief", { action, durationMs: 100 });
+  assert.equal(last().durationMs, 100);
+  store().notify("Sticky", { action, durationMs: null });
+  assert.equal(last().durationMs, null);
+
+  store().notify("Queued", { dedupeKey: "job", action });
+  store().notify("Queued again", { dedupeKey: "job" });
+  assert.equal(last().durationMs, 10_000, "a repeat keeps its button, so it keeps the longer time");
+  store().notify("Done", { dedupeKey: "job", replace: true, tone: "success" });
+  assert.equal(last().durationMs, 4000, "a replacement without a button does not");
+});
+
 test("ordinary repeated notices keep their live count and one Events row (TASK-3708)", () => {
   store().clear();
   store().notify("Offline", { dedupeKey: "network" });

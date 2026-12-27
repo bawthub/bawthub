@@ -3,6 +3,8 @@
 import { speakAudioNote } from "./callAudioDiagnostics";
 import { useCallback, useRef } from "react";
 import { followSpeaker } from "./audioDevices";
+import { inNativeShell, shellInfo } from "@/lib/nativeShell";
+import { connectNativeSpeech, contextStopped, nativeSpeechAvailable, newSpeechContext, NATIVE_LEAD_SECONDS, type NativeSpeech } from "./nativeShell/nativeSpeech";
 
 /**
  * Speex resampler quality for decoding 24 kHz TTS opus up to the device rate.
@@ -22,6 +24,9 @@ const CHAT_OUTPUT_MAX_BUFFER_MS = 600_000;
 // Spoken replies start after 600 ms of audio, not the call path's 240 ms, so a
 // short first chunk doesn't play, starve mid-word and click (TASK-2949).
 const CHAT_OUTPUT_START_BUFFER_MS = 600;
+// The iPhone app gathers NATIVE_LEAD_SECONDS more before it plays; together
+// they would be a long wait, so the page waits only as long as a call does.
+const NATIVE_START_BUFFER_MS = 400;
 
 const getAudioWorkletNode = async (
   audioContext: AudioContext,
@@ -54,6 +59,8 @@ export interface RealtimeAudioOutput {
   /** iOS Silent-switch bypass: <audio> element the output plays through. */
   sinkEl: HTMLAudioElement | null;
   streamDest: MediaStreamAudioDestinationNode | null;
+  /** TASK-4248: the iPhone app plays the sound instead of the page. */
+  native: NativeSpeech | null;
   /** TASK-3798: stops following the picked speaker. */
   stopSpeaker: () => void;
 }
@@ -61,7 +68,7 @@ export interface RealtimeAudioOutput {
 /** Sees each decoded output frame; false keeps it off the live output. */
 export type FrameTap = (frame: Float32Array, sampleRate: number) => boolean;
 
-type SuspendableOutput = Pick<RealtimeAudioOutput, "audioContext" | "sinkEl">;
+type SuspendableOutput = Pick<RealtimeAudioOutput, "audioContext" | "sinkEl"> & Partial<Pick<RealtimeAudioOutput, "native">>;
 
 /* TASK-3468: counts our own suspends per context. The autoplay check after a
  * resume must not read a suspend WE made (the idle suspend between turns) as
@@ -74,6 +81,7 @@ const suspendGeneration = new WeakMap<BaseAudioContext, number>();
 export function suspendOutputNodes(output: SuspendableOutput): void {
   suspendGeneration.set(output.audioContext, (suspendGeneration.get(output.audioContext) ?? 0) + 1);
   output.sinkEl?.pause();
+  output.native?.hold(true);
   if (output.audioContext.state !== "closed") {
     void output.audioContext.suspend().catch(() => {});
   }
@@ -133,13 +141,14 @@ function noteSinkRefused(event: string, error: unknown, audioContext: AudioConte
 }
 
 export function resumeOutputNodes(output: SuspendableOutput): void {
-  const before = output.audioContext.state;
+  const stopped = contextStopped(output.audioContext);
+  output.native?.hold(false);
   if (output.sinkEl?.paused) {
     void output.sinkEl.play()
       .then(() => setSoundBlocked(false))
       .catch((error: unknown) => noteSinkRefused("sink-play-refused", error, output.audioContext));
   }
-  if (before === "suspended") {
+  if (stopped) {
     void output.audioContext.resume()
       .then(() => {
         if (output.audioContext.state !== "running") speakAudioNote({ event: "resume-not-running", state: output.audioContext.state });
@@ -150,7 +159,7 @@ export function resumeOutputNodes(output: SuspendableOutput): void {
     const generation = suspendGeneration.get(output.audioContext) ?? 0;
     setTimeout(() => {
       if ((suspendGeneration.get(output.audioContext) ?? 0) !== generation) return;
-      if (output.audioContext.state === "suspended" && pageNeverActivated()) setSoundBlocked(true);
+      if (contextStopped(output.audioContext) && pageNeverActivated()) setSoundBlocked(true);
     }, RESUME_BLOCK_CHECK_MS);
   }
 }
@@ -166,6 +175,7 @@ export function remainingBufferedSeconds(buffered: number, updatedAt: number, no
 /** Close an output, or what a failed setup had built of one. */
 export function disposeOutput(output: Partial<RealtimeAudioOutput>): void {
   output.stopSpeaker?.();
+  output.native?.close();
   if (output.outputWorklet) {
     output.outputWorklet.disconnect();
     output.outputWorklet.port.onmessage = null;
@@ -207,14 +217,17 @@ export const useRealtimeAudioOutput = () => {
 
     const built: Partial<RealtimeAudioOutput> = {};
     const setupPromise = (async () => {
-      const audioContext = built.audioContext = new AudioContext();
+      // The app says how it plays sound; inside it, sound needs no gesture.
+      if (inNativeShell()) await shellInfo();
+      const useNative = nativeSpeechAvailable();
+      const audioContext = built.audioContext = useNative ? newSpeechContext() : new AudioContext();
       // iOS Safari: start the resume synchronously, BEFORE any await. Resuming
     // after an await (e.g. the worklet module load below) falls outside the
     // triggering user-gesture window, so the context stays suspended and no
     // audio is ever heard. Also push one silent buffer through to unlock
     // WebAudio on iOS. Both are best-effort and harmless on other platforms.
     const resumePromise = audioContext.resume().catch(() => {});
-    try {
+    if (!useNative) try {
       const silent = audioContext.createBuffer(1, 1, audioContext.sampleRate);
       const unlockSrc = audioContext.createBufferSource();
       unlockSrc.buffer = silent;
@@ -237,7 +250,7 @@ export const useRealtimeAudioOutput = () => {
     // MediaStream <audio> path took audio focus (music ducked) yet stayed
     // silent while another app played; calls, which use destination, were
     // audible. So Android plays straight to destination.
-    const useMediaElementSink = !/Android/i.test(globalThis.navigator?.userAgent ?? "");
+    const useMediaElementSink = !useNative && !/Android/i.test(globalThis.navigator?.userAgent ?? "");
     const sink = (() => {
       if (!useMediaElementSink) return { sinkEl: null, streamDest: null };
       try {
@@ -265,7 +278,7 @@ export const useRealtimeAudioOutput = () => {
       {
         processorOptions: {
           maxBufferMs: CHAT_OUTPUT_MAX_BUFFER_MS,
-          initialBufferMs: CHAT_OUTPUT_START_BUFFER_MS,
+          initialBufferMs: useNative ? NATIVE_START_BUFFER_MS : CHAT_OUTPUT_START_BUFFER_MS,
         },
       },
     );
@@ -275,7 +288,10 @@ export const useRealtimeAudioOutput = () => {
     const outputGain = audioContext.createGain();
     outputGain.gain.value = 1;
     outputWorklet.connect(outputGain);
-    if (streamDest) {
+    const native = built.native = useNative ? await connectNativeSpeech(audioContext, "live", () => !sinkPendingRef.current) : null;
+    if (native) {
+      outputGain.connect(native.input);
+    } else if (streamDest) {
       outputGain.connect(streamDest);
     } else {
       outputGain.connect(audioContext.destination);
@@ -284,7 +300,14 @@ export const useRealtimeAudioOutput = () => {
     const outputAnalyser = audioContext.createAnalyser();
     outputAnalyser.fftSize = 1024;
     outputAnalyser.smoothingTimeConstant = 0.72;
-    outputWorklet.connect(outputAnalyser);
+    if (native) {
+      // The mouth moves with what is heard, which is this much later.
+      const delay = audioContext.createDelay(1);
+      delay.delayTime.value = NATIVE_LEAD_SECONDS;
+      outputWorklet.connect(delay).connect(outputAnalyser);
+    } else {
+      outputWorklet.connect(outputAnalyser);
+    }
     outputWorklet.port.onmessage = (event: MessageEvent<unknown>) => {
       const data =
         event.data && typeof event.data === "object"
@@ -323,7 +346,7 @@ export const useRealtimeAudioOutput = () => {
     // sound until the page was reloaded. A blocked context is still usable:
     // it holds the reply until resumeOutputNodes() wakes it inside a gesture.
     await settleWithin(resumePromise, RESUME_BLOCK_CHECK_MS);
-    speakAudioNote({ event: "setup", state: audioContext.state, sampleRate: audioContext.sampleRate, sink: sinkEl ? "media-element" : "destination" });
+    speakAudioNote({ event: "setup", state: audioContext.state, sampleRate: audioContext.sampleRate, sink: native ? "app" : sinkEl ? "media-element" : "destination" });
     audioContext.addEventListener("statechange", () => {
       speakAudioNote({ event: "statechange", state: audioContext.state });
       // TASK-3468: a context that is actually running is not blocked; clear a
@@ -339,7 +362,9 @@ export const useRealtimeAudioOutput = () => {
         outputGain,
         sinkEl,
         streamDest,
-        stopSpeaker: followSpeaker(sinkEl ?? audioContext),
+        native,
+        // The app plays where the phone does.
+        stopSpeaker: native ? () => {} : followSpeaker(sinkEl ?? audioContext),
       };
 
       return outputRef.current;
@@ -366,7 +391,7 @@ export const useRealtimeAudioOutput = () => {
   }, []);
 
   /** TASK-3492: everything written has played out. */
-  const sinkIdle = useCallback(() => !sinkPendingRef.current, []);
+  const sinkIdle = useCallback(() => !sinkPendingRef.current && !outputRef.current?.native?.tail(), []);
 
   /** TASK-3547: frames written to the speaker output so far (for the playback report). */
   const framesWritten = useCallback(() => sinkPostedRef.current, []);
@@ -374,6 +399,9 @@ export const useRealtimeAudioOutput = () => {
   /** TASK-3492: drop queued output; the worklet is empty once it takes the reset. */
   const resetOutput = useCallback(() => {
     outputRef.current?.outputWorklet.port.postMessage({ type: "reset" });
+    // After the reset, so nothing queued before it follows.
+    outputRef.current?.native?.clear();
+    bufferedSecondsRef.current = 0;
     sinkPendingRef.current = false;
   }, []);
 
@@ -413,7 +441,7 @@ export const useRealtimeAudioOutput = () => {
     );
   }, []);
 
-  const getBufferedSeconds = useCallback(() => {
+  const pageBufferedSeconds = useCallback(() => {
     const output = outputRef.current;
     return remainingBufferedSeconds(
       bufferedSecondsRef.current,
@@ -423,6 +451,12 @@ export const useRealtimeAudioOutput = () => {
     );
   }, []);
 
+  /** Seconds of reply audio not heard yet, including what the iPhone app still has. */
+  const getBufferedSeconds = useCallback(
+    () => pageBufferedSeconds() + (outputRef.current?.native?.tail() ?? 0),
+    [pageBufferedSeconds],
+  );
+
   // TASK-3003: the worklet reports its backlog only when a chunk arrives, and
   // getBufferedSeconds counts it down while the context runs. A suspended
   // context stops that count, so store what is left at suspend (not the stale
@@ -431,9 +465,9 @@ export const useRealtimeAudioOutput = () => {
   // the reply looked like it was playing again, and the phone re-paused the
   // user's music a moment after releasing it.
   const freezeBufferedSeconds = useCallback(() => {
-    bufferedSecondsRef.current = getBufferedSeconds();
+    bufferedSecondsRef.current = pageBufferedSeconds();
     bufferedSecondsUpdatedAtRef.current = performance.now();
-  }, [getBufferedSeconds]);
+  }, [pageBufferedSeconds]);
 
   // Release the iOS audio session while TTS is idle WITHOUT tearing the
   // pipeline down. On iOS the playing MediaStream <audio> sink and a "running"

@@ -126,6 +126,17 @@ test("live relay exposes each bot as a native chat link, outside the event-log b
   assert.match(html, /h-11 pl-1 pr-3/); // Pill hugs its content; no reserved inner gutters.
 });
 
+test("a reminder or the app itself is named in words and has no chat to open (TASK-4327)", () => {
+  for (const [from, name] of [["scheduler:658c2242a68d916bb7", "Scheduled"], ["system", "System"]]) {
+    for (const phase of ["queued", "working", "sent", "failed"] as RelayPhase[]) {
+      const html = render({ ...base, relay: { from, to: "snark", phase } });
+      assert.match(html, new RegExp(`aria-label="${name} to snark:`));
+      assert.doesNotMatch(html, /scheduler:|658c2242/);
+      assert.deepEqual([...html.matchAll(/href="([^"]*)"/g)].map((m) => m[1]), ["/chat/snark"]);
+    }
+  }
+});
+
 test("model-switch notice links only its visible bot and safely encodes unknown slugs", () => {
   const html = render({ ...base, relay: { from: "hidden", to: "new bot/a", phase: "working", kind: "model-switch" } });
   assert.equal((html.match(/<a /g) ?? []).length, 1);

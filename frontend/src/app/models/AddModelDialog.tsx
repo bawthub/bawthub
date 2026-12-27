@@ -1,8 +1,9 @@
 "use client";
 
 import { requestJson } from "@/lib/apiClient";
+import { failureShownByCaller } from "@/lib/backgroundRequest";
 import clsx from "clsx";
-import { Check, ChevronRight, Loader2, RefreshCw, Search, X } from "lucide-react";
+import { Check, ChevronRight, Loader2, RefreshCw, Search } from "lucide-react";
 import { useEffect, useEffectEvent, useMemo, useRef, useState, type ReactNode } from "react";
 
 import ProviderIcon from "@/app/models/ProviderIcon";
@@ -11,12 +12,14 @@ import { claudeAccountLabel, useProviders } from "@/app/providers/useProviders";
 import { accessUseLabel, connectionLabel } from "./modelAccessLabels";
 import { defaultRoute, initialRouteSelection, isRouteEligible, isRouteReady, oneRoutePerServer } from "./addModelRoutes";
 import { EligibilityDot } from "./pickerParts";
-import { PopupShell } from "@/lib/ui/PopupShell";
+import { ADD_CANCEL, ADD_CONFIRM, AddModelShell, inputClass } from "./AddModelShell";
 import { OllamaLibraryResults } from "./OllamaLibraryResults";
 import { OllamaContextPicker } from "./OllamaContextPicker";
 import { OllamaPullRow } from "./OllamaPullRow";
 import { setSize } from "./ollamaContext";
-import { friendlyModelName, suggestedModelName } from "./modelNames";
+import { contextLabel } from "./ollamaLibrary";
+import { ContextSizeStep, DEFAULT_CONTEXT_SIZE } from "./ContextSizeStep";
+import { friendlyModelName, listedModelName } from "./modelNames";
 import { ollamaPullOffer, sameOllamaModel, upstreamUrl } from "./ollamaPull";
 import { removeOllamaPull, startOllamaPull, useOllamaPulls, type OllamaPull } from "./ollamaPullsLive";
 import {
@@ -62,8 +65,14 @@ const BLANK_FORM: AddModelForm = {
 
 interface UpstreamModelEntry {
   id: string;
+  /** What the server calls the model; an older server sends none. */
+  name?: string;
+  /** Only what the name doesn't already say. */
   description?: string;
+  /** Missing when the provider doesn't report it. */
   context_length?: number;
+  /** Other ids of this same model, left out of the list. */
+  aliases?: string[];
   /** The server can't report the real window yet; context_length is a cautious guess. */
   context_estimated?: boolean;
   /** Ollama: the most this model can be set to. */
@@ -101,6 +110,8 @@ export interface AddModelDialogProps {
   /** Inline setup recovery keeps the model form mounted and its draft intact. */
   connectionSetup?: ReactNode;
   targetLabel?: string;
+  /** Chat, Pictures or Video, when the caller adds any of them. Hidden for a locked account. */
+  kinds?: ReactNode;
   /** Called after the save with the model alias and the raw endpoint (route) row just created. */
   onAdded?: (alias: string, endpoint: ModelEndpointRow) => void | Promise<void>;
 }
@@ -119,6 +130,7 @@ export function AddModelDialog({
   requireUsableRoute = false,
   connectionSetup,
   targetLabel = "your model library",
+  kinds,
   onAdded,
 }: AddModelDialogProps) {
   const [form, setForm] = useState<AddModelForm>(BLANK_FORM);
@@ -136,6 +148,8 @@ export function AddModelDialog({
   const [discoverError, setDiscoverError] = useState<string | null>(null);
   const [discoveryRevision, setDiscoveryRevision] = useState(0);
   const [query, setQuery] = useState("");
+  // Kept apart from the list, which empties while it refreshes.
+  const [picked, setPicked] = useState<UpstreamModelEntry | null>(null);
   // The picked Ollama model's context size (TASK-3744); tokens is null until checked or chosen.
   const [sizing, setSizing] = useState<{ access: string; model: string; maximum: number; fallback: number; tokens: number | null } | null>(null);
   const [saving, setSaving] = useState(false);
@@ -149,6 +163,10 @@ export function AddModelDialog({
   const [pullNotice, setPullNotice] = useState<string | null>(null);
   const pickedSincePull = useRef(false);
   const accessShown = useRef<string | null>(null);
+  // The step a choice leads to, scrolled into view once it is drawn.
+  const nextStep = useRef<"model" | "size" | null>(null);
+  const modelStep = useRef<HTMLDivElement>(null);
+  const sizeStep = useRef<HTMLDivElement>(null);
 
   const requestKey = open ? JSON.stringify([suggestedHarness, suggestedAgentBackend, suggestedProvider, suggestedType, suggestedAccessKey, suggestedModel?.id, lockAccess]) : null;
   const [previousRequestKey, setPreviousRequestKey] = useState<string | null>(null);
@@ -158,6 +176,7 @@ export function AddModelDialog({
       setForm(BLANK_FORM);
       setProvider("");
       setQuery("");
+      setPicked(null);
       setSizing(null);
       setPullError(null);
       setPullNotice(null);
@@ -175,9 +194,13 @@ export function AddModelDialog({
   const accessPulls = useMemo(() => watchedAccess ? pulls.filter((item) => isSameConnection(item.access, watchedAccess)) : [], [pulls, watchedAccess]);
   // A local engine that lists its own models (Ollama) uses the model picker, not the GGUF form.
   const isLocal = !discoveryProvider && (Boolean(selectedAccess?.engine_kind) || selectedProvider === "local");
-  const pickedModel = upstream.find((model) => model.id === form.model_id);
+  const pickedModel = picked?.id === form.model_id ? picked : null;
   const windowEstimated = Boolean(pickedModel?.context_estimated) && form.context_window.trim() === String(pickedModel?.context_length);
   const contextSizing = discoveryProvider === "ollama" && sizing?.access === form.access_key && sizing.model === form.model_id ? sizing : null;
+  // Saved when the model was added on another account, or known from the provider.
+  const librarySize = pickedModel ? catalogModels.find((item) => item.key === defaultAlias(pickedModel.id))?.default_context_window : null;
+  const sizeKnown = Boolean(pickedModel?.context_length || librarySize) && !contextSizing;
+  const asksSize = Boolean(pickedModel) && !sizeKnown && !contextSizing;
   const discoveryKey = open && discoveryProvider ? `${discoveryProvider}:${selectedProvider}:${form.access_key}:${discoveryRevision}` : null;
   const [previousDiscoveryKey, setPreviousDiscoveryKey] = useState<string | null>(null);
   if (previousDiscoveryKey !== discoveryKey) {
@@ -201,9 +224,9 @@ export function AddModelDialog({
     const harness = suggestedAgentBackend ? undefined : suggestedHarness;
     const hintType = suggestedType ?? suggestedAgentBackend;
     Promise.all([
-      toolsApi.getModelAccessPaths(harness, suggestedAgentBackend),
-      toolsApi.getCatalogModels(),
-      toolsApi.getModelEndpoints({ harness, agentBackend: suggestedAgentBackend }),
+      toolsApi.getModelAccessPaths(harness, suggestedAgentBackend, failureShownByCaller()),
+      toolsApi.getCatalogModels(undefined, failureShownByCaller()),
+      toolsApi.getModelEndpoints({ harness, agentBackend: suggestedAgentBackend }, failureShownByCaller()),
     ])
       .then(([accessData, modelData, endpointData]) => {
         if (cancelled) return;
@@ -232,7 +255,7 @@ export function AddModelDialog({
     if (!open || !discoveryProvider) return;
     const controller = new AbortController();
     requestJson<{ models?: UpstreamModelEntry[]; empty_hint?: string }>(upstreamUrl(discoveryProvider, form.access_key),
-      { signal: controller.signal }, `Could not list ${providerDisplayName(selectedProvider)} models`)
+      failureShownByCaller({ signal: controller.signal }), `Could not list ${providerDisplayName(selectedProvider)} models`)
       .then((data) => {
         const models = Array.isArray(data.models) ? data.models : [];
         setUpstream(models);
@@ -251,32 +274,43 @@ export function AddModelDialog({
   const filteredModels = useMemo(() => {
     const needle = query.trim().toLowerCase();
     if (!needle) return upstream;
-    return upstream.filter((model) => model.id.toLowerCase().includes(needle) || (model.description ?? "").toLowerCase().includes(needle));
+    return upstream.filter((model) => [model.id, listedModelName(model), model.description ?? ""].some((text) => text.toLowerCase().includes(needle)));
   }, [query, upstream]);
+
+  useEffect(() => {
+    const step = nextStep.current === "size" ? sizeStep.current : nextStep.current === "model" ? modelStep.current : null;
+    // A model whose size is known has no size step to show.
+    if (!step && nextStep.current === "size") nextStep.current = null;
+    if (!step) return;
+    step.scrollIntoView({ block: nextStep.current === "size" ? "nearest" : "start" });
+    // The model step is short until its list arrives, so it is brought up again then.
+    if (nextStep.current === "size" || !discovering) nextStep.current = null;
+  }, [discovering, form.access_key, form.model_id]);
 
   const selectProvider = (vendor: string, paths: ModelAccessPath[]) => {
     setProvider(vendor);
     setForm({ ...BLANK_FORM, access_key: defaultRoute(paths)?.key ?? "" });
+    nextStep.current = "model";
     setQuery("");
     setError(null);
   };
 
   const selectModel = (model: UpstreamModelEntry) => {
-    const existing = catalogModels.find((item) => item.key === model.id);
+    // Catalog keys are path segments, so ids that contain slashes are
+    // sanitized (OpenRouter's are "vendor/model").
+    const alias = defaultAlias(model.id);
+    // Saving writes the library's one entry for this model, shared by every account, so what it already says wins.
+    const existing = catalogModels.find((item) => item.key === alias);
     setForm((prev) => ({
       ...prev,
       model_id: model.id,
-      // Catalog keys are path segments — sanitize ids that contain slashes
-      // (OpenRouter's are "vendor/model"). No-op for plain ids.
-      alias: defaultAlias(model.id),
-      display_name: suggestedModelName(selectedAccess?.vendor, model.id, model.description),
-      description: model.description || "",
-      context_window: model.context_length
-        ? String(model.context_length)
-        : existing
-          ? String(existing.default_context_window)
-          : prev.context_window,
+      alias,
+      display_name: existing?.display_name || listedModelName(model),
+      description: existing ? existing.description ?? "" : model.description || "",
+      context_window: String(existing?.default_context_window || model.context_length || DEFAULT_CONTEXT_SIZE),
     }));
+    setPicked(model);
+    if (model.id !== form.model_id) nextStep.current = "size";
     const maximum = model.context_max;
     setSizing((prev) => !maximum ? null
       : prev?.access === form.access_key && prev.model === model.id ? prev
@@ -303,7 +337,7 @@ export function AddModelDialog({
   /** A download ended while this window watched it: list the model and select it, unless another was picked meanwhile. */
   async function finishPull(done: OllamaPull) {
     const access = done.access;
-    const response = await fetch(upstreamUrl("ollama", access), { cache: "no-store" }).catch(() => null);
+    const response = await fetch(upstreamUrl("ollama", access), failureShownByCaller({ cache: "no-store" })).catch(() => null);
     const data: { models?: UpstreamModelEntry[] } | null = response?.ok ? await response.json().catch(() => null) : null;
     if (!isSameConnection(accessShown.current, access)) return;
     if (!Array.isArray(data?.models)) {
@@ -338,7 +372,7 @@ export function AddModelDialog({
     setCheckingConnection(true);
     setError(null);
     try {
-      const data = await toolsApi.getModelAccessPaths(suggestedAgentBackend ? undefined : suggestedHarness, suggestedAgentBackend);
+      const data = await toolsApi.getModelAccessPaths(suggestedAgentBackend ? undefined : suggestedHarness, suggestedAgentBackend, failureShownByCaller());
       setAccessPaths(oneRoutePerServer(data.access_paths ?? [], suggestedAccessKey));
       setRepairing(false);
     } catch (reason) {
@@ -357,7 +391,7 @@ export function AddModelDialog({
     if (!alias) return setError("A model name could not be generated.");
     const contextWindow = contextSizing ? contextSizing.tokens : parseContextWindow(form.context_window);
     if (contextWindow === null) {
-      return setError("Context window must be a positive whole number of tokens.");
+      return setError("Context size must be a positive whole number of tokens.");
     }
 
     const pricing: Record<string, number> = {};
@@ -373,7 +407,7 @@ export function AddModelDialog({
     setError(null);
     try {
       if (requireUsableRoute) {
-        const { access_paths } = await toolsApi.getModelAccessPaths(suggestedAgentBackend ? undefined : suggestedHarness, suggestedAgentBackend);
+        const { access_paths } = await toolsApi.getModelAccessPaths(suggestedAgentBackend ? undefined : suggestedHarness, suggestedAgentBackend, failureShownByCaller());
         setAccessPaths(oneRoutePerServer(access_paths, suggestedAccessKey));
         const fresh = access_paths.find((path) => path.key === selectedAccess.key);
         if (!fresh || !isRouteReady(fresh)) {
@@ -385,7 +419,7 @@ export function AddModelDialog({
         const sized = await setSize(contextSizing.access, modelId, contextWindow);
         // Names nobody edited follow the version that serves this size.
         if (alias === defaultAlias(modelId)) alias = defaultAlias(sized);
-        if (displayName === friendlyModelName(modelId)) displayName = friendlyModelName(sized);
+        if (pickedModel && displayName === listedModelName(pickedModel)) displayName = sized;
         modelId = sized;
       }
       await toolsApi.putCatalogModel(alias, {
@@ -393,8 +427,8 @@ export function AddModelDialog({
         display_name: displayName || friendlyModelName(alias),
         description: form.description.trim() || null,
         default_context_window: contextWindow,
-        default_tool_support: null,
-      });
+        default_tool_support: catalogModels.find((item) => item.key === alias)?.default_tool_support ?? null,
+      }, failureShownByCaller());
       const endpoint = await toolsApi.putModelEndpoint(alias, selectedAccess.key, {
         upstream_model_id: isLocal ? null : modelId,
         serving_config: isLocal
@@ -406,7 +440,7 @@ export function AddModelDialog({
               : {},
         pricing: Object.keys(pricing).length ? pricing : null,
         legacy_type: legacyTypeFor(selectedAccess),
-      });
+      }, failureShownByCaller());
       await onAdded?.(alias, endpoint);
       const added = accessPulls.find((item) => item.state === "done" && sameOllamaModel(item.model, form.model_id));
       if (added) void removeOllamaPull(added.id).catch(() => {});
@@ -427,12 +461,15 @@ export function AddModelDialog({
   // before the model, and models it already has are not offered (TASK-3709).
   const locked = lockAccess && Boolean(suggestedAccessKey);
   const showRoutes = !locked && Boolean(selectedProvider) && !(providerPaths.length === 1 && selectedAccess && isRouteEligible(selectedAccess));
-  const alreadyAdded = (modelId: string) => existingEndpoints.some((endpoint) => endpoint.access_path_key === form.access_key && (endpoint.upstream_model_id === modelId || (!endpoint.upstream_model_id && endpoint.model_key === defaultAlias(modelId))));
-  const offeredModels = locked ? filteredModels.filter((model) => !alreadyAdded(model.id)) : filteredModels;
-  const hiddenAdded = locked ? upstream.filter((model) => alreadyAdded(model.id)).length : 0;
+  const alreadyAdded = (model: UpstreamModelEntry) => [model.id, ...(model.aliases ?? [])].some((id) => existingEndpoints.some((endpoint) => endpoint.access_path_key === form.access_key && (endpoint.upstream_model_id === id || (!endpoint.upstream_model_id && endpoint.model_key === defaultAlias(id)))));
+  const offeredModels = locked ? filteredModels.filter((model) => !alreadyAdded(model)) : filteredModels;
+  const hiddenAdded = locked ? upstream.filter(alreadyAdded).length : 0;
+  const modelCount = upstream.length - hiddenAdded;
   const shownPulls = accessPulls.filter((item) => item.state !== "done");
   const downloading = shownPulls.some((item) => item.state === "running");
   const pullOffer = discoveryProvider === "ollama" && !discovering && !discoverError ? ollamaPullOffer(query, upstream.map((model) => model.id), pullError?.name) : null;
+  // The model comes from a list, so nothing is asked about it before one is picked.
+  const listsModels = !isLocal && Boolean(discoveryProvider);
   const showLibrary = discoveryProvider === "ollama" && !discovering && !discoverError && Boolean(query.trim()) && !upstream.some((model) => model.id === query.trim());
   const pullPanel = shownPulls.length ? (
     <div className="mt-2 divide-y divide-white/[0.08] rounded-xl border border-white/10 bg-white/[0.025]">
@@ -450,7 +487,10 @@ export function AddModelDialog({
     const usable = routeReady(access);
     return (
       <button key={access.key} type="button" role="radio" aria-checked={chosen}
-        onClick={() => setForm((current) => requireUsableRoute ? { ...current, access_key: access.key } : { ...BLANK_FORM, access_key: access.key })}
+        onClick={() => {
+          setForm((current) => requireUsableRoute ? { ...current, access_key: access.key } : { ...BLANK_FORM, access_key: access.key });
+          if (!chosen) nextStep.current = "model";
+        }}
         className={clsx("flex min-h-11 min-w-0 flex-col items-start gap-1 rounded-xl border px-3 py-3 text-left focus-visible:outline-2 focus-visible:outline-cyan-300",
           chosen ? "border-cyan-300/35 bg-cyan-400/10" : "border-white/10 bg-white/[0.03] hover:bg-white/[0.06]")}>
         <span className="flex w-full items-center gap-2">
@@ -467,14 +507,13 @@ export function AddModelDialog({
   };
 
   return (
-    <PopupShell label="Add model" presentation="sheet" onClose={onClose} closeDisabled={saving} stopPointerDown
-      overlayClassName="bg-slate-950/70 backdrop-blur-[3px]" panelClassName="!bg-slate-950">
-        <div className="flex-none border-b border-white/10 px-4 py-3 sm:px-5">
-          <div className="mx-auto mb-3 h-1 w-9 rounded-full bg-white/20 sm:hidden" />
-          <div className="flex items-start gap-3"><div className="min-w-0 flex-1"><h2 className="text-body font-semibold text-white">Add model</h2><p className="mt-1 text-caption text-white/40">{locked ? `Pick a model to add to ${selectedAccess ? lockedAccessLabel || accountName(selectedAccess) : "this account"}.` : `Choose a provider, then pick a model to add to ${targetLabel}.`}</p></div><button type="button" onClick={onClose} disabled={saving} aria-label="Close" className="grid h-11 w-11 shrink-0 place-items-center rounded-lg text-white/45 hover:bg-white/10 hover:text-white"><X className="h-4 w-4" /></button></div>
-        </div>
-
-        <div className="flex-1 overflow-y-auto overscroll-contain p-4 sm:p-5">
+    <AddModelShell onClose={onClose} busy={saving} error={error} kinds={locked ? undefined : kinds}
+      subtitle={locked ? "Pick a model to add." : kinds ? undefined : `Choose a provider, then pick a model for ${targetLabel}.`}
+      footer={<>
+        <button type="button" onClick={repairing ? () => setRepairing(false) : onClose} disabled={saving} className={ADD_CANCEL}>{repairing ? "Back to model" : downloading ? "Close" : "Cancel"}</button>
+        {repairing ? <button type="button" onClick={() => void checkConnection()} disabled={checkingConnection} className="min-h-11 flex-[2] rounded-lg bg-cyan-400/15 px-3 text-body text-cyan-100 disabled:opacity-40">{checkingConnection ? "Checking…" : "Check connection again"}</button> :
+        <button type="button" onClick={() => void save()} disabled={saving || loadingProviders || !selectedAccess || (requireUsableRoute && !routeReady(selectedAccess)) || (!isLocal && !form.model_id) || (contextSizing ? contextSizing.tokens === null : !form.context_window.trim())} className={ADD_CONFIRM}>{saving ? <Loader2 className="h-4 w-4 animate-spin" /> : null}{saving ? "Adding…" : "Add model"}</button>}
+      </>}>
           {repairing && <div className="space-y-4">
             <h3 className="text-title font-semibold">Fix your connection</h3>
             <p className="text-body text-white/70">Connect or reconnect here, then check again. Your model choice and entered details are kept.</p>
@@ -495,7 +534,7 @@ export function AddModelDialog({
 
           {showRoutes ? <div className="mt-5 border-t border-white/[0.08] pt-5">
             <p className="text-caption font-medium uppercase tracking-[0.14em] text-white/35">2 · Connection</p>
-            <p className="mt-1 text-body text-white/65">Only the selected connection needs to be ready. Other methods are optional.</p>
+            <p className="mt-1 text-body text-white/65">Pick the account this model should use.</p>
             <div role="radiogroup" aria-label={`${providerDisplayName(selectedProvider)} connection`} className="mt-3 space-y-3">
               <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,14rem),1fr))] gap-2">{(requireUsableRoute ? readyPaths : providerPaths).map(routeChoice)}</div>
               {requireUsableRoute && otherPaths.length > 0 && <details open={Boolean(selectedAccess && !routeReady(selectedAccess))} className="rounded-xl border border-white/10 px-3">
@@ -505,20 +544,24 @@ export function AddModelDialog({
             </div>
             {selectedAccess && !routeReady(selectedAccess) && <p role="status" className="mt-2 text-body leading-6 text-amber-100">{requireUsableRoute ? "Fix this connection or select a ready one before adding your bot's model. Your details are kept." : "You can prepare this model now, but bots can't use this connection until it's fixed."}</p>}
           </div> : null}
-          {requireUsableRoute && selectedAccess && routeReady(selectedAccess) && <p role="status" className="mt-3 text-body text-emerald-200">Using {accountName(selectedAccess)}. Disconnected alternatives do not block setup.</p>}
+          {requireUsableRoute && !locked && !showRoutes && selectedAccess && routeReady(selectedAccess) && <p role="status" className="mt-3 flex items-center gap-2 text-body text-white/75"><EligibilityDot eligibility={selectedAccess.eligibility} />Connected with {accountName(selectedAccess)}</p>}
           {connectionSetup && <button type="button" onClick={() => setRepairing(true)} className="mt-3 min-h-11 rounded-lg border border-white/20 px-3 text-body text-cyan-100 focus-visible:outline-2 focus-visible:outline-cyan-300">Connect or fix a connection</button>}
 
-          {selectedAccess ? <div className="mt-5 border-t border-white/[0.08] pt-5">
-            <div><p className="text-caption font-medium uppercase tracking-[0.14em] text-white/35">{locked ? "Model" : `${showRoutes ? "3" : "2"} · Model`}</p><p className="mt-1 text-caption text-white/45">Pick from models available through {providerDisplayName(selectedProvider)}.</p></div>
+          {selectedAccess ? <div ref={modelStep} className="mt-5 border-t border-white/[0.08] pt-5">
+            <p className="text-caption font-medium uppercase tracking-[0.14em] text-white/35">{locked ? "Model" : `${showRoutes ? "3" : "2"} · Model`}</p>
 
             {isLocal ? <div className="mt-3 grid gap-3 rounded-xl border border-white/10 bg-white/[0.025] p-3 sm:grid-cols-2"><label className="block"><span className="text-caption text-white/45">Hugging Face repo</span><input value={form.repo_id} onChange={(event) => setForm({ ...form, repo_id: event.target.value })} placeholder="bartowski/Model-GGUF" className={inputClass()} /></label><label className="block"><span className="text-caption text-white/45">GGUF filename</span><input value={form.filename} onChange={(event) => setForm({ ...form, filename: event.target.value, alias: form.alias || defaultAlias(event.target.value), display_name: form.display_name || friendlyModelName(defaultAlias(event.target.value)) })} placeholder="Model-Q4_K_M.gguf" className={inputClass()} /></label></div> : discoveryProvider ? <div className="mt-3"><div className="relative"><Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-white/30" /><input value={query} onChange={(event) => { setQuery(event.target.value); setPullError(null); setPullNotice(null); }} aria-label="Search models" placeholder={`Search ${providerDisplayName(selectedProvider)} models…`} className="w-full rounded-xl border border-white/10 bg-white/[0.04] py-2.5 pl-9 pr-3 text-reading text-white/90 placeholder:text-white/40 focus:border-cyan-300/35 focus:outline-none" /></div>
               <div className="flex items-center justify-between gap-2">
-                <p className="text-caption text-white/60" role="status">{discovering ? "Checking provider…" : discoverError ? "Provider lookup failed" : locked ? `${upstream.length - hiddenAdded} to add${hiddenAdded ? ` · ${hiddenAdded} already added` : ""}` : `${upstream.length} models · Provider catalog`}</p>
+                <p className="text-caption text-white/60" role="status">{discovering ? "Checking provider…" : discoverError ? "Provider lookup failed" : `${modelCount} ${modelCount === 1 ? "model" : "models"}${hiddenAdded ? ` · ${hiddenAdded} already added` : ""}`}</p>
                 <button type="button" onClick={() => { setPullNotice(null); setDiscoveryRevision((value) => value + 1); }} disabled={discovering} className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-lg px-2 text-caption text-white/70 hover:bg-white/[0.05] focus-visible:outline-2 focus-visible:outline-cyan-300 disabled:opacity-40"><RefreshCw className={clsx("h-3.5 w-3.5", discovering && "animate-spin")} />Refresh</button>
               </div>
               <div className="max-h-80 space-y-1 overflow-y-auto rounded-xl border border-white/[0.08] bg-black/15 p-1.5">{discovering ? <div className="flex items-center justify-center gap-2 py-8 text-caption text-white/35"><Loader2 className="h-4 w-4 animate-spin" /> Looking up models…</div> : discoverError ? <p className="p-3 text-caption text-red-300/75">{discoverError}</p> : offeredModels.length ? offeredModels.map((model) => {
               const selected = model.id === form.model_id;
-              const added = alreadyAdded(model.id);
+              const added = alreadyAdded(model);
+              const name = listedModelName(model);
+              // Ollama's sizes come from the next step, so a row there has none.
+              const size = model.context_length && !model.context_max && !model.context_estimated ? contextLabel(model.context_length) : null;
+              const detail = [model.id === name ? null : model.id, size].filter(Boolean).join(" · ");
               return (
                 <button
                   key={model.id}
@@ -527,35 +570,34 @@ export function AddModelDialog({
                   aria-pressed={selected}
                   onClick={() => { pickedSincePull.current = true; selectModel(model); }}
                   className={clsx(
-                    "flex min-h-14 w-full items-center gap-3 rounded-lg px-3 py-3 text-left focus-visible:outline-2 focus-visible:outline-cyan-300 disabled:cursor-default",
+                    "flex min-h-14 w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left focus-visible:outline-2 focus-visible:outline-cyan-300 disabled:cursor-default",
                     selected ? "bg-cyan-400/12 ring-1 ring-inset ring-cyan-300/25" : "enabled:hover:bg-white/[0.05]",
                   )}
                 >
-                  <span className="min-w-0 flex-1 break-words text-reading font-semibold leading-snug text-white/90 [overflow-wrap:anywhere]">{model.id}</span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block break-words text-reading font-semibold leading-snug text-white/90 [overflow-wrap:anywhere]">{name}</span>
+                    {model.description ? <span className="mt-0.5 block text-caption text-white/60 [overflow-wrap:anywhere]">{model.description}</span> : null}
+                    {detail ? <span className="mt-0.5 block text-caption text-white/60 [overflow-wrap:anywhere]">{detail}</span> : null}
+                  </span>
                   {added ? <span className="inline-flex shrink-0 items-center gap-1 rounded-md bg-white/[0.06] px-2 py-1 text-caption text-white/60"><Check className="h-3.5 w-3.5" />Added</span> : selected ? <Check className="h-4 w-4 shrink-0 text-cyan-300" /> : <ChevronRight className="h-4 w-4 shrink-0 text-white/45" />}
                 </button>
               );
             }) : showLibrary ? null : <p className="px-3 py-8 text-center text-caption text-white/50">{upstream.length === 0 && emptyHint ? emptyHint : locked && hiddenAdded && !query.trim() ? "Every model this account offers is already added." : "No models match your search."}</p>}
             {showLibrary ? <OllamaLibraryResults query={query} pulled={upstream.map((model) => model.id)} fallbackName={pullOffer} busy={starting || downloading} error={pullError?.message ?? null} onDownload={(name, contextLength) => void startPull(name, contextLength)} /> : null}</div>{pullPanel}</div> : <div className="mt-3 rounded-xl border border-white/10 bg-white/[0.025] p-3"><p className="text-caption text-white/45">Automatic model listing is not available for {providerDisplayName(selectedProvider)} yet.</p><label className="mt-3 block"><span className="text-caption text-white/45">Provider model ID</span><input value={form.model_id} onChange={(event) => setForm({ ...form, model_id: event.target.value, alias: form.alias || defaultAlias(event.target.value), display_name: form.display_name || friendlyModelName(event.target.value) })} placeholder="glm-5" className={inputClass()} /></label></div>}
 
-            {contextSizing ? <OllamaContextPicker key={`${contextSizing.access}:${contextSizing.model}`} heading={locked ? "Context size" : `${showRoutes ? "4" : "3"} · Context size`}
+            {contextSizing ? <div ref={sizeStep} className="scroll-mb-4"><OllamaContextPicker key={`${contextSizing.access}:${contextSizing.model}`} heading={locked ? "Context size" : `${showRoutes ? "4" : "3"} · Context size`}
               access={contextSizing.access} model={contextSizing.model} maximum={contextSizing.maximum} fallback={contextSizing.fallback}
-              value={contextSizing.tokens} onChange={(tokens) => setSizing({ ...contextSizing, tokens })} saving={saving} /> :
-            <label className="mt-3 block"><span className="text-caption font-medium text-white/55">Context window <span className="text-cyan-300/75">required</span></span><input type="number" min="1" step="1" inputMode="numeric" value={form.context_window} onChange={(event) => setForm({ ...form, context_window: event.target.value })} placeholder="Maximum input + output tokens" className={inputClass(true)} />{windowEstimated ? <span role="status" className="mt-1 block text-caption leading-relaxed text-amber-100">Ollama can&apos;t report this model&apos;s real window until it has run, so this is a safe value. BawtHub corrects it after the first use.</span> : <span className="mt-1 block text-caption leading-relaxed text-white/30">{selectedAccess && isOllamaAccess(selectedAccess) ? "What your Ollama server gives this model, which can be less than the model's maximum." : "Use the provider's documented token limit."} BawtHub uses this to budget history and output safely.</span>}</label>}
+              value={contextSizing.tokens} onChange={(tokens) => setSizing({ ...contextSizing, tokens })} saving={saving} /></div>
+              : asksSize ? <div ref={sizeStep} className="scroll-mb-4"><ContextSizeStep key={form.model_id} heading={locked ? "Context size" : `${showRoutes ? "4" : "3"} · Context size`}
+                provider={providerDisplayName(selectedProvider)} value={form.context_window} disabled={saving} onChange={(context_window) => setForm({ ...form, context_window })} /></div>
+              : listsModels ? null
+              : <label className="mt-3 block"><span className="text-caption font-medium text-white/55">Context window <span className="text-cyan-300/75">required</span></span><input type="number" min="1" step="1" inputMode="numeric" value={form.context_window} onChange={(event) => setForm({ ...form, context_window: event.target.value })} placeholder="Maximum input + output tokens" className={inputClass(true)} /><span className="mt-1 block text-caption leading-relaxed text-white/30">Use the provider&apos;s documented token limit. BawtHub uses this to budget history and output safely.</span></label>}
 
-            <details className="mt-3 rounded-xl border border-white/[0.08] bg-white/[0.02] p-3"><summary className="cursor-pointer text-caption font-medium text-white/45">Advanced details</summary><div className="mt-3 grid gap-3 sm:grid-cols-2"><label><span className="text-caption text-white/40">Catalog name</span><input value={form.alias} onChange={(event) => setForm({ ...form, alias: event.target.value })} placeholder="Generated from the model" className={inputClass(true)} /></label><label><span className="text-caption text-white/40">Display name</span><input value={form.display_name} onChange={(event) => setForm({ ...form, display_name: event.target.value })} className={inputClass()} /></label><label className="sm:col-span-2"><span className="text-caption text-white/40">Description</span><input value={form.description} onChange={(event) => setForm({ ...form, description: event.target.value })} className={inputClass()} /></label><div className="sm:col-span-2"><span className="text-caption text-white/40">Pricing · USD per 1M tokens</span><div className="mt-1 grid grid-cols-2 gap-2 sm:grid-cols-4">{([["price_in", "Input"], ["price_out", "Output"], ["price_cache_read", "Cache read"], ["price_cache_write", "Cache write"]] as Array<[keyof AddModelForm, string]>).map(([field, label]) => <label key={field}><span className="text-caption text-white/30">{label}</span><input inputMode="decimal" value={form[field]} onChange={(event) => setForm({ ...form, [field]: event.target.value })} className={inputClass(true)} /></label>)}</div></div></div></details>
+            {listsModels && !pickedModel ? null : <details className="mt-3 rounded-xl border border-white/[0.08] bg-white/[0.02] p-3"><summary className="cursor-pointer text-caption font-medium text-white/45">Advanced details</summary><div className="mt-3 grid gap-3 sm:grid-cols-2"><label><span className="text-caption text-white/40">Name in BawtHub</span><input value={form.display_name} onChange={(event) => setForm({ ...form, display_name: event.target.value })} className={inputClass()} /></label><label><span className="text-caption text-white/40">Catalog name</span><input value={form.alias} onChange={(event) => setForm({ ...form, alias: event.target.value })} placeholder="Generated from the model" className={inputClass(true)} /></label>{sizeKnown ? <label className="sm:col-span-2"><span className="text-caption text-white/40">Context size</span><input type="number" min="1" step="1" inputMode="numeric" value={form.context_window} onChange={(event) => setForm({ ...form, context_window: event.target.value })} className={inputClass(true)} />{windowEstimated ? <span role="status" className="mt-1 block text-caption leading-relaxed text-amber-100">Ollama can&apos;t report this model&apos;s real window until it has run, so this is a safe value. BawtHub corrects it after the first use.</span> : <span className="mt-1 block text-caption leading-relaxed text-white/60">{librarySize ? "Saved when you added this model before. Changing it here changes it everywhere." : isOllamaAccess(selectedAccess) ?"What your Ollama server gives this model, which can be less than the model's maximum." : `Reported by ${providerDisplayName(selectedProvider)}. Only change it if you know it's wrong.`}</span>}</label> : null}<label className="sm:col-span-2"><span className="text-caption text-white/40">Description</span><input value={form.description} onChange={(event) => setForm({ ...form, description: event.target.value })} className={inputClass()} /></label><div className="sm:col-span-2"><span className="text-caption text-white/40">Pricing · USD per 1M tokens</span><div className="mt-1 grid grid-cols-2 gap-2 sm:grid-cols-4">{([["price_in", "Input"], ["price_out", "Output"], ["price_cache_read", "Cache read"], ["price_cache_write", "Cache write"]] as Array<[keyof AddModelForm, string]>).map(([field, label]) => <label key={field}><span className="text-caption text-white/30">{label}</span><input inputMode="decimal" value={form[field]} onChange={(event) => setForm({ ...form, [field]: event.target.value })} className={inputClass(true)} /></label>)}</div></div></div></details>}
           </div> : null}
 
           </div>
-          {error ? <Notice tone="error" className="mt-3">{error}</Notice> : null}
-        </div>
-
-        <div className="flex flex-none gap-2 border-t border-white/10 bg-white/[0.02] p-3 sm:px-5">
-          <button type="button" onClick={repairing ? () => setRepairing(false) : onClose} disabled={saving} className="min-h-11 flex-1 rounded-lg border border-white/10 bg-white/5 text-body text-white/75 hover:bg-white/10">{repairing ? "Back to model" : downloading ? "Close" : "Cancel"}</button>
-          {repairing ? <button type="button" onClick={() => void checkConnection()} disabled={checkingConnection} className="min-h-11 flex-[2] rounded-lg bg-cyan-400/15 px-3 text-body text-cyan-100 disabled:opacity-40">{checkingConnection ? "Checking…" : "Check connection again"}</button> :
-          <button type="button" onClick={() => void save()} disabled={saving || loadingProviders || !selectedAccess || (requireUsableRoute && !routeReady(selectedAccess)) || (!isLocal && !form.model_id) || (contextSizing ? contextSizing.tokens === null : !form.context_window.trim())} className="inline-flex min-h-11 flex-[2] items-center justify-center gap-2 rounded-lg border border-cyan-300/30 bg-cyan-400/15 text-body font-medium text-cyan-100 hover:bg-cyan-400/25 disabled:cursor-not-allowed disabled:opacity-40">{saving ? <Loader2 className="h-4 w-4 animate-spin" /> : null}{saving ? "Adding…" : "Add model"}</button>}
-        </div>
-    </PopupShell>
+    </AddModelShell>
   );
 }
 
@@ -588,4 +630,3 @@ function providerSummary(paths: ModelAccessPath[]): string {
 }
 function legacyTypeFor(access: ModelAccessPath): string { if (access.engine_kind) return "gguf"; if (access.vendor === "kimi") return "claude-code"; if (access.vendor === "xai" && access.protocol === "chat-completions") return "grok"; if (access.protocol === "anthropic-messages") return "claude-code"; if (access.protocol === "responses") return "agent_backend"; return "openai"; }
 function defaultAlias(value: string): string { return value.trim().replace(/\.gguf$/i, "").replace(/[^a-zA-Z0-9._-]+/g, "-").replace(/^-+|-+$/g, "").toLowerCase(); }
-function inputClass(mono = false): string { return clsx("mt-1 w-full rounded-lg border border-white/10 bg-white/[0.04] px-2.5 py-2 text-caption text-white/80 placeholder:text-white/20 focus:border-cyan-300/35 focus:outline-none", mono && "font-[family-name:'SF_Mono','Fira_Code','Cascadia_Code','JetBrains_Mono','Consolas',monospace]"); }

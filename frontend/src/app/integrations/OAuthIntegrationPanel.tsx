@@ -1,4 +1,5 @@
 import { confirmAction } from "@/lib/ui/confirmAction";
+import { useSaveSection } from "@/lib/ui/SaveBar";
 import { useState } from "react";
 import { ExternalLink } from "lucide-react";
 import { CALLBACK_BASE, integrationsApi, type IntegrationDescriptor } from "./api";
@@ -16,6 +17,9 @@ export default function IntegrationCard({ item, returnTo, onChanged }: { item: I
   const [redirect, setRedirect] = useState(item.client.redirect_uri || callback);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const savedRedirect = item.client.redirect_uri || callback;
+  const reset = () => { setClientId(item.client.client_id); setSecret(""); setRedirect(savedRedirect); };
+  useSaveSection({ dirty: editing && (clientId !== item.client.client_id || !!secret || redirect !== savedRedirect), discard: reset });
   const connect = async () => {
     setBusy(true); setError(null);
     try {
@@ -73,7 +77,7 @@ export default function IntegrationCard({ item, returnTo, onChanged }: { item: I
       <label className="block space-y-1 text-body text-white/75"><span>Client secret {item.client.has_client_secret ? "(leave blank to keep stored secret)" : ""}</span><input type="password" className={input} value={secret} onChange={(e) => setSecret(e.target.value)} required={!item.client.has_client_secret} autoComplete="new-password" /></label>
       <label className="block space-y-1 text-body text-white/75"><span>Authorized redirect URI</span><input type="url" className={input} value={redirect} onChange={(e) => setRedirect(e.target.value)} required /></label>
       <p className="break-all text-body text-white/60">Requested {keep ? "Keep" : item.label} permissions: {item.scopes?.join(", ")}</p>
-      <div className="flex flex-wrap gap-2"><button type="submit" className={button} disabled={busy}>{busy ? "Saving…" : "Save OAuth configuration"}</button>{item.configured && <button type="button" className={button} onClick={() => setEditing(false)}>Cancel</button>}</div>
+      <div className="flex flex-wrap gap-2"><button type="submit" className={button} disabled={busy}>{busy ? "Saving…" : "Save OAuth configuration"}</button>{item.configured && <button type="button" className={button} disabled={busy} onClick={() => { reset(); setError(null); setEditing(false); }}>Cancel</button>}</div>
     </form>}
     {!editing && <div className="flex flex-wrap gap-2">
       <button type="button" className={button} disabled={busy} onClick={() => void connect()}>{busy ? "Working…" : item.connection.connected ? `Reconnect ${keep ? "Google Keep" : item.label}` : "Continue with Google"}</button>

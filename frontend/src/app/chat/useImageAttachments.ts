@@ -430,9 +430,14 @@ export function useImageAttachments(
     return taken;
   }, [setImages]);
 
-  /** Return taken attachments, ahead of anything attached since. */
-  const putBack = useCallback((unsent: readonly ImageAttachment[]) => {
-    if (unsent.length > 0) setImages((prev) => [...unsent, ...prev]);
+  /** Return taken attachments, ahead of anything attached since. `released`
+   * ones lost their preview when they seemed sent, so they get a new one. */
+  const putBack = useCallback((unsent: readonly ImageAttachment[], released = false) => {
+    if (unsent.length === 0) return;
+    const returned = !released ? unsent
+      : unsent.map((img) => (img.kind === "image" ? { ...img, previewUrl: URL.createObjectURL(img.file) } : img));
+    // One whose upload failed may be back already.
+    setImages((prev) => [...returned.filter((img) => !prev.some((there) => there.id === img.id)), ...prev]);
   }, [setImages]);
 
   /** Clear all attachments (call after sending) */

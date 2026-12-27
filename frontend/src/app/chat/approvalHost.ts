@@ -80,17 +80,28 @@ export function ensureApprovalHost(
   });
 }
 
-/** Cold-start counterpart of the SSE handler. No popup or notification effects. */
-export function hydrateApprovalRows(botId: string, rows: ApprovalApiRow[]): void {
-  const valid = rows.filter(r => r.id && r.status === "pending" && (!r.bot_id || r.bot_id === botId));
-  const pending = valid.map((row): PendingApproval => ({
+function pendingFromRow(row: ApprovalApiRow): PendingApproval {
+  return {
     requestId: row.id, toolUseId: row.tool_use_id ?? row.id,
     toolName: row.tool_name || "", arguments: row.tool_arguments,
     subject: row.subject ?? "", label: row.label ?? "", prompt: row.prompt ?? "",
     severity: row.severity ?? "medium", policyId: row.policy_id ?? null,
     turnId: row.turn_id ?? null, triggerMessageId: row.trigger_message_id ?? null,
     receivedAt: row.created_at ? Date.parse(row.created_at) || Date.now() : Date.now(),
-  }));
+  };
+}
+
+/** One waiting row read on its own: adds its card and leaves the bot's others. */
+export function addApprovalRow(botId: string, row: ApprovalApiRow): void {
+  const approval = pendingFromRow(row);
+  useChatStore.getState().setPendingApproval(botId, approval);
+  ensureApprovalHost(botId, approval, row.trigger_message_id);
+}
+
+/** Cold-start counterpart of the SSE handler. No popup or notification effects. */
+export function hydrateApprovalRows(botId: string, rows: ApprovalApiRow[]): void {
+  const valid = rows.filter(r => r.id && r.status === "pending" && (!r.bot_id || r.bot_id === botId));
+  const pending = valid.map(pendingFromRow);
   useChatStore.getState().resetPendingApprovals(botId, pending);
   pending.forEach((approval, index) => ensureApprovalHost(botId, approval, valid[index].trigger_message_id));
 }

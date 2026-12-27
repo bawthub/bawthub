@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import clsx from "clsx";
 import { Check, IndentDecrease, IndentIncrease, ListChecks, Plus, StickyNote, X } from "lucide-react";
 import { Button, Input, Textarea, Notice } from "@/lib/ui";
@@ -29,8 +29,10 @@ export function rowsToItems(rows: Array<Pick<Row, "text" | "checked" | "indent">
 
 const label = "grid gap-1 text-caption uppercase tracking-[0.12em] text-[var(--text-muted)]";
 
-export default function KeepNoteEditor({ original, saving, onSave, onCancel }: {
+export default function KeepNoteEditor({ original, saving, onSave, onEdited, onCancel }: {
   original?: KeepNote; saving: boolean; onSave: (draft: KeepDraft) => void; onCancel: () => void;
+  /** Whether anything differs from what the editor opened with. */
+  onEdited: (edited: boolean) => void;
 }) {
   const [kind, setKind] = useState<"list" | "text">(original?.type ?? "list");
   const [title, setTitle] = useState(original?.title ?? "");
@@ -39,6 +41,10 @@ export default function KeepNoteEditor({ original, saving, onSave, onCancel }: {
   const [collaborators, setCollaborators] = useState("");
   const inputs = useRef(new Map<number, HTMLInputElement>());
   const replacing = !!original;
+  const content = JSON.stringify([kind, title, text, collaborators, rows.map((r) => [r.text, r.checked, r.indent])]);
+  const [opened] = useState(content);
+  const edited = content !== opened;
+  useEffect(() => { onEdited(edited); return () => onEdited(false); }, [edited, onEdited]);
 
   const update = (key: number, patch: Partial<Row>) => setRows((cur) => cur.map((r) => (r.key === key ? { ...r, ...patch } : r)));
   const insertAfter = (index: number, indent: boolean) => {
@@ -83,7 +89,7 @@ export default function KeepNoteEditor({ original, saving, onSave, onCancel }: {
         <ul className="mt-1 divide-y divide-white/[0.06] overflow-hidden rounded-xl border border-[var(--border-default)] bg-black/10">
           {rows.map((r, index) => <li key={r.key} className={clsx("flex min-h-11 items-center gap-1.5 px-2", r.indent && "pl-8")}>
             <button type="button" role="checkbox" aria-checked={r.checked} aria-label={r.checked ? "Mark unchecked" : "Mark checked"} onClick={() => update(r.key, { checked: !r.checked })}
-              className={clsx("grid h-7 w-7 shrink-0 place-items-center rounded-md", "hover:bg-white/[0.06]")}>
+              className={clsx("grid h-7 w-7 pointer-coarse:h-11 pointer-coarse:w-11 shrink-0 place-items-center rounded-md", "hover:bg-white/[0.06]")}>
               <span className={clsx("grid h-4 w-4 place-items-center rounded border", r.checked ? "border-emerald-300/60 bg-emerald-400/20 text-emerald-200" : "border-white/30")}>{r.checked && <Check className="h-3 w-3" />}</span>
             </button>
             <input ref={(el) => { if (el) inputs.current.set(r.key, el); else inputs.current.delete(r.key); }} value={r.text} maxLength={999}
@@ -95,13 +101,13 @@ export default function KeepNoteEditor({ original, saving, onSave, onCancel }: {
               }}
               className={clsx("min-h-10 min-w-0 flex-1 bg-transparent text-reading text-[var(--text-primary)] outline-none placeholder:text-white/25 sm:text-body", r.checked && "text-white/45 line-through")} />
             <button type="button" disabled={index === 0} onClick={() => update(r.key, { indent: !r.indent })} aria-label={r.indent ? "Outdent item" : "Indent item"} title={r.indent ? "Outdent" : "Indent (Tab)"}
-              className="grid h-8 w-8 shrink-0 place-items-center rounded-md text-white/35 hover:bg-white/[0.06] hover:text-white disabled:opacity-0">
+              className="grid h-8 w-8 pointer-coarse:h-11 pointer-coarse:w-10 shrink-0 place-items-center rounded-md text-white/35 hover:bg-white/[0.06] hover:text-white disabled:opacity-0">
               {r.indent ? <IndentDecrease className="h-3.5 w-3.5" /> : <IndentIncrease className="h-3.5 w-3.5" />}
             </button>
-            <button type="button" onClick={() => removeRow(index)} aria-label="Remove item" className="grid h-8 w-8 shrink-0 place-items-center rounded-md text-white/35 hover:bg-red-500/10 hover:text-red-200"><X className="h-3.5 w-3.5" /></button>
+            <button type="button" onClick={() => removeRow(index)} aria-label="Remove item" className="grid h-8 w-8 pointer-coarse:h-11 pointer-coarse:w-10 shrink-0 place-items-center rounded-md text-white/35 hover:bg-red-500/10 hover:text-red-200"><X className="h-3.5 w-3.5" /></button>
           </li>)}
         </ul>
-        <button type="button" onClick={() => insertAfter(rows.length - 1, false)} className="mt-2 inline-flex min-h-9 items-center gap-1.5 rounded-lg px-2 text-caption text-cyan-100/80 hover:bg-cyan-400/10"><Plus className="h-3.5 w-3.5" />Add item</button>
+        <button type="button" onClick={() => insertAfter(rows.length - 1, false)} className="mt-2 inline-flex min-h-9 pointer-coarse:min-h-11 items-center gap-1.5 rounded-lg px-2 text-caption text-cyan-100/80 hover:bg-cyan-400/10"><Plus className="h-3.5 w-3.5" />Add item</button>
         <p className="mt-1 text-caption text-[var(--text-muted)]">Enter adds an item · Tab indents (one level) · Backspace on an empty item removes it</p>
       </div>}
 

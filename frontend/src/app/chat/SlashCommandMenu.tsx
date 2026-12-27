@@ -54,7 +54,8 @@ function SlashCommandMenu({
 
   return (
     <div
-      className="absolute bottom-full left-0 mb-2 z-40 w-[22rem] max-w-[calc(100vw-1.5rem)] max-h-[min(32rem,calc(100dvh-6rem))] overflow-y-auto scrollbar-hide rounded-2xl border border-white/15 bg-slate-900/95 backdrop-blur-md shadow-xl p-1"
+      data-composer-menu=""
+      className="absolute bottom-full left-0 mb-2 z-40 w-[22rem] max-w-[calc(100vw-1.5rem)] max-h-[min(32rem,calc(var(--shell-height,100dvh)-6rem))] overflow-y-auto scrollbar-hide rounded-2xl border border-white/15 bg-slate-900/95 backdrop-blur-md shadow-xl p-1"
       role="listbox"
       aria-label="Slash commands"
     >

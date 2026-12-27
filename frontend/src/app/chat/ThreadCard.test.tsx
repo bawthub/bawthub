@@ -35,6 +35,7 @@ test("thread title and response preview keep real task quicklinks", () => {
       renaming={false}
       renameDraft=""
       deleting={false}
+      saving={false}
       onSelect={NOOP}
       onStartRename={NOOP}
       onRenameDraftChange={NOOP}

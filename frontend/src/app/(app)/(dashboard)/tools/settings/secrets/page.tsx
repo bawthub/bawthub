@@ -4,7 +4,11 @@ import { confirmAction } from "@/lib/ui/confirmAction";
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Loader2, LockKeyhole, Pencil, Trash2 } from "lucide-react";
+import { Notice } from "@/lib/ui/Notice";
+import { useSaveSection } from "@/lib/ui/SaveBar";
+import LoadError from "../../_components/LoadError";
 import SectionHeader from "../_components/SectionHeader";
+import { useIsAdmin } from "@/lib/useIsAdmin";
 import { useLiveRefresh } from "@/lib/notifications/liveRefresh";
 import { BOT_SECRETS_QUERY_KEY, EXPIRY_CHOICES, describeExpiry, deleteBotSecret, listBotSecrets, saveBotSecret, type BotSecret, type ExpiryChoice } from "@/lib/botSecrets";
 
@@ -15,7 +19,8 @@ import { BOT_SECRETS_QUERY_KEY, EXPIRY_CHOICES, describeExpiry, deleteBotSecret,
  */
 export default function SecretsSettingsPage() {
   const queryClient = useQueryClient();
-  const secrets = useQuery({ queryKey: BOT_SECRETS_QUERY_KEY, queryFn: listBotSecrets });
+  const isAdmin = useIsAdmin();
+  const secrets = useQuery({ queryKey: BOT_SECRETS_QUERY_KEY, queryFn: listBotSecrets, enabled: isAdmin });
   useLiveRefresh(() => { void queryClient.invalidateQueries({ queryKey: BOT_SECRETS_QUERY_KEY }); }, {
     windowEvents: ["bot-secrets:changed"],
   });
@@ -25,14 +30,12 @@ export default function SecretsSettingsPage() {
     <div className="flex flex-col gap-3">
       <SectionHeader
         title="Bot secrets"
-        description="Passwords, API keys and tokens you gave bots. Bots read a secret by name with bawt-secret; the value never enters chat."
+        description={`Passwords, API keys and tokens ${isAdmin ? "you gave" : "given to"} bots. Bots read a secret by name with bawt-secret; the value never enters chat.`}
       />
-      {secrets.isError && (
-        <p role="alert" className="rounded-lg bg-red-500/10 px-3 py-2 text-caption text-red-300">
-          {secrets.error instanceof Error ? secrets.error.message : "Couldn't load secrets."}
-        </p>
-      )}
-      {secrets.isLoading ? (
+      {!isAdmin ? (
+        <Notice tone="info">Only an admin can see or change these.</Notice>
+      ) : <LoadError what="Bot secrets" load={secrets} />}
+      {!isAdmin ? null : secrets.isLoading ? (
         <p className="text-caption text-white/50">Loading…</p>
       ) : secrets.data && secrets.data.length > 0 ? (
         <ul className="flex flex-col gap-2">
@@ -59,6 +62,8 @@ function SecretRow({ secret, editing, onEdit }: { secret: BotSecret; editing: bo
   const [expiry, setExpiry] = useState<ExpiryChoice>("never");
   const [busy, setBusy] = useState<"save" | "delete" | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const close = () => { setValue(""); setError(null); onEdit(false); };
+  useSaveSection({ dirty: editing && !!value, discard: close });
 
   const run = async (kind: "save" | "delete", action: () => Promise<unknown>) => {
     setBusy(kind);
@@ -131,7 +136,7 @@ function SecretRow({ secret, editing, onEdit }: { secret: BotSecret; editing: bo
             <button type="submit" disabled={!value || busy !== null} className="ml-auto inline-flex min-h-[44px] items-center gap-2 rounded-lg bg-violet-500/80 px-4 text-body font-medium text-white disabled:opacity-50">
               {busy === "save" && <Loader2 className="h-4 w-4 animate-spin" />} Save
             </button>
-            <button type="button" onClick={() => { setValue(""); onEdit(false); }} className="min-h-[44px] rounded-lg border border-white/10 px-3 text-body text-white/80">
+            <button type="button" disabled={busy !== null} onClick={close} className="min-h-[44px] rounded-lg border border-white/10 px-3 text-body text-white/80 disabled:opacity-50">
               Cancel
             </button>
           </div>

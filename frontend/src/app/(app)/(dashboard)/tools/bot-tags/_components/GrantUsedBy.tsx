@@ -106,7 +106,7 @@ export function GrantUsedBy({
         <p className="text-caption text-white/50"
           title={grants.data.supported ? "Bots use bots_grant_set; the runtime setting ops_grant_manager_capability names which bots may (unset means persons only)." : undefined}>
           {grants.data.supported
-            ? "Only a signed-in person can give or take this, unless a bot has been allowed to manage grants."
+            ? "Only an admin can give or take this, unless a bot has been allowed to manage grants."
             : "This llm-bawt has no grant route yet."}
         </p>
       )}

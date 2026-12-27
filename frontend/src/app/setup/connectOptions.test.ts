@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ANSWERS, checkProblem, haveFor, MORE, providerForKey, saveKeyProblem, seeAllLabel, UNMARKED_KEYS } from "./connectOptions";
+import { addressProblem, ANSWERS, checkProblem, haveFor, localServers, MORE, providerForKey, saveKeyProblem, seeAllLabel, UNMARKED_KEYS } from "./connectOptions";
 
 test("a key's first letters name its company, and look-alikes are asked about", () => {
   const known = { "sk-or-v1-abc": "openrouter", "sk-ant-api03-abc": "anthropic-api", "sk-ant-oat01-abc": "claude-setup-token", " sk-proj-abc ": "openai-api", "xai-abc": "xai" };
@@ -34,4 +34,15 @@ test("no credit, a refused key and an unreachable company are different problems
 test("the full list is described by what it holds", () => {
   assert.equal(seeAllLabel({ provider_id: "openrouter", billing: "openrouter", model_count: 489 }), "See all 489 models");
   assert.equal(seeAllLabel({ provider_id: "claude", billing: "claude-plan", model_count: 9 }), "See every model on this plan");
+});
+
+test("a local server that didn't connect is explained in the server's own words, with its command apart", () => {
+  assert.deepEqual(addressProblem(["Not reachable.\n\nStill nothing? Run this, then try again:\n\nsudo fix it", "other"]),
+    { title: "That didn’t connect.", help: "Not reachable.", linuxStep: { about: "Run this, then try again:", command: "sudo fix it" } });
+  assert.deepEqual(addressProblem(["A firewall is in the way. Run this, then try again:\n\nsudo open it"]),
+    { title: "That didn’t connect.", help: "A firewall is in the way. Run this, then try again:", command: "sudo open it" });
+  assert.equal(addressProblem(["Start Ollama."]).linuxStep, undefined);
+  assert.equal(addressProblem(["http://x is a llama.cpp server. Connect it under llama.cpp server instead.", "Still loading."]).help, "Still loading.");
+  assert.equal(localServers("http://localhost:11434")[0], "ollama");
+  assert.equal(localServers("http://localhost:8080")[0], "llama-server");
 });

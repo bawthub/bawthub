@@ -7,7 +7,7 @@
  * in-flight/error status.
  *
  * Precedence: while the draft is a direct message, this hook owns Enter, Tab,
- * arrows and Escape, and the Composer suppresses the custom slash menu and the
+ * and arrows, and the Composer suppresses the custom slash menu and the
  * ordinary send. A direct-message draft is never sent to the pane's own bot.
  */
 import { useCallback, useId, useMemo, useState, type KeyboardEvent, type RefObject } from "react";
@@ -15,6 +15,7 @@ import { useBots, isAgentBot, type BotRecord } from "@/lib/useBots";
 import { usePreference } from "@/lib/preferences";
 import { asBotSlug } from "@/lib/botSlug";
 import { notify } from "@/lib/notifications/notify";
+import { useOverlayEscape } from "@/lib/ui/useOverlayEscape";
 import { useNavigateToBot } from "../../useNavigateToBot";
 import { useChatStreamActions } from "../stream/chatStreamActions";
 import { useViewerAuthor } from "../useViewerAuthor";
@@ -107,6 +108,7 @@ export function useDirectMessage({
   const listId = useId();
   const activeIdx = Math.min(activeIdxRaw, Math.max(options.length - 1, 0));
   const menuVisible = parsed.kind === "picking" && !menuClosed;
+  useOverlayEscape(menuVisible, () => setMenuClosed(true), { within: textareaRef });
 
   const streamActions = useChatStreamActions();
   const viewerAuthor = useViewerAuthor(selectedUser);
@@ -239,11 +241,6 @@ export function useDirectMessage({
         if (n && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
           e.preventDefault();
           setActiveIdx((i) => (e.key === "ArrowDown" ? (i + 1) % n : (i - 1 + n) % n));
-          return true;
-        }
-        if (e.key === "Escape") {
-          e.preventDefault();
-          setMenuClosed(true);
           return true;
         }
         if ((enter || e.key === "Tab") && n) {

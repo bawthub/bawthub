@@ -33,7 +33,7 @@ const notLoading = { moshi: false, pocket: false, azure: false, grok: false };
 mock.module("./useAddVoice", { namedExports: { useAddVoice: () => ({
   // Like the real hook, rows come back whatever the source's health; the browser filters.
   rows: [moshiRow, azureRow],
-  pocketIds: new Set<string>(), loadingBy: notLoading, addedCount: { moshi: 0, pocket: 0, azure: 0, grok: 0 }, azureLoading: false, errors: [],
+  pocketIds: new Set<string>(), loadingBy: notLoading, failedBy: notLoading, addedCount: { moshi: 0, pocket: 0, azure: 0, grok: 0 }, azureLoading: false, errors: [],
   azureOn: false, grokOn: false, pocketOn: false, needs: {}, ...sources,
   add: async () => ({ provider: "moshi", id: "p225" }), registerPocket: async () => ({ id: "x" }), savedOf: () => null, refresh: async () => {},
 }) } });
@@ -92,6 +92,14 @@ test("no source is offered before the install's status loads, and a source that 
   assert.equal(scanButton?.hasAttribute("disabled"), true);
   assert.match(host.textContent ?? "", /This install can't add new voices right now/);
   assert.match(host.textContent ?? "", /Moshi voice server/);
+  await act(async () => { root.unmount(); });
+});
+
+test("sources that couldn't be read never also say they are loading (TASK-4224)", async () => {
+  sources = { sourcesKnown: false, moshiOn: true, unavailable: [], errors: ["Settings unavailable"] } as typeof sources;
+  const { host, root } = await mount();
+  assert.match(host.textContent ?? "", /Voice sources couldn't be loaded/);
+  assert.doesNotMatch(host.textContent ?? "", /Loading/);
   await act(async () => { root.unmount(); });
 });
 

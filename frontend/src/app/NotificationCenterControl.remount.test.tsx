@@ -6,6 +6,7 @@ import test, { mock } from "node:test";
 import React, { act } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Window } from "happy-dom";
+import { isFailureShownByCaller } from "@/lib/backgroundRequest";
 
 const window = new Window({ url: "http://localhost/tasks" });
 Object.defineProperties(globalThis, {
@@ -34,14 +35,18 @@ const counts = (n: number) => ({ "bot-a": { INFO: n, WARNING: 0, CRITICAL: 0 } }
 const settle = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 10)); });
 
 async function mount(t: { mock: typeof mock }) {
-  const state = { unread: 6, asOf: 1_000, reads: 0 };
+  const state = { unread: 6, asOf: 1_000, reads: 0, marks: [] as boolean[], down: false, held: undefined as Promise<void> | undefined };
   t.mock.method(globalThis, "fetch", async (url: unknown, init?: RequestInit) => {
     if (String(url).startsWith("/api/notifications?")) {
       state.reads += 1;
+      state.marks.push(isFailureShownByCaller(String(url), init));
+      await state.held;
+      if (state.down) return Response.json({ detail: "The database is busy" }, { status: 500 });
       return Response.json({ items: [], unreadByBot: counts(state.unread), asOf: state.asOf });
     }
     if (String(url) === "/api/notifications/mark-read") {
       assert.deepEqual(JSON.parse(String(init?.body)).all, true);
+      assert.equal(isFailureShownByCaller(String(url), init), true);
       frame(5_000, 0);
       return Response.json({ ok: true });
     }
@@ -52,7 +57,7 @@ async function mount(t: { mock: typeof mock }) {
   const { default: Bell } = await import("./NotificationCenterControl");
   const { default: Sync } = await import("./notifications/PendingApprovalsSync");
   const { createRoot } = await import("react-dom/client");
-  const client = new QueryClient();
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host);
@@ -128,4 +133,71 @@ test("Escape closes the open panel and returns focus to the bell", async (t) => 
     assert.equal(markAll(), false);
     assert.ok(document.activeElement === button);
   } finally { await bell.end(); }
+});
+
+test("a feed still loading says so beside an alert, which alone would read as the whole list", async (t) => {
+  const bell = await mount(t);
+  let release = () => {};
+  bell.state.held = new Promise((resolve) => { release = resolve; });
+  health.push({ key: "disk", label: "Disk is nearly full", severity: "WARNING", reason: "92% used", startedAt: null });
+  const said = () => document.body.textContent ?? "";
+  try {
+    await bell.show(true);
+    await act(async () => bell.host.querySelector("button")!.click());
+    assert.match(said(), /Disk is nearly full.*Loading notifications…/);
+    release();
+    await settle();
+    assert.match(said(), /Disk is nearly full/);
+    assert.doesNotMatch(said(), /Loading notifications…/);
+  } finally { health.length = 0; await bell.end(); }
+});
+
+test("a feed that didn't load says why in the panel and Retry reads it again", async (t) => {
+  const bell = await mount(t);
+  bell.state.down = true;
+  const said = () => document.body.textContent ?? "";
+  try {
+    await bell.show(true);
+    await act(async () => bell.host.querySelector("button")!.click());
+    assert.match(said(), /Notifications couldn't be loaded.*The database is busy/);
+    assert.doesNotMatch(said(), /No notifications yet/);
+    bell.state.down = false;
+    await act(async () => Array.from(document.querySelectorAll("button")).find((b) => b.textContent === "Retry")!.click());
+    await settle();
+    assert.doesNotMatch(said(), /couldn't be loaded/);
+    assert.match(said(), /No notifications yet/);
+    assert.equal(bell.badge(), "6");
+  } finally { await bell.end(); }
+});
+
+test("a Retry that fails too says so once: in the open panel, or as a notice if the bell was closed", async (t) => {
+  const { useNotificationStore } = await import("@/lib/notifications/useNotificationStore");
+  const notices = () => useNotificationStore.getState().notifications.map((n) => n.title);
+  useNotificationStore.getState().clear();
+  const bell = await mount(t);
+  bell.state.down = true;
+  const said = () => document.body.textContent ?? "";
+  const toggle = () => act(async () => bell.host.querySelector("button")!.click());
+  const retry = () => act(async () => Array.from(document.querySelectorAll("button")).find((b) => b.textContent === "Retry")!.click());
+  try {
+    await bell.show(true);
+    await toggle();
+    await retry();
+    await settle();
+    assert.match(said(), /Notifications couldn't be loaded.*The database is busy/);
+    assert.deepEqual(notices(), []);
+
+    let release = () => {};
+    bell.state.held = new Promise((resolve) => { release = resolve; });
+    await retry();
+    await toggle();
+    release();
+    await settle();
+    assert.deepEqual(notices(), ["Notifications couldn't be loaded"]);
+
+    // A read nobody pressed Retry for still reports itself.
+    await act(async () => { globalThis.window.dispatchEvent(new CustomEvent("app:resync", { detail: { reason: "wake", gapMs: 0 } })); });
+    await settle();
+    assert.deepEqual(bell.state.marks, [false, true, true, false]);
+  } finally { useNotificationStore.getState().clear(); await bell.end(); }
 });

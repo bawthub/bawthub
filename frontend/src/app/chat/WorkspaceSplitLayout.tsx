@@ -14,6 +14,7 @@ import { useBots } from "@/lib/useBots";
 import { useRoutePaneNavDock } from "./useRoutePaneNavDock";
 import PinnedPaneUnpinButton from "./PinnedPaneUnpinButton";
 import AutopilotToggle from "./AutopilotToggle";
+import { pinnedChatPageLink } from "./pinnedChatLink";
 import { useAvatarChatSide, useWorkspaceChatPane } from "./workspaceChatPane";
 import { isStartRoute } from "../start/startPane";
 import { DEVICE_PREF_KEYS } from "@/lib/prefKeys";
@@ -122,6 +123,12 @@ export default function WorkspaceSplitLayout({
         <section
           data-workspace-pane={workspaceSplit ? "chat" : undefined}
           data-lead-pane={(workspaceSplit && !!shownPin) || undefined}
+          onClick={workspaceSplit || besidePage ? (event) => {
+            const page = pinnedChatPageLink(event);
+            if (!page) return;
+            event.preventDefault();
+            navigate(page);
+          } : undefined}
           className={`${workspaceSplit ? "workspace-chat-pane" : ""} relative min-h-0 min-w-0 overflow-hidden ${rows ? "w-full" : "h-full"} ${page && !besidePage ? "hidden" : ""}`}
           style={workspaceSplit ? { width: `${leftPct}%` } : { flex: `${besidePage ? sizes[0]! : 100} 1 0%` }}
           aria-label={onChat ? undefined : sidePanes.length > 1 ? "Chat panes" : ownChat ? `${pinnedBot} chat` : `Pinned ${pinnedBot} chat`}

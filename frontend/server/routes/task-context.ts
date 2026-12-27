@@ -1,10 +1,7 @@
+import type { TaskConversationContext } from "@/lib/wire/tasks";
 import { Hono } from "hono";
 import type { AppEnv } from "../lib/env";
-import {
-  loadTaskConversationContext,
-  TaskConversationContextError,
-  type TaskConversationContext,
-} from "../lib/taskConversationContext";
+import { loadTaskConversationContext, TaskConversationContextError } from "../lib/taskConversationContext";
 import { TaskConversationStoreError } from "../lib/taskConversationStore";
 import { isTaskRef } from "../lib/taskConversationValidation";
 import { boundUser } from "../lib/identity/requestUser";

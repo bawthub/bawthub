@@ -21,6 +21,7 @@ export function GutterRow({
   isSelf,
   palette,
   align = "start",
+  kind,
   children,
 }: {
   showAvatar: boolean;
@@ -28,11 +29,14 @@ export function GutterRow({
   isSelf: boolean;
   palette: BotColorPalette | null;
   align?: "start" | "center";
+  /** What the row holds, so globals.css can hang the author tab on a bubble
+   *  right after it and close up a work rail with nothing in it (TASK-4259). */
+  kind?: "author" | "work" | "bubble";
   children: React.ReactNode;
 }) {
   const opsApprover = useIsOpsApprover(author.entityType === "bot" ? author.entityId : null);
   return (
-    <div className={`flex ${align === "center" ? "items-center" : "items-start"} gap-3 ${isSelf ? "flex-row-reverse" : "flex-row"}`}>
+    <div data-turn-row={kind} data-avatar-row={(showAvatar && !!palette) || undefined} className={`flex ${align === "center" ? "items-center" : "items-start"} gap-3 ${isSelf ? "flex-row-reverse" : "flex-row"}`}>
       <div className="hidden w-10 shrink-0 wide-chat:block">
         {showAvatar && palette && (
           <BotAvatar

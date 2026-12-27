@@ -7,14 +7,14 @@ import type { DateSortDirection } from "@/app/tools/DateSortIndicator";
 import { Notice } from "@/lib/ui/Notice";
 import { memoryKeys } from "../_lib/memoryKeys";
 import { formatTimeRange, msgCount, SUMMARIES_ANCHOR, visibleSummaries } from "../_lib/summaryList";
-import { Btn, inp } from "./memoryUi";
+import { Btn, HighlightText, inp, panel } from "./memoryUi";
 
 /**
  * The one list of a bot's conversation summaries (TASK-4067). Mount it with
  * `key={botId}`: the open confirmation and notice belong to that bot, and rows
  * are read per bot, so a slow reply never shows or deletes another bot's.
  */
-export default function SummaryList({ botId }: { botId: string }) {
+export default function SummaryList({ botId, botName }: { botId: string; botName: string }) {
   const queryClient = useQueryClient();
   const query = useQuery({
     queryKey: memoryKeys.summaries(botId), queryFn: () => toolsApi.getSummaries(botId),
@@ -35,6 +35,7 @@ export default function SummaryList({ botId }: { botId: string }) {
   const all = query.data?.summaries ?? [];
   const shown = visibleSummaries(all, filter, direction);
   const needle = filter.trim();
+  const covered = all.reduce((sum, s) => sum + (s.message_count ?? 0), 0);
 
   // Shown where the row is or was, so it's in view however far down the list.
   const noticeAt = notice ? noticeIndex(notice, shown) : -1;
@@ -66,17 +67,24 @@ export default function SummaryList({ botId }: { botId: string }) {
     <section
       ref={section}
       id={SUMMARIES_ANCHOR}
-      className="scroll-mt-[calc(var(--app-nav-height,56px)+var(--ops-strip-offset,0px)+0.5rem)] rounded-2xl border border-white/[0.08] bg-white/[0.025] p-3"
+      className={`scroll-mt-[calc(var(--app-nav-height,56px)+var(--ops-strip-offset,0px)+0.5rem)] ${panel}`}
     >
       <div className="flex flex-col gap-2 @xl:flex-row @xl:items-center @xl:justify-between">
-        <h2 className="text-body font-semibold text-white">
-          Summaries
-          {query.data ? (
-            <span className="ml-1.5 text-caption font-normal text-white/45">
-              ({needle ? `${shown.length} of ${all.length}` : all.length})
-            </span>
+        <div className="min-w-0">
+          <h2 className="text-body font-semibold text-white">
+            Summaries of your chats with {botName}
+            {query.data ? (
+              <span className="ml-1.5 text-caption font-normal text-white/45">
+                ({needle ? `${shown.length} of ${all.length}` : all.length})
+              </span>
+            ) : null}
+          </h2>
+          {covered ? (
+            <p className="mt-0.5 text-caption text-white/60">
+              Recaps of {covered.toLocaleString()} older message{covered === 1 ? "" : "s"} that new chats carry over
+            </p>
           ) : null}
-        </h2>
+        </div>
         <div className="flex items-center gap-1.5">
           <label className="relative min-w-0 flex-1">
             <span className="sr-only">Filter summaries</span>
@@ -174,18 +182,5 @@ function SummaryRow({ summary: s, query, confirming, deleting, onAsk, onCancel, 
         </div>
       ) : null}
     </div>
-  );
-}
-
-function HighlightText({ text, query }: { text: string; query: string }) {
-  if (!query) return <>{text}</>;
-  const escaped = query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  return (
-    <>
-      {text.split(new RegExp(`(${escaped})`, "gi")).map((part, i) =>
-        part.toLowerCase() === query.toLowerCase()
-          ? <mark key={i} className="rounded-sm bg-cyan-400/30 px-0.5 text-cyan-100">{part}</mark>
-          : part)}
-    </>
   );
 }

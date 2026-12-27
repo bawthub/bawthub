@@ -2,6 +2,7 @@
 
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Maximize2, Minimize2 } from "lucide-react";
+import { useBackClosesViewer } from "@/lib/navigationGuard";
 import { PopupShell } from "@/lib/ui/PopupShell";
 
 /** One live scene at a time; fullscreen escapes the routed/split-pane container. */
@@ -11,6 +12,7 @@ export function CampusMapFrame({ portrait, aspectRatio, children }: {
   children: (portrait: boolean) => ReactNode;
 }) {
   const [fullscreen, setFullscreen] = useState(false);
+  useBackClosesViewer(fullscreen);
   const [fullscreenPortrait, setFullscreenPortrait] = useState(portrait);
   const fullscreenMap = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {

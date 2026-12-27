@@ -1,6 +1,6 @@
 "use client";
 
-import { noteDreams } from "./dreams/dreams"; import { applyReplyHeardEvent } from "./heard/heardReply"; import { handleMessagesRemoved } from "./history/messagesRemoved";
+import { noteDreams } from "./dreams/dreams"; import { applyReplyHeardEvent } from "./heard/heardReply"; import { handleMessagesRemoved } from "./history/messagesRemoved"; import { showSavedMessage } from "./history/savedMessage";
 import { useEffect } from "react"; import { noteLiveTurnEvent } from "../avatar/emotes/livePhase";
 import { resumeGapMs } from "./history/longGapRecovery"; import { applyResponseAudioEvent, noteTurnPrompt } from "./responseAudio/responseAudioStore";
 import { createSseResumeLifecycle, firstConnectReplayPending, firstConnectSinceQuery } from "./stream/sseResumeLifecycle";
@@ -18,7 +18,7 @@ import { resolveAndCacheTurnMessageId } from "./resolveTurnMessageId";
 import { applyTurnCompleteMetadata } from "./turns/graftTurnCompleteMetadata";
 import { openLiveStream, type LiveStream } from "@/lib/liveStream";
 import { getSseConsumerId } from "./stream/sseConsumerId";
-import { isServerOutage } from "../notifications/serverOutage";
+import { isServerOutage, notePathHealthy } from "../notifications/serverOutage";
 import { recordResumeCursor, resumeQuery, seedResumeCursors } from "./stream/resumeCursor";
 import { liteGate, interruptPromotions, onLiteHello, resetLitePromotion } from "./stream/litePromotion";
 import { liteQuery, useLiteStreamKey } from "./stream/useLiteStreamKey";
@@ -448,7 +448,7 @@ export function dispatchUnifiedEvent(rawData: string, userId?: string, opts: { f
       if (data.bot_id && data.session && typeof data.session.id === "string") {
         useThreadStore.getState().applySessionUpdate(data.bot_id, evUser, data.session);
       }
-    } else if (data?._type === "messages_removed") handleMessagesRemoved(data); else if (data?._type === "topic_report") handleTopicReport(data); else if (data?._type === "session_resumed") _liveHandlers.sessionResumed(data); else if (data?._type === "response_audio") applyResponseAudioEvent(data); else if (data?._type === "reply_heard") applyReplyHeardEvent(data); else if (data?._type === "dream") noteDreams([data.dream]);
+    } else if (data?._type === "messages_removed") handleMessagesRemoved(data); else if (data?._type === "topic_report") { handleTopicReport(data); showSavedMessage(data); } else if (data?._type === "call_line") showSavedMessage(data); else if (data?._type === "session_resumed") _liveHandlers.sessionResumed(data); else if (data?._type === "response_audio") applyResponseAudioEvent(data); else if (data?._type === "reply_heard") applyReplyHeardEvent(data); else if (data?._type === "dream") noteDreams([data.dream]);
     else if (data?._type === "session_reset") {
       chatDebug("sse", data.bot_id ?? "global", { event: "session_reset", sessionKey: data.session_key, hadSession: data.had_session, provider: data.provider });
       _liveHandlers.sessionReset(data as SessionResetEvent);
@@ -547,6 +547,12 @@ export function useUnifiedEventStream({
     const markActivity = () => {
       st.lastActivityAt = Date.now();
     };
+    // TASK-4264: on an idle page a frame may be the only sign the server is back.
+    // Not for hello: it reads the outage to decide whether to reload.
+    const noteLiveFrame = () => {
+      markActivity();
+      notePathHealthy("/api/chat/proxy/v1/ws");
+    };
 
     const scheduleReconnect = (immediate = false) => {
       if (cancelled || st.reconnectTimer) return;
@@ -601,10 +607,10 @@ export function useUnifiedEventStream({
       // comments, EventSource surfaces it — it is the only liveness proof a
       // quiet stream has, and what lets the watchdog below catch a socket a
       // proxy hop left open after the upstream died.
-      st.es.addEventListener("heartbeat", () => markActivity());
+      st.es.addEventListener("heartbeat", noteLiveFrame);
 
       st.es.addEventListener("event", (e: MessageEvent) => {
-        markActivity(); dispatchUnifiedEvent(e.data, streamUserId);
+        noteLiveFrame(); dispatchUnifiedEvent(e.data, streamUserId);
       });
 
       st.es.onerror = onStreamError;

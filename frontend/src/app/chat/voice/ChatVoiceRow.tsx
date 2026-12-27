@@ -7,6 +7,10 @@ import { useBotBySlug } from "@/lib/useBots";
 import { useChatVoiceControls } from "../useChatVoiceControls";
 import { botVoice } from "./botVoice";
 import { useSpeakToggle } from "./useSpeakToggle";
+import { useIsAdmin } from "@/lib/useIsAdmin";
+
+/** TTS settings are admin-only, so anyone else is pointed to an admin. */
+const ASK_ADMIN = "Ask an admin to set a voice for this bot.";
 
 export function voiceRowLabel(voiceId: string | null, voices: { id: string; name: string | null }[], loading = false): string {
   if (loading) return "Loading voice…";
@@ -23,6 +27,7 @@ export default function ChatVoiceRow({ selectedBot, onOpen, ref, flush = false }
 }) {
   const { bot, isLoading: botLoading } = useBotBySlug(selectedBot);
   const { voice: baseVoice } = botVoice(bot);
+  const isAdmin = useIsAdmin();
   const { ttsUp, voiceUnavailableReason, voices, voicesLoading, voiceLoading, effectiveVoiceId } =
     useChatVoiceControls(selectedBot, baseVoice, botLoading);
   const unavailable = !effectiveVoiceId || ttsUp === false;
@@ -43,7 +48,7 @@ export default function ChatVoiceRow({ selectedBot, onOpen, ref, flush = false }
         type="button"
         onClick={onOpen}
         aria-label={`Voice settings, ${label}, ${status}`}
-        title={displayLoading ? "Loading voice…" : !effectiveVoiceId ? "No voice set. Choose a default in TTS settings." : voiceUnavailableReason ?? status}
+        title={displayLoading ? "Loading voice…" : !effectiveVoiceId ? isAdmin ? "No voice set. Choose a default in TTS settings." : ASK_ADMIN :voiceUnavailableReason ?? status}
         className="flex min-h-11 min-w-0 flex-1 items-center gap-2 rounded-md text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300/70"
       >
         <Volume2 aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-white/75" />
@@ -60,7 +65,7 @@ export default function ChatVoiceRow({ selectedBot, onOpen, ref, flush = false }
         on={canToggle && enabled} disabled={!canToggle} onChange={toggle} className="mx-1" />
       </div>
       {!voiceLoading && !effectiveVoiceId && (
-        <span className="block pb-1 pl-5 text-caption text-white/50">Set a default in TTS settings</span>
+        <span className="block pb-1 pl-5 text-caption text-white/50">{isAdmin ? "Set a default in TTS settings" : ASK_ADMIN}</span>
       )}
     </div>
   );

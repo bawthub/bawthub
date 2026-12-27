@@ -25,6 +25,7 @@ import { listPlayground } from "../../playground/api";
 import { usePlaygroundLive } from "../../playground/usePlaygroundLive";
 import { UNPLACED, type CampusState, type PlaceId } from "./campusModel";
 import { useCampus } from "./useCampus";
+import RetryButton from "../../tasks/_components/RetryButton";
 import { PreviewCard } from "./PreviewCard";
 import { HarnessCard } from "./HarnessCard";
 import { placePreview } from "./campusPreview";
@@ -33,6 +34,7 @@ import { PanelRightClose, PanelRightOpen } from "lucide-react";
 import { switchFormat, useDevicePreference } from "@/lib/devicePreference";
 import { DEVICE_PREF_KEYS } from "@/lib/prefKeys";
 
+const DIRECTORY_PANEL = "rounded-[var(--radius-lg)] border border-white/10 bg-white/[0.03] p-3";
 const PANEL_FORMAT = switchFormat("open", "closed", true);
 
 export default function CampusPage() {
@@ -115,12 +117,14 @@ export default function CampusPage() {
             <CampusScene state={campus.state} bots={bots} onMoves={campus.onMoves} reducedMotion={reducedMotion}
               selectedPlace={selected} productionUrl={production.data ?? null} playground={playground} portrait={mapPortrait} />
           ) : (
-            <EmptyScene status={campus.status} />
+            <EmptyScene status={campus.status} onRetry={campus.retry} />
           )}
         </CampusMapFrame>
         <aside id="campus-directory" hidden={!directoryOpen} className={`min-w-0 scroll-mt-3 ${portrait ? "order-first" : "campus-directory-wide"}`}>
-          <PlacePanel state={campus.state} placed={placed} layout={layout} selected={ready ? selected : null}
-            onBack={() => setSelected(null)} onSelect={setSelected} compact={portrait} />
+          {ready ? (
+            <PlacePanel state={campus.state} placed={placed} layout={layout} selected={selected}
+              onBack={() => setSelected(null)} onSelect={setSelected} compact={portrait} />
+          ) : <EmptyDirectory status={campus.status} />}
         </aside>
       </div>
     </div>
@@ -143,14 +147,28 @@ function StatusPill({ status, sse }: { status: string; sse: string }) {
   );
 }
 
-function EmptyScene({ status }: { status: string }) {
+function EmptyScene({ status, onRetry }: { status: string; onRetry: () => void }) {
   const text = status === "unavailable"
     ? "The location feed isn't available on this server yet."
-    : status === "error" ? "Couldn't load where bots are. It retries when the stream reconnects." : "Loading the campus…";
+    : status === "error" ? "Couldn't load where bots are." : "Loading the campus…";
   return (
-    <div className="campus-viewport flex h-full items-center justify-center rounded-[var(--radius-lg)] p-6 text-center text-body text-white/60">
+    <div className="campus-viewport flex h-full flex-col items-center justify-center gap-1 rounded-[var(--radius-lg)] p-6 text-center text-body text-white/60">
       {text}
+      {status === "error" && <RetryButton onRetry={onRetry} />}
     </div>
+  );
+}
+
+/** Before the first load nothing is known, so no place is called empty. The map has the Retry. */
+function EmptyDirectory({ status }: { status: string }) {
+  const text = status === "unavailable"
+    ? "Locations aren't available on this server yet."
+    : status === "error" ? "Couldn't load who's where." : "Loading who's where…";
+  return (
+    <section className={DIRECTORY_PANEL} aria-label="Campus directory">
+      <h2 className="mb-2 text-body font-semibold text-white">Directory</h2>
+      <p className="text-caption text-white/60">{text}</p>
+    </section>
   );
 }
 
@@ -194,7 +212,7 @@ function PlacePanel({ state, placed, layout, selected, onBack, onSelect, compact
     const names = (ids: string[]) => ids.map((id) => placed.find((p) => p.bot.slug === id)?.bot.name ?? id).join(", ");
     const preview = placePreview(state, building.id);
     return (
-      <section className="rounded-[var(--radius-lg)] border border-white/10 bg-white/[0.03] p-3" aria-label={`${building.label} details`}>
+      <section className={DIRECTORY_PANEL} aria-label={`${building.label} details`}>
         <button type="button" onClick={onBack} className="mb-2 min-h-11 text-caption text-white/55 hover:text-white">← Directory</button>
         <h2 className="text-body font-semibold text-white">{building.label}</h2>
         <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-caption">
@@ -213,7 +231,7 @@ function PlacePanel({ state, placed, layout, selected, onBack, onSelect, compact
 
   const unplaced = occupants(UNPLACED);
   return (
-    <section className="rounded-[var(--radius-lg)] border border-white/10 bg-white/[0.03] p-3" aria-label="Campus directory">
+    <section className={DIRECTORY_PANEL} aria-label="Campus directory">
       <h2 className="mb-2 text-body font-semibold text-white">Directory</h2>
       <div className={compact ? "grid grid-cols-2 gap-2" : "flex flex-col gap-3"}>
         {layout.buildings.map((b) => (

@@ -1,5 +1,6 @@
 import asyncio
 import json
+import re
 from collections.abc import Callable, Iterator
 from typing import Any, cast
 
@@ -7,10 +8,11 @@ import httpx
 import numpy as np
 import pytest
 
-from bawthub.tts.base_provider import TTSAudioChunk, TTSWordTiming
+from bawthub.tts.base_provider import TTSAudioChunk, TTSProviderError, TTSWordTiming
 from bawthub.tts.pocket_provider import PocketTTSProvider
 from bawthub.tts.pocket_segments import SENTENCE_PAUSE_S, PocketTextBuffer
 from bawthub.tts.registry import TTSProviderRegistry
+from bawthub.tts.segmented import SegmentedTTS
 from bawthub.tts.settings.models import PocketSettings, VoiceUpsert
 from bawthub.tts.settings.store import MemoryRepository, TtsSettingsStore, set_store
 
@@ -188,6 +190,29 @@ async def test_stream_audio_and_transcript_without_gpu_claim(store: TtsSettingsS
 
 
 @pytest.mark.asyncio
+async def test_numbers_are_spoken_as_words_but_timed_as_written(
+    store: TtsSettingsStore,
+):
+    requests = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(json.loads(request.content)["text"])
+        return httpx.Response(
+            200, headers=HEADERS, content=np.full(72000, 0.05, dtype="<f4").tobytes()
+        )
+
+    async with provider(handler) as session:
+        await session.send("Granite 4.2 costs $3.50.")
+        await session.send_eos()
+        words = [m async for m in session if isinstance(m, TTSWordTiming)]
+    assert requests == ["Granite four point two costs three dollars and fifty cents."]
+    assert "".join(w.text for w in words) == "Granite 4.2 costs $3.50. "
+    # The time a word gets follows how long it takes to say.
+    lengths = {w.text.strip(): w.stop_s - w.start_s for w in words}
+    assert lengths["4.2"] > lengths["costs"]
+
+
+@pytest.mark.asyncio
 async def test_each_pocket_worker_segment_drops_only_its_two_ms_startup_tick(
     store: TtsSettingsStore,
 ):
@@ -331,10 +356,20 @@ async def test_slow_text_is_spoken_at_a_comma_and_waits_while_speech_plays(
     "status,headers,data,match",
     [
         (429, HEADERS, b"", "busy"),
-        (500, HEADERS, b"", "failed"),
+        (500, HEADERS, b"", "answered 500"),
         (200, {}, b"", "format"),
-        (200, HEADERS | {"X-Pocket-Model-Revision": "other"}, b"", "current mode"),
-        (200, HEADERS | {"X-Pocket-Voice-State-Sha256": "c" * 64}, b"", "current mode"),
+        (
+            200,
+            HEADERS | {"X-Pocket-Model-Revision": "other"},
+            b"",
+            "Choose another voice",
+        ),
+        (
+            200,
+            HEADERS | {"X-Pocket-Voice-State-Sha256": "c" * 64},
+            b"",
+            "Choose another voice",
+        ),
         (200, HEADERS, b"x", "truncated"),
         (200, HEADERS, b"", "no audio"),
         (200, HEADERS, np.array([float("nan")], dtype="<f4").tobytes(), "invalid PCM"),
@@ -349,14 +384,19 @@ async def test_worker_errors_surface(
     data: bytes,
     match: str,
     monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
 ):
     monkeypatch.setattr("bawthub.tts.pocket_provider.POCKET_BUSY_WAIT_S", 0.0)
     session = provider(lambda _: httpx.Response(status, headers=headers, content=data))
     async with session:
         await session.send("Hi.")
         await session.send_eos()
-        with pytest.raises(RuntimeError, match=match):
+        with pytest.raises(TTSProviderError) as failure:
             _ = [m async for m in session]
+    # The log says what broke; the person reads what to do about it.
+    assert match in caplog.text
+    assert re.search("[Tt]ry again|[Cc]hoose another voice", str(failure.value))
+    assert "Pocket" not in str(failure.value)
 
 
 @pytest.mark.asyncio
@@ -415,7 +455,7 @@ async def test_voice_missing_from_current_mode_is_reported_not_substituted(
     async with session:
         await session.send("Hi.")
         await session.send_eos()
-        with pytest.raises(RuntimeError, match="current mode. Choose another voice"):
+        with pytest.raises(RuntimeError, match="available. Choose another voice"):
             _ = [m async for m in session]
     row = store.voice("pocket", "pocket:melina")
     assert row is not None and row.config == RECEIPT
@@ -425,8 +465,6 @@ async def test_voice_missing_from_current_mode_is_reported_not_substituted(
 async def test_partial_transport_failure_is_actionable_not_success(
     store: TtsSettingsStore,
 ):
-    from bawthub.tts.base_provider import TTSProviderError
-
     class BrokenStream(httpx.AsyncByteStream):
         async def __aiter__(self):
             yield np.full(480, 0.05, dtype="<f4").tobytes()
@@ -441,7 +479,7 @@ async def test_partial_transport_failure_is_actionable_not_success(
         iterator = aiter(session)
         assert isinstance(await anext(iterator), TTSAudioChunk)
         with pytest.raises(
-            TTSProviderError, match="Reconnect or select another voice"
+            TTSProviderError, match="Try again or choose another voice"
         ) as failure:
             await anext(iterator)
         assert "private transport detail" not in str(failure.value)
@@ -538,7 +576,7 @@ async def test_disabled_or_unknown_voice_fails_closed(store: TtsSettingsStore):
     store.delete_voice("pocket", "pocket:melina")
     registry = TTSProviderRegistry([session])
     assert await registry.select_template("pocket:melina") is None
-    with pytest.raises(RuntimeError, match="call voice is unavailable"):
+    with pytest.raises(RuntimeError, match="This voice isn't available"):
         await session.__aenter__()
     disabled = PocketTTSProvider()
     assert not await disabled.probe_availability()
@@ -613,3 +651,55 @@ async def test_busy_worker_is_queued_not_failed(
         messages = [m async for m in session]
     assert calls == 3
     assert any(isinstance(m, TTSAudioChunk) for m in messages)
+
+
+@pytest.mark.asyncio
+async def test_a_later_part_of_a_reply_waits_for_the_part_before_it(
+    store: TtsSettingsStore,
+):
+    # TASK-4374: a reply that paused mid-writing had its second part made
+    # between two pieces of the first, which fell silent and then failed.
+    order: list[str] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        order.append(json.loads(request.content)["text"].split()[0])
+        return httpx.Response(
+            200, headers=HEADERS, content=np.full(4800, 0.05, "<f4").tobytes()
+        )
+
+    async def open_next() -> PocketTTSProvider:
+        session = provider(answer)
+        await session.__aenter__()
+        return session
+
+    async with SegmentedTTS(None, open_next, fail_fast=True) as reply:
+        await reply.send("First " + "word " * 30 + "end. Second " + "word " * 30)
+        await reply.end_segment()
+        await reply.send("Third part.")
+        await reply.send_eos()
+        assert [m async for m in reply]
+    assert order == ["First", "Second", "Third"]
+
+
+@pytest.mark.asyncio
+async def test_unplayed_speech_never_holds_the_worker_mid_request(
+    store: TtsSettingsStore,
+):
+    # The worker gives up on a listener that stops reading for five seconds.
+    finished: list[int] = []
+
+    class Long(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            for _ in range(200):  # 16 s of speech
+                yield np.full(1920, 0.05, dtype="<f4").tobytes()
+            finished.append(1)
+
+    session = provider(lambda _: httpx.Response(200, headers=HEADERS, stream=Long()))
+    async with session:
+        await session.send("First " + "word " * 30 + "end. Second " + "word " * 30)
+        await session.send_eos()
+        await wait_for(lambda: finished)
+        await asyncio.sleep(0.05)
+        assert len(finished) == 1  # the next request waits until this is played
+        assert [m async for m in session]
+    assert len(finished) == 2

@@ -41,8 +41,8 @@ test("a lane's Add model is locked to that account and offers only models it doe
     assert.match(text, /Anthropic · /);
     assert.match(text, /Subscription/);
     const offered = Array.from(dialog.querySelectorAll<HTMLButtonElement>("button[aria-pressed]")).map(b => b.textContent);
-    assert.deepEqual(offered, ["model-b", "model-c"], "model-a is already on this account; model-b is only on another");
-    assert.match(text, /2 to add · 1 already added/);
+    assert.deepEqual(offered, ["Model Bmodel-b", "Model Cmodel-c"], "model-a is already on this account; model-b is only on another");
+    assert.match(text, /2 models · 1 already added/);
     assert.equal(requested.length, 1);
   } finally { await act(async () => root.unmount()); host.remove(); }
 });

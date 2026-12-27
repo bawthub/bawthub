@@ -10,7 +10,7 @@ import fs from "node:fs/promises";
 import { prisma } from "./prisma";
 import { readBlob, runGit, type GitResult } from "./git";
 import { pathInside, realPathInside } from "./repoFileBoundary";
-import { MAX_FILE_BYTES, readWorktreeFile } from "./readRepoFile";
+import { MAX_FILE_BYTES, readWorktreeFile, type MayRead } from "./readRepoFile";
 import {
   aheadBehind,
   discoverWorktrees,
@@ -393,6 +393,9 @@ export class UnsupportedRepoDiffError extends Error {
   }
 }
 
+/** `mayRead` said no to the file in the folder. */
+export class RefusedRepoDiffError extends Error {}
+
 /** The file was committed, staged or reverted after the caller's status scan. */
 export class StaleRepoDiffError extends Error {
   constructor() {
@@ -405,10 +408,14 @@ export async function loadRepoDiff(
   abs: string,
   file: string,
   staged: boolean,
-  /** The file's entry from a status read just now; skips reading status again. */
-  known?: Pick<FileEntry, "status">,
+  options: {
+    /** The file's entry from a status read just now; skips reading status again. */
+    known?: Pick<FileEntry, "status">;
+    /** Asked before the folder's copy is read; Git's own copies need no asking. */
+    mayRead?: MayRead | null;
+  } = {},
 ): Promise<RepoDiffData> {
-  let entry = known;
+  let entry = options.known;
   if (!entry) {
     const currentFiles = await dirtyFiles(abs);
     if (!currentFiles) throw new Error("git status failed");
@@ -442,7 +449,8 @@ export async function loadRepoDiff(
     newText = blob.text;
     truncated ||= blob.truncated;
   } else {
-    const worktree = await readWorktreeFile(abs, file);
+    const worktree = await readWorktreeFile(abs, file, options.mayRead);
+    if (worktree.kind === "refused") throw new RefusedRepoDiffError();
     if (worktree.kind === "binary") {
       return { oldText: "", newText: "", binary: true, truncated: false };
     }

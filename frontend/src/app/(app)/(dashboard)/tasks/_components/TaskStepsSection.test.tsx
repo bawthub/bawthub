@@ -1,7 +1,8 @@
+import type { StepStatus } from "@/lib/wire/tasks";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { AgentStep, StepStatus } from "@/app/tasks/api";
+import type { AgentStep } from "@/app/tasks/api";
 import TaskStepsSection, { RECENT_STEP_COUNT, visibleSteps } from "./TaskStepsSection";
 
 function step(index: number, status: StepStatus = "COMPLETED", output: string | null = null): AgentStep {

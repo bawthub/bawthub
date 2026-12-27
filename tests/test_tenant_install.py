@@ -69,6 +69,19 @@ if [[ "${FAKE_BOOTSTRAP_FAIL:-0}" == 1 ]]; then
   echo 'Database could not start: disk is full' >&2
   exit 9
 fi
+if [[ "${FAKE_PART_FAIL:-0}" == 1 && ( "$1" == update || ( "$1" == up && -z "${BAWTHUB_GOING_BACK:-}" ) ) ]]; then
+  echo '  a normal log line' >&2
+  echo 'bootstrap: @failed The maintenance service (ops-reconciler) did not start: mixed versions' >&2
+  echo "bootstrap: @failed-next Running this again won't help." >&2
+  echo 'bootstrap: core services did not become healthy' >&2
+  [[ "$1" == up ]] || exit 5
+  exit 1
+fi
+if [[ "${FAKE_BOOTSTRAP_DIE:-0}" == 1 ]]; then
+  echo ' a normal log line' >&2
+  echo 'bootstrap: port 3000 is taken' >&2
+  exit 1
+fi
 # The core fails its first FAKE_CORE_FAIL starts, whatever the settings.
 if [[ "$1" == up ]] && (( $(grep -cx up "$here/../../bootstrap-calls") <= ${FAKE_CORE_FAIL:-0} )); then
   echo 'bootstrap: @core-failed app' >&2
@@ -123,6 +136,7 @@ if [[ "$1" == up ]]; then
   [[ -n "$sessions" || "$access" != signin ]] || sessions=on
   echo "bootstrap: @access $access" >&2
   echo "bootstrap: @sessions ${sessions:-off}" >&2
+  [[ -z "${FAKE_COMPUTER_ACCESS:-}" ]] || echo "bootstrap: @computer-access $FAKE_COMPUTER_ACCESS" >&2
   https_domain="$(sed -n 's/^HTTPS_DOMAIN=//p' "$here/tenant.env" | tail -n 1)"
   https_port="$(sed -n 's/^HTTPS_PORT=//p' "$here/tenant.env" | tail -n 1)"
   [[ "${https_port:-443}" != 443 ]] || https_port=""
@@ -850,14 +864,29 @@ esac
         **extra: str,
     ):
         """Real controlling TTY, even when the launcher's stdin is a pipe."""
-        pid, fd = pty.fork()
-        if pid == 0:
-            env = self.install_env(**extra)
-            path = str(script or self.src / "deploy/install.sh")
-            if piped:
-                pipe = 'path=$1; shell=$2; shift 2; cat "$path" | "$shell" -s -- "$@"'
-                os.execvpe(BASH, [BASH, "-c", pipe, "sh", path, BASH, *args], env)
-            os.execvpe(BASH, [BASH, path, *args], env)
+        path = str(script or self.src / "deploy/install.sh")
+        command = [BASH, path, *args]
+        if piped:
+            pipe = 'path=$1; shell=$2; shift 2; cat "$path" | "$shell" -s -- "$@"'
+            command = [BASH, "-c", pipe, "sh", path, BASH, *args]
+        # Not pty.fork(): parallel test workers have threads, and Python code run
+        # between fork and exec can deadlock. This small launcher takes the
+        # terminal as its controlling one, then becomes the command.
+        launcher = (
+            "import fcntl, os, sys, termios; "
+            "fcntl.ioctl(0, termios.TIOCSCTTY, 0); "
+            "os.execvp(sys.argv[1], sys.argv[1:])"
+        )
+        fd, terminal = pty.openpty()
+        process = subprocess.Popen(
+            [sys.executable, "-c", launcher, *command],
+            env=self.install_env(**extra),
+            stdin=terminal,
+            stdout=terminal,
+            stderr=terminal,
+            start_new_session=True,
+        )
+        os.close(terminal)
         output = bytearray()
         pending = list(answers)
         deadline = time.monotonic() + 20
@@ -876,13 +905,13 @@ esac
                     _, answer = pending.pop(0)
                     os.write(fd, (answer + "\n").encode())
             else:
-                os.kill(pid, 9)
+                process.kill()
                 self.fail(f"PTY timeout: {output.decode(errors='replace')}")
         finally:
             os.close(fd)
-            _, status = os.waitpid(pid, 0)
+            status = process.wait()
         self.assertFalse(pending, output.decode(errors="replace"))
-        return os.waitstatus_to_exitcode(status), output.decode(errors="replace")
+        return status, output.decode(errors="replace")
 
     def bootstrap_calls(self):
         calls = self.root / "home/bootstrap-calls"
@@ -1235,6 +1264,35 @@ esac
         resumed = self.run_install()
         self.assertEqual(resumed.returncode, 0, resumed.stderr)
         self.assertEqual(self.env_file.read_text(), before)
+
+    def test_a_failed_part_is_named_with_its_own_next_step(self):
+        failed = self.run_install(FAKE_PART_FAIL="1")
+        self.assertEqual(failed.returncode, 1)
+        _, _, end = failed.stderr.partition("Could not finish: ")
+        self.assertIn("ops-reconciler) did not start: mixed versions", end)
+        self.assertIn("Running this again won't help.", end)
+        self.assertIn("Details: ", end)
+        self.assertNotIn("run the same command again", end)
+        self.assertNotIn("normal log line", failed.stderr)
+        log = Path(end.split("Details: ")[1].splitlines()[0]).read_text()
+        self.assertIn("normal log line", log)
+        self.assertIn("mixed versions", log)
+
+    def test_bootstraps_own_reason_replaces_the_log_lines(self):
+        failed = self.run_install(FAKE_BOOTSTRAP_DIE="1")
+        self.assertEqual(failed.returncode, 1)
+        _, _, end = failed.stderr.partition("Could not finish: ")
+        self.assertIn("  port 3000 is taken\nFix the issue above", end)
+        self.assertNotIn("normal log line", failed.stderr)
+
+    def test_an_update_that_went_back_says_which_part_failed(self):
+        self.existing_install()
+        self.publish_release("d")
+        result = self.run_install("update", FAKE_PART_FAIL="1")
+        self.assertEqual(result.returncode, 3, result.stderr)
+        _, _, end = result.stderr.partition("your previous version is running.")
+        self.assertIn("ops-reconciler) did not start: mixed versions", end)
+        self.assertIn("Running this again won't help.", end)
 
     def test_first_install_finishes_without_failing_optional_parts(self):
         result = self.run_install(FAKE_OPTIONAL_FAIL="1", FAKE_SETUP="1")
@@ -2059,7 +2117,7 @@ esac
                 ("LAN address", ""),
                 ("Sign-in mode", ""),
                 ("Owner-authorized bot inspection", ""),
-                ("Let bots control this computer", ""),
+                ("Keep a login for bots on this computer", ""),
                 ("HTTPS name", ""),
             ]
         )
@@ -2082,7 +2140,7 @@ esac
         ]
         # Declining keeps sign-in on and changes nothing.
         inspection = ("Owner-authorized bot inspection", "")
-        host = ("Let bots control this computer", "")
+        host = ("Keep a login for bots on this computer", "")
         https = ("HTTPS name", "")
         status, output = self.run_terminal(
             answers + [("Turn off sign-in", ""), inspection, host, https]
@@ -2562,7 +2620,7 @@ esac
                 ("LAN address", ""),
                 ("Sign-in mode", ""),
                 ("Owner-authorized bot inspection", ""),
-                ("Let bots control this computer", ""),
+                ("Keep a login for bots on this computer", ""),
                 ("HTTPS name", "hub.example.test"),
                 ("HTTPS port [443]:", "8443"),
                 ("DNS host [1]:", "2"),
@@ -2621,11 +2679,30 @@ esac
             result = self.run_install("configure", "--host-access", flag)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn(line, self.env_file.read_text())
+            self.assertEqual(
+                "configure --host-access off" in result.stdout,
+                flag == "on",
+                result.stdout,
+            )
         before = self.env_file.read_text()
         result = self.run_install("configure", "--host-access", "maybe")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("Unsupported setting: HOST_ACCESS", result.stderr + result.stdout)
         self.assertEqual(self.env_file.read_text(), before)
+
+    def test_the_summary_says_whether_bots_can_use_this_computer(self):
+        # TASK-4384: the closing text follows the setting BawtHub reports.
+        lines = {
+            "off": "Your bots can't use this computer until you allow it in BawtHub.",
+            "on": "Your bots can run commands and Docker on this computer as you.",
+            "": "Your bots can use this computer only while BawtHub allows it.",
+        }
+        for state in ("off", "on", ""):  # a new install first, then reruns
+            with self.subTest(state=state):
+                result = self.run_install(FAKE_COMPUTER_ACCESS=state)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                for other, line in lines.items():
+                    self.assertEqual(line in result.stdout, other == state, line)
 
     def test_configure_access_refuses_a_contradicting_session_override(self):
         self.assertEqual(self.run_install().returncode, 0)
@@ -2753,6 +2830,9 @@ esac
         for tenant in ("sample", "other"):
             for kind in ("path", "service"):
                 (units / f"bawthub-update-runner-{tenant}.{kind}").write_text("x\n")
+        for name in ("ollama", "llama-cpp"):
+            for kind in ("socket", "service"):
+                (units / f"bawthub-{name}-relay.{kind}").write_text("x\n")
         self._exe(self.bin / "systemctl", "#!/bin/sh\nexit 0\n")
         result = self.run_install(
             "uninstall", "--wipe", "--confirm", "sample", FAKE_BRIDGE_KEY="AAAAbots"
@@ -4876,8 +4956,49 @@ class WindowsUninstallTests(unittest.TestCase):
                 self.assertNotIn('& "$env:LOCALAPPDATA', line)
 
 
-class WindowsLocalModelRelayTests(unittest.TestCase):
-    """TASK-4043: BawtHub's containers reach Ollama and llama.cpp on the Windows PC."""
+class HostAccessWordsTests(unittest.TestCase):
+    """TASK-4384: the installer's step says what the bots may really do."""
+
+    def provision(self, app: str, host_access: str = "1") -> str:
+        source = (DEPLOY / "bootstrap.sh").read_text()
+        functions = "".join(
+            re.findall(rf"(?ms)^{name}\(\) \{{\n.*?^\}}\n", source)[0]
+            for name in ("computer_access_state", "provision_host_access")
+        )
+        script = (
+            f"set -Eeuo pipefail\nHOST_ACCESS={host_access}\nHOST_ACCESS_PORT=22\n"
+            'log() { echo "$*"; }\nstep() { log "@step $*"; }\n'
+            "uname() { echo Linux; }\nsudo() { :; }\nid() { echo sam; }\n"
+            "revoke_host_access() { log revoked; }\n"
+            # No SSH server: provisioning stops right after the step under test.
+            "host_access_sshd_up() { return 1; }\nhost_access_wsl_sshd() { :; }\n"
+            f"compose() {{ {app}; }}\n{functions}\nprovision_host_access\n"
+        )
+        done = subprocess.run(
+            [BASH, "-c", script], capture_output=True, text=True, timeout=30
+        )
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return done.stdout
+
+    def test_the_step_follows_the_setting(self):
+        for app, state, words in (
+            ("echo off", "off", "they can't use it until you allow it in BawtHub"),
+            ("echo on", "on", "Letting your bots run commands and Docker"),
+            ("return 1", "unknown", "only while BawtHub allows it"),
+            ("echo surprise", "unknown", "only while BawtHub allows it"),
+        ):
+            with self.subTest(app=app):
+                said = self.provision(app)
+                self.assertIn(f"@computer-access {state}\n", said)
+                self.assertIn(words, said)
+                self.assertEqual("Letting your bots" in said, state == "on")
+
+    def test_host_access_off_only_removes_the_login(self):
+        self.assertEqual(self.provision("echo on", host_access="0"), "revoked\n")
+
+
+class LocalModelRelayTests(unittest.TestCase):
+    """TASK-4043, TASK-4370: containers reach Ollama and llama.cpp on this computer."""
 
     FUNCTION = re.findall(
         r"(?ms)^local_model_relays\(\) \{\n.*?^\}\n",
@@ -4890,6 +5011,9 @@ class WindowsLocalModelRelayTests(unittest.TestCase):
         kernel: str = "6.6.87.2-microsoft-standard-WSL2",
         engine: str = "Ubuntu 24.04",
         times: int = 1,
+        system: str = "Linux",
+        units_dir: str = "units",
+        between: str = "",
     ) -> tuple[dict[str, str], list[str]]:
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -4904,17 +5028,24 @@ class WindowsLocalModelRelayTests(unittest.TestCase):
             .replace("/run/systemd/system", str(root))
         )
         script = (
-            f'set -Eeuo pipefail\nSYSTEMD_UNIT_DIR="{root}/units"\nlog() {{ echo "$*"; }}\nsudo() {{ "$@"; }}\n'
+            f'set -Eeuo pipefail\nHOME="{root}/home"\nSYSTEMD_UNIT_DIR="{root}/units"\nlog() {{ echo "$*"; }}\n'
+            f'sudo() {{ echo "sudo" >> "{root}/calls"; "$@"; }}\nuname() {{ echo {system}; }}\n'
+            f'loginctl() {{ echo "loginctl $1" >> "{root}/calls"; }}\n'
             f'systemctl() {{ echo "$*" >> "{root}/calls"; }}\n'
             f'docker() {{ case "$1" in info) echo "{engine}" ;; *) echo 172.17.0.1 ;; esac; }}\n'
-            f"{function}\n" + "local_model_relays\n" * times
+            f"{function}\n"
+            + "local_model_relays\n" * times
+            + (f"{between}\nlocal_model_relays\n" if between else "")
         )
         done = subprocess.run(
             [BASH, "-c", script], capture_output=True, text=True, timeout=30
         )
         self.assertEqual(done.returncode, 0, done.stderr)
         calls = root / "calls"
-        units = {f.name: f.read_text() for f in (root / "units").iterdir()}
+        folder = root / units_dir
+        units = (
+            {f.name: f.read_text() for f in folder.iterdir()} if folder.exists() else {}
+        )
         return units, calls.read_text().splitlines() if calls.exists() else []
 
     def test_each_usual_port_is_relayed_from_dockers_private_address_only(self):
@@ -4934,9 +5065,157 @@ class WindowsLocalModelRelayTests(unittest.TestCase):
             sum(c.startswith("stop ") for c in calls), 2
         )  # both from the first run
 
-    def test_linux_and_docker_desktop_get_no_relay(self):
-        self.assertEqual(self.run_relays(kernel="6.8.0-generic"), ({}, []))
-        self.assertEqual(self.run_relays(engine="Docker Desktop"), ({}, []))
+    def test_a_rerun_repairs_a_relay_that_was_cut_short(self):
+        for damage in ("rm", "truncate -s 0"):
+            for kind in ("socket", "service"):
+                with self.subTest(damage=damage, kind=kind):
+                    file = f"bawthub-ollama-relay.{kind}"
+                    units, calls = self.run_relays(
+                        between=f'{damage} "$SYSTEMD_UNIT_DIR/{file}"'
+                    )
+                    self.assertIn(
+                        "172.17.0.1:21434\n", units["bawthub-ollama-relay.socket"]
+                    )
+                    self.assertIn(
+                        " 127.0.0.1:11434\n", units["bawthub-ollama-relay.service"]
+                    )
+                    self.assertEqual(sum(c.startswith("stop ") for c in calls), 3)
+
+    def test_linux_gets_the_same_relay_without_a_password(self):
+        units, calls = self.run_relays(
+            kernel="6.8.0-generic", units_dir="home/.config/systemd/user"
+        )
+        self.assertIn(
+            "ListenStream=172.17.0.1:21434\n", units["bawthub-ollama-relay.socket"]
+        )
+        self.assertIn(
+            "ListenStream=172.17.0.1:28080\n", units["bawthub-llama-cpp-relay.socket"]
+        )
+        self.assertIn("--user enable --now bawthub-ollama-relay.socket", calls)
+        self.assertIn("loginctl enable-linger", calls)
+        self.assertNotIn("sudo", calls)
+
+    def test_docker_desktop_and_macs_get_no_relay(self):
+        for kernel in ("6.8.0-generic", "6.6.87.2-microsoft-standard-WSL2"):
+            self.assertEqual(
+                self.run_relays(kernel=kernel, engine="Docker Desktop"), ({}, [])
+            )
+        self.assertEqual(self.run_relays(system="Darwin"), ({}, []))
+
+
+@unittest.skipUnless(shutil.which("pwsh"), "needs PowerShell (pwsh)")
+class WindowsLinuxStartupTests(unittest.TestCase):
+    """TASK-4249: a wsl.exe that never returns no longer freezes the install."""
+
+    STEP = re.findall(
+        r"(?ms)^# >>> linux-startup\n.*?^# <<< linux-startup\n",
+        (DEPLOY / "install.ps1").read_text(),
+    )[0]
+    # Like Windows' own, wsl.exe starts the real one as a child.
+    WSL = """#!/bin/bash
+cd "$(dirname "$0")"
+echo "wsl $*" >> calls
+starts=$(grep -c ^start-task calls)
+hang() { sleep 300 & echo $! >> children; wait; }
+case "$1" in --*) [ "$MODE" != dead ] || hang; exit 0 ;; esac
+[ "${*: -2:1}" = -c ] || exit 9
+case "$MODE" in
+  dead) hang ;;
+  recovers) [ "$starts" -ge 2 ] || hang ;;
+  error) exit 1 ;;
+  slow) [ "$(grep -c "^wsl -d" calls)" -ge 4 ] || state=starting ;;
+  stays-starting) state=starting ;;
+esac
+systemctl() { echo "${state:-degraded}"; }
+export -f systemctl; export state
+exec bash -c "${*: -1}"
+"""
+    TASKKILL = """#!/bin/bash
+echo "taskkill $*" >> "$(dirname "$0")/calls"
+[ "$1 $2 $3" = "/T /F /PID" ] || exit 1
+kill -9 "$4" $(pgrep -P "$4")
+"""
+
+    def start(self, mode: str) -> tuple[str, list[str]]:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        for name, body in (("wsl.exe", self.WSL), ("taskkill.exe", self.TASKKILL)):
+            (root / name).write_text(body)
+            (root / name).chmod(0o755)
+        (root / "calls").write_text("")
+        step = self.STEP
+        for name, seconds in (
+            ("TryLimit", 2),
+            ("FirstWait", 5),
+            ("SecondWait", 7),
+            ("BootLimit", 12),
+        ):
+            step, found = re.subn(rf"(?m)^\${name} = \d+", f"${name} = {seconds}", step)
+            self.assertEqual(found, 1)
+        (root / "step.ps1").write_text(
+            f"""$ErrorActionPreference = 'Stop'
+$env:PATH = '{root}:' + $env:PATH
+$env:MODE = '{mode}'
+$Distro = 'BawtHub'; $TaskName = 'BawtHub (sam)'
+function Say([string]$Text) {{ Write-Output "say: $Text" }}
+function Stop-Install([string]$Message) {{ Write-Output "stopped: $Message"; break }}
+function Stop-ScheduledTask {{ [CmdletBinding()] param($TaskName) Add-Content '{root}/calls' 'stop-task' }}
+function Start-ScheduledTask {{ [CmdletBinding()] param($TaskName) Add-Content '{root}/calls' 'start-task' }}
+{step}
+if (Test-Path '{root}/children') {{
+  Get-Content '{root}/children' | ForEach-Object {{
+    if (Get-Process -Id $_ -ErrorAction SilentlyContinue) {{ Write-Output 'left running' }} }}
+}}
+Write-Output 'carried on'
+"""
+        )
+        done = subprocess.run(
+            ["pwsh", "-NoProfile", "-File", str(root / "step.ps1")],
+            capture_output=True,
+            text=True,
+            timeout=90,
+        )
+        self.assertEqual(done.stderr, "")
+        calls = (root / "calls").read_text().splitlines()
+        self.assertFalse([c for c in calls if "--shutdown" in c])
+        self.assertNotIn("left running", done.stdout)
+        return done.stdout, calls
+
+    def test_a_working_start_is_not_restarted(self):
+        out, calls = self.start("fine")
+        self.assertIn("carried on", out)
+        self.assertEqual(
+            calls[:3], ["wsl --terminate BawtHub", "stop-task", "start-task"]
+        )
+        self.assertEqual(len(calls), 4)
+
+    def test_a_slow_first_boot_is_waited_for(self):
+        # Three "starting" answers take longer than the 5 s allowed for silence.
+        out, calls = self.start("slow")
+        self.assertIn("carried on", out)
+        self.assertEqual(calls.count("start-task"), 1)
+
+    def test_a_boot_that_never_settles_carries_on(self):
+        out, calls = self.start("stays-starting")
+        self.assertIn("carried on", out)
+        self.assertEqual(calls.count("start-task"), 1)
+
+    def test_a_stuck_linux_recovers_after_one_restart(self):
+        out, calls = self.start("recovers")
+        self.assertIn("trying once more", out)
+        self.assertIn("carried on", out)
+        self.assertEqual(calls.count("wsl --terminate BawtHub"), 2)
+        self.assertEqual(calls.count("start-task"), 2)
+
+    def test_a_linux_that_never_answers_stops_with_what_to_do(self):
+        for mode in ("dead", "error"):
+            with self.subTest(mode=mode):
+                out, calls = self.start(mode)
+                self.assertIn("stopped: ", out)
+                self.assertIn("Restart this PC", out)
+                self.assertNotIn("carried on", out)
+                self.assertEqual(calls.count("start-task"), 2)
 
 
 class WindowsStartupTaskTests(unittest.TestCase):
@@ -4956,7 +5235,8 @@ class WindowsStartupTaskTests(unittest.TestCase):
     ):
         """Run install.sh's refresh_windows_side against a stand-in PowerShell.
 
-        It ends with exit_code the first `failures` times, then works.
+        It ends with exit_code the first `failures` times, then works. Like WSL's
+        own channel, it refuses a call made from a folder that isn't Windows'.
         """
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -4973,7 +5253,8 @@ class WindowsStartupTaskTests(unittest.TestCase):
             (root / "marker").touch()
         shell = root / "powershell.exe"
         shell.write_text(
-            f'#!/bin/sh\nprintf "%s\\n" "$WSL_INTEROP" "$@" > "{root}/call"\ncat > "{root}/stdin"\n'
+            f'#!/bin/sh\n[ "$(pwd -P)" = "$(cd "{root}" && pwd -P)" ] || {{ echo "Invalid argument"; exit 1; }}\n'
+            f'printf "%s\\n" "$WSL_INTEROP" "$@" > "{root}/call"\ncat > "{root}/stdin"\n'
             f'echo x >> "{root}/tries"\n[ $(wc -l < "{root}/tries") -gt {failures} ] || exit {exit_code}\n'
         )
         shell.chmod(0o755)

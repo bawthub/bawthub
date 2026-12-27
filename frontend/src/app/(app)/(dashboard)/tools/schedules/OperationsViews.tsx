@@ -27,11 +27,11 @@ export function DayPlan({ user, schedules, day, onDay, onSelect }: { user: strin
     {query.data?.truncated && <p className="text-amber-200 text-body" role="status">High-frequency schedules limited to their first 100 occurrences for this day.</p>}
     {hours.map((hour) => <div key={hour} className="schedule-hour">
       <span className="text-caption tabular-nums text-white/50 pt-3">{String(hour).padStart(2, "0")}:00</span>
-      <div className="min-w-0">{rows.filter((row) => new Date(row.at).getHours() === hour).map(({ schedule, at }) => {
+      <div className="@container min-w-0">{rows.filter((row) => new Date(row.at).getHours() === hour).map(({ schedule, at }) => {
         const sameTime = rows.filter((row) => row.at === at);
         return <button key={`${schedule.id}:${at}`} className="schedule-plan-row" onClick={() => onSelect(schedule)}>
           <time className="tabular-nums text-cyan-200 text-body" dateTime={at}>{new Date(at).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}</time>
-          <span className="min-w-0"><span className="block truncate font-medium">{schedule.name}</span><span className="mt-1 flex flex-wrap items-center gap-2 text-caption text-white/60"><ScheduleTargetLabel schedule={schedule} />{sameTime.length > 1 && <span>· {sameTime.length} at this time{schedule.target_mode !== "auto" && schedule.bot_id && sameTime.filter((r) => r.schedule.bot_id === schedule.bot_id).length > 1 ? " · same bot may queue" : ""}</span>}</span></span>
+          <span className="min-w-0"><span className="block truncate font-medium">{schedule.name}</span><span className="mt-1 flex flex-wrap items-center gap-2 text-caption text-white/60"><ScheduleTargetLabel schedule={schedule} />{sameTime.length > 1 && <span><span className="@max-[36rem]:hidden">· </span>{sameTime.length} at this time{schedule.target_mode !== "auto" && schedule.bot_id && sameTime.filter((r) => r.schedule.bot_id === schedule.bot_id).length > 1 ? " · same bot may queue" : ""}</span>}</span></span>
           <ChevronRight size={14} className="text-white/50" />
         </button>;
       })}</div>
@@ -48,7 +48,7 @@ export function RecentRuns({ user, schedules, onSelect }: { user: string; schedu
     <p className="text-caption text-white/60">Newest first · all matching schedules · local time{query.data?.truncated ? " · latest 20 per schedule; select a schedule for older runs" : ""}</p>
     {query.isPending && <p role="status">Loading run log…</p>}
     {query.error && <p role="alert" className="schedule-error">Cannot load the complete run log: {query.error.message}</p>}
-    {query.data && !query.data.rows.length && <p className="py-6 text-body text-white/60">No executions for these schedules yet.</p>}
+    {query.data && !query.error && !query.data.rows.length && <p className="py-6 text-body text-white/60">No executions for these schedules yet.</p>}
     <RunLog user={user} rows={query.data?.rows ?? []} showSchedule onSelect={onSelect} />
   </section>;
 }

@@ -11,6 +11,8 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { copyToClipboard } from "./clipboard";
+import { useBackClosesViewer } from "./navigationGuard";
+import { useOverlayEscape } from "./ui/useOverlayEscape";
 import { Copy, Check, Code2, Maximize2, X, Plus, Minus, RotateCcw } from "lucide-react";
 
 // Mermaid is heavy (~1MB+). Load it lazily, once, on first diagram render so it
@@ -26,7 +28,9 @@ function loadMermaid(): Promise<MermaidModule> {
         startOnLoad: false,
         theme: "dark",
         securityLevel: "strict",
-        fontFamily: "inherit",
+        // Named, not "inherit": mermaid sizes labels in <body>, and text around
+        // the finished diagram may use a wider font that would cut them.
+        fontFamily: "var(--font-ui)",
       });
       return mermaid;
     });
@@ -42,8 +46,21 @@ const ZOOM_MIN = 0.25;
 const ZOOM_MAX = 4;
 const ZOOM_STEP = 0.25;
 export const clampZoom = (z: number) => Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, z));
+// A big diagram opens fitted to the screen, but no smaller than this, so its
+// labels stay readable.
+const OPENING_ZOOM_MIN = 0.5;
 // Pointer travel (px) before a press counts as a drag, not a click-to-close.
 const DRAG_SLOP = 4;
+
+/**
+ * The zoom a diagram opens at: 100%, or less to fit the `room` it has. Rounded
+ * down to a whole percent so a fitted diagram never overflows by a fraction.
+ */
+export function openingZoom(diagram: { w: number; h: number }, room: { w: number; h: number }): number {
+  if (!(diagram.w > 0 && diagram.h > 0)) return 1;
+  const fit = Math.floor(Math.min(room.w / diagram.w, room.h / diagram.h) * 100) / 100;
+  return Math.min(1, Math.max(OPENING_ZOOM_MIN, fit));
+}
 
 /**
  * Scroll offset that keeps the point under `client` fixed after the diagram's
@@ -62,7 +79,7 @@ export function anchoredScrollDelta(
   };
 }
 
-type Anchor = { x: number; y: number; rect: DOMRect } | "center";
+type Anchor = { x: number; y: number; rect: DOMRect };
 
 /**
  * Full-screen overlay for a rendered mermaid diagram. Portal + backdrop-click /
@@ -85,6 +102,8 @@ function MermaidLightbox({ svg, onClose }: { svg: string; onClose: () => void })
   // scale` only overflows visually and leaves overflow past the start edge
   // unreachable.
   const naturalRef = useRef<{ w: number; h: number } | null>(null);
+  // The size Reset returns to; null until the first diagram is measured.
+  const openingRef = useRef<number | null>(null);
 
   // Insert the SVG ourselves, once per diagram: with dangerouslySetInnerHTML
   // any re-render (starting a drag) re-inserted it and wiped the zoom sizing
@@ -95,19 +114,34 @@ function MermaidLightbox({ svg, onClose }: { svg: string; onClose: () => void })
     // svg is produced by mermaid with securityLevel:"strict" (sanitized).
     surface.innerHTML = svg;
     naturalRef.current = null;
+    const el = surface.querySelector("svg");
+    const scroller = scrollRef.current;
+    if (!el || !scroller) return;
+    const vb = el.viewBox?.baseVal;
+    const rect = el.getBoundingClientRect();
+    const natural = {
+      w: vb && vb.width ? vb.width : rect.width,
+      h: vb && vb.height ? vb.height : rect.height,
+    };
+    naturalRef.current = natural;
+    // offsetWidth, not clientWidth: a fitted diagram needs no scrollbars.
+    const pad = getComputedStyle(scroller);
+    const opening = openingZoom(natural, {
+      w: scroller.offsetWidth - parseFloat(pad.paddingLeft) - parseFloat(pad.paddingRight),
+      h: scroller.offsetHeight - parseFloat(pad.paddingTop) - parseFloat(pad.paddingBottom),
+    });
+    const first = openingRef.current === null;
+    openingRef.current = opening;
+    // A diagram that changes while open keeps the zoom the user is looking at.
+    if (first) {
+      zoomRef.current = opening;
+      setZoom(opening);
+    }
   }, [svg]);
 
   useLayoutEffect(() => {
     const el = surfaceRef.current?.querySelector("svg");
-    if (!el) return;
-    if (!naturalRef.current) {
-      const vb = el.viewBox?.baseVal;
-      const rect = el.getBoundingClientRect();
-      naturalRef.current = {
-        w: vb && vb.width ? vb.width : rect.width,
-        h: vb && vb.height ? vb.height : rect.height,
-      };
-    }
+    if (!el || !naturalRef.current) return;
     const { w, h } = naturalRef.current;
     el.style.maxWidth = "none";
     el.style.width = `${w * zoom}px`;
@@ -117,11 +151,6 @@ function MermaidLightbox({ svg, onClose }: { svg: string; onClose: () => void })
     const anchor = anchorRef.current;
     anchorRef.current = null;
     if (!scroller || !anchor) return;
-    if (anchor === "center") {
-      scroller.scrollLeft = (scroller.scrollWidth - scroller.clientWidth) / 2;
-      scroller.scrollTop = (scroller.scrollHeight - scroller.clientHeight) / 2;
-      return;
-    }
     const { dx, dy } = anchoredScrollDelta(anchor.rect, el.getBoundingClientRect(), anchor);
     scroller.scrollLeft += dx;
     scroller.scrollTop += dy;
@@ -145,24 +174,18 @@ function MermaidLightbox({ svg, onClose }: { svg: string; onClose: () => void })
     setZoom(target);
   }, []);
 
+  /** Back to how it opened: that size, from the diagram's top left. */
   const reset = useCallback(() => {
-    anchorRef.current = "center";
-    zoomRef.current = 1;
-    setZoom(1);
-    // Already at 1: the layout effect won't rerun, so center directly.
-    const scroller = scrollRef.current;
-    if (scroller) {
-      scroller.scrollLeft = (scroller.scrollWidth - scroller.clientWidth) / 2;
-      scroller.scrollTop = (scroller.scrollHeight - scroller.clientHeight) / 2;
-    }
+    anchorRef.current = null;
+    const opening = openingRef.current ?? 1;
+    zoomRef.current = opening;
+    setZoom(opening);
+    scrollRef.current?.scrollTo(0, 0);
   }, []);
 
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        onClose();
-      } else if (e.key === "+" || e.key === "=") {
+      if (e.key === "+" || e.key === "=") {
         zoomAt(zoomRef.current + ZOOM_STEP);
       } else if (e.key === "-") {
         zoomAt(zoomRef.current - ZOOM_STEP);
@@ -172,7 +195,9 @@ function MermaidLightbox({ svg, onClose }: { svg: string; onClose: () => void })
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [onClose, zoomAt, reset]);
+  }, [zoomAt, reset]);
+  useOverlayEscape(true, onClose, { modal: true });
+  useBackClosesViewer();
 
   // Ctrl/⌘+wheel (and trackpad pinch, which arrives as ctrl+wheel) zooms
   // around the pointer. Needs a non-passive listener to stop page zoom.

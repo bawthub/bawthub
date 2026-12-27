@@ -35,6 +35,22 @@ test("a hold right after resume() still ends suspended", () => {
     assert.equal(sink.paused, true);
   });
 
+// TASK-4248: on iPhone another app's music leaves the page's sound "interrupted".
+test("a reply resumes sound that another app interrupted", () => {
+  const ctx = fakeContext("interrupted" as AudioContextState);
+  resumeOutputNodes(asOutput(ctx, fakeSink()));
+  ctx.settle();
+  assert.equal(ctx.state, "running");
+});
+
+test("the iPhone app's player pauses and goes on with the page", () => {
+  const holds: boolean[] = [];
+  const out = { audioContext: fakeContext("running"), sinkEl: null, native: { hold: (on: boolean) => holds.push(on) } } as unknown as Parameters<typeof suspendOutputNodes>[0];
+  suspendOutputNodes(out);
+  resumeOutputNodes(out);
+  assert.deepEqual(holds, [true, false]);
+});
+
 test("does not suspend a closed context", () => {
     const ctx = fakeContext("closed");
     suspendOutputNodes(asOutput(ctx, fakeSink()));

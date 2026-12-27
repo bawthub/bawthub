@@ -24,8 +24,7 @@ async function mountComposer(onSubmit: Submit) {
     return (
       <PromptBar mode="video" onSubmit={onSubmit} draft={draft} onDraftChange={setDraft}
         initialOriginal="a cat" onOriginalChange={(value) => originals.push(value)}
-        imageInput={false} provider="local-video" providerOptions={[{ value: "local-video", label: "Local" }]}
-        onProviderChange={() => {}} aspectRatio="9:16" onAspectRatioChange={() => {}}
+        imageInput={false} model={{ name: "Local", provider: "local-video" }} onPickModel={() => {}} aspectRatio="9:16" onAspectRatioChange={() => {}}
         duration={5} onDurationChange={() => {}} resolution="480p" onResolutionChange={() => {}} />
     );
   }
@@ -74,8 +73,7 @@ test("accepting an earlier submission never erases a newer seed supplied while p
     return (
       <PromptBar mode="video" onSubmit={() => new Promise<boolean>((resolve) => { accept = resolve; })}
         draft={draft} onDraftChange={setDraft} seed={seed}
-        imageInput={false} provider="local-video" providerOptions={[{ value: "local-video", label: "Local" }]}
-        onProviderChange={() => {}} aspectRatio="9:16" onAspectRatioChange={() => {}}
+        imageInput={false} model={{ name: "Local", provider: "local-video" }} onPickModel={() => {}} aspectRatio="9:16" onAspectRatioChange={() => {}}
         duration={5} onDurationChange={() => {}} resolution="480p" onResolutionChange={() => {}} />
     );
   }

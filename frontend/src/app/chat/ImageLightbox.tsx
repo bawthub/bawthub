@@ -2,11 +2,13 @@
 
 import { type TouchEvent as ReactTouchEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { X, ChevronLeft, ChevronRight, ExternalLink, ZoomOut } from "lucide-react";
+import { X, ChevronLeft, ChevronRight, Download, ExternalLink, ZoomOut } from "lucide-react";
 import { useImageZoom } from "./useImageZoom";
 import type { MessageAttachment } from "./useChatStore";
 import { inNativeShell } from "@/lib/nativeShell";
-import { pushOverlayEscape } from "@/lib/ui/overlayStack";
+import { useBackClosesViewer } from "@/lib/navigationGuard";
+import { useOverlayEscape } from "@/lib/ui/useOverlayEscape";
+import { canDownload, canShareDownloads } from "@/app/nativeShell/downloads";
 
 /** Marks the viewer, which portals to <body>, for hosts that close on an outside press. */
 export const IMAGE_LIGHTBOX_SELECTOR = "[data-image-lightbox]";
@@ -188,19 +190,10 @@ export default function ImageLightbox({
     setCurrent((c) => (c >= slides.length - 1 ? 0 : c + 1));
   }, [resetZoom, slides.length]);
 
-  // Keyboard handlers: Esc closes, arrows cycle (only when there's more
-  // than one slide so we don't intercept arrow keys spuriously).
-  // Capture phase + stopPropagation on Escape: the lightbox is the top layer,
-  // so Esc must close ONLY it — not a host dialog (e.g. TaskModal) that also
-  // listens for Escape on window.
+  // Arrows cycle, only when there's more than one slide so we don't intercept
+  // arrow keys spuriously. Escape and Back are the overlay hook's, below.
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        e.stopPropagation();
-        handleClose();
-        return;
-      }
       if (slides.length > 1 && !ownsArrowKeys(e.target)) {
         if (e.key === "ArrowLeft") {
           e.preventDefault();
@@ -213,7 +206,7 @@ export default function ImageLightbox({
     };
     window.addEventListener("keydown", handler, true);
     return () => window.removeEventListener("keydown", handler, true);
-  }, [handleClose, goPrev, goNext, slides.length]);
+  }, [goPrev, goNext, slides.length]);
 
   // Preload neighbors so arrow nav is instant after the first click.
   useEffect(() => {
@@ -263,8 +256,8 @@ export default function ImageLightbox({
     return () => window.removeEventListener("keydown", trap);
   }, []);
 
-  // TASK-3096: the phone's Back closes the viewer rather than leaving the page.
-  useEffect(() => pushOverlayEscape(window, handleClose), [handleClose]);
+  useOverlayEscape(true, handleClose);
+  useBackClosesViewer();
   const [shell] = useState(inNativeShell);
   /** Slide whose full-size original is shown in place (phone app). */
   const [originalAt, setOriginalAt] = useState<number | null>(null);
@@ -418,7 +411,15 @@ export default function ImageLightbox({
       {/* The image itself.  Stop propagation so backdrop-click-to-close
           doesn't fire when the user just clicks the picture. */}
       {failed ? (
-        <p className="text-body text-white/70" onClick={(e) => e.stopPropagation()}>This file can&apos;t be shown here.</p>
+        <div className="flex flex-col items-center gap-3 text-body text-white/70" onClick={(e) => e.stopPropagation()}>
+          <p>This file can&apos;t be shown here.</p>
+          {canDownload() && (
+            <a href={slide.original ?? slide.src} download="" className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-white/15 bg-white/10 px-4 text-white">
+              <Download aria-hidden="true" className="h-4 w-4" />
+              {canShareDownloads() ? "Save or share" : "Download"}
+            </a>
+          )}
+        </div>
       ) : (
         // The frame keeps the fitted size; only the image inside it scales.
         <div ref={frameRef} className="flex min-h-0 max-w-full justify-center" data-zoom={zoom.scale.toFixed(2)}>

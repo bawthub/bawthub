@@ -1,12 +1,12 @@
 // The bot editor when a bot doesn't load: nothing half-loaded can be edited or saved over the real
 // bot. Once it loads, Save sends only what was changed.
-import { win } from "../../../../chat/RecallEvidence.mounted.dom";
+import { win } from "@/lib/testing/dom";
 import assert from "node:assert/strict";
 import test, { afterEach, before, beforeEach, mock } from "node:test";
 import React, { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { notifyManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, useLocation } from "react-router-dom";
 import type { BotEditorForm } from "./_lib/types";
 
 // The page's own loading, form and saving run for real; panels that load and save by themselves don't.
@@ -17,11 +17,14 @@ for (const path of [
 ]) mock.module(path, { defaultExport: nothing });
 mock.module("../profile/ProfileEditor", { defaultExport: ({ aside }: { aside: ReactNode }) => aside });
 for (const [path, name] of [
-  ["./_components/BotEditorHeader", "BotEditorHeader"], ["./_components/NewBotEditor", "NewBotEditor"],
-  ["./_components/BotIdentityHeader", "BotEditorTags"], ["./_components/ConfigurationSection", "ConfigurationSection"],
+  ["./_components/NewBotEditor", "NewBotEditor"],
+  ["./_components/BotIdentityHeader", "BotEditorTags"],
   ["./_components/MaintenancePanel", "MaintenancePanel"], ["./_components/WorkingMemorySection", "WorkingMemorySection"],
   ["./_components/BotSkillsSection", "BotSkillsSection"], ["./_components/ReadyToolsSection", "ReadyToolsSection"], ["./_components/BotPromptOverridesSection", "BotPromptOverridesSection"],
 ]) mock.module(path, { namedExports: { [name]: nothing } });
+mock.module("./_components/BotEditorHeader", {
+  namedExports: { BotEditorHeader: ({ onReload }: { onReload: () => void }) => <button type="button" onClick={onReload}>Reload bot</button> },
+});
 mock.module("./_components/SystemPromptSection", {
   namedExports: {
     SystemPromptSection: ({ form, setForm }: { form: BotEditorForm; setForm: (form: BotEditorForm) => void }) => (
@@ -31,23 +34,40 @@ mock.module("./_components/SystemPromptSection", {
   },
 });
 
+/** What the next "Set timeout" click types into the Timeout field. */
+let typed = "";
+mock.module("./_components/ConfigurationSection", {
+  namedExports: {
+    ConfigurationSection: ({ form, setForm }: { form: BotEditorForm; setForm: (form: BotEditorForm) => void }) => (
+      <button type="button" data-timeout={form.agent_timeout}
+        onClick={() => setForm({ ...form, agent_timeout: typed })}>Set timeout</button>
+    ),
+  },
+});
+
 let Page: typeof import("./page").default;
+let ConfirmHost: typeof import("@/lib/ui/confirmAction").ConfirmHost;
 let useToolsControls: typeof import("@/app/tools/toolsPageControls").useToolsControls;
 before(async () => {
   Object.assign(globalThis, { CustomEvent: win.CustomEvent, Event: win.Event, sessionStorage: win.sessionStorage });
   ({ default: Page } = await import("./page"));
+  ({ ConfirmHost } = await import("@/lib/ui/confirmAction"));
   ({ useToolsControls } = await import("@/app/tools/toolsPageControls"));
 });
 
 const profile = (slug: string) => ({
   slug, name: slug, description: "", system_prompt: `You are ${slug}.`, default_model: "sample-model", harness: "chat",
-  endpoint_id: 1, requires_memory: true, tags: ["helper"], default_voice: "voice-1", agent_backend: null,
+  endpoint_id: 1, requires_memory: true, tags: ["helper"], default_voice: "voice-1", agent_backend: null as string | null,
   agent_backend_config: null, uses_tools: true,
 });
+/** alpha's own stored settings. */
+let settings: { key: string; value: unknown }[] = [];
 let profiles: Record<string, ReturnType<typeof profile>> = {};
 /** URL fragments the server fails, as `<path> -> 500`. */
 let failing: string[] = [];
 let writes: { url: string; method: string; body: unknown }[] = [];
+/** While set, a write waits for it. */
+let hold: Promise<void> | null = null;
 const API = "/api/chat/proxy/v1";
 
 async function server(input: string, init?: RequestInit): Promise<Response> {
@@ -55,10 +75,16 @@ async function server(input: string, init?: RequestInit): Promise<Response> {
   if (failing.some((part) => input.includes(part))) return Response.json({ detail: "database is down" }, { status: 500 });
   const slug = /\/bots\/([^/?]+)\/profile$/.exec(input)?.[1];
   if (method !== "GET") {
-    const body = JSON.parse(String(init?.body)) as object;
+    const body = init?.body ? JSON.parse(String(init.body)) as { key?: string; value?: unknown } : null;
     writes.push({ url: input, method, body });
+    await hold;
     if (slug) profiles[slug] = { ...profiles[slug], ...body };
+    else if (input.startsWith(`${API}/settings`)) {
+      const key = body?.key ?? new URL(input, "http://localhost").searchParams.get("key")!;
+      settings = [...settings.filter((row) => row.key !== key), ...(body ? [{ key, value: body.value }] : [])];
+    }
   }
+  if (input.startsWith(`${API}/settings`) && input.includes("scope_id=alpha")) return Response.json({ settings });
   if (slug) return Response.json(profiles[slug]);
   if (input === "/api/chat/bots") return Response.json({ data: Object.values(profiles) });
   if (input.startsWith(`${API}/models`)) return Response.json({ data: [] });
@@ -83,10 +109,17 @@ const pickBot = async (slug: string) => {
   await act(async () => useToolsControls.getState().pages["/bots"]?.controls.bot?.onChange?.(slug));
   await settle();
 };
-async function open() {
+let address = "";
+function Address() {
+  const { pathname, search } = useLocation();
+  React.useEffect(() => { address = pathname + search; });
+  return null;
+}
+async function open(at = "/bots?bot=alpha") {
   await act(async () => root.render(
     <QueryClientProvider client={client}>
-      <MemoryRouter initialEntries={["/bots?bot=alpha"]}><Page /></MemoryRouter>
+      <MemoryRouter initialEntries={[at]}><Page /><Address /></MemoryRouter>
+      <ConfirmHost />
     </QueryClientProvider>));
   await settle();
 }
@@ -95,6 +128,7 @@ beforeEach(() => {
   profiles = { alpha: profile("alpha"), beta: profile("beta") };
   failing = [];
   writes = [];
+  settings = [];
   fetchMock = mock.method(globalThis, "fetch", server);
   notifyManager.setScheduler(queueMicrotask);
   client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } });
@@ -142,6 +176,50 @@ test("switching to a bot that doesn't load leaves none of the last bot's form to
   assert.deepEqual(writes, []);
 });
 
+test("TASK-4302: an address that names a bot follows the one picked, and keeps its tab", async () => {
+  await open("/bots?bot=alpha&tab=model");
+  assert.equal(address, "/bots?bot=alpha&tab=model");
+  await pickBot("beta");
+  assert.equal(address, "/bots?bot=beta&tab=model");
+  assert.equal(button("Edit prompt")?.dataset.prompt, "You are beta.");
+});
+
+test("TASK-4302: a plain Bots address stays plain when a bot is picked", async () => {
+  await open("/bots");
+  await pickBot("beta");
+  assert.equal(address, "/bots");
+  assert.equal(button("Edit prompt")?.dataset.prompt, "You are beta.");
+});
+
+test("TASK-3996: an agent's Timeout loads from, saves to and clears its timeout_seconds setting", async () => {
+  profiles.alpha = { ...profile("alpha"), harness: "claude-code", agent_backend: "claude-code" };
+  settings = [{ key: "timeout_seconds", value: 45 }];
+  await open();
+  assert.equal(button("Set timeout")?.dataset.timeout, "45");
+
+  typed = "0";
+  await click("Set timeout");
+  await click("Save");
+  assert.equal(writes.length, 0);
+  assert.equal(button("Set timeout")?.dataset.timeout, "0"); // refused, and still there to fix
+
+  typed = "90";
+  await click("Set timeout");
+  await click("Save");
+  assert.deepEqual(writes, [
+    { url: `${API}/settings`, method: "PUT", body: { scope_type: "bot", scope_id: "alpha", key: "timeout_seconds", value: 90 } },
+  ]);
+  assert.equal(button("Set timeout")?.dataset.timeout, "90");
+  assert.ok(!button("Save"));
+
+  typed = "";
+  await click("Set timeout");
+  await click("Save");
+  assert.deepEqual(writes.map((write) => write.method), ["PUT", "DELETE"]);
+  assert.deepEqual(settings, []);
+  assert.ok(!button("Save"));
+});
+
 test("a failed save keeps the edit, and saving again sends it", async () => {
   await open();
   await click("Edit prompt");
@@ -154,4 +232,38 @@ test("a failed save keeps the edit, and saving again sends it", async () => {
   await click("Save");
   assert.equal(writes.length, 1);
   assert.equal(profiles.alpha.system_prompt, "You are alpha. Be brief.");
+});
+
+test("TASK-4302: what's typed while a save is running stays as an unsaved edit", async () => {
+  await open();
+  await click("Edit prompt");
+  let finish = () => {};
+  hold = new Promise((resolve) => { finish = resolve; });
+  await click("Save");
+  await click("Edit prompt");
+  hold = null;
+  finish();
+  await settle();
+  assert.equal(profiles.alpha.system_prompt, "You are alpha. Be brief.");
+  assert.equal(button("Edit prompt")?.dataset.prompt, "You are alpha. Be brief. Be brief.");
+  await click("Save");
+  assert.equal(profiles.alpha.system_prompt, "You are alpha. Be brief. Be brief.");
+  assert.ok(!button("Save"));
+});
+
+test("TASK-4302: Reload asks before it throws edits away", async () => {
+  await open();
+  await click("Edit prompt");
+  await click("Reload bot");
+  const answer = (name: string) => act(async () => {
+    [...document.querySelectorAll<HTMLElement>('[role="dialog"] button')].find((b) => b.textContent === name)!.click();
+  });
+  assert.match(document.querySelector('[role="dialog"]')?.textContent ?? "", /Reload without saving/);
+  await answer("Cancel");
+  await settle();
+  assert.equal(button("Edit prompt")?.dataset.prompt, "You are alpha. Be brief.");
+  await click("Reload bot");
+  await answer("Reload");
+  await settle();
+  assert.equal(button("Edit prompt")?.dataset.prompt, "You are alpha.");
 });

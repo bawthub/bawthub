@@ -124,19 +124,25 @@ object Share {
             (if (switch != null) 1 else 0)
         val icon = IconCompat.createWithResource(context, R.mipmap.ic_launcher)
         val shortcuts = listOfNotNull(switch) + bots.take(max).mapIndexed { rank, (slug, name) ->
-            ShortcutInfoCompat.Builder(context, shortcutId(slug))
-                .setShortLabel(name)
-                .setLongLived(true)
-                .setRank(rank + 1)
-                .setIcon(icon)
-                .setCategories(setOf(CATEGORY))
-                .setIntent(
-                    Intent(context, MainActivity::class.java)
-                        .setAction(ACTION_OPEN_BOT)
-                        .putExtra(EXTRA_BOT, slug),
-                )
-                .build()
+            shortcut(context, slug, name, icon).setRank(rank + 1).build()
         }
         ShortcutManagerCompat.setDynamicShortcuts(context, shortcuts)
     }
+
+    /** Adds or updates one bot's share target: a notification from it needs one to show as a conversation. */
+    fun publishOne(context: Context, slug: String, name: String, icon: IconCompat) {
+        ShortcutManagerCompat.pushDynamicShortcut(context, shortcut(context, slug, name, icon).setRank(1).build())
+    }
+
+    private fun shortcut(context: Context, slug: String, name: String, icon: IconCompat) =
+        ShortcutInfoCompat.Builder(context, shortcutId(slug))
+            .setShortLabel(name)
+            .setLongLived(true)
+            .setIcon(icon)
+            .setCategories(setOf(CATEGORY))
+            .setIntent(
+                Intent(context, MainActivity::class.java)
+                    .setAction(ACTION_OPEN_BOT)
+                    .putExtra(EXTRA_BOT, slug),
+            )
 }

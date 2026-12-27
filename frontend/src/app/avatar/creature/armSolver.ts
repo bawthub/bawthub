@@ -74,12 +74,27 @@ const CLEAR_MAX = 0.8;
  * How quickly an arm follows a clearance (1/s). Away from the body or head it
  * must arrive before the hand touches; coming back there is no hurry, unless
  * the hand has lifted out of the cleared band: a swing it still carried then
- * would drag it through the belly as it crosses in front.
+ * would drag it through the belly. A hand already in across the front (`across`)
+ * is kept ahead of the body instead (CROSS_FRONT), so it neither rushes a wide
+ * swing out to the side (CLEAR_WIDE) nor lets go in a hurry: either throws it
+ * well past the clip's pace.
  */
-const CLEAR_FOLLOW = { body: 36, head: 90, back: 18, lift: 60 };
+const CLEAR_FOLLOW = { body: 36, across: 8, head: 36, back: 18, lift: 60 };
+/** The swing still to go (rad) over which one counts as wide. A small one is made at once: it can't throw the hand, and late it lets it graze the hip. */
+const CLEAR_WIDE = { from: 0.1, full: 0.4 };
 /** Seconds ahead a rising hand's height is read. It covers the spring's own lag:
  * without it a quickly lifted hand still carries the swing into the waist. */
 const CLEAR_LEAD = 0.05;
+/** Seconds ahead a hand closing on the head is read, so the push starts early and
+ * can be gentle. Waiting for contact takes a push that throws the arm. */
+const HEAD_LEAD = 0.08;
+/**
+ * The hand's drop below the shoulder over which the body clearance comes in
+ * (× hip width). A small swing hardly moves a hand near shoulder height. Past
+ * this it counts in full; switched on at one height, it threw a descending
+ * hand aside far faster than its clip moves.
+ */
+const CLEAR_DROP = { from: 0.6, full: 1.5 };
 /** A hand crossing in front of the body passes this far ahead of it (× hip width), by at most this much shoulder swing (rad). */
 const CROSS_FRONT = { gap: 0.3, max: 0.5 };
 /** A weight transfer starts a loose pendulum; occasionally the arms settle
@@ -180,6 +195,8 @@ export class ArmSolver {
   private readonly headSwing = { left: new Spring(CLEAR_FOLLOW.back), right: new Spring(CLEAR_FOLLOW.back) };
   private readonly frontSwing = { left: new Spring(CLEAR_FOLLOW.body), right: new Spring(CLEAR_FOLLOW.body) };
   private readonly handHeight = { left: 0, right: 0 };
+  /** Each hand from the head's centre on the last frame, before the head push (null: not followed yet). */
+  private readonly headFrom: Record<"left" | "right", THREE.Vector3 | null> = { left: null, right: null };
 
   constructor(
     private readonly vrm: VRM,
@@ -513,10 +530,10 @@ export class ArmSolver {
           // The shoulder swing also raises the fingertip over the next band.
           const edge = sil.at(s, p.y, 1, 2, p.z);
           const drop = shoulder.y - p.y;
-          if (edge < 0 || drop < width) continue;
+          if (edge < 0 || drop < width * CLEAR_DROP.from) continue;
           const gap = (onHip ? 0.06 : part === "Hand" ? 0.12 : 0.09) + this.handRoom;
           const shortfall = (edge + gap) * width - out * (p.x - leg.x);
-          angle = Math.max(angle, Math.atan2(shortfall, drop));
+          angle = Math.max(angle, Math.min(CLEAR_MAX, Math.atan2(shortfall, drop)) * THREE.MathUtils.smoothstep(drop / width, CLEAR_DROP.from, CLEAR_DROP.full));
         }
       }
       // Move out quickly but ease inward across changing clothing bands. A hand
@@ -526,8 +543,10 @@ export class ArmSolver {
       this.handClearance[s] = turn;
       // The arm follows on a spring: the outline, the gap and `rest` can all
       // change within a frame, and none of that may show as a jolt (TASK-4015).
-      const clear = this.clearSwing[s], goal = turn * rest;
-      const swing = clear.step(dt, goal, goal > clear.x ? CLEAR_FOLLOW.body : THREE.MathUtils.lerp(CLEAR_FOLLOW.lift, CLEAR_FOLLOW.back, rest));
+      const clear = this.clearSwing[s], goal = turn * rest, cross = this.pack.cross[s];
+      const swing = clear.step(dt, goal, goal > clear.x
+        ? THREE.MathUtils.lerp(CLEAR_FOLLOW.body, CLEAR_FOLLOW.across, cross * THREE.MathUtils.smoothstep(goal - clear.x, CLEAR_WIDE.from, CLEAR_WIDE.full))
+        : THREE.MathUtils.lerp(CLEAR_FOLLOW.lift, CLEAR_FOLLOW.back, Math.max(rest, cross)));
       // A hand settling on the hip (HipRest) touches it on purpose.
       rollJoint(this.vrm, arm, out * swing * (1 - this.hipRest.weight[s]));
       // The resting corrections draw the arm back beside the thigh. A hand the
@@ -597,7 +616,10 @@ export class ArmSolver {
    */
   keepHandsOutOfHead(dt: number): void {
     const h = this.vrm.humanoid, head = h.getNormalizedBoneNode("head"), w = this.hipWidth;
-    if (!this.reaching || !head || w < 1e-4) return;
+    if (!this.reaching || !head || w < 1e-4) {
+      this.headFrom.left = this.headFrom.right = null;
+      return;
+    }
     const r = modelRoot(this.vrm);
     r.updateWorldMatrix(true, true);
     _inv.copy(r.matrixWorld).invert();
@@ -608,10 +630,18 @@ export class ArmSolver {
       const arm = this.bones[`${s}UpperArm`];
       if (!arm) continue;
       let turned = 0;
+      const elbow = this.bones[`${s}LowerArm`], wrist = h.getNormalizedBoneNode(`${s}Hand`);
+      // Where the hand is about to be, while it closes on the head.
+      const lead = _out.set(0, 0, 0);
+      if (wrist) {
+        const at = wrist.getWorldPosition(_b).applyMatrix4(_inv).sub(c), was = this.headFrom[s];
+        if (was && dt > 0) lead.copy(at).sub(was).multiplyScalar(HEAD_LEAD / dt).clampLength(0, w);
+        if (lead.dot(at) > 0) lead.set(0, 0, 0);
+        this.headFrom[s] = (was ?? new THREE.Vector3()).copy(at);
+      }
       for (let pass = 0; pass < 3; pass++) {
         const shoulder = arm.getWorldPosition(_v).applyMatrix4(_inv);
         let angle = 0, side = 0;
-        const elbow = this.bones[`${s}LowerArm`], wrist = h.getNormalizedBoneNode(`${s}Hand`);
         const points: THREE.Vector3[] = [];
         // Points along the forearm, which crosses the head on a hand-to-hair touch.
         if (elbow && wrist) for (const t of [0.35, 0.65, 0.9]) points.push(elbow.getWorldPosition(new THREE.Vector3()).lerp(wrist.getWorldPosition(_c), t).applyMatrix4(_inv));
@@ -620,7 +650,7 @@ export class ArmSolver {
           if (joint) points.push(joint.getWorldPosition(new THREE.Vector3()).applyMatrix4(_inv));
         }
         for (const p of points) {
-          const d = p.distanceTo(c);
+          const d = p.add(lead).distanceTo(c);
           const short = radius - d;
           if (short <= 0) continue;
           // rollJoint turns about the forward axis: a point above the shoulder

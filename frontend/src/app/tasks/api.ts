@@ -167,18 +167,8 @@ export interface AgentStep {
 }
 
 import type { TaskPriority, TaskStatus, TaskWaitingOn } from "@/lib/taskStatuses";
+import type { BulkArchiveResult, DispatchMode, StepStatus, StepType } from "@/lib/wire/tasks";
 export type { TaskPriority, TaskStatus, TaskWaitingOn };
-export type StepStatus = "PENDING" | "RUNNING" | "COMPLETED" | "FAILED" | "SKIPPED";
-export type StepType =
-  | "PLAN"
-  | "READ_FILE"
-  | "EDIT_FILE"
-  | "CREATE_FILE"
-  | "DELETE_FILE"
-  | "RUN_COMMAND"
-  | "SEARCH"
-  | "ASK_USER"
-  | "REVIEW";
 
 export const BOT_ACTION_TASKS_QUERY_KEY = ["bot-action-tasks"] as const;
 
@@ -241,16 +231,6 @@ export interface ActivityFilters {
   type?: string;
   grouped?: boolean;
 }
-
-/** The tasks a bulk archive change moved (TASK-1679). */
-export interface BulkArchiveResult {
-  tasks: Array<{ id: string; shortId: string }>;
-  count: number;
-  /** The archivedAt an archive stamped; Undo sends it back. Null for an unarchive. */
-  archivedAt: string | null;
-}
-
-export type DispatchMode = "execute" | "plan" | "review";
 
 /** The task API call: a write to a task also tells the timeline about it. */
 async function requestTask<T>(input: string, init?: RequestInit): Promise<T> {
@@ -335,8 +315,8 @@ export const agentsApi = {
       init,
     ),
 
-  getTask: (id: string) =>
-    requestTask<AgentTask>(`/api/tasks/tasks/${id}`),
+  getTask: (id: string, init?: RequestInit) =>
+    requestTask<AgentTask>(`/api/tasks/tasks/${id}`, init),
 
   getTaskReviewAvailability: () =>
     requestTask<TaskReviewAvailability>("/api/tasks/reviews/availability"),

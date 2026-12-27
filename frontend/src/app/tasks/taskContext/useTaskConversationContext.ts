@@ -6,6 +6,7 @@
  * `["task-conversation-context", taskRef]` so promoting invalidates cleanly
  * and any host list can co-invalidate by mounting the shared query key.
  */
+import type { TaskConversationContext } from "@/lib/wire/tasks";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAppStore } from "@/lib/useAppStore";
 import {
@@ -15,7 +16,6 @@ import {
   setTaskPrimarySession,
   unlinkTaskConversationSession,
   type TaskAssociationSessionResult,
-  type TaskConversationContext,
   type UnlinkSessionResult,
 } from "./api";
 import { partialRetryDelay } from "./partialRetry";

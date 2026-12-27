@@ -29,6 +29,16 @@ export function stateWord(check: HealthCheckResult): { text: string; className: 
   return { text: STATUS_LABEL[check.status], className: STATUS_TEXT[check.status] };
 }
 
+/**
+ * When a check started failing, if saying so helps. A lower-bound start, or a
+ * heartbeat's "no ping for 45 hours", would only repeat or contradict the reason:
+ * a heartbeat fails later than its last ping, once its grace has run out.
+ */
+export function shownSince(check: HealthCheckResult): string | null {
+  if (check.sinceAtLeast || (check.kind === "heartbeat" && /^(no ping for|never pinged)/.test(check.reason ?? ""))) return null;
+  return check.since ?? null;
+}
+
 function WaitingDeliveries({ items, count }: { items: HealthDeliveryItem[]; count?: number }) {
   const total = Math.max(items.length, count ?? items.length);
   return (
@@ -94,7 +104,7 @@ function itemFacts(item: SystemItem): ReactNode[] {
   const container = check.containers?.[0];
   if (check.status === "down") {
     // Uptime of a broken thing contradicts its state; say how long it's been down.
-    const downFor = check.since && !check.sinceAtLeast ? formatUptime(check.since) : null;
+    const downFor = formatUptime(shownSince(check));
     if (downFor) facts.push(<span key="u" className="text-red-300" title={check.since ?? undefined}>down {downFor}</span>);
   } else if (container) {
     const uptime = container.state === "running" ? formatUptime(container.startedAt) : null;

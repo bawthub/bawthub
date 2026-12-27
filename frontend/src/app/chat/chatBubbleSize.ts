@@ -36,6 +36,10 @@ const SIZE_CLASSES: Record<ChatBubbleSizeOffset, {
   reasoningBody: string;
   reasoningHeader: string;
   bubblePadding: string;
+  /** A queued message's 44px line and its fold button: they reach into the
+   *  bubble's own padding (TASK-4268). */
+  foldLine: string;
+  foldButton: string;
   // Font size for tool-call card body text. Fed into the `--tool-fs` CSS
   // custom property on the card root so every nested render helper (which
   // uses `text-tool`) scales with the bubble
@@ -48,6 +52,8 @@ const SIZE_CLASSES: Record<ChatBubbleSizeOffset, {
     reasoningBody: "text-[max(var(--minimum-text-size,12px),12.5px)] leading-[1.55]",
     reasoningHeader: "text-[max(var(--minimum-text-size,12px),14.5px)] font-bold leading-snug",
     bubblePadding: "px-2 py-1.5 sm:px-2.5 sm:py-2",
+    foldLine: "-my-1.5 sm:-my-2",
+    foldButton: "-mt-1.5 -mr-2.5 sm:-mt-2",
     // Small uses the selectable caption base; text-tool still applies the
     // default12px/user floor. Do not reintroduce a second hard12px minimum.
     toolText: "11px",
@@ -58,6 +64,8 @@ const SIZE_CLASSES: Record<ChatBubbleSizeOffset, {
     reasoningBody: "text-[max(var(--minimum-text-size,12px),13.5px)] leading-[1.58]",
     reasoningHeader: "text-[max(var(--minimum-text-size,12px),15.5px)] font-bold leading-snug",
     bubblePadding: "px-2.5 py-2 sm:px-3 sm:py-2.5",
+    foldLine: "-my-2 sm:-my-2.5",
+    foldButton: "-mt-2 -mr-2.5 sm:-mt-2.5",
     toolText: "12px",
   },
   1: {
@@ -66,6 +74,8 @@ const SIZE_CLASSES: Record<ChatBubbleSizeOffset, {
     reasoningBody: "text-[max(var(--minimum-text-size,12px),14.5px)] leading-[1.6]",
     reasoningHeader: "text-[max(var(--minimum-text-size,12px),16.5px)] font-bold leading-snug",
     bubblePadding: "px-3 py-2.5 sm:px-3.5 sm:py-3",
+    foldLine: "-my-2.5 sm:-my-3",
+    foldButton: "-mt-2.5 -mr-2.5 sm:-mt-3",
     toolText: "13.5px",
   },
   2: {
@@ -74,6 +84,8 @@ const SIZE_CLASSES: Record<ChatBubbleSizeOffset, {
     reasoningBody: "text-[max(var(--minimum-text-size,12px),15.5px)] leading-[1.62]",
     reasoningHeader: "text-[max(var(--minimum-text-size,12px),17.5px)] font-bold leading-snug",
     bubblePadding: "px-3.5 py-3 sm:px-4 sm:py-3.5",
+    foldLine: "-my-3 sm:-my-3.5",
+    foldButton: "-mt-3 -mr-2.5 sm:-mt-3.5",
     toolText: "15px",
   },
 };
@@ -96,6 +108,8 @@ export function useChatBubbleSizeClasses(): {
   reasoningBody: string;
   reasoningHeader: string;
   bubblePadding: string;
+  foldLine: string;
+  foldButton: string;
   toolText: string;
   toolHeaderText: string;
 } {

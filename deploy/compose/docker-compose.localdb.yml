@@ -36,10 +36,13 @@ services:
           create_host_path: false
       - pg-data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${LLM_BAWT_POSTGRES_USER:-llm_bawt}"]
+      # Over TCP: on a first start the image runs a temporary server on the
+      # socket only, then stops it. On a slow disk that takes minutes.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U ${LLM_BAWT_POSTGRES_USER:-llm_bawt}"]
       interval: 10s
       timeout: 5s
       retries: 5
+      start_period: 300s
     restart: unless-stopped
 
   app:

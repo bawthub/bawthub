@@ -3,14 +3,17 @@
 import { useRef, useState } from "react";
 import { Pause, Pencil, Play, Square } from "lucide-react";
 import {
-  clockLabel, REPORT_TOPICS, reportLine, reportTimes, zoneLabel, type ReportChange, type ReportWatch,
+  clockLabel, pickedTopic, REPORT_TOPICS, reportLine, reportTimes, topicChoice, zoneLabel, type ReportChange, type ReportWatch,
 } from "@/lib/topicReports";
 import { viewerTimeZone } from "@/lib/viewerTimeZone";
 import { changeReport } from "./reportStore";
 import { PRIMARY, SECONDARY, SELECT } from "./styles";
+import TopicField from "./TopicField";
+import { useTopicCheck } from "./useTopicCheck";
 
-/** Pause, change or stop a bot's daily report. The page and the chat show the same one. */
-export default function ReportControls({ watch }: { watch: ReportWatch }) {
+/** Pause, change or stop a bot's daily report. The page and the chat show the same one.
+ *  `pickOnly` keeps the topic a list: the ready-made ones, and the report's own typed one. */
+export default function ReportControls({ watch, pickOnly = false }: { watch: ReportWatch; pickOnly?: boolean }) {
   const [draft, setDraft] = useState<{ topic: string; time: string } | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -18,6 +21,8 @@ export default function ReportControls({ watch }: { watch: ReportWatch }) {
   const stopped = watch.state === "stopped";
   const paused = watch.state === "paused";
   const line = reportLine(watch);
+  const choice = draft && topicChoice(draft.topic);
+  const check = useTopicCheck(pickOnly ? "" : draft?.topic ?? "");
 
   const send = async (change: ReportChange, refocus: boolean) => {
     setSaving(true);
@@ -33,6 +38,15 @@ export default function ReportControls({ watch }: { watch: ReportWatch }) {
     }
   };
   const close = () => { setDraft(null); setError(null); changeButton.current?.focus(); };
+
+  const time = draft && (
+    <label className={`flex flex-col gap-1 text-caption text-white/60 ${pickOnly ? "min-w-0 flex-1" : ""}`}>
+      {watch.cadence === "weekly" ? "Every week at" : "Every day at"}
+      <select className={SELECT} value={draft.time} onChange={(event) => setDraft({ ...draft, time: event.target.value })}>
+        {reportTimes(watch.local_time).map((at) => <option key={at} value={at}>{clockLabel(at)}</option>)}
+      </select>
+    </label>
+  );
 
   return (
     <div>
@@ -52,7 +66,7 @@ export default function ReportControls({ watch }: { watch: ReportWatch }) {
           )}
           <button
             ref={changeButton} type="button" className={SECONDARY} aria-expanded={!!draft}
-            onClick={() => (draft ? close() : setDraft({ topic: watch.topic, time: watch.local_time }))}
+            onClick={() => (draft ? close() : setDraft({ topic: watch.label, time: watch.local_time }))}
           >
             <Pencil className="h-4 w-4" aria-hidden="true" />{stopped ? "Start again" : "Change"}
           </button>
@@ -65,26 +79,26 @@ export default function ReportControls({ watch }: { watch: ReportWatch }) {
       </div>
       {draft && (
         <div className="mt-3 space-y-3 border-t border-white/10 pt-3">
-          <div className="flex gap-3">
-            <label className="flex min-w-0 flex-1 flex-col gap-1 text-caption text-white/60">Topic
-              <select className={SELECT} value={draft.topic} onChange={(event) => setDraft({ ...draft, topic: event.target.value })}>
-                {REPORT_TOPICS.map((topic) => <option key={topic.id} value={topic.id}>{topic.label}</option>)}
-              </select>
-            </label>
-            <label className="flex min-w-0 flex-1 flex-col gap-1 text-caption text-white/60">
-              {watch.cadence === "weekly" ? "Every week at" : "Every day at"}
-              <select className={SELECT} value={draft.time} onChange={(event) => setDraft({ ...draft, time: event.target.value })}>
-                {reportTimes(watch.local_time).map((time) => <option key={time} value={time}>{clockLabel(time)}</option>)}
-              </select>
-            </label>
-          </div>
+          {pickOnly ? (
+            <div className="flex gap-3">
+              <label className="flex min-w-0 flex-1 flex-col gap-1 text-caption text-white/60">Topic
+                <select className={SELECT} value={draft.topic} onChange={(event) => setDraft({ ...draft, topic: event.target.value })}>
+                  {!pickedTopic(watch.label) && <option value={watch.label}>{watch.label}</option>}
+                  {REPORT_TOPICS.map((topic) => <option key={topic.id} value={topic.label}>{topic.label}</option>)}
+                </select>
+              </label>
+              {time}
+            </div>
+          ) : (
+            <TopicField value={draft.topic} onChange={(topic) => setDraft({ ...draft, topic })} check={check} disabled={saving} beside={time} />
+          )}
           <p className="text-caption text-white/55">
             {zoneLabel(watch.timezone)}{watch.timezone === viewerTimeZone() ? ", from this computer" : ""}. A new topic starts with the next report.
           </p>
           <div className="flex gap-2">
             <button
-              type="button" className={PRIMARY} disabled={saving}
-              onClick={() => void send({ topic: draft.topic, local_time: draft.time, ...(stopped ? { state: "on" as const } : {}) }, true)}
+              type="button" className={PRIMARY} disabled={saving || !choice || !!check.refused}
+              onClick={() => void send({ ...(choice !== topicChoice(watch.label) ? { topic: choice! } : {}), local_time: draft.time, ...(stopped ? { state: "on" as const } : {}) }, true)}
             >{saving ? "Saving…" : "Save"}</button>
             <button type="button" className={SECONDARY} onClick={close}>Cancel</button>
           </div>

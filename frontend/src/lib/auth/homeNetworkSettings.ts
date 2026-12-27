@@ -1,11 +1,7 @@
+import type { HomeNetworkConfig } from "@/lib/wire/settings";
+
 export const HOME_NETWORK_SETTINGS_KEY = ["auth", "home-network-settings"] as const;
 
-export interface HomeNetworkConfig {
-  enabled: boolean;
-  cidrs: string[];
-  excludedUserIds: string[];
-  allowedHosts: string[];
-}
 export interface HomeNetworkSettings {
   authority: string;
   homeNetwork: HomeNetworkConfig;

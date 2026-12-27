@@ -67,11 +67,13 @@ export function draggedSlug(activeId: string, data: unknown): string {
 interface DragState {
   /** True right after a drag, so the chip's trailing click doesn't also open the picker. */
   consumeDragClick: () => boolean;
+  /** Bots only show where they run; they can't be dragged or clicked (TASK-4300). */
+  readOnly: boolean;
 }
 
-const DragStateContext = createContext<DragState>({ consumeDragClick: () => false });
+const DragStateContext = createContext<DragState>({ consumeDragClick: () => false, readOnly: false });
 
-export function BotModelDragProvider({ bots, onDrop, children }: { bots: MovableBot[]; onDrop: (bot: MovableBot, target: BotDropTarget) => void; children: ReactNode }) {
+export function BotModelDragProvider({ bots, onDrop, readOnly = false, children }: { bots: MovableBot[]; readOnly?: boolean; onDrop: (bot: MovableBot, target: BotDropTarget) => void; children: ReactNode }) {
   const sensors = useSensors(
     useSensor(MouseSensor, { activationConstraint: { distance: MOUSE_DRAG_DISTANCE_PX } }),
     useSensor(TouchSensor, { activationConstraint: { delay: TOUCH_HOLD_MS, tolerance: TOUCH_HOLD_TOLERANCE_PX } }),
@@ -107,7 +109,7 @@ export function BotModelDragProvider({ bots, onDrop, children }: { bots: Movable
 
   const onDragCancel = useCallback(() => { clearRecentDragSoon(); setActive(null); }, [clearRecentDragSoon]);
 
-  return <DragStateContext.Provider value={{ consumeDragClick }}>
+  return <DragStateContext.Provider value={{ consumeDragClick, readOnly }}>
     <DndContext sensors={sensors} collisionDetection={pointerWithin} autoScroll={EDGE_SCROLL} onDragStart={onDragStart} onDragEnd={onDragEnd} onDragCancel={onDragCancel}>
       {children}
       <DragOverlay dropAnimation={null} zIndex={99} style={OVERLAY_STYLE}>{active ? <span className="inline-flex scale-110 rounded-full shadow-xl shadow-black/60 ring-2 ring-cyan-300/80"><BotChip name={active.name} avatar={active.avatar} palette={active.color ? derivePalette(active.color) : null} size="md" uppercase={false} /></span> : null}</DragOverlay>
@@ -132,13 +134,15 @@ export function DroppableRouteRow({ modelKey, endpointId, harness, scope, as: Ro
  * summary), since a drag id must be unique on the page.
  */
 export function MovableBotChip({ bot, moving, onMove, scope }: { bot: MovableBot; moving: boolean; onMove: (bot: MovableBot) => void; scope?: string }) {
-  const { consumeDragClick } = useContext(DragStateContext);
-  const { setNodeRef, attributes, listeners, isDragging } = useDraggable({ id: `${BOT_ID_PREFIX}${scope ? `${scope}/` : ""}${bot.slug}`, data: { slug: bot.slug }, disabled: moving });
+  const { consumeDragClick, readOnly } = useContext(DragStateContext);
+  const { setNodeRef, attributes, listeners, isDragging } = useDraggable({ id: `${BOT_ID_PREFIX}${scope ? `${scope}/` : ""}${bot.slug}`, data: { slug: bot.slug }, disabled: moving || readOnly });
+  const chip = <BotChip name={bot.name} avatar={bot.avatar} palette={bot.color ? derivePalette(bot.color) : null} size="md" uppercase={false} />;
+  if (readOnly) return chip;
   return <button ref={setNodeRef} type="button" {...attributes} {...listeners} disabled={moving}
     onClick={() => { if (!consumeDragClick()) onMove(bot); }}
     onContextMenu={(event) => event.preventDefault()}
     title={`Move ${bot.name}: drag onto another model (hold to drag on touch), or click to pick one`} aria-label={`Move ${bot.name} to another model`}
     className={clsx("inline-flex cursor-grab touch-manipulation select-none items-center justify-center rounded-full [-webkit-touch-callout:none] pointer-coarse:min-h-11 pointer-coarse:min-w-11 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-cyan-300 active:cursor-grabbing disabled:cursor-progress", moving && "animate-pulse opacity-60", isDragging && "opacity-30")}>
-    <BotChip name={bot.name} avatar={bot.avatar} palette={bot.color ? derivePalette(bot.color) : null} size="md" uppercase={false} />
+    {chip}
   </button>;
 }

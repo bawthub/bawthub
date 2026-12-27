@@ -5,8 +5,11 @@ import { X, Loader2, ChevronDown } from "lucide-react";
 import { Button, PopupShell, Textarea, Notice } from "@/lib/ui";
 import { isAgentBot, useBots } from "@/lib/useBots";
 import { useBotColors } from "@/lib/bots/useBotColors";
+import { useBotListMessage } from "@/lib/bots/useBotListMessage";
 import { BotAvatar } from "@/lib/bots/BotAvatar";
 import { getPalette } from "@/lib/botColorUtils";
+import { useOverlayEscape } from "@/lib/ui/useOverlayEscape";
+import { useKeepTextWhenDeleted } from "@/lib/unsavedText";
 
 export interface DispatchNoteDialogProps {
   mode: "plan" | "execute" | "request";
@@ -38,10 +41,13 @@ export default function DispatchNoteDialog({
   onCancel,
 }: DispatchNoteDialogProps) {
   const [note, setNote] = useState("");
+  useKeepTextWhenDeleted(note);
   const [clearContext, setClearContext] = useState(false);
   const [selectedBotSlug, setSelectedBotSlug] = useState(defaultBotId ?? "");
   const [botPickerOpen, setBotPickerOpen] = useState(false);
+  useOverlayEscape(botPickerOpen, () => setBotPickerOpen(false));
   const { bots } = useBots();
+  const noAgentsMessage = useBotListMessage("No agent bots available");
   const colorMap = useBotColors();
 
   const agents = useMemo(
@@ -89,7 +95,6 @@ export default function DispatchNoteDialog({
 
   return (
     <PopupShell labelledBy={titleId} onClose={onCancel} closeDisabled={dispatching} keyboardViewport
-      escapeGuard={() => { if (!botPickerOpen) return true; setBotPickerOpen(false); return false; }}
       onKeyDown={handleKeyDown} panelClassName="!bg-slate-950/95">
         <div className="flex shrink-0 items-center justify-between gap-3 border-b border-white/10 px-5 py-3">
           <div className="min-w-0">
@@ -132,7 +137,7 @@ export default function DispatchNoteDialog({
                     </>
                   ) : (
                     <span className="flex-1 text-body text-white/40">
-                      {agents.length === 0 ? "No agent bots available" : "Select agent…"}
+                      {agents.length === 0 ? noAgentsMessage : "Select agent…"}
                     </span>
                   )}
                   <ChevronDown className={`h-4 w-4 text-white/35 transition-transform ${botPickerOpen ? "rotate-180" : ""}`} />

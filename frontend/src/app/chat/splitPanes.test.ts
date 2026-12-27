@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
   assignPaneKeys,
@@ -127,13 +126,6 @@ test("a resizes-content keyboard preserves stacked panes while composing", () =>
   // A real short-window resize after editing may collapse, without data loss.
   assert.equal(splitHeightAfterResize(open, 260, false), 260);
   assert.equal(effectiveLayout("rows", 390, 260).maxPanes, 1);
-});
-
-test("the nav dock retargets when the last pane changes", () => {
-  const src = readFileSync(new URL("./WorkspaceSplitLayout.tsx", import.meta.url), "utf8");
-  assert.match(src, /targetKey: `[^`]*\$\{chats\.join\(","\)\}`/);
-  const dock = readFileSync(new URL("./useRoutePaneNavDock.ts", import.meta.url), "utf8");
-  assert.match(dock, /\[active, isDragging, owner, routePaneRef, targetKey\]/);
 });
 
 test("pane keys: a bot keeps its own, a new one takes over the pane the URL bot left", () => {

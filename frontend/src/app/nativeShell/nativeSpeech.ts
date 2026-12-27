@@ -1,0 +1,133 @@
+import { shellCall, shellHas } from "@/lib/nativeShell";
+import { base64EncodeOpus } from "../audioUtil";
+
+/**
+ * TASK-4248: spoken replies played by the iPhone app instead of the web view.
+ *
+ * On iPhone, audible page audio and another app's music stop each other. The app
+ * can play over music, with iOS turning the music down, so the page makes and
+ * times the sound as always and sends it over as it plays (`speechFrame`).
+ */
+
+/** From leaving the page's graph to being heard: the app's own lead
+ * (`SpeechOut.lead`, 0.4 s), one frame, and the way there. */
+export const NATIVE_LEAD_SECONDS = 0.5;
+const FRAME_SECONDS = 0.08;
+const MARGIN_SECONDS = 0.02;
+
+/** A reply as it is spoken, and a saved one played again. */
+export type SpeechStream = "live" | "saved";
+
+export const nativeSpeechAvailable = () => shellHas("speechOut");
+
+/** Paused by the page or, on iPhone, by iOS for another app's sound; resume() ends both. */
+export function contextStopped(context: BaseAudioContext): boolean {
+  const state = context.state as string;
+  return state === "suspended" || state === "interrupted";
+}
+
+/** The tap needs a multiple of the app's 24 kHz; a Bluetooth car can make the default 44.1. */
+export const newSpeechContext = () => new AudioContext({ sampleRate: 48_000 });
+
+export interface NativeSpeech {
+  /** Connect what should be heard here. */
+  input: AudioNode;
+  /** Seconds of sound sent but not heard yet. */
+  tail: () => number;
+  /** Drop what hasn't been heard; the music comes back. */
+  clear: () => void;
+  /** Pause, or go on with, what hasn't been heard. */
+  hold: (on: boolean) => void;
+  close: () => void;
+}
+
+/** What the app still has to play, counted here as it plays as fast as the page
+ * sends, and corrected by the app when it started late. */
+export class SentSpeech {
+  private queued = 0;
+  private sounding = 0;
+  private at: number;
+  private held = false;
+  constructor(private readonly now: () => number) { this.at = now(); }
+
+  private advance(): void {
+    const now = this.now();
+    if (!this.held) {
+      this.queued = Math.max(0, this.queued - (now - this.at));
+      this.sounding = Math.max(0, this.sounding - (now - this.at));
+    }
+    this.at = now;
+  }
+  sent(sound: boolean): void {
+    this.advance();
+    this.queued = (this.queued || NATIVE_LEAD_SECONDS - FRAME_SECONDS) + FRAME_SECONDS;
+    if (sound) this.sounding = this.queued;
+  }
+  /** The app says when all but the last `unanswered` frames will have been heard. */
+  reported(left: number, unanswered: number): void {
+    this.advance();
+    const late = left + MARGIN_SECONDS + unanswered * FRAME_SECONDS - this.queued;
+    if (left <= 0 || late <= 0) return;
+    if (this.sounding > 0) this.sounding += late;
+    this.queued += late;
+  }
+  tail(): number { this.advance(); return this.sounding; }
+  /** The app has something, if only silence. */
+  any(): boolean { this.advance(); return this.queued > 0; }
+  hold(on: boolean): void { this.advance(); this.held = on; }
+  clear(): void { this.queued = this.sounding = 0; this.held = false; }
+}
+
+/** `over`: the page has nothing more to play for now. Without it, silence is taken
+ * for a pause inside the reply, and the caller clears at the end. */
+export async function connectNativeSpeech(context: AudioContext, stream: SpeechStream, over = () => false): Promise<NativeSpeech> {
+  await context.audioWorklet.addModule("/speech-tap-processor.js");
+  const tap = new AudioWorkletNode(context, "speech-tap-processor", { outputChannelCount: [1] });
+  // Nothing plays this stream; it only keeps the graph running.
+  tap.connect(context.createMediaStreamDestination());
+
+  const sent = new SentSpeech(() => performance.now() / 1000);
+  let epoch = 0;
+  let held = false;
+  let unanswered = 0;
+  const call = (method: "speechHold" | "speechClear", options: Record<string, unknown> = {}) => {
+    void shellCall(method, { ...options, stream }).catch(() => {});
+  };
+  const clear = () => {
+    tap.port.postMessage({ epoch: ++epoch });
+    if (sent.any() || held) call("speechClear");
+    held = false;
+    sent.clear();
+  };
+  tap.port.onmessage = (event: MessageEvent<{ pcm: Int16Array; sound: boolean; epoch: number }>) => {
+    const { pcm, sound, epoch: from } = event.data;
+    if (from !== epoch) return; // sent before a clear
+    // The reply was heard to its end: silence would only keep the music down.
+    if (!sound && over() && !sent.tail()) return clear();
+    sent.sent(sound);
+    unanswered++;
+    void shellCall<{ left?: number }>("speechFrame", { pcm: base64EncodeOpus(new Uint8Array(pcm.buffer)), stream })
+      .then((answer) => {
+        unanswered--;
+        if (from === epoch) sent.reported(answer?.left ?? 0, unanswered);
+      }, () => { unanswered--; });
+  };
+  return {
+    input: tap,
+    tail: () => sent.tail(),
+    clear,
+    hold: (on) => {
+      if (on === held) return;
+      // Everything was heard: what is left is silence, which would delay the next reply.
+      if (on && !sent.tail()) return clear();
+      held = on;
+      sent.hold(on);
+      call("speechHold", { on });
+    },
+    close: () => {
+      clear();
+      tap.port.onmessage = null;
+      tap.disconnect();
+    },
+  };
+}

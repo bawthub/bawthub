@@ -24,10 +24,13 @@ import { useChatStore } from "./useChatStore";
 // What the bridge records for a question the user closed without answering.
 const SKIPPED_RESULT = /^\[(Question dismissed by user|The user did not answer this form)/;
 
+const LEFT_RESULT = /^\[The user started a new chat instead of answering this form/;
+
 /** How the call's own result says the question closed; a turn log has no other source. */
 function closedByResult(call: ToolActivityCall): ClosedQuestion | null {
   const result = typeof call.result === "string" ? call.result : "";
   if (SKIPPED_RESULT.test(result)) return { status: "skipped", arguments: call.arguments, answer: null, answerJson: null };
+  if (LEFT_RESULT.test(result)) return { status: "unanswered", arguments: call.arguments, answer: null, answerJson: null };
   if (toolCallFailed(call)) return null;
   const answerJson = answersFromText(parseQuestions(call.arguments), result);
   return answerJson && { status: "answered", arguments: call.arguments, answer: null, answerJson };

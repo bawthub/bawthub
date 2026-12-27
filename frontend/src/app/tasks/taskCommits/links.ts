@@ -1,12 +1,12 @@
 /** TASK-1599: pure helpers shared by the task popup and the scoped Repos view. */
-import type { TaskChangedFilesSummary } from "@/app/tasks/taskContext/api";
+import type { TaskChangedFilesSummary } from "@/lib/wire/tasks";
 
 export function taskScopeHref(taskRef: string): string {
   return `/repos?${new URLSearchParams({ scope: "task", task: taskRef })}`;
 }
 
 /** Builds the summary `ChangedFilesRow` expects from loose turn files. */
-export function uncommittedSummary(files: TaskChangedFilesSummary["files"]): TaskChangedFilesSummary | null {
+export function uncommittedSummary(files: TaskChangedFilesSummary["files"]): (TaskChangedFilesSummary & { turn_ids: string[] }) | null {
   if (!files.length) return null;
   return {
     turn_id: files[files.length - 1].turn_id,

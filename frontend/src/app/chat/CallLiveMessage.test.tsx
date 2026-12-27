@@ -3,6 +3,7 @@ import { after, before, test } from "node:test";
 import React, { act } from "react";
 import { Window } from "happy-dom";
 import { useVoiceCallControls, type VoiceCallControls } from "../voiceCallControls";
+import { useOpenMic } from "../micSignal";
 import { resetCallComposer, useCallComposerHeld } from "../callComposer";
 import { useChatUiStore } from "./useChatUiStore";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -305,6 +306,44 @@ test("nextLiveSlot: review moves to waiting_llm after the canonical message land
   assert.equal(r?.text, "Ship it.");
 });
 
+/** Feeds [live, phase, lastUser] steps through the slot, as renders do (each settles before the next). */
+function slots(start: Parameters<typeof nextLiveSlot>[0], ...steps: [string, string, Parameters<typeof nextLiveSlot>[1]["lastUser"]][]) {
+  let s = start;
+  return steps.map(([live, phase, lastUser]) => {
+    const now = { here: true, live, pending: null, phase, lastUser };
+    s = nextLiveSlot(nextLiveSlot(s, now), now);
+    assert.deepEqual(nextLiveSlot(s, now), s, `${live} / ${phase} settles`);
+    return s;
+  });
+}
+
+test("TASK-4338: words said over the bot grow as they are heard", () => {
+  const sent = { id: "m2", content: "Tell me a story", self: true };
+  const seen = slots(null,
+    ["tell me a story", "listening", earlier], ["tell me a story", "speaking_tts", earlier],
+    ["tell me a story", "speaking_tts", sent], ["", "speaking_tts", sent],
+    ["at", "speaking_tts", sent], ["at least two hundred words", "speaking_tts", sent],
+    ["at least two hundred words please", "listening", sent], ["at least two hundred words please run", "speaking_tts", sent],
+    ["at least two hundred words please run it", "waiting_llm", sent],
+  );
+  assert.deepEqual(seen.map((s) => s?.kind), ["speaking", "sent", "done", "done", "speaking", "speaking", "speaking", "speaking", "speaking"]);
+  assert.equal(seen[5]?.text, "at least two hundred words");
+});
+
+test("TASK-4338: words said over the bot leave once their message lands", () => {
+  const mine = { id: "m2", content: "Stop there.", self: true };
+  const seen = slots(null, ["", "speaking_tts", earlier], ["stop", "speaking_tts", earlier], ["stop there", "speaking_tts", earlier], ["", "speaking_tts", earlier], ["", "speaking_tts", mine]);
+  assert.deepEqual(seen.map((s) => s?.kind), [undefined, "speaking", "speaking", "sent", "done"]);
+  assert.equal(seen[3]?.text, "stop there");
+});
+
+test("TASK-4338: the words that were sent are never taken for new speech", () => {
+  const seen = slots(null, ["ship it", "listening", earlier], ["ship it", "waiting_llm", earlier], ["ship it", "streaming_text", earlier], ["", "streaming_text", earlier], ["", "speaking_tts", earlier]);
+  assert.deepEqual(seen.map((s) => s?.kind), ["speaking", "sent", "sent", "sent", "sent"]);
+  // Still being transcribed as the turn goes out.
+  assert.equal(slots(null, ["ship", "listening", earlier], ["ship it", "waiting_llm", earlier], ["ship it", "waiting_llm", earlier]).at(-1)?.kind, "sent");
+});
+
 test("Cancel removes the live message and sends nothing", async () => {
   reset();
   const { host, unmount } = await mount(null);
@@ -417,6 +456,9 @@ test("TASK-4094: words waiting for the keyword say so from the first word, with 
   assert.equal(unsent(), "Not sent yet. Say “over and out” to send.");
   await act(async () => setPhase("review", { pendingSubmit: { text: "Buy milk.", seconds: 0, deadline: Date.now(), keyword: "over and out" } }));
   assert.equal(unsent(), "Not sent yet. Say “over and out” to send.");
+  await act(async () => useOpenMic.setState({ signal: "silent" }));
+  assert.equal(unsent(), "Not sent yet. No mic signal, so press Send now.", "TASK-4130: the keyword can't be heard");
+  await act(async () => useOpenMic.setState({ signal: "sound" }));
   assert.equal(q(host, "[data-testid=call-live-countdown]").length, 0);
   assert.match(host.querySelector("[data-testid=call-live-message]")!.className, /waiting/);
   assert.equal(q(host, '[title="Cancel"]').length, 0, "one name for discarding, in both states");

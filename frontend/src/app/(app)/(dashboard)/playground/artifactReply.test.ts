@@ -11,12 +11,12 @@ test("the reference names the artifact id and its current version on one line", 
 
 test("the chat draft gets the reference on top, once, and keeps what was typed", () => {
   const ref = artifactReference(art);
-  assert.equal(draftWithReference("", art), ref);
-  assert.equal(draftWithReference("  ", art), ref);
-  assert.equal(draftWithReference("half a thought", art), `${ref}half a thought`);
-  assert.equal(draftWithReference(`${ref}more`, art), `${ref}more`);
+  assert.equal(draftWithReference("", ref), ref);
+  assert.equal(draftWithReference("  ", ref), ref);
+  assert.equal(draftWithReference("half a thought", ref), `${ref}half a thought`);
+  assert.equal(draftWithReference(`${ref}more`, ref), `${ref}more`);
   // A newer version is a new reference.
-  assert.equal(draftWithReference(`${ref}more`, { ...art, revision: 4 }), `${artifactReference({ ...art, revision: 4 })}${ref}more`);
+  assert.equal(draftWithReference(`${ref}more`, artifactReference({ ...art, revision: 4 })), `${artifactReference({ ...art, revision: 4 })}${ref}more`);
 });
 
 test("TASK-3631: the reference names the artifact's card first, when it has one", async () => {

@@ -4,6 +4,7 @@ import { ChevronDown } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { BotSelect } from "@/lib/bots/BotSelect";
 import { Select, type SelectOption } from "@/lib/ui/Select";
+import { useOverlayEscape } from "@/lib/ui/useOverlayEscape";
 import type { BotRecord } from "@/lib/useBots";
 import { ClipFeedbackHistory } from "../AvatarToolbar";
 import { desktopChooseBot, desktopCommand, desktopOpenChat, desktopServers, desktopSetServer } from "@/lib/desktopMode";
@@ -153,18 +154,10 @@ export default function DesktopAvatarChrome<P extends { id: string; name: string
       const at = e.target as Node;
       if (!menuRef.current?.contains(at) && !menuButtonRef.current?.contains(at)) setMenuOpen(false);
     };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      e.stopPropagation();
-      setMenuOpen(false);
-    };
     document.addEventListener("pointerdown", onPress, true);
-    document.addEventListener("keydown", onKey, true);
-    return () => {
-      document.removeEventListener("pointerdown", onPress, true);
-      document.removeEventListener("keydown", onKey, true);
-    };
+    return () => document.removeEventListener("pointerdown", onPress, true);
   }, [menuOpen]);
+  useOverlayEscape(menuOpen, () => setMenuOpen(false));
 
   const switchServer = (url: string) => {
     desktopSetServer(url).catch((e) => window.alert(String(e)));

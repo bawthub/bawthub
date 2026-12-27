@@ -26,7 +26,7 @@ function ImagePreviewStrip({ images, onRemove, onAddFiles, acceptFiles = false }
 
   return (
     <>
-      <div className="flex items-center gap-2 px-2 py-1.5 overflow-x-auto scrollbar-thin scrollbar-thumb-white/10">
+      <div data-attachment-strip="" className="flex items-center gap-2 px-2 py-1.5 overflow-x-auto scrollbar-thin scrollbar-thumb-white/10">
         {images.map((img) => {
           const hasError = Boolean(img.uploadError);
           const isFile = img.kind === "file";
@@ -56,6 +56,8 @@ function ImagePreviewStrip({ images, onRemove, onAddFiles, acceptFiles = false }
               ) : (
                 <button
                   type="button"
+                  // A phone's keyboard closing would move the photo from under the tap.
+                  onMouseDown={(e) => e.preventDefault()}
                   onClick={() => setLightboxUrl(img.previewUrl)}
                   className="w-full h-full"
                 >
@@ -75,7 +77,7 @@ function ImagePreviewStrip({ images, onRemove, onAddFiles, acceptFiles = false }
               )}
               {/* Size badge (file tiles already show their size) */}
               {!isFile && (
-                <div className="absolute bottom-0 inset-x-0 bg-black/60 text-caption text-white/70 text-center py-0.5 leading-none opacity-0 group-hover:opacity-100 transition-opacity">
+                <div className="pointer-events-none absolute bottom-0 inset-x-0 bg-black/60 text-caption text-white/70 text-center py-0.5 leading-none opacity-0 group-hover:opacity-100 transition-opacity">
                   {formatBytes(img.file.size)}
                 </div>
               )}
@@ -83,6 +85,8 @@ function ImagePreviewStrip({ images, onRemove, onAddFiles, acceptFiles = false }
               {/* Remove button: a 36px target around the small ×. */}
               <button
                 type="button"
+                // Keeps the message box focused, and a phone's keyboard open.
+                onMouseDown={(e) => e.preventDefault()}
                 onClick={(e) => { e.stopPropagation(); onRemove(img.id); }}
                 className="group/remove absolute -top-1.5 -right-1.5 w-9 h-9 flex items-center justify-center hover-reveal opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity"
                 title={`Remove ${img.file.name}`}

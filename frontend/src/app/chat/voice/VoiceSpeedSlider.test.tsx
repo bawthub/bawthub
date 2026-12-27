@@ -1,5 +1,5 @@
 /** TASK-3936: the chat Voice menu's Speed slider saves on release and shows what is saved. */
-import "../RecallEvidence.mounted.dom";
+import "@/lib/testing/dom";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import React, { act, useState } from "react";

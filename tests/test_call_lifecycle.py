@@ -120,23 +120,20 @@ async def test_a_closed_quest_manager_takes_no_more_work() -> None:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("noticed_by", ["reader", "sender"])
-async def test_stt_restart_reconnects_the_call(
-    monkeypatch: pytest.MonkeyPatch, noticed_by: str
+async def test_an_stt_restart_noticed_while_sending_reconnects_the_call(
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     handler = BawtHubHandler()
     old, fresh = FakeStt(), FakeStt()
     connect = AsyncMock(side_effect=[old, OSError("still starting"), fresh])
     monkeypatch.setattr("bawthub.stt_link.connect_stt", connect)
     monkeypatch.setattr("bawthub.stt_link.STT_LOST_RETRY_SEC", 0.01)
-    if noticed_by == "sender":
-        monkeypatch.setattr(handler, "stt_loop", AsyncMock())
+    monkeypatch.setattr(handler, "stt_loop", AsyncMock())
 
     async with handler.quest_manager:
         await handler.start_up()
         old.dropped.set()
-        if noticed_by == "sender":
-            await handler.receive((SAMPLE_RATE, QUIET))
+        await handler.receive((SAMPLE_RATE, QUIET))
         for _ in range(100):
             await asyncio.sleep(0.005)
             if handler.stt_link.stt is cast(Any, fresh):

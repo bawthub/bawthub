@@ -23,9 +23,9 @@
 
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { INSPECTION_SESSION_TTL_MINUTES } from "./auth/inspectionSessions";
-import { publishProjectChanged, publishTaskChanged } from "./taskWrites/publish";
+import { announceTaskChange } from "./taskWrites/announce";
+import { publishProjectChanged } from "./taskWrites/publish";
 import { unassignDeletedBotCard } from "./taskWrites/rows";
-import { readTaskChange } from "./taskWrites/taskChange";
 
 export type BotColumnAction = "delete" | "detach" | "keep";
 
@@ -165,7 +165,7 @@ export async function removeDeletedBotRows(
     return counts;
   });
   void publishProjectChanged(changed.projects);
-  if (changed.cards.size) void readTaskChange(changed.cards).then((change) => publishTaskChanged(changed.cards, change));
+  void announceTaskChange(changed.cards);
   return removed;
 }
 

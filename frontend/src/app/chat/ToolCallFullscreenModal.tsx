@@ -2,6 +2,7 @@
 
 import React from "react";
 import { PopupShell } from "@/lib/ui";
+import { useBackClosesViewer } from "@/lib/navigationGuard";
 import { X } from "lucide-react";
 import { type ToolActivityCall } from "./activity/agentActivity";
 import ToolCallStatus from "./ToolCallStatus";
@@ -28,6 +29,7 @@ export default function ToolCallFullscreenModal({
   onClose,
   children,
 }: ToolCallFullscreenModalProps) {
+  useBackClosesViewer();
   // The modal is portaled to document.body, so it can't inherit `--tool-fs`
   // from the card root — set it here too so fullscreen body text honors the
   // "Bubbles" size setting.

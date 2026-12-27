@@ -89,8 +89,9 @@ export function sideTimeline(
     if (start >= 0) {
       let mainReplyAt: number | null = null;
       for (let index = start - 1; index >= 0 && mainReplyAt == null; index--) {
-        const at = own[index];
         // A reply still running when the side opened isn't what it started from.
+        // One watched live has its start as `timestamp` until a reload (TASK-4450).
+        const at = seconds(messages[index].completedAt) ?? own[index];
         if (!sideSessions[index] && messages[index].role === "assistant" && at != null && (startedAt == null || at <= startedAt)) mainReplyAt = at;
       }
       put(start, { sessionId: side.session_id, kind: "start", ...(mainReplyAt != null ? { mainReplyAt } : {}) });

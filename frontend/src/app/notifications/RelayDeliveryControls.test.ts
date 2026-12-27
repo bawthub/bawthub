@@ -24,6 +24,13 @@ test("failed receipt offers explicit retry and warns about repeated tool effects
   assert.match(html, /min-h-11/);
 });
 
+test("a failed turn the bot had started is not called undelivered (TASK-4468)", () => {
+  assert.match(markup(base), /Not delivered/);
+  const html = markup({ ...base, failedAfterStart: true });
+  assert.match(html, /Delivered, but the bot’s turn failed/);
+  assert.doesNotMatch(html, /Not delivered/);
+});
+
 test("queued can cancel but an in-flight turn cannot be cancelled by this control", () => {
   assert.match(markup({ ...base, phase: "queued" }), /Cancel queued/);
   const inFlight = markup({ ...base, phase: "working" });

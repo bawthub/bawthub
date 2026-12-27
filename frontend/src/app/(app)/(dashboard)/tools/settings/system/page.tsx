@@ -7,6 +7,7 @@ import HealthSection from "./health/HealthSection";
 import MaintenanceSection from "./MaintenanceSection";
 import { requestJson } from "@/lib/apiClient";
 import { useLiveRefresh } from "@/lib/notifications/liveRefresh";
+import { useIsAdmin } from "@/lib/useIsAdmin";
 
 /* ── Types (mirroring llm-bawt SystemStatus) ────────────────────── */
 
@@ -96,6 +97,7 @@ export function llmFacts(status: SystemStatus | undefined): string[] {
 /* ── Page ───────────────────────────────────────────────────────── */
 
 export default function SystemSettingsPage() {
+  const isAdmin = useIsAdmin();
   const queryClient = useQueryClient();
   const statusQuery = useQuery<SystemStatus>({
     queryKey: ["settings-system", "status"],
@@ -112,7 +114,7 @@ export default function SystemSettingsPage() {
   return (
     <div className="@container">
       <div className="mx-auto w-full max-w-3xl @[68rem]:max-w-[88rem]">
-        <SectionHeader title="System" description="What's running, what the bots sign in to, and what's watched outside the app." />
+        <SectionHeader title="System" description={`What's running, what the bots sign in to, and what's watched outside the app.${isAdmin ? "" : " Only an admin can change what's watched or run maintenance."}`} />
       </div>
       <HealthSection
         llmExtra={
@@ -121,7 +123,8 @@ export default function SystemSettingsPage() {
             <a href="/api/chat/proxy/v1/status" target="_blank" rel="noreferrer" className="text-cyan-300 underline-offset-2 hover:underline">raw status</a>
           </p>
         }
-        maintenance={<MaintenanceSection />}
+        readOnly={!isAdmin}
+        maintenance={isAdmin ? <MaintenanceSection /> : null}
       />
       <p className="mx-auto mt-6 w-full max-w-3xl text-caption text-white/55 @[68rem]:max-w-[88rem]">
         BawtHub is licensed for personal, non-commercial use (

@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLiveRefresh } from "@/lib/notifications/liveRefresh";
 import { useBotIcon } from "@/lib/bots/useBotIcon";
+import { failureShownByCaller } from "@/lib/backgroundRequest";
 import { QUEUE_REFRESH } from "./queueRefresh";
 import { useNow, fmtElapsed } from "@/app/chat/agentDock/FloatingAgentPill";
 import { type BotQueue, type BotIssues, type Head, isActive, senderLabel, summarizeIssues, headline } from "./queueView";
@@ -15,7 +16,7 @@ interface Snapshot { now: string; queues: BotQueue[] }
 const QUEUE_KEY = ["delivery-queues"];
 
 async function readQueues(signal: AbortSignal): Promise<Snapshot> {
-  const res = await fetch("/api/chat/proxy/v1/inter-bot-deliveries/queues", { cache: "no-store", signal });
+  const res = await fetch("/api/chat/proxy/v1/inter-bot-deliveries/queues", failureShownByCaller({ cache: "no-store", signal }));
   if (!res.ok) throw new Error(`Couldn't load the queue (${res.status})`);
   return res.json();
 }
@@ -83,6 +84,9 @@ export default function TasksQueuePage() {
   const query = useQuery({ queryKey: QUEUE_KEY, queryFn: ({ signal }) => readQueues(signal) });
   useLiveRefresh(() => { void client.invalidateQueries({ queryKey: QUEUE_KEY }); },
     QUEUE_REFRESH);
+  // Each live event restarts the retries, so on a busy fleet the final error may never come: with
+  // nothing to show yet, say what went wrong from the first failed try.
+  const failure = query.error ?? (query.isPending ? query.failureReason : null);
   const queues = query.data?.queues ?? [];
   const active = queues.filter(isActive);
   const idle = queues.filter((q) => !isActive(q));
@@ -95,8 +99,8 @@ export default function TasksQueuePage() {
       <h1 className="text-2xl font-semibold text-white">Delivery queue</h1>
       <p className="text-base text-white/70">Messages to agent bots: what's being handled now, what's waiting, and anything that went wrong today.</p>
     </header>
-    {query.isPending && <p role="status" className="text-white/75">Loading the queue…</p>}
-    {query.error && <p role="status" className="text-white/80">{query.error.message}</p>}
+    {query.isPending && !failure && <p role="status" className="text-white/75">Loading the queue…</p>}
+    {failure && <p role="status" className="text-white/80">{failure.message}</p>}
     {query.data && <>
       <section aria-label="Now" className="space-y-3">
         <p className="text-lg text-white">{headline(queues)}</p>

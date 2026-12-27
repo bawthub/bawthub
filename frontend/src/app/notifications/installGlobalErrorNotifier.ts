@@ -1,4 +1,5 @@
 import { notify } from "@/lib/notifications/notify";
+import { isFailureReported } from "@/lib/requestError";
 
 /**
  * Surface UNCAUGHT client errors as transient banners (TASK-524, slice 1).
@@ -47,6 +48,8 @@ export function installGlobalErrorNotifier(): void {
     // Resource-load errors (img/script 404) fire "error" with no `.error` and
     // an empty message — skip those; they're not app crashes.
     if (!e.message && !e.error) return;
+    // The 3D canvas reports even errors a boundary caught and shows (TASK-4322).
+    if (isFailureReported(e.error)) return;
     const message = short(e.error?.message || e.message || "Unknown error");
     if (isBenign(message)) return;
     notify.error(message, {

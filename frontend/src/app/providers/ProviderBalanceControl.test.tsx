@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import React, { act } from "react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Window } from "happy-dom";
 import type { ProviderUsage } from "@/app/chat/useUsage";
 import ProviderBalanceControl from "./ProviderBalanceControl";
 import { ConfirmHost } from "@/lib/ui/confirmAction";
+import { useAppStore } from "@/lib/useAppStore";
 
 const window = new Window({ url: "http://localhost/" }) as unknown as typeof globalThis.window;
 Object.defineProperties(globalThis, {
@@ -23,12 +25,14 @@ const provider: ProviderUsage = {
     source: "bawt_recorded_estimate" },
 };
 
-async function mount(onSaved: () => void) {
+async function mount(onSaved: () => void, shown = provider, isAdmin = true) {
   const { createRoot } = await import("react-dom/client");
   const host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host);
-  await act(async () => root.render(<><ProviderBalanceControl provider={provider} onSaved={onSaved} /><ConfirmHost /></>));
+  const client = new QueryClient();
+  client.setQueryData(["admin-access", useAppStore.getState().selectedUser], { isAdmin });
+  await act(async () => root.render(<QueryClientProvider client={client}><ProviderBalanceControl provider={shown} onSaved={onSaved} /><ConfirmHost /></QueryClientProvider>));
   const input = host.querySelector("input")!;
   return {
     host, input,
@@ -43,6 +47,7 @@ async function mount(onSaved: () => void) {
     },
     async close() {
       await act(async () => root.unmount());
+      client.clear();
       host.remove();
     },
   };
@@ -91,5 +96,23 @@ test("blank, negative and non-finite submissions never become zero writes", asyn
     }
   } finally {
     await control.close();
+  }
+});
+
+test("someone who isn't an admin can refresh the provider's own credit, but not set an estimate", async () => {
+  const manual = await mount(() => {}, provider, false);
+  assert.equal(manual.host.querySelectorAll("input, button").length, 0);
+  assert.match(manual.host.textContent ?? "", /Only an admin can set this balance/);
+  await manual.close();
+
+  let refreshes = 0;
+  const reported = await mount(() => { refreshes++; }, { ...provider, balance: { ...provider.balance!, source: "provider_reported" } }, false);
+  try {
+    const refresh = reported.host.querySelector("button")!;
+    assert.equal(refresh.textContent, "Refresh balance");
+    await act(async () => refresh.click());
+    assert.equal(refreshes, 1);
+  } finally {
+    await reported.close();
   }
 });

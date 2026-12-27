@@ -70,7 +70,7 @@ export default function FeedbackList({ page, clip, onLoop }: {
       className={`min-h-8 rounded-full border px-3 text-caption transition ${filter === f
         ? "border-cyan-300/50 bg-cyan-500/15 text-cyan-100"
         : "border-white/15 text-white/75 hover:bg-white/5"}`}>
-      {label} · {n}
+      {items ? `${label} · ${n}` : label}
     </button>
   );
 
@@ -87,7 +87,7 @@ export default function FeedbackList({ page, clip, onLoop }: {
       </div>
       {error && <div className="text-caption text-red-300">{error}</div>}
       {items === null && !error && <div className="text-caption text-white/50">Loading…</div>}
-      {items !== null && shown.length === 0 && <div className="py-3 text-caption text-white/50">Nothing here.</div>}
+      {items !== null && !error && shown.length === 0 && <div className="py-3 text-caption text-white/50">Nothing here.</div>}
       {first.length > 0 && <Section label={hereLabel} />}
       {first.map((i) => <Row key={i.id} item={i} current={!!clip} onLoop={onLoop} />)}
       {first.length > 0 && rest.length > 0 && <Section label="Everything else, newest first" />}

@@ -128,9 +128,10 @@ depends on Repos navigation or conversation state.
 - Missing capture, binary, inaccessible or missing file: an explicit state.
   Truncated captures remain partial, even when their available bytes are empty.
 
-`DiffOverlay` extracts the existing document modal shell. Portals stop Escape
-before the parent diff; focus returns to the invoking action. Reference-counted
-scroll locking survives nested and out-of-order closes.
+`DiffOverlay` extracts the existing document modal shell. It and its menus sit on
+the shared overlay stack, so Escape and phone Back close the top one; focus
+returns to the invoking action. Reference-counted scroll locking survives nested
+and out-of-order closes.
 
 Files tree reads one directory page at a time, including hidden/ignored entries.
 Symlinks are visible but not expandable. Responses cap at 500 entries and expose

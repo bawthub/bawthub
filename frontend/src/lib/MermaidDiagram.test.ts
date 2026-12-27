@@ -3,7 +3,20 @@ import { readdirSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { anchoredScrollDelta, clampZoom } from "./MermaidDiagram";
+import { anchoredScrollDelta, clampZoom, openingZoom } from "./MermaidDiagram";
+
+test("a full-screen diagram opens fitted to the screen, never below 50% or above 100%", () => {
+  const phone = { w: 358, h: 756 };
+  // Large: too wide, then too tall, each rounded down to a whole percent.
+  assert.equal(openingZoom({ w: 500, h: 400 }, phone), 0.71);
+  assert.equal(openingZoom({ w: 300, h: 1000 }, phone), 0.75);
+  // Very large: stops at 50%.
+  assert.equal(openingZoom({ w: 3000, h: 400 }, phone), 0.5);
+  // Small, exact fit, and not measurable: 100%.
+  assert.equal(openingZoom({ w: 200, h: 100 }, phone), 1);
+  assert.equal(openingZoom(phone, phone), 1);
+  assert.equal(openingZoom({ w: 0, h: 0 }, phone), 1);
+});
 
 test("zoom keeps the point under the pointer fixed", () => {
   // Pointer at 25%/50% of a 400x200 box; zoom doubles it around its origin.

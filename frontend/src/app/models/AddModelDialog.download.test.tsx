@@ -44,7 +44,7 @@ function pullServer() {
     emit: () => act(async () => { emitAppEvent("app:ollama-pulls-changed", { _type: "ollama_pulls_changed", as_of: ++asOf, pulls: state.pulls }); await new Promise(resolve => setTimeout(resolve, 30)); }),
     respond(url: URL, init?: RequestInit): Response {
       if (url.pathname.includes("/ollama/library")) return library(url);
-      if (!url.pathname.includes("/ollama/pulls")) return state.listFails ? json({ detail: "down" }, 502) : json({ models: state.onServer.map(id => ({ id })) });
+      if (!url.pathname.includes("/ollama/pulls")) return state.listFails ? json({ detail: "down" }, 502) : json({ models: state.onServer.map(id => ({ id, name: id })) });
       const method = init?.method ?? "GET";
       if (method !== "GET") calls.push(`${method} ${url.pathname.split("/pulls")[1]}`);
       if (method === "DELETE") state.pulls = state.pulls.filter(item => !url.pathname.endsWith(String(item.id)));
@@ -132,7 +132,7 @@ test("the picker searches Ollama's library and downloads only real models (TASK-
     server.listFails = true;
     await act(async () => downloads()[0].click()); await settle();
     assert.match(dialog().textContent!, /unlisted:latest is downloaded, but the model list couldn't be updated/);
-    assert.match(dialog().textContent!, /1 to add/, "the known list stays");
+    assert.match(dialog().textContent!, /1 model/, "the known list stays");
     server.listFails = false;
     await search("sample");
     assert.doesNotMatch(dialog().textContent!, /is downloaded/);

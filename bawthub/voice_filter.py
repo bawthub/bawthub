@@ -19,13 +19,18 @@ import itertools
 import logging
 import os
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Protocol
 
 import numpy as np
 
-from bawthub.speaker_level_gate import SILENCE_DB, frame_level_db
+from bawthub.speaker_level_gate import (
+    SILENCE_DB,
+    WORD_WINDOW_AFTER_SEC,
+    WORD_WINDOW_BEFORE_SEC,
+    frame_level_db,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -68,6 +73,9 @@ MIN_ENDING_SEC = 0.2
 MIN_TURN_SEC = 2.0
 TURN_MAX_SEC = 20.0
 CHUNK_SEC = 3.0
+# TASK-4226: a word let in this close to one turned away may be the other voice
+# too, since each is judged on a second of sound either side.
+NEAR_REJECTED_SEC = 1.5
 # TASK-4151: long enough to check the caller's voice anywhere in a long turn.
 BUFFER_SEC = 180.0
 # TASK-3782: while the bot's reply leaks into the mic, a short word from the
@@ -167,6 +175,25 @@ class VoiceProfile:
         merged = self.embedding * weight + embedding * seconds
         self.embedding = merged / (np.linalg.norm(merged) or 1.0)
         self.seconds += seconds
+
+
+def clean_stretches(
+    words: Sequence[float], rejected: Sequence[float]
+) -> list[tuple[float, float]]:
+    """TASK-4226: the sound of the caller's words, clear of any other voice.
+
+    ``words`` were let in and ``rejected`` turned away; both are word times.
+    """
+    stretches: list[tuple[float, float]] = []
+    for at in sorted(words):
+        if any(abs(at - other) < NEAR_REJECTED_SEC for other in rejected):
+            continue
+        start, end = at - WORD_WINDOW_BEFORE_SEC, at + WORD_WINDOW_AFTER_SEC
+        if stretches and start <= stretches[-1][1]:
+            stretches[-1] = (stretches[-1][0], end)
+        else:
+            stretches.append((start, end))
+    return stretches
 
 
 class ProfileStore(Protocol):
@@ -423,18 +450,40 @@ class VoiceFilter:
         return self._scores[key]
 
     async def score_over_playback(
-        self, start_sec: float, end_sec: float
+        self, start_sec: float, end_sec: float, min_sec: float = 0.5
     ) -> float | None:
         """How much audio mixed with the bot's own echo sounds like the caller.
 
-        0.0 when it sounds much more like the bot. Learns nothing: this audio
+        0.0 when it sounds much more like the bot. None when there is nothing
+        to judge with.
+        """
+        scores = await self.scores_over_playback(start_sec, end_sec, min_sec)
+        if scores is None:
+            return None
+        score, bot_score = scores
+        if bot_score - score < BOT_VOICE_MARGIN:
+            return score
+        if score >= self.threshold:
+            logger.info(
+                "The bot's own voice, heard back: score %.2f, caller %.2f",
+                bot_score,
+                score,
+            )
+        return min(score, 0.0)
+
+    async def scores_over_playback(
+        self, start_sec: float, end_sec: float, min_sec: float = 0.5
+    ) -> tuple[float, float] | None:
+        """How much audio sounds like the caller, and how much like the bot.
+
+        The bot's is -1.0 until its voice is known. Learns nothing: this audio
         may hold the bot's voice. None when there is nothing to judge with.
         """
         profile = self.profile
         if not self.active or profile is None:
             return None
         audio = self.audio_between(start_sec, end_sec)
-        if audio.size < SAMPLE_RATE // 2:
+        if audio.size < min_sec * SAMPLE_RATE:
             return None
         call = self.call_print
         try:
@@ -450,18 +499,7 @@ class VoiceFilter:
         prints = [profile.embedding] + ([call] if call is not None else [])
         score = max(float(v @ p) for v in vecs for p in prints)
         bot = self.bot_print
-        if bot is None:
-            return score
-        bot_score = max(float(v @ bot) for v in vecs)
-        if bot_score - score < BOT_VOICE_MARGIN:
-            return score
-        if score >= self.threshold:
-            logger.info(
-                "The bot's own voice, heard back: score %.2f, caller %.2f",
-                bot_score,
-                score,
-            )
-        return min(score, 0.0)
+        return score, -1.0 if bot is None else max(float(v @ bot) for v in vecs)
 
     async def score_loud_part(self, start_sec: float, end_sec: float) -> float | None:
         """How much only the loudest part sounds like the caller (TASK-3914).
@@ -553,10 +591,13 @@ class VoiceFilter:
         # Reset or switched off meanwhile.
         return self.profile is profile and self.active
 
-    async def learn_turn(self, start_sec: float, end_sec: float) -> None:
-        """Learn from a submitted turn (the caller's own words)."""
+    async def learn_turn(
+        self, words: Sequence[float], rejected: Sequence[float]
+    ) -> None:
+        """Learn from a submitted turn: the words let in, and those turned away."""
         try:
-            await self._learn_turn(start_sec, end_sec)
+            async with self._write_lock:
+                await self._learn_locked(words, rejected)
         except Exception as exc:
             logger.warning("Voice profile learning failed: %s", exc)
 
@@ -582,42 +623,43 @@ class VoiceFilter:
 
         self._forget_task = asyncio.create_task(delete())
 
-    async def _learn_turn(self, start_sec: float, end_sec: float) -> None:
-        async with self._write_lock:
-            await self._learn_locked(start_sec, end_sec)
-
-    async def _learn_locked(self, start_sec: float, end_sec: float) -> None:
+    async def _learn_locked(
+        self, words: Sequence[float], rejected: Sequence[float]
+    ) -> None:
         generation = self._generation
         user_id = self.user_id
-        if not self.enabled or self._embedder is None or not user_id:
+        if not self.enabled or self._embedder is None or not user_id or not words:
             return
         if self.loading:
             return  # don't overwrite a profile we haven't read yet
-        start_sec = max(start_sec, end_sec - TURN_MAX_SEC)
-        audio = self.audio_between(start_sec, end_sec)
-        seconds = audio.size / SAMPLE_RATE
-        if seconds < MIN_TURN_SEC:
+        recent = [at for at in words if at > max(words) - TURN_MAX_SEC]
+        parts = [
+            self.audio_between(start, end)
+            for start, end in clean_stretches(recent, rejected)
+        ]
+        audio = np.concatenate(parts) if parts else np.zeros(0, np.float32)
+        if audio.size < MIN_TURN_SEC * SAMPLE_RATE:
             return
         step = int(CHUNK_SEC * SAMPLE_RATE)
-        vecs = [
-            await self._embed(audio[i : i + step])
-            for i in range(0, audio.size, step)
-            if audio.size - i >= SAMPLE_RATE
+        chunks = [audio[i : i + step] for i in range(0, audio.size, step)]
+        heard = [
+            (await self._embed(c), c.size) for c in chunks if c.size >= SAMPLE_RATE
         ]
-        if not vecs:
-            return
-        vec = np.mean(vecs, axis=0)
-        vec /= np.linalg.norm(vec) or 1.0
         if generation != self._generation or not self.enabled:
             return  # reset or switched off while embedding
+        if self.profile is not None and self.profile.active:
+            # Each part must clearly be the owner: a turn that is mostly theirs
+            # can still hold someone else (TASK-4226).
+            stored = self.profile.embedding
+            heard = [(v, n) for v, n in heard if float(v @ stored) >= LEARN_THRESHOLD]
+        if not heard:
+            return
+        vec = np.mean([v for v, _ in heard], axis=0)
+        vec /= np.linalg.norm(vec) or 1.0
+        seconds = sum(n for _, n in heard) / SAMPLE_RATE
         if self.profile is None:
             self.profile = VoiceProfile(vec, seconds)
         else:
-            if (
-                self.profile.active
-                and float(vec @ self.profile.embedding) < LEARN_THRESHOLD
-            ):
-                return  # not clearly the owner; don't drift toward it
             self.profile.learn(vec, seconds)
         self._scores.clear()
         await asyncio.to_thread(self._store.save, user_id, self.profile)

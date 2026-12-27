@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { api } from "@/lib/opsApi";
+import { asSentence } from "@/lib/asSentence";
 
 /** Revision history is fetched only when opened; unavailable history is explicit. */
 export default function RevisionsPanel({ kind, id }: { kind: "policy" | "operation"; id: string }) {
@@ -22,7 +23,7 @@ export default function RevisionsPanel({ kind, id }: { kind: "policy" | "operati
     <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open} className="min-h-11 rounded border border-white/10 px-3">{open ? "Hide" : "Show"} {kind === "policy" ? "policy revisions" : "operation revisions"}</button>
     {open && <div className="mt-2 space-y-2">
       <p>Audit event type: {kind === "policy" ? "policy revision" : "operation revision"} (configuration changes, not runs or approval decisions).</p>
-      {shown?.error ? <p className="text-amber-300">Revision history unavailable: {shown.error}. Audit is partial.</p> : !shown?.rows ? <p>Loading revisions…</p> : shown.rows.length === 0 ? <p>No revisions returned.</p> : shown.rows.map((row, i) => <details key={String(row.id ?? i)} className="rounded border border-white/10 p-2">
+      {shown?.error ? <p className="text-amber-300">Revision history unavailable: {asSentence(shown.error)} Audit is partial.</p> : !shown?.rows ? <p>Loading revisions…</p> : shown.rows.length === 0 ? <p>No revisions returned.</p> : shown.rows.map((row, i) => <details key={String(row.id ?? i)} className="rounded border border-white/10 p-2">
         <summary className="min-h-11 cursor-pointer">{kind} revision {String(row.version ?? row.revision ?? i + 1)} · {String(row.created_at ?? row.recorded_at ?? "timestamp unavailable")} · {String(row.actor ?? row.changed_by ?? "actor unavailable")}</summary>
         <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-all">{JSON.stringify(row, null, 2)}</pre>
       </details>)}

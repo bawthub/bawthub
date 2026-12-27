@@ -75,7 +75,7 @@ export async function runHistoryUnderStreamBrowserTests(): Promise<Case[]> {
       { id: 'old-u', role: 'user', content: 'earlier question', timestamp: at(10) },
       { id: 'old-a', role: 'assistant', content: 'earlier answer', timestamp: at(11) },
       { id: 'u-live', role: 'user', content: 'run it', timestamp: at(500) },
-      { id: 'a-live', role: 'assistant', content: 'server partial', timestamp: at(501) },
+      { id: 'a-live', role: 'assistant', content: 'saved reply', timestamp: at(501) },
     ];
     streaming.add(live);
     await show(live);
@@ -84,10 +84,10 @@ export async function runHistoryUnderStreamBrowserTests(): Promise<Case[]> {
     results.push({
       name: 'switch to a streaming bot with unloaded history fills it in under the stream',
       ok: historyFetches.includes(live) && ids.join(',') === 'old-u,old-a,u-live,a-live'
-        && rows.find(m => m.id === 'a-live')?.content === 'streaming text so far'
+        && rows.find(m => m.id === 'a-live')?.content === 'saved reply'
         && store().getBotState(live).historyLoaded && apiRef.current?.isLoadingHistory === false
         && activityCalls.length > 0 && activityCalls.every(c => c.incremental),
-      detail: { ids, activityCalls, loading: apiRef.current?.isLoadingHistory },
+      detail: { ids, content: rows.find(m => m.id === 'a-live')?.content, loaded: store().getBotState(live).historyLoaded, activityCalls: [...activityCalls], loading: apiRef.current?.isLoadingHistory },
     });
 
     // 2. Away and back while still streaming: loaded now, no refetch.

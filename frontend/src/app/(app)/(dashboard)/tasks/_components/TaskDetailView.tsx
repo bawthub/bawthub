@@ -17,8 +17,7 @@
  *                          inside TaskRow's expanded area.
  */
 
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
-import { useQueryClient } from "@tanstack/react-query";
+import { useCallback, useId, useState } from "react";
 import { Link as RouterLink } from "react-router-dom";
 import { Check, ChevronDown, Copy, Link, Loader2, RotateCcw, Trash2 } from "lucide-react";
 import {
@@ -28,22 +27,20 @@ import {
 } from "@/app/tasks/api";
 import { taskImageEditPatch, type TaskImageEdit } from "@/app/tasks/taskImageEdit";
 import { readImageLabels } from "@/lib/taskImageLabels";
-import { Select } from "@/lib/ui";
+import { Notice, Select } from "@/lib/ui";
+import { KeepTextContext, KeptTextList, useKeptText } from "@/lib/unsavedText";
 import type { SelectOption } from "@/lib/ui";
 import { useBotBySlug, useBots } from "@/lib/useBots";
 import { asBotSlug } from "@/lib/botSlug";
 import { useBotColors } from "@/lib/bots/useBotColors";
 import { BotAvatar } from "@/lib/bots/BotAvatar";
 import { getPalette } from "@/lib/botColorUtils";
-import { useChatStream } from "@/app/chat/stream/ChatStreamContext";
-import { useAppStore } from "@/lib/useAppStore";
 import { useNavigateToBot } from "@/app/useNavigateToBot";
 import TaskStatusIcon, { taskStatusLabel } from "./TaskStatusIcon";
 import { STATUS_BADGE_STYLES, PICKABLE_STATUSES } from "@/app/tasks/taskStatus";
 import { TaskTag } from "@/app/tasks/TaskTag";
 import { BlockedReason, WaitingReason, useBlockedStatusChange, type StatusChange } from "./BlockedReasonDialog";
 import { useTaskMutation, type TaskEdit } from "@/app/tasks/taskEdits";
-import { isChangedTaskDetail } from "@/app/tasks/taskChangedEvents";
 import { notifyRequestFailure, notifyImageUploadFailures } from "@/lib/notifications/notifyRequestFailure";
 import { timeAgo } from "@/lib/dates";
 import { CheckLinksBlock } from "./CheckLinks";
@@ -63,7 +60,6 @@ import TaskChangeHistory from "./TaskChangeHistory";
 import TaskStepsSection from "./TaskStepsSection";
 import TaskDependenciesSection from "./TaskDependenciesSection";
 import TaskSpecArtifacts from "./TaskSpecArtifacts";
-import { agentResponseView } from "./agentResponseView";
 import TaskAttachments from "./TaskAttachments";
 import TaskConversationSection from "./TaskConversationSection";
 import TaskChangedFilesSection from "./TaskChangedFilesSection";
@@ -109,46 +105,34 @@ export interface TaskDetailViewProps {
 
 export default function TaskDetailView({
   task,
-  editable = false,
+  editable: mayEdit = false,
   searchQuery,
   actions,
   variant = "embedded",
 }: TaskDetailViewProps) {
+  // Another window or a bot can delete the card this view shows; it stays open, read-only.
+  const deleted = task.status === "DELETED";
+  const editable = mayEdit && !deleted;
+  const { keep, kept, copy, noticeRef, showNotice } = useKeptText(deleted);
   const [descExpanded, setDescExpanded] = useState(false);
   const [uploadingFromDescription, setUploadingFromDescription] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   // Keyed by task id so opening "Run again" never carries over to another task.
   const [runAgainTaskId, setRunAgainTaskId] = useState<string | null>(null);
   const finishedTask = dispatchStartsCollapsed(task);
   const closedTask = taskHistoryStartsCollapsed(task);
   const dispatchOpen = !finishedTask || runAgainTaskId === task.id;
   const dispatchPanelId = useId();
-  const lastHandledStreamRef = useRef<string | null>(null);
 
-  const queryClient = useQueryClient();
   const { bots } = useBots();
   const colorMap = useBotColors();
   const { bot: assignedBot } = useBotBySlug(task.agentBotId);
   const assignedPalette = assignedBot ? getPalette(colorMap, assignedBot.color) : null;
-  const chatStream = useChatStream();
-  const selectedUser = useAppStore((s) => s.selectedUser);
   const navigateToBot = useNavigateToBot();
   const openTaskModal = useTaskModalStore((s) => s.openTask);
   const closeTaskModal = useTaskModalStore((s) => s.closeTask);
   const { copied, linkCopied, handleCopy, handleCopyLink } = useTaskCopyActions(task, task);
-
-
-  const activeTaskStream = useMemo(() => {
-    if (!task.agentBotId || !selectedUser) return null;
-    const stream = chatStream.streams[task.agentBotId] ?? null;
-    if (!stream || stream.userId !== selectedUser) return null;
-    // Bind by the explicit task association carried on the stream (EPIC
-    // TASK-217 / P3) instead of parsing a synthetic `local-task-user-*` id.
-    if (stream.taskId !== task.id) return null;
-    return stream;
-  }, [chatStream.streams, task.agentBotId, selectedUser, task.id]);
-  const liveResponse = activeTaskStream?.assistantMessage.content ?? "";
-  const responseView = agentResponseView(activeTaskStream, task.response);
 
   // Status changes report their rejection through useBlockedStatusChange.
   const edit = useTaskMutation((change, _message, error) => {
@@ -168,18 +152,6 @@ export default function TaskDetailView({
     return (await patchTask(body)) === null;
   }, [patchTask]);
 
-  // The turn's delivery receipt is not a task write, so no task_changed
-  // announces it: re-read this card when its live turn settles.
-  useEffect(() => {
-    if (!activeTaskStream) return;
-    if (activeTaskStream.status !== "idle" && activeTaskStream.status !== "error") return;
-    const key = `${activeTaskStream.userMessageId}:${activeTaskStream.status}`;
-    if (lastHandledStreamRef.current === key) return;
-    lastHandledStreamRef.current = key;
-    const ids = new Set([task.id]);
-    void queryClient.invalidateQueries({ predicate: (query) => isChangedTaskDetail(query, ids) });
-  }, [activeTaskStream, queryClient, task.id]);
-
   const { mutateAsync: saveDeps } = useTaskMutation();
   // Errors propagate so the dependencies section can show the server's reason
   // (a cycle, a missing task) next to the control that caused it.
@@ -187,9 +159,8 @@ export default function TaskDetailView({
     await saveDeps({ id: task.id, dependsOnIds });
   }, [task.id, saveDeps]);
 
-  // Another window can delete the card this popup shows; it stays open as Deleted.
-  const canDelete = editable && task.status !== "DELETED";
   const handleDelete = useCallback(async () => {
+    setDeleting(true);
     try {
       await agentsApi.deleteTask(task.id);
       if (variant === "modal") closeTaskModal();
@@ -197,6 +168,7 @@ export default function TaskDetailView({
       console.error("Failed to delete task:", err);
       notifyRequestFailure(err, "Couldn't delete the task", { source: "Tasks" });
     } finally {
+      setDeleting(false);
       setConfirmDelete(false);
     }
   }, [task.id, variant, closeTaskModal]);
@@ -255,6 +227,7 @@ export default function TaskDetailView({
   );
 
   return (
+    <KeepTextContext.Provider value={keep}>
     <div className={`space-y-4 sm:space-y-5 ${variant === "modal" ? "task-detail-modal" : ""}`}>
       {/* ── Modal header: badges (card supplies its own, so skip when embedded) ── */}
       {variant === "modal" && (
@@ -341,7 +314,15 @@ export default function TaskDetailView({
         </div>
       )}
 
-      {statusChange.dialog}
+      {deleted && (
+        <div ref={noticeRef} className="scroll-my-4">
+          <Notice tone="warning" live title="This card was deleted">
+            <p>You can still read it, but it can’t be changed.</p>
+            <KeptTextList kept={kept} onCopy={(index, text) => void copy(index, text)} />
+          </Notice>
+        </div>
+      )}
+      {editable && statusChange.dialog}
       <BlockedReason status={task.status} reason={task.blockedReason} className="text-body" />
       <WaitingReason status={task.status} waitingOn={task.waitingOn} reason={task.waitingReason} since={task.waitingSince} className="text-body" />
 
@@ -393,7 +374,7 @@ export default function TaskDetailView({
 
       {closedTask && (
         <>
-          <TaskConversationSection taskRef={task.shortId} assignedBotId={task.agentBotId} onOpenAssignedChat={handleGoToChat} closedTask />
+          <TaskConversationSection taskRef={task.shortId} editable={editable} onInterrupted={showNotice} assignedBotId={task.agentBotId} onOpenAssignedChat={handleGoToChat} closedTask />
           <CheckLinksBlock raw={task.checkLinks}>
             {hasImages ? attachments : null}
           </CheckLinksBlock>
@@ -479,7 +460,7 @@ export default function TaskDetailView({
       />
 
       {/* Keep the empty upload affordance available without duplicating the gallery. */}
-      {!hasImages && attachments}
+      {!hasImages && editable && attachments}
 
       {/* ── Review panel ── */}
       {editable && (task.status === "REVIEW" || task.status === "FAILED") && (
@@ -489,7 +470,7 @@ export default function TaskDetailView({
         />
       )}
 
-      <TaskReviewHistory key={`reviews:${task.id}:${closedTask}`} taskId={task.id} description={task.description} editable={editable} closedTask={closedTask} />
+      <TaskReviewHistory key={`reviews:${task.id}:${closedTask}:${deleted}`} taskId={task.id} description={task.description} editable={editable} closedTask={closedTask} />
       <TaskRetroSection taskRef={task.shortId} />
       <TaskChangeHistory key={`changes:${task.id}`} taskId={task.id} />
 
@@ -504,28 +485,15 @@ export default function TaskDetailView({
       )}
 
       {/* ── Agent Response (hidden when there is nothing to show, F2) ── */}
-      {responseView && (
-        <TaskHistoryDisclosure key={`response:${task.id}:${closedTask}`} label="Agent response" enabled={closedTask && responseView === "saved"}>
+      {task.response?.trim() && (
+        <TaskHistoryDisclosure key={`response:${task.id}:${closedTask}`} label="Agent response" enabled={closedTask}>
         <section>
           <div className="mb-2">
             <span className={SECTION_LABEL}>Agent Response</span>
           </div>
-          {responseView === "error" ? (
-            <div className="rounded-2xl border border-red-400/20 bg-red-500/10 px-3.5 py-3">
-              <pre className="text-label text-red-200 leading-relaxed whitespace-pre-wrap font-mono">{activeTaskStream?.error}</pre>
-            </div>
-          ) : responseView === "live" && activeTaskStream ? (
-            <div className="rounded-2xl border border-blue-400/15 bg-blue-500/5 px-3.5 py-3">
-              <RichMarkdown content={liveResponse || "Agent is working..."} className="markdown-body chat-markdown chat-compact text-label text-white/85 leading-relaxed" />
-              {activeTaskStream.status === "streaming" && (
-                <span className="mt-2 inline-flex items-center gap-1 text-caption text-blue-300"><Loader2 className="h-3 w-3 animate-spin" /> Live turn update</span>
-              )}
-            </div>
-          ) : (
-            <div className="rounded-2xl border border-emerald-400/15 bg-emerald-500/5 px-3.5 py-3">
-              <RichMarkdown content={task.response ?? ""} htmlCards="compact" className="markdown-body chat-markdown chat-compact text-label text-white/80 leading-relaxed" />
-            </div>
-          )}
+          <div className="rounded-2xl border border-emerald-400/15 bg-emerald-500/5 px-3.5 py-3">
+            <RichMarkdown content={task.response} htmlCards="compact" className="markdown-body chat-markdown chat-compact text-label text-white/80 leading-relaxed" />
+          </div>
         </section>
         </TaskHistoryDisclosure>
       )}
@@ -533,7 +501,7 @@ export default function TaskDetailView({
       {/* ── Conversations & changed files (TASK-704) ────────────────────
            Composed only — all fetch/mutation/state logic lives in the section
            components so this file stays a pure orchestrator. */}
-      {!closedTask && <TaskConversationSection taskRef={task.shortId} assignedBotId={task.agentBotId} onOpenAssignedChat={handleGoToChat} />}
+      {!closedTask && <TaskConversationSection taskRef={task.shortId} editable={editable} onInterrupted={showNotice} assignedBotId={task.agentBotId} onOpenAssignedChat={handleGoToChat} />}
       <TaskChangedFilesSection taskRef={task.shortId} />
 
       {/* ── Bot dispatch ── (finished tasks: behind "Run again") */}
@@ -564,10 +532,10 @@ export default function TaskDetailView({
       )}
 
       {/* ── Actions ── */}
-      {(canDelete || actions) && (
+      {(editable || actions) && (
         <div className="flex items-center gap-2 border-t border-white/8 pt-3">
           {actions}
-          {canDelete && (
+          {editable && (
             <>
               <div className="flex-1" />
               {!confirmDelete ? (
@@ -577,8 +545,8 @@ export default function TaskDetailView({
               ) : (
                 <span className="inline-flex items-center gap-2">
                   <span className="text-caption text-red-300">Delete?</span>
-                  <button type="button" onClick={handleDelete} className={`${FOOTER_BUTTON} border-red-400/30 bg-red-500/15 font-semibold text-red-300 hover:bg-red-500/25 focus-visible:ring-red-300/60`}>Yes</button>
-                  <button type="button" onClick={() => setConfirmDelete(false)} className={`${FOOTER_BUTTON} border-white/10 text-white/60 hover:bg-white/5 hover:text-white focus-visible:ring-white/40`}>No</button>
+                  <button type="button" onClick={handleDelete} disabled={deleting} className={`${FOOTER_BUTTON} disabled:opacity-40 border-red-400/30 bg-red-500/15 font-semibold text-red-300 hover:bg-red-500/25 focus-visible:ring-red-300/60`}>Yes</button>
+                  <button type="button" onClick={() => setConfirmDelete(false)} disabled={deleting} className={`${FOOTER_BUTTON} disabled:opacity-40 border-white/10 text-white/60 hover:bg-white/5 hover:text-white focus-visible:ring-white/40`}>No</button>
                 </span>
               )}
             </>
@@ -586,5 +554,6 @@ export default function TaskDetailView({
         </div>
       )}
     </div>
+    </KeepTextContext.Provider>
   );
 }

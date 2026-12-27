@@ -2,8 +2,9 @@
  * TASK-1599: commit source adapter for the continuous diff document.
  * Net span by default; `commit` narrows one file to that commit's change.
  */
+import type { TaskCommitFile, TaskCommitsRepo } from "@/lib/wire/tasks";
 import { diffEntryId, type DiffDocumentEntry } from "@/app/diffs/document";
-import { fetchTaskCommitDiff, taskCommitDiffQueryKey, type TaskCommitFile, type TaskCommitsRepo } from "./api";
+import { fetchTaskCommitDiff, taskCommitDiffQueryKey } from "./api";
 
 export const COMMIT_SOURCE_LABEL = "Task commits";
 

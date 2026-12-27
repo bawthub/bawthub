@@ -4,6 +4,7 @@
  */
 import { Hono } from "hono";
 import type { AppEnv } from "../lib/env";
+import { forNonAdmin, seesEveryBot } from "../lib/hiddenBots";
 import { boundUser } from "../lib/identity/requestUser";
 import { frameSender, repoWork } from "../lib/work/service";
 import { activeScans, onScanChange } from "../lib/workspaceScanProgress";
@@ -39,6 +40,8 @@ repoWorkspaceRoutes.get("/api/repos/workspace/events", (c) => {
   if (user instanceof Response) return user;
   const encoder = new TextEncoder();
   const cleanups: Array<() => void> = [];
+  const everyBot = seesEveryBot(c);
+  let frames = Promise.resolve();
   let closed = false;
   const cleanup = () => {
     closed = true;
@@ -49,6 +52,11 @@ repoWorkspaceRoutes.get("/api/repos/workspace/events", (c) => {
       const write = (text: string) => {
         if (closed) return;
         try { controller.enqueue(encoder.encode(text)); } catch { cleanup(); }
+      };
+      const fail = (error: unknown) => {
+        console.error("repo work stream:", error);
+        cleanup();
+        try { controller.close(); } catch { /* already closed */ }
       };
       const send = (event: string, data: unknown) => write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
       let progressTimer: ReturnType<typeof setTimeout> | null = null;
@@ -63,14 +71,13 @@ repoWorkspaceRoutes.get("/api/repos/workspace/events", (c) => {
       const next = frameSender();
       void repoWork().subscribe(user, (payload) => {
         const frame = next(payload);
-        if (frame) send("work", frame);
+        if (!frame) return;
+        if (everyBot) return send("work", frame);
+        // One at a time: a frame holds only what changed since the one before. The browser reconnects for a whole one.
+        frames = frames.then(async () => send("work", await forNonAdmin(frame))).catch(fail);
       }).then((unsubscribe) => {
         if (closed) unsubscribe(); else cleanups.push(unsubscribe);
-      }, (error: unknown) => {
-        console.error("repo work stream:", error);
-        cleanup();
-        try { controller.close(); } catch { /* already closed */ }
-      });
+      }, fail);
       const heartbeat = setInterval(() => write(": keepalive\n\n"), HEARTBEAT_MS);
       cleanups.push(() => clearInterval(heartbeat));
       c.req.raw.signal.addEventListener("abort", () => {

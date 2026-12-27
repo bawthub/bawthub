@@ -150,12 +150,17 @@ export function ChatStreamProvider({ children }: { children: React.ReactNode }) 
   useEffect(() => {
     return onAppEvent("app:turn-announced", (turn) => {
       if (!turn?.bot_id || !turn.trigger_message_id) return;
-      const stream = streamRefs.current[turn.trigger_message_id];
-      if (stream && (!turn.assistant_message_id || stream.assistantMessageId === turn.assistant_message_id)) {
-        promoteAdmittedStream(turn.trigger_message_id, turn.bot_id, turn.trigger_message_id);
+      // An agent bot's stream is keyed by its message, any other bot's by the bot.
+      for (const key of [turn.trigger_message_id, turn.bot_id]) {
+        const stream = streamRefs.current[key];
+        if (stream?.botId !== turn.bot_id || stream.userMessageId !== turn.trigger_message_id ||
+            (turn.assistant_message_id && stream.assistantMessageId !== turn.assistant_message_id)) continue;
+        deliveryRefs.current[key]?.({ ok: true, kind: "admitted" });
+        updateStream(key, (prev) => ({ ...prev, turnStarted: true }));
+        promoteAdmittedStream(key, turn.bot_id, turn.trigger_message_id);
       }
     });
-  }, [promoteAdmittedStream]);
+  }, [promoteAdmittedStream, updateStream]);
 
   const getStreamsForBot = useCallback((botId: string): ActiveStream[] => {
     return Object.values(streams).filter((s) => s.botId === botId);
@@ -182,7 +187,6 @@ export function ChatStreamProvider({ children }: { children: React.ReactNode }) 
       userId: params.userId,
       userMessageId,
       assistantMessageId,
-      taskId: params.taskId,
       sessionId,
       status: isAgentBot ? "admitting" : "streaming",
       content: "",
@@ -274,6 +278,12 @@ export function ChatStreamProvider({ children }: { children: React.ReactNode }) 
       void readChatStream(reader, run);
     } catch (err: unknown) {
       const current = isCurrent();
+      // The reply had already started: the message was sent and only this
+      // connection was lost, as when a body breaks off midway (TASK-4261).
+      if (current && err instanceof SendUnconfirmedError && streamRefs.current[key]?.turnStarted) {
+        endRunWithError(run, err, "Connection lost after the reply started");
+        return;
+      }
       // The sender keeps this message and tries again. Its slot goes without
       // ever showing an error, or the pane could paint a ❌ for it (TASK-4160).
       if (current && params.holds?.(err)) {

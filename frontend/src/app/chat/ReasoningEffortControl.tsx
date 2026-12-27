@@ -4,31 +4,14 @@ import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tansta
 import { Gauge, Loader2 } from "lucide-react";
 import React from "react";
 
+import { endpointScopeFor } from "@/app/models/endpointOptions";
+import { useModelEndpoints } from "@/app/models/useModelEndpoints";
 import { toolsApi, type BotProfileDetail } from "@/app/tools/api";
+import { effortLevels, effortOptions, shownEffort } from "@/lib/reasoningEffort";
 import { useBotBySlug } from "@/lib/useBots";
+import { useIsAdmin } from "@/lib/useIsAdmin";
 import { Select } from "@/lib/ui";
 import { emitAppEvent } from "@/lib/appEvents";
-
-type ReasoningEffort = "" | "low" | "medium" | "high" | "xhigh" | "max";
-
-const EFFORT_OPTIONS: Array<{ value: ReasoningEffort; label: string }> = [
-  { value: "", label: "Default" },
-  { value: "low", label: "Low" },
-  { value: "medium", label: "Medium" },
-  { value: "high", label: "High" },
-  { value: "xhigh", label: "XHigh" },
-  { value: "max", label: "Max" },
-];
-
-const VALID_EFFORTS = new Set<ReasoningEffort>(
-  EFFORT_OPTIONS.map((option) => option.value),
-);
-
-function normalizeEffort(value: unknown): ReasoningEffort {
-  if (typeof value !== "string") return "";
-  const normalized = value.trim().toLowerCase() as ReasoningEffort;
-  return VALID_EFFORTS.has(normalized) ? normalized : "";
-}
 
 /** Build the next agent_backend_config from a freshly fetched profile (never the
  * possibly-stale cache): PATCH replaces agent_backend_config as one JSON value,
@@ -36,7 +19,7 @@ function normalizeEffort(value: unknown): ReasoningEffort {
 export async function buildNextEffortConfig(
   queryClient: QueryClient,
   botSlug: string,
-  nextEffort: ReasoningEffort,
+  nextEffort: string,
   fetchProfile: (slug: string) => Promise<BotProfileDetail> = toolsApi.getBotProfile,
 ): Promise<Record<string, unknown>> {
   const fresh = await queryClient.fetchQuery({
@@ -44,23 +27,30 @@ export async function buildNextEffortConfig(
     queryFn: () => fetchProfile(botSlug),
     staleTime: 0,
   });
-  const nextConfig = { ...(fresh.agent_backend_config ?? {}) };
+  const nextConfig: Record<string, unknown> = { ...(fresh.agent_backend_config ?? {}) };
   if (nextEffort) nextConfig.effort = nextEffort;
   else delete nextConfig.effort;
   return nextConfig;
 }
 
-/** Per-bot Claude Agent SDK reasoning depth. Saving refetches the profile first
- * (see buildNextEffortConfig); the cached query only drives display. */
+/** How much a chat or Claude Code bot thinks, from the levels its model accepts.
+ * Saving refetches the profile first (see buildNextEffortConfig); the cached
+ * query only drives display. */
 function ReasoningEffortControl({ botSlug }: { botSlug: string }): React.ReactElement | null {
   const { bot } = useBotBySlug(botSlug);
+  const isAdmin = useIsAdmin();
   const queryClient = useQueryClient();
-  const isClaudeCode = (bot?.agent_backend ?? "").toLowerCase() === "claude-code";
+  const scope = endpointScopeFor(bot?.agent_backend);
+  const chat = scope.kind === "chat";
+  const offered = !!bot && isAdmin && (chat || scope.backend === "claude-code");
+  const endpoints = useModelEndpoints(offered ? scope : null).data;
+  const levels = effortLevels(endpoints?.find((endpoint) => endpoint.id === bot?.endpoint_id), chat);
+  const visible = offered && levels.length > 0;
   const queryKey = ["bot-profile", "reasoning-effort", botSlug] as const;
   const profileQuery = useQuery({
     queryKey,
     queryFn: () => toolsApi.getBotProfile(botSlug),
-    enabled: isClaudeCode,
+    enabled: visible,
     staleTime: 60_000,
   });
   const saveMutation = useMutation({
@@ -86,15 +76,14 @@ function ReasoningEffortControl({ botSlug }: { botSlug: string }): React.ReactEl
     },
   });
 
-  if (!isClaudeCode) return null;
+  if (!visible) return null;
 
   const profile = profileQuery.data;
-  const backendConfig = { ...(profile?.agent_backend_config ?? {}) };
-  const effort = normalizeEffort(backendConfig.effort);
+  const effort = shownEffort(profile?.agent_backend_config?.effort, levels);
   const caught = profileQuery.error ?? saveMutation.error;
   const error = caught instanceof Error ? caught.message : caught ? "Couldn't update reasoning effort" : null;
 
-  const saveEffort = (nextEffort: ReasoningEffort) => {
+  const saveEffort = (nextEffort: string) => {
     if (!profile || saveMutation.isPending || nextEffort === effort) return;
     void buildNextEffortConfig(queryClient, botSlug, nextEffort)
       .then((nextConfig) => saveMutation.mutate(nextConfig))
@@ -104,18 +93,19 @@ function ReasoningEffortControl({ botSlug }: { botSlug: string }): React.ReactEl
   return (
     <div
       className="flex h-9 items-center gap-2 whitespace-nowrap border-t border-white/5 px-3"
-      title={error ?? "Controls Claude Agent SDK thinking depth from the next message"}
+      title={error ?? "How much the bot thinks before it answers, from the next message"}
     >
       <Gauge className={`h-3.5 w-3.5 flex-shrink-0 ${error ? "text-red-300" : "text-white/75"}`} />
       <span className="text-caption text-white/80">Effort</span>
       {profileQuery.isLoading ? (
         <Loader2 className="ml-auto h-4 w-4 animate-spin text-white/40" />
       ) : (
-        <Select<ReasoningEffort>
+        <Select
           className="ml-auto w-[5.75rem]"
           value={effort}
           onChange={saveEffort}
-          options={EFFORT_OPTIONS}
+          options={effortOptions(levels)}
+          ariaLabel="Effort"
           size="sm"
           align="end"
           disabled={saveMutation.isPending || !profile}

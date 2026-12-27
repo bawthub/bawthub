@@ -37,11 +37,16 @@ export function turnDurationsByAssistantId(messages: readonly Message[]): Map<st
 
 const MAX_TURN_MS = 24 * 60 * 60 * 1000;
 
-function replySourceId(messages: readonly Message[], index: number): string | undefined {
+interface ReplyRow { role: string; id?: string; replyToMessageId?: string; localNotice?: boolean }
+
+/** The prompt an assistant row answers. A linked row says so itself; an old row
+ * without a link answers the prompt right above it. A local send notice and a
+ * line the live call voice spoke itself (`lv-` id) answer no turn, wherever they sit. */
+export function replySourceId(messages: readonly ReplyRow[], index: number): string | undefined {
   const message = messages[index];
   if (message?.role !== "assistant") return undefined;
-  // A local send notice is not a reply, even when it sits right after a prompt.
-  if (message.localNotice) return message.replyToMessageId;
+  if (message.replyToMessageId) return message.replyToMessageId;
+  if (message.localNotice || message.id?.startsWith("lv-")) return undefined;
   const previous = messages[index - 1];
-  return message.replyToMessageId || (previous?.role === "user" ? previous.id : undefined);
+  return previous?.role === "user" ? previous.id : undefined;
 }

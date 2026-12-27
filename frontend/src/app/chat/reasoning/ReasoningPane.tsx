@@ -209,7 +209,7 @@ export function ReasoningPane({
   };
   const asMarker = marker && tuckAway && !runStreaming && !lingering;
   if (tuckAway && !asMarker && !runStreaming && !lingering && !manualOpen) {
-    return <div {...scrollAnchor} data-tool-expanded="false" aria-hidden="true" />;
+    return <div {...scrollAnchor} data-thought-tucked data-tool-expanded="false" aria-hidden="true" />;
   }
 
   const body = (

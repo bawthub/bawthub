@@ -1,4 +1,4 @@
-import { barsRoom, nextBars, type Bars } from "./useViewerBars";
+import { barsRoom, framePlace, nextBars, type Bars } from "./useViewerBars";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
@@ -29,6 +29,7 @@ test("trash shows the days left before it is deleted forever", () => {
   const trashed = artifact("a", { folder: "trash", trashed_at: "2026-11-11T00:00:00Z" });
   assert.equal(trashDaysLeft(trashed, 30, now), 20);
   assert.equal(trashDaysLeft(trashed, 5, now), 0);
+  assert.equal(trashDaysLeft(trashed, 30, Date.parse("2026-11-10T23:59:58Z")), 30, "a server clock slightly ahead adds no day");
   assert.equal(trashDaysLeft(artifact("b"), 30, now), null);
 });
 
@@ -79,9 +80,12 @@ test("history picker lists the live revision first, then earlier ones newest fir
 test("the scroll bridge is appended after the document and restores a sane position", () => {
   const html = "<!doctype html><html><body><p>hi</p></body></html>";
   const fresh = withScrollBridge(html, null);
-  assert.ok(fresh.startsWith(html), "never precedes the doctype");
+  const [head, body, ...rest] = fresh.split(/<script>[\s\S]*?<\/script>/);
+  assert.equal(head, "<!doctype html><html>", "never precedes the doctype");
+  assert.equal(body, "<body><p>hi</p></body></html>\n");
+  assert.deepEqual(rest, [""]);
   assert.match(fresh, /"x":0,"y":0,/);
-  assert.doesNotThrow(() => new Function(/<script>([\s\S]*)<\/script>/.exec(fresh)![1]), "the script parses");
+  for (const [, script] of fresh.matchAll(/<script>([\s\S]*?)<\/script>/g)) assert.doesNotThrow(() => new Function(script), "the script parses");
   assert.match(fresh, new RegExp(SCROLL_MESSAGE));
   assert.match(withScrollBridge(html, { x: 12.6, y: 480 }), /"x":13,"y":480,/);
   assert.match(withScrollBridge(html, { x: Number.NaN, y: -5 }), /"x":0,"y":0,/);
@@ -90,7 +94,7 @@ test("the scroll bridge is appended after the document and restores a sane posit
 const AT_TOP: Bars = { shown: true, note: true, turned: -150 };
 /** Where the bars end up after the reader passes each position in turn. */
 const scrolled = (from: Bars, ys: number[], full = false, room = 150) =>
-  ys.reduce((bars, y) => nextBars(bars, { y, top: y + room <= 1 }, full), from);
+  ys.reduce((bars, y) => nextBars(bars, framePlace({ y, pad: room, inner: 0 }), full), from);
 
 test("the bars leave together once the content reaches their place, and return on a small scroll back (TASK-4145)", () => {
   assert.equal(scrolled(AT_TOP, [-100, -10]).shown, true, "nothing is there to show behind them yet");
@@ -102,6 +106,23 @@ test("the bars leave together once the content reaches their place, and return o
   assert.equal(scrolled(back, [386]).shown, true, "and a wobble sends nothing away");
   assert.equal(scrolled(back, [392]).shown, false);
   assert.deepEqual(scrolled(away, [-150]), AT_TOP, "all of it at the top");
+});
+
+test("scrolling inside a page never leaves the bars' room empty (TASK-4271)", () => {
+  /** Page scroll and the scroll of a phone frame inside it, in turn. */
+  const inside = (from: Bars, places: [y: number, inner: number][], pad = 150) =>
+    places.reduce((bars, [y, inner]) => nextBars(bars, framePlace({ y, pad, inner }), false), from);
+  const atTop = inside(AT_TOP, [[-150, 200], [-150, 900]]);
+  assert.deepEqual([atTop.shown, atTop.note], [true, true], "the page is still at its top");
+  assert.equal(inside(atTop, [[-60, 900]]).shown, true, "part of the room is still in view");
+  const away = inside(atTop, [[-60, 900], [5, 900]]);
+  assert.equal(away.shown, false, "the page has filled it");
+  assert.equal(inside(away, [[5, 1200]]).shown, false);
+  assert.equal(inside(away, [[-10, 1200]]).shown, true, "the page comes back down while the frame scrolls on");
+  const top = inside(away, [[-150, 900]]);
+  assert.deepEqual([top.shown, top.note], [true, true], "all of it, wherever the frame inside is");
+  // Built of panels: no room in the page, so scrolling a panel sends the bars away.
+  assert.equal(inside({ ...AT_TOP, turned: 0 }, [[0, 40]], 0).shown, false);
 });
 
 test("in full screen the top is the page's own; only scrolling back brings the bars", () => {

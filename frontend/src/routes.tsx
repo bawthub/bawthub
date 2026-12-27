@@ -144,7 +144,8 @@ function DashboardLayout() {
       style={{
         minHeight: "100dvh",
         paddingTop: "calc(var(--app-nav-height, 56px) + max(var(--app-secondary-nav-height, 0px) + var(--ops-strip-offset, 0px), var(--bot-strip-clear, 0px)) + var(--event-row-offset, 0px))",
-        paddingRight: "var(--app-bot-rail-width, 0px)",
+        paddingLeft: "env(safe-area-inset-left, 0px)",
+        paddingRight: "max(var(--app-bot-rail-width, 0px), env(safe-area-inset-right, 0px))",
       }}
     >
       <Outlet />

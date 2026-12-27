@@ -1,5 +1,5 @@
 /** TASK-3047: the follower card shows exactly where the call's chat composer is not on screen. */
-import { win } from "./RecallEvidence.mounted.dom";
+import { win } from "@/lib/testing/dom";
 import assert from "node:assert/strict";
 import test from "node:test";
 import React, { act, useRef } from "react";

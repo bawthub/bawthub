@@ -31,7 +31,7 @@ export default function ApprovalHistoryContent({ item, rows, createdAt }: {
       </div>
       <div className="mt-0.5 break-words text-caption text-white/55">
         {entry.resolved
-          ? `Approval history${entry.resolver ? ` · Decided by ${entry.resolver}` : ""}`
+          ? `Approval history${entry.resolution ? ` · ${entry.resolution}` : ""}`
           : entry.pending ? "Open to review this request" : "Approval notice · Open to check current status"}
       </div>
     </>

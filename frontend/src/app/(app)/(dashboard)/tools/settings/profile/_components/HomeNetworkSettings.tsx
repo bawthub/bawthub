@@ -2,12 +2,13 @@ import { useId, useState, type ReactNode } from "react";
 import clsx from "clsx";
 import { Check, Plus, X } from "lucide-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Button } from "@/lib/ui";
+import { Button, useSaveSection } from "@/lib/ui";
 import { useLiveRefresh } from "@/lib/notifications/liveRefresh";
 import {
   covered, HOME_NETWORK_SETTINGS_KEY, homeRange, readHomeNetworkSettings,
-  saveHomeNetworkSettings, untrustedProxies, verifiedDevice, type HomeNetworkConfig, type HomeNetworkSettings as Settings,
+  saveHomeNetworkSettings, untrustedProxies, verifiedDevice, type HomeNetworkSettings as Settings,
 } from "@/lib/auth/homeNetworkSettings";
+import type { HomeNetworkConfig } from "@/lib/wire/settings";
 
 const UNAVAILABLE = {
   off: "This only works once BawtHub requires people to sign in, which is off on this site.",
@@ -48,6 +49,8 @@ function Editor({ settings }: { settings: Settings }) {
   const [saved, setSaved] = useState(false);
   const { config, proxies, revision } = draft ?? { config: settings.homeNetwork, proxies: settings.trustedProxies, revision: settings.revision };
   const { authority, people, request } = settings;
+  const discard = () => { setDraft(null); setError(null); };
+  useSaveSection({ dirty: !!draft, discard });
 
   const edit = (next: Partial<HomeNetworkConfig>, nextProxies = proxies) => {
     setSaved(false);
@@ -138,7 +141,7 @@ function Editor({ settings }: { settings: Settings }) {
       {error ? <p role="alert" className="text-rose-200">{error}</p> : null}
       <div className="flex flex-wrap items-center gap-2">
         <Button className="min-h-11" variant="primary" disabled={busy || !draft} onClick={() => void save()}>{busy ? "Saving…" : "Save"}</Button>
-        {draft ? <Button className="min-h-11" disabled={busy} onClick={() => { setDraft(null); setError(null); }}>Discard changes</Button> : null}
+        {draft ? <Button className="min-h-11" disabled={busy} onClick={discard}>Discard changes</Button> : null}
         {saved ? <p role="status" className="text-emerald-200">Saved.</p> : null}
       </div>
     </div>
@@ -183,6 +186,7 @@ function AddressList({ label, description, entries, placeholder, disabled, onCha
   onChange: (entries: string[]) => void; children?: ReactNode;
 }) {
   const [adding, setAdding] = useState<string | null>(null);
+  useSaveSection({ dirty: !!adding?.trim(), discard: () => setAdding(null) });
   const add = () => {
     const value = adding?.trim();
     if (value && !entries.includes(value)) onChange([...entries, value]);

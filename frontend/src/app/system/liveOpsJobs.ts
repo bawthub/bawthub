@@ -1,6 +1,6 @@
 import type { OpsJob } from "@/lib/opsApi";
 import { isRestartOperation, restartTarget } from "./restartNames";
-import { releaseState } from "../(app)/(dashboard)/tools/approvals/_lib/releases";
+import { releaseState, releaseWaitsForCall } from "../(app)/(dashboard)/tools/approvals/_lib/releases";
 
 const ACTIVE_STATES = new Set(["queued", "quiescing", "dispatching", "accepted", "running"]);
 
@@ -22,7 +22,16 @@ export function operationLabel(job: Pick<OpsJob, "operation" | "args">): string 
   return (job.operation.split(".").pop() ?? job.operation).replaceAll("-", " ");
 }
 
+/** The job holds until a live call ends, so its restart doesn't cut the call off. */
+export function waitingForCall(job: OpsJob): boolean {
+  if (job.release) return releaseWaitsForCall(job.release);
+  if (operationTerminal(job)) return false;
+  return job.state === "quiescing" ? job.quiesce?.phase?.name === "waiting_call"
+    : job.state === "queued" && job.progress?.reason === "live_call";
+}
+
 export function operationPhase(job: OpsJob): string {
+  if (waitingForCall(job)) return "waiting for a call to end";
   if (job.release) return releaseState(job.release.state).label.toLowerCase();
   if (job.state === "quiescing") {
     const phase = job.quiesce?.phase;

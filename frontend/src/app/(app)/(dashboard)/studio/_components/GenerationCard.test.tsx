@@ -41,3 +41,9 @@ test("a picture made in chat is removed from Studio, not deleted", () => {
     assert.ok(html(false).includes("Delete") && !html(false).includes("Remove from Studio"));
   }
 });
+
+test("someone else's picture has no Delete when the server would refuse it", () => {
+  const html = (can_delete?: boolean) => renderToStaticMarkup(<GenerationCard {...props} gen={{ ...gen, can_delete }} />);
+  assert.ok(!html(false).includes("Delete"));
+  assert.ok(html(true).includes("Delete") && html().includes("Delete"));
+});

@@ -21,13 +21,15 @@ import { useTaskConversationContext } from "@/app/tasks/taskContext/useTaskConve
 import { parseTaskRef, useTaskCommits } from "@/app/tasks/taskCommits/api";
 import { classifyTaskTurnFiles } from "@/app/tasks/taskCommits/scope";
 import { commitDiffEntries } from "@/app/tasks/taskCommits/entries";
+import { failureShownByCaller } from "@/lib/backgroundRequest";
 import { Notice } from "@/lib/ui/Notice";
+import RetryButton from "../../tasks/_components/RetryButton";
 
 export const MAX_SCOPED_TURNS = 50;
 
 const PANE = "overflow-hidden rounded-xl border border-sky-200/[0.12] shadow-[0_6px_18px_rgba(2,6,23,0.18)]";
 
-function ScopeFrame({ heading, entries, title, loading, error, notice = null, empty }: {
+function ScopeFrame({ heading, entries, title, loading, error, notice = null, empty, onRetry, retrying = false }: {
   heading: ReactNode;
   entries: DiffDocumentEntry[];
   title: string;
@@ -36,7 +38,11 @@ function ScopeFrame({ heading, entries, title, loading, error, notice = null, em
   /** A partial failure: the rest of the scope still renders below it. */
   notice?: string | null;
   empty: string;
+  /** Reads what failed again; left out when trying again can't help. */
+  onRetry?: () => void;
+  retrying?: boolean;
 }) {
+  const retry = onRetry && <RetryButton onRetry={onRetry} retrying={retrying} />;
   return (
     <PageShell className="min-w-0 pt-0" noScrollButton>
       <header className="flex h-10 min-w-0 items-center gap-2 border-b border-white/[0.07] px-1">
@@ -50,10 +56,10 @@ function ScopeFrame({ heading, entries, title, loading, error, notice = null, em
         <span className="flex min-w-0 items-center gap-2 border-l border-white/[0.07] pl-2 text-caption text-white/70">{heading}</span>
       </header>
       {notice && !error && !loading && (
-        <Notice tone="warning" size="sm" live className="mx-1.5 mt-1.5">{notice}</Notice>
+        <Notice tone="warning" size="sm" live className="mx-1.5 mt-1.5" action={retry}>{notice}</Notice>
       )}
       {error ? (
-        <Notice tone="error" className="m-3">{error.message}</Notice>
+        <Notice tone="error" className="m-3" action={retry}>{error.message}</Notice>
       ) : loading ? (
         <div className="flex min-h-[22rem] items-center justify-center text-body text-white/40">Loading changes…</div>
       ) : (
@@ -91,6 +97,8 @@ function TaskScope({ taskRef }: { taskRef: string }) {
       error={(commits.error ?? null) as Error | null}
       notice={context.error ? `Uncommitted changes didn't load: ${(context.error as Error).message}` : null}
       empty={`No commits for ${taskRef} yet`}
+      onRetry={() => { for (const read of [commits, context]) if (read.error) void read.refetch(); }}
+      retrying={commits.isFetching || context.isFetching}
     />
   );
 }
@@ -98,7 +106,7 @@ function TaskScope({ taskRef }: { taskRef: string }) {
 async function fetchTurnSummary(turnId: string, signal: AbortSignal): Promise<ChangedFilesSummary | null> {
   const response = await fetch(
     `/api/chat/proxy/v1/turn-changed-files?${new URLSearchParams({ turn_id: turnId })}`,
-    { cache: "no-store", signal },
+    failureShownByCaller({ cache: "no-store", signal }),
   );
   if (!response.ok) throw new Error(`Turn changes failed to load (${response.status})`);
   const payload = await response.json() as { turn?: ChangedFilesSummary | null };
@@ -106,8 +114,10 @@ async function fetchTurnSummary(turnId: string, signal: AbortSignal): Promise<Ch
 }
 
 // Module-level so TanStack keeps the combined result stable between renders.
-function combineTurns(results: Array<{ data?: ChangedFilesSummary | null; isPending: boolean; error: Error | null }>) {
+function combineTurns(results: Array<{ data?: ChangedFilesSummary | null; isPending: boolean; isFetching: boolean; error: Error | null; refetch: () => unknown }>) {
   return {
+    fetching: results.some((result) => result.isFetching),
+    failed: results.filter((result) => result.error).map((result) => result.refetch),
     files: results.flatMap((result) => result.data?.files ?? []),
     loading: results.some((result) => result.isPending),
     error: results.find((result) => result.error)?.error ?? null,
@@ -135,6 +145,8 @@ function TurnScope({ turnIds }: { turnIds: string[] }) {
       loading={turns.loading}
       error={turns.error}
       empty="No saved file changes for these turns"
+      onRetry={() => { for (const refetch of turns.failed) refetch(); }}
+      retrying={turns.fetching}
     />
   );
 }

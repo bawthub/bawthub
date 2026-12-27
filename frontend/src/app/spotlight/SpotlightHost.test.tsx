@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import test, { mock } from "node:test";
 import React, { act, useState } from "react";
+import { BrowserRouter } from "react-router-dom";
 import { Window } from "happy-dom";
+import { useOverlayEscape } from "@/lib/ui/useOverlayEscape";
 import { SpotlightProvider, useSpotlight } from "./SpotlightContext";
 
 const win = new Window({ url: "http://localhost/" });
@@ -12,7 +14,8 @@ for (const [key, value] of Object.entries({
 
 let mounts = 0;
 mock.module("./Spotlight", { defaultExport: function FakeSearch({ startQuery }: { startQuery: string }) {
-  const { isOpen } = useSpotlight();
+  const { isOpen, close } = useSpotlight();
+  useOverlayEscape(isOpen, close); // as the real one does
   useState(() => ++mounts);
   return isOpen ? <p>search{startQuery}</p> : null;
 } });
@@ -66,5 +69,26 @@ test("the shortcut opens and closes search, which mounts on first use and stays"
   await press();
   assert.match(document.body.textContent ?? "", /^search$/);
   assert.equal(mounts, 1, "it stays mounted, so the query survives");
+  await act(async () => root.unmount());
+});
+
+test("the browser's Back closes search and stays on the page", async () => {
+  const { createRoot } = await import("react-dom/client");
+  const { NavigationGuards } = await import("@/lib/navigationGuard");
+  const { default: SpotlightHost } = await import("./SpotlightHost");
+  const wait = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 60)); });
+  window.history.replaceState({ idx: 0, key: "one", usr: null }, "", "/before");
+  window.history.pushState({ idx: 1, key: "two", usr: null }, "", "/tasks");
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  await act(async () => root.render(<BrowserRouter><NavigationGuards><SpotlightProvider><SpotlightHost /></SpotlightProvider></NavigationGuards></BrowserRouter>));
+  await act(async () => { window.dispatchEvent(new win.KeyboardEvent("keydown", { key: "k", ctrlKey: true }) as unknown as Event); });
+  await wait();
+  assert.match(document.body.textContent ?? "", /search/);
+  await act(async () => window.history.back());
+  await wait(); await wait();
+  assert.equal(document.body.textContent, "");
+  assert.equal(window.location.pathname, "/tasks");
   await act(async () => root.unmount());
 });

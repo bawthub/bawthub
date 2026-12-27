@@ -2,12 +2,14 @@
 
 import type { ReactNode } from "react";
 import { X } from "lucide-react";
+import { useBackClosesViewer } from "@/lib/navigationGuard";
 import { Button } from "./Button";
 import { PopupShell } from "./PopupShell";
 
 /**
  * Bottom sheet on mobile, centered dialog on desktop. Shared by the Models
  * catalog editors and the Integrations detail view so both read as one system.
+ * The browser's Back closes it.
  * `toolbar` renders pinned under the header (tabs, filters) outside the scroller, `footer` under it.
  */
 export function FormSheet({ title, description, icon, toolbar, footer, onClose, children, bodyClassName = "flex-1 p-4 sm:p-6 lg:p-8", keyboardViewport }: {
@@ -17,6 +19,7 @@ export function FormSheet({ title, description, icon, toolbar, footer, onClose, 
   /** Keep the sheet above a phone's keyboard. */
   keyboardViewport?: boolean;
 }) {
+  useBackClosesViewer();
   return <PopupShell label={title} presentation="sheet" onClose={onClose} keyboardViewport={keyboardViewport}
     overlayClassName="bg-slate-950/75 backdrop-blur-[3px]" panelClassName="!bg-slate-950">
       <div className="flex-none border-b border-white/10 bg-white/[0.025] px-4 py-4 sm:px-6">

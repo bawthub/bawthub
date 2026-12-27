@@ -12,6 +12,7 @@ import type { TaskChange } from "./taskWrites/taskChange";
 let db: PgTestDatabase | undefined;
 let prisma: PrismaClient;
 let readGridRows: typeof import("./taskGridRows")["readGridRows"];
+let readGridJson: typeof import("./taskGridRows")["readGridJson"];
 let taskChange: typeof import("./taskWrites/taskChange");
 let handler: typeof import("./taskWrites/handler");
 const published: Array<{ ids: string[]; change: TaskChange | null }> = [];
@@ -28,7 +29,7 @@ before(async () => {
     publishProjectChanged: async () => {},
   } });
   ({ prisma } = await import("./prisma"));
-  ({ readGridRows } = await import("./taskGridRows"));
+  ({ readGridRows, readGridJson } = await import("./taskGridRows"));
   taskChange = await import("./taskWrites/taskChange");
   handler = await import("./taskWrites/handler");
 });
@@ -91,6 +92,29 @@ test("every task but the deleted, newest update first", { skip }, async () => {
   assert.deepEqual((await readGridRows(prisma)).map((r) => r.id), ["new", "old"]);
   assert.deepEqual((await readGridRows(prisma, { ids: ["gone"], includeDeleted: true })).map((r) => r.id), ["gone"]);
   assert.deepEqual(await readGridRows(prisma, { ids: [] }), []);
+});
+
+test("the page's JSON is the same rows, written by the database", { skip }, async () => {
+  const same = async (includeDeleted: boolean) => {
+    const rows = await readGridRows(prisma, { includeDeleted });
+    const { tasks, total } = await readGridJson(prisma, { includeDeleted });
+    assert.deepEqual(JSON.parse(tasks), JSON.parse(JSON.stringify(rows)));
+    assert.equal(total, rows.length);
+    return total;
+  };
+  assert.equal(await same(false), 0);
+  await project("p1");
+  await task("plain", { updatedAt: new Date("2026-03-01T00:00:00Z") });
+  await task("full", {
+    projectId: "p1", status: "REVIEW", title: 'Say "hi" \\ é 🎙\n\u2028', description: "x".repeat(400), response: "tab\there", outcome: "o",
+    checkLinks: [{ label: "Open", path: "/x", steps: ["look"] }], imageUrls: ["/a.png"], agentBotId: "alpha", focusRank: 2,
+    focusedAt: new Date("2026-02-01T00:00:00.007Z"), archivedAt: OLD, dependsOn: { connect: { id: "plain" } },
+    steps: { create: [{ title: "1", orderIndex: 0, status: "COMPLETED" }] },
+  });
+  await task("parked", { status: "WAITING", waitingOn: "RESTART", waitingReason: "r", waitingSince: OLD, updatedAt: new Date("2026-04-01T00:00:00Z") });
+  await prisma.agentActivity.create({ data: { type: "task.status_changed", taskId: "full", actorType: "user", actorId: "operator", createdAt: OLD, meta: { to: "REVIEW" } } as never });
+  await task("gone", { status: "DELETED", updatedAt: new Date("2026-05-01T00:00:00Z") });
+  assert.deepEqual([await same(false), await same(true)], [3, 4]);
 });
 
 test("a write streams the rows it changed, the deleted ones by id only", { skip }, async () => {

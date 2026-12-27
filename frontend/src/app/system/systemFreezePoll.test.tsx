@@ -109,7 +109,7 @@ test("the status poll never toasts or shows a banner: gates 404, frozen then 500
     assert.equal(banner(unreachable), "");
     browserOffline = true;
     const offline = await poll();
-    assert.match(String(offline.error), /Load failed/);
+    assert.match(String(offline.error), /Couldn't reach BawtHub/);
     assert.equal(banner(offline), "");
 
     assert.deepEqual(toasts(), []);

@@ -1,14 +1,14 @@
-import { confirmAction } from "@/lib/ui/confirmAction";
+import { mayDiscard } from "@/lib/ui/confirmAction";
 import { useRef, useState } from "react";
 import { X } from "lucide-react";
 import { BotSelect } from "@/lib/bots/BotSelect";
 import ScheduleOverlay from "./ScheduleOverlay";
 import { useQueryClient } from "@tanstack/react-query";
-import { useBots } from "@/lib/useBots";
+import { isAgentBot, useBots } from "@/lib/useBots";
 import { useAppStore } from "@/lib/useAppStore";
 import { useModels } from "@/lib/useModels";
 import { ModelSelect } from "@/app/models/ModelSelect";
-import { newerRevision, SCHEDULE_CHANGED, scheduleFieldChanged, scheduleMutation, schedulesKey, type PromptSchedule, type ScheduleInput } from "./api";
+import { copiedPrompt, newerRevision, SCHEDULE_CHANGED, scheduleFieldChanged, scheduleMutation, schedulesKey, type PromptSchedule, type ScheduleInput } from "./api";
 import { initialTiming } from "./timing";
 import TimingFields, { useTimingPreview } from "./TimingFields";
 import { AutoRouteTarget } from "@/app/tools/routing/AutoRouteTarget";
@@ -29,7 +29,7 @@ export default function ScheduleEditor({ user, schedule: liveSchedule, duplicate
   const queryClient = useQueryClient();
   const [form, setForm] = useState(() => ({
     name: schedule ? `${schedule.name}${duplicate ? " (copy)" : ""}`.slice(0, 120) : "",
-    description: schedule?.description ?? "", prompt: schedule?.prompt ?? seed?.prompt ?? "",
+    description: schedule?.description ?? "", prompt: schedule && duplicate ? copiedPrompt(schedule) : schedule?.prompt ?? seed?.prompt ?? "",
     bot_id: schedule?.bot_id ?? seed?.bot_id ?? "", requested_model: schedule?.requested_model ?? seed?.requested_model ?? null,
     target_mode: schedule?.target_mode ?? "specific" as "specific" | "auto",
     candidate_bot_ids: schedule?.candidate_bot_ids ?? null as string[] | null,
@@ -48,14 +48,15 @@ export default function ScheduleEditor({ user, schedule: liveSchedule, duplicate
   const bot = bots.find((item) => item.slug === form.bot_id);
   const update = <K extends keyof typeof form>(field: K, value: (typeof form)[K]) => setForm((current) => ({ ...current, [field]: value }));
   const autoTarget = form.target_mode === "auto";
+  // A chat bot runs it as a normal turn in the current chat, so the context and memory choices don't apply (TASK-2817).
+  const chatBot = !autoTarget && bot && !isAgentBot(bot) ? bot : null;
   const targetValid = autoTarget ? form.candidate_bot_ids === null || form.candidate_bot_ids.length > 0 : !!form.bot_id;
   const canSave = !!user && !!form.name.trim() && !!form.prompt.trim() && targetValid && !preview.loading && !preview.error && !!preview.timing && !!preview.result?.occurrences.length && !busy;
   const close = async () => {
     if (busy) return;
-    if (initial.current !== JSON.stringify([form, timing]) && !(await confirmAction({
+    if (!(await mayDiscard(initial.current !== JSON.stringify([form, timing]), {
       title: "Discard this schedule draft?",
-      description: "Your original chat draft is unchanged.",
-      confirmLabel: "Discard", cancelLabel: "Keep editing", tone: "warn",
+      description: seed ? "Your original chat draft is unchanged." : "Your changes won’t be saved.",
     }))) return;
     onClose();
   };
@@ -63,7 +64,8 @@ export default function ScheduleEditor({ user, schedule: liveSchedule, duplicate
     if (!canSave || inFlight.current || !preview.timing) return;
     inFlight.current = true; setBusy(true); setError(null);
     const payload: ScheduleInput = { ...form, name: form.name.trim(), timing: preview.timing, enabled,
-      bot_id: autoTarget ? null : form.bot_id, candidate_bot_ids: autoTarget ? form.candidate_bot_ids : null };
+      bot_id: autoTarget ? null : form.bot_id, candidate_bot_ids: autoTarget ? form.candidate_bot_ids : null,
+      ...(duplicate && schedule?.for_user ? { for_user: true } : {}) };
     try {
       let saved: PromptSchedule;
       if (schedule && !duplicate) {
@@ -92,11 +94,11 @@ export default function ScheduleEditor({ user, schedule: liveSchedule, duplicate
   const title = duplicate ? "Duplicate schedule" : schedule ? "Edit schedule" : "Create schedule";
   return <ScheduleOverlay title={title} onClose={close}><form className="schedule-editor" onSubmit={(event) => { event.preventDefault(); void save(form.enabled); }}>
     <header className="schedule-editor-header flex items-center gap-3">
-      <div className="flex-1 min-w-0"><h1 className="text-heading font-semibold">{duplicate ? "Duplicate schedule" : schedule ? "Edit schedule" : "Create schedule"}</h1><p className="text-body text-white/60">Owner: {user} · Runs in an automation conversation, not your active chat.</p></div>
+      <div className="flex-1 min-w-0"><h1 className="text-heading font-semibold">{duplicate ? "Duplicate schedule" : schedule ? "Edit schedule" : "Create schedule"}</h1><p className="text-body text-white/60">Owner: {user}{chatBot ? ` · Runs in your current chat with ${chatBot.name}.` : (autoTarget || bot) && " · Runs in an automation conversation, not your active chat."}</p></div>
       <button type="button" className="schedule-button" aria-label="Close editor" onClick={close} disabled={busy}><X size={18} /></button>
     </header>
     <div className="schedule-editor-body space-y-4">
-    {duplicate && <p className="rounded-lg border border-amber-300/20 p-3 text-amber-100">This is an unsaved copy, paused by default. Review its timing before saving.</p>}
+    {duplicate && <p className="rounded-lg border border-amber-300/20 p-3 text-amber-100">This is an unsaved copy, paused by default. Review its timing before saving.{schedule?.ring && " The copy sends a notification instead of calling. For another call, ask the bot for one."}</p>}
     {seed && <p className="text-body text-white/60">Copied text only. Chat attachments are not scheduled. Your original chat draft stays unchanged.</p>}
     <fieldset disabled={busy} className="grid min-w-0 gap-5 lg:grid-cols-2">
       <div className="space-y-5 min-w-0">
@@ -121,14 +123,14 @@ export default function ScheduleEditor({ user, schedule: liveSchedule, duplicate
         </section>
         <section className="schedule-panel space-y-3" aria-labelledby="schedule-context">
           <h2 id="schedule-context" className="text-title font-semibold">Context</h2>
-          <label className="schedule-check"><input type="checkbox" checked={form.clear_context} onChange={(e) => update("clear_context", e.target.checked)} />Start each run with fresh conversation context.</label>
-          <p className="text-body text-white/60">On: a fresh, non-active automation thread for every run. Off: reuse this schedule’s own thread for the selected bot. Automatic routing never shares a thread across different bots. Neither choice resets your active chat, deletes history or memories, or removes personality/profile information.</p>
+          <label className={`schedule-check${chatBot ? " opacity-50" : ""}`}><input type="checkbox" disabled={!!chatBot} checked={!chatBot && form.clear_context} onChange={(e) => update("clear_context", e.target.checked)} />Start each run with fresh conversation context.</label>
+          <p className="text-body text-white/60">{chatBot ? `Only for agent bots. ${chatBot.name} sees your current chat and its memories.` : "On: a fresh, non-active automation thread for every run. Off: reuse this schedule’s own thread for the selected bot. Automatic routing never shares a thread across different bots. Neither choice resets your active chat, deletes history or memories, or removes personality/profile information."}</p>
         </section>
         <details className="schedule-panel space-y-4">
           <summary className="min-h-11 cursor-pointer font-semibold">Advanced · memory & missed runs</summary>
           <label className="schedule-label">Missed-run policy<select value={form.missed_policy} onChange={(e) => update("missed_policy", e.target.value as "skip" | "run_latest")}><option value="run_latest">Run the latest eligible missed occurrence</option><option value="skip">Skip missed occurrences</option></select></label>
           <label className="schedule-label">Start deadline / grace (seconds)<input type="number" required min={60} max={604800} step={1} value={form.misfire_grace_seconds} onChange={(e) => update("misfire_grace_seconds", Number(e.target.value))} /><span className="text-body text-white/60">60 seconds–7 days. Default 3,600 seconds (1 hour); no unlimited catch-up.</span></label>
-          <label className="schedule-check"><input type="checkbox" checked={form.augment_memory} onChange={(e) => update("augment_memory", e.target.checked)} />Include relevant memories in context</label>
+          <label className={`schedule-check${chatBot ? " opacity-50" : ""}`}><input type="checkbox" disabled={!!chatBot} checked={!!chatBot || form.augment_memory} onChange={(e) => update("augment_memory", e.target.checked)} />Include relevant memories in context</label>
         </details>
       </div>
       <TimingFields value={timing} onChange={setTiming} preview={preview} />

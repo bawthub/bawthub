@@ -46,6 +46,11 @@ export function useModelCatalog(accounts: ProviderDescriptor[]) {
   const bots = useMemo(() => (botsQuery.data?.profiles ?? []).filter((bot) =>
     bot.endpoint_id != null || !modelOptional({ tags: bot.tags ?? [] })), [botsQuery.data]);
   const pending = modelsQuery.isLoading || accessQuery.isLoading || endpointsQuery.isLoading || botsQuery.isLoading;
+  // A list that was never read: showing the rest would claim there are no models or bots.
+  const queries = [modelsQuery, accessQuery, endpointsQuery, botsQuery];
+  const failed = queries.filter((query) => query.error && !query.data);
+  const loadError = failed[0]?.error ?? null;
+  const retryLoad = () => { for (const query of failed) void query.refetch(); };
 
   const friendlyAccess = (key: string) => {
     const access = accessPaths.find((item) => item.key === key);
@@ -95,5 +100,5 @@ export function useModelCatalog(accounts: ProviderDescriptor[]) {
   const pulls = useOllamaPulls(accessPaths.some(isOllamaAccess));
   const laneLabels = useMemo(() => accessLaneLabels(accessPaths, (key) => claudeAccountLabel(key, accounts)), [accessPaths, accounts]);
 
-  return { models, accessPaths, endpoints, bots, pending, friendlyAccess, providers, pulls, laneLabels };
+  return { models, accessPaths, endpoints, bots, pending, loadError, retryLoad, friendlyAccess, providers, pulls, laneLabels };
 }

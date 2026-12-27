@@ -83,12 +83,28 @@ test("a checked preset gets inline name and icon fields showing the custom choic
   assert.doesNotMatch(html, /preset-name-stock-critic/);
 });
 
-test("Automatic names the model it resolves to, or asks for one (TASK-3524)", () => {
+test("the unset model option names its model and where it came from, or asks for one (TASK-3524, TASK-4380)", () => {
   const models = [{ id: 1, label: "GPT Sol", vendor: "openai" }, { id: 2, label: "Haiku", vendor: "openrouter" }];
-  assert.equal(automaticLabel({ ref: "stock/a", slug: "a", name: "A", action: "create", endpoint_id: 1 }, models), "Automatic: GPT Sol");
-  assert.equal(automaticLabel({ ref: "stock/a", slug: "a", name: "A", action: "blocked", code: "no_chat_model" }, models),
-    "Automatic: choose a model");
-  assert.equal(automaticLabel({ ref: "stock/a", slug: "a", name: "A", action: "skip", reason: "exists" }, models), "Automatic");
+  const row = { ref: "stock/a", slug: "a", name: "A" };
+  assert.equal(automaticLabel({ ...row, action: "create", endpoint_id: 1 }, models, 1), "From step 1: GPT Sol");
+  assert.equal(automaticLabel({ ...row, action: "create", endpoint_id: 1 }, models, null), "Picked for you: GPT Sol");
+  assert.equal(automaticLabel({ ...row, action: "blocked", code: "no_chat_model" }, models), "Choose a model");
+  assert.equal(automaticLabel({ ...row, action: "skip", reason: "exists" }, models, 1), "Automatic");
+  // The plan names the user's own choice once there is one, never this option's model.
+  assert.equal(automaticLabel({ ...row, action: "create", endpoint_id: 2 }, models, 1, true), "From step 1: GPT Sol");
+  assert.equal(automaticLabel({ ...row, action: "create", endpoint_id: 2 }, models, null, true), "Automatic");
+});
+
+test("the team says once why OpenRouter lists other companies' models (TASK-4380)", () => {
+  const packs = [{ ...state.packs[0], presets: state.packs[0].presets.map((preset) => ({ ...preset, tags: ["coordinator"], coordinates: true })) }];
+  const notes = (vendor: string, other = vendor) => (renderToStaticMarkup(createElement(TeamPanel, {
+    state: { ...state, packs }, purpose: "everyday", size: "full", onSize: () => undefined,
+    selection: packs[0].presets.map((preset) => preset.ref), onToggle: () => undefined, identities: {}, onIdentityChange: () => undefined,
+    models: [{ id: 1, label: "DeepSeek", vendor }, { id: 2, label: "Claude Haiku", vendor: other }], endpoints: {}, onEndpoint: () => undefined,
+  })).match(/Your OpenRouter key gives you access to models from several companies\./g) ?? []).length;
+  assert.equal(notes("openrouter"), 1);
+  assert.equal(notes("ollama", "openrouter"), 1, "a mixed list says it once, about OpenRouter only");
+  assert.equal(notes("anthropic"), 0);
 });
 
 test("a new install's only checked coordinator can't be unchecked and says why (TASK-4069)", () => {

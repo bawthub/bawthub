@@ -308,6 +308,25 @@ die() {
   printf 'Fix the issue above, then run the same command again.\n' >&2
   exit 1
 }
+# Why the last bootstrap_call failed, as bootstrap told it: the parts that did
+# not start with their reasons, then what to do. False when it gave no reason.
+failure_reason() {
+  [[ -s "$TEMP_DIR/failed" ]] || return 1
+  sed 's/^/  /' "$TEMP_DIR/failed"
+  cat "$TEMP_DIR/failed-next" 2>/dev/null || printf 'Fix the issue above, then run the same command again.\n'
+}
+# Another bootstrap_call (going back to what worked) must not replace the reason.
+keep_failure() { rm -rf "$TEMP_DIR/kept"; mkdir "$TEMP_DIR/kept"; cp "$TEMP_DIR"/failed* "$TEMP_DIR/kept/" 2>/dev/null || true; }
+kept_failure() { rm -f "$TEMP_DIR"/failed*; cp "$TEMP_DIR"/kept/* "$TEMP_DIR/" 2>/dev/null || true; }
+# die after a failed bootstrap_call: the reason, not the log's last lines.
+die_start() { # $1 = what could not be done, $2 = anything to add to the next step
+  local reason
+  reason="$(failure_reason)" || die "$1 Check Docker and the last error below.${2:+ $2}"
+  printf '\nCould not finish: %s\n%s\n' "$1" "$reason" >&2
+  [[ -z "${2:-}" ]] || printf '%s\n' "$2" >&2
+  printf 'Details: %s\n' "$LOG_FILE" >&2
+  exit 1
+}
 cleanup() {
   # Nothing past this point keeps a half-applied release.
   if (( SWAPPING )); then
@@ -931,7 +950,7 @@ recover_source() { # $1 = stopped: leave the previous release's services alone
   # Before anything that can fail, such as a download: the interrupted update
   # may have left some of the new release's services running.
   log "Starting the version you had."
-  start_previous || die "The version you had did not start, so nothing newer was installed. If it keeps failing, the update may have changed the database in a way that version can't use: delete the folder $DIR/$SWAP and run the update again to go on to the new version.$(put_back_hint)"
+  start_previous || die_start "The version you had did not start, so nothing newer was installed." "If it keeps failing, the update may have changed the database in a way that version can't use: delete the folder $DIR/$SWAP and run the update again to go on to the new version.$(put_back_hint)"
 }
 
 fetch_source() {
@@ -1479,8 +1498,9 @@ apply_update() {
   if (( rc == 5 )); then
     # bootstrap restored the previous pins; start them with their own release.
     log "The update did not start; going back to the version you had."
+    keep_failure
     if restore_files; then
-      start_previous && rc=3 || rc=4
+      if start_previous; then rc=3; kept_failure; else rc=4; fi
     else
       log "Could not put the previous release's files back in $DIR."
       rc=4
@@ -1491,10 +1511,13 @@ apply_update() {
     3)
       log "The update did not start, so BawtHub went back to the version you had. Your data is kept."
       log "Database changes the new version made stay in place. Pin backup: $(dirname "$env_file")/.update/"
+      reason="$(failure_reason)" || reason=""
       finish
-      printf '\nUpdate failed; your previous version is running. Details: %s\n' "$LOG_FILE" >&2
+      printf '\nUpdate failed; your previous version is running.%s\nDetails: %s\n' "${reason:+$'\n'$reason}" "$LOG_FILE" >&2
       exit 3 ;;
-    4) die "The update failed and the previous version did not come back healthy. Fix the problem in the details below, then run the update again.$(put_back_hint) Your previous settings are saved in $(dirname "$env_file")/.update/." ;;
+    4)
+      reason="$(put_back_hint)"
+      die_start "The update failed and the previous version did not come back healthy." "${reason:+${reason# } }Your previous settings are saved in $(dirname "$env_file")/.update/." ;;
     1)
       rm -f -- "$DIR/$SWAP/applying"
       reason="$(sed -n 's/^bootstrap: //p' "$LOG_FILE" | tail -n 1)"
@@ -1530,7 +1553,7 @@ refresh_off_pins() {
 
 # ── 4. Install / upgrade ──────────────────────────────────────────────────
 run_bootstrap() {
-  bootstrap_call "$@" || die "BawtHub could not complete '$*'. Check Docker and the last error below."
+  bootstrap_call "$@" || die_start "BawtHub could not complete '$*'."
 }
 
 # One start for first_up. When bootstrap says BawtHub's own core failed, no
@@ -1553,7 +1576,7 @@ try_up() {
 first_up() {
   local off=() note core_retry=1
   try_up && return 0
-  (( FIRST_INSTALL )) || die "BawtHub could not complete 'up'. Check Docker and the last error below."
+  (( FIRST_INSTALL )) || die_start "BawtHub did not start."
   cp -p "$env_file" "$TEMP_DIR/settings-before"
   note="The free HTTPS name could not start (its certificate or HTTPS images did not arrive), so HTTPS is off for now. To try again later, run: $(configure_command --managed-https)"
   if (( MANAGED_DEFAULT )); then
@@ -1591,7 +1614,7 @@ first_up() {
   # The core failed too: keep the chosen parts for the rerun.
   cp -p "$TEMP_DIR/settings-before" "$env_file"
   OPTIONAL_OFF=""
-  die "BawtHub could not complete 'up'. Check Docker and the last error below."
+  die_start "BawtHub did not start."
 }
 
 step_note() { printf '  %s\n' "$*" >&2; }
@@ -1678,16 +1701,23 @@ $(mac_https_forward_rules)"
 }
 
 bootstrap_call() {
+  local rc
   # update runs up inside bootstrap, so both need the forward first.
   case "${1:-}" in up|update) mac_https_forward ;; esac
-  rm -f "$TEMP_DIR/core-failed" "$TEMP_DIR/ready" "$TEMP_DIR/code-file" "$TEMP_DIR/access" "$TEMP_DIR/sessions"
-  if BAWTHUB_PROGRESS_INTERVAL=2 BAWTHUB_FIRST_INSTALL="$FIRST_INSTALL" "$DIR/deploy/bootstrap.sh" "$@" </dev/null 2>&1 | { while IFS= read -r line || [[ -n "$line" ]]; do
+  rm -f "$TEMP_DIR/core-failed" "$TEMP_DIR/ready" "$TEMP_DIR/code-file" "$TEMP_DIR/access" "$TEMP_DIR/sessions" "$TEMP_DIR/computer-access" "$TEMP_DIR/failed" "$TEMP_DIR/failed-next" "$TEMP_DIR/last"
+  if BAWTHUB_PROGRESS_INTERVAL=2 BAWTHUB_FIRST_INSTALL="$FIRST_INSTALL" "$DIR/deploy/bootstrap.sh" "$@" </dev/null 2>&1 | { last=""; while IFS= read -r line || [[ -n "$line" ]]; do
     case "$line" in
       'bootstrap: @progress'*) text="${line#bootstrap: @progress}"; progress_show "${text# }" ;;
       'bootstrap: @step '*) progress_clear; PROGRESS_LAST=-30; printf '  %s\n' "${line#bootstrap: @step }" >&2 ;;
+      'bootstrap: @failed '*)
+        # An update that goes back starts BawtHub twice: keep the latest failure.
+        [[ ! -f "$TEMP_DIR/failed-next" ]] || rm -f "$TEMP_DIR/failed" "$TEMP_DIR/failed-next"
+        printf '%s\n' "${line#bootstrap: @failed }" | tee -a "$LOG_FILE" >> "$TEMP_DIR/failed" ;;
+      'bootstrap: @failed-next '*) printf '%s\n' "${line#bootstrap: @failed-next }" | tee -a "$LOG_FILE" > "$TEMP_DIR/failed-next" ;;
       'bootstrap: @core-failed '*) printf '%s\n' "${line#bootstrap: @core-failed }" > "$TEMP_DIR/core-failed" ;;
       'bootstrap: @access '*) printf '%s\n' "${line#bootstrap: @access }" > "$TEMP_DIR/access" ;;
       'bootstrap: @sessions '*) printf '%s\n' "${line#bootstrap: @sessions }" > "$TEMP_DIR/sessions" ;;
+      'bootstrap: @computer-access '*) printf '%s\n' "${line#bootstrap: @computer-access }" > "$TEMP_DIR/computer-access" ;;
       'bootstrap: @ready '*) printf '%s\n' "${line#bootstrap: @ready }" > "$TEMP_DIR/ready" ;;
       'bootstrap: @setup-code-file '*) printf '%s\n' "${line#bootstrap: @setup-code-file }" > "$TEMP_DIR/code-file" ;;
       'bootstrap: sign-in: '*'enter setup code '*)
@@ -1695,12 +1725,24 @@ bootstrap_call() {
         progress_clear
         if (( TTY_AVAILABLE )); then printf '%s\n' "$line" >&3
         else printf 'Owner setup uses an older frontend; run bootstrap up in a terminal to see its one-time code.\n' >&2; fi ;;
-      *) printf '%s\n' "$line" >> "$LOG_FILE" ;;
+      *)
+        printf '%s\n' "$line" >> "$LOG_FILE"
+        # An update reports its failed start only after bootstrap's own reason.
+        case "$line" in
+          'bootstrap: update: FAILED'*) [[ -z "$last" || -s "$TEMP_DIR/failed" ]] || printf '%s\n' "$last" > "$TEMP_DIR/failed" ;;
+          'bootstrap: '*) last="${line#bootstrap: }" ;;
+          *) last="" ;;
+        esac ;;
     esac
-  done; progress_clear; }; then
+  done; printf '%s' "$last" > "$TEMP_DIR/last"; progress_clear; }; then
     return 0
   else
-    return $?
+    rc=$?
+    # bootstrap stops with exit 1 and its reason as the last line.
+    if (( rc == 1 )) && [[ ! -s "$TEMP_DIR/failed" && -s "$TEMP_DIR/last" ]]; then
+      { cat "$TEMP_DIR/last"; echo; } > "$TEMP_DIR/failed"
+    fi
+    return "$rc"
   fi
 }
 
@@ -1872,8 +1914,23 @@ remove_tenant_images() {
   done
 }
 
+# The way containers reach Ollama and llama.cpp on this Linux computer
+# (bootstrap.sh local_model_relays). Every installation here shares it.
+remove_local_model_relays() {
+  local units="$HOME/.config/systemd/user" name here
+  here="$(cd "$DIR" && pwd -P)"
+  [[ -z "$(discover_installs | grep -vxF -- "$here" || true)" ]] || return 0
+  for name in bawthub-ollama-relay bawthub-llama-cpp-relay; do
+    [[ -f "$units/$name.socket" || -f "$units/$name.service" ]] || continue
+    systemctl --user disable --now "$name.socket" >/dev/null 2>&1 || true
+    systemctl --user stop "$name.service" >/dev/null 2>&1 || true
+    rm -f -- "$units/$name.socket" "$units/$name.service"
+    systemctl --user daemon-reload >/dev/null 2>&1 || true
+  done
+}
+
 # What BawtHub set up on this computer outside its folder and containers: the
-# bots' SSH key, the update service, on a Mac the port 443 forward and on
+# bots' SSH key, the update service, the local model relays, on a Mac the port 443 forward and on
 # Windows the memory timer. The next install or repair sets them up again. Done
 # here, not by the installation's own scripts, which may be older; bootstrap.sh
 # names the same files (revoke_host_access, update_runner_files). Runs while the
@@ -1903,6 +1960,7 @@ remove_host_setup() {
       rm -f -- "$file.path" "$file.service"
       systemctl --user daemon-reload >/dev/null 2>&1 || true
     fi
+    remove_local_model_relays
   fi
   remove_mac_https_forward
   remove_wsl_cache_timer
@@ -2524,7 +2582,9 @@ refresh_managed_https() {
 # behind. The script is too long for a Windows command line, so it goes in as
 # base64 on stdin. Changing the task needs an administrator; WSL's own channel
 # (1_interop) acts as whoever started this Linux system, normally that task,
-# which is one. A task you removed or turned off is left alone.
+# which is one. That channel can refuse a call made from a Linux folder ("Invalid
+# argument"), so it is made from a Windows one. A task you removed or turned off
+# is left alone.
 # On a PC still busy from the update, Windows can miss WSL's 10-second limit for
 # answering a call (UtilAcceptVsock ... 110), so a failed one is tried again;
 # doing this twice is harmless. One that ran out its own 90 seconds is not.
@@ -2555,8 +2615,9 @@ Start-ScheduledTask -TaskName \$TaskName"
     script="$(printf '%s' "$script" | iconv -t UTF-16LE | base64 -w0)"
     for try in 1 2 3 4 5; do
       rc=0
-      WSL_INTEROP="$channel" timeout --kill-after=10 90 "$powershell" -NoProfile -NonInteractive -EncodedCommand \
-        "$script" < "$TEMP_DIR/install.ps1.b64" >> "$LOG_FILE" 2>&1 || rc=$?
+      (cd "${powershell%/*}" && WSL_INTEROP="$channel" timeout --kill-after=10 90 \
+        "$powershell" -NoProfile -NonInteractive -EncodedCommand "$script") \
+        < "$TEMP_DIR/install.ps1.b64" >> "$LOG_FILE" 2>&1 || rc=$?
       (( rc != 0 )) || return 0
       printf 'Windows refresh: try %s ended with %s\n' "$try" "$rc" >> "$LOG_FILE"
       (( rc != 124 && rc != 137 && try < 5 )) || break
@@ -3019,8 +3080,8 @@ configure() {
           label="Owner-authorized bot inspection (1/0)" ;;
         HOST_ACCESS)
           current="$(manifest_value HOST_ACCESS)"; current="${current:-1}"
-          printf '\n  Host access lets the bots sign in to this computer over SSH and run\n  any command, Docker included, as you. 0 removes their key.\n' >&3
-          label="Let bots control this computer (1/0)" ;;
+          printf '\n  Host access gives the bots an SSH login on this computer. While BawtHub\n  allows it, they can run any command, Docker included, as you.\n  0 removes their key.\n' >&3
+          label="Keep a login for bots on this computer (1/0)" ;;
       esac
       while :; do
         ask "$label [$current]: "
@@ -3086,6 +3147,7 @@ configure() {
   fi
   if ! bootstrap_call up; then
     why="$(tail -n 12 "$LOG_FILE")"
+    keep_failure
     log "BawtHub did not start with the new settings; going back to the ones you had."
     cp -p "$env_file.before-settings" "$env_file"
     restore_https_credentials
@@ -3094,7 +3156,8 @@ configure() {
     item="Your previous settings are back and running."
     bootstrap_call up || item="Your previous settings are back, but BawtHub did not start with those either; check Docker."
     printf '%s\n' "$why" >> "$LOG_FILE"
-    die "BawtHub could not start with the new settings. $item"
+    kept_failure
+    die_start "BawtHub could not start with the new settings. $item"
   fi
   rm -f -- "$DIR/deploy/.first-install-pending"
   refresh_managed_https "$previous_dns"
@@ -3400,6 +3463,20 @@ finish() {
     check_managed_resolution "$url"
   fi
   printf '  Terminal: bh status, bh chat "hello" (bh --help)\n'
+  if [[ "$(manifest_value HOST_ACCESS)" != 0 ]]; then
+    # No report (an older bootstrap) reads as unknown: claim neither.
+    case "$(cat "$TEMP_DIR/computer-access" 2>/dev/null || true)" in
+      on)
+        printf '  Your bots can run commands and Docker on this computer as you.\n'
+        printf '  To stop that, run this installer with: configure --host-access off\n' ;;
+      off)
+        printf "  Your bots can't use this computer until you allow it in BawtHub.\n"
+        printf '  To remove their login too, run this installer with: configure --host-access off\n' ;;
+      *)
+        printf '  Your bots can use this computer only while BawtHub allows it.\n'
+        printf '  To remove their login, run this installer with: configure --host-access off\n' ;;
+    esac
+  fi
   printf '  Log: %s\n  +-----------------------------------------------+\n' "$LOG_FILE"
   [[ -z "$CLI_NOTE" ]] || printf '\n  Note: %s\n' "$CLI_NOTE"
   (( ! GPU_FALLBACK )) || printf '\n  Note: Moshi could not start on the GPU, so voice runs on the CPU for now.\n  What went wrong is in the log named above; retry with the configure action and --gpu on.\n'

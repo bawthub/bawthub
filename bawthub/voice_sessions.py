@@ -6,16 +6,24 @@ must never be used as durable permission to stop Moshi.
 """
 
 import asyncio
+import collections
 import hmac
 import logging
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from typing import TYPE_CHECKING
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
+
+from bawthub.bot_profile import call_bot_profile, is_private
+
+if TYPE_CHECKING:
+    from bawthub.call_switch import CallSwitch
+    from bawthub.handler import BawtHubHandler
 
 logger = logging.getLogger(__name__)
 
@@ -24,8 +32,28 @@ class AdmissionDenied(Exception):
     """A new call was attempted while voice admission is closed."""
 
 
+# Has a call say what follows this many words of a reply.
+CarryOn = Callable[["BawtHubHandler", int], Awaitable[None]]
+
 BOT_DELETED_REASON = "This bot was deleted, so the call ended."
 BOT_GONE_REASON = "This bot no longer exists, so the call ended."
+# How old a non-admin's call lets its answer to "is this bot private?" get.
+BOT_CHECK_SEC = 5.0
+# How long such a call goes on while llm-bawt can't say: long enough for a restart.
+BOT_UNKNOWN_SEC = 30.0
+BOT_UNKNOWN_REASON = "This bot couldn't be checked, so the call ended."
+
+
+async def _is_open(bot_id: str) -> bool | None:
+    """Whether a non-admin may know of this bot; None when llm-bawt can't say."""
+    try:
+        profile = await call_bot_profile(bot_id)
+    except Exception:  # noqa: BLE001 - no answer, whatever went wrong
+        logger.exception("Could not check a call's bot")
+        return None
+    if profile is None:
+        return False
+    return not is_private(profile) if profile else None
 
 
 @dataclass
@@ -33,6 +61,8 @@ class _Connection:
     task: asyncio.Task
     bot_id: str | None = None
     user_id: str | None = None
+    # TASK-4325: the caller isn't an admin, so to them a private bot doesn't exist.
+    open_bots_only: bool = False
     connected_at: str | None = None
     opened: float | None = None  # epoch seconds, when admitted
     ended: asyncio.Event = field(default_factory=asyncio.Event)
@@ -45,11 +75,15 @@ class _Connection:
     # TASK-4199: its page dialed again, so this connection is a dead one.
     replaced: asyncio.Event = field(default_factory=asyncio.Event)
     stop: Callable[[], None] | None = None
+    # TASK-4241: moves this call to another bot.
+    switch: "CallSwitch | None" = None
 
 
 # TASK-4199: how many pages, and replies of each, are remembered for a redial.
 MAX_REPLY_PAGES = 64
 MAX_PAGE_REPLIES = 8
+# The caller's messages remembered as reasons to move the call.
+MAX_ASKED = 64
 
 
 class VoiceSessions:
@@ -58,8 +92,12 @@ class VoiceSessions:
     def __init__(self) -> None:
         self._connections: dict[str, _Connection] = {}
         # TASK-4199: each page's newest replies, oldest first: the id of its
-        # ``response.created`` event, and whether the caller's words went out.
-        self._replies: dict[str, dict[str, bool]] = {}
+        # ``response.created`` event, whether the caller's words went out, and
+        # what has the page's next connection say the rest of it.
+        self._replies: dict[str, dict[str, tuple[bool, CarryOn | None]]] = {}
+        # TASK-4440: the messages each page's call sent, so the bot can still act
+        # on one ("put Dora on") when the connection dropped right after it.
+        self._asked: dict[str, collections.deque[str]] = {}
         self._gpu_work: set[str] = set()
         self._real_work: set[str] = set()
         self._park: str | None = None
@@ -115,12 +153,19 @@ class VoiceSessions:
         connection = self._connections.get(connection_id)
         await (connection.replaced if connection else asyncio.Event()).wait()
 
-    def reply_begun(self, page_id: str, response_id: str, *, words_sent: bool) -> None:
+    def reply_begun(
+        self,
+        page_id: str,
+        response_id: str,
+        *,
+        words_sent: bool,
+        carry_on: CarryOn | None = None,
+    ) -> None:
         """A reply starts; ``words_sent``: the caller's words go out with it."""
         if not page_id:
             return
         replies = self._replies.pop(page_id, {})
-        replies[response_id] = words_sent
+        replies[response_id] = (words_sent, carry_on)
         self._replies[page_id] = dict(list(replies.items())[-MAX_PAGE_REPLIES:])
         while len(self._replies) > MAX_REPLY_PAGES:
             del self._replies[next(iter(self._replies))]
@@ -131,12 +176,47 @@ class VoiceSessions:
     def forget_replies(self, page_id: str) -> None:
         """A new call: what its page missed of the last one says nothing here."""
         self._replies.pop(page_id, None)
+        if page_id in self._asked:
+            self._asked[page_id].clear()
+
+    def asked_by(self, page_id: str) -> collections.deque[str]:
+        """The messages this page's call sent, kept while it dials again."""
+        asked = self._asked.pop(page_id, None) if page_id else None
+        if asked is None:
+            asked = collections.deque(maxlen=MAX_ASKED)
+        if page_id:
+            self._asked[page_id] = asked
+            while len(self._asked) > MAX_REPLY_PAGES:
+                del self._asked[next(iter(self._asked))]
+        return asked
 
     def sent_unseen(self, page_id: str, last_response: str | None) -> bool:
         """Whether words went out after the newest reply this page heard of."""
-        replies = list(self._replies.get(page_id, {}).items())
-        seen = next((i for i, (r, _) in enumerate(replies) if r == last_response), -1)
-        return any(sent for _, sent in replies[seen + 1 :])
+        return any(sent for sent, _ in self._unseen(page_id, last_response))
+
+    def _unseen(
+        self, page_id: str, last_response: str | None
+    ) -> list[tuple[bool, CarryOn | None]]:
+        replies = self._replies.get(page_id, {})
+        ids = list(replies)
+        seen = ids.index(last_response) + 1 if last_response in replies else 0
+        return [replies[i] for i in ids[seen:]]
+
+    def cut_replies(
+        self, page_id: str, last_response: str | None, heard_words: int
+    ) -> list[tuple[CarryOn, int]]:
+        """TASK-4301: the replies this page's dropped line may have cut, oldest
+        first, with how many words of each the caller heard.
+
+        None from before the caller's latest words: those moved the chat on.
+        """
+        last = self._replies.get(page_id, {}).get(last_response or "")
+        replies = [(last, heard_words)] if last is not None else []
+        for reply in self._unseen(page_id, last_response):
+            if reply[0]:
+                replies.clear()
+            replies.append((reply, 0))
+        return [(carry_on, heard) for (_, carry_on), heard in replies if carry_on]
 
     def on_call_end(
         self, user_id: str, listener: Callable[[], None]
@@ -173,7 +253,12 @@ class VoiceSessions:
                 logger.exception("call-end listener failed")
 
     def admit(
-        self, connection_id: str, bot_id: str | None, user_id: str | None
+        self,
+        connection_id: str,
+        bot_id: str | None,
+        user_id: str | None,
+        *,
+        open_bots_only: bool = False,
     ) -> None:
         if self._park is not None:
             raise AdmissionDenied("Voice admission is closed")
@@ -187,6 +272,7 @@ class VoiceSessions:
         newly_open = connection.bot_id is None
         connection.bot_id = bot
         connection.user_id = user
+        connection.open_bots_only = open_bots_only
         if connection.connected_at is None:
             connection.connected_at = datetime.now(UTC).isoformat()
             connection.opened = time.time()
@@ -206,25 +292,77 @@ class VoiceSessions:
         await connection.ended.wait()
         return connection.end_reason or "The call was ended."
 
-    def end_calls_for_bot(self, bot_id: str, reason: str = BOT_DELETED_REASON) -> int:
+    def end_calls_for_bot(self, bot_id: str, *, now_private: bool = False) -> int:
         """End every open call on ``bot_id`` (TASK-3317: the bot was deleted).
 
         A call on a deleted bot would keep a mic open and send what it hears
-        to a bot that no longer exists. Returns how many calls were ended.
+        to a bot that no longer exists. ``now_private`` ends only the calls of
+        people for whom a private bot doesn't exist either. Returns how many
+        calls were ended.
         """
+        reason = BOT_GONE_REASON if now_private else BOT_DELETED_REASON
         ended = 0
         # Bot ids are case-insensitive in llm-bawt; a call may carry any case.
         target = bot_id.strip().lower()
         for connection in self._connections.values():
             if (
-                connection.bot_id or ""
-            ).lower() == target and not connection.ended.is_set():
-                connection.end_reason = reason
-                connection.ended.set()
+                (connection.bot_id or "").lower() == target
+                and not connection.ended.is_set()
+                and (connection.open_bots_only or not now_private)
+            ):
+                self._end(connection, reason)
                 ended += 1
-        if ended:
-            logger.info("Ended %d open call(s) on bot=%s: %s", ended, bot_id, reason)
         return ended
+
+    def _end(self, connection: _Connection, reason: str) -> None:
+        """End this call; from here on it sends nothing, though its socket is still closing."""
+        if connection.ended.is_set():
+            return
+        logger.info("Ended a call on bot=%s: %s", connection.bot_id, reason)
+        connection.end_reason = reason
+        connection.ended.set()
+        if connection.stop is not None:
+            connection.stop()
+
+    async def may_move(self, switch: "CallSwitch") -> bool:
+        """Ask once more about the bot a non-admin's call is moving to.
+
+        Like a new call, it needs a clear yes; without one it ends here.
+        """
+        for connection in list(self._connections.values()):
+            if connection.switch is switch and connection.open_bots_only:
+                is_open = await _is_open(connection.bot_id or "")
+                if not is_open:
+                    self._end(
+                        connection,
+                        BOT_UNKNOWN_REASON if is_open is None else BOT_GONE_REASON,
+                    )
+                    return False
+        return True
+
+    async def watch_bot(self, connection_id: str) -> None:
+        """End a non-admin's call within seconds of its bot turning private.
+
+        llm-bawt says so at once (``end_calls_for_bot``); this covers a message
+        that never arrived. The bot may change during the call; each one was
+        open when the call reached it.
+        """
+        clock = asyncio.get_running_loop().time
+        bot, confirmed = "", clock()
+        while (connection := self._connections.get(connection_id)) is not None:
+            if connection.open_bots_only and connection.bot_id:
+                if connection.bot_id != bot:
+                    bot, confirmed = connection.bot_id, clock()
+                is_open = await _is_open(bot)
+                if connection.bot_id != bot:
+                    continue  # it moved on meanwhile
+                if is_open:
+                    confirmed = clock()
+                elif is_open is False:
+                    self._end(connection, BOT_GONE_REASON)
+                elif clock() - confirmed >= BOT_UNKNOWN_SEC:
+                    self._end(connection, BOT_UNKNOWN_REASON)
+            await asyncio.sleep(BOT_CHECK_SEC)
 
     def bot_of(self, connection_id: str) -> str | None:
         connection = self._connections.get(connection_id)
@@ -239,11 +377,34 @@ class VoiceSessions:
         connection_id: str,
         speak: Callable[..., None],
         stop: Callable[[], None] | None = None,
+        switch: "CallSwitch | None" = None,
     ) -> None:
         connection = self._connections.get(connection_id)
         if connection is not None:
             connection.speak = speak
             connection.stop = stop
+            connection.switch = switch
+
+    def calls_with(self, user_id: str, bot_id: str) -> list[_Connection]:
+        """The user's live calls with ``bot_id``."""
+        target = (bot_id or "").strip().lower()
+        if not user_id or not target:
+            return []
+        return [
+            connection
+            for connection in self._connections.values()
+            if (connection.user_id or "").lower() == user_id.lower()
+            and (connection.bot_id or "").lower() == target
+            and not connection.ended.is_set()
+            and not connection.replaced.is_set()
+        ]
+
+    def call_changed_bot(self, switch: "CallSwitch", bot_id: str) -> None:
+        """TASK-4241: from here on the call is with ``bot_id``."""
+        for connection in self._connections.values():
+            if connection.switch is switch:
+                connection.bot_id = bot_id
+                connection.opened = time.time()
 
     def speak_in_call(
         self,
@@ -264,17 +425,10 @@ class VoiceSessions:
         whose reply this leads into, if any (TASK-4091). False when no such
         call can speak it.
         """
-        target = (bot_id or "").strip().lower()
-        if not user_id or not target or not text.strip():
+        if not text.strip():
             return False
-        for connection in self._connections.values():
-            if (
-                connection.user_id == user_id
-                and (connection.bot_id or "").lower() == target
-                and connection.speak is not None
-                and not connection.ended.is_set()
-                and not connection.replaced.is_set()
-            ):
+        for connection in self.calls_with(user_id, bot_id):
+            if connection.speak is not None:
                 if before:
                     connection.speak(text, started_at, turn_id, before=before)
                 else:
@@ -403,9 +557,9 @@ async def get_voice_sessions():
 
 
 @router.post("/v1/internal/voice/bots/{bot_id}/end-calls")
-async def end_bot_calls(bot_id: str):
-    """End every open call on a bot; llm-bawt calls this when it deletes one."""
-    return {"ended": voice_sessions.end_calls_for_bot(bot_id)}
+async def end_bot_calls(bot_id: str, now_private: bool = False):
+    """End a bot's open calls: all when llm-bawt deletes it, non-admins' when it turns private."""
+    return {"ended": voice_sessions.end_calls_for_bot(bot_id, now_private=now_private)}
 
 
 @router.post("/v1/internal/voice/park")

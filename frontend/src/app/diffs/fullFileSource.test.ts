@@ -70,3 +70,8 @@ test("cache identities change when net task-commit versions change", () => {
   const second = entry({ content: { ...first.content!, queryKey: ["capture", "v2"] } });
   assert.notEqual(diffFullFileSource(first).key, diffFullFileSource(second).key);
 });
+
+test("a refused file says why", async (t) => {
+  t.mock.method(globalThis, "fetch", async () => Response.json({ error: "Only an admin can open this file." }, { status: 403 }));
+  assert.deepEqual(await filesystemFileSource(".env").load(signal()), { kind: "unavailable", reason: "Only an admin can open this file." });
+});

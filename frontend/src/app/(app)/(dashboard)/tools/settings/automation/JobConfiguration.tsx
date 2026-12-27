@@ -9,8 +9,11 @@ import {
 
 const EFFECTS_HELP = "Enabling resumes after the configured interval. Changing the interval schedules the next run from the save time. Parameter changes apply to the next run, not a run already in progress.";
 
-/** `actions` share the edit button's row, right-aligned on wider screens (TASK-1406). */
-export default function JobConfiguration({ job, actions }: { job: JobConfigurationValue; actions?: ReactNode }) {
+/**
+ * `actions` share the edit button's row, right-aligned on wider screens (TASK-1406).
+ * `readOnly` drops the edit button, for someone who can't change jobs.
+ */
+export default function JobConfiguration({ job, actions, readOnly = false }: { job: JobConfigurationValue; actions?: ReactNode; readOnly?: boolean }) {
   // Keep the edit baseline stable during background polling; cancel/reopen picks up fresh data.
   const [editing, setEditing] = useState<JobConfigurationValue | null>(null);
   const [saved, setSaved] = useState(false);
@@ -26,20 +29,20 @@ export default function JobConfiguration({ job, actions }: { job: JobConfigurati
         <>
           <h4 className="text-body font-semibold text-[var(--text-primary)]">Effective parameters</h4>
           {job.parameters ? <ParameterValues values={job.parameters} /> : (
-            <p className="text-body text-[var(--text-secondary)]">No validated parameters available. You can pause or change cadence independently, or edit individual parameters to repair the configuration.</p>
+            <p className="text-body text-[var(--text-secondary)]">No validated parameters available.{readOnly ? "" : " You can pause or change cadence independently, or edit individual parameters to repair the configuration."}</p>
           )}
         </>
       ) : (
         <p className="text-body text-[var(--text-secondary)]">
-          No per-job parameters yet. This job keeps its legacy configuration and behavior; only enablement and cadence can be edited here.
+          No per-job parameters yet.{readOnly ? "" : " This job keeps its legacy configuration and behavior; only enablement and cadence can be edited here."}
         </p>
       )}
       {saved ? <p role="status" className="text-body text-emerald-200">Job settings saved. Changes apply to future runs.</p> : null}
       <div className="flex flex-wrap gap-2 sm:justify-end">
-        <Button data-edit-job variant="secondary" size="md" className="min-h-11 flex-1 sm:flex-none"
+        {readOnly ? null : <Button data-edit-job variant="secondary" size="md" className="min-h-11 flex-1 sm:flex-none"
           onClick={() => { setSaved(false); setEditing(structuredClone(job)); }} aria-haspopup="dialog" aria-expanded={!!editing}>
           Edit job settings
-        </Button>
+        </Button>}
         {actions}
       </div>
       {editing ? <JobConfigurationForm job={editing} onCancel={closeEditor} onSaved={() => { closeEditor(); setSaved(true); }} /> : null}

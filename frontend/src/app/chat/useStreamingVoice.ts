@@ -15,11 +15,9 @@
  *  - Audio is server-paced (~1x realtime), bounding the client buffer.
  *  - A `stop` frame (local barge-in) cancels the current turn's audio.
  *
- * Single active speaker (TASK-527 / TASK-155 split-screen): a pane connects and
- * plays only while it holds the shared lock (`currentSpeakerId === botId`).
- * Either pane can hold it, one at a time; the speaker toggle claims it and an
- * unclaimed lock is auto-claimed on mount. A non-holder stays silent while its
- * text streams (TASK-528 shows "speaking on the other pane").
+ * Which device reads a reply aloud is the server's choice (TASK-3276): every
+ * open pane keeps its socket and reports what it sent and when it was last used
+ * (`voice/speakerClaims.ts`), and the server sends the audio to one of them.
  */
 
 import { TurnWords } from "./spokenWords";
@@ -29,6 +27,7 @@ import { useVoiceCall } from "../VoiceCallContext";
 import { isSoundBlocked } from "../useRealtimeAudioOutput";
 import { toWsUrl, useBackendServerUrl } from "../useBackendServerUrl";
 import { useAppStore } from "@/lib/useAppStore";
+import { contextStopped, nativeSpeechAvailable } from "../nativeShell/nativeSpeech";
 import { reportSpeechPlaying } from "../nativeShell/speechActivity";
 import { notify } from "@/lib/notifications/notify";
 import { PlaybackCheck } from "./voice/playbackAudible";
@@ -122,8 +121,8 @@ export function useStreamingVoice({
   // and releases the iOS audio session. See the teardown effect below.
   const {
     outputRef,
-    bufferedSecondsRef,
     getBufferedSeconds,
+    resetOutput,
     setupOutput,
     setOutputGain,
     suspendOutput,
@@ -249,7 +248,8 @@ export function useStreamingVoice({
     // TASK-2958: skipped on Android. There the looping media element takes a
     // second, full audio-focus hold alongside WebAudio, and the user heard
     // everything (reply included) turned down while music played.
-    if (/Android/i.test(globalThis.navigator?.userAgent ?? "")) {
+    // TASK-4248: nor where the iPhone app plays the sound; there it stops the music.
+    if (/Android/i.test(globalThis.navigator?.userAgent ?? "") || nativeSpeechAvailable()) {
       silentUnlockRef.current = null;
     } else try {
       let el = silentUnlockRef.current;
@@ -284,9 +284,8 @@ export function useStreamingVoice({
   }, [ensureAudio, shutdownOutput, outputRef]);
 
   const flushLocalAudio = useCallback(() => {
-    outputRef.current?.outputWorklet.port.postMessage({ type: "reset" });
-    bufferedSecondsRef.current = 0;
-  }, [outputRef, bufferedSecondsRef]);
+    resetOutput();
+  }, [resetOutput]);
 
   // Live seek (TASK-2452): the reply's decoded speech is captured as it plays,
   // and a seek drops what is still queued on the live output.
@@ -349,7 +348,7 @@ export function useStreamingVoice({
         lastProgressRef.current = performance.now();
         // Wake the pipeline + re-hold the iOS audio session before frames
         // flow (it's released when idle — TASK-447).
-        void silentUnlockRef.current?.play().catch(() => {});
+        if (!nativeSpeechAvailable()) void silentUnlockRef.current?.play().catch(() => {});
         // A replay the user picked (or a live pause) keeps the output held,
         // so only wake it when no hold is wanted (TASK-1115).
         const held = setLiveSpeech(true, msg.turn_id ?? null);
@@ -595,7 +594,7 @@ export function useStreamingVoice({
       if (ctx) {
         // TASK-3020: a held, autoplay-blocked reply is the chat prompt's to
         // play or drop; resuming here would drain it into the paused sink.
-        if (ctx.state === "suspended" && !isSoundBlocked()) void ctx.resume();
+        if (contextStopped(ctx) && !isSoundBlocked()) void ctx.resume();
       } else {
         // No AudioContext yet — prime() creates both the AudioContext and the
         // silent unlock inside this gesture.

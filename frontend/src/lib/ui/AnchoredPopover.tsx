@@ -4,6 +4,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type 
 import { PopupPortal } from "@/lib/ui/ViewportOverlay";
 import { pushOverlayEscape } from "@/lib/ui/overlayStack";
 import { anchoredPopoverPosition } from "./anchoredPopoverPosition";
+import { readVisibleViewport } from "./visibleViewport";
 
 /**
  * Shared anchored popover primitive.
@@ -81,12 +82,13 @@ export default function AnchoredPopover({
     const win = anchor.ownerDocument.defaultView ?? window;
     const viewport = win.visualViewport;
     const updatePosition = () => {
+      const visible = win === window ? readVisibleViewport() : viewport;
       const pane = anchor.closest("[data-workspace-pane]")?.getBoundingClientRect();
       const bounds = boundsRef?.current?.getBoundingClientRect();
       const next = anchoredPopoverPosition(
         anchor.getBoundingClientRect(),
         panel.getBoundingClientRect(),
-        { left: viewport?.offsetLeft ?? 0, top: viewport?.offsetTop ?? 0, width: viewport?.width ?? win.innerWidth, height: viewport?.height ?? win.innerHeight },
+        { left: viewport?.offsetLeft ?? 0, top: visible?.offsetTop ?? 0, width: viewport?.width ?? win.innerWidth, height: visible?.height ?? win.innerHeight },
         direction, align, offset,
         pane && bounds ? { left: Math.max(pane.left, bounds.left), right: Math.min(pane.right, bounds.right) } : pane ?? bounds,
       );

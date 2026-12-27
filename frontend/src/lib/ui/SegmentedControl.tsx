@@ -5,9 +5,17 @@ import { type KeyboardEvent, type ReactNode, useRef } from "react";
 export interface SegmentedItem<K extends string> {
   key: K;
   label: string;
+  /** How many it holds, dimmed after the label. */
+  count?: number;
   icon?: ReactNode;
   title?: string;
 }
+
+const SEGMENT = {
+  sm: "min-h-6 rounded-md px-2 text-caption",
+  md: "min-h-9 rounded-lg px-3 text-caption",
+  lg: "min-h-11 rounded-lg px-3 text-body",
+};
 
 /**
  * A segmented input (TASK-2168): picks one value, like a radio group, on the
@@ -21,8 +29,8 @@ export function SegmentedControl<K extends string>({ label, items, value, onChan
   onChange: (next: K) => void;
   /** Stretch to the container width with equal segments. */
   fill?: boolean;
-  /** "sm" fits a toolbar row; the hit area stays touch-sized. */
-  size?: "sm" | "md";
+  /** "sm" fits a toolbar row; the hit area stays touch-sized. "lg" leads a form. */
+  size?: "sm" | "md" | "lg";
 }) {
   const refs = useRef<Partial<Record<string, HTMLButtonElement | null>>>({});
   const pick = (index: number) => {
@@ -53,12 +61,13 @@ export function SegmentedControl<K extends string>({ label, items, value, onChan
             title={item.title}
             onClick={() => onChange(item.key)}
             onKeyDown={(event) => onKeyDown(event, index)}
-            className={`touch-hit inline-flex items-center justify-center gap-1.5 whitespace-nowrap text-caption ${size === "sm" ? "min-h-6 rounded-md px-2" : "min-h-9 rounded-lg px-3"} font-medium transition-colors focus-visible:outline-2 focus-visible:outline-cyan-300 ${
+            className={`touch-hit inline-flex items-center justify-center gap-1.5 whitespace-nowrap ${SEGMENT[size]} font-medium transition-colors focus-visible:outline-2 focus-visible:outline-cyan-300 ${
               checked ? "bg-white/[0.12] text-white shadow-sm" : "text-white/60 hover:bg-white/[0.05] hover:text-white/90"
             }`}
           >
             {item.icon}
             {item.label}
+            {item.count === undefined ? null : <span className="tabular-nums opacity-70">{item.count}</span>}
           </button>
         );
       })}

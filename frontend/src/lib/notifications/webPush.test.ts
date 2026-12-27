@@ -175,3 +175,70 @@ test("signing out turns the iPhone app off", async (t) => {
   assert.equal(saved.size, 0);
   assert.equal(app.calls.at(-1), "pushDisable");
 });
+
+test("the Android app turns on with web push keys, and is asked nothing about Apple", async (t) => {
+  const { app, saved } = iphoneApp(t, { permission: "prompt" });
+  const posted: Array<{ url: string; body: string }> = [];
+  const keys = { p256dh: "BNcR_abcdefgh", auth: "tBHI_abcdefg" };
+  let asked: unknown;
+  const capacitor = (globalThis as unknown as { window: { Capacitor: { nativePromise: unknown } } }).window.Capacitor;
+  capacitor.nativePromise = async (_plugin: string, method: string, options: unknown) => {
+    if (method === "info") return { platform: "android", capabilities };
+    if (method === "pushEnable") [asked, app.permission] = [options, "granted"];
+    return app.permission === "granted" ? { permission: "granted", endpoint: address, keys } : { permission: app.permission };
+  };
+  let address = "fcm:one";
+  let capabilities = ["push"];
+  globalThis.fetch = (async (url: string, init?: RequestInit) => {
+    assert.equal(url.endsWith("/apple-push"), false);
+    if (url.endsWith("/public-key")) return Response.json({ publicKey: "server-key" });
+    const { endpoint } = JSON.parse(String(init?.body)) as { endpoint: string };
+    if (url.endsWith("/status")) return Response.json({ enabled: saved.has(endpoint) });
+    if (init?.method === "DELETE") saved.delete(endpoint);
+    else {
+      posted.push({ url, body: String(init?.body) });
+      saved.add(endpoint);
+    }
+    return Response.json({ ok: true });
+  }) as typeof fetch;
+  assert.deepEqual(await devicePush(), { state: "off" });
+  assert.equal(await enablePush(), "enabled");
+  assert.deepEqual(asked, { vapid: "server-key" });
+  assert.deepEqual(posted.map((p) => JSON.parse(p.body)), [{ endpoint: "fcm:one", keys, rings: false }]);
+  assert.equal((await devicePush()).state, "on");
+  // The app was updated to one that can ring: the server hears of it once, and the phone stays on.
+  capabilities = ["push", "ring"];
+  resetShellInfoForTests();
+  await refreshAppDevice();
+  await refreshAppDevice();
+  assert.deepEqual(posted.slice(1).map((p) => JSON.parse(p.body)), [{ endpoint: "fcm:one", keys, rings: true }]);
+  assert.deepEqual([...saved], ["fcm:one"]);
+  // Google changed the address, and the server already dropped the old one as expired: still on.
+  address = "fcm:two";
+  saved.clear();
+  await refreshAppDevice();
+  assert.deepEqual([...saved], ["fcm:two"]);
+  // Turned off here: a later address stays off.
+  const on = await devicePush();
+  assert.ok(on.state === "on");
+  await disablePush(on.subscription);
+  address = "fcm:three";
+  await refreshAppDevice();
+  assert.equal(saved.size, 0);
+  // Turned off or signed out while a changed address is being saved: that one is off too.
+  for (const turnOff of [disablePush, () => dropDeviceSubscription()]) {
+    address = "fcm:four";
+    await enablePush();
+    const shown = await devicePush();
+    assert.ok(shown.state === "on");
+    address = "fcm:five";
+    const saving = refreshAppDevice();
+    const off = turnOff(shown.subscription);
+    await Promise.all([saving, off]);
+    assert.equal(posted.at(-1)?.body.includes("fcm:five"), true);
+    assert.equal(saved.size, 0);
+    address = "fcm:six";
+    await refreshAppDevice();
+    assert.equal(saved.size, 0);
+  }
+});

@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Plus } from "lucide-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Button, EditorDialog } from "@/lib/ui";
+import { Button, EditorDialog, useCloseEditor } from "@/lib/ui";
 import { useLiveRefresh } from "@/lib/notifications/liveRefresh";
 import { OIDC_SETTINGS_KEY, providerIdFor, providerRedirectUri, readOidcSettings, removeProvider, saveProvider, type OidcProviderConfig, type OidcSettings } from "@/lib/auth/oidcSettings";
 
@@ -65,6 +65,8 @@ function ProviderEditor({ settings, provider, onClose, onSaved }: {
   // The ID is part of the redirect URI registered with the provider, so it never changes afterwards.
   const providerId = provider?.providerId ?? providerIdFor(name, settings.providers.map((row) => row.providerId));
   const invalid = !name.trim() || !discoveryUrl.trim() || !clientId.trim() || (!provider && !secret);
+  const close = useCloseEditor(name !== (provider?.displayName ?? "") || discoveryUrl !== (provider?.discoveryUrl ?? "")
+    || clientId !== (provider?.clientId ?? "") || !!secret || autoRedirect !== (provider?.autoRedirect ?? false), onClose);
   const title = provider ? `Edit ${provider.displayName}` : "Add sign-in provider";
 
   const run = async (work: () => Promise<void>, message: string) => {
@@ -83,11 +85,11 @@ function ProviderEditor({ settings, provider, onClose, onSaved }: {
   }, secret), provider ? `${name.trim()} saved.` : `${name.trim()} added. Link your account under Passkeys on this page before using it to sign in.`);
 
   return (
-    <EditorDialog label={title} size="form" onClose={onClose} closeDisabled={busy}
+    <EditorDialog label={title} size="form" onClose={close} closeDisabled={busy}
       header={<h2 className="text-reading font-semibold">{title}</h2>}
       footer={<>
         {error ? <p role="alert" className="w-full text-reading text-rose-200">{error}</p> : null}
-        <Button className="min-h-11" disabled={busy} onClick={onClose}>Cancel</Button>
+        <Button className="min-h-11" disabled={busy} onClick={close}>Cancel</Button>
         <Button className="min-h-11" variant="primary" disabled={busy || invalid} onClick={() => void save()}>{busy ? "Saving…" : "Save provider"}</Button>
       </>}>
       <div className="space-y-4 text-reading text-[var(--text-primary)]">

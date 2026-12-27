@@ -52,6 +52,8 @@ export interface MediaGeneration {
   completed_at?: string;
   /** A bot made it in chat: deleting it here leaves it in the chat. */
   made_in_chat?: boolean;
+  /** False on someone else's picture for a person who isn't an admin: the server would refuse the delete. */
+  can_delete?: boolean;
 }
 
 export interface MediaGenerationList {
@@ -63,8 +65,6 @@ export interface MediaProviderCapabilities {
   provider: MediaProviderId;
   label: string;
   media_types: Array<"image" | "video">;
-  default_models: Partial<Record<"image" | "video", string>>;
-  models: Partial<Record<"image" | "video", string[]>>;
   image_input: boolean;
   aspect_ratios: Partial<Record<"image" | "video", string[]>>;
   resolutions: Partial<Record<"image" | "video", string[]>>;
@@ -78,6 +78,10 @@ export interface MediaProviderCapabilities {
   configured?: boolean;
   /** Why the provider is off, in plain words; null when it can run. */
   unavailable_reason?: string | null;
+  /** Its model list says what each model makes; otherwise a new one needs a test picture. */
+  list_names_kinds?: boolean;
+  /** The provider's own page on models it is ending. */
+  retirement_url?: string | null;
 }
 
 export interface PromptExpansionRequest {
@@ -149,36 +153,6 @@ export interface LocalVideoGpuStatus {
     voice: { active_count: number; active_gpu_work: number; parked: boolean } | null;
   };
 }
-
-export const FALLBACK_MEDIA_PROVIDERS: MediaProviderCapabilities[] = [
-  {
-    provider: "grok",
-    label: "Grok",
-    media_types: ["image", "video"],
-    default_models: { image: "grok-imagine-image-2.0", video: "grok-imagine-video" },
-    models: { image: ["grok-imagine-image-2.0", "grok-imagine-image"], video: ["grok-imagine-video"] },
-    image_input: true,
-    aspect_ratios: {
-      image: ["1:1", "2:3", "3:2", "9:16", "16:9", "4:3", "3:4"],
-      video: ["16:9", "9:16", "1:1", "4:3", "3:4"],
-    },
-    resolutions: { image: ["1k", "2k"], video: ["480p", "720p"] },
-    default_aspect_ratios: { image: "2:3", video: "16:9" },
-    default_resolutions: { image: "1k", video: "720p" },
-  },
-  {
-    provider: "openai",
-    label: "OpenAI",
-    media_types: ["image"],
-    default_models: { image: "gpt-image-2" },
-    models: { image: ["gpt-image-2", "gpt-image-2.6-sunburst", "gpt-image-2.6-flare"] },
-    image_input: true,
-    aspect_ratios: { image: ["1:1", "2:3", "3:2"] },
-    resolutions: { image: ["1k"] },
-    default_aspect_ratios: { image: "1:1" },
-    default_resolutions: { image: "1k" },
-  },
-];
 
 export interface VideoHandoffOffer {
   token: string;

@@ -4,11 +4,9 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { RuntimeStatus } from "./RuntimeStatus";
 
-test("normal onboarding readiness uses bot wording without internal runtime names", () => {
+test("a ready bot service needs no words", () => {
   const html = renderToStaticMarkup(createElement(RuntimeStatus, { runtime: { ready: true, backend: "claude-code", instance: null, detail: null } }));
-  assert.ok(html.includes("Ready to create your bot."));
-  assert.ok(!html.includes("claude-code"));
-  assert.ok(!html.includes("Agent runtime"));
+  assert.equal(html, "");
 });
 
 test("unavailable bot service keeps actionable diagnostics in disclosure", () => {
@@ -19,7 +17,7 @@ test("unavailable bot service keeps actionable diagnostics in disclosure", () =>
 });
 
 test("the starter lineup path never counts presets as creations", () => {
-  const html = renderToStaticMarkup(createElement(RuntimeStatus, { runtime: { ready: true, backend: "claude-code", instance: null, detail: null }, lineup: true }));
-  assert.ok(html.includes("Ready to set up your lineup."));
+  const html = renderToStaticMarkup(createElement(RuntimeStatus, { runtime: { ready: false, backend: "claude-code", instance: null, detail: null }, lineup: true }));
+  assert.match(html, /your lineup can(&#x27;|')t be set up/);
   assert.ok(!/create/i.test(html));
 });

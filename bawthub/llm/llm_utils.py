@@ -9,7 +9,7 @@ import httpx
 
 from bawthub.call_attachments import Taken, with_attachments
 from bawthub.constants import LLM_MODEL
-from bawthub.llm_client import LLMEndpoint, client
+from bawthub.llm_client import LLMEndpoint, client, sent_trace
 from bawthub.tts.call_turns import mark_call_turn
 from bawthub.tts.question_speech import QUESTION_TOOL, spoken_question
 
@@ -192,7 +192,7 @@ def ends_sentence(text: str) -> bool:
     return _SENTENCE_END_RE.search(text.rstrip()) is not None
 
 
-async def _stop_read(read: asyncio.Future[Any]) -> None:
+async def stop_read(read: asyncio.Future[Any]) -> None:
     """End a stream read nobody will use and collect its result. Left running, it
     fails when the connection closes and asyncio logs an unretrieved exception."""
     read.cancel()
@@ -201,7 +201,7 @@ async def _stop_read(read: asyncio.Future[Any]) -> None:
         read.exception()
 
 
-async def _idle_marked(
+async def idle_marked(
     iterator: AsyncIterator[str], idle_s: float | None
 ) -> AsyncIterator[str | None]:
     """Yield the iterator's items, plus ``None`` once each time it stalls ``idle_s``."""
@@ -228,7 +228,7 @@ async def _idle_marked(
             yield item
     finally:
         if pending is not None:
-            await _stop_read(pending)
+            await stop_read(pending)
 
 
 async def rechunk_to_words(
@@ -258,7 +258,7 @@ async def rechunk_to_words(
     """
     buffer = ""
     prefix = ""
-    async for delta in _idle_marked(
+    async for delta in idle_marked(
         speak_list_items(drop_code_for_speech(iterator)), idle_flush_s
     ):
         if delta is None:
@@ -330,7 +330,6 @@ class StatelessLLMStream:
         user_id: str | None = None,
         tts_mode: bool = False,
         include_summaries: bool = True,
-        animation_holder: list | None = None,
         animations: list[dict[str, Any]] | None = None,
         avatar_visible: bool = False,
         on_notice: Callable[[str], Awaitable[None]] | None = None,
@@ -343,9 +342,6 @@ class StatelessLLMStream:
         self.user_id = user_id
         self.tts_mode = tts_mode
         self.include_summaries = include_summaries
-        self.animation_holder = (
-            animation_holder  # list[str|None], populated on service.animation
-        )
         # TASK-214: animations come from bawthub Prisma (via the session), not
         # llm-bawt. Each request includes the catalog the model may pick from.
         self.animations = animations or []
@@ -354,6 +350,10 @@ class StatelessLLMStream:
         #: TASK-3865: an empty stream is accounted for: the reply was cancelled,
         #: stopped or merged into another turn, or the caller saw a notice.
         self.settled = False
+        #: TASK-4344: a newer request ended this one before it was finished.
+        self.replaced = False
+        #: TASK-4301: the last notice means no answer will be spoken.
+        self.failed = False
         self.session_id = session_id
         #: TASK-3268: the question form this call last read aloud, and the
         #: continuation linkage when a turn carries a spoken answer back.
@@ -362,9 +362,14 @@ class StatelessLLMStream:
         self.answered_question_id: str | None = None
         #: TASK-3867: attachments this message carries.
         self.attachments: Taken | None = None
+        #: TASK-4241: with the first message to a bot this call was moved to. It
+        #: says who passed the call on; a blank message becomes the bot's cue.
+        self.call_handover_ticket: str | None = None
         #: Whether the whole request went out. Until then it can't be in chat,
         #: however the attempt ended (refused connect, timeout, cancellation).
         self.request_sent = False
+        #: Called at that moment.
+        self.on_sent: Callable[[], None] | None = None
         #: Called once llm-bawt has accepted the message.
         self.on_accepted: Callable[[], None] | None = None
         # A stream instance belongs to one voice turn. Make its canonical IDs
@@ -372,9 +377,10 @@ class StatelessLLMStream:
         self.user_message_id = str(uuid.uuid4())
         self.assistant_message_id = str(uuid.uuid4())
 
-    async def _tell(self, text: str) -> None:
+    async def _tell(self, text: str, *, failed: bool = False) -> None:
         """Show a status on screen. A call never speaks words the bot didn't write."""
         self.settled = True
+        self.failed = failed
         if self.on_notice:
             await self.on_notice(text)
 
@@ -541,7 +547,7 @@ class StatelessLLMStream:
                 return
             finally:
                 # Also when the caller interrupts the reply during the wait.
-                await _stop_read(nxt)
+                await stop_read(nxt)
             if asker is not None and line is None:
                 watch["asked"] = asker.result()
                 yield None
@@ -604,6 +610,8 @@ class StatelessLLMStream:
             # llm-bawt validates ownership; this is a requested binding, not
             # authority to access another user's or bot's conversation.
             body["session_id"] = self.session_id
+        if self.call_handover_ticket is not None:
+            body["call_handover_ticket"] = self.call_handover_ticket
         if self.tts_mode:
             body["tts_mode"] = True
         if self.answered_question_id:
@@ -638,15 +646,17 @@ class StatelessLLMStream:
         legacy_receipt = False
         spoken_questions: set[str] = set()
 
-        async def trace(event: str, _info: dict[str, Any]) -> None:
-            if event.endswith("send_request_body.complete"):
+        def sent() -> None:
+            if not self.request_sent:
                 self.request_sent = True
+                if self.on_sent:
+                    self.on_sent()
 
         async with client(120) as http:
             async with http.stream(
-                "POST", url, json=body, headers=headers, extensions={"trace": trace}
+                "POST", url, json=body, headers=headers, extensions=sent_trace(sent)
             ) as resp:
-                self.request_sent = True
+                sent()
                 resp.raise_for_status()
                 if self.on_accepted:
                     self.on_accepted()
@@ -685,7 +695,9 @@ class StatelessLLMStream:
                                 "Your request is still being processed. Its reply will appear in chat when ready."
                             )
                         else:
-                            await self._tell("I couldn't get a reply to that request.")
+                            await self._tell(
+                                "I couldn't get a reply to that request.", failed=True
+                            )
                         return
 
                     if data.get("object") == "service.warning" and (
@@ -693,7 +705,8 @@ class StatelessLLMStream:
                     ):
                         await self._tell(
                             "Your message was accepted, but I couldn't get a spoken reply at the next step. "
-                            "Check chat for the response."
+                            "Check chat for the response.",
+                            failed=True,
                         )
                         return
 
@@ -704,10 +717,8 @@ class StatelessLLMStream:
                         self.settled = True
                         return
 
-                    # Capture animation event — don't yield as text
+                    # The app plays it from the turn's own end event.
                     if data.get("object") == "service.animation":
-                        if self.animation_holder is not None:
-                            self.animation_holder[0] = data.get("animation")
                         continue
 
                     if data.get("object") == "chat.completion.queued":
@@ -768,6 +779,9 @@ class StatelessLLMStream:
                     choices = data.get("choices") or []
                     if not choices:
                         continue
+                    if choices[0].get("finish_reason") == "cancelled":
+                        # The caller's newer request ended this one: not a lost reply.
+                        self.settled = self.replaced = True
                     delta = choices[0].get("delta") or {}
                     content = delta.get("content")
                     if content:
@@ -887,7 +901,9 @@ class StatelessLLMStream:
                             yield receipt["response_text"]
                         return
                     if status in {"FAILED", "CANCELLED", "UNRESOLVED"}:
-                        await self._tell("I couldn't get a reply to that request.")
+                        await self._tell(
+                            "I couldn't get a reply to that request.", failed=True
+                        )
                         return
                     if asyncio.get_running_loop().time() >= deadline:
                         await self._tell(
@@ -899,3 +915,62 @@ class StatelessLLMStream:
                         await asyncio.wait({asker}, timeout=1)
                     else:
                         await asyncio.sleep(1)
+
+
+def exception_has_cause(exc: BaseException, target_type: type[BaseException]) -> bool:
+    current: BaseException | None = exc
+    while current is not None:
+        if isinstance(current, target_type):
+            return True
+        current = current.__cause__ or current.__context__
+    return False
+
+
+LOST_REPLY_NOTICE = "I couldn't get a reply to that request."
+NOT_SENT_NOTICE = "That wasn't sent. It's in the message box, so you can send it again."
+LLM_CONNECT_RETRY_DELAY_S = 2.0
+
+
+async def stream_with_retry(
+    open_stream: Callable[[], Any],
+    seen: list[int],
+    ended: Callable[[], bool],
+):
+    """Yield the LLM stream, reopening it once if the first connect fails.
+
+    A brief app restart refuses the connection before anything was streamed,
+    so one retry is safe. ``seen[0]`` counts raw chunks, letting the caller
+    tell an empty stream from a reply whose text was all filtered out.
+    A call that ``ended`` during the wait doesn't retry.
+    """
+    for attempt in (1, 2):
+        try:
+            async for chunk in open_stream():
+                seen[0] += 1
+                yield chunk
+            return
+        except Exception as exc:
+            if (
+                attempt == 2
+                or seen[0]
+                or not exception_has_cause(exc, httpx.ConnectError)
+            ):
+                raise
+            logger.warning("LLM connect failed; retrying once.", exc_info=exc)
+            await asyncio.sleep(LLM_CONNECT_RETRY_DELAY_S)
+            if ended():
+                raise asyncio.CancelledError from exc
+
+
+def http_status(exc: BaseException) -> int | None:
+    current: BaseException | None = exc
+    while current is not None:
+        if isinstance(current, httpx.HTTPStatusError):
+            return current.response.status_code
+        current = current.__cause__ or current.__context__
+    return None
+
+
+def refused_before_admission(exc: BaseException) -> bool:
+    """llm-bawt answered the request itself with 429/503: nothing was admitted."""
+    return http_status(exc) in (429, 503)

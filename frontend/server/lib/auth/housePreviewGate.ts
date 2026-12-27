@@ -9,23 +9,19 @@
  * (TASK-4024, PREVIEW_GATE_* in deploy/bootstrap.sh). This is the one place
  * that attaches it; the route in routes/house-preview-link.ts checks the
  * operator first and never sees the token. The bearer goes only to the
- * configured gate address on the Compose network, never to a URL taken from a
+ * house's address on the Compose network, never to a URL taken from a
  * request. The body names the operator: the preview can't check a sign-in
  * itself, so the gate tells it who came through.
  *
  * `BAWTHUB_PREVIEW_TOKEN_FILE` holds the token.
- * `BAWTHUB_HOUSE_GATE_URL` (default `http://house-{id}:5173`) is where a
- * house's gate is reached from this server.
  */
 import { createHash } from "node:crypto";
 import { readServiceToken } from "./serviceToken";
 
 const NONCE_RE = /^[A-Za-z0-9_-]{16,128}$/;
 
-export function gateUrl(house: string, env: NodeJS.ProcessEnv = process.env): string {
-  const template = env.BAWTHUB_HOUSE_GATE_URL?.trim() || "http://house-{id}:5173";
-  return template.replaceAll("{id}", house).replace(/\/+$/, "");
-}
+/** Where a house's gate is reached from this server, on the Compose network. */
+const gateUrl = (house: string) => `http://house-${house}:5173`;
 
 export function gateToken(token: string, house: string): string {
   return createHash("sha256").update(`${token}:${house}`).digest("hex");

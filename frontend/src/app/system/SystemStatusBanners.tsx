@@ -12,6 +12,7 @@ import { recordOpsJobEvents, type ObservedOpsJob } from "./opsJobNotifications";
 import { OPS_OUTCOME_LINGER_MS, opsStripRows, restartBannerRows } from "./opsStrip";
 import { useOrdinaryQueuedDeliveries } from "../chat/turns/ordinaryQueuedDeliveries";
 import { heldMessageCount } from "./heldMessages";
+import { isChatSurface } from "@/lib/workspaceRoutes";
 import OpsJobsStrip from "./OpsJobsStrip";
 import { freezeIsLive } from "./SystemFreezeRow";
 import { useBesideBotStrip } from "@/app/(app)/botStrip";
@@ -89,12 +90,12 @@ export default function SystemStatusBanners() {
   }, [active.length]);
   return (
     <div
-      className="pointer-events-none fixed z-[90] min-w-0 has-[[data-ops-jobs-strip][data-expanded]]:z-notice"
+      className="ops-strip-dock pointer-events-none fixed z-[90] min-w-0 has-[[data-ops-jobs-strip][data-expanded]]:z-notice"
       {...{ [MOBILE_CHROME_ATTR]: "sticky" }}
+      data-typing-fold=""
+      data-over-chat={isChatSurface(pathname ?? "") ? "" : undefined}
       style={{
-        // TASK-3580: a folded menu leaves reopen tabs in the top corners.
-        left: "calc(var(--workspace-route-pane-left, 0px) + var(--app-nav-tab-left, 0px))",
-        right: "calc(var(--app-bot-row-clear, 0px) + var(--app-nav-tab-right, 0px))",
+        transition: "var(--typing-fold-transition)",
         top: ROW_TOP,
       }}
     >

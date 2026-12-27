@@ -35,13 +35,13 @@ const dismiss = (host: HTMLElement) => [...host.querySelectorAll("button")].find
 const costDetails = (host: HTMLElement) => [...host.querySelectorAll("details")].filter((d) => d.firstElementChild?.textContent === "Balance details");
 async function flush() { await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); }); }
 
-// Deliberately the same count+anchor: the source contract cannot distinguish a
-// same-count replacement of unknown-cost turns; no ledger-time heuristic lies.
-test("condition uses anchor+count, ignoring ordinary balance/ledger/route changes", () => {
+const newBalance = { ...report, balance: { ...report.balance!, as_of: 1_792_100_000 } };
+
+test("the notice is about the balance that was set, not the count, amounts or route", () => {
   assert.equal(quotaWarningCondition(report), quotaWarningCondition({ ...report, access_path_key: "other-route",
     balance: { ...report.balance!, remaining_usd: 20, used_usd: 115, updated_at: 1_792_000_300 } }));
-  assert.notEqual(quotaWarningCondition(report), quotaWarningCondition(withCount(3)));
-  assert.notEqual(quotaWarningCondition(report), quotaWarningCondition({ ...report, balance: { ...report.balance!, as_of: 1_792_100_000 } }));
+  assert.equal(quotaWarningCondition(report), quotaWarningCondition(withCount(3)));
+  assert.notEqual(quotaWarningCondition(report), quotaWarningCondition(newBalance));
   for (const balance of [null, { ...report.balance!, as_of: null }, { ...report.balance!, unpriced_turns: 0 },
     { ...report.balance!, source: "provider_reported" as const }, { ...report.balance!, unpriced_turns: Number.NaN }]) {
     assert.equal(quotaWarningCondition({ ...report, balance }), null);
@@ -59,36 +59,35 @@ test("persisted presentation acknowledgment is user/provider scoped, bounded, an
   assert.equal(store.getState().dismissed.length, 1);
   store.getState().acknowledge({ ...report, provider: "other-provider" }, "sample-user");
   store.getState().acknowledge(report, "other-user");
-  store.getState().observe(withCount(3), "sample-user");
+  store.getState().observe(newBalance, "sample-user");
   assert.deepEqual(store.getState().dismissed.map((e) => [e.user, e.provider]), [["sample-user", "other-provider"], ["other-user", "sample_api"]]);
   assert.deepEqual(restoreQuotaWarningDismissals([null, {}, { user: "", provider: "x", condition: "x" }]), []);
   assert.equal(restoreQuotaWarningDismissals(Array.from({ length: 250 }, () => ({ user: "u", provider: "p", condition: "c" }))).length, 200);
 });
 
-test("only explicit fresh counts rearm; errors/cached/absent data never claim recovery", () => {
+test("only a new balance ends a dismissal; counts, errors, cached and absent data never do", () => {
   reset(); store.getState().acknowledge(report, "sample-user");
-  for (const candidate of [{ ...withCount(0), status: "error" }, { ...withCount(0), cached: true },
-    { ...withCount(0), available: false }, { ...report, balance: null },
+  for (const candidate of [withCount(3), withCount(0), withCount(369), { ...newBalance, status: "error" },
+    { ...newBalance, cached: true }, { ...newBalance, available: false }, { ...report, balance: null },
     { ...report, balance: { ...report.balance!, unpriced_turns: undefined } }]) {
     store.getState().observe(candidate, "sample-user");
     assert.equal(store.getState().dismissed.length, 1);
   }
-  store.getState().observe(withCount(0), "sample-user");
+  store.getState().observe(newBalance, "sample-user");
   assert.equal(store.getState().dismissed.length, 0);
-  store.getState().acknowledge(report, "sample-user");
-  store.getState().observe(withCount(3), "sample-user");
-  assert.equal(store.getState().dismissed.length, 0, "2→3→2 must not revive an old acknowledgment");
 });
 
-test("mounted Home and settings share dismissal; compact estimate, details, remount and new warnings", async () => {
+test("mounted Home and settings share dismissal; compact estimate, details, remount and a new balance", async () => {
   reset();
   const host = document.createElement("div"); document.body.append(host);
   let root = createRoot(host);
-  const render = async (value = report) => act(async () => root.render(<>
+  const client = new QueryClient();
+  for (const user of ["sample-user", "other-user"]) client.setQueryData(["admin-access", user], { isAdmin: true });
+  const render = async (value = report) => act(async () => root.render(<QueryClientProvider client={client}>
     <div data-home><QuotaProviderCard provider={value} limits={[]} /></div>
     <div data-settings><div data-row><AccountRow account={{ provider: value }} onOpen={() => {}} /></div>
       <AccountDetails account={{ provider: value }} onBalanceSaved={() => {}} onVisibility={() => {}} updating={false} /></div>
-  </>));
+  </QueryClientProvider>));
   try {
     await render(); await flush();
     assert.equal(costDetails(host).length, 2);
@@ -104,7 +103,7 @@ test("mounted Home and settings share dismissal; compact estimate, details, remo
     const details = costDetails(host)[0];
     await act(async () => { details.open = true; });
     assert.match(details.textContent ?? "", /2 turns uncounted/);
-    assert.match(details.textContent ?? "", /Refreshing quotas cannot reconstruct missing final costs/);
+    assert.match(details.textContent ?? "", /a model has no known price or a turn's token counts never arrived/);
     assert.match(details.textContent ?? "", /App-recorded estimate/);
     assert.ok(details.querySelector("time"));
     await act(async () => root.unmount());
@@ -114,15 +113,14 @@ test("mounted Home and settings share dismissal; compact estimate, details, remo
     await render({ ...report, balance: { ...report.balance!, remaining_usd: 21.99, updated_at: 1_792_000_900 } });
     assert.ok(costDetails(host).every((d) => !d.open), "ordinary movement/remount retains acknowledgement");
     await render(withCount(3));
-    assert.ok(costDetails(host).every((d) => d.open)); assert.ok(dismiss(host));
-    assert.match(host.textContent ?? "", /3 turns uncounted/);
-    await act(async () => dismiss(host)!.click());
-    await render({ ...withCount(3), balance: { ...withCount(3).balance, as_of: 1_792_100_000 } });
+    assert.ok(costDetails(host).every((d) => !d.open), "another uncounted turn doesn't bring it back");
+    assert.ok(dismiss(host) === undefined);
+    await render(newBalance);
     assert.ok(costDetails(host).every((d) => d.open), "new baseline reopens");
     await act(async () => dismiss(host)!.click());
     await act(async () => useAppStore.setState({ selectedUser: "other-user" }));
     assert.ok(costDetails(host).every((d) => d.open), "a different user has not acknowledged this notice");
-  } finally { await act(async () => root.unmount()); host.remove(); }
+  } finally { await act(async () => root.unmount()); client.clear(); host.remove(); }
 });
 
 test("settings balance deep-link opens the balance form and keeps editing safeguards", async (t) => {
@@ -193,6 +191,6 @@ test("a stale tab observing an unchanged report never wipes another tab's dismis
   await store.persist.rehydrate();
   assert.equal(store.getState().dismissed.length, 1);
   // A real change still ends the dismissal, from the latest stored list.
-  store.getState().observe(withCount(3), "sample-user");
+  store.getState().observe(newBalance, "sample-user");
   assert.deepEqual(JSON.parse(window.localStorage.getItem("quota-warning-dismissals-v1")!).state.dismissed, []);
 });

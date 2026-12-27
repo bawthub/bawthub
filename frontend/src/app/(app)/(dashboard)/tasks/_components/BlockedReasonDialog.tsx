@@ -5,13 +5,13 @@
 // BLOCKED (status pickers, board drop) goes through this one dialog via
 // useBlockedStatusChange.
 
-import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useCallback, useId, useRef, useState, type ReactNode } from "react";
 import { Hourglass, OctagonAlert } from "lucide-react";
 import { FormSheet } from "@/lib/ui/FormSheet";
 import { Notice } from "@/lib/ui/Notice";
-import { listenTopmostEscape } from "@/lib/ui/topmostEscape";
 import { useFocusTrap } from "@/app/diffs/useFocusTrap";
 import { timeAgo } from "@/lib/dates";
+import { useKeepTextWhenDeleted } from "@/lib/unsavedText";
 import type { TaskStatus } from "@/app/tasks/api";
 import { TASK_WAITING_ON, TASK_WAITING_ON_LABEL, type TaskWaitingOn } from "@/lib/taskStatuses";
 
@@ -26,11 +26,10 @@ export function BlockedReasonDialog({ shortId, onClose, onSubmit }: {
   onSubmit: (reason: string) => void;
 }) {
   const [reason, setReason] = useState("");
+  useKeepTextWhenDeleted(reason);
   const inputId = useId();
   const formRef = useRef<HTMLFormElement>(null);
   useFocusTrap(formRef);
-  // Escape closes this dialog only, never the TaskModal underneath it.
-  useEffect(() => listenTopmostEscape(window, onClose), [onClose]);
   const trimmed = reason.trim();
   return <FormSheet title={`Block ${shortId}`} onClose={onClose}
     icon={<OctagonAlert className="mt-1 h-5 w-5 shrink-0 text-orange-400" aria-hidden />}
@@ -60,11 +59,11 @@ export function WaitingReasonDialog({ shortId, onClose, onSubmit }: {
 }) {
   const [waitingOn, setWaitingOn] = useState<TaskWaitingOn | null>(null);
   const [reason, setReason] = useState("");
+  useKeepTextWhenDeleted(reason);
   const inputId = useId();
   const groupId = useId();
   const formRef = useRef<HTMLFormElement>(null);
   useFocusTrap(formRef);
-  useEffect(() => listenTopmostEscape(window, onClose), [onClose]);
   const trimmed = reason.trim();
   return <FormSheet title={`Park ${shortId} as waiting`} onClose={onClose}
     icon={<Hourglass className="mt-1 h-5 w-5 shrink-0 text-sky-300" aria-hidden />}

@@ -13,6 +13,7 @@ import bawthub.openai_realtime_api_events as ora
 from bawthub.call_attachments import CallAttachments, with_attachments
 from bawthub.call_windows import CallWindows
 from bawthub.handler import BawtHubHandler
+from bawthub.llm import llm_utils
 from bawthub.llm.llm_utils import USER_SILENCE_MARKER, StatelessLLMStream
 from bawthub.llm_client import LLMEndpoint
 from bawthub.reply import Reply
@@ -58,6 +59,7 @@ def call(monkeypatch: pytest.MonkeyPatch):
             self.attachments = None
             self.request_sent = False
             self.on_accepted = None
+            self.on_sent: Any = None
 
         async def chat_completion(self, _messages: Any):
             sent.append(self.attachments.ids if self.attachments else [])
@@ -66,6 +68,7 @@ def call(monkeypatch: pytest.MonkeyPatch):
                 self.request_sent = isinstance(failure, httpx.HTTPStatusError)
                 raise failure
             self.request_sent = True
+            self.on_sent()
             await answer.wait()
             if self.on_accepted:
                 self.on_accepted()
@@ -74,7 +77,7 @@ def call(monkeypatch: pytest.MonkeyPatch):
     handler = BawtHubHandler()
     handler.test_answer = answer  # type: ignore[attr-defined]
     monkeypatch.setattr(handler_mod, "StatelessLLMStream", FakeLLM)
-    monkeypatch.setattr(handler_mod, "LLM_CONNECT_RETRY_DELAY_S", 0)
+    monkeypatch.setattr(llm_utils, "LLM_CONNECT_RETRY_DELAY_S", 0)
 
     async def start_up_tts(_reply: Reply):
         return None
@@ -230,7 +233,8 @@ async def test_words_that_may_have_answered_a_form_are_not_sent_again(
     handler, *_ = call
     handler.page_id = "form-page"
 
-    async def in_flight(**_k: Any):
+    async def in_flight(*, on_sent: Any, **_k: Any):
+        on_sent()
         await asyncio.Event().wait()
 
     monkeypatch.setattr(handler_mod, "answer_spoken", in_flight)
@@ -298,7 +302,7 @@ async def test_interrupted_before_the_retry_gives_them_back(
     call: Any, monkeypatch: pytest.MonkeyPatch
 ):
     handler, say, sent, failures, _ = call
-    monkeypatch.setattr(handler_mod, "LLM_CONNECT_RETRY_DELAY_S", 60)
+    monkeypatch.setattr(llm_utils, "LLM_CONNECT_RETRY_DELAY_S", 60)
     handler.attachments.update(item("a"))
     failures.append(httpx.ConnectError("down"))
     turn = asyncio.create_task(say("look"))
@@ -444,9 +448,12 @@ async def test_request_sent_only_once_a_real_connection_carries_it():
 
     server = await asyncio.start_server(silent, "127.0.0.1", 0)
     llm, task = await ask(server.sockets[0].getsockname()[1])
+    told: list[bool] = []
+    llm.on_sent = lambda: told.append(llm.request_sent)
     await asyncio.wait_for(got.wait(), 5)
     # Received but not answered yet: an interruption now counts as sent.
     assert llm.request_sent
+    assert told == [True]
     task.cancel()
     await asyncio.gather(task, return_exceptions=True)
     server.close()

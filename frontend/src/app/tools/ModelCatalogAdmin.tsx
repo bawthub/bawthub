@@ -3,11 +3,12 @@
 import { confirmAction } from "@/lib/ui/confirmAction";
 import { useQueryClient } from "@tanstack/react-query";
 import clsx from "clsx";
-import { ChevronDown, KeyRound, Loader2, Plus } from "lucide-react";
-import { Fragment, useMemo, useState } from "react";
+import { ChevronDown, KeyRound, Loader2 } from "lucide-react";
+import { useMemo, useState } from "react";
 import { notify } from "@/lib/notifications/notify";
 import { Notice } from "@/lib/ui";
-import { AddModelDialog } from "@/app/models/AddModelDialog";
+import RetryButton from "@/app/(app)/(dashboard)/tasks/_components/RetryButton";
+import { AddLibraryModelDialog, type AddModelStart, type ModelKind } from "@/app/models/AddLibraryModelDialog";
 import { providerDisplayName } from "@/app/models/modelProviders";
 import type { SuggestedModel } from "@/app/models/AddModelDialog";
 import { ProviderAccountCard } from "@/app/providers/ProviderConnections";
@@ -20,6 +21,7 @@ import { type BotDropTarget, BotModelDragProvider } from "@/app/tools/botModelDr
 import { type MovableBot, useBotModelMove } from "@/app/tools/useBotModelMove";
 import { type AccessLane, ModelRouteOptions, buildAccessLanes, laneInUse } from "./ProviderAccessLanes";
 import { BotRouteMap } from "./BotRouteMap";
+import { KindBand, KindPanel, MediaDefaultPanel, MediaLibraryPanel } from "./MediaModelPanels";
 import { jobsLeftBehindNote, useJobModel } from "./jobModel";
 import { serverErrorAlreadyShown } from "@/lib/requestError";
 import { endpointName } from "@/app/models/endpointOptions";
@@ -32,17 +34,18 @@ import { useCatalogEditors } from "./useCatalogEditors";
 import { useProviderExpansion } from "./useProviderExpansion";
 
 const EMPTY_ACCOUNTS: ProviderDescriptor[] = [];
+const HEADING = "text-caption font-medium uppercase tracking-[0.14em] text-white/35";
+/** Chat across the top, then pictures and video side by side once both fit. */
+const KINDS_GRID = "grid items-start gap-3.5 @[44rem]:grid-cols-2";
 
-export default function ModelCatalogAdmin() {
+/** With `canManage` false the page is read-only: what runs where, the library and every warning, with nothing to change (TASK-4300). */
+export default function ModelCatalogAdmin({ canManage = true }: { canManage?: boolean }) {
   const qc = useQueryClient();
-  const [addOpen, setAddOpen] = useState(false);
-  const [addProvider, setAddProvider] = useState<string | undefined>();
-  const [addAccessKey, setAddAccessKey] = useState<string | undefined>();
-  const [addModel, setAddModel] = useState<SuggestedModel | undefined>();
+  const [adding, setAdding] = useState<AddModelStart | null>(null);
   const [managing, setManaging] = useState<{ lane: AccessLane; row: AccessLane["rows"][number] } | null>(null);
   const { providers: accountConnections, loading: accountsLoading, error: accountsError, refresh: refreshAccounts } = useProviders();
   const accounts = accountConnections ?? EMPTY_ACCOUNTS;
-  const { models, accessPaths, endpoints, bots, pending, friendlyAccess, providers, pulls, laneLabels } = useModelCatalog(accounts);
+  const { models, accessPaths, endpoints, bots, pending, loadError, retryLoad, friendlyAccess, providers, pulls, laneLabels } = useModelCatalog(accounts);
   const expansion = useProviderExpansion(providers, accounts);
   const mutation = useCatalogMutation();
   const editors = useCatalogEditors(accessPaths, mutation);
@@ -70,7 +73,20 @@ export default function ModelCatalogAdmin() {
     action: () => toolsApi.deleteModelEndpoint(row.route.id),
     successMessage: `${row.model.display_name || row.model.key} removed from ${lane.label}.`,
   }, { onSuccess: () => setManaging(null) });
-  const openAdd = (provider?: string, accessKey?: string, model?: SuggestedModel) => { setAddProvider(provider); setAddAccessKey(accessKey); setAddModel(model); setAddOpen(true); };
+  const openAdd = (kind: ModelKind, provider?: string, accessKey?: string, model?: SuggestedModel) =>
+    setAdding({ kind, provider, accessKey, accessLabel: accessKey ? laneLabels.get(accessKey) : undefined, model });
+  /** From a window that needs a provider's key: open that provider's accounts and go there. */
+  const showAccounts = (vendor: string) => {
+    if (!providers.some((provider) => provider.key === vendor)) return newAccess(vendor);
+    expansion.openAccounts(vendor);
+    // After the window has closed and handed its focus back.
+    window.setTimeout(() => {
+      const group = document.getElementById(`provider-${vendor}`);
+      group?.querySelector("button")?.focus({ preventScroll: true });
+      (group?.querySelector("details[open]") ?? group)?.scrollIntoView({ block: "center" });
+    }, 50);
+  };
+  const chatModels = configuredProviders.reduce((total, provider) => total + provider.models.length, 0);
 
   const laneOf = (route: ModelEndpoint | undefined) => {
     const access = route && accessPaths.find((item) => item.key === route.access_path_key);
@@ -126,69 +142,83 @@ export default function ModelCatalogAdmin() {
     }
   };
 
+  // Providers with one access pack side by side as far as the width allows, and a row that isn't
+  // full stretches its cards to fill it; one with several accesses keeps a full row for its columns.
+  const providerCards = (group: typeof providers) => (
+    <div className="flex flex-wrap items-start gap-2">
+      {group.map((provider) => {
+        const isOpen = expansion.isOpen(provider);
+        const lanes = buildAccessLanes(provider.accessPaths, provider.endpoints, provider.models, bots, laneLabels, pulls);
+        const routed = new Set(provider.endpoints.map((endpoint) => endpoint.model_key));
+        const providerAccounts = accountsForVendor(provider.key, accounts);
+        return <div key={provider.key} id={`provider-${provider.key}`} className={clsx("min-w-0 grow", lanes.filter(laneInUse).length > 1 ? "basis-full" : "basis-[22rem]")}><ProviderGroup
+          providerKey={provider.key}
+          models={provider.models}
+          unroutedModels={provider.models.filter((model) => !routed.has(model.key))}
+          accessPaths={provider.accessPaths}
+          lanes={lanes}
+          botCount={lanes.reduce((total, lane) => total + lane.botCount, 0)}
+          accounts={providerAccounts}
+          accountsStatus={accountsState(providerAccounts)}
+          onAccountsChanged={() => void refreshAccounts()}
+          canManage={canManage}
+          open={isOpen}
+          accountsOpen={expansion.isRecovering(provider.key)}
+          onToggle={() => expansion.toggleProvider(provider)}
+          onAddSetup={(modelKey) => newEndpoint(provider.key, modelKey)}
+          onAddModel={() => openAdd("chat", provider.key)}
+          onAddToLane={(access) => openAdd("chat", access.vendor, access.key)}
+          onAddDownloaded={(pull) => openAdd("chat", provider.key, pull.access, { id: pull.model, contextLength: pull.context_length })}
+          onManage={(lane, row) => setManaging({ lane, row })}
+          onEditModel={editCombined}
+          onDeleteModel={deleteCatalogModel}
+          movingSlug={move.movingSlug}
+          onMoveBot={move.openMoveMenu}
+          onProviderSettings={() => {
+            const access = selectProviderAccessPath(provider.accessPaths, provider.endpoints);
+            if (access) editAccess(access);
+            else newAccess(provider.key);
+          }}
+        /></div>;
+      })}
+    </div>
+  );
+
   return (
     <div className="space-y-4 pb-8">
       {pending ? (
         <div className="flex min-h-40 items-center justify-center gap-2 rounded-2xl border border-white/[0.08] bg-white/[0.025] text-body text-white/40">
           <Loader2 className="h-4 w-4 animate-spin" /> Loading models…
         </div>
-      ) : (<BotModelDragProvider bots={bots} onDrop={requestDrop}>
-        <section aria-labelledby="bot-map-heading">
-          <div className="mb-2 flex items-end justify-between gap-3 px-1">
-            <div className="min-w-0"><h2 id="bot-map-heading" className="text-caption font-medium uppercase tracking-[0.14em] text-white/35">Who runs what</h2><p className="mt-1 text-caption text-white/45">Each bot, its model and how it connects, then what background jobs use. <span className="pointer-coarse:hidden">Drag a bot onto another row or a model below, or click it to pick one.</span><span className="hidden pointer-coarse:inline">Tap a bot to change its model, or hold and drag it onto another row or a model below.</span></p></div>
-            <span className="shrink-0 whitespace-nowrap text-caption text-white/30">{bots.length} bots</span>
+      ) : loadError ? (
+        <Notice tone="error" size="sm" action={<RetryButton onRetry={retryLoad} label="Retry loading models" />}>Couldn&apos;t load models: {loadError.message}</Notice>
+      ) : (<BotModelDragProvider bots={bots} onDrop={requestDrop} readOnly={!canManage}>
+        <div className="grid gap-7">
+        <section aria-labelledby="bot-map-heading" className="@container min-w-0">
+          <div className="mb-2 px-1"><h2 id="bot-map-heading" className={HEADING}>Who runs what</h2><p className="mt-1 text-caption text-white/45">The model behind each bot, and the default for pictures and video.{canManage ? <> <span className="pointer-coarse:hidden">Drag a bot onto another row or a model below, or click it to pick one.</span><span className="hidden pointer-coarse:inline">Tap a bot to change its model, or hold and drag it onto another row or a model below.</span></> : null}</p></div>
+          <div className={KINDS_GRID}>
+            <KindPanel kind="chat" title="Chat" subtitle={`${bots.length} bot${bots.length === 1 ? "" : "s"} and background jobs`} className="@[44rem]:col-span-2">
+              <BotRouteMap bots={bots} endpoints={endpoints} accessPaths={accessPaths} models={models} accounts={accountConnections ?? undefined} movingSlug={move.movingSlug} onMoveBot={move.openMoveMenu} jobs={jobs} onMoveJobs={canManage ? (endpoint) => void moveJobs(endpoint) : undefined} />
+            </KindPanel>
+            <MediaDefaultPanel kind="image" onAdd={canManage ? () => openAdd("image") : undefined} />
+            <MediaDefaultPanel kind="video" onAdd={canManage ? () => openAdd("video") : undefined} />
           </div>
-          <BotRouteMap bots={bots} endpoints={endpoints} accessPaths={accessPaths} models={models} accounts={accountConnections ?? undefined} movingSlug={move.movingSlug} onMoveBot={move.openMoveMenu} jobs={jobs} onMoveJobs={(endpoint) => void moveJobs(endpoint)} />
         </section>
-        <section aria-labelledby="providers-heading">
-          <div className="mb-2 flex items-end justify-between gap-3 px-1">
-            <div className="min-w-0"><h2 id="providers-heading" className="text-caption font-medium uppercase tracking-[0.14em] text-white/35">Model library</h2><p className="mt-1 text-caption text-white/45"><span className="pointer-coarse:hidden">Drag a bot onto a model, or click its name to move it.</span><span className="hidden pointer-coarse:inline">Tap a bot to move it, or hold and drag it onto a model.</span></p></div>
-            <button type="button" onClick={() => openAdd()} className="inline-flex min-h-10 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-cyan-300/30 bg-cyan-400/12 px-3 text-caption font-medium text-cyan-100 hover:bg-cyan-400/20">
-              <Plus className="h-3.5 w-3.5 shrink-0" /> Add model
-            </button>
-          </div>
-          {accountsError ? <Notice tone="error" size="sm" className="mb-2" action={<button type="button" onClick={() => void refreshAccounts()} disabled={accountsLoading} className="inline-flex h-7 shrink-0 items-center gap-1 rounded-md px-2 text-red-100 hover:bg-white/10 disabled:opacity-50">{accountsLoading ? <Loader2 className="h-3 w-3 animate-spin" /> : null}Retry</button>}>{accountConnections ? "Couldn't refresh provider accounts; showing the last loaded state" : "Couldn't load provider accounts, so none are shown"}: {accountsError}</Notice> : accountsLoading && !accountConnections ? <div className="mb-2 flex items-center gap-2 px-1 text-caption text-white/40"><Loader2 className="h-3.5 w-3.5 animate-spin" />Loading accounts…</div> : null}
-          {[configuredProviders, setupProviders].map((group, groupIndex) => group.length ? <Fragment key={groupIndex}>
-            {groupIndex === 1 ? <div className="mb-2 mt-6 px-1"><h2 className="text-caption font-medium uppercase tracking-[0.14em] text-white/35">Add or set up a provider</h2><p className="mt-1 text-caption text-white/45">Providers with no models on an account yet.</p></div> : null}
-            {/* Providers with one access pack side by side as far as the width allows, and a row that isn't full stretches its cards to fill it; one with several accesses keeps a full row for its columns. */}
-            <div className="flex flex-wrap items-start gap-2">
-            {group.map((provider) => {
-              const isOpen = expansion.isOpen(provider);
-              const lanes = buildAccessLanes(provider.accessPaths, provider.endpoints, provider.models, bots, laneLabels, pulls);
-              const routed = new Set(provider.endpoints.map((endpoint) => endpoint.model_key));
-              const providerAccounts = accountsForVendor(provider.key, accounts);
-              return <div key={provider.key} className={clsx("min-w-0 grow", lanes.filter(laneInUse).length > 1 ? "basis-full" : "basis-[22rem]")}><ProviderGroup
-                providerKey={provider.key}
-                models={provider.models}
-                unroutedModels={provider.models.filter((model) => !routed.has(model.key))}
-                accessPaths={provider.accessPaths}
-                lanes={lanes}
-                botCount={lanes.reduce((total, lane) => total + lane.botCount, 0)}
-                accounts={providerAccounts}
-                accountsStatus={accountsState(providerAccounts)}
-                onAccountsChanged={() => void refreshAccounts()}
-                open={isOpen}
-                accountsOpen={expansion.isRecovering(provider.key)}
-                onToggle={() => expansion.toggleProvider(provider)}
-                onAddSetup={(modelKey) => newEndpoint(provider.key, modelKey)}
-                onAddModel={() => openAdd(provider.key)}
-                onAddToLane={(access) => openAdd(access.vendor, access.key)}
-                onAddDownloaded={(pull) => openAdd(provider.key, pull.access, { id: pull.model, contextLength: pull.context_length })}
-                onManage={(lane, row) => setManaging({ lane, row })}
-                onEditModel={editCombined}
-                onDeleteModel={deleteCatalogModel}
-                movingSlug={move.movingSlug}
-                onMoveBot={move.openMoveMenu}
-                onProviderSettings={() => {
-                  const access = selectProviderAccessPath(provider.accessPaths, provider.endpoints);
-                  if (access) editAccess(access);
-                  else newAccess(provider.key);
-                }}
-              /></div>;
-            })}
+        <section aria-labelledby="providers-heading" className="@container min-w-0">
+          <div className="mb-2 px-1"><h2 id="providers-heading" className={HEADING}>Model library</h2><p className="mt-1 text-caption text-white/45">{canManage ? <>Every model you&apos;ve added, by what it makes.</> : "Every model added here, by what it makes."}{canManage ? <> <span className="pointer-coarse:hidden">Drag a bot onto a chat model to move it.</span><span className="hidden pointer-coarse:inline">Hold and drag a bot onto a chat model to move it.</span></> : null}</p></div>
+          {accountsError ? <Notice tone="error" size="sm" className="mb-2" action={<RetryButton onRetry={() => void refreshAccounts()} retrying={accountsLoading} label="Retry loading provider accounts" />}>{accountConnections ? "Couldn't refresh provider accounts; showing the last loaded state" : "Couldn't load provider accounts, so none are shown"}: {accountsError}</Notice> : accountsLoading && !accountConnections ? <div className="mb-2 flex items-center gap-2 px-1 text-caption text-white/40"><Loader2 className="h-3.5 w-3.5 animate-spin" />Loading accounts…</div> : null}
+          <div className={clsx(KINDS_GRID, "@[44rem]:gap-y-7")}>
+            <div className="min-w-0 @[44rem]:col-span-2">
+              <KindBand kind="chat" title="Chat models" titleId="chat-models-heading" large onAdd={canManage ? () => openAdd("chat") : undefined} className="rounded-xl border border-white/[0.14]"
+                subtitle={`${chatModels} model${chatModels === 1 ? "" : "s"} from ${configuredProviders.length} provider${configuredProviders.length === 1 ? "" : "s"}`} />
+              {configuredProviders.length ? <div className="mt-2">{providerCards(configuredProviders)}</div> : null}
             </div>
-          </Fragment> : null)}
-          {!setupProviders.length && otherAccounts.length ? <h2 className="mb-2 mt-6 px-1 text-caption font-medium uppercase tracking-[0.14em] text-white/35">Add or set up a provider</h2> : null}
+            <MediaLibraryPanel kind="image" onAdd={canManage ? () => openAdd("image") : undefined} />
+            <MediaLibraryPanel kind="video" onAdd={canManage ? () => openAdd("video") : undefined} />
+          </div>
+          {canManage ? <>
+          {setupProviders.length || otherAccounts.length ? <div className="mb-2 mt-7 px-1"><h2 className={HEADING}>Add or set up a provider</h2>{setupProviders.length ? <p className="mt-1 text-caption text-white/45">Providers with no models on an account yet.</p> : null}</div> : null}
+          {setupProviders.length ? providerCards(setupProviders) : null}
           {otherAccounts.length ? <details className="group mt-2 rounded-xl border border-white/[0.08] bg-white/[0.025]">
             <summary className="flex min-h-11 cursor-pointer list-none items-center gap-2.5 px-3 text-caption text-[var(--text-secondary)] [&::-webkit-details-marker]:hidden">
               <KeyRound className="h-4 w-4 text-[var(--text-muted)]" />
@@ -200,10 +230,12 @@ export default function ModelCatalogAdmin() {
             </div>
           </details> : null}
           <p className="mt-3 px-1 text-caption text-white/35">Provider accounts sit under each provider. Release, GitHub and search accounts are under <Link to="/settings/integrations" className="underline decoration-white/20 underline-offset-2 hover:text-white/60">Settings → Integrations</Link>. <button type="button" onClick={() => newAccess()} className="underline decoration-white/20 underline-offset-2 hover:text-white/60">Add a provider</button></p>
+          </> : null}
         </section>
+        </div>
       </BotModelDragProvider>)}
 
-      <ModelCatalogSystem editors={editors} models={models} accessPaths={accessPaths} endpoints={endpoints} friendlyAccess={friendlyAccess} mutation={mutation} onDeleteModel={(model) => void deleteCatalogModel(model)} />
+      {canManage ? <ModelCatalogSystem editors={editors} models={models} accessPaths={accessPaths} endpoints={endpoints} friendlyAccess={friendlyAccess} mutation={mutation} onDeleteModel={(model) => void deleteCatalogModel(model)} /> : null}
 
       {move.pickerElement}
       {managing ? <ModelRouteOptions lane={managing.lane} row={managing.row} removing={mutation.isPending}
@@ -211,7 +243,7 @@ export default function ModelCatalogAdmin() {
         onRouteSettings={() => { const { row } = managing; setManaging(null); editEndpoint(row.route); }}
         onRemove={() => removeFromLane(managing)}
         onClose={() => setManaging(null)} /> : null}
-      <AddModelDialog open={addOpen} onClose={() => setAddOpen(false)} suggestedProvider={addProvider} suggestedAccessKey={addAccessKey} suggestedModel={addModel} lockAccess={Boolean(addAccessKey)} lockedAccessLabel={addAccessKey ? laneLabels.get(addAccessKey) : undefined} targetLabel="the model library" onAdded={async () => { await Promise.all([qc.invalidateQueries({ queryKey: ["model-catalog"] }), qc.invalidateQueries({ queryKey: ["models"] })]); }} />
+      {adding ? <AddLibraryModelDialog start={adding} onClose={() => setAdding(null)} onSetUp={showAccounts} /> : null}
       <ModelCatalogSheets editors={editors} models={models} accessPaths={accessPaths} />
     </div>
   );

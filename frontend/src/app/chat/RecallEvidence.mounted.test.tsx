@@ -6,7 +6,7 @@
  * isolation and aborting a read when the handle changes.
  */
 
-import { win } from "./RecallEvidence.mounted.dom";
+import { win } from "@/lib/testing/dom";
 import assert from "node:assert/strict";
 import test, { after } from "node:test";
 import React, { act } from "react";

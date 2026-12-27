@@ -116,6 +116,28 @@ test("a key without credit says so and is kept; once a model answers, setup goes
   assert.equal(ui.draft().endpointId, 41);
 });
 
+test("changing the address takes away the last one's error and command, whichever step it came from", async (t) => {
+  let running = false;
+  t.mock.method(providersApi, "setEndpoint", async () => {
+    if (!running) throw new Error("Not reachable.\n\nRun this, then try again:\n\nsudo fix it");
+    return {};
+  });
+  const ui = await open(t);
+  await ui.click("A model on this computer");
+  await ui.type("#setup-address", "http://localhost:11434");
+  await ui.click("Connect");
+  assert.match(ui.text(), /Not reachable.*Linux instructions.*sudo fix it/);
+  await ui.type("#setup-address", "http://localhost:8080");
+  assert.doesNotMatch(ui.text(), /Not reachable|sudo fix it/);
+
+  running = true;
+  await ui.click("Connect");
+  await ui.checks[0].answer({ status: "no_models", provider_id: "llama-server", detail: null });
+  assert.match(ui.text(), /has no model your bots can use/);
+  await ui.type("#setup-address", "http://localhost:11434");
+  assert.doesNotMatch(ui.text(), /has no model your bots can use|Not reachable/);
+});
+
 test("another model is tested before it is used, and a failed one changes nothing", async (t) => {
   const ui = await open(t, { chosen: ready("model-a", 41) });
   assert.match(ui.text(), /OpenRouter is connected/, "a reload comes back connected");
@@ -253,4 +275,30 @@ test("an install without a user starts at the account, and nothing is prepared b
   assert.match(ui.text(), /Step 1 of 4/);
   assert.match(ui.text(), /Create the first administrator/);
   assert.ok(!ui.button("Continue"));
+});
+
+test("a slow model is a warning with a way on; one that can't fit is not offered", async (t) => {
+  const scrolled: string[] = [];
+  const proto = window.HTMLElement.prototype;
+  const original = proto.scrollIntoView;
+  proto.scrollIntoView = function (this: { textContent: string | null }) { scrolled.push(this.textContent ?? ""); };
+  t.after(() => { proto.scrollIntoView = original; });
+  t.mock.method(providersApi, "setEndpoint", async () => ({}));
+  const ui = await open(t);
+  await ui.click("A model on this computer");
+  await ui.type("#setup-address", "http://localhost:11434");
+  await ui.click("Connect");
+  await ui.checks[0].answer({ status: "no_room", provider_id: "ollama", detail: "Not enough memory.", model_id: "sample:8b" });
+  assert.match(ui.text(), /sample:8b can’t run your bots here.*Not enough memory/);
+  assert.ok(!ui.button("Use it anyway"));
+  await ui.click("Connect");
+  await ui.checks[1].answer({ status: "too_slow", provider_id: "ollama", detail: null, model_id: "sample:3b", minutes: 6, can_continue: true });
+  assert.match(ui.text(), /sample:3b may be slow.*first reply may take about 6 minutes to start/);
+  assert.doesNotMatch(ui.text(), /Connect it to go on/);
+  assert.match(scrolled.at(-1) ?? "", /sample:3b may be slow/, "the warning is brought into view");
+  assert.equal(ui.button("Continue")?.disabled, true);
+  await ui.click("Use it anyway");
+  assert.deepEqual([ui.checks[2].body.model_id, ui.checks[2].body.accept_slow], ["sample:3b", true]);
+  await ui.checks[2].answer({ ...ready("sample:3b-48k", 7), provider_id: "ollama", billing: "local" });
+  assert.equal(ui.button("Continue")?.disabled, false);
 });

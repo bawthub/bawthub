@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button, Input, Textarea, useSaveSection } from "@/lib/ui";
@@ -8,7 +8,11 @@ import IdentityColorPicker from "@/app/_components/IdentityColorPicker";
 import { useLiveRefresh } from "@/lib/notifications/liveRefresh";
 import { toolsApi, type ProfileDetail } from "@/app/tools/api";
 import { profileEditorKey, readProfile, useSaveProfileFields, type ProfileTarget } from "@/app/tools/profileEditorApi";
-import { regenerateUserSummary } from "../settings/profile/profileSummaryApi";
+import { BotAvatar } from "@/lib/bots/BotAvatar";
+import { getPalette } from "@/lib/botColorUtils";
+import { useIdentityColorMap } from "@/lib/useIdentityColors";
+import { useIsAdmin } from "@/lib/useIsAdmin";
+import { regenerateProfileSummary } from "../settings/profile/profileSummaryApi";
 import { PortraitEditor } from "./PortraitEditor";
 import { ProfileAvatarEditor } from "./ProfileAvatarEditor";
 import ProfileAttributesPanel, { UserProfileAttributesPanel } from "./ProfileAttributesPanel";
@@ -23,12 +27,16 @@ type Draft = Partial<Record<(typeof detailsFields)[number], string>>;
  * drafts; selecting a different record must not attach its data to them. */
 /** `aside` (Bots › Profile) sits beside the identity card on wide panes and
  * below it on narrow ones; the summary and attributes then fold into one row. */
-export default function ProfileEditor({ target, self = false, aside }: { target: ProfileTarget; self?: boolean; aside?: ReactNode }) {
-  return <ProfileEditorForRecord key={`${target.type}:${target.id}`} target={target} self={self} aside={aside} />;
+export default function ProfileEditor({ target, aside }: { target: ProfileTarget; aside?: ReactNode }) {
+  return <ProfileEditorForRecord key={`${target.type}:${target.id}`} target={target} aside={aside} />;
 }
 
-function ProfileEditorForRecord({ target, self, aside }: { target: ProfileTarget; self: boolean; aside?: ReactNode }) {
+function ProfileEditorForRecord({ target, aside }: { target: ProfileTarget; aside?: ReactNode }) {
   const [detailsOpen, setDetailsOpen] = useState(false);
+  const isAdmin = useIsAdmin();
+  const colors = useIdentityColorMap();
+  // Only an admin changes a bot; the page around it says so.
+  const readOnly = target.type === "bot" && !isAdmin;
   const client = useQueryClient();
   const queryKey = profileEditorKey(target);
   const profile = useQuery({ queryKey, queryFn: () => readProfile(target), retry: false });
@@ -85,6 +93,16 @@ function ProfileEditorForRecord({ target, self, aside }: { target: ProfileTarget
   const identity = (
       <section className={card} aria-label="Profile identity">
         <h2 className="text-reading font-semibold text-white">Profile identity</h2>
+        {readOnly ? <>
+          <div className="flex min-w-0 items-center gap-3">
+            <BotAvatar size="hero" entityType="bot" avatar={saved.avatar ?? ""} avatarRender={saved.avatar_render} palette={getPalette(colors, saved.color)} />
+            <div className="min-w-0">
+              <p className="break-words text-reading text-white/90">{saved.display_name || target.id}</p>
+              <p className="break-all font-mono text-caption text-white/65">{target.id}</p>
+            </div>
+          </div>
+          {saved.description && <p className="whitespace-pre-wrap break-words text-body text-white/75">{saved.description}</p>}
+        </> : <>
         <fieldset disabled={save.isPending} className="m-0 min-w-0 space-y-3 border-0 p-0">
           <div className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-start gap-3">
             <ProfileAvatarEditor
@@ -113,14 +131,15 @@ function ProfileEditorForRecord({ target, self, aside }: { target: ProfileTarget
           key={colorKey} value={saved.color} previewLabel={value("display_name") || target.id} label="Chat identity color" collapsible
           disabled={save.isPending} onChange={setColor}
         />
-        {target.type === "bot" && <PortraitEditor key={target.id} slug={target.id} />}
+        </>}
+        {target.type === "bot" && <PortraitEditor key={target.id} slug={target.id} readOnly={readOnly} />}
         {error && !summaryError && <p role="alert" className="text-body text-red-300">{error.message}</p>}
         {profile.isRefetchError && <p role="alert" className="text-body text-red-300">Could not refresh this profile. <button type="button" className="underline" onClick={() => void profile.refetch()}>Retry</button></p>}
       </section>
   );
   const summaryEditor = (
       <ProfileSummaryEditor
-        target={target} self={self} profile={saved}
+        target={target} profile={saved} readOnly={readOnly}
         saving={save.isPending} error={summaryError ? error?.message : undefined}
         draft={summary} setDraft={setSummary}
       />
@@ -131,7 +150,7 @@ function ProfileEditorForRecord({ target, self, aside }: { target: ProfileTarget
         attributes={(saved.attributes ?? []).flatMap((row) => typeof row.id === "number" ? [{
           ...row, id: row.id, source: row.source ?? undefined, created_at: row.created_at ?? undefined, updated_at: row.updated_at ?? undefined,
         }] : [])}
-        saving={attributes.isPending}
+        saving={attributes.isPending} readOnly={readOnly}
         onAdd={(input) => attributes.mutateAsync(() => toolsApi.upsertProfileAttribute({ ...input, entity_type: target.type, entity_id: target.id, source: "explicit" }))}
         onUpdate={(id, next) => attributes.mutateAsync(() => toolsApi.updateProfileAttribute(id, { value: next }))}
         onDelete={(id) => attributes.mutateAsync(() => toolsApi.deleteProfileAttribute(id))}
@@ -169,9 +188,9 @@ function ProfileEditorForRecord({ target, self, aside }: { target: ProfileTarget
   );
 }
 
-function ProfileSummaryEditor({ target, self, profile, saving, error, draft, setDraft }: {
+function ProfileSummaryEditor({ target, profile, readOnly, saving, error, draft, setDraft }: {
   target: ProfileTarget;
-  self: boolean;
+  readOnly: boolean;
   profile: ProfileDetail;
   saving: boolean;
   error?: string;
@@ -179,38 +198,15 @@ function ProfileSummaryEditor({ target, self, profile, saving, error, draft, set
   setDraft: (draft: string | null) => void;
 }) {
   const client = useQueryClient();
-  // The existing rebuild job can outlive this view. Stop checking its receipt
-  // when the selected record goes away; do not cancel a submitted job.
-  const mounted = useRef(false);
-  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   const rebuild = useMutation({
-    mutationFn: async () => {
-      if (self && target.type === "user") {
-        await regenerateUserSummary(target.id);
-        return "Profile summary regenerated.";
-      }
-      const { task_id } = await toolsApi.rebuildProfile(target.type, target.id);
-      for (let attempt = 0; attempt < 60; attempt++) {
-        await new Promise((resolve) => setTimeout(resolve, 2000));
-        if (!mounted.current) return null;
-        const status = await toolsApi.getProfileRebuildStatus(task_id);
-        if (status.status === "completed") {
-          if (status.result?.error) throw new Error(status.result.error);
-          return status.result?.attributes_before === 0
-            ? "No saved attributes to build a summary from. Add attributes first."
-            : "Profile summary rebuilt from saved attributes.";
-        }
-        if (status.status === "failed") throw new Error(status.error || "Profile rebuild failed");
-      }
-      return "Rebuild is still running. Refresh this profile to check the result.";
-    },
+    mutationFn: () => regenerateProfileSummary(target.type, target.id),
     onSuccess: () => client.invalidateQueries({ queryKey: profileEditorKey(target), exact: true }),
   });
   return <ProfileSummaryCard
     summary={draft === null ? profile.summary ?? null : undefined} updatedAt={profile.summary_updated_at}
     rebuilding={rebuild.isPending} rebuildDisabled={saving || draft !== null}
-    rebuildMessage={rebuild.error?.message ?? rebuild.data ?? null} rebuildError={rebuild.isError}
-    onRebuild={() => rebuild.mutate()}
+    rebuildMessage={rebuild.error?.message ?? (rebuild.isSuccess ? "Profile summary regenerated." : null)} rebuildError={rebuild.isError}
+    onRebuild={readOnly ? undefined : () => rebuild.mutate()}
   >
     {target.type === "user" && (draft === null ? (
       <Button size="sm" className="min-h-11" disabled={saving || rebuild.isPending} onClick={() => setDraft(profile.summary ?? "")}>Edit summary</Button>

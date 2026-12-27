@@ -11,7 +11,7 @@ import { buildAccessLanes, laneInUse, ProviderAccessLanes } from "./ProviderAcce
 const access = (key: string) => ({ id: 1, key, vendor: "ollama", protocol: "ollama", engine_kind: "ollama", auth_mechanism: "none" }) as unknown as ModelAccessPath;
 const pull = (more: Partial<OllamaPull>): OllamaPull => ({ id: "p1", access: "sample-a", model: "sample4:9b", context_length: null, state: "running", error: null, total: 6e9, completed: 3e9, percent: 50, ...more });
 const lanesWith = (pulls: OllamaPull[], endpoints: ModelEndpoint[] = [], models: CatalogModel[] = []) => buildAccessLanes([access("sample-a"), access("sample-b")], endpoints, models, [], new Map(), pulls);
-const html = (pulls: OllamaPull[]) => renderToStaticMarkup(<ProviderAccessLanes lanes={lanesWith(pulls).filter(laneInUse)} movingSlug={null} onMoveBot={() => {}} onAddToLane={() => {}} onAddDownloaded={() => {}} onManage={() => {}} />);
+const html = (pulls: OllamaPull[], canManage = true) => renderToStaticMarkup(<ProviderAccessLanes canManage={canManage} lanes={lanesWith(pulls).filter(laneInUse)} movingSlug={null} onMoveBot={() => {}} onAddToLane={() => {}} onAddDownloaded={() => {}} onManage={() => {}} />);
 
 test("a download gives its own access a lane, even with no models on it", () => {
   assert.deepEqual(lanesWith([pull({})]).filter(laneInUse).map((lane) => lane.access.key), ["sample-a"]);
@@ -29,4 +29,9 @@ test("a finished download goes away once its model is on the access", () => {
   const model = { id: 1, key: "sample4", display_name: "Sample 4" } as unknown as CatalogModel;
   assert.deepEqual(lanesWith([pull({ model: "sample4:latest", state: "done" })], [endpoint], [model])[0].pulls, []);
   assert.equal(lanesWith([pull({ model: "sample4:latest" })], [endpoint], [model])[0].pulls.length, 1);
+});
+
+test("someone who can't change models sees the download, without its buttons", () => {
+  for (const state of ["running", "done", "failed"] as const) assert.doesNotMatch(html([pull({ state })], false), /<button/);
+  assert.match(html([pull({})], false), /Downloading · 50%/);
 });

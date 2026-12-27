@@ -34,6 +34,7 @@ import { hydrateOrdinaryQueuedDeliveries } from "../turns/hydrateOrdinaryQueuedD
 import { useOrdinaryQueuedDeliveries } from "../turns/ordinaryQueuedDeliveries";
 import { repaintHeldSends } from "../stream/appDownHold";
 import { toEpochSeconds } from "@/lib/dates";
+import { notify } from "@/lib/notifications/notify";
 
 
 export interface UseChatHistoryArgs {
@@ -299,8 +300,9 @@ export function useChatHistory({
       // its already-persisted tool calls fetched on resume.
       await fetchToolActivity(mappedMessages, usedUserFilter, isResuming || underLiveStream, pendingTurnTriggerMsgIds, request.isCurrent);
       if (!request.isCurrent()) return;
-      // Durable queued sends survive reloads/other tabs: rebuild their badge.
-      if (isAgentBotRef.current) void hydrateOrdinaryQueuedDeliveries(selectedBot, selectedUser);
+      // Waiting messages survive reloads and other tabs: draw them again. Any
+      // kind of bot can have some; other bots and the system send them.
+      void hydrateOrdinaryQueuedDeliveries(selectedBot, selectedUser);
     } catch (error) {
       if (!request.isCurrent()) return;
       console.error("Failed to fetch history:", error);
@@ -528,6 +530,11 @@ export function useChatHistory({
     if (!selectedBot || !messageId) return;
     const request = owner.begin("replace")!;
     setIsLoadingHistory(true);
+    // No message to land on: the curtain has nothing to wait for (TASK-4368).
+    const showEnd = async () => {
+      setAnchorLandingId((cur) => (cur === messageId ? null : cur));
+      await loadRecentHistoryRef.current?.(true);
+    };
     try {
       const response = await fetch(
         `/api/chat/history/around?botId=${encodeURIComponent(selectedBot)}&messageId=${encodeURIComponent(messageId)}&before=30&after=10${selectedUser ? `&user_id=${encodeURIComponent(selectedUser)}` : ""}${sessionId ? `&session_id=${encodeURIComponent(sessionId)}` : ""}`,
@@ -539,14 +546,17 @@ export function useChatHistory({
         // newest-first load so the user lands on something rather than an
         // empty screen.
         console.warn(`[deep-link] around fetch failed (${response.status}); falling back to recent history`);
-        await loadRecentHistoryRef.current?.(true);
+        if (response.status === 404) {
+          notify.info("That message isn't here any more. This is the end of the chat.", { source: "chat" });
+        }
+        await showEnd();
         return;
       }
       const payload = await response.json();
       if (!request.isCurrent()) return;
       const normalized = normalizeHistoryPayload(payload);
       if (normalized.messages.length === 0) {
-        await loadRecentHistoryRef.current?.(true);
+        await showEnd();
         return;
       }
       // Deep-link landings explicitly do NOT want to land at the live tail —
@@ -592,7 +602,7 @@ export function useChatHistory({
     } catch (error) {
       if (!request.isCurrent()) return;
       console.error("Failed to load history around message:", error);
-      await loadRecentHistoryRef.current?.(true);
+      await showEnd();
     } finally {
       request.finish();
       if (request.isCurrent()) {

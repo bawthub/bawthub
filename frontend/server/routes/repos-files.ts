@@ -3,6 +3,7 @@ import path from "node:path";
 import { Hono, type Context } from "hono";
 import type { AppEnv } from "../lib/env";
 import { realPathInside, resolveRootPath } from "../lib/repoFileBoundary";
+import { fileCheck, refuseFile } from "../lib/repoFileAccess";
 import { MAX_FILE_BYTES, readWorktreeFile } from "../lib/readRepoFile";
 
 export const DIRECTORY_PAGE_SIZE = 500;
@@ -11,7 +12,8 @@ const MAX_DIRECTORY_OFFSET = 100_000;
 /** Filesystem browsing is independent of Git status and repository registration. */
 async function fileResponse(c: Context<AppEnv>, root: string, relative: string) {
   if (!relative || !resolveRootPath(root, relative)) return c.json({ error: "Invalid mounted file path" }, 400);
-  const result = await readWorktreeFile(root, relative);
+  const result = await readWorktreeFile(root, relative, fileCheck(c));
+  if (result.kind === "refused") return refuseFile(c);
   if (result.kind === "missing") return c.json({ error: "File no longer exists" }, 404);
   return c.json({ ...result, path: relative, source: "Current filesystem", byteLimit: MAX_FILE_BYTES });
 }

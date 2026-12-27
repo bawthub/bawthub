@@ -2,7 +2,7 @@
  * What runs inside a Playground web page's sandboxed frame so the viewer around
  * it can float its bars over the page (TASK-4145) and keep the reader's place.
  *
- * `watchReach` and `frameBridge` are sent into the frame as source text, so
+ * `watchReach`, `watchHistory` and `frameBridge` are sent into the frame as source text, so
  * each must stay self-contained: no imports, nothing from this module's scope.
  */
 
@@ -65,19 +65,68 @@ export function watchReach(area: Window | HTMLElement, say: (what: Reach) => voi
   return () => { for (const [name, run] of Object.entries(handlers)) area.removeEventListener(name, run as EventListener); };
 }
 
+/**
+ * Steps a page adds to the browser's history take the reader's Back before the
+ * viewer can see it, so such a Back is passed on as an Escape (TASK-4290).
+ * Steps the page takes itself are not, nor is Forward. Every step carries its
+ * number in its state, hidden from the page, so where a move lands tells which
+ * way it went, and a step without one is new. Runs before the page's scripts,
+ * so none of their steps is missed.
+ */
+export function watchHistory(back: () => void) {
+  type Step = { bawthubStep: number; state: unknown };
+  const raw = Object.getOwnPropertyDescriptor(History.prototype, "state")!.get!;
+  const push = history.pushState;
+  const replace = history.replaceState;
+  const here = (): Step | null => { const now = raw.call(history); return now && typeof now.bawthubStep === "number" ? now : null; };
+  const number = (step: number) => replace.call(history, { bawthubStep: step, state: raw.call(history) }, "");
+  let at = here()?.bawthubStep ?? 0;
+  if (!here()) number(at);
+  Object.defineProperty(history, "state", { configurable: true, get: () => here()?.state ?? null });
+  history.pushState = function (state, title, url) { push.call(history, { bawthubStep: at + 1, state }, title, url); at += 1; };
+  history.replaceState = function (state, title, url) { replace.call(history, { bawthubStep: at, state }, title, url); };
+  // The page's own back button. Only a move that lands on one of its earlier
+  // steps may claim the next landing; anything else would claim the reader's Back.
+  let own = 0;
+  const claim = (by: number) => {
+    if (by >= 0 || at + by < 0) return;
+    window.clearTimeout(own);
+    own = window.setTimeout(() => { own = 0; }, 500);
+  };
+  const { back: goBack, go } = history;
+  history.back = function () { claim(-1); goBack.call(history); };
+  history.go = function (by) { claim(by ?? 0); go.call(history, by); };
+  addEventListener("popstate", (event) => {
+    const mine = own;
+    window.clearTimeout(own);
+    own = 0;
+    const step = here();
+    if (!step) { at += 1; number(at); return; }
+    Object.defineProperty(event, "state", { value: step.state ?? null });
+    const wentBack = step.bawthubStep < at;
+    at = step.bawthubStep;
+    if (wentBack && !mine) back();
+  }, true);
+}
+
 export type FrameBridgeConfig = {
   /** Where the reader was, measured from the top of the page's own content. */
   x: number;
   y: number;
+  /** The mockup states that were picked (`<bh-page>`), one per page. */
+  picked: string[];
   report: string;
   bars: string;
   reach: string;
   screen: string;
   capture: string;
+  link: string;
 };
 
 /**
- * Reports the scroll position and restores it when a revision is swapped in.
+ * Reports the scroll position and restores it when a revision is swapped in,
+ * with the mockup state that was picked. Turning a phone swaps the page too: a
+ * mockup is drawn again for the new width (TASK-4276).
  *
  * The viewer's bars lie over the page. `pad` is room left for them above the
  * content, so nothing is covered at the top; changing it scrolls by the same
@@ -99,12 +148,13 @@ export function frameBridge(
 
   const jump = (left: number, top: number) => window.scrollTo({ left, top, behavior: "instant" });
   const restore = () => { if (config.x || config.y) jump(config.x, config.y + pad); };
+  const picked = () => Array.from(document.querySelectorAll("[data-bh-state][aria-pressed=true]"), (el) => el.getAttribute("data-bh-state"));
   const report = () => {
     const own = getComputedStyle(page).overflowY;
     const overflow = own === "visible" && document.body ? getComputedStyle(document.body).overflowY : own;
     const range = page.scrollHeight - window.innerHeight;
     const message = {
-      type: config.report, x: window.scrollX, inner, pad,
+      type: config.report, x: window.scrollX, inner, pad, picked: picked(),
       // A bounce past either end isn't the reader scrolling back.
       y: Math.min(Math.max(0, window.scrollY), Math.max(0, range)) - pad,
       tall: range > 1 && !/hidden|clip/.test(overflow),
@@ -183,6 +233,19 @@ export function frameBridge(
     } else if (data.type === config.screen && typeof data.y === "number"
       && Array.from(document.querySelectorAll("iframe")).some((frame) => frame.contentWindow === event.source)) within(data.y);
   });
+  // The sandbox can open neither the app nor a new tab, so the viewer follows links (TASK-4276).
+  // On the window, so the page's own handlers and same-page jumps come first.
+  addEventListener("click", (event) => {
+    soon();
+    if (event.defaultPrevented || event.button) return;
+    const link = event.target instanceof Element && event.target.closest("a[href]");
+    if (!link || link.hasAttribute("download")) return;
+    let url: URL;
+    try { url = new URL(link.getAttribute("href")!, document.baseURI); } catch { return; }
+    if (!/^https?:$/.test(url.protocol)) return;
+    event.preventDefault();
+    parent.postMessage({ type: config.link, href: url.href }, "*");
+  });
   addEventListener("scroll", soon, { passive: true });
   addEventListener("resize", soon);
   addEventListener("load", () => { restore(); report(); });
@@ -190,6 +253,11 @@ export function frameBridge(
     const observer = new ResizeObserver(soon);
     observer.observe(page);
     if (document.body) observer.observe(document.body);
+  }
+  for (const name of config.picked) {
+    for (const el of Array.from(document.querySelectorAll<HTMLElement>("[data-bh-state]"))) {
+      if (el.getAttribute("data-bh-state") === name && el.getAttribute("aria-pressed") === "false") el.click();
+    }
   }
   restore();
   report();

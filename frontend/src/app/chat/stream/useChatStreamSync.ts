@@ -29,6 +29,7 @@ import { buildAssistantCommitPatch } from "./buildAssistantCommitPatch";
 import { findTurnReply, replyText } from "../turns/settleTurn";
 import { reorderCommittedReplyAfterSteer } from "../turns/steerReplyOrder";
 import {
+  fetchTurnLogsOnceReachable,
   recoverDroppedAgentReply,
   type DroppedAgentStream,
 } from "./recoverDroppedAgentReply";
@@ -413,22 +414,24 @@ export function useChatStreamSync({
         upsertGateNotice(selectedBot, stream.userMessageId, refusal);
       } else if (stream.status === "error" && stream.error) {
         const unavailable = stream.error === SELECTED_SESSION_UNAVAILABLE;
-        if (isAgentBotRef.current && !unavailable) {
-          // Agent turns keep running server-side even when the HTTP stream
-          // drops (e.g. a reverse-proxy 502 on a slow first byte). Don't paint
-          // a hard error bubble here — the completion path below queries
-          // turn-logs and, finding the turn still running, enters resume mode
-          // and reconnects via the unified event stream + turn_complete. A
-          // premature ❌ would sit next to the real response that arrives
-          // moments later. If the turn is genuinely gone (no pending turn),
-          // the completion path surfaces this deferred error instead.
+        if (!unavailable) {
+          // Any bot's turn keeps running server-side when the HTTP stream
+          // drops (a lost network, a reverse-proxy 502 on a slow first byte).
+          // Don't paint a hard error bubble here — the completion path below
+          // queries turn-logs and, finding the turn still running, enters
+          // resume mode and reconnects via the unified event stream +
+          // turn_complete. A premature ❌ would sit next to the real response
+          // that arrives moments later, and swap Send for a refresh button. If
+          // the turn is genuinely gone (no pending turn), the completion path
+          // surfaces this deferred error instead.
           droppedStream = {
             userMessageId: stream.userMessageId,
             assistantMessageId: stream.assistantMessageId,
             error: stream.error,
+            content: stream.content,
           };
           console.warn(
-            "[ChatUI] Agent stream dropped (",
+            "[ChatUI] Stream dropped (",
             stream.error,
             ") — deferring to resume/turn_complete instead of an error bubble",
           );
@@ -437,7 +440,7 @@ export function useChatStreamSync({
             id: `error-${stream.userMessageId}`,
             role: "assistant" as const,
             content: `❌ ${stream.error}`,
-            ...(unavailable ? { localNotice: true } : {}),
+            localNotice: true,
             timestamp: new Date().toISOString(),
           });
           void recordProviderQuotaNotice(selectedBot, stream.error);
@@ -451,6 +454,7 @@ export function useChatStreamSync({
           userMessageId: stream.userMessageId,
           assistantMessageId: stream.assistantMessageId,
           error: stream.warnings.join("\n"),
+          content: "",
         };
         void recordProviderQuotaNotice(selectedBot, droppedStream.error);
       }
@@ -507,7 +511,7 @@ export function useChatStreamSync({
                 || turns.some((turn) => turn.trigger_message_id === dropped.userMessageId && !!turn.response_preview);
               const recoveredDroppedReply = !!droppedStream && (
                 (!paneLeft() && await recoverDroppedAgentReply({
-                  assistantMessageId: droppedStream.assistantMessageId, loadRecentHistory, getMessages,
+                  dropped: droppedStream, turns, loadRecentHistory, getMessages,
                 })) || (paneLeft() && replySaved(droppedStream))
               );
               clearSettledIds();
@@ -546,9 +550,10 @@ export function useChatStreamSync({
               await settleNoPending();
               return;
             }
-            // A failed read can't show a turn is still running, so it settles
-            // too: no stuck spinner, and the held error is shown.
-            const turns = await fetchTurnLogs(turnParams);
+            // A dropped stream waits out an outage: until the server answers,
+            // nobody knows whether its turn is gone. Any other failed read
+            // settles too: no stuck spinner, and the held error is shown.
+            const turns = await (droppedStream ? fetchTurnLogsOnceReachable : fetchTurnLogs)(turnParams);
             if (!turns) {
               await settleNoPending();
             } else {

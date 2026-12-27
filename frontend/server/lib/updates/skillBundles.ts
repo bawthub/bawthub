@@ -5,10 +5,8 @@
  * bridge reported for itself. The two image roles are read separately: they
  * normally come from the same release, but nothing here assumes it.
  */
+import type { BridgeSkillBundle, SkillBundle, SkillBundles } from "@/lib/wire/settings";
 
-export type SkillBundle = { revision: string; skills: string[] };
-export type BridgeSkillBundle = { slot: string; backend: string; status: string; bundle: SkillBundle | null };
-export type SkillBundles = { app: SkillBundle | null; bridges: BridgeSkillBundle[] };
 
 const REVISION = /^[0-9a-f]{7,64}$/;
 const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;

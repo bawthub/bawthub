@@ -7,6 +7,10 @@
  * The release job ships it: RELEASED with the time it went out and the
  * version of every component image, optionally tagging cards that landed
  * without a plan and creating the next planned release in the same step.
+ *
+ * TASK-4253: a release's code can be picked hours before it ships while work
+ * keeps landing. Picking sorts the cards by their commits and creates the next
+ * planned release, which takes everything that lands from then on.
  */
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { prisma } from "./prisma";
@@ -97,7 +101,7 @@ export function parseTaskTags(v: unknown): TaskTag[] {
 export type ReleaseTaskLine = { shortId: string; title: string; status: string; components: string[] };
 export type ReleaseView = {
   id: string; name: string; status: "PLANNED" | "RELEASED";
-  targetAt: string | null; releasedAt: string | null;
+  targetAt: string | null; pickedAt: string | null; releasedAt: string | null;
   versions: Array<{ component: string; version: string }>;
   tasks: ReleaseTaskLine[];
   done: number; total: number;
@@ -123,16 +127,16 @@ export function toView(r: ReleaseRow): ReleaseView {
     .sort((a, b) => Number(DONE.has(a.status)) - Number(DONE.has(b.status)) || taskNum(b.shortId) - taskNum(a.shortId));
   return {
     id: r.id, name: r.name, status: r.status,
-    targetAt: r.targetAt?.toISOString() ?? null, releasedAt: r.releasedAt?.toISOString() ?? null,
+    targetAt: r.targetAt?.toISOString() ?? null, pickedAt: r.pickedAt?.toISOString() ?? null, releasedAt: r.releasedAt?.toISOString() ?? null,
     versions: r.components.map(({ component, version }) => ({ component, version })).sort(byComponent),
     tasks, done: tasks.filter((t) => DONE.has(t.status)).length, total: tasks.length,
   };
 }
 
-/** Planned soonest-first (next = first), then history newest-first. */
+/** Planned soonest-first (next = first; a picked one ships before the rest), then history newest-first. */
 export function arrangeReleases(views: ReleaseView[]): Omit<ReleasesPage, "components"> {
   const t = (s: string | null) => (s ? Date.parse(s) : Number.POSITIVE_INFINITY);
-  const planned = views.filter((v) => v.status === "PLANNED").sort((a, b) => t(a.targetAt) - t(b.targetAt) || a.name.localeCompare(b.name));
+  const planned = views.filter((v) => v.status === "PLANNED").sort((a, b) => Number(!a.pickedAt) - Number(!b.pickedAt) || t(a.targetAt) - t(b.targetAt) || a.name.localeCompare(b.name));
   const history = views.filter((v) => v.status === "RELEASED").sort((a, b) => t(b.releasedAt) - t(a.releasedAt));
   return { next: planned[0] ?? null, planned: planned.slice(1), history };
 }
@@ -260,6 +264,55 @@ export async function shipRelease(ref: string, input: ShipInput, db: PrismaClien
   });
 }
 
+export type PickInput = {
+  pickedAt: Date;
+  /** Cards with commits in the picked code. */
+  shipping: string[];
+  /** Cards with commits that landed after it. */
+  later: string[];
+  next: { name: string; targetAt: Date | null };
+};
+
+/**
+ * Record which cards a release's picked code carries. Those are tagged with it;
+ * work that landed later, or is unfinished with nothing in the picked code,
+ * moves to `next`. Safe to repeat when a fix joins the picked code, and after
+ * shipping to correct the list (then unfinished cards stay, as history). If
+ * `next` has shipped too, only cards on this list move; correct `next` after it.
+ */
+export async function pickRelease(ref: string, input: PickInput, db: PrismaClient = prisma): Promise<{ picked: ReleaseView; next: ReleaseView }> {
+  return db.$transaction(async (tx) => {
+    const r = await findRelease(tx, ref);
+    if (input.next.name === r.name) throw new ReleaseInputError("next must be a different release");
+    const next = await tx.release.findUnique({ where: { name: input.next.name } })
+      ?? await tx.release.create({ data: { name: input.next.name, targetAt: input.next.targetAt } });
+    if (next.status === "RELEASED" && r.status !== "RELEASED") throw new ReleaseInputError(`release ${next.name} has already shipped`, 409);
+    await tx.release.update({ where: { id: r.id }, data: { pickedAt: input.pickedAt } });
+
+    const shipping = new Set(input.shipping);
+    const later = new Set(input.later.filter((t) => !shipping.has(t)));
+    // Commit subjects can name cards that no longer exist, so look them up instead of trusting them.
+    const cards = await tx.agentTask.findMany({
+      where: { OR: [{ shortId: { in: [...shipping, ...later] } }, { releases: { some: { releaseId: r.id } } }] },
+      select: { id: true, shortId: true, status: true, releases: { include: { release: { select: { status: true } } } } },
+    });
+    const move = async (card: (typeof cards)[number], from: typeof card.releases, to: string) => {
+      const components = [...new Set(from.flatMap((t) => t.components))] as ReleaseComponentName[];
+      await tag(tx, to, [{ task: card.shortId, components }]);
+      await tx.taskRelease.deleteMany({ where: { taskId: card.id, releaseId: { in: from.map((t) => t.releaseId).filter((id) => id !== to) } } });
+    };
+    for (const card of cards) {
+      const here = card.releases.filter((t) => t.releaseId === r.id);
+      if (shipping.has(card.shortId)) {
+        await move(card, card.releases.filter((t) => t.releaseId === r.id || t.release.status === "PLANNED"), r.id);
+      } else if (here.length ? later.has(card.shortId) || (r.status === "PLANNED" && !DONE.has(card.status)) : !card.releases.length && next.status === "PLANNED") {
+        await move(card, here, next.id);
+      }
+    }
+    return { picked: await getView(tx, r.id), next: await getView(tx, next.id) };
+  }, { timeout: 60_000 });
+}
+
 export async function deleteRelease(ref: string, db: PrismaClient = prisma): Promise<void> {
   const r = await findRelease(db, ref);
   if (r.status === "RELEASED") throw new ReleaseInputError("a shipped release is history and can't be deleted", 409);
@@ -274,6 +327,7 @@ export async function releasesForTask(taskRef: string, db: PrismaClient = prisma
   });
   return rows
     .map((r) => ({ name: r.release.name, status: r.release.status, targetAt: r.release.targetAt?.toISOString() ?? null,
+      pickedAt: r.release.pickedAt?.toISOString() ?? null,
       releasedAt: r.release.releasedAt?.toISOString() ?? null, components: r.components }))
     .sort((a, b) => Date.parse(b.releasedAt ?? b.targetAt ?? "9999") - Date.parse(a.releasedAt ?? a.targetAt ?? "9999"));
 }

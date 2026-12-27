@@ -14,7 +14,6 @@ import TaskStatusIcon, { taskStatusLabel } from "./TaskStatusIcon";
 import type { AllTasksRow } from "./useTasksGrid";
 import { useDevicePreference } from "@/lib/devicePreference";
 import { DEVICE_PREF_KEYS } from "@/lib/prefKeys";
-import { Notice } from "@/lib/ui/Notice";
 
 type MobileSort = "updated" | "task" | "priority" | "status" | "title";
 
@@ -37,7 +36,6 @@ interface AllTasksMobileListProps {
   bots: BotRecord[];
   colorMap: ReturnType<typeof useBotColors>;
   loading: boolean;
-  error: boolean;
   onOpenTask: (id: string) => void;
   /** Off inside a project, where every card would repeat its name. */
   showProject?: boolean;
@@ -48,7 +46,6 @@ export default function AllTasksMobileList({
   bots,
   colorMap,
   loading,
-  error,
   onOpenTask,
   showProject = true,
 }: AllTasksMobileListProps) {
@@ -60,11 +57,6 @@ export default function AllTasksMobileList({
   const remaining = Math.max(0, sortedRows.length - visibleRows.length);
 
   if (loading) return <MobileTaskSkeleton />;
-  if (error) {
-    return (
-      <Notice tone="error" title="Couldn’t load tasks">The task service did not return the All Tasks list.</Notice>
-    );
-  }
   if (sortedRows.length === 0) {
     return (
       <div className="rounded-2xl border border-dashed border-sky-200/[0.14] bg-[var(--surface-1)] px-4 py-10 text-center">

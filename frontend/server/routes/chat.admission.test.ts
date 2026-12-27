@@ -4,6 +4,7 @@ import { Hono } from "hono";
 import type { AppEnv } from "../lib/env";
 import { setRequestUser } from "../lib/identity/requestUser";
 import { refusalFromWarnings } from "@/lib/systemGate";
+import { BACKEND_UNAVAILABLE } from "@/lib/backendUnavailable";
 
 let proxyChatEventLine: typeof import("./chat").proxyChatEventLine;
 
@@ -167,6 +168,24 @@ test("chat proxy negotiates queue comments and cancels its upstream observer", a
     assert.equal(extensions, "comment");
     assert.equal(responseMode, "openai");
     assert.equal(upstreamCancelled, true);
+  } finally {
+    fetchMock.mock.restore();
+  }
+});
+
+test("a chat request llm-bawt never got is a server outage, not one request's error", async () => {
+  const fetchMock = mock.method(globalThis, "fetch", async () => {
+    throw new TypeError("fetch failed", { cause: { code: "ECONNREFUSED" } });
+  });
+  try {
+    const response = await app.request("/api/chat", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ messages: [{ role: "user", content: "hello" }], botId: "test", user: "operator" }),
+    });
+    const body = await response.json() as { code: string; error: string };
+    assert.equal(response.status, 503);
+    assert.equal(body.code, BACKEND_UNAVAILABLE, "one Reconnecting notice, no raw error");
+    assert.equal(body.error, "app_unreachable", "the page still holds the message");
   } finally {
     fetchMock.mock.restore();
   }

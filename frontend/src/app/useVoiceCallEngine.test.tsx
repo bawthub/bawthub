@@ -1,9 +1,9 @@
 // The call engine, mounted on a fake socket: starting a call, hanging up, and losing the connection.
 import { FakeSocket } from "./fakeSocketRig";
-import { win } from "./chat/RecallEvidence.mounted.dom";
+import { win } from "@/lib/testing/dom";
 import assert from "node:assert/strict";
 import test, { afterEach, before, beforeEach, mock, type TestContext } from "node:test";
-import React, { act, useEffect } from "react";
+import React, { act, useEffect, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 
 /** What the browser would have been asked to do, in order. */
@@ -13,7 +13,7 @@ let microphone = true;
 const outputAnalyserRef = { current: null as unknown };
 const callContext = {
   setIsInCall: (on: boolean) => { log.push(on ? "in call" : "not in call"); },
-  setCallBot: () => {},
+  setCallBot: (bot: string | null) => { if (bot) pinCall(bot); },
   isAvatarVisible: false,
   outputAnalyserRef,
 };
@@ -53,10 +53,18 @@ let historyReads: string[] = [];
 let fetchMock: { mock: { restore(): void } };
 const notices = () => useNotificationStore.getState().notifications.map((notice) => notice.message);
 
+/** The call's bot and the voice each bot speaks with, as VoiceCallHost gives them to the engine. */
+let pinCall: (bot: string) => void = () => {};
+const voices: Record<string, string> = { sample: "voice-1", second: "voice-2" };
+
 function Engine() {
+  const [bot, setBot] = useState("sample");
+  useEffect(() => { pinCall = setBot; }, []);
+  const asked = useVoiceCallControls((s) => s.callSwitch?.bot ?? null);
   const current = useVoiceCallEngine({
-    activeCallBot: "sample", selectedBot: "sample", userId: "sam", voice: "voice-1", voiceName: "Voice One",
+    activeCallBot: bot, selectedBot: "sample", userId: "sam", voice: voices[bot], voiceName: "Voice One",
     backendServerUrl: "https://example.test/api",
+    nextCallBot: asked && asked in voices ? { bot: asked, voice: voices[asked], voiceName: undefined } : null,
   });
   useEffect(() => { engine = current; });
   return null;
@@ -159,7 +167,7 @@ async function answer(): Promise<FakeSocket> {
   await act(async () => socket.receive({ type: "session.updated" }));
   return socket;
 }
-const sessionOf = (socket: FakeSocket) => socket.sent[0].session as { resumed?: { unsent_text: string; last_response: string | null }; paused: boolean };
+const sessionOf = (socket: FakeSocket) => socket.sent[0].session as { resumed?: { unsent_text: string; last_response: string | null; heard_words: number | null }; paused: boolean };
 const HEADER = Uint8Array.from([79, 103, 103, 83, ...Array(22).fill(0), 1, 8, ...Buffer.from("OpusHead")]);
 const SOUND = Uint8Array.from([79, 103, 103, 83, ...Array(22).fill(0), 1, 8, 1, 2, 3, 4, 5, 6, 7, 8]);
 const audioSent = (socket: FakeSocket) => socket.sent.filter((m) => m.type === "input_audio_buffer.append").length;
@@ -189,7 +197,7 @@ test("a dropped call dials again at once and goes on: same mic, mute, pause and 
   const second = await answer();
   assert.equal(engine.reconnecting, false);
   assert.deepEqual([engine.isMuted, engine.isPaused], [true, true]);
-  assert.deepEqual(sessionOf(second).resumed, { unsent_text: "buy milk and", last_response: "event_1" });
+  assert.deepEqual(sessionOf(second).resumed, { unsent_text: "buy milk and", last_response: "event_1", heard_words: null });
   assert.equal(sessionOf(second).paused, true);
   assert.deepEqual(second.sent.map((m) => m.type), ["session.update", "input_audio_buffer.append"], "the stream's header, and nothing from the gap");
   assert.equal(useVoiceCallControls.getState().liveUserText, "buy milk and");
@@ -200,6 +208,31 @@ test("a dropped call dials again at once and goes on: same mic, mute, pause and 
   // A setting changed later is an ordinary update, not another resume.
   await act(async () => engine.setIsPaused(false));
   assert.equal("resumed" in (second.sent.at(-1)!.session as object), false);
+});
+
+test("words a live voice answered itself leave the live line, and don't go out again after a drop", async (t) => {
+  const first = await liveCall(t);
+  useVoiceCallControls.getState().clearLiveUserText();
+  const says = (item_id: string, delta: string) => act(async () => first.receive({ type: "conversation.item.input_audio_transcription.delta", delta, item_id }));
+  const done = (item: string, unsaved_text = "") => act(async () => first.receive({
+    type: "conversation.item.input_audio_transcription.completed", item_ids: [item], unsaved_text }));
+  await says("a", "what day");
+  await act(async () => first.receive({ type: "response.created", event_id: "reply" }));
+  await says("a", "is it");
+  await says("b", "it is late");
+  await done("a");
+  assert.equal(useVoiceCallControls.getState().liveUserText, "it is late", "a slow save leaves newer words");
+  await done("a");
+  assert.equal(useVoiceCallControls.getState().liveUserText, "it is late");
+  const { getChatDraft, useChatUiStore } = await import("./chat/useChatUiStore");
+  useChatUiStore.getState().setDraft("sample", "");
+  await done("b", "it is late");
+  assert.equal(useVoiceCallControls.getState().liveUserText, "");
+  assert.equal(getChatDraft("sample").trim(), "it is late", "words that weren't saved are kept in the box");
+  useChatUiStore.getState().setDraft("sample", "");
+  await act(async () => first.drop(1006));
+  await later(t, 0);
+  assert.equal(sessionOf(await answer()).resumed?.unsent_text, "");
 });
 
 test("words in review when the call drops go back once; words waiting for an upload too, words already with the bot don't", async (t) => {
@@ -234,18 +267,37 @@ test("a second drop asks only about replies after the ones the first resume acco
   await says(first, "buy milk");
   await drop(first);
   const second = await answer();
-  assert.deepEqual(sessionOf(second).resumed, { unsent_text: "buy milk", last_response: "seen" });
+  assert.deepEqual(sessionOf(second).resumed, { unsent_text: "buy milk", last_response: "seen", heard_words: null });
 
   // The server's answer is lost with this connection: the same question again.
   await drop(second);
   const third = await answer();
-  assert.deepEqual(sessionOf(third).resumed, { unsent_text: "buy milk", last_response: "seen" });
+  assert.deepEqual(sessionOf(third).resumed, { unsent_text: "buy milk", last_response: "seen", heard_words: null });
   await act(async () => third.receive({ type: "bawthub.call_resumed", last_response: "unseen", words_sent: true }));
   assert.equal(useVoiceCallControls.getState().liveUserText, "");
 
   await says(third, "and bread");
   await drop(third);
-  assert.deepEqual(sessionOf(await answer()).resumed, { unsent_text: "and bread", last_response: "unseen" });
+  assert.deepEqual(sessionOf(await answer()).resumed, { unsent_text: "and bread", last_response: "unseen", heard_words: null });
+});
+
+test("TASK-4301: a resume says how much of the last reply was heard, and nothing of one this page never got", async (t) => {
+  const { CallWordClock } = await import("./chat/voice/callWordClock");
+  const words = new CallWordClock({ onWord: () => {} });
+  const first = await liveCall(t);
+  Object.assign(processor.current!, { words, replyStarted: () => words.clear() });
+  await act(async () => first.receive({ type: "response.created", event_id: "one" }));
+  await act(async () => first.receive({ type: "response.text.delta", delta: "Milk", at: 0.7, end: 0.9 }));
+  await act(async () => first.receive({ type: "response.text.delta", delta: "and", at: 0.95, end: 1.2 }));
+  words.frame(1, false);
+  const drop = async (socket: FakeSocket) => { await act(async () => socket.drop(1006)); await later(t, 0); };
+  await drop(first);
+  const second = await answer();
+  assert.deepEqual(sessionOf(second).resumed, { unsent_text: "", last_response: "one", heard_words: 1 });
+  await act(async () => second.receive({ type: "bawthub.call_resumed", last_response: "two", words_sent: false }));
+  await later(t, 10_000);
+  await drop(second);
+  assert.deepEqual(sessionOf(await answer()).resumed, { unsent_text: "", last_response: "two", heard_words: 0 });
 });
 
 test("Stop silences what is still heard, connected or not, and tells the server only while it is sending", async (t) => {
@@ -308,6 +360,85 @@ test("it keeps trying with pauses for 30 seconds, then ends and keeps the words"
   const dialled = FakeSocket.all.length;
   await later(t, 60_000);
   assert.equal(FakeSocket.all.length, dialled);
+});
+
+test("words waiting for a retry are kept by a hang-up and a redial; once they go out they aren't", async (t) => {
+  const { unsentCallWords } = await import("./callUnsentWords");
+  const kept = () => unsentCallWords({ ...useVoiceCallControls.getState(), controls: { callBot: "sample", conversationPhase: "waiting_llm" } as never });
+  const first = await liveCall(t);
+  await act(async () => first.receive({ type: "bawthub.conversation_state", state: "waiting_llm" }));
+  await act(async () => first.receive({ type: "response.created", event_id: "one" }));
+  assert.equal(kept(), "");
+  await act(async () => first.receive({ type: "bawthub.words_waiting", text: "buy milk" }));
+  assert.equal(kept(), "buy milk");
+  await act(async () => first.drop(1006));
+  await later(t, 0);
+  const second = await answer();
+  assert.equal(sessionOf(second).resumed?.unsent_text, "buy milk");
+  await act(async () => second.receive({ type: "response.created", event_id: "two" }));
+  assert.equal(kept(), "");
+});
+
+test("spoken words the server never took go in the message box; a lost reply's words don't", async (t) => {
+  const { getChatDraft, useChatUiStore } = await import("./chat/useChatUiStore");
+  useChatUiStore.getState().setDraft("sample", "");
+  const socket = await liveCall(t);
+  await act(async () => socket.receive({ type: "bawthub.voice_notice", text: "No reply.", refused: false, unsent_text: "", failed: true }));
+  assert.equal(getChatDraft("sample"), "");
+  await act(async () => socket.receive({ type: "bawthub.words_waiting", text: "buy milk" }));
+  await act(async () => socket.receive({ type: "bawthub.voice_notice", text: "Not sent.", refused: true, unsent_text: "buy milk", failed: true }));
+  assert.equal(useVoiceCallControls.getState().liveUserText, "", "only the box has them, so a hang-up can't add them twice");
+  assert.equal(getChatDraft("sample").trim().toLowerCase(), "buy milk");
+  assert.ok(notices().includes("Not sent."));
+});
+
+test("TASK-4330: words sent one by one get spaces; a live voice's pieces keep their own", async (t) => {
+  const socket = await liveCall(t);
+  const s = () => useVoiceCallControls.getState();
+  const says = (deltas: string[], more = {}) => act(async () => {
+    for (const delta of deltas) socket.receive({ type: "conversation.item.input_audio_transcription.delta", delta, ...more });
+  });
+  const answers = (deltas: string[], more = {}) => act(async () => {
+    socket.receive({ type: "response.created", event_id: "r" });
+    for (const delta of deltas) socket.receive({ type: "response.text.delta", delta, at: null, end: null, ...more });
+  });
+  await says(["", "buy", "milk", ","]);
+  assert.equal(s().liveUserText, "buy milk,");
+  await answers(["Buying", "it", "."]);
+  assert.equal(s().botReply, "Buying it.");
+
+  const live = { spaced: true };
+  await says(["You're", " saying", " ", "that", " fi", "ve ", " o'clock", " ", "?"], { ...live, item_id: "a" });
+  assert.equal(s().liveUserText, "You're saying that five o'clock?");
+  await says(["And", " six"], { ...live, item_id: "b" });
+  assert.equal(s().liveUserText, "You're saying that five o'clock? And six");
+  await answers(["Two in the U.", "S. to", "day ", " .", " It's .", "5"], live);
+  assert.equal(s().botReply, "Two in the U.S. today. It's .5");
+});
+
+test("TASK-4330: a failed turn stays marked until its failure is told or it is the caller's turn", async (t) => {
+  const socket = await liveCall(t);
+  const failed = () => useVoiceCallControls.getState().turnFailed;
+  const state = (state: string) => act(async () => socket.receive({ type: "bawthub.conversation_state", state }));
+  const reply = () => act(async () => socket.receive({ type: "response.created", event_id: "r" }));
+  const fail = () => act(async () => socket.receive({ type: "bawthub.voice_notice", text: "No reply.", refused: false, unsent_text: "", failed: true }));
+  await state("waiting_llm");
+  await reply(); // "Let me look."
+  await state("speaking_tts");
+  await fail();
+  await state("waiting_llm");
+  assert.equal(failed(), true, "it only finished its sentence");
+  await reply();
+  await state("speaking_tts");
+  assert.equal(failed(), true, "a pause while it tells of the failure");
+  await state("waiting_llm");
+  assert.equal(failed(), false, "other work goes on");
+  await fail();
+  await state("listening");
+  assert.equal(failed(), false);
+  await fail();
+  await act(async () => { await engine.onConnectButtonPress(); });
+  assert.equal(failed(), false, "the next call starts afresh");
 });
 
 test("End while reconnecting stops at once and says nothing", async (t) => {
@@ -404,4 +535,59 @@ test("a history reply that lands after switching conversations is not drawn into
     clearDisplayedThread("sample");
     useVoiceCallControls.setState({ callThread: null });
   }
+});
+
+/** The server asks to move the call, and moves it. */
+async function moveCall(socket: FakeSocket, id: string, bot: string) {
+  await act(async () => socket.receive({ type: "bawthub.call_switch_prepare", switch_id: id, bot_id: bot }));
+  await act(async () => socket.receive({ type: "bawthub.call_switched", switch_id: id, bot_id: bot }));
+}
+
+test("a call goes on with another bot, and back, over the same connection and mic, and nothing is sent twice", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { showPrivateThread } = await import("./voiceCallControls");
+  const { onAppEvent } = await import("@/lib/appEvents");
+  const moved: string[] = [];
+  const off = onAppEvent("app:call-moved", ({ botId }) => { moved.push(botId); });
+  const hide = showPrivateThread("second", "private-2");
+  try {
+    const socket = await startCall();
+    const words: string[] = [];
+    processor.current = { ...(processor.current as object), words: { add: (delta: string) => words.push(delta), end: () => {} } };
+    useVoiceCallControls.setState({ liveUserText: "and ask about" });
+    log = [];
+    const before = socket.sent.length;
+    await act(async () => socket.receive({ type: "bawthub.call_switch_prepare", switch_id: "s1", bot_id: "second" }));
+    assert.deepEqual(socket.sent.slice(before), [
+      { type: "bawthub.call_switch_ready", switch_id: "s1", voice: "voice-2", session_id: "private-2" },
+    ]);
+    assert.deepEqual(moved, []);
+    await act(async () => socket.receive({ type: "bawthub.call_switched", switch_id: "s1", bot_id: "second" }));
+    assert.deepEqual(moved, ["second"]);
+    assert.equal(useVoiceCallControls.getState().callThread, "private-2");
+    assert.equal(useVoiceCallControls.getState().liveUserText, "and ask about");
+    await act(async () => socket.receive({ type: "response.text.delta", delta: "Hello" }));
+    await moveCall(socket, "s2", "sample");
+    await act(async () => { t.mock.timers.tick(1000); });
+    assert.deepEqual(moved, ["second", "sample"]);
+    assert.deepEqual(words, [" Hello"]);
+    // The two answers are all the page sent; the microphone never stopped.
+    assert.deepEqual(socket.sent.slice(before).map((m) => m.type), ["bawthub.call_switch_ready", "bawthub.call_switch_ready"]);
+    await act(async () => recorded(new Uint8Array([1, 2, 3])));
+    assert.equal(socket.sent.at(-1)!.type, "input_audio_buffer.append");
+    assert.equal(FakeSocket.all.length, 1);
+    assert.ok(!log.includes("mic closed") && !log.includes("not in call"));
+  } finally {
+    off();
+    hide();
+    useVoiceCallControls.setState({ callThread: null });
+  }
+});
+
+test("a bot this page doesn't know gets no answer, so the call stays", async () => {
+  const socket = await startCall();
+  const before = socket.sent.length;
+  await moveCall(socket, "s1", "unknown");
+  assert.equal(socket.sent.length, before);
+  assert.equal(useVoiceCallControls.getState().callSwitch, null);
 });

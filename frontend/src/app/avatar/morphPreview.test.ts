@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { morphKeysFor, withMorphPreview } from "./morphPreview";
 
@@ -25,14 +24,4 @@ test("a preview overlays the saved overrides without mutating them", () => {
   assert.deepEqual(shown, { "Face::Blink": 0.4, "Body::MouthOpen": 1 });
   assert.deepEqual(saved, { "Face::Blink": 0.4, "Body::MouthOpen": 0.2 });
   assert.equal(withMorphPreview(saved, null), saved);
-});
-
-test("bones-tab previews never write the persisted morph overrides (TASK-2237)", () => {
-  const bones = readFileSync(new URL("./BonesTab.tsx", import.meta.url), "utf8");
-  const preview = bones.slice(bones.indexOf("const togglePreview"), bones.indexOf("const toggleBoneTest"));
-  assert.match(preview, /onMorphPreview\(key, true\)/);
-  assert.doesNotMatch(preview, /onMorphChange/);
-  const viewer = readFileSync(new URL("../AvatarViewer.tsx", import.meta.url), "utf8");
-  assert.match(viewer, /morphOverrides=\{renderedMorphOverrides\}/);
-  assert.match(viewer, /onMorphPreview=\{handleMorphPreview\}/);
 });

@@ -21,6 +21,8 @@
  *   --retargeted  treat the motion file as the shared humanoid one (implied for creature-humanoid.json, as the viewer does; a creature with its own file and a pack is not)
  *   --fix OUT  idle packs only: swing each upper arm away from whatever it hits, just enough
  *              and eased in and out, and write the corrected pack to OUT (then re-check OUT)
+ *   --wear N   also check against this piece of clothing (mesh name): where it covers a part of the
+ *              body, limbs must stay out of the clothing's surface, and sleeves count as part of the arm
  *   --seed N   --live: seed for the controller's random variation (default fixed; try a few)
  *   --hair     --live: run the model's hair physics (extras.bawthubPhysics) as the viewer does and
  *              check hair strands against the arms and torso instead of limbs against the body
@@ -29,7 +31,7 @@
  * Exit 0 when every clip passes, 1 when any collides, 2 on bad usage.
  *
  * How it measures: the model's body mesh (the skinned mesh covering the most
- * of the skeleton; clothing is not checked) is split by bone. Each target part
+ * of the skeleton; clothing only with --wear) is split by bone. Each target part
  * (hips, spine, chest, neck, head, thighs, shins, the other arm) gets a map of
  * its own surface: distance from the bone axis per height and direction. At
  * every frame, sample vertices of the arms, hands and legs ride their bones,
@@ -60,7 +62,7 @@ type BoneName = import("@pixiv/three-vrm").VRMHumanBoneName;
 type Object3D = import("three").Object3D;
 type Vector3 = import("three").Vector3;
 
-const USAGE = fs.readFileSync(new URL(import.meta.url), "utf8").split("\n").slice(4, 30).map((l) => l.replace(/^ \* ?/, "")).join("\n");
+const USAGE = fs.readFileSync(new URL(import.meta.url), "utf8").split("\n").slice(4, 32).map((l) => l.replace(/^ \* ?/, "")).join("\n");
 
 function usage(msg: string): never {
   console.error(`avatar-collision-check: ${msg}\n\n${USAGE}`);
@@ -77,7 +79,7 @@ function readIdles(file: string, vrm: VRM, origin: Vector3) {
 }
 
 function parseArgs(argv: string[]) {
-  const o = { model: "", motion: "", idles: "", clips: [] as string[], tol: 2.5, json: false, live: 0, retargeted: false, fix: "", seed: 0x2f6e2b1, hair: false };
+  const o = { model: "", motion: "", idles: "", clips: [] as string[], tol: 2.5, json: false, live: 0, retargeted: false, fix: "", seed: 0x2f6e2b1, hair: false, wear: "" };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     const next = () => { const v = argv[++i]; if (v === undefined) usage(`${a} needs a value`); return v; };
@@ -92,6 +94,7 @@ function parseArgs(argv: string[]) {
     else if (a === "--retargeted") o.retargeted = true;
     else if (a === "--seed") o.seed = Number(next()) | 0;
     else if (a === "--fix") o.fix = next();
+    else if (a === "--wear") o.wear = next();
     else if (a === "--hair") o.hair = true;
     else usage(`unknown argument ${a}`);
   }
@@ -150,17 +153,18 @@ interface Surface {
 }
 
 interface Probe { node: Object3D; local: Vector3 }
+/** One skinned mesh: each vertex's part and every triangle (all its primitives). */
+interface Layer { mesh: import("three").SkinnedMesh; vertexPart: (string | null)[]; indices: Uint32Array }
+type PartVertex = { v: Vector3; node: Object3D; index: number };
 
 class BodyModel {
   surfaces = new Map<string, Surface>();
   probes = new Map<string, Probe[]>();
-  /** The body mesh, and each vertex's part (for the exact check). */
-  mesh!: import("three").SkinnedMesh;
-  vertexPart: (string | null)[] = [];
-  /** Every triangle of the body (all its primitives). */
-  indices = new Uint32Array();
-  probeIndex = new Map<string, number[]>();
-  constructor(private readonly vrm: VRM) {}
+  /** What each target part's surface was measured from: the body, or the clothing over it. */
+  targets = new Map<string, Layer>();
+  /** Where each probe comes from, for the exact check. */
+  probeIndex = new Map<string, { layer: Layer; index: number }[]>();
+  constructor(private readonly vrm: VRM, private readonly wear = "") {}
 
   build(): void {
     const vrm = this.vrm;
@@ -203,31 +207,37 @@ class BodyModel {
       if (!body || parts.size > body.parts || (parts.size === body.parts && count > body.count)) body = { mesh, parts: parts.size, count };
     }
     if (!body) throw new Error("no skinned body mesh");
-    const mesh = (body as { mesh: import("three").SkinnedMesh }).mesh;
-    const { pos, si, sw, count } = attrs(mesh);
-    const tri: number[] = [];
-    for (const m of groups.get(mesh.geometry.getAttribute("position")?.array ?? mesh.geometry.uuid)!) {
-      const idx = m.geometry.getIndex();
-      if (idx) for (let i = 0; i < idx.count; i++) tri.push(idx.getX(i));
-      else for (let i = 0; i < count; i++) tri.push(i);
-    }
-    this.indices = Uint32Array.from(tri);
-
-    // Vertices per part, in bind (rest) world space, with their dominant node.
-    const byPart = new Map<string, { v: Vector3; node: Object3D; index: number }[]>();
-    this.mesh = mesh;
-    this.vertexPart = new Array(count).fill(null);
-    for (let i = 0; i < count; i++) {
-      const joint = mesh.skeleton.bones[dominant(si!, sw!, i)];
-      const n = up(joint);
-      const p = n && partOf(human.get(n)!);
-      if (!p || !joint) continue;
-      this.vertexPart[i] = p;
-      const v = new THREE.Vector3().fromBufferAttribute(pos, i).applyMatrix4(mesh.bindMatrix);
-      let list = byPart.get(p);
-      if (!list) byPart.set(p, (list = []));
-      list.push({ v, node: joint, index: i });
-    }
+    /** A mesh's triangles, and its vertices per part, in bind (rest) world space, with their dominant node. */
+    const read = (list: import("three").SkinnedMesh[]) => {
+      const mesh = list[0];
+      const { pos, si, sw, count } = attrs(mesh);
+      const tri: number[] = [];
+      for (const m of list) {
+        const idx = m.geometry.getIndex();
+        if (idx) for (let i = 0; i < idx.count; i++) tri.push(idx.getX(i));
+        else for (let i = 0; i < count; i++) tri.push(i);
+      }
+      const layer: Layer = { mesh, vertexPart: new Array(count).fill(null), indices: Uint32Array.from(tri) };
+      const byPart = new Map<string, PartVertex[]>();
+      for (let i = 0; i < count; i++) {
+        const joint = mesh.skeleton.bones[dominant(si!, sw!, i)];
+        const n = up(joint);
+        const p = n && partOf(human.get(n)!);
+        if (!p || !joint) continue;
+        layer.vertexPart[i] = p;
+        const v = new THREE.Vector3().fromBufferAttribute(pos, i).applyMatrix4(mesh.bindMatrix);
+        let list = byPart.get(p);
+        if (!list) byPart.set(p, (list = []));
+        list.push({ v, node: joint, index: i });
+      }
+      return { layer, byPart };
+    };
+    const bodyMesh = (body as { mesh: import("three").SkinnedMesh }).mesh;
+    const skin = read(groups.get(bodyMesh.geometry.getAttribute("position")?.array ?? bodyMesh.geometry.uuid)!);
+    // GLTFLoader names a mesh's primitives after it, under a group with its name.
+    const worn = this.wear ? [...groups.values()].find(([m]) => m.name === this.wear || m.parent?.name === this.wear) : undefined;
+    if (this.wear && !worn) usage(`no skinned mesh called ${this.wear}`);
+    const layers = worn ? [skin, read(worn)] : [skin];
 
     const node = (b: string) => vrm.humanoid.getRawBoneNode(b as BoneName);
     const wpos = (o: Object3D) => o.getWorldPosition(new THREE.Vector3());
@@ -249,8 +259,10 @@ class BodyModel {
     const targets = new Set(pairList().map(([, t]) => t));
     for (const part of targets) {
       const n = node(part);
-      const verts = byPart.get(part);
-      if (!n || !verts || verts.length < 20) continue;
+      const layer = layers.findLast((l) => (l.byPart.get(part)?.length ?? 0) >= 20);
+      const verts = layer?.byPart.get(part);
+      if (!n || !verts) continue;
+      this.targets.set(part, layer!.layer);
       const end = axisEnd(part, verts);
       if (!end) continue;
       const inv = n.matrixWorld.clone().invert();
@@ -278,16 +290,19 @@ class BodyModel {
 
     const sources = new Set(pairList().map(([s]) => s));
     for (const part of sources) {
-      const verts = byPart.get(part);
-      if (!verts?.length) continue;
-      const step = Math.max(1, Math.floor(verts.length / 400));
       const probes: Probe[] = [];
-      const index: number[] = [];
-      for (let i = 0; i < verts.length; i += step) {
-        const { v, node: n } = verts[i];
-        probes.push({ node: n, local: v.clone().applyMatrix4(n.matrixWorld.clone().invert()) });
-        index.push(verts[i].index);
+      const index: { layer: Layer; index: number }[] = [];
+      for (const { layer, byPart } of layers) {
+        const verts = byPart.get(part);
+        if (!verts?.length) continue;
+        const step = Math.max(1, Math.floor(verts.length / 400));
+        for (let i = 0; i < verts.length; i += step) {
+          const { v, node: n } = verts[i];
+          probes.push({ node: n, local: v.clone().applyMatrix4(n.matrixWorld.clone().invert()) });
+          index.push({ layer, index: verts[i].index });
+        }
       }
+      if (!probes.length) continue;
       this.probes.set(part, probes);
       this.probeIndex.set(part, index);
     }
@@ -344,15 +359,15 @@ function depths(body: BodyModel): Map<string, Float32Array> {
 }
 
 const triCache = new Map<string, Uint32Array>();
-/** Triangles of the body mesh whose three corners all belong to `part`. */
+/** Triangles of the target's mesh whose three corners all belong to `part`. */
 function trianglesOf(body: BodyModel, part: string): Uint32Array {
   let t = triCache.get(part);
   if (t) return t;
-  const idx = body.indices;
+  const { indices: idx = new Uint32Array(), vertexPart = [] } = body.targets.get(part) ?? {};
   const out: number[] = [];
   for (let i = 0; i + 2 < idx.length; i += 3) {
     const a = idx[i], b = idx[i + 1], c = idx[i + 2];
-    if (body.vertexPart[a] === part && body.vertexPart[b] === part && body.vertexPart[c] === part) out.push(a, b, c);
+    if (vertexPart[a] === part && vertexPart[b] === part && vertexPart[c] === part) out.push(a, b, c);
   }
   triCache.set(part, (t = Uint32Array.from(out)));
   return t;
@@ -364,30 +379,39 @@ function trianglesOf(body: BodyModel, part: string): Uint32Array {
  * surface (m, 0 = outside).
  */
 function exactDepths(body: BodyModel, src: string, dst: string): Float32Array {
-  const mesh = body.mesh;
-  mesh.skeleton.update();
+  const target = body.targets.get(dst);
   const tris = trianglesOf(body, dst);
   const probes = body.probeIndex.get(src) ?? [];
   const out = new Float32Array(probes.length);
-  if (!tris.length) return out;
-  const pos = new Map<number, Vector3>();
-  const at = (i: number) => { let v = pos.get(i); if (!v) pos.set(i, (v = mesh.getVertexPosition(i, new THREE.Vector3()))); return v; };
-  const tri = new THREE.Triangle(), c = new THREE.Vector3(), best = new THREE.Vector3(), n = new THREE.Vector3(), bn = new THREE.Vector3();
+  if (!target || !tris.length) return out;
+  const posed = new Map<Layer, Map<number, Vector3>>();
+  const at = (layer: Layer, i: number) => {
+    let pos = posed.get(layer);
+    if (!pos) { layer.mesh.skeleton.update(); posed.set(layer, (pos = new Map())); }
+    let v = pos.get(i);
+    if (!v) pos.set(i, (v = layer.mesh.getVertexPosition(i, new THREE.Vector3()).applyMatrix4(layer.mesh.matrixWorld)));
+    return v;
+  };
+  const tri = new THREE.Triangle(), c = new THREE.Vector3(), n = new THREE.Vector3();
   const corners: Vector3[] = [];
   const box = new THREE.Box3();
-  for (let k = 0; k < tris.length; k++) box.expandByPoint(corners[corners.push(at(tris[k])) - 1]);
+  for (let k = 0; k < tris.length; k++) box.expandByPoint(corners[corners.push(at(target, tris[k])) - 1]);
   probes.forEach((pi, j) => {
-    const p = at(pi);
+    const p = at(pi.layer, pi.index);
     // Only a vertex inside the target's bounds can be inside the target.
     if (!box.containsPoint(p)) return;
-    let bd = Infinity;
+    let bd = Infinity, behind = 0;
     for (let k = 0; k < tris.length; k += 3) {
       tri.set(corners[k], corners[k + 1], corners[k + 2]);
       tri.closestPointToPoint(p, c);
       const d = c.distanceToSquared(p);
-      if (d < bd) { bd = d; best.copy(c); tri.getNormal(n); bn.copy(n); }
+      if (d > bd * (1 + 1e-6)) continue;
+      tri.getNormal(n);
+      const b = c.sub(p).dot(n);
+      // Faces meeting at the nearest edge or corner tie; the one facing the vertex most squarely tells its side.
+      if (d < bd * (1 - 1e-6) || Math.abs(b) > Math.abs(behind)) behind = b;
+      bd = Math.min(bd, d);
     }
-    const behind = -best.sub(p).negate().dot(bn);
     out[j] = Math.max(0, behind);
   });
   return out;
@@ -841,7 +865,7 @@ async function loadVrm(file: string): Promise<{ vrm: VRM; json: unknown }> {
 async function main() {
   const opt = parseArgs(process.argv.slice(2));
   const { vrm, json } = await loadVrm(opt.model);
-  const body = new BodyModel(vrm);
+  const body = new BodyModel(vrm, opt.wear);
   body.build();
   vrm.humanoid.resetNormalizedPose();
   settle(vrm);

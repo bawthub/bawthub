@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { approvedSource, getRelease, getReleaseJob, listReleases, releaseState, shortIdentity } from "./releases";
+import { approvedSource, getRelease, getReleaseJob, listReleases, releaseState, releaseStatus, shortIdentity } from "./releases";
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 
@@ -69,4 +69,12 @@ test("state copy never calls a built image deployed and marks unknown outcomes a
   assert.match(releaseState("deployed").note, /not a live health check/);
   assert.equal(shortIdentity("sha256:0123456789abcdef", 8), "01234567");
   assert.equal(approvedSource({ release_plan: { expected_sha: "approved-head" } }), "approved-head");
+});
+
+test("a release held by a live call reads as waiting, until it ends", () => {
+  const held = { state: "deploying", terminal: false, error_code: "live_call" };
+  assert.equal(releaseStatus(held).label, "Waiting for a call to end");
+  assert.match(releaseStatus(held).tone, /amber/);
+  assert.deepEqual(releaseStatus({ ...held, error_code: null }), releaseState("deploying"));
+  assert.deepEqual(releaseStatus({ ...held, state: "deploy_declined", terminal: true }), releaseState("deploy_declined"));
 });

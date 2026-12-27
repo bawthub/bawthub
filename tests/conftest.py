@@ -32,6 +32,28 @@ def ensure_event_loop():
         loop.close()
 
 
+@pytest.fixture(autouse=True)
+def no_call_replies_left() -> Iterator[None]:
+    """No test inherits a reply another test's call held or gave back.
+
+    Tests share ids like "m1", so chat voice would leave that reply to a call.
+    """
+    yield
+    from bawthub.tts import call_turns, held_turns
+
+    for name in ("_call_messages", "_moved_on", "_released"):
+        vars(call_turns)[name].clear()
+    vars(held_turns)["_HELD"].clear()
+
+
+@pytest.fixture(autouse=True)
+def calls_read_no_events(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A test's call never opens llm-bawt's event stream by itself (TASK-4440)."""
+    from bawthub.tts import call_follow
+
+    monkeypatch.setattr(call_follow, "follow_call", lambda _user, _bot: None)
+
+
 class FakeHfEmbeddings:
     """Stands in for the HF repo the Moshi embedding check asks (TASK-1791).
 
@@ -97,9 +119,10 @@ def bots_exist(monkeypatch: pytest.MonkeyPatch) -> None:
 
     Tests of that check set their own fake over this one.
     """
-    from bawthub import main_websocket
+    from bawthub import main_websocket, voice_sessions
 
-    async def known(_bot_id: str) -> dict[str, str]:
-        return {}
+    async def known(_bot_id: str) -> dict[str, list[str]]:
+        return {"tags": []}
 
     monkeypatch.setattr(main_websocket, "call_bot_profile", known)
+    monkeypatch.setattr(voice_sessions, "call_bot_profile", known)

@@ -6,6 +6,7 @@ import { opsServicesView } from "../opsServiceProjects";
 import type { SystemHealthPayload } from "@/lib/systemHealth";
 import { syncProviderChecks } from "./checks";
 import { fetchProviderHealth } from "./probe";
+import { healthForNonAdmin } from "./nonAdmin";
 import { runSystemHealth } from "./run";
 
 /**
@@ -51,11 +52,12 @@ export function verdictSignature(payload: SystemHealthPayload): string {
 }
 
 let lastVerdict: string | null = null;
-let publishVerdict: (payload: SystemHealthPayload) => Promise<void> = publishHealthChanged;
+const publishBothViews = async (payload: SystemHealthPayload) => publishHealthChanged(payload, await healthForNonAdmin(payload));
+let publishVerdict: (payload: SystemHealthPayload) => Promise<void> = publishBothViews;
 let publishServices: (services: object) => Promise<void> = publishServicesChanged;
 /** Test seams. */
 export function setVerdictPublisher(fn: typeof publishVerdict | null, services: typeof publishServices | null = null): void {
-  publishVerdict = fn ?? publishHealthChanged;
+  publishVerdict = fn ?? publishBothViews;
   publishServices = services ?? publishServicesChanged;
   lastVerdict = null;
   lastInventory = null;

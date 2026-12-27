@@ -1,8 +1,9 @@
 import { Hono } from "hono";
 import { createLlmServiceCall, defaultLlmServiceDeps } from "../lib/auth/llmServiceClient";
 import type { AppEnv } from "../lib/env";
-import { boundUser } from "../lib/identity/requestUser";
+import { boundUser, requestUser, userRequired } from "../lib/identity/requestUser";
 import { contextRequestHost } from "../lib/originRequest";
+import { mayUse } from "../middleware/routeGuard";
 
 const call = createLlmServiceCall(
   defaultLlmServiceDeps, "/internal/profile-summary",
@@ -11,8 +12,8 @@ const call = createLlmServiceCall(
   { timeoutMs: 55_000, redirect: "error", handledStatuses: new Set([502, 503, 504]) },
 );
 
-export function createProfileSummaryRoutes(regenerate = (entityId: string) =>
-  call("POST", "/regenerate", { entity_id: entityId }),
+export function createProfileSummaryRoutes(regenerate = (entityType: "user" | "bot", entityId: string) =>
+  call("POST", "/regenerate", { entity_type: entityType, entity_id: entityId }),
 ) {
   const routes = new Hono<AppEnv>();
   routes.post("/api/chat/profile-summary/regenerate", async (c) => {
@@ -24,16 +25,25 @@ export function createProfileSummaryRoutes(regenerate = (entityId: string) =>
       || c.req.header("sec-fetch-site") === "cross-site") {
       return c.json({ error: "Same-origin request required." }, 403);
     }
-    const body = await c.req.json<{ entity_id?: unknown }>().catch(() => null);
-    if (typeof body?.entity_id !== "string" || !body.entity_id.trim()) {
+    const body = await c.req.json<{ entity_type?: unknown; entity_id?: unknown }>().catch(() => null);
+    if (typeof body?.entity_id !== "string" || !body.entity_id.trim()
+      || (body.entity_type !== "user" && body.entity_type !== "bot")) {
       return c.json({ error: "A profile is required." }, 400);
     }
-    // The body is a stale-view check, not an authority to choose a profile.
-    const entityId = boundUser(c, body.entity_id);
-    if (entityId instanceof Response) return entityId;
+    // First-run setup may edit a profile with no user chosen; this always needs one.
+    if (!requestUser(c)) return userRequired(c);
+    const entityType = body.entity_type;
+    let entityId = body.entity_id.trim();
+    // Whoever may edit a profile may summarize it; anyone may summarize their own.
+    if (!mayUse(c, "PATCH", `/api/chat/proxy/v1/profiles/${entityType}/${encodeURIComponent(entityId)}`)) {
+      if (entityType === "bot") return c.json({ error: "Only an admin can do this" }, 403);
+      const own = boundUser(c, entityId);
+      if (own instanceof Response) return own;
+      entityId = own;
+    }
 
     try {
-      const reply = await regenerate(entityId);
+      const reply = await regenerate(entityType, entityId);
       if (reply.status === 200) return c.json(reply.body);
       const detail = (reply.body as { detail?: unknown } | null)?.detail;
       if (reply.status === 404 && detail === "Not Found") {

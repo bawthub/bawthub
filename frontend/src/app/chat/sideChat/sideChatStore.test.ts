@@ -131,6 +131,15 @@ test("start and end rows wrap the side and a running Main reply stays above the 
   assert.equal(out.before[2]?.[0].mainReplyAt, undefined, "a reply that finished after the start isn't its starting point");
 });
 
+test("a reply watched live, stamped with its start, still counts as running until it finished", () => {
+  const messages = [
+    line("m0", 50), line("r0", 60, { role: "assistant", replyToMessageId: "m0" }),
+    line("m1", 90), line("r1", 91, { role: "assistant", replyToMessageId: "m1", completedAt: 105 }),
+  ];
+  const out = sideTimeline(messages, messages.map(() => null), [side()], { hasOlder: false, hasNewer: false });
+  assert.equal(out.after[0].mainReplyAt, 60);
+});
+
 test("a just opened side sits below the newest message, and not on a partial page", () => {
   const messages = [line("m1", 50), line("r1", 60, { role: "assistant", replyToMessageId: "m1" })];
   const at = (hasNewer: boolean) => sideTimeline(messages, [null, null], [side()], { hasOlder: false, hasNewer }).after;

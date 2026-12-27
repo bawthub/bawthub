@@ -8,6 +8,7 @@
  * so a window keeps whichever is newer (a replayed event can arrive after a
  * resync reload).
  */
+import type { NotificationReadScope } from "@/lib/wire/notifications";
 import type { BotReplyNotification } from "@prisma/client";
 import { prisma } from "./prisma";
 import { publishNotificationChanged } from "./taskWrites/publish";
@@ -26,15 +27,6 @@ export interface NotificationItem {
   createdAt: string;
   readAt: string | null;
   metadata: Record<string, unknown> | null;
-}
-
-/** The read scope of a committed mark-read (exactly the route's filter). */
-export interface NotificationReadScope {
-  read_at: string;
-  all?: boolean;
-  ids?: string[];
-  bot_id?: string | null;
-  approval_request_ids?: string[];
 }
 
 export function notificationItem(row: BotReplyNotification): NotificationItem {
@@ -61,7 +53,6 @@ export async function readUnreadByBot(entityId: string): Promise<UnreadByBot> {
 
 /** llm-bawt's per-event row cap (routes/task_events.py MAX_NOTIFICATION_ITEMS). */
 const MAX_EVENT_ITEMS = 100;
-
 
 /**
  * Publish what a committed write changed for `entityId`: the rows keyed by

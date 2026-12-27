@@ -27,6 +27,7 @@ export function useSetupConnections({ adminReady, mainStep, draft, setDraft }: S
   const routeRefresh = useRef({ issued: 0, applied: 0 });
   const [answer, setAnswer] = useState<Answer | null>(unfinishedAnswer);
   const [testing, setTesting] = useState(false);
+  const [deciding, setDeciding] = useState(false);
   // undefined while loading; null until one has answered a test message.
   const [connection, setConnection] = useState<ReadyConnection | null | undefined>(undefined);
   const [seeded, setSeeded] = useState(false);
@@ -145,7 +146,7 @@ export function useSetupConnections({ adminReady, mainStep, draft, setDraft }: S
 
   return {
     seeded, seedError, retryPrepare, routes, endpoints, eligibleEndpoints, teamModels, modelIssue, recheckModel,
-    answer, setAnswer, testing, setTesting, connection, changeConnection,
+    answer, setAnswer, testing, setTesting, deciding, setDeciding, connection, changeConnection,
   };
 }
 

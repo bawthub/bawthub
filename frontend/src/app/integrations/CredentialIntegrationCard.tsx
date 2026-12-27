@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Button, Input, Notice } from "@/lib/ui";
+import { Button, Input, Notice, useSaveSection } from "@/lib/ui";
 import AnnouncementSpeakers, { useAnnouncementSpeakers } from "./AnnouncementSpeakers";
 import { integrationsApi, integrationTests, type CredentialField, type IntegrationDescriptor } from "./api";
 
@@ -24,6 +24,7 @@ export default function CredentialIntegrationCard({ item, onChanged }: { item: I
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [confirming, setConfirming] = useState(false);
+  const [removeError, setRemoveError] = useState<string | null>(null);
   const [tested, setTested] = useState<{ ok: boolean; message: string } | null>(null);
   const oneOf = item.requires_one_of ?? [];
   const check = integrationTests[item.id];
@@ -35,6 +36,7 @@ export default function CredentialIntegrationCard({ item, onChanged }: { item: I
   const speakers = useAnnouncementSpeakers(
     homeAssistant && item.configured && !item.managed_elsewhere ? savedUrl : null);
   const dirty = credentialsDirty || speakers.dirty;
+  useSaveSection({ dirty: dirty && !item.managed_elsewhere, discard: () => { setValues(initialValues(fields)); speakers.reset(); } });
 
   if (item.managed_elsewhere) {
     return <Notice tone="warning" size="sm">
@@ -42,10 +44,16 @@ export default function CredentialIntegrationCard({ item, onChanged }: { item: I
     </Notice>;
   }
 
-  const perform = async (kind: NonNullable<typeof busy>, fn: () => Promise<unknown>, success: string) => {
-    setBusy(kind); setError(null); setNotice(null); setTested(null);
-    try { await fn(); setNotice(success); await onChanged(); }
-    catch (e) { setError(e instanceof Error ? e.message : "Integration request failed."); }
+  const remove = async () => {
+    setBusy("disconnect"); setError(null); setNotice(null); setTested(null); setRemoveError(null);
+    try {
+      await integrationsApi.disconnect(item.id);
+      setValues(initialValues(fields.map((f) => f.kind === "secret" ? { ...f, set: false } : { ...f, value: "" })));
+      setConfirming(false);
+      setNotice(`${item.label} settings removed.`);
+      await onChanged();
+    }
+    catch (e) { setRemoveError(e instanceof Error ? e.message : "Integration request failed."); }
     finally { setBusy(null); }
   };
 
@@ -90,8 +98,6 @@ export default function CredentialIntegrationCard({ item, onChanged }: { item: I
   };
 
   return <div className="space-y-6">
-    {(notice || error) && <Notice tone={error ? "error" : "success"} size="sm">{error || notice}</Notice>}
-
     <form onSubmit={(event) => void save(event)} className="space-y-3">
       <h3 className={section}>Credentials</h3>
       {fields.map((f) => {
@@ -120,6 +126,7 @@ export default function CredentialIntegrationCard({ item, onChanged }: { item: I
         <Button type="submit" variant="primary" size="lg" loading={busy === "save"} disabled={!!busy}>{item.configured ? "Save changes" : "Save"}</Button>
         {(check || homeAssistant) && <Button type="button" variant="secondary" size="lg" loading={busy === "test"} disabled={!!busy} onClick={() => void runTest()}>{`${dirty ? "Save and test" : "Test"}${homeAssistant ? " connection" : ""}`}</Button>}
       </div>
+      {(notice || error) && <Notice tone={error ? "error" : "success"} size="sm" live>{error || notice}</Notice>}
       {tested && <Notice tone={tested.ok ? "success" : "warning"} size="sm" live>{tested.message}</Notice>}
     </form>
 
@@ -128,12 +135,11 @@ export default function CredentialIntegrationCard({ item, onChanged }: { item: I
       {confirming
         ? <div className="flex flex-col gap-2 rounded-xl border border-red-400/25 bg-red-500/[0.07] p-3 sm:flex-row sm:items-center">
           <p className="flex-1 text-caption text-red-100">Remove the saved {item.label} settings and keys?</p>
-          <div className="flex gap-2"><Button variant="ghost" size="md" onClick={() => setConfirming(false)}>Cancel</Button>
-            <Button variant="danger" size="md" loading={busy === "disconnect"} onClick={() => void perform("disconnect", async () => {
-              await integrationsApi.disconnect(item.id); setValues(initialValues(fields.map((f) => f.kind === "secret" ? { ...f, set: false } : { ...f, value: "" }))); setConfirming(false);
-            }, `${item.label} settings removed.`)}>Remove</Button></div>
+          <div className="flex gap-2"><Button variant="ghost" size="md" disabled={!!busy} onClick={() => { setConfirming(false); setRemoveError(null); }}>Cancel</Button>
+            <Button variant="danger" size="md" loading={busy === "disconnect"} disabled={!!busy} onClick={() => void remove()}>Remove</Button></div>
         </div>
         : <Button variant="danger" size="md" disabled={!!busy} onClick={() => setConfirming(true)}>Remove {item.label}</Button>}
+      {removeError && <Notice tone="error" size="sm">{removeError}</Notice>}
     </section>}
   </div>;
 }

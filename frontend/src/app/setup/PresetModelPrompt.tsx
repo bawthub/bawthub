@@ -25,7 +25,7 @@ export function PresetModelPrompt({ accessKey, onAdded, open, onOpenChange }: {
   return (
     <div className="space-y-3 rounded-xl border border-cyan-300/20 bg-cyan-400/[0.06] p-4">
       <p className="text-body leading-6 text-white/75">
-        Your bots don’t have a chat model yet. Choose one from the provider you connected; the selected bots will use it.
+        Your bots don’t have a chat model yet. Choose one and the selected bots will use it. If you haven’t connected an AI service yet, you can do that here too.
       </p>
       <button
         type="button"

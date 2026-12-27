@@ -1,4 +1,5 @@
 import { ApiError, requestJson } from "@/lib/apiClient";
+import { asSentence } from "@/lib/asSentence";
 
 export type PurgeScope = "delete_profile_and_purge_data" | "purge_data";
 
@@ -139,7 +140,7 @@ export function purgeRefusal(error: unknown, scope: PurgeScope): PurgeRefusal {
   }
   // Turned away by the route guard, before the purge route ran.
   if (error instanceof ApiError && error.code && (error.status === 401 || error.status === 403)) {
-    return { status: error.status, code: error.code, message: `${error.message}. Nothing was deleted.` };
+    return { status: error.status, code: error.code, message: `${asSentence(error.message)} Nothing was deleted.` };
   }
   return { status: error instanceof ApiError ? error.status : 0, code: "unknown", message: UNKNOWN_OUTCOME[scope] };
 }

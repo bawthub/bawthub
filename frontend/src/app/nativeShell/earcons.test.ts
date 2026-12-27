@@ -104,6 +104,22 @@ test("the caller speaking fades the tone, which waits for them to finish", (t) =
   assert.deepEqual(log, ["working 1500", "fade 1600", "working 5100"]);
 });
 
+test("a failed turn has no working tone, ringing or to come; the next turn has", (t) => {
+  const { player, wait, log } = timeline(t);
+  player.update(at("waiting_llm"));
+  wait(1600);
+  const turnFailed = true;
+  player.update(at("waiting_llm", { turnFailed }));
+  wait(20_000);
+  player.update(at("speaking_tts", { turnFailed, botSpeaking: true }));
+  player.update(at("speaking_tts", { turnFailed }));
+  wait(20_000);
+  player.update(at("listening"));
+  player.update(at("waiting_llm"));
+  wait(2000);
+  assert.deepEqual(log, ["working 1500", "fade 1600", "working 43100"]);
+});
+
 test("hanging up stops the tone", (t) => {
   const { player, wait, log } = timeline(t);
   player.update(at("waiting_llm"));

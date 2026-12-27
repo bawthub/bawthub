@@ -33,7 +33,9 @@ interface VoicePickerPanelProps {
   /** The selected voice itself can't be spoken (TASK-1791), not the service. */
   voiceUnavailableReason?: string | null;
   voices: MultiProviderVoice[];
+  /** Until the list is read, or if it can't be, `voices` holds at most the bot's own voice. */
   voicesLoading: boolean;
+  voicesFailed?: boolean;
   /** Whether streaming voice is turned on (the global on/off preference). */
   enabled: boolean;
   /** Flip the on/off preference (also primes the AudioContext when enabling). */
@@ -93,6 +95,7 @@ export default function VoicePickerPanel({
   voiceUnavailableReason,
   voices,
   voicesLoading,
+  voicesFailed = false,
   enabled,
   onToggleEnabled,
   volume,
@@ -136,7 +139,7 @@ export default function VoicePickerPanel({
   const statusText = voiceUnavailableReason
     ? "Selected voice unavailable"
     : ttsUp === null
-      ? "Checking voice service…"
+      ? voicesFailed ? "Couldn't check voice service" : "Checking voice service…"
       : ttsUp
         ? "Voice service ready"
         : "Voice service offline";
@@ -203,7 +206,7 @@ export default function VoicePickerPanel({
               </button>
             ))}
             <button type="button" aria-pressed={favoritesOnly} onClick={() => setFavoritesOnly(!favoritesOnly)} className={chip(favoritesOnly)}>
-              <Star aria-hidden="true" className="mr-1 inline h-3.5 w-3.5 align-[-2px]" />Favorites · {favoriteCount}
+              <Star aria-hidden="true" className="mr-1 inline h-3.5 w-3.5 align-[-2px]" />Favorites{!voicesLoading && !voicesFailed && ` · ${favoriteCount}`}
             </button>
           </div>
   );
@@ -212,8 +215,10 @@ export default function VoicePickerPanel({
       {/* Voice grid — the popup body is the one scroller. No top padding:
           rows would scroll through that gap above the sticky group header. */}
       <div data-voice-list="" tabIndex={-1} className={`min-h-0 flex-1 overflow-y-auto px-2 outline-none pb-2${dense ? "" : " max-sm:overflow-visible"}`} style={dense ? { maxHeight: "clamp(10rem, calc(var(--chat-menu-h) - 24rem), 30rem)" } : undefined}>
-        {voicesLoading && voices.length === 0 ? (
+        {voicesLoading ? (
           <p className="py-10 text-center text-label text-white/50">Loading voices…</p>
+        ) : voicesFailed ? (
+          <p role="alert" className="py-10 text-center text-label text-white/45">Couldn&apos;t load voices.</p>
         ) : voices.length === 0 ? (
           <p className="py-10 text-center text-label text-white/45">No voices available.</p>
         ) : matchCount === 0 ? (

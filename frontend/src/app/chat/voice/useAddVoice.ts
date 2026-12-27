@@ -24,7 +24,7 @@ export function addedFromRow(row: AddableVoice): AddedVoice {
 }
 
 type ProviderStatus = {
-  name: string; configured?: boolean; healthy?: boolean; extras?: { cloning?: unknown; power?: unknown };
+  name: string; configured?: boolean; healthy?: boolean; extras?: { cloning?: unknown; power?: unknown; paused?: unknown };
 };
 
 /**
@@ -41,7 +41,10 @@ export function addSources(providers: ProviderStatus[] | null, pocketOn: boolean
   // Older voice backends don't report cloning; keep offering it there.
   const cloning = status("pocket")?.extras?.cloning;
   const pocketCloneOn = pocketOn && cloning !== false;
-  const azureOn = !!status("azure")?.configured;
+  const azure = status("azure");
+  const azureOn = !!azure?.configured && !!azure.healthy;
+  // Connected, but the Azure plan's call quota ran out: only Azure's reset or a bigger plan helps.
+  const azurePaused = !!azure?.extras?.paused;
   const grok = status("grok");
   const grokOn = !!grok?.configured && !!grok.healthy;
   const unavailable: string[] = [];
@@ -50,10 +53,13 @@ export function addSources(providers: ProviderStatus[] | null, pocketOn: boolean
   if (providers !== null) {
     if (!moshiOn) unavailable.push("Moshi voices need a Moshi voice server. To use one on another machine, add it in Settings › Integrations › Moshi server.");
     // TASK-2664: Pocket without cloning keeps its chip; the sheet links to turning cloning on.
-    if (!azureOn) unavailable.push("Azure voices need Azure Speech connected first.");
+    if (!azureOn) unavailable.push(!azure?.configured ? "Azure voices need Azure Speech connected first."
+      : azurePaused ? "Azure voices can't speak right now: your Azure plan is out of calls. They come back when Azure resets it, or sooner on a bigger plan."
+        : "Azure voices aren't reachable right now.");
     if (!moshiOn) needs.moshi = moshi?.configured ? "Moshi isn't reachable right now" : "Needs a Moshi voice server";
     if (!pocketOn) needs.pocket = "Pocket is turned off";
-    if (!azureOn) needs.azure = "Needs Azure Speech connected";
+    if (!azureOn) needs.azure = !azure?.configured ? "Needs Azure Speech connected"
+      : azurePaused ? "Your Azure plan is out of calls right now" : "Azure isn't reachable right now";
     if (!grokOn) needs.grok = grok?.configured ? "Grok isn't reachable right now" : "Needs xAI connected";
     if (!grokOn) unavailable.push(grok?.configured ? "Grok voices aren't reachable right now." : "Grok voices need xAI connected first.");
   }
@@ -195,9 +201,17 @@ export function useAddVoice(backendServerUrl: string, shared?: SharedTtsConfig) 
     azure: configLoading || (azureOn && library.azureVoices === null && !library.azureError),
     grok: configLoading || (grokOn && grokVoices === null && !grokError),
   };
+  const libraryFailed = Object.values(library.libraryErrors).some(Boolean);
+  /** The provider's voices couldn't be read, so "none" would be a guess. */
+  const failedBy: Record<AddProvider, boolean> = {
+    moshi: !!configError || libraryFailed,
+    pocket: !!configError || libraryFailed,
+    azure: !!configError || !!library.azureError,
+    grok: !!configError || !!grokError,
+  };
   const errors = [configError, library.azureError, grokError, ...Object.values(library.libraryErrors)].filter(Boolean) as string[];
   // `pocketOn` here means Pocket can copy a voice: every Pocket row in this sheet is a clone.
-  return { rows, pocketIds, loadingBy, azureLoading: library.azureLoading, errors, moshiOn, azureOn, grokOn, pocketOn, unavailable, needs, sourcesKnown: !!config && providersRead, add, registerPocket, savedOf, refresh, pocketNeedsCloning: pocketEnabled && !pocketOn && providers !== null,
+  return { rows, pocketIds, loadingBy, failedBy, azureLoading: library.azureLoading, errors, moshiOn, azureOn, grokOn, pocketOn, unavailable, needs, sourcesKnown: !!config && providersRead, add, registerPocket, savedOf, refresh, pocketNeedsCloning: pocketEnabled && !pocketOn && providers !== null,
     /** Curated voices per provider (enabled), for the page's "N added". */
     addedCount: { moshi: existing?.moshiPaths.size ?? 0, pocket: existing?.pocketIds.size ?? 0, azure: existing?.azureIds.size ?? 0, grok: existing?.grokIds.size ?? 0 } as Record<AddProvider, number> };
 }

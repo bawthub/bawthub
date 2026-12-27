@@ -133,12 +133,13 @@ def inventory(project):
     )
     for line in rows:
         parts = line.split()
-        if len(parts) != 2 or not SERVICE.fullmatch(parts[1]):
+        match = SERVICE.fullmatch(parts[1]) if len(parts) == 2 else None
+        if not match:
             continue
         row = json.loads(run(["docker", "inspect", "--format", template, parts[0]]))
         houses.append(
             House(
-                SERVICE.fullmatch(parts[1])[1],
+                match[1],
                 row["id"],
                 row["project"],
                 row["service"],

@@ -9,8 +9,10 @@
  * Every other request passes straight through: the worker caches nothing else.
  *
  * Web push (TASK-2812): this is also the app's one service worker for push.
- * A push carries {title, body, url, tag}; tapping the notification focuses an
- * open BawtHub window and sends it to `url` (an app path), or opens one.
+ * A push carries {title, body, url, tag, image?, icon?}; tapping the notification
+ * focuses an open BawtHub window and sends it to `url` (an app path), or opens
+ * one. `image` and `icon` are app paths the browser loads with the user's
+ * sign-in; one it can't load is left out and the text still shows.
  */
 
 const SHARE_CACHE = "bawthub-share-target";
@@ -72,10 +74,11 @@ self.addEventListener("push", (event) => {
   }
   const options = {
     body: data.body || "",
-    icon: "/icon-192.png",
+    icon: data.icon ? appPath(data.icon) : "/icon-192.png",
     badge: "/icon-192.png",
     data: { url: appPath(data.url) },
   };
+  if (data.image) options.image = appPath(data.image);
   // Same tag replaces that bot's previous notification; renotify still buzzes.
   if (data.tag) {
     options.tag = data.tag;

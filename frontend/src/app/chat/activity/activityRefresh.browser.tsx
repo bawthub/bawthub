@@ -30,7 +30,7 @@ export async function runActivityRefreshBrowserTest() {
   try {
     flushSync(() => root.render(<Fixture bot={bot} expose={next => { api = next; }} />));
     await api.fetchToolActivity([message], true, false);
-    await new Promise(requestAnimationFrame);
+    for (let i = 0; i < 60 && !api.activityError; i++) await new Promise(requestAnimationFrame);
     return { name: 'failed background tool refresh preserves rendered activity', ok: useChatStore.getState().getBotState(bot).activityByMessageId[message.id!] === originalCalls && api.activityError === 'Tool activity unavailable' };
   } finally {
     window.fetch = originalFetch;

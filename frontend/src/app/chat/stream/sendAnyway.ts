@@ -11,16 +11,20 @@
  */
 import type { NotificationAction } from "@/lib/notifications/useNotificationStore";
 import type { GateRefusal } from "@/lib/systemGate";
+import type { MessageAttachment } from "../messageTypes";
 
 export type SendAnywaySender = (text: string) => unknown;
 
+/** Sends a failed message again, with the files it had. */
+export type RetrySender = (text: string, attachments?: MessageAttachment[]) => unknown;
+
 const senders = new Map<string, SendAnywaySender>();
 /** TASK-3484: ordinary senders for Retry on a failed bubble. */
-const retrySenders = new Map<string, SendAnywaySender>();
+const retrySenders = new Map<string, RetrySender>();
 
 /** Registers the bot's sender (and, optionally, its ordinary Retry sender);
  * returns the unregister function. */
-export function registerSendAnyway(botId: string, send: SendAnywaySender, retry?: SendAnywaySender): () => void {
+export function registerSendAnyway(botId: string, send: SendAnywaySender, retry?: RetrySender): () => void {
   senders.set(botId, send);
   if (retry) retrySenders.set(botId, retry);
   return () => {
@@ -30,7 +34,7 @@ export function registerSendAnyway(botId: string, send: SendAnywaySender, retry?
 }
 
 /** The bot's ordinary sender, or undefined when no composer for it is mounted. */
-export function retrySender(botId: string): SendAnywaySender | undefined {
+export function retrySender(botId: string): RetrySender | undefined {
   return retrySenders.get(botId);
 }
 

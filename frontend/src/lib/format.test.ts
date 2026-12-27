@@ -22,7 +22,8 @@ test("clocks run past an hour in minutes unless asked for hours", () => {
   assert.equal(formatClock(3599, { hours: true }), "59:59");
 });
 
-test("sizes and work time without a value say so", () => {
+test("sizes, tokens and work time without a value say so", () => {
+  assert.equal(formatTokens(Number.NaN), "—");
   assert.equal(formatBytes(Number.NaN), "—");
   assert.equal(formatWorkTime(null), "Unavailable");
   assert.equal(formatWorkTime(185 * 60_000), "3h 5m");

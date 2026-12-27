@@ -6,6 +6,7 @@
  * database, a log or a reply. Every call goes server to server; the browser
  * only ever sees the list, the policy and an error code.
  */
+import type { IssuedName, NamePolicy } from "@/lib/wire/settings";
 import { AuthUnavailable, secretStore } from "./auth/secrets";
 
 export const NAME_SERVICE_SECRET = "lan-names";
@@ -22,23 +23,6 @@ export class NameServiceFailure extends Error {
 }
 
 export type NameServiceConnection = { url: string; token: string };
-
-export type IssuedName = {
-  id: string;
-  name: string;
-  aliases: string[];
-  status: "active" | "suspended" | "deleted";
-  created: number | null;
-  seen: number | null;
-  country: string | null;
-  ip: string | null;
-  reason: string | null;
-  changed: number | null;
-  /** TASK-3220: a deleted name the operator freed for anyone to claim. */
-  released?: boolean;
-};
-
-export type NamePolicy = { blocked: string[]; reserved: string[]; disclaimer: string };
 
 export type NameList = { suffix: string; enrollment: "open" | "closed"; capacity: number; count: number; names: IssuedName[] };
 

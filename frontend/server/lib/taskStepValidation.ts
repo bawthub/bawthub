@@ -1,31 +1,6 @@
 import type { $Enums } from "@prisma/client";
+import { STEP_STATUSES, STEP_TYPES, type StepStatus, type StepType } from "@/lib/wire/tasks";
 import { normalizeStatus, type StatusValidationResult } from "./statusValidation";
-
-export const STEP_TYPES = [
-  "PLAN",
-  "READ_FILE",
-  "EDIT_FILE",
-  "CREATE_FILE",
-  "DELETE_FILE",
-  "RUN_COMMAND",
-  "SEARCH",
-  "ASK_USER",
-  "REVIEW",
-] as const;
-
-export type StepType = (typeof STEP_TYPES)[number];
-
-// Mirrors Prisma's StepStatus enum (TASK-1313). A status outside it used to
-// reach Prisma and surface as an opaque 500 instead of a 400.
-export const STEP_STATUSES = [
-  "PENDING",
-  "RUNNING",
-  "COMPLETED",
-  "FAILED",
-  "SKIPPED",
-] as const;
-
-export type StepStatus = (typeof STEP_STATUSES)[number];
 
 // Compile-time parity with the schema: adding or removing an enum value in
 // prisma/schema.prisma without updating these lists fails the type-check.

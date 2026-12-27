@@ -22,6 +22,7 @@ const genericFields: Readonly<Record<string, string>> = {
   bots_grant_set: "Audit acknowledgement; the requested patch matters more than a before/after.",
   bots_profile_patch: "Audit acknowledgement; the requested patch matters more than a before/after.",
   browser_check_session: "Session state stays as returned without inferring connectivity.",
+  call_switch: "Whether the call moved, and to whom, reads as labels.",
   companion_memory_search: "Memory rows read as labelled fields.",
   companion_remember: "Short write acknowledgement.",
   computer_access_request: "Request acknowledgement; the card below it asks the user.",

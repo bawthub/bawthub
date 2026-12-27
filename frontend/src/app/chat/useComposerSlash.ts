@@ -1,5 +1,6 @@
 import { useCallback, useMemo, useState, type KeyboardEvent, type RefObject } from "react";
 import { parseSlash, resolveSlashOutcome, type SlashCommand } from "@/lib/slashCommands";
+import { useOverlayEscape } from "@/lib/ui/useOverlayEscape";
 import { runAppAction } from "../appActions/appActionStore";
 import { useSlashCommands } from "./useSlashCommands";
 import { useSlashCommandEditor } from "./useSlashCommandEditor";
@@ -33,6 +34,7 @@ export function useComposerSlash({ inputValue, setInputValue, textareaRef, handl
   const { commands, create, update, remove } = useSlashCommands();
   const slash = useMemo(() => parseSlash(inputValue, commands), [inputValue, commands]);
   const visible = !dmActive && slash.active && slash.matches.length > 0 && !closed;
+  useOverlayEscape(visible, () => setClosed(true), { within: textareaRef });
   const activeCmd: SlashCommand | undefined = visible
     ? slash.matches[Math.min(activeIdx, slash.matches.length - 1)]
     : undefined;
@@ -128,11 +130,6 @@ export function useComposerSlash({ inputValue, setInputValue, textareaRef, handl
     if (e.key === "ArrowUp") {
       e.preventDefault();
       setActiveIdx((i) => (i - 1 + n) % n);
-      return true;
-    }
-    if (e.key === "Escape") {
-      e.preventDefault();
-      setClosed(true);
       return true;
     }
     if (e.key === "Tab") {

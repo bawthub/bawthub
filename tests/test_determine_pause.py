@@ -266,3 +266,28 @@ def test_the_turn_stays_open_while_the_callers_voice_is_heard() -> None:
         handler.user_turn_last_word = " done."
         handler.review.caller_voice_in_last = lambda _s: True  # type: ignore[method-assign]
         assert handler.determine_pause() is expected
+
+
+@pytest.mark.parametrize(
+    ("last_word", "silence_sec", "prepares"),
+    [
+        ("lights.", 0.2, False),
+        ("lights.", 0.4, True),
+        # An unfinished sentence waits longer, so it is prepared later.
+        ("lights", 0.4, False),
+        ("lights", 1.6, True),
+    ],
+)
+def test_the_turn_is_prepared_shortly_before_the_pause_ends_it(
+    last_word: str, silence_sec: float, prepares: bool
+) -> None:
+    """TASK-4250."""
+    handler = _make_handler(replace(_GOOD, silence_sec=silence_sec, word_count=5))
+    handler.user_turn_last_word = last_word
+    asked: list[bool] = []
+    handler.review.prepare = lambda: asked.append(True)  # type: ignore[method-assign]
+    stt = handler.stt_link.stt
+    assert stt is not None
+    handler._prepare_near_pause(stt)  # pyright: ignore[reportPrivateUsage]
+    assert bool(asked) is prepares
+    assert handler.determine_pause() is False

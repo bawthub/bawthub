@@ -1,10 +1,8 @@
 /** TASK-3047: outside its chat the call lives in the top bar (pill or in-flow row), never over the page. */
-import "./RecallEvidence.mounted.dom";
+import "@/lib/testing/dom";
 import assert from "node:assert/strict";
 import test from "node:test";
 import React, { act } from "react";
-import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
 import { createRoot } from "react-dom/client";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -74,23 +72,6 @@ test("the narrow row carries the same controls and nothing renders without a cal
   const none = await mount("pill");
   assert.ok(none.host.querySelector(".call-bar") === null);
   await none.done();
-});
-
-test("the in-page call takes layout: no fixed or absolute placement, no above-dialog stage", () => {
-  const css = readFileSync(fileURLToPath(new URL("./CallFollowerCard.css", import.meta.url)), "utf8");
-  assert.ok(!/call-fol-stage|--call-fol-lift/.test(css), "floating stage and composer lift are gone");
-  for (const rule of css.match(/\.call-bar[^{]*\{[^}]*\}/g) ?? []) assert.ok(!/position:\s*(fixed|absolute)/.test(rule), rule);
-  assert.match(css, /@container topbar/);
-});
-
-test("the pill never shrinks: it sticks left of the right panel and keeps the full name", () => {
-  const css = readFileSync(fileURLToPath(new URL("./CallFollowerCard.css", import.meta.url)), "utf8");
-  const pill = css.match(/\.call-bar-pill \{([^}]*)\}/)![1];
-  assert.match(pill, /flex:\s*none/);
-  assert.match(pill, /position:\s*sticky/);
-  assert.match(pill, /right:\s*calc\(var\(--app-right-panel-width, 0px\)/);
-  assert.doesNotMatch(pill, /max-width/);
-  assert.match(css, /\.call-bar-pill \.call-bar-name, \.call-bar-pill \.call-bar-state \{[^}]*overflow:\s*visible/);
 });
 
 const PENDING = () => ({ text: "Move it to Friday.", seconds: 5, deadline: Date.now() + 5000 });

@@ -2,6 +2,7 @@
 
 import { useEffect, useId, useRef, useState, type RefObject } from "react";
 import { ArrowDown, ArrowDownToLine, ArrowUp, Check, ChevronDown, ChevronUp, Layers3, ListStart, Loader2, MessageSquare, ScanLine, X } from "lucide-react";
+import { useOverlayEscape } from "@/lib/ui/useOverlayEscape";
 import type { MessageNavigationFilter, PromptSeekDirection } from "./promptSeek";
 import { isEditableElement, isKeyboardScrollKey } from "./scrollInput";
 
@@ -97,6 +98,7 @@ export default function ChatNavigatorBar({
     document.addEventListener("pointerdown", dismiss);
     return () => document.removeEventListener("pointerdown", dismiss);
   }, [menuOpen]);
+  useOverlayEscape(menuOpen && showLatest && !dismissed, () => { setMenuOpen(false); triggerRef.current?.focus(); });
   // While collapsed, a real scroll gesture on the transcript expands the bar.
   // Listen to input, not scroll events: collapsing or streaming can move the
   // transcript without the reader asking for anything.
@@ -183,12 +185,6 @@ export default function ChatNavigatorBar({
       data-chat-navigator=""
       data-with-steps={navigationEnabled ? "" : undefined}
       className={strip}
-      onKeyDown={(event) => {
-        if (event.key !== "Escape" || !menuOpen) return;
-        event.stopPropagation();
-        setMenuOpen(false);
-        triggerRef.current?.focus();
-      }}
     >
       {surface}
       <div className="relative flex w-fit max-w-full min-w-0 items-center gap-2">

@@ -39,6 +39,7 @@ import { useBotColors } from "@/lib/bots/useBotColors";
 import { useTaskModalStore } from "@/lib/useTaskModalStore";
 import { isAgentBot, useBots } from "@/lib/useBots";
 import { useTasksGrid, type AllTasksRow } from "../_components/useTasksGrid";
+import RetryButton from "../_components/RetryButton";
 import { BoardCard, BoardDraggable } from "./BoardCard";
 import { BoardColumn } from "./BoardColumn";
 import { BoardDrawer } from "./BoardDrawer";
@@ -80,6 +81,7 @@ import {
   archiveToggle,
   columnCards,
   dropIntent,
+  focusSlot,
   laneLook,
   openTasksByBot,
   type DropSlot,
@@ -93,6 +95,13 @@ const BOARD_HEIGHT_ESTIMATE =
 
 /** Notices above the page: they come and go while the board is open. */
 const NOTICE_VARS = ["--ops-strip-offset", "--event-row-offset"];
+
+/**
+ * Holding a card near an edge scrolls that way. Sideways only in the outer 8%:
+ * at dnd-kit's 20%, reordering a card in the last column on screen slid the
+ * next column under the finger and moved the card there.
+ */
+const EDGE_SCROLL = { threshold: { x: 0.08, y: 0.2 } };
 
 /** Side-by-side columns from the task-cards breakpoint (globals.css). */
 const SIDE_BY_SIDE_QUERY = "(min-width: 768px)";
@@ -187,7 +196,7 @@ function PagerTabs({
 }
 
 export default function TasksBoardPage() {
-  const { data, isLoading, isError, dataUpdatedAt } = useTasksGrid();
+  const { data, isLoading, isError, isFetching, refetch, dataUpdatedAt } = useTasksGrid();
   const { bots } = useBots();
   const colorMap = useBotColors();
   const openTask = useTaskModalStore((s) => s.openTask);
@@ -210,8 +219,10 @@ export default function TasksBoardPage() {
   const rows = useMemo(() => data?.tasks ?? [], [data]);
   const taskById = useMemo(() => new Map(rows.map((t) => [t.id, t])), [rows]);
   const narrowed = query.trim() !== "" || activeTaskRowFilterCount(filters) > 0;
-  // Ages are relative to the last fetch, so render stays pure.
-  const now = dataUpdatedAt || 0;
+  // Ages are relative to the last fetch, or to opening the page on tasks
+  // already loaded, so render stays pure.
+  const [openedAt] = useState(() => Date.now());
+  const now = dataUpdatedAt ? Math.max(dataUpdatedAt, openedAt) : 0;
   // The columns and drawers, laid out by the same rules GET /api/tasks/board
   // uses (lib/taskBoard). Windowed lanes show the tasks updated within the
   // toolbar's time filter (?updated=); the rest are counted for the lane's
@@ -315,14 +326,19 @@ export default function TasksBoardPage() {
   const [dragging, setDragging] = useState<{ task: AllTasksRow; width: number } | null>(null);
   const [blocking, setBlocking] = useState<AllTasksRow | null>(null);
   const [parking, setParking] = useState<AllTasksRow | null>(null);
+  const [creatingFirst, setCreatingFirst] = useState(false);
   const [backlogSort, setBacklogSort] = useState<BacklogSort>("priority");
   // Where the dragged card would land in the focus order, drawn on the card it sits next to.
   const [hint, setHint] = useState<DropSlot | null>(null);
+  // The column to light while the pointer is over a card that isn't in focus: the
+  // drop lands elsewhere in that column (focusSlot), maybe with no card to draw it on.
+  const [litLane, setLitLane] = useState<BoardLane["id"] | null>(null);
   const slotOf = (event: DragMoveEvent | DragEndEvent): DropSlot | null => {
     const { over, active: drag } = event;
     const target = over?.data.current as BoardDropData | undefined;
     if (!over || target?.lane.focus !== "focused") return null;
-    return dropSlot({ data: target, rect: over.rect }, drag.rect.current.translated);
+    const slot = dropSlot({ data: target, rect: over.rect }, drag.rect.current.translated);
+    return focusSlot(slot, String(drag.id), focusOrder(rows));
   };
   const onDragStart = ({ active: drag }: DragStartEvent) => {
     const task = taskById.get(String(drag.id));
@@ -332,10 +348,14 @@ export default function TasksBoardPage() {
     const slot = slotOf(event);
     const next = slot && slot.anchorId !== String(event.active.id) ? slot : null;
     setHint((prev) => (prev?.anchorId === next?.anchorId && prev?.placement === next?.placement ? prev : next));
+    const target = event.over?.data.current as BoardDropData | undefined;
+    const redirected = !!target && "cardId" in target && target.cardId !== String(event.active.id) && !focusOrder(rows).includes(target.cardId);
+    setLitLane(redirected ? target.lane.id : null);
   };
   const endDrag = () => {
     setDragging(null);
     setHint(null);
+    setLitLane(null);
   };
   const onDragEnd = (event: DragEndEvent) => {
     endDrag();
@@ -387,7 +407,7 @@ export default function TasksBoardPage() {
   }
   if (isError) {
     return (
-      <Notice tone="error" title="Couldn’t load tasks">The task service did not return the board.</Notice>
+      <Notice tone="error" title="Couldn’t load tasks" action={<RetryButton onRetry={() => void refetch()} retrying={isFetching} />}>The task service did not return the board.</Notice>
     );
   }
 
@@ -412,7 +432,7 @@ export default function TasksBoardPage() {
       <div {...{ [MOBILE_CHROME_ATTR]: "slide" }} className="relative z-10 shrink-0">
         {fleetStrip}
       </div>
-      {rows.length === 0 && !narrowed ? <BoardEmptyState /> : <>
+      {creatingFirst || (rows.length === 0 && !narrowed) ? <BoardEmptyState creating={creatingFirst} setCreating={setCreatingFirst} /> : <>
       {blocking && (
         <BlockedReasonDialog
           shortId={blocking.shortId}
@@ -438,6 +458,7 @@ export default function TasksBoardPage() {
       <DndContext
         sensors={sensors}
         collisionDetection={boardCollision}
+        autoScroll={EDGE_SCROLL}
         onDragStart={onDragStart}
         onDragMove={onDragMove}
         onDragEnd={onDragEnd}
@@ -469,6 +490,7 @@ export default function TasksBoardPage() {
             <BoardColumn
               key={lane.id}
               lane={lane}
+              lit={litLane === lane.id}
               items={laneItems}
               caption={promoted && items.length === 0 ? "Not in focus yet · drag to set the order" : lane.id === "review" ? "Needs you · oldest first" : lane.id === "doing" ? "Work in progress" : lane.id === "done" && laneUpdatedWindow(lane.id, updated) === "24h" && !showAllDone ? "Finished in the last 24 hours" : undefined}
               groupedItems={lane.id === "waiting" ? <WaitingGroups items={items} renderItem={(task) => draggable(task, lane)} /> : undefined}

@@ -5,7 +5,8 @@ import { toolsApi, type BotTag } from "@/app/tools/api";
 import { useRefreshReadyTools, useSaveList, useSharedLists } from "@/app/tools/readyTools/useReadyTools";
 import Link from "@/lib/AppLink";
 import { autoTagColor, isTagColor, TAG_COLORS, TAG_SWATCH, tagChipClassName } from "@/lib/botTagColors";
-import { Button, DiscardPrompt, EditorDialog, Input, Notice, Textarea } from "@/lib/ui";
+import { Button, DiscardPrompt, EditorDialog, Input, Notice, Textarea, useSaveSection } from "@/lib/ui";
+import { asSentence } from "@/lib/asSentence";
 import { CapabilityPicker } from "./CapabilityPicker";
 import { formatCapabilities, parseCapabilities } from "./capabilities";
 import { instructionLength, MAX_TAG_INSTRUCTIONS, promptHistoryHref, useTagInstructions } from "./tagInstructions";
@@ -159,6 +160,8 @@ function DialogBody({ base: opened, ready, focus, usedBy, loadError, onRetry, se
     });
     setConfirmDiscard(false);
   };
+  // Saved from this dialog; leaving the page (Version history, Back) asks first.
+  useSaveSection({ dirty, discard: onClose });
   const requestClose = () => (dirty ? setConfirmDiscard(true) : onClose());
 
   const save = async () => {
@@ -217,10 +220,10 @@ function DialogBody({ base: opened, ready, focus, usedBy, loadError, onRetry, se
       {failure && (
         <Notice tone="error">
           {failure.changed ? failure.error : failure.section === "instructions"
-            ? <>Details saved, but the instructions didn&apos;t: {failure.error}. They&apos;re still here; Save tries again.</>
+            ? <>Details saved, but the instructions didn&apos;t: {asSentence(failure.error)} They&apos;re still here; Save tries again.</>
             : failure.section === "tools"
-            ? <>The tools didn&apos;t save: {failure.error.replace(/\.$/, "")}. They&apos;re still here; Save tries again.</>
-            : <>Details didn&apos;t save: {failure.error}. Nothing was changed.</>}
+            ? <>The tools didn&apos;t save: {asSentence(failure.error)} They&apos;re still here; Save tries again.</>
+            : <>Details didn&apos;t save: {asSentence(failure.error)} Nothing was changed.</>}
         </Notice>
       )}
 
@@ -230,7 +233,7 @@ function DialogBody({ base: opened, ready, focus, usedBy, loadError, onRetry, se
         </Link>
       ) : undefined}>
         {loadError ? (
-          <Notice tone="error" action={<Button size="sm" variant="ghost" onClick={onRetry}>Retry</Button>}>Instructions didn&apos;t load: {loadError}. Save is off until they do.</Notice>
+          <Notice tone="error" action={<Button size="sm" variant="ghost" onClick={onRetry}>Retry</Button>}>Instructions didn&apos;t load: {asSentence(loadError)} Save is off until they do.</Notice>
         ) : !ready ? (
           <div className="h-48 animate-pulse rounded-lg border border-white/10 bg-white/[0.03]" aria-label="Loading instructions" />
         ) : (<>

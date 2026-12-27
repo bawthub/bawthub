@@ -7,7 +7,13 @@ import numpy as np
 import pytest
 
 from bawthub import voice_filter as vf_module
-from bawthub.voice_filter import ENROLL_SEC, SAMPLE_RATE, VoiceFilter, VoiceProfile
+from bawthub.voice_filter import (
+    ENROLL_SEC,
+    SAMPLE_RATE,
+    VoiceFilter,
+    VoiceProfile,
+    clean_stretches,
+)
 
 OWNER = np.array([1.0, 0.0, 0.0], np.float32)
 OTHER = np.array([0.0, 1.0, 0.0], np.float32)
@@ -40,6 +46,11 @@ def feed(vf: VoiceFilter, start: float, seconds: float, sign: float) -> float:
         t += step
         vf.add_audio(t, np.full(int(step * SAMPLE_RATE), 0.1 * sign, np.float32))
     return t
+
+
+def words(start: float, end: float) -> list[float]:
+    """Word times all through a stretch of speech."""
+    return [float(t) for t in np.arange(start + 0.4, end - 0.5, 0.4)]
 
 
 async def make(
@@ -122,7 +133,7 @@ def test_switched_off_passes_everything_and_does_not_learn() -> None:
         vf.enabled = False
         feed(vf, 0, 4, -1)
         assert await vf.accept_word(2.0)
-        await vf.learn_turn(0, 4)
+        await vf.learn_turn(words(0, 4), [])
         assert store.saves == 0
 
     asyncio.run(run())
@@ -135,7 +146,7 @@ def test_turns_enroll_until_active_then_persist() -> None:
         while not vf.active:
             start = end
             end = feed(vf, start, 5, 1)
-            await vf.learn_turn(start, end)
+            await vf.learn_turn(words(start, end), [])
         assert vf.profile is not None and vf.profile.seconds >= ENROLL_SEC
         assert store.saves >= 4
         assert store.profiles["user-a"] is vf.profile
@@ -147,11 +158,71 @@ def test_active_profile_ignores_a_turn_from_someone_else() -> None:
     async def run() -> None:
         vf, store = await make(enrolled())
         end = feed(vf, 0, 5, -1)
-        await vf.learn_turn(0, end)
+        await vf.learn_turn(words(0, end), [])
         assert store.saves == 0
         assert vf.profile is not None and vf.profile.seconds == ENROLL_SEC
 
     asyncio.run(run())
+
+
+def _shares_embedder(samples: np.ndarray) -> np.ndarray:
+    # A clip holding both voices sounds like each by its share of the sound.
+    mine = float((samples > 0).mean())
+    vec = np.array([mine, 1.0 - mine, 0.0], np.float32)
+    return vec / np.linalg.norm(vec)
+
+
+async def _learned_from(
+    words_in: list[float], rejected: list[float]
+) -> tuple[VoiceProfile, MemoryStore]:
+    """5 s of the caller, then 4 s of someone else, learned as one turn."""
+    store = MemoryStore(enrolled())
+    vf = VoiceFilter(embedder=_shares_embedder, store=store, threshold=0.35)
+    vf.set_user("user-a")
+    await vf.wait_loaded()
+    feed(vf, 0, 5, 1)
+    feed(vf, 5, 4, -1)
+    await vf.learn_turn(words_in, rejected)
+    assert vf.profile is not None
+    return vf.profile, store
+
+
+def test_a_voice_turned_away_teaches_the_profile_nothing() -> None:
+    """TASK-4226: the profile moved toward whoever spoke after the caller."""
+
+    async def run() -> None:
+        # The other voice's first word got in before the rest was turned away.
+        profile, store = await _learned_from([*words(0, 5), 5.3], [5.8, 6.4, 7.0])
+        assert store.saves == 1
+        assert profile.seconds > ENROLL_SEC
+        assert float(profile.embedding @ OTHER) == pytest.approx(0.0, abs=1e-6)
+
+    asyncio.run(run())
+
+
+def test_another_voice_let_in_is_not_learned_with_the_caller() -> None:
+    async def run() -> None:
+        # Words 0.4-3.0 are one full chunk of the caller, 6-8 another voice.
+        profile, store = await _learned_from([*words(0, 3.4), *words(6, 9)], [])
+        assert store.saves == 1
+        assert float(profile.embedding @ OTHER) < 0.05
+
+    asyncio.run(run())
+
+
+def test_a_turn_with_little_clean_speech_teaches_nothing() -> None:
+    async def run() -> None:
+        _, store = await _learned_from(words(0, 5), [1.0, 3.0, 4.5])
+        assert store.saves == 0
+
+    asyncio.run(run())
+
+
+def test_only_the_sound_of_the_words_is_learned() -> None:
+    # Not the silence after them, or what is said during the countdown.
+    assert clean_stretches([1.0, 1.5, 4.0], []) == [(0.6, 2.1), (3.6, 4.6)]
+    assert clean_stretches([1.0, 1.5, 4.0], [5.0]) == [(0.6, 2.1)]
+    assert clean_stretches([], [5.0]) == []
 
 
 def test_missing_model_fails_open(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -200,7 +271,7 @@ def test_model_errors_let_words_through_and_skip_learning() -> None:
         await vf.wait_loaded()
         end = feed(vf, 0, 4, -1)
         assert await vf.accept_word(2.0)
-        await vf.learn_turn(0, end)
+        await vf.learn_turn(words(0, end), [])
         assert store.saves == 0
 
     asyncio.run(run())
@@ -250,7 +321,7 @@ def test_reset_during_a_save_stays_reset() -> None:
 
         store.save = blocked_save  # type: ignore[method-assign]
         end = feed(vf, 0, 5, 1)
-        learning = asyncio.create_task(vf.learn_turn(0, end))
+        learning = asyncio.create_task(vf.learn_turn(words(0, end), []))
         await asyncio.sleep(0.05)
         vf.enabled = False
         vf.forget()

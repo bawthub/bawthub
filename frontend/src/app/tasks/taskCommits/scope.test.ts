@@ -1,7 +1,6 @@
+import type { TaskChangedFileEntry, TaskCommitsRepo, TaskConversationContext } from "@/lib/wire/tasks";
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { TaskChangedFileEntry, TaskConversationContext } from "@/app/tasks/taskContext/api";
-import type { TaskCommitsRepo } from "./api";
 import { classifyTaskTurnFiles } from "./scope";
 
 const TASK_HASH = "a".repeat(40);

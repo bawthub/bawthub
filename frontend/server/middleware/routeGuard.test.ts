@@ -5,6 +5,7 @@ import { BROWSER_CHECK_ENTITY_ID } from "../lib/auth/browserCheck";
 import type { AppEnv } from "../lib/env";
 import { setRequestUser, setSignInStatus, type RequestUserInfo } from "../lib/identity/requestUser";
 import { setServiceCaller, type ServiceCaller } from "../lib/identity/serviceCaller";
+import { HUB_RULES } from "../lib/auth/routeRules";
 import { mayUse, routeGuard } from "./routeGuard";
 
 interface Who { user?: RequestUserInfo; caller?: ServiceCaller; signIn?: boolean }
@@ -175,4 +176,55 @@ test("mayUse answers what the guard would", async () => {
   for (const [name, expected] of [["member", true], ["bot", true], ["check", false], ["nobody", false], ["admittedBot", true]] as const) {
     assert.equal(await (await appAs(WHO[name]).request("/may")).json(), expected, name);
   }
+});
+
+// ── Every write route, by who may use it ───────────────────────────────────
+
+/**
+ * What a signed-in member, an admin, a bot, and a bot acting for its turn's
+ * user get from each write route. It is written apart from routeRules.ts on
+ * purpose: opening a write to more people has to be said twice. The first
+ * line that matches decides, and a new write that matches none is admin only.
+ */
+const EVERYONE = ["member", "admin", "bot", "acting bot"];
+const PEOPLE_AND_ACTING_BOTS = ["member", "admin", "acting bot"];
+const WRITES: readonly (readonly [pattern: RegExp, allowed: readonly string[]])[] = [
+  // Only llm-bawt reports these.
+  [/ \/api\/tasks\/tasks\/:id\/activity$/, ["bot", "acting bot"]],
+  [/ \/api\/system\/bots\/:slug\/deleted$/, ["bot", "acting bot"]],
+  // Decisions a person makes, or an admin.
+  [/ \/api\/chat\/approvals\/:id\/resolve$/, ["member", "admin"]],
+  [/ \/api\/playground\/:id\/approve$/, ["member", "admin"]],
+  [/ \/api\/(chat\/ops\/run|system\/bot-grants\/.*|computer-access)$/, ["admin"]],
+  // Shared work: tasks, projects, releases, and browser error reports.
+  [/ \/api\/tasks\/tasks\/:taskRef\/conversation-context\//, PEOPLE_AND_ACTING_BOTS],
+  [/ \/api\/tasks\//, EVERYONE],
+  [/^PATCH \/api\/feedback\/:id$/, EVERYONE],
+  [/^POST \/api\/clog$/, EVERYONE],
+  // The installation: its health checks (bots keep them too), files and names.
+  [/ \/api\/system\/health\/checks/, ["admin", "bot", "acting bot"]],
+  [/ \/api\/system\/freeze/, PEOPLE_AND_ACTING_BOTS],
+  [/ \/api\/(avatar\/models|notifications\/apple-push)\b/, ["admin", "acting bot"]],
+  // A person's own chat, preferences and looks.
+  [/^POST \/api\/repos\/work\/refresh$/, PEOPLE_AND_ACTING_BOTS],
+  [/ \/api\/(chat|playground|avatar|feedback|uploads|preferences|notifications|bot-colors)(\/|$)/, PEOPLE_AND_ACTING_BOTS],
+  [/./, ["admin", "acting bot"]],
+];
+
+test("every write route: what a member, an admin and a bot may do", async () => {
+  const roles = { member: WHO.member, admin: WHO.admin, bot: WHO.bot, "acting bot": WHO.admittedBot };
+  const wrong: string[] = [];
+  const used = new Set<RegExp>();
+  for (const line of HUB_RULES.lines.keys()) {
+    const [method, pattern] = line.split(" ");
+    if (method === "GET") continue;
+    const [match, expected] = WRITES.find(([re]) => re.test(line))!;
+    used.add(match);
+    const path = pattern.replace(/:[A-Za-z]+(\{[^}]*\})?/g, "sample");
+    const allowed: string[] = [];
+    for (const [name, who] of Object.entries(roles)) if (await ask(who, method, path) === "ok") allowed.push(name);
+    if (allowed.join() !== expected.join()) wrong.push(`${line}: ${allowed.join(", ") || "nobody"} (expected ${expected.join(", ")})`);
+  }
+  assert.deepEqual(wrong, []);
+  assert.deepEqual(WRITES.filter(([re]) => !used.has(re)).map(([re]) => String(re)), [], "a line that matches no route");
 });

@@ -9,6 +9,7 @@ import { isModelFailureReason } from "./modelFailure";
 import type { RelayPhase } from "@/lib/notifications/useNotificationStore";
 import type { InterBotDeliveryEvent } from "./unifiedEventTypes";
 import { emitAppEvent } from "@/lib/appEvents";
+import { senderName } from "@/lib/bots/senderName";
 
 const RELAY_PHASE: Record<InterBotDeliveryEvent["status"], RelayPhase> = {
   QUEUED: "queued",
@@ -210,6 +211,14 @@ function showDeliveryLifecycle(event: InterBotDeliveryEvent): boolean {
   return true;
 }
 
+/** A failed delivery in words: whether the target never got it, or got it and broke. */
+function failureText(event: InterBotDeliveryEvent, target: string, attempt = ""): string {
+  if (isModelFailureReason(event.last_error)) return event.last_error!;
+  const what = event.failed_after_start ? `${target} got the message, but its turn failed`
+    : `Message delivery to ${target} failed`;
+  return `${what}; automatic retries have stopped.${attempt}${event.last_error ? ` Reason: ${event.last_error}` : ""}`;
+}
+
 function renderDeliveryLifecycle(event: InterBotDeliveryEvent,
   { uncertain, stopped, waitReason, previousStatus }: AcceptedLifecycle): void {
   if (isOrdinaryChat(event)) {
@@ -221,8 +230,10 @@ function renderDeliveryLifecycle(event: InterBotDeliveryEvent,
         queued.queued(event.user_message_id, event.target_bot_id, event.delivery_id, waitReason ?? undefined);
       }
       // TASK-3484: a failed send stays visible on its bubble, never silently lost.
-      else if (event.status === "FAILED") {
-        queued.failed(event.user_message_id, event.target_bot_id, event.delivery_id, event.last_error);
+      // Once the bot has the message its reply says what failed; a Retry here
+      // would run the work twice (TASK-4468).
+      else if (event.status === "FAILED" && !event.failed_after_start) {
+        queued.failed(event.user_message_id, event.target_bot_id, event.delivery_id, event.last_error, event.ts);
       }
       // TASK-3663: a cancelled send says "Cancelled" live, not a bare bubble.
       else if (event.status === "CANCELLED") {
@@ -237,7 +248,7 @@ function renderDeliveryLifecycle(event: InterBotDeliveryEvent,
     const notifications = useNotificationStore.getState();
     const receipt = notifications.notifications.find((item) => item.dedupeKey === `inter-bot-delivery:${event.delivery_id}`);
     if (event.status === "FAILED") {
-      notify.error(isModelFailureReason(event.last_error) ? event.last_error! : `Message delivery to ${event.target_bot_id} failed; automatic retries have stopped.${event.last_error ? ` Reason: ${event.last_error}` : ""}`, {
+      notify.error(failureText(event, event.target_bot_id), {
         dedupeKey: `inter-bot-delivery:${event.delivery_id}`, replace: true,
         source: "Chat", title: `${event.target_bot_id} · Failed`, durationMs: null,
       });
@@ -251,7 +262,7 @@ function renderDeliveryLifecycle(event: InterBotDeliveryEvent,
     }
     return;
   }
-  const sender = event.sender_bot_id || "Another bot";
+  const sender = event.sender_bot_id ? senderName(event.sender_bot_id) : "Another bot";
   const target = event.target_bot_id || "target bot";
   const route = `${sender} → ${target}${event.task_id ? ` · ${event.task_id}` : ""}`;
   const attempt = event.attempt_count > 1 ? ` Attempt ${event.attempt_count}.` : "";
@@ -274,6 +285,7 @@ function renderDeliveryLifecycle(event: InterBotDeliveryEvent,
       reason: event.last_error ?? undefined, attemptCount: event.attempt_count,
       nextRetryAt: event.next_retry_at ?? undefined, deliveryMode: event.delivery_mode ?? undefined,
       replyMode: event.reply_mode ?? undefined,
+      ...(event.failed_after_start ? { failedAfterStart: true } : {}),
       retryable: event.session_policy === "continue" && event.message_kind !== "CONTEXT_MAINTENANCE" },
     ...(phase === "queued" ? { durationMs: RELAY_QUEUED_MS }
       : phase === "sending" || phase === "working" ? { durationMs: RELAY_IN_FLIGHT_MS } : {}),
@@ -350,7 +362,7 @@ function renderDeliveryLifecycle(event: InterBotDeliveryEvent,
     // later target-turn outcome in the event log without replaying the pill.
     if (asyncTurnFinished) useNotificationStore.getState().dismiss(id);
   } else if (event.status === "FAILED") {
-    notify.error(isModelFailureReason(event.last_error) ? event.last_error! : `Message delivery to ${target} failed; automatic retries have stopped.${attempt}${detail}`, {
+    notify.error(failureText(event, target, attempt), {
       ...options, title: `${route} · Failed`, durationMs: null,
     });
   } else if (event.status === "CANCELLED") {

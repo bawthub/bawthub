@@ -7,7 +7,7 @@ import {
   NAVIGATION_CATALOG,
 } from "./catalog";
 import { DEFAULT_HOME_MENU, DEFAULT_NAVIGATION_PAYLOAD, resolveHomeRows, resolveHomeTile } from "./home";
-import { closestActivePage, findMainMenuItem, isMainMenuItemActive, resolveMainMenu } from "./main";
+import { closestActivePage, DEFAULT_MAIN_MENU, findMainMenuItem, isMainMenuItemActive, resolveMainMenu } from "./main";
 import { isMainMenuGroup, type MainMenuEntryConfig, type ResolvedMainMenuItem } from "./types";
 import { validateMenuSave } from "./validation";
 
@@ -54,9 +54,7 @@ test("catalog metadata owns document titles and page chrome", () => {
   }
 });
 
-// The default menus come from productDefaults.generated.ts, which the nightly
-// defaults sync rewrites from the reference install. These tests check that
-// every configured default entry resolves, not which entries the sync chose.
+// The default menus are hand-written in productDefaults.generated.ts.
 const configuredKey = (entry: { target?: { kind: string; destinationKey?: string } }) =>
   entry.target?.kind === "DESTINATION" ? entry.target.destinationKey : undefined;
 
@@ -69,6 +67,21 @@ test("default Home menu: every configured tile resolves (TASK-2896)", () => {
       row.items.map(configuredKey),
     );
   });
+});
+
+test("a new install's Home starts with six tiles and nothing pinned (TASK-4027)", () => {
+  const [row, ...more] = resolveHomeRows(DEFAULT_NAVIGATION_PAYLOAD);
+  assert.equal(more.length, 0);
+  assert.equal(row!.columns, 3);
+  assert.deepEqual(row!.resolvedItems.map((tile) => [tile.emoji, tile.label, tile.description]), [
+    ["💬", "Chat", "Talk with your bots"],
+    ["📋", "Tasks", "Give bots work and follow it"],
+    ["🤖", "Bots", "Add bots and change them"],
+    ["🎬", "Studio", "Make pictures and video"],
+    ["🎁", "Playground", "Things bots made for you"],
+    ["🧑‍🎤", "Avatar", "A 3D character to talk to"],
+  ]);
+  assert.deepEqual(DEFAULT_NAVIGATION_PAYLOAD.favorites, []);
 });
 
 test("default main menu: every configured section and link resolves (TASK-2168)", () => {
@@ -84,6 +97,13 @@ test("default main menu: every configured section and link resolves (TASK-2168)"
     }
   });
   assert.equal(findMainMenuItem(main, "settings.navigation")?.href, "/settings/navigation");
+});
+
+test("a new install's menu lists every page it can open, so Settings and its search find them (TASK-4376)", () => {
+  const listed = JSON.stringify(DEFAULT_MAIN_MENU);
+  const missing = NAVIGATION_CATALOG.filter((page) => !listed.includes(`"destinationKey":"${page.key}"`)).map((page) => page.key);
+  // One needs a bot in its address; Relay is a view of Tasks.
+  assert.deepEqual(missing, ["chat.bot", "tasks.relay"]);
 });
 
 test("saved top-level Tasks launchers open Board while Relay and active states stay intact", () => {
@@ -114,7 +134,7 @@ test("saved top-level Tasks launchers open Board while Relay and active states s
   const homeTasks = resolveHomeRows(payload)[0]?.resolvedItems.find((tile) => tile.id === "home-tasks");
   assert.equal(homeTasks?.href, "/tasks/board");
   assert.equal(homeTasks?.label, "Tasks");
-  assert.equal(homeTasks?.emoji, "🤖");
+  assert.equal(homeTasks?.emoji, "📋");
 
   // Only the default Tasks target is remapped, not deliberate custom destinations.
   const savedTasks = savedMain.items.find((item) => item.id === "main-tasks");

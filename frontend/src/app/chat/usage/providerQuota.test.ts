@@ -186,8 +186,8 @@ test("connected API accounts show the shared form in Models and inline chip popo
         createElement(ProviderUsageDetails, { selectedBot: "bot", model: "model@sample-api", withIcon: true }))));
     assert.match(html, /No balance set/);
     assert.match(html, /Set balance as of now/);
-    assert.match(html, /API: set balance/);
-    assert.match(html, /text-cyan-300 underline decoration-cyan-300/);
+    assert.match(html, /Set API balance/);
+    assert.doesNotMatch(html, /API: set balance/);
     assert.match(html, /Current balance.*?Set as of now/s);
     assert.match(html, /Manage balance in Quotas/);
   } finally {
@@ -203,7 +203,8 @@ test("native API credit can refresh but cannot be overwritten with a manual anch
     manual_balance_supported: false, balance: { amount_usd: null, remaining_usd: 42,
       used_usd: null, as_of: null, source: "provider_reported" },
   };
-  const html = renderToStaticMarkup(createElement(ProviderBalanceControl, { provider: native, onSaved: () => {} }));
+  const html = renderToStaticMarkup(createElement(QueryClientProvider, { client: new QueryClient() },
+    createElement(ProviderBalanceControl, { provider: native, onSaved: () => {} })));
   assert.match(html, /Refresh balance/);
   assert.doesNotMatch(html, /Set balance as of now|type="number"/);
   const client = new QueryClient();

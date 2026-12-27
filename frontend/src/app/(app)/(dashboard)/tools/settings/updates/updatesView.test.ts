@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { addressPanel, liveCallWarning, labelProblem, updateCommands, updateHeadline, upgradePanel } from "./updatesView";
+import { addressPanel, liveCallWarning, labelProblem, phoneAddress, updateCommands, updateHeadline, upgradePanel } from "./updatesView";
 
 const base = { installed: "0.1.156", channel: "stable" as const, feedError: null, latest: null };
 
@@ -111,6 +111,17 @@ test("a localhost address is only for this computer, unless the page is open at 
   }
   assert.deepEqual(at("http://localhost:3000", "http://192.0.2.10:3000"), ["http://192.0.2.10:3000", false]);
   assert.deepEqual(at("https://hub.names.example.test:8443", "http://localhost:3000"), ["https://hub.names.example.test:8443", false]);
+});
+
+test("a phone gets only an https address it can open", () => {
+  const at = (origin: string | null, page: string) => phoneAddress({ address: { ...addr, origin } }, page);
+  for (const none of ["http://localhost:3000", "https://localhost:3000", "https://127.0.0.1", "http://192.0.2.10:3000", null]) {
+    assert.equal(at(none, "http://localhost:3000"), null, String(none));
+  }
+  assert.equal(at("https://hub.example.test:8443", "http://localhost:3000"), "https://hub.example.test:8443");
+  assert.equal(at("http://localhost:3000", "https://hub.example.test"), "https://hub.example.test");
+  assert.equal(phoneAddress(undefined, "http://localhost:3000"), undefined);
+  assert.equal(phoneAddress(undefined, "https://hub.example.test"), "https://hub.example.test");
 });
 
 test("label problems match the name service's rule", () => {

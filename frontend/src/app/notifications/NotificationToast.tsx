@@ -170,29 +170,32 @@ function RelayToast({ notification, onOpen, onDismiss, onDismissRelays, foldedCo
 /** One ticker item at its natural width; NotificationTicker measures it to
  * fit the row. Tapping opens the persistent event-log receipt;
  * hovering/focus cannot indefinitely pin a live notice on screen. */
-export default function NotificationToast({ notification, onOpen, onDismiss, onDismissRelays, foldedCount = 0 }: ToastProps) {
+export default function NotificationToast({ notification, onOpen, onDismiss, onDismissRelays, foldedCount = 0, slim = false }: ToastProps & { slim?: boolean }) {
   if (notification.relay) return <RelayToast notification={notification} onOpen={onOpen} onDismiss={onDismiss} onDismissRelays={onDismissRelays} foldedCount={foldedCount} />;
   const { Icon, color, label } = TONE[notification.tone];
   const headline = notification.title ?? notification.message;
   const detail = notification.title ? notification.message : undefined;
   return (
-    <li data-has-action={notification.action ? "" : undefined} className="event-toast-enter floating-glass-surface pointer-events-auto relative flex max-w-[min(100%,26rem)] sm:max-w-[min(100%,44rem)] shrink-0 items-center overflow-hidden rounded-xl border">
+    <li data-has-action={notification.action ? "" : undefined} className={`event-toast-enter floating-glass-surface pointer-events-auto relative flex max-w-[min(100%,26rem)] sm:max-w-[min(100%,44rem)] shrink-0 items-center overflow-hidden rounded-xl border ${slim ? "max-h-(--strip-height)" : ""}`}>
       <button type="button" onClick={onOpen} title="Open event log"
         aria-label={foldedCount ? `Open event log: ${foldedCount} earlier live events` : undefined}
-        className="flex min-h-11 min-w-0 flex-1 items-center gap-2.5 py-2 pl-3 pr-1 text-left hover:bg-white/5 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-sky-300">
+        className={`flex min-h-11 min-w-0 flex-1 items-center gap-2.5 ${slim ? "" : "py-2"} pl-3 pr-1 text-left hover:bg-white/5 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-sky-300`}>
         <Icon aria-label={label} className={`h-4 w-4 shrink-0 ${color}`} />
         {/* Wrap rather than cut: the end of a notice ("…so this reply wasn't
             spoken") is often the part that matters. Phone: headline up to 3
             lines, detail up to 2. Desktop: the pill sits on the bar, so it is
             never taller than a two-line notice; it widens into the bar instead,
             and a titled notice runs title and detail together in two caption-size
-            lines, no taller than its old title-over-detail layout. */}
+            lines, no taller than its old title-over-detail layout. Slim (over a
+            phone popup's title): two lines in all, the rest is in the log. */}
         <span className="min-w-0 flex-1 sm:line-clamp-2 sm:break-words sm:text-caption">
           <span className="flex items-center gap-1.5 sm:inline">
-            <span className={`text-body font-medium text-white/90 max-sm:line-clamp-3 max-sm:break-words ${detail ? "sm:text-caption" : ""}`}>{headline}</span>
+            <span className={`text-body font-medium text-white/90 max-sm:break-words ${!slim ? "max-sm:line-clamp-3" : detail ? "min-w-0 leading-[18px] max-sm:line-clamp-1" : "min-w-0 leading-[18px] max-sm:line-clamp-2"} ${detail ? "sm:text-caption" : ""}`}>{headline}</span>
             {notification.count > 1 && <span className="shrink-0 font-mono text-caption tabular-nums text-white/60 sm:ml-1.5">×{notification.count}</span>}
+            {/* The strip's corner is its icon; the count reads after the title instead. */}
+            {slim && foldedCount > 0 && <span aria-hidden="true" className="shrink-0 font-mono text-caption leading-[18px] tabular-nums text-white/90">+{foldedCount}</span>}
           </span>
-          {detail && <span className="text-caption text-white/60 max-sm:line-clamp-2 max-sm:break-words sm:ml-1.5"><span aria-hidden="true" className="max-sm:hidden">· </span>{detail}</span>}
+          {detail && <span className={`text-caption text-white/60 ${slim ? "leading-4 max-sm:line-clamp-1" : "max-sm:line-clamp-2"} max-sm:break-words sm:ml-1.5`}><span aria-hidden="true" className="max-sm:hidden">· </span>{detail}</span>}
         </span>
       </button>
       {notification.action?.href ? (
@@ -211,7 +214,7 @@ export default function NotificationToast({ notification, onOpen, onDismiss, onD
         <X className="h-4 w-4" />
       </button>
       <DecayClock notification={notification} />
-      <FoldedCount count={foldedCount} />
+      {!slim && <FoldedCount count={foldedCount} />}
     </li>
   );
 }

@@ -65,6 +65,12 @@ test("only the bearer-protected llm-bawt routes are operator routes", () => {
   assert.equal(operatorRoute("POST", "/v1/models/ollama/context/try"), "admin");
   assert.equal(operatorRoute("POST", "/v1/models/ollama/context"), "admin");
   assert.equal(operatorRoute("POST", "/v1/models/ollama/context/other"), null);
+  assert.equal(operatorRoute("GET", "/v1/media/models"), null);
+  assert.equal(operatorRoute("GET", "/v1/media/models/available"), "admin");
+  assert.equal(operatorRoute("POST", "/v1/media/models"), "admin");
+  assert.equal(operatorRoute("POST", "/v1/media/models/test"), "admin");
+  assert.equal(operatorRoute("PATCH", "/v1/media/models/7"), "admin");
+  assert.equal(operatorRoute("DELETE", "/v1/media/models/7"), "admin");
   assert.equal(operatorRoute("PUT", "/v1/integrations/home-assistant/credentials"), "admin");
   assert.equal(operatorRoute("DELETE", "/v1/integrations/home-assistant"), "admin");
   assert.equal(operatorRoute("POST", "/v1/integrations/google-keep/workspace/verify"), "admin");
@@ -111,17 +117,22 @@ test("only the bearer-protected llm-bawt routes are operator routes", () => {
     ["DELETE", "/v1/history"],
     ["DELETE", "/v1/history/message-1"],
     ["POST", "/v1/history/message-1/keep-full"],
+    ["DELETE", "/v1/history/summary/summary-1"],
     ["POST", "/v1/memory/forget"],
     ["POST", "/v1/memory/restore"],
     ["PATCH", "/v1/memory/companion/moments/moment-1"],
     ["DELETE", "/v1/memory/companion/moments/moment-1"],
     ["POST", "/v1/memory/companion/moments/moment-1/restore"],
+    ["POST", "/v1/memory/companion/moments/moment-1/revert"],
+    ["DELETE", "/v1/memory/companion/moments/moment-1/forever"],
     ["POST", "/v1/memory/companion/update"],
+    ["POST", "/v1/memory/companion/update/update-1/apply"],
+    ["POST", "/v1/memory/companion/update/update-1/discard"],
   ]) assert.equal(operatorRoute(method, path), "own", `${method} ${path}`);
   for (const [method, path] of [
     ["POST", "/v1/history/summarize"],
     ["POST", "/v1/history/summarize/rebuild"],
-    ["DELETE", "/v1/history/summary/summary-1"],
+    ["PUT", "/v1/memory/companion/switch"],
     ["POST", "/v1/turn-logs/turn-1/wipe"],
   ]) assert.equal(operatorRoute(method, path), "admin", `${method} ${path}`);
 

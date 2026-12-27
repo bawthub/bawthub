@@ -1,8 +1,14 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { Plus } from "lucide-react";
-import { useLayoutEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
+import { useId, useLayoutEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 
-import { Notice } from "@/lib/ui";
+import { AdvancedFold, IdentityGroup } from "@/app/botForm/Advanced";
+import { BotBasics, ModelField } from "@/app/botForm/BotBasics";
+import { followedIdNote } from "@/app/botForm/followedId";
+import { FORM_SIZES, LINK, PICKER } from "@/app/botForm/styles";
+import { usePromptWriter } from "@/app/botForm/usePromptWriter";
+import { Button, Notice } from "@/lib/ui";
+import { useBots } from "@/lib/useBots";
 import { AddModelDialog } from "@/app/models/AddModelDialog";
 import { type EndpointScope, harnessForPick } from "@/app/models/endpointOptions";
 import { ModelSelect } from "@/app/models/ModelSelect";
@@ -12,8 +18,7 @@ import ProviderAccountsPanel from "@/app/providers/ProviderConnections";
 import { isInferenceAccount } from "@/app/providers/useProviders";
 
 import { TENANT_AGENT_BACKEND, selectAddedEndpoint } from "./api";
-import { NEW_BOT_SLUG_MAX, botSlugFromName } from "@/lib/botSlug";
-import { BotIdentityFields } from "./BotIdentityFields";
+import { isNewBotSlug, NEW_BOT_SLUG_RULE } from "@/lib/botSlug";
 
 export interface FirstBotDraft {
   harness: string;
@@ -22,6 +27,7 @@ export interface FirstBotDraft {
   accessKey: string;
   avatar: string;
   color: string;
+  /** While it follows the name, `useFirstBotDraft` works it out on every read. */
   slug: string;
   slugTouched: boolean;
   name: string;
@@ -56,12 +62,9 @@ interface FirstBotPanelProps {
   becomesCoordinator?: boolean;
 }
 
-const inputClass =
-  "min-h-11 w-full rounded-xl border border-white/15 bg-slate-950/70 px-4 text-reading text-white/90 outline-none placeholder:text-white/30 focus-visible:ring-2 focus-visible:ring-cyan-300";
-
 /**
- * The first agent is configured with the same components an admin uses on
- * Tools › Bots: the shared model picker over the runtime's endpoints (grouped
+ * The first agent is made with the same form as Tools › Bots › New bot (name,
+ * what it should do, model) and the shared model picker over the runtime's endpoints (grouped
  * by route, with the server's eligibility), and the Add model dialog when the
  * model you want isn't in the library yet.
  */
@@ -91,6 +94,18 @@ export function FirstBotPanel({ draft, onChange, connectionIssue, onFixConnectio
     setAddAttempt((attempt) => ({ id: attempt.id + 1, open: true }));
   }
 
+  const id = useId();
+  const [advancedOpen, setAdvancedOpen] = useState(false);
+  const { bots } = useBots({ includeInactive: true });
+  const writer = usePromptWriter({
+    text: draft.systemPrompt, name: draft.name,
+    onText: (systemPrompt) => onChange((latest) => ({ ...latest, systemPrompt })),
+  });
+  // An ID left empty goes back to following the name.
+  const setSlug = (typed: string) => onChange((latest) => typed
+    ? { ...latest, slug: typed.toLowerCase().replace(/[^a-z0-9_-]+/g, "-"), slugTouched: true }
+    : { ...latest, slug: "", slugTouched: false });
+
   async function onModelAdded(_alias: string, created: ModelEndpointRow) {
     await queryClient.invalidateQueries({ queryKey: ["model-catalog"] });
     // Saving can outlive dismissal or leaving this step. Refresh the library,
@@ -111,29 +126,25 @@ export function FirstBotPanel({ draft, onChange, connectionIssue, onFixConnectio
   }
 
   return (
-    <div className="space-y-6">
+    <div className={`@container space-y-3 ${FORM_SIZES}`}>
       {becomesCoordinator && (
         <p className="text-body leading-6 text-white/75">
           This bot will be your coordinator: the one you start with, which turns what you ask into tasks.
         </p>
       )}
-      <section className="space-y-3">
-        <h3 className="text-title font-semibold text-white/85">1. Model</h3>
-        <p className="text-body leading-6 text-white/55">
-          Choose your bot&apos;s model. If it isn&apos;t listed yet, add it using the connection you selected.
-        </p>
+      <BotBasics
+        fields={{ name: draft.name, avatar: draft.avatar, color: draft.color, prompt: draft.systemPrompt }}
+        onChange={(changes) => onChange((latest) => ({ ...latest, ...changes }))}
+        writer={writer} canWrite={endpointQuery.isSuccess && !libraryEmpty} nameId={`${id}-name`}
+        nameNote={draft.slugTouched ? null : followedIdNote(draft.name, draft.slug, bots)}
+        model={(
+      <ModelField action={!libraryEmpty && <button type="button" onClick={openAddModel} className={LINK}>Add a model</button>}>
         {libraryEmpty ? (
           <div className="space-y-3 rounded-xl border border-cyan-300/20 bg-cyan-400/[0.06] p-4">
             <p className="text-body leading-6 text-white/75">
-              Your library has no models yet. Choose one from the provider you just connected.
+              Your bot needs a model to think with. If you haven’t connected an AI service yet, you can do that here too.
             </p>
-            <button
-              type="button"
-              onClick={openAddModel}
-              className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-cyan-400/90 px-4 text-body font-semibold text-slate-950 hover:bg-cyan-300 focus-visible:outline-2 focus-visible:outline-cyan-300"
-            >
-              <Plus className="h-4 w-4" /> Choose a model
-            </button>
+            <Button variant="primary" size="lg" className="min-h-11" onClick={openAddModel}><Plus className="h-4 w-4" aria-hidden /> Choose a model</Button>
           </div>
         ) : (
         <ModelSelect
@@ -153,17 +164,9 @@ export function FirstBotPanel({ draft, onChange, connectionIssue, onFixConnectio
           subtitle="Your bot's model"
           currentLabel={draft.modelKey || null}
           onAddModel={openAddModel}
-          triggerClassName="min-h-11 rounded-xl"
+          placeholder="Choose a model"
+          triggerClassName={PICKER}
         />
-        )}
-        {!libraryEmpty && (
-        <button
-          type="button"
-          onClick={openAddModel}
-          className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-white/15 px-4 text-body font-medium text-white/75 hover:bg-white/5 focus-visible:outline-2 focus-visible:outline-cyan-300"
-        >
-          <Plus className="h-4 w-4" /> Add a model
-        </button>
         )}
         {addNotice && (
           <p role="status" className="text-body leading-6 text-amber-200/90">
@@ -189,59 +192,15 @@ export function FirstBotPanel({ draft, onChange, connectionIssue, onFixConnectio
           targetLabel="your first bot"
           onAdded={onModelAdded}
         />
-      </section>
-
-      <section className="space-y-3">
-        <h3 className="text-title font-semibold text-white/85">2. Your bot</h3>
-        <BotIdentityFields draft={draft} onChange={onChange} />
-        <div className="grid gap-4 sm:grid-cols-2">
-          <label className="block space-y-2 text-body font-medium text-white/75">
-            <span>Name</span>
-            <input
-              value={draft.name}
-              onChange={(event) => {
-                const name = event.target.value;
-                onChange({ ...draft, name, slug: draft.slugTouched ? draft.slug : botSlugFromName(name) });
-              }}
-              placeholder="Assistant"
-              className={inputClass}
-              autoComplete="off"
-            />
-          </label>
-          <label className="block space-y-2 text-body font-medium text-white/75">
-            <span>
-              Bot ID <span className="text-white/65">(used in links, up to {NEW_BOT_SLUG_MAX} characters)</span>
-            </span>
-            <input
-              value={draft.slug}
-              onChange={(event) => onChange({ ...draft, slug: event.target.value.toLowerCase().replace(/[^a-z0-9_-]+/g, "-"), slugTouched: true })}
-              placeholder="assistant"
-              className={inputClass}
-              autoComplete="off"
-            />
-          </label>
-        </div>
-        <label className="block space-y-2 text-body font-medium text-white/75">
-          <span>
-            Description <span className="text-white/65">(optional)</span>
-          </span>
-          <input
-            value={draft.description}
-            onChange={(event) => onChange({ ...draft, description: event.target.value })}
-            placeholder="General-purpose assistant with memory and web search"
-            className={inputClass}
-          />
-        </label>
-        <label className="block space-y-2 text-body font-medium text-white/75">
-          <span>System prompt</span>
-          <textarea
-            value={draft.systemPrompt}
-            onChange={(event) => onChange({ ...draft, systemPrompt: event.target.value })}
-            rows={8}
-            className="w-full rounded-xl border border-white/15 bg-slate-950/70 px-4 py-3 text-reading leading-7 text-white/90 outline-none placeholder:text-white/30 focus-visible:ring-2 focus-visible:ring-cyan-300"
-          />
-        </label>
-      </section>
+      </ModelField>
+        )}
+      />
+      <AdvancedFold open={advancedOpen} onToggle={() => setAdvancedOpen((open) => !open)}
+        summary={[draft.slug ? `ID ${draft.slug}` : "ID follows the name", draft.description.trim() ? "introduction written" : "no introduction"]}>
+        <IdentityGroup slug={draft.slug} slugId={`${id}-slug`} follows={!draft.slugTouched}
+          issue={draft.slugTouched && !isNewBotSlug(draft.slug) ? NEW_BOT_SLUG_RULE : undefined}
+          onSlug={setSlug} description={draft.description} onDescription={(description) => onChange((latest) => ({ ...latest, description }))} />
+      </AdvancedFold>
     </div>
   );
 }

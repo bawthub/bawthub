@@ -10,6 +10,7 @@
 import { useEffect, useMemo, useState } from "react";
 import RawApiSwaggerClient from "@/app/(app)/(dashboard)/tools/raw/RawApiSwaggerClient";
 import { Notice } from "@/lib/ui/Notice";
+import { asSentence } from "@/lib/asSentence";
 
 type OpenApiDocument = {
   paths?: Record<string, Record<string, unknown>>;
@@ -121,7 +122,7 @@ export default function RawApiPage() {
                 Retry
               </button>}>
                 The OpenAPI document request failed
-                {failure ? `: ${failure}` : ""}.
+                {failure ? `: ${asSentence(failure)}` : "."}
               </Notice>
           </div>
         )}

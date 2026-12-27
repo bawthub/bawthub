@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Loader2 } from "lucide-react";
 import dynamic from "@/lib/lazyImport";
+import { useBackClosesViewer } from "@/lib/navigationGuard";
 import { pushOverlayEscape } from "@/lib/ui/overlayStack";
 import SearchField, { SEARCH_BACKDROP, SEARCH_PANEL, trapTab } from "./SearchField";
 import { isMac, useSpotlight } from "./SpotlightContext";
@@ -50,6 +51,7 @@ export default function SpotlightHost() {
   const [used, setUsed] = useState(false);
   const [startQuery, setStartQuery] = useState("");
   if (isOpen && !used) setUsed(true);
+  useBackClosesViewer(isOpen);
 
   useEffect(() => {
     const listener = (event: KeyboardEvent) => {

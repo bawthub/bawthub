@@ -116,11 +116,15 @@ export function evaluateHttp(httpStatus: number, body: unknown, config: HealthCh
           && Number.isSafeInteger(c.item_count) && c.item_count >= 0 ? { item_count: c.item_count } : {}),
       }));
     const status = worstStatus(children.map((c) => c.status));
-    const failing = children.filter((c) => c.status !== "ok").map((c) => c.name);
-    return { status, reason: failing.length ? failing.join(", ") : null, children };
+    return { status, reason: failingChildren(children), children };
   }
   const falses = Object.entries(record).filter(([, v]) => v === false).map(([k]) => k);
   return falses.length ? { status: "down", reason: falses.join(", ") } : { status: "ok", reason: null };
+}
+
+/** A check with parts says which of them are failing. */
+export function failingChildren(children: HealthCheckChild[]): string | null {
+  return children.filter((child) => child.status !== "ok").map((child) => child.name).join(", ") || null;
 }
 
 export function aggregateStatus(results: Pick<HealthCheckResult, "status" | "critical">[]): HealthStatus {

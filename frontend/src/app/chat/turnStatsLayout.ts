@@ -42,6 +42,17 @@ export const STATS_METRICS_ROW =
   "w-auto shrink-0 justify-start @max-[25.5rem]/stats:gap-x-0.5 @max-[25.5rem]/stats:[&>*+*]:before:mr-0.5";
 export const STATS_PROVIDER_ROW = "ml-auto w-auto shrink justify-end text-right @max-[25.5rem]/stats:gap-x-0.5";
 
+/** What a narrow row shows instead of a STATS_CONTEXT_PCT_INLINE text. */
+export const STATS_NARROW_ONLY = "@min-[25.5rem]/stats:hidden";
+/** The room a narrow row keeps for a balance before it shows the tokens. */
+export const STATS_BALANCE_ROOM = "$000.00";
+
+/** The balance or quota text. On a narrow row words that don't fit end in an
+ *  ellipsis (full text in the title and panel) instead of sliding under the time;
+ *  an amount of money hides whole instead (narrowFit). */
+export const STATS_QUOTA_TEXT =
+  "shrink-0 whitespace-nowrap @max-[25.5rem]/stats:min-w-0 @max-[25.5rem]/stats:shrink @max-[25.5rem]/stats:truncate";
+
 /** Receipt buttons (reply and user message rows): 16 px icons in 28 px targets (TASK-3062). */
 export const RECEIPT_BUTTONS =
   "[&>button]:inline-flex [&>button]:size-7 [&>button]:shrink-0 [&>button]:items-center [&>button]:justify-center [&>button]:rounded-md [&>button>svg]:size-4";
@@ -53,6 +64,20 @@ export const RECEIPT_BUTTONS =
  * that holds everything up to and including it. Dropped facts are in the panels.
  */
 const STATS_LADDER: ReadonlyArray<readonly [number, string]> = [
+  [6.5, "hidden @min-[6.5rem]/stats:inline"],
+  [6.75, "hidden @min-[6.75rem]/stats:inline"],
+  [7, "hidden @min-[7rem]/stats:inline"],
+  [7.25, "hidden @min-[7.25rem]/stats:inline"],
+  [7.5, "hidden @min-[7.5rem]/stats:inline"],
+  [7.75, "hidden @min-[7.75rem]/stats:inline"],
+  [8, "hidden @min-[8rem]/stats:inline"],
+  [8.25, "hidden @min-[8.25rem]/stats:inline"],
+  [8.5, "hidden @min-[8.5rem]/stats:inline"],
+  [8.75, "hidden @min-[8.75rem]/stats:inline"],
+  [9, "hidden @min-[9rem]/stats:inline"],
+  [9.25, "hidden @min-[9.25rem]/stats:inline"],
+  [9.5, "hidden @min-[9.5rem]/stats:inline"],
+  [9.75, "hidden @min-[9.75rem]/stats:inline"],
   [10, "hidden @min-[10rem]/stats:inline"],
   [10.25, "hidden @min-[10.25rem]/stats:inline"],
   [10.5, "hidden @min-[10.5rem]/stats:inline"],

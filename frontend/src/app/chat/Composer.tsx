@@ -544,6 +544,10 @@ function Composer(props: ComposerProps): React.ReactElement {
           />
           <div
             data-composer-controls
+            // TASK-4255: above a sideways iPhone's keyboard a menu has no room to open, so it closes first.
+            onClickCapture={(e) => {
+              if (document.documentElement.hasAttribute("data-typing-short") && (e.target as Element).closest("[aria-haspopup]")) textareaRef.current?.blur();
+            }}
             className={`flex min-w-0 items-center border-t border-white/[0.12] pt-1.5 @[22rem]/composer:gap-px @[40rem]/composer:gap-0.5 ${callActive ? "-mx-[3px] @[22rem]/composer:mx-0" : "gap-px"}`}
           >
             {/* TASK-3864: New chat (/new) is always first, far from Call/End call; chat bots see it disabled. */}

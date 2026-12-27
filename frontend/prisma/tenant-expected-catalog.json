@@ -44,7 +44,9 @@
     "20261224_apple_push_device",
     "20261225_call_log",
     "20261225_data_change",
-    "20261225_drop_task_embedding_indexes"
+    "20261225_drop_task_embedding_indexes",
+    "20261225_push_rings",
+    "20261225_release_picked_at"
   ],
   "tables": {
     "AgentActivity": {
@@ -7821,6 +7823,16 @@
           "generated": "",
           "enumType": null,
           "isArray": false
+        },
+        {
+          "name": "pickedAt",
+          "type": "timestamp(3) without time zone",
+          "notNull": false,
+          "default": null,
+          "identity": "",
+          "generated": "",
+          "enumType": null,
+          "isArray": false
         }
       ],
       "uniqueKeys": [
@@ -9043,6 +9055,16 @@
           "type": "text",
           "notNull": false,
           "default": null,
+          "identity": "",
+          "generated": "",
+          "enumType": null,
+          "isArray": false
+        },
+        {
+          "name": "rings",
+          "type": "boolean",
+          "notNull": true,
+          "default": "false",
           "identity": "",
           "generated": "",
           "enumType": null,

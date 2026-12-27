@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test, { after, before, mock } from "node:test";
 import { Hono } from "hono";
 import type { AppEnv } from "../lib/env";
-import { setRequestUser } from "../lib/identity/requestUser";
+import { setRequestUser, setSignInStatus } from "../lib/identity/requestUser";
 import type { RepoWorkFrame } from "../../src/lib/repoWorkspace";
 
 // TASK-1837: linked worktrees of tracked repos are listed, read-only, under their parent.
@@ -104,6 +104,34 @@ test("status and diff resolve a worktree id; an unknown worktree id is 404", asy
   assert.equal(diff.status, 200);
   const missing = await app.request(`/api/repos/wt-${repo.id}-0000000000000000/status`);
   assert.equal(missing.status, 404);
+});
+
+test("someone who isn't an admin sees a copy's tracked files, not its loose ones", async () => {
+  const wt = (await listCopies()).find((entry) => entry.repo.path === ".wt-proj-al")!.repo;
+  const member = new Hono<AppEnv>();
+  member.use("*", async (c, next) => {
+    setSignInStatus(c, "user");
+    setRequestUser(c, { id: "alice", email: null, via: "session", role: "user" });
+    await next();
+  });
+  member.route("/", (await import("./repos")).repoRoutes);
+  // The bot that made this copy sees the folder at a path this server doesn't have.
+  const pointer = path.join(root, ".wt-proj-al", ".git");
+  const original = await readFile(pointer, "utf8");
+  await writeFile(pointer, original.replace(root, "/somewhere/else"));
+  try {
+    for (const read of ["file?file=b.txt", "diff?file=b.txt"]) {
+      assert.notEqual((await member.request(`/api/repos/${wt.id}/${read}`)).status, 403, read);
+    }
+    assert.equal((await member.request("/api/repos/files/content?path=.wt-proj-al/b.txt")).status, 200);
+    for (const read of [`${wt.id}/file?file=dirty.txt`, `${wt.id}/diff?file=dirty.txt`, "files/content?path=.wt-proj-al/dirty.txt"]) {
+      const refused = await member.request(`/api/repos/${read}`);
+      assert.equal(refused.status, 403, read);
+      assert.doesNotMatch(await refused.text(), /dirty\\n/);
+    }
+  } finally {
+    await writeFile(pointer, original);
+  }
 });
 
 test("the stream opens with everything", async () => {

@@ -9,6 +9,7 @@ import { TriangleAlert } from "lucide-react";
 import { PopupPortal } from "@/lib/ui/ViewportOverlay";
 import type { AudioDeviceView } from "../audioDeviceView";
 import { useVoiceCallControls } from "../voiceCallControls";
+import { useComposerPresence } from "./callComposerPresence";
 import { CALL_LAYER_Z } from "./CallLayer";
 
 const GAP = 6;
@@ -44,6 +45,8 @@ export function CallDeviceNotice({ text, anchor, onOpen }: { text: string; ancho
   const composer = anchor.closest<HTMLElement>(".composer-glass-panel");
   // Under the top bar the caller's own words use this spot, and come first.
   const words = useVoiceCallControls((s) => !!s.liveUserText || !!s.pendingSubmit);
+  // So does an open dialog: it covers the bar this points at.
+  const covered = useComposerPresence((s) => s.covered);
   const [place, setPlace] = useState<{ right: number; top?: number; bottom?: number; maxWidth: number } | null>(null);
   useLayoutEffect(() => {
     const bar = composer ?? anchor.closest<HTMLElement>(".call-bar") ?? anchor;
@@ -66,7 +69,7 @@ export function CallDeviceNotice({ text, anchor, onOpen }: { text: string; ancho
       window.visualViewport?.removeEventListener("resize", measure);
     };
   }, [anchor, composer]);
-  if (!place || (!composer && words)) return null;
+  if (!place || covered || (!composer && words)) return null;
   return (
     <PopupPortal>
       <button type="button" onClick={onOpen} data-testid="call-device-notice" style={place}

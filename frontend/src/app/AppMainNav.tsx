@@ -608,6 +608,7 @@ export default function AppMainNav() {
       <div
         ref={leftPanelRef}
         data-app-primary-nav=""
+        data-typing-fold=""
         className="app-primary-nav-dock pointer-events-none fixed top-0 z-[95] flex max-w-screen items-stretch group"
         style={{
           // Animated `left` instead of `transform: translateX(...)`. Using
@@ -622,7 +623,7 @@ export default function AppMainNav() {
             ? `calc(var(--workspace-route-pane-left, 0px) - ${Math.max(leftPanelWidth, 1)}px)`
             : "var(--workspace-route-pane-left, 0px)",
           "--app-right-panel-width": `${rightHidden ? 0 : rightPanelWidth}px`,
-          transition: "left var(--workspace-nav-dock-duration, 0s) cubic-bezier(0.4, 0, 0.2, 1)",
+          transition: "left var(--workspace-nav-dock-duration, 0s) cubic-bezier(0.4, 0, 0.2, 1), var(--typing-fold-transition)",
         } as CSSProperties}
       >
         <div className="@container/topbar flex min-w-0 flex-1 flex-col">
@@ -713,6 +714,7 @@ export default function AppMainNav() {
         <button
           type="button"
           onClick={() => setLeftHidden(false)}
+          data-typing-fold=""
           className="fixed top-0 z-[96] flex w-10 sm:w-5 min-h-[44px] sm:min-h-[28px] flex-shrink-0 cursor-pointer flex-col items-center justify-center gap-0.5 rounded-br-md bg-slate-900/70 backdrop-blur-sm border-r border-b border-cyan-200/20 text-white/60 hover:text-white/95 hover:bg-slate-800/80 transition-colors"
           style={{ left: "var(--workspace-route-pane-left, 0px)" }}
           aria-label="Show navigation"
@@ -726,6 +728,7 @@ export default function AppMainNav() {
       {showBotUserControls && (
         <div
           ref={rightPanelRef}
+          data-typing-fold=""
           className="fixed top-0 z-[95] flex items-start group pointer-events-none"
           style={{
             // Animated `right` instead of `transform: translateX(...)`. The
@@ -739,7 +742,7 @@ export default function AppMainNav() {
             // Cap height to visual viewport so the panel can't extend behind the keyboard.
             maxHeight: rightPanelMaxHeight != null ? `${rightPanelMaxHeight}px` : undefined,
             overflow: rightPanelMaxHeight != null && !stripMinimized ? "hidden" : undefined,
-            transition: "right 0.28s cubic-bezier(0.4, 0, 0.2, 1), top 0.2s ease-out, max-height 0.2s ease-out",
+            transition: "right 0.28s cubic-bezier(0.4, 0, 0.2, 1), top 0.2s ease-out, max-height 0.2s ease-out, var(--typing-fold-transition)",
           }}
         >
           {/* Tab handle — left edge of right panel, below nav on mobile.
@@ -763,7 +766,7 @@ export default function AppMainNav() {
               so they read as one continuous panel where they meet. */}
           <div className="app-nav-joined-outline">
             {/* Sidebar header — notification + profile */}
-            <div data-app-header-controls="" className="pointer-events-auto app-top-nav-capsule-glass app-top-nav-capsule-merge-down nav-fade-left relative inline-flex h-[var(--app-top-bar-height,var(--app-nav-height,46px))] min-w-max items-center gap-1.5 px-2">
+            <div data-app-header-controls="" className="pointer-events-auto app-top-nav-capsule-glass app-top-nav-capsule-merge-down nav-fade-left relative inline-flex h-[var(--app-top-bar-height,var(--app-nav-height,46px))] min-w-max items-center gap-1.5 pl-2 pr-[max(0.5rem,env(safe-area-inset-right,0px))]">
               <div className="relative flex min-w-max items-center gap-1.5">
                 <SpotlightTrigger />
                 <ProviderHealthIndicator />
@@ -774,10 +777,12 @@ export default function AppMainNav() {
             {/* Bot list — flows directly out of the notification capsule above.
                 `-merge-up` kills the top border so the seam disappears.
                 Minimized it hangs out of flow from the same corner, so a wide
-                strip never stretches the capsule or moves the hide handle. */}
+                strip never stretches the capsule or moves the hide handle.
+                On a phone held sideways its glass still meets the screen edge
+                and the avatars stay clear of the camera cutout. */}
             <div
               data-app-bot-rail=""
-              className={`pointer-events-auto app-top-nav-capsule-glass ${stripMinimized ? "app-top-nav-capsule-merge-up absolute right-0 top-0 w-max" : "app-top-nav-capsule-glass-airy app-top-nav-capsule-merge-up relative w-fit"} rounded-bl-xl border-l border-b border-cyan-200/20 self-end`}
+              className={`pointer-events-auto pr-[env(safe-area-inset-right,0px)] app-top-nav-capsule-glass ${stripMinimized ? "app-top-nav-capsule-merge-up absolute right-0 top-0 w-max" : "app-top-nav-capsule-glass-airy app-top-nav-capsule-merge-up relative w-fit"} rounded-bl-xl border-l border-b border-cyan-200/20 self-end`}
             >
               <div className="relative">
                 <FloatingBotList visible={!rightHidden} />
@@ -796,6 +801,7 @@ export default function AppMainNav() {
           type="button"
           ref={rightExpandHandleRef}
           data-app-header-controls=""
+          data-typing-fold=""
           onClick={() => chooseRightHidden(false)}
           data-approval-pending={hiddenApprovalCount > 0 ? "true" : undefined}
           className={`fixed top-0 right-0 z-[96] flex min-h-[48px] sm:min-h-[49px] flex-shrink-0 flex-col items-center justify-center gap-0.5 rounded-bl-md backdrop-blur-sm border-l border-b transition-colors ${

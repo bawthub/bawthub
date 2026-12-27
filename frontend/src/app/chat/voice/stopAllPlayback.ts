@@ -11,8 +11,8 @@ import { useVoicePlaybackStore } from "./voicePlaybackStore";
 
 let stopShared: (() => void) | null = null;
 
-/** VoiceCallProvider registers the stop for the output queue and voice
- * previews it owns; returns the unregister function. */
+/** VoiceCallProvider registers the stop for the output queue it owns; returns
+ * the unregister function. */
 export function setSharedPlaybackStop(next: () => void): () => void {
   stopShared = next;
   return () => {

@@ -1,4 +1,4 @@
-import { win } from "../../app/chat/RecallEvidence.mounted.dom";
+import { win } from "@/lib/testing/dom";
 import assert from "node:assert/strict";
 import test from "node:test";
 import React, { act } from "react";

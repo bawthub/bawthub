@@ -1,6 +1,8 @@
 // Ollama's public model library, searched through llm-bawt (TASK-3715).
 
 import { requestJson } from "@/lib/apiClient";
+import { failureShownByCaller } from "@/lib/backgroundRequest";
+import { sizeLabel } from "./ollamaContext";
 import { ollamaLibraryName, sameOllamaModel } from "./ollamaPull";
 
 export interface LibraryModel {
@@ -54,27 +56,27 @@ export function versionOnServer(name: string, version: LibraryVersion, pulled: r
 }
 
 export function contextLabel(tokens: number): string {
-  if (tokens >= 1024 * 1024) return `${+(tokens / (1024 * 1024)).toFixed(1)}M context`;
-  return tokens >= 1024 ? `${Math.round(tokens / 1024)}K context` : `${tokens} context`;
+  return `${sizeLabel(tokens)} context`;
 }
 
 /** A 404 means the library answered that this model doesn't exist, as opposed to not answering. */
-const get = <T>(path: string, signal: AbortSignal): Promise<T> =>
-  requestJson<T>(`/api/chat/proxy/v1/models/ollama/library${path}`, { signal }, "Couldn't search Ollama's library");
+const get = <T>(path: string, init: RequestInit): Promise<T> =>
+  requestJson<T>(`/api/chat/proxy/v1/models/ollama/library${path}`, init, "Couldn't search Ollama's library");
 
 export async function searchLibrary(query: string, signal: AbortSignal): Promise<LibraryModel[]> {
-  return (await get<{ models: LibraryModel[] }>(`?q=${encodeURIComponent(query)}`, signal)).models;
+  return (await get<{ models: LibraryModel[] }>(`?q=${encodeURIComponent(query)}`, failureShownByCaller({ signal }))).models;
 }
 
 export function libraryVersions(name: string, signal: AbortSignal): Promise<LibraryVersions> {
-  return get<LibraryVersions>(`/versions?name=${encodeURIComponent(name)}`, signal);
+  return get<LibraryVersions>(`/versions?name=${encodeURIComponent(name)}`, failureShownByCaller({ signal }));
 }
 
 /** Whether the library marks a model as embeddings only. Only search results carry
- *  that, so a model it can't find counts as unknown, not as embedding-only. */
+ *  that, so a model it can't find counts as unknown, not as embedding-only.
+ *  Nothing on screen says when this check fails, so the global toast still does. */
 export async function isEmbeddingOnly(name: string, signal: AbortSignal): Promise<boolean> {
   const base = name.split(":")[0];
-  const models = await searchLibrary(base, signal).catch(() => []);
+  const { models } = await get<{ models: LibraryModel[] }>(`?q=${encodeURIComponent(base)}`, { signal }).catch(() => ({ models: [] }));
   const badges = models.find((model) => model.name === base)?.badges ?? [];
   return badges.includes("embedding") && !badges.includes("tools") && !badges.includes("thinking");
 }

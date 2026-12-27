@@ -1,8 +1,9 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import clsx from "clsx";
 import { ListChecks, Loader2, Paperclip, Plus, RefreshCw, Search, StickyNote, Users } from "lucide-react";
-import { Button, FormSheet, Input, Notice } from "@/lib/ui";
+import { Button, FormSheet, Input, useCloseEditor } from "@/lib/ui";
+import LoadError from "@/app/(app)/(dashboard)/tools/_components/LoadError";
 import { ViewTabs } from "@/lib/ui/ViewTabs";
 import { formatRelativeTime } from "@/lib/dates";
 import { keepApi, type KeepDraft, type KeepNote, type KeepWriteResult } from "../api";
@@ -40,6 +41,12 @@ export default function KeepNotesPanel({ integrationId, notify, filter: ownerFil
   const [search, setSearch] = useState("");
   const [view, setView] = useState<View>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  // Closing the sheet from the editor goes back to the note; its X closes the note too.
+  const [edited, setEdited] = useState(false);
+  const closeTo = useRef<View>(null);
+  const editing = view?.mode === "create" || view?.mode === "edit";
+  const closeEditor = useCloseEditor(editing && edited, () => { setEdited(false); setView(closeTo.current); });
+  const close = (to: View) => { closeTo.current = to; closeEditor(); };
   const trashed = filter === "trash";
   const key = ["keep-notes", integrationId, trashed] as const;
   const query = useQuery({ queryKey: key, queryFn: () => keepApi.list(integrationId, trashed), staleTime: 30_000 });
@@ -56,7 +63,7 @@ export default function KeepNotesPanel({ integrationId, notify, filter: ownerFil
     [note, ...(cur ?? []).filter((n) => n.id !== note.id && n.id !== removeId)]);
   const run = async (kind: string, fn: () => Promise<void>) => {
     setBusy(kind);
-    try { await fn(); } catch (e) { notify("error", e instanceof Error ? e.message : "Keep request failed."); } finally { setBusy(null); }
+    try { await fn(); return true; } catch (e) { notify("error", e instanceof Error ? e.message : "Keep request failed."); return false; } finally { setBusy(null); }
   };
   const afterWrite = (result: KeepWriteResult, success: string, removeId?: string) => {
     upsert(result.note, result.original_deleted === false ? undefined : removeId);
@@ -77,8 +84,9 @@ export default function KeepNotesPanel({ integrationId, notify, filter: ownerFil
     </div>
     {!controlled && <ViewTabs label="Filter notes" idBase="keep-notes-filter" items={KEEP_FILTERS} value={filter} panel={false}
       onChange={(next) => { setFilter(next); if (view?.mode === "view") setView(null); }} />}
+    <LoadError what="Notes" load={query} />
     {query.isPending ? <div className="flex min-h-32 items-center justify-center gap-2 text-caption text-white/40"><Loader2 className="h-3.5 w-3.5 animate-spin" />Loading notes…</div>
-      : query.isError ? <Notice tone="error" size="sm">{(query.error as Error).message}</Notice>
+      : !query.data ? null
       : notes.length === 0 ? <p className="rounded-xl border border-dashed border-white/10 p-6 text-center text-caption text-white/40">{search ? "No matches." : trashed ? "Trash is empty." : "No notes yet."}</p>
       : <ul className="divide-y divide-white/[0.06] overflow-hidden rounded-xl border border-white/[0.08] bg-white/[0.025]">
         {notes.map((n) => {
@@ -102,9 +110,9 @@ export default function KeepNotesPanel({ integrationId, notify, filter: ownerFil
     <p className="px-1 text-caption text-white/25">{query.data ? `${query.data.length} ${trashed ? "trashed" : "active"} notes` : ""}</p>
   </div>;
 
-  const pane = view?.mode === "create" || view?.mode === "edit"
+  const pane = editing
     ? <KeepNoteEditor key={view.mode === "edit" ? `edit-${view.note.id}` : `new-${view.from?.id ?? ""}`} original={view.mode === "edit" ? view.note : undefined}
-      saving={busy === "save"} onSave={save} onCancel={() => setView(view.mode === "edit" ? { mode: "view", id: view.note.id } : null)} />
+      saving={busy === "save"} onSave={save} onEdited={setEdited} onCancel={() => close(view.mode === "edit" ? { mode: "view", id: view.note.id } : null)} />
     : selected ? <KeepNoteDetail integrationId={integrationId} note={selected} busy={busy}
       onEdit={() => setView({ mode: "edit", note: selected })}
       onDuplicate={() => run("save", async () => afterWrite(await keepApi.create(integrationId,
@@ -128,7 +136,7 @@ export default function KeepNotesPanel({ integrationId, notify, filter: ownerFil
       <Button variant="accent" size="md" className="shrink-0" onClick={() => setView({ mode: "create" })}><Plus className="h-3.5 w-3.5" />New note</Button>
     </div>
     {list}
-    {pane ? <FormSheet title={sheetTitle} description={sheetDescription} onClose={() => { if (busy !== "save") setView(null); }}
+    {pane ? <FormSheet title={sheetTitle} description={sheetDescription} onClose={() => { if (busy !== "save") close(null); }}
       icon={<span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl border border-white/10 bg-black/20"><StickyNote className="h-4 w-4 text-amber-200" /></span>}>
       {pane}
     </FormSheet> : null}

@@ -17,7 +17,6 @@ import { createPgTestDatabase, pgTestSkip as skip, type PgTestDatabase } from ".
 let db: PgTestDatabase | undefined;
 let raw: PgTestDatabase["raw"] | undefined;
 let prisma: PrismaClient;
-let store: typeof import("./taskStore");
 let handler: typeof import("./taskWrites/handler");
 let actors: typeof import("./agentActivity");
 let app: Hono<AppEnv>;
@@ -35,7 +34,6 @@ before(async () => {
   // The post-commit publish must not reach a live llm-bawt.
   mock.module("./taskWrites/publish", { namedExports: { publishTaskChanged: async () => {} } });
   ({ prisma } = await import("./prisma"));
-  store = await import("./taskStore");
   handler = await import("./taskWrites/handler");
   actors = await import("./agentActivity");
   const { Hono } = await import("hono");

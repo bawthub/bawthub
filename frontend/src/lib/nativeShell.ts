@@ -11,7 +11,7 @@
  *   info() -> { shellApi, appVersion, platform, capabilities[], callSupported }
  *   startCall({ label, handsFree?, route? }) / endCall() / selectRoute({ id })
  *   (route "speaker" | "earpiece": where the call starts; capability "startRoute")
- *   callStatus({ status, muted }) (capability "callStatus": the ongoing-call notification)
+ *   callStatus({ status, muted, label? }) (capability "callStatus": the ongoing-call notification; label: the bot now on the call)
  *   setFullscreen({ on }) -> { on }; fullscreen() -> { on } (capability "fullscreen": system bars hidden)
  *   audioFocus({ mode: "pause" | "duck" | "release" })
  *   takePendingAction() -> { action: "assist" | "open" | null, bot?, muted?, url? }  (bot and mute of the native call or sheet it goes on from)
@@ -19,12 +19,18 @@
  *   signIn() (capability "signIn": browser sign-in handoff)
  *   takePendingShare() -> { bot?, text?, files?[] }; setShareTargets({ bots[] });
  *   shareTargetUsed({ id }) (capability "share")
- *   pushState() / pushEnable() -> { permission: "granted" | "denied" | "prompt", endpoint?, topic? };
- *   pushDisable() (capability "push": notifications from Apple; only pushEnable asks permission)
+ *   pushState() / pushEnable({ vapid? }) -> { permission: "granted" | "denied" | "prompt", endpoint?, topic?, keys? };
+ *   pushDisable() (capability "push": only pushEnable asks permission. iPhone: an Apple address and
+ *   topic. Android: a web push address with its keys, made for the server's `vapid` key)
+ *   speechFrame({ pcm, stream }) -> { left } / speechHold({ on, stream }) / speechClear({ stream })
+ *   (capability "ring": a push that says so rings as an incoming call; only declared, no method)
+ *   (capability "speechOut": the app plays replies over other apps' music; nativeShell/nativeSpeech.ts)
+ *   download({ name, type?, url } | { name, type?, data }) (capability "download": saves a file of this server,
+ *   or base64 bytes, to the phone's Downloads; nativeShell/downloads.ts)
  * Events: callState { state }, hangupRequested { source }, muted { muted },
  *   muteRequested { muted, source } (the notification's Mute button),
  *   route { current }, routes { available[] }, action { action, bot?, muted?, url? },
- *   fullscreen { on },
+ *   fullscreen { on }, pushChanged (Android: Google gave this phone a new address; pushState has it),
  *   openResource { url } (a link to an uploaded file the shell kept from
  *   replacing the app; the page shows it in its viewer)
  * Page hook: window.__bawthubBack() -> true when Back closed something (lib/ui/overlayStack.ts)
@@ -32,7 +38,7 @@
 
 export const SHELL_PLUGIN = "BawtHubShell";
 
-export type ShellCapability = "call" | "audioFocus" | "assist" | "autoplay" | "signIn" | "share" | "servers" | "dictate" | "playbackLock" | "soundMode" | "haptic" | "callStatus" | "handsFree" | "fullscreen" | "push" | "systemCall" | "startRoute";
+export type ShellCapability = "call" | "audioFocus" | "assist" | "autoplay" | "signIn" | "share" | "servers" | "dictate" | "playbackLock" | "soundMode" | "haptic" | "callStatus" | "handsFree" | "fullscreen" | "push" | "systemCall" | "startRoute" | "speechOut" | "download" | "ring";
 
 export interface ShellInfo {
   shellApi: number;
@@ -54,6 +60,7 @@ export type ShellEvent =
   | "playbackRevoked"
   | "soundMode"
   | "openResource"
+  | "pushChanged"
   | "callMic"
   | "fullscreen";
 
@@ -98,11 +105,12 @@ export function onShellEvent<T = Record<string, unknown>>(event: ShellEvent, cal
 }
 
 let infoPromise: Promise<ShellInfo | null> | null = null;
+let knownInfo: ShellInfo | null = null;
 
 /** Shell info, cached for the page's life; null outside the app. */
 export function shellInfo(): Promise<ShellInfo | null> {
   if (!inNativeShell()) return Promise.resolve(null);
-  infoPromise ??= shellCall<ShellInfo>("info").catch(() => null);
+  infoPromise ??= shellCall<ShellInfo>("info").then((info) => (knownInfo = info)).catch(() => null);
   return infoPromise;
 }
 
@@ -110,7 +118,13 @@ export function hasCapability(info: ShellInfo | null, capability: ShellCapabilit
   return Boolean(info?.capabilities?.includes(capability));
 }
 
+/** For code that can't wait: false until shellInfo() has answered once. */
+export function shellHas(capability: ShellCapability): boolean {
+  return hasCapability(knownInfo, capability);
+}
+
 /** Test hook: forget the cached info. */
 export function resetShellInfoForTests(): void {
   infoPromise = null;
+  knownInfo = null;
 }

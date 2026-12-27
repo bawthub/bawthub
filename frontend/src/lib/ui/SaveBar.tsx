@@ -14,13 +14,14 @@ import { confirmAction } from "./confirmAction";
  * their dirty state, save and discard; when any is dirty a single
  * "Unsaved changes · Discard · Save" bar pins to the bottom of the routed
  * pane. Save writes every dirty section, Discard reverts them all. Instant
- * toggles and list rows that save on their own don't register.
+ * toggles don't register. An editor with a Save button of its own (a dialog, a
+ * list row) registers without `save`: leaving still asks, the bar ignores it.
  */
 export type SaveSection = {
   dirty: boolean;
   /** Resolve `false` (or throw) when the save failed, or "refused" when nothing
    * was sent and the section already said what to fix; the edits stay. */
-  save: () => Promise<boolean | "refused" | void>;
+  save?: () => Promise<boolean | "refused" | void>;
   discard: () => void;
   /** True when these search params open another record on the same page. */
   leavesOn?: (params: URLSearchParams) => boolean;
@@ -28,10 +29,11 @@ export type SaveSection = {
 
 type Registry = {
   register: (id: string, section: { current: SaveSection }) => () => void;
-  setDirty: (id: string, dirty: boolean) => void;
+  setDirty: (id: string, dirty: boolean, inBar: boolean) => void;
   dirty: boolean;
-  /** Ask before throwing edits away; true when there are none or the user agrees. Discards on agree. */
-  confirmLeave: () => Promise<boolean>;
+  /** Ask before throwing edits away; true when there are none or the user agrees. Discards on agree.
+   * `action` is the word for what throws them away. */
+  confirmLeave: (action?: string) => Promise<boolean>;
 };
 
 const SaveBarContext = createContext<Registry | null>(null);
@@ -43,7 +45,27 @@ export function useSaveSection(section: SaveSection) {
   const latest = useRef(section);
   useLayoutEffect(() => { latest.current = section; });
   useLayoutEffect(() => registry?.register(id, latest), [registry, id]);
-  useEffect(() => registry?.setDirty(id, section.dirty), [registry, id, section.dirty]);
+  const inBar = !!section.save;
+  useEffect(() => registry?.setDirty(id, section.dirty, inBar), [registry, id, section.dirty, inBar]);
+}
+
+/**
+ * For an editor in a dialog or sheet with its own Save button: leaving the page
+ * asks before dropping what was typed, and so does the returned close (X,
+ * Cancel, Escape and Back), about this editor alone (TASK-4324).
+ */
+export function useCloseEditor(dirty: boolean, close: () => void): () => void {
+  useSaveSection({ dirty, discard: close });
+  const asking = useRef(false);
+  return () => {
+    if (!dirty) { close(); return; }
+    if (asking.current) return;
+    asking.current = true;
+    void confirmAction({
+      title: "Close without saving?", description: "Your unsaved changes will be lost.",
+      confirmLabel: "Discard", cancelLabel: "Keep editing", tone: "warn",
+    }).then((ok) => { if (ok) close(); }).finally(() => { asking.current = false; });
+  };
 }
 
 /** Page-level unsaved state, e.g. to ask before switching the edited record. */
@@ -61,34 +83,39 @@ export function SaveBarScope({ children, own = false }: { children: ReactNode; /
 
 function PageSaveBar({ children }: { children: ReactNode }) {
   const sections = useRef(new Map<string, { current: SaveSection }>());
-  const [dirtyIds, setDirtyIds] = useState<ReadonlySet<string>>(new Set());
+  /** Each section with unsaved edits, and whether the bar saves it. */
+  const [dirtyIds, setDirtyIds] = useState<ReadonlyMap<string, boolean>>(new Map());
   const [saving, setSaving] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
   const dirty = dirtyIds.size > 0;
+  const barDirty = [...dirtyIds.values()].includes(true);
   // The failure was about edits that are gone now.
-  if (failed && !dirty && !saving) setFailed(null);
+  if (failed && !barDirty && !saving) setFailed(null);
 
-  const setDirty = useCallback((id: string, next: boolean) => setDirtyIds((current) => {
-    if (current.has(id) === next) return current;
-    const copy = new Set(current);
-    if (next) copy.add(id); else copy.delete(id);
+  const setDirty = useCallback((id: string, next: boolean, inBar: boolean) => setDirtyIds((current) => {
+    if (current.get(id) === (next ? inBar : undefined)) return current;
+    const copy = new Map(current);
+    if (next) copy.set(id, inBar); else copy.delete(id);
     return copy;
   }), []);
   const register = useCallback((id: string, section: { current: SaveSection }) => {
     sections.current.set(id, section);
-    return () => { sections.current.delete(id); setDirty(id, false); };
+    return () => { sections.current.delete(id); setDirty(id, false, false); };
   }, [setDirty]);
 
   const dirtySections = () => [...sections.current.values()].filter((section) => section.current.dirty);
-  const discard = useCallback(() => {
+  const discard = useCallback((barOnly = false) => {
     setFailed(null);
-    for (const section of [...sections.current.values()]) if (section.current.dirty) section.current.discard();
+    for (const { current: section } of [...sections.current.values()]) {
+      if (section.dirty && (!barOnly || section.save)) section.discard();
+    }
   }, []);
   const save = async () => {
     setSaving(true);
     setFailed(null);
     try {
       for (const section of dirtySections()) {
+        if (!section.current.save) continue;
         const saved = await section.current.save();
         if (saved === "refused") return;
         if (saved === false) { setFailed("Some changes didn't save."); return; }
@@ -102,11 +129,11 @@ function PageSaveBar({ children }: { children: ReactNode }) {
 
   // One question at a time: leaving again while it's open waits for the same answer.
   const leaving = useRef<Promise<boolean> | null>(null);
-  const confirmLeave = useCallback(() => {
+  const confirmLeave = useCallback((action = "Leave") => {
     if (!dirty) return nothingToLose();
     leaving.current ??= confirmAction({
-      title: "Leave without saving?", description: "Your unsaved changes will be lost.",
-      confirmLabel: "Leave", cancelLabel: "Stay", tone: "warn",
+      title: `${action} without saving?`, description: "Your unsaved changes will be lost.",
+      confirmLabel: action, cancelLabel: action === "Leave" ? "Stay" : "Cancel", tone: "warn",
     }).then((ok) => { if (ok) discard(); return ok; }).finally(() => { leaving.current = null; });
     return leaving.current;
   }, [dirty, discard]);
@@ -132,8 +159,8 @@ function PageSaveBar({ children }: { children: ReactNode }) {
   return (
     <SaveBarContext.Provider value={registry}>
       {children}
-      {(dirty || saving) && (
-        <div className="sticky bottom-0 z-30 mt-3 pb-[env(safe-area-inset-bottom,0px)]" data-testid="page-save-bar">
+      {(barDirty || saving) && (
+        <div data-pinned-bar="" className="sticky bottom-0 z-30 mt-3 pb-[env(safe-area-inset-bottom,0px)]" data-testid="page-save-bar">
           <div role="region" aria-label="Unsaved changes"
             className="flex flex-wrap items-center gap-2 rounded-2xl border border-amber-300/25 bg-slate-950/92 px-3 py-2 shadow-[0_-8px_24px_rgba(0,0,0,0.35)] backdrop-blur-xl">
             <span className="flex min-w-0 flex-1 items-center gap-2 text-body text-white/85">
@@ -142,7 +169,7 @@ function PageSaveBar({ children }: { children: ReactNode }) {
               <span className="truncate">{saving ? "Saving…" : "Unsaved changes"}</span>
               {failed && <span role="alert" className="truncate text-caption text-red-300">{failed}</span>}
             </span>
-            <Button variant="ghost" className="min-h-11" disabled={saving} onClick={discard}>Discard</Button>
+            <Button variant="ghost" className="min-h-11" disabled={saving} onClick={() => discard(true)}>Discard</Button>
             <Button variant="primary" className="min-h-11" disabled={saving} onClick={() => void save()}>Save</Button>
           </div>
         </div>

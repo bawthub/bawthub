@@ -5,8 +5,9 @@ import Link from "@/lib/AppLink";
 import type { SystemHealthPayload } from "@/lib/systemHealth";
 import { formatRelativeTime } from "@/lib/dates";
 import { buildSystemSections, SECTION_LABEL, type SystemItem } from "./systemSections";
-import { GroupFold, STATUS_DOT, stateWord, useFoldState, WatchedRow } from "./SystemRows";
+import { GroupFold, shownSince, STATUS_DOT, stateWord, useFoldState, WatchedRow } from "./SystemRows";
 import { Notice } from "@/lib/ui/Notice";
+import RetryButton from "../../../../tasks/_components/RetryButton";
 
 const PANE = "min-w-0 overflow-hidden rounded-2xl border border-[var(--border-default)] bg-[var(--surface-3)]";
 const LINK = "inline-flex min-h-11 items-center whitespace-nowrap text-caption text-cyan-300 underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-cyan-300";
@@ -33,13 +34,17 @@ function SectionCard({ icon, title, explanation, links, children, id }: {
  * Containers on the left and the rest on the right on a wide pane, each
  * column growing on its own; one column otherwise.
  */
-export default function SystemOverview({ payload, loading, error, checking, onCheckNow, onConfigure, servicesPage, llmExtra, maintenance }: {
+export default function SystemOverview({ payload, loading, error, onRetry, retrying, checking, onCheckNow, onConfigure, servicesPage, llmExtra, maintenance }: {
   payload: SystemHealthPayload | undefined;
   loading: boolean;
   error: Error | null;
+  /** Loads the status again; "Check now" runs every check instead. */
+  onRetry: () => void;
+  retrying: boolean;
   checking: boolean;
   onCheckNow: () => void;
-  onConfigure: () => void;
+  /** Left out for someone who can't change the monitors. */
+  onConfigure?: () => void;
   /** This install has the Services page to link to. */
   servicesPage: boolean;
   /** Facts shown inside the opened llm-bawt app row. */
@@ -49,12 +54,14 @@ export default function SystemOverview({ payload, loading, error, checking, onCh
   const sections = useMemo(() => buildSystemSections(payload?.checks ?? []), [payload]);
   const folds = useFoldState();
   const problems = sections.problems.length;
+  // Without a verdict an empty section means unknown, not "nothing is monitored".
+  const empty = (text: string) => <p className="px-4 py-3 text-caption text-white/55">{payload ? text : "Couldn't be loaded."}</p>;
   const extra = (item: SystemItem) => (item.check.slug === "llm-bawt.app" ? llmExtra : null);
 
   return (
     <div className="mx-auto w-full max-w-3xl @[68rem]:max-w-[88rem]">
       <div className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-1">
-        {payload ? (
+        {payload && !payload.checks.length ? <span className="text-caption text-white/55">No checks set up</span> : payload ? (
           <>
             <span className={clsx("inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-caption",
               problems === 0 ? "border-emerald-300/35 bg-emerald-400/10 text-emerald-200"
@@ -76,8 +83,10 @@ export default function SystemOverview({ payload, loading, error, checking, onCh
       </div>
 
       {error ? (
-        <Notice tone="error" className="mb-3">
-          Health endpoint unreachable: {error.message}
+        <Notice tone="error" className="mb-3"
+          title={payload ? "System status couldn't be refreshed. Showing the last loaded results." : "System status couldn't be loaded."}
+          action={<RetryButton label="Retry loading system status" onRetry={onRetry} retrying={retrying} />}>
+          {error.message}
         </Notice>
       ) : null}
 
@@ -94,8 +103,7 @@ export default function SystemOverview({ payload, loading, error, checking, onCh
                   {check.reason ? <span className="min-w-0 basis-full break-words pl-4 text-caption text-white/65 [overflow-wrap:anywhere] @[40rem]:basis-auto @[40rem]:flex-1 @[40rem]:pl-0"><span aria-hidden="true" className="hidden @[40rem]:inline">· </span>{check.reason}</span> : <span className="flex-1" />}
                   <span className="whitespace-nowrap pl-4 text-caption text-white/45 @[40rem]:pl-0">
                     {SECTION_LABEL[section]}
-                    {/* A lower-bound "since" only repeats (and contradicts) the time in the reason. */}
-                    {check.since && !check.sinceAtLeast ? <> · since {formatRelativeTime(check.since)}</> : null}
+                    {shownSince(check) ? <> · since {formatRelativeTime(shownSince(check))}</> : null}
                   </span>
                 </li>
               );
@@ -113,7 +121,7 @@ export default function SystemOverview({ payload, loading, error, checking, onCh
               {sections.containers.length ? sections.containers.map((group) => (
                 <GroupFold key={group.key} group={group} open={folds.isOpen(`c:${group.key}`, group.status)}
                   onToggle={() => folds.toggle(`c:${group.key}`, group.status)} renderExtra={extra} />
-              )) : <p className="px-4 py-3 text-caption text-white/55">No containers are monitored.</p>}
+              )) : empty("No containers are monitored.")}
             </SectionCard>
           </div>
           <div className="flex min-w-0 flex-col gap-3 @[68rem]:flex-1">
@@ -123,14 +131,14 @@ export default function SystemOverview({ payload, loading, error, checking, onCh
               {sections.accounts.length ? sections.accounts.map((group) => (
                 <GroupFold key={group.key} group={group} open={folds.isOpen(`a:${group.key}`, group.status)}
                   onToggle={() => folds.toggle(`a:${group.key}`, group.status)} />
-              )) : <p className="px-4 py-3 text-caption text-white/55">No accounts are monitored.</p>}
+              )) : empty("No accounts are monitored.")}
             </SectionCard>
             <SectionCard id="system-watched" icon={<Radar className="h-4 w-4" />} title="Watched outside the app"
               explanation="House, backups and network"
-              links={<button type="button" onClick={onConfigure} className={LINK}>Edit monitors →</button>}>
+              links={onConfigure ? <button type="button" onClick={onConfigure} className={LINK}>Edit monitors →</button> : null}>
               {sections.watched.length ? (
                 <ul className="px-3 py-1.5 @[28rem]:px-4">{sections.watched.map((item) => <WatchedRow key={item.check.slug} item={item} />)}</ul>
-              ) : <p className="px-4 py-3 text-caption text-white/55">Nothing outside the app is watched yet. Add a check from Edit monitors.</p>}
+              ) : empty(`Nothing outside the app is watched yet.${onConfigure ? " Add a check from Edit monitors." : ""}`)}
             </SectionCard>
             {maintenance}
           </div>

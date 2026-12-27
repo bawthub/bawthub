@@ -41,6 +41,7 @@ const LINK = "text-sky-300 underline-offset-2 hover:underline focus-visible:outl
 
 export function SkillAssignments({
   skill,
+  readOnly = false,
   overview,
   views,
   assignments,
@@ -51,6 +52,8 @@ export function SkillAssignments({
   onWriteStateChange,
 }: {
   skill: SkillCatalogEntry;
+  /** Each mode in words, for someone who isn't an admin. */
+  readOnly?: boolean;
   overview: BotsSkillOverview;
   /** Loaded effective views. An unlocked bot missing here failed to load. */
   views: Map<string, BotSkillsView>;
@@ -120,7 +123,7 @@ export function SkillAssignments({
 
   return (
     <div className="space-y-4 px-3 py-3">
-      <p className="text-caption text-white/45">Changes apply to each bot at its next /new.</p>
+      {!readOnly && <p className="text-caption text-white/45">Changes apply to each bot at its next /new.</p>}
 
       <section aria-labelledby="skill-all-bots" className="space-y-2">
         <h3 id="skill-all-bots" className={SECTION}>All bots</h3>
@@ -131,7 +134,7 @@ export function SkillAssignments({
           <span className="text-caption text-white/45">
             {skill.global_mode ? `${modeLabel(skill.global_mode)} unless a tag or bot says otherwise` : "No rule · on by default"}
           </span>
-          <span className="ml-auto flex items-center gap-1">
+          {readOnly ? <ModeWord mode={skill.global_mode ?? "enable"} /> : <span className="ml-auto flex items-center gap-1">
             <ModeControl
               value={skill.global_mode ?? "enable"}
               disabled={locked}
@@ -148,7 +151,7 @@ export function SkillAssignments({
                 Reset
               </button>
             )}
-          </span>
+          </span>}
         </div>
         {failureAt("global")}
       </section>
@@ -168,7 +171,7 @@ export function SkillAssignments({
                 <Tag className="h-3 w-3 text-white/50" aria-hidden />{tagName(rule.scope_id)}
               </span>
               <span className="text-caption text-white/45">{botsWithTag(rule.scope_id)}</span>
-              <span className="ml-auto flex items-center gap-1">
+              {readOnly ? <ModeWord mode={rule.mode} /> : <span className="ml-auto flex items-center gap-1">
                 <ModeControl
                   value={rule.mode}
                   allowOn={false}
@@ -185,7 +188,7 @@ export function SkillAssignments({
                 >
                   <X className="h-3.5 w-3.5" />
                 </button>
-              </span>
+              </span>}
             </li>
           ))}
         </ul>
@@ -213,14 +216,14 @@ export function SkillAssignments({
               </div>
             ) : (
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                <button
+                {!readOnly && <button
                   type="button"
                   disabled={locked}
                   onClick={() => setPicking(true)}
                   className="inline-flex min-h-8 items-center gap-1 rounded-md border border-white/10 bg-white/[0.04] px-2.5 text-caption text-white/80 transition-colors hover:bg-white/[0.08] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 disabled:opacity-40 pointer-coarse:min-h-11"
                 >
                   <Plus className="h-3.5 w-3.5" aria-hidden />Add tag rule
-                </button>
+                </button>}
                 <span className="text-caption text-white/40">A bot's own setting beats its tags, and tags beat all bots. Across tags, Off beats Injected.</span>
               </div>
             )}
@@ -236,6 +239,7 @@ export function SkillAssignments({
           {unlocked.map((bot) => (
             <BotRow
               key={bot.slug}
+              readOnly={readOnly}
               bot={bot}
               view={views.get(bot.slug)}
               skill={skill}
@@ -269,7 +273,12 @@ export function SkillAssignments({
   );
 }
 
+function ModeWord({ mode }: { mode: SkillMode }) {
+  return <span className="ml-auto text-label text-white/80">{modeLabel(mode)}</span>;
+}
+
 function BotRow({
+  readOnly,
   bot,
   view,
   skill,
@@ -281,6 +290,7 @@ function BotRow({
   onClear,
   failure,
 }: {
+  readOnly: boolean;
   bot: BotSkillSummary;
   view: BotSkillsView | undefined;
   skill: SkillCatalogEntry;
@@ -318,7 +328,7 @@ function BotRow({
             <span className="block font-mono text-caption text-white/40">{budgetLabel(bot.injected_tokens, caps.total)}</span>
           )}
         </span>
-        {editable ? (
+        {editable && readOnly ? <ModeWord mode={state.mode} /> : editable ? (
           <ModeControl
             value={state.mode}
             disabled={busy}
@@ -344,14 +354,14 @@ function BotRow({
             <>
               <span className="rounded border border-amber-400/30 bg-amber-400/10 px-1 text-caption text-amber-200/90">override</span>
               <span>{state.tagRuleExists ? "bot setting, beats its tags" : skill.global_mode ? "bot setting, beats all bots" : "bot setting, no rule"}</span>
-              <button
+              {!readOnly && <button
                 type="button"
                 disabled={busy}
                 onClick={onClear}
                 className={clsx(LINK, "min-h-7 disabled:opacity-40 pointer-coarse:min-h-11")}
               >
                 {state.clearLabel}
-              </button>
+              </button>}
             </>
           )}
           {reason && <span className="text-amber-200/80">· {reason}</span>}

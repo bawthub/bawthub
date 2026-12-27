@@ -1,76 +1,7 @@
-/**
- * Client-side API for the TASK-704 task detail conversation/change surfaces.
- *
- * The wire types deliberately mirror the server's
- * `TaskConversationContext` shape from `server/lib/taskConversationContext.ts`
- * WITHOUT importing across the client/server boundary — the Vite client bundle
- * must not depend on server-only code. Keep the field names identical; the
- * server test in `task-context.test.ts` asserts the raw provenance keys
- * (triggerMessageId, source, association ids) are never serialized, so this
- * client type reflects the public read model exactly.
- */
+/** Client for a task's linked conversations and the files they changed (TASK-704). */
 import { apiError } from "@/lib/apiClient";
-import type {
-  ChangedFileEntry,
-  ChangedFilesSummary,
-} from "@/app/chat/changedFiles/types";
+import type { TaskConversationContext } from "@/lib/wire/tasks";
 import { notifyTimelineWrite } from "@/app/chat/timeline/timelineEvents";
-
-export type TaskTurnAssociationStatus = "unique" | "ambiguous" | "stale";
-export type TaskTurnChangedFilesStatus =
-  | "available"
-  | "no_changes"
-  | "missing_provenance"
-  | "unavailable";
-
-export interface TaskChangedFileEntry extends ChangedFileEntry {
-  // Server sends the same wire shape as the chat `ChangedFileEntry`, but with
-  // `repo_label` explicitly nullable rather than optional. Narrow the local
-  // alias so the reader isn't chasing two names.
-  repo_label: string | null;
-  old_path: string | null;
-  additions: number | null;
-  deletions: number | null;
-  content_type: string | null;
-}
-
-export interface TaskChangedFilesSummary extends ChangedFilesSummary {
-  files: TaskChangedFileEntry[];
-}
-
-export interface TaskConversationContextTurn {
-  /** Real llm-bawt turn id. Used with the immutable diff-content endpoint. */
-  turnId: string | null;
-  linkedAt: string;
-  associationStatus: TaskTurnAssociationStatus;
-  ambiguousTaskRefs: string[];
-  changedFilesStatus: TaskTurnChangedFilesStatus;
-  changedFiles: TaskChangedFilesSummary | null;
-  turnIdMismatch: boolean;
-}
-
-export interface TaskConversationContextSession {
-  sessionId: string;
-  botId: string;
-  isPrimary: boolean;
-  linkedAt: string;
-  lastUsedAt: string;
-  turns: TaskConversationContextTurn[];
-}
-
-export interface TaskContextFailure {
-  kind: "changed_files";
-  message: string;
-  affectedTurns: number;
-}
-
-export interface TaskConversationContext {
-  task: { shortId: string };
-  continuationSessionId: string | null;
-  sessions: TaskConversationContextSession[];
-  partial: boolean;
-  failures: TaskContextFailure[];
-}
 
 /**
  * Build a request URL with an optional `userId` query param — the standard

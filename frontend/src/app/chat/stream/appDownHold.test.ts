@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { UNREACHABLE } from "@/lib/apiClient";
 import {
   AppStillDownError, HeldSenderChangedError, HeldSendRefusedError, HeldSendUnconfirmedError, heldBotsKey, registerHeldStandIn, watchHeldSends, chatPostFailedBeforeAppReached, chatPostUnconfirmed, failedBeforeAppReached, heldSendCount, holdSend,
   registerHeldSender, repaintHeldSends, resetHeldSendsForTest, uploadsFailedBeforeAppReached,
@@ -83,7 +84,7 @@ test("a chat POST never reached the app only when the web server says it never r
 });
 
 test("image uploads that all failed on an unreachable app are held", () => {
-  assert.equal(uploadsFailedBeforeAppReached([{ error: "app_unreachable" }, { error: "Failed to fetch" }]), true);
+  assert.equal(uploadsFailedBeforeAppReached([{ error: "app_unreachable" }, { error: UNREACHABLE }]), true);
   assert.equal(uploadsFailedBeforeAppReached([{ error: "Chat upload failed (502)" }]), true);
   assert.equal(uploadsFailedBeforeAppReached([{ error: "app_unreachable" }, { error: "File too large" }]), false);
   assert.equal(uploadsFailedBeforeAppReached([]), false);
@@ -444,6 +445,39 @@ test("a refusal that may have arrived is looked up before the chat sends it", as
   registerHeldSender("b", sender(async (e) => { sent.push(e.text); }));
   await settle();
   assert.deepEqual(sent, []);
+  assert.equal(store.rows.size, 0);
+});
+
+test("a waiting message goes once the app answers, with no resync, and shows nothing until then", async () => {
+  for (const inflight of [true, undefined]) {
+    const store = memoryStore();
+    const answers = [null, null, null, false];
+    const waits: number[] = [];
+    resetHeldSendsForTest({
+      store, listen: resyncSource().listen, arrived: async () => (answers.length ? answers.shift()! : false),
+      retryDelay: (attempt) => { waits.push(attempt); return 0; },
+    });
+    const log: string[] = [];
+    registerHeldSender("b", sender(async (e) => { log.push(`sent:${e.text}`); }, log));
+    await settle();
+    await holdSend({ ...entry("one"), inflight });
+    await settle(); await settle();
+    assert.deepEqual(log, ["sent:one", "cleared:one"]);
+    assert.deepEqual(waits, inflight ? [0, 1, 2] : [0, 1, 2, 3], "each wait is longer than the last");
+    assert.equal(store.rows.size, 0);
+  }
+});
+
+test("a waiting message that did arrive is found by a retry and not sent again", async () => {
+  const store = memoryStore();
+  const answers = [null, true, true];
+  resetHeldSendsForTest({ store, listen: resyncSource().listen, arrived: async () => answers.shift()!, retryDelay: () => 0 });
+  const log: string[] = [];
+  registerHeldSender("b", sender(async (e) => { log.push(`sent:${e.text}`); }, log));
+  await settle();
+  await holdSend({ ...entry("one"), inflight: true });
+  await settle();
+  assert.deepEqual(log, ["cleared:one"]);
   assert.equal(store.rows.size, 0);
 });
 

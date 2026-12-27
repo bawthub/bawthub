@@ -32,6 +32,10 @@ const settle = () => act(async () => { await new Promise(resolve => setTimeout(r
 test("actual Models component resumes saved-closed provider once; unrelated toggles never persist the temporary recovery open", async t => {
   const unexpected: string[] = [];
   t.mock.method(globalThis, "fetch", async (url: unknown) => {
+    if (url === "/api/media/models") {
+      return new Response(JSON.stringify({ models: [], defaults: { image: null, video: null } }), { status: 200, headers: { "content-type": "application/json" } });
+    }
+    if (url === "/api/admin-access") return new Response(JSON.stringify({ isAdmin: true }), { status: 200, headers: { "content-type": "application/json" } });
     unexpected.push(String(url)); throw new Error("offline harness: unexpected request");
   });
   t.mock.method(toolsApi, "getCatalogModels", async () => ({ models: [] }));
@@ -79,5 +83,39 @@ test("actual Models component resumes saved-closed provider once; unrelated togg
   } finally {
     await act(async () => root.unmount()); client.clear(); host.remove();
     window.sessionStorage.clear(); window.localStorage.clear();
+  }
+});
+
+test("a catalog read that fails shows only the error, and Retry loads it", async t => {
+  let down = true;
+  t.mock.method(toolsApi, "getCatalogModels", async () => {
+    if (down) throw new Error("catalog down");
+    return { models: [] };
+  });
+  t.mock.method(toolsApi, "getModelAccessPaths", async () => ({ access_paths: [] }));
+  t.mock.method(toolsApi, "getModelEndpoints", async () => ({ endpoints: [] }));
+  t.mock.method(toolsApi, "getAllBotProfiles", async () => ({ profiles: [] }));
+  t.mock.method(toolsApi, "getRuntimeSettings", async () => ({ settings: [] }));
+  t.mock.method(providersApi, "list", async () => []);
+  const { default: ModelCatalogAdmin } = await import("./ModelCatalogAdmin");
+  const { createRoot } = await import("react-dom/client");
+  const host = document.createElement("div"); document.body.append(host);
+  const root = createRoot(host);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+  try {
+    await act(async () => root.render(
+      <QueryClientProvider client={client}><MemoryRouter><ModelCatalogAdmin /></MemoryRouter></QueryClientProvider>,
+    ));
+    await settle(); await settle();
+    assert.match(host.textContent!, /Couldn't load models: catalog down/);
+    assert.doesNotMatch(host.textContent!, /Loading models|No bots yet|Model library/);
+    down = false;
+    const retry = Array.from(host.querySelectorAll("button")).find(button => button.textContent === "Retry")!;
+    await act(async () => retry.click());
+    await settle(); await settle();
+    assert.doesNotMatch(host.textContent!, /Couldn't load models/);
+    assert.match(host.textContent!, /Model library/);
+  } finally {
+    await act(async () => root.unmount()); client.clear(); host.remove();
   }
 });

@@ -8,10 +8,9 @@
 
 import { useEffect, useId } from "react";
 import { PopupShell } from "@/lib/ui/PopupShell";
-import { useQuery } from "@tanstack/react-query";
 import { Loader2, X } from "lucide-react";
 import dynamic from "@/lib/lazyImport";
-import { agentsApi, type AgentTask } from "@/app/tasks/api";
+import { TaskLoadError, useTaskLoad } from "./TaskLoad";
 
 function LoadingTask() {
   return (
@@ -35,10 +34,8 @@ export default function TaskModal({
 }) {
   const titleId = useId();
 
-  const { data: task, isLoading, isError } = useQuery<AgentTask>({
-    queryKey: ["task", taskId],
-    queryFn: () => agentsApi.getTask(taskId),
-  });
+  const { load, task } = useTaskLoad(taskId);
+  const { isLoading } = load;
 
   const loadedId = task?.id;
   const loadedShortId = task?.shortId;
@@ -75,10 +72,13 @@ export default function TaskModal({
         </button>
         {isLoading ? (
           <LoadingTask />
-        ) : isError || !task ? (
-          <div className="py-16 text-center text-body text-white/40">Failed to load this task.</div>
         ) : (
-          <TaskDetailView task={task} editable variant="modal" />
+          <>
+            {/* Clear of the close button in the corner. */}
+            <TaskLoadError load={load} className="mb-4 mr-12" />
+            {/* Keyed: a cached card can follow another with no loading state, and text held in its editor must not follow. */}
+            {task ? <TaskDetailView key={task.id} task={task} editable variant="modal" /> : null}
+          </>
         )}
       </div>
     </PopupShell>

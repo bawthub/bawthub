@@ -32,10 +32,3 @@ test("useRouter keeps one identity across re-renders so router-keyed effects don
   assert.equal(seen.at(-1), seen[0]);
   await act(async () => root.unmount());
 });
-
-test("shortcut dispatcher cleanup clears a pending chord hint", async () => {
-  const { readFileSync } = await import("node:fs");
-  const source = readFileSync(new URL("../app/NavigationShortcutDispatcher.tsx", import.meta.url), "utf8");
-  const cleanup = source.slice(source.lastIndexOf("return () => {"));
-  assert.match(cleanup.slice(0, cleanup.indexOf("};")), /clearPending\(\)/);
-});

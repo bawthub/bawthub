@@ -11,6 +11,7 @@ const win = new Window({ url: "http://localhost/chat" });
 const frames = new Map<number, FrameRequestCallback>(); let nextFrame = 0;
 Object.defineProperties(globalThis, {
   window: { configurable: true, value: win }, document: { configurable: true, value: win.document },
+  getComputedStyle: { configurable: true, value: win.getComputedStyle.bind(win) },
   navigator: { configurable: true, value: win.navigator }, IS_REACT_ACT_ENVIRONMENT: { configurable: true, value: true },
   requestAnimationFrame: { configurable: true, value: (fn: FrameRequestCallback) => { frames.set(++nextFrame, fn); return nextFrame; } },
   cancelAnimationFrame: { configurable: true, value: (id: number) => frames.delete(id) },
@@ -27,6 +28,7 @@ mock.module("../chat/stream/ChatStreamContext", { namedExports: { ChatStreamProv
 mock.module("../spotlight/SpotlightContext", { namedExports: { SpotlightProvider: Wrapper } });
 mock.module("../notifications/NotificationHost", { defaultExport: () => null });
 mock.module("../chat/WorkspaceSplitLayout", { defaultExport: Wrapper });
+mock.module("../useChatFollowsCall", { namedExports: { useChatFollowsCall: () => {} } });
 mock.module("./(fullscreen)/_botShell/useBotRouteState", { namedExports: { useBotRouteState: () => "valid" } });
 let Layout: typeof import("./AppLayoutClient").default, createRoot: typeof import("react-dom/client").createRoot;
 before(async () => {
@@ -315,6 +317,121 @@ test("desktop or touch laptop (hover-capable pointer) never reserves", async (t)
     f.textarea.focus(); await f.settle();
     assert.equal(f.shell.style.height, "812px");
   } finally { await f.cleanup(); }
+});
+
+// TASK-4255: sideways above its keyboard, an iPhone's chat box gets one row.
+const typingShort = () => document.documentElement.getAttribute("data-typing-short");
+test("short typing layout is on only while something is written above a sideways keyboard", async (t) => {
+  const f = await mountAccessoryFixture(t, { touchOnly: true });
+  try {
+    f.textarea.setAttribute("data-chat-composer", "");
+    f.textarea.focus(); await f.keyboard(416, "overlay");
+    assert.equal(typingShort(), null, "upright keyboard leaves enough room");
+    await f.keyboard(110, "overlay");
+    assert.equal(typingShort(), "chat");
+    f.input.focus(); await flush();
+    assert.equal(typingShort(), "page", "a field on a page folds the bars, not the composer");
+    const pane = document.createElement("div"), popup = document.createElement("div"); pane.className = "chat-history-pane";
+    pane.append(document.createElement("input")); f.shell.append(pane);
+    popup.setAttribute("data-popup-panel", ""); popup.append(document.createElement("input")); document.body.append(popup);
+    try {
+      pane.querySelector("input")!.focus(); await flush();
+      assert.equal(typingShort(), null, "a field inside the chat keeps the chat as it is");
+      popup.querySelector("input")!.focus(); await flush();
+      assert.equal(typingShort(), "popup");
+    } finally { pane.remove(); popup.remove(); }
+    f.textarea.focus(); await flush();
+    assert.equal(typingShort(), "chat");
+    f.textarea.blur(); await flush();
+    assert.equal(typingShort(), null, "closing the keyboard brings the bars back");
+    f.textarea.focus(); await flush();
+    assert.equal(typingShort(), "chat");
+  } finally { await f.cleanup(); }
+  assert.equal(typingShort(), null, "cleared on unmount");
+});
+
+test("short typing layout stays off on Android and with a hover-capable pointer", async (t) => {
+  for (const opts of [{ touchOnly: true, userAgent: "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 Chrome/158.0.0.0 Mobile Safari/537.36" }, { touchOnly: false }]) await t.test(JSON.stringify(opts), async (t) => {
+    const f = await mountAccessoryFixture(t, opts);
+    try {
+      f.textarea.setAttribute("data-chat-composer", "");
+      f.textarea.focus(); await f.keyboard(110, "overlay");
+      assert.equal(typingShort(), null);
+    } finally { await f.cleanup(); }
+  });
+});
+
+// TASK-4312: iOS scrolls the window to a field, then the shrinking shell undoes it.
+test("a field the keyboard would cover is scrolled into view, once, and only on an iPhone", async (t) => {
+  for (const userAgent of [undefined, "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 Chrome/158.0.0.0 Mobile Safari/537.36"]) await t.test(userAgent ?? "iPhone", async (t) => {
+    const f = await mountAccessoryFixture(t, { touchOnly: true, ...(userAgent ? { userAgent } : {}) });
+    const page = document.createElement("div"), field = document.createElement("input");
+    page.style.overflowY = "auto"; page.append(field); f.shell.append(page);
+    const rect = (top: number, bottom: number) => ({ top, bottom, left: 0, right: 390, width: 390, height: bottom - top }) as DOMRect;
+    Object.defineProperties(page, { scrollHeight: { value: 2000 }, clientHeight: { value: 800 } });
+    f.shell.getBoundingClientRect = () => rect(0, parseFloat(f.shell.style.height));
+    page.getBoundingClientRect = () => rect(0, parseFloat(f.shell.style.height));
+    field.getBoundingClientRect = () => rect(600 - page.scrollTop, 640 - page.scrollTop);
+    try {
+      field.focus(); await flush();
+      assert.equal(page.scrollTop, 0, "already in view");
+      await f.keyboard(416, "overlay");
+      assert.equal(document.documentElement.hasAttribute("data-soft-keyboard"), !userAgent);
+      if (userAgent) { assert.equal(page.scrollTop, 0); return; }
+      const { top, bottom } = field.getBoundingClientRect();
+      assert.ok(top >= 0 && bottom <= 416, `${top}-${bottom} is above the keyboard`);
+      await f.settle(); page.scrollTop = 0; await f.settle();
+      assert.equal(page.scrollTop, 0, "scrolling away from it is left alone");
+    } finally { page.remove(); await f.cleanup(); }
+  });
+});
+
+test("a tall field keeps the line that was tapped, and stays put while it is typed in", async (t) => {
+  const f = await mountAccessoryFixture(t, { touchOnly: true });
+  const page = document.createElement("div"), field = document.createElement("textarea");
+  page.style.overflowY = "auto"; page.append(field); f.shell.append(page);
+  const rect = (top: number, bottom: number) => ({ top, bottom, left: 0, right: 390, width: 390, height: bottom - top }) as DOMRect;
+  Object.defineProperties(page, { scrollHeight: { value: 2000 }, clientHeight: { value: 800 } });
+  f.shell.getBoundingClientRect = page.getBoundingClientRect = () => rect(0, parseFloat(f.shell.style.height));
+  field.getBoundingClientRect = () => rect(100 - page.scrollTop, 700 - page.scrollTop);
+  try {
+    field.dispatchEvent(new win.PointerEvent("pointerdown", { bubbles: true, clientY: 600 }) as unknown as Event);
+    field.focus(); await f.keyboard(416, "overlay");
+    const line = 600 - page.scrollTop;
+    assert.ok(line > 14 && line < 402, `the tapped line is at ${line}`);
+    assert.ok(document.documentElement.hasAttribute("data-soft-keyboard"));
+    field.dispatchEvent(new win.Event("input", { bubbles: true }) as unknown as Event);
+    const before = page.scrollTop;
+    await f.keyboard(300, "overlay");
+    assert.ok(page.scrollTop === before, "a taller keyboard mid-typing");
+    page.dispatchEvent(new win.PointerEvent("pointerdown", { bubbles: true, clientY: 20 }) as unknown as Event);
+    await f.keyboard(280, "overlay");
+    assert.ok(page.scrollTop === before, "a touch beside the field");
+    field.blur(); await f.keyboard(812, "overlay");
+    assert.ok(!document.documentElement.hasAttribute("data-soft-keyboard"));
+  } finally { page.remove(); await f.cleanup(); }
+});
+
+test("turning an iPhone brings the field back once its page has taken the new size", async (t) => {
+  const f = await mountAccessoryFixture(t, { touchOnly: true });
+  const page = document.createElement("div"), field = document.createElement("input");
+  page.style.overflowY = "auto"; page.append(field); f.shell.append(page);
+  const rect = (top: number, bottom: number) => ({ top, bottom, left: 0, right: 390, width: 390, height: bottom - top }) as DOMRect;
+  // The page keeps its old height at first, so it cannot scroll far enough.
+  let clientHeight = 400, scrolled = 0;
+  Object.defineProperties(page, {
+    scrollHeight: { value: 1000 }, clientHeight: { get: () => clientHeight },
+    scrollTop: { get: () => scrolled, set: (v: number) => { scrolled = Math.max(0, Math.min(v, 1000 - clientHeight)); } },
+  });
+  f.shell.getBoundingClientRect = page.getBoundingClientRect = () => rect(0, 110);
+  field.getBoundingClientRect = () => rect(680 - scrolled, 728 - scrolled);
+  try {
+    field.focus(); await f.keyboard(110, "overlay");
+    assert.equal(scrolled, 600);
+    clientHeight = 110;
+    await f.settle();
+    assert.equal(scrolled, 672, "the field is at the top, under the gap");
+  } finally { page.remove(); await f.cleanup(); }
 });
 
 // TASK-2669: Android with a hardware keyboard has the same geometry as iOS

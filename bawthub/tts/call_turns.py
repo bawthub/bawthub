@@ -31,6 +31,8 @@ class Release(NamedTuple):
     position: float
     # What was written after this wall-clock time is unspoken; None: all of it.
     heard_until: float | None = None
+    # TASK-4301: the words of it the caller did hear, where they are known.
+    heard_text: str | None = None
 
 
 # Replies a call left unspoken, by the call's message or the turn handed to it.
@@ -69,13 +71,16 @@ def is_out_of_order(user_id: str | None, bot_id: str | None, started_at: float) 
 
 
 def release_from_call(
-    ref: str, position: float, heard_until: float | None = None
+    ref: str,
+    position: float,
+    heard_until: float | None = None,
+    heard_text: str | None = None,
 ) -> None:
     """The call won't speak (the rest of) the reply to ``ref``: anyone may now."""
     if not ref:
         return
     _call_messages.pop(ref, None)
-    _released[ref] = Release(position, heard_until)
+    _released[ref] = Release(position, heard_until, heard_text)
     while len(_released) > _MAX:
         _released.popitem(last=False)
 

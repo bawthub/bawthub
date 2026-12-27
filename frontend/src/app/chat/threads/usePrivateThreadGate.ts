@@ -7,8 +7,12 @@
  * address ends it: before the pane loads anything, a tab that was not in the
  * conversation (`privateTab`) checks whether another tab has it open. If one
  * has, this tab joins it; if none has, it is over and is deleted unseen.
+ *
+ * TASK-4335: the same look finds an address whose conversation was removed. It
+ * goes to the bot's main chat and says so, instead of an empty chat that
+ * refuses every message.
  */
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "@/lib/routing";
 import { notify } from "@/lib/notifications/notify";
 import { useAppResync } from "@/lib/appResync";
@@ -19,12 +23,15 @@ export type PrivateThreadGate = "open" | "checking" | "failed";
 type Verdict = "open" | "failed";
 
 /** Whether this tab may show the thread; ends a private one nobody has open. */
-export async function checkThread(botId: string, userId: string | null, threadId: string): Promise<Verdict | "ended"> {
+export async function checkThread(botId: string, userId: string | null, threadId: string): Promise<Verdict | "ended" | "gone"> {
   if (tabIsInPrivateThread(threadId)) return "open";
-  const { getThread, fetchPrivate, deleteThread } = useThreadStore.getState();
+  const { getThread, lookUpThread, deleteThread } = useThreadStore.getState();
   try {
-    const isPrivate = getThread(botId, userId, threadId)?.private ?? await fetchPrivate(botId, userId, threadId);
-    if (!isPrivate) return "open";
+    const held = getThread(botId, userId, threadId);
+    const found = held ? (held.private ? "private" : "saved") : await lookUpThread(botId, userId, threadId);
+    // Before the user is known the server answers for its default one, whose "gone" proves nothing.
+    if (found === "gone" && userId) return "gone";
+    if (found !== "private") return "open";
     const ended = await endUnlessOpen(threadId, () => deleteThread(botId, userId, threadId));
     if (ended === "elsewhere") { enterPrivateThread(threadId); return "open"; }
     return ended ? "ended" : "failed";
@@ -39,26 +46,29 @@ export function usePrivateThreadGate(botId: string, userId: string | null, threa
   const key = `${scope}::${threadId ?? ""}`;
   const isPrivate = useThreadStore((s) => s.threadsByBot[scope]?.find((t) => t.id === threadId)?.private);
   const [checked, setChecked] = useState<{ key: string; verdict: Verdict } | null>(null);
-  // A pane already showing this user's chat stays up when it moves to a thread
-  // the list doesn't have yet, such as one just made: only a private row closes it.
+  // A pane already showing this user's chat stays up while it looks for a thread
+  // the list doesn't have, which may be one just made or, going Back, one that
+  // was removed (TASK-4368): only a private row closes it.
   const [shownTo, setShownTo] = useState<string | null>(null);
   const verdict = checked?.key === key ? checked.verdict : null;
-  const open = !threadId || verdict === "open" || isPrivate === false
-    || (verdict === null && isPrivate === undefined && shownTo === `user:${userId ?? ""}`)
-    || tabIsInPrivateThread(threadId);
+  // A verdict lasts one visit: the conversation may be gone when the user comes Back.
+  if (checked && checked.key !== key) setChecked(null);
+  const known = !threadId || verdict === "open" || isPrivate === false || tabIsInPrivateThread(threadId);
+  const open = known || (isPrivate === undefined && shownTo === `user:${userId ?? ""}`);
   if (open && shownTo !== `user:${userId ?? ""}`) setShownTo(`user:${userId ?? ""}`);
 
-  const current = useRef(key);
-  useEffect(() => { current.current = key; }, [key]);
-  const needsCheck = !open && verdict === null;
+  const needsCheck = !known && verdict === null;
   useEffect(() => {
     if (!needsCheck || !threadId) return;
+    let left = false;
     void checkThread(botId, userId, threadId).then((result) => {
-      if (current.current !== key) return;
-      if (result !== "ended") { setChecked({ key, verdict: result }); return; }
-      notify.info("That private conversation ended when its tab closed.", { source: "chat" });
+      if (left) return;
+      if (result === "open" || result === "failed") { setChecked({ key, verdict: result }); return; }
+      notify.info(result === "gone" ? "That conversation was removed. This is the main chat."
+        : "That private conversation ended when its tab closed.", { source: "chat" });
       router.replace(`/chat/${encodeURIComponent(botId)}`, { scroll: false });
     });
+    return () => { left = true; };
   }, [needsCheck, botId, userId, threadId, key, router]);
 
   const retry = useCallback(() => setChecked((was) => (was?.verdict === "failed" ? null : was)), []);

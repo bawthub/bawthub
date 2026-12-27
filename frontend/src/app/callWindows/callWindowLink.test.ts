@@ -15,6 +15,7 @@ const VOICES: VoiceCallControls["voices"] = [];
 
 let frames: Frame[] = [];
 let chosen: string[] = [];
+let moved: string[] = [];
 let notices: string[] = [];
 let pressed: string[] = [];
 let link: CallWindowLink;
@@ -24,6 +25,7 @@ function open(avatar: boolean) {
     avatar,
     send: (frame) => { frames.push(frame); },
     chooseBot: (bot) => { chosen.push(bot); },
+    callMoved: (bot) => { moved.push(bot); },
     notice: (message) => { notices.push(message); },
     silence: () => {},
   });
@@ -48,7 +50,7 @@ const types = () => frames.map((f) => f.type);
 const last = () => frames.at(-1)!;
 
 beforeEach(() => {
-  frames = []; chosen = []; notices = []; pressed = [];
+  frames = []; chosen = []; moved = []; notices = []; pressed = [];
   store.setState(fresh, true);
 });
 afterEach(() => link.dispose());
@@ -64,6 +66,16 @@ it("the avatar moves to the bot in use, except during its own call", () => {
 });
 
 describe("browser window", () => {
+  it("shows the call going on with another bot, and says so once", () => {
+    open(false);
+    link.receive({ type: "call", bot_id: "bot-a", running: true, state: { callDuration: 5 } });
+    assert.deepEqual(moved, []);
+    link.receive({ type: "call", bot_id: "bot-b", running: true, moved: true, state: { callDuration: 5 } });
+    assert.equal(store.getState().controls?.callBot, "bot-b");
+    link.receive({ type: "state", state: { botLabel: "Bot B" } });
+    assert.deepEqual(moved, ["bot-b"]);
+  });
+
   it("asks the server where to start, and starts nothing here meanwhile", () => {
     open(false);
     store.getState().requestStart("bot-a", "composer-button");
@@ -357,7 +369,7 @@ describe("avatar window", () => {
 });
 
 describe("attachments in the message box (TASK-3867)", () => {
-  const sent = { type: "bawthub.attachments_sent" as const, keys: ["k"], unsent: [], user_message_id: "m", text: "hi" };
+  const sent = { type: "bawthub.attachments_sent" as const, keys: ["k"], unsent: [], rejected: [], user_message_id: "m", text: "hi" };
 
   it("a window showing the call reports its box through it and hears what went", () => {
     open(false);

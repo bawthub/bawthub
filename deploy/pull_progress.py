@@ -29,6 +29,7 @@ import subprocess
 import sys
 import threading
 import time
+from typing import Literal
 
 LAYER_LINE = re.compile(r"^([0-9a-f]{12}): (.+)$")
 DONE_STATES = ("Download complete", "Pull complete", "Already exists")
@@ -238,7 +239,9 @@ def pull(ref: str, label: str, started: float, interval: float, platform) -> boo
     return False
 
 
-def run_pull(ref: str, label: str, started: float, interval: float, platform, env):
+def run_pull(
+    ref: str, label: str, started: float, interval: float, platform, env
+) -> "Literal[True] | Pull":
     """True on success, else the failed pull's state. Resumes a dropped pull."""
     for wait in (*RETRY_WAITS, None):
         state = pull_once(ref, label, started, interval, platform, env)
@@ -249,9 +252,12 @@ def run_pull(ref: str, label: str, started: float, interval: float, platform, en
             f"trying again in {wait}s\n"
         )
         time.sleep(wait)
+    raise AssertionError("the last attempt always returns")
 
 
-def pull_once(ref: str, label: str, started: float, interval: float, platform, env):
+def pull_once(
+    ref: str, label: str, started: float, interval: float, platform, env
+) -> "Literal[True] | Pull":
     """One ``docker pull``: True on success, else its state."""
     state = Pull(ref)
     # The size lookup is a registry round trip; don't hold the pull for it.
@@ -268,7 +274,7 @@ def pull_once(ref: str, label: str, started: float, interval: float, platform, e
     )
 
     def reader() -> None:
-        for line in proc.stdout:
+        for line in proc.stdout or ():
             sys.stderr.write(line)
             state.feed(line.rstrip("\n"))
         sys.stderr.flush()

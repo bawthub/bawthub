@@ -19,7 +19,7 @@ import { useDroppable } from "@dnd-kit/core";
 import { ChevronsRightLeft } from "lucide-react";
 import type { BoardLane } from "@/lib/taskBoard";
 import { laneLook } from "./boardModel";
-import { BOARD_FRAME_ATTR, CARD_SCROLL_ATTR, type LaneDropData } from "./boardDrop";
+import { BOARD_FRAME_ATTR, CARD_SCROLL_ATTR, COLUMN_DROP_PREFIX, type LaneDropData } from "./boardDrop";
 import { useBoardColumns } from "./useBoardColumns";
 
 export const BOARD_PAGE_SIZE = 20;
@@ -115,8 +115,11 @@ export function BoardColumn<T>({
   groupedItems,
   caption,
   rail,
+  lit = false,
 }: {
   lane: BoardLane;
+  /** Shows the column as the drop target although the pointer is over one of its cards. */
+  lit?: boolean;
   items: readonly T[];
   /** The task id of a card: a focused lane's column anchors a drop below its cards to the last one shown. */
   itemId: (item: T) => string;
@@ -140,7 +143,7 @@ export function BoardColumn<T>({
   const { shown, more } = usePagedCards(items, BOARD_PAGE_SIZE);
   const last = shown.at(-1);
   const data: LaneDropData = { lane, ...(lane.focus === "focused" && last !== undefined && { lastId: itemId(last) }) };
-  const { setNodeRef, isOver } = useDroppable({ id: `col:${lane.id}`, data });
+  const { setNodeRef, isOver } = useDroppable({ id: `${COLUMN_DROP_PREFIX}${lane.id}`, data });
   // TASK-2718: Review is the one lane that needs the operator.
   const attention = lane.id === "review";
   // Side by side, a column is only as tall as its cards (a shut drawer sits
@@ -208,7 +211,7 @@ export function BoardColumn<T>({
         {...{ [BOARD_FRAME_ATTR]: "" }}
         aria-hidden
         className={`pointer-events-none absolute inset-0 -z-10 rounded-2xl border motion-safe:transition-colors ${
-          isOver ? "border-cyan-300/60 bg-cyan-300/[0.08]" : attention ? "border-amber-300/20 bg-amber-300/[0.035]" : "border-transparent bg-white/[0.02]"
+          isOver || lit ? "border-cyan-300/60 bg-cyan-300/[0.08]" : attention ? "border-amber-300/20 bg-amber-300/[0.035]" : "border-transparent bg-white/[0.02]"
         }`}
       />
       {/* Vertical only: overflow-y alone makes x scrollable too, and a column

@@ -72,9 +72,6 @@ test("→/← act on the focused result row, not the selection, when a row has f
   assert.equal(arrowRowKey("messages:second", "messages:first"), "messages:second");
   assert.equal(arrowRowKey(undefined, "messages:first"), "messages:first", "query field falls back to the selection");
   assert.equal(arrowRowKey(undefined, undefined), undefined);
-  const spotlight = readFileSync(new URL("./Spotlight.tsx", import.meta.url), "utf8");
-  assert.match(spotlight, /arrowRowKey\(target\.dataset\.resultKey, selected\?\.key\)/);
-  assert.doesNotMatch(spotlight, /expansion\.set\(selected\.key/);
 });
 
 test("rows never open on their own: no dwell timer or pointer triggers", () => {
@@ -82,14 +79,6 @@ test("rows never open on their own: no dwell timer or pointer triggers", () => {
   assert.doesNotMatch(hook, /setTimeout|onPointerMove|onPointerLeave|DWELL/);
   const results = readFileSync(new URL("./SearchResults.tsx", import.meta.url), "utf8");
   assert.doesNotMatch(results, /onPointerMove|onPointerLeave/);
-});
-
-test("the expand toggle is visible on every pointer type, not touch only", () => {
-  const results = readFileSync(new URL("./SearchResults.tsx", import.meta.url), "utf8");
-  const toggle = results.match(/data-expand-toggle[\s\S]*?className="([^"]+)"/)?.[1];
-  assert.ok(toggle, "toggle button found");
-  assert.doesNotMatch(toggle, /(^|\s)hidden(\s|$)|pointer-coarse:flex/);
-  assert.match(toggle, /(^|\s)flex(\s|$)/);
 });
 
 test("expanded text never contains overscroll, so wheel scrolling reaches the result list", () => {

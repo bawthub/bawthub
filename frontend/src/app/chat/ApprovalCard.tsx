@@ -17,6 +17,8 @@
  */
 
 import { apiErrorFrom, readJson } from "@/lib/apiClient";
+import { notify } from "@/lib/notifications/notify";
+import { resolutionNotice } from "@/app/(app)/(dashboard)/tools/approvals/_lib/useGovernance";
 import React, { useCallback, useMemo, useState } from "react";
 import {
   Loader2, ShieldAlert, Check, X, Ban, MessageSquarePlus, Send,
@@ -50,11 +52,14 @@ function severityStyle(sev: string) {
 export function ApprovalCard({
   botId,
   requestId,
+  onDeciding,
   onResolved,
   onNavigate,
 }: {
   botId: string;
   requestId: string;
+  /** True as a decision is sent, before anything can come back about it; false if sending it failed. */
+  onDeciding?: (deciding: boolean) => void;
   /** Called after a successful resolve (approve/deny) — e.g. close the modal. */
   onResolved?: () => void;
   /** Called when a link in the card navigates away — e.g. close the modal. */
@@ -111,6 +116,7 @@ export function ApprovalCard({
       if (!pending || submitting) return;
       setError(null);
       setSubmitting(decision);
+      onDeciding?.(true);
       try {
         chatDebug("tool", botId, { action: `approval:${decision}`, requestId });
         // STEP 1 — resolve: marks approved/denied, plants the one-shot grant in
@@ -170,13 +176,16 @@ export function ApprovalCard({
         // The durable server outbox owns the request-bound continuation.
         // Never mint a second browser turn: it cannot consume the exact grant.
         onResolved?.();
+        // Someone else decided first: this press changed nothing, so say so.
+        if (data.already_resolved) notify.info(resolutionNotice(data), { source: "approvals" });
       } catch (err) {
+        onDeciding?.(false);
         setError((err as Error).message || "Failed to resolve approval");
       } finally {
         setSubmitting(null);
       }
     },
-    [pending, submitting, botId, requestId, selectedUserId, clearPendingApproval, onResolved],
+    [pending, submitting, botId, requestId, selectedUserId, clearPendingApproval, onDeciding, onResolved],
   );
 
   // Live pending row → the actionable Approve/Deny card.

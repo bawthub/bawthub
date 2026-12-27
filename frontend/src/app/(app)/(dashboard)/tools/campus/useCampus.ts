@@ -42,6 +42,8 @@ const LIVE_SOURCE: CampusSource = { fetchSnapshot: fetchCampusSnapshot };
 export interface UseCampus {
   state: CampusState;
   status: CampusStatus;
+  /** Load again after the first load failed. */
+  retry: () => void;
   /** Subscribe to animatable moves; returns the unsubscribe. */
   onMoves: (listener: (moves: CampusMove[]) => void) => () => void;
   /** Feed one event as if it came off the stream (tests). */
@@ -213,5 +215,10 @@ export function useCampus(source: CampusSource = LIVE_SOURCE): UseCampus {
     return () => { listenersRef.current.delete(listener); };
   }, []);
 
-  return { state, status, onMoves, inject: ingest };
+  const retry = useCallback(() => {
+    setStatus("loading");
+    void reload();
+  }, [reload]);
+
+  return { state, status, retry, onMoves, inject: ingest };
 }

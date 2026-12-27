@@ -1,0 +1,1088 @@
+"""TASK-4246: a call answered by a live speech model, with the bot behind it."""
+
+import asyncio
+from collections.abc import AsyncIterator
+from types import SimpleNamespace
+from typing import Any
+
+import httpx
+import numpy as np
+import pytest
+
+import bawthub.openai_realtime_api_events as ora
+from bawthub.constants import SAMPLE_RATE
+from bawthub.handler import BawtHubHandler
+from bawthub.live_voice import front as front_mod
+from bawthub.live_voice.mic_gate import MicGate
+from bawthub.live_voice.openai_live import PIECE_CHARS, OpenAILive, pieces
+from bawthub.live_voice.provider import (
+    HeardText,
+    LiveEvent,
+    SpokenAudio,
+    SpokenText,
+    Usage,
+    WorkRequested,
+)
+from bawthub.llm import llm_utils
+from bawthub.tts.call_turns import take_release
+
+FRAME = SAMPLE_RATE // 10
+
+
+class FakeVoice:
+    def __init__(self, fails: bool = False) -> None:
+        self.fails = fails
+        self.queue: asyncio.Queue[LiveEvent | None] = asyncio.Queue()
+        self.told: list[str] = []
+        self.notes: list[str] = []
+        self.audio: list[np.ndarray] = []
+        self.closed = False
+
+    async def open(self) -> None:
+        if self.fails:
+            raise RuntimeError("no session")
+
+    async def send_audio(self, pcm: np.ndarray) -> None:
+        self.audio.append(pcm)
+
+    async def tell(self, text: str, work_id: str | None = None) -> None:
+        self.told.append(text)
+
+    async def note(self, text: str, work_id: str | None = None) -> None:
+        self.notes.append(text)
+
+    async def events(self) -> AsyncIterator[LiveEvent]:
+        while (event := await self.queue.get()) is not None:
+            yield event
+
+    async def close(self) -> None:
+        self.closed = True
+        self.queue.put_nowait(None)
+
+
+class Rig:
+    """A call with a live voice, llm-bawt's routes and the bot all faked."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch, fails: bool = False) -> None:
+        self.voice = FakeVoice(fails)
+        self.posts: list[tuple[str, dict[str, Any]]] = []
+        self.asked: list[str] = []
+        self.reply: list[str | float] = ["Two trains run today."]
+        self.tickets: list[str | None] = []
+        self.replaced = False
+        self.fails_to_connect = False
+        self.failed_saves = 0
+        self.save_takes = 0.0
+        self.recognizer_starts = 0
+        rig = self
+
+        async def request_json(_m: str, path: str, **kw: Any) -> Any:
+            route = path.rsplit("/", 1)[1]
+            if route == "lines":
+                await asyncio.sleep(rig.save_takes)
+                if rig.failed_saves:
+                    rig.failed_saves -= 1
+                    raise httpx.ConnectError("refused")
+            rig.posts.append((route, kw["json"]))
+            return {"model": "live-1", "instructions": "", "history": []}
+
+        class Stream:
+            settled = False
+            replaced = False
+            spoken_question_id = None
+            user_message_id = "m1"
+            on_accepted: Any = None
+            on_sent: Any = None
+            request_sent = False
+            call_handover_ticket: str | None = None
+
+            def __init__(self, **kw: Any) -> None:
+                self.on_notice = kw["on_notice"]
+
+            async def chat_completion(self, messages: list[dict]) -> AsyncIterator[str]:
+                rig.asked.append(messages[-1]["content"])
+                if rig.fails_to_connect:
+                    raise httpx.ConnectError("refused")
+                rig.tickets.append(self.call_handover_ticket)
+                self.request_sent = True
+                self.on_sent()
+                self.on_accepted()
+                for part in rig.reply:
+                    if not isinstance(part, str):
+                        await asyncio.sleep(part)
+                    else:
+                        yield part
+                self.settled = self.replaced = rig.replaced
+
+        monkeypatch.setattr(front_mod, "request_json", request_json)
+        monkeypatch.setattr(front_mod, "StatelessLLMStream", Stream)
+        monkeypatch.setattr(front_mod, "start_voice", lambda info: rig.voice)
+        for name, value in {
+            "LINE_ENDS_SEC": 0.25,
+            "LATE_WORDS_SEC": 0.1,
+            "SETTLE_SEC": 0.05,
+            "GAP_SEC": 0.1,
+            "REPLY_IDLE_SEC": 0.15,
+            "SAVE_AGAIN_SEC": 0.05,
+            "ANSWER_STARTS_SEC": 0.1,
+        }.items():
+            monkeypatch.setattr(front_mod, name, value)
+        self._monkeypatch = monkeypatch
+        self.dial()
+
+    def dial(self) -> None:
+        rig = self
+        self.call = BawtHubHandler("live-page")
+        self.call.bot_id, self.call.user_id = "helper", "sam"
+        self.call.live_voice = True
+
+        async def start_up(connected: Any = None) -> None:
+            rig.recognizer_starts += 1
+
+        async def remove() -> None:
+            pass
+
+        self._monkeypatch.setattr(self.call.stt_link, "start_up", start_up)
+        self.recognizer: Any = SimpleNamespace(remove=remove)
+
+    async def __aenter__(self) -> "Rig":
+        await self.call.quest_manager.__aenter__()
+        self.call.quest_manager.quests["stt"] = self.recognizer
+        await self.call.sync_front()
+        await asyncio.sleep(0.05)
+        return self
+
+    async def __aexit__(self, *_: Any) -> None:
+        await self.call.cleanup()
+        await asyncio.gather(*front_mod.closing)
+
+    async def happens(self, *events: LiveEvent, wait: float = 0.02) -> None:
+        for event in events:
+            self.voice.queue.put_nowait(event)
+        await asyncio.sleep(wait)
+
+    async def says(self, text: str) -> None:
+        loud = np.full(FRAME, 0.1, np.float32)
+        await self.happens(SpokenText(text), SpokenAudio(loud), wait=0.6)
+
+    def lines(self) -> list[tuple[str, str]]:
+        return [(b["role"], b["content"]) for r, b in self.posts if r == "lines"]
+
+    async def saves(self, words: str) -> None:
+        """Wait for the voice's next line: how long it plays depends on what was kept."""
+        async with asyncio.timeout(5):
+            while self.lines()[-1:] != [("assistant", words)]:
+                await asyncio.sleep(0.02)
+
+    def sent(self, kind: type) -> list[Any]:
+        items = list(self.call.output_queue._queue)  # type: ignore[attr-defined]
+        return [i for i in items if isinstance(i, kind)]
+
+
+def run(coro: Any) -> None:
+    asyncio.run(asyncio.wait_for(coro, 20))
+
+
+def test_small_talk_is_saved_from_both_sides(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def go() -> None:
+        async with Rig(monkeypatch) as rig:
+            await rig.happens(HeardText("How"), HeardText(" are you?"))
+            await rig.says("Good, thanks.")
+            assert rig.lines() == [
+                ("user", "How are you?"),
+                ("assistant", "Good, thanks."),
+            ]
+            assert not rig.asked
+            assert rig.sent(ora.ConversationItemInputAudioTranscriptionCompleted)
+            assert rig.sent(ora.ResponseAudioDone)
+
+    run(go())
+
+
+def test_saved_lines_are_spaced_as_writing(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def go() -> None:
+        async with Rig(monkeypatch) as rig:
+            await rig.happens(HeardText("Quick"), HeardText(" "), HeardText(": what"))
+            await rig.happens(HeardText(" is it"), HeardText(" ?"))
+            await rig.happens(SpokenText("Two in the U."), SpokenText("S. today."))
+            await rig.says("Anything else?")
+            assert rig.lines() == [
+                ("user", "Quick: what is it?"),
+                ("assistant", "Two in the U.S. today. Anything else?"),
+            ]
+
+    run(go())
+
+
+@pytest.mark.parametrize(("failures", "unsaved"), [(1, ""), (2, "How are you?")])
+def test_words_that_cannot_be_saved_go_back_to_the_page(
+    monkeypatch: pytest.MonkeyPatch, failures: int, unsaved: str
+) -> None:
+    async def go() -> None:
+        async with Rig(monkeypatch) as rig:
+            rig.failed_saves = failures
+            await rig.happens(HeardText("How are you?"))
+            await rig.says("Good, thanks.")
+            [done] = rig.sent(ora.ConversationItemInputAudioTranscriptionCompleted)
+            assert done.unsaved_text == unsaved
+            assert (("user", "How are you?") in rig.lines()) is not bool(unsaved)
+
+    run(go())
+
+
+def test_a_slow_save_names_only_the_line_it_saved(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def go() -> None:
+        async with Rig(monkeypatch) as rig:
+            rig.save_takes = 0.3
+            await rig.happens(HeardText("How are you?"), SpokenText("Good."), wait=0.25)
+            await rig.happens(HeardText("And the dog?"), wait=0.3)
+            pieces = rig.sent(ora.ConversationItemInputAudioTranscriptionDelta)
+            first, second = (d.item_id for d in pieces)
+            assert all(d.spaced for d in pieces + rig.sent(ora.ResponseTextDelta))
+            [done] = rig.sent(ora.ConversationItemInputAudioTranscriptionCompleted)
+            assert first != second
+            assert done.item_ids == [first]
+
+    run(go())
+
+
+def test_words_passed_to_the_bot_leave_the_live_line(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """TASK-4344: the page kept them, and could send them again after a drop."""
+
+    async def go() -> None:
+        async with Rig(monkeypatch) as rig:
+            rig.reply = [0.5, "Done."]
+            await rig.happens(HeardText("Fix the door."), WorkRequested("w1"), wait=0.3)
+            await rig.happens(HeardText("And the dog?"), wait=0.1)
+            pieces = rig.sent(ora.ConversationItemInputAudioTranscriptionDelta)
+            [done] = rig.sent(ora.ConversationItemInputAudioTranscriptionCompleted)
+            assert done.item_ids == [pieces[0].item_id] != [pieces[-1].item_id]
+            assert done.unsaved_text == "" and rig.asked == ["Fix the door."]
+
+    run(go())
+
+
+def test_a_breath_before_the_answer_does_not_split_the_question(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def go() -> None:
+        async with Rig(monkeypatch) as rig:
+            breath = SpokenAudio(np.full(FRAME, 0.1, np.float32))
+            await rig.happens(breath, HeardText("Which is"), wait=0.15)
+            await rig.happens(HeardText(" bigger?"))
+            await rig.says("Lake Erie.")
+            assert rig.lines() == [
+                ("user", "Which is bigger?"),
+                ("assistant", "Lake Erie."),
+            ]
+            assert rig.call.words_heard
+
+    run(go())
+
+
+def test_a_request_goes_to_the_bot_and_is_not_saved_twice(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def go() -> None:
+        async with Rig(monkeypatch) as rig:
+            rig.reply = [0.5, "Two trains", " run today."]
+            await rig.happens(HeardText("Any trains"), WorkRequested("w1"))
+            await rig.happens(HeardText(" today?"))  # trails the request
+            await rig.says("Let me check.")
+            await asyncio.sleep(0.3)
+            assert rig.asked == ["Any trains today?"]
+            assert rig.voice.told == ["Result: Two trains run today."]
+            await rig.says("There are two.")
+            # The bot's own turn holds the request and the answer.
+            assert rig.lines() == [("assistant", "Let me check.")]
+            assert [b["after"] for r, b in rig.posts if r == "lines"] == ["m1"]
+
+    run(go())
+
+
+def test_a_space_sent_alone_after_a_request_still_parts_the_words(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def go() -> None:
+        async with Rig(monkeypatch) as rig:
+            rig.reply = ["Yes."]
+            await rig.happens(HeardText("You're saying"), WorkRequested("w1"))
+            await rig.happens(HeardText(" "), HeardText("that it runs"), wait=0.3)
+            assert rig.asked == ["You're saying that it runs"]
+
+    run(go())
+
+
+def test_an_answer_that_runs_into_a_result_is_kept(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def go() -> None:
+        async with Rig(monkeypatch) as rig:
+            rig.reply = [0.3, "Two trains."]
+            await rig.happens(HeardText("Any trains?"), WorkRequested("w1"), wait=0.2)
+            await rig.happens(HeardText("Capital of France?"), wait=0.4)
+            assert rig.voice.told
+            await rig.says("Paris. And there are two trains.")
+            assert rig.lines() == [
+                ("user", "Capital of France?"),
+                ("assistant", "Paris. And there are two trains."),
+            ]
+
+    run(go())
+
+
+def test_a_result_waits_for_a_side_question_to_be_answered(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def go() -> None:
+        async with Rig(monkeypatch) as rig:
+            monkeypatch.setattr(front_mod, "ANSWER_STARTS_SEC", 1.0)
+            loud = SpokenAudio(np.full(FRAME, 0.1, np.float32))
+            rig.reply = [0.2, "Two trains."]
+            await rig.happens(HeardText("Any trains?"), WorkRequested("w1"), wait=0.15)
+            await rig.happens(HeardText("Capital of France?"), wait=0.3)
+            assert not rig.voice.told  # the reply is in, the question still open
+            await rig.happens(SpokenText("That is"), loud, wait=0.08)
+            await rig.happens(SpokenText(" Paris."), loud, wait=0.05)
+            assert not rig.voice.told
+            await asyncio.sleep(0.2)
+            assert rig.voice.told == ["Result: Two trains."]
+            await rig.says("There are two trains.")
+            assert rig.lines() == [
+                ("user", "Capital of France?"),
+                ("assistant", "That is Paris."),
+            ]
+
+    run(go())
+
+
+def test_the_bot_knows_what_a_short_answer_answers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def go() -> None:
+        async with Rig(monkeypatch) as rig:
+            loud = np.full(FRAME, 0.1, np.float32)
+            await rig.happens(
+                SpokenText("Shall I book it?"), SpokenAudio(loud), wait=0.15
+            )
+            await rig.happens(HeardText("Yes"), WorkRequested("w1"), wait=0.3)
+            assert rig.lines() == [("assistant", "Shall I book it?")]
+            assert rig.asked == ["Yes"]
+
+    run(go())
+
+
+def test_a_bot_that_pauses_to_work_is_passed_on_as_it_goes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def go() -> None:
+        async with Rig(monkeypatch) as rig:
+            rig.reply = ["Looking now.", 0.3, " All fixed."]
+            await rig.happens(HeardText("Fix it"), WorkRequested("w1"), wait=0.8)
+            assert rig.voice.told == ["Update: Looking now.", "Result: All fixed."]
+
+    run(go())
+
+
+def test_an_empty_reply_is_reported_as_a_problem(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def go() -> None:
+        async with Rig(monkeypatch) as rig:
+            rig.reply = []
+            await rig.happens(HeardText("Fix it"), WorkRequested("w1"), wait=0.4)
+            assert rig.voice.told == [f"Problem: {front_mod.LOST_REPLY_NOTICE}"]
+
+    run(go())
+
+
+@pytest.mark.parametrize(
+    "reply,told",
+    [
+        ([], []),
+        (["Looking now.", 0.3], ["Update: Looking now."]),
+        (["Looking now.", 0.3, " The paint is"], ["Update: Looking now."]),
+    ],
+)
+def test_a_replaced_request_is_never_passed_on_as_done(
+    monkeypatch: pytest.MonkeyPatch, reply: list[str | float], told: list[str]
+) -> None:
+    """TASK-4344: no failure, but the voice hears it was left unfinished."""
+
+    async def go() -> None:
+        async with Rig(monkeypatch) as rig:
+            rig.reply, rig.replaced = reply, True
+            await rig.happens(HeardText("Fix it"), WorkRequested("w1"), wait=0.8)
+            assert rig.voice.told == told
+            assert rig.voice.notes == [front_mod.REPLACED_NOTE]
+            assert not rig.sent(front_mod.ora.BawtHubVoiceNotice)
+
+    run(go())
+
+
+def test_typed_words_and_other_replies_reach_the_voice(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def go() -> None:
+        async with Rig(monkeypatch) as rig:
+            await rig.call.receive_text_prompt("Look this up")
+            await asyncio.sleep(0.2)
+            assert rig.asked == ["Look this up"]
+            rig.call.speak_delivered("The build passed.", 1.0, "t9")
+            await asyncio.sleep(0.2)
+            assert rig.voice.told[-1] == "News: The build passed."
+
+    run(go())
+
+
+def test_words_that_never_got_out_go_back_to_the_message_box(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(llm_utils, "LLM_CONNECT_RETRY_DELAY_S", 0)
+
+    async def go() -> None:
+        async with Rig(monkeypatch) as rig:
+            rig.fails_to_connect = True
+            await rig.happens(HeardText("Fix it"), WorkRequested("w1"), wait=0.4)
+            assert rig.asked == ["Fix it", "Fix it"]
+            [notice] = rig.sent(ora.BawtHubVoiceNotice)
+            assert not rig.sent(ora.ConversationItemInputAudioTranscriptionCompleted)
+            assert notice.refused and notice.failed
+            assert notice.unsent_text == "Fix it"
+            assert rig.voice.told == [f"Problem: {front_mod.NOT_SENT_NOTICE}"]
+            # The chat never gets that message, so no later line waits for it.
+            await rig.happens(HeardText("Thanks"))
+            await rig.says("Sure.")
+            lines = [b for r, b in rig.posts if r == "lines"]
+            assert [b["content"] for b in lines] == ["Thanks", "Sure."]
+            assert not any("after" in b for b in lines)
+
+    run(go())
+
+
+@pytest.mark.parametrize("moved_on", [False, True])
+def test_a_line_cut_by_a_dropped_connection_goes_on_in_the_next(
+    monkeypatch: pytest.MonkeyPatch, moved_on: bool
+) -> None:
+    async def redial(rig: Rig, words: int) -> ora.ResponseCreated:
+        """The page saw the newest line and heard ``words`` of it."""
+        line = rig.sent(ora.ResponseCreated)[-1]
+        await rig.__aexit__()
+        rig.voice = FakeVoice()
+        rig.dial()
+        resumed = ora.ResumedCall(last_response=line.event_id, heard_words=words)
+        await rig.call.update_session(ora.SessionConfig(resumed=resumed))
+        await rig.__aenter__()
+        await asyncio.sleep(0.2)
+        return line
+
+    async def go() -> None:
+        async with Rig(monkeypatch) as rig:
+            await rig.happens(HeardText("Trains?"), WorkRequested("w1"), wait=0.4)
+            await rig.says("There are two trains.")
+            if moved_on:
+                await rig.happens(HeardText("Never mind."))
+            await redial(rig, 2)
+            if moved_on:
+                assert rig.voice.told == []
+                return
+            [told] = rig.voice.told
+            assert "Result: Two trains run today." in told
+            assert "heard you say: There are\n" in told
+            # It drops again once the voice has gone on for three words.
+            await rig.says("Two trains, at nine and ten.")
+            await redial(rig, 3)
+            [told] = rig.voice.told
+            assert "Result: Two trains run today." in told
+            assert "heard you say: Two trains, at\n" in told
+
+    run(go())
+
+
+def test_a_reply_still_being_worked_on_leaves_only_what_was_not_told(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def go() -> None:
+        async with Rig(monkeypatch) as rig:
+            rig.reply = ["Looking now. ", 0.4, "Found it.", 5.0]
+            await rig.happens(HeardText("Find it"), WorkRequested("w1"), wait=0.3)
+            assert rig.voice.told == ["Update: Looking now."]
+        released = take_release("m1")
+        assert released is not None and released.heard_text == "Looking now. "
+
+    run(go())
+
+
+def test_a_call_moves_to_a_bot_with_a_live_voice_and_away(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def move(rig: Rig, bot: str, live: bool) -> None:
+        asking = asyncio.create_task(
+            rig.call.switch.request(
+                bot, agent_bot=False, live_voice=live, ticket="t", bare_ticket="b"
+            )
+        )
+        await asyncio.sleep(0.05)
+        prepare = rig.sent(ora.BawtHubCallSwitchPrepare)[-1]
+        rig.call.switch.page_ready(
+            ora.BawtHubCallSwitchReady(switch_id=prepare.switch_id, voice=None)
+        )
+        assert await asking is None
+
+    async def go() -> None:
+        async with Rig(monkeypatch) as rig:
+            monkeypatch.setattr(rig.call, "prepare_voice", rig.call.stt_link.start_up)
+            rig.reply = ["On it.", 0.6, "Nobody hears this."]
+            await rig.happens(HeardText("Put the cook on"), WorkRequested("w1"))
+            await asyncio.sleep(0.2)
+            first, old_voice = rig.call.front, rig.voice
+            rig.voice = FakeVoice()
+            await move(rig, "cook", live=True)
+            rig.reply = ["The cook here."]
+            await asyncio.sleep(0.4)
+            assert rig.call.front is not first and old_voice.closed
+            assert rig.asked == ["Put the cook on", ""]
+            assert rig.tickets == [None, "t"]
+            assert rig.voice.told == ["Result: The cook here."]
+            assert "Nobody" not in "".join(old_voice.told)
+
+            starts = rig.recognizer_starts
+            monkeypatch.setattr(rig.call, "generate_response", _nothing)
+            await move(rig, "clerk", live=False)
+            await asyncio.sleep(0.2)
+            assert rig.call.front is None and rig.voice.closed
+            assert rig.recognizer_starts > starts
+
+    run(go())
+
+
+async def _nothing(**_: Any) -> bool:
+    return False
+
+
+def test_stop_silences_what_is_being_said(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def go() -> None:
+        async with Rig(monkeypatch) as rig:
+            loud = SpokenAudio(np.full(FRAME, 0.1, np.float32))
+            await rig.happens(SpokenText("Once upon"), loud)
+            await rig.call.stop_talking()
+            before = len(rig.sent(tuple))
+            await rig.happens(loud, loud)
+            assert len(rig.sent(tuple)) == before
+            assert rig.sent(ora.BawtHubInterruptedByVAD)
+
+    run(go())
+
+
+def test_talked_over_it_is_silent_at_once_and_heard_again_after(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # TASK-4340. The model goes on for a second or two after the caller cuts in.
+    async def go() -> None:
+        async with Rig(monkeypatch) as rig:
+            front = rig.call.front
+            assert front is not None
+            loud = SpokenAudio(np.full(FRAME, 0.1, np.float32))
+            quiet = SpokenAudio(np.zeros(FRAME, np.float32))
+            monkeypatch.setattr(front_mod, "CUT_GAP_SEC", 0.05)
+            await rig.happens(SpokenText("Once upon"), loud)
+            await front._talked_over()  # their last word, as the answer starts  # pyright: ignore[reportPrivateUsage]
+            assert not rig.sent(ora.BawtHubInterruptedByVAD)
+            await asyncio.sleep(0.1)
+            await rig.happens(loud)
+            front._gate.state = "open"  # pyright: ignore[reportPrivateUsage]
+            await front._talked_over()  # pyright: ignore[reportPrivateUsage]
+            assert len(rig.sent(ora.BawtHubInterruptedByVAD)) == 1
+            before = len(rig.sent(tuple))
+            await rig.happens(loud, SpokenText(" a time"), wait=0.1)
+            await rig.happens(quiet, loud, wait=0.25)  # broke off for the caller
+            assert len(rig.sent(tuple)) == before
+            front._gate.state = "quiet"  # pyright: ignore[reportPrivateUsage]
+            await asyncio.sleep(0.1)
+            await rig.happens(quiet, SpokenText("Two."), loud)
+            assert len(rig.sent(tuple)) > before
+            await rig.saves("Two.")
+            assert rig.lines() == [("assistant", "Once upon"), ("assistant", "Two.")]
+
+    run(go())
+
+
+def test_an_answer_begun_before_the_caller_is_done_is_played_whole(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # TASK-4340. Its first words were lost while it was kept silent.
+    async def go() -> None:
+        async with Rig(monkeypatch) as rig:
+            front = rig.call.front
+            assert front is not None
+            loud = SpokenAudio(np.full(FRAME, 0.1, np.float32))
+            quiet = SpokenAudio(np.zeros(FRAME, np.float32))
+            monkeypatch.setattr(front_mod, "CUT_GAP_SEC", 0.05)
+            await rig.happens(SpokenText("Once upon"), loud, wait=0.15)
+            await rig.happens(loud)
+            front._gate.state = "open"  # pyright: ignore[reportPrivateUsage]
+            await front._talked_over()  # pyright: ignore[reportPrivateUsage]
+            before = len(rig.sent(tuple))
+            await rig.happens(loud, SpokenText(" a time"), wait=0.02)
+            await rig.happens(loud, SpokenText("Two"), wait=0.08)
+            await rig.happens(quiet, loud, loud, SpokenText(" trains"))
+            assert len(rig.sent(tuple)) == before
+            front._gate.state = "quiet"  # pyright: ignore[reportPrivateUsage]
+            await asyncio.sleep(front_mod.GAP_SEC)
+            await rig.happens(loud, SpokenText(" today."))
+            assert len(rig.sent(tuple)) >= before + 3
+            await rig.saves("Two trains today.")
+
+    run(go())
+
+
+@pytest.mark.parametrize(
+    ("words", "caller_goes_on", "played"),
+    [("Two", 0.0, True), ("Two.", 0.3, True), ("Two tr", 0.3, False)],
+)
+def test_a_kept_answer_plays_though_the_voice_sends_nothing_more(
+    monkeypatch: pytest.MonkeyPatch, words: str, caller_goes_on: float, played: bool
+) -> None:
+    # TASK-4340. One that broke off for the caller isn't an answer.
+    async def go() -> None:
+        async with Rig(monkeypatch) as rig:
+            front = rig.call.front
+            assert front is not None
+            loud = SpokenAudio(np.full(FRAME, 0.1, np.float32))
+            monkeypatch.setattr(front_mod, "GAP_SEC", 0.2)
+            await rig.happens(SpokenText("Once upon"), loud, wait=0.15)
+            await rig.happens(loud)
+            front._gate.state = "open"  # pyright: ignore[reportPrivateUsage]
+            await front._talked_over()  # pyright: ignore[reportPrivateUsage]
+            before = len(rig.sent(tuple))
+            await asyncio.sleep(0.25)
+            await rig.happens(SpokenText(words), loud, wait=caller_goes_on)
+            assert len(rig.sent(tuple)) == before
+            front._gate.state = "quiet"  # pyright: ignore[reportPrivateUsage]
+            await asyncio.sleep(1.0)
+            assert (len(rig.sent(tuple)) == before + 1) is played
+            assert (rig.lines()[-1] == ("assistant", words)) is played
+            await rig.happens(SpokenText("Next."), loud)
+            await rig.saves("Next.")
+
+    run(go())
+
+
+def test_a_kept_answer_that_arrives_haltingly_keeps_its_start(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # TASK-4340. A stall inside its line isn't the end of it.
+    async def go() -> None:
+        async with Rig(monkeypatch) as rig:
+            front = rig.call.front
+            assert front is not None
+            loud = SpokenAudio(np.full(FRAME, 0.1, np.float32))
+            quiet = SpokenAudio(np.zeros(FRAME, np.float32))
+            monkeypatch.setattr(front_mod, "GAP_SEC", 0.5)
+            monkeypatch.setattr(front_mod, "CUT_GAP_SEC", 0.05)
+            await rig.happens(SpokenText("Once upon"), loud, wait=0.15)
+            await rig.happens(loud)
+            front._gate.state = "open"  # pyright: ignore[reportPrivateUsage]
+            await front._talked_over()  # pyright: ignore[reportPrivateUsage]
+            before = len(rig.sent(tuple))
+            await asyncio.sleep(0.1)
+            await rig.happens(quiet, SpokenText("I can"), loud, wait=0.3)
+            await rig.happens(SpokenText(" help."), loud)
+            assert len(rig.sent(tuple)) == before
+            front._gate.state = "quiet"  # pyright: ignore[reportPrivateUsage]
+            await rig.saves("I can help.")
+            played = rig.sent(tuple)[before:]
+            assert sum(bool(pcm.any()) for _, pcm in played) == 2
+
+    run(go())
+
+
+def test_a_voice_that_talks_on_after_a_wrong_cut_is_heard_again(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def go() -> None:
+        async with Rig(monkeypatch) as rig:
+            front = rig.call.front
+            assert front is not None
+            monkeypatch.setattr(front_mod, "CUT_SEC", 0.2)
+            loud = SpokenAudio(np.full(FRAME, 0.1, np.float32))
+            await rig.happens(SpokenText("Once upon"), loud, wait=0.15)
+            await rig.happens(loud)
+            await front._talked_over()  # pyright: ignore[reportPrivateUsage]
+            before = len(rig.sent(tuple))
+            await rig.happens(loud)
+            assert len(rig.sent(tuple)) == before
+            await asyncio.sleep(0.2)
+            await rig.happens(loud)
+            assert len(rig.sent(tuple)) == before + 1
+
+    run(go())
+
+
+def test_without_a_voiceprint_the_callers_words_silence_it_until_they_are_done(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # TASK-4361. On a headset or Bluetooth their voice isn't checked.
+    async def go() -> None:
+        async with Rig(monkeypatch) as rig:
+            front = rig.call.front
+            assert front is not None
+            gate = front._gate  # pyright: ignore[reportPrivateUsage]
+            loud = SpokenAudio(np.full(FRAME, 0.1, np.float32))
+            monkeypatch.setattr(front_mod, "WORDS_BEHIND_SEC", 0.3)
+            monkeypatch.setattr(front_mod, "LINE_ENDS_SEC", 0.6)
+            cuts = lambda: len(rig.sent(ora.BawtHubInterruptedByVAD))  # noqa: E731
+            await rig.happens(SpokenText("Once upon"), loud)
+            gate._sounds = True  # pyright: ignore[reportPrivateUsage]
+            await rig.happens(HeardText(" story"))  # said before the line began
+            await asyncio.sleep(0.35)
+            gate._sounds = False  # pyright: ignore[reportPrivateUsage]
+            await rig.happens(loud, HeardText(" Yes"))
+            assert not cuts()
+            gate._sounds = True  # its echo  # pyright: ignore[reportPrivateUsage]
+            await rig.happens(loud, HeardText(" Mm-h"), HeardText("mm."))
+            assert not cuts()
+            await rig.happens(loud, HeardText(" Wait"))
+            assert cuts() == 1
+            before = len(rig.sent(tuple))
+            await asyncio.sleep(0.15)
+            await rig.happens(HeardText(" no"), SpokenText("Sorry."), loud, wait=0.1)
+            assert len(rig.sent(tuple)) == before
+            gate._sounds = False  # pyright: ignore[reportPrivateUsage]
+            await rig.happens(wait=0.4)
+            assert len(rig.sent(tuple)) > before
+
+    run(go())
+
+
+@pytest.mark.parametrize("words", [" Wait", " Mm-hmm.", ""])
+def test_a_line_that_would_start_over_the_caller_waits(
+    monkeypatch: pytest.MonkeyPatch, words: str
+) -> None:
+    # TASK-4361. It stopped by itself; noise and hums hold nothing up.
+    async def go() -> None:
+        async with Rig(monkeypatch) as rig:
+            front = rig.call.front
+            assert front is not None
+            gate = front._gate  # pyright: ignore[reportPrivateUsage]
+            loud = SpokenAudio(np.full(FRAME, 0.1, np.float32))
+            await rig.happens(SpokenText("Once upon"), loud, wait=0.15)
+            gate._sounds = True  # pyright: ignore[reportPrivateUsage]
+            await rig.happens(HeardText(words))
+            before = len(rig.sent(tuple))
+            await rig.happens(SpokenText("Go ahead."), loud)
+            assert (len(rig.sent(tuple)) == before) is (words == " Wait")
+            gate._sounds = False  # pyright: ignore[reportPrivateUsage]
+            await rig.happens(wait=0.8)
+            assert len(rig.sent(tuple)) == before + 1
+            assert rig.lines()[-1][1].endswith("Go ahead.")
+
+    run(go())
+
+
+def test_a_line_kept_the_longest_time_is_played_though_the_caller_talks_on(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # TASK-4361. A radio could keep it silent for good.
+    async def go() -> None:
+        async with Rig(monkeypatch) as rig:
+            front = rig.call.front
+            assert front is not None
+            monkeypatch.setattr(front_mod, "CALLER_TALKS_SEC", 0.5)
+            monkeypatch.setattr(front_mod, "WORDS_BEHIND_SEC", 0.2)
+            loud = SpokenAudio(np.full(FRAME, 0.1, np.float32))
+            await rig.happens(SpokenText("Once upon"), loud, wait=0.15)
+            front._gate._sounds = True  # pyright: ignore[reportPrivateUsage]
+            await rig.happens(HeardText(" Wait"))
+            before = len(rig.sent(tuple))
+            await rig.happens(SpokenText("Go ahead."), loud)
+            assert len(rig.sent(tuple)) == before
+            for _ in range(6):
+                await rig.happens(HeardText(" and"), wait=0.1)
+            assert len(rig.sent(tuple)) == before + 1
+            for _ in range(4):
+                await rig.happens(HeardText(" so"), loud, wait=0.1)
+            assert len(rig.sent(tuple)) == before + 5
+            assert not rig.sent(ora.BawtHubInterruptedByVAD)
+            assert front._waited_out  # pyright: ignore[reportPrivateUsage]
+            front._gate._sounds = False  # pyright: ignore[reportPrivateUsage]
+            await asyncio.sleep(0.15)
+            assert not front._waited_out  # pyright: ignore[reportPrivateUsage]
+
+    run(go())
+
+
+def test_news_waits_while_the_caller_is_talking(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def go() -> None:
+        async with Rig(monkeypatch) as rig:
+            front = rig.call.front
+            assert front is not None
+            front._gate.state = "open"  # pyright: ignore[reportPrivateUsage]
+            front.news("The backup finished.", 0.0, "")
+            await asyncio.sleep(0.3)
+            assert not rig.voice.told
+            front._gate.state = "quiet"  # pyright: ignore[reportPrivateUsage]
+            await asyncio.sleep(0.1)
+            assert rig.voice.told == ["News: The backup finished."]
+
+    run(go())
+
+
+def test_time_is_charged_and_the_session_closed_at_hang_up(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def go() -> None:
+        async with Rig(monkeypatch) as rig:
+            await rig.happens(Usage(14), Usage(14))
+            await rig.happens(Usage(20))
+            await rig.happens(HeardText("Bye"))
+        assert [b["seconds"] for r, b in rig.posts if r == "usage"] == [14, 20]
+        assert rig.lines() == [("user", "Bye")]
+        assert rig.voice.closed
+
+    run(go())
+
+
+def test_a_request_is_kept_when_the_caller_hangs_up_as_it_is_made(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def go() -> None:
+        async with Rig(monkeypatch) as rig:
+            monkeypatch.setattr(front_mod, "SETTLE_SEC", 5)
+            monkeypatch.setattr(front_mod, "SETTLE_MAX_SEC", 5)
+            await rig.happens(HeardText("Any trains?"), WorkRequested("w1"))
+        assert not rig.asked
+        assert rig.lines() == [("user", "Any trains?")]
+
+    run(go())
+
+
+def test_nothing_of_the_old_voice_comes_through_after_a_move(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def go() -> None:
+        async with Rig(monkeypatch) as rig:
+            await rig.happens(HeardText("Hello"))
+            ended = asyncio.Event()
+
+            async def close() -> None:  # the provider takes a while to end
+                await ended.wait()
+                rig.voice.queue.put_nowait(None)
+
+            monkeypatch.setattr(rig.voice, "close", close)
+            rig.call.live_voice = False
+            await rig.call.sync_front()
+            await asyncio.sleep(0.05)
+            before = rig.call.output_queue.qsize()
+            await rig.happens(
+                SpokenText("Hi."),
+                SpokenAudio(np.full(FRAME, 0.1, np.float32)),
+                HeardText("there"),
+                WorkRequested("w1"),
+                Usage(9),
+                wait=0.2,
+            )
+            assert rig.call.output_queue.qsize() == before
+            assert not rig.asked
+            ended.set()
+            await asyncio.gather(*front_mod.closing)
+            assert rig.lines() == [("user", "Hello")]
+            assert [b["seconds"] for r, b in rig.posts if r == "usage"] == [9]
+
+    run(go())
+
+
+def test_a_call_goes_on_without_a_voice_that_cannot_start(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def go() -> None:
+        async with Rig(monkeypatch, fails=True) as rig:
+            assert rig.call.front is None
+            assert rig.recognizer_starts == 0  # it never went away
+            assert rig.sent(ora.BawtHubVoiceNotice)
+
+    run(go())
+
+
+def test_a_voice_that_drops_out_gives_the_recognizer_its_place_back(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def go() -> None:
+        async with Rig(monkeypatch) as rig:
+            rig.voice.queue.put_nowait(None)
+            await asyncio.sleep(0.1)
+            assert rig.call.front is None
+            assert rig.recognizer_starts == 1
+
+    run(go())
+
+
+class FakeFilter:
+    """Knows voices by their loudness: over 0.15 is the caller, 0.05 the bot."""
+
+    active = True
+    confirmed = True
+
+    def __init__(self) -> None:
+        self.heard: list[tuple[float, float]] = []
+
+    def at(self, start: float, end: float) -> float:
+        levels = [lv for t, lv in self.heard if start < t <= end + 1e-6]
+        return 0.6 if np.mean(levels) > 0.15 else 0.05
+
+    async def score_over_playback(
+        self, start: float, end: float, min_sec: float = 0.5
+    ) -> float | None:
+        return self.at(start, end) if end - start >= min_sec else None
+
+    async def scores_over_playback(
+        self, start: float, end: float, min_sec: float = 0.5
+    ) -> tuple[float, float] | None:
+        levels = [lv for t, lv in self.heard if start < t <= end + 1e-6]
+        return self.at(start, end), 0.9 if max(levels) < 0.08 else 0.1
+
+    async def accept_word(self, _at: float, sound_end: float) -> bool:
+        return self.at(sound_end - 1.5, sound_end) > 0.35
+
+
+def through_gate(filt: FakeFilter, *parts: tuple[float, float], **kw: Any) -> list[Any]:
+    """Feed (seconds, level) parts; returns (time sent, seconds, level)."""
+    sent: list[tuple[float, float, float]] = []
+    clock = 0.0
+
+    async def send(pcm: np.ndarray) -> None:
+        sent.append((round(clock, 1), pcm.size / SAMPLE_RATE, float(pcm.max())))
+
+    async def go() -> None:
+        nonlocal clock
+        gate = MicGate(filt, send, **kw)  # type: ignore[arg-type]
+        for seconds, level in parts:
+            for _ in range(round(seconds * 10)):
+                clock += 0.1
+                filt.heard.append((clock, level))
+                await gate.step(clock, np.full(FRAME, level, np.float32))
+
+    asyncio.run(go())
+    return sent
+
+
+def heard_level(sent: list[Any], level: float) -> float:
+    return sum(s for _, s, lv in sent if abs(lv - level) < 1e-3)
+
+
+def test_the_caller_passes_whole_after_a_moment() -> None:
+    sent = through_gate(FakeFilter(), (1.0, 0.0), (2.0, 0.2), (1.0, 0.0))
+    assert heard_level(sent, 0.2) == pytest.approx(2.0)
+    burst = next(s for s in sent if s[2] > 0)
+    assert burst[0] <= 1.7 and burst[1] >= 0.5
+
+
+def test_someone_else_is_replaced_with_silence() -> None:
+    sent = through_gate(FakeFilter(), (1.0, 0.0), (3.0, 0.1), (1.0, 0.0))
+    assert heard_level(sent, 0.1) == 0
+    assert sum(s for _, s, _ in sent) == pytest.approx(5.0)  # time still passes
+
+
+def test_the_caller_is_let_in_over_someone_else() -> None:
+    sent = through_gate(FakeFilter(), (1.0, 0.0), (2.0, 0.1), (3.0, 0.3))
+    assert heard_level(sent, 0.3) >= 2.5
+
+
+def test_someone_taking_over_is_shut_out() -> None:
+    sent = through_gate(FakeFilter(), (1.0, 0.0), (2.0, 0.3), (5.0, 0.1))
+    assert 0 < heard_level(sent, 0.1) < 3.0
+
+
+def test_everything_passes_until_the_call_has_matched_the_voiceprint() -> None:
+    filt = FakeFilter()
+    filt.confirmed = False
+    assert heard_level(through_gate(filt, (1.0, 0.0), (1.0, 0.1)), 0.1) >= 0.9
+    filt = FakeFilter()
+    filt.confirmed = False
+    sent = through_gate(filt, (1.0, 0.0), (1.0, 0.1), bot_speaking=lambda: True)
+    assert heard_level(sent, 0.1) >= 0.9
+
+
+def test_the_caller_is_heard_at_once_over_the_bots_echo() -> None:
+    # TASK-4340. The echo was turned away, and the caller with it.
+    cuts: list[int] = []
+
+    async def talked_over() -> None:
+        cuts.append(1)
+
+    over = {"bot_speaking": lambda: True, "talked_over": talked_over}
+    sent = through_gate(FakeFilter(), (1.0, 0.0), (3.0, 0.05), **over)
+    assert heard_level(sent, 0.05) == pytest.approx(3.0)
+    assert not cuts
+    sent = through_gate(FakeFilter(), (1.0, 0.0), (3.0, 0.05), (1.0, 0.5), **over)
+    assert heard_level(sent, 0.5) == pytest.approx(1.0)
+    assert all(seconds < 0.2 for _, seconds, lv in sent if lv == 0.5)  # none held
+    assert cuts
+
+
+def test_someone_else_over_the_bot_is_still_shut_out() -> None:
+    cuts: list[int] = []
+
+    async def talked_over() -> None:
+        cuts.append(1)
+
+    over = {"bot_speaking": lambda: True, "talked_over": talked_over}
+    sent = through_gate(FakeFilter(), (1.0, 0.0), (3.0, 0.1), **over)
+    assert heard_level(sent, 0.1) == 0
+    sent = through_gate(FakeFilter(), (1.0, 0.0), (2.0, 0.05), (3.0, 0.1), **over)
+    assert heard_level(sent, 0.1) < 1.5
+    assert not cuts
+
+
+def test_without_a_voiceprint_nothing_is_held() -> None:
+    filt = FakeFilter()
+    filt.active = False
+    sent = through_gate(filt, (1.0, 0.0), (1.0, 0.1))
+    assert len(sent) == 20
+
+
+def test_sound_is_noticed_without_a_voiceprint() -> None:
+    async def go() -> None:
+        async def send(_: np.ndarray) -> None:
+            pass
+
+        filt = FakeFilter()
+        filt.active = False
+        gate = MicGate(filt, send)  # type: ignore[arg-type]
+        for tick, (level, sound) in enumerate(
+            [(0.0, False)] * 5 + [(0.1, True)] * 5 + [(0.0, True)] * 3 + [(0.0, False)]
+        ):
+            await gate.step(1 + tick / 10, np.full(FRAME, level, np.float32))
+            assert gate.sound is sound, tick
+
+    asyncio.run(go())
+
+
+def test_only_the_bots_own_lines_are_given_as_spoken() -> None:
+    # TASK-4326. The service refuses a developer line typed as spoken text.
+    roles = ("user", "assistant", "developer")
+    voice = OpenAILive(
+        model="live-1",
+        instructions="",
+        history=[{"role": role, "content": "Hi."} for role in roles],
+    )
+    lines = vars(voice)["_session"]["input"]
+    assert [(line["role"], line["content"][0]["type"]) for line in lines] == [
+        ("user", "input_text"),
+        ("assistant", "output_text"),
+        ("developer", "input_text"),
+    ]
+
+
+def test_long_text_is_cut_between_sentences() -> None:
+    text = "This is a sentence. " * 200
+    parts = pieces(text)
+    assert all(len(p) <= PIECE_CHARS and p.endswith(".") for p in parts)
+    assert " ".join(parts) == text.strip()
+    assert pieces("  ") == []

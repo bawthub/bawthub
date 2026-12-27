@@ -78,7 +78,7 @@ Last step — First job (an install with no bots)
   every day at 7:00 AM and this browser's own time zone. If the bot service
   isn't answering, report its text verbatim and STOP (the host operator runs
   `./bootstrap.sh verify`).
-- Expect "Pick a topic, or choose Nothing yet." and a disabled finish button.
+- Expect "Type or pick a topic, or choose Nothing yet." and a disabled finish button.
 - Pick a topic, reload: the topic, time and zone must survive. The line under
   the time says what each report costs on the chosen model.
 - Pick "Nothing yet": the time row must disappear. Then pick a topic again.

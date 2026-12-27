@@ -3,6 +3,7 @@
 /** Conversation picker backed by durable session metadata. */
 
 import { PopupShell } from "@/lib/ui/PopupShell";
+import { useOverlayEscape } from "@/lib/ui/useOverlayEscape";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowUpRight, Lock, Plus, Search, X } from "lucide-react";
 import { usePathname, useRouter } from "@/lib/routing";
@@ -12,6 +13,9 @@ import { groupThreads, listedThreads } from "./threads/threadPresentation";
 import { useThreadSearch } from "./threads/useThreadSearch";
 import { threadScopeKey, useThreadStore, type ThreadMeta } from "./threads/useThreadStore";
 import { useSelectedThread } from "./threads/useSelectedThread";
+import { failureShownByCaller } from "@/lib/backgroundRequest";
+import { notify } from "@/lib/notifications/notify";
+import LoadError from "@/app/(app)/(dashboard)/tools/_components/LoadError";
 
 const EMPTY_THREADS: ThreadMeta[] = [];
 
@@ -43,7 +47,8 @@ function ThreadSwitcher({
   const scopeKey = threadScopeKey(viewBot, selectedUser);
   const storeThreads = useThreadStore((state) => state.threadsByBot[scopeKey]) ?? EMPTY_THREADS;
   const threads = useMemo(() => listedThreads(storeThreads, selectedThread), [storeThreads, selectedThread]);
-  const loading = useThreadStore((state) => !!state.loadingBots[scopeKey]);
+  const loading = useThreadStore((state) => !!state.loadingBots[scopeKey] || (!state.loadedBots[scopeKey] && !state.failedBots[scopeKey]));
+  const failed = useThreadStore((state) => !!state.failedBots[scopeKey]);
   const hydrateThreads = useThreadStore((state) => state.hydrateThreads);
   const renameThread = useThreadStore((state) => state.renameThread);
   const deleteThread = useThreadStore((state) => state.deleteThread);
@@ -55,16 +60,41 @@ function ThreadSwitcher({
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
+  const stepNo = useRef(0);
+  /** Whether the open step's change is on its way; its card takes no edits until the answer. */
+  const [saving, setSaving] = useState(false);
+
+  /** Opens a card's rename or remove step, or neither; the last refusal goes with the step it was about. */
+  const showStep = useCallback((step: "rename" | "remove" | null, thread?: ThreadMeta) => {
+    stepNo.current += 1;
+    setSaving(false);
+    setRenamingId(step === "rename" && thread ? thread.id : null);
+    setDeletingId(step === "remove" && thread ? thread.id : null);
+    setActionError(null);
+  }, []);
+
+  /** Sends a step's change once. A refusal shows here while its step is open, else as a notice. */
+  const saveStep = useCallback(async (save: () => Promise<boolean>, refused: string, title: string) => {
+    if (saving) return false;
+    const step = stepNo.current;
+    setSaving(true);
+    setActionError(null);
+    const ok = await save();
+    if (stepNo.current === step) {
+      setSaving(false);
+      if (ok) showStep(null);
+      else setActionError(`${refused} — try again.`);
+    } else if (!ok) notify.error(`“${title}” is unchanged.`, { title: refused, source: "chat" });
+    return ok;
+  }, [saving, showStep]);
 
   const closePicker = useCallback(() => {
     setQuery("");
     setViewBotOverride(null);
     setBotPickerOpen(false);
-    setRenamingId(null);
-    setDeletingId(null);
-    setActionError(null);
+    showStep(null);
     onClose();
-  }, [onClose]);
+  }, [onClose, showStep]);
 
   const visibleThreads = useThreadSearch({
     enabled: open, botId: viewBot, userId: selectedUser, query, threads,
@@ -77,21 +107,12 @@ function ThreadSwitcher({
 
   useEffect(() => {
     if (!open) return;
-    void hydrateThreads(viewBot, selectedUser, { force: true });
+    void hydrateThreads(viewBot, selectedUser, { force: true, init: failureShownByCaller() });
   }, [open, viewBot, selectedUser, hydrateThreads]);
 
-  function escapeGuard() {
-    if (botPickerOpen) {
-      setBotPickerOpen(false);
-      return false;
-    }
-    if (renamingId || deletingId) {
-      setRenamingId(null);
-      setDeletingId(null);
-      return false;
-    }
-    return true;
-  }
+  // Escape and Back leave a rename or delete confirmation, then the bot menu, before the picker.
+  useOverlayEscape(open && botPickerOpen, () => setBotPickerOpen(false));
+  useOverlayEscape(open && !!(renamingId || deletingId), () => showStep(null));
 
   function onKeyDown(event: React.KeyboardEvent<HTMLDivElement>) {
     if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
@@ -116,24 +137,17 @@ function ThreadSwitcher({
 
   const commitRename = useCallback(async () => {
     if (!renamingId || !renameDraft.trim()) return;
-    const id = renamingId;
-    setRenamingId(null);
-    const ok = await renameThread(viewBot, selectedUser, id, renameDraft);
-    setActionError(ok ? null : "Rename failed — try again.");
-  }, [renamingId, renameDraft, renameThread, viewBot, selectedUser]);
+    const title = threads.find((thread) => thread.id === renamingId)?.title ?? "Conversation";
+    // A refused name stays in its box, to send again.
+    await saveStep(() => renameThread(viewBot, selectedUser, renamingId, renameDraft), "Rename failed", title);
+  }, [renamingId, renameDraft, renameThread, viewBot, selectedUser, threads, saveStep]);
 
   const removeThread = useCallback(async (thread: ThreadMeta) => {
-    const ok = await deleteThread(viewBot, selectedUser, thread.id);
-    if (!ok) {
-      setActionError("Remove failed — try again.");
-      return;
-    }
-    setDeletingId(null);
-    setActionError(null);
-    if (selectedThread === thread.id) {
+    const ok = await saveStep(() => deleteThread(viewBot, selectedUser, thread.id, failureShownByCaller()), "Remove failed", thread.title);
+    if (ok && selectedThread === thread.id) {
       router.push(`/chat/${encodeURIComponent(viewBot)}`, { scroll: false });
     }
-  }, [deleteThread, viewBot, selectedUser, selectedThread, router]);
+  }, [deleteThread, viewBot, selectedUser, selectedThread, router, saveStep]);
 
   const handlePrimaryAction = useCallback(() => {
     closePicker();
@@ -163,7 +177,7 @@ function ThreadSwitcher({
 
   return (
     <PopupShell labelledBy="conversation-picker-title" onClose={closePicker} presentation="sheet"
-      escapeGuard={escapeGuard} onKeyDown={onKeyDown}
+      onKeyDown={onKeyDown}
       overlayClassName="bg-black/65 backdrop-blur-sm" panelClassName="floating-glass-surface">
         <header className="border-b border-white/10 px-3 py-2.5 sm:px-4">
           <div className="flex min-h-11 items-center gap-1.5">
@@ -175,15 +189,14 @@ function ThreadSwitcher({
                 setViewBotOverride(botId === selectedBot ? null : botId);
                 setBotPickerOpen(false);
                 setQuery("");
-                setRenamingId(null);
-                setDeletingId(null);
+                showStep(null);
               }}
             />
             <div className="flex min-w-0 flex-1 items-baseline gap-1.5">
               <h2 id="conversation-picker-title" className="shrink-0 text-body font-semibold text-white/92">Conversations</h2>
               <p className="hidden truncate text-caption tabular-nums text-white/42 min-[430px]:block">
-                {loading && threads.length === 0
-                  ? "Loading…"
+                {threads.length === 0 && (loading || failed)
+                  ? (loading ? "Loading…" : "")
                   : `${threads.length} · ${totalMessages} msgs`}
               </p>
             </div>
@@ -230,7 +243,11 @@ function ThreadSwitcher({
         </header>
 
         <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 py-2 sm:px-3">
-          {threads.length === 0 ? (
+          <LoadError what="Conversations" className="mb-2" load={{
+            error: failed, data: threads.length || undefined, isFetching: loading,
+            refetch: () => hydrateThreads(viewBot, selectedUser, { force: true, init: failureShownByCaller() }),
+          }} />
+          {threads.length === 0 ? (failed ? null :
             <div className="px-4 py-12 text-center text-body text-white/45">
               {loading ? "Loading conversations…" : "No conversations yet."}
             </div>
@@ -262,21 +279,18 @@ function ThreadSwitcher({
                           renaming={renamingId === thread.id}
                           renameDraft={renameDraft}
                           deleting={deletingId === thread.id}
+                          saving={saving}
                           onSelect={() => switchTo(thread)}
                           onStartRename={() => {
-                            setDeletingId(null);
-                            setRenamingId(thread.id);
+                            showStep("rename", thread);
                             setRenameDraft(thread.title);
                           }}
                           onRenameDraftChange={setRenameDraft}
                           onCommitRename={() => void commitRename()}
-                          onCancelRename={() => setRenamingId(null)}
-                          onStartDelete={() => {
-                            setRenamingId(null);
-                            setDeletingId(thread.id);
-                          }}
+                          onCancelRename={() => showStep(null)}
+                          onStartDelete={() => showStep("remove", thread)}
                           onConfirmDelete={() => void removeThread(thread)}
-                          onCancelDelete={() => setDeletingId(null)}
+                          onCancelDelete={() => showStep(null)}
                         />
                       );
                     })}

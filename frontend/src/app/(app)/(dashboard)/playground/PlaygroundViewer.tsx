@@ -21,42 +21,47 @@ import { Check, ChevronDown, Download, History, Loader2, ThumbsUp } from "lucide
 import { CAPTURE_LISTENER } from "@/lib/pageCapture/listener";
 import { RichMarkdown } from "@/lib/MarkdownRenderer";
 import { holdShellFullscreen } from "@/lib/deviceFullscreen";
+import { readArtifactPopup } from "@/lib/artifactPopupUrl";
+import { guardNavigation } from "@/lib/navigationGuard";
 import { useBots } from "@/lib/useBots";
 import { useQuietBotMessages } from "@/lib/notifications/botMessages";
 import { useHasTouch } from "@/app/chat/viewport/useTouchDevice";
 import { useBotIcon } from "@/lib/bots/useBotIcon";
 import { fillsViewer, usePinchZoom } from "./usePinchZoom";
 import {
-  MEDIA_MESSAGE, MEDIA_REQUEST, SCROLL_MESSAGE, fetchArtifactText, fetchUploadBlob, folderOf, formatWhen, getArtifact,
+  LINK_MESSAGE, MEDIA_MESSAGE, MEDIA_REQUEST, SCROLL_MESSAGE, checkArtifactFile, fetchArtifactText, fetchUploadBlob, folderOf, formatWhen, getArtifact,
   isTextKind, kindLabel, listVersions, modifiedAgo, revisionOf, revisionSrc, versionChoices, versionSrc, withMediaBridge,
   withScrollBridge, type FrameScroll, type OpenedArtifact, type PlaygroundArtifact, type VersionChoice,
 } from "./api";
 import { approvalOf, useApprovals } from "./approveArtifact";
 import { useFocusTrap } from "@/app/diffs/useFocusTrap";
 import { lockOverlayScroll } from "@/lib/ui/overlayScrollLock";
-import { pushOverlayEscape } from "@/lib/ui/overlayStack";
+import { closeTopOverlay } from "@/lib/ui/overlayStack";
+import { useOverlayEscape } from "@/lib/ui/useOverlayEscape";
 import { useMailbox } from "./mailbox";
 import { usePlaygroundLive } from "./usePlaygroundLive";
 import { useAppStyledHtml } from "./useAppStyledHtml";
 import { useCopyScreenshot } from "./useCopyScreenshot";
+import { useOpenFrameLink } from "./useOpenFrameLink";
 import { useViewerBars } from "./useViewerBars";
 import { TOOL_SHAPE, ViewerToolbar } from "./ViewerToolbar";
 import { TaskLink } from "@/app/tasks/TaskLink";
+import RetryButton from "../tasks/_components/RetryButton";
 import { formatBytes } from "@/lib/format";
 
 type Props = {
   opened: OpenedArtifact;
   senderName: string;
   onClosed: () => void;
-  /** The pane the viewer covers; defaults to the dashboard route pane. */
-  anchor?: () => HTMLElement | null;
+  /** True once it is closing, which may itself step the browser back. */
+  leavingRef: RefObject<boolean>;
+  /** The pane the viewer covers; null for the whole window. */
+  anchor: () => HTMLElement | null;
   /** A task popup is open over it, so Escape is that popup's. */
   covered?: boolean;
 };
 
-const routePane = () => document.querySelector<HTMLElement>(".workspace-route-pane");
-
-export function PlaygroundViewer({ opened, senderName, onClosed, anchor = routePane, covered = false }: Props) {
+export function PlaygroundViewer({ opened, senderName, onClosed, leavingRef, anchor, covered = false }: Props) {
   const { content_path: src } = opened;
   // Metadata stays current from the `playground` topic, so a revision shows here live.
   usePlaygroundLive();
@@ -117,19 +122,30 @@ export function PlaygroundViewer({ opened, senderName, onClosed, anchor = routeP
 
   const screenshot = useCopyScreenshot(zoomBox, older?.kind ?? artifact.kind, artifact.title);
 
+  /** Set while the browser's Back finds out what it would close. */
+  const browserBack = useRef<"layer" | "item" | null>(null);
   // Escape and the phone's Back undo one thing at a time, full screen before the item itself.
   const goBack = () => {
     if (overlay === "note") closeNote();
     else if (overlay) setOverlay(null);
     else if (full) setFull(false);
+    else if (browserBack.current) browserBack.current = "item";
     else onClosed();
   };
-  const latestBack = useRef(goBack);
-  useLayoutEffect(() => { latestBack.current = goBack; });
-  const onEscape = useCallback(() => latestBack.current(), []);
-  useEffect(() => {
-    if (!covered) return pushOverlayEscape(window, onEscape);
-  }, [covered, onEscape]);
+  useOverlayEscape(!covered, goBack);
+  // The browser's Back, too: it leaves the item only once nothing is open over
+  // it (TASK-4290). Reaching the item then only says so: Back itself closes it.
+  const id = opened.artifact.id;
+  useLayoutEffect(() => guardNavigation((next, _current, back) => {
+    if (!back || leavingRef.current || covered || readArtifactPopup(next.search) === id) return true;
+    browserBack.current = "layer";
+    const closed = closeTopOverlay(window);
+    const reached = browserBack.current as "layer" | "item";
+    browserBack.current = null;
+    return !closed || reached === "item";
+  }), [covered, id, leavingRef]);
+  // Escape pressed inside the page's own frame closes whatever is on top here, too.
+  const onFrameEscape = useCallback(() => { closeTopOverlay(window); }, []);
   useEffect(() => lockOverlayScroll(document.body), []);
 
   // Focus moves in when it covers the window, and back to what opened it on close.
@@ -152,7 +168,7 @@ export function PlaygroundViewer({ opened, senderName, onClosed, anchor = routeP
 
   const kind = older?.kind ?? artifact.kind;
   const { shown, note: noteShown, ready, silent, hide, show } = useViewerBars({
-    scroller, content: zoomBox, bars, full, frame: kind === "html", frozen: screenshot?.state === "working", onEscape,
+    scroller, content: zoomBox, bars, full, frame: kind === "html", frozen: screenshot?.state === "working", onEscape: onFrameEscape,
   });
   // A PDF's own viewer, or another site a link led to, keeps every tap and scroll to itself,
   // so full screen shows a small tab for the way back instead of the hint.
@@ -289,6 +305,7 @@ function VersionPicker({ artifact, viewing, width, onPick }: {
     enabled: open,
     staleTime: Infinity,
   });
+  useOverlayEscape(open, () => setOpenAt(null));
   useEffect(() => {
     if (!open) return;
     const onDown = (event: PointerEvent) => {
@@ -300,12 +317,7 @@ function VersionPicker({ artifact, viewing, width, onPick }: {
   const choices = versionChoices(artifact, versions.data ?? []);
   const behind = viewing < revision;
   return (
-    <div ref={box} className="relative shrink-0"
-      onKeyDown={(event) => {
-        if (event.key !== "Escape" || !open) return;
-        event.nativeEvent.stopPropagation(); // close the menu, not the viewer
-        setOpen(false);
-      }}>
+    <div ref={box} className="relative shrink-0">
       <button type="button" onClick={() => setOpen((v) => !v)} aria-haspopup="menu" aria-expanded={open}
         aria-label={`Version history, showing v${viewing} of ${revision}`} title="Version history"
         data-testid="playground-versions"
@@ -344,7 +356,12 @@ function VersionPicker({ artifact, viewing, width, onPick }: {
               <Loader2 className="h-3.5 w-3.5 animate-spin" /> Loading earlier versions
             </div>
           )}
-          {versions.isError && <div className="px-3 py-2 text-caption text-white/55">Couldn't load earlier versions.</div>}
+          {versions.isError && (
+            <div role="alert" className="flex items-center justify-between gap-2 pl-3 pr-1 text-caption text-white/55">
+              Couldn't load earlier versions.
+              <RetryButton onRetry={() => void versions.refetch()} retrying={versions.isFetching} />
+            </div>
+          )}
         </div>
       )}
     </div>
@@ -419,39 +436,77 @@ function ArtifactBody({ kind, src: contentPath, revision, title, filename }: {
   const src = revisionSrc(contentPath, revision);
   switch (kind) {
     case "image":
-      return (
-        <div className="flex h-full items-center justify-center p-2">
-          <img src={src} alt={title} className="max-h-full max-w-full object-contain" />
-        </div>
-      );
     case "video":
-      return (
-        <div className="flex h-full items-center justify-center p-2">
-          <video src={src} controls autoPlay playsInline className="max-h-full max-w-full" />
-        </div>
-      );
     case "audio":
-      return (
-        <div className="flex h-full items-center justify-center p-4">
-          <audio src={src} controls autoPlay className="w-full max-w-xl" />
-        </div>
-      );
-    case "pdf":
-      return <iframe src={src} title={title} className="h-full w-full border-0 bg-white" />;
+      return <MediaBody key={src} kind={kind} src={src} title={title} />;
     default:
-      return (
-        <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
-          <div className="text-body text-white/75">{filename || title}</div>
-          <a
-            href={src}
-            download={filename || undefined}
-            className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-emerald-300/30 bg-emerald-400/10 px-4 text-body text-emerald-100 hover:bg-emerald-400/20"
-          >
-            <Download className="h-4 w-4" /> Download
-          </a>
-        </div>
-      );
+      return <FileBody key={src} pdf={kind === "pdf"} src={src} title={title} filename={filename} />;
   }
+}
+
+/**
+ * A PDF or a download. Neither the PDF frame nor a download link says when the
+ * server refuses the file (the frame shows its raw error), so it is asked first.
+ */
+function FileBody({ pdf, src, title, filename }: { pdf: boolean; src: string; title: string; filename: string | null }) {
+  const [state, setState] = useState<"checking" | "ready" | "deleted" | "failed">("checking");
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    const controller = new AbortController();
+    checkArtifactFile(src, controller.signal)
+      .then(() => setState("ready"))
+      .catch((error: unknown) => {
+        if (controller.signal.aborted) return;
+        setState(error instanceof Error && error.message === "expired" ? "deleted" : "failed");
+      });
+    return () => controller.abort();
+  }, [src, attempt]);
+
+  if (state === "checking") return <BodyLoading />;
+  if (state === "deleted") return <LoadFailed message={DELETED} />;
+  if (state === "failed") return <LoadFailed onRetry={() => { setState("checking"); setAttempt((n) => n + 1); }} />;
+  if (pdf) return <iframe src={src} title={title} className="h-full w-full border-0 bg-white" />;
+  return (
+    <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
+      <div className="text-body text-white/75">{filename || title}</div>
+      <a
+        href={src}
+        download={filename || undefined}
+        className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-emerald-300/30 bg-emerald-400/10 px-4 text-body text-emerald-100 hover:bg-emerald-400/20"
+      >
+        <Download className="h-4 w-4" /> Download
+      </a>
+    </div>
+  );
+}
+
+const DELETED = "This artifact was deleted.";
+
+function BodyLoading() {
+  return <div className="flex h-full items-center justify-center"><Loader2 className="h-6 w-6 animate-spin text-white/50" /></div>;
+}
+
+function LoadFailed({ message = "Couldn't load it.", onRetry }: { message?: string; onRetry?: () => void }) {
+  return (
+    <div role="alert" className="flex h-full flex-col items-center justify-center gap-1 p-4 text-center text-body text-white/60">
+      {message}
+      {onRetry && <RetryButton onRetry={onRetry} />}
+    </div>
+  );
+}
+
+function MediaBody({ kind, src, title }: { kind: "image" | "video" | "audio"; src: string; title: string }) {
+  const [failed, setFailed] = useState(false);
+  // Retry mounts a new element, which requests the file again.
+  if (failed) return <LoadFailed onRetry={() => setFailed(false)} />;
+  const media = { src, onError: () => setFailed(true) };
+  return (
+    <div className={`flex h-full items-center justify-center ${kind === "audio" ? "p-4" : "p-2"}`}>
+      {kind === "image" ? <img {...media} alt={title} className="max-h-full max-w-full object-contain" />
+        : kind === "video" ? <video {...media} controls autoPlay playsInline className="max-h-full max-w-full" />
+          : <audio {...media} controls autoPlay className="w-full max-w-xl" />}
+    </div>
+  );
 }
 
 function TextBody({ kind, src, revision, title }: {
@@ -460,7 +515,8 @@ function TextBody({ kind, src, revision, title }: {
   revision: number;
   title: string;
 }) {
-  const [state, setState] = useState<{ text: string } | { error: string } | null>(null);
+  const [state, setState] = useState<{ text: string } | { deleted: boolean } | null>(null);
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     // A revision refetches in place: the previous text stays up until the new
     // text arrives, so the scroll container keeps its position.
@@ -469,16 +525,15 @@ function TextBody({ kind, src, revision, title }: {
       .then((text) => setState({ text }))
       .catch((error: unknown) => {
         if (controller.signal.aborted) return;
-        setState({ error: error instanceof Error && error.message === "expired" ? "This artifact was deleted." : "Couldn't load it." });
+        setState({ deleted: error instanceof Error && error.message === "expired" });
       });
     return () => controller.abort();
-  }, [src, revision]);
+  }, [src, revision, attempt]);
 
-  if (!state) {
-    return <div className="flex h-full items-center justify-center"><Loader2 className="h-6 w-6 animate-spin text-white/50" /></div>;
-  }
-  if ("error" in state) {
-    return <div className="flex h-full items-center justify-center text-body text-white/60">{state.error}</div>;
+  if (!state) return <BodyLoading />;
+  if ("deleted" in state) {
+    return state.deleted ? <LoadFailed message={DELETED} />
+      : <LoadFailed onRetry={() => { setState(null); setAttempt((n) => n + 1); }} />;
   }
   if (kind === "html") return <StyledHtmlFrame html={state.text} title={title} />;
   if (kind === "markdown") {
@@ -528,12 +583,14 @@ function HtmlFrame({ html, title }: { html: string; title: string }) {
   const scroll = useRef<FrameScroll | null>(null);
   const media = useRef(new Map<string, Promise<Blob | null>>());
   const allowed = useRef<Set<string>>(new Set());
+  const openLink = useOpenFrameLink();
+  const followed = useEffectEvent((href: string) => openLink(href, frame.current));
   useEffect(() => {
     const controller = new AbortController();
     const onMessage = (event: MessageEvent) => {
       const target = frame.current?.contentWindow;
       if (!target || event.source !== target) return;
-      const data = event.data as { type?: unknown; x?: unknown; y?: unknown; paths?: unknown } | null;
+      const data = event.data as { type?: unknown; x?: unknown; y?: unknown; picked?: unknown; paths?: unknown; href?: unknown } | null;
       if (data?.type === MEDIA_REQUEST && Array.isArray(data.paths)) {
         for (const path of data.paths) {
           if (typeof path !== "string" || !allowed.current.has(path)) continue;
@@ -548,8 +605,10 @@ function HtmlFrame({ html, title }: { html: string; title: string }) {
         }
         return;
       }
+      if (data?.type === LINK_MESSAGE && typeof data.href === "string") return followed(data.href);
       if (data?.type !== SCROLL_MESSAGE || typeof data.x !== "number" || typeof data.y !== "number") return;
-      scroll.current = { x: data.x, y: data.y };
+      const picked = Array.isArray(data.picked) ? data.picked.filter((name) => typeof name === "string") : [];
+      scroll.current = { x: data.x, y: data.y, picked };
     };
     window.addEventListener("message", onMessage);
     return () => {
@@ -558,18 +617,19 @@ function HtmlFrame({ html, title }: { html: string; title: string }) {
     };
   }, []);
   // Read the last reported position when the document changes, not on every render.
-  const [framed, setFramed] = useState(() => frameDocument(html, null));
+  const [framed, setFramed] = useState(() => ({ ...frameDocument(html, null), load: 0 }));
   const shown = useRef(html);
   useEffect(() => {
     if (shown.current === html) return;
     shown.current = html;
-    setFramed(frameDocument(html, scroll.current));
+    setFramed((was) => ({ ...frameDocument(html, scroll.current), load: was.load + 1 }));
   }, [html]);
   // Layout effect: the allow-list is in place before the new frame's script can ask.
   useLayoutEffect(() => {
     allowed.current = framed.paths;
   }, [framed]);
-  return <iframe ref={frame} srcDoc={framed.doc} sandbox="allow-scripts" title={title} className="h-full w-full border-0 bg-white" />;
+  // A new frame each time: reloading the old one would add a step to the browser's Back (TASK-4273).
+  return <iframe key={framed.load} ref={frame} srcDoc={framed.doc} sandbox="allow-scripts" title={title} className="h-full w-full border-0 bg-white" />;
 }
 
 /** The description: up to three lines, then Read all opens the rest over the viewer. */

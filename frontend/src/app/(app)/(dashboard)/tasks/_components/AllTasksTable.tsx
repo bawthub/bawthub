@@ -39,7 +39,6 @@ import { compareTaskIds } from "./taskIdSort";
 import { useAllTasksView } from "../all/allTasksView";
 import { readDevicePreference, writeDevicePreference } from "@/lib/devicePreference";
 import { DEVICE_PREF_KEYS } from "@/lib/prefKeys";
-import { Notice } from "@/lib/ui/Notice";
 
 ModuleRegistry.registerModules([AllCommunityModule]);
 
@@ -166,11 +165,10 @@ function BoolCell({ value }: ICellRendererParams<AllTasksRow, boolean>) {
   return <span className={value ? "text-emerald-400" : "text-white/25"}>{value ? "✓" : "—"}</span>;
 }
 
-export default function AllTasksTable({ rows, bots, colorMap, error, onOpenTask: openTask }: {
+export default function AllTasksTable({ rows, bots, colorMap, onOpenTask: openTask }: {
   rows: AllTasksRow[];
   bots: BotRecord[];
   colorMap: ReturnType<typeof useBotColors>;
-  error: boolean;
   onOpenTask: (id: string) => void;
 }) {
   const apiRef = useRef<GridApi<AllTasksRow> | null>(null);
@@ -286,30 +284,26 @@ export default function AllTasksTable({ rows, bots, colorMap, error, onOpenTask:
   return (
     <div className="flex h-full flex-col">
       <div className="min-h-0 flex-1">
-        {error ? (
-          <Notice tone="error">Couldn’t load tasks.</Notice>
-        ) : (
-          <AgGridReact<AllTasksRow>
-            theme={theme}
-            rowData={rows}
-            columnDefs={columnDefs}
-            defaultColDef={defaultColDef}
-            context={context}
-            rowHeight={44}
-            headerHeight={38}
-            rowClass="cursor-pointer"
-            animateRows
-            enableCellTextSelection
-            tooltipShowDelay={400}
-            onGridReady={onGridReady}
-            onColumnMoved={persistColumns}
-            onColumnResized={persistColumns}
-            onColumnVisible={persistColumns}
-            onColumnPinned={persistColumns}
-            onSortChanged={persistColumns}
-            onRowClicked={(event) => { if (event.data) openTask(event.data.id); }}
-          />
-        )}
+        <AgGridReact<AllTasksRow>
+          theme={theme}
+          rowData={rows}
+          columnDefs={columnDefs}
+          defaultColDef={defaultColDef}
+          context={context}
+          rowHeight={44}
+          headerHeight={38}
+          rowClass="cursor-pointer"
+          animateRows
+          enableCellTextSelection
+          tooltipShowDelay={400}
+          onGridReady={onGridReady}
+          onColumnMoved={persistColumns}
+          onColumnResized={persistColumns}
+          onColumnVisible={persistColumns}
+          onColumnPinned={persistColumns}
+          onSortChanged={persistColumns}
+          onRowClicked={(event) => { if (event.data) openTask(event.data.id); }}
+        />
       </div>
     </div>
   );

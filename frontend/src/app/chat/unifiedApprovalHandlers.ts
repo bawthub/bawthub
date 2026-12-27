@@ -183,7 +183,8 @@ export function handleApprovalResolved(event: ApprovalResolvedEvent): void {
     });
   }
   store.clearPendingApproval(event.bot_id, { requestId: event.request_id });
-  // Close the auto-popped modal if it's showing this now-resolved request, and
+  // Close the auto-popped modal if it's showing this now-resolved request (one
+  // the person opened stays, showing the decision), and
   // forget any dismissal record for the id so the store doesn't leak entries.
   useApprovalModalStore.getState().resolveApproval(event.request_id);
   // The retained bell notice must refresh its canonical decision state too.

@@ -1,32 +1,35 @@
 "use client";
 
 import { PopupShell } from "@/lib/ui/PopupShell";
-import { Loader2, X, ShieldAlert } from "lucide-react";
+import { X, ShieldAlert } from "lucide-react";
 import dynamic from "@/lib/lazyImport";
 import { useApprovalModalStore } from "./useApprovalModalStore";
 import { usePendingApprovalsHydration } from "./usePendingApprovalsHydration";
+import { useApprovalBackStep, useApprovalLink } from "./useApprovalLink";
 import { useChatStore } from "./useChatStore";
 import { baseToolName } from "./approvalSummary";
+import ApprovalLoading from "./ApprovalLoading";
 
 const ApprovalCard = dynamic(async () => ({ default: (await import("./ApprovalCard")).ApprovalCard }), {
   preload: true,
-  loading: () => (
-    <p role="status" className="flex items-center justify-center gap-2 py-16 text-body text-white/70">
-      <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> Loading approval…
-    </p>
-  ),
+  loading: ApprovalLoading,
 });
+const DecidedApproval = dynamic(() => import("./DecidedApproval"), { loading: ApprovalLoading });
 
 /**
  * App-root singleton (TASK-305) that pops the shared <ApprovalCard> in a modal
  * for whatever approval is open in useApprovalModalStore. Mounted once in
  * AppLayoutClient — inside ChatStreamProvider so the card's continuation
  * dispatch works — so the notification bell can open an Approve/Deny popup from
- * ANY page without navigating to the chat. Mirrors GlobalTaskModal.
+ * ANY page without navigating to the chat. Mirrors GlobalTaskModal. A phone
+ * notification opens it by address (useApprovalLink).
  */
 export default function GlobalApprovalModal() {
+  useApprovalLink();
+  useApprovalBackStep();
   const open = useApprovalModalStore((s) => s.open);
   const closeApproval = useApprovalModalStore((s) => s.closeApproval);
+  const decidingApproval = useApprovalModalStore((s) => s.decidingApproval);
   // Read the live approval row so the modal title can show WHAT is being
   // approved (tool name + label), not just "Tool approval".
   const pending = useChatStore((s) =>
@@ -51,7 +54,7 @@ export default function GlobalApprovalModal() {
       panelClassName="bg-[#0d1014] shadow-black/50 max-sm:w-full sm:w-[min(56rem,calc(100vw-2rem))] sm:[&_:is(p,[data-popup-prose])]:[max-inline-size:none]"
       dataAttribute="global-approval"
     >
-        <div className="mb-3 flex shrink-0 items-center justify-between gap-2 pt-3 sm:pt-0">
+        <div className="mb-3 flex shrink-0 items-center justify-between gap-2 px-3 pt-3 sm:pt-0">
           <div className="flex min-w-0 items-center gap-2">
             <ShieldAlert className="h-4 w-4 shrink-0 text-amber-300/90" aria-hidden />
             <div className="min-w-0">
@@ -77,12 +80,17 @@ export default function GlobalApprovalModal() {
           </button>
         </div>
         <div className="min-h-0 overflow-y-auto overscroll-contain">
-          <ApprovalCard
-            botId={open.botId}
-            requestId={open.requestId}
-            onResolved={closeApproval}
-            onNavigate={closeApproval}
-          />
+          {pending ? (
+            <ApprovalCard
+              botId={open.botId}
+              requestId={open.requestId}
+              onDeciding={(deciding) => decidingApproval(open.requestId, deciding)}
+              onResolved={closeApproval}
+              onNavigate={closeApproval}
+            />
+          ) : (
+            <DecidedApproval botId={open.botId} requestId={open.requestId} />
+          )}
         </div>
     </PopupShell>
   );

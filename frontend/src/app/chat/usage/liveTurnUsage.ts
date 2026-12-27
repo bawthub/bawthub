@@ -2,6 +2,7 @@
 
 import { createContext, useContext, useMemo, useSyncExternalStore } from "react";
 import type { Message, TokenUsage } from "../messageTypes";
+import { normalizePersistedUsage } from "../history/normalize";
 import { isMeasuredContext } from "./contextUsage";
 import { hasContextEnrichment } from "./contextBreakdown";
 import { selectComposerUsage, type ComposerUsage } from "./composerUsage";
@@ -111,16 +112,18 @@ function rememberCompleted(turnId: string): void {
 
 /** Terminal is not 'forget usage'. Keep the last measurement during the
  * async commit/history handoff; only a missing post-DONE /context read can
- * enrich it later, never a delayed partial measurement. */
+ * enrich it later, never a delayed partial measurement. `usage` is the raw
+ * wire record: a turn that failed early carries metadata without token counts. */
 export function completeLiveTurnUsage(entry: {
   turnId: string; botId: string; userMessageId?: string; model?: string | null;
-  usage?: TokenUsage | null; completedAt: number;
+  usage?: unknown; completedAt: number;
 }): void {
   if (!entry.turnId || completedTurnIds.has(entry.turnId)) return;
   const previous = state.byTurnId[entry.turnId];
   rememberCompleted(entry.turnId);
-  const usage = entry.usage && (!previous || !isMeasuredContext(previous.usage) || isMeasuredContext(entry.usage))
-    ? entry.usage : previous?.usage;
+  const final = normalizePersistedUsage(entry.usage);
+  const usage = final && (!previous || !isMeasuredContext(previous.usage) || isMeasuredContext(final))
+    ? final : previous?.usage;
   if (!usage) return;
   const byTurnId = { ...state.byTurnId, [entry.turnId]: {
     botId: entry.botId, turnId: entry.turnId,

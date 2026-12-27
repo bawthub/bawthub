@@ -16,6 +16,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 COMPOSE_DIR="$HERE/compose"
 MANIFEST="${TENANT_ENV:-$HERE/tenant.env}"
 ACTION="${1:-up}"
+RUN_STARTED="$(date +%s)"
 # Read from the caller's environment only, before the manifest is sourced: a
 # release bundle's installer sets it for one run (see resolve_published_images).
 IMAGE_MIRROR="${BAWTHUB_IMAGE_MIRROR:-}"
@@ -244,7 +245,7 @@ host_access_wsl_sshd() {
     # own sshd already listens there (Windows listeners don't show in its ss).
     local keep22=""
     if sudo ss -ltnpH 'sport = :22' 2>/dev/null | grep -qE '"(sshd|systemd)"'; then keep22=$'Port 22\n'; fi  # systemd = socket-activated ssh
-    log "host access: WSL detected; the Linux SSH server will also listen on port $HOST_ACCESS_PORT (Windows keeps port 22)"
+    step "Opening port $HOST_ACCESS_PORT for them, as Windows keeps port 22; you may be asked for your password"
     printf '# BawtHub: bots reach this WSL distro here; Windows OpenSSH keeps 22.\n%sPort %s\n' "$keep22" "$HOST_ACCESS_PORT" | \
       sudo tee "$conf" >/dev/null || return 0
   fi
@@ -261,34 +262,46 @@ host_access_wsl_sshd() {
   sleep 1
 }
 
-# Windows with Docker Engine inside WSL: a model server on the PC listens on
-# 127.0.0.1, which this distro reaches but containers don't, and WSL refuses to
-# reuse a port Windows holds. So systemd relays each usual port from Docker's
+# Linux, and Windows with Docker Engine inside WSL: a model server on this
+# computer listens on 127.0.0.1, which containers can't reach, and WSL refuses
+# to reuse a port Windows holds. So systemd relays each usual port from Docker's
 # private address (what host.docker.internal is here; not the network) on a port
-# of its own. Ports match RELAY_PORTS in llm-bawt providers/ollama.py.
+# of its own. Ports match RELAY_PORTS in llm-bawt providers/ollama.py. On Linux
+# they are the user's own units, so neither an install nor an update started
+# from Settings needs a password; install.sh remove_host_setup removes them.
 SYSTEMD_UNIT_DIR=/etc/systemd/system
 local_model_relays() {
-  local proxy=/usr/lib/systemd/systemd-socket-proxyd addr pair name port relay unit new
-  grep -qi microsoft /proc/sys/kernel/osrelease 2>/dev/null || return 0
-  # Docker Desktop forwards to the PC's localhost by itself.
+  local proxy=/usr/lib/systemd/systemd-socket-proxyd addr pair name port relay unit new service
+  local dir="$SYSTEMD_UNIT_DIR" as=(sudo) ctl=(sudo systemctl)
+  [[ "$(uname -s)" == Linux ]] || return 0
+  # Docker Desktop forwards to the computer's localhost by itself.
   case "$(docker info --format '{{.OperatingSystem}}' 2>/dev/null || true)" in *"Docker Desktop"*) return 0 ;; esac
   addr="$(docker network inspect bridge --format '{{(index .IPAM.Config 0).Gateway}}' 2>/dev/null || true)"
-  if [[ ! -d /run/systemd/system || ! -x "$proxy" || ! "$addr" =~ ^[0-9.]+$ ]]; then
-    log "local models: WARNING no relay to Ollama or llama.cpp on this PC (needs systemd in WSL)"; return 0
+  if ! grep -qi microsoft /proc/sys/kernel/osrelease 2>/dev/null; then
+    dir="$HOME/.config/systemd/user"; as=(env); ctl=(systemctl --user)
   fi
+  if [[ ! -d /run/systemd/system || ! -x "$proxy" || ! "$addr" =~ ^[0-9.]+$ ]] || ! "${ctl[@]}" show-environment >/dev/null 2>&1; then
+    log "local models: WARNING no relay to Ollama or llama.cpp on this computer (needs systemd)"; return 0
+  fi
+  "${as[@]}" mkdir -p "$dir" || return 1
   for pair in ollama:11434:21434 llama-cpp:8080:28080; do
     IFS=: read -r name port relay <<< "$pair"
     unit="bawthub-$name-relay"
     # FreeBind: the socket starts at boot, before Docker creates the address.
     new="$(printf '[Unit]\nDescription=BawtHub: containers reach %s on this PC\n[Socket]\nListenStream=%s:%s\nFreeBind=yes\n[Install]\nWantedBy=sockets.target' "$name" "$addr" "$relay")"
-    if [[ "$(cat "$SYSTEMD_UNIT_DIR/$unit.socket" 2>/dev/null)" != "$new" ]]; then
-      printf '%s\n' "$new" | sudo tee "$SYSTEMD_UNIT_DIR/$unit.socket" >/dev/null && \
-        printf '[Service]\nExecStart=%s --exit-idle-time=5min 127.0.0.1:%s\n' "$proxy" "$port" | \
-          sudo tee "$SYSTEMD_UNIT_DIR/$unit.service" >/dev/null && \
-        sudo systemctl daemon-reload && { sudo systemctl stop "$unit.socket" "$unit.service" >/dev/null 2>&1 || true; } || return 1
+    service="$(printf '[Service]\nExecStart=%s --exit-idle-time=5min 127.0.0.1:%s' "$proxy" "$port")"
+    if [[ "$(cat "$dir/$unit.socket" 2>/dev/null)" != "$new" || "$(cat "$dir/$unit.service" 2>/dev/null)" != "$service" ]]; then
+      # Stopped first and the socket written last, so a rerun repairs a run cut short.
+      "${ctl[@]}" stop "$unit.socket" "$unit.service" >/dev/null 2>&1 || true
+      printf '%s\n' "$service" | "${as[@]}" tee "$dir/$unit.service" >/dev/null && \
+        printf '%s\n' "$new" | "${as[@]}" tee "$dir/$unit.socket" >/dev/null && \
+        "${ctl[@]}" daemon-reload || return 1
     fi
-    sudo systemctl enable --now "$unit.socket" >/dev/null 2>&1 || return 1
+    "${ctl[@]}" enable --now "$unit.socket" >/dev/null 2>&1 || return 1
   done
+  # The user's own units start at boot only with lingering on.
+  [[ "${as[0]}" != env ]] || loginctl enable-linger "$(id -un)" >/dev/null 2>&1 || \
+    log "local models: WARNING the relay stops while you are logged out (loginctl enable-linger)"
 }
 
 # HOST_ACCESS=0 on a rerun takes the bots' key back out of authorized_keys.
@@ -305,13 +318,40 @@ revoke_host_access() {
   fi
 }
 
+# Whether BawtHub lets its bots use the login below: on, off, or unknown. With no
+# saved choice it is on, except before the first bot: creating that saves "off"
+# (llm_bawt.computer_access.lock_if_new).
+computer_access_state() {
+  local state
+  state="$(compose exec -T app python -c '
+from sqlalchemy import text
+from llm_bawt import computer_access
+from llm_bawt.runtime_settings import RuntimeSettingsStore
+from llm_bawt.utils.config import Config
+with RuntimeSettingsStore(Config()).engine.connect() as conn:
+    access = computer_access.read(conn)
+    new = access["changed_at"] is None and not conn.execute(text(
+        "SELECT EXISTS (SELECT 1 FROM bot_profiles) OR EXISTS (SELECT 1 FROM messages)")).scalar_one()
+print("on" if access["allowed"] and not new else "off")
+' 2>/dev/null </dev/null | tail -n 1)" || state=""
+  case "$state" in on|off) printf '%s' "$state" ;; *) printf unknown ;; esac
+}
+
 provision_host_access() {
   [[ "${HOST_ACCESS:-1}" == "0" ]] && { revoke_host_access; return 0; }
-  local me pub="" hostkey docker_dir rc_file alias host_id reg out
+  local me pub="" hostkey docker_dir rc_file alias host_id reg out state
   me="$(id -un)"
+  state="$(computer_access_state)"
+  log "@computer-access $state"  # for the installer's closing text
+  # Steps show in the installer; plain log lines only reach its log file.
+  case "$state" in
+    on) step "Letting your bots run commands and Docker on this computer as $me (--host-access off keeps them out)" ;;
+    off) step "Preparing a login on this computer for your bots; they can't use it until you allow it in BawtHub (--host-access off leaves it out)" ;;
+    *) step "Preparing a login on this computer for your bots; they can use it only while BawtHub allows it (--host-access off leaves it out)" ;;
+  esac
   if [[ "$(uname -s)" == Darwin ]]; then
     if ! host_access_sshd_up; then
-      log "host access: turning on Remote Login so the bots can reach this Mac (sudo may ask for your password)"
+      step "Turning on Remote Login for them; macOS may ask for your password"
       sudo systemsetup -f -setremotelogin on >/dev/null 2>&1 || \
         sudo launchctl bootstrap system /System/Library/LaunchDaemons/ssh.plist >/dev/null 2>&1 || true
       sleep 2
@@ -322,7 +362,7 @@ provision_host_access() {
         log "host access: WARNING Remote Login is limited to other users; add $me in System Settings > General > Sharing > Remote Login"
     fi
   elif ! host_access_sshd_up && command -v apt-get >/dev/null 2>&1; then
-    log "host access: installing the OpenSSH server so the bots can reach this machine (sudo may ask for your password)"
+    step "Installing the SSH server they use; you may be asked for your password"
     sudo apt-get install -y openssh-server >/dev/null 2>&1 || true
   fi
   host_access_sshd_up || host_access_wsl_sshd
@@ -381,7 +421,7 @@ sys.exit(subprocess.run(["sh", "-c", r["install_script"], "sh", r["trust_dir"], 
   if out="$(compose exec -T agent-bridge ssh -o BatchMode=yes -o ConnectTimeout=10 "$alias" 'ids="$(docker ps -q)" && echo "HA_DOCKER_OK $(printf "%s\n" "$ids" | grep -c . || true)"' 2>&1)" && [[ "$out" == *HA_DOCKER_OK* ]]; then
     compose exec -T app python -m llm_bawt.ops.host_access_local verified --host-id "$host_id" >/dev/null 2>&1 || \
       log "host access: WARNING the check passed but could not be recorded in Settings > Host access"
-    log "host access: bots can run Docker on this host as $me (ssh $alias; ${out##*HA_DOCKER_OK } containers)"
+    log "host access: the bots' login works and can run Docker on this host as $me (ssh $alias; ${out##*HA_DOCKER_OK } containers)"
   else
     local reason=ssh_failed
     case "$out" in *"Connection refused"*) reason=connection_refused ;; *"Permission denied"*) reason=key_refused ;;
@@ -2486,6 +2526,7 @@ compose_up_wait() {
   while true; do
     if compose up -d --wait "$@" 2>&1 | tee "$out"; then rm -f "$out"; return 0; fi
     if ! grep -q 'bind source path does not exist' "$out" || (( attempt >= max )); then
+      START_ERROR="$(grep -iE '^ *error|error response' "$out" | tail -n 1 || true)"
       rm -f "$out"; return 1
     fi
     log "Docker has not seen a new folder yet; waiting ${delay}s and retrying ($attempt of $((max - 1)))…"
@@ -2676,14 +2717,11 @@ unhealthy_services() {
   fi
   printf 'starting: %s' "${names// /, }"
 }
-# On a failed start, name each unhealthy service and show its last log lines.
-explain_unhealthy() {
-  local svc
-  for svc in $(compose ps --format '{{.Service}} {{.Health}}' 2>/dev/null | \
-      awk '$2 == "starting" || $2 == "unhealthy" {print $1}'); do
-    log "$svc did not become healthy. Its last log lines:"
-    compose logs --no-color --tail 15 "$svc" 2>&1 | sed 's/^/  /' >&2 || true
-  done
+# On a failed start, name each part that did not start, its own reason and what
+# to do (@failed, @failed-next), with its log lines from this run as details.
+explain_unhealthy() { # SERVICE...
+  BAWTHUB_START_ERROR="${START_ERROR:-}" \
+    python3 -I "$HERE/start_failure.py" "$TENANT_NAME" "$RUN_STARTED" "$@" || true
 }
 # First install only: did BawtHub's own core fail, not an optional part? Then
 # print @core-failed, so the installer retries with the same settings before it
@@ -2706,7 +2744,7 @@ report_core_failure() {
   done
   (( ${#failed[@]} )) || return 1
   heartbeat_stop
-  explain_unhealthy
+  explain_unhealthy "${core_services[@]}"
   (( ${#stuck[@]} == 0 )) || compose restart "${stuck[@]}" >&2 || true
   log "@core-failed ${failed[*]}"
 }
@@ -2951,7 +2989,11 @@ case "$ACTION" in
       step "Starting the database"
       log "starting local PostgreSQL…"
       heartbeat_start "Waiting for the database to start"
-      compose up -d --wait postgres || die "local PostgreSQL did not become healthy"
+      if ! compose_up_wait postgres; then
+        heartbeat_stop
+        explain_unhealthy postgres
+        die "local PostgreSQL did not become healthy"
+      fi
       heartbeat_stop
     fi
     # Planned before the check below, which creates a first install's frontend
@@ -3021,7 +3063,7 @@ case "$ACTION" in
         die "no HTTPS certificate for $HTTPS_DOMAIN yet; see: docker logs $TENANT_NAME-https-acme (BawtHub itself is at http://localhost:${FRONTEND_PORT:-3000} on this machine)"
       fi
       heartbeat_stop
-      explain_unhealthy
+      explain_unhealthy "${core_services[@]}"
       die "core services did not become healthy"
     fi
     heartbeat_stop
@@ -3096,7 +3138,7 @@ PY
       else log "WARNING ops catalog not classified (restart actions stay disabled): $out"; fi
     fi
     [[ "$MODE" == "dev" ]] || provision_host_access || log "host access: WARNING setup did not finish; rerun this installer"
-    [[ "$MODE" == "dev" ]] || local_model_relays || log "local models: WARNING the relay to Ollama and llama.cpp on this PC was not set up; rerun this installer"
+    [[ "$MODE" == "dev" ]] || local_model_relays || log "local models: WARNING the relay to Ollama and llama.cpp on this computer was not set up; rerun this installer"
     # The long-lived voice backend caches DB snapshots for up to 60s and the
     # seeder runs in a separate process, so verify retries the voice probe
     # within its readiness deadline instead of failing on the first attempt.

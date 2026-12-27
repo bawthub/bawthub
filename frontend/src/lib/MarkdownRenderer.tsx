@@ -24,6 +24,8 @@ type MarkdownNode = {
   type?: string;
   value?: string;
   url?: string;
+  ordered?: boolean | null;
+  position?: { start: { offset?: number }; end: { offset?: number } };
   children?: MarkdownNode[];
 };
 
@@ -89,6 +91,19 @@ function splitTaskReferences(value: string): MarkdownNode[] {
 
   if (lastIndex < value.length) nodes.push({ type: "text", value: value.slice(lastIndex) });
   return nodes.length > 0 ? nodes : [{ type: "text", value }];
+}
+
+/** A bare "4." is an answer, not a list with one empty item: show it as written. */
+function remarkBareNumbers() {
+  return (tree: MarkdownNode, file: { value: unknown }) => {
+    tree.children = tree.children?.map((node) => {
+      const { start, end } = node.position ?? {};
+      const items = node.type === "list" && node.ordered ? node.children : undefined;
+      if (items?.length !== 1 || items[0].children?.length || start?.offset == null) return node;
+      const value = String(file.value).slice(start.offset, end?.offset).trim();
+      return { type: "paragraph", children: [{ type: "text", value }] };
+    });
+  };
 }
 
 /** Shared remark transform for product-native TASK-NNN references. */
@@ -220,7 +235,7 @@ const baseComponents: MarkdownComponents = {
   h3: ({ children }) => <h3 className="md-h3">{children}</h3>,
   hr: () => <hr className="md-hr" />,
   ul: ({ children }) => <ul className="md-ul">{children}</ul>,
-  ol: ({ children }) => <ol className="md-ol">{children}</ol>,
+  ol: ({ children, start }) => <ol className="md-ol" start={start}>{children}</ol>,
   li: ({ children }) => <li className="md-li">{children}</li>,
 };
 
@@ -377,17 +392,17 @@ const VARIANTS: Record<MarkdownVariant, {
   components: MarkdownComponents;
 }> = {
   rich: {
-    remark: [remarkGfm, remarkTaskReferences as MarkdownPlugin],
+    remark: [remarkGfm, remarkBareNumbers as MarkdownPlugin, remarkTaskReferences as MarkdownPlugin],
     rehype: [rehypeHighlightCurated as MarkdownPlugin],
     components: richComponents,
   },
   core: {
-    remark: [remarkTaskReferences as MarkdownPlugin],
+    remark: [remarkBareNumbers as MarkdownPlugin, remarkTaskReferences as MarkdownPlugin],
     rehype: [],
     components: coreComponents,
   },
   external: {
-    remark: [remarkGfm],
+    remark: [remarkGfm, remarkBareNumbers as MarkdownPlugin],
     rehype: [rehypeHighlightCurated as MarkdownPlugin],
     components: externalComponents,
   },

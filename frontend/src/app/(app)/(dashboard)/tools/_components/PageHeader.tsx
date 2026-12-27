@@ -7,6 +7,7 @@ import FreshnessIndicator from "./FreshnessIndicator";
 export default function PageHeader({
   title,
   description,
+  note,
   statusBar,
   contextChips,
   statusChips,
@@ -17,7 +18,10 @@ export default function PageHeader({
   className,
 }: {
   title: string;
+  /** Left out on a phone. */
   description?: string;
+  /** Follows the description, and stays on a phone. */
+  note?: string | null;
   /** Content rendered inline with the title row on desktop, below on mobile */
   statusBar?: ReactNode;
   contextChips?: ReactNode;
@@ -48,7 +52,9 @@ export default function PageHeader({
       <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-3">
         <div className="min-w-0 flex-1">
           <h1 className="text-reading font-semibold text-[var(--text-primary)] sm:text-title">{title}</h1>
-          {description ? <p className="mt-0.5 text-caption text-[var(--text-secondary)] hidden sm:block sm:text-body sm:mt-1">{description}</p> : null}
+          {description || note ? <p className={clsx("mt-0.5 text-caption text-[var(--text-secondary)] sm:text-body sm:mt-1", !note && "hidden sm:block")}>
+            {description ? <span className="hidden sm:inline">{description} </span> : null}{note}
+          </p> : null}
         </div>
 
         {statusBar ? (

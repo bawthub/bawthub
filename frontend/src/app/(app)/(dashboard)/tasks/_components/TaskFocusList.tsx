@@ -23,7 +23,6 @@ import { getPalette } from "@/lib/botColorUtils";
 import { focusOrder } from "@/lib/taskBoard";
 import type { FocusOp } from "@/lib/taskFocus";
 import { ViewportOverlay, Notice } from "@/lib/ui";
-import { useTopmostEscape } from "@/lib/ui/topmostEscape";
 import { useBots } from "@/lib/useBots";
 import { useMediaQuery } from "@/lib/useMediaQuery";
 import TaskStatusIcon, { taskStatusLabel } from "./TaskStatusIcon";
@@ -44,11 +43,7 @@ interface Props {
 
 export default function TaskFocusList(props: Props) {
   const wide = useMediaQuery(WIDE);
-  const { open, onClose } = props;
-  // The list sits over TaskModal, whose window Escape listener would close the
-  // whole popup too. Claim Escape so it closes only the list (popover and sheet).
-  useTopmostEscape(open, onClose);
-  if (!open) return null;
+  if (!props.open) return null;
   if (wide) {
     return (
       <AnchoredPopover open onClose={props.onClose} anchorRef={props.anchorRef} align="left" offset={6}

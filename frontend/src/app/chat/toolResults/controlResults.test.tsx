@@ -94,6 +94,11 @@ test("TASK-2620 control tools render rows of the actual things, not a JSON tree"
   assert.match(list, /option A was chosen/);
   assert.doesNotMatch(list, /Generic fallback/);
 
+  const reminder = html(call("bots_deliveries_list", text({ total: 1, deliveries: [
+    { delivery_id: "delivery-1", status: "DELIVERED", sender_bot_id: "scheduler:658c2242a68d", target_bot_id: "build-bot" }] })));
+  assert.match(reminder, />Scheduled</);
+  assert.doesNotMatch(reminder, /scheduler:/);
+
   assert.match(html(call("ops_list_operations", OPERATION)), /expected_runtime_sha<\/span>.*required/);
   assert.match(html(call("ops_approvals_list", wrapped({ data: [APPROVAL] }))), /agent-harness-bridge/);
   assert.match(html(call("schedule_wakeup", WAKEUP, { action: "create" })), /Check CI result/);

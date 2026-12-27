@@ -1,7 +1,10 @@
+import { failureInWords } from "@/lib/requestError";
 import { useEffect, useId, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { failureShownByCaller } from "@/lib/backgroundRequest";
 import { useBotIcon } from "@/lib/bots/useBotIcon";
 import { Button, Select } from "@/lib/ui";
+import LoadError from "../../../_components/LoadError";
 
 const PATH = "/api/auth/bot-inspection";
 type Setup = { bots: { id: string; name: string }[]; available: boolean; durationMinutes: number };
@@ -9,16 +12,17 @@ type Grant = { status: "connected"; expiresAt: string } | { status: "authorizati
 const NOT_VISIBLE = [401, 403, 404];
 
 async function loadSetup(signal: AbortSignal): Promise<Setup | null> {
-  const response = await fetch(PATH, { signal, cache: "no-store" });
+  const response = await fetch(PATH, failureShownByCaller({ signal, cache: "no-store" }));
   if (NOT_VISIBLE.includes(response.status)) return null;
   if (!response.ok) throw new Error("Inspection settings are unavailable.");
   return response.json();
 }
 
 async function grantRequest(botId: string, method: "GET" | "POST" | "DELETE", signal?: AbortSignal): Promise<Grant> {
-  const response = await fetch(`${PATH}/${encodeURIComponent(botId)}`, { method, signal, cache: "no-store" });
-  if (!response.ok) throw new Error(method === "DELETE" ? "Could not revoke access. Try again." : method === "POST"
-    ? "Could not authorize access. Try again." : "Could not check access.");
+  const init: RequestInit = { method, signal, cache: "no-store" };
+  const response = await fetch(`${PATH}/${encodeURIComponent(botId)}`, method === "GET" ? failureShownByCaller(init) : init);
+  if (!response.ok) throw failureInWords(response, new Error(method === "DELETE" ? "Could not revoke access. Try again." : method === "POST"
+    ? "Could not authorize access. Try again." : "Could not check access."));
   return method === "DELETE" ? { status: "revoked" } : response.json();
 }
 
@@ -50,7 +54,7 @@ export default function BotInspectionSection({ profileId }: { profileId: string 
 
   if (!setup.data && !setup.isError) return null;
   const connected = expiresAt !== null;
-  const status = grant.isPending ? "Checking access…" : grant.isError ? grant.error.message
+  const status = grant.isPending ? "Checking access…"
     : connected ? `Connected until ${new Date(expiresAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`
       : grant.data?.status === "expired" ? "Access expired."
         : grant.data?.status === "revoked" ? "Access revoked."
@@ -58,7 +62,8 @@ export default function BotInspectionSection({ profileId }: { profileId: string 
   return (
     <section className="rounded-2xl border border-[var(--border-default)] bg-[var(--surface-2)] p-4" aria-labelledby={titleId}>
       <h2 id={titleId} className="text-reading font-semibold text-[var(--text-primary)]">Bot inspection</h2>
-      {setup.isError ? <p role="alert" className="mt-2 text-body text-[var(--text-secondary)]">{setup.error.message}</p> : setup.data && <>
+      <LoadError className="mt-2" what="Inspection settings" kept="settings" load={setup} />
+      {setup.data && <>
         <p className="mt-1 max-w-prose text-body text-[var(--text-secondary)]">
           Let one bot see a read-only snapshot of its assigned tasks for {setup.data.durationMinutes} minutes. It cannot sign in as you or see Chat or Settings.
         </p>
@@ -74,7 +79,7 @@ export default function BotInspectionSection({ profileId }: { profileId: string 
               ]} />
           </label>
           {selected && <>
-            <p role="status" className="break-words text-body text-[var(--text-secondary)]">{status}</p>
+            {grant.isError ? <LoadError what="Access details" kept="status" load={grant} /> : <p role="status" className="break-words text-body text-[var(--text-secondary)]">{status}</p>}
             {connected && <p className="text-caption text-[var(--text-secondary)]">Ask this bot for a Tasks snapshot in a new chat message here while signed in.</p>}
             <Button type="button" size="lg" className="min-h-11" variant={connected ? "secondary" : "primary"}
               loading={update.isPending} disabled={!grant.data || (grant.isError && !connected) || (!connected && !setup.data.available)}

@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
-import { useQuery, type QueryClient } from "@tanstack/react-query";
+import { queryOptions, useQuery, type QueryClient } from "@tanstack/react-query";
 import type { AgentTask } from "@/app/tasks/api";
+import { failureShownByCaller } from "@/lib/backgroundRequest";
+import { failureInWords } from "@/lib/requestError";
 
 /**
  * One row of GET /api/tasks/grid (server/lib/taskGridRows.ts). It carries
@@ -98,16 +100,24 @@ export function reconcileGrid(client: QueryClient, grid: TasksGrid): TasksGrid {
   return withRows(grid, streamed);
 }
 
+/**
+ * Streamed rows keep the grid current and a reconnect marks it stale, so
+ * reopening a page doesn't download every task again (TASK-4362).
+ */
+export const TASKS_GRID_QUERY = queryOptions<TasksGrid>({
+  queryKey: TASKS_GRID_QUERY_KEY,
+  staleTime: Infinity,
+  queryFn: async ({ client }) => {
+    const r = await fetch("/api/tasks/grid", { cache: "no-store" });
+    // The title All Tasks and the Board show, so the pop-up can tell they said it.
+    if (!r.ok) throw failureInWords(r, new Error("Couldn’t load tasks"));
+    return reconcileGrid(client, await r.json());
+  },
+});
+
 /** Every task as a grid row. Shared by All Tasks, the Board and Projects. */
 export function useTasksGrid() {
-  return useQuery<TasksGrid>({
-    queryKey: TASKS_GRID_QUERY_KEY,
-    queryFn: async ({ client }) => {
-      const r = await fetch("/api/tasks/grid", { cache: "no-store" });
-      if (!r.ok) throw new Error("Failed to load tasks");
-      return reconcileGrid(client, await r.json());
-    },
-  });
+  return useQuery(TASKS_GRID_QUERY);
 }
 
 /** Shortest search the server text lookup answers (mirrors the route). */
@@ -143,7 +153,7 @@ export function useTaskTextMatches(query: string): TaskTextMatches {
     queryKey: [...TASKS_TEXT_QUERY_KEY, debounced],
     enabled,
     queryFn: async () => {
-      const r = await fetch(`/api/tasks/grid/search?q=${encodeURIComponent(debounced)}`, { cache: "no-store" });
+      const r = await fetch(`/api/tasks/grid/search?q=${encodeURIComponent(debounced)}`, failureShownByCaller({ cache: "no-store" }));
       if (!r.ok) throw new Error("Task search failed");
       const body = (await r.json()) as { ids: string[] };
       return new Set(body.ids);

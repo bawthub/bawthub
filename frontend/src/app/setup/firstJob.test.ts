@@ -14,7 +14,10 @@ test("nothing is chosen until the person chooses", () => {
 test("a stored draft keeps only what still makes sense", () => {
   const saved = { topic: "space", local_time: "18:00", timezone: "Europe/Paris" };
   assert.deepEqual(cleanFirstJob(saved), saved);
-  assert.deepEqual(cleanFirstJob({ topic: "gossip", local_time: "25:00", timezone: "Mars/Base" }), cleanFirstJob(null));
+  const typed = { ...saved, topic: "Formula 1 " };
+  assert.equal(chosenFirstJob(cleanFirstJob(typed))?.topic, "Formula 1");
+  assert.equal(chosenFirstJob({ ...saved, topic: " ? " }), null, "that names nothing");
+  assert.deepEqual(cleanFirstJob({ topic: "?", local_time: "25:00", timezone: "Mars/Base" }), cleanFirstJob(null));
   assert.deepEqual(readFirstJob({ getItem: () => "{broken" }), cleanFirstJob(null));
 });
 

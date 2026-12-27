@@ -42,6 +42,8 @@ export default function PersonaSwitcher({
   const [personas, setPersonas] = useState<Persona[]>([]);
   const [activeId, setActiveId] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
+  // Until a read succeeds there is no active persona or list to show, only the error.
+  const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [switchingTo, setSwitchingTo] = useState<number | "base" | null>(null);
   const [editorTarget, setEditorTarget] = useState<PromptEditTarget | null>(null);
@@ -61,6 +63,7 @@ export default function PersonaSwitcher({
       ]);
       setActiveId(profile.prompt_override_id ?? null);
       setPersonas(list.personas || []);
+      setLoaded(true);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load personas");
     } finally {
@@ -190,7 +193,7 @@ export default function PersonaSwitcher({
               <div className="flex items-center justify-center py-10 text-body text-[var(--text-secondary)]">
                 <Loader2 className="mr-2 h-4 w-4 animate-spin" /> Loading personas…
               </div>
-            ) : (
+            ) : loaded && (
               <>
                 {/* Default (base prompt) row */}
                 <div className={`${rowBase} ${activeId == null ? activeRing : idleRing}`}>

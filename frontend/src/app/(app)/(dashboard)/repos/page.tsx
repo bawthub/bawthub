@@ -10,6 +10,7 @@ import { useAppStore } from "@/lib/useAppStore";
 import { useBotIcon } from "@/lib/bots/useBotIcon";
 import { useRouter, useSearchParams } from "@/lib/routing";
 import { useBots } from "@/lib/useBots";
+import { useIsAdmin } from "@/lib/useIsAdmin";
 import AddRepoDialog from "./AddRepoDialog";
 import { refreshRepoWork, useRepoWork, useWorkspaceProgress } from "./api";
 import { resolveRequestedRepo } from "./querySelection";
@@ -47,6 +48,8 @@ function LiveReposPage() {
   const router = useRouter();
   const [filters, setFilters] = useState<BoardFilters>(NO_FILTERS);
   const [addOpen, setAddOpen] = useState(false);
+  // Only an admin may add one, so nobody else is offered it.
+  const onAdd = useIsAdmin() ? () => setAddOpen(true) : undefined;
   const [refresh, setRefresh] = useState<{ state: "idle" | "busy" } | { state: "failed"; shown: string | undefined }>({ state: "idle" });
   const [mountedAt] = useState(() => Date.now());
   const rootRef = useRef<HTMLDivElement>(null);
@@ -86,7 +89,7 @@ function LiveReposPage() {
     router.push(boardHref(next));
   };
   const actions: ToolsAction[] = [
-    { label: "Add repository", Icon: Plus, onClick: () => setAddOpen(true) },
+    ...(onAdd ? [{ label: "Add repository", Icon: Plus, onClick: onAdd }] : []),
     { label: "Refresh", Icon: RefreshCw, onClick: () => void refreshAll(), busy: refreshing },
   ];
 
@@ -104,12 +107,12 @@ function LiveReposPage() {
             {requestedRepo && !repoId
               ? <Gone text={work.updating ? "Reading this repository…" : "This repository isn’t on the list any more."} href="/repos" />
               : <RepoWorkBoardWithNames work={work} stream={stream} repoId={repoId} filters={filters} onFilters={setFilters}
-                onRepo={selectRepo} onOpen={rememberScroll} onAdd={() => setAddOpen(true)}
+                onRepo={selectRepo} onOpen={rememberScroll} onAdd={onAdd}
                 onRefresh={() => void refreshAll()} refreshing={refreshing} refreshFailed={refreshFailed} />}
           </>
         ) : (
           <WorkOpen work={work} live={stream === "live" && work.ready} workId={workId} userId={userId}
-            backHref={boardHref(repoId)} actions={actions} onAdd={() => setAddOpen(true)}
+            backHref={boardHref(repoId)} actions={actions} onAdd={onAdd}
             onRefresh={() => void refreshAll()} refreshing={refreshing} />
         )}
       </div>
@@ -155,7 +158,7 @@ function BoardControls({ work, filters, onFilters, actions }: {
 /** One piece of work, or the full file workspace: both read the same matched files. */
 function WorkOpen({ work, live, workId, userId, backHref, actions, onAdd, onRefresh, refreshing }: {
   work: RepoWork; live: boolean; workId: string | null; userId: string; backHref: string;
-  actions: ToolsAction[]; onAdd: () => void; onRefresh: () => void; refreshing: boolean;
+  actions: ToolsAction[]; onAdd?: () => void; onRefresh: () => void; refreshing: boolean;
 }) {
   const data = useMemo(() => workspaceData(work, live), [live, work]);
   const model = useMemo(() => buildWorkspaceModel(data.status, data.provenance), [data]);

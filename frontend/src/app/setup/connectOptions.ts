@@ -70,7 +70,7 @@ export const MORE: { title: string; rows: MoreRow[] }[] = [
   {
     title: "On your own computer",
     rows: [
-      { provider: "ollama", panel: "local", label: "Ollama", about: "The most common one" },
+      { provider: "ollama", panel: "local", label: "Ollama", about: "The default for “A model on this computer”" },
       { provider: "llama-server", panel: "local", label: "llama.cpp server", about: "If you run your own server" },
     ],
   },
@@ -139,7 +139,17 @@ export function smallJobsText(billing: ConnectionBilling): string {
 }
 
 /** What went wrong, and what to do about it. */
-export interface Problem { title: string; help: string }
+export interface Problem {
+  title: string;
+  /** Blank lines separate paragraphs. */
+  help: string;
+  /** The command that fixes it, shown right after `help`. */
+  command?: string;
+  /** For Linux, only if the help above didn't work: what it does, then the command. Starts folded. */
+  linuxStep?: { about: string; command: string };
+  /** A warning, not a failure: this model can be used anyway. */
+  useAnyway?: string;
+}
 
 const isPlan = (provider: string) => ["claude", "claude-setup-token", "codex", "chatgpt-app"].includes(provider);
 
@@ -153,12 +163,29 @@ export function saveKeyProblem(provider: string, message: string): Problem {
     : REFUSED_KEY;
 }
 
-export function addressProblem(provider?: string): Problem {
-  return { title: "Nothing answered at that address.", help: `Check that ${connectionName(provider ?? "ollama")} is running, then try again.` };
+/** Both servers someone can run, starting with the one that normally uses this address's port. */
+export function localServers(address: string): string[] {
+  return /:8080\b/.test(address) ? ["llama-server", "ollama"] : ["ollama", "llama-server"];
 }
 
-/** Why the test message got no answer. */
-export function checkProblem({ status, provider_id, detail }: Pick<FailedConnection, "status" | "provider_id" | "detail">): Problem {
+/**
+ * Why no local server connected, in the server's own words: it knows what this
+ * computer needs. `messages` holds one per kind tried, the likeliest first.
+ */
+export function addressProblem(messages: string[]): Problem {
+  // Asked as Ollama, a llama.cpp server only says what it is; asked as itself, it says what's wrong.
+  const help = /is a llama\.cpp server/.test(messages[0]) && messages[1] ? messages[1] : messages[0];
+  const paragraphs = help.split("\n\n");
+  const title = "That didn’t connect.";
+  // Right after the explanation, the command is the fix. After other advice, it is a last resort.
+  if (paragraphs.length === 2 && paragraphs[0].endsWith(":")) return { title, help: paragraphs[0], command: paragraphs[1] };
+  if (paragraphs.length < 3 || !paragraphs[paragraphs.length - 2].endsWith(":")) return { title, help };
+  const [about, command] = paragraphs.splice(-2);
+  return { title, help: paragraphs.join("\n\n"), linuxStep: { about: about.replace(/^Still nothing\? /, ""), command } };
+}
+
+/** Why a check connected nothing. `inUse` names the model the bots keep meanwhile, when they have one. */
+export function checkProblem({ status, provider_id, detail, model_id, minutes, can_continue }: FailedConnection, inUse?: string): Problem {
   const name = connectionName(provider_id);
   const plan = isPlan(provider_id);
   const local = provider_id === "ollama" || provider_id === "llama-server";
@@ -172,6 +199,18 @@ export function checkProblem({ status, provider_id, detail }: Pick<FailedConnect
   if (status === "no_models") {
     return local ? { title: `${name} is running, but it has no model your bots can use.`, help: detail ?? "Download one, then try again." }
       : { title: `${name} is connected, but it offers no model your bots can use.`, help: "Change your answer to use something else." };
+  }
+  const kept = `Your bots still use ${inUse}.`;
+  if (status === "too_slow") {
+    const time = minutes === 1 ? "a minute" : `${minutes} minutes`;
+    return can_continue
+      ? { title: `${model_id} may be slow on this computer.`, useAnyway: model_id,
+        help: `The first reply may take about ${time} to start. Later replies may be faster. ${inUse ? kept : "Choose Use it anyway or Change answer."}` }
+      : { title: `${model_id} is too slow for this setup.`,
+        help: `The first reply may take about ${time} to start. Your bot could time out before then. ${inUse ? kept : "Try a smaller model, or press Change answer to connect something else."}` };
+  }
+  if (status === "no_room") {
+    return { title: `${model_id} can’t run your bots here.`, help: `${detail ?? ""}\n\n${inUse ? kept : "You can also try a smaller model, or press Change answer to connect something else."}`.trim() };
   }
   return { title: `${name} is connected, but the test message got no answer.`, help: local
     ? "A large model can take a few minutes to load. Try again, or use a smaller one."

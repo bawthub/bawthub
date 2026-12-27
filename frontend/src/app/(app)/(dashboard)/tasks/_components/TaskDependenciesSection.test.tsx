@@ -3,7 +3,7 @@ import test from "node:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { TaskDependencySummary } from "@/app/tasks/api";
-import TaskDependenciesSection, { closePickerOnEscape, dependencyCandidates, type TaskDependenciesSectionProps } from "./TaskDependenciesSection";
+import TaskDependenciesSection, { dependencyCandidates, type TaskDependenciesSectionProps } from "./TaskDependenciesSection";
 
 const dep = (n: number, status: TaskDependencySummary["status"] = "QUEUED"): TaskDependencySummary => ({
   id: `task-${n}`, shortId: `TASK-${n}`, title: `Title ${n}`, status,
@@ -50,16 +50,4 @@ test("an editable task without dependencies offers Add; a read-only one renders 
   assert.match(html, /No dependencies/);
   assert.match(html, /Add<\/button>/);
   assert.equal(render({ editable: false }), "");
-});
-
-test("Escape in the picker closes only the picker and stops before the modal's handler", () => {
-  let closed = 0;
-  let stopped = 0;
-  const event = (key: string) => ({ key, stopPropagation: () => { stopped += 1; } });
-  closePickerOnEscape(event("Escape"), () => { closed += 1; });
-  assert.equal(closed, 1);
-  assert.equal(stopped, 1);
-  closePickerOnEscape(event("Enter"), () => { closed += 1; });
-  assert.equal(closed, 1);
-  assert.equal(stopped, 1);
 });

@@ -8,7 +8,8 @@ export function requiredScrollFloor(
   viewportHeight: number,
 ): number {
   const required = Math.max(0, targetScrollTop) + viewportHeight;
-  return required > naturalHeight
+  // Within a pixel is rounding, not missing content.
+  return required > naturalHeight + 1
     ? Math.min(Math.ceil(required), naturalHeight + viewportHeight)
     : 0;
 }

@@ -25,6 +25,12 @@ export function notifyRequestFailure(
   return true;
 }
 
+/** Like notifyRequestFailure, for an action far from its result: names what failed, then the reason. */
+export function notifyActionFailure(err: unknown, what: string): void {
+  if (serverErrorAlreadyShown(err)) return;
+  notify.error(err instanceof Error && err.message ? `${what}: ${err.message}` : `${what}.`);
+}
+
 /**
  * Toast what went wrong in a batch of image uploads: images whose file is gone
  * get their own plain message, the rest the caller's `summary(count)`.

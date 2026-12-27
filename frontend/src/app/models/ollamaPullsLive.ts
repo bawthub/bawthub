@@ -1,4 +1,5 @@
 import { requestJson } from "@/lib/apiClient";
+import { failureShownByCaller } from "@/lib/backgroundRequest";
 import { useSyncExternalStore } from "react";
 
 import { onAppResync } from "@/lib/appResync";
@@ -43,12 +44,12 @@ async function request(url: string, init: RequestInit, failure: string): Promise
   noteOllamaPulls(await requestJson<unknown>(url, init, failure));
 }
 
-/** Start a download, or join the one already running for this model. */
+/** Start a download, or join the one already running for this model. Both places that start one show why it didn't. */
 export async function startOllamaPull(access: string, model: string, contextLength?: number | null): Promise<OllamaPull | undefined> {
-  await request(BASE, {
+  await request(BASE, failureShownByCaller({
     method: "POST",
     body: JSON.stringify({ access, model, context_length: contextLength ?? null }),
-  }, "Couldn't start the download");
+  }), "Couldn't start the download");
   return pulls.find((pull) => pull.access === access && sameOllamaModel(pull.model, model));
 }
 

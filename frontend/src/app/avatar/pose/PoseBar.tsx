@@ -6,6 +6,7 @@
  * itself lives on the model (PoseDriver); this keeps the keyframes.
  */
 import { confirmAction } from "@/lib/ui/confirmAction";
+import { hasOpenOverlay } from "@/lib/ui/overlayStack";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Diamond, Pause, Play, Plus, Repeat, RotateCcw, Save, Trash2, Waypoints, X } from "lucide-react";
 import {
@@ -119,10 +120,10 @@ export default function PoseBar({ driver, selected, view, onView, showJoints, on
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [driver, source]);
 
-  // Esc leaves pose mode (not while typing a name).
+  // Esc leaves pose mode (not while typing a name, or while a menu or popup is open to close first).
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
+      if (e.key !== "Escape" || e.defaultPrevented || hasOpenOverlay(window)) return;
       const el = e.target as HTMLElement | null;
       if (el?.closest("input, textarea, [contenteditable=true]")) return;
       onExit();

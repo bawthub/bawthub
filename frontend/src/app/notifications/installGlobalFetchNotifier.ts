@@ -1,11 +1,13 @@
 import { notify } from "@/lib/notifications/notify";
 import { createSsoRecovery, shouldCheckSso } from "./ssoRecovery";
 import { isUserRequiredResponse, requireUserSelection } from "@/lib/selectedUser";
-import { isBackgroundRequest } from "@/lib/backgroundRequest";
+import { isBackgroundRequest, isFailureShownByCaller } from "@/lib/backgroundRequest";
 import { refusalFromHttp } from "@/lib/systemGate";
+import { UnreachableError } from "@/lib/apiClient";
 import { markFailureReported } from "@/lib/requestError";
 import { announcedRestart } from "../system/announcedRestart";
-import { enterServerOutage, isAppReply, isOutageStatus, notePathHealthy } from "./serverOutage";
+import { noteReadAnswered, watchPageForFailure } from "./failureOnPage";
+import { answersSoFar, enterServerOutage, isAppReply, isOutageStatus, notePathHealthy } from "./serverOutage";
 
 /**
  * Surface API failures that call sites swallow — universally (TASK-524, slice 3).
@@ -27,6 +29,11 @@ import { enterServerOutage, isAppReply, isOutageStatus, notePathHealthy } from "
  *     normal cancellation (SSE teardown, superseded request) and stays silent.
  *   - Background requests (lib/backgroundRequest.ts) never toast: a poll the
  *     user didn't ask for shows its own failure. SSO recovery still runs.
+ *   - A request whose caller shows its failure (same file) skips only the 5xx
+ *     toast; "Reconnecting" and sign-in recovery work as for any other.
+ *   - A failure a Settings page or window shows itself skips the 5xx toast too,
+ *     found by looking for its reason on screen (failureOnPage.ts). One that
+ *     nothing shows gets the toast after a short wait.
  *   - A system freeze refusal (503 system_frozen) isn't a server error: chat
  *     shows it as a plain state, so it never toasts either.
  *
@@ -72,6 +79,9 @@ const urlOf = (input: RequestInfo | URL): string => {
   return (input as Request).url ?? String(input);
 };
 
+const methodOf = (input: RequestInfo | URL, init?: RequestInit): string =>
+  (init?.method ?? (typeof input === "object" && "method" in input ? input.method : "GET")).toUpperCase();
+
 /**
  * A human message from an error body, falling back to the status; null
  * for a system freeze refusal (TASK-1233), which chat shows as a plain state.
@@ -107,7 +117,11 @@ export function installGlobalFetchNotifier(): void {
     // Private browsing can deny storage; the login redirect still works.
   }
   const checkSso = createSsoRecovery(
-    original,
+    async (input, init) => {
+      const answer = await original(input, init);
+      if (answer.ok) notePathHealthy(urlOf(input)); // the server is up, like any other answer
+      return answer;
+    },
     () => window.location.reload(), // A document request lets the proxy start Google sign-in.
     storage,
   );
@@ -132,21 +146,24 @@ export function installGlobalFetchNotifier(): void {
       // Safari reports a cross-origin login redirect as a network/CORS error.
       // Probe our auth endpoint before classifying it as a connectivity issue.
       const failed = appPath(urlOf(input));
-      if ((err as { name?: string })?.name !== "AbortError" && failed) {
-        if (await handleSso()) {
-          markFailureReported(err); // The SSO redirect or notice replaces any caller toast.
-        } else {
-          // TASK-2772: one "Reconnecting…" notice, not a toast per request.
-          // Background polls show their own failure, so they never raise it.
-          if (!background) enterServerOutage(failed);
-          markFailureReported(err);
-        }
+      const failedAt = answersSoFar();
+      if ((err as { name?: string })?.name === "AbortError" || !failed) throw err;
+      // Callers show the message as it is, so it says what happened in our words.
+      const shown = err instanceof TypeError ? new UnreachableError(err) : err;
+      if (await handleSso()) {
+        markFailureReported(shown); // The SSO redirect or notice replaces any caller toast.
+      } else {
+        // TASK-2772: one "Reconnecting…" notice, not a toast per request.
+        // Background polls show their own failure, so they never raise it.
+        // A blip that is already over leaves the error to its caller.
+        if (background || enterServerOutage(failed, false, failedAt)) markFailureReported(shown);
       }
-      throw err;
+      throw shown;
     }
 
     const path = appPath(urlOf(input) || res.url);
     if (path && res.status < 500) notePathHealthy(path, res.ok);
+    if (path && res.ok) noteReadAnswered(methodOf(input, init), urlOf(input));
     // TASK-1337: the user guard rejected our selected user (deleted, or no
     // longer valid) — drop it so UserGate asks again. Not an SSO problem.
     if (path && isUserRequiredResponse(res)) {
@@ -157,7 +174,11 @@ export function installGlobalFetchNotifier(): void {
       // Do not delay or consume the caller's response; inspect a clone before
       // any caller can lock the body, and suppress generic 5xx on SSO expiry.
       // null: unreadable, because a caller that aborts takes this copy with it.
+      const failedAt = answersSoFar();
       const body = res.status >= 500 ? res.clone().text().catch(() => null) : null;
+      // Starts before the caller can render the failure.
+      const page = body && !background && !isFailureShownByCaller(input, init)
+        ? watchPageForFailure(methodOf(input, init), urlOf(input), path) : null;
       const check = handleSso().then(async (expired) => {
         if (expired || !body) return;
         const text = await body;
@@ -165,20 +186,21 @@ export function installGlobalFetchNotifier(): void {
         if (background || announcedRestart()) return;
         // Without its body a 503 can't be told from one feature's own refusal.
         if (text === null && res.status === 503) return;
-        if (isOutageStatus(res.status, text ?? "")) {
-          enterServerOutage(path, isAppReply(text ?? ""));
-          return;
-        }
+        const outage = isOutageStatus(res.status, text ?? "");
+        if (outage && enterServerOutage(path, isAppReply(text ?? ""), failedAt)) return;
+        if (isFailureShownByCaller(input, init)) return;
         const message = messageFromBody(res.status, text ?? "");
         if (message === null) return;
+        if (page && await page.shows({ status: res.status, text, response: res }) !== false) return;
         notify.error(message, {
           title: `Server error (${res.status})`,
-          dedupeKey: `fetch-5xx:${res.status}:${path}`,
+          // The last failures of a restart are one event, not one per path.
+          dedupeKey: outage ? `fetch-5xx:${res.status}` : `fetch-5xx:${res.status}:${path}`,
           source: "fetch",
         });
       });
       pendingChecks.add(check);
-      void check.finally(() => pendingChecks.delete(check));
+      void check.finally(() => { page?.stop(); pendingChecks.delete(check); });
     }
 
     return res;

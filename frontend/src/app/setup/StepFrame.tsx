@@ -7,7 +7,7 @@ export function StepFrame({ eyebrow, title, description, icon: Icon, iconOnPhone
   description: string;
   icon: ComponentType<{ className?: string }>;
   iconOnPhones?: boolean;
-  /** The new title comes with an error: bring that into view instead of the top. */
+  /** The new title comes with an error or warning: bring that into view instead of the top. */
   showProblem?: boolean;
   children: ReactNode;
 }) {
@@ -18,7 +18,7 @@ export function StepFrame({ eyebrow, title, description, icon: Icon, iconOnPhone
     seen.current = title;
     const element = heading.current;
     element?.focus({ preventScroll: true });
-    const problem = showProblem ? element?.parentElement?.querySelector('[role="alert"]') : null;
+    const problem = showProblem ? element?.parentElement?.querySelector("[data-setup-problem]") : null;
     if (problem) problem.scrollIntoView({ block: "center" });
     else element?.closest("main")?.scrollTo?.({ top: 0 });
   }, [title, showProblem]);

@@ -1,14 +1,16 @@
 import React, { useRef, useState, type RefObject } from "react";
+import { AlertTriangle } from "lucide-react";
 import { useInactiveUsageProviders } from "@/app/providers/useInactiveUsageProviders";
 import AnchoredPopover from "@/lib/ui/AnchoredPopover";
+import { useIsAdmin } from "@/lib/useIsAdmin";
 import { ProviderUsageDetails, USAGE_PANEL_CLASS } from "./ContextPill";
 import ProviderIcon from "../models/ProviderIcon";
 import { useChatStore } from "./useChatStore";
-import { canSetManualBalance, providerReportedTotal, useUsage, type ProviderUsage, type UsageLimit } from "./useUsage";
+import { balanceWithheld, canSetManualBalance, providerReportedTotal, useUsage, type ProviderUsage, type UsageLimit } from "./useUsage";
 import type { QuotaSnapshot } from "./messageTypes";
-import { bannerQuotas, quotaWindowWord, formatUsd, uncountedTurnsNote, usageAccessPath } from "./usage/providerQuota";
+import { bannerQuotas, quotaWindowWord, formatUsd, formatUsdShort, uncountedTurnsNote, usageAccessPath } from "./usage/providerQuota";
 import type { TurnProvider } from "./usage/turnProvider";
-import { STATS_GROUP_BUTTON, STATS_GROUP_OPEN, STATS_CONTEXT_PCT_INLINE, STATS_PROVIDER_NAME_INLINE, STATS_PROVIDER_ROUTE, STATS_PROVIDER_ROW, STATS_WIDE_INLINE, STATS_NARROW_CHROME, STATS_PROVIDER_GAP, compactStatsRoute, statsShowFrom, statsTextWidth } from "./turnStatsLayout";
+import { STATS_GROUP_BUTTON, STATS_GROUP_OPEN, STATS_CONTEXT_PCT_INLINE, STATS_PROVIDER_NAME_INLINE, STATS_PROVIDER_ROUTE, STATS_PROVIDER_ROW, STATS_QUOTA_TEXT, STATS_WIDE_INLINE, STATS_NARROW_CHROME, STATS_NARROW_ONLY, STATS_BALANCE_ROOM, STATS_PROVIDER_GAP, compactStatsRoute, statsShowFrom, statsTextWidth } from "./turnStatsLayout";
 
 type ProviderQuotaProps = {
   model: string | null;
@@ -23,21 +25,49 @@ type ProviderQuotaProps = {
   /** The turn's triggering user message, to tell a turn that finished in this
    * window from one loaded with the page. */
   userMessageId?: string;
-  /** Width the time and tokens (then also the date) take on a narrow line, and the reader's text scale (TASK-3614). */
+  /** Width the time, then also the tokens, then also the date take on a narrow line, and the reader's text scale (TASK-3614). */
+  timeRoom?: number;
   tokensRoom?: number;
   metricsRoom?: number;
   textScale?: number;
 };
 
-/** Which quota windows and whether the model fit on a narrow line: the fuller window stays longest, the model goes first. */
-function narrowFit(quotas: UsageLimit[], quotaText: string | null, model: string | null, tokensRoom: number, metricsRoom: number, textScale: number) {
+/** What stands in place of the quota windows on a narrow line, as shown there. */
+type NarrowQuota = { money: string } | { words: string } | "alert" | null;
+
+/** Which quota windows and whether the amount and the model fit on a narrow line: the fuller window stays longest, the model goes first. */
+function narrowFit(quotas: UsageLimit[], instead: NarrowQuota, model: string | null, { timeRoom = 0, tokensRoom = 0, metricsRoom = 0, textScale = 1 }: Pick<ProviderQuotaProps, "timeRoom" | "tokensRoom" | "metricsRoom" | "textScale">) {
   const words = quotas.map((q) => `${quotaWindowWord(q.window)}${Math.round(q.used_pct!)}%`);
   const main = quotas.reduce((best, q, i) => (q.used_pct! > quotas[best].used_pct! ? i : best), 0);
   const gap = (text: string) => (text ? statsTextWidth(text) + STATS_PROVIDER_GAP : 0);
   const from = (room: number) => statsShowFrom(room * textScale + STATS_NARROW_CHROME);
   const at = (room: number) => from(metricsRoom + room);
-  const all = quotaText != null ? gap(quotaText) : gap(words.join(" · "));
-  return { week: from(tokensRoom + gap(words[main] ?? "")), quota: quotas.map((_, i) => (i === main ? "" : at(all))), model: at(all + gap(model ?? "")) };
+  const money = instead && typeof instead === "object" && "money" in instead ? instead.money : null;
+  const all = instead === "alert" ? ALERT_ICON_PX + STATS_PROVIDER_GAP
+    : gap(money ?? (instead && typeof instead === "object" && "words" in instead ? instead.words : words.join(" · ")));
+  // The tokens show once STATS_BALANCE_ROOM fits beside them, so only a wider amount has to wait for them.
+  const besideAmount = money && statsTextWidth(money) > statsTextWidth(STATS_BALANCE_ROOM) ? tokensRoom : timeRoom;
+  return { amount: money ? from(besideAmount + all) : "", week: from(tokensRoom + gap(words[main] ?? "")), quota: quotas.map((_, i) => (i === main ? "" : at(all))), model: at(all + gap(model ?? "")) };
+}
+
+const ALERT_ICON_PX = 14;
+
+/** A balance, whole on every row: exact with its words on a wide one, short on a narrow one. Never cut, which would read as another amount. */
+function BalanceAmount({ usd, approx = "", tone = "", left = false }: { usd: number; approx?: string; tone?: string; left?: boolean }) {
+  const exact = formatUsd(usd), short = formatUsdShort(usd);
+  return <>
+    <span className={STATS_CONTEXT_PCT_INLINE}>API </span>
+    <span className={tone}>{approx}{short === exact ? exact : <><span className={STATS_NARROW_ONLY}>{short}</span><span className={STATS_CONTEXT_PCT_INLINE}>{exact}</span></>}</span>
+    {left && <span className={STATS_CONTEXT_PCT_INLINE}> left</span>}
+  </>;
+}
+
+/** Usage that can't be shown: an alert icon where the words would be cut short. */
+function QuotaProblem({ children }: { children: string }) {
+  return <>
+    <AlertTriangle aria-hidden="true" className={`h-3.5 w-3.5 text-amber-300 ${STATS_NARROW_ONLY}`} />
+    <span className={STATS_CONTEXT_PCT_INLINE}>{children}</span>
+  </>;
 }
 
 /**
@@ -61,7 +91,7 @@ function snapshotTime(fetchedAt: number): string {
 }
 
 /** An older turn: its stored quota reading labeled with its time, or no quota. */
-function StoredProviderQuota({ modelLabel, provider, snapshot, tokensRoom = 0, metricsRoom = 0, textScale = 1 }: ProviderQuotaProps & { snapshot: QuotaSnapshot | null }) {
+function StoredProviderQuota({ modelLabel, provider, snapshot, ...room }: ProviderQuotaProps & { snapshot: QuotaSnapshot | null }) {
   const name = provider ? `${provider.name} · ${provider.route}` : snapshot?.display_name?.split(" · ")[0];
   if (!name && !modelLabel) return null;
   const asUsage = snapshot ? { ...snapshot, available: true } as unknown as ProviderUsage : null;
@@ -78,7 +108,7 @@ function StoredProviderQuota({ modelLabel, provider, snapshot, tokensRoom = 0, m
       ? `Account quota at ${at} · ${quotas.map((q) => `${q.label}: ${pctText(q)} used`).join(" · ")}${caveat}`
       : null;
   const shortModel = modelLabel?.replace(/^claude-/, "") ?? null;
-  const fit = narrowFit(quotas, balance ? `API ${formatUsd(balance.remaining_usd)}` : null, shortModel, tokensRoom, metricsRoom, textScale);
+  const fit = narrowFit(quotas, balance ? { money: formatUsdShort(balance.remaining_usd) } : null, shortModel, room);
   return (
     <span data-provider-quota data-quota-stored className={`${STATS_GROUP_BUTTON} gap-x-1.5 ${STATS_PROVIDER_ROW}`}>
       {name && (
@@ -92,10 +122,10 @@ function StoredProviderQuota({ modelLabel, provider, snapshot, tokensRoom = 0, m
       {modelLabel && (
         <span className={`min-w-8 shrink-[999] truncate ${fit.model}`} title={modelLabel}>{shortModel}</span>
       )}
-      {title && (name || modelLabel) && <span aria-hidden="true" className="shrink-0 text-white/35" data-stats-separator>·</span>}
+      {title && (name || modelLabel) && <span aria-hidden="true" className={`shrink-0 text-white/35 ${name ? fit.amount : fit.model}`} data-stats-separator>·</span>}
       {title && (
-        <span className="shrink-0 whitespace-nowrap text-white/65" title={title} aria-label={title}>
-          {balance ? <>API {formatUsd(balance.remaining_usd)}</> : quotas.map((q, i) => (
+        <span className={`${STATS_QUOTA_TEXT} text-white/65 ${fit.amount}`} title={title} aria-label={title}>
+          {balance ? <BalanceAmount usd={balance.remaining_usd} /> : quotas.map((q, i) => (
             <React.Fragment key={q.id}>
               {i > 0 && <span className={`text-white/35 ${fit.quota.find(Boolean) ?? ""}`}> · </span>}
               <span className={fit.quota[i]}><WindowWord window={q.window} full={fit.week} />{pctText(q)}</span>
@@ -119,7 +149,7 @@ export function turnCompletedInWindow(
     messageId === userMessageId && !!s.turnCompletions[`${botId}:${turnId}`]);
 }
 
-function LiveProviderQuota({ model, modelLabel, selectedBot, provider, boundsRef, running = false, userMessageId, tokensRoom = 0, metricsRoom = 0, textScale = 1 }: ProviderQuotaProps) {
+function LiveProviderQuota({ model, modelLabel, selectedBot, provider, boundsRef, running = false, userMessageId, ...room }: ProviderQuotaProps) {
   const accessPath = usageAccessPath(model, provider?.key);
   const { inactive } = useInactiveUsageProviders();
   // TASK-3179: a finishing turn's footer mounts before turn_complete names
@@ -134,7 +164,10 @@ function LiveProviderQuota({ model, modelLabel, selectedBot, provider, boundsRef
   const isApiBalance = !hidden && (data?.kind === "balance" || data?.kind === "spend");
   const apiNeedsUpdate = error === "API balance needs the llm-bawt update." || (isApiBalance && data?.balance_supported !== true);
   const balance = isApiBalance && !apiNeedsUpdate ? data?.balance : null;
+  // No balance entered: the line says nothing, and the panel offers to set one.
   const needsAnchor = isApiBalance && !apiNeedsUpdate && !balance && data != null && canSetManualBalance(data) && !data.error;
+  const isAdmin = useIsAdmin();
+  const withheld = isApiBalance && !error && data != null && balanceWithheld(data, isAdmin);
   const name = provider ? `${provider.name} · ${provider.route}` : data?.display_name?.split(" · ")[0];
   const anchorRef = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
@@ -152,15 +185,19 @@ function LiveProviderQuota({ model, modelLabel, selectedBot, provider, boundsRef
             ? `Provider-reported credit: ${formatUsd(balance.remaining_usd)} left of ${formatUsd(balance.amount_usd ?? 0)} · fetched ${fetched}`
             : `Provider-reported credit left · fetched ${fetched}`
           : `Estimated prepaid balance from this app's turns · anchored ${new Date((balance.as_of ?? 0) * 1000).toLocaleString()} · fetched ${fetched}`
-        : data?.error || (needsAnchor ? "Open to set your API balance now" : "API balance unavailable; open to refresh")
+        : data?.error || "API balance unavailable; open to refresh"
     : quotas.length
       ? `Current account quota · ${quotas.map((q) => `${q.label}: ${pctText(q)} used`).join(" · ")}${stale ? " (cached; refresh in details)" : ""}`
       : "Current account usage unavailable";
   const shortModel = modelLabel?.replace(/^claude-/, "") ?? null;
-  const quotaText = apiNeedsUpdate ? "API balance needs update"
-    : isApiBalance ? balance ? `API ${uncounted ? "≈ " : ""}${formatUsd(balance.remaining_usd)}` : "API: set balance"
-      : quotas.length || hidden ? null : loading ? "Usage …" : "Usage unavailable";
-  const fit = narrowFit(quotas, quotaText, shortModel, tokensRoom, metricsRoom, textScale);
+  const approx = uncounted ? "≈ " : "";
+  const problem = apiNeedsUpdate ? "API balance needs update"
+    : isApiBalance ? balance || needsAnchor ? null : "API: unavailable"
+      : quotas.length || hidden || loading ? null : "Usage unavailable";
+  const showQuota = !hidden && !needsAnchor && !withheld &&
+    (isApiBalance || quotas.length > 0 || loading || error || (data && data.status !== "not_implemented" && data.status !== "ok"));
+  const fit = narrowFit(quotas, !showQuota ? null : problem ? "alert" : balance ? { money: approx + formatUsdShort(balance.remaining_usd) }
+    : quotas.length ? null : { words: "Usage …" }, shortModel, room);
   return (
     <>
     <button
@@ -185,14 +222,11 @@ function LiveProviderQuota({ model, modelLabel, selectedBot, provider, boundsRef
       {modelLabel && (
         <span className={`min-w-8 shrink-[999] truncate ${fit.model}`} title={modelLabel}>{shortModel}</span>
       )}
-      {!hidden && (name || modelLabel) && (isApiBalance || quotas.length > 0 || loading || error || (data && data.status !== "not_implemented" && data.status !== "ok")) && <span aria-hidden="true" className="shrink-0 text-white/35" data-stats-separator>·</span>}
-      {!hidden && (isApiBalance || quotas.length > 0 || loading || error || (data && data.status !== "not_implemented" && data.status !== "ok")) && (
-        <span className={`shrink-0 whitespace-nowrap ${needsAnchor ? "font-medium text-cyan-300 underline decoration-cyan-300/60 underline-offset-2" : "text-white/65"}`} title={quotaTitle} aria-label={quotaTitle}>
-          {apiNeedsUpdate ? "API balance needs update" : isApiBalance ? balance ? <>
-            <span>API </span>
-            <span className={balance.remaining_usd <= 0 ? "text-red-300" : lowBalance ? "text-amber-300" : "text-emerald-300"}>{uncounted ? "≈ " : ""}{formatUsd(balance.remaining_usd)}</span>
-            <span className={STATS_CONTEXT_PCT_INLINE}> left</span>
-          </> : needsAnchor ? "API: set balance" : "API: unavailable" : quotas.length ? <>
+      {showQuota && (name || modelLabel) && <span aria-hidden="true" className={`shrink-0 text-white/35 ${name ? fit.amount : fit.model}`} data-stats-separator>·</span>}
+      {showQuota && (
+        <span className={`${STATS_QUOTA_TEXT} text-white/65 ${fit.amount}`} title={quotaTitle} aria-label={quotaTitle}>
+          {problem ? <QuotaProblem>{problem}</QuotaProblem> : balance ? <BalanceAmount usd={balance.remaining_usd} approx={approx} left
+            tone={balance.remaining_usd <= 0 ? "text-red-300" : lowBalance ? "text-amber-300" : "text-emerald-300"} /> : quotas.length ? <>
             {quotas.map((q, i) => (
               <React.Fragment key={q.id}>
                 {i > 0 && <span className={`text-white/35 ${fit.quota.find(Boolean) ?? ""}`}> · </span>}
@@ -202,7 +236,7 @@ function LiveProviderQuota({ model, modelLabel, selectedBot, provider, boundsRef
               </React.Fragment>
             ))}
             {stale ? "*" : ""}
-          </> : loading ? "Usage …" : "Usage unavailable"}
+          </> : "Usage …"}
         </span>
       )}
     </button>

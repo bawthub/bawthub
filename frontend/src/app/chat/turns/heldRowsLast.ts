@@ -12,19 +12,27 @@ import type { QueuedDelivery } from "./ordinaryQueuedDeliveries";
  * TASK-3743: a queued send in `inFlight` is starting now, not held, so its row
  * stays put. Moving it out and back made it vanish for a moment on every send.
  *
+ * TASK-4269: a starting row goes last in the list, where it was waiting. Until
+ * turn_start re-times it, its own time is when it was queued, which can be
+ * before the turn that just ended.
+ *
  * TASK-4004: messages from bots and the system wait here too, except one
  * going into the running turn, which already has its place inside that turn.
  */
 export function splitHeldSends(
   messages: Message[], held: Record<string, QueuedDelivery>, botId: string,
-  inFlight: ReadonlySet<string>,
+  inFlight: ReadonlySet<string>, starting: Record<string, unknown> = {},
 ): { messages: Message[]; heldTail: Message[] } {
   const isHeld = (message: Message) => {
     const entry = message.id ? held[message.id] : undefined;
     return !!entry && !entry.steering && entry.botId === botId && !inFlight.has(message.id!) && message.role === "user";
   };
-  if (!messages.some(isHeld)) return { messages, heldTail: EMPTY };
-  return { messages: messages.filter((m) => !isHeld(m)), heldTail: messages.filter(isHeld) };
+  const heldTail = messages.some(isHeld) ? messages.filter(isHeld) : EMPTY;
+  const list = heldTail.length ? messages.filter((m) => !isHeld(m)) : messages;
+  const isStarting = (message: Message) => message.role === "user" && !!message.id && message.id in starting && inFlight.has(message.id);
+  const first = list.findIndex(isStarting);
+  if (first < 0 || list.slice(first).every(isStarting)) return { messages: list, heldTail };
+  return { messages: [...list.filter((m) => !isStarting(m)), ...list.filter(isStarting)], heldTail };
 }
 
 const EMPTY: Message[] = [];

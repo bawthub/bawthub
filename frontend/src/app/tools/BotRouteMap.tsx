@@ -30,7 +30,8 @@ function GroupRow({ group, children }: { group: MapGroup; children: ReactNode })
     className={(isOver) => clsx(ROW, "transition-colors", isOver && DROP_HIGHLIGHT)}>{children}</DroppableRouteRow>;
 }
 
-function ModelAndRoute({ group, warning }: { group: Pick<MapGroup, "model" | "provider" | "route">; warning?: string | null }) {
+/** A model, its company and how it connects, with what is wrong with it. */
+export function ModelAndRoute({ group, warning }: { group: Pick<MapGroup, "model" | "provider" | "route">; warning?: string | null }) {
   return <div className="min-w-0">
     <div className="flex min-w-0 items-center gap-1.5">
       {group.provider ? <ProviderIcon provider={group.provider} className="h-3.5 w-3.5 shrink-0 text-white/55" /> : null}
@@ -62,7 +63,7 @@ export function BotRouteMap({ bots, endpoints, accessPaths, models, accounts = [
   models: CatalogModel[];
   movingSlug: string | null;
   onMoveBot: (bot: MovableBot) => void;
-  /** The model background jobs use, as the last row (TASK-3848). */
+  /** The model background jobs use, as the last row (TASK-3848); without `onMoveJobs` it can only be read. */
   jobs?: JobModel;
   onMoveJobs?: (endpoint: ModelEndpoint) => void;
 }) {
@@ -95,12 +96,14 @@ export function BotRouteMap({ bots, endpoints, accessPaths, models, accounts = [
       || a.route.label.localeCompare(b.route.label));
   }, [bots, endpoints, accessPaths, models, accounts]);
 
+  const canChangeJobs = !!onMoveJobs;
   const jobsRow = useMemo(() => {
     if (jobs?.state !== "ready") return null;
     const endpoint = jobs.endpoint;
     if (!endpoint) return {
       group: { model: jobs.ref || null, provider: null, route: { label: jobs.ref ? "Can't run" : "Not set", metered: false } },
-      warning: jobs.ref ? "This model can't run background jobs or is no longer in your library. Pick another." : "Chat titles and summaries need a model. Pick one.",
+      warning: jobs.ref ? `This model can't run background jobs or is no longer in your library. ${canChangeJobs ? "Pick another." : "An admin needs to pick another."}`
+        : `Chat titles and summaries need a model. ${canChangeJobs ? "Pick one." : "An admin needs to pick one."}`,
     };
     const billing = accessPaths.find((path) => path.key === endpoint.access_path_key)?.billing_mode;
     const eligibility = endpoint.eligibility;
@@ -112,11 +115,11 @@ export function BotRouteMap({ bots, endpoints, accessPaths, models, accounts = [
       },
       warning: eligibility?.eligible === false ? eligibility.reason ?? "This connection isn't working." : null,
     };
-  }, [jobs, accessPaths, models]);
+  }, [jobs, accessPaths, models, canChangeJobs]);
 
-  if (!groups.length) return <p className="rounded-xl border border-white/[0.08] bg-white/[0.025] px-3 py-4 text-caption text-white/45">No bots yet.</p>;
+  if (!groups.length) return <p className="px-3 py-4 text-caption text-white/45">No bots yet.</p>;
 
-  return <ul className="@container divide-y divide-white/[0.06] overflow-hidden rounded-xl border border-white/[0.08] bg-white/[0.025]" aria-label="Bots by model and connection">
+  return <ul className="@container divide-y divide-white/[0.06]" aria-label="Bots by model and connection">
     {groups.map((group) => <GroupRow key={group.key} group={group}>
       <ModelAndRoute group={group} />
       <div className="flex min-w-0 flex-wrap items-center gap-1.5 pointer-coarse:gap-2">
@@ -132,7 +135,7 @@ export function BotRouteMap({ bots, endpoints, accessPaths, models, accounts = [
         {jobs.stale ? <p role="status" className="mt-1 text-caption text-amber-200/80">Couldn&apos;t refresh this, so it may be out of date.</p> : null}
       </div>
       <div className="flex min-w-0 flex-wrap items-center gap-1.5 pointer-coarse:gap-2">
-        <JobModelChip jobs={jobs} onChange={(endpoint) => onMoveJobs?.(endpoint)} />
+        <JobModelChip jobs={jobs} onChange={onMoveJobs} />
         {jobs.state === "failed" || jobs.stale ? <button type="button" onClick={jobs.retry} disabled={jobs.checking}
           className="inline-flex touch-manipulation items-center rounded-full px-2.5 py-1 text-label font-medium text-cyan-200 hover:text-cyan-100 focus-visible:outline-2 focus-visible:outline-cyan-300 disabled:cursor-progress disabled:opacity-60 pointer-coarse:min-h-11">
           {jobs.checking ? "Checking…" : "Retry"}

@@ -6,6 +6,7 @@ import Link from "@/lib/AppLink";
 import { TaskTag, TaskStatusBadge } from "@/app/tasks/TaskTag";
 import { useTaskModalStore } from "@/lib/useTaskModalStore";
 import { useAppStore } from "@/lib/useAppStore";
+import { failureShownByCaller } from "@/lib/backgroundRequest";
 import { timeAgo } from "@/lib/dates";
 import { useMinuteNow } from "@/lib/useMinuteNow";
 import { HOME_BOARD_HREF, TASK_HOME_QUERY_KEY, type TaskHomeReply } from "@/lib/taskHome";
@@ -14,7 +15,7 @@ const action = "focus-visible:outline-2 focus-visible:outline-sky-300 hover:bg-w
 const lanes = [{ id: "doing", label: "Doing" }, { id: "review", label: "Review" }, { id: "blocked", label: "Blocked" }] as const;
 
 async function fetchHomeTasks(signal: AbortSignal): Promise<TaskHomeReply> {
-  const response = await fetch("/api/tasks/home", { signal, cache: "no-store" });
+  const response = await fetch("/api/tasks/home", failureShownByCaller({ signal, cache: "no-store" }));
   if (!response.ok) throw new Error("Task activity unavailable");
   return response.json();
 }

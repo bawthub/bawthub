@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import React from "react";
-import { readFileSync } from "node:fs";
 import ClaudeToolCallCard from "./ClaudeToolCallCard";
 import { markup, call } from "./toolResults/testRender";
 import { TOOL_CARD_GLASS, TOOL_OUTCOME_TONE } from "./outcomeTone";
@@ -45,19 +44,6 @@ test("chip color follows the saved family variable with the registry default (TA
     const chip = html.match(/<span data-tool-chip[^>]*>/)?.[0] ?? "";
     assert.ok(chip.includes(`color:var(--tool-chip-${family}, ${hex})`), `${name}: ${chip}`);
   }
-  const source = readFileSync(new URL("./ToolCallFullscreenModal.tsx", import.meta.url), "utf8");
-  assert.match(source, /toolChipColorStyle\(meta\.family\)/);
-});
-
-test("fullscreen badge uses the shared header role and the card's own summary and meta (TASK-2085)", () => {
-  const source = readFileSync(new URL("./ToolCallFullscreenModal.tsx", import.meta.url), "utf8");
-  assert.match(source, /truncate rounded-\[6px\] px-2\.5 py-1 text-tool-header font-semibold \$\{meta.tintBg\} \$\{meta.tintText\}/);
-  assert.match(source, /"--tool-header-fs": bubbleSize\.toolHeaderText/);
-  // Same summary + duration/timestamp/size components as the inline header,
-  // under the same container so the 32rem tokens-for-duration rule applies.
-  // TASK-3199: the meta carries the card's one copy button here too.
-  assert.match(source, /<ToolCardHeaderSummary call=\{call\} \/>\s*<ToolCardHeaderMeta call=\{call\}>\s*<ToolCardCopyButton call=\{call\} \/>\s*<\/ToolCardHeaderMeta>/);
-  assert.match(source, /@container\/tool-card/);
 });
 
 // TASK-2085: opening a card must not drop the header summary.

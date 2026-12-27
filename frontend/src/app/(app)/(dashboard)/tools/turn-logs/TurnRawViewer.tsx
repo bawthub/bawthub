@@ -3,10 +3,12 @@
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { ChevronDown, ChevronUp, Copy, X } from "lucide-react";
 import AgentActivityRow from "@/app/chat/AgentActivityRow";
+import { ChatPaneBotContext } from "@/app/chat/chatPaneBot";
 import { normalizeRawToolCalls } from "@/app/chat/normalizeRawToolCalls";
 import type { TurnLogDetailResponse } from "@/app/tools/api";
 import JsonTree from "@/app/tools/JsonTree";
 import { PopupShell } from "@/lib/ui/PopupShell";
+import { useBackClosesViewer } from "@/lib/navigationGuard";
 import { findMatches, matchAncestorPaths, pathKey } from "./rawViewerSearch";
 import { copyToClipboard } from "@/lib/clipboard";
 
@@ -32,6 +34,7 @@ const HighlightCtor = (): (new (...r: Range[]) => unknown) | null =>
 export default function TurnRawViewer({ detail, title, onClose }: {
   detail: TurnLogDetailResponse; title: string; onClose: () => void;
 }) {
+  useBackClosesViewer();
   const textRef = useRef<HTMLPreElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -209,7 +212,9 @@ export default function TurnRawViewer({ detail, title, onClose }: {
           </div>
         ) : mode === "tools" ? (
           <div key="tools" className="h-full overflow-auto overscroll-contain px-3 py-2 [overflow-wrap:anywhere]">
-            <AgentActivityRow messageId={detail.id} calls={calls} defaultCollapsed={false} wrapperClassName="m-0" />
+            <ChatPaneBotContext.Provider value={detail.bot_id ?? null}>
+              <AgentActivityRow messageId={detail.id} calls={calls} defaultCollapsed={false} wrapperClassName="m-0" />
+            </ChatPaneBotContext.Provider>
           </div>
         ) : (
           <div ref={scrollRef} className="h-full overflow-auto overscroll-contain px-3 py-2">

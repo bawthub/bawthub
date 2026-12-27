@@ -2,6 +2,7 @@
 
 import { Loader2, ShieldCheck } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
+import LoadError from "../../../_components/LoadError";
 import { getSignInSecurity, type SignInSecurity } from "@/lib/auth/authClient";
 
 /**
@@ -47,8 +48,8 @@ export default function SignInSecuritySection() {
         <p className="mt-4 inline-flex items-center gap-2 text-body text-white/60">
           <Loader2 aria-hidden className="h-4 w-4 animate-spin" /> Loading…
         </p>
-      ) : report.isError ? (
-        <p role="alert" className="mt-4 text-body text-rose-200">{report.error.message}</p>
+      ) : !report.data ? (
+        <LoadError className="mt-4" what="Sign-in security" load={report} />
       ) : (
         <dl className="@container mt-3">
           <Row label="Sign-in sessions">{SESSION_MODE[report.data.sessionMode]}</Row>

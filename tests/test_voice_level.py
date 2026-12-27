@@ -58,6 +58,9 @@ class Session:
     async def send(self, _text: str):
         pass
 
+    def follow(self, previous: object) -> None:
+        pass
+
     async def send_eos(self):
         pass
 

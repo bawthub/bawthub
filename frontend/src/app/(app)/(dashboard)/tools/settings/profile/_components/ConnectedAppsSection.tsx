@@ -4,6 +4,8 @@ import { useState } from "react";
 import { Copy, Loader2, PlugZap, Terminal, Unplug } from "lucide-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/lib/ui";
+import { confirmAction } from "@/lib/ui/confirmAction";
+import LoadError from "../../../_components/LoadError";
 import { claudeCodeConnectCommand, codexConnectCommand, createClaudeCodeClient, disconnectApp, listConnectedApps } from "@/lib/auth/authClient";
 import { formatRelativeTime } from "@/lib/dates";
 import { copyToClipboard } from "@/lib/clipboard";
@@ -40,6 +42,14 @@ export default function ConnectedAppsSection() {
     onSuccess: () => void queryClient.invalidateQueries({ queryKey: APPS_KEY }),
     onError: (err) => setError(err.message),
   });
+
+  const askRemove = async (app: { clientId: string; name?: string | null }) => {
+    if (await confirmAction({
+      title: `Disconnect ${app.name || "this app"}?`,
+      description: "It loses access to BawtHub until you connect it again.",
+      confirmLabel: "Disconnect",
+    })) remove.mutate(app.clientId);
+  };
 
   return (
     <section className="rounded-2xl border border-[var(--border-default)] bg-[var(--surface-2)] p-4 sm:p-5" aria-labelledby="connected-apps-title">
@@ -93,12 +103,12 @@ export default function ConnectedAppsSection() {
           <p className="inline-flex items-center gap-2 text-body text-white/60">
             <Loader2 aria-hidden className="h-4 w-4 animate-spin" /> Loading connected apps…
           </p>
-        ) : apps.isError ? (
-          <p role="alert" className="text-body text-rose-200">{apps.error.message}</p>
+        ) : !apps.data ? (
+          <LoadError what="Connected apps" load={apps} />
         ) : apps.data.apps.length === 0 ? (
           <p className="text-body text-white/60">No apps connected.</p>
         ) : (
-          <ul className="space-y-2">
+          <><LoadError what="Connected apps" load={apps} /><ul className="space-y-2">
             {apps.data.apps.map((app) => (
               <li key={app.clientId} className="flex items-center gap-3 rounded-xl border border-white/10 px-3 py-2">
                 <PlugZap aria-hidden className="h-4 w-4 shrink-0 text-white/60" />
@@ -111,15 +121,16 @@ export default function ConnectedAppsSection() {
                 <Button
                   variant="ghost"
                   size="sm"
+                  className="pointer-coarse:min-h-11 pointer-coarse:min-w-11"
                   aria-label={`Disconnect ${app.name || "app"}`}
                   disabled={remove.isPending}
-                  onClick={() => remove.mutate(app.clientId)}
+                  onClick={() => void askRemove(app)}
                 >
                   <Unplug aria-hidden className="h-4 w-4" /> Disconnect
                 </Button>
               </li>
             ))}
-          </ul>
+          </ul></>
         )}
       </div>
       {error ? (

@@ -3,14 +3,13 @@
 // TASK-3015: the board with no tasks at all. One panel that says what tasks
 // are and how to start one, instead of five empty columns.
 
-import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ListTodo, Plus } from "lucide-react";
 import { PROJECT_LIST_QUERY } from "@/app/tasks/api";
 import TaskCreateDialog from "../_components/TaskCreateDialog";
 
-export function BoardEmptyState() {
-  const [creating, setCreating] = useState(false);
+/** The board holds `creating`: it keeps this panel, and the New Task open on it, when a first card arrives meanwhile. */
+export function BoardEmptyState({ creating, setCreating }: { creating: boolean; setCreating: (creating: boolean) => void }) {
   const { data: projects } = useQuery({
     ...PROJECT_LIST_QUERY,
     enabled: creating,

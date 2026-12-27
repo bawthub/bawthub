@@ -15,8 +15,9 @@ import Link from "@/lib/AppLink";
 import { getPalette } from "@/lib/botColorUtils";
 import { usePathname, useRouter, useSearchParams } from "@/lib/routing";
 import { useBots } from "@/lib/useBots";
+import { ADMIN_ONLY_NOTE, useIsAdmin } from "@/lib/useIsAdmin";
 import ToolsPageShell from "../_components/ToolsPageShell";
-import { PaneMessage, errorText } from "./_components/PaneMessage";
+import { PaneLoadError, PaneMessage, errorText } from "./_components/PaneMessage";
 import { SkillDialog } from "./_components/SkillDialog";
 import { SkillList, type BotLook } from "./_components/SkillList";
 import { SkillSources } from "./_components/SkillSources";
@@ -29,6 +30,7 @@ export default function ToolsSkillsPage() {
   const params = useSearchParams();
   const selectedRef = params.get("skill");
   const { selectedUser } = useToolsContext();
+  const isAdmin = useIsAdmin();
   const catalog = useSkillCatalog();
   const overview = useBotsSkillOverview();
   const assignments = useSkillAssignments();
@@ -40,6 +42,7 @@ export default function ToolsSkillsPage() {
     () => (overview.data?.bots ?? []).filter((bot): bot is BotSkillSummary => !bot.locked).map((bot) => bot.view), [overview.data],
   );
   const usage = useMemo(() => skillUsage(views), [views]);
+  const botsRead = overview.data ? "ready" : overview.error ? "failed" : "loading";
   const viewsBySlug = useMemo(() => new Map(views.map((view) => [view.slug, view])), [views]);
   const { bots } = useBots({ includeInactive: true });
   const colors = useBotColors();
@@ -59,7 +62,7 @@ export default function ToolsSkillsPage() {
     choices: [
       { label: "Filter skills", value: filter, onChange: (v) => setFilter(v as SkillFilter), view: true,
         options: SKILL_FILTERS.map(({ key, label }) => ({
-          value: key, label: `${label} ${skills.filter((skill) => matchesFilter(usage.get(skill.ref), key)).length}`,
+          value: key, label: catalog.data && (key === "all" || overview.data) ? `${label} ${skills.filter((skill) => matchesFilter(usage.get(skill.ref), key)).length}` : label,
         })) },
       { label: "Sort skills", value: sort, onChange: (v) => setSort(v as "name" | "size"),
         options: [{ value: "name", label: "Name" }, { value: "size", label: "Size" }] },
@@ -82,7 +85,8 @@ export default function ToolsSkillsPage() {
           <span aria-current="page" className="text-white/70">Skills</span>
         </nav>
         <h1 className="text-title font-semibold text-[var(--text-primary)]">Skills</h1>
-        <p className="text-body text-white/60">Skills come from Git sources and are read-only here. Choose which bots get each one, and how.</p>
+        <p className="text-body text-white/60">{isAdmin ? "Skills come from Git sources and are read-only here. Choose which bots get each one, and how."
+          : `Skills come from Git sources. See which bots get each one, and how. ${ADMIN_ONLY_NOTE}`}</p>
       </div>
     </div>
   );
@@ -91,16 +95,16 @@ export default function ToolsSkillsPage() {
       <SkillSources />
       <section aria-label="Skill list" className="min-h-0 min-w-0 rounded-xl border border-white/[0.07] bg-white/[0.02]">
         {catalog.isLoading && <PaneMessage>Loading skills…</PaneMessage>}
-        {catalog.error && <PaneMessage tone="error">Can't load skills: {errorText(catalog.error)}</PaneMessage>}
-        {!catalog.isLoading && !catalog.error && !catalog.data?.length && <PaneMessage>No skills found in the configured sources.</PaneMessage>}
-        <SkillList skills={skills} usage={usage} filter={filter} sort={sort}
-          selected={selectedRef} onSelect={select} lookOf={lookOf} unreadable={!overview.data && !!overview.error}
-          onGlobalMode={(ref, mode) => writes.setGlobal.mutateAsync({ ref, mode })} />
-        {overview.error && <p className="px-4 pb-3 text-caption text-amber-200/80">Bot counts may be incomplete: {errorText(overview.error)}</p>}
+        {catalog.error && <PaneLoadError what="Can't load skills" query={catalog} />}
+        {!catalog.error && catalog.data?.length === 0 && <PaneMessage>No skills found in the configured sources.</PaneMessage>}
+        {!!catalog.data?.length && <SkillList skills={skills} usage={usage} filter={filter} sort={sort}
+          selected={selectedRef} onSelect={select} lookOf={lookOf} botsRead={botsRead}
+          onGlobalMode={isAdmin ? (ref, mode) => writes.setGlobal.mutateAsync({ ref, mode }) : undefined} />}
+        {overview.error && !!catalog.data?.length && <p className="px-4 pb-3 text-caption text-amber-200/80">Bot counts may be incomplete: {errorText(overview.error)}</p>}
       </section>
-      <SkillDialog selectedRef={selectedRef} catalog={catalog.data ?? []} loading={catalog.isLoading} problem={catalog.error} onSelect={select}
+      <SkillDialog readOnly={!isAdmin} selectedRef={selectedRef} catalog={catalog.data ?? []} loading={catalog.isLoading} catalogQuery={catalog} onSelect={select}
         assignmentsLoading={overview.isLoading || assignments.isLoading}
-        assignmentsProblem={(!overview.data && overview.error) || (!assignments.data && assignments.error)}
+        assignmentsFailed={[overview, assignments].find((query) => !query.data && query.error) ?? null}
         assignments={overview.data ? {
           overview: overview.data, views: viewsBySlug, assignments: assignments.data ?? [], tags: tagCatalog.data ?? [],
           tagsProblem: tagCatalog.isLoading ? "Loading tags…" : tagCatalog.error ? `Can't load tags: ${errorText(tagCatalog.error)}` : null,

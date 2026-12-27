@@ -1,5 +1,6 @@
 "use client";
 
+import type { StepType } from "@/lib/wire/tasks";
 import {
   FileText,
   FilePen,
@@ -11,7 +12,6 @@ import {
   ClipboardCheck,
   Lightbulb,
 } from "lucide-react";
-import type { StepType } from "@/app/tasks/api";
 
 const TYPE_CONFIG: Record<StepType, { icon: typeof FileText; label: string }> = {
   PLAN: { icon: Lightbulb, label: "Plan" },

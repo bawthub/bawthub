@@ -22,6 +22,7 @@
 import { create } from "zustand";
 import { notifyTimelineWrite } from "../timeline/timelineEvents";
 import { onAppResync } from "@/lib/appResync";
+import { failureShownByCaller } from "@/lib/backgroundRequest";
 import { enterPrivateThread } from "./privateTab";
 import { parseInitiator, sessionLabel, type SessionInitiator } from "./sessionLabel";
 
@@ -167,6 +168,8 @@ interface ThreadStore {
   /** True once a scope's list has been fetched at least once this app life. */
   loadedBots: Record<string, boolean>;
   loadingBots: Record<string, boolean>;
+  /** The scope's last fetch failed; whatever list it had is kept. */
+  failedBots: Record<string, boolean>;
 
   getThread: (botId: string, userId: string | null, threadId: string) => ThreadMeta | null;
 
@@ -178,12 +181,11 @@ interface ThreadStore {
   /** Fetch a bot's thread list once per page session (TASK-3174). Includes
    *  archived; deleted threads are excluded by the API default. No-op while
    *  loading, and once loaded unless `force` (a known server-side change,
-   *  explicit user action, or app resync). */
-  hydrateThreads: (botId: string, userId: string | null, opts?: { force?: boolean }) => Promise<void>;
+   *  explicit user action, or app resync). `init`: as for `deleteThread`. */
+  hydrateThreads: (botId: string, userId: string | null, opts?: { force?: boolean; init?: RequestInit }) => Promise<void>;
 
-  /** Whether the server has the thread as private; one that is gone is not.
-   *  Throws when it can't say. */
-  fetchPrivate: (botId: string, userId: string | null, threadId: string) => Promise<boolean>;
+  /** What the server has for the thread. Throws when it can't say. */
+  lookUpThread: (botId: string, userId: string | null, threadId: string) => Promise<"private" | "saved" | "gone">;
 
   /** Create a fresh active thread (rotates the current active one server-side).
    *  Returns the new thread, or null on failure. */
@@ -203,8 +205,8 @@ interface ThreadStore {
     threadId: string,
     title: string,
   ) => Promise<boolean>;
-  archiveThread: (botId: string, userId: string | null, threadId: string) => Promise<boolean>;
-  deleteThread: (botId: string, userId: string | null, threadId: string) => Promise<boolean>;
+  /** `init`: `failureShownByCaller()` where a refusal is shown on the spot. */
+  deleteThread: (botId: string, userId: string | null, threadId: string, init?: RequestInit) => Promise<boolean>;
 }
 
 /** PATCH/DELETE on /v1/sessions are bot+user-scoped via QUERY params —
@@ -216,32 +218,11 @@ function sessionScopeQuery(botId: string, userId: string | null): string {
   return params.toString();
 }
 
-async function patchSession(
-  botId: string,
-  userId: string | null,
-  threadId: string,
-  body: Record<string, unknown>,
-): Promise<RawSession | null> {
-  try {
-    const res = await fetch(
-      `/api/chat/sessions/${encodeURIComponent(threadId)}?${sessionScopeQuery(botId, userId)}`,
-      {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
-      },
-    );
-    if (!res.ok) return null;
-    return (await res.json()) as RawSession;
-  } catch {
-    return null;
-  }
-}
-
 export const useThreadStore = create<ThreadStore>((set, get) => ({
   threadsByBot: {},
   loadedBots: {},
   loadingBots: {},
+  failedBots: {},
 
   getThread: (botId, userId, threadId) =>
     get().threadsByBot[threadScopeKey(botId, userId)]?.find((t) => t.id === threadId) ?? null,
@@ -277,10 +258,12 @@ export const useThreadStore = create<ThreadStore>((set, get) => ({
     if (!botId || get().loadingBots[key]) return;
     if (get().loadedBots[key] && !opts?.force) return;
     set((s) => ({ loadingBots: { ...s.loadingBots, [key]: true } }));
+    let failed = true;
     try {
       const params = new URLSearchParams({ bot_id: botId, limit: "200" });
       if (userId) params.set("user", userId);
       const res = await fetch(`/api/chat/sessions?${params.toString()}`, {
+        ...opts?.init,
         cache: "no-store",
       });
       if (!res.ok) return;
@@ -292,22 +275,26 @@ export const useThreadStore = create<ThreadStore>((set, get) => ({
         threadsByBot: { ...s.threadsByBot, [key]: threads },
         loadedBots: { ...s.loadedBots, [key]: true },
       }));
+      failed = false;
     } catch {
       // Network failure: keep whatever list we had; loadedBots stays false so
       // the next focus retries.
     } finally {
-      set((s) => ({ loadingBots: { ...s.loadingBots, [key]: false } }));
+      set((s) => ({
+        loadingBots: { ...s.loadingBots, [key]: false },
+        failedBots: { ...s.failedBots, [key]: failed },
+      }));
     }
   },
 
-  fetchPrivate: async (botId, userId, threadId) => {
+  lookUpThread: async (botId, userId, threadId) => {
     const res = await fetch(
       `/api/chat/sessions/${encodeURIComponent(threadId)}?${sessionScopeQuery(botId, userId)}`,
       { cache: "no-store" },
     );
-    if (res.status === 404 || res.status === 410) return false;
+    if (res.status === 404 || res.status === 410) return "gone";
     if (!res.ok) throw new Error(`Session lookup failed (${res.status})`);
-    return normalizeThread((await res.json()) as RawSession).private === true;
+    return normalizeThread((await res.json()) as RawSession).private ? "private" : "saved";
   },
 
   createThread: async (botId, userId, title) => {
@@ -367,8 +354,19 @@ export const useThreadStore = create<ThreadStore>((set, get) => ({
   renameThread: async (botId, userId, threadId, title) => {
     const trimmed = title.trim();
     if (!trimmed) return false;
-    const updated = await patchSession(botId, userId, threadId, { title: trimmed });
-    if (!updated) return false;
+    try {
+      const res = await fetch(
+        `/api/chat/sessions/${encodeURIComponent(threadId)}?${sessionScopeQuery(botId, userId)}`,
+        failureShownByCaller({
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ title: trimmed }),
+        }),
+      );
+      if (!res.ok) return false;
+    } catch {
+      return false;
+    }
     const key = threadScopeKey(botId, userId);
     set((s) => ({
       threadsByBot: {
@@ -382,29 +380,11 @@ export const useThreadStore = create<ThreadStore>((set, get) => ({
     return true;
   },
 
-  archiveThread: async (botId, userId, threadId) => {
-    const updated = await patchSession(botId, userId, threadId, { status: "archived" });
-    if (!updated) return false;
-    const key = threadScopeKey(botId, userId);
-    set((s) => ({
-      threadsByBot: {
-        ...s.threadsByBot,
-        [key]: sortThreads(
-          (s.threadsByBot[key] ?? []).map((t) =>
-            t.id === threadId ? { ...t, status: "archived" as const } : t,
-          ),
-        ),
-      },
-    }));
-    notifyTimelineWrite(botId, userId);
-    return true;
-  },
-
-  deleteThread: async (botId, userId, threadId) => {
+  deleteThread: async (botId, userId, threadId, init) => {
     try {
       const res = await fetch(
         `/api/chat/sessions/${encodeURIComponent(threadId)}?${sessionScopeQuery(botId, userId)}`,
-        { method: "DELETE" },
+        { ...init, method: "DELETE" },
       );
       if (!res.ok) return false;
     } catch {

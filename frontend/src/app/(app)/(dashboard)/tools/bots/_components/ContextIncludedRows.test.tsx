@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test, { before, mock } from "node:test";
 import React, { act, useState } from "react";
 import { Window } from "happy-dom";
+import { MemoryRouter } from "react-router-dom";
 import type { BotEditorForm } from "../_lib/types";
 
 const window = new Window({ url: "http://localhost/tools/bots" });
@@ -17,8 +18,22 @@ let globalSwitch: boolean | undefined;
 mock.module("@/app/tools/runtimeSettings", { namedExports: {
   GLOBAL_SETTINGS: { type: "global" },
   useConfigSchema: () => ({ data: { settings: { history_scope: { default: "inline+summaries" } } } }),
-  useRuntimeSettings: () => ({ data: {} }),
-  runtimeSetting: (_data: unknown, key: string) => key === "history_scope" ? globalScope : globalSwitch,
+  useRuntimeSettings: (scope: { type: string }) => ({ data: scope }),
+  runtimeSetting: (data: { type: string } | undefined, key: string) => key === "companion_style"
+    ? (data?.type === "bot" ? ownStyle : undefined)
+    : key === "history_scope" ? globalScope : key === "session_memory_continuity" ? globalSwitch : undefined,
+} });
+let ownStyle: boolean | undefined;
+const saved: unknown[][] = [];
+mock.module("../../settings/context/_components/useContextSettingMutations", { namedExports: {
+  useContextSettingMutations: (scope: unknown) => ({
+    busyKey: null, error: null,
+    save: async (key: string, value: unknown) => { saved.push([scope, key, value]); },
+    reset: async (key: string) => { saved.push([scope, key]); },
+  }),
+} });
+mock.module("../../memory/_lib/useCompanionMemory", { namedExports: {
+  useCompanionMemory: () => ({ query: { error: null }, data: { memories: [{ status: "active" }, { status: "retired" }], status: { on: false, updates: [] } } }),
 } });
 let Rows: typeof import("./ContextIncludedRows").ContextIncludedRows;
 let createRoot: typeof import("react-dom/client").createRoot;
@@ -27,7 +42,7 @@ before(async () => {
   ({ createRoot } = await import("react-dom/client"));
 });
 
-test("scope and long-term memory edit the page's form; reset returns the scope to what the bot inherits", async (t) => {
+test("the scope edits the page's form; reset returns the scope to what the bot inherits", async (t) => {
   const host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host);
@@ -35,17 +50,17 @@ test("scope and long-term memory edit the page's form; reset returns the scope t
   let form = {} as BotEditorForm;
   function Host() {
     const [value, setValue] = useState<BotEditorForm | null>({
-      history_scope: "none", history_scope_override: false, session_memory_continuity: false, requires_memory: true,
+      history_scope: "none", history_scope_override: false, session_memory_continuity: false,
     } as BotEditorForm);
     form = value!;
-    return <Rows form={value!} setForm={setValue} botName="Sample" isAgent={false} />;
+    return <Rows slug="sample" form={value!} setForm={setValue} botName="Sample" isAgent={false} />;
   }
   const scopeRow = () => host.querySelector('[data-context-key="history_scope"]')!;
   const mark = () => scopeRow().querySelector('[role="img"]')?.getAttribute("aria-label");
   const select = () => scopeRow().querySelector("select") as HTMLSelectElement;
 
   globalScope = "summaries";
-  await act(async () => root.render(<Host />));
+  await act(async () => root.render(<MemoryRouter><Host /></MemoryRouter>));
   // Nothing set on the bot: the inherited value, not the form's leftover.
   assert.equal(select().value, "summaries");
   assert.equal(mark(), "Set globally");
@@ -64,8 +79,6 @@ test("scope and long-term memory edit the page's form; reset returns the scope t
   assert.equal(form.history_scope_override, false);
   assert.equal(select().value, "summaries");
 
-  await act(async () => (host.querySelector('[role="switch"]') as HTMLButtonElement).click());
-  assert.equal(form.requires_memory, false);
 });
 
 test("the note says nothing is carried when a chat bot's switch is off, and agents ignore that switch", async (t) => {
@@ -74,7 +87,7 @@ test("the note says nothing is carried when a chat bot's switch is off, and agen
   const root = createRoot(host);
   t.after(async () => { await act(async () => root.unmount()); host.remove(); globalSwitch = undefined; });
   const note = async (form: Partial<BotEditorForm>, isAgent: boolean) => {
-    await act(async () => root.render(<Rows form={form as BotEditorForm} setForm={() => {}} botName="Sample" isAgent={isAgent} />));
+    await act(async () => root.render(<MemoryRouter><Rows slug="sample" form={form as BotEditorForm} setForm={() => {}} botName="Sample" isAgent={isAgent} /></MemoryRouter>));
     return host.querySelector('[data-context-key="history_scope"]')!.textContent!;
   };
   const inherits = { history_scope: "inline+summaries", history_scope_override: false, session_memory_continuity: true };
@@ -87,4 +100,28 @@ test("the note says nothing is carried when a chat bot's switch is off, and agen
   assert.match(await note(ownSwitchOff, false), /Nothing carried · turned off for Sample/);
   globalSwitch = undefined;
   assert.match(await note(inherits, false), /History on · Summaries on/);
+});
+
+test("a chat bot shows its memory with a link and talks like a companion at once; an agent has neither", async (t) => {
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  t.after(async () => { await act(async () => root.unmount()); host.remove(); ownStyle = undefined; });
+  const form = { history_scope: "none", history_scope_override: true } as BotEditorForm;
+  const show = (isAgent: boolean) => act(async () => root.render(<MemoryRouter><Rows slug="sample" form={form} setForm={() => {}} botName="Sample" isAgent={isAgent} /></MemoryRouter>));
+  await show(false);
+  const memory = host.querySelector('[data-context-key="companion_memory"]')!;
+  assert.match(memory.textContent!, /1 memory\. No update yet\./);
+  const link = memory.querySelector("a")!;
+  assert.deepEqual([link.textContent, link.getAttribute("href")], ["Off · Open Memory", "/bots/memory?bot=sample"]);
+  const style = () => host.querySelector('[data-context-key="companion_style"]')!;
+  assert.equal(style().querySelector('[role="switch"]')!.getAttribute("aria-checked"), "false");
+  await act(async () => (style().querySelector('[role="switch"]') as HTMLButtonElement).click());
+  assert.deepEqual(saved.pop(), [{ type: "bot", slug: "sample" }, "companion_style", true]);
+  ownStyle = true;
+  await show(false);
+  await act(async () => (style().querySelector('[aria-label^="Reset "]') as HTMLButtonElement).click());
+  assert.deepEqual(saved.pop(), [{ type: "bot", slug: "sample" }, "companion_style"]);
+  await show(true);
+  assert.ok(host.querySelector('[data-context-key="companion_memory"]') === null && host.querySelector('[data-context-key="companion_style"]') === null);
 });

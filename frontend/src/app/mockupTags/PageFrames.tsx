@@ -75,7 +75,10 @@ more.hidden=note.scrollHeight<=note.clientHeight+1;note.classList.toggle('bh-ope
 more.addEventListener('click',function(){var open=note.classList.toggle('bh-open');more.setAttribute('aria-expanded',String(open));more.textContent=open?'Show less':'Read all'});
 new ResizeObserver(fit).observe(note)}`;
 
-/** Later states are kept as their bodies; the first frame already holds the shared head. */
+/**
+ * Later states are kept as their bodies; the first frame already holds the shared head.
+ * Each pick gets a new frame: reloading the old one would add a step to the browser's Back (TASK-4273).
+ */
 const SCRIPT = `(function(){${STATE_ROW}${NOTE}var end=${JSON.stringify(FRAME_HEAD_END)};document.querySelectorAll('.bh-page').forEach(function(page){
 var note=page.querySelector('.bh-note'),row=page.querySelector('.bh-states'),settle=row&&stateRow(row);
 if(note)noteFold(note,page.querySelector('.bh-more'));
@@ -83,7 +86,7 @@ var buttons=page.querySelectorAll('[data-bh-state]'),heads={};
 page.querySelectorAll('iframe[data-bh-device]').forEach(function(f){var s=f.getAttribute('srcdoc');heads[f.dataset.bhDevice]=s.slice(0,s.indexOf(end)+end.length)});
 buttons.forEach(function(b){b.addEventListener('click',function(){
 buttons.forEach(function(o){o.setAttribute('aria-pressed',String(o===b))});settle(true);
-page.querySelectorAll('iframe[data-bh-device]').forEach(function(f){f.srcdoc=heads[f.dataset.bhDevice]+b.getAttribute('data-bh-'+f.dataset.bhDevice)});
+page.querySelectorAll('iframe[data-bh-device]').forEach(function(f){var next=f.cloneNode();next.srcdoc=heads[f.dataset.bhDevice]+b.getAttribute('data-bh-'+f.dataset.bhDevice);f.replaceWith(next)});
 })})})})()`;
 
 const afterHead = (html: string) => html.slice(html.indexOf(FRAME_HEAD_END) + FRAME_HEAD_END.length);

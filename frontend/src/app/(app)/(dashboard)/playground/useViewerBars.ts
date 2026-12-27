@@ -5,7 +5,8 @@
  *
  *  - At the top the content starts below the bars, in room (`rest`) left for
  *    them above it. Scrolling past that room slides the bars away; scrolling
- *    back a little brings the toolbar and title back over the content.
+ *    back a little brings the toolbar and title back over the content. They
+ *    are never away while that room is in view, or it would be an empty gap.
  *  - Full screen leaves no room and starts without the bars.
  *
  * The room is padding on the viewer's own scroller, or inside the frame for a
@@ -25,15 +26,27 @@ const SLIDE_MS = 200;
 /** `y` is measured from the top of the content, so it is negative in the room above it. */
 export type Bars = { shown: boolean; note: boolean; turned: number };
 
-export function nextBars(bars: Bars, { y, top }: { y: number; top: boolean }, full: boolean): Bars {
+/** `room`: some of the empty room left for the bars is in view, so without them it would show as a gap. */
+export type Place = { y: number; top: boolean; room: boolean };
+
+export function nextBars(bars: Bars, { y, top, room }: Place, full: boolean): Bars {
   if (top && !full) return { shown: true, note: true, turned: y };
+  const gap = room && !full;
   if (bars.shown) {
     const turned = Math.min(bars.turned, y);
-    // Not before the content fills the bars' place, or an empty strip would show there.
-    return y >= 0 && y - turned >= AWAY ? { ...bars, shown: false, turned: y } : { ...bars, turned };
+    return !gap && y - turned >= AWAY ? { ...bars, shown: false, turned: y } : { ...bars, turned };
   }
   const turned = Math.max(bars.turned, y);
-  return turned - y >= BACK ? { shown: true, note: false, turned: y } : { ...bars, turned };
+  return gap || turned - y >= BACK ? { shown: true, note: false, turned: y } : { ...bars, turned };
+}
+
+/**
+ * Where the reader is in a framed page. Scrolling something inside it (`inner`)
+ * counts as scrolling, but only the page's own scroll moves its room out of
+ * view (TASK-4271).
+ */
+export function framePlace({ y, pad, inner }: { y: number; pad: number; inner: number }): Place {
+  return { y: y + inner, top: y + pad + (pad ? 0 : inner) <= 1, room: y < 0 };
 }
 
 /**
@@ -149,9 +162,9 @@ export function useViewerBars({ scroller, content, bars, full, frame, frozen, on
   useEffect(() => {
     const outer = scroller.current;
     if (!outer) return;
-    const moved = (y: number, top: boolean) => {
+    const moved = (place: Place) => {
       if (live.current.frozen) return;
-      const next = nextBars(now.current, { y, top }, live.current.full);
+      const next = nextBars(now.current, place, live.current.full);
       if (now.current.shown && !next.shown) hide();
       else change(next);
     };
@@ -164,7 +177,7 @@ export function useViewerBars({ scroller, content, bars, full, frame, frozen, on
     };
     const onScroll = () => {
       const y = Math.min(Math.max(0, outer.scrollTop), outer.scrollHeight - outer.clientHeight);
-      moved(y - live.current.pad, y <= 1);
+      moved({ y: y - live.current.pad, top: y <= 1, room: y < live.current.pad });
     };
     const onMessage = (event: MessageEvent) => {
       const page = outer.querySelector("iframe")?.contentWindow;
@@ -177,7 +190,7 @@ export function useViewerBars({ scroller, content, bars, full, frame, frozen, on
       if (live.current.frozen) return;
       const inner = typeof data.inner === "number" ? data.inner : 0;
       setTall(data.tall === true);
-      moved(data.y + inner, data.y + data.pad + inner <= 1);
+      moved(framePlace({ y: data.y, pad: data.pad, inner }));
       // A page that has just loaded doesn't have its room yet.
       if (data.pad !== live.current.room.pad) tellFrame(outer, live.current.room);
       else if ((data.tall === true) === (data.pad > 0) || live.current.full) setReady(true);

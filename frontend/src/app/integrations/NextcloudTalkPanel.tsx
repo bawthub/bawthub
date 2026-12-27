@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowUpRight, Check, Circle, Loader2, LockKeyhole, RefreshCw } from "lucide-react";
-import { Button, Input, Notice } from "@/lib/ui";
+import { Button, Input, Notice, useSaveSection } from "@/lib/ui";
+import { confirmAction } from "@/lib/ui/confirmAction";
+import LoadError from "@/app/(app)/(dashboard)/tools/_components/LoadError";
 import { BotSelect } from "@/lib/bots/BotSelect";
 import { BotChip } from "@/lib/bots/BotChip";
 import { useBotColors } from "@/lib/bots/useBotColors";
@@ -38,7 +40,8 @@ export default function NextcloudTalkPanel({ onChanged, client = nextcloudApi, s
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [confirm, setConfirm] = useState<string | null>(null);
+  /** The part of this long panel the last action was in; its answer shows there. */
+  const [place, setPlace] = useState<"account" | "room" | "mapping">("account");
   const [roomToken, setRoomToken] = useState("");
   const [botId, setBotId] = useState("");
   const [registration, setRegistration] = useState("");
@@ -54,6 +57,11 @@ export default function NextcloudTalkPanel({ onChanged, client = nextcloudApi, s
   const revealKey = `${roomToken}\u0000${botId}`;
   const reveal = revealed?.key === revealKey ? revealed.value : null;
   const setReveal = (value: TalkBootstrap | null) => setRevealed(value ? { key: revealKey, value } : null);
+  const typedInstance = instance !== null && !connected && instance !== (status.data?.instance_url ?? "");
+  useSaveSection({
+    dirty: typedInstance || !!secret || !!webhook || !!registration || !!reveal,
+    discard: () => { setInstance(null); setSecret(""); setWebhook(""); setRegistration(""); setReveal(null); },
+  });
   const generation = useRef(0);
   const live = useRef(true);
   useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
@@ -91,7 +99,7 @@ export default function NextcloudTalkPanel({ onChanged, client = nextcloudApi, s
   const startLogin = async (event: React.FormEvent) => {
     event.preventDefault();
     const current = ++generation.current;
-    setBusy("login"); setError(null); setNotice(null); setLogin(null);
+    setPlace("account"); setBusy("login"); setError(null); setNotice(null); setLogin(null);
     try {
       const result = await client.login((instance ?? status.data?.instance_url ?? "").trim());
       if (current !== generation.current || !live.current) return;
@@ -103,7 +111,7 @@ export default function NextcloudTalkPanel({ onChanged, client = nextcloudApi, s
     event.preventDefault();
     const pasted = secret;
     setSecret(""); // never keep the secret in component state past submission
-    setBusy("reconnect"); setError(null); setNotice(null);
+    setPlace("room"); setBusy("reconnect"); setError(null); setNotice(null);
     try {
       await client.reconnect(botId, { ...identity, room_token: roomToken, nextcloud_bot_id: Number(registration), secret: pasted });
       setRoomToken(""); setBotId(""); setRegistration("");
@@ -114,7 +122,7 @@ export default function NextcloudTalkPanel({ onChanged, client = nextcloudApi, s
   };
   const startInstall = async (event: React.FormEvent) => {
     event.preventDefault();
-    setBusy("install"); setError(null); setNotice(null);
+    setPlace("room"); setBusy("install"); setError(null); setNotice(null);
     try {
       const name = bots.find((b) => b.slug === botId)?.name ?? botId;
       const result = await client.bootstrap(botId, { ...identity, room_token: roomToken, webhook_url: webhook.trim(), bot_name: name });
@@ -124,22 +132,31 @@ export default function NextcloudTalkPanel({ onChanged, client = nextcloudApi, s
   };
   const finishInstall = async (event: React.FormEvent) => {
     event.preventDefault();
-    setBusy("install"); setError(null); setNotice(null);
+    setPlace("room"); setBusy("install"); setError(null); setNotice(null);
     try {
       await client.completeBootstrap(botId, Number(registration));
-      setReveal(null); setRoomToken(""); setBotId(""); setRegistration("");
+      setReveal(null); setWebhook(""); setRoomToken(""); setBotId(""); setRegistration("");
       await refresh();
       if (live.current) setNotice("Bot installed and replies verified. Send a message in the room to confirm incoming delivery.");
     } catch (e) { if (live.current) setError(message(e)); }
     finally { if (live.current) setBusy(null); }
   };
   const disconnect = async (target: string) => {
-    setBusy(target); setError(null); setNotice(null);
+    const account = target === "account";
+    const name = bots.find((b) => b.slug === target)?.name ?? target;
+    if (!(await confirmAction({
+      title: account ? "Disconnect your Nextcloud account?" : `Disconnect ${name} from its Talk room?`,
+      description: account
+        ? "BawtHub's stored Nextcloud account credentials are removed. Existing bot mappings may still receive messages. Your rooms and Nextcloud account stay unchanged."
+        : `${name} stops answering there right away, and BawtHub tries to remove it from the room. The room and its message history stay.`,
+      confirmLabel: "Disconnect",
+    }))) return;
+    setPlace(account ? "account" : "mapping"); setBusy(target); setError(null); setNotice(null);
     generation.current++; setLogin(null);
     try {
       let outcome: { text: string; complete: boolean } | null = null;
       if (target === "account") await client.disconnectAccount(); else outcome = talkDisconnectNotice(await client.disconnectBinding(target));
-      setConfirm(null); setRoomToken(""); setBotId("");
+      setRoomToken(""); setBotId("");
       // Remove cached room names/registrations when credentials are removed.
       if (target === "account") { queryClient.removeQueries({ queryKey: ROOMS }); queryClient.removeQueries({ queryKey: BOTS }); }
       await refresh();
@@ -150,9 +167,19 @@ export default function NextcloudTalkPanel({ onChanged, client = nextcloudApi, s
     finally { if (live.current) setBusy(null); }
   };
 
+  const hideCommands = async () => {
+    if (await confirmAction({
+      title: "Hide the install commands?", description: "They can't be shown again. To install the bot later you'd generate new ones.",
+      confirmLabel: "Hide", tone: "warn",
+    })) setReveal(null);
+  };
+
   if (status.isPending) return <div role="status" className="flex min-h-36 items-center justify-center gap-2 text-body text-white/60"><Loader2 className="h-4 w-4 animate-spin" />Checking Nextcloud setup…</div>;
-  if (status.isError) return <div className="space-y-3"><p role="alert" className="text-body text-amber-100">{message(status.error)}</p><Button variant="secondary" size="lg" onClick={() => void status.refetch()}>Retry connection check</Button></div>;
+  if (status.isError) return <div className="space-y-3"><p role="alert" className="text-body text-amber-100">{message(status.error)}</p><Button variant="secondary" size="lg" loading={status.isFetching} disabled={status.isFetching} onClick={() => void status.refetch()}>Retry connection check</Button></div>;
   const data = status.data;
+  const answer = (error || notice) && <Notice tone={error ? "error" : "info"} live>{error ?? notice}</Notice>;
+  // The room form is only there while the account is connected; its answer has to outlive it.
+  const shownIn = place === "room" && !connected ? "mapping" : place;
   const selectedRoom = rooms.data?.rooms.find((r) => r.token === roomToken);
 
   return <div className="@container space-y-5">
@@ -161,15 +188,13 @@ export default function NextcloudTalkPanel({ onChanged, client = nextcloudApi, s
       <span className="self-start rounded-full border border-sky-200/15 bg-sky-400/5 px-3 py-1.5 text-caption text-sky-100">Built into BawtHub · no extra service</span>
     </header>
     <SetupProgress status={data} />
-    {(error || notice) && <Notice tone={error ? "error" : "info"} live>{error ?? notice}</Notice>}
-
     <section className={pane} aria-labelledby="talk-account-title">
       <div className="mb-4 flex items-center gap-2"><LockKeyhole className="h-4 w-4 text-sky-200" /><h4 id="talk-account-title" className="text-body font-semibold text-white/90">1. Authorize your account</h4></div>
       {connected && !login ? <div className="space-y-3">
         <p className="break-words text-reading text-white/90">{account?.display_name}<span className="ml-2 text-body text-white/60">@{account?.id}</span></p>
         <p className="break-all text-body text-white/60">{data.instance_url}</p>
         <p className="text-body text-sky-100">{talkConnectionLabel(data)}</p>
-        <Button variant="secondary" size="lg" disabled={!!busy} onClick={() => setConfirm("account")}>Disconnect account</Button>
+        <Button variant="secondary" size="lg" disabled={!!busy} onClick={() => void disconnect("account")}>Disconnect account</Button>
       </div> : <form onSubmit={(e) => void startLogin(e)} className="space-y-3">
         <label className={field}>Nextcloud address<Input type="url" required autoComplete="url" placeholder="https://cloud.example.com" value={instance ?? data.instance_url ?? ""} onChange={(e) => setInstance(e.target.value)} disabled={!!busy || !!login} className="min-h-11 text-reading" /></label>
         <p className="text-body leading-relaxed text-white/60">Approve access on Nextcloud's own login page. BawtHub stores the resulting app password encrypted; your normal password stays with Nextcloud.</p>
@@ -180,13 +205,15 @@ export default function NextcloudTalkPanel({ onChanged, client = nextcloudApi, s
         <p role="status" className="flex items-center gap-2 text-body text-white/70"><Loader2 className="h-4 w-4 shrink-0 animate-spin" />Waiting for approval. This page updates automatically.</p>
         <Button variant="ghost" size="lg" onClick={() => { generation.current++; setLogin(null); }}>Stop waiting</Button>
       </div>}
+      {shownIn === "account" && answer && <div className="mt-4">{answer}</div>}
     </section>
 
     <section className={pane} aria-labelledby="talk-room-title">
       <h4 id="talk-room-title" className="mb-2 text-body font-semibold text-white/90">2. Reconnect an existing room</h4>
       {!connected ? <p className="text-body leading-relaxed text-white/60">Authorize your account to see your rooms. Nothing is created or replaced automatically.</p> : <div className="space-y-4">
         <div className="flex items-center justify-between gap-2"><p className="text-body text-white/60">Your rooms and message history stay intact.</p><Button variant="ghost" size="lg" aria-label="Refresh rooms" onClick={() => void rooms.refetch()} disabled={rooms.isFetching}><RefreshCw className="h-4 w-4" /></Button></div>
-        {rooms.isError ? <p role="alert" className="text-body text-amber-100">{message(rooms.error)}</p> : rooms.isPending ? <p role="status" className="text-body text-white/60">Loading your Talk rooms…</p> : <div className="grid gap-4 @[36rem]:grid-cols-2">
+        <LoadError what="Talk rooms" load={rooms} />
+        {!rooms.data && rooms.isError ? null : rooms.isPending ? <p role="status" className="text-body text-white/60">Loading your Talk rooms…</p> : <div className="grid gap-4 @[36rem]:grid-cols-2">
           <label className={field}>Nextcloud room<select value={roomToken} onChange={(e) => setRoomToken(e.target.value)} className="min-h-11 w-full min-w-0 rounded-lg border border-white/15 bg-slate-900 px-3 text-reading text-white focus-visible:outline-2 focus-visible:outline-sky-300"><option value="">Choose an existing room…</option>{rooms.data.rooms.map((room) => <option key={room.token} value={room.token} disabled={!room.can_moderate}>{room.name}{!room.can_moderate ? " · moderator access needed" : ""}</option>)}</select>{rooms.data.rooms.length === 0 && <span className="text-body text-white/60">This account has no Talk rooms.</span>}</label>
           <div className={field}><span>BawtHub bot</span><BotSelect bots={bots.filter((b) => !isPrivateBot(b))} value={botId} onChange={setBotId} groupByKind size="md" ariaLabel="Choose bot for Nextcloud room" className="min-h-11 w-full justify-between" /></div>
         </div>}
@@ -207,7 +234,7 @@ export default function NextcloudTalkPanel({ onChanged, client = nextcloudApi, s
           <pre className="max-w-full overflow-x-auto whitespace-pre-wrap break-all rounded-lg bg-black/40 p-3 font-mono text-caption text-white/85">{reveal.commands.join("\n")}</pre>
           <ul className="list-disc space-y-1 pl-5 text-caption leading-relaxed text-white/60">{reveal.notes.map((n) => <li key={n}>{n}</li>)}</ul>
           <label className={field}>Bot id from <code>talk:bot:list</code><Input type="number" inputMode="numeric" min={1} required value={registration} onChange={(e) => setRegistration(e.target.value)} disabled={!!busy} className="min-h-11 text-reading" /></label>
-          <div className="flex flex-wrap gap-2"><Button type="submit" variant="primary" size="lg" loading={busy === "install"} disabled={!!busy || !(Number(registration) > 0)}>Verify and connect</Button><Button variant="ghost" size="lg" disabled={!!busy} onClick={() => setReveal(null)}>Hide commands</Button></div>
+          <div className="flex flex-wrap gap-2"><Button type="submit" variant="primary" size="lg" loading={busy === "install"} disabled={!!busy || !(Number(registration) > 0)}>Verify and connect</Button><Button variant="ghost" size="lg" disabled={!!busy} onClick={() => void hideCommands()}>Hide commands</Button></div>
         </form>)}
         {selectedRoom && botId && mode === "existing" && <form onSubmit={(e) => void submitReconnect(e)} className="space-y-3 rounded-lg border border-sky-300/20 bg-sky-400/5 p-3">
           <p className="text-body text-white/75">Reconnect <strong>{selectedRoom.name}</strong> using the bot's existing signing secret. BawtHub checks it with one short message in the room before saving anything.</p>
@@ -218,18 +245,20 @@ export default function NextcloudTalkPanel({ onChanged, client = nextcloudApi, s
           <p className="text-caption leading-relaxed text-white/55">Stored encrypted and never shown again. If the check fails, your current setup is unchanged.</p>
           <Button type="submit" variant="primary" size="lg" loading={busy === "reconnect"} disabled={!!busy || !registration || !secret || !actorId || !selectedUser}>Verify and reconnect</Button>
         </form>}
+        {shownIn === "room" && answer}
         <ProvisioningNotice status={data} />
         <details className="rounded-lg border border-white/10"><summary className="min-h-11 cursor-pointer px-3 py-3 text-body text-white/75">Existing Nextcloud bot registrations</summary><div className="space-y-2 border-t border-white/10 p-3">
-          {installed.isError ? <p role="alert" className="text-body text-amber-100">{message(installed.error)}</p> : installed.isPending ? <p className="text-body text-white/60">Reading installed bots…</p> : installed.data.bots.length === 0 ? <p className="text-body text-white/60">No webhook bots installed.</p> : installed.data.bots.map((bot) => <div key={bot.id} className="rounded-lg bg-white/[0.025] p-3"><p className="text-body font-medium text-white/85">{bot.name}</p><p className="mt-1 break-all font-mono text-caption text-white/60">{bot.url || "No HTTP callback"}</p><p className="mt-1 text-caption text-white/50">Registration #{bot.id} · callback delivery not verified</p></div>)}
+          <LoadError what="Installed bots" load={installed} />
+          {!installed.data && installed.isError ? null : installed.isPending ? <p className="text-body text-white/60">Reading installed bots…</p> : installed.data.bots.length === 0 ? <p className="text-body text-white/60">No webhook bots installed.</p> : installed.data.bots.map((bot) => <div key={bot.id} className="rounded-lg bg-white/[0.025] p-3"><p className="text-body font-medium text-white/85">{bot.name}</p><p className="mt-1 break-all font-mono text-caption text-white/60">{bot.url || "No HTTP callback"}</p><p className="mt-1 text-caption text-white/50">Registration #{bot.id} · callback delivery not verified</p></div>)}
         </div></details>
       </div>}
     </section>
     {!connected && <ProvisioningNotice status={data} />}
     {data.bindings.length > 0 && <section className={`${pane} space-y-3`}><h4 className="text-body font-semibold text-white/90">Existing local mappings</h4>{data.bindings.map((binding) => {
       const bot = bots.find((b) => b.slug === binding.bot_id);
-      return <div key={binding.bot_id} className="flex flex-col gap-3 rounded-lg border border-white/10 p-3 @xl:flex-row @xl:items-center"><div className="min-w-0 flex-1"><BotChip name={bot?.name ?? binding.bot_id} palette={getPalette(colors, bot?.color)} avatar={bot?.avatar} avatarRender={bot?.avatar_render} /><p className="mt-2 break-all text-caption text-white/60">Room {binding.room_token}{binding.actor_id ? ` · ${binding.actor_id} → ${binding.user_id}` : ""}</p><BindingHealth binding={binding} /></div><Button variant="secondary" size="lg" disabled={!!busy} onClick={() => setConfirm(binding.bot_id)}>Disconnect mapping</Button></div>;
+      return <div key={binding.bot_id} className="flex flex-col gap-3 rounded-lg border border-white/10 p-3 @xl:flex-row @xl:items-center"><div className="min-w-0 flex-1"><BotChip name={bot?.name ?? binding.bot_id} palette={getPalette(colors, bot?.color)} avatar={bot?.avatar} avatarRender={bot?.avatar_render} /><p className="mt-2 break-all text-caption text-white/60">Room {binding.room_token}{binding.actor_id ? ` · ${binding.actor_id} → ${binding.user_id}` : ""}</p><BindingHealth binding={binding} /></div><Button variant="secondary" size="lg" disabled={!!busy} loading={busy === binding.bot_id} onClick={() => void disconnect(binding.bot_id)}>Disconnect mapping</Button></div>;
     })}</section>}
-    {confirm && <div role="alert" className="space-y-3 rounded-xl border border-red-300/25 bg-red-400/5 p-4"><p className="text-body leading-relaxed text-white/85">{confirm === "account" ? "Remove BawtHub's stored Nextcloud account credentials? Existing bot mappings may still receive messages. Your rooms and Nextcloud account stay unchanged." : "Stop routing this room to the bot? BawtHub stops answering right away and tries to remove the bot from the room. The room and its message history stay."}</p><div className="flex gap-2"><Button variant="ghost" size="lg" disabled={!!busy} onClick={() => setConfirm(null)}>Cancel</Button><Button variant="danger" size="lg" loading={busy === confirm} disabled={!!busy} onClick={() => void disconnect(confirm)}>Confirm disconnect</Button></div></div>}
+    {shownIn === "mapping" && answer}
   </div>;
 }
 

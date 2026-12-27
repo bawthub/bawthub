@@ -95,6 +95,8 @@ export function ProjectCard({
   const [showCreateDialog, setShowCreateDialog] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [saving, setSaving] = useState(false);
+  /** A full-width line under the header row, which the title shares with the status chips. */
+  const [noticeSlot, setNoticeSlot] = useState<HTMLDivElement | null>(null);
   const { flashing: cardFlashing, flash: cardFlash } = useMutationFlash();
   const queryClient = useQueryClient();
 
@@ -203,6 +205,7 @@ export function ProjectCard({
                   placeholder="Project name"
                   onSave={(val) => patchProject({ name: val })}
                   className="text-body font-semibold text-white/90"
+                  noticeSlot={noticeSlot}
                 />
               </div>
             )}
@@ -252,6 +255,8 @@ export function ProjectCard({
             }
           </div>
 
+          <div ref={setNoticeSlot} className="mt-2 empty:hidden" />
+
           {/* Title — mobile only (full width row) */}
           <div className="mt-1 min-w-0 sm:hidden">
             {expanded ? (
@@ -275,31 +280,34 @@ export function ProjectCard({
         {expanded && (
           <div className="border-t border-white/8 px-3 py-3 sm:px-5 sm:py-4">
             <section className="rounded-[1.35rem] border border-white/10 bg-black/20 p-4">
-              <div className="mb-3 flex flex-wrap items-start justify-between gap-3">
-                <div>
-                  <h3 className="text-body font-semibold text-white/82">
-                    Tasks{visibleTaskCount > 0 ? ` (${visibleTaskCount})` : ""}
-                    {totalSuffix}
-                  </h3>
-                  <p className="mt-1 text-caption text-white/40">
-                    Drag tasks here to assign work and keep the execution lane active.
-                  </p>
-                </div>
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setDetailsOpen(true)}
-                    className="inline-flex items-center gap-1 rounded-xl border border-[var(--border-default)] bg-[var(--surface-0)] px-3 py-1.5 text-caption font-medium text-[var(--text-secondary)] transition hover:bg-[var(--surface-2)] hover:text-white"
-                  >
-                    <PanelLeft className="h-3 w-3" /> Project Details
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setShowCreateDialog(true)}
-                    className="inline-flex items-center gap-1 rounded-xl border border-blue-400/20 bg-blue-500/10 px-3 py-1.5 text-caption font-medium text-blue-300 transition hover:bg-blue-500/20"
-                  >
-                    <Plus className="h-3 w-3" /> New task
-                  </button>
+              <div className="@container mb-3">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <h3 className="text-body font-semibold text-white/82">
+                      Tasks{visibleTaskCount > 0 ? ` (${visibleTaskCount})` : ""}
+                      {totalSuffix}
+                    </h3>
+                    {/* Only card rows drag, and they need the room for a grip. */}
+                    {viewMode !== "grid" && (
+                      <p className="mt-1 hidden text-caption text-white/40 @md:block">Drag a task here to move it to this project.</p>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setDetailsOpen(true)}
+                      className="inline-flex items-center gap-1 rounded-xl border border-[var(--border-default)] bg-[var(--surface-0)] px-3 py-1.5 text-caption font-medium text-[var(--text-secondary)] transition hover:bg-[var(--surface-2)] hover:text-white"
+                    >
+                      <PanelLeft className="h-3 w-3" /> Project Details
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowCreateDialog(true)}
+                      className="inline-flex items-center gap-1 rounded-xl border border-blue-400/20 bg-blue-500/10 px-3 py-1.5 text-caption font-medium text-blue-300 transition hover:bg-blue-500/20"
+                    >
+                      <Plus className="h-3 w-3" /> New task
+                    </button>
+                  </div>
                 </div>
               </div>
               <div className="space-y-2.5">
@@ -313,7 +321,7 @@ export function ProjectCard({
                 ) : (
                   <div className="rounded-2xl border border-dashed border-white/10 bg-white/[0.02] px-4 py-6 text-center">
                     <p className="text-body text-white/55">No tasks yet for this project.</p>
-                    <p className="mt-1 text-caption text-white/30">Use quick add or drag an unassigned task into this lane.</p>
+                    <p className="mt-1 text-caption text-white/30">Use quick add to create the first one.</p>
                   </div>
                 )}
               </div>

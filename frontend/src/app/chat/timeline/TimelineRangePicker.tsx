@@ -13,6 +13,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ChevronLeft, ChevronRight } from "lucide-react";
+import { useOverlayEscape } from "@/lib/ui/useOverlayEscape";
 import type { TimelineDay, TimelinePage } from "@/lib/timelineTypes";
 import { MONTHS, daysBetween, formatDayLabel, localDateKey, parseDateKey } from "./timelineDates";
 import { conversationColor, sessionLabel } from "./timelineMarks";
@@ -95,14 +96,10 @@ export default function TimelineRangePicker({
     const onDown = (e: PointerEvent) => {
       if (e.target instanceof Node && !rootRef.current?.contains(e.target) && !(e.target instanceof Element && e.target.closest("[data-timeline-chip]"))) onClose();
     };
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
     document.addEventListener("pointerdown", onDown);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("pointerdown", onDown);
-      document.removeEventListener("keydown", onKey);
-    };
+    return () => document.removeEventListener("pointerdown", onDown);
   }, [onClose]);
+  useOverlayEscape(true, onClose);
 
   const visibleMonth = requestedMonth ? monthIndex : undefined;
   const byDate = useMemo(() => new Map([...(index?.days ?? []), ...(visibleMonth?.days ?? [])].map((d) => [d.date, d])), [index, visibleMonth]);

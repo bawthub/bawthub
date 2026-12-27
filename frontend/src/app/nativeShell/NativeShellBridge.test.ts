@@ -170,19 +170,26 @@ test("a live assist action with no bot set calls the last-used bot", async (t) =
   assert.equal(useVoiceCallControls.getState().requestedBot, null);
 });
 
-test("the sheet's call button calls the bot it was talking to", async (t) => {
+test("the sheet's call button calls the bot it was talking to, in that bot's chat", async (t) => {
   const shell = fakeShell(t, { storage: { "bawthub.shell.assistantBot": "dash" } });
-  const stop = connectNativeShell();
+  t.after(() => useVoiceCallControls.setState({ panes: [] }));
+  const opened: string[] = [];
+  const stop = connectNativeShell({ navigate: (path) => opened.push(path) });
   t.after(stop);
   await setImmediate();
   shell.emit("action", { action: "assist", bot: "helper" });
   assert.equal(useVoiceCallControls.getState().requestedBot, "helper");
+  assert.deepEqual(opened, ["/chat/helper"]);
+  useVoiceCallControls.setState({ panes: ["helper"] });
+  shell.emit("action", { action: "assist", bot: "helper" });
+  shell.emit("action", { action: "assist" });
+  assert.deepEqual(opened, ["/chat/helper"], "its chat is on screen already, or no bot was named");
 });
 
 test("a muted native call goes on muted in the app, and only that call", async (t) => {
   const shell = fakeShell(t);
   t.after(() => useVoiceCallControls.setState({ resume: null }));
-  const stop = connectNativeShell();
+  const stop = connectNativeShell({ navigate: () => {} });
   t.after(stop);
   await setImmediate();
   shell.emit("action", { action: "assist", bot: "helper", muted: false });
@@ -380,9 +387,10 @@ test("the call notification shows the call state (Listening, Thinking, Talking, 
   live({ isPaused: true });
   live({ conversationPhase: "speaking_tts", isMuted: true });
   const statuses = () => shell.calls.filter((c) => c.method === "callStatus").map((c) => c.options);
+  const label = "Dash";
   assert.deepEqual(statuses(), [
-    { status: "Listening", muted: false }, { status: "Thinking", muted: false }, { status: "Talking", muted: false },
-    { status: "Paused", muted: false }, { status: "Muted", muted: true },
+    { status: "Listening", muted: false, label }, { status: "Thinking", muted: false, label }, { status: "Talking", muted: false, label },
+    { status: "Paused", muted: false, label }, { status: "Muted", muted: true, label },
   ]);
 
   shell.emit("muteRequested", { muted: false, source: "notification" });
@@ -395,6 +403,21 @@ test("the call notification shows the call state (Listening, Thinking, Talking, 
   useVoiceCallControls.setState({ controls: controls({ inCall: false }) });
   shell.emit("muteRequested", { muted: true });
   assert.deepEqual(muteCalls, [false], "no call, no mute");
+});
+
+test("a call that goes to another bot keeps its phone call and shows the new name", async (t) => {
+  const shell = fakeShell(t, { caps: ["call", "callStatus"] });
+  const stop = connectNativeShell();
+  t.after(stop);
+  await setImmediate();
+  const live = (botLabel: string) => useVoiceCallControls.setState({ controls: controls({ inCall: true, conversationPhase: "listening", botLabel }) });
+  live("Ada");
+  live("Ben");
+  live("Ben");
+  assert.deepEqual(shell.calls.filter((c) => c.method === "startCall").length, 1);
+  assert.deepEqual(shell.calls.filter((c) => c.method === "callStatus").map((c) => c.options), [
+    { status: "Listening", muted: false, label: "Ada" }, { status: "Listening", muted: false, label: "Ben" },
+  ]);
 });
 
 test("an older app without the call notification gets no status calls", async (t) => {

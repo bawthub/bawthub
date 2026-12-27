@@ -8,13 +8,22 @@ import { ACCOUNT_PREF_KEYS } from "@/lib/prefKeys";
 
 export type QuotaWarningDismissal = { user: string; provider: string; condition: string };
 
-/** The API has no unpriced-turn IDs/revision. Same-count replacements within
- * one anchor are indistinguishable; amounts and ledger times are NOT identity. */
+/** Which balance the user set: the one thing a dismissal is about (TASK-4295). */
+function balanceAnchor({ balance }: ProviderUsage): string | null {
+  return balance?.source === "bawt_recorded_estimate" && Number.isFinite(balance.as_of) ? String(balance.as_of) : null;
+}
+
+/** The notice to dismiss, or null when every turn is priced. More or fewer
+ * uncounted turns are the same notice; only setting a new balance makes a new one. */
 export function quotaWarningCondition(report: ProviderUsage): string | null {
-  const balance = report.balance;
-  return balance?.source === "bawt_recorded_estimate" && Number.isFinite(balance.as_of) &&
-    Number.isSafeInteger(balance.unpriced_turns) && balance.unpriced_turns! > 0
-    ? JSON.stringify([balance.as_of, balance.unpriced_turns]) : null;
+  const count = report.balance?.unpriced_turns;
+  return Number.isSafeInteger(count) && count! > 0 ? balanceAnchor(report) : null;
+}
+
+/** Whether a dismissal is over. Errors, cached data and missing balances prove nothing. */
+function dismissalEnded(condition: string, report: ProviderUsage): boolean {
+  const anchor = balanceAnchor(report);
+  return report.status === "ok" && report.available && !report.cached && anchor !== null && condition !== anchor;
 }
 
 export function restoreQuotaWarningDismissals(value: unknown): QuotaWarningDismissal[] {
@@ -55,19 +64,12 @@ export const useQuotaWarningDismissals = create<DismissalStore>()(persist((set, 
     ].slice(-200) }));
   },
   observe: (report, user) => {
-    // Missing reports/counts, errors, and cached data cannot prove recovery.
-    if (!user || report.status !== "ok" || !report.available || report.cached ||
-      report.balance?.source !== "bawt_recorded_estimate" || !Number.isFinite(report.balance.as_of) ||
-      !Number.isSafeInteger(report.balance.unpriced_turns) || report.balance.unpriced_turns! < 0) return;
-    const condition = quotaWarningCondition(report);
-    const stale = (entries: QuotaWarningDismissal[]) => entries.some((entry) => entry.user === user &&
-      entry.provider === report.provider && entry.condition !== condition);
+    const ended = (entry: QuotaWarningDismissal) => entry.user === user &&
+      entry.provider === report.provider && dismissalEnded(entry.condition, report);
     // persist writes storage on every set(), even an unchanged one, so only
     // set when an entry actually ended, and from the latest stored list.
-    if (!stale(get().dismissed)) return;
-    const latest = latestDismissals(get().dismissed);
-    set({ dismissed: latest.filter((entry) => entry.user !== user ||
-      entry.provider !== report.provider || entry.condition === condition) });
+    if (!get().dismissed.some(ended)) return;
+    set({ dismissed: latestDismissals(get().dismissed).filter((entry) => !ended(entry)) });
   },
 }), {
   name: STORAGE_KEY,
@@ -109,15 +111,11 @@ export function useQuotaWarningAcknowledgment(report: ProviderUsage) {
   const serverEntry = server[report.provider];
   useEffect(() => { observe(report, user); }, [report, user, observe]);
   useEffect(() => {
-    // The same evidence observe() needs before ending a dismissal.
-    if (prefs.loading || serverEntry === undefined || report.status !== "ok" || !report.available ||
-      report.cached || report.balance?.source !== "bawt_recorded_estimate" ||
-      !Number.isFinite(report.balance.as_of) || !Number.isSafeInteger(report.balance.unpriced_turns)) return;
-    if (serverEntry === condition) return;
+    if (prefs.loading || serverEntry === undefined || !dismissalEnded(serverEntry, report)) return;
     const next = { ...server };
     delete next[report.provider];
     prefs.set(QUOTA_DISMISSALS_PREF_KEY, next);
-  }, [prefs, server, serverEntry, condition, report]);
+  }, [prefs, server, serverEntry, report]);
   return {
     acknowledged: !!user && !!condition && (serverEntry === condition || dismissed.some((entry) =>
       entry.user === user && entry.provider === report.provider && entry.condition === condition)),

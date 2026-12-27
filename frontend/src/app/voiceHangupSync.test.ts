@@ -1,20 +1,7 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { syncCanonicalTimeline } from "./useVoiceCallEngine";
 import { useChatStore } from "./chat/useChatStore";
-
-const source = readFileSync(new URL("./useVoiceCallEngine.ts", import.meta.url), "utf8");
-
-/* TASK-2428: ending a call must leave the thread on screen. Hangup unmounts
-   the call host, so the repaint can't live on the engine's effect-owned timer. */
-test("hangup repaints directly, never by clearing or by the cancelable timer", () => {
-  const start = source.indexOf("callRequestedRef.current = false;\n      setShouldConnect(false);");
-  assert.ok(start > 0, "hangup branch found");
-  const hangup = source.slice(start, source.indexOf("return false;", start));
-  assert.match(hangup, /void syncCanonicalTimeline\(activeCallBot, bawthubConfig\.userId\)/);
-  assert.doesNotMatch(hangup, /clearMessages|scheduleCanonicalTimelineSync/);
-});
 
 test("the repaint completes with no component mounted and keeps the thread", async () => {
   const bot = "sample-bot";

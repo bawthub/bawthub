@@ -114,6 +114,19 @@ for (const [path, expected] of [["/chat/bot_b", "bot_b"], ["/chat/bot_b/thread",
   });
 }
 
+test("a bot is called idle only once the running turns are known", async () => {
+  const { useRunningTurnsKnown } = await import("@/lib/runningTurnsKnown");
+  const label = () => document.querySelector('[data-bot-slug="bot_a"] [aria-label^="Bot A —"]')?.getAttribute("aria-label");
+  try {
+    await render({}, false, undefined, false, "/chat/bot_a");
+    assert.equal(label(), "Bot A — checking…, selected");
+    await act(async () => { useRunningTurnsKnown.setState({ known: true }); });
+    assert.equal(label(), "Bot A — idle, selected");
+  } finally {
+    await act(async () => { useRunningTurnsKnown.setState({ known: false }); });
+  }
+});
+
 async function request(slug = "bot_a") {
   let handled = false;
   await act(async () => {
@@ -315,6 +328,32 @@ test("a pointer tap on a bot releases focus so Enter reaches the composer; keybo
     button.dispatchEvent(new win.MouseEvent("click", { bubbles: true, detail: 0 }) as unknown as Event);
   });
   assert.ok(document.activeElement === button, "Tab+Enter activation keeps focus");
+});
+
+test("holding a bot opens its card and not its chat, on a phone that reports a mouse as its main pointer", async (t) => {
+  const { useAppStore } = await import("@/lib/useAppStore");
+  const previous = useAppStore.getState().selectedBot;
+  win.localStorage.setItem("floating-bots-expanded", "true");
+  try {
+    useAppStore.getState().setSelectedBot("bot_z");
+    await render();
+    const button = document.querySelector<HTMLButtonElement>('[data-bot-slug="bot_a"] > button');
+    assert.ok(button);
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const init = { bubbles: true, button: 0, pointerId: 9, pointerType: "touch", clientY: 10 };
+    const send = (type: string) => act(async () => {
+      button.dispatchEvent(new win.PointerEvent(type, init) as unknown as Event);
+    });
+    await send("pointerdown");
+    await send("contextmenu"); // Android's own, while the finger is down
+    await act(async () => { t.mock.timers.tick(600); });
+    await send("pointerup");
+    assert.equal(cards().length, 1);
+    assert.equal(useAppStore.getState().selectedBot, "bot_z", "the hold is not also a tap");
+  } finally {
+    t.mock.timers.reset();
+    await act(async () => { useAppStore.getState().setSelectedBot(previous); });
+  }
 });
 
 test("minimized, the bar is one strip without Feedback or Conversations; opening brings both back", async () => {

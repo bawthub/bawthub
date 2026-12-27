@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import type { Context } from "hono";
 import type { TimelineIndex, TimelinePage, TimelinePrompts } from "../../src/lib/timelineTypes";
 import { llmFetch, type LlmFetchInit } from "./llmFetch";
 import { resolveLlmUrl } from "./llmUrl";
@@ -29,15 +30,17 @@ export interface TimelineDependencies {
   llmBaseUrl: () => Promise<string>;
   fetchImpl: typeof fetch;
   associations: typeof timelineTaskAssociations;
+  /** The browser request being answered, so llm-bawt knows who is asking. */
+  request: Context | null;
 }
 const defaultDependencies: TimelineDependencies = {
-  llmBaseUrl: resolveLlmUrl, fetchImpl: fetch, associations: timelineTaskAssociations,
+  llmBaseUrl: resolveLlmUrl, fetchImpl: fetch, associations: timelineTaskAssociations, request: null,
 };
 
 export class TimelineInputError extends Error {}
 
-async function upstreamJson<T>(fetchImpl: typeof fetch, url: string, init?: LlmFetchInit): Promise<T> {
-  const response = await llmFetch(null, url, { ...init, fetchImpl, timeoutMs: 10_000 });
+async function upstreamJson<T>({ fetchImpl, request }: TimelineDependencies, url: string, init?: LlmFetchInit): Promise<T> {
+  const response = await llmFetch(request, url, { ...init, fetchImpl, timeoutMs: 10_000 });
   if (response.status === 400 || response.status === 422) {
     const data = await response.json().catch(() => null) as { detail?: unknown } | null;
     throw new TimelineInputError(typeof data?.detail === "string" ? data.detail : "Invalid timeline range or timezone");
@@ -68,7 +71,7 @@ export async function composeTimeline(
     params.set("from_utc", String(page.from_utc));
     params.set("to_utc", String(page.to_utc));
   }
-  const index = await upstreamJson<TimelineComposition>(deps.fetchImpl, `${base}/v1/history/timeline?${params}`);
+  const index = await upstreamJson<TimelineComposition>(deps, `${base}/v1/history/timeline?${params}`);
   if (index.bot_id !== botId || index.user_id !== userId || index.session_id !== sessionId) {
     throw new Error("Timeline backend returned a different owner scope");
   }
@@ -79,7 +82,7 @@ export async function composeTimeline(
   const ids = [...new Set(associations.turns.map((turn) => turn.triggerMessageId.toLowerCase()))];
   if (ids.length > LIMIT) throw new RangeError("Too many task anchors; narrow the range");
   const anchors = ids.length ? await upstreamJson<{ anchors: { id: string; session_id: string; ts: number }[] }>(
-    deps.fetchImpl, `${base}/v1/history/timeline/anchors`, {
+    deps, `${base}/v1/history/timeline/anchors`, {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ bot_id: botId, user_id: userId, session_id: sessionId, message_ids: ids }),
     },
@@ -156,7 +159,7 @@ export async function timelineDetail(
     params.set("to_utc", String(bounds.to_utc));
   }
   const data = await upstreamJson<TimelinePrompts & { user_id: string; bot_id: string; session_id: string | null }>(
-    deps.fetchImpl, `${base}/v1/history/timeline/prompts?${params}`,
+    deps, `${base}/v1/history/timeline/prompts?${params}`,
   );
   if (data.user_id !== userId || data.bot_id !== botId || data.session_id !== sessionId) {
     throw new Error("Timeline detail owner scope mismatch");

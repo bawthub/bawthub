@@ -7,7 +7,7 @@ import { SettledOrdinaryQueuedDeliveryStatus } from "./OrdinaryQueuedDeliverySta
 import { QueuedSteerStatus } from "./QueuedSteerStatus";
 import { useOrdinaryQueuedDeliveries, type QueuedDelivery } from "./turns/ordinaryQueuedDeliveries";
 import { useQueuedSteers } from "./turns/queuedSteers";
-import { useChatStore } from "./useChatStore";
+import { useChatStore, type MessageAttachment } from "./useChatStore";
 import { queueActiveTurnMessage } from "./stream/queueActiveTurnMessage";
 import { notifyOrdinaryQueueReceipt } from "./stream/notifyOrdinaryQueueReceipt";
 import { resetInterBotDeliveryTracking } from "./unifiedInterBotDeliveryHandler";
@@ -31,7 +31,7 @@ function MessageFixture({ messageId }: { messageId: string }) {
   return <>
     <div data-message>{message?.content}</div>
     <QueuedSteerStatus messageId={messageId} />
-    {entry && <SettledOrdinaryQueuedDeliveryStatus messageId={messageId} entry={entry} />}
+    {entry && <SettledOrdinaryQueuedDeliveryStatus messageId={messageId} entry={entry} message={entry.state === "failed" ? message : undefined} />}
   </>;
 }
 
@@ -190,7 +190,7 @@ test("TASK-3484: a failed delivery shows Not delivered on its bubble; Retry rese
   document.body.append(host);
   const root = createRoot(host);
   try {
-    await act(async () => root.render(<FailedDeliveryStatus messageId="message-f" entry={failed} text="hello there" />));
+    await act(async () => root.render(<FailedDeliveryStatus messageId="message-f" entry={failed} message={{ id: "message-f", role: "user", content: "hello there" }} />));
     assert.match(host.textContent ?? "", /Not delivered · setup_error/);
     const retry = [...host.querySelectorAll("button")].find((b) => b.textContent === "Retry");
     assert.ok(retry, "Retry is offered while the bot's composer is mounted");
@@ -202,4 +202,44 @@ test("TASK-3484: a failed delivery shows Not delivered on its bubble; Retry rese
     await act(async () => root.unmount());
     host.remove();
   }
+});
+
+const picture = (assetId: string, inline?: boolean): MessageAttachment => ({ assetId, kind: "image", mimeType: "image/png", urls: { original: `/${assetId}` }, inline });
+
+test("TASK-4439: Retry sends the picture again too, with or without words", async () => {
+  const { registerSendAnyway } = await import("./stream/sendAnyway");
+  const sent: [string, string[]][] = [];
+  const off = registerSendAnyway(botId, () => undefined, (text, files = []) => { sent.push([text, files.map(file => file.assetId)]); });
+  const ui = await mount();
+  try {
+    for (const content of ["what is this?", ""]) {
+      useChatStore.getState().upsertMessage(botId, { id: "message-a", role: "user", content, timestamp: 100, attachments: [picture("red"), picture("never-stored", true)] });
+      await ui.update({ ...queued, state: "failed", failedAt: 110 });
+      const retry = [...ui.host.querySelectorAll("button")].find(button => button.textContent === "Retry");
+      assert.ok(retry, `Retry is offered for ${content || "a picture alone"}`);
+      await act(async () => { (retry as unknown as HTMLButtonElement).click(); });
+    }
+    assert.deepEqual(sent, [["what is this?", ["red"]], ["", ["red"]]]);
+  } finally { off(); await ui.cleanup(); }
+});
+
+test("TASK-4439: a failed message leaves once the same one goes out again from another device", async () => {
+  const ui = await mount();
+  const add = (id: string, timestamp: number, extra = {}) => act(async () => {
+    useChatStore.getState().upsertMessage(botId, { id, role: "user", content: "say GOLF", timestamp, ...extra });
+  });
+  const shown = () => ui.host.textContent!.includes("Not delivered");
+  try {
+    await add("message-a", 100);
+    await ui.update({ ...queued, state: "failed", failedAt: 110 });
+    await add("queued-beside-it", 105);
+    await add("other-words", 120, { content: "say HOTEL" });
+    await add("other-picture", 121, { attachments: [picture("red")] });
+    await add("the-bot", 122, { role: "assistant" });
+    assert.ok(shown(), "none of those is the same message sent again");
+    await add("retried", 130);
+    assert.ok(!shown());
+    assert.deepEqual(useChatStore.getState().getBotState(botId).messages.filter(row => row.id === "message-a"), []);
+    assert.ok(useChatStore.getState().getBotState(botId).messages.some(row => row.id === "retried"));
+  } finally { await ui.cleanup(); }
 });

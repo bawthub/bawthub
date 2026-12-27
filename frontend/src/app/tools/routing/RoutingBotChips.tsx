@@ -34,9 +34,11 @@ const DOT = { good: "bg-emerald-400", busy: "bg-amber-300", warn: "bg-red-300" }
  * Auto-routing eligibility as chips, the same pattern as Bot Tags' "Used by":
  * opted-in bots are removable chips and "Add bot" opts another one in.
  */
-export function RoutingBotChips({ candidates, disabled, onToggle }: {
+export function RoutingBotChips({ candidates, disabled, readOnly = false, onToggle }: {
   candidates: RoutingCandidate[];
   disabled: boolean;
+  /** The chips alone, for someone who can't opt bots in or out. */
+  readOnly?: boolean;
   onToggle: (botId: string, enabled: boolean) => void;
 }) {
   const { bots } = useBots();
@@ -58,13 +60,13 @@ export function RoutingBotChips({ candidates, disabled, onToggle }: {
             <span aria-hidden className={`h-1.5 w-1.5 rounded-full ${DOT[status.tone]}`} />{status.text}
           </span>
           {/* 28px visible, 44px hit area via the inset pseudo-element. */}
-          <button type="button" disabled={disabled || !candidate.configurable}
+          {readOnly ? <span className="w-1" /> : <button type="button" disabled={disabled || !candidate.configurable}
             aria-label={`Stop auto-routing to ${bot.name}`} title={`Stop auto-routing to ${bot.name}`}
             className="relative mr-0.5 inline-flex h-7 w-7 items-center justify-center rounded text-current opacity-60 after:absolute after:-inset-2 after:content-[''] hover:bg-white/10 hover:opacity-100 disabled:opacity-30"
-            onClick={() => onToggle(candidate.bot_id, false)}><X className="h-3.5 w-3.5" /></button>
+            onClick={() => onToggle(candidate.bot_id, false)}><X className="h-3.5 w-3.5" /></button>}
         </span>;
       })}
-      {addable.length > 0 && <BotSelect bots={addable.map((candidate) => record(candidate.bot_id))} value={null}
+      {!readOnly && addable.length > 0 && <BotSelect bots={addable.map((candidate) => record(candidate.bot_id))} value={null}
         onChange={(slug) => onToggle(slug, true)} colorMap={colorMap} placeholder="Add bot"
         ariaLabel="Allow auto-routing to another bot" groupByKind size="md" disabled={disabled} className="min-h-11" />}
     </div>

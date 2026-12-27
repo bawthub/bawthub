@@ -8,9 +8,10 @@
  * change after the fact. The stable channel takes non-prereleases only; the
  * preview channel takes both.
  */
+import type { UpdateChannel, UpdateStatus } from "@/lib/wire/settings";
 
-export const UPDATE_CHANNELS = ["stable", "preview"] as const;
-export type UpdateChannel = (typeof UPDATE_CHANNELS)[number];
+
+const UPDATE_CHANNELS: readonly UpdateChannel[] = ["stable", "preview"];
 
 export function isUpdateChannel(value: unknown): value is UpdateChannel {
   return typeof value === "string" && (UPDATE_CHANNELS as readonly string[]).includes(value);
@@ -69,18 +70,6 @@ export function parseFeedRelease(raw: unknown): FeedRelease | null {
     publishedAt: typeof r.published_at === "string" ? r.published_at : null,
   };
 }
-
-export type UpdateStatus =
-  /** The feed was never asked. */
-  | "not_checked"
-  /** The feed couldn't be read. */
-  | "unavailable"
-  /** The feed has no eligible release for this channel. */
-  | "no_eligible_release"
-  /** This install doesn't know its own version (dev build or older install). */
-  | "installed_unknown"
-  | "update_available"
-  | "up_to_date";
 
 export type UpdateSelection = { status: UpdateStatus; latest: FeedRelease | null };
 

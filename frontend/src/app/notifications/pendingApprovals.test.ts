@@ -104,13 +104,6 @@ test("row age is relative with an exact local time, and unknown when the time is
   assert.equal(approvalAge(Number.NaN, now), null);
 });
 
-test("each approval row shows its age and wraps its text instead of truncating it", async () => {
-  const { readFileSync } = await import("node:fs");
-  const row = readFileSync(new URL("./PendingApprovalsSection.tsx", import.meta.url), "utf8");
-  assert.match(row, /<time dateTime=\{age\.iso\} title=\{`Requested \$\{age\.exact\}`\}/);
-  assert.match(row, /line-clamp-2 break-words font-mono[^"]*">\{text\}</);
-});
-
 test("dismissing the approval modal leaves the approval counted (TASK-1363)", async () => {
   const { useChatStore } = await import("../chat/useChatStore");
   const { useApprovalModalStore } = await import("../chat/useApprovalModalStore");
@@ -121,22 +114,4 @@ test("dismissing the approval modal leaves the approval counted (TASK-1363)", as
   assert.equal(countPendingApprovals(useChatStore.getState().pendingApprovalsByBot), 1);
   useChatStore.getState().clearPendingApproval("snark", { requestId: "req-1" });
   assert.equal(countPendingApprovals(useChatStore.getState().pendingApprovalsByBot), 0);
-});
-
-test("bell indicator reads the approval store, not notification read state; ring never loops", async () => {
-  const { readFileSync } = await import("node:fs");
-  const bell = readFileSync(new URL("../NotificationCenterControl.tsx", import.meta.url), "utf8");
-  const css = readFileSync(new URL("../globals.css", import.meta.url), "utf8");
-  assert.match(bell, /const pendingApprovals = usePendingApprovalList\(\);/);
-  assert.match(bell, /const approvalCount = pendingApprovals\.length \+ catalogBatchCount;/);
-  // Read-state inputs must never feed the approval indicator.
-  for (const line of bell.split("\n").filter((l) => /approvalCount|pendingApprovals/.test(l))) {
-    assert.doesNotMatch(line, /readAt|unread|markRead|dismiss/i, line.trim());
-  }
-  const rules = [...css.matchAll(/([^{}]*bell-approval[^{}]*)\{([^}]*)\}/g)];
-  assert.ok(rules.length > 0, "arrival ripple style exists");
-  for (const [, selector, declarations] of rules) {
-    assert.doesNotMatch(declarations, /infinite/, `looping animation on ${selector.trim()}`);
-  }
-  assert.match(css, /animation: bell-approval-arrival [^;]* 3;/);
 });

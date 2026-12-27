@@ -13,7 +13,7 @@ import { Hono } from "hono";
 import type { AppEnv } from "../lib/env";
 import { boundUser } from "../lib/identity/requestUser";
 import { isAutomationSession } from "../lib/automationSession";
-import { LookAtError, activeItems, readActiveLookAt, readLookAt, readReviewItems, refreshReviewLookAt, replaceLookAt, setLookAtDismissed } from "../lib/lookAtStore";
+import { LookAtError, activeItems, readActiveLookAt, readLookAt, reviewItemsFor, refreshReviewLookAt, replaceLookAt, setLookAtDismissed } from "../lib/lookAtStore";
 import { onAfterTaskWrite } from "../lib/taskWrites/handler";
 import { BOT_SLUG_RE } from "../../src/lib/botSlug";
 
@@ -33,8 +33,8 @@ export const homeLookAtRoutes = new Hono<AppEnv>();
 homeLookAtRoutes.get("/api/preferences/look-at", async (c) => {
   const user = boundUser(c);
   if (user instanceof Response) return user;
-  const at = Date.now();
-  return c.json({ at, items: await readActiveLookAt(user) });
+  const { at, items } = await readActiveLookAt(user);
+  return c.json({ at, items });
 });
 
 homeLookAtRoutes.post("/api/preferences/look-at/:id/dismiss", async (c) => {
@@ -43,8 +43,8 @@ homeLookAtRoutes.post("/api/preferences/look-at/:id/dismiss", async (c) => {
   const body = await c.req.json().catch(() => null) as { dismissed?: unknown } | null;
   if (typeof body?.dismissed !== "boolean") return c.json({ error: "Expected { dismissed: boolean }" }, 400);
   try {
-    const items = await setLookAtDismissed(user, c.req.param("id"), body.dismissed, isAutomationSession(c));
-    return c.json({ at: Date.now(), items: activeItems(items) });
+    const { at, items } = await setLookAtDismissed(user, c.req.param("id"), body.dismissed, isAutomationSession(c));
+    return c.json({ at, items });
   } catch (err) {
     const { body: error, status } = failure(err);
     return c.json(error, status);
@@ -56,7 +56,7 @@ export const internalHomeLookAtRoutes = new Hono<AppEnv>();
 internalHomeLookAtRoutes.get("/internal/look-at", async (c) => {
   const user = c.req.query("user")?.trim();
   if (!user || !USER_ID.test(user)) return c.json({ error: "user is required" }, 400);
-  const [items, review] = await Promise.all([readLookAt(user), readReviewItems()]);
+  const [items, review] = await Promise.all([readLookAt(user), reviewItemsFor(user)]);
   // review: REVIEW cards waiting on a Playground item, shown automatically outside the cap.
   return c.json({ items: activeItems(items), dismissed: items.filter((item) => item.dismissedAt), review });
 });
@@ -67,8 +67,8 @@ internalHomeLookAtRoutes.put("/internal/look-at", async (c) => {
   const body = await c.req.json().catch(() => null) as { items?: unknown; by?: unknown } | null;
   if (typeof body?.by !== "string" || !BOT_SLUG_RE.test(body.by)) return c.json({ error: "by (bot id) is required" }, 400);
   try {
-    const items = await replaceLookAt(user, body.items, body.by);
-    return c.json({ items: activeItems(items), dismissed: items.filter((item) => item.dismissedAt) });
+    const { items, dismissed } = await replaceLookAt(user, body.items, body.by);
+    return c.json({ items, dismissed });
   } catch (err) {
     const { body: error, status } = failure(err);
     return c.json(error, status);

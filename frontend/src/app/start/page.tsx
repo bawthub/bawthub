@@ -111,7 +111,7 @@ function BotStart({ bot, user }: { bot: BotRecord; user: string }) {
   return (
     <Shell heading={heading} bar={<HelloBar bot={bot} hello={helloLine(watch, bot.name)} />}>
       {reporting ? <ReportCard watch={watch} bot={bot.name} model={use?.name ?? "The model"} /> : <ReportPicker bot={bot.slug} />}
-      {offerPhone && watch && <PhoneOffer bot={bot.slug} name={bot.name} declined={watch.phone_declined} />}
+      {offerPhone && watch && <PhoneOffer bot={bot} declined={watch.phone_declined} />}
       <InstallCard use={use} />
     </Shell>
   );

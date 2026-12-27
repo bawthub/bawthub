@@ -81,6 +81,12 @@ class BootstrapTests(unittest.TestCase):
             "  'enforce': {k: os.environ.get(k) for k in ('LLM_BAWT_API_AUTH_MODE',\n"
             "    'LLM_BAWT_MCP_AUTH_MODE', 'LLM_BAWT_HOST_GUARD', 'LLM_BAWT_ALLOWED_HOSTS')},\n"
             "}) + '\\n')\n"
+            "parts = json.loads(os.environ.get('FAKE_DOCKER_FAILED_PARTS', '{}'))\n"
+            "if parts and rendered.with_name('core-down').exists():\n"
+            "  if sys.argv[1:3] == ['ps', '-aq']: print('\\n'.join(parts)); sys.exit(0)\n"
+            "  if sys.argv[1] == 'inspect' and sys.argv[2] in parts:\n"
+            "    print(json.dumps([dict(Id=n, State=parts[n], Config=dict(Labels={'com.docker.compose.service': n}))\n"
+            "      for n in sys.argv[2:]])); sys.exit(0)\n"
             "if sys.argv[-2:] == ['config', '--images']:\n"
             "  print(os.environ.get('FAKE_DOCKER_IMAGES', '')); sys.exit(0)\n"
             "if sys.argv[1:4] == ['image', 'ls', '--digests']:\n"
@@ -93,6 +99,8 @@ class BootstrapTests(unittest.TestCase):
             "  if os.environ.get('FAKE_DOCKER_DETECT_FAIL') == '1': sys.exit(1)\n"
             "  print(os.environ.get('FAKE_DOCKER_PROJECT_IDS' if sys.argv[1] == 'ps' else 'FAKE_DOCKER_PROJECT_VOLUMES', ''))\n"
             "  sys.exit(0)\n"
+            "if any(a.endswith('/prisma') for a in sys.argv) and os.environ.get('FAKE_DOCKER_FAIL_MIGRATE_REF')\\\n"
+            "    and os.environ.get('TENANT_FRONTEND_IMAGE_REF') == os.environ['FAKE_DOCKER_FAIL_MIGRATE_REF']: sys.exit(1)\n"
             "if any('llm_bawt.secret_guard' in a for a in sys.argv):\n"
             "  sys.stdin.read()\n"
             "  print(os.environ.get('FAKE_DOCKER_SECRET_FINDINGS', ''))\n"
@@ -110,7 +118,7 @@ class BootstrapTests(unittest.TestCase):
             "  print(os.environ.get('FAKE_DOCKER_SERVICES', 'app\\nfrontend\\nredis\\nagent-bridge\\npostgres\\nhouse-h1\\nhouse-h2'))\n"
             "  sys.exit(0)\n"
             "if 'up' in sys.argv and '--wait' in sys.argv and 'app' in sys.argv:\n"
-            "  if os.environ.get('FAKE_DOCKER_CORE_DOWN') == '1': sys.exit(9)\n"
+            "  if os.environ.get('FAKE_DOCKER_CORE_DOWN') == '1': rendered.with_name('core-down').touch(); sys.exit(9)\n"
             "  pool = next(pathlib.Path(a).with_name('houses.json') for a in sys.argv if a.endswith('/houses.compose.yml'))\n"
             "  overlay = pool.with_name('houses.compose.yml').read_text()\n"
             "  mount = next(line for line in overlay.splitlines() if '/run/llm-bawt-house-pool:ro' in line)\n"
@@ -1902,6 +1910,26 @@ class BootstrapTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("core services did not become healthy", result.stderr)
         self.assertEqual(self.driver_calls(), [])
+
+    def test_a_failed_start_names_the_part_and_the_next_step(self):
+        self.env["FAKE_DOCKER_CORE_DOWN"] = "1"
+        self.env["FAKE_DOCKER_FAILED_PARTS"] = json.dumps(
+            {
+                "redis": {
+                    "Status": "exited",
+                    "ExitCode": 137,
+                    "OOMKilled": True,
+                    "FinishedAt": "2999-01-01T00:00:00Z",
+                }
+            }
+        )
+        result = self.run_bootstrap(self.TENANT, "up")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(
+            "bootstrap: @failed The message queue (redis) did not start: it ran out of memory\n",
+            result.stderr,
+        )
+        self.assertIn("bootstrap: @failed-next ", result.stderr)
 
     def core_failure(self, first: str = "1", **states: str):
         """`up` whose core wait fails with these docker inspect states."""
@@ -4354,6 +4382,136 @@ class BootstrapTests(unittest.TestCase):
         self.assertIn("this needs to replace h1, where a bot lives", result.stderr)
         self.assertEqual(path.read_text(), before)
         self.assertFalse([c for c in self.docker_calls() if "up" in c["args"]])
+
+    def test_the_real_installer_installs_updates_and_goes_back(self):
+        """install.sh and bootstrap.sh together: every other installer test stubs
+        one of them, so nothing else checks what they say to each other."""
+        self.write_update_curl()
+        self.fake_databases()
+        docker = self.bin / "docker"
+        inner = self.bin / "docker-no-info"
+        docker.rename(inner)
+        docker.write_text(
+            "#!/bin/bash\n"
+            'case "$*" in\n'
+            "  'info --format {{.MemTotal}}') echo 17179869184; exit 0;;\n"
+            "  'info --format {{.NCPU}}') echo 8; exit 0;;\n"
+            "  'info --format {{.Architecture}}') echo x86_64; exit 0;;\n"
+            "  'info --format {{.OSType}}/{{.Architecture}}') echo linux/x86_64; exit 0;;\n"
+            "  info*) exit 0;;\n"
+            "esac\n"
+            f'exec "{inner}" "$@"\n'
+        )
+        docker.chmod(0o755)
+        no_gpu = self.bin / "nvidia-smi"
+        no_gpu.write_text("#!/bin/sh\nexit 9\n")
+        no_gpu.chmod(0o755)
+        (self.root / "proc-net").mkdir()
+        for table in ("tcp", "tcp6"):
+            (self.root / "proc-net" / table).write_text("  sl  local_address\n")
+        source = self.root / "source"
+        shutil.copytree(self.root / "deploy", source / "deploy")
+        git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.com"]
+        git += ["-C", str(source)]
+        example = source / "deploy/tenant.env.example"
+
+        def release(char: str) -> tuple[str, str]:
+            """Commit release `char`; return its app and web page images."""
+            text = re.sub(
+                r"^((?:APP|TENANT_FRONTEND)_IMAGE_REF=.*@sha256:).*$",
+                lambda m: m[1] + char * 64,
+                example.read_text(),
+                flags=re.M,
+            )
+            example.write_text(text)
+            (source / "deploy/release-name").write_text(char)
+            subprocess.run([*git, "add", "-A"], check=True)
+            subprocess.run([*git, "commit", "-qm", f"release {char}"], check=True)
+            app, web = (
+                re.findall(rf"^{key}_IMAGE_REF=(.*)$", text, flags=re.M)[0]
+                for key in ("APP", "TENANT_FRONTEND")
+            )
+            return app, web
+
+        home = self.root / "home"
+        home.mkdir()
+        env = dict(
+            self.env,
+            HOME=str(home),
+            BAWTHUB_DIR=str(home / "bawthub"),
+            BAWTHUB_REPO=str(source),
+            BAWTHUB_REF="main",
+            BAWTHUB_PROC_NET=str(self.root / "proc-net"),
+            BAWTHUB_LAN_NAME_API="",
+        )
+        # The settings file the installer writes decides these.
+        for key in [k for k in env if k.endswith("_IMAGE_REF")] + ["ACCESS"]:
+            env.pop(key)
+        manifest = home / "bawthub/deploy/tenant.env"
+
+        def install(*args: str, **extra: str):
+            self.calls.unlink(missing_ok=True)
+            result = subprocess.run(
+                ["bash", str(source / "deploy/install.sh"), *args],
+                env=env | extra,
+                capture_output=True,
+                start_new_session=True,  # no terminal, so no questions
+                text=True,
+                timeout=60,
+            )
+            started = [
+                call["app_ref"]
+                for call in self.docker_calls()
+                if "up" in call["args"] and "app" in call["args"]
+            ]
+            return result, started
+
+        def installed() -> str:
+            return (home / "bawthub/deploy/release-name").read_text()
+
+        subprocess.run([*git, "init", "-q", "-b", "main"], check=True)
+        app_a, _ = release("a")
+        result, started = install()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(set(started), {app_a})
+        self.assertIn("http://localhost:3000", result.stdout + result.stderr)
+        settings = manifest.read_text()
+
+        # A database change that fails: the new version never starts, and the
+        # one before it comes back with its own files and settings.
+        env["FAKE_DOCKER_RUNNING"] = "container"
+        app_b, web_b = release("b")
+        result, started = install("update", FAKE_DOCKER_FAIL_MIGRATE_REF=web_b)
+        self.assertEqual(result.returncode, 3, result.stdout + result.stderr)
+        self.assertIn("went back to the version you had", result.stderr)
+        self.assertEqual(set(started), {app_a})
+        self.assertEqual(manifest.read_text(), settings)
+
+        result, started = install("update")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(set(started), {app_b})
+        self.assertIn(f"APP_IMAGE_REF={app_b}", manifest.read_text())
+        self.assertEqual(installed(), "b")
+
+    def test_a_failed_migration_starts_nothing_new_and_goes_back(self):
+        self.write_update_curl()
+        self.env["FAKE_DOCKER_RUNNING"] = "container"
+        self.env["FAKE_DOCKER_FAIL_MIGRATE_REF"] = self.NEW_FE
+        copies = self.fake_databases()
+        before = self.update_manifest()
+        result, path = self.run_update(before, self.both_pins())
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("migration failed", result.stderr)
+        (saved,) = copies.iterdir()
+        self.assertIn(str(saved), result.stderr)
+        self.assertEqual(path.read_text(), before)
+        # Only the version that was running before starts again.
+        started = {
+            call["app_ref"]
+            for call in self.docker_calls()
+            if "up" in call["args"] and "app" in call["args"]
+        }
+        self.assertEqual(started, {self.OLD_APP})
 
     def test_update_without_room_for_the_copy_changes_nothing(self):
         self.write_update_curl()

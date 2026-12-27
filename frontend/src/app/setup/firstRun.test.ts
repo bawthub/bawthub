@@ -1,10 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { readFileSync } from "node:fs";
 import { getFirstRunStatus, hasInitialAdmin, keptCopy, shouldLeaveSetup, userProfileCount } from "./firstRun";
 
 test("requires setup when no bots exist", () => {
   assert.equal(getFirstRunStatus({ botCount: 0, userCount: 1 }).state, "setup-required");
+});
+
+test("someone who isn't an admin and sees no bots isn't sent to setup, unless nobody has set it up yet", () => {
+  assert.equal(getFirstRunStatus({ botCount: 0, userCount: 1, canSetUp: false }).state, "configured");
+  assert.equal(getFirstRunStatus({ botCount: 0, userCount: 0, canSetUp: false }).state, "setup-required");
 });
 
 test("requires setup when no non-default user profile exists", () => {
@@ -31,12 +35,6 @@ test("after creating the first bot, an unavailable probe still leaves setup", ()
   assert.equal(shouldLeaveSetup(getFirstRunStatus({ botCount: 1, userCount: null })), true);
   assert.equal(shouldLeaveSetup(getFirstRunStatus({ botCount: 1, userCount: 1 })), true);
   assert.equal(shouldLeaveSetup(getFirstRunStatus({ botCount: 0, userCount: 1 })), false);
-});
-
-test("setup clears a stale seed error when a retried seed succeeds", () => {
-  const source = readFileSync(new URL("./useSetupConnections.ts", import.meta.url), "utf8");
-  const effect = source.slice(source.indexOf("void applyTenantSeed()") - 200, source.indexOf("void applyTenantSeed()") + 300);
-  assert.match(effect, /setSeedError\(null\);\s*setSeeded\(true\)/);
 });
 
 test("the kept-choices line names one bot only for a custom bot", () => {

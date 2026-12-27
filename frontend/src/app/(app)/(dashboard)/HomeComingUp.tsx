@@ -12,7 +12,7 @@
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Bell, CalendarClock, ChevronDown, ChevronRight, Newspaper, Repeat2, TriangleAlert, X, type LucideIcon } from "lucide-react";
+import { Bell, CalendarClock, ChevronDown, ChevronRight, Newspaper, Phone, Repeat2, TriangleAlert, X, type LucideIcon } from "lucide-react";
 import Link from "@/lib/AppLink";
 import { useChatUiStore } from "@/app/chat/useChatUiStore";
 import { useFirstRun } from "@/app/start/useFirstRun";
@@ -51,7 +51,7 @@ interface RowProps {
 
 function ComingUpRow({ item, bot, timeZone, now, focusX, onRemove }: RowProps) {
   const missed = item.kind === "missed";
-  const Icon = ICONS[item.kind];
+  const Icon = item.kind === "once" && item.ring ? Phone : ICONS[item.kind];
   const [href, opens] = item.kind === "report" ? ["/start", "Opens the report page, where you can pause, change or stop it."]
     : item.bot_id ? [`/chat/${encodeURIComponent(item.bot_id)}`, `Opens the chat with ${bot?.name ?? item.bot_id}.`]
       : [SCHEDULES_PATH, "Opens your schedules."];

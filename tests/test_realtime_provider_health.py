@@ -138,9 +138,7 @@ async def test_tts_error_reports_actionable_failure_and_closes_once(
     extra: list[RuntimeError],
 ):
     socket = SimpleNamespace(send_text=AsyncMock(), close=AsyncMock())
-    error = TTSProviderError(
-        "Pocket speech generation failed. Reconnect or select another voice."
-    )
+    error = TTSProviderError("Speech didn't finish. Try again or choose another voice.")
     report_exception = cast(
         Callable[[WebSocket, Exception], Awaitable[None]],
         vars(ws)["_report_websocket_exception"],
@@ -197,6 +195,7 @@ async def test_realtime_session_user_pinned_by_proxy_header(
     )
     handler = SimpleNamespace(
         update_session=AsyncMock(),
+        sync_front=AsyncMock(),
         prepare_voice=AsyncMock(),
         tts_mode=True,
         tts_voice="unmute",

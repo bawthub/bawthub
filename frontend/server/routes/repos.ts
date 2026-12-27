@@ -22,9 +22,11 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "../lib/prisma";
 import type { AppEnv } from "../lib/env";
 import { cloneWorkspace, WorkspaceCloneError } from "../lib/workspaceClone";
+import { isRecord } from "../lib/systemRoutes";
+import { fileCheck, refuseFile } from "../lib/repoFileAccess";
 import { realPathInside } from "../lib/repoFileBoundary";
 import { createRepoFileRoutes } from "./repos-files";
-import { loadRepoDiff, loadRepoStatus, repoAbsPath, REPOS_ROOT, resolveRepoPath, StaleRepoDiffError } from "../lib/repoGit";
+import { loadRepoDiff, loadRepoStatus, repoAbsPath, REPOS_ROOT, RefusedRepoDiffError, resolveRepoPath, StaleRepoDiffError } from "../lib/repoGit";
 
 export const repoRoutes = new Hono<AppEnv>();
 
@@ -210,8 +212,7 @@ repoRoutes.post("/api/repos/clone", async (c) => {
   try {
     const reply = await cloneWorkspace(input);
     response = reply;
-    result = reply.body as Record<string, unknown>;
-    if (!result || typeof result !== "object" || Array.isArray(result)) result = {};
+    result = isRecord(reply.body) ? reply.body : {};
   } catch (err) {
     if (err instanceof WorkspaceCloneError && err.code === "clone_bad_response") {
       return c.json({ error: "Clone completed but could not be tracked. Use Browse folders to find and add the repository; no files were removed." }, 502);
@@ -224,24 +225,25 @@ repoRoutes.post("/api/repos/clone", async (c) => {
     }, timeout ? 504 : 503);
   }
   if (response.status < 200 || response.status >= 300) {
-    // Do not relay backend detail: Git errors can contain remote URLs/tokens.
+    // Do not relay the backend's message: Git errors can contain remote URLs/tokens.
+    const code = isRecord(result.detail) ? result.detail.code : undefined;
     if (response.status === 400) return c.json({ error: "Invalid repository URL, folder name or branch." }, 400);
     if (response.status === 409) return c.json({ error: "That folder already exists. Use Browse folders to add an existing repository." }, 409);
     if (response.status === 503) {
-      const disconnected = result.code === "github_not_connected" || result.code === "GITHUB_NOT_CONNECTED";
+      const disconnected = code === "github_not_connected";
       return c.json({
         error: disconnected ? "GitHub is not connected. Connect GitHub in Providers, then try again." : "Clone service is unavailable. Check the bridge and GitHub connection.",
         ...(disconnected ? { code: "github_not_connected" } : {}),
       }, 503);
     }
     if (response.status === 504) return c.json({ error: "Clone timed out. Check Browse folders before retrying." }, 504);
-    const reason = typeof result.code === "string" ? CLONE_FAILURES[result.code] : undefined;
+    const reason = typeof code === "string" ? CLONE_FAILURES[code] : undefined;
     // User-correctable failures are 4xx so the global 5xx "Server error" toast
     // stays quiet; the dialog shows the reason inline.
-    const userStatus = result.code === "clone_no_access" ? 403
-      : result.code === "clone_branch_not_found" ? 422 : 502;
+    const userStatus = code === "clone_no_access" ? 403
+      : code === "clone_branch_not_found" ? 422 : 502;
     return c.json(reason
-      ? { error: reason, code: result.code }
+      ? { error: reason, code }
       : { error: "Git could not clone this repository. Check access, URL and branch." }, reason ? userStatus : 502);
   }
   const rel = result.path;
@@ -333,8 +335,9 @@ repoRoutes.get("/api/repos/:id/diff", async (c) => {
   }
 
   try {
-    return c.json(await loadRepoDiff(abs, file, staged));
+    return c.json(await loadRepoDiff(abs, file, staged, { mayRead: fileCheck(c) }));
   } catch (error) {
+    if (error instanceof RefusedRepoDiffError) return refuseFile(c);
     const message = error instanceof Error ? error.message : "diff failed";
     const status = error instanceof StaleRepoDiffError ? 404
       : message === "symlinks and non-files cannot be diffed" ? 400

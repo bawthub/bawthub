@@ -27,7 +27,7 @@ function providerStatus(empty: boolean, configured: boolean, accounts: AccountsS
  * with nothing on them yet, catalog models not on any account, and the
  * provider's account upkeep (TASK-3709).
  */
-export function ProviderGroup({ providerKey, models, unroutedModels, accessPaths, lanes, botCount, accounts, accountsStatus, onAccountsChanged, open, accountsOpen, onToggle, onAddSetup, onAddModel, onAddToLane, onAddDownloaded, onManage, onEditModel, onDeleteModel, onProviderSettings, movingSlug, onMoveBot }: { providerKey: string; models: CatalogModel[]; unroutedModels: CatalogModel[]; accessPaths: ModelAccessPath[]; lanes: AccessLane[]; botCount: number; accounts: ProviderDescriptor[]; accountsStatus: AccountsState; onAccountsChanged: () => void; open: boolean; accountsOpen: boolean; onToggle: () => void; onAddSetup: (modelKey: string) => void; onAddModel: () => void; onAddToLane: (access: ModelAccessPath) => void; onAddDownloaded: (pull: OllamaPull) => void; onManage: (lane: AccessLane, row: AccessLane["rows"][number]) => void; onEditModel: (model: CatalogModel, routes: ModelEndpoint[]) => void; onDeleteModel: (model: CatalogModel) => void; onProviderSettings: () => void; movingSlug: string | null; onMoveBot: (bot: MovableBot) => void }) {
+export function ProviderGroup({ providerKey, models, unroutedModels, accessPaths, lanes, botCount, accounts, accountsStatus, onAccountsChanged, canManage, open, accountsOpen, onToggle, onAddSetup, onAddModel, onAddToLane, onAddDownloaded, onManage, onEditModel, onDeleteModel, onProviderSettings, movingSlug, onMoveBot }: { providerKey: string; models: CatalogModel[]; unroutedModels: CatalogModel[]; accessPaths: ModelAccessPath[]; lanes: AccessLane[]; botCount: number; accounts: ProviderDescriptor[]; accountsStatus: AccountsState; onAccountsChanged: () => void; canManage: boolean; open: boolean; accountsOpen: boolean; onToggle: () => void; onAddSetup: (modelKey: string) => void; onAddModel: () => void; onAddToLane: (access: ModelAccessPath) => void; onAddDownloaded: (pull: OllamaPull) => void; onManage: (lane: AccessLane, row: AccessLane["rows"][number]) => void; onEditModel: (model: CatalogModel, routes: ModelEndpoint[]) => void; onDeleteModel: (model: CatalogModel) => void; onProviderSettings: () => void; movingSlug: string | null; onMoveBot: (bot: MovableBot) => void }) {
   const usedLanes = lanes.filter(laneInUse);
   const emptyLanes = lanes.filter((lane) => !laneInUse(lane));
   const empty = usedLanes.length === 0;
@@ -54,12 +54,12 @@ export function ProviderGroup({ providerKey, models, unroutedModels, accessPaths
       <ChevronDown className={clsx("h-4 w-4 shrink-0 text-white/30 transition-transform", open && "rotate-180")} />
     </button>
     {open ? <div className="border-t border-white/[0.1]">
-      <div className="flex min-h-10 items-center justify-end gap-1.5 border-b border-white/[0.06] px-2">
+      {canManage ? <div className="flex min-h-10 items-center justify-end gap-1.5 border-b border-white/[0.06] px-2">
         <button type="button" onClick={onProviderSettings} className="inline-flex min-h-8 items-center gap-1 rounded-md px-2 text-caption text-white/50 hover:bg-white/[0.06] hover:text-white"><Settings2 className="h-3 w-3" /> Provider setup</button>
         <button type="button" onClick={onAddModel} className="inline-flex min-h-8 items-center gap-1 rounded-md bg-cyan-400/10 px-2 text-caption text-cyan-100 hover:bg-cyan-400/20"><Plus className="h-3 w-3" /> Add model</button>
-      </div>
-      {usedLanes.length ? <ProviderAccessLanes lanes={usedLanes} movingSlug={movingSlug} onMoveBot={onMoveBot} onAddToLane={onAddToLane} onAddDownloaded={onAddDownloaded} onManage={onManage} /> : null}
-      <UnusedAccessShortcuts lanes={emptyLanes} onAddToLane={onAddToLane} />
+      </div> : null}
+      {usedLanes.length ? <ProviderAccessLanes canManage={canManage} lanes={usedLanes} movingSlug={movingSlug} onMoveBot={onMoveBot} onAddToLane={onAddToLane} onAddDownloaded={onAddDownloaded} onManage={onManage} /> : null}
+      {canManage ? <UnusedAccessShortcuts lanes={emptyLanes} onAddToLane={onAddToLane} /> : null}
       {unroutedModels.length ? <div className="border-t border-white/[0.06]">
         <p className="px-3 pt-2.5 text-caption font-medium uppercase tracking-[0.14em] text-white/35">Not on an account yet</p>
         <div className="divide-y divide-white/[0.06]">{unroutedModels.map((model) => {
@@ -67,13 +67,15 @@ export function ProviderGroup({ providerKey, models, unroutedModels, accessPaths
           return <div key={model.id} title={model.description || undefined} className="flex min-h-12 items-center gap-2 px-3 py-1.5">
             <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-300/75" title="Needs setup" />
             <h3 className="min-w-0 flex-1 truncate text-body font-medium text-white/75">{name}</h3>
+            {canManage ? <>
             <button type="button" title="Edit model" aria-label={`Edit ${name}`} onClick={() => onEditModel(model, [])} className="inline-flex h-9 w-9 items-center justify-center rounded-md text-white/45 hover:bg-white/[0.07] hover:text-white md:w-auto md:gap-1 md:px-2"><Pencil className="h-3 w-3" /><span className="hidden text-caption md:inline">Edit</span></button>
             <button type="button" title="Put it on an account" aria-label={`Set up ${name}`} onClick={() => onAddSetup(model.key)} className="inline-flex h-9 w-9 items-center justify-center rounded-md bg-cyan-400/10 text-cyan-100 md:w-auto md:gap-1 md:px-2"><Plus className="h-3 w-3" /><span className="hidden text-caption md:inline">Set up</span></button>
             <button type="button" title={`Delete ${name}`} aria-label={`Delete ${name}`} onClick={() => onDeleteModel(model)} className="inline-flex h-9 w-9 items-center justify-center rounded-md text-red-300/50 hover:bg-red-500/10 hover:text-red-200 md:w-auto md:gap-1 md:px-2"><Trash2 className="h-3 w-3" /><span className="hidden text-caption md:inline">Delete</span></button>
+            </> : null}
           </div>;
         })}</div>
       </div> : null}
-      {accounts.length ? <ProviderAccountsDisclosure accounts={accounts} status={accountsStatus} forceOpen={accountsOpen} onChanged={onAccountsChanged} /> : null}
+      {canManage && accounts.length ? <ProviderAccountsDisclosure accounts={accounts} status={accountsStatus} forceOpen={accountsOpen} onChanged={onAccountsChanged} /> : null}
     </div> : null}
   </article>;
 }

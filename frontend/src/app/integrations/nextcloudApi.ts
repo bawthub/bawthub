@@ -1,3 +1,6 @@
+import { failureInWords } from "@/lib/requestError";
+import { failureShownByCaller } from "@/lib/backgroundRequest";
+
 const BASE = "/api/chat/proxy/v1/integrations/nextcloud-talk";
 
 export interface TalkBinding {
@@ -45,21 +48,23 @@ export class TalkError extends Error {
 }
 
 async function request<T>(path: string, method = "GET", body?: unknown): Promise<T> {
-  const response = await fetch(`${BASE}${path}`, {
+  const init: RequestInit = {
     method, cache: "no-store", credentials: "same-origin",
     ...(body === undefined ? {} : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
-  });
+  };
+  // The panel shows each failed read, with a way to try again.
+  const response = await fetch(`${BASE}${path}`, method === "GET" ? failureShownByCaller(init) : init);
   const payload = await response.json().catch(() => null);
   if (!response.ok) {
     const detail = payload?.detail;
     if (detail && typeof detail === "object" && typeof detail.code === "string" && typeof detail.message === "string") {
-      throw new TalkError(detail.code, detail.message);
+      throw failureInWords(response, new TalkError(detail.code, detail.message));
     }
     // Turned away by the app server, before the setup routes ran.
     if (typeof payload?.code === "string" && typeof payload.error === "string") throw new TalkError(payload.code, payload.error);
-    throw new TalkError(response.status === 404 ? "backend_not_ready" : "request_failed", response.status === 404
+    throw failureInWords(response, new TalkError(response.status === 404 ? "backend_not_ready" : "request_failed", response.status === 404
       ? "Nextcloud setup is not active on the backend yet. Your existing rooms have not changed."
-      : "The Nextcloud setup request failed. Check backend availability and try again.");
+      : "The Nextcloud setup request failed. Check backend availability and try again."));
   }
   if (!payload || typeof payload !== "object") throw new TalkError("invalid_response", "The setup server returned an unreadable response.");
   return payload as T;

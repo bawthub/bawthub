@@ -126,6 +126,8 @@ export interface CallWindowLinkOptions {
   send: (frame: Frame) => void;
   /** Show this bot in the avatar window. */
   chooseBot: (bot: string) => void;
+  /** The call on screen went on with another bot (TASK-4241). */
+  callMoved: (bot: string) => void;
   notice: (message: string) => void;
   /** Stop whatever this window is reading aloud. */
   silence: () => void;
@@ -140,7 +142,7 @@ export interface CallWindowLink {
   dispose: () => void;
 }
 
-export function createCallWindowLink({ avatar, send, chooseBot, notice, silence }: CallWindowLinkOptions): CallWindowLink {
+export function createCallWindowLink({ avatar, send, chooseBot, callMoved, notice, silence }: CallWindowLinkOptions): CallWindowLink {
   const store = useVoiceCallControls;
   let role: Role = "idle";
   let online = false;
@@ -439,7 +441,9 @@ export function createCallWindowLink({ avatar, send, chooseBot, notice, silence 
           // Another window's call: forget the conversation of the last one here.
           if (role === "idle") store.setState({ callThread: null });
           sentSettings = settingsOf(store.getState());
-          watch(String(msg.bot_id ?? ""), !!msg.running, (msg.state ?? {}) as Partial<SharedCall>);
+          const bot = String(msg.bot_id ?? "");
+          watch(bot, !!msg.running, (msg.state ?? {}) as Partial<SharedCall>);
+          if (msg.moved === true) callMoved(bot);
         }
         break;
       case "state":

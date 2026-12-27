@@ -5,7 +5,7 @@
  * bot never claims a move that didn't happen.
  */
 import { chatRouteBot } from "@/lib/botRoute";
-import { supportsWorkspaceSplit } from "./workspaceRoutes";
+import { supportsWorkspaceSplit } from "@/lib/workspaceRoutes";
 import { artifactPopupOnTop, readArtifactPopup } from "@/lib/artifactPopupUrl";
 import { artifactIdFromLink } from "@/lib/playgroundPath";
 import { isTaskRef, normalizeTaskRef } from "@/lib/taskLink";

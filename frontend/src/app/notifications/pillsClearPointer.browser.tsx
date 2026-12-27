@@ -148,6 +148,30 @@ export async function verifyPillsClearPointer() {
     offerUndo();
     await wait(400);
     checks["one that arrives under a still mouse moves away"] = !document.elementFromPoint(x, y)?.closest(".event-ticker > li");
+
+    // On the way up, a page button under the row's bottom edge (TASK-4314).
+    const rowBottom = document.querySelector<HTMLElement>(".event-ticker")!.closest("aside")!.offsetHeight;
+    const comeUpOver = async (shown: number) => {
+      button.style.top = `${rowBottom + shown - 28}px`;
+      button.style.left = `${x - 60}px`;
+      button.style.height = "28px";
+      document.body.append(button);
+      clear();
+      await move(x, 400);
+      await wait(SETTLED_MS);
+      offerUndo();
+      await wait(400);
+      for (let at = rowBottom + 60; at > rowBottom + shown / 2; at -= 3) await move(x, at);
+      await wait(100);
+    };
+    await comeUpOver(20);
+    checks["a button that mostly shows stays pressable"] = document.elementFromPoint(x, rowBottom + 10) === button;
+    for (let at = rowBottom + 10; at > y; at -= 3) await move(x, at);
+    await move(x, y);
+    await wait(100);
+    checks["Undo stays put across a button it only clips"] = document.elementFromPoint(x, y)?.textContent === "Undo";
+    await comeUpOver(8);
+    checks["a button it mostly covers is cleared"] = pillTop()! >= button.getBoundingClientRect().bottom;
   } finally {
     button.remove();
     clear();

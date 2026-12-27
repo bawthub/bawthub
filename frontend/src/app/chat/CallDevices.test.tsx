@@ -1,5 +1,5 @@
 /** TASK-3798: what the microphone and speaker picker says and does. */
-import "./RecallEvidence.mounted.dom";
+import "@/lib/testing/dom";
 import assert from "node:assert/strict";
 import { beforeEach, test } from "node:test";
 import React, { act } from "react";

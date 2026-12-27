@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { friendlyModelName, suggestedModelName } from "./modelNames";
+import { friendlyModelName, listedModelName } from "./modelNames";
 
-test("an OpenRouter model is suggested under its own name, without the vendor (TASK-3851)", () => {
-  assert.equal(suggestedModelName("openrouter", "acme/acme-v4.1-flash", "ACME: ACME V4.1 Flash"), "ACME V4.1 Flash");
-  assert.equal(suggestedModelName("openrouter", "acme/acme-v4.1-flash", ""), "Acme V4.1 Flash");
-  assert.equal(suggestedModelName("ollama", "qwen:8b", "8B, 5 GB"), "Qwen:8b");
+test("a listed model uses the server's name, or one made from its ID (TASK-3851, TASK-4234)", () => {
+  assert.equal(listedModelName({ id: "acme/acme-v4.1-flash", name: "ACME V4.1 Flash" }), "ACME V4.1 Flash");
+  assert.equal(listedModelName({ id: "acme/acme-v4.1-flash" }), "Acme V4.1 Flash");
+  assert.equal(friendlyModelName("openai/gpt-6.3-astra"), "GPT 6.3 Astra", "one spelling (TASK-4306)");
   assert.equal(friendlyModelName("Model-Q4_K_M.gguf"), "Model Q4 K M");
 });

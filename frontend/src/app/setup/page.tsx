@@ -5,12 +5,13 @@ import { SECONDARY } from "@/app/start/styles";
 import { emitAppEvent } from "@/lib/appEvents";
 import { Notice } from "@/lib/ui/Notice";
 import { AccountStep } from "./AccountStep";
-import { createOrResumeFirstBot, firstBotMayExist } from "./api";
+import { createOrResumeFirstBot, firstBotMayExist, getFirstBotDefaults } from "./api";
 import { BotsStep, type BotMode } from "./BotsStep";
 import type { ReadyConnection } from "./connection";
 import { ConnectStep } from "./ConnectStep";
 import { setupRouteReady } from "./connectionValidation";
 import { FinishStep } from "./FinishStep";
+import { useTopicCheck } from "@/app/start/useTopicCheck";
 import { chosenFirstJob, cleanFirstJob, FIRST_JOB_BLOCKER, FIRST_JOB_STORAGE_KEY, readFirstJob, type FirstJob, type FirstJobDraft } from "./firstJob";
 import { detectFirstRun, shouldLeaveSetup } from "./firstRun";
 import { readPendingLineup } from "./presetLineup";
@@ -62,15 +63,16 @@ export default function SetupPage() {
   const steps: StepName[] = knownUserCount === 0 ? ["account", ...MAIN_STEPS] : [...MAIN_STEPS];
   const isLast = stepName === "first-job";
   const pastConnect = stepName === "bots" || isLast;
+  const topicCheck = useTopicCheck((isLast && newInstall && firstJob.topic) || "");
 
-  const { draft, setDraft } = useFirstBotDraft(pastConnect);
+  const { draft, setDraft, idPending } = useFirstBotDraft();
   const install = useInstallStatus(pastConnect);
   const { voice, runtime, runtimeReady } = install;
   // Speech was installed: the bot Setup opens speaks its replies (TASK-3012).
   const speak = voice !== null && voice.mode !== "off";
   const openBot = (slug: string, start: boolean) => openSetupChat(slug, { speak, start });
   const connections = useSetupConnections({ adminReady, mainStep, draft, setDraft });
-  const { seeded, seedError, connection, answer, testing, modelIssue } = connections;
+  const { seeded, seedError, connection, answer, testing, deciding, modelIssue } = connections;
   const lineup = useSetupLineup({ pendingLineup, pastConnect, seeded, teamModels: connections.teamModels, openBot });
   const { lineupPending, lineupApplying, starterName } = lineup;
 
@@ -105,20 +107,19 @@ export default function SetupPage() {
   }
 
   function customBotIssue(): string | null {
+    if (!draft.name.trim()) return "Give the bot a name.";
     if (modelIssue) return modelIssue;
     if (draft.endpointId === null) return "Choose a model for your bot.";
-    if (!draft.name.trim()) return "Give the bot a name.";
-    if (!isNewBotSlug(draft.slug)) return NEW_BOT_SLUG_RULE;
-    if (!draft.systemPrompt.trim()) return "System prompt is required.";
+    if (!isNewBotSlug(draft.slug)) return `Change the bot ID under Advanced. ${NEW_BOT_SLUG_RULE}`;
     return null;
   }
 
-  // "" stops Continue without a reason on screen, while something is still loading.
+  // "" stops Continue without a reason on screen: something is still loading, or a warning already asks.
   const stepBlocker: string | null = (() => {
     if (stepName === "connect") {
       // An install with bots already runs on something, whatever was tested here.
       if (connection || ((knownBotCount ?? 0) > 0 && connections.routes?.some(setupRouteReady))) return null;
-      return !seeded || testing ? "" : answer ? "Connect it to go on." : "Pick one to go on.";
+      return !seeded || testing || deciding ? "" : answer ? "Connect it to go on." : "Pick one to go on.";
     }
     if (isLast && !runtimeReady) {
       return runtime ? "The bot service isn't answering yet." : "Checking the bot service…";
@@ -126,8 +127,10 @@ export default function SetupPage() {
     if (pastConnect && !lineupPending) {
       const issue = botMode === "presets" ? lineup.lineupIssue() : customBotIssue();
       if (issue) return issue;
+      if (botMode === "custom" && idPending) return "";
     }
-    if (isLast && newInstall && !lineupPending && firstJob.topic === undefined) return FIRST_JOB_BLOCKER;
+    if (isLast && newInstall && !lineupPending && !chosenFirstJob(firstJob)) return FIRST_JOB_BLOCKER;
+    if (topicCheck.refused) return topicCheck.refused;
     return null;
   })();
 
@@ -143,6 +146,8 @@ export default function SetupPage() {
     if (issue) throw new Error(issue);
     const pendingSlug = window.localStorage.getItem(PENDING_BOT_STORAGE_KEY);
     const slug = draft.slug.trim().toLowerCase();
+    // Nothing typed makes a general helper, on the server's own prompt.
+    const systemPrompt = draft.systemPrompt.trim() ? draft.systemPrompt : (await getFirstBotDefaults()).default_system_prompt;
     // Record in-flight work before the POST, including a tab reload while
     // the response is pending. Do not treat this attempt as its own replay.
     window.localStorage.setItem(PENDING_BOT_STORAGE_KEY, slug);
@@ -152,7 +157,7 @@ export default function SetupPage() {
         slug,
         name: draft.name,
         description: draft.description,
-        systemPrompt: draft.systemPrompt,
+        systemPrompt,
         avatar: draft.avatar,
         color: draft.color,
         ...(job ? { firstJob: job } : {}),
@@ -249,7 +254,7 @@ export default function SetupPage() {
               </Retry>
             ) : stepName === "connect" ? (
               seeded && connection !== undefined ? (
-                <ConnectStep answer={answer} onAnswer={connections.setAnswer} connection={connection} onConnection={changeConnection} testing={testing} onTesting={connections.setTesting} />
+                <ConnectStep answer={answer} onAnswer={connections.setAnswer} connection={connection} onConnection={changeConnection} testing={testing} onTesting={connections.setTesting} onDeciding={connections.setDeciding} />
               ) : seedError ? (
                 <Retry onRetry={connections.retryPrepare}>
                   Setup couldn’t get ready: {seedError}
@@ -266,7 +271,7 @@ export default function SetupPage() {
                 ) : (
                   <FinishStep botMode={botMode} contactName={contactName} newInstall={newInstall} adminReady={adminReady}
                     connections={connections} lineup={lineup} install={install} draft={draft}
-                    firstJob={firstJob} onFirstJob={setFirstJob}
+                    firstJob={firstJob} onFirstJob={setFirstJob} topicCheck={topicCheck}
                     finalizing={finalizing} finalizeError={finalizeError} agentCreated={agentCreated}
                     onEditBots={() => setMainStep("bots")} onRecheck={() => void recheckModel()}
                     onOpenBot={(slug) => void openBot(slug, newInstall)} />

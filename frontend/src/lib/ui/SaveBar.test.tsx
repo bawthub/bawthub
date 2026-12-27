@@ -141,3 +141,57 @@ test("TASK-3711: an own scope (a dialog) keeps its edits on its own bar, not the
   assert.ok(page.q("[data-dialog]")?.contains(bars[0] as unknown as Node), "the bar is inside the dialog");
   await act(async () => page.root.unmount());
 });
+
+test("TASK-4302: an editor with its own Save asks before leaving but shows no bar", async () => {
+  function OwnSave() {
+    const [draft, setDraft] = useState("a");
+    SaveBar.useSaveSection({ dirty: draft !== "a", discard: () => setDraft("a") });
+    return <button type="button" data-field="own" data-value={draft} onClick={() => setDraft("a!")}>own</button>;
+  }
+  const page = await mount(<SaveBar.SaveBarScope>
+    <OwnSave /><Field name="page" onSave={async () => undefined} /><Switcher />
+  </SaveBar.SaveBarScope>);
+  const answer = (label: string) => page.click([...document.querySelectorAll('[role="dialog"] button')]
+    .find((el) => el.textContent === label) as HTMLElement | undefined);
+  await page.click(page.q('[data-field="own"]'));
+  assert.equal(page.q('[data-testid="page-save-bar"]') === null, true);
+  await page.click(page.q('[data-field="page"]'));
+  await page.click(page.button("Discard"));
+  assert.equal(page.value("page"), "a");
+  assert.equal(page.value("own"), "a!", "the bar's Discard leaves it alone");
+  await page.click(page.q("[data-switch]"));
+  await answer("Leave");
+  assert.equal(page.value("own"), "a");
+  await act(async () => page.root.unmount());
+});
+
+test("TASK-4324: closing an edited dialog asks once, and an untouched one just closes", async () => {
+  function Editor() {
+    const [open, setOpen] = useState(true);
+    return open ? <Inside close={() => setOpen(false)} /> : <p data-closed />;
+  }
+  function Inside({ close }: { close: () => void }) {
+    const [draft, setDraft] = useState("");
+    const ask = SaveBar.useCloseEditor(!!draft, close);
+    return <><button type="button" onClick={() => setDraft("x")}>type</button><button type="button" onClick={ask}>close</button></>;
+  }
+  const untouched = await mount(<Editor />);
+  await untouched.click(untouched.button("close"));
+  assert.ok(untouched.q("[data-closed]"));
+  await act(async () => untouched.root.unmount());
+
+  const page = await mount(<SaveBar.SaveBarScope><Editor /></SaveBar.SaveBarScope>);
+  const dialogs = () => [...document.querySelectorAll('[role="dialog"]')];
+  const answer = (label: string) => page.click([...document.querySelectorAll('[role="dialog"] button')]
+    .find((el) => el.textContent === label) as HTMLElement | undefined);
+  await page.click(page.button("type"));
+  await page.click(page.button("close"));
+  await page.click(page.button("close"));
+  assert.equal(dialogs().length, 1, "one question, however often it is pressed");
+  await answer("Keep editing");
+  assert.ok(!page.q("[data-closed]"));
+  await page.click(page.button("close"));
+  await answer("Discard");
+  assert.ok(page.q("[data-closed]"));
+  await act(async () => page.root.unmount());
+});

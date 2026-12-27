@@ -14,13 +14,11 @@ import type { AppEnv } from "../lib/env";
 import { prisma } from "../lib/prisma";
 import { publishFeedbackChanged } from "../lib/taskWrites/publish";
 import { boundUser } from "../lib/identity/requestUser";
-import { isPoseBone, parsePoseAnimation, type Quat } from "../../src/lib/avatarPoseAnimation";
+import { isPoseBone, parsePoseAnimation, type PoseEdit, type Quat } from "../../src/lib/avatarPoseAnimation";
 
 export const avatarClipOverrideRoutes = new Hono<AppEnv>();
 
 const MAX_EDITS = 2000;
-
-export interface PoseEdit { t: number; bone: string; before: Quat; after: Quat }
 
 const isQuat = (q: unknown): q is Quat => Array.isArray(q) && q.length === 4 && q.every((v) => typeof v === "number" && Number.isFinite(v));
 

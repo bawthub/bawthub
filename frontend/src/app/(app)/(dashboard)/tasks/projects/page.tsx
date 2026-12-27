@@ -225,11 +225,12 @@ export default function AgentsPage() {
           >
             <div className="space-y-1.5">
               <div className="flex items-center justify-between mb-1">
-                <span className="text-caption text-white/35">Drag project tasks here to unassign</span>
+                {/* Only card rows drag, and their grip shows from sm up. */}
+                {viewMode !== "grid" && <span className="hidden text-caption text-white/35 sm:inline">Drag project tasks here to unassign</span>}
                 <button
                   type="button"
                   onClick={() => setShowCreateTask(true)}
-                  className="inline-flex items-center gap-1 text-caption text-blue-400 hover:text-blue-300 transition"
+                  className="ml-auto inline-flex items-center gap-1 text-caption text-blue-400 hover:text-blue-300 transition"
                 >
                   <Plus className="h-3 w-3" /> New task
                 </button>
@@ -239,7 +240,7 @@ export default function AgentsPage() {
                 <TaskDataGrid tasks={filteredUnassignedTasks} searchQuery={debouncedSearch} maxHeightClass="max-h-[60vh]" />
               ) : (
                 filteredUnassignedTasks.map((task) => (
-                  <TaskRow key={task.id} task={task} draggable targetTaskId={targetTaskId} onTargetReached={handleTargetReached} searchQuery={debouncedSearch} onOpenAppContextMenu={handleOpenTaskContextMenu} />
+                  <TaskRow key={task.id} task={task} targetTaskId={targetTaskId} onTargetReached={handleTargetReached} searchQuery={debouncedSearch} onOpenAppContextMenu={handleOpenTaskContextMenu} />
                 ))
               )}
             </div>

@@ -347,6 +347,8 @@ function StatusActionsPopover(props: StatusActionsPopoverProps): React.ReactElem
         onClick={() => { setVoicePopupBot(null); setComposerActionsOpen((p) => !p); }}
         onMouseDown={(e) => e.preventDefault()}
         aria-label="Menu"
+        aria-haspopup="menu"
+        aria-expanded={composerActionsOpen}
         className={floating
           ? `w-9 h-9 border border-white/[0.08] flex items-center justify-center rounded-full bg-slate-950/70 backdrop-blur-md shadow-lg text-white/70 transition-all ${btnClass}`
           : `${COMPOSER_ICON_BUTTON} ${composerActionsOpen ? COMPOSER_ICON_BUTTON_OPEN : ""} ${btnClass}`}

@@ -2,6 +2,7 @@ package com.bawthub.app
 
 import android.app.Activity
 import android.content.Intent
+import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import java.security.MessageDigest
 import android.net.Uri
@@ -49,6 +50,10 @@ object Updater {
         }
         return told!!
     }
+
+    /** What to say when the server's app is no newer than this phone's; null when it is newer. */
+    internal fun upToDate(offered: Long, installed: Long, installedName: String?): String? =
+        if (offered > installed) null else "The app is up to date ($installedName)."
 
     fun check(activity: MainActivity) {
         if (running) return
@@ -110,8 +115,8 @@ object Updater {
 
     private fun install(activity: MainActivity, server: Servers.Server, offer: Answer.Offer) {
         val (offered, name, certs) = offer
-        val installed = installedVersionCode(activity)
-        if (offered <= installed) return toast(activity, "The app is up to date ($name).")
+        val pkg = activity.packageManager.getPackageInfo(activity.packageName, 0)
+        upToDate(offered, versionCode(pkg), pkg.versionName)?.let { return toast(activity, it) }
         // TASK-3057: a server's own build and the published general app are signed
         // differently; Android rejects an update signed by another key.
         if (certs.isNotEmpty() && installedCertSha256(activity).none { it in certs }) {
@@ -146,11 +151,9 @@ object Updater {
     private inline fun <T> HttpURLConnection.use(block: (HttpURLConnection) -> T): T =
         try { block(this) } finally { disconnect() }
 
-    private fun installedVersionCode(activity: Activity): Long {
-        val info = activity.packageManager.getPackageInfo(activity.packageName, 0)
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) info.longVersionCode
-        else @Suppress("DEPRECATION") info.versionCode.toLong()
-    }
+    private fun versionCode(pkg: PackageInfo): Long =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) pkg.longVersionCode
+        else @Suppress("DEPRECATION") pkg.versionCode.toLong()
 
     /** This app's signing certificates as upper-case colon hex, like app.json's certSha256. */
     private fun installedCertSha256(activity: Activity): Set<String> {

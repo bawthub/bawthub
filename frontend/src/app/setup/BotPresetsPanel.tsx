@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { BotPreset, BotPresetRow, BotPresetsState } from "./api";
-import { EmojiPickerPopup } from "./BotIdentityFields";
+import { EmojiPickerPopup } from "@/app/botForm/EmojiPickerPopup";
 import { presetModelLabel, type PresetIdentity, type TeamModelOption } from "./presetLineup";
 import { LOCKED_COORDINATOR_NOTE, lockedCoordinator } from "./teamPlan";
 import { Notice } from "@/lib/ui/Notice";

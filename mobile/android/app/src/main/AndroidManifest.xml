@@ -69,6 +69,37 @@
             android:exported="false"
             android:foregroundServiceType="phoneCall|microphone" />
 
+        <!-- Notifications (Push.kt): the push library hands messages over here, inside the app. -->
+        <service
+            android:name=".MessagePushService"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="org.unifiedpush.android.connector.PUSH_EVENT" />
+            </intent-filter>
+        </service>
+
+        <!-- A tapped notification; hands its page to MainActivity without showing anything. -->
+        <activity
+            android:name=".NotificationTapActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.NoDisplay" />
+
+        <!-- A bot's incoming call (RingService.kt), and its Answer button, which shows nothing itself. -->
+        <service
+            android:name=".RingService"
+            android:exported="false"
+            android:foregroundServiceType="phoneCall" />
+        <activity
+            android:name=".RingService$RingAnswerActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.NoDisplay" />
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"
@@ -90,6 +121,10 @@
             <category android:name="android.intent.category.BROWSABLE" />
             <data android:scheme="https" />
         </intent>
+        <!-- "Take photo": without this the camera app looks missing and the photo gallery opens instead. -->
+        <intent>
+            <action android:name="android.media.action.IMAGE_CAPTURE" />
+        </intent>
         <!-- The assistant sheet's speech recognizer. -->
         <intent>
             <action android:name="android.speech.RecognitionService" />
@@ -109,6 +144,10 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- On vibrate, call chimes play as short vibrations. -->
     <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- A bot's call lights the screen and keeps its banner up (RingService.kt). -->
+    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.TURN_SCREEN_ON" />
     <!-- The "Update app" shortcut hands a downloaded build to Android's installer. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />

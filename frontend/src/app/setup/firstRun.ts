@@ -5,6 +5,8 @@ import { takeBootUserCount } from "@/lib/auth/bootAuth";
 export interface FirstRunSnapshot {
   botCount: number | null;
   userCount: number | null;
+  /** False only when someone who isn't an admin finds no bots: they can't set any up. */
+  canSetUp?: boolean;
 }
 
 export type FirstRunStatus =
@@ -27,7 +29,7 @@ export function userProfileCount(value: unknown): number | null {
 }
 
 export function getFirstRunStatus(snapshot: FirstRunSnapshot): FirstRunStatus {
-  if (snapshot.botCount === 0 || snapshot.userCount === 0) {
+  if (snapshot.userCount === 0 || (snapshot.botCount === 0 && snapshot.canSetUp !== false)) {
     return { state: "setup-required", snapshot };
   }
 
@@ -69,6 +71,16 @@ async function fetchCount(
   }
 }
 
+/** Whether to send this person to setup when they see no bots. Every bot may be private (TASK-4325). */
+async function mayAddBots(): Promise<boolean> {
+  try {
+    const response = await fetch("/api/admin-access", { cache: "no-store" });
+    return !response.ok || (await response.json() as { isAdmin?: unknown }).isAdmin !== false;
+  } catch {
+    return true;
+  }
+}
+
 /**
  * The profiles API does not expose tenant roles yet, so the first non-default
  * user profile is the current first-admin marker. When auth gains an explicit
@@ -96,5 +108,6 @@ export async function detectFirstRun(queryClient?: QueryClient): Promise<FirstRu
         ),
   ]);
 
-  return getFirstRunStatus({ botCount, userCount });
+  const canSetUp = botCount !== 0 || userCount === 0 || await mayAddBots();
+  return getFirstRunStatus({ botCount, userCount, canSetUp });
 }

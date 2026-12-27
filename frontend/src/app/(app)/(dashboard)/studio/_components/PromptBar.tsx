@@ -23,6 +23,7 @@ import PromptSettings, {
   settingsSummary,
   type Mode,
   type PromptBarOption,
+  type PromptModel,
   type PromptSettingsValues,
 } from "./PromptSettings";
 
@@ -78,9 +79,10 @@ interface PromptBarProps {
   negativePrompt?: string;
   onNegativePromptChange?: (text: string) => void;
   disabled?: boolean;
-  provider: string;
-  providerOptions: PromptBarOption[];
-  onProviderChange: (provider: string) => void;
+  model: PromptModel | null;
+  onPickModel: () => void;
+  /** The model picker is open on top: the settings stay put beneath it. */
+  pickingModel?: boolean;
   aspectRatio: string;
   aspectOptions?: PromptBarOption[];
   onAspectRatioChange: (ratio: string) => void;
@@ -97,9 +99,9 @@ export default function PromptBar({
   mode = "image",
   onSubmit,
   disabled,
-  provider,
-  providerOptions,
-  onProviderChange,
+  model,
+  onPickModel,
+  pickingModel = false,
   aspectRatio,
   aspectOptions,
   onAspectRatioChange,
@@ -165,16 +167,15 @@ export default function PromptBar({
   const rootRef = useRef<HTMLDivElement>(null);
   const settingsRef = useRef<HTMLDivElement>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  useDismissComposerActions(settingsOpen, settingsRef, setSettingsOpen);
+  useDismissComposerActions(settingsOpen && !pickingModel, settingsRef, setSettingsOpen);
   // Chat's rule: on touch, typing hands the row to the text; send stays.
   const isTouch = useTouchDevice();
   const collapseForTyping = isTouch && prompt.trim().length > 0;
 
   const settings: PromptSettingsValues = {
     mode,
-    provider,
-    providerOptions,
-    onProviderChange,
+    model,
+    onPickModel,
     resolution,
     resolutionOptions: resolutionOptions ?? RESOLUTIONS[mode],
     onResolutionChange,
@@ -297,8 +298,9 @@ export default function PromptBar({
       if (img.naturalWidth > 0 && img.naturalHeight > 0) {
         const ar = img.naturalWidth / img.naturalHeight;
         setSourceAspect(ar);
-        // Snap within what this provider offers, never the generic list.
-        if (shouldSnap) onAspectRatioChange(closestAspect(ar, settings.aspectOptions));
+        // Snap within what this provider offers, never the generic list. While
+        // that isn't known, the saved shape stands.
+        if (shouldSnap && settings.aspectOptions.length > 0) onAspectRatioChange(closestAspect(ar, settings.aspectOptions));
       }
     };
     img.src = attached.previewUrl;
@@ -426,12 +428,12 @@ export default function PromptBar({
                 onClick={() => setSettingsOpen((open) => !open)}
                 aria-expanded={settingsOpen}
                 aria-haspopup="dialog"
-                title={summary}
-                aria-label={`Settings: ${summary}`}
+                title={summary || "Settings"}
+                aria-label={summary ? `Settings: ${summary}` : "Settings"}
                 className={`${ICON_BTN} relative sm:w-auto sm:gap-1.5 sm:px-2 ${settingsOpen ? "bg-white/12 text-white" : ""}`}
               >
                 <SlidersHorizontal className="h-4 w-4" />
-                <span className="hidden max-w-[14rem] truncate text-caption font-medium sm:inline">{summary}</span>
+                <span className="hidden max-w-[18rem] truncate text-caption font-medium sm:inline">{summary || "Settings"}</span>
                 {negativePrompt.trim() && onNegativePromptChange && (
                   <span className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-cyan-300 sm:hidden" aria-hidden />
                 )}

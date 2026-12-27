@@ -250,18 +250,21 @@ async def test_voice_filter_learns_only_a_sent_turn() -> None:
     """TASK-2957: a cancelled review (maybe a bystander) teaches nothing."""
     handler, _ = _handler()
     handler.review.seconds = 5
+    handler.turn_word_secs = [1.0, 1.4]
     await handler.review.submit_or_review()
-    assert handler.review.pending_learn is not None
+    assert handler.review.pending_learn == [1.0, 1.4]
     await handler.review.cancel_pending()
     assert handler.review.pending_learn is None
 
-    spawned: list[tuple[float, float]] = []
+    spawned: list[tuple[list[float], list[float]]] = []
     real = BawtHubHandler()
     real.review._spawn_learn = lambda a, b: spawned.append((a, b))  # type: ignore[method-assign]
-    real.review.pending_learn = (1.0, 4.0)
+    real.review.pending_learn = [1.0, 1.4]
+    # Turned away during the countdown, after the turn was put up for review.
+    real.rejected_secs.append(3.2)
     real.reply.over = False  # stop right after the learning step
     await real.generate_response()
-    assert spawned == [(1.0, 4.0)]
+    assert spawned == [([1.0, 1.4], [3.2])]
     assert real.review.pending_learn is None
 
 
@@ -366,6 +369,37 @@ async def test_noise_is_dropped_not_sent(monkeypatch: pytest.MonkeyPatch) -> Non
     ]
     assert any(isinstance(e, ora.BawtHubUtteranceDiscarded) for e in events)
     assert handler.phase == "listening"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("text", "theirs", "kept"),
+    [
+        ("oh my list today today", {1.0, 1.5, 2.0, 2.5, 3.0}, True),
+        ("oh my list today today", {1.0, 1.5}, False),
+        ("oh my list today today", set(), False),
+        ("um and", {1.0, 1.5}, False),
+    ],
+)
+async def test_the_callers_own_words_are_not_noise(
+    monkeypatch: pytest.MonkeyPatch, text: str, theirs: set[float], kept: bool
+) -> None:
+    """TASK-4338: an odd line in the caller's voice is a mishearing. Having
+    heard the caller earlier in the call says nothing about this line."""
+    _cleanup(monkeypatch, "", drop=True)
+    handler, sent = _handler(text)
+    monkeypatch.setattr(type(handler.voice_filter), "active", True)
+    handler.voice_filter.confirmed = True
+    handler.turn_word_secs = [1.0 + i / 2 for i in range(len(text.split()))]
+
+    async def caller(start: float, end: float) -> bool:
+        return (start + end) / 2 in theirs
+
+    monkeypatch.setattr(handler.voice_filter, "caller_throughout", caller)
+    handler.review.seconds = 0.05
+    await handler.review.submit_or_review()
+    await asyncio.sleep(0.1)
+    assert sent == ([text] if kept else [])
 
 
 @pytest.mark.asyncio

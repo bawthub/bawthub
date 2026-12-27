@@ -12,7 +12,7 @@ import { useSkillFile, useSkillTree } from "@/app/tools/skills/useSkills";
 import Link from "@/lib/AppLink";
 import { RichMarkdown } from "@/lib/MarkdownRenderer";
 import { serializeWorkspaceQuery } from "../../../repos/workspace/queryState";
-import { PaneMessage, errorText } from "./PaneMessage";
+import { PaneLoadError, PaneMessage, errorText } from "./PaneMessage";
 import { formatBytes, formatTokens } from "@/lib/format";
 
 const MONO = "font-[family-name:'SF_Mono','Fira_Code','Cascadia_Code','JetBrains_Mono','Consolas',monospace]";
@@ -178,7 +178,7 @@ export function SkillFileView({ skillRef, path }: { skillRef: string; path: stri
       </div>
       {file.isLoading && <PaneMessage>Loading {path}…</PaneMessage>}
       {file.error && (
-        <PaneMessage tone="error">Can't show {path}: {errorText(file.error)}</PaneMessage>
+        <PaneLoadError what={`Can't show ${path}`} query={file} />
       )}
       {file.data && (showRaw ? <NumberedSource text={file.data.text} path={path} /> : <RenderedMarkdown text={file.data.text} />)}
     </div>

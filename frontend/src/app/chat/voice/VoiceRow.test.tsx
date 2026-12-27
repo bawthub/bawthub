@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import React, { act } from "react";
 import { Window } from "happy-dom";
+import { pushOverlayEscape } from "@/lib/ui/overlayStack";
 import type { MultiProviderVoice } from "../../BawtHubConfigurator";
 import { catalogVoiceOf, favoritesFirst, savedFavoriteKey } from "./voiceTags";
 
@@ -38,6 +39,8 @@ test("one row: picking, playing, starring, renaming and deleting stay separate, 
       </ul>
     );
   }
+  let pickerClosed = 0;
+  const popPicker = pushOverlayEscape(window as unknown as EventTarget, () => { pickerClosed += 1; });
   const host = document.createElement("div");
   document.body.appendChild(host);
   const root = createRoot(host);
@@ -63,14 +66,12 @@ test("one row: picking, playing, starring, renaming and deleting stay separate, 
   assert.match(host.textContent ?? "", /This is a default voice\./);
   assert.equal(named("Delete") === undefined, true, "a protected voice offers no confirm");
 
-  // Escape closes the row's panel and never reaches the picker around it.
-  let reached = false;
-  window.addEventListener("keydown", () => { reached = true; });
+  // Escape closes the row's panel and leaves the picker around it open.
   await act(async () => {
     host.querySelector('[role="group"] button')!.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }) as unknown as Event);
   });
   assert.equal(host.querySelectorAll('[role="group"]').length, 0);
-  assert.equal(reached, false);
+  assert.equal(pickerClosed, 0);
   assert.equal(document.activeElement?.getAttribute("aria-label"), "Delete Ben");
 
   await press(button("Delete Ann"));
@@ -82,6 +83,7 @@ test("one row: picking, playing, starring, renaming and deleting stay separate, 
   await press(named("Cancel"));
   assert.deepEqual(calls, []);
   await act(async () => root.unmount());
+  popPicker();
 });
 
 test("deleting a cloned voice says its recording goes too; built-in voices don't", async () => {

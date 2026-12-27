@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { ChevronDown, ExternalLink, ShieldCheck } from "lucide-react";
-import { Button, Input, Textarea, Notice } from "@/lib/ui";
+import { Button, Input, Textarea, Notice, useSaveSection } from "@/lib/ui";
 import { integrationsApi, type IntegrationDescriptor } from "./api";
 
 const code = "mt-1 block select-all break-all rounded-lg border border-white/[0.07] bg-black/15 px-2.5 py-2 font-mono text-caption text-white/70";
@@ -17,7 +17,8 @@ export default function WorkspaceKeepCard({ item, onChanged, product = KEEP }: {
   const configured = !!item.workspace?.configured;
   const connected = item.connection.connected;
   const sources = item.workspace_sources ?? [];
-  const [subject, setSubject] = useState(item.workspace?.subject || "");
+  const [savedSubject, setSavedSubject] = useState(item.workspace?.subject || "");
+  const [subject, setSubject] = useState(savedSubject);
   const [key, setKey] = useState("");
   // Reusing another integration's saved key keeps the private key off the browser.
   const [copyFrom, setCopyFrom] = useState<string | null>(sources[0] ?? null);
@@ -26,6 +27,8 @@ export default function WorkspaceKeepCard({ item, onChanged, product = KEEP }: {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [confirming, setConfirming] = useState(false);
+  const reset = () => { setSubject(savedSubject); setKey(""); setCopyFrom(sources[0] ?? null); };
+  useSaveSection({ dirty: editing && (subject !== savedSubject || !!key || copyFrom !== (sources[0] ?? null)), discard: reset });
 
   const perform = async (kind: NonNullable<typeof busy>, fn: () => Promise<unknown>, success: string) => {
     setBusy(kind); setError(null); setNotice(null);
@@ -39,12 +42,16 @@ export default function WorkspaceKeepCard({ item, onChanged, product = KEEP }: {
       await integrationsApi.configureWorkspace(item.id, copyFrom
         ? { subject: subject.trim(), copy_from: copyFrom }
         : { subject: subject.trim(), service_account_json: key });
-      setKey(""); setEditing(false);
+      setSavedSubject(subject.trim()); setSubject(subject.trim()); setKey(""); setEditing(false);
     }, "Key saved encrypted. Finish delegation in Workspace Admin, then verify.");
   };
 
+  // The answer shows beside the button that was pressed.
+  const answer = (notice || error) && <Notice tone={error ? "error" : "success"} size="sm" live>{error || notice}</Notice>;
+  const place = error && confirming ? "danger" : editing ? "form" : configured ? "account" : "top";
+
   return <div className="space-y-6">
-    {(notice || error) && <Notice tone={error ? "error" : "success"} size="sm">{error || notice}</Notice>}
+    {place === "top" && answer}
 
     {configured && !editing && <section className="space-y-3">
       <h3 className={section}>Account</h3>
@@ -60,6 +67,7 @@ export default function WorkspaceKeepCard({ item, onChanged, product = KEEP }: {
         </Button>
         <Button variant="secondary" size="md" disabled={!!busy} onClick={() => setEditing(true)}>Replace key</Button>
       </div>
+      {place === "account" && answer}
     </section>}
 
     {editing && <form onSubmit={save} className="space-y-3">
@@ -75,8 +83,9 @@ export default function WorkspaceKeepCard({ item, onChanged, product = KEEP }: {
       {copyFrom === null && <label className={field}>Service-account JSON key<Textarea required value={key} onChange={(e) => setKey(e.target.value)} autoComplete="off" spellCheck={false} rows={6} className="font-mono text-caption normal-case tracking-normal" /></label>}
       <div className="flex flex-wrap gap-2">
         <Button type="submit" variant="primary" size="lg" loading={busy === "save"} disabled={!!busy}>Save Workspace configuration</Button>
-        {configured && <Button type="button" variant="ghost" size="lg" disabled={!!busy} onClick={() => { setKey(""); setEditing(false); }}>Cancel</Button>}
+        {configured && <Button type="button" variant="ghost" size="lg" disabled={!!busy} onClick={() => { reset(); setError(null); setEditing(false); }}>Cancel</Button>}
       </div>
+      {place === "form" && answer}
     </form>}
 
     <details open={!connected} className="group rounded-xl border border-white/[0.08] bg-white/[0.025]">
@@ -105,10 +114,11 @@ export default function WorkspaceKeepCard({ item, onChanged, product = KEEP }: {
       {confirming
         ? <div className="flex flex-col gap-2 rounded-xl border border-red-400/25 bg-red-500/[0.07] p-3 sm:flex-row sm:items-center">
           <p className="flex-1 text-caption text-red-100">Remove the stored key and tokens? Your {product.name} data and the Google service account stay unchanged.</p>
-          <div className="flex gap-2"><Button variant="ghost" size="md" onClick={() => setConfirming(false)}>Cancel</Button>
-            <Button variant="danger" size="md" loading={busy === "disconnect"} onClick={() => void perform("disconnect", async () => { await integrationsApi.disconnect(item.id); setEditing(true); setConfirming(false); }, `${product.name} credentials removed.`)}>Disconnect</Button></div>
+          <div className="flex gap-2"><Button variant="ghost" size="md" disabled={!!busy} onClick={() => { setConfirming(false); setError(null); }}>Cancel</Button>
+            <Button variant="danger" size="md" loading={busy === "disconnect"} disabled={!!busy} onClick={() => void perform("disconnect", async () => { await integrationsApi.disconnect(item.id); setEditing(true); setConfirming(false); }, `${product.name} credentials removed.`)}>Disconnect</Button></div>
         </div>
-        : <Button variant="danger" size="md" disabled={!!busy} onClick={() => setConfirming(true)}>Disconnect Google {product.name}</Button>}
+        : <Button variant="danger" size="md" disabled={!!busy} onClick={() => { setError(null); setConfirming(true); }}>Disconnect Google {product.name}</Button>}
+      {place === "danger" && answer}
     </section>}
   </div>;
 }

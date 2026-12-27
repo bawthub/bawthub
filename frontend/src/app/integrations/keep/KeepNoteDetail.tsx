@@ -1,7 +1,7 @@
 import { useState } from "react";
 import clsx from "clsx";
 import { Check, Copy, Download, Paperclip, Pencil, Trash2, UserPlus, Users, X } from "lucide-react";
-import { Badge, Button, Input } from "@/lib/ui";
+import { Badge, Button, Input, useSaveSection } from "@/lib/ui";
 import { formatFullTimestamp, formatRelativeTime } from "@/lib/dates";
 import { keepApi, type KeepItem, type KeepNote } from "../api";
 
@@ -20,10 +20,12 @@ function Item({ item, nested = false }: { item: KeepItem; nested?: boolean }) {
 export default function KeepNoteDetail({ integrationId, note, busy, onEdit, onDuplicate, onDelete, onShare, onUnshare }: {
   integrationId: string; note: KeepNote; busy: string | null;
   onEdit: () => void; onDuplicate: () => void; onDelete: () => void;
-  onShare: (emails: string[]) => void; onUnshare: (name: string) => void;
+  /** Resolves true once shared. */
+  onShare: (emails: string[]) => Promise<boolean>; onUnshare: (name: string) => void;
 }) {
   const [confirming, setConfirming] = useState(false);
   const [email, setEmail] = useState("");
+  useSaveSection({ dirty: !!email.trim(), discard: () => setEmail("") });
   const open = note.items.flatMap((i) => [i, ...i.children]).filter((i) => !i.checked).length;
   const people = note.collaborators.filter((c) => !c.deleted);
 
@@ -55,7 +57,7 @@ export default function KeepNoteDetail({ integrationId, note, busy, onEdit, onDu
           const url = keepApi.attachmentUrl(integrationId, note.id, att.id, mime);
           return <a key={att.id} href={url} target="_blank" rel="noreferrer" className="group relative flex aspect-video items-center justify-center overflow-hidden rounded-xl border border-white/[0.08] bg-black/20 text-caption text-white/50 hover:border-white/20">
             {image ? <img src={url} alt="Keep attachment" loading="lazy" className="h-full w-full object-cover" /> : <span className="inline-flex items-center gap-1.5"><Paperclip className="h-3.5 w-3.5" />{mime}</span>}
-            <span className="absolute bottom-1.5 right-1.5 grid h-7 w-7 place-items-center rounded-md bg-slate-950/80 opacity-0 transition group-hover:opacity-100"><Download className="h-3.5 w-3.5" /></span>
+            <span className="absolute bottom-1.5 right-1.5 grid h-7 w-7 place-items-center rounded-md bg-slate-950/80 opacity-0 transition group-hover:opacity-100 group-focus-visible:opacity-100 pointer-coarse:opacity-100"><Download className="h-3.5 w-3.5" /></span>
           </a>;
         })}
       </div>
@@ -68,10 +70,10 @@ export default function KeepNoteDetail({ integrationId, note, busy, onEdit, onDu
           <span className="min-w-0 flex-1 truncate text-caption text-[var(--text-primary)]">{c.email || (c.kind === "family" ? "Google Family" : "Unknown member")}</span>
           <span className="text-caption uppercase tracking-wide text-white/35">{c.role === "OWNER" ? "Owner" : c.kind === "group" ? "Group" : "Editor"}</span>
           {c.role !== "OWNER" && !note.trashed && <button type="button" onClick={() => onUnshare(c.name)} disabled={!!busy} aria-label={`Remove ${c.email}`}
-            className="grid h-8 w-8 place-items-center rounded-md text-white/35 hover:bg-red-500/10 hover:text-red-200 disabled:opacity-40"><X className="h-3.5 w-3.5" /></button>}
+            className="grid h-8 w-8 pointer-coarse:h-11 pointer-coarse:w-11 place-items-center rounded-md text-white/35 hover:bg-red-500/10 hover:text-red-200 disabled:opacity-40"><X className="h-3.5 w-3.5" /></button>}
         </li>)}
       </ul>
-      {!note.trashed && <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); if (email.trim()) { onShare(email.split(/[\s,;]+/).filter(Boolean)); setEmail(""); } }}>
+      {!note.trashed && <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); if (email.trim()) void onShare(email.split(/[\s,;]+/).filter(Boolean)).then((ok) => { if (ok) setEmail(""); }); }}>
         <Input value={email} onChange={(e) => setEmail(e.target.value)} placeholder="Add people by email" inputMode="email" autoComplete="off" aria-label="Collaborator email" className="min-w-0 flex-1 text-reading sm:text-body" />
         <Button type="submit" variant="secondary" size="md" loading={busy === "share"} disabled={!!busy || !email.trim()}><UserPlus className="h-3.5 w-3.5" />Share</Button>
       </form>}
@@ -82,7 +84,7 @@ export default function KeepNoteDetail({ integrationId, note, busy, onEdit, onDu
       {confirming
         ? <div role="alertdialog" aria-label="Confirm delete" className="flex flex-col gap-2 rounded-xl border border-red-400/25 bg-red-500/[0.07] p-3 sm:flex-row sm:items-center">
           <p className="flex-1 text-caption text-red-100">Permanently delete “{note.title || "Untitled"}”? This skips Keep’s trash, can’t be undone, and removes access for collaborators.</p>
-          <div className="flex gap-2"><Button variant="ghost" size="md" onClick={() => setConfirming(false)}>Cancel</Button><Button variant="danger" size="md" loading={busy === "delete"} onClick={onDelete}>Delete forever</Button></div>
+          <div className="flex gap-2"><Button variant="ghost" size="md" disabled={!!busy} onClick={() => setConfirming(false)}>Cancel</Button><Button variant="danger" size="md" loading={busy === "delete"} disabled={!!busy} onClick={onDelete}>Delete forever</Button></div>
         </div>
         : <div className="flex flex-wrap gap-2">
           {!note.trashed && <Button variant="secondary" size="md" onClick={onEdit} disabled={!!busy}><Pencil className="h-3.5 w-3.5" />Edit</Button>}

@@ -2,6 +2,7 @@
 
 import React, { useEffect, useRef, useState } from "react";
 import { Zap, Loader2, Check, X, Minus, Clock } from "lucide-react";
+import { useOverlayEscape } from "@/lib/ui/useOverlayEscape";
 import type { AgentDockEntry, AgentDockState, AgentWorker } from "./useAgentDock";
 import SubagentModal from "./SubagentModal";
 import { fmtElapsed, tokenText, useNow } from "./FloatingAgentPill";
@@ -136,19 +137,10 @@ export default function AgentDockSegment({
       if (target instanceof Element && target.closest('[aria-modal="true"]')) return;
       onExpandedChange(false);
     };
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.defaultPrevented) return;
-      if (event.target instanceof Element && event.target.closest('[aria-modal="true"]')) return;
-      onExpandedChange(false);
-      toggleRef.current?.focus();
-    };
     document.addEventListener("pointerdown", onPointerDown);
-    document.addEventListener("keydown", onKeyDown);
-    return () => {
-      document.removeEventListener("pointerdown", onPointerDown);
-      document.removeEventListener("keydown", onKeyDown);
-    };
+    return () => document.removeEventListener("pointerdown", onPointerDown);
   }, [expanded, onExpandedChange, panelHost]);
+  useOverlayEscape(expanded, () => { onExpandedChange(false); toggleRef.current?.focus(); });
 
   const activity = agentActivityLabel(dock);
   const starts = dock.entries.map((e) => Date.parse(e.createdAt)).filter(Number.isFinite);

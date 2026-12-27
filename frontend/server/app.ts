@@ -17,11 +17,13 @@ import { avatarPoseAnimationRoutes } from "./routes/avatar-pose-animations";
 import { avatarClipOverrideRoutes } from "./routes/avatar-clip-overrides";
 import { serveStatic } from "@hono/node-server/serve-static";
 import path from "node:path";
+import { errorReply } from "./lib/errorReply";
 import { compressJson } from "./middleware/compressJson";
 import { requestLogger } from "./middleware/logger";
 import { createAuthMiddleware } from "./middleware/auth";
 import { checkIdentityHeaderTrust } from "./lib/identity/headerTrust";
 import { processUserGuard } from "./lib/identity/userGuard";
+import { hiddenBots } from "./middleware/hiddenBots";
 import { routeGuard, ruleGuard } from "./middleware/routeGuard";
 import { AVATAR_FILE_RULE } from "./lib/auth/routeRules";
 import { prisma } from "./lib/prisma";
@@ -101,12 +103,14 @@ import { createSystemFreezeRoutes } from "./routes/system-freeze";
 import { adminGates } from "./lib/auth/adminGates";
 import { botGrantsRoutes } from "./routes/bot-grants";
 import { computerAccessRoutes } from "./routes/computer-access";
+import { adminAccessRoutes } from "./routes/admin-access";
 import { createDeletedBotRoutes, llmProfileExists } from "./routes/deleted-bot";
 import { appCspHeaders, cspMode } from "./lib/contentSecurity";
 import { createCspReportRoutes } from "./routes/csp-reports";
 import { createVoiceUpgradeHandler, honoGateAdmission, liveCallRoutes, VOICE_USER_HEADER, voiceCaller, voiceProxyRoutes, voiceRoutePolicy } from "./routes/voice-proxy";
 import type { AppEnv } from "./lib/env";
 const app = new Hono<AppEnv>();
+app.onError(errorReply);
 const documentCspHeaders = appCspHeaders(cspMode());
 app.use("*", async (c, next) => {
   await next();
@@ -230,6 +234,7 @@ const identifyCaller = [
 ];
 const callerGuards = [...identifyCaller, routeGuard];
 for (const guard of callerGuards) app.use("/api/*", guard);
+app.use("/api/*", hiddenBots());
 
 if (inspection) app.use("/api/chat", createInspectionChatAdmission(authRuntime, inspection.sessions));
 
@@ -252,6 +257,7 @@ app.route("/", createSystemFreezeRoutes({ gates: adminGates, signInAt: manageSig
 // Grant tags: list for everyone, grant/revoke for a verified person (TASK-1609)
 app.route("/", botGrantsRoutes);
 app.route("/", computerAccessRoutes);
+app.route("/", adminAccessRoutes);
 // TASK-3403: llm-bawt reports a purged bot; BawtHub removes its rows naming it.
 app.route("/", createDeletedBotRoutes({ profileExists: llmProfileExists(), db: () => prisma }));
 
@@ -426,6 +432,7 @@ const voiceUpgrade = createVoiceUpgradeHandler(honoGateAdmission(voiceUpgradeGat
 // Wherever a service token is configured, the internal port also requires it
 // (TASK-1467 §7): the network boundary is not the only check.
 const internalApp = new Hono();
+internalApp.onError(errorReply);
 internalApp.use("*", createInternalAuth());
 // Opt-in, internal only. The observation route still requires both the
 // verified service principal and the dedicated MAC on every request.

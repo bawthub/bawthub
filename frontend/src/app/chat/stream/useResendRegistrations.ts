@@ -6,7 +6,7 @@
 import { useEffect, useRef } from "react";
 import { emojiizeText } from "@/lib/chatUtils";
 import { resolvedAuthorOr } from "../messageAuthor";
-import { useChatStore } from "../useChatStore";
+import { useChatStore, type MessageAttachment } from "../useChatStore";
 import {
   AppStillDownError, chatPostUnconfirmed, HeldSenderChangedError, HeldSendRefusedError, HeldSendUnconfirmedError, HELD_SEND_NOTICE,
   registerHeldSender, registerHeldStandIn, UNCONFIRMED_SEND_NOTICE, type HeldSend, type HeldSender,
@@ -32,7 +32,7 @@ export function showHeldSend(entry: HeldSend): void {
 }
 
 type Resend = (text: string, options?: {
-  sendPastFreeze?: boolean; held?: HeldSend; onNotSent?: (reason: string, definite: boolean, error: unknown) => void;
+  attachments?: MessageAttachment[]; sendPastFreeze?: boolean; held?: HeldSend; onNotSent?: (reason: string, definite: boolean, error: unknown) => void;
 }) => Promise<unknown>;
 /** Tells the user a closed chat's message was refused. */
 export type HeldRefusal = (entry: HeldSend, error: HeldSendRefusedError) => void;
@@ -69,7 +69,8 @@ export function useResendRegistrations(botId: string, userId: string | null, sid
   useEffect(() => {
     if (!botId || side || standIn) return undefined;
     // TASK-3484: the third sender is Retry on a failed bubble, an ordinary send.
-    return registerSendAnyway(botId, (text) => handleSendRef.current(text, { sendPastFreeze: true }), (text) => handleSendRef.current(text));
+    return registerSendAnyway(botId, (text) => handleSendRef.current(text, { sendPastFreeze: true }),
+      (text, attachments) => handleSendRef.current(text, { attachments }));
   }, [botId, side, standIn]);
 
   // This chat sends its bot's held messages, including ones held before a reload.

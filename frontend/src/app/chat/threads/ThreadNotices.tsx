@@ -6,7 +6,7 @@
  */
 import { useEffect, useMemo } from "react";
 import { GitBranch, Lock } from "lucide-react";
-import { SessionBackLink } from "./SessionBackLink";
+import { SessionBackLink } from "@/lib/SessionBackLink";
 export { usePrivateThreadEnd } from "./usePrivateThreadEnd";
 import { threadScopeKey, useThreadStore, type ThreadMeta } from "./useThreadStore";
 

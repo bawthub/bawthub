@@ -46,17 +46,6 @@ export function softKeyboardEvidence(args: {
     || args.baselineInnerHeight - args.innerHeight >= SOFTWARE_KEYBOARD_INSET_PX;
 }
 
-export function isEditableElement(el: Element | null): boolean {
-  if (!el) return false;
-  if ((el as HTMLElement).isContentEditable) return true;
-  const tag = el.tagName;
-  if (tag === "TEXTAREA") return !(el as HTMLTextAreaElement).readOnly && !(el as HTMLTextAreaElement).disabled;
-  if (tag !== "INPUT") return false;
-  const input = el as HTMLInputElement;
-  if (input.readOnly || input.disabled) return false;
-  return !["button", "checkbox", "color", "file", "hidden", "image", "radio", "range", "reset", "submit"].includes(input.type);
-}
-
 /**
  * The accessory bar is an iOS/iPadOS feature. Android with a hardware keyboard
  * has the same geometry (touch-only, editable focused, no software keyboard)

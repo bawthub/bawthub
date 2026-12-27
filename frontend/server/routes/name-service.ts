@@ -3,10 +3,11 @@
  * issued under its operator's domain, and the policy for new ones. The
  * admin token stays server side (lib/nameService.ts).
  */
+import type { NamePolicy } from "@/lib/wire/settings";
 import { Hono, type Context } from "hono";
 import type { AppEnv } from "../lib/env";
 import {
-  DEFAULT_NAME_SERVICE_URL, NameServiceFailure, nameService, type NamePolicy,
+  DEFAULT_NAME_SERVICE_URL, NameServiceFailure, nameService,
 } from "../lib/nameService";
 
 export const nameServiceRoutes = new Hono<AppEnv>();

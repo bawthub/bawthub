@@ -1,49 +1,10 @@
 /**
  * TASK-1599: client for a task's own commits (`/api/repos/task-commits`).
- * Wire types mirror `server/lib/taskCommits.ts` without importing server code.
  */
 import { readJson } from "@/lib/apiClient";
 import { useQuery } from "@tanstack/react-query";
+import type { TaskCommitsResponse } from "@/lib/wire/tasks";
 import type { FileDiffContent } from "@/app/diffs/types";
-
-export type TaskCommitChange = {
-  hash: string;
-  path: string;
-  oldPath: string | null;
-  status: "A" | "M" | "D" | "R" | "T";
-  additions: number | null;
-  deletions: number | null;
-};
-
-export type TaskCommit = { hash: string; subject: string; committedAt: string; pushed: boolean };
-
-export type TaskCommitFile = {
-  path: string;
-  oldPath: string | null;
-  changeKind: "added" | "modified" | "deleted" | "renamed";
-  commits: TaskCommitChange[];
-  includesOtherCommits: boolean;
-  additions: number | null;
-  deletions: number | null;
-};
-
-export type TaskCommitsRepo = {
-  repoId: string;
-  repoName: string;
-  branch: string;
-  commits: TaskCommit[];
-  files: TaskCommitFile[];
-  truncated: boolean;
-};
-
-export type ForeignCommit = { hash: string; taskRef: string | null; subject: string };
-
-export type TaskCommitsResponse = {
-  task: string;
-  repos: TaskCommitsRepo[];
-  errors: Array<{ repoId: string; repoName: string; message: string }>;
-  foreign: Record<string, ForeignCommit>;
-};
 
 const TASK_REF = /^TASK-\d+$/;
 

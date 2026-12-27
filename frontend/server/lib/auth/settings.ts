@@ -7,16 +7,17 @@
  * takes effect within CACHE_TTL_MS on every process.
  */
 
+import type { HomeNetworkConfig } from "@/lib/wire/settings";
 import type { PrismaClient } from "@prisma/client";
 import { parseOidcProviders, type OidcProvider } from "./oidc";
-import { HOME_NETWORK_OFF, storedHomeNetwork, type HomeNetworkSettings } from "./homeNetwork";
+import { HOME_NETWORK_OFF, storedHomeNetwork } from "./homeNetwork";
 
 export interface AuthSettingsSnapshot {
   revision: number;
   passwordEnabled: boolean;
   trustedProxies: string[];
   oidcProviders?: OidcProvider[];
-  homeNetwork?: HomeNetworkSettings;
+  homeNetwork?: HomeNetworkConfig;
 }
 
 export const DEFAULT_AUTH_SETTINGS: AuthSettingsSnapshot = {

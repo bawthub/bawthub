@@ -27,7 +27,7 @@ function open(html: string, body: string, content: string) {
     return Math.max(this.clientHeight, Number(this.getAttribute("data-content")), ...Array.from(this.children, (child) => child.clientHeight));
   });
   // A browser lists every property; happy-dom only the ones somebody set.
-  const listed: Record<string, string> = { "overflow-x": "visible", "overflow-y": "visible", height: "auto", "min-height": "auto" };
+  const listed: Record<string, string> = { "overflow-x": "visible", "overflow-y": "visible", height: "auto", "min-height": "auto", "font-family": "serif" };
   const computed = (el: never, pseudo?: string) => new Proxy(window.getComputedStyle(el), {
     get(style, key) {
       if (key === Symbol.iterator) return Object.keys(listed)[Symbol.iterator].bind(Object.keys(listed));
@@ -104,3 +104,12 @@ for (const [where, html, body, content, scroller] of [
     assert.equal(el.scrollTop, 40);
   });
 }
+
+test("the page's font is copied even when Safari calls it the default", async () => {
+  // Like Safari, happy-dom gives the page and the reset box the same font.
+  open("", "", "<p>text</p>");
+  const { css } = (await capturePage({ prefix: "p-" }))!;
+  const rules = css.split("\n").filter((rule) => /^\.p-c\d+\{/.test(rule));
+  assert.ok(rules.length > 0);
+  for (const rule of rules) assert.match(rule, /font-family:/);
+});

@@ -20,7 +20,9 @@ function ownsEscape(target: EventTarget | null): boolean {
   if (!el || typeof el !== "object") return false;
   if (el.isContentEditable) return true;
   if (el.tagName && EDITABLE_TAGS.has(el.tagName.toUpperCase())) return true;
-  const role = typeof el.getAttribute === "function" ? el.getAttribute("role") : null;
+  // An open list closes through the shared overlay stack, so let Escape reach it.
+  if (el.getAttribute?.("aria-expanded") === "true") return false;
+  const role = el.getAttribute?.("role") ?? null;
   return role !== null && KEYBOARD_ROLES.has(role);
 }
 

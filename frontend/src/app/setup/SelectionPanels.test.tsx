@@ -2,10 +2,10 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { signInSummary, voiceSummary } from "./SelectionPanels";
 
-test("the voice line names what speaks, in plain words", () => {
-  assert.equal(voiceSummary({ mode: "pocket", degraded: false, microphone: true, moshi: "ready" }), "on (Pocket and Moshi GPU voices)");
-  assert.equal(voiceSummary({ mode: "pocket", degraded: false }), "on (Pocket voices)");
-  assert.equal(voiceSummary({ mode: "pocket", degraded: true }), "on (Pocket voices), not healthy yet");
+test("the voice line is plain and names no engine", () => {
+  assert.equal(voiceSummary({ mode: "pocket", degraded: false, microphone: true, moshi: "ready" }), "on");
+  assert.equal(voiceSummary({ mode: "pocket", degraded: false }), "on");
+  assert.equal(voiceSummary({ mode: "pocket", degraded: true }), "on, not healthy yet");
   for (const mode of ["pocket", "external", "unknown", "off"] as const) {
     assert.doesNotMatch(voiceSummary({ mode, degraded: false }), /tenant|bootstrap|backend|VOICE=/i);
   }

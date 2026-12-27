@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
+import type { MediaModel } from "@/app/models/mediaModels";
 import { DEVICE_STORE_KEYS } from "@/lib/prefKeys";
 
 export type StudioMode = "image" | "video";
@@ -12,7 +13,10 @@ export interface StudioOptions {
 }
 
 export interface StudioPreferences {
-  provider?: string;
+  /** Studio's own model for this mode; unset follows the default. */
+  modelId?: number;
+  /** What it was called, to name it once it is removed (TASK-4300). */
+  modelName?: string;
   byProvider?: Record<string, StudioOptions>;
   draft?: string;
   original?: string | null;
@@ -22,7 +26,7 @@ interface StudioPreferenceStore {
   byScope: Record<string, StudioPreferences>;
   lastModeByUser: Record<string, StudioMode>;
   setLastMode: (user: string, mode: StudioMode) => void;
-  selectProvider: (scope: string, provider: string) => void;
+  selectModel: (scope: string, model: Pick<MediaModel, "id" | "display_name"> | null) => void;
   setOptions: (scope: string, provider: string, patch: StudioOptions) => void;
   setDraft: (scope: string, draft: string) => void;
   setOriginal: (scope: string, original: string | null) => void;
@@ -33,6 +37,13 @@ export function studioScope(user: string, mode: StudioMode): string {
   return `${encodeURIComponent(user || "__default__")}:${mode}`;
 }
 
+/** v1 remembered a provider, from when each had one model (TASK-4127). */
+export function dropSavedProvider(stored: unknown): StudioPreferenceStore {
+  const state = stored as StudioPreferenceStore;
+  for (const scope of Object.values(state.byScope ?? {})) delete (scope as { provider?: string }).provider;
+  return state;
+}
+
 export const useStudioPreferences = create<StudioPreferenceStore>()(
   persist(
     (set) => ({
@@ -41,8 +52,8 @@ export const useStudioPreferences = create<StudioPreferenceStore>()(
       setLastMode: (user, mode) => set((state) => ({
         lastModeByUser: { ...state.lastModeByUser, [user || "__default__"]: mode },
       })),
-      selectProvider: (scope, provider) => set((state) => ({
-        byScope: { ...state.byScope, [scope]: { ...state.byScope[scope], provider } },
+      selectModel: (scope, model) => set((state) => ({
+        byScope: { ...state.byScope, [scope]: { ...state.byScope[scope], modelId: model?.id, modelName: model?.display_name } },
       })),
       setOptions: (scope, provider, patch) => set((state) => {
         const current = state.byScope[scope] ?? {};
@@ -64,15 +75,16 @@ export const useStudioPreferences = create<StudioPreferenceStore>()(
     {
       name: DEVICE_STORE_KEYS.studio,
       partialize: (state) => ({ byScope: state.byScope, lastModeByUser: state.lastModeByUser }),
-      version: 1,
+      version: 2,
+      migrate: dropSavedProvider,
     },
   ),
 );
 
-export function supportedChoice(saved: string | undefined, available: string[] | undefined, fallback: string): string {
-  return saved && available?.includes(saved) ? saved : fallback;
-}
-
-export function supportedDuration(saved: number | undefined, available: number[] | undefined, fallback: number): number {
-  return saved !== undefined && available?.includes(saved) ? saved : fallback;
+/**
+ * The saved size, shape or length if the provider takes it, else the provider's own default.
+ * While nothing is known about the provider, the saved one stands and the server checks it.
+ */
+export function supportedChoice<T extends string | number>(saved: T | undefined, available: T[] | undefined, fallback: T | undefined): T | undefined {
+  return saved !== undefined && (!available || available.includes(saved)) ? saved : fallback;
 }

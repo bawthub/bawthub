@@ -28,6 +28,7 @@ class HeardTracker:
         self.bot_id = bot_id
         self.user_id = user_id
         self.raw = ""
+        self.all_written = False
         self._cursor = 0
         self.word_ends: list[int] = []
         self._timing_stops: list[float] = []
@@ -39,6 +40,7 @@ class HeardTracker:
         async for delta in stream:
             self.raw += delta
             yield delta
+        self.all_written = True
 
     def add_word(self, word: str) -> None:
         """A rechunked word: find it in the raw text, forward only."""
@@ -68,11 +70,24 @@ class HeardTracker:
 
     def heard_offset(self, unplayed_s: float) -> int:
         """Raw-text offset after the last word fully played."""
-        played = self.played_s(unplayed_s)
-        words = bisect_right(self._timing_stops, played)
+        return self.offset_after(
+            bisect_right(self._timing_stops, self.played_s(unplayed_s))
+        )
+
+    def offset_after(self, words: int) -> int:
+        """Raw-text offset after this many spoken words."""
         if words <= 0 or not self.word_ends:
             return 0
         return self.word_ends[min(words, len(self.word_ends)) - 1]
+
+    def rest_after(self, words: int) -> int | None:
+        """The same, for a caller who heard ``words``; None if nothing is left
+        or the voice didn't say which words it spoke."""
+        if self.audio_s and not self._timing_stops:
+            return None
+        if self.all_written and words >= len(self.word_ends):
+            return None
+        return self.offset_after(words)
 
 
 async def post_heard_cut(tracker: HeardTracker, offset: int) -> None:

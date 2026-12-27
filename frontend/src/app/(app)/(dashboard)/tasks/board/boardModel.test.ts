@@ -27,6 +27,7 @@ import {
   canHideLane,
   columnCards,
   dropIntent,
+  focusSlot,
   laneLook,
   movedArchivedAt,
   openTasksByBot,
@@ -128,6 +129,15 @@ test("a status drop takes the lane's status, and is a no-op inside the same lane
   // The status view never touches focus.
   const statusQueued = STATUS_LANES.find((l) => l.id === "QUEUED")!;
   assert.deepEqual(dropIntent(statusQueued, focused("TASK-1", "IN_PROGRESS", 1), ["TASK-1"]), { status: "QUEUED" });
+});
+
+test("a drop beside a card that is not in focus goes after the last focused one", () => {
+  const order = ["TASK-1", "TASK-2"];
+  const on = (anchorId: string) => ({ placement: "before" as const, anchorId });
+  assert.deepEqual(focusSlot(on("TASK-8"), "TASK-9", order), { placement: "after", anchorId: "TASK-2" });
+  assert.equal(focusSlot(on("TASK-8"), "TASK-9", []), null, "nothing in focus: the bottom");
+  assert.deepEqual(focusSlot(on("TASK-1"), "TASK-9", order), on("TASK-1"));
+  assert.equal(dropIntent(todo, row({ shortId: "TASK-9", status: "QUEUED" }), order, focusSlot(on("TASK-9"), "TASK-9", order)), null, "onto itself");
 });
 
 test("a drop on To do focuses at the slot; on Backlog unfocuses; other lanes keep focus", () => {

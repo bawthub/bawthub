@@ -1,31 +1,34 @@
-import { type Dispatch, type SetStateAction, useId, useMemo, useRef, useState } from "react";
-import type { BotColorRecord } from "@/lib/botColorUtils";
-import type { useBotColors } from "@/lib/bots/useBotColors";
+import { type Dispatch, type SetStateAction, useEffect, useId, useMemo, useState } from "react";
 import type { BotCreateRequest, ModelEndpoint } from "@/app/tools/api";
-import { NEW_BOT_SLUG_MAX } from "@/lib/botSlug";
 import type { ModelRecord } from "@/lib/useModels";
 import type { MultiProviderVoice } from "@/app/BawtHubConfigurator";
-import { type SelectOption, Notice } from "@/lib/ui";
-import { endpointScopeFor } from "@/app/models/endpointOptions";
-import { useModelEndpoints } from "@/app/models/useModelEndpoints";
+import { BotBasics, ModelField } from "@/app/botForm/BotBasics";
+import { followedIdNote } from "@/app/botForm/followedId";
+import { FORM_SIZES, HINT, LINK, PICKER, PICKER_WARN, WARN } from "@/app/botForm/styles";
+import { usePromptWriter } from "@/app/botForm/usePromptWriter";
+import { runtimeLabel } from "@/app/models/endpointOptions";
+import { backendLabel } from "@/app/models/modelGrouping";
+import { ModelSelect } from "@/app/models/ModelSelect";
+import { useRouter } from "@/lib/routing";
+import { Button, Notice } from "@/lib/ui";
+import { useBots } from "@/lib/useBots";
+import { blankBotDraft, createDraftPayload, draftIssues, draftSlug, type DraftField } from "../_lib/createDraft";
+import { sameBotDraft } from "../_lib/draftStorage";
 import type { StoredSettingRow } from "../_lib/promptCacheTtl";
-import type { BotEditorForm, PromptRevision, PromptSnippet } from "../_lib/types";
-import { modelOptional } from "../_lib/modelRule";
+import type { BotEditorForm } from "../_lib/types";
+import { useBotRuntime } from "../_lib/useBotRuntime";
+import { useNewBotStart } from "../_lib/useNewBotStart";
 import { buildVoiceSelectOptions } from "../_lib/voiceOptions";
-import { createDraftPayload, draftIssues, draftSlug, type DraftField } from "../_lib/createDraft";
-import { IdentitySection } from "./IdentitySection";
-import { ConfigurationSection } from "./ConfigurationSection";
-import { FeatureFlagsSection } from "./FeatureFlagsSection";
-import { BotTagsSection } from "./BotTagsSection";
-import { SystemPromptSection } from "./SystemPromptSection";
-import { PromptFullscreenModal } from "./PromptFullscreenModal";
+import { NewBotAdvanced } from "./NewBotAdvanced";
+import { NewBotFooter } from "./NewBotFooter";
 
-const FIELD_LABEL: Record<DraftField, string> = { name: "name", slug: "bot ID", model: "model", prompt: "system prompt" };
+const NEEDS: Record<DraftField, string> = { name: "a name", model: "a model", slug: "a different ID", timeout: "a different timeout" };
+const MODELS_PAGE = "/settings/models";
 
+/** New Bot asks for a name, what the bot should do and a model. The rest waits under Advanced, already set to work. */
 export function NewBotEditor({
-  typedSlug, setTypedSlug, draft, setDraft, onClose, onDiscard, colorMap, botColorOptions,
-  voices, routeEndpoints, onVisibleEndpointsChange, subagentModels,
-  globalPromptCacheTtl, settingApplies,
+  typedSlug, setTypedSlug, draft, setDraft, onClose, onStartOver,
+  voices, routeEndpoints, onVisibleEndpointsChange, subagentModels, globalPromptCacheTtl,
   onCreate, creating, createError,
 }: {
   /** The ID the user typed; null while it follows the name. */
@@ -34,112 +37,121 @@ export function NewBotEditor({
   draft: BotEditorForm;
   setDraft: Dispatch<SetStateAction<BotEditorForm | null>>;
   onClose: () => void;
-  onDiscard: () => void;
-  colorMap: ReturnType<typeof useBotColors>;
-  botColorOptions: BotColorRecord[];
+  onStartOver: () => void;
   voices: MultiProviderVoice[];
   routeEndpoints: ModelEndpoint[];
   onVisibleEndpointsChange: (endpoints: ModelEndpoint[]) => void;
   subagentModels: ModelRecord[];
   globalPromptCacheTtl: StoredSettingRow;
-  settingApplies: (key: string) => boolean;
   onCreate: (payload: BotCreateRequest) => void;
   creating: boolean;
   createError: string | null;
 }) {
-  const slug = draftSlug(typedSlug, draft.name);
-  const availableEndpoints = useModelEndpoints(endpointScopeFor(draft.agent_backend)).data;
-  const [promptPreview, setPromptPreview] = useState(false);
-  const [promptFullscreen, setPromptFullscreen] = useState(false);
-  const [discardConfirm, setDiscardConfirm] = useState(false);
-  const createReasonId = useId();
-  const slugId = useId();
-  const promptRef = useRef<HTMLTextAreaElement | null>(null);
-  const [revisions, setRevisions] = useState<PromptRevision[]>([]);
-  const [revisionsOpen, setRevisionsOpen] = useState(false);
-  const colorSelectOptions = useMemo<SelectOption[]>(() => {
-    const choices = botColorOptions.map((color) => ({ value: color.richName, label: color.label }));
-    if (draft.color && !choices.some((choice) => choice.value === draft.color)) {
-      choices.push({ value: draft.color, label: draft.color });
-    }
-    return choices;
-  }, [botColorOptions, draft.color]);
-  const voiceSelectOptions = useMemo(() => buildVoiceSelectOptions(voices, draft.default_voice), [voices, draft.default_voice]);
-  let draftIssue: string | null = null;
-  let payload: BotCreateRequest | undefined;
-  try { payload = createDraftPayload(slug, draft, availableEndpoints); } catch (error) { draftIssue = error instanceof Error ? error.message : "Incomplete draft"; }
-  const issues = draftIssues(slug, draft, availableEndpoints);
-  // While the ID follows the name, an empty pair is only a missing name.
-  const slugIssue = typedSlug !== null || draft.name.trim() ? issues.slug : undefined;
-  const needed = (Object.keys(issues) as DraftField[])
-    .filter((field) => field !== "slug" || slugIssue).map((field) => FIELD_LABEL[field]);
-  const insertSnippet = (snippet: PromptSnippet) => {
-    const text = draft.system_prompt;
-    const start = promptRef.current?.selectionStart ?? text.length;
-    const end = promptRef.current?.selectionEnd ?? text.length;
-    setDraft({ ...draft, system_prompt: `${text.slice(0, start)}${snippet.body}${text.slice(end)}` });
+  const router = useRouter();
+  const id = useId();
+  const ids = { name: `${id}-name`, model: `${id}-model`, slug: `${id}-slug`, timeout: `${id}-timeout`, runtime: `${id}-runtime` };
+  const { bots } = useBots({ includeInactive: true });
+  const used = useMemo(() => new Set(bots.map((bot) => bot.slug)), [bots]);
+  const slug = draftSlug(typedSlug, draft.name, used);
+  const { start, noModels } = useNewBotStart(draft, setDraft);
+  const runtime = useBotRuntime({ form: draft, setForm: setDraft, onVisibleEndpointsChange, pickSoleModel: true });
+  const writer = usePromptWriter({
+    text: draft.system_prompt, name: draft.name,
+    onText: (system_prompt) => setDraft((prev) => prev && { ...prev, system_prompt }),
+  });
+  const voiceOptions = useMemo(() => buildVoiceSelectOptions(voices, draft.default_voice), [voices, draft.default_voice]);
+
+  const [advancedOpen, setAdvancedOpen] = useState(false);
+  // Nothing is called missing until the user presses Create.
+  const [attempted, setAttempted] = useState(false);
+  const [slugLeft, setSlugLeft] = useState(false);
+  const [payloadError, setPayloadError] = useState<string | null>(null);
+  // A field to go to once it is on screen; a new object each time, so asking twice works.
+  const [goTo, setGoTo] = useState<{ id: string } | null>(null);
+  useEffect(() => {
+    if (!goTo) return;
+    const target = document.getElementById(goTo.id);
+    const control = target?.matches("input") ? target : target?.querySelector<HTMLElement>("button");
+    control?.focus({ preventScroll: true });
+    control?.scrollIntoView({ block: "center" });
+  }, [goTo]);
+
+  const found = draftIssues(typedSlug, draft, runtime.endpoints, used);
+  const issues: typeof found = attempted ? found
+    // An ID someone else has is worth saying at once; a half-typed one is not.
+    : { slug: slugLeft || used.has(slug) ? found.slug : undefined };
+  const blank = blankBotDraft();
+  const dirty = !sameBotDraft({ slug: typedSlug, form: draft }, { slug: null, form: blank })
+    && !(start && sameBotDraft({ slug: typedSlug, form: draft }, { slug: null, form: { ...blank, ...start } }));
+
+  const openAdvancedAt = (target: string) => {
+    setAdvancedOpen(true);
+    setGoTo({ id: target });
   };
-  const onToggle = (field: keyof BotEditorForm) => {
-    if (typeof draft[field] === "boolean") setDraft({ ...draft, [field]: !draft[field] });
+  const create = () => {
+    if (creating) return;
+    setAttempted(true);
+    const [first] = Object.keys(found) as DraftField[];
+    if (first === "slug" || first === "timeout") openAdvancedAt(ids[first]);
+    else if (first) setGoTo({ id: ids[first] });
+    if (first) return;
+    writer.cancel();
+    try {
+      const payload = createDraftPayload(typedSlug, draft, runtime.endpoints, used);
+      setPayloadError(null);
+      onCreate(payload);
+    } catch (error) {
+      setPayloadError(error instanceof Error ? error.message : "This draft can't be created yet.");
+    }
   };
 
+  const agent = draft.agent_backend !== "default";
+  const modelProblem = runtime.refusal ? `This model can't be used: ${runtime.refusal}`
+    : issues.model ?? (runtime.notice?.kind === "problem" ? runtime.notice.text : null);
+  const problem = createError ?? payloadError;
+
   return (
-    <section aria-label="New bot draft" aria-busy={creating}>
-      <fieldset disabled={creating} className="min-w-0 space-y-3 disabled:opacity-70">
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-cyan-300/25 bg-cyan-400/[0.06] p-3">
-        <div className="min-w-[min(100%,16rem)] flex-1 space-y-2">
-          <h2 className="text-body font-semibold text-cyan-100">New bot · unsaved draft</h2>
-          <label className="block max-w-sm text-caption text-white/70">
-            Bot ID <span aria-hidden="true">*</span>
-            <input required aria-describedby={slugId} value={slug} onChange={(event) => setTypedSlug(event.target.value)}
-              onBlur={() => { if (typedSlug !== null && !typedSlug.trim()) setTypedSlug(null); }}
-              placeholder="garden-helper" autoComplete="off"
-              className="selection-focus-yellow mt-1 block min-h-11 w-full rounded-lg border border-white/20 bg-black/30 px-3 py-2 font-mono text-reading text-white focus:outline-none" />
-          </label>
-          <p id={slugId} className={`text-caption ${slugIssue ? "text-amber-200" : "text-white/65"}`}>{slugIssue ?? (typedSlug === null ? `Filled in from the name. Used in links and commands. Up to ${NEW_BOT_SLUG_MAX} characters.` : `Used in links and commands. Up to ${NEW_BOT_SLUG_MAX} characters. Clear it to use the name again.`)}</p>
-        </div>
-        <div className="flex max-w-full flex-wrap items-center gap-2">
-          <button type="button" disabled={!payload || creating} aria-describedby={createReasonId}
-            onClick={() => { if (payload && !creating) onCreate(payload); }}
-            className="min-h-11 rounded-lg border border-cyan-400/25 bg-cyan-400/10 px-3 text-body text-cyan-100 hover:bg-cyan-400/20 disabled:cursor-not-allowed disabled:opacity-50">{creating ? "Creating…" : "Create bot"}</button>
-          <button type="button" onClick={onClose} className="min-h-11 rounded-lg border border-white/20 px-3 text-body text-white/80 hover:bg-white/10">Close draft</button>
-          {discardConfirm ? (
-            <>
-              <span className="text-caption text-amber-200">Discard your unsaved draft?</span>
-              <button type="button" onClick={() => { onDiscard(); setDiscardConfirm(false); }} className="min-h-11 rounded-lg border border-red-400/30 px-3 text-body text-red-200 hover:bg-red-500/10">Discard</button>
-              <button type="button" onClick={() => setDiscardConfirm(false)} className="min-h-11 rounded-lg border border-white/20 px-3 text-body text-white/80">Keep draft</button>
-            </>
-          ) : <button type="button" onClick={() => setDiscardConfirm(true)} className="min-h-11 rounded-lg border border-white/20 px-3 text-body text-white/70 hover:bg-white/10">Discard draft</button>}
-          {draftIssue && <p role="status" className="w-full text-caption text-amber-200">{needed.length ? `Still needed: ${needed.join(", ")}.` : draftIssue}</p>}
-          <p id={createReasonId} className="w-full max-w-xs text-caption leading-4 text-white/65">{creating ? "Saving the complete bot in one transaction. Keep this page open." : "Create saves this profile, tags and explicit settings together. Inherited settings stay inherited."}</p>
-        </div>
-        <p className="w-full text-caption text-amber-100/80">Nothing is saved before Create. If no eligible model appears, use Manage beside Model to add one first; this draft will still be here when you return.</p>
-      </div>
-      {createError && <Notice tone="error">{createError}</Notice>}
-      <div className="grid min-w-0 grid-cols-1 gap-3 xl:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
-        <div className="min-w-0 space-y-2">
-          <IdentitySection form={draft} setForm={setDraft} colorMap={colorMap} colorSelectOptions={colorSelectOptions}
-            nameIssue={issues.name} />
-          <ConfigurationSection form={draft} setForm={setDraft} onVisibleEndpointsChange={onVisibleEndpointsChange}
-            subagentModels={subagentModels} routeEndpoints={routeEndpoints} voiceSelectOptions={voiceSelectOptions}
-            globalPromptCacheTtl={globalPromptCacheTtl} allowCatalogMutation={false}
-            modelRequired={!modelOptional(draft)} modelIssue={issues.model} />
-          <FeatureFlagsSection form={draft} setForm={setDraft} onToggle={onToggle} settingApplies={settingApplies}
-            botType={draft.agent_backend !== "default" ? "agent" : "chat"} draftMode />
-          <BotTagsSection form={draft} setForm={setDraft} />
-          <p className="rounded-lg border border-white/10 p-3 text-caption text-white/65">Skills, working memory, context inspection and other live bot actions become available after creation. They are not part of this draft.</p>
-        </div>
-        <SystemPromptSection form={draft} setForm={setDraft} promptPreview={promptPreview}
-          setPromptPreview={setPromptPreview} setPromptFullscreen={setPromptFullscreen} promptRef={promptRef}
-          onInsertSnippet={insertSnippet} onSaveRevision={() => {}} revisions={revisions}
-          setRevisions={setRevisions} revisionsOpen={revisionsOpen} setRevisionsOpen={setRevisionsOpen} draftMode promptIssue={issues.prompt} />
-      </div>
+    <section aria-label="New bot" aria-busy={creating} className="@container mx-auto w-full max-w-[52rem]">
+      <fieldset disabled={creating} className={`min-w-0 space-y-3 disabled:opacity-70 ${FORM_SIZES}`}>
+        <h2 className="px-1 pt-1 text-title font-semibold text-white">New bot</h2>
+        <BotBasics
+          fields={{ name: draft.name, avatar: draft.avatar, color: draft.color, prompt: draft.system_prompt }}
+          onChange={(changes) => setDraft((prev) => prev && { ...prev, ...changes })}
+          writer={writer} canWrite={!noModels} nameId={ids.name} nameMissing={!!issues.name}
+          nameNote={typedSlug === null ? followedIdNote(draft.name, slug, bots) : null}
+          model={noModels ? (
+            <ModelField>
+              <div id={ids.model} className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-xl border border-amber-400/30 bg-amber-400/10 px-3 py-2.5">
+                <p className="min-w-0 flex-1 basis-56 text-body text-amber-100">No models are connected yet. Connect one and come back; this draft will still be here.</p>
+                <Button variant="warning" size="lg" className="min-h-11 @max-[36rem]:w-full" onClick={() => router.push(MODELS_PAGE)}>Connect a model</Button>
+              </div>
+            </ModelField>
+          ) : (
+            <ModelField action={<button type="button" onClick={() => router.push(MODELS_PAGE)} className={LINK}>Manage models</button>}>
+              <div id={ids.model}>
+                <ModelSelect mode="endpoint" value={draft.endpoint_id} onChange={runtime.pickEndpoint} endpoints={runtime.endpoints}
+                  loading={runtime.endpointsLoading} error={runtime.endpointsError}
+                  subtitle={backendLabel(draft.agent_backend)} currentLabel={draft.default_model || null}
+                  placeholder={runtime.notice?.kind === "finding" ? runtime.notice.text : "Choose a model"}
+                  triggerClassName={modelProblem ? PICKER_WARN : PICKER} />
+              </div>
+              <p role="status" className={`${WARN} empty:hidden`}>{modelProblem}</p>
+              <p className={HINT}>
+                {agent ? `Runs on ${runtimeLabel(runtime.runtime)}, so it can work with files and run commands.` : "Runs as a chat bot."}{" "}
+                <button type="button" onClick={() => openAdvancedAt(ids.runtime)} className={LINK}>Change</button>
+              </p>
+            </ModelField>
+          )}
+        />
+        <NewBotAdvanced open={advancedOpen} onToggle={() => setAdvancedOpen((open) => !open)} ids={ids} draft={draft} setDraft={setDraft}
+          slug={slug} slugFollows={typedSlug === null}
+          onSlug={(value) => { setSlugLeft(false); setTypedSlug(value || null); }} onSlugBlur={() => setSlugLeft(true)}
+          issues={issues} runtime={runtime} voiceOptions={voiceOptions} subagentModels={subagentModels}
+          hasRoute={routeEndpoints.length > 0} globalPromptCacheTtl={globalPromptCacheTtl} />
+        {problem && <Notice tone="error">{problem}</Notice>}
+        <NewBotFooter needs={attempted ? (Object.keys(found) as DraftField[]).map((field) => NEEDS[field]) : []} dirty={dirty} creating={creating}
+          onStartOver={onStartOver} onClose={onClose} onCreate={create} />
       </fieldset>
-      {promptFullscreen && !creating && (
-        <PromptFullscreenModal form={draft} setForm={setDraft} promptPreview={promptPreview} setPromptPreview={setPromptPreview}
-          setPromptFullscreen={setPromptFullscreen} onInsertSnippet={insertSnippet} onSave={() => {}}
-          hasChanges={false} saving={false} promptRef={promptRef} />
-      )}
     </section>
   );
 }

@@ -1,5 +1,5 @@
 /** TASK-3047: the full-screen HTML card counts as a covering overlay, so the call follower card shows. */
-import { win } from "../../app/chat/RecallEvidence.mounted.dom";
+import { win } from "@/lib/testing/dom";
 import assert from "node:assert/strict";
 import test from "node:test";
 import React, { act } from "react";

@@ -1,4 +1,4 @@
-import "./chat/RecallEvidence.mounted.dom";
+import "@/lib/testing/dom";
 import assert from "node:assert/strict";
 import test, { before, mock } from "node:test";
 import React, { act } from "react";

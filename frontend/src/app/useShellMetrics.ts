@@ -3,6 +3,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { botStripNeighbour, useBotStrip, useBotStripRoom } from "./(app)/botStrip";
 import { onAppEvent } from "@/lib/appEvents";
+import { readVisibleViewport } from "@/lib/ui/visibleViewport";
 
 type ShellMetricsInput = {
   /** The nav capsule; its owner also attaches the wheel and motion listeners. */
@@ -80,9 +81,13 @@ export function useShellMetrics({ primaryNavRef, phoneNav, activeSectionId, righ
       // --app-top-bar-height is the bar itself (the header capsule matches it);
       // --app-nav-height adds the in-flow call row under it (TASK-3047) so
       // every page starts below both.
-      const root = document.documentElement.style;
-      root.setProperty("--app-top-bar-height", `${panel.getBoundingClientRect().height}px`);
-      root.setProperty("--app-nav-height", `${bar.getBoundingClientRect().height}px`);
+      // data-call-row: that row shows, so what is pinned under it joins on.
+      const root = document.documentElement;
+      const menu = panel.getBoundingClientRect().height;
+      const both = bar.getBoundingClientRect().height;
+      root.style.setProperty("--app-top-bar-height", `${menu}px`);
+      root.style.setProperty("--app-nav-height", `${both}px`);
+      root.toggleAttribute("data-call-row", both - menu > 1);
     };
     setHeight(); // synchronous initial measurement before first paint
     const ro = new ResizeObserver(setHeight);
@@ -92,6 +97,7 @@ export function useShellMetrics({ primaryNavRef, phoneNav, activeSectionId, righ
       ro.disconnect();
       document.documentElement.style.removeProperty("--app-nav-height");
       document.documentElement.style.removeProperty("--app-top-bar-height");
+      document.documentElement.removeAttribute("data-call-row");
     };
   }, [primaryNavRef]);
 
@@ -131,11 +137,12 @@ export function useShellMetrics({ primaryNavRef, phoneNav, activeSectionId, righ
     const measure = () => {
       const width = `${Math.ceil(rail.getBoundingClientRect().width)}px`;
       root.style.setProperty("--app-bot-rail-width", stripMinimized ? "0px" : width);
-      root.style.setProperty("--app-bot-row-clear", stripMinimized && stripBesideMenu ? `${stripRoom}px` : width);
+      root.style.setProperty("--app-bot-row-clear", stripMinimized && stripBesideMenu ? `calc(${stripRoom}px + env(safe-area-inset-right, 0px))` : width);
     };
     measure();
     const ro = new ResizeObserver(measure);
-    ro.observe(rail);
+    // Turning a phone changes only the rail's padding.
+    ro.observe(rail, { box: "border-box" });
     return () => { ro.disconnect(); clear(); };
   }, [rightHidden, hasRightPanel, stripMinimized, stripBesideMenu, stripRoom]);
 
@@ -174,7 +181,8 @@ export function useShellMetrics({ primaryNavRef, phoneNav, activeSectionId, righ
     const RIGHT_PANEL_HEADER_PX = 50;
     const BOT_RAIL_CLEARANCE_PX = 16;
     const update = () => {
-      const visibleHeight = Math.round(vv.height);
+      const visible = readVisibleViewport()!;
+      const visibleHeight = Math.round(visible.height);
       // Chat composer (bottom stack) — present only on /chat; 0 elsewhere.
       const stack = document.querySelector<HTMLElement>("[data-chat-bottom-stack='true']");
       const bottomStackHeight = stack ? Math.round(stack.getBoundingClientRect().height) : 0;
@@ -201,9 +209,9 @@ export function useShellMetrics({ primaryNavRef, phoneNav, activeSectionId, righ
       // Secondary: ride the fixed panel down with the viewport and hard-clip it
       // only when the keyboard is clearly open. Gated so overflow:hidden doesn't
       // clip avatar hover/quick-chat popovers in the normal (no-keyboard) state.
-      const keyboardH = Math.max(0, window.innerHeight - vv.height - vv.offsetTop);
+      const keyboardH = Math.max(0, visible.innerHeight - visible.height - visible.offsetTop);
       if (keyboardH > KEYBOARD_THRESHOLD) {
-        setRightPanelKeyboardTop(Math.max(0, Math.round(vv.offsetTop)));
+        setRightPanelKeyboardTop(Math.max(0, Math.round(visible.offsetTop)));
         setRightPanelMaxHeight(Math.max(120, visibleHeight - bottomStackHeight - BOT_RAIL_CLEARANCE_PX));
       } else {
         setRightPanelKeyboardTop(0);

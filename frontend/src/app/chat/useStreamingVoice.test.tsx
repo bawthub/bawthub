@@ -1,7 +1,7 @@
 // A reply read aloud, then the chat page left mid-sentence: it goes quiet at once, and the shared
 // speaker stays usable for the next page. Runs on the app's real voice provider and output queue.
 import { FakeSocket } from "../fakeSocketRig";
-import { win } from "./RecallEvidence.mounted.dom";
+import { win } from "@/lib/testing/dom";
 import assert from "node:assert/strict";
 import test, { afterEach, before, beforeEach, mock } from "node:test";
 import React, { act, useEffect } from "react";

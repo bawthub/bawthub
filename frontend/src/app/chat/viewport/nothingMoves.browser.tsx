@@ -21,6 +21,7 @@ import { canonicalMessageAuthor } from '../messageAuthor';
 import type { ToolActivityCall } from '../activity/agentActivity';
 import type { ChangedFilesSummary } from '../changedFiles/types';
 import { useChatScrollLock } from './useChatScrollLock';
+import { useBottomStack } from './useBottomStack';
 import { PreferencesProvider } from '@/lib/preferences';
 import { VoiceCallProvider } from '@/app/VoiceCallContext';
 
@@ -52,6 +53,8 @@ type Api = { end: () => void; commit: () => void; container: HTMLDivElement };
 function Fixture({ bot, expose }: { bot: string; expose: (api: Api) => void }) {
   const scroll = useRef<HTMLDivElement>(null);
   const end = useRef<HTMLDivElement>(null);
+  const stack = useRef<HTMLDivElement>(null);
+  useBottomStack(stack);
   const [completed, setCompleted] = useState(false);
   const messages = useChatStore(s => s.bots[bot].messages);
   const chatStream = useChatStream();
@@ -80,8 +83,8 @@ function Fixture({ bot, expose }: { bot: string; expose: (api: Api) => void }) {
     handleUserScrollIntent={controller.noteUserScrollIntent} loadOlderMessages={noop} handleDeleteMessage={noop}
     handleAbortTurn={noop} handleAbortAgent={noop} setIsLoading={noop} openLightbox={noop} sessionId={null} />
     {controller.showScrollButton && <AgentHistoryLine botId={bot} bottomOffset={COMPOSER_HEIGHT} />}
-    {/* The real nesting: the dock overlaps the transcript only as the stack's first row (globals.css). */}
-    <div data-chat-bottom-stack="true" style={{ flexShrink: 0 }}><div><div className="mx-auto max-w-3xl">
+    {/* The real nesting: the dock overlaps the transcript only as the stack's first row (useBottomStack). */}
+    <div ref={stack} data-chat-bottom-stack="true" style={{ flexShrink: 0 }}><div><div className="mx-auto max-w-3xl">
       <ChangedFilesDock botId={bot} userId="fixture-user" sessionId={null} messages={messages} onCommit={async () => {}} away={controller.showScrollButton} />
       <div style={{ height: COMPOSER_HEIGHT }} /></div></div></div></div>;
 }

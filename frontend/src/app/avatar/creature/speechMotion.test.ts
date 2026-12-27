@@ -127,6 +127,43 @@ test("a low inside finger clears clothing without constraining a raised hand", (
   motion.dispose();
 });
 
+test("a hand coming down across the front is not thrown aside when it reaches the body band (TASK-4363)", () => {
+  const { motion, nodes, hips, leftUpperArm } = rig(true);
+  function add(parent: THREE.Object3D, name: string, x: number, y: number) {
+    const bone = new THREE.Object3D();
+    bone.position.set(x, y, 0);
+    parent.add(bone);
+    nodes.set(name, bone);
+    return bone;
+  }
+  add(hips, "leftUpperLeg", 0.1, 0.8);
+  add(hips, "rightUpperLeg", -0.1, 0.8);
+  leftUpperArm.position.set(0.16, 1.2, 0);
+  const hand = add(leftUpperArm, "leftHand", -0.1, 0.1);
+  const camera = new THREE.PerspectiveCamera();
+  camera.position.z = 4;
+  camera.updateMatrixWorld();
+  const { arms } = motion as unknown as { arms: ArmSolver };
+  arms.silhouette = { measured: true, at: () => 0.8, front: () => null, update: () => {} } as unknown as NonNullable<ArmSolver["silhouette"]>;
+  const { pack } = arms as unknown as { pack: { cross: { left: number } } };
+  Object.defineProperty(pack.cross, "left", { get: () => 1, set: () => {} });
+  const dt = 1 / 60, pace = 1;
+  const at = () => { hips.updateWorldMatrix(true, true); return hand.getWorldPosition(new THREE.Vector3()); };
+  const frame = () => motion.update({ camera, delta: dt, speaking: false, open: 0, energy: 0 });
+  for (let i = 0; i < 30; i++) frame();
+  let was = at(), fastest = 0;
+  for (let i = 0; i < 90; i++) {
+    hand.position.y = Math.max(-0.44, 0.1 - i * dt * pace);
+    frame();
+    const now = at();
+    fastest = Math.max(fastest, now.distanceTo(was) / dt);
+    was = now;
+  }
+  assert.ok(leftUpperArm.rotation.z > 0.3, `still cleared once it is down: ${leftUpperArm.rotation.z}`);
+  assert.ok(fastest < 1.8 * pace, `a hand its clip moves at ${pace} m/s went ${fastest.toFixed(2)} m/s`);
+  motion.dispose();
+});
+
 test("idle swings reverse, wrists sweep behind separately and release for speech", (t) => {
   t.mock.method(Math, "random", () => 0.6);
   const { motion, nodes } = rig(true, true);

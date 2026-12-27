@@ -72,6 +72,12 @@ export function useCallDeviceView(): AudioDeviceView | null {
   return useVoiceCallControls((s) => s.remoteControls !== null) ? null : view;
 }
 
+/** The live call's mic, in this window and not muted, delivers no sound: a send keyword can't be heard. */
+export function useNoMicSignal(): boolean {
+  const silent = useOpenMic((s) => s.signal === "silent");
+  return useVoiceCallControls((s) => silent && s.remoteControls === null && !!s.controls?.inCall && !s.controls.isMuted);
+}
+
 /** Pick a device, or null for the system's. */
 export function pickAudioDevice(kind: DeviceKind, device: AudioDevice | null): void {
   const { setMic, setSpeaker } = useAudioDeviceChoice.getState();

@@ -67,7 +67,7 @@ export default function VoiceBrowser({ backendServerUrl, onAdded, onUse, onBack,
   /** Scroll to this provider's voices on open. */
   focusProvider?: AddProvider | null;
 }) {
-  const { rows, pocketIds, loadingBy, azureLoading, errors, moshiOn, azureOn, grokOn, pocketOn, pocketNeedsCloning, unavailable, needs, sourcesKnown, add, registerPocket, savedOf, refresh, addedCount } = useAddVoice(backendServerUrl, shared);
+  const { rows, pocketIds, loadingBy, failedBy, azureLoading, errors, moshiOn, azureOn, grokOn, pocketOn, pocketNeedsCloning, unavailable, needs, sourcesKnown, add, registerPocket, savedOf, refresh, addedCount } = useAddVoice(backendServerUrl, shared);
   const { voices: catalog, reloadVoices } = useVoiceCatalog(backendServerUrl);
   const reload = useCallback(() => Promise.all([reloadVoices(), refresh()]), [reloadVoices, refresh]);
   const manage = useVoiceManagement(backendServerUrl, catalog, reload);
@@ -198,7 +198,7 @@ export default function VoiceBrowser({ backendServerUrl, onAdded, onUse, onBack,
     const pocketLocal = p === "pocket" && localMode;
     return <>
       {turnOnCloning}
-      {(p === "grok" || p === "azure") && (
+      {((p === "grok" && grokOn) || (p === "azure" && azureOn)) && (
         <p className="px-2 pb-1 text-caption text-white/55">After adding your first voice here, the chat picker shows only added voices from this provider. You can browse the rest here anytime.</p>
       )}
       {p === "pocket" && cloning && (
@@ -218,7 +218,8 @@ export default function VoiceBrowser({ backendServerUrl, onAdded, onUse, onBack,
               {query.trim() ? "No voices match." : local.folders.length ? "Open a folder to see its voices." : "No WAV files in this folder."}
             </p>
           )
-        ) : <p className="px-2 py-3 text-label text-white/45">{p === "azure" && azureLoading ? "Loading Azure voices…" : "No voices match."}</p>
+        ) : <p className="px-2 py-3 text-label text-white/45">{p === "azure" && azureLoading ? "Loading Azure voices…"
+          : failedBy[p] && !rows.some((row) => row.provider === p) ? "Couldn't load these voices." : "No voices match."}</p>
       ) : (
         <>
           {/* TASK-3017: columns follow the browser's own width, so each row keeps room for its name. */}
@@ -290,7 +291,7 @@ export default function VoiceBrowser({ backendServerUrl, onAdded, onUse, onBack,
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
           <h3 className="text-body font-semibold">Add voice</h3>
           <span className="flex-1 whitespace-nowrap text-caption text-white/60">
-            {!sourcesKnown ? "Loading…" : `${filtered.length} voice${filtered.length === 1 ? "" : "s"}`}{anyLoading && sourcesKnown ? " · loading more" : ""}
+            {!sourcesKnown ? (errors.length ? "" : "Loading…") : `${filtered.length} voice${filtered.length === 1 ? "" : "s"}`}{anyLoading && sourcesKnown ? " · loading more" : ""}
           </span>
           {useWith}
           <button

@@ -82,7 +82,7 @@ export default function DockedQuestion({ botId }: { botId?: string }) {
       <div className="mx-auto w-full max-w-5xl px-2 py-2 sm:px-4 sm:py-3">
         <div className="space-y-2">
           {rows.map((row) => (
-            <QuestionBar key={row.toolUseId} question={row} botId={selectedBot} showBot />
+            <QuestionBar key={row.toolUseId} question={row} botId={selectedBot} />
           ))}
         </div>
       </div>

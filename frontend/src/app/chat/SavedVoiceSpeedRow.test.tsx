@@ -1,5 +1,5 @@
 /** TASK-3838: a call's Speech speed for a Moshi voice is the speed saved on that voice. */
-import "./RecallEvidence.mounted.dom";
+import "@/lib/testing/dom";
 import assert from "node:assert/strict";
 import { beforeEach, test } from "node:test";
 import React, { act } from "react";

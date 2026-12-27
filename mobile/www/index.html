@@ -6,11 +6,13 @@ body{margin:0;background:#0f172a;color:#e2e8f0;font:16px system-ui;display:flex;
 form{display:none;flex-direction:column;gap:12px;margin-top:16px}
 input{min-height:48px;border-radius:10px;border:1px solid #334155;background:#020617;color:#e2e8f0;padding:0 12px;font:inherit}
 button{min-height:48px;border-radius:10px;border:0;background:#8b5cf6;color:#fff;font:inherit;font-weight:600}
+#signIn{width:100%}
 #error{color:#fca5a5;min-height:1.2em;margin:0}
 </style>
 </head><body><div>
 <h2>BawtHub</h2>
-<p id="message">Can't reach the server. Check your connection and reopen the app.</p>
+<p id="message">Can't reach the server. Check your connection. BawtHub opens as soon as it's back.</p>
+<button id="signIn" type="button" hidden>Sign in</button>
 <!-- TASK-3057: the published general app asks for its server here. novalidate:
      the app accepts an address without https://, the browser's own check doesn't. -->
 <form id="setup" novalidate>
@@ -25,23 +27,79 @@ button{min-height:48px;border-radius:10px;border:0;background:#8b5cf6;color:#fff
   var cap = window.Capacitor;
   if (!cap || !cap.nativePromise) return;
   var call = function (method, args) { return cap.nativePromise("BawtHubShell", method, args || {}); };
-  call("setupInfo").then(function (info) {
-    if (!info.general) return;
+  // Capacitor can send the answer to a page's first call to the page before it, so ask until answered.
+  var answered = false;
+  var ask = function () {
+    if (answered) return;
+    call("setupInfo").then(function (info) {
+      if (answered) return;
+      answered = true;
+      show(info);
+    }).catch(function () {});
+    setTimeout(ask, 500);
+  };
+  var show = function (info) {
+    // A sign-in that was closed, failed or couldn't start. The server is there, so
+    // no probe: opening it again would only start another sign-in by itself.
+    if (info.signIn) {
+      var button = document.getElementById("signIn");
+      document.getElementById("message").textContent = info.signIn;
+      button.hidden = false;
+      button.addEventListener("click", function () { call("signIn").catch(function () {}); });
+      return;
+    }
     var form = document.getElementById("setup");
     var input = document.getElementById("address");
+    // A picture only the running app serves: a proxy in front of it can answer with an
+    // error page while it is still down. An address being typed is left alone.
+    // Public installs have only the first picture, branded builds only the second.
+    var pictures = ["/app-icon.svg", "/icon-192.png"];
+    var probe = function () {
+      var again = function () { setTimeout(probe, 3000); };
+      if (document.hidden) return again();
+      var look = function (n) {
+        if (n === pictures.length) return again();
+        var icon = new Image();
+        icon.onerror = function () { look(n + 1); };
+        icon.onload = function () {
+          if (info.general && input.value !== info.current) return again();
+          location.replace(info.current);
+        };
+        icon.src = new URL(pictures[n] + "?" + Date.now(), info.current).href;
+      };
+      look(0);
+    };
+    if (info.current) setTimeout(probe, 3000);
+    if (!info.general) return;
     document.getElementById("message").textContent = info.current
-      ? "Can't reach " + info.current + ". Check your connection, or enter a different address."
+      ? "Can't reach " + info.current + ". BawtHub opens as soon as it's back, or enter a different address."
       : "Enter the address you open BawtHub at in your browser.";
     input.value = info.current || "";
     form.style.display = "flex";
+    var connect = form.querySelector("button");
+    var refused = null; // the address that didn't look like BawtHub; connecting to it again opens it anyway
+    var error = document.getElementById("error");
+    // The error is about the address that was tried: any edit makes it, and the go-ahead, stale.
+    input.addEventListener("input", function () {
+      refused = null;
+      error.textContent = "";
+    });
     form.addEventListener("submit", function (e) {
       e.preventDefault();
-      document.getElementById("error").textContent = "";
-      call("enterServer", { address: input.value }).catch(function (err) {
-        document.getElementById("error").textContent = (err && err.message) || "That address didn't work.";
+      if (connect.disabled) return;
+      var address = input.value;
+      error.textContent = "";
+      input.readOnly = connect.disabled = true;
+      connect.textContent = "Connecting…";
+      call("enterServer", { address: address, force: address === refused }).catch(function (err) {
+        input.readOnly = connect.disabled = false;
+        connect.textContent = "Connect";
+        refused = err && err.code === "notBawtHub" ? address : null;
+        error.textContent = (err && err.message) || "That address didn't work.";
       });
     });
-  }).catch(function () {});
+  };
+  ask();
 })();
 </script>
 </body></html>

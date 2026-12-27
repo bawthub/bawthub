@@ -35,12 +35,21 @@ export default function VoiceCallHost() {
   const backendServerUrl = useBackendServerUrl();
   const voiceArgs = realtimeVoiceArgs(callVoice.effectiveVoiceId, callVoice.voices);
 
+  // TASK-4241: the voice of the bot the call is asked to go on with.
+  const nextBot = useVoiceCallControls((st) => st.callSwitch?.bot ?? null);
+  const nextRecord = nextBot ? bots.find((b) => b.slug === nextBot) : undefined;
+  const nextVoice = useChatVoiceControls(nextBot ?? activeCallBot, botVoice(nextRecord).voice, !nextRecord);
+  const nextCallBot = nextRecord && !nextVoice.voiceLoading
+    ? { bot: nextRecord.slug, ...realtimeVoiceArgs(nextVoice.effectiveVoiceId, nextVoice.voices) }
+    : null;
+
   const engine = useVoiceCallEngine({
     activeCallBot,
     selectedBot,
     userId: selectedUser,
     ...voiceArgs,
     backendServerUrl,
+    nextCallBot,
   });
   const {
     callDuration, shouldConnect, isStartingCall, reconnecting, isPaused, setIsPaused, isMuted, setIsMuted,

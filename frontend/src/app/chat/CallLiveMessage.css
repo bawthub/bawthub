@@ -40,9 +40,11 @@
 .call-live-acts.apart { gap: 24px; }
 .call-live.theirs .call-live-acts { justify-content: flex-start; }
 /* TASK-3080: end the row under the bubble, and clear of the floating bot rail
-   when it is expanded: past the avatar column where there is one (the wide-chat
-   width in globals.css). A narrow chat's own padding clears the rail (MessageList). */
+   when it is expanded: past the avatar column where there is one
+   (`own-column` in globals.css). In a narrow pane of a wider window the chat's
+   own padding clears the rail (MessageList). */
 @container messages (width >= 640px) { .call-live.mine .call-live-acts { padding-right: 3rem; } }
+@media (width < 48rem) { .call-live.mine .call-live-acts { padding-right: 3rem; } }
 .call-fol .call-live.mine .call-live-acts { padding-right: 3rem; }
 .call-live-note { color: #cbd5e1; font-size: max(var(--text-caption), 13px); }
 .call-live-chip { height: 44px; padding: 0 12px; border-radius: 22px; background: #1e293b; color: #e2e8f0; display: inline-flex; align-items: center; gap: 6px; font-size: max(var(--text-caption), 13px); font-weight: 500; border: 1px solid #ffffff14; cursor: pointer; }

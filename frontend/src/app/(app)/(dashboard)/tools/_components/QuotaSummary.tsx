@@ -5,13 +5,17 @@ import clsx from "clsx";
 import { AlertTriangle } from "lucide-react";
 import Link from "@/lib/AppLink";
 import { onAppResync } from "@/lib/appResync";
-import { useCallback, useEffect, useState } from "react";
+import { failureShownByCaller } from "@/lib/backgroundRequest";
+import { useCallback, useEffect, useRef, useState } from "react";
 import ClaudeUsageReconnect from "@/app/chat/ClaudeUsageReconnect";
-import type { ProviderUsage, UsageLimit } from "@/app/chat/useUsage";
+import { canSetManualBalance, reportsOwnBalance, type ProviderUsage, type UsageLimit } from "@/app/chat/useUsage";
 import { formatUsd, uncountedTurnsNote } from "@/app/chat/usage/providerQuota";
 import BalanceCostNotice from "@/app/chat/usage/BalanceCostNotice";
 import { useQuotaWarningAcknowledgment } from "@/app/chat/usage/quotaWarningDismissals";
 import { mergeProviderBalance, mergeRecentBalanceUpdates } from "@/app/chat/usage/balanceEvents";
+import ProviderBalanceControl from "@/app/providers/ProviderBalanceControl";
+import { useIsAdmin } from "@/lib/useIsAdmin";
+import { DetailDialog } from "../settings/quotas/usageParts";
 import { useInactiveUsageProviders } from "@/app/providers/useInactiveUsageProviders";
 import { isUsageProblem, quotaCards, quotaLimitLabel } from "./quotaCards";
 import { readCachedUsage, writeCachedUsage, type AllUsage } from "./quotaSnapshotCache";
@@ -64,6 +68,7 @@ function statusDot(status: string, limits: UsageLimit[]): string {
 /** One provider card with its related windows side by side when space allows. */
 export default function QuotaSummary({ className }: { className?: string }) {
   const { inactive } = useInactiveUsageProviders();
+  const isAdmin = useIsAdmin();
   const [data, setData] = useState<AllUsage | null>(() => readCachedUsage()?.data ?? null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -73,7 +78,7 @@ export default function QuotaSummary({ className }: { className?: string }) {
     setError(null);
     try {
       const url = `/api/chat/proxy/v1/usage${force ? "?force=true" : ""}`;
-      const res = await fetch(url, { cache: "no-store" });
+      const res = await fetch(url, failureShownByCaller({ cache: "no-store" }));
       if (!res.ok) throw new Error(`Usage request failed (${res.status})`);
       const json = (await res.json()) as AllUsage;
       setData({ ...json, providers: json.providers.map(mergeRecentBalanceUpdates) });
@@ -141,6 +146,7 @@ export default function QuotaSummary({ className }: { className?: string }) {
               provider={provider}
               limits={limits}
               onReconnected={() => void load(true)}
+              canSetBalance={isAdmin}
             />
           ))}
         </div>
@@ -153,12 +159,22 @@ export function QuotaProviderCard({
   provider,
   limits,
   onReconnected,
+  canSetBalance = false,
 }: {
   provider: ProviderUsage;
   limits: UsageLimit[];
   onReconnected?: () => void;
+  /** Whether this person may enter a balance; otherwise the card only shows it. */
+  canSetBalance?: boolean;
 }) {
   const acknowledgment = useQuotaWarningAcknowledgment(provider);
+  // Which opening of the balance popup is on screen (0: none), so a slow save
+  // from one that was closed can't close the next.
+  const [opening, setOpening] = useState(0);
+  const lastOpening = useRef(0);
+  const manual = canSetManualBalance(provider) && !reportsOwnBalance(provider);
+  const editable = manual && canSetBalance;
+  const updateLabel = provider.balance || provider.error ? "Update balance" : "Set balance";
   const isProblem = isUsageProblem(provider.status);
   const claudeReconnect = isClaudeAccountId(provider.provider) &&
     (provider.status === "stale" || provider.status === "unauthorized");
@@ -191,14 +207,32 @@ export function QuotaProviderCard({
         <>
         <div className="flex items-baseline justify-between gap-2 text-caption text-white/70">
           <span>API credit left</span>
-          {provider.balance ? <span className="text-right">
-              <span className="font-mono text-title font-semibold tabular-nums text-white/90">{uncountedTurnsNote(provider.balance) ? "≈ " : ""}{formatUsd(provider.balance.remaining_usd)}</span>
-              {!acknowledgment.acknowledged && uncountedTurnsNote(provider.balance) && <span className="block text-amber-300/90">{uncountedTurnsNote(provider.balance)}</span>}
-            </span>
-            : provider.error ? <span className="text-amber-300">Unavailable</span>
-              : <Link href="/ops/usage" className="text-cyan-300 underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-cyan-300">Set balance →</Link>}
+          <div className="flex items-baseline gap-3">
+            {/* The tap area reaches past the text, so the row keeps its height. */}
+            {editable && (
+              <button type="button" onClick={() => setOpening(++lastOpening.current)} aria-haspopup="dialog"
+                aria-label={`${updateLabel} for ${provider.display_name}`}
+                className="relative shrink-0 text-cyan-300 underline-offset-2 before:absolute before:-inset-x-2 before:-inset-y-3.5 hover:underline focus-visible:outline-2 focus-visible:outline-cyan-300">
+                {provider.balance || provider.error ? "Update" : "Set balance"}
+              </button>
+            )}
+            {provider.balance ? <span className="text-right">
+                <span className="font-mono text-title font-semibold tabular-nums text-white/90">{uncountedTurnsNote(provider.balance) ? "≈ " : ""}{formatUsd(provider.balance.remaining_usd)}</span>
+                {!acknowledgment.acknowledged && uncountedTurnsNote(provider.balance) && <span className="block text-amber-300/90">{uncountedTurnsNote(provider.balance)}</span>}
+              </span>
+              : provider.error || !manual ? <span className="text-amber-300">Unavailable</span>
+                : !editable && <span className="text-white/60">Not set</span>}
+          </div>
         </div>
         {provider.balance && <BalanceCostNotice balance={provider.balance} acknowledgment={acknowledgment} />}
+        {opening > 0 && editable && (
+          <DetailDialog key={opening} title={provider.display_name} onClose={() => setOpening(0)}>
+            {/* Alone in the popup, the form needs no divider from what's above it. */}
+            <div className="[&>form]:mt-0 [&>form]:border-t-0 [&>form]:pt-0">
+              <ProviderBalanceControl provider={provider} focusOnMount onSaved={() => setOpening((now) => now === opening ? 0 : now)} />
+            </div>
+          </DetailDialog>
+        )}
         </>
       ) : limits.length > 0 ? (
         <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,14rem),1fr))] gap-x-4 gap-y-2">

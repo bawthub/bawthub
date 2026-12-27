@@ -4,13 +4,16 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createLatestGate } from "@/lib/latestOnly";
 import { AudioLines, RefreshCw, RotateCw, Settings2 } from "lucide-react";
 import { Link, useSearchParams } from "react-router-dom";
+import { useIsAdmin } from "@/lib/useIsAdmin";
 import { useBots } from "@/lib/useBots";
 import { useBotIcon } from "@/lib/bots/useBotIcon";
 import { Select, Notice } from "@/lib/ui";
 import { useToolsPageControls } from "@/app/tools/toolsPageControls";
 
 import { useBackendServerUrl } from "@/app/useBackendServerUrl";
+import LoadError from "../_components/LoadError";
 import ToolsPageShell from "../_components/ToolsPageShell";
+import SectionHeader from "../settings/_components/SectionHeader";
 import AzureSection from "./AzureSection";
 import GrokSection from "./GrokSection";
 import MoshiSection from "./MoshiSection";
@@ -61,7 +64,7 @@ export default function VoicesPage() {
   // (providers still null) keeps everything offered for older backends.
   const [providersRead, setProvidersRead] = useState(false);
   const [azureCatalog, setAzureCatalog] = useState<AzureCatalogVoice[] | null>(null);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<Error | null>(null);
   const [loading, setLoading] = useState(true);
   // TASK-3711: which tool dialog is open, from ?tool= (the chat menu's links)
   // or #voice-cloning (Add voice's "Turn on voice cloning").
@@ -72,6 +75,7 @@ export default function VoicesPage() {
     if (next === null && searchParams.has("tool")) { const copy = new URLSearchParams(searchParams); copy.delete("tool"); setSearchParams(copy, { replace: true }); }
   }, [searchParams, setSearchParams]);
   const [focusProvider, setFocusProvider] = useState<AddProvider | null>(null);
+  const isAdmin = useIsAdmin();
   const { bots } = useBots();
   const botIcon = useBotIcon();
   const [useWithSlug, setUseWithSlug] = useState("");
@@ -117,7 +121,7 @@ export default function VoicesPage() {
       setCapabilities(caps);
       setLoadError(null);
     } catch (error) {
-      setLoadError(error instanceof Error ? error.message : "Failed to load TTS settings");
+      setLoadError(error instanceof Error ? error : new Error("Failed to load TTS settings"));
     } finally {
       setLoading(false);
     }
@@ -165,7 +169,7 @@ export default function VoicesPage() {
   }, [setTool]);
 
   const engineState = restart.busy ? "restarting" : restart.uncertain ? "restart unconfirmed" : restart.ttsUp === null ? "checking" : restart.ttsUp ? "running" : "down";
-  useToolsPageControls("/voice/voices", {
+  useToolsPageControls("/voice/voices", !isAdmin ? {} : {
     status: {
       label: `TTS ${restart.busy ? "restarting" : restart.uncertain ? "restart unconfirmed" : restart.ttsUp === null ? "checking" : restart.ttsUp ? "healthy" : "down"}`,
       className: restart.busy ? "text-cyan-100" : restart.uncertain ? "text-amber-100" : restart.ttsUp === null ? "text-white/65" : restart.ttsUp ? "text-emerald-100" : "text-rose-100",
@@ -177,12 +181,19 @@ export default function VoicesPage() {
     ],
   });
 
+  if (!isAdmin) return (
+    <div className="flex flex-col gap-3">
+      <SectionHeader title="Voices" description="The voices bots can speak with." />
+      <Notice tone="info">Only an admin can add, change or tune voices.</Notice>
+    </div>
+  );
   if (!backendServerUrl || (loading && !config)) {
     return <div className="rounded-xl border border-white/10 bg-black/25 p-6 text-body text-white/70">Loading TTS admin…</div>;
   }
-  if (!config || !capabilities) {
-    return <Notice tone="error">{loadError || "Unable to load TTS settings."}</Notice>;
-  }
+  const failed = <LoadError what="Voices" load={{
+    error: loadError, data: config, isFetching: loading, refetch: () => void load(),
+  }} />;
+  if (!config || !capabilities) return failed;
 
   const configured = (name: string) => !!providers?.some((p) => p.name === name && p.configured);
   // TASK-2658: what this install can run. Nothing Moshi or clone-related is
@@ -222,6 +233,7 @@ export default function VoicesPage() {
 
   return (
     <ToolsPageShell header={header}>
+      {failed}
       {restart.message && <p role="alert" className={`text-caption ${restart.uncertain ? "text-amber-200" : "text-rose-300"}`}>{restart.message}</p>}
 
       {useWithSlug && <PageBotUse slug={useWithSlug} onReady={onBotUseReady} />}

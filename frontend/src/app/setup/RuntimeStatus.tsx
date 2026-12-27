@@ -4,9 +4,9 @@ import type { AgentRuntime } from "./api";
 import { Notice } from "@/lib/ui/Notice";
 
 /**
- * One line: can the agent bridge take a new agent right now?
- * `lineup` is the starter-lineup path: its plan can skip existing bots or block
- * rows, so the line says "set up your lineup" rather than counting creations.
+ * Says when the agent bridge can't take a new agent. A ready one needs no words.
+ * `lineup` is the starter-lineup path, whose plan can skip or block bots, so the
+ * line never counts creations.
  */
 export function RuntimeStatus({ runtime, lineup = false }: { runtime: AgentRuntime | null; lineup?: boolean }) {
   if (!runtime) {
@@ -17,11 +17,7 @@ export function RuntimeStatus({ runtime, lineup = false }: { runtime: AgentRunti
       </div>
     );
   }
-  if (runtime.ready) {
-    return (
-      <Notice tone="success">{lineup ? "Ready to set up your lineup." : "Ready to create your bot."}</Notice>
-    );
-  }
+  if (runtime.ready) return null;
   return (
     <Notice tone="warning" live>
         The bot service isn't answering, so {lineup ? "your lineup can't be set up" : "your bot can't be created"} yet. We'll check again in a few seconds.

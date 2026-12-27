@@ -4,7 +4,6 @@ import android.net.Uri
 import android.util.Base64
 import android.util.Log
 import android.webkit.CookieManager
-import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.result.ActivityResultLauncher
 import androidx.browser.auth.AuthTabIntent
@@ -31,10 +30,17 @@ internal fun isSignedOut(status: Int): Boolean = status == 401 || status == 403 
  * native code and stores the returned session cookies in the WebView. See
  * frontend/server/routes/shellHandoff.ts.
  */
-class SignIn(private val activity: ComponentActivity, private val server: () -> Uri, private val reload: () -> Unit) {
+class SignIn(
+    private val activity: ComponentActivity,
+    private val server: () -> Uri,
+    private val reload: () -> Unit,
+    /** Shows the bundled page, which says the [problem] and offers to sign in again. */
+    private val showProblem: () -> Unit,
+) {
     companion object {
         private const val TAG = "BawtHubSignIn"
         const val DONE_PATH = "/api/shell/handoff/done"
+        private const val UNFINISHED = "Sign-in didn't finish. Try again."
 
         private fun b64(bytes: ByteArray): String =
             Base64.encodeToString(bytes, Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP)
@@ -55,18 +61,29 @@ class SignIn(private val activity: ComponentActivity, private val server: () -> 
     private var verifier: String? = null
     private var startedAt = 0L
 
+    /** Why the last sign-in ended without one, until one succeeds. Set on the main thread, read on the plugin's. */
+    @Volatile
+    var problem: String? = null
+        private set
+
+    /** Without a session the web view is empty, so a sign-in that ends early must leave a way back. */
+    private fun offerAgain(message: String) {
+        problem = message
+        showProblem()
+    }
+
     // Must be registered before the activity starts.
     private val launcher: ActivityResultLauncher<Intent> =
         AuthTabIntent.registerActivityResultLauncher(activity) { result -> onResult(result) }
 
     fun start() {
         // A redirect loop (several sign-in pages in a row) opens one tab, not many.
-        if (System.currentTimeMillis() - startedAt < 3_000) return
+        // A tab that has come back (no verifier) doesn't hold up the next try.
+        if (verifier != null && System.currentTimeMillis() - startedAt < 3_000) return
         val browser = authTabBrowser()
         if (browser == null) {
             Log.w(TAG, "no Auth Tab browser among ${customTabBrowsers()}")
-            Toast.makeText(activity, "Sign-in needs Chrome 137 or newer installed.", Toast.LENGTH_LONG).show()
-            return
+            return offerAgain("Signing in needs Chrome 137 or newer. Update Chrome, then tap Sign in.")
         }
         val v = b64(ByteArray(32).also { SecureRandom().nextBytes(it) })
         val challenge = b64(MessageDigest.getInstance("SHA-256").digest(v.toByteArray(Charsets.US_ASCII)))
@@ -106,8 +123,12 @@ class SignIn(private val activity: ComponentActivity, private val server: () -> 
         val v = verifier
         verifier = null
         val code = result.resultUri?.getQueryParameter("code")
-        if (result.resultCode != AuthTabIntent.RESULT_OK || v == null || code == null) return
-        if (System.currentTimeMillis() - startedAt > 5 * 60_000) return
+        if (result.resultCode == AuthTabIntent.RESULT_CANCELED) return offerAgain("Sign in to use BawtHub.")
+        val late = System.currentTimeMillis() - startedAt > 5 * 60_000
+        if (result.resultCode != AuthTabIntent.RESULT_OK || v == null || code == null || late) {
+            Log.w(TAG, "no usable answer: result ${result.resultCode}, started here ${v != null}, code ${code != null}, late $late")
+            return offerAgain(UNFINISHED)
+        }
         val base = server()
         val origin = "${base.scheme}://${base.host}${if (base.port > 0) ":${base.port}" else ""}"
         thread(name = "bawthub-signin") {
@@ -118,7 +139,9 @@ class SignIn(private val activity: ComponentActivity, private val server: () -> 
                 false
             }
             activity.runOnUiThread {
-                if (ok) reload() else Toast.makeText(activity, "Sign-in didn't finish. Try again.", Toast.LENGTH_LONG).show()
+                if (!ok) return@runOnUiThread offerAgain(UNFINISHED)
+                problem = null
+                reload()
             }
         }
     }

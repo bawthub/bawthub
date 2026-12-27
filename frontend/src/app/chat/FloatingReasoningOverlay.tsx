@@ -325,12 +325,12 @@ export default function FloatingReasoningOverlay({
       className="pointer-events-none absolute inset-x-0 top-0 flex flex-col justify-end @container/messages"
       style={{
         height: "calc(var(--app-content-top-inset, var(--app-nav-height, 56px)) + 0.5rem + var(--event-row-offset, 0px) + var(--chat-strip-offset, 0px))",
-        paddingLeft: "var(--app-right-panel-width, 0px)",
+        paddingLeft: "calc(var(--app-right-panel-width, 0px) + var(--app-chat-left-gutter, 0px))",
         paddingRight: "calc(var(--app-right-panel-width, 0px) + var(--app-chat-right-gutter, 0px))",
       }}
       aria-hidden="true"
     >
-      <div className="relative mx-auto w-full pl-3 pr-[calc(0.5rem+var(--app-bot-rail-width,0px))] wide-chat:px-4" style={{ maxWidth: "var(--chat-content-max-width, 72rem)" }}>
+      <div className="relative mx-auto w-full pl-3 pr-2 md:pr-[calc(0.5rem+var(--app-bot-rail-width,0px))] wide-chat:px-4" style={{ maxWidth: "var(--chat-content-max-width, 72rem)" }}>
         <div ref={anchorRef} className="h-0 min-w-0 wide-chat:ml-[52px] wide-chat:w-[calc(96%_-_52px)]" />
       </div>
     </div>

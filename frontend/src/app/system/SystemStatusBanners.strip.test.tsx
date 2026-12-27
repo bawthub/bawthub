@@ -282,7 +282,7 @@ test("folded: a summary that doesn't fit gives way before the first paint, with 
   const original = Object.getOwnPropertyDescriptor(proto, "scrollWidth");
   Object.defineProperty(proto, "scrollWidth", {
     configurable: true,
-    get(this: HTMLElement) { return (this.textContent ?? "").includes("Started") ? 900 : 0; },
+    get(this: HTMLElement) { return (this.textContent ?? "").match(/Started|Waiting for a/) ? 900 : 0; },
   });
   const client = new QueryClient({ defaultOptions: { queries: { enabled: false, retry: false } } });
   const { createRoot } = await import("react-dom/client");
@@ -295,6 +295,16 @@ test("folded: a summary that doesn't fit gives way before the first paint, with 
     ));
     assert.equal(host.querySelector("[data-ops-overview]")?.getAttribute("data-ops-overview"), "1");
     assert.match(host.textContent ?? "", /failed.*exit 1.*1:00/);
+    // The shortest wait still says when it is a call (TASK-4244).
+    const running = opsStripRow({ ...testJob, id: "run", state: "running" });
+    const queued = { ...testJob, id: "wait", state: "queued" };
+    const held = opsStripRow({ ...queued, progress: { state: "waiting", reason: "live_call", detail: "waiting for a call to end" } });
+    for (const [row, short] of [[held, /For a call/], [opsStripRow(queued), /In queue/]] as const) {
+      await act(async () => root.render(
+        <QueryClientProvider client={client}><MemoryRouter><OpsJobsStrip rows={[running, row]} now={0} /></MemoryRouter></QueryClientProvider>,
+      ));
+      assert.match(host.textContent ?? "", short);
+    }
   } finally {
     if (original) Object.defineProperty(proto, "scrollWidth", original);
     else Reflect.deleteProperty(proto, "scrollWidth");

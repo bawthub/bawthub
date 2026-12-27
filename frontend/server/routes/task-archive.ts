@@ -12,6 +12,7 @@
  * {tasks: [{id, shortId}], count, archivedAt}. The task write handler
  * publishes task_changed for them, so other tabs refetch.
  */
+import type { BulkArchiveResult } from "@/lib/wire/tasks";
 import type { Hono } from "hono";
 import { boardScopeOf } from "@/lib/taskBoard";
 import { resolveActor } from "../lib/agentActivity";
@@ -27,7 +28,7 @@ function idList(ids: unknown): string[] | string {
   return ids;
 }
 
-const reply = (r: { tasks: Array<{ id: string; shortId: string }>; archivedAt: Date | null }) =>
+const reply = (r: { tasks: Array<{ id: string; shortId: string }>; archivedAt: Date | null }): BulkArchiveResult =>
   ({ tasks: r.tasks, count: r.tasks.length, archivedAt: r.archivedAt?.toISOString() ?? null });
 
 const SCOPE_KEYS = ["view", "q", "project", "bot", "priority"] as const;

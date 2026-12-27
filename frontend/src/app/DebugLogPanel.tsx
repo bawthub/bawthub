@@ -22,6 +22,7 @@ import {
 import { choiceFormat, useDevicePreference } from "@/lib/devicePreference";
 import { DEVICE_PREF_KEYS } from "@/lib/prefKeys";
 import { copyToClipboard } from "@/lib/clipboard";
+import { useOverlayEscape } from "@/lib/ui/useOverlayEscape";
 
 /** "issues" = warn + error; the default, so chatty log/info traces (the chat
  *  debug-log SSE stream) don't bury real problems. */
@@ -197,15 +198,7 @@ export default function DebugLogPanel() {
     }
   }
 
-  // Esc closes.
-  useEffect(() => {
-    if (!panelOpen) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setPanelOpen(false);
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [panelOpen, setPanelOpen]);
+  useOverlayEscape(panelOpen, () => setPanelOpen(false));
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();

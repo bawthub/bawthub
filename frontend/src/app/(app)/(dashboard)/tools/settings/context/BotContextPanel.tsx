@@ -10,6 +10,7 @@ import { CONTEXT_SIZES } from "./_components/ContextSection";
 import { ProvenanceLegend } from "./_components/ProvenanceMark";
 import { buildResolvedFromBot, type ResolvedSetting } from "./_lib/contextModel";
 import { loadContextSeed } from "./_lib/contextSeed";
+import { ADMIN_ONLY_NOTE, useIsAdmin } from "@/lib/useIsAdmin";
 import { Notice } from "@/lib/ui/Notice";
 
 interface SchemaEntry {
@@ -25,10 +26,12 @@ interface SchemaEntry {
  * the calculated budget. `included` is the page's own rows for section 1, which
  * save with the bot form; every other row here saves at once.
  */
-export default function BotContextPanel({ slug, name, included, children }: {
+export default function BotContextPanel({ slug, name, included, adminOnlyNote = ADMIN_ONLY_NOTE, children }: {
   slug: string;
   name: string;
   included: ReactNode;
+  /** Said to someone who isn't an admin; the page's own sections may still be theirs to edit. */
+  adminOnlyNote?: string;
   /** Full-width sections below the settings. */
   children?: ReactNode;
 }) {
@@ -49,6 +52,7 @@ export default function BotContextPanel({ slug, name, included, children }: {
       };
     },
   });
+  const isAdmin = useIsAdmin();
   const resolved = data?.resolved ?? new Map<string, ResolvedSetting>();
   const seed = data?.seed;
   const problem = data?.seedError ? `Context budget unavailable: ${data.seedError}`
@@ -65,6 +69,7 @@ export default function BotContextPanel({ slug, name, included, children }: {
             {loading ? <Loader2 aria-label="Loading context" className="h-4 w-4 animate-spin text-white/50" /> : null}
           </div>
           <ProvenanceLegend botName={name} />
+          {!isAdmin && <p className="basis-full text-body text-white/60">{adminOnlyNote}</p>}
         </div>
 
         {error ? (
@@ -78,6 +83,7 @@ export default function BotContextPanel({ slug, name, included, children }: {
           botName={name}
           schema={data?.schema ?? {}}
           resolved={resolved}
+          readOnly={!isAdmin}
           onSaved={refetch}
           included={included}
           // The calculated budget already shows the reply reserve.

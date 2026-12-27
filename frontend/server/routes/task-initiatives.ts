@@ -1,4 +1,4 @@
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import type { AppEnv } from "../lib/env";
 import {
   InitiativeConflictError,
@@ -50,7 +50,7 @@ function statusFor(error: unknown): 400 | 404 | 409 | 423 | 429 | 500 {
   return 500;
 }
 
-function errorResponse(c: any, error: unknown) {
+function errorResponse(c: Context, error: unknown) {
   const body: Record<string, unknown> = { error: publicErrorText(error, "task-initiative", String(error)) };
   if (error instanceof InitiativeHeldError) Object.assign(body, { code: "held", heldBy: error.heldBy, holdReason: error.holdReason });
   if (error instanceof InitiativeDeferredError) {

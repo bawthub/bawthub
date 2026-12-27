@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import logging
+import re
 import time
 from typing import Any, AsyncGenerator, AsyncIterator
 
@@ -32,6 +34,9 @@ from bawthub.tts.pocket_segments import (
 from bawthub.tts.realtime_queue import DEFAULT_LEAD_S
 from bawthub.tts.settings.models import PocketSettings, PocketVoiceConfig
 from bawthub.tts.settings.store import get_store
+from bawthub.tts.spoken_numbers import spoken_forms
+
+logger = logging.getLogger(__name__)
 
 # Pocket 3.3.0 emits a repeatable impulse in the first 2 ms of EVERY model
 # invocation, before speech. Enhanced clones have 0.6–1s of leading silence,
@@ -43,9 +48,14 @@ POCKET_BUSY_RETRY_S = 0.1
 # An unfinished sentence is cut at a comma only when the speech already made has
 # this long left to play: time for the next piece's first sound, with slack.
 POCKET_NEXT_PIECE_S = 1.0
+# A new request waits while this much made speech is still unplayed. Within a
+# request nothing waits: the worker gives up on a listener that stops reading.
+POCKET_READ_AHEAD_S = 10.0
+# The worker's limit on one request; numbers said in words are longer.
+POCKET_MAX_SPOKEN_CHARS = 1200
 
 
-class _StaleReceipt(TTSProviderError):
+class _StaleReceipt(Exception):
     """The worker spoke under a different receipt than the stored one."""
 
 
@@ -74,9 +84,11 @@ class PocketTTSProvider(BaseTTSProvider):
         self._worker: asyncio.Task | None = None
         self._input: asyncio.Queue[str | None] = asyncio.Queue(maxsize=4096)
         self._queued_chars = 0
-        self._output: asyncio.Queue[TTSMessage | Exception | None] = asyncio.Queue(
-            maxsize=32
-        )
+        # Unbounded so a request is always read as fast as it is made;
+        # POCKET_READ_AHEAD_S limits what waits here.
+        self._output: asyncio.Queue[TTSMessage | Exception | None] = asyncio.Queue()
+        self._played = asyncio.Event()  # set whenever audio leaves _output
+        self._previous: asyncio.Task | None = None
         self._closed = False
         self._eos = False
         self._detail: str | None = None
@@ -182,10 +194,7 @@ class PocketTTSProvider(BaseTTSProvider):
             raise TTSProviderError("Pocket provider is disabled")
         row = get_store().voice("pocket", self.voice or "")
         if row is None or not row.enabled:
-            raise TTSProviderError(
-                "The selected call voice is unavailable: its Pocket clone "
-                "is missing or disabled. Choose another voice."
-            )
+            raise TTSProviderError("This voice isn't available. Choose another voice.")
         self._voice_config = PocketVoiceConfig.model_validate(row.config)
         self._client = self._http()
         self._worker = asyncio.create_task(self._run(), name="pocket-tts-session")
@@ -206,6 +215,25 @@ class PocketTTSProvider(BaseTTSProvider):
         while not self._input.empty():
             self._input.get_nowait()
         self._output.put_nowait(None)
+
+    def follow(self, previous: BaseTTSProvider) -> None:
+        # The worker makes one request at a time. Without this, a later part of
+        # a reply takes it between two pieces of the part being spoken, which
+        # then falls silent (TASK-4374).
+        if isinstance(previous, PocketTTSProvider):
+            self._previous = previous._worker
+
+    async def _wait_turn(self) -> None:
+        """Wait until the next request's speech is wanted."""
+        if self._previous is not None:
+            await asyncio.wait({self._previous})
+            self._previous = None
+        while (
+            self.received_samples - self.received_samples_yielded
+            > POCKET_READ_AHEAD_S * 24000
+        ):
+            self._played.clear()
+            await self._played.wait()
 
     async def send(self, text: str) -> None:
         if self._closed or self._eos or self._worker is None:
@@ -258,6 +286,7 @@ class PocketTTSProvider(BaseTTSProvider):
                 if segment:
                     prepared = self.prepare_text(segment)
                     if prepared:
+                        await self._wait_turn()
                         await self._synthesize(prepared)
                         self._pause_s = pause_after(segment)
                     waiting_since = time.monotonic() if buffer.pending else None
@@ -282,11 +311,12 @@ class PocketTTSProvider(BaseTTSProvider):
                     buffer.add(value)
                     waiting_since = waiting_since or time.monotonic()
         except Exception as exc:
+            logger.warning("Pocket speech failed", exc_info=True)
             failure = (
                 exc
                 if isinstance(exc, TTSProviderError)
                 else TTSProviderError(
-                    "Pocket speech generation failed. Reconnect or select another voice."
+                    "Speech didn't finish. Try again or choose another voice."
                 )
             )
             await self._output.put(failure)
@@ -323,8 +353,7 @@ class PocketTTSProvider(BaseTTSProvider):
             # once; nothing was emitted yet, and the voice ID is unchanged.
             if not await self._refresh_receipt():
                 raise TTSProviderError(
-                    "This Pocket voice isn't available in the voice worker's "
-                    "current mode. Choose another voice."
+                    "This voice isn't available. Choose another voice."
                 ) from None
             await self._synthesize_once(text)
 
@@ -357,25 +386,30 @@ class PocketTTSProvider(BaseTTSProvider):
         assert self._client is not None
         trimmer = SilenceTrimmer()
         received = False
-        words = text.split()
+        # Pocket misreads digits, so it is sent "four point two"; the timings
+        # still name the word as written, "4.2" (TASK-4243).
+        parts = re.split(r"(\s+)", text)
+        words = parts[::2]
+        said = parts[::2] = spoken_forms(words)
+        if len("".join(parts)) <= POCKET_MAX_SPOKEN_CHARS:
+            text = "".join(parts)
         word_index = 0
         word_start = self.received_samples / 24000
         startup_samples_suppressed = 0
         async with self._open_synthesis(text) as response:
             if response.status_code == 429:
-                raise TTSProviderError(
-                    "Pocket CPU worker is busy; try again after the active utterance"
-                )
+                raise TTSProviderError("The voice is busy. Try again in a moment.")
             if response.status_code != 200:
+                logger.warning("Pocket worker answered %s", response.status_code)
                 raise TTSProviderError(
-                    f"Pocket synthesis failed ({response.status_code}); no fallback voice used"
+                    "Speech isn't working right now. Try again in a moment or choose another voice."
                 )
             if (
                 response.headers.get("x-audio-format") != "pcm_f32le"
                 or response.headers.get("x-audio-sample-rate") != "24000"
                 or response.headers.get("x-audio-channels") != "1"
             ):
-                raise TTSProviderError(
+                raise RuntimeError(
                     "Pocket worker returned an incompatible audio format"
                 )
             if (
@@ -400,7 +434,7 @@ class PocketTTSProvider(BaseTTSProvider):
                     pcm = np.frombuffer(remainder[:size], dtype="<f4")
                     remainder = remainder[size:]
                     if not np.isfinite(pcm).all():
-                        raise TTSProviderError("Pocket worker returned invalid PCM")
+                        raise RuntimeError("Pocket worker returned invalid PCM")
                     # Pocket yields unconstrained decoder floats: occasional
                     # finite peaks exceed full scale. Enforce TTSAudioChunk's
                     # [-1, 1] contract without aborting otherwise valid speech.
@@ -428,7 +462,7 @@ class PocketTTSProvider(BaseTTSProvider):
                     # Emit only words supported by audio already generated.
                     end = self.received_samples / 24000
                     while word_index < len(words):
-                        duration = (len(words[word_index]) + 1) / 14
+                        duration = (len(said[word_index]) + 1) / 14
                         if word_start + duration > end:
                             break
                         await self._output.put(
@@ -441,19 +475,18 @@ class PocketTTSProvider(BaseTTSProvider):
                         word_start += duration
                         word_index += 1
             if remainder:
-                raise TTSProviderError("Pocket worker returned truncated PCM")
+                raise RuntimeError("Pocket worker returned truncated PCM")
         if not received:
-            raise TTSProviderError("Pocket worker returned no audio")
+            raise RuntimeError("Pocket worker returned no audio")
         await self._emit(trimmer.finish())
         end = self.received_samples / 24000
-        remaining = words[word_index:]
-        weights = sum(len(w) + 1 for w in remaining)
-        for word in remaining:
-            stop = word_start + (end - word_start) * (len(word) + 1) / weights
+        weights = sum(len(s) + 1 for s in said[word_index:])
+        for word, spoken in zip(words[word_index:], said[word_index:], strict=True):
+            stop = word_start + (end - word_start) * (len(spoken) + 1) / weights
             await self._output.put(
                 TTSWordTiming(text=word + " ", start_s=word_start, stop_s=stop)
             )
-            weights -= len(word) + 1
+            weights -= len(spoken) + 1
             word_start = stop
 
     async def __aiter__(self) -> AsyncIterator[TTSMessage]:
@@ -480,4 +513,5 @@ class PocketTTSProvider(BaseTTSProvider):
                 if self._closed:
                     return
                 self.received_samples_yielded += len(message.pcm)
+                self._played.set()
             yield message

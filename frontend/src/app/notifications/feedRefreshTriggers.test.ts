@@ -120,21 +120,6 @@ test("codex r1 blocker 5: a reload event or an overflowing ledger asks for a rel
   assert.equal(ledger.needsReload(), true);
 });
 
-test("codex r2 blocker 2: a read already in flight when a reload frame arrived does not clear it", () => {
-  const ledger = createFeedLedger(25);
-  // First read starts at asOf 1_000; the reload frame (at 1_500) lands before it returns.
-  ledger.event(change({ at: 1_500, reload: true }));
-  ledger.read({ items: [], unreadByBot: counts(0), asOf: 1_000 });
-  assert.equal(ledger.needsReload(), true, "the old snapshot predates the oversized row");
-  ledger.read({ items: [row("big", "2026-01-05T00:00:00Z")], unreadByBot: counts(1), asOf: 2_000 });
-  assert.equal(ledger.needsReload(), false);
-});
-
-test("codex r2 blocker 2: the bell's read re-reads while a newer reload is pending", () => {
-  const src = readFileSync(new URL("./notificationFeedStore.ts", import.meta.url), "utf8");
-  assert.match(src, /if \(!ledger\.needsReload\(\) \|\| attempt >= 2\) return feed;/);
-});
-
 test("codex r2 blocker 3: a mark-read names the rows it stamped, so a row created later stays unread", () => {
   const ledger = createFeedLedger(25);
   ledger.read({ items: [row("old", "2026-01-01T00:00:00Z")], unreadByBot: counts(1), asOf: 1_000 });
@@ -142,12 +127,6 @@ test("codex r2 blocker 3: a mark-read names the rows it stamped, so a row create
   ledger.event(change({ at: 2_000, read: { read_at: "R", ids: ["old"] }, unread_by_bot: counts(1) }));
   const feed = ledger.event(change({ at: 1_500, items: [row("new", "2026-01-02T00:00:00Z")], unread_by_bot: counts(2) }))!;
   assert.deepEqual(feed.items.map((r) => [r.id, r.readAt]), [["new", null], ["old", "R"]]);
-  const server = readFileSync(new URL("../../../server/routes/notifications.ts", import.meta.url), "utf8");
-  assert.match(server, /read: \{ read_at: readAt\.toISOString\(\), ids: stampedIds\.slice\(i, i \+ 100\) \}/);
-  assert.doesNotMatch(server, /all: markAll,/);
-  // codex r3: one filtered UPDATE ... RETURNING, never select-then-update-by-id.
-  assert.match(server, /botReplyNotification\.updateManyAndReturn\(\{\s*where: \{\s*entityId, readAt: null,/);
-  assert.doesNotMatch(server, /botReplyNotification\.updateMany\(\{ where: \{ entityId, readAt: null, id: \{ in:/);
 });
 
 test("TASK-3183: the bell neither polls nor reloads per event or on open", () => {

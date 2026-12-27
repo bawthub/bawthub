@@ -1,4 +1,4 @@
-import type { ConversationPhase } from "../useVoiceCallEngine";
+import type { ConversationPhase } from "@/lib/wire/voice";
 
 /**
  * TASK-3049: the phone's ongoing-call notification shows the call's state in
@@ -19,6 +19,6 @@ export function callNotificationStatus(
 }
 
 /** The key that changes only when the notification would read differently. */
-export function callNotificationKey(status: CallNotificationStatus, isMuted: boolean): string {
-  return `${status}|${isMuted ? 1 : 0}`;
+export function callNotificationKey(status: CallNotificationStatus, isMuted: boolean, label: string): string {
+  return `${status}|${isMuted ? 1 : 0}|${label}`;
 }

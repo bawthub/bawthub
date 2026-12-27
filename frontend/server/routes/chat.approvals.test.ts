@@ -59,6 +59,23 @@ test("a person's approval list and resolution carry the bearer", async (t) => {
   ]);
 });
 
+test("whether the server carries on the turn is the page's choice, and off when it doesn't say", async (t) => {
+  setup(t);
+  const app = appAs(false);
+  const sent: unknown[] = [];
+  t.mock.method(globalThis, "fetch", async (_url: unknown, init?: RequestInit) => {
+    if (init?.body) sent.push(JSON.parse(String(init.body)).dispatch_continuation);
+    return Response.json({ ok: true });
+  });
+  for (const choice of [{ dispatch_continuation: true }, { dispatch_continuation: false }, {}]) {
+    await app.request("/api/chat/approvals/req-1/resolve", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ decision: "approve", botId: "al", ...choice }),
+    });
+  }
+  assert.deepEqual(sent, [true, false, false]);
+});
+
 test("a bot can't list or resolve through the chat routes", async (t) => {
   const calls = setup(t);
   const app = appAs(true);

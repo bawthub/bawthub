@@ -28,8 +28,11 @@ import Link from "@/lib/AppLink";
 import { useBots } from "@/lib/useBots";
 import { ContextFold } from "../../settings/context/_components/ContextSection";
 import { errorText } from "../../skills/_components/PaneMessage";
+import RetryButton from "../../../tasks/_components/RetryButton";
 import { formatTokens } from "@/lib/format";
 import { Notice } from "@/lib/ui/Notice";
+import { useOverlayEscape } from "@/lib/ui/useOverlayEscape";
+import { useIsAdmin } from "@/lib/useIsAdmin";
 
 type Failure = { overCap: OverCapDetail | null; message: string };
 
@@ -46,6 +49,7 @@ const NEW_ROW_MODE: SkillMode = "disable";
 export function BotSkillsSection({ slug, actor, number }: { slug: string; actor: string | null; number: number }) {
   const view = useBotSkills(slug);
   const catalog = useSkillCatalog();
+  const readOnly = !useIsAdmin();
   const writes = useSkillWrites(actor);
   const sectionRef = useRef<HTMLDetailsElement>(null);
   const loaded = !!view.data;
@@ -65,11 +69,12 @@ export function BotSkillsSection({ slug, actor, number }: { slug: string; actor:
         {view.isLoading || catalog.isLoading ? (
           <p className="text-caption text-white/40">Loading skills…</p>
         ) : view.error || catalog.error ? (
-          <p role="alert" className="text-caption text-red-300">
+          <Notice tone="error" size="sm" action={<RetryButton label="Retry loading skills" retrying={view.isFetching || catalog.isFetching}
+            onRetry={() => { for (const query of [view, catalog]) if (query.error) void query.refetch(); }} />}>
             {view.error ? "Skills unavailable" : "Skill catalog unavailable"}: {errorText(view.error ?? catalog.error)}
-          </p>
+          </Notice>
         ) : view.data && catalog.data ? (
-          <SkillsBody view={view.data} catalog={catalog.data} writes={writes} />
+          <SkillsBody view={view.data} catalog={catalog.data} writes={writes} readOnly={readOnly} />
         ) : null}
         <Link href="/bots/skills" className="inline-flex min-h-11 items-center text-label text-cyan-200 underline-offset-2 hover:text-white hover:underline">
           Open catalog
@@ -83,10 +88,12 @@ function SkillsBody({
   view,
   catalog,
   writes,
+  readOnly,
 }: {
   view: BotSkillsView;
   catalog: SkillCatalogEntry[];
   writes: ReturnType<typeof useSkillWrites>;
+  readOnly: boolean;
 }) {
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<Failure | null>(null);
@@ -140,6 +147,7 @@ function SkillsBody({
       view={view}
       catalog={catalog}
       busy={busy}
+      readOnly={readOnly}
       caveats={caveats}
       failureNotice={failureNotice}
       onMode={put}
@@ -153,6 +161,7 @@ function BotSkillRows({
   view,
   catalog,
   busy,
+  readOnly,
   caveats,
   failureNotice,
   onMode,
@@ -162,6 +171,7 @@ function BotSkillRows({
   view: BotSkillsView;
   catalog: SkillCatalogEntry[];
   busy: boolean;
+  readOnly: boolean;
   caveats: ReturnType<typeof harnessCaveats>;
   failureNotice: React.ReactNode;
   onMode: (ref: string, mode: SkillMode, position: number) => void;
@@ -192,8 +202,8 @@ function BotSkillRows({
         {own.length === 0 ? (
           <p className="text-caption text-white/50">
             {inherited.length === 0
-              ? "All skills on (default). Add a skill to turn it off or inject it."
-              : "No bot-specific exceptions; the rules below apply. Add a skill to override one."}
+              ? `All skills on (default).${readOnly ? "" : " Add a skill to turn it off or inject it."}`
+              : `No bot-specific exceptions; the rules below apply.${readOnly ? "" : " Add a skill to override one."}`}
           </p>
         ) : (
           <ul className="divide-y divide-white/[0.05]">
@@ -204,13 +214,14 @@ function BotSkillRows({
                 name={nameOf.get(entry.ref) ?? entry.ref}
                 slug={view.slug}
                 busy={busy}
+                readOnly={readOnly}
                 onMode={onMode}
                 onRemove={onRemove}
               />
             ))}
           </ul>
         )}
-        <AddSkillPicker catalog={catalog} entries={view.entries} busy={busy} onAdd={onAdd} />
+        {!readOnly && <AddSkillPicker catalog={catalog} entries={view.entries} busy={busy} onAdd={onAdd} />}
       </div>
 
       {inherited.length > 0 && (
@@ -222,13 +233,13 @@ function BotSkillRows({
               <InheritedRow key={entry.ref} entry={entry} name={nameOf.get(entry.ref) ?? entry.ref} />
             ))}
           </ul>
-          <p className="text-caption text-white/40">Add the skill above to override a rule for this bot only.</p>
+          {!readOnly && <p className="text-caption text-white/40">Add the skill above to override a rule for this bot only.</p>}
         </div>
       )}
 
-      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.06] pt-2">
+      {!readOnly && <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.06] pt-2">
         <p className="text-caption text-white/45">Changes save now and apply at the bot's next /new.</p>
-      </div>
+      </div>}
     </div>
   );
 }
@@ -247,9 +258,11 @@ function OwnRow({
   name,
   slug,
   busy,
+  readOnly,
   onMode,
   onRemove,
 }: {
+  readOnly: boolean;
   entry: ResolvedSkill;
   name: string;
   slug: string;
@@ -264,7 +277,7 @@ function OwnRow({
         <SkillName refName={entry.ref} name={name} entry={entry} />
         {reason && <span className="block text-caption text-amber-200/80">{reason}</span>}
       </span>
-      <ModeControl
+      {readOnly ? <span className="text-caption text-white/75">{modeLabel(entry.mode)}</span> : <><ModeControl
         value={entry.mode}
         disabled={busy}
         label={`${name} for ${slug}`}
@@ -278,7 +291,7 @@ function OwnRow({
         className="flex h-7 w-7 items-center justify-center rounded-md text-white/45 transition-colors hover:bg-white/[0.06] hover:text-white/85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 disabled:opacity-40 pointer-coarse:h-11 pointer-coarse:w-11"
       >
         <X className="h-3.5 w-3.5" />
-      </button>
+      </button></>}
     </li>
   );
 }
@@ -316,6 +329,11 @@ function AddSkillPicker({
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const options = addableSkills(catalog, entries, query);
+  const close = () => {
+    setOpen(false);
+    setQuery("");
+  };
+  useOverlayEscape(open, close);
 
   if (!open) {
     return (
@@ -329,10 +347,6 @@ function AddSkillPicker({
       </button>
     );
   }
-  const close = () => {
-    setOpen(false);
-    setQuery("");
-  };
   return (
     <div className="space-y-1.5 rounded-md border border-white/10 bg-white/[0.03] p-1.5">
       <div className="flex items-center gap-1.5">
@@ -342,9 +356,6 @@ function AddSkillPicker({
             autoFocus
             value={query}
             onChange={(event) => setQuery(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === "Escape") close();
-            }}
             placeholder="Search skills"
             aria-label="Search skills to add"
             className="min-h-7 w-full bg-transparent text-caption text-white/85 placeholder:text-white/35 focus:outline-none pointer-coarse:min-h-11"

@@ -13,7 +13,8 @@ import {
   useState,
 } from "react";
 import { createPortal } from "react-dom";
-import { consumeSelectEscape } from "./overlayStack";
+import { useOverlayEscape } from "./useOverlayEscape";
+import { readVisibleViewport } from "./visibleViewport";
 
 /* ── Types ────────────────────────────────────── */
 
@@ -152,9 +153,10 @@ export function Select<T extends string = string>({
 
     // Use visualViewport when available (respects mobile keyboard / pinch zoom)
     const vp = window.visualViewport;
-    const vpHeight = vp ? vp.height : window.innerHeight;
+    const visible = readVisibleViewport();
+    const vpHeight = visible ? visible.height : window.innerHeight;
     const vpWidth = vp ? vp.width : window.innerWidth;
-    const vpOffsetTop = vp ? vp.offsetTop : 0;
+    const vpOffsetTop = visible ? visible.offsetTop : 0;
 
     const maxPanelWidth = Math.max(140, vpWidth - edgeInset * 2);
     const panelWidth = Math.min(Math.max(rect.width, 140, menuMinWidth ?? 0), maxPanelWidth);
@@ -233,6 +235,12 @@ export function Select<T extends string = string>({
     setPos(null);
   }, []);
 
+  // Only while open: a closed Select lets Escape reach the dialog around it (TASK-1407).
+  useOverlayEscape(open, () => {
+    closeDropdown();
+    triggerRef.current?.focus();
+  }, { within: triggerRef });
+
   const selectOption = useCallback(
     (opt: SelectOption<T>) => {
       if (opt.disabled) return;
@@ -270,7 +278,7 @@ export function Select<T extends string = string>({
     (e: React.KeyboardEvent) => {
       if (disabled) return;
       // In the search box every other key edits the text.
-      if ((e.target as Element).tagName === "INPUT" && !["ArrowDown", "ArrowUp", "Enter", "Escape"].includes(e.key)) return;
+      if ((e.target as Element).tagName === "INPUT" && !["ArrowDown", "ArrowUp", "Enter"].includes(e.key)) return;
 
       switch (e.key) {
         case "ArrowDown":
@@ -306,15 +314,6 @@ export function Select<T extends string = string>({
             openDropdown();
           } else if (highlightIndex >= 0 && highlightIndex < options.length) {
             selectOption(options[highlightIndex]);
-          }
-          break;
-
-        case "Escape":
-          // Only an open dropdown consumes Escape; a closed one lets it reach
-          // the enclosing ViewportOverlay (TASK-1407).
-          if (consumeSelectEscape(e, open)) {
-            closeDropdown();
-            triggerRef.current?.focus();
           }
           break;
 
@@ -368,7 +367,7 @@ export function Select<T extends string = string>({
           break;
       }
     },
-    [disabled, open, openDropdown, closeDropdown, selectOption, options, highlightIndex, optionAction],
+    [disabled, open, openDropdown, selectOption, options, highlightIndex, optionAction],
   );
 
   /* ── Scroll highlighted into view ─────────── */
@@ -484,7 +483,7 @@ export function Select<T extends string = string>({
             {opt.description ? (
               <span className="flex min-w-0 flex-1 flex-col">
                 <span className="truncate" title={opt.label}>{opt.label}</span>
-                <span className="break-all text-white/50">{opt.description}</span>
+                <span className="text-white/50 [overflow-wrap:anywhere]">{opt.description}</span>
               </span>
             ) : (
               <span className="min-w-0 flex-1 truncate" title={opt.label}>{opt.label}</span>

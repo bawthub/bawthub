@@ -75,6 +75,22 @@ test("abort without terminal usage keeps the last partial measurement", () => {
   assert.match(render(bot, false), /130\.0k/);
 });
 
+test("a turn that failed before any usage keeps the last known context", () => {
+  const bot = "usage-failed-early";
+  const rows: Message[] = [
+    { id: "first", role: "user", content: "Hi" },
+    { id: "reply", role: "assistant", replyToMessageId: "first", content: "Hello", tokenUsage: measured },
+    { id: "failed", role: "user", content: "Again" },
+  ];
+  // What the backend sends for such a turn: cache metadata, no token counts.
+  const usage = { prompt_cache: { sdk_ttl: "not_applicable", route: "proxy" } };
+  completeLiveTurnUsage({ botId: bot, turnId: bot, userMessageId: "failed", usage, completedAt: 200 });
+  assert.match(render(bot, false, rows), /130\.0k/);
+  assert.doesNotMatch(render(bot, false, rows), /NaN/);
+  // A chat's first message failing leaves nothing to count.
+  assert.equal(render(bot, false, rows.slice(2)), render("usage-never-used", false, rows.slice(2)));
+});
+
 test("completion can recover usage when the browser missed all live frames", () => {
   const bot = "usage-recover";
   completeLiveTurnUsage({ botId: bot, turnId: bot, userMessageId: "user", usage: measured, completedAt: 200 });

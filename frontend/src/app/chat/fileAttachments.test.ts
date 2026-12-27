@@ -91,13 +91,8 @@ test("chatUploadFile sends multipart and reads a file-kind response", async (t) 
   assert.match(result.urls.download ?? "", /f1\?download=1$/);
 });
 
-test("chat surfaces opt in to files; task forms stay image-only", () => {
-  const read = (p: string) => readFileSync(new URL(p, import.meta.url), "utf8");
-  assert.match(read("./ChatUIBody.tsx"), /useImageAttachments\(selectedBot, \{ allowFiles: true \}\)/);
-  assert.match(read("./StandaloneComposer.tsx"), /useImageAttachments\(selectedBot, \{ allowFiles: true \}\)/);
-  assert.match(read("../(app)/(fullscreen)/chat/[bot]/RouteSharedImages.tsx"), /allowFiles: true/);
-  assert.doesNotMatch(read("../(app)/(dashboard)/tasks/_components/TaskCreateDialog.tsx"), /allowFiles/);
-  const manifest = JSON.parse(read("../../../public/manifest.json"));
+test("the phone share menu offers BawtHub for files, not only pictures", () => {
+  const manifest = JSON.parse(readFileSync(new URL("../../../public/manifest.json", import.meta.url), "utf8"));
   assert.ok(manifest.share_target.params.files[0].accept.includes("application/*"));
 });
 

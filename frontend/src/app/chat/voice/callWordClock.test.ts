@@ -228,3 +228,44 @@ test("TASK-4199: after a reconnect the server counts from zero again, and words 
   clock.played(3.5);
   assert.deepEqual(shown, ["after"]);
 });
+
+test("TASK-4301: words count as heard once their audio is here, even if it has yet to play", () => {
+  const { clock } = make();
+  assert.equal(clock.heardWords(), 0);
+  clock.add("one", 0, 0.4);
+  assert.equal(clock.heardWords(), 0, "the first word starts at zero, and none of its audio is here");
+  clock.add("two words", 0.5, 0.98); // short, and all here
+  clock.add("cut", 0.99, 1.3);
+  clock.add("later", 1.6, 1.8);
+  clock.frame(1, false);
+  clock.played(0.2);
+  clock.end(true); // the connection dropped
+  assert.equal(clock.heardWords(), 3);
+  clock.end(); // the server had sent it all
+  assert.equal(clock.heardWords(), 5);
+});
+
+test("TASK-4301: a word cut partway is not heard, however short it is", () => {
+  const { clock } = make();
+  clock.add("no", 0.6, 0.66);
+  clock.frame(0.62, false);
+  assert.equal(clock.heardWords(), 0);
+  clock.frame(0.04, false); // the rest of it, summed from frames
+  assert.equal(clock.heardWords(), 1);
+});
+
+test("TASK-4301: a reply the caller cut off has no count, until the next one", () => {
+  const { clock } = make();
+  clock.frame(1, false);
+  clock.add("one", 0.1);
+  clock.cut();
+  clock.add("late", 0.2);
+  assert.equal(clock.heardWords(), null);
+  clock.clear();
+  assert.equal(clock.heardWords(), 0);
+  clock.newStream();
+  clock.add("next", 0, 0.3);
+  assert.equal(clock.heardWords(), 0, "counted from the new connection's own audio");
+  clock.frame(1, false);
+  assert.equal(clock.heardWords(), 1);
+});

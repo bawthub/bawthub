@@ -34,11 +34,31 @@ function emit(next: readonly Pending[]) {
   hosts.forEach((listener) => listener());
 }
 
-/** Rejects when no host is mounted: a silent "no" would look like a dead button. */
-export function confirmAction(request: ConfirmRequest): Promise<boolean> {
-  if (hosts.size === 0) return Promise.reject(new Error(`No <ConfirmHost /> is mounted to ask "${request.title}"`));
-  return new Promise((resolve) => emit([...queue, { ...request, id: nextId++, resolve }]));
+/**
+ * Rejects when no host is mounted: a silent "no" would look like a dead button.
+ * Aborting `signal` withdraws the question and answers it "no".
+ */
+export async function confirmAction(request: ConfirmRequest, signal?: AbortSignal): Promise<boolean> {
+  if (hosts.size === 0) throw new Error(`No <ConfirmHost /> is mounted to ask "${request.title}"`);
+  if (signal?.aborted) return false;
+  const id = nextId++;
+  const ok = await new Promise<boolean>((resolve) => {
+    signal?.addEventListener("abort", () => {
+      resolve(false);
+      emit(queue.filter((pending) => pending.id !== id));
+    }, { once: true });
+    emit([...queue, { ...request, id, resolve }]);
+  });
+  // Also "no" when it was withdrawn just after the click.
+  return ok && !signal?.aborted;
 }
+
+/** Closing an editor: true at once when nothing is unsaved, else the user's answer. */
+export const mayDiscard = async (dirty: boolean, ask?: Pick<ConfirmRequest, "title" | "description">): Promise<boolean> =>
+  !dirty || confirmAction({
+    ...(ask ?? { title: "Discard unsaved changes?", description: "The editor closes without saving." }),
+    confirmLabel: "Discard", cancelLabel: "Keep editing", tone: "warn",
+  });
 
 function subscribe(listener: () => void) {
   hosts.add(listener);

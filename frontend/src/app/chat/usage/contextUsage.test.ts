@@ -22,6 +22,10 @@ test("skills-only estimates do not imply restored history or change counts", () 
   assert.deepEqual(skills, before);
 });
 
+test("a turn that failed before it was counted has no tokens, never NaN", () => {
+  assert.equal(contextTokens({ output_tokens: 0 } as TokenUsage), 0);
+});
+
 for (const [name, metadata, label] of [
   ["history seed", { resident_source: "session_seed_char_estimate" }, "Restored context (estimate)"],
   ["legacy estimate", { usage_status: "estimated" }, "Restored context (estimate)"],

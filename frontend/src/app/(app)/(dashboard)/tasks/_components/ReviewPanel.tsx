@@ -17,6 +17,7 @@ import { useBotIcon } from "@/lib/bots/useBotIcon";
 import ImagePreviewStrip from "@/app/chat/ImagePreviewStrip";
 import { randomUuid } from "@/lib/randomUuid";
 import { copyToClipboard } from "@/lib/clipboard";
+import { useKeepTextWhenDeleted } from "@/lib/unsavedText";
 
 interface ReviewPanelProps {
   task: AgentTask;
@@ -35,6 +36,7 @@ export default function ReviewPanel({
   variant = "panel",
 }: ReviewPanelProps) {
   const [comment, setComment] = useState(() => readPendingReviewFeedback(task.id)?.draft ?? "");
+  useKeepTextWhenDeleted(comment);
   const [hasPendingFeedback, setHasPendingFeedback] = useState(() => !!readPendingReviewFeedback(task.id));
   const [pendingReviewRecorded, setPendingReviewRecorded] = useState(() => !!readPendingReviewFeedback(task.id)?.reviewRecorded);
   const [approving, setApproving] = useState(false);

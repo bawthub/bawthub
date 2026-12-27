@@ -7,6 +7,7 @@ import { getPalette, type BotColorPalette } from "@/lib/botColorUtils";
 import { useBotBySlug, type BotRecord } from "@/lib/useBots";
 import { useMotionVisibility } from "@/lib/motion";
 import { BotChip } from "@/lib/bots/BotChip";
+import { senderKind, senderName } from "@/lib/bots/senderName";
 import { useBotColors } from "@/lib/bots/useBotColors";
 import type { NotificationRelay, RelayPhase } from "@/lib/notifications/useNotificationStore";
 
@@ -46,7 +47,7 @@ interface RelayParty { name: string; bot: BotRecord | null; palette: BotColorPal
 export function useRelayParty(slug: string): RelayParty {
   const colors = useBotColors();
   const { bot } = useBotBySlug(slug);
-  return { name: bot?.name ?? slug, bot, palette: getPalette(colors, bot?.color) };
+  return { name: bot?.name ?? senderName(slug), bot, palette: getPalette(colors, bot?.color) };
 }
 
 function PartyChip({ party, compact, adornment, chatSlug }: {
@@ -80,7 +81,8 @@ export function RelayLane({ relay, compact = false, floating = false, linkPartie
     handoff: "Continuation handed off", sent: relay.deliveryMode === "steer" ? "Continuation accepted" : "Continuation finished",
     stopped: "Continuation stopped after it ran", uncertain: "Continuation uncertain",
     failed: "Continuation failed", cancelled: "Continuation cancelled" })[relay.phase]
-    : relay.phase === "working" && relay.replyMode === "waited" ? "Waiting for reply" : relayLabel;
+    : relay.phase === "working" && relay.replyMode === "waited" ? "Waiting for reply"
+      : relay.phase === "failed" && relay.failedAfterStart ? "Delivered, but the turn failed" : relayLabel;
   const mode = !modelSwitch && relay.replyMode ? {
     Icon: relay.replyMode === "waited" ? MoveHorizontal : ArrowRight,
     label: relay.replyMode === "waited" ? "Synchronous · waits for reply" : "Asynchronous · no reply wait",
@@ -114,7 +116,8 @@ export function RelayLane({ relay, compact = false, floating = false, linkPartie
       style={{ "--relay-from": from.palette.accentColor, "--relay-to": to.palette.accentColor } as CSSProperties}>
       {floating && <span aria-hidden="true" className="floating-glass-surface relay-glass-fill" />}
       {!modelSwitch && <>
-        <PartyChip party={from} compact={compact} adornment={senderAdornment} chatSlug={linkParties ? relay.from : undefined} />
+        <PartyChip party={from} compact={compact} adornment={senderAdornment}
+          chatSlug={linkParties && senderKind(relay.from) === "bot" ? relay.from : undefined} />
         <span className="relay-arrows" aria-hidden="true" title={mode?.label} data-reply-mode={relay.replyMode}>
           <Connector className={connectorSize} strokeWidth={2.5} />
         </span>

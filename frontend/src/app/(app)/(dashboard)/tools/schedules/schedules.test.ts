@@ -1,13 +1,19 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ApiError } from "@/lib/apiClient";
-import { newerRevision, scheduleRequest, schedulesKey, schedulesUrl, type PromptSchedule } from "./api";
-import { initialTiming, LocalTimeError, resolveTiming, zonedLocal, type TimingDraft } from "./timing";
+import { copiedPrompt, newerRevision, scheduleRequest, schedulesKey, schedulesUrl, type PromptSchedule } from "./api";
+import { initialTiming, LocalTimeError, resolveTiming, timingSummary, zonedLocal, type TimingDraft } from "./timing";
 
 const draft = (overrides: Partial<TimingDraft> = {}): TimingDraft => ({ kind: "once", timezone: "America/New_York", local: "2027-01-15T09:00", interval: "2", unit: "hours", cron: "0 9 * * *", starts: "", ends: "", offsets: {}, ...overrides });
 test("every nested request and cache key is explicitly user scoped", () => {
   assert.equal(schedulesUrl("alice +bob", "/id/runs/run/cancel"), "/api/chat/proxy/v1/prompt-schedules/id/runs/run/cancel?user=alice+%2Bbob");
   assert.notDeepEqual(schedulesKey("alice"), schedulesKey("bob"));
+});
+test("a copied phone call tells the bot it sends an alert, not that it is calling", () => {
+  const prompt = "[Call the user asked helper, TASK-12 for: their phone rings as a call from you when your reply ends, and shows it]\n\nPasta [water]";
+  assert.equal(copiedPrompt({ prompt, ring: true }), "[Reminder the user asked helper, TASK-12 for: your reply is sent to them as an alert]\n\nPasta [water]");
+  assert.equal(copiedPrompt({ prompt: "Write it.", ring: true }), "Write it.");
+  assert.equal(copiedPrompt({ prompt, ring: false }), prompt);
 });
 test("only a save refused because the schedule moved on picks up the newer revision", async () => {
   const original = globalThis.fetch;
@@ -73,6 +79,18 @@ test("cron passes five Unix fields and bounds to authoritative server without cl
     assert.equal(timing.ends_at, "2027-01-15T14:00:00Z");
     assert.equal(calls, 1);
   } finally { globalThis.fetch = original; }
+});
+test("how often a schedule runs reads as words", () => {
+  const cron = (cron_expression: string) => timingSummary({ kind: "cron", timezone: "America/New_York", cron_expression });
+  const every = (interval_seconds: number) => timingSummary({ kind: "interval", timezone: "America/New_York", interval_seconds });
+  assert.deepEqual(["58 23 * * *", "0 7 * * 1-5", "5 0 * * 0", "30 12 * * 7", "0 9 * * FRI"].map(cron),
+    ["Every day at 11:58 PM", "Every weekday at 7:00 AM", "Every Sunday at 12:05 AM", "Every Sunday at 12:30 PM", "Every Friday at 9:00 AM"]);
+  assert.deepEqual(["0 9 * * 1,3", "0 9 * * FRI,MON,WED", "0 9 * * 0,6", "0 9 * * 1-5", "0 9 * * 1,2,3,4,5", "0 9 * * 0-6", "0 9 * * 1-7", "0 9 * * 0-2", "0 9 * * SAT-SUN", "0 9 * * 5-7"].map(cron),
+    ["Mondays and Wednesdays", "Mondays, Wednesdays and Fridays", "Saturdays and Sundays", "Every weekday", "Every weekday", "Every day", "Every day", "Mondays, Tuesdays and Sundays", "Saturdays and Sundays", "Fridays, Saturdays and Sundays"].map((days) => `${days} at 9:00 AM`));
+  const raw = ["0 9 1 * *", "*/15 * * * *", "0 9 * * 1-5/2", "0 9 * * 5-1", "0 9 * * 1,8", "0 9 * * 1,", "0 9 * * *,1"];
+  assert.deepEqual(raw.map(cron), raw);
+  assert.deepEqual([86400, 172800, 3600, 7200, 1800, 90].map(every),
+    ["Every day", "Every 2 days", "Every hour", "Every 2 hours", "Every 30 minutes", "Every 90 seconds"]);
 });
 test("API failures never become accepted results and empty owners fail closed", async () => {
   const original = globalThis.fetch;

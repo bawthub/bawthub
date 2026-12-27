@@ -6,6 +6,7 @@ import type { AppEnv } from "../lib/env";
 import type { ServiceCaller } from "../lib/identity/serviceCaller";
 
 const created: Array<Record<string, unknown>> = [];
+const published: string[][] = [];
 let setServiceCaller: (c: any, caller: ServiceCaller) => void;
 let taskRoutes: Hono<AppEnv>;
 
@@ -19,11 +20,20 @@ before(async () => {
         : null,
     },
   });
+  const realPublish = await import("../lib/taskWrites/publish");
+  mock.module("../lib/taskWrites/publish", {
+    namedExports: { ...realPublish, publishTaskChanged: async (ids: Set<string>) => { published.push([...ids]); } },
+  });
   const realPrisma = await import("../lib/prisma");
+  const tx = {
+    agentActivity: { create: async ({ data }: { data: Record<string, unknown> }) => { created.push(data); return data; } },
+    $executeRaw: async () => 0,
+    $queryRaw: async () => [{ n: 0, at: 1 }],
+  };
   mock.module("../lib/prisma", {
     namedExports: {
       ...realPrisma,
-      prisma: { agentActivity: { create: async ({ data }: { data: Record<string, unknown> }) => { created.push(data); return data; } } },
+      prisma: { ...tx, $transaction: async (run: (db: typeof tx) => Promise<unknown>) => run(tx) },
     },
   });
   ({ setServiceCaller } = await import("../lib/identity/serviceCaller"));
@@ -48,12 +58,14 @@ const SERVICE: ServiceCaller = { kind: "service", verified: true };
 
 test("the service records a chain activity as the system task-chain actor", async () => {
   created.length = 0;
+  published.length = 0;
   const res = await post(appAs(SERVICE), "TASK-7", { type: "task_chain.break", meta: { missing: "next event" } });
   assert.equal(res.status, 201);
   assert.deepEqual(created, [{
     type: "task_chain.break", actorType: "system", actorId: "task-chain",
     taskId: "task-uuid", projectId: "proj-1", meta: { missing: "next event" },
   }]);
+  assert.deepEqual(published, [["task-uuid"]], "open task pages count it");
 });
 
 test("with sessions off the checker's verified task-chain cron attribution may write", async () => {

@@ -3,13 +3,14 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { RefreshCw, Route } from "lucide-react";
 import { Link } from "react-router-dom";
 import { useAppStore } from "@/lib/useAppStore";
+import { useIsAdmin } from "@/lib/useIsAdmin";
 import { ModelSelect } from "@/app/models/ModelSelect";
 import { routingKey, selectedEndpointId, setRoutingEligibility, type RoutingSessionPolicy } from "./api";
 import { useRoutingConfig, useRoutingModels } from "./useRouting";
 import { RoutingBotChips } from "./RoutingBotChips";
 import { RoutingPreviewPanel } from "./RoutingPreviewPanel";
 
-function UserAutoRouting({ user }: { user: string }) {
+function UserAutoRouting({ user, isAdmin }: { user: string; isAdmin: boolean }) {
   const config = useRoutingConfig(user);
   const catalog = useRoutingModels();
   const client = useQueryClient();
@@ -39,12 +40,12 @@ function UserAutoRouting({ user }: { user: string }) {
         onClick={() => void client.invalidateQueries({ queryKey: routingKey(user) })}><RefreshCw size={16} className={config.isFetching ? "animate-spin" : ""} /></button>
     </div>
     {config.isPending && <p role="status" className="text-body text-white/60">Loading routing eligibility…</p>}
-    {config.error && <p role="alert" className="text-body text-red-200">Could not refresh eligibility: {config.error.message} The list may be out of date.</p>}
+    {config.error && <p role="alert" className="text-body text-red-200">{config.data ? `Could not refresh eligibility: ${config.error.message} The list may be out of date.` : `Couldn't load eligibility: ${config.error.message}`}</p>}
     {mutation.error && <p role="alert" className="text-body text-red-200">Could not save eligibility: {mutation.error.message}</p>}
-    {!!candidates.length && <RoutingBotChips candidates={candidates} disabled={mutation.isPending || config.isError}
+    {!!candidates.length && <RoutingBotChips candidates={candidates} disabled={mutation.isPending || config.isError} readOnly={!isAdmin}
       onToggle={(botId, enabled) => void toggle(botId, enabled)} />}
-    {config.data && !candidates.length && <p className="text-body text-white/60">No configurable bots are available for this user.</p>}
-    {config.data && enabledCount === 0 && <p className="text-body text-white/60">Auto-routing is inactive until you opt in at least one bot.</p>}
+    {config.data && !config.error && !candidates.length && <p className="text-body text-white/60">No configurable bots are available for this user.</p>}
+    {config.data && !!candidates.length && enabledCount === 0 && <p className="text-body text-white/60">Auto-routing is inactive until {isAdmin ? "you opt in at least one bot" : "a bot is opted in"}.</p>}
     <details className="rounded-lg border border-sky-200/15 px-3">
       <summary className="min-h-11 cursor-pointer py-3 text-body text-white/80">Preview a routing decision</summary>
       <div className="space-y-4 pb-3">
@@ -74,11 +75,12 @@ function UserAutoRouting({ user }: { user: string }) {
 }
 export default function AutoRoutingSection() {
   const user = useAppStore((state) => state.selectedUser);
+  const isAdmin = useIsAdmin();
   return <section aria-labelledby="auto-routing-heading" className="space-y-3 rounded-xl border border-sky-200/15 p-3 sm:p-4">
     <header className="flex items-start gap-3"><Route size={18} className="mt-1 shrink-0 text-cyan-200" /><div>
       <h2 id="auto-routing-heading" className="font-semibold text-white/90">Message auto-routing</h2>
-      <p className="mt-1 text-body text-white/60">Choose which bots automation may use. The least recently active compatible bot gets the next message.</p>
+      <p className="mt-1 text-body text-white/60">{isAdmin ? "Choose which bots automation may use." : "The bots automation may use."} The least recently active compatible bot gets the next message.</p>
     </div></header>
-    {user ? <UserAutoRouting key={user} user={user} /> : <p className="text-body text-white/60">Select a user in the app menu to manage auto-routing.</p>}
+    {user ? <UserAutoRouting key={user} user={user} isAdmin={isAdmin} /> : <p className="text-body text-white/60">Select a user in the app menu to manage auto-routing.</p>}
   </section>;
 }

@@ -9,15 +9,31 @@
 // play, pause, ended, error, timeupdate, loadedmetadata and seeked events.
 // The whole file is fetched and decoded before it plays; saved replies are
 // short recordings, so that costs a moment rather than streaming.
+//
+// In the iPhone app the same graph ends in the app's own player, over other
+// apps' music (TASK-4248). It is heard a little later there, so the position
+// and the end wait for it.
 
 import { followSpeaker } from "../../audioDevices";
+import { connectNativeSpeech, contextStopped, nativeSpeechAvailable, newSpeechContext, NATIVE_LEAD_SECONDS, type NativeSpeech } from "../../nativeShell/nativeSpeech";
 
 let sharedContext: AudioContext | null = null;
+/** Set while the iPhone app plays `sharedContext`. */
+let native: NativeSpeech | null = null;
+let nativeReady: Promise<unknown> | null = null;
 
 function audioContext(): AudioContext {
   if (!sharedContext || sharedContext.state === "closed") {
-    sharedContext = new AudioContext();
-    followSpeaker(sharedContext);
+    native = null;
+    nativeReady = null;
+    if (nativeSpeechAvailable()) {
+      sharedContext = newSpeechContext();
+      nativeReady = connectNativeSpeech(sharedContext, "saved").then((speech) => { native = speech; });
+      nativeReady.catch(() => {}); // play() reports it
+    } else {
+      sharedContext = new AudioContext();
+      followSpeaker(sharedContext);
+    }
   }
   return sharedContext;
 }
@@ -36,6 +52,7 @@ export class BufferAudio extends EventTarget {
   /** Context time that `offset` corresponds to while playing. */
   private startedAt = 0;
   private timer: ReturnType<typeof setInterval> | null = null;
+  private endTimer: ReturnType<typeof setTimeout> | null = null;
   paused = true;
 
   get src(): string { return this.url; }
@@ -63,7 +80,8 @@ export class BufferAudio extends EventTarget {
 
   get currentTime(): number {
     if (this.paused || !this.source) return this.offset;
-    const at = this.offset + (audioContext().currentTime - this.startedAt);
+    const lead = native ? NATIVE_LEAD_SECONDS : 0;
+    const at = this.offset + Math.max(0, audioContext().currentTime - this.startedAt - lead);
     return this.buffer ? Math.min(at, this.buffer.duration) : at;
   }
   set currentTime(value: number) {
@@ -81,10 +99,12 @@ export class BufferAudio extends EventTarget {
   async play(): Promise<void> {
     const ctx = audioContext();
     // Start the resume inside the caller's gesture, before any await.
-    const resumed = ctx.state === "suspended" ? ctx.resume() : Promise.resolve();
+    // A pause in the iPhone app suspends the context, which may not show yet.
+    const resumed = native || contextStopped(ctx) ? ctx.resume() : Promise.resolve();
     const generation = this.generation;
     const buffer = this.buffer ?? (await this.loading);
     await resumed;
+    await nativeReady;
     if (generation !== this.generation) return; // src changed while loading
     if (!buffer) throw new Error("no audio");
     if (!this.paused) return;
@@ -99,6 +119,7 @@ export class BufferAudio extends EventTarget {
     this.offset = this.currentTime;
     this.stopSource();
     this.paused = true;
+    if (native) void audioContext().suspend().catch(() => {});
     this.emit("pause");
   }
 
@@ -121,16 +142,22 @@ export class BufferAudio extends EventTarget {
     const ctx = audioContext();
     const node = ctx.createBufferSource();
     node.buffer = this.buffer;
-    node.connect(ctx.destination);
-    node.onended = () => {
+    node.connect(native ? native.input : ctx.destination);
+    const ended = () => {
       if (this.source !== node) return; // stopped for a pause, seek or new src
       this.source = null;
       this.stopTimer();
       this.offset = this.buffer?.duration ?? this.offset;
       this.paused = true;
+      if (native) { native.clear(); void ctx.suspend().catch(() => {}); }
       this.emit("timeupdate");
       this.emit("pause");
       this.emit("ended");
+    };
+    node.onended = () => {
+      const left = native?.tail() ?? 0;
+      if (left > 0) this.endTimer = setTimeout(() => node.onended?.(new Event("ended")), left * 1000);
+      else ended();
     };
     this.offset = at;
     this.startedAt = ctx.currentTime;
@@ -144,10 +171,13 @@ export class BufferAudio extends EventTarget {
     const node = this.source;
     this.source = null;
     this.stopTimer();
+    if (this.endTimer !== null) clearTimeout(this.endTimer);
+    this.endTimer = null;
     if (!node) return;
     node.onended = null;
     try { node.stop(); } catch { /* already stopped */ }
     node.disconnect();
+    native?.clear();
   }
 
   private stopTimer(): void {
@@ -160,9 +190,9 @@ export class BufferAudio extends EventTarget {
   }
 }
 
-/** Android WebView only: elsewhere the element keeps iOS's silent-switch
+/** Android WebView, and the iPhone app that plays replies itself: elsewhere the element keeps iOS's silent-switch
  * bypass (WebAudio is muted by it) and desktop media controls. */
 export function prefersBufferPlayback(): boolean {
   return typeof AudioContext !== "undefined"
-    && /Android/i.test(globalThis.navigator?.userAgent ?? "");
+    && (/Android/i.test(globalThis.navigator?.userAgent ?? "") || nativeSpeechAvailable());
 }

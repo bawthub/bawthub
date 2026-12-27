@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { BARGE_IN_HOLD_MS, bargeInStep, decodeNativeFrame, ECHO_TAIL_MS, handsFreeForThisCall, heldTalk, heldToSend, micGated, newBargeInState, phoneMicOn, savePhoneMic } from "./handsFree";
+import { BARGE_IN_HOLD_MS, bargeInStep, decodeNativeFrame, ECHO_TAIL_MS, handsFreeForThisCall, heldTalk, heldToSend, micGated, newBargeInState, phoneMicOn, routeCancelsEcho, savePhoneMic } from "./handsFree";
 import { resetShellInfoForTests } from "@/lib/nativeShell";
 
 describe("which mic a call uses", () => {
@@ -51,7 +51,25 @@ describe("hands-free mic gate", () => {
   });
 });
 
+describe("a headset that cancels its own echo (TASK-4338)", () => {
+  const bluetooth = (id: string) => ({ id, type: "bluetooth" });
+  it("needs no gate on an iPhone's Bluetooth call link", () => {
+    assert.equal(routeCancelsEcho("ios", bluetooth("AA:BB:CC:DD:EE:FF-tsco")), true);
+  });
+
+  it("keeps the gate everywhere the phone's own mic can hear the bot", () => {
+    assert.equal(routeCancelsEcho("ios", bluetooth("AA:BB:CC:DD:EE:FF-tacl")), false);
+    assert.equal(routeCancelsEcho("ios", { id: "speaker", type: "speaker" }), false);
+    assert.equal(routeCancelsEcho("ios", { id: "x", type: "wired" }), false);
+    assert.equal(routeCancelsEcho("android", bluetooth("x")), false);
+    assert.equal(routeCancelsEcho("ios", null), false);
+  });
+});
+
 describe("hands-free barge-in (TASK-3668)", () => {
+  // The bot's speech on an 80 ms mic page: uneven words, a pause every couple of seconds.
+  const word = (i: number) => (i < 0 || i % 25 > 20 ? 0 : 0.15 + 0.35 * Math.abs(Math.sin(i * 1.7)));
+
   const learnEcho = (echo: number) => {
     const s = newBargeInState();
     for (let t = 20; t <= 2000; t += 20) assert.equal(bargeInStep(s, echo, 0.5, t), false);
@@ -71,6 +89,27 @@ describe("hands-free barge-in (TASK-3668)", () => {
     assert.equal(opened, true);
     assert.equal(bargeInStep(s, 0.02, 0.5, t + BARGE_IN_HOLD_MS - 300), true);
     assert.equal(bargeInStep(s, 0.02, 0.5, t + BARGE_IN_HOLD_MS + 100), false);
+  });
+
+  // Real speech: loud syllables with an 80 ms dip every few pages.
+  const speech = [0.45, 0.3, 0.2, 0.03, 0.4, 0.25, 0.04, 0.35, 0.3, 0.02];
+  for (const start of [8, 20, 60]) {
+    it(`hears natural speech over a reply ${start * 80} ms in (TASK-4338)`, () => {
+      const s = newBargeInState();
+      let i = 0;
+      for (; i < start; i++) assert.equal(bargeInStep(s, 0.015, word(i), i * 80), false);
+      let after = -1;
+      for (let k = 0; k < 12 && after < 0; k++, i++) if (bargeInStep(s, speech[k % speech.length], word(i), i * 80)) after = k * 80;
+      assert.ok(after >= 0 && after <= 500, `opened after ${after} ms`);
+    });
+  }
+
+  it("doesn't count time the mic wasn't heard as loud (TASK-4338)", () => {
+    const s = learnEcho(0.02);
+    assert.equal(bargeInStep(s, 0.4, 0.5, 2020), false);
+    assert.equal(bargeInStep(s, 0.4, 0.5, 2100), false);
+    // Muted, or on a headset, for three seconds.
+    assert.equal(bargeInStep(s, 0.4, 0.5, 5100), false);
   });
 
   it("ignores a short spike", () => {
@@ -116,9 +155,6 @@ describe("hands-free barge-in (TASK-3668)", () => {
     const s = newBargeInState();
     for (let t = 20; t <= 400; t += 20) assert.equal(bargeInStep(s, 0.3, 0, t), false);
   });
-
-  // The bot's speech on an 80 ms mic page: uneven words, a pause every couple of seconds.
-  const word = (i: number) => (i < 0 || i % 25 > 20 ? 0 : 0.15 + 0.35 * Math.abs(Math.sin(i * 1.7)));
 
   for (const delay of [0, 1, 3, 5]) {
     it(`stays shut through a whole reply whose echo is as loud as the bot and ${delay * 80} ms late (TASK-3966)`, () => {

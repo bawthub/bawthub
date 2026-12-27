@@ -44,6 +44,39 @@ class MainActivity : BridgeActivity() {
         }
 
         private var callFromSheet: (() -> Unit)? = null
+
+        /** A tapped notification: opens [url] on [server]. Held here for the same reason. */
+        fun openFromNotification(from: Context, server: String, url: String) =
+            open(from, Tapped(server) { ShellPlugin.deliverAction("open", url = url) })
+
+        /** An answered ring (RingService): starts a call with [bot] on [server]. */
+        fun answerRing(from: Context, server: String, bot: String) =
+            open(from, Tapped(server) { ShellPlugin.deliverAction("assist", bot, ttlMs = ShellPlugin.ANSWER_TTL_MS) })
+
+        private fun open(from: Context, tap: Tapped) {
+            tapped = tap
+            from.startActivity(
+                Intent(from, MainActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            )
+        }
+
+        /** What a notification asked for, once the app is on its [server]. */
+        private class Tapped(val server: String, val deliver: () -> Unit)
+
+        private var tapped: Tapped? = null
+    }
+
+    /** Moves to the tapped notification's server; false when the app is there already (or no longer offers it). */
+    private fun switchForNotification(): Boolean {
+        val server = tapped?.server ?: return false
+        if (server == Servers.current(this).url) return false
+        if (!Servers.choose(this, server)) {
+            tapped = null
+            return false
+        }
+        announceServer()
+        return true
     }
 
     /** Browser sign-in; registered in onCreate, as activity-result launchers must be. */
@@ -57,13 +90,15 @@ class MainActivity : BridgeActivity() {
             if (Servers.chooseNext(this)) announceServer()
             intent = Intent(this, MainActivity::class.java)
         }
+        switchForNotification()
         config = Servers.config(this, "main")
         Servers.refreshSwitchShortcut(this)
         registerPlugin(ShellPlugin::class.java)
+        bridgeBuilder.addWebViewListener(ShellPlugin.hangUpWithPage)
         super.onCreate(savedInstanceState)
         // After super: Capacitor's bridge sets its own (config) debugging flag there.
         DeepLink.applyDebugging(this)
-        signIn = SignIn(this, ::serverUri) { bridge.webView.loadUrl(serverUri().toString()) }
+        signIn = SignIn(this, ::serverUri, ::openSignedIn) { bridge.webView.loadUrl(bridge.errorUrl) }
         // Mic for calls on RECORD_AUDIO alone (no MODIFY_AUDIO_SETTINGS: Telecom routes).
         bridge.webView.webChromeClient = MicChromeClient(bridge)
         // Spoken replies start on their own, without a tap first.
@@ -105,6 +140,8 @@ class MainActivity : BridgeActivity() {
             }
             return
         }
+        // The new page takes the notification's link once the activity is rebuilt.
+        if (switchForNotification()) return recreate()
         if (!openLink(intent)) handleAction(intent)
     }
 
@@ -139,6 +176,14 @@ class MainActivity : BridgeActivity() {
      */
     fun openSignIn() = bridge.webView.loadUrl(serverUri().toString())
 
+    /** Opens the server once signed in, in place of the bundled page, so Back doesn't return to it. */
+    private fun openSignedIn() {
+        val web = bridge.webView
+        val url = serverUri().toString()
+        if (web.url == bridge.errorUrl) web.evaluateJavascript("location.replace(${JSONObject.quote(url)})", null)
+        else web.loadUrl(url)
+    }
+
     fun announceServer() {
         val s = Servers.current(this)
         Toast.makeText(this, "Opening ${s.name} (${Uri.parse(s.url).host})", Toast.LENGTH_SHORT).show()
@@ -148,6 +193,11 @@ class MainActivity : BridgeActivity() {
         if (Share.receive(this, intent)) {
             // Handled once: a later recreate shouldn't share the same thing again.
             setIntent(Intent(this, MainActivity::class.java))
+            return
+        }
+        tapped?.let {
+            tapped = null
+            it.deliver()
             return
         }
         val call = callFromSheet ?: return

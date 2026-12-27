@@ -893,3 +893,115 @@ def test_a_reworded_phrase_must_be_where_the_live_words_were() -> None:
     secs = [0.5, 0.8, 1.1, 4.0, 4.3, *(4.6 + i * 0.3 for i in range(5))]
     text = stt_final_pass.select_text(words, _GARBLED, 0.0, secs, contested=contested)
     assert contested == [] and "youtube" in (text or "")
+
+
+def _pausing(
+    monkeypatch: pytest.MonkeyPatch, words: list[dict] | None
+) -> tuple[BawtHubHandler, list[str], list[str], list[str]]:
+    """A caller whose level is known and who has just gone quiet."""
+    handler, sent, cleaned, prompts = _handler(monkeypatch, words)
+    handler.turn_live_words = ["use", "babel"]
+    handler.speaker_gate.threshold_db = lambda _now: -40.0  # type: ignore[method-assign]
+    handler.speaker_gate.peak_db = lambda _s, _e: -80.0  # type: ignore[method-assign]
+    return handler, sent, cleaned, prompts
+
+
+async def _settle() -> None:
+    for _ in range(20):
+        await asyncio.sleep(0)
+
+
+@pytest.mark.asyncio
+async def test_words_prepared_during_the_pause_are_used(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """TASK-4250: the turn ends with its re-read and cleanup already done."""
+    handler, sent, cleaned, prompts = _pausing(
+        monkeypatch, _words(("use", 0.6), ("Fable", 1.0))
+    )
+    handler.review.prepare()
+    await _settle()
+    assert cleaned == ["use Fable"]
+    # Nothing changes for the caller until the turn ends.
+    assert handler.chatbot.chat_history[-1]["content"] == "use babel"
+    assert sent == []
+
+    handler.review.prepare()  # the next frames ask for nothing more
+    await _settle()
+    await handler.review.submit_or_review()
+    assert sent == ["use Fable"]
+    assert len(prompts) == len(cleaned) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reading_done", [True, False])
+async def test_words_after_the_early_read_throw_it_away(
+    monkeypatch: pytest.MonkeyPatch, reading_done: bool
+) -> None:
+    """A caller who goes on after a thinking pause (TASK-4142)."""
+    words = _words(("use", 0.6), ("Fable", 1.0))
+    handler, sent, cleaned, prompts = _pausing(monkeypatch, words)
+    handler.review.prepare()
+    if reading_done:
+        await _settle()
+    handler.chatbot.chat_history[-1]["content"] += " please"
+    handler.turn_live_words.append("please")
+    handler.turn_word_secs.append(2.0)
+    words.extend(_words(("please.", 1.6)))
+    await handler.review.submit_or_review()
+    assert sent == ["use Fable please."]
+    assert cleaned[-1] == "use Fable please."
+    assert len(prompts) == 2
+
+
+@pytest.mark.asyncio
+async def test_voice_after_the_early_read_is_read_again(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The live recognizer may have missed what was said since."""
+    handler, sent, cleaned, prompts = _pausing(
+        monkeypatch, _words(("use", 0.6), ("Fable", 1.0))
+    )
+    handler.review.prepare()
+    await _settle()
+    handler.speaker_gate.peak_db = lambda _s, _e: -20.0  # type: ignore[method-assign]
+    await handler.review.submit_or_review()
+    assert len(prompts) == 2
+    # The same words came back, so their cleanup still counts.
+    assert cleaned == ["use Fable"]
+    assert sent == ["use Fable"]
+
+
+@pytest.mark.asyncio
+async def test_nothing_is_prepared_while_the_caller_is_heard(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    handler, _, cleaned, prompts = _pausing(monkeypatch, _words(("use", 0.6)))
+    handler.speaker_gate.peak_db = lambda _s, _e: -20.0  # type: ignore[method-assign]
+    handler.review.prepare()
+    await _settle()
+    assert prompts == cleaned == []
+
+
+@pytest.mark.asyncio
+async def test_a_fork_is_finished_without_touching_the_original(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def settings() -> stt_final_pass.Settings:
+        return stt_final_pass.Settings(True, ())
+
+    async def transcribe(
+        audio: np.ndarray, prompt: str, timeout_sec: float = 2.0
+    ) -> list[dict] | None:
+        return _words(("hello", 0.1))
+
+    monkeypatch.setattr(stt_final_pass, "settings", settings)
+    monkeypatch.setattr(stt_final_pass, "transcribe", transcribe)
+    ahead = _ahead(_speech(6))
+    fork = ahead.fork()
+    assert fork is not None
+    assert await fork.finish(4.0, [0.5], 1.0) is True
+    assert [w["text"] for w in fork.words] == ["hello"]
+    assert ahead.words == []
+    assert await ahead.finish(6.0, [0.5], 1.0) is True
+    assert [w["text"] for w in ahead.words] == ["hello"]

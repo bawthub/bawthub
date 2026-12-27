@@ -1,7 +1,8 @@
 // TASK-1754: the fleet view's per-bot pick and stale rule (buildFleetView).
+import type { TaskRef } from "@/lib/wire/tasks";
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { buildFleetView, STALE_HOURS, type TaskRef, type TurnTask } from "./task-fleet";
+import { buildFleetView, STALE_HOURS, type TurnTask } from "./task-fleet";
 
 const NOW = Date.parse("2026-11-04T12:00:00Z");
 const NONE: readonly { id: string; bot_id: string }[] = [];

@@ -1,8 +1,10 @@
-import { useId, useLayoutEffect, useRef, useState, type Dispatch, type ReactNode, type RefObject, type SetStateAction } from "react";
+import { useLayoutEffect, useRef, useState, type Dispatch, type ReactNode, type RefObject, type SetStateAction } from "react";
 import { ChevronDown, ChevronRight, Maximize2 } from "lucide-react";
 import { CoreMarkdown } from "@/lib/MarkdownRenderer";
-import { PROMPT_SNIPPETS } from "../_lib/prompts";
-import type { BotEditorForm, PromptRevision, PromptSnippet } from "../_lib/types";
+import { useOverlayEscape } from "@/lib/ui/useOverlayEscape";
+import { PROMPT_SNIPPETS, type PromptSnippet } from "@/app/botForm/promptSnippets";
+import { useGrowingTextarea } from "@/app/botForm/useGrowingTextarea";
+import type { BotEditorForm, PromptRevision } from "../_lib/types";
 
 const chip = "min-h-8 px-2 py-0.5 rounded text-caption bg-white/10 border border-white/15 text-white/70 hover:bg-white/15 hover:text-white/85";
 /** The box fits its text: at least ~4 lines, at most most of the screen, then it scrolls. */
@@ -15,11 +17,10 @@ function InsertMenu({ onInsert }: { onInsert: (snippet: PromptSnippet) => void }
   useLayoutEffect(() => {
     if (!open) return;
     const onDown = (event: PointerEvent) => { if (!ref.current?.contains(event.target as Node)) setOpen(false); };
-    const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") setOpen(false); };
     document.addEventListener("pointerdown", onDown);
-    document.addEventListener("keydown", onKey);
-    return () => { document.removeEventListener("pointerdown", onDown); document.removeEventListener("keydown", onKey); };
+    return () => document.removeEventListener("pointerdown", onDown);
   }, [open]);
+  useOverlayEscape(open, () => setOpen(false));
   return (
     <div ref={ref} className="relative">
       <button type="button" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((v) => !v)}
@@ -54,10 +55,11 @@ export function SystemPromptSection({
   setRevisions,
   revisionsOpen,
   setRevisionsOpen,
-  draftMode = false,
-  promptIssue,
   footer,
+  readOnly = false,
 }: {
+  /** The prompt as text, for someone who isn't an admin. */
+  readOnly?: boolean;
   form: BotEditorForm;
   setForm: Dispatch<SetStateAction<BotEditorForm | null>>;
   promptPreview: boolean;
@@ -70,46 +72,19 @@ export function SystemPromptSection({
   setRevisions: Dispatch<SetStateAction<PromptRevision[]>>;
   revisionsOpen: boolean;
   setRevisionsOpen: Dispatch<SetStateAction<boolean>>;
-  draftMode?: boolean;
-  promptIssue?: string;
   /** Extra one-line rows inside the prompt card, e.g. prompt overrides. */
   footer?: ReactNode;
 }) {
-  const descriptionId = useId();
-  // Grow the textarea to its content each time the text changes.
-  useLayoutEffect(() => {
-    const box = promptRef.current;
-    if (!box || promptPreview) return;
-    box.style.height = "auto";
-    const max = promptMaxPx();
-    box.style.height = `${Math.min(Math.max(box.scrollHeight + 2, PROMPT_MIN_PX), max)}px`;
-    box.style.overflowY = box.scrollHeight + 2 > max ? "auto" : "hidden";
-  }, [form.system_prompt, promptPreview, promptRef]);
+  const asText = readOnly || promptPreview;
+  useGrowingTextarea(promptRef, form.system_prompt, { min: PROMPT_MIN_PX, max: promptMaxPx, shown: !asText });
 
   return (
     <div className="flex flex-col gap-2">
-      {draftMode && <div className="rounded-lg border border-white/10 bg-black/20 p-3">
-        <label htmlFor={descriptionId} className="mb-2 block text-label font-medium text-white/80">
-          Description
-        </label>
-        <textarea
-          id={descriptionId}
-          aria-describedby={`${descriptionId}-hint`}
-          value={form.description}
-          onChange={(event) => setForm((prev) => prev ? { ...prev, description: event.target.value } : prev)}
-          placeholder="Aster is a hard worker. She enjoys UI work and one-on-one feedback."
-          rows={3}
-          className="selection-focus-yellow w-full min-w-0 resize-y rounded-lg border border-white/15 bg-black/50 px-3 py-2 text-base leading-relaxed text-white placeholder:text-white/40 focus:outline-none"
-        />
-        <p id={`${descriptionId}-hint`} className="mt-1 text-caption leading-relaxed text-white/60">
-          A short introduction, including pronouns. Aim for 2–3 sentences; shared in the family roster.
-        </p>
-      </div>}
       <div className="rounded-lg border border-white/10 bg-black/20 p-3 flex flex-col min-h-0">
         <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-2">
-            <p className="text-caption uppercase tracking-[0.14em] text-white/35">System Prompt{draftMode && <span aria-hidden="true"> *</span>}</p>
-            <div className="flex items-center rounded-md border border-white/10 overflow-hidden">
+            <p className="text-caption uppercase tracking-[0.14em] text-white/35">System Prompt</p>
+            {!readOnly && <div className="flex items-center rounded-md border border-white/10 overflow-hidden">
               <button
                 type="button"
                 onClick={() => setPromptPreview(false)}
@@ -124,12 +99,12 @@ export function SystemPromptSection({
               >
                 Preview
               </button>
-            </div>
+            </div>}
           </div>
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="text-caption text-white/35 tabular-nums">{form.system_prompt.length} chars</span>
-            {!promptPreview && <InsertMenu onInsert={onInsertSnippet} />}
-            {!promptPreview && !draftMode && <button
+            {!asText && <InsertMenu onInsert={onInsertSnippet} />}
+            {!asText && <button
               type="button"
               onClick={() => form && onSaveRevision("Manual snapshot", form.system_prompt)}
               className={chip}
@@ -147,28 +122,23 @@ export function SystemPromptSection({
             </button>
           </div>
         </div>
-        {draftMode && <p id={`${descriptionId}-prompt-hint`} className="mb-2 text-caption leading-relaxed text-white/60">
-          What the bot does and how it talks.{!promptIssue && " The starter text works as is; change it to suit your bot."}
-        </p>}
-        {promptPreview ? (
+        {asText ? (
           <div className="w-full min-h-28 max-h-[70vh] px-3 py-3 rounded-lg bg-black/50 border border-white/10 overflow-y-auto">
-            <CoreMarkdown content={form.system_prompt} className="markdown-body chat-markdown text-label leading-relaxed text-cyan-50" />
+            {form.system_prompt.trim()
+              ? <CoreMarkdown content={form.system_prompt} className="markdown-body chat-markdown text-label leading-relaxed text-cyan-50" />
+              : <p className="text-body text-white/60">No system prompt yet.</p>}
           </div>
         ) : (
           <textarea
             ref={promptRef}
             aria-label="System prompt"
-            aria-describedby={draftMode ? `${descriptionId}-prompt-${promptIssue ? "issue" : "hint"}` : undefined}
             value={form.system_prompt}
             onChange={(event) => setForm({ ...form, system_prompt: event.target.value })}
             className="w-full min-h-28 px-3 py-3 rounded-lg bg-black/50 border border-cyan-400/30 text-label leading-relaxed text-cyan-50 placeholder:text-white/30 focus:outline-none focus:border-cyan-300/60 resize-none"
           />
         )}
 
-        {promptIssue && <p id={`${descriptionId}-prompt-issue`} className="mt-1 text-caption text-amber-200">{promptIssue}</p>}
-
-        {/* Revisions belong to persisted bots, not an unsaved draft. */}
-        {!draftMode && <div className="mt-2 border-t border-white/10 pt-1">
+        {!readOnly && <div className="mt-2 border-t border-white/10 pt-1">
           <button
             type="button"
             onClick={() => setRevisionsOpen((prev) => !prev)}

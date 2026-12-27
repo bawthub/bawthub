@@ -20,7 +20,7 @@ test("canonical decisions are distinct from operation execution and retain scope
   assert.equal(entry.status, "Approved");
   assert.equal(entry.resolved, true);
   assert.equal(entry.pending, false);
-  assert.equal(entry.resolver, "reviewer");
+  assert.equal(entry.resolution, "Decided by reviewer");
   assert.equal(entry.context, "restart-app · TASK-123 · target=dev");
   assert.doesNotMatch(entry.status, /succeeded|completed/i);
   for (const [status, label] of Object.entries({
@@ -57,9 +57,13 @@ test("history reads all states bounded to 200, with owner scoping and no store m
     assert.equal(url.searchParams.get("userId"), "sample-user");
     assert.equal(url.searchParams.get("status"), "all");
     assert.equal(url.searchParams.get("limit"), "200");
+    bots.push(url.searchParams.get("botId"));
     return Response.json({ requests: [row], total: 400 });
   });
+  const bots: (string | null)[] = [];
   assert.deepEqual(await loadApprovalHistory("sample-user"), [row]);
+  assert.deepEqual(await loadApprovalHistory("sample-user", "worker"), [row]);
+  assert.deepEqual(bots, [null, "worker"]);
 });
 
 test("failed or invalid history is an error, not an empty successful snapshot", async (t) => {

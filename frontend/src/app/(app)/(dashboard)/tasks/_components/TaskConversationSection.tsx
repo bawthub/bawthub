@@ -11,7 +11,8 @@
  */
 
 import { confirmAction } from "@/lib/ui/confirmAction";
-import { useId, useState } from "react";
+import type { TaskConversationContext, TaskConversationContextSession } from "@/lib/wire/tasks";
+import { useId, useLayoutEffect, useRef, useState } from "react";
 import { ChevronDown, ChevronUp, Link as LinkIcon, Loader2, MessagesSquare, Star, StarOff, Unlink2 } from "lucide-react";
 import { useRouter } from "@/lib/routing";
 import { asBotSlug, type BotSlug } from "@/lib/botSlug";
@@ -20,7 +21,6 @@ import { useBotColors } from "@/lib/bots/useBotColors";
 import { getPalette, type BotColorPalette } from "@/lib/botColorUtils";
 import { BotAvatar } from "@/lib/bots/BotAvatar";
 import type { BotRecord } from "@/lib/useBots";
-import type { TaskConversationContext, TaskConversationContextSession } from "@/app/tasks/taskContext/api";
 import {
   useSetTaskPrimarySession,
   useTaskConversationContext,
@@ -399,8 +399,12 @@ export function TaskConversationView({
  * Container — wires the pure view to the query hook, bot catalog, and router.
  * TaskDetailView renders only this; the pure view is exported for tests.
  */
-export default function TaskConversationSection({ taskRef, assignedBotId, onOpenAssignedChat, closedTask = false }: {
+export default function TaskConversationSection({ taskRef, editable = true, onInterrupted, assignedBotId, onOpenAssignedChat, closedTask = false }: {
   taskRef: string;
+  /** False leaves the conversations to read and open, without attach, unlink or make primary. */
+  editable?: boolean;
+  /** An open question was withdrawn before the user answered it. */
+  onInterrupted?: () => void;
   assignedBotId?: string | null;
   onOpenAssignedChat?: () => void;
   closedTask?: boolean;
@@ -412,6 +416,9 @@ export default function TaskConversationSection({ taskRef, assignedBotId, onOpen
   const colorMap = useBotColors();
   const router = useRouter();
   const [attachOpen, setAttachOpen] = useState(false);
+  // The Unlink question shows outside this section: withdraw it when the card is deleted or closed.
+  const asking = useRef<AbortController | null>(null);
+  useLayoutEffect(() => () => asking.current?.abort(), [editable, taskRef]);
   const primarySettingSessionId = promoteMutation.isPending
     ? (promoteMutation.variables ?? null)
     : null;
@@ -448,26 +455,30 @@ export default function TaskConversationSection({ taskRef, assignedBotId, onOpen
           unlinkMutation.reset();
           promoteMutation.mutate(sessionId);
         }}
-        onUnlink={async (session) => {
+        onUnlink={!editable ? undefined : async (session) => {
+          const { signal } = asking.current = new AbortController();
           if (!(await confirmAction({
             title: `Unlink ${session.isPrimary ? "the primary" : "this"} conversation from ${taskRef}?`,
             description: session.isPrimary ? "The most recently used remaining conversation becomes primary." : undefined,
             confirmLabel: "Unlink",
             tone: "warn",
-          }))) return;
+          }, signal))) {
+            if (signal.aborted) onInterrupted?.();
+            return;
+          }
           promoteMutation.reset();
           unlinkMutation.mutate({ sessionId: session.sessionId });
         }}
-        onAttach={() => setAttachOpen(true)}
+        onAttach={editable ? () => setAttachOpen(true) : undefined}
         primarySettingSessionId={primarySettingSessionId}
         unlinkingSessionId={unlinkingSessionId}
-        canPromote
+        canPromote={editable}
         onRetry={() => void query.refetch()}
         retrying={query.isRefetching}
         onOpenAssignedChat={assignedBotId ? onOpenAssignedChat : undefined}
         assignedBotName={bots.find((b) => b.slug === assignedBotId)?.name ?? assignedBotId ?? undefined}
       />
-      {attachOpen && (
+      {editable && attachOpen && (
         <LinkToTaskModal
           mode="attach-session"
           taskRef={taskRef}

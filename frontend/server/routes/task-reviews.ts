@@ -13,8 +13,7 @@ import {
   listTaskReviews, PROVENANCE_STRING_FIELDS, ReviewConflictError, type ReviewFindingInput, type ReviewInput,
   type ReviewProvenance,
 } from "../lib/taskReviewStore";
-import { publishTaskChanged } from "../lib/taskWrites/publish";
-import { readTaskChange } from "../lib/taskWrites/taskChange";
+import { announceTaskChange } from "../lib/taskWrites/announce";
 import { TASK_REVIEW_DOCS } from "../lib/taskReviewDocs";
 import { parseFixedRevision } from "@/lib/taskReviewRevision";
 import type { DeferralInput } from "@/lib/taskReviewDeferral";
@@ -27,10 +26,7 @@ interface ReviewDependencies {
 }
 
 /** Tell open cards their reviews changed. After the commit; never rejects. */
-async function announceReview(taskId: string): Promise<void> {
-  const ids = new Set([taskId]);
-  await publishTaskChanged(ids, await readTaskChange(ids));
-}
+const announceReview = (taskId: string): Promise<void> => announceTaskChange(new Set([taskId]));
 
 const STAGES = new Set(["DESIGN", "IMPLEMENTATION"]);
 const VERDICTS = new Set(["APPROVE", "APPROVE_WITH_CHANGES", "REQUEST_CHANGES", "COMMENT"]);

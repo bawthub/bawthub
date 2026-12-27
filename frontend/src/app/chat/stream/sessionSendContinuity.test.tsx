@@ -170,11 +170,12 @@ function fakeServer(t: TestContext, runningSession?: string | null) {
 }
 
 let rosterAgent = true;
-async function mount(panes = [bot], url = archivedUrl) {
+async function mount(panes = [bot], url = archivedUrl, roster?: { slug: string; bot_type: string }[]) {
   const { createRoot } = await import("react-dom/client");
   const host = document.createElement("div"); document.body.append(host);
   const root = createRoot(host);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  if (roster) client.setQueryData(["bots"], roster);
   const apis = new Map<string, { sender: Sender; history: ChatHistoryApi; stream: ReturnType<typeof useChatStream> }>();
   let path = "";
   function Pane({ selectedBot }: { selectedBot: string }) {
@@ -509,16 +510,18 @@ test("TASK-1982: a local send notice after a running prompt does not hide that t
   } finally { await ui.dispose(); }
 });
 
-test("TASK-3718: a send before the bot roster loads still steers a live turn", async t => {
+for (const roster of [undefined, [{ slug: bot, bot_type: "chat" }]]) test(roster
+  ? "TASK-4439: a third quick message to a chat bot goes out while two turns are live"
+  : "TASK-3718: a send before the bot roster loads still steers a live turn", async t => {
   reset(); const server = fakeServer(t, A);
   server.setAck({ ok: true, persisted: true, session_id: A });
   rosterAgent = false;
-  const ui = await mount();
+  const ui = await mount([bot], archivedUrl, roster);
   try {
-    await act(async () => { useChatStore.getState().addActiveTurn(bot, "original-running-turn"); });
-    await send(ui, "right after a reload");
-    assert.equal(server.steers.length, 1); assert.equal(server.chats.length, 0);
-    assert.equal(server.steers[0].turnId, "original-running-turn");
+    await act(async () => { for (const id of roster ? ["turn-1", "turn-2"] : ["original-running-turn"]) useChatStore.getState().addActiveTurn(bot, id); });
+    await send(ui, "one more");
+    assert.equal(server.steers.length, roster ? 0 : 1); assert.equal(server.chats.length, roster ? 1 : 0);
+    if (!roster) assert.equal(server.steers[0].turnId, "original-running-turn");
     assert.deepEqual(server.unexpected, []);
   } finally { rosterAgent = true; await ui.dispose(); }
 });

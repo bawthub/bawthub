@@ -14,6 +14,8 @@ export interface AppEvents {
   "app:active-history-reconcile": { botIds: string[]; userId: string; hydrations?: Promise<void>[]; signal?: AbortSignal };
   "app:bot-rail-bounds": undefined;
   "app:bots-updated": undefined;
+  /** This computer's live call goes on with another bot. */
+  "app:call-moved": { botId: string };
   "app:chat-queued": { botId: string; userMessageId: string; deliveryId: string | null };
   "app:open-event-log": undefined;
   /** Claimed by a mounted chat; see openThreadSwitcher. */
@@ -41,6 +43,7 @@ export interface AppEvents {
   "app:campus-changed": unknown;
   "app:changed-files-changed": unknown;
   "app:coming-up-changed": unknown;
+  "app:companion-memory-changed": unknown;
   "app:computer-access-changed": unknown;
   "app:computer-use": unknown;
   "app:feedback-changed": unknown;
@@ -48,6 +51,7 @@ export interface AppEvents {
   "app:look-at-changed": unknown;
   "app:media-caption-changed": unknown;
   "app:media-library-changed": unknown;
+  "app:media-models-changed": unknown;
   "app:notification-changed": unknown;
   "app:ollama-pulls-changed": unknown;
   "app:ops-jobs-live": unknown;

@@ -87,6 +87,11 @@ class SttLink:
         self.punctuates = self.provider in PUNCTUATING_STT_PROVIDERS
 
     @property
+    def started(self) -> bool:
+        """Whether this call has a recognizer, or is connecting one."""
+        return self.swapping or "stt" in self._call.quest_manager.quests
+
+    @property
     def stt(self) -> SpeechToText | None:
         if self.swapping:
             return None  # TASK-3474: nothing may use the closing connection

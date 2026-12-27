@@ -12,14 +12,20 @@ import { useNavigate, useSearchParams } from "react-router-dom";
 import { ArrowLeft, ChevronDown, Loader2, Play, Plus, Square, X } from "lucide-react";
 
 import { useBackendServerUrl } from "@/app/useBackendServerUrl";
-import { PopupShell, Notice } from "@/lib/ui";
+import { useIsAdmin } from "@/lib/useIsAdmin";
+import { PopupShell, Notice, useSaveSection } from "@/lib/ui";
+import { useBackClosesViewer } from "@/lib/navigationGuard";
+import { useOverlayEscape } from "@/lib/ui/useOverlayEscape";
+import { asSentence } from "@/lib/asSentence";
 import { useVoiceCatalog } from "@/app/chat/useChatVoiceControls";
 import VoicePickerPanel from "@/app/chat/voice/VoicePickerPanel";
 import VoiceRow, { useVoicePanels } from "@/app/chat/voice/VoiceRow";
 import { useVoiceManagement, type VoiceManagement } from "@/app/chat/voice/useRenameVoice";
 import { catalogVoiceOf, favoritesFirst, savedFavoriteKey, useVoiceFavorites } from "@/app/chat/voice/voiceTags";
 import type { MultiProviderVoice } from "@/app/BawtHubConfigurator";
+import LoadError from "../_components/LoadError";
 import ToolsPageShell from "../_components/ToolsPageShell";
+import SectionHeader from "../settings/_components/SectionHeader";
 import { createTtsSettingsApi, type MoshiVoiceConfig, type TtsVoice } from "./ttsSettingsApi";
 import {
   draftFromVoice, evenShares, mixId, mixWeights, rebalance, sameDraft, TWO_VOICE_SHARES, withoutVoice, type MixDraft,
@@ -57,13 +63,15 @@ const ownRow = (key: string | null | undefined) => !!key && /^(pick|lib):/.test(
 export default function VoiceMixerPage() {
   const backendServerUrl = useBackendServerUrl() ?? "";
   const api = useMemo(() => createTtsSettingsApi(backendServerUrl), [backendServerUrl]);
+  const isAdmin = useIsAdmin();
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
   // Read once: later ?mix= changes come from this page's own loads.
   const [initialMix] = useState(() => params.get("mix"));
   const [voices, setVoices] = useState<Voice[] | null>(null);
   const { voices: catalog, reloadVoices } = useVoiceCatalog(backendServerUrl || null);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<Error | null>(null);
+  const [attempt, setAttempt] = useState(0);
   const [base, setBase] = useState<MixDraft | null>(null);
   const [draft, setDraft] = useState<MixDraft | null>(null);
   const [text, setText] = useState(SAMPLE_TEXT);
@@ -114,11 +122,11 @@ export default function VoiceMixerPage() {
         setBase(first);
         setDraft(first);
       } catch (err) {
-        if (live) setLoadError(err instanceof Error ? err.message : "Couldn't load voices");
+        if (live) setLoadError(err instanceof Error ? err : new Error("Couldn't load voices"));
       }
     })();
     return () => { live = false; };
-  }, [api, backendServerUrl, initialMix]);
+  }, [api, backendServerUrl, initialMix, attempt]);
 
   const dirty = !!draft && !!base && !sameDraft(draft, base);
   const renamed = !!draft?.id && !!base && draft.name.trim().toLowerCase() !== base.name.trim().toLowerCase();
@@ -155,7 +163,7 @@ export default function VoiceMixerPage() {
   const soloClip = (voiceId: string): MixClip => ({ key: `solo:${voiceId}`, body: { voice: voiceId, text: words, speed: speedOf(voiceId) } });
 
   const save = async (copyName?: string) => {
-    if (!draft) return;
+    if (!draft || busy) return;
     const name = (copyName ?? draft.name).trim();
     const clash = mixes.some((m) => (copyName !== undefined || renamed || m.id !== draft.id) && m.name.toLowerCase() === name.toLowerCase());
     const problem = !name ? "Give your mix a name." : clash ? "That name is taken. Choose another." : !ready ? "Pick a voice for every slot." : null;
@@ -243,11 +251,20 @@ export default function VoiceMixerPage() {
     edit({ parts: parts.map((p, j) => ({ ...p, share: j === 0 ? first : 100 - first })) });
   };
 
+  if (!isAdmin) return (
+    <div className="flex flex-col gap-3">
+      <SectionHeader title="Voice mixer" description="Blend voices into a new one." />
+      <Notice tone="info">Only an admin can mix voices.</Notice>
+    </div>
+  );
   if (!backendServerUrl || (!voices && !loadError)) {
     return <div className="rounded-xl border border-white/10 bg-black/25 p-6 text-body text-white/70">Loading voice mixer…</div>;
   }
   if (loadError || !draft) {
-    return <Notice tone="error">{loadError || "Unable to load voices."}</Notice>;
+    return <LoadError what="Voices" load={{
+      error: loadError ?? new Error("The voice server gave no answer."), isFetching: false,
+      refetch: () => { setLoadError(null); setAttempt((n) => n + 1); },
+    }} />;
   }
   if (sources.length < 2) {
     return <div className="rounded-xl border border-white/10 bg-black/25 p-6 text-body text-white/70">The mixer needs at least two Moshi voices. Add some on the Voices page first.</div>;
@@ -266,7 +283,7 @@ export default function VoiceMixerPage() {
   return (
     <ToolsPageShell className="@container/mixer" header={
       <header className="flex items-center gap-3">
-        <button type="button" className={flat} onClick={() => leave(() => navigate("/voice/voices"))}>
+        <button type="button" className={flat} onClick={() => navigate("/voice/voices")}>
           <ArrowLeft className="h-4 w-4" /> Voices
         </button>
         <h1 className="border-l border-white/15 pl-4 text-xl font-semibold text-white">Voice mixer</h1>
@@ -274,6 +291,7 @@ export default function VoiceMixerPage() {
           aria-controls="mix-library" onClick={() => setLibraryOpen((o) => !o)}>My mixes</button>
       </header>
     }>
+      <DraftGuard dirty={dirty} discard={() => { if (base) load(base); }} />
       <div>
         <div className="grid items-start gap-4 @min-[790px]/mixer:grid-cols-[clamp(260px,26cqw,330px)_minmax(0,1fr)]">
           <aside id="mix-library" className={`rounded-2xl border border-white/10 bg-slate-900/70 p-3 ${libraryOpen ? "" : "hidden"} @min-[790px]/mixer:block`}>
@@ -432,7 +450,7 @@ export default function VoiceMixerPage() {
         </SmallDialog>
       )}
       {dialog?.kind === "saveAs" && (
-        <SaveAsDialog initial={`${draft.name.slice(0, 47)} copy`} error={note} onClose={() => setDialog(null)}
+        <SaveAsDialog initial={`${draft.name.slice(0, 47)} copy`} error={note} busy={busy} onClose={() => setDialog(null)}
           onSave={async (name) => { if (await save(name)) setDialog(null); }} />
       )}
     </ToolsPageShell>
@@ -451,18 +469,24 @@ function SmallDialog({ title, onClose, children }: { title: string; onClose: () 
   );
 }
 
-function SaveAsDialog({ initial, error, onClose, onSave }: { initial: string; error: string | null; onClose: () => void; onSave: (name: string) => void }) {
+/** Leaving the page asks before an unsaved mix is lost. Inside the page shell, which holds the question. */
+function DraftGuard(section: { dirty: boolean; discard: () => void }) {
+  useSaveSection(section);
+  return null;
+}
+
+function SaveAsDialog({ initial, error, busy, onClose, onSave }: { initial: string; error: string | null; busy: boolean; onClose: () => void; onSave: (name: string) => void }) {
   const [name, setName] = useState(initial);
   return (
     <SmallDialog title="Save as" onClose={onClose}>
       <p className="my-3 text-body text-white/75">Keep the original and name this version.</p>
       <input autoFocus value={name} maxLength={54} aria-label="New mix name" onChange={(e) => setName(e.target.value)}
-        onKeyDown={(e) => { if (e.key === "Enter") onSave(name); }}
+        onKeyDown={(e) => { if (e.key === "Enter" && !busy) onSave(name); }}
         className="min-h-11 w-full rounded-lg border border-white/15 bg-slate-950 px-3 text-base font-semibold text-white" />
       {error && <p role="status" className="mt-2 text-caption text-amber-200">{error}</p>}
       <div className="mt-3 flex justify-end gap-2">
         <button type="button" className={soft} onClick={onClose}>Cancel</button>
-        <button type="button" className={primary} onClick={() => onSave(name)}>Save</button>
+        <button type="button" className={primary} disabled={busy} onClick={() => onSave(name)}>{busy ? "Saving…" : "Save"}</button>
       </div>
     </SmallDialog>
   );
@@ -490,7 +514,7 @@ function MixPicker({ slot, draft, sources, catalog, manage, text, player, onPick
     <PaneSheet onClose={onClose} label={adding ? "Third voice" : "Choose a voice"}>
       {player.error?.key.startsWith("pick:") && (
         <p role="alert" className="shrink-0 border-b border-white/10 bg-rose-500/10 px-4 py-2 text-caption text-rose-200">
-          Couldn&apos;t play {list.find((v) => key(v.id) === player.error!.key)?.name ?? "that voice"}: {player.error.message}. Tap play to try again.
+          Couldn&apos;t play {list.find((v) => key(v.id) === player.error!.key)?.name ?? "that voice"}: {asSentence(player.error.message)} Tap play to try again.
         </p>
       )}
       <VoicePickerPanel listOnly ttsUp voices={list} voicesLoading={false} enabled onToggleEnabled={() => {}} volume={1}
@@ -506,10 +530,12 @@ function MixPicker({ slot, draft, sources, catalog, manage, text, player, onPick
 /**
  * The picker opens over the mixer card, not the window: in split screen the
  * chat beside it stays visible and the list keeps the card's width (TASK-3472).
- * Escape closes it and focus returns to the voice button that opened it.
+ * Escape or Back closes it and focus returns to the voice button that opened it.
  */
 function PaneSheet({ label, onClose, children }: { label: string; onClose: () => void; children: React.ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
+  useOverlayEscape(true, onClose);
+  useBackClosesViewer();
   useEffect(() => {
     const opener = document.activeElement as HTMLElement | null;
     ref.current?.focus({ preventScroll: true });
@@ -518,7 +544,6 @@ function PaneSheet({ label, onClose, children }: { label: string; onClose: () =>
   }, []);
   return (
     <div ref={ref} role="dialog" aria-modal="false" aria-label={label} tabIndex={-1}
-      onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); onClose(); } }}
       className="absolute inset-0 z-20 flex min-h-0 flex-col overflow-hidden rounded-2xl border border-white/15 bg-slate-900 text-white shadow-2xl outline-none">
       {children}
     </div>

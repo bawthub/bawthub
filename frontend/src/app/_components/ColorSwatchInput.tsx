@@ -1,6 +1,6 @@
 "use client";
 
-import { useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import HsvColorField from "./HsvColorField";
 import { parseColorInput } from "./parseColorInput";
@@ -60,14 +60,6 @@ export default function ColorSwatchInput({ value, onChange, title = "Color", cla
     if (valid && valid !== value.toLowerCase()) onChange(valid);
     else setDraft({ source: value, text: value });
   };
-  const onPanelKey = (event: KeyboardEvent) => {
-    if (event.key !== "Escape") return;
-    // Close only the popover, not the Studio sheet behind it.
-    event.stopPropagation();
-    event.nativeEvent.stopImmediatePropagation();
-    setOpen(false);
-    swatchRef.current?.focus();
-  };
 
   return (
     <>
@@ -87,7 +79,6 @@ export default function ColorSwatchInput({ value, onChange, title = "Color", cla
           data-portaled-popover=""
           role="dialog"
           aria-label={title}
-          onKeyDown={onPanelKey}
           className="fixed z-popup rounded-xl border border-white/10 bg-slate-900/95 p-3 shadow-[0_12px_32px_rgba(0,0,0,0.55)] backdrop-blur"
           style={{ width: PANEL_W, left: pos?.left ?? -9999, top: pos?.top ?? -9999 }}
         >

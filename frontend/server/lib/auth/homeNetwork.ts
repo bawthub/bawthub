@@ -1,17 +1,11 @@
 /** Optional passwordless LAN sign-in. Network, authority and edge checks all apply. */
+import type { HomeNetworkConfig } from "@/lib/wire/settings";
 import { isIP } from "node:net";
 import { isTrustedProxy, normalizeIp, proxyList } from "./clientIp";
 
-export interface HomeNetworkSettings {
-  enabled: boolean;
-  cidrs: string[];
-  excludedUserIds: string[];
-  allowedHosts: string[];
-}
-
 export const HOME_SESSION_AGENT = "home-network-sign-in";
 export const HOME_SESSION_TTL_S = 60 * 60;
-export const HOME_NETWORK_OFF: HomeNetworkSettings = {
+export const HOME_NETWORK_OFF: HomeNetworkConfig = {
   enabled: false, cidrs: [], excludedUserIds: [], allowedHosts: [],
 };
 
@@ -33,7 +27,7 @@ export function homeAuthority(value: string | null): string | null {
   } catch { return null; }
 }
 
-export function parseHomeNetwork(value: unknown): HomeNetworkSettings {
+export function parseHomeNetwork(value: unknown): HomeNetworkConfig {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Invalid home-network configuration");
   const row = value as Record<string, unknown>;
   if (Object.keys(row).some((key) => !["enabled", "cidrs", "excludedUserIds", "allowedHosts"].includes(key))
@@ -61,7 +55,7 @@ export function parseHomeNetwork(value: unknown): HomeNetworkSettings {
 }
 
 /** Bad optional stored data disables this method, never normal local recovery. */
-export function storedHomeNetwork(value: unknown): HomeNetworkSettings {
+export function storedHomeNetwork(value: unknown): HomeNetworkConfig {
   try { return parseHomeNetwork(value); } catch { return HOME_NETWORK_OFF; }
 }
 
@@ -90,7 +84,7 @@ export function homeClientIp(
 }
 
 export function homeRequestAllowed(
-  request: Request, clientIp: string | null, baseURL: string, settings: HomeNetworkSettings,
+  request: Request, clientIp: string | null, baseURL: string, settings: HomeNetworkConfig,
 ): boolean {
   if (!settings.enabled || !settings.allowedHosts.length
     || cameThroughEdge(request.headers)) return false;
@@ -119,7 +113,7 @@ export function isAdminUser(user: Pick<HomeUser, "role">): boolean {
   return user.role?.split(",").some((role) => role.trim() === "admin") ?? false;
 }
 
-export function homeUserAllowed(user: HomeUser | null, settings: HomeNetworkSettings, now = Date.now()): user is HomeUser {
+export function homeUserAllowed(user: HomeUser | null, settings: HomeNetworkConfig, now = Date.now()): user is HomeUser {
   if (!user || !user.entityId || user.entityId === "browser-check" || isAdminUser(user)
     || settings.excludedUserIds.includes(user.id)) return false;
   return !user.banned || (user.banExpires !== null && user.banExpires.valueOf() <= now);

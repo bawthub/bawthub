@@ -1,5 +1,7 @@
 import { useEffect } from "react";
 import { hashKey, queryOptions, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { apiError } from "@/lib/apiClient";
+import { failureShownByCaller } from "@/lib/backgroundRequest";
 import type { PersistedToastRow } from "@/lib/notifications/useNotificationStore";
 import type { NotificationSeverity, UnreadByBot } from "@/lib/notificationSeverity";
 import { historyMissesApprovals, type ApprovalHistoryRow } from "./approvalHistory";
@@ -54,6 +56,9 @@ function ledgerFor(client: QueryClient, user: string): FeedLedger<FeedItem> {
   return ledger;
 }
 
+/** Feeds being read again from the bell's Retry, which shows a failure itself. */
+const retriedFromBell = new WeakSet<FeedLedger<FeedItem>>();
+
 function feedQuery(queryClient: QueryClient, selectedUser: string) {
   const feedUser = selectedUser || "_anonymous";
   return queryOptions({
@@ -66,8 +71,9 @@ function feedQuery(queryClient: QueryClient, selectedUser: string) {
       // than it; invalidation joins this same request, so read again here
       // (codex r2 blocker 2). Bounded: a later frame starts a new read anyway.
       for (let attempt = 0; ; attempt++) {
-        const res = await fetch(`/api/notifications?${params.toString()}`, { cache: "no-store" });
-        if (!res.ok) throw new Error("Failed to load notifications");
+        const init: RequestInit = { cache: "no-store" };
+        const res = await fetch(`/api/notifications?${params.toString()}`, retriedFromBell.has(ledger) ? failureShownByCaller(init) : init);
+        if (!res.ok) throw await apiError(res, "The server gave no reason");
         // Events that landed while this read was in flight are reapplied on it.
         const feed = ledger.read(await res.json() as FeedPayload);
         if (!ledger.needsReload() || attempt >= 2) return feed;
@@ -82,6 +88,16 @@ function feedQuery(queryClient: QueryClient, selectedUser: string) {
 /** The notification feed for one user ("" = no bound user). */
 export function useNotificationFeed(selectedUser: string) {
   return useQuery(feedQuery(useQueryClient(), selectedUser));
+}
+
+/** Reads the feed again for the open bell, with no "Server error" toast: the caller shows the error this resolves to. */
+export async function retryNotificationFeed(client: QueryClient, selectedUser: string): Promise<unknown> {
+  const query = feedQuery(client, selectedUser);
+  const ledger = ledgerFor(client, selectedUser || "_anonymous");
+  retriedFromBell.add(ledger);
+  await client.refetchQueries({ queryKey: query.queryKey, exact: true });
+  retriedFromBell.delete(ledger);
+  return client.getQueryState(query.queryKey)?.error ?? null;
 }
 
 /** TASK-3708: persisted toast notices (rows with metadata.type "toast") have no

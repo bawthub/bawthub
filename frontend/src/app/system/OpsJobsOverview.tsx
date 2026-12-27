@@ -2,7 +2,7 @@
 
 import { Fragment, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Clock3 } from "lucide-react";
-import { groupByRepo, isTestRun, opsJobFacts, opsRowElapsed, type OpsStripRow } from "./opsStrip";
+import { groupByRepo, isTestRun, opsJobFacts, opsRowElapsed, sentence, type OpsStripRow } from "./opsStrip";
 import { useOpsRequester } from "./useOpsRequester";
 
 const startedAt = (row: OpsStripRow) => row.job.submitted_at
@@ -61,7 +61,7 @@ function summaries(rows: readonly OpsStripRow[], now: number, requester: (id: st
         {who}
         <Section><span>{name(row)}{meta.map((fact, index) => <Fragment key={index}> · {fact}</Fragment>)}</span></Section>
         {row.error && <Section>{row.error}</Section>}
-        <Section>{row.card && <Ref>{row.card}</Ref>}{started && <span>{row.waitingFor === "slot" ? "Queued" : "Started"} {started}</span>}{clock(row)}</Section>
+        <Section>{row.card && <Ref>{row.card}</Ref>}{started && <span>{row.waitingFor ? "Queued" : "Started"} {started}</span>}{clock(row)}</Section>
       </>
     );
     return row.error ? [full, short] : [full, <Section key="medium">{name(row)}{row.card && <Ref>{row.card}</Ref>}{clock(row)}</Section>, short];
@@ -99,7 +99,8 @@ function summaries(rows: readonly OpsStripRow[], now: number, requester: (id: st
   const next = waiting[0];
   const queued = (mode: "full" | "medium" | "short") => {
     if (!next) return null;
-    const reason = mode === "short" ? "In queue" : waiting.length > 1 ? "First in queue" : "Waiting for a slot";
+    const allForCall = waiting.every((row) => row.waitingFor === "call");
+    const reason = mode === "short" ? (allForCall ? "For a call" : "In queue") : waiting.length > 1 && !allForCall ? "First in queue" : sentence(next.phase);
     return (
       <Section waiting>
         <Clock3 aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />

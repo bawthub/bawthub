@@ -1,4 +1,5 @@
 import { ApiError, requestJson } from "@/lib/apiClient";
+import { failureShownByCaller } from "@/lib/backgroundRequest";
 
 export type TimingKind = "once" | "interval" | "cron";
 export interface ScheduleTiming {
@@ -25,6 +26,8 @@ export interface ScheduleInput {
   enabled: boolean;
   missed_policy: "run_latest" | "skip";
   misfire_grace_seconds: number;
+  /** A reminder: alert the person when it runs (TASK-4087). */
+  for_user?: boolean;
 }
 export interface ScheduleRun {
   id: string;
@@ -51,7 +54,17 @@ export interface PromptSchedule extends ScheduleInput {
   created_at: string;
   updated_at: string;
   last_run: ScheduleRun | null;
+  /** The bot calls their phone instead of sending a message (TASK-4242). */
+  ring?: boolean;
 }
+/**
+ * The prompt for a copy of `schedule`. A copy of a phone call never rings, so
+ * the line telling the bot it is calling becomes the one a reminder gets. Both
+ * lines are written by llm-bawt's schedule_wakeup (mcp_server/schedule_tools.py).
+ */
+export const copiedPrompt = ({ prompt, ring }: Pick<PromptSchedule, "prompt" | "ring">) => ring
+  ? prompt.replace(/^\[Call the user asked (.+?) for: [^\]]*\]/, (_, source: string) => `[Reminder the user asked ${source} for: your reply is sent to them as an alert]`)
+  : prompt;
 export interface TimingPreview {
   occurrences: { utc: string; local: string }[];
   timezone: string;
@@ -67,8 +80,9 @@ export async function scheduleRequest<T>(user: string, path = "", options: Reque
   if (!user) throw new Error("Select a user before managing schedules.");
   return requestJson<T>(schedulesUrl(user, path, params), options, "Scheduling request failed");
 }
+/** A change made from a button; the page it is on shows a refusal beside it. */
 export function scheduleMutation<T>(user: string, path: string, body: unknown = {}, method = "POST") {
-  return scheduleRequest<T>(user, path, { method, body: method === "DELETE" ? undefined : JSON.stringify(body) });
+  return scheduleRequest<T>(user, path, failureShownByCaller({ method, body: method === "DELETE" ? undefined : JSON.stringify(body) }));
 }
 export function scheduleFieldChanged(schedule: PromptSchedule, key: keyof ScheduleInput, value: unknown): boolean {
   const saved = key === "target_mode" ? schedule.target_mode ?? "specific"

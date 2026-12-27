@@ -27,6 +27,11 @@ test("an Escape a control already consumed does not close (open Select listbox)"
   assert.equal(shouldCloseOnEscape(esc(el("DIV"), true)), false);
 });
 
+test("Escape on an open Select reaches the overlay stack, which closes its list first", () => {
+  assert.equal(shouldCloseOnEscape(esc(el("BUTTON", { role: "combobox", "aria-expanded": "true" }))), true);
+  assert.equal(shouldCloseOnEscape(esc(el("BUTTON", { role: "combobox", "aria-expanded": "false" }))), false);
+});
+
 test("focus in a field or custom keyboard widget keeps the draft", () => {
   assert.equal(shouldCloseOnEscape(esc(el("INPUT"))), false);
   assert.equal(shouldCloseOnEscape(esc(el("textarea"))), false);

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useContext, useLayoutEffect, useState } from "react";
 import { Check, Copy, Link2, Trash2 } from "lucide-react";
 import { MessageStopButton } from "./turns/MessageStopButton";
 import { CoreMarkdown } from "@/lib/MarkdownRenderer";
@@ -32,6 +32,8 @@ import { QueuedSteerStatus } from "./QueuedSteerStatus";
 import { useQueuedSteers } from "./turns/queuedSteers";
 import { SettledOrdinaryQueuedDeliveryStatus } from "./OrdinaryQueuedDeliveryStatus";
 import { useOrdinaryQueuedDeliveries } from "./turns/ordinaryQueuedDeliveries";
+import { QueuedMessageFold } from "./QueuedMessageFold";
+import { QueuedRunsContext, useQueuedFolds } from "./turns/queuedRuns";
 import type { MessageStreamState } from "./useMessageStreamState";
 import type { MessageAuthor } from "./messageAuthor";
 import { isCallLiveHandoff } from "./callLiveHandoff";
@@ -82,6 +84,12 @@ export function UserMessage({
   const [confirmDelete, setConfirmDelete] = useState(false);
   const queuedSteerState = useQueuedSteers((store) => message.id ? store.messages[message.id]?.state : undefined);
   const ordinaryQueued = useOrdinaryQueuedDeliveries((store) => message.id ? store.messages[message.id] : undefined);
+  // TASK-4268: a waiting message from a bot or the system folds to one line, and
+  // stays as it is once its turn starts.
+  const run = useContext(QueuedRunsContext).get(message.id ?? "");
+  const waiting = run !== undefined;
+  const folds = useQueuedFolds((store) => !!message.id && message.id in store.open) || waiting;
+  useLayoutEffect(() => { if (waiting && message.id) useQueuedFolds.getState().waited(message.id); }, [waiting, message.id]);
   const mayStillDeliver = (queuedSteerState && !["cancelled", "started", "completed"].includes(queuedSteerState))
     || (!!ordinaryQueued && ordinaryQueued.state !== "failed");
   const bubbleSize = useChatBubbleSizeClasses();
@@ -95,11 +103,11 @@ export function UserMessage({
   const below = (<>
           {isSelf && message.id && message.gateRefusal && <GateRefusalCard messageId={message.id} refused={message.gateRefusal} />}
           {isSelf && message.id && <QueuedSteerStatus messageId={message.id} message={message} onDelete={onDelete} placement="row" />}
-          {(isSelf || ordinaryQueued?.fromOther) && message.id && ordinaryQueued && <SettledOrdinaryQueuedDeliveryStatus messageId={message.id} entry={ordinaryQueued} message={message} align={isOutgoing ? "end" : "start"} />}
-          <div className={`flex min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5 ${isOutgoing ? "justify-end" : "justify-start"}`}>
+          {(isSelf || ordinaryQueued?.fromOther) && message.id && ordinaryQueued && run !== 0 && <SettledOrdinaryQueuedDeliveryStatus messageId={message.id} entry={ordinaryQueued} message={message} align={isOutgoing ? "end" : "start"} run={run} />}
+          {!waiting && <div className={`flex min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5 ${isOutgoing ? "justify-end" : "justify-start"}`}>
             {isSelf && message.id && <QueuedSteerStatus messageId={message.id} placement="inline" />}
             {/* TASK-3062: same buttons and text style as the reply's receipt line. */}
-            <div className={`flex shrink-0 items-center gap-x-0.5 ${RECEIPT_BUTTONS} [&>span.invisible]:inline-flex [&>span.invisible]:size-7 [&>span.invisible]:items-center [&>span.invisible]:justify-center ${footerAlignment}`}>
+            <div data-user-receipt="" className={`flex shrink-0 items-center gap-x-0.5 ${RECEIPT_BUTTONS} [&>span.invisible]:inline-flex [&>span.invisible]:size-7 [&>span.invisible]:items-center [&>span.invisible]:justify-center ${footerAlignment}`}>
               {timestamp && (
                 <span className="whitespace-nowrap px-1 text-caption tabular-nums text-white/50" title={timestamp.full}>
                   {timestamp.withDay}
@@ -171,11 +179,10 @@ export function UserMessage({
                 </button>
               )}
             </div>
-          </div>
+          </div>}
   </>);
 
-  return (
-    <UserBubbleFrame author={author} palette={palette} isOutgoing={isOutgoing} hasWideContent={hasWideContent} animation={animation} below={below}>
+  const body = (<>
                 <ScheduledMessageBadge message={message} />
                 <ApproverNoticeCard message={message} />
               {message.attachments && message.attachments.length > 0 ? (
@@ -222,6 +229,12 @@ export function UserMessage({
                     {contentWithEmoji || (streamState.isStreaming ? " " : "...")}
                   </div>
                 )}
+  </>);
+
+  return (
+    <UserBubbleFrame author={author} palette={palette} isOutgoing={isOutgoing} hasWideContent={hasWideContent} animation={animation} below={below}>
+      {folds ? <QueuedMessageFold messageId={message.id!} text={contentWithEmoji}
+        senderBotId={author.entityType === "bot" ? author.entityId : null}>{body}</QueuedMessageFold> : body}
     </UserBubbleFrame>
   );
 }
@@ -231,7 +244,7 @@ export const userMessageRowWidth = (hasWideContent: boolean) =>
   hasWideContent ? "max-w-[98%] wide-chat:max-w-[94%]" : "max-w-[90%] wide-chat:max-w-[80%]";
 /** Shape, ring and padding of a user bubble, shared with the call's live bubble. */
 export const userBubbleClass = (palette: BotColorPalette | null, isOutgoing: boolean, padding: string) =>
-  `relative inline-block wide-chat:mt-4 max-w-full overflow-hidden ${padding} text-left ${palette ? `ring-1 ring-inset ring-slate-950/45 ${getBubbleShapeClass(isOutgoing)}` : ""}`;
+  `relative inline-block own-column:mt-4 max-w-full overflow-hidden ${padding} text-left ${palette ? `ring-1 ring-inset ring-slate-950/45 ${getBubbleShapeClass(isOutgoing)}` : ""}`;
 /** Body text of a plain (non-markdown) user bubble. */
 export const userPlainBodyClass = (userBody: string) =>
   `whitespace-pre-wrap break-words [overflow-wrap:anywhere] ${userBody} font-medium text-white [text-shadow:0_1px_0_rgba(0,0,0,0.35)] [font-family:var(--font-ui)]`;
@@ -240,8 +253,9 @@ export const userPlainBodyClass = (userBody: string) =>
  * The user message's frame: row width, avatar, author tab and the bubble. The
  * call's live message (TASK-3044) renders through the same frame so the swap
  * to the sent message changes nothing. `fill` "ghost" keeps the fill at about
- * 35% behind the text. A wide chat hangs the tab on the bubble and gives the
- * avatar its own column; a narrow one puts both above the bubble, as a reply does.
+ * 35% behind the text. A wide chat or a phone (`own-column`, globals.css) gives
+ * the avatar its own column, which also keeps the bubble clear of the bot rail; a
+ * narrow pane in a wider window puts it above the bubble with the name, as a reply does.
  */
 export function UserBubbleFrame({ author, palette, isOutgoing, hasWideContent, animation = "", fill = "full", bubbleClassName = "", bubbleRef, below, children }: {
   author: MessageAuthor;
@@ -263,12 +277,12 @@ export function UserBubbleFrame({ author, palette, isOutgoing, hasWideContent, a
   const fillStyle = palette ? bubbleStyle(palette, false) : undefined;
   const ghost = fill === "ghost" && !!fillStyle;
   return (
-    <div className={`group flex ${alignment}`}>
+    <div data-user-row className={`group flex ${alignment}`}>
       <div className={`flex items-start gap-2.5 sm:gap-3 ${direction} ${userMessageRowWidth(hasWideContent)}`}>
         {/* TASK-1699: the offset sits on a wrapper. BotAvatar's className styles
             only the inner bubble, so a margin there slid it inside the mark's box.
             Seal only, no ring, so every bot's bubble avatar lines up the same. */}
-        {palette && <div className="mt-4 hidden shrink-0 wide-chat:block">
+        {palette && <div className="mt-4 hidden shrink-0 own-column:block">
           <BotAvatar
             size="lg"
             avatar={author.avatar}
@@ -284,7 +298,8 @@ export function UserBubbleFrame({ author, palette, isOutgoing, hasWideContent, a
               author={author}
               palette={palette}
               showCompactAvatar={!!palette}
-              className={`floating-glass-surface chat-author-tab relative z-20 mb-[5px] rounded-full border px-2 py-0.5 uppercase wide-chat:absolute wide-chat:top-0 wide-chat:mb-0 ${isOutgoing ? "ml-auto flex-row-reverse wide-chat:right-0 wide-chat:flex-row wide-chat:justify-end" : "wide-chat:left-0"}`}
+              ownColumn
+              className={`floating-glass-surface chat-author-tab relative z-20 -mb-1.5 rounded-full border px-2 py-0.5 uppercase own-column:absolute own-column:top-0 own-column:mb-0 ${isOutgoing ? "ml-auto flex-row-reverse own-column:right-0 own-column:flex-row own-column:justify-end" : "own-column:left-0"}`}
             />
             <div
               ref={bubbleRef}

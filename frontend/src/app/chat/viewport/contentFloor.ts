@@ -30,6 +30,14 @@ export function naturalContentBottom(container: HTMLElement): number | null {
   return natural ? natural.offsetTop + natural.offsetHeight : null;
 }
 
+/** The part of the pane left for content at the end of the scroll range. The
+ *  pane's own padding is already in that range: counting it as missing content
+ *  gave a reader who scrolled to the end more room to scroll into, every step. */
+export function contentViewportHeight(container: HTMLElement): number {
+  const { paddingTop, paddingBottom } = getComputedStyle(container);
+  return container.clientHeight - parseFloat(paddingTop) - parseFloat(paddingBottom);
+}
+
 export function writeContentFloor(container: HTMLElement, floor: number): void {
   const content = floorElement(container);
   if (!content) return;
@@ -139,6 +147,20 @@ export function hasFollowRoom(hold: FollowRoomHold | null): boolean {
   return !!hold && hold.floor > hold.naturalBottom;
 }
 
+/** The room a tool takes. A thought alone on its reply's work rail also carries the
+ * rail's own spacing, which goes when it folds (TASK-4259, globals.css), so it is
+ * measured as the whole space between the rows above and below. */
+function heldHeight(tool: HTMLElement): number {
+  const rail = tool.dataset.toolLayoutPolicy === LATE_FOLD_POLICY ? tool.parentElement : null;
+  if (!rail?.hasAttribute("data-turn-work")) return tool.offsetHeight;
+  if ([...rail.children].some((child) => child !== tool && !child.hasAttribute("data-thought-tucked"))) return tool.offsetHeight;
+  const row = rail.closest("[data-turn-row]");
+  const above = row?.previousElementSibling;
+  const below = row?.nextElementSibling;
+  if (!above || !below) return tool.offsetHeight;
+  return below.getBoundingClientRect().top - above.getBoundingClientRect().bottom;
+}
+
 /** Use existing stable tool anchors, not historical tool presence or text size.
  * Disappeared tools are not collapses: virtualization/eviction removes them too. */
 function toolHeights(container: HTMLElement, anchorTop: number): FollowRoomHold["toolHeights"] {
@@ -152,7 +174,7 @@ function toolHeights(container: HTMLElement, anchorTop: number): FollowRoomHold[
     // shrink and its children's shrink would leave duplicate pending credit.
     if (tool.querySelector('[data-scroll-anchor^="tool:"]')) continue;
     heights.set(tool.dataset.scrollAnchor!, {
-      height: tool.offsetHeight,
+      height: heldHeight(tool),
       expanded: tool.dataset.toolExpanded === "true",
       layoutPolicy: tool.dataset.toolLayoutPolicy,
       failed: tool.dataset.toolFailed === "true",

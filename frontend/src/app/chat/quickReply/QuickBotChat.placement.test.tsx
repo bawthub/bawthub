@@ -158,15 +158,20 @@ test("an SSE-driven turn shows Working, the rail's busy pip and Thinking", () =>
   }
 });
 
-test("another bot's turn leaves Quick reply Idle with no Thinking row", () => {
+test("another bot's turn leaves Quick reply Idle with no Thinking row", async () => {
+  // A server render reads the store's initial state.
+  const turns = (await import("@/lib/runningTurnsKnown")).useRunningTurnsKnown.getInitialState();
   try {
     busyIds = new Set(["bot_b"]);
+    assert.match(render(), /data-quick-chat-status="checking…"/); // running turns not listed yet
+    turns.known = true;
     const html = render();
     assert.match(html, /data-quick-chat-status="idle"/);
     assert.doesNotMatch(html, />Thinking</);
     assert.doesNotMatch(html, /animate-aura-breathe/);
   } finally {
     busyIds = new Set();
+    turns.known = false;
   }
 });
 

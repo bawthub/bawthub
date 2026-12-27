@@ -19,7 +19,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import os
 import time
 from typing import Iterable
 
@@ -34,7 +33,7 @@ from bawthub.tts.base_provider import (
 logger = logging.getLogger(__name__)
 
 
-HEALTH_TTL_SEC = float(os.environ.get("BAWTHUB_TTS_HEALTH_TTL_SEC", "5.0"))
+HEALTH_TTL_SEC = 5.0
 STRICT_REPROBE_ATTEMPTS = 2
 STRICT_REPROBE_DELAY_SEC = 1.0
 # Protocol namespaces, not provider preferences. These must survive a failed
@@ -261,7 +260,10 @@ class TTSProviderRegistry:
         if owner is None:
             return "This voice isn't available here"
         label = owner.provider_name.capitalize()
-        if owner.describe_status().configured:
+        status = owner.describe_status()
+        if status.configured:
+            if status.extras.get("paused"):
+                return f"Your {label} plan is out of calls right now"
             return f"{label} isn't reachable right now"
         return f"This voice needs {owner.connection_needed or f'{label} connected'}"
 

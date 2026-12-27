@@ -11,7 +11,7 @@ import { getErrorMessage } from "../../prompts/_lib/promptEditor";
  * Registry overrides save independently from the bot profile's save bar.
  * `row` renders it as a one-line expandable row inside the prompt card.
  */
-export function BotPromptOverridesSection({ slug, row = false }: { slug: string; row?: boolean }) {
+export function BotPromptOverridesSection({ slug, row = false, readOnly = false }: { slug: string; row?: boolean; readOnly?: boolean }) {
   const [rows, setRows] = useState<PromptSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -34,7 +34,7 @@ export function BotPromptOverridesSection({ slug, row = false }: { slug: string;
   useEffect(() => { queueMicrotask(() => void load()); }, [load]);
 
   const body = <>
-    <p className="text-body text-white/60">Registry prompts customized for this bot. Changes save here, independently of the bot profile.</p>
+    <p className="text-body text-white/60">Registry prompts customized for this bot.{!readOnly && " Changes save here, independently of the bot profile."}</p>
     {loading ? <p role="status" className="py-3 text-body text-white/50">Loading prompt overrides…</p> : error ? (
       <div role="alert" className="text-body text-red-200">
         {error}{" "}
@@ -47,7 +47,7 @@ export function BotPromptOverridesSection({ slug, row = false }: { slug: string;
             className="flex min-h-11 w-full min-w-0 flex-col gap-1 p-3 text-left hover:bg-white/[0.04] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-cyan-300">
             <span className="break-words text-body font-medium text-white/90">{item.title || item.key}</span>
             <code className="break-all text-caption text-white/60">{item.key}</code>
-            <span className="text-caption text-cyan-100">Overrides global · View / edit</span>
+            <span className="text-caption text-cyan-100">Overrides global · {readOnly ? "View" : "View / edit"}</span>
             <span className="break-words text-caption text-white/55">
               Updated {formatShortTimestamp(item.updated_at)} · by {item.updated_by || "unknown"}
             </span>
@@ -57,7 +57,7 @@ export function BotPromptOverridesSection({ slug, row = false }: { slug: string;
     ) : <p className="py-3 text-body text-white/50">No prompt overrides. This bot inherits global registry prompts.</p>}
   </>;
   const editor = selectedKey ? <ScopedPromptEditor key={`${slug}:${selectedKey}`} promptKey={selectedKey}
-    scopeType="bot" scopeId={slug} onClose={() => setSelectedKey("")} onChanged={load} /> : null;
+    scopeType="bot" scopeId={slug} readOnly={readOnly} onClose={() => setSelectedKey("")} onChanged={load} /> : null;
 
   if (row) {
     const status = loading ? "…" : error ? "couldn't load" : rows.length ? String(rows.length) : "none, uses global";

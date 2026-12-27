@@ -36,7 +36,7 @@ const payload = (checks: HealthCheckResult[]): SystemHealthPayload => ({
 });
 const render = (checks: HealthCheckResult[], servicesPage = true) => renderToStaticMarkup(
   <MemoryRouter>
-    <SystemOverview payload={payload(checks)} loading={false} error={null} checking={false}
+    <SystemOverview payload={payload(checks)} loading={false} error={null} onRetry={() => {}} retrying={false} checking={false}
       onCheckNow={() => {}} onConfigure={() => {}} servicesPage={servicesPage} maintenance={<div data-maintenance />} />
   </MemoryRouter>,
 );
@@ -108,4 +108,19 @@ test("a down container says how long it's been down, never its uptime; a lower-b
 test("Containers links to Services only when this install has that page", () => {
   assert.match(render(CHECKS), /href="\/ops\/services"/);
   assert.doesNotMatch(render(CHECKS, false), /href="\/ops\/services"/);
+});
+
+test("a silent heartbeat gives one time: how long since its last ping", () => {
+  const since = new Date(Date.now() - 14 * 3600_000).toISOString();
+  const silent = check({ slug: "backup", name: "Backup", group: "Home", kind: "heartbeat", status: "down", reason: "no ping for 45 hours (expected every 6 hours)", since });
+  const html = render([silent]);
+  assert.match(html, /no ping for 45 hours/);
+  assert.doesNotMatch(html, /since 14h|down 14h/);
+  assert.match(render([{ ...silent, reason: "no ping token yet; rotate one and give it to the sender" }]), /since 14h/);
+});
+
+test("no checks at all is not reported as All OK", () => {
+  const html = render([]);
+  assert.match(html, /No checks set up/);
+  assert.doesNotMatch(html, /All OK/);
 });

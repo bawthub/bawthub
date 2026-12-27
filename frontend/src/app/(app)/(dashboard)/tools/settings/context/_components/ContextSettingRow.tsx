@@ -82,10 +82,10 @@ export default function ContextSettingRow({
 }
 
 /** A value this page shows but doesn't edit. */
-export function ManagedValue({ value, unit }: { value: string; unit?: string }) {
+export function ManagedValue({ value, unit, locked = true }: { value: string; unit?: string; /** Set in Settings → Context rather than here. */ locked?: boolean }) {
   return (
-    <div title="Managed in Settings → Context" className="flex min-w-0 flex-1 items-center justify-end gap-2 text-body tabular-nums text-white/85">
-      <Lock aria-label="Managed in Settings → Context" className="mr-auto h-3 w-3 shrink-0 text-white/60" />
+    <div title={locked ? "Managed in Settings → Context" : undefined} className="flex min-w-0 flex-1 items-center justify-end gap-2 text-body tabular-nums text-white/85">
+      {locked ? <Lock aria-label="Managed in Settings → Context" className="mr-auto h-3 w-3 shrink-0 text-white/60" /> : null}
       <span className="min-w-0 truncate">{value}</span>
       {unit ? <span className="min-w-[var(--unit,0px)] shrink-0 text-caption text-white/65">{unit}</span> : null}
     </div>

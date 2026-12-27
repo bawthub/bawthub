@@ -49,6 +49,11 @@ export function queuedLabel(reason: WaitReason | null, botName: string, operatio
   return `Queued · sends when ${botName}'s turn ends`;
 }
 
+/** One label for neighbours that wait for the same thing (TASK-4268). */
+export function queuedRunLabel(label: string, count: number): string {
+  return count > 1 ? label.replace(/^(Queued|Held)/, (state) => `${count} ${state.toLowerCase()}`) : label;
+}
+
 /** TASK-1749: Send now forces the user's message past a system hold.
  * TASK-3718: behind the bot's own running turn it joins that turn instead, so
  * a queued message is never left with only Cancel. Only for the user's

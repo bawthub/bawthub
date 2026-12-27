@@ -17,16 +17,23 @@ import { BACKEND_UNAVAILABLE } from "@/lib/backendUnavailable";
  * if it proves the part that was down is back. Nothing answering at all is over
  * once the web server answers. The web server answering that llm-bawt is down is
  * over only once llm-bawt answers. No timers or probes: recovery is detected
- * from traffic the app already makes.
+ * from traffic the app already makes, including frames on the live stream.
+ *
+ * A failure is reported here only after the sign-in check, so the answer that
+ * proves recovery can come first, with nothing after it to clear the notice
+ * (TASK-4264). Such a failure is an ordinary one, not an outage.
  */
 
 let noticeId: string | null = null;
+/** Counts good answers, so a failure can tell whether one came after it. */
+let answers = 0;
+let lastLlmBawtAnswer = 0;
 /** API paths that failed in this outage. */
 const failedPaths = new Set<string>();
 /** The web server itself reported a failure behind it, so it was up all along. */
 let backendDown = false;
 /** Paths the web server only passes on to llm-bawt. */
-const LLM_BAWT_PATH = /^\/api\/(llm|media|chat\/(proxy|history|turn-logs))(\/|$)/;
+const LLM_BAWT_PATH = /^\/api\/(chat$|(llm|media|chat\/(proxy|history|turn-logs))(\/|$))/;
 let unsubscribe: (() => void) | null = null;
 
 /** True while the server is down or announced its own restart (TASK-3250):
@@ -53,12 +60,22 @@ export function isAppReply(body: string): boolean {
   return /"(error|detail|message)"/.test(body);
 }
 
-/** `fromApp`: our web server answered, reporting that something behind it is down. */
-export function enterServerOutage(path: string, fromApp = false): void {
-  if (announcedRestart()) return;
+/** Taken as a request fails, for {@link enterServerOutage}'s `failedAt`. */
+export function answersSoFar(): number {
+  return answers;
+}
+
+/**
+ * `fromApp`: our web server answered, reporting that something behind it is down.
+ * False when the server has answered since the failure and no outage is showing:
+ * nothing is said here, so the failure is the caller's to report.
+ */
+export function enterServerOutage(path: string, fromApp = false, failedAt = answers): boolean {
+  if (announcedRestart()) return true;
+  if ((fromApp || backendDown ? lastLlmBawtAnswer : answers) > failedAt) return noticeId !== null;
   failedPaths.add(path);
   if (fromApp) backendDown = true;
-  if (noticeId) return;
+  if (noticeId) return true;
   noticeId = notify.warning("The server is restarting or unreachable. This clears by itself when it's back.", {
     title: "Reconnecting…",
     dedupeKey: "server-outage",
@@ -68,10 +85,15 @@ export function enterServerOutage(path: string, fromApp = false): void {
   if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
     unsubscribe ??= onAppResync(() => clearServerOutage(true));
   }
+  return true;
 }
 
 /** [path] answered; `ok` is false for a refusal, which the web server can give alone. */
 export function notePathHealthy(path: string, ok = true): void {
+  if (ok) {
+    answers++;
+    if (LLM_BAWT_PATH.test(path)) lastLlmBawtAnswer = answers;
+  }
   if (failedPaths.has(path)) clearServerOutage();
   // Quietly: refetching everything while some path still fails would raise the
   // notice again and go round in circles.

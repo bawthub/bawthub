@@ -859,6 +859,20 @@ class ReadAhead:
         self._tasks: list[asyncio.Task[bool]] = []
         # Re-read words, timed on the input clock.
         self.words: list[dict] = []
+        # One request at a time, shared with every ``fork``.
+        self._service = asyncio.Lock()
+
+    def fork(self) -> ReadAhead | None:
+        """TASK-4250: a copy to ``finish`` early while this one stays as it is,
+        in case the caller talks on. None while a window is still being read."""
+        if any(not task.done() for task in self._tasks):
+            return None
+        copy = ReadAhead(self._audio_between, self.start_sec, self.last_reply)
+        copy._cut_sec = self._cut_sec
+        copy._tasks = list(self._tasks)
+        copy.words = list(self.words)
+        copy._service = self._service
+        return copy
 
     def advance(self, now_sec: float, word_secs: Sequence[float]) -> None:
         """Start reading a window if one has ended; cheap enough per frame."""
@@ -910,9 +924,12 @@ class ReadAhead:
             return False
         # A later window carries on from the words before it.
         context = " ".join(str(w.get("text") or "") for w in self.words)
-        words = await transcribe(
-            audio, build_prompt(current.words, context or self.last_reply), timeout_sec
-        )
+        async with self._service:
+            words = await transcribe(
+                audio,
+                build_prompt(current.words, context or self.last_reply),
+                timeout_sec,
+            )
         for word in words or ():
             try:
                 self.words.append(

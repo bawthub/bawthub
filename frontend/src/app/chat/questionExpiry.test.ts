@@ -136,3 +136,11 @@ test("a repeated close event never overwrites the richer record", () => {
   handleQuestionAnswered({ _type: "question_answered", bot_id: BOT, user_id: "u", question_id: "q1", ts: 1 });
   assert.deepEqual(useChatStore.getState().resolvedQuestionsByBot[BOT]?.q1?.answerJson, [{ selected: ["Red"] }]);
 });
+
+test("starting a new chat drops the open question without calling it expired (TASK-4464)", () => {
+  ask("q1");
+  handleToolAwaitResolved({ _type: "tool_await_resolved", bot_id: BOT, user_id: "u", tool_use_id: "q1", status: "unanswered", ts: 1 });
+  const s = useChatStore.getState();
+  assert.equal(s.pendingQuestionsByBot[BOT], undefined);
+  assert.deepEqual(expiredQuestionIds(["q1"], new Set(), s.resolvedQuestionsByBot[BOT]), []);
+});

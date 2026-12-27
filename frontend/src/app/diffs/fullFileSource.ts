@@ -14,6 +14,10 @@ export type FullFileSource = {
 
 export async function fetchFullFile(url: string, signal: AbortSignal): Promise<FullFileContent> {
   const response = await fetch(url, { signal, cache: "no-store" });
+  if (response.status === 403) {
+    const { error } = await response.json().catch(() => ({})) as { error?: string };
+    return { kind: "unavailable", reason: error ?? "You can't open this file." };
+  }
   if (!response.ok) return { kind: "unavailable", reason: response.status === 404
     ? "This file is missing or outside the available mount." : `File unavailable (${response.status}).` };
   const value = await response.json();

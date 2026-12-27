@@ -28,11 +28,8 @@ export function ApprovePopup({ open, anchorRef, popupRef, label, comment, sendin
 
   const onKeyDown = (event: KeyboardEvent) => {
     // Portaled, but React still bubbles to the inbox row or viewer around the button.
-    event.stopPropagation();
-    if (event.key === "Escape" && !event.nativeEvent.isComposing) {
-      event.preventDefault(); // closes this, not the viewer under it
-      onClose();
-    }
+    // Escape goes on to close the popover, unless it only cancels an unfinished word.
+    if (event.key !== "Escape" || event.nativeEvent.isComposing) event.stopPropagation();
   };
 
   return (

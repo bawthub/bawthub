@@ -46,6 +46,7 @@ export function PickerRow({
   title: ReactNode;
   detail?: ReactNode;
   selected: boolean;
+  /** Dims the name only: the detail says why it can't be used. */
   disabled?: boolean;
   trailing?: ReactNode;
   onClick: () => void;
@@ -64,11 +65,11 @@ export function PickerRow({
         selected
           ? "bg-cyan-400/12 ring-1 ring-inset ring-cyan-300/30"
           : "enabled:hover:bg-white/[0.06] enabled:active:bg-white/10",
-        "disabled:cursor-not-allowed disabled:opacity-45",
+        "disabled:cursor-not-allowed",
       )}
     >
       <span className="min-w-0 flex-1">
-        <span className={clsx("block truncate text-white/90", dense ? "text-caption" : "text-label")}>{title}</span>
+        <span title={typeof title === "string" ? title : undefined} className={clsx("block break-words max-sm:line-clamp-2 sm:truncate", disabled ? "text-white/45" : "text-white/90", dense ? "text-caption" : "text-label")}>{title}</span>
         {detail ? <span className="block truncate text-caption text-white/40">{detail}</span> : null}
       </span>
       {trailing}

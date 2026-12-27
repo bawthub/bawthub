@@ -20,6 +20,8 @@ export const VAPID_SECRET_NAME = "web-push/vapid";
 const DEFAULT_SUBJECT = "https://bawthub.com";
 /** Keep an undelivered push this long for an offline phone. */
 const TTL_SECONDS = 24 * 60 * 60;
+/** How long a call rings. One delivered later than this shows as a missed call. */
+const RING_MS = 45_000;
 
 /** Browser push services (Chrome/Android, Firefox, Safari/iOS, Edge). The server
  *  only ever sends to these, so a stored endpoint can't aim it anywhere else. */
@@ -59,11 +61,20 @@ export interface PushMessage {
   /** Same tag replaces the previous notification from that bot. */
   tag?: string;
   urgency?: "normal" | "high";
+  /** App paths of a picture to show and of the sender's own picture (TASK-4260). The
+   *  device loads them with the user's sign-in, and shows the text alone when it can't. */
+  image?: string;
+  icon?: string;
+  /** The bot whose chat `url` opens is calling (TASK-4242): a device that can ring does, titled
+   *  with the bot's name; every other device shows this as an ordinary message. */
+  ring?: boolean;
 }
 
 export interface PushOutcome {
   devices: number;
   sent: number;
+  /** How many of `sent` were told to ring. */
+  rang: number;
   failed: number;
   pruned: number;
 }
@@ -75,6 +86,7 @@ interface SubscriptionRow {
   auth: string;
   apnsTopic: string | null;
   appServer: string | null;
+  rings: boolean;
 }
 
 export interface WebPushDeps {
@@ -122,7 +134,7 @@ const defaultDeps: WebPushDeps = {
   vapid: loadVapid,
   list: (userIds) => prisma.webPushSubscription.findMany({
     where: { entityId: { in: userIds } },
-    select: { id: true, endpoint: true, p256dh: true, auth: true, apnsTopic: true, appServer: true },
+    select: { id: true, endpoint: true, p256dh: true, auth: true, apnsTopic: true, appServer: true, rings: true },
   }),
   remove: async (ids) => {
     if (ids.length) await prisma.webPushSubscription.deleteMany({ where: { id: { in: ids } } });
@@ -133,7 +145,7 @@ const defaultDeps: WebPushDeps = {
     }
   },
   send: (subscription, payload, options) => webpush.sendNotification(subscription, payload, options),
-  subject: () => process.env.WEB_PUSH_SUBJECT?.trim() || DEFAULT_SUBJECT,
+  subject: () => DEFAULT_SUBJECT,
   appleKey: readAppleKey,
   sendApple: sendApplePush,
 };
@@ -148,6 +160,10 @@ function once<T>(make: () => Promise<T>): () => Promise<T> {
   return () => (made ??= make());
 }
 
+/** Whether any device of this user's can ring for a call. */
+export const canRing = async (userId: string): Promise<boolean> =>
+  (await prisma.webPushSubscription.count({ where: { entityId: userId, rings: true } })) > 0;
+
 /** Push one message to every enabled device of the given users. */
 export async function pushToUsers(
   userIds: string[],
@@ -159,20 +175,24 @@ export async function pushToUsers(
   const foreign = listed.filter((row) => !isPushServiceEndpoint(row.endpoint)).map((row) => row.id);
   if (foreign.length) await deps.remove(foreign);
   const rows = listed.filter((row) => isPushServiceEndpoint(row.endpoint));
-  if (rows.length === 0) return { devices: 0, sent: 0, failed: 0, pruned: foreign.length };
+  if (rows.length === 0) return { devices: 0, sent: 0, rang: 0, failed: 0, pruned: foreign.length };
   // Only what these devices need; a missing Apple key must not stop the browsers.
   const web = once(async () => {
     const keys = await deps.vapid();
-    const payload = JSON.stringify({
+    const shown = {
       title: message.title, body: message.body, url: message.url, tag: message.tag ?? null,
-    });
+      image: message.image, icon: message.icon,
+    };
+    const payload = JSON.stringify(shown);
+    const ringing = message.ring ? JSON.stringify({ ...shown, ringUntil: Date.now() + RING_MS }) : payload;
     const options: webpush.RequestOptions = {
       TTL: TTL_SECONDS,
-      urgency: message.urgency === "high" ? "high" : "normal",
+      // A picture arrives like a text message, even on a phone that is asleep.
+      urgency: message.urgency === "high" || message.image || message.ring ? "high" : "normal",
       vapidDetails: { subject: deps.subject(), publicKey: keys.publicKey, privateKey: keys.privateKey },
       timeout: 10_000,
     };
-    return { payload, options };
+    return { payload, ringing, options };
   });
   const apple = once(async () => {
     const key = await deps.appleKey();
@@ -181,20 +201,22 @@ export async function pushToUsers(
   });
   const sendTo = async (row: SubscriptionRow) => {
     if (isAppleDevice(row.endpoint)) {
-      const { title, body, url, tag } = message;
-      await deps.sendApple(await apple(), { endpoint: row.endpoint, topic: row.apnsTopic ?? "", server: row.appServer ?? "", title, body, url, tag, ttl: TTL_SECONDS });
+      const { title, body, url, tag, image } = message;
+      await deps.sendApple(await apple(), { endpoint: row.endpoint, topic: row.apnsTopic ?? "", server: row.appServer ?? "", title, body, url, tag, image, ttl: TTL_SECONDS });
       return;
     }
-    const { payload, options } = await web();
-    await deps.send({ endpoint: row.endpoint, keys: { p256dh: row.p256dh, auth: row.auth } }, payload, options);
+    const { payload, ringing, options } = await web();
+    await deps.send({ endpoint: row.endpoint, keys: { p256dh: row.p256dh, auth: row.auth } }, row.rings ? ringing : payload, options);
   };
   const sentIds: string[] = [];
   const goneIds: string[] = [];
+  let rang = 0;
   let failed = 0;
   await Promise.all(rows.map(async (row) => {
     try {
       await sendTo(row);
       sentIds.push(row.id);
+      if (message.ring && row.rings) rang += 1;
     } catch (err) {
       const status = statusOf(err);
       if (status === 404 || status === 410) {
@@ -210,6 +232,6 @@ export async function pushToUsers(
   await deps.markSent(sentIds);
   // A pruned device is gone, not a failure: it no longer counts as a device.
   return {
-    devices: rows.length - goneIds.length, sent: sentIds.length, failed, pruned: goneIds.length + foreign.length,
+    devices: rows.length - goneIds.length, sent: sentIds.length, rang, failed, pruned: goneIds.length + foreign.length,
   };
 }

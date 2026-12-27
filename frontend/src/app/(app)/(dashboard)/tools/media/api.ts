@@ -1,4 +1,5 @@
 import { requestJson } from "@/lib/apiClient";
+import { failureShownByCaller } from "@/lib/backgroundRequest";
 
 export type MediaAsset = {
   asset_id: string;
@@ -37,10 +38,10 @@ export function canDelete(asset: MediaAsset, user: string): boolean {
   return !!user && user !== "_anonymous" && (asset.owner_user_id === null || asset.owner_user_id === user);
 }
 export async function browseMedia(params: URLSearchParams, signal: AbortSignal): Promise<MediaPage> {
-  return requestJson<MediaPage>(`/api/chat/uploads?${params}`, { signal }, "Media request failed");
+  return requestJson<MediaPage>(`/api/chat/uploads?${params}`, failureShownByCaller({ signal }), "Media request failed");
 }
 export async function deleteMedia(asset: MediaAsset, user: string): Promise<void> {
-  await requestJson<unknown>(`/api/chat/uploads?id=${encodeURIComponent(asset.asset_id)}`, {
+  await requestJson<unknown>(`/api/chat/uploads?id=${encodeURIComponent(asset.asset_id)}`, failureShownByCaller({
     method: "DELETE", headers: { "X-Entity-Hint": user },
-  }, "Media request failed");
+  }), "Media request failed");
 }

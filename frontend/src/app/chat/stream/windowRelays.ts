@@ -38,6 +38,8 @@ const WINDOW_RELAYS: ReadonlyMap<string, RelayedEventName> = new Map([
   ["look_at_changed", "app:look-at-changed"],
   // TASK-4086: one user's reminders and reports, with the whole list.
   ["coming_up_changed", "app:coming-up-changed"],
+  // TASK-4090: what a bot remembers about one user changed, with the rows and the update's state.
+  ["companion_memory", "app:companion-memory-changed"],
   // TASK-3460: a bot put a saved preset on the user's avatar (AvatarViewer).
   ["avatar_preset_changed", "app:avatar-preset-changed"],
   // TASK-3889: the user picked another avatar, maybe on another device (preferences store).
@@ -56,6 +58,8 @@ const WINDOW_RELAYS: ReadonlyMap<string, RelayedEventName> = new Map([
   ["computer_access_changed", "app:computer-access-changed"],
   // TASK-4176: a file joined or left the media library, with its row (Media page).
   ["media_library_changed", "app:media-library-changed"],
+  // TASK-4127: the picture and video models or their defaults changed, with the whole library.
+  ["media_models_changed", "app:media-models-changed"],
 ]);
 
 /** Dispatch a relayed frame with itself as `detail`; false when it isn't one. */

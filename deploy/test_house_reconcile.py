@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import unittest
 from dataclasses import replace
+from typing import Any
 
 from house_reconcile import Change, House, apply, desired_ids, plan
 
@@ -51,7 +52,7 @@ class ReconcileTests(unittest.TestCase):
     def test_grow_adopts_existing_definitions_and_creates_only_missing(self):
         changes = plan(3, "fixture", [house(1), house(2)], hashes(3), {})
         self.assertEqual([c.action for c in changes], ["adopt", "adopt", "create"])
-        backend = Recorder()
+        backend: Any = Recorder()
         apply(changes, backend)
         self.assertEqual(
             [c for c in backend.calls if c[0] == "start"], [("start", "h3")]
@@ -60,7 +61,7 @@ class ReconcileTests(unittest.TestCase):
 
     def test_matching_rerun_has_no_container_mutations(self):
         changes = plan(2, "fixture", [house(1), house(2)], hashes(2), {})
-        backend = Recorder()
+        backend: Any = Recorder()
         apply(changes, backend)
         self.assertTrue(all(c.action == "adopt" for c in changes))
         self.assertFalse(
@@ -71,7 +72,7 @@ class ReconcileTests(unittest.TestCase):
 
     def test_drift_refuses_entire_apply_before_any_write(self):
         changes = plan(2, "fixture", [house(1, config_hash="old")], hashes(2), {})
-        backend = Recorder()
+        backend: Any = Recorder()
         with self.assertRaises(ValueError):
             apply(changes, backend)
         self.assertEqual(backend.calls, [])
@@ -96,7 +97,7 @@ class ReconcileTests(unittest.TestCase):
         self.assertIn("move it out", tenant.reason)
         changes = plan(1, "fixture", old, hashes(1), {"houses": [snapshot(1)]})
         self.assertEqual([c.action for c in changes], ["replace"])
-        backend = Recorder()
+        backend: Any = Recorder()
         apply(changes, backend)
         self.assertEqual(
             [c[0] for c in backend.calls],
@@ -124,7 +125,7 @@ class ReconcileTests(unittest.TestCase):
         inventory = [house(1), house(2, config_hash="old")]
         changes = plan(2, "fixture", inventory, hashes(2), runtime, run_id="run-a")
         self.assertEqual([c.action for c in changes], ["adopt", "replace"])
-        backend = Recorder()
+        backend: Any = Recorder()
         apply(changes, backend)
         cancels = [c for c in backend.calls if c[0] == "cancel"]
         self.assertEqual(cancels, [("cancel", ["h2"]), ("cancel", ["h1"])])
@@ -141,7 +142,7 @@ class ReconcileTests(unittest.TestCase):
             hashes(1),
             {"houses": [snapshot(1)]},
         )
-        backend = Recorder(fail="replace")
+        backend: Any = Recorder(fail="replace")
         with self.assertRaises(OSError):
             apply(changes, backend)
         names = [c[0] for c in backend.calls]
@@ -165,7 +166,7 @@ class ReconcileTests(unittest.TestCase):
             hashes(2),
             {"houses": [snapshot(3)]},
         )
-        backend = Recorder()
+        backend: Any = Recorder()
         apply(changes, backend)
         names = [c[0] for c in backend.calls]
         self.assertLess(names.index("reserve"), names.index("remove"))
@@ -189,7 +190,7 @@ class ReconcileTests(unittest.TestCase):
         self.assertEqual(changes, [Change("h1", "remove")])
 
     def test_failure_leaves_reservation_and_does_not_report_success(self):
-        backend = Recorder(fail="publish")
+        backend: Any = Recorder(fail="publish")
         with self.assertRaises(OSError):
             apply([Change("h1", "remove")], backend)
         self.assertFalse(any(c[0] == "release" for c in backend.calls))
@@ -202,7 +203,8 @@ class ReconcileTests(unittest.TestCase):
             plan(1, "fixture", [house(1), house(1)], hashes(1), {})
 
     def test_counts_are_bounded_and_boolean_is_not_a_count(self):
-        for count in (-1, 17, True, "3"):
+        bad: list[Any] = [-1, 17, True, "3"]
+        for count in bad:
             with self.assertRaises(ValueError):
                 desired_ids(count)
         self.assertEqual(desired_ids(3), ["h1", "h2", "h3"])

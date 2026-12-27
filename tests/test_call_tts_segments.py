@@ -48,6 +48,9 @@ class FakeSession:
         assert not self.eos.is_set(), "text after EOS"
         self.sent.append(text)
 
+    def follow(self, previous: object) -> None:
+        pass
+
     async def send_eos(self) -> None:
         self.eos.set()
 

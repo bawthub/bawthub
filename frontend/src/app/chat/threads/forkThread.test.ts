@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { canForkBackend } from "./forkThread";
-import { sessionBackHref } from "./SessionBackLink";
+import { sessionBackHref } from "@/lib/SessionBackLink";
 
 test("only agent backends seeded from app history can fork", () => {
   assert.equal(canForkBackend("claude-code"), true);

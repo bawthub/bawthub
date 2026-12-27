@@ -1,5 +1,6 @@
 "use client";
 
+import { failureShownByCaller } from "@/lib/backgroundRequest";
 import { confirmAction } from "@/lib/ui/confirmAction";
 import { useMemo, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -18,6 +19,9 @@ import SystemOverview from "./SystemOverview";
 import { useInstallFeature } from "@/app/installCapabilitiesQuery";
 import { useSystemHealth } from "@/app/system/useSystemHealth";
 import { copyToClipboard } from "@/lib/clipboard";
+import { notifyActionFailure } from "@/lib/notifications/notifyRequestFailure";
+import LoadError from "../../../_components/LoadError";
+
 const PANE = "overflow-hidden rounded-2xl border border-[var(--border-default)] bg-[var(--surface-3)]";
 const PANE_HEADING = "flex items-center justify-between border-b border-[var(--border-default)]/60 px-4 py-2 text-caption font-semibold uppercase tracking-wider text-[var(--text-muted)]";
 
@@ -66,25 +70,35 @@ const mutedLabel = (check: HealthCheckDefinition) => {
 
 function ConfigureView({ onEdit }: { onEdit: (check: HealthCheckDefinition) => void }) {
   const queryClient = useQueryClient();
-  const checks = useQuery({ queryKey: HEALTH_CHECKS_QUERY_KEY, queryFn: fetchHealthChecks });
+  const checks = useQuery({ queryKey: HEALTH_CHECKS_QUERY_KEY, queryFn: () => fetchHealthChecks(failureShownByCaller()) });
   const invalidate = () => queryClient.invalidateQueries({ queryKey: HEALTH_QUERY_KEY });
+  // Shown on the monitor it happened to: on a wide screen notifications sit behind this sheet.
+  const [failed, setFailed] = useState<{ id: string; text: string } | null>(null);
+  const clear = () => setFailed(null);
   const patch = useMutation({
+    onMutate: clear,
     mutationFn: ({ id, value }: { id: string; value: Partial<HealthCheckInput> }) => updateHealthCheck(id, value),
+    onError: (error, { id }) => setFailed({ id, text: `Couldn't change this monitor: ${error.message}` }),
     onSettled: invalidate,
   });
-  const remove = useMutation({ mutationFn: deleteHealthCheck, onSettled: invalidate });
+  const remove = useMutation({
+    onMutate: clear,
+    mutationFn: deleteHealthCheck,
+    onError: (error, id) => setFailed({ id, text: `Couldn't delete this monitor: ${error.message}` }),
+    onSettled: invalidate,
+  });
   const [ping, setPing] = useState<{ id: string; url: string } | null>(null);
   const rotate = useMutation({
+    onMutate: clear,
     mutationFn: rotateHeartbeatToken,
     onSuccess: (r, id) => setPing({ id, url: `${window.location.origin}${r.pingPath}?token=${encodeURIComponent(r.token)}` }),
+    onError: (error, id) => setFailed({ id, text: `Couldn't replace the ping token: ${error.message}` }),
   });
 
   if (checks.isLoading) return <div className={clsx(PANE, "h-48 animate-pulse")} />;
-  if (checks.error) return <p role="alert" className="text-body text-red-300">{checks.error.message}</p>;
-  const error = patch.error ?? remove.error ?? rotate.error;
   return (
     <div className="space-y-3">
-      {error ? <p role="alert" className="text-body text-red-300">{error.message}</p> : null}
+      <LoadError what="Monitors" load={checks} />
       {groupBy(checks.data ?? []).map(([group, rows]) => (
         <section key={group} aria-label={group} className={PANE}>
           <h3 className={PANE_HEADING}>{group}</h3>
@@ -95,6 +109,7 @@ function ConfigureView({ onEdit }: { onEdit: (check: HealthCheckDefinition) => v
                   <div className="text-body font-medium text-[var(--text-primary)]">{check.name}</div>
                   <div className="break-all font-mono text-caption text-white/45">{check.kind === "docker" ? "legacy container" : check.kind} · {check.target}</div>
                   {mutedLabel(check) ? <Badge tone="warn" size="sm" className="mt-1"><BellOff className="h-3 w-3" />{mutedLabel(check)}</Badge> : null}
+                  {failed?.id === check.id ? <p role="alert" className="mt-1 text-caption text-red-300">{failed.text}</p> : null}
                   {ping?.id === check.id ? <PingUrl url={ping.url} onDone={() => setPing(null)} /> : null}
                 </div>
                 <div className="flex shrink-0 items-center gap-2">
@@ -125,13 +140,13 @@ function ConfigureView({ onEdit }: { onEdit: (check: HealthCheckDefinition) => v
 }
 
 /** Settings → System (TASK-3140): the sorted overview from GET /api/system/health plus its check configuration. */
-export default function HealthSection({ llmExtra, maintenance }: { llmExtra?: ReactNode; maintenance: ReactNode }) {
+export default function HealthSection({ llmExtra, maintenance, readOnly = false }: { llmExtra?: ReactNode; maintenance: ReactNode; readOnly?: boolean }) {
   const servicesPage = useInstallFeature("ops") !== "off";
   const queryClient = useQueryClient();
   const [configuring, setConfiguring] = useState(false);
   const [editing, setEditing] = useState<HealthCheckDefinition | "new" | null>(null);
   const health = useSystemHealth();
-  const definitions = useQuery({ queryKey: HEALTH_CHECKS_QUERY_KEY, queryFn: fetchHealthChecks, enabled: editing !== null });
+  const definitions = useQuery({ queryKey: HEALTH_CHECKS_QUERY_KEY, queryFn: () => fetchHealthChecks(), enabled: editing !== null });
   const groups = useMemo(() => [...new Set((definitions.data ?? []).map((c) => c.group))], [definitions.data]);
   const invalidate = () => queryClient.invalidateQueries({ queryKey: HEALTH_QUERY_KEY });
   const save = useMutation({
@@ -140,11 +155,15 @@ export default function HealthSection({ llmExtra, maintenance }: { llmExtra?: Re
     onSuccess: () => setEditing(null),
     onSettled: invalidate,
   });
-  const restore = useMutation({ mutationFn: restoreDefaultHealthChecks, onSettled: invalidate });
+  const restore = useMutation({
+    mutationFn: restoreDefaultHealthChecks,
+    onSettled: invalidate,
+  });
   // Checks run on the server's timer; this is the one explicit "run now" (TASK-2104).
   const checkNow = useMutation({
     mutationFn: () => fetchSystemHealth(true),
     onSuccess: (data) => queryClient.setQueryData(HEALTH_QUERY_KEY, data),
+    onError: (error) => notifyActionFailure(error, "Couldn't run the checks"),
   });
   const openEditor = (target: HealthCheckDefinition | "new") => { save.reset(); setEditing(target); };
 
@@ -154,9 +173,11 @@ export default function HealthSection({ llmExtra, maintenance }: { llmExtra?: Re
         payload={health.data}
         loading={health.isLoading}
         error={health.error}
+        onRetry={() => void health.refetch()}
+        retrying={health.isFetching}
         checking={checkNow.isPending}
         onCheckNow={() => checkNow.mutate()}
-        onConfigure={() => { restore.reset(); setConfiguring(true); }}
+        onConfigure={readOnly ? undefined : () => { restore.reset(); setConfiguring(true); }}
         servicesPage={servicesPage}
         llmExtra={llmExtra}
         maintenance={maintenance}
@@ -172,10 +193,10 @@ export default function HealthSection({ llmExtra, maintenance }: { llmExtra?: Re
               <Button variant="secondary" size="lg" onClick={() => openEditor("new")}><Plus className="h-4 w-4" />Add check</Button>
               <Button variant="ghost" size="lg" loading={restore.isPending} onClick={() => restore.mutate()} title="Re-add any deleted default checks"><RotateCcw className="h-4 w-4" />Restore defaults</Button>
               {restore.data ? <span className="text-caption text-[var(--text-muted)]">Restored {restore.data.restored} default check(s).</span> : null}
+              {restore.error ? <span role="alert" className="text-caption text-red-300">Couldn&apos;t restore defaults: {restore.error.message}</span> : null}
             </div>
           }
-          // Escape reaches every open sheet; while the edit form is on top, only it should close.
-          onClose={() => { if (!editing) setConfiguring(false); }}
+          onClose={() => setConfiguring(false)}
         >
           <ConfigureView onEdit={openEditor} />
         </FormSheet>

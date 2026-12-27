@@ -15,6 +15,7 @@ import { useNavigate } from "react-router-dom";
 import { SkipForward } from "lucide-react";
 import { useBotBySlug } from "@/lib/useBots";
 import { useBotIcon } from "@/lib/bots/useBotIcon";
+import { useOverlayEscape } from "@/lib/ui/useOverlayEscape";
 import { useOptionalVoiceCall } from "../../VoiceCallContext";
 import type { OutputArbiterHandle } from "./useOutputArbiter";
 import { useNow } from "../agentDock/FloatingAgentPill";
@@ -91,11 +92,10 @@ function QueueButton({ handle }: { handle: OutputArbiterHandle }) {
   useEffect(() => {
     if (!open) return;
     const close = (e: PointerEvent) => { const t = e.target as Node; if (!rootRef.current?.contains(t) && !panelRef.current?.contains(t)) setAnchor(null); };
-    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") setAnchor(null); };
     document.addEventListener("pointerdown", close);
-    document.addEventListener("keydown", esc);
-    return () => { document.removeEventListener("pointerdown", close); document.removeEventListener("keydown", esc); };
+    return () => document.removeEventListener("pointerdown", close);
   }, [open]);
+  useOverlayEscape(open, () => setAnchor(null));
 
   // Only worth an icon when something waits behind the reply or is stuck.
   const shown = view.waiting.length > 0 || view.stuck;

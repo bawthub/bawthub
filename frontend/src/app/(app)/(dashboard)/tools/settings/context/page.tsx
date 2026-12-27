@@ -11,7 +11,8 @@ import { ProvenanceLegend } from "./_components/ProvenanceMark";
 import SeedPreviewModal from "./_components/SeedPreviewModal";
 import InfoTip from "@/app/_components/InfoTip";
 import { ALL_CONTEXT_KEYS } from "./_lib/contextModel";
-import { Notice } from "@/lib/ui/Notice";
+import { ADMIN_ONLY_NOTE, useIsAdmin } from "@/lib/useIsAdmin";
+import LoadError from "../../_components/LoadError";
 
 interface SchemaEntry {
   label?: string;
@@ -29,8 +30,9 @@ interface SchemaEntry {
 export default function ContextSettingsPage() {
   const schemaQuery = useConfigSchema();
   const settingsQuery = useRuntimeSettings(GLOBAL_SETTINGS);
+  const isAdmin = useIsAdmin();
   const loading = schemaQuery.isPending || settingsQuery.isPending;
-  const error = schemaQuery.error ?? settingsQuery.error;
+  const ready = Boolean(schemaQuery.data && settingsQuery.data);
   const schema = (schemaQuery.data?.settings ?? {}) as Record<string, SchemaEntry>;
   const resolved = settingsQuery.data ? buildGlobalResolved(schema, settingsQuery.data) : new Map<string, ResolvedSetting>();
 
@@ -41,23 +43,25 @@ export default function ContextSettingsPage() {
     <>
       <SectionHeader
         title="Context management"
-        description="Choose what bots carry into a conversation and how much room to leave for replies."
+        description={isAdmin ? "Choose what bots carry into a conversation and how much room to leave for replies."
+          : `What bots carry into a conversation and how much room is left for replies. ${ADMIN_ONLY_NOTE}`}
       />
 
       <div className="space-y-4">
         <BotPreviewStrip selected={previewSlug} onSelect={setPreviewSlug} />
 
-        {error ? (
-          <Notice tone="error" size="sm">
-            {error.message}
-          </Notice>
-        ) : null}
+        <LoadError what="Context settings" kept="settings" load={{
+          error: schemaQuery.error ?? settingsQuery.error,
+          data: ready || null,
+          isFetching: schemaQuery.isFetching || settingsQuery.isFetching,
+          refetch: () => Promise.all([schemaQuery.refetch(), settingsQuery.refetch()]),
+        }} />
 
         {loading ? (
           <div className="flex items-center gap-2 py-6 text-body text-white/60">
             <Loader2 className="h-4 w-4 animate-spin" /> Loading defaults…
           </div>
-        ) : (
+        ) : !ready ? null : (
           <div>
             <div className="mb-2 flex flex-wrap items-center justify-between gap-x-4">
               <div className="flex items-center gap-1">
@@ -70,6 +74,7 @@ export default function ContextSettingsPage() {
               scope={{ type: "global" }}
               schema={schema}
               resolved={resolved}
+              readOnly={!isAdmin}
             />
           </div>
         )}

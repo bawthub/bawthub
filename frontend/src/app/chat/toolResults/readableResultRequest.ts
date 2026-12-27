@@ -1,3 +1,4 @@
+import { senderName } from "@/lib/bots/senderName";
 import type { ToolActivityCall } from "../activity/agentActivity";
 import { looksLikeInternalId, normalizeToolName } from "../toolPresentation";
 import { parseRecallRequest } from "../recallResult";
@@ -13,6 +14,7 @@ const yesNo: Format = value => typeof value === "boolean" ? (value ? "Yes" : "No
 const onlyYes: Format = value => (value === true ? "Yes" : undefined);
 const words: Format = value => typeof value === "string" && value.trim()
   ? (/^[a-z][a-z_-]*$/i.test(value) ? humanize(value) : value) : undefined;
+const sender: Format = value => typeof value === "string" && value.trim() ? senderName(value) : undefined;
 const present = (label: string): Format => value => typeof value === "string" && value.trim() ? label : undefined;
 const lookAtItems: Format = value => Array.isArray(value)
   ? (value.length === 0 ? "Clear the list" : value.map(v => (v && typeof v === "object" && typeof (v as Json).text === "string" ? (v as Json).text as string : "")).filter(Boolean).join("\n") || undefined)
@@ -126,7 +128,7 @@ const SPECS = {
     ["key", "Attribute"], ["value", "Value"],
   ] },
   bots_deliveries_list: { action: "List bot deliveries", fields: [
-    ["target_bot_id", "To"], ["sender_bot_id", "From"], ["task_id", "Task"], ["status", "Status", words],
+    ["target_bot_id", "To"], ["sender_bot_id", "From", sender], ["task_id", "Task"], ["status", "Status", words],
     ["since_minutes", "Within minutes"], ["active_only", "Active only", yesNo],
   ] },
   bots_delivery_get: { action: "Read a delivery", fields: [["delivery_id", "Delivery"]] },

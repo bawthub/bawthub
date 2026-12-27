@@ -333,6 +333,7 @@ async function main() {
   // Each isolated test worker needs asset handling, including transitive UI
   // imports from tests that do not install their own loader.
   nodeArgs.push("--import", new URL("./node-test-css.mjs", import.meta.url).href);
+  nodeArgs.push("--require", fileURLToPath(new URL("./test-memory-guard.cjs", import.meta.url)));
   if (await guardMemory(memoryGuardedReentry)) return;
   nodeArgs.push(`--test-concurrency=${testConcurrency(currentMemoryLimit())}`);
   // Parent node:test exports NODE_TEST_CONTEXT, which would suppress TAP totals.

@@ -6,13 +6,14 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Layers } from "lucide-react";
 import ProviderBalanceControl from "@/app/providers/ProviderBalanceControl";
 import type { Message } from "./useChatStore";
-import { canSetManualBalance, providerReportedTotal, useUsage, type ProviderUsage, type UsageLimit } from "./useUsage";
+import { balanceWithheld, canSetManualBalance, providerReportedTotal, useUsage, type ProviderUsage, type UsageLimit } from "./useUsage";
 import { useInactiveUsageProviders } from "@/app/providers/useInactiveUsageProviders";
 import ProviderIcon from "../models/ProviderIcon";
 import ClaudeUsageReconnect from "./ClaudeUsageReconnect";
 import { useBotModel } from "./useBotModel";
 import { useTurnCost, fmtCost } from "./useTurnCost";
 import AnchoredPopover from "@/lib/ui/AnchoredPopover";
+import { useIsAdmin } from "@/lib/useIsAdmin";
 import { formatCompactContext } from "./composerStatusFormat";
 import {
   contextPercent,
@@ -286,6 +287,7 @@ export function ProviderUsageDetails({ selectedBot, model, accessPath, frozen, w
   withIcon?: boolean;
 }): React.ReactElement | null {
   const { data, loading, error, refresh, hidden, apiOnly, iconProvider } = useTurnProviderUsage(selectedBot, model, frozen, accessPath);
+  const isAdmin = useIsAdmin();
   const queryClient = useQueryClient();
   async function onBalanceSaved() {
     const current = await refresh({ afterWrite: true });
@@ -341,6 +343,7 @@ export function ProviderUsageDetails({ selectedBot, model, accessPath, frozen, w
               <p className="font-sans text-caption leading-snug text-white/60">From {formatUsd(data.balance.amount_usd ?? 0)} set {new Date((data.balance.as_of ?? 0) * 1000).toLocaleString()}; subtracts this app’s recorded API turns, not account-wide charges.</p>
             </>}
         </div> : data.error ? <p className="text-caption text-amber-300">API balance unavailable.</p>
+          : balanceWithheld(data, isAdmin) ? <p className="text-caption text-white/60">Only an admin can see this balance.</p>
           : data.balance_supported ? <div>
               {!canSetManualBalance(data) && data.manual_balance_supported !== false &&
                 <p className="text-caption text-amber-300">API balance needs the llm-bawt update.</p>}

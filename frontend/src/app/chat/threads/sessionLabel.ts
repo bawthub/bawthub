@@ -44,17 +44,16 @@ function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-/**
- * First non-empty line of the first message. A bot-started session drops the
- * delivery envelope `Message from bot 'x':` when x is that initiator, since
- * the initiator is shown separately.
- */
+/** Drops the delivery envelope `Message from bot 'x':` when x is `senderBotId`,
+ *  for a place that already shows the sender. */
+export function withoutSenderEnvelope(text: string, senderBotId?: string | null): string {
+  return senderBotId ? text.replace(new RegExp(`^\\s*Message from bot '${escapeRegExp(senderBotId)}':\\s*`), "") : text;
+}
+
+/** First non-empty line of the first message, without a bot initiator's envelope. */
 export function firstMessageLine(text?: string | null, initiatedBy?: SessionInitiator | null): string {
   if (typeof text !== "string") return "";
-  let body = text;
-  if (initiatedBy?.kind === "bot" && initiatedBy.id) {
-    body = body.replace(new RegExp(`^\\s*Message from bot '${escapeRegExp(initiatedBy.id)}':\\s*`), "");
-  }
+  const body = withoutSenderEnvelope(text, initiatedBy?.kind === "bot" ? initiatedBy.id : null);
   const line = body.split(/\r?\n/).map((part) => part.trim()).find(Boolean) ?? "";
   return line.replace(/\s+/g, " ");
 }

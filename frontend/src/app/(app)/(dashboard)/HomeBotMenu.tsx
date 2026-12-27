@@ -5,6 +5,7 @@ import { createPortal } from "react-dom";
 import { MoreHorizontal, Pin, PinOff } from "lucide-react";
 import { BotChip } from "@/lib/bots/BotChip";
 import type { BotColorPalette } from "@/lib/botColorUtils";
+import { useOverlayEscape } from "@/lib/ui/useOverlayEscape";
 import { placeHomeBotMenu } from "./homeBotMenuPlacement";
 
 export interface HomeBotMenuProps {
@@ -48,25 +49,21 @@ export default function HomeBotMenu({
     if (placed) menuRef.current?.querySelector<HTMLButtonElement>("[role=menuitem]")?.focus({ preventScroll: true });
   }, [placed]);
 
+  useOverlayEscape(true, () => onClose({ restoreFocus: true }));
   useEffect(() => {
     const onDown = (event: PointerEvent) => {
       if (menuRef.current?.contains(event.target as Node)) return;
       onClose();
-    };
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") { event.preventDefault(); onClose({ restoreFocus: true }); }
     };
     const onScroll = (event: Event) => {
       if (menuRef.current?.contains(event.target as Node)) return;
       onClose();
     };
     document.addEventListener("pointerdown", onDown, true);
-    document.addEventListener("keydown", onKey);
     window.addEventListener("resize", place);
     window.addEventListener("scroll", onScroll, true);
     return () => {
       document.removeEventListener("pointerdown", onDown, true);
-      document.removeEventListener("keydown", onKey);
       window.removeEventListener("resize", place);
       window.removeEventListener("scroll", onScroll, true);
     };

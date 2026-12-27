@@ -30,6 +30,8 @@ mock.module("@/app/tools/api", { namedExports: { toolsApi: {
   getTurnLogs: async () => ({ turns: details.map((turn) => ({ ...turn, tool_call_count: turn.tool_calls?.length ?? 0 })) }),
   getTurnLogDetail: async (id: string) => details.find((turn) => turn.id === id),
 } } });
+let isAdmin = true;
+mock.module("@/lib/useIsAdmin", { namedExports: { useIsAdmin: () => isAdmin } });
 mock.module("@/lib/MarkdownRenderer", { namedExports: { RichMarkdown: ({ content }: { content: string }) => <div>{content}</div> } });
 for (const path of ["./ContextTrendPanel", "./TurnRawViewer"]) mock.module(path, { defaultExport: () => null });
 
@@ -97,4 +99,14 @@ test("failed and running turns say so instead of showing an ordinary reply", asy
   assert.match(reader()!.textContent!, /Running.*The request wasn't saved.*Still running\. No reply yet\./);
   const wipe = Array.from(reader()!.querySelectorAll("button")).find((item) => item.textContent === "Wipe")!;
   assert.equal(wipe.disabled, true);
+});
+
+test("someone who isn't an admin reads a turn without Wipe", async (t) => {
+  t.after(() => { isAdmin = true; });
+  const buttons = (reader: Element) => Array.from(reader.querySelectorAll("button"), (item) => item.textContent);
+  assert.ok(buttons((await mount(t, { width: 1200, search: "?turn_id=t-ok" })).reader()!).includes("Wipe"));
+  isAdmin = false;
+  const { reader } = await mount(t, { width: 1200, search: "?turn_id=t-ok" });
+  assert.ok(!buttons(reader()!).includes("Wipe"));
+  assert.match(reader()!.textContent!, /Is it cold\?/);
 });

@@ -1,7 +1,7 @@
 // TASK-3969: each button in the task popup that starts a bot sends it exactly
 // one message. The server messages a bot it hands a card to unless the write
 // says `hold`; Execute, Plan and Request Changes are each one POST /dispatch.
-import "@/app/chat/RecallEvidence.mounted.dom";
+import "@/lib/testing/dom";
 import assert from "node:assert/strict";
 import test, { afterEach, before, beforeEach, mock } from "node:test";
 import React, { act } from "react";

@@ -161,7 +161,10 @@ function shellQuote(value) {
 function check({ argv = process.argv, execArgv = process.execArgv, cwd = process.cwd(), env = process.env } = {}) {
   if (!isBridge(env)) return null;
   const operation = classify({ argv, execArgv, cwd });
-  if (!operation) return null;
+  if (!operation) {
+    require("./test-memory-guard.cjs"); // Watches this process if it is a test file; otherwise does nothing.
+    return null;
+  }
   const command = [argv[0] || "node", ...execArgv, ...argv.slice(1)].map(shellQuote).join(" ");
   const error = new Error(
     `TASK-2074: refusing ${operation} inside the agent bridge before workers start.\n` +

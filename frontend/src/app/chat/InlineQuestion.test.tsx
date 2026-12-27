@@ -36,4 +36,5 @@ test("a stopped or replaced question reads expired, not answered (TASK-3306)", (
   assert.equal(questionStatusLabel("skipped"), "skipped");
   assert.equal(questionStatusLabel("abandoned"), "expired");
   assert.equal(questionStatusLabel("superseded"), "expired");
+  assert.equal(questionStatusLabel("unanswered"), "not answered");
 });

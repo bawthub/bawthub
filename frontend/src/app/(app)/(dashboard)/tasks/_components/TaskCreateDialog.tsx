@@ -4,6 +4,7 @@ import { useState, useCallback, useRef, useMemo, useEffect } from "react";
 import { X, Loader2, ImagePlus } from "lucide-react";
 import { agentsApi, type AgentProject } from "@/app/tasks/api";
 import { Button, PopupShell, Select, Textarea, Notice } from "@/lib/ui";
+import { mayDiscard } from "@/lib/ui/confirmAction";
 import type { SelectOption } from "@/lib/ui";
 import { useImageAttachments } from "@/app/chat/useImageAttachments";
 import { useBotIcon } from "@/lib/bots/useBotIcon";
@@ -91,6 +92,12 @@ export default function TaskCreateDialog({
   const imageAttach = useImageAttachments("__agents:task-create");
   const fileInputRef = useRef<HTMLInputElement>(null);
 
+  // The pictures live in a store that outlasts this dialog, and one still being
+  // read when it closed lands there afterwards. A new task starts without them.
+  const { clearImages } = imageAttach;
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- only on opening
+  useEffect(() => clearImages(), []);
+
   const handleSave = useCallback(async () => {
     if (!title.trim() || saving) return;
 
@@ -122,15 +129,22 @@ export default function TaskCreateDialog({
     }
   }, [title, description, priority, projectId, botId, saving, imageAttach, onClose]);
 
+  const close = async () => {
+    const dirty = !!title.trim() || !!description.trim() || imageAttach.hasImages;
+    if (!(await mayDiscard(dirty, { title: "Discard this task?", description: "What you've written and attached will be lost." }))) return;
+    imageAttach.clearImages();
+    onClose();
+  };
+
   return (
-    <PopupShell onClose={onClose} closeDisabled={saving} label="New Task"
+    <PopupShell onClose={close} closeDisabled={saving} label="New Task"
       overlayClassName="bg-black/60 backdrop-blur-sm"
       panelClassName="bg-slate-950/95 sm:rounded-3xl" dataAttribute="task-create">
         <div className="flex items-center justify-between border-b border-white/10 px-5 py-4">
           <h2 className="text-reading font-semibold text-white">New Task</h2>
           <button
             type="button"
-            onClick={onClose}
+            onClick={close}
             disabled={saving}
             aria-label="Close new task"
             className="inline-flex h-11 w-11 items-center justify-center rounded-lg border border-white/10 text-white/50 hover:text-white hover:bg-white/10 transition disabled:opacity-40"
@@ -242,7 +256,7 @@ export default function TaskCreateDialog({
         </div>
 
         <div className="flex items-center justify-end gap-2 border-t border-white/10 px-5 py-3">
-          <Button type="button" onClick={onClose} disabled={saving} className="min-h-11">
+          <Button type="button" onClick={close} disabled={saving} className="min-h-11">
             Cancel
           </Button>
           <Button type="button" variant="primary" onClick={handleSave} disabled={!title.trim() || saving || waitingForDefault} className="min-h-11">

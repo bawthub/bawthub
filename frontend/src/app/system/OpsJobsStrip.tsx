@@ -4,6 +4,7 @@ import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState } from "r
 import { CheckCircle2, ChevronDown, CircleAlert, Clock3, ExternalLink } from "lucide-react";
 import Link from "@/lib/AppLink";
 import type { SystemFreezeStatus } from "@/lib/systemGate";
+import { useOverlayEscape } from "@/lib/ui/useOverlayEscape";
 import { freezeIsLive, SystemFreezeRow } from "./SystemFreezeRow";
 import { SystemRestartRows } from "./SystemRestartRow";
 import { OPS_STRIP_OFFSET_VAR, opsJobFacts, opsRowElapsed, opsStripCounts, sentence, type OpsStripRow, type OpsStripTone, type RestartBannerRow } from "./opsStrip";
@@ -30,7 +31,7 @@ const toneText: Record<OpsStripTone, string> = {
  * and square on top, so no chat text shows between the two, rounded below.
  * It is drawn behind the button, which stays the full row for touch, and blurs
  * what scrolls beneath so the text stays readable. */
-const RAISED = "relative isolate px-[18px] before:absolute before:inset-x-2 before:bottom-0.5 before:top-0 before:-z-10 before:rounded-b-[10px] before:shadow-[inset_0_0_0_1px_rgb(255_255_255/0.07)] before:backdrop-blur-[14px] before:transition-colors before:content-[''] motion-reduce:before:transition-none @min-[600px]:px-6 focus-visible:outline-none focus-visible:before:ring-2 focus-visible:before:ring-inset focus-visible:before:ring-sky-400/70";
+const RAISED = "ops-strip-raised relative isolate pl-[calc(18px+var(--strip-bleed-left,0px))] pr-[calc(18px+var(--strip-bleed-right,0px))] before:absolute before:inset-x-2 before:bottom-0.5 before:top-0 before:-z-10 before:rounded-b-[10px] before:shadow-[inset_0_0_0_1px_rgb(255_255_255/0.07)] before:backdrop-blur-[14px] before:transition-colors before:content-[''] motion-reduce:before:transition-none @min-[600px]:pl-[calc(1.5rem+var(--strip-bleed-left,0px))] @min-[600px]:pr-[calc(1.5rem+var(--strip-bleed-right,0px))] focus-visible:outline-none focus-visible:before:ring-2 focus-visible:before:ring-inset focus-visible:before:ring-sky-400/70";
 
 const raisedTone: Record<OpsStripTone, string> = {
   running: "text-[#f5f9ff] before:bg-[#1d2740]/85 hover:before:bg-[#26324e]/90",
@@ -136,7 +137,7 @@ function JobsList({ id, rows, now }: { id: string; rows: readonly OpsStripRow[];
       {rows.map((row) => {
         const { repo, what, suite, meta } = opsJobFacts(row);
         const phase = PLAIN_PHASES.has(row.phase) ? null : sentence(row.phase);
-        const started = row.job.submitted_at && `${row.waitingFor === "slot" ? "Queued" : "Started"} ${new Date(row.job.submitted_at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`;
+        const started = row.job.submitted_at && `${row.waitingFor ? "Queued" : "Started"} ${new Date(row.job.submitted_at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`;
         const facts = [phase ?? suite, ...meta, started].filter((fact): fact is string => !!fact);
         return (
           <li
@@ -235,14 +236,10 @@ export default function OpsJobsStrip({ rows, now, freeze, restarts = [] }: {
       if (!(target instanceof Node) || dockRef.current?.contains(target)) return;
       setExpanded(false);
     };
-    const onKeyDown = (event: KeyboardEvent) => { if (event.key === "Escape") setExpanded(false); };
     document.addEventListener("pointerdown", onPointerDown);
-    document.addEventListener("keydown", onKeyDown);
-    return () => {
-      document.removeEventListener("pointerdown", onPointerDown);
-      document.removeEventListener("keydown", onKeyDown);
-    };
+    return () => document.removeEventListener("pointerdown", onPointerDown);
   }, [open]);
+  useOverlayEscape(open, () => setExpanded(false));
 
   if (!shown) return null;
 

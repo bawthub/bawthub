@@ -3,6 +3,7 @@
 import { useMemo, useState } from "react";
 import { Check, ChevronLeft, ChevronRight, History, Phone, ScrollText, Search } from "lucide-react";
 import Link from "@/lib/AppLink";
+import { useBotListMessage } from "@/lib/bots/useBotListMessage";
 import type { CSSProperties, ReactNode } from "react";
 import { headingStyle, tint, toneOf } from "./navPanel";
 import { chatModeOf, chatModeHrefs, type ChatMode } from "./chatModes";
@@ -70,6 +71,7 @@ export default function ChatModesPanel<B extends PanelBot>({
 }) {
   const [switching, setSwitching] = useState(false);
   const [query, setQuery] = useState("");
+  const noBotsMessage = useBotListMessage("No bots available");
   const t = toneOf(tone, "emerald");
   // During a call the avatar page keeps the call's bot; a switch made there
   // still names who Messages, History and Turn Log open.
@@ -135,7 +137,7 @@ export default function ChatModesPanel<B extends PanelBot>({
               </li>
             );
           })}
-          {shown.length === 0 ? <li className="px-2.5 py-2 text-caption text-white/50">No bots match.</li> : null}
+          {shown.length === 0 ? <li className="px-2.5 py-2 text-caption text-white/50">{bots.length ? "No bots match." : noBotsMessage}</li> : null}
         </ul>
       </div>
     );

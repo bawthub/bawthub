@@ -1,3 +1,4 @@
+import { defaultMediaModel, hasEnded, modelsOfKind, type MediaModel, type MediaModelLibrary } from "@/app/models/mediaModels";
 import type {
   MediaGeneration,
   MediaGenerationRequest,
@@ -38,6 +39,7 @@ export function closestSupportedAspect(
 export function buildAlternateProviderRequest(
   generation: MediaGeneration,
   target: MediaProviderCapabilities,
+  modelId: string,
 ): { request: MediaGenerationRequest; notice: string | null } {
   const supportedAspects = target.aspect_ratios.image ?? [];
   const defaultAspect = target.default_aspect_ratios.image ?? supportedAspects[0] ?? "1:1";
@@ -60,7 +62,7 @@ export function buildAlternateProviderRequest(
     request: {
       prompt: generation.prompt,
       provider: target.provider,
-      model: target.default_models.image,
+      model: modelId,
       media_type: "image",
       reference_generation_id: generation.id,
       aspect_ratio: aspect.value,
@@ -73,16 +75,28 @@ export function buildAlternateProviderRequest(
   };
 }
 
-export function alternateProvider(
+/** A picture model from another provider that can rework a picture now, the default first. */
+export function alternateModel(
   current: MediaProviderId,
+  library: MediaModelLibrary | null,
   providers: MediaProviderCapabilities[],
-): MediaProviderCapabilities | undefined {
-  return providers.find((provider) => provider.provider !== current);
+): { model: MediaModel; provider: MediaProviderCapabilities } | undefined {
+  const fallback = defaultMediaModel(library, "image");
+  for (const model of [...(fallback ? [fallback] : []), ...modelsOfKind(library, "image")]) {
+    const provider = providers.find((item) => item.provider === model.provider);
+    if (provider && provider.provider !== current && provider.configured !== false && !hasEnded(model)
+      && provider.image_input && model.image_input !== false) return { model, provider };
+  }
+  return undefined;
 }
 
-/** A backend reason without its "(/settings/…)" path: Studio shows a link instead. */
-export function withoutSettingsPath(reason: string | null | undefined): string {
-  return (reason ?? "").replace(/\s*\(\/settings\/[^)]*\)/g, "");
+/**
+ * A backend reason without its "(/settings/…)" path: Studio shows a link instead.
+ * Someone who can't add a key is told who can (TASK-4300).
+ */
+export function withoutSettingsPath(reason: string | null | undefined, canManage = true): string {
+  const text = (reason ?? "").replace(/\s*\(\/settings\/[^)]*\)/g, "");
+  return canManage ? text : text.replace(/\bAdd one in Settings\b/g, "An admin can add one in Settings");
 }
 
 /**
@@ -93,6 +107,7 @@ export function providerOffReason(
   selected: MediaProviderCapabilities | undefined,
   providers: MediaProviderCapabilities[],
   mode: "image" | "video",
+  canManage = true,
 ): { text: string; needsKey: boolean } | null {
   if (selected?.configured !== false) return null;
   const anyReady = providers.some((item) => item.media_types.includes(mode) && item.configured !== false);
@@ -103,7 +118,7 @@ export function providerOffReason(
     return { text: "Can't reach the local video service.", needsKey: false };
   }
   return {
-    text: withoutSettingsPath(selected.unavailable_reason) || `${selected.label} needs an API key. Add one in Settings → Models.`,
+    text: withoutSettingsPath(selected.unavailable_reason || `${selected.label} needs an API key. Add one in Settings → Models.`, canManage),
     needsKey: true,
   };
 }

@@ -9,7 +9,7 @@ import { handleInterBotDelivery } from "./unifiedInterBotDeliveryHandler";
 const MESSAGE = "Sample's model (Ollama at http://models.example:11434) isn't answering. Start Ollama, or pick another model, then send your message again.";
 
 test("every model failure line offers the picker, also after a partial reply", () => {
-  for (const title of ["Model not answering", "Model too slow", "Model temporarily unavailable"]) {
+  for (const title of ["Model not answering", "Model too slow", "Model temporarily unavailable", "Model out of room"]) {
     assert.equal(detectModelFailure(`⚠️ **${title}** — ${MESSAGE}`), true);
     assert.equal(detectModelFailure(`Half a reply.\n\n⚠️ **${title}** — ${MESSAGE}`), true);
   }

@@ -44,13 +44,24 @@ export function micGated(botSpeaking: boolean, lastBotAudioAt: number, now: numb
 }
 
 /**
+ * TASK-4338: whether the call plays on a Bluetooth headset's or car's own call link, on iPhone. That device
+ * cancels its own echo, so the mic is never gated there: the server tells the caller from the bot, as on any
+ * other call. iOS ends the id of a music-only device (a speaker, with the phone's own mic) in "-tacl"; that
+ * one stays gated. Android's hands-free call always plays as music.
+ */
+export function routeCancelsEcho(platform: ShellInfo["platform"] | undefined, route: { id: string; type: string } | null): boolean {
+  return platform === "ios" && route?.type === "bluetooth" && !route.id.toLowerCase().endsWith("-tacl");
+}
+
+/**
  * TASK-3668: talking over the bot. The gate used to drop every mic frame while
  * the bot was heard, so speech during a reply never reached the call and an
  * utterance spanning the reply's end arrived cut off. Now the gate opens when
  * the mic is well above the bot's own echo: the echo is learned as a mic/bot
  * level ratio while the bot plays (fast down, slow up), and the caller must be
  * [BARGE_IN_MARGIN]x above it and above [BARGE_IN_MIN_LEVEL] for
- * [BARGE_IN_SUSTAIN_MS]. Then the held pre-roll and live audio go to the server,
+ * [BARGE_IN_SUSTAIN_MS]; a dip between syllables takes back half its length
+ * instead of starting over (TASK-4338). Then the held pre-roll and live audio go to the server,
  * whose voice filter and level gate still drop the bot's own words, and a real
  * word interrupts the reply. The gate stays open [BARGE_IN_HOLD_MS] past the
  * last loud frame so the rest of the sentence isn't clipped.
@@ -78,14 +89,15 @@ export interface BargeInState {
   echoRatio: number | null;
   /** The last [LEVELS_MS], oldest first. */
   levels: { at: number; mic: number; out: number }[];
-  loudSince: number | null;
+  /** Loud time so far, less half of each dip. Null when quiet. */
+  loudMs: number | null;
   openUntil: number;
   /** Sound over the bot that hasn't opened the gate, for the call log (see [heldTalk]). */
   held: { since: number; last: number; mic: number; needed: number } | null;
 }
 
 export function newBargeInState(): BargeInState {
-  return { echoRatio: null, levels: [], loudSince: null, openUntil: 0, held: null };
+  return { echoRatio: null, levels: [], loudMs: null, openUntil: 0, held: null };
 }
 
 /**
@@ -115,6 +127,9 @@ export function heldToSend<T extends { at: number }>(held: T[], gate: "open" | "
 
 /** One mic frame while the half-duplex gate is closed. Returns true when the caller is talking over the bot. */
 export function bargeInStep(s: BargeInState, micLevel: number, outLevel: number, now: number): boolean {
+  const sinceLast = s.levels.length ? now - s.levels[s.levels.length - 1].at : 0;
+  // Nothing was heard for a while (muted, or on a headset): that time wasn't loud.
+  if (sinceLast > LEVELS_MS) s.loudMs = null;
   s.levels.push({ at: now, mic: micLevel, out: outLevel });
   while (now - s.levels[0].at > LEVELS_MS) s.levels.shift();
   // The bot starts again after a silence: the volume may have changed since, so its echo is learned afresh.
@@ -127,10 +142,11 @@ export function bargeInStep(s: BargeInState, micLevel: number, outLevel: number,
   const echoFloor = s.echoRatio === null ? Infinity : s.echoRatio * loudestOut * BARGE_IN_MARGIN;
   const loud = micLevel >= BARGE_IN_MIN_LEVEL && micLevel > echoFloor;
   if (loud) {
-    s.loudSince ??= now;
-    if (now - s.loudSince >= BARGE_IN_SUSTAIN_MS) s.openUntil = now + BARGE_IN_HOLD_MS;
-  } else {
-    s.loudSince = null;
+    s.loudMs = s.loudMs === null ? 0 : s.loudMs + sinceLast;
+    if (s.loudMs >= BARGE_IN_SUSTAIN_MS) s.openUntil = now + BARGE_IN_HOLD_MS;
+  } else if (s.loudMs !== null) {
+    s.loudMs = Math.min(s.loudMs, BARGE_IN_SUSTAIN_MS) - sinceLast / 2;
+    if (s.loudMs <= 0) s.loudMs = null;
   }
   const ratio = echoRatioNow(s.levels, now);
   if (ratio !== null) {

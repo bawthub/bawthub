@@ -49,7 +49,7 @@ Choose a bot's voice in **Edit bot**, and listen to the choices in **Settings �
 
 **Add a model** in **Settings › Models › Add model**. Connect a subscription, an API key or a local model server there first if you haven't already.
 
-**Add a bot** in **Bots › New Bot**. Give it a short ID and a name, choose its model and describe how it should behave. **Runtime** decides what kind of bot it is:
+**Add a bot** in **Bots › New Bot**. Give it a name, say what it should do and choose its model. **Write the prompt for me** turns your description into a full prompt, and **Undo** brings your words back. Everything else is already set and waits under **Advanced**, where **Runs as** decides what kind of bot it is:
 
 - **Chat** bots talk, and can use the tools you allow.
 - **Claude Code** and **Codex** bots are agents. They can also work with files, run commands and take on tasks.

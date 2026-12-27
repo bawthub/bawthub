@@ -189,9 +189,12 @@ export function botCountLabel(count: number): string {
   return `${count} ${count === 1 ? "bot" : "bots"}`;
 }
 
-/** A skill with no exceptions; says nothing about the bots when they couldn't be read. */
-export function emptyUsageLabel(unreadable: boolean): string {
-  return unreadable ? "Bots couldn't be read" : "On for every bot";
+/** Whether the bots' own settings are in yet. */
+export type BotsRead = "loading" | "failed" | "ready";
+
+/** A skill with no exceptions; says nothing about the bots until they've been read. */
+export function emptyUsageLabel(bots: BotsRead): string {
+  return { loading: "Checking bots…", failed: "Bots couldn't be read", ready: "Same for every bot" }[bots];
 }
 
 export type SkillFilter = "all" | "injected" | "disabled" | "default";

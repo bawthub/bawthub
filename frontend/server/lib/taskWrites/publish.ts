@@ -62,12 +62,13 @@ export async function publishProjectChanged(ids: ReadonlySet<string>): Promise<v
 /**
  * TASK-2105 S4: the system health verdict changed. TASK-3210: the event
  * carries the whole verdict (what /api/system/health returns), so open UIs
- * write it into their cache instead of refetching. Never rejects. TASK-3922: a
+ * write it into their cache instead of refetching. llm-bawt sends a non-admin's
+ * window `nonAdmin` in its place. Never rejects. TASK-3922: a
  * preview server in a workspace sends neither this nor the inventory below.
  */
-export async function publishHealthChanged(health: { status: "ok" | "degraded" | "down" }, workspace = WORKSPACE_SERVER): Promise<void> {
+export async function publishHealthChanged<T extends { status: "ok" | "degraded" | "down" }>(health: T, nonAdmin: T, workspace = WORKSPACE_SERVER): Promise<void> {
   if (workspace) return;
-  await publishEvent("health-changed", { _type: "health_changed", status: health.status, health });
+  await publishEvent("health-changed", { _type: "health_changed", status: health.status, health, non_admin_health: nonAdmin });
 }
 
 /**

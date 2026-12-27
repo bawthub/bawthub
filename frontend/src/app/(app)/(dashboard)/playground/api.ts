@@ -9,8 +9,9 @@ import { timeAgo } from "@/lib/dates";
 import { HASH_LINK_SCRIPT } from "@/lib/htmlCard/document";
 import { SCREEN_SCROLL, WATCH_INNER_SCROLL } from "@/app/mockupTags/innerScroll";
 import { CAPTURE_REQUEST } from "@/lib/pageCapture/listener";
-import { RequestError } from "@/lib/requestError";
-import { frameBridge, watchReach, type FrameBridgeConfig } from "./frameBridge";
+import type { PlaygroundCardState } from "@/lib/playgroundCardState";
+import { failureInWords, RequestError } from "@/lib/requestError";
+import { frameBridge, watchHistory, watchReach, type FrameBridgeConfig } from "./frameBridge";
 
 export const PLAYGROUND_KINDS = ["image", "video", "audio", "pdf", "html", "markdown", "text", "file"] as const;
 export type PlaygroundKind = (typeof PLAYGROUND_KINDS)[number];
@@ -44,7 +45,9 @@ export type PlaygroundArtifact = {
   revised_by_bot_id?: string | null;
   /** The card this artifact belongs to, `TASK-N` (TASK-3631); null when none. */
   task_id?: string | null;
-  /** Revisions the user approved (TASK-3801). Older servers omit it. */
+  /** Whether its card still asks the user about it, or is finished (TASK-4484). */
+  card_state?: PlaygroundCardState;
+  /** Revisions the user approved (TASK-3801), or a card carries as its design spec. Older servers omit it. */
   approved_revisions?: number[];
   /** Whether this account may approve it; only `getArtifact` says. */
   can_approve?: boolean;
@@ -81,7 +84,7 @@ export async function listPlayground(signal?: AbortSignal, options: { view?: Pla
   if (options.q?.trim()) params.set("q", options.q.trim());
   const query = params.toString();
   const response = await fetch(query ? `${BASE}?${query}` : BASE, { signal, cache: "no-store" });
-  if (!response.ok) throw new RequestError(`Playground unavailable (${response.status})`, response.status);
+  if (!response.ok) throw failureInWords(response, new RequestError("Playground is unavailable right now.", response.status));
   return response.json();
 }
 
@@ -156,7 +159,7 @@ export type PlaygroundVersion = {
 /** Earlier revisions, oldest first; empty when the server has none or can't say. */
 export async function listVersions(id: string, signal?: AbortSignal): Promise<PlaygroundVersion[]> {
   const response = await fetch(`${BASE}/${encodeURIComponent(id)}/versions`, { signal, cache: "no-store" });
-  if (!response.ok) throw new RequestError(`Versions unavailable (${response.status})`, response.status);
+  if (!response.ok) throw failureInWords(response, new RequestError("Couldn't load earlier versions.", response.status));
   const body = await response.json() as { items?: PlaygroundVersion[] };
   return Array.isArray(body.items) ? body.items : [];
 }
@@ -205,13 +208,19 @@ export const SCROLL_MESSAGE = "playground:scroll";
 export const BARS_MESSAGE = "playground:bars";
 /** Frame to viewer: a `Reach`. */
 export const REACH_MESSAGE = "playground:reach";
-export type FrameScroll = { x: number; y: number };
+/** Frame to viewer: the reader followed a link in the page. */
+export const LINK_MESSAGE = "playground:link";
+/** `picked`: the states chosen in a mockup's pages. */
+export type FrameScroll = { x: number; y: number; picked?: string[] };
+
+/** Everything up to where a page's head begins, whichever of its tags are written out. */
+const PAGE_START = /^(?:\s|<!--[\s\S]*?-->|<(?:!doctype|html|head)\b(?:"[^"]*"|'[^']*'|[^"'>])*>)*/i;
 
 /**
  * An HTML artifact with `frameBridge` appended: it reports the scroll position
  * and restores `scroll` when the document loads, so a revision swapped in live
- * keeps the reader's place. Appended at the end so it never precedes a
- * doctype; the frame stays sandboxed.
+ * keeps the reader's place. `watchHistory` goes in the head, ahead of the
+ * page's own scripts; neither precedes a doctype. The frame stays sandboxed.
  *
  * Panels and a mockup's screens scroll while the page itself stays put
  * (TASK-4088), so how far down the reader is in one is reported beside it.
@@ -219,11 +228,12 @@ export type FrameScroll = { x: number; y: number };
 export function withScrollBridge(html: string, scroll: FrameScroll | null): string {
   const at = (value: number | undefined) => (value && Number.isFinite(value) ? Math.max(0, Math.round(value)) : 0);
   const config: FrameBridgeConfig = {
-    x: at(scroll?.x), y: at(scroll?.y),
-    report: SCROLL_MESSAGE, bars: BARS_MESSAGE, reach: REACH_MESSAGE, screen: SCREEN_SCROLL, capture: CAPTURE_REQUEST,
+    x: at(scroll?.x), y: at(scroll?.y), picked: scroll?.picked ?? [],
+    report: SCROLL_MESSAGE, bars: BARS_MESSAGE, reach: REACH_MESSAGE, screen: SCREEN_SCROLL, capture: CAPTURE_REQUEST, link: LINK_MESSAGE,
   };
-  const script = `(function(){${WATCH_INNER_SCROLL}(${frameBridge})(${JSON.stringify(config)},watchInner,${watchReach});})();`;
-  return `${html}\n<script>${script}${HASH_LINK_SCRIPT}</script>`;
+  const script = `(function(){${WATCH_INNER_SCROLL}(${frameBridge})(${JSON.stringify(config).replace(/</g, "\\u003c")},watchInner,${watchReach});})();`;
+  const first = `<script>(${watchHistory})(function(){parent.postMessage({type:"${REACH_MESSAGE}",what:"escape"},"*")});</script>`;
+  return `${html.replace(PAGE_START, (start) => start + first)}\n<script>${script}${HASH_LINK_SCRIPT}</script>`;
 }
 
 export const MEDIA_REQUEST = "playground:media-request";
@@ -277,12 +287,23 @@ export async function fetchUploadBlob(path: string, signal?: AbortSignal): Promi
   return blob.size > MEDIA_MAX_BYTES ? null : blob;
 }
 
+async function fetchContent(contentPath: string, init: RequestInit): Promise<Response> {
+  const response = await fetch(contentPath, { ...init, cache: "no-store" });
+  if (response.status === 410) throw new PlaygroundOpenError("expired");
+  // 416: a range was asked of an empty file, which is there all the same.
+  if (!response.ok && response.status !== 416) throw new RequestError(`Open failed (${response.status})`, response.status);
+  return response;
+}
+
 /** Text body of an html/markdown/text artifact (served as text/plain). */
 export async function fetchArtifactText(contentPath: string, signal?: AbortSignal): Promise<string> {
-  const response = await fetch(contentPath, { signal, cache: "no-store" });
-  if (response.status === 410) throw new PlaygroundOpenError("expired");
-  if (!response.ok) throw new RequestError(`Open failed (${response.status})`, response.status);
-  return response.text();
+  return (await fetchContent(contentPath, { signal })).text();
+}
+
+/** Rejects when the file can't be had; asks for its first byte only. */
+export async function checkArtifactFile(contentPath: string, signal?: AbortSignal): Promise<void> {
+  const response = await fetchContent(contentPath, { signal, headers: { Range: "bytes=0-0" } });
+  await response.body?.cancel();
 }
 
 /** The kinds whose body is text the page renders itself. */
@@ -305,11 +326,11 @@ export function folderOf(item: PlaygroundArtifact): PlaygroundFolder {
   return item.archived_at ? "archive" : "inbox";
 }
 
-/** Days left before Trash deletes it forever; null when not in Trash. */
+/** Days left before Trash deletes it forever; null when not in Trash. A server clock ahead of this one never adds a day. */
 export function trashDaysLeft(item: PlaygroundArtifact, trashDays: number, now = Date.now()): number | null {
   if (folderOf(item) !== "trash" || !item.trashed_at) return null;
   const left = trashDays - (now - Date.parse(item.trashed_at)) / 86_400_000;
-  return Number.isFinite(left) ? Math.max(0, Math.ceil(left)) : null;
+  return Number.isFinite(left) ? Math.min(trashDays, Math.max(0, Math.ceil(left))) : null;
 }
 
 /** "just now", "5m ago", "3h ago", "2d ago". */

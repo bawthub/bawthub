@@ -1,5 +1,5 @@
 // Unsaved profile edits: opening another user asks first; another tab of the same user doesn't.
-import { win } from "../../../../chat/RecallEvidence.mounted.dom";
+import { win } from "@/lib/testing/dom";
 import assert from "node:assert/strict";
 import test, { before, mock } from "node:test";
 import React, { act } from "react";

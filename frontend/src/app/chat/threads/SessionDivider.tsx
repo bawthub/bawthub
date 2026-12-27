@@ -5,7 +5,7 @@ import { TaskTag } from "@/app/tasks/TaskTag";
 import { TaskLink } from "@/app/tasks/TaskLink";
 import { cachedTaskTitle, loadTitle } from "./taskTitle";
 import { GitBranch, MessagesSquare } from "lucide-react";
-import { SessionBackLink } from "./SessionBackLink";
+import { SessionBackLink } from "@/lib/SessionBackLink";
 import { threadScopeKey, useThreadStore, type ThreadMeta } from "./useThreadStore";
 
 const EMPTY: ThreadMeta[] = [];

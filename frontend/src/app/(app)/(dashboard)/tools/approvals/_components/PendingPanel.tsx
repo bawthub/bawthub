@@ -137,7 +137,7 @@ export default function PendingPanel({
                     <button
                       type="button"
                       onClick={() => onEditRule(matched)}
-                      className="text-sky-400/80 hover:text-sky-300 hover:underline"
+                      className="relative text-left text-sky-400/80 after:absolute after:inset-x-0 after:-inset-y-[13px] after:hidden after:content-[''] hover:text-sky-300 hover:underline pointer-coarse:after:block"
                     >
                       stopped by rule #{matched.order} {matched.tool_name} · {matched.matcher_type} — edit
                     </button>

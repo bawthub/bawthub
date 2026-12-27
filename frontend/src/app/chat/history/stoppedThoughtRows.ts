@@ -28,11 +28,12 @@ export async function fetchTurnLogReasoning(turnId: string): Promise<StoppedTurn
 }
 
 /** Ended, stopped, answer-less turns whose trigger is visible and whose
- * assistant row is missing. Only these need a reasoning fetch. */
+ * assistant row is missing, unless the user deleted it. Only these need a
+ * reasoning fetch. */
 export function stoppedThoughtCandidates(messages: readonly Message[], turns: readonly TurnLogRecord[]): TurnLogRecord[] {
   const ids = new Set(messages.map((m) => m.id).filter((id): id is string => !!id));
   return turns.filter((turn) =>
-    !!turn.id && !!turn.ended_at && isStoppedTurn(turn) &&
+    !!turn.id && !!turn.ended_at && isStoppedTurn(turn) && !turn.reply_hidden &&
     !(turn.response_preview || "").trim() &&
     !!turn.assistant_message_id && !ids.has(turn.assistant_message_id) &&
     !!turn.trigger_message_id && ids.has(turn.trigger_message_id),

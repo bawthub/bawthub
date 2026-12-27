@@ -8,6 +8,8 @@
  */
 
 export type Quat = [number, number, number, number];
+/** One joint turned at one moment of a clip. */
+export interface PoseEdit { t: number; bone: string; before: Quat; after: Quat }
 /** Bone name (VRM humanoid) → normalized local rotation [x, y, z, w]. */
 export type BonePose = Record<string, Quat>;
 /** Hips travel from where she stood, in units of her hip height (so it fits any model). */

@@ -4,7 +4,7 @@
  */
 import { apiError } from "@/lib/apiClient";
 import { clipToKeys, quatAngle, type ClipKey } from "@/lib/avatarClipKeyframes";
-import { KEY_SNAP, samplePose, type PoseKey, type Quat } from "@/lib/avatarPoseAnimation";
+import { KEY_SNAP, samplePose, type PoseEdit, type PoseKey } from "@/lib/avatarPoseAnimation";
 import { notify } from "@/lib/notifications/notify";
 import { serverErrorAlreadyShown } from "@/lib/requestError";
 import { getActiveMotion } from "../clipReview/activeMotion";
@@ -18,8 +18,6 @@ export interface ClipSource {
   /** The keys as opened, to tell what the person changed. */
   original: ClipKey[];
 }
-
-export interface PoseEdit { t: number; bone: string; before: Quat; after: Quat }
 
 /** Joints turned by less than this (radians) don't count as edited. */
 const MOVED = 0.01;

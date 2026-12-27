@@ -11,7 +11,7 @@
 import { Hono } from "hono";
 import type { AppEnv } from "../lib/env";
 import { prisma } from "../lib/prisma";
-import { boundUser } from "../lib/identity/requestUser";
+import { boundUser, requestUserIsAdmin } from "../lib/identity/requestUser";
 import { publishAvatarClipTuningChanged, publishFeedbackChanged } from "../lib/taskWrites/publish";
 import { feedbackIsNews, feedbackNotice, newFeedbackNotice, sendFeedbackNotice, type FeedbackNotice } from "../lib/feedbackNotice";
 import { upsertClipTuning } from "./avatar-motion";
@@ -105,9 +105,11 @@ avatarClipVoteRoutes.get("/api/avatar/clip-votes", async (c) => {
   if (user instanceof Response) return user;
   const modelPath = c.req.query("modelPath")?.trim();
   if (!modelPath) return c.json({ error: "modelPath is required" }, 400);
+  // ?mine=1: only the caller's votes (the clip bar's "already voted" mark, TASK-3639).
+  // Votes are feedback, so a non-admin always gets only their own (TASK-4321).
+  const own = c.req.query("mine") === "1" || !requestUserIsAdmin(c);
   const rows = await prisma.feedback.findMany({
-    // ?mine=1: only the caller's votes (the clip bar's "already voted" mark, TASK-3639).
-    where: { subjectKind: CLIP, subjectScope: modelPath, ...(c.req.query("mine") === "1" ? { userId: user } : {}) },
+    where: { subjectKind: CLIP, subjectScope: modelPath, ...(own ? { userId: user } : {}) },
     orderBy: { createdAt: "desc" }, take: 500,
   });
   return c.json({ votes: rows.map(feedbackToVote) });

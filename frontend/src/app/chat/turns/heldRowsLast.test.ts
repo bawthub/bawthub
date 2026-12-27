@@ -37,3 +37,13 @@ test("a queued send that is starting now keeps its place; one waiting behind it 
   assert.deepEqual(ids(out.messages), ["u1", "a1", "h1"]);
   assert.deepEqual(ids(out.heldTail), ["h2"]);
 });
+
+test("TASK-4269: a message that waited through another turn starts below that turn's reply", () => {
+  const input = [msg("h2"), msg("h3"), msg("h1"), msg("a1", "assistant")];
+  const starting = { h2: {}, h3: {} };
+  const out = splitHeldSends(input, { h2: held(), h3: held() }, "bot-a", new Set(["h2"]), starting);
+  assert.deepEqual(ids(out.messages), ["h1", "a1", "h2"]);
+  assert.deepEqual(ids(out.heldTail), ["h3"]);
+  // Handed over: no longer held, still not started.
+  assert.deepEqual(ids(splitHeldSends(input, { h3: held() }, "bot-a", new Set(["h2"]), starting).messages), ["h1", "a1", "h2"]);
+});

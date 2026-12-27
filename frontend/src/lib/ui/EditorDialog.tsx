@@ -1,6 +1,7 @@
 "use client";
 
 import type { ReactNode } from "react";
+import { useBackClosesViewer } from "@/lib/navigationGuard";
 import { PopupShell, type PopupPresentation } from "./PopupShell";
 
 /**
@@ -12,7 +13,10 @@ export type EditorDialogSize = "editor" | "form" | "compact";
 
 const PRESENTATION: Record<EditorDialogSize, PopupPresentation> = { editor: "workspace", form: "form", compact: "content" };
 
-/** Record editor chrome: only the body scrolls; PopupShell owns the frame. */
+/**
+ * Record editor chrome: only the body scrolls; PopupShell owns the frame. The
+ * browser's Back does what Escape does: `onClose`, or nothing while `closeDisabled`.
+ */
 export function EditorDialog({
   label,
   onClose,
@@ -22,6 +26,7 @@ export function EditorDialog({
   footer,
   children,
   bodyClassName = "px-4 py-4 sm:px-6",
+  ownAddress = false,
 }: {
   /** Accessible name of the dialog. */
   label: string;
@@ -32,7 +37,10 @@ export function EditorDialog({
   footer?: ReactNode;
   children: ReactNode;
   bodyClassName?: string;
+  /** Opening it added a step to the address, so Back closes it by leaving that step. */
+  ownAddress?: boolean;
 }) {
+  useBackClosesViewer(!ownAddress);
   return (
     <PopupShell label={label} onClose={onClose} closeDisabled={closeDisabled}
       presentation={PRESENTATION[size]}>

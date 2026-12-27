@@ -106,7 +106,7 @@ function ArtifactCard({ receipt }: { receipt: PlaygroundReceipt }) {
           </div>
         </div>
       </button>
-      {live && meta.data && <ArtifactReplyButtons artifact={meta.data} variant="links" className="mt-0.5" />}
+      {live && meta.data && <ArtifactReplyButtons artifact={meta.data} className="mt-0.5" />}
       {folder === "trash" && (
         <button type="button" onClick={(event) => { event.stopPropagation(); void act({ id: receipt.id, title }, "restore"); }}
           className="mt-1 text-caption text-pink-200/85 underline-offset-2 hover:underline">

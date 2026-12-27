@@ -69,3 +69,15 @@ export function botSlugFromName(name: string): string {
   return name.normalize("NFKD").replace(/[\u0300-\u036f'’]/g, "").toLowerCase()
     .replace(/[^a-z0-9_-]+/g, "-").replace(/^[^a-z0-9]+/, "").slice(0, NEW_BOT_SLUG_MAX).replace(/-+$/, "");
 }
+
+/** The ID a new bot gets from its name: valid for any name, and numbered (`dash-2`) when `used` already has it. */
+export function freeBotSlug(name: string, used: ReadonlySet<string>): string {
+  if (!name.trim()) return "";
+  const suggested = botSlugFromName(name);
+  const slug = isNewBotSlug(suggested) ? suggested : suggested ? `${suggested}-bot` : "bot";
+  let free = slug;
+  for (let n = 2; used.has(free); n += 1) {
+    free = `${slug.slice(0, NEW_BOT_SLUG_MAX - `-${n}`.length).replace(/[-_]+$/, "")}-${n}`;
+  }
+  return free;
+}

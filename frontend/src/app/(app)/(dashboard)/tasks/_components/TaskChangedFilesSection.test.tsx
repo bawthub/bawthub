@@ -1,11 +1,10 @@
+import type { TaskChangedFileEntry, TaskCommitsResponse } from "@/lib/wire/tasks";
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
-import type { TaskCommitsResponse } from "@/app/tasks/taskCommits/api";
 import type { TaskTurnFileScope } from "@/app/tasks/taskCommits/scope";
-import type { TaskChangedFileEntry } from "@/app/tasks/taskContext/api";
 import { taskScopeHref, uncommittedSummary } from "@/app/tasks/taskCommits/links";
 import { TaskChangedFilesView, groupByDirectory } from "./TaskChangedFilesView";
 

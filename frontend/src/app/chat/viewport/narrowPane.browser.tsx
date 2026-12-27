@@ -1,6 +1,7 @@
 // TASK-4147: the chat's own width picks the message layout, not the window's.
 // In a narrow pane both sides drop the avatar column and carry the avatar above
-// the bubble; dragging the pane across the switch keeps the row being read.
+// the bubble, except the user's own on a phone (TASK-4259): that column keeps the
+// bubble clear of the open bot rail. Tabs always overlap the bubble's edge. Dragging the pane across the switch keeps the row being read.
 import React, { useLayoutEffect, useRef } from 'react';
 import { createRoot } from 'react-dom/client';
 import { flushSync } from 'react-dom';
@@ -86,7 +87,8 @@ function layout(pane: HTMLElement) {
   return {
     user: rows.map(el => Math.round(lane.right - box(el).right)),
     bot: replies.map(el => Math.round(box(el.querySelector('p') ?? el).left - lane.left)),
-    userTabAbove: rows.every(el => box(el.previousElementSibling!).bottom <= box(el).top),
+    userTabOverlap: rows.map(el => Math.round(box(el.previousElementSibling!).bottom - box(el).top)),
+    textClear: rows.every(el => box(el.previousElementSibling!).bottom <= box(el.querySelector('p') ?? el.lastElementChild!).top + 2),
     // One avatar a message, beside its name or in the column, never both or neither.
     oneAvatar: tabs.every(tab => {
       const row = tab.closest<HTMLElement>('.group')!;
@@ -108,7 +110,10 @@ function readingDrift(pane: HTMLElement): () => number {
   };
 }
 
+const overlaps = (all: number[]) => all.every(px => px >= 2 && px <= 10);
+
 export async function verifyNarrowPane() {
+  const phone = !matchMedia('(min-width: 48rem)').matches;
   const results = [];
   for (const live of [false, true]) {
     const wide = await mountPane(900, live);
@@ -129,8 +134,9 @@ export async function verifyNarrowPane() {
     wide.unmount();
     const narrow = await mountPane(440, live);
     const narrowLayout = layout(narrow.pane);
-    // With the bot rail open down its right side, no bubble runs under it, and
-    // opening or closing the rail keeps the row being read.
+    // With the bot rail open down its right side, no bubble runs under it. On a
+    // phone the bubbles keep their full width under it. Opening or closing the
+    // rail keeps the row being read.
     const bubbles = () => [...narrow.pane.querySelectorAll('[data-bubble-fill], [data-assistant-turn]')].map(el => el.getBoundingClientRect().right);
     // The page around this pane may have its own rail open: start from a closed one.
     narrow.host.style.setProperty('--app-bot-rail-width', '0px');
@@ -150,17 +156,19 @@ export async function verifyNarrowPane() {
       railDrift = Math.max(railDrift, reading());
       return Math.max(...bubbles());
     };
-    const railHandled = await rail('45px') <= 440 - 45 && await rail('0px') === before;
+    const open = await rail('45px');
+    const railHandled = (phone ? open === before : open <= 440 - 45) && await rail('0px') === before;
     narrow.unmount();
     const checks = {
-      narrowHasNoUserColumn: narrowLayout.user.every(gap => gap <= 1),
+      narrowUserColumnOnPhoneOnly: narrowLayout.user.every(gap => phone ? gap >= 40 : gap <= 1),
       narrowHasNoBotColumn: narrowLayout.bot.every(gap => gap < 30),
-      narrowTabAboveBubble: narrowLayout.userTabAbove,
-      wideKeepsColumns: wideLayout.user.every(gap => gap >= 40) && wideLayout.bot.every(gap => gap >= 50) && !wideLayout.userTabAbove,
+      userTabOverlapsBubble: overlaps(narrowLayout.userTabOverlap) && overlaps(wideLayout.userTabOverlap),
+      userTabClearOfText: narrowLayout.textClear && wideLayout.textClear,
+      wideKeepsColumns: wideLayout.user.every(gap => gap >= 40) && wideLayout.bot.every(gap => gap >= 50),
       oneAvatarEach: narrowLayout.oneAvatar && wideLayout.oneAvatar,
       nothingOverflows: !narrowLayout.overflow && !wideLayout.overflow,
       readingPlaceKept: drift <= 60 && railDrift <= 60,
-      narrowClearsOpenRail: railHandled,
+      openRailHandled: railHandled,
     };
     results.push({ live, ok: Object.values(checks).every(Boolean), checks, drift, railDrift, narrow: narrowLayout, wide: wideLayout });
   }

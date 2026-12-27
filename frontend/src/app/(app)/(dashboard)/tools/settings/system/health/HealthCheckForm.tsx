@@ -4,7 +4,7 @@ import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { HeartPulse } from "lucide-react";
 import clsx from "clsx";
-import { Button, FormSheet, Input, Select, Textarea } from "@/lib/ui";
+import { Button, FormSheet, Input, Select, Textarea, useCloseEditor } from "@/lib/ui";
 import { Field, ToggleRow } from "../../navigation/editorKit";
 import {
   validateHealthCheckInput,
@@ -109,6 +109,10 @@ export default function HealthCheckForm({ initial, groups, saving, serverError, 
   // Suggestions only; the field accepts any well-formed id when ops is unavailable.
   const services = useQuery({ queryKey: ["system-health", "services"], queryFn: fetchHealthServices, enabled: kind === "service", retry: false, staleTime: 30_000 });
   const targetCopy = TARGET[kind];
+  const entered = JSON.stringify([name, slug, group, kind, target, timeoutMs, expectStatus, critical, enabled, period, grace, interval, failAfter,
+    recoverAfter, wakeBy, wakeWho, wakeUser, runbook, mutedUntil, mDays, mStart, mEnd, mZone]);
+  const [opened] = useState(entered);
+  const close = useCloseEditor(entered !== opened, onClose);
 
   const submit = () => {
     // Keep config keys this form doesn't manage; the ones it does are rebuilt below.
@@ -141,7 +145,7 @@ export default function HealthCheckForm({ initial, groups, saving, serverError, 
       title={initial ? `Edit ${initial.name}` : "Add health check"}
       description="Service checks read every container of a Compose service and its healthcheck. HTTP checks need a 2xx; a {checks:[…]} JSON body becomes child rows."
       icon={<HeartPulse className="mt-1 h-5 w-5 text-emerald-300/80" />}
-      onClose={onClose}
+      onClose={close}
     >
       <form className="grid gap-4 sm:grid-cols-2" onSubmit={(event) => { event.preventDefault(); submit(); }}>
         <Field label="Name *"><Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Redis" autoFocus /></Field>
@@ -213,7 +217,7 @@ export default function HealthCheckForm({ initial, groups, saving, serverError, 
         <ToggleRow checked={critical} label="Critical" hint="Down makes the whole system Down; off = Degraded" onChange={setCritical} />
         {error ?? serverError ? <p role="alert" className="text-body text-red-300 sm:col-span-2">{error ?? serverError}</p> : null}
         <div className="flex justify-end gap-2 sm:col-span-2">
-          <Button type="button" variant="ghost" size="lg" onClick={onClose}>Cancel</Button>
+          <Button type="button" variant="ghost" size="lg" onClick={close}>Cancel</Button>
           <Button type="submit" variant="primary" size="lg" loading={saving}>{initial ? "Save" : "Add check"}</Button>
         </div>
       </form>

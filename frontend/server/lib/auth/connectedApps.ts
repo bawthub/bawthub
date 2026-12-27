@@ -6,14 +6,8 @@
  * at once and must ask again.
  */
 
+import type { ConnectedApp } from "@/lib/wire/settings";
 import type { PrismaClient } from "@prisma/client";
-
-export interface ConnectedApp {
-  clientId: string;
-  name: string | null;
-  scopes: string[];
-  connectedAt: string | null;
-}
 
 type Db = Pick<PrismaClient, "authOAuthConsent" | "authOAuthAccessToken" | "authOAuthRefreshToken" | "$transaction">;
 

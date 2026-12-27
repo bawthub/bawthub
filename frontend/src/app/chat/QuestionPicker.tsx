@@ -230,7 +230,7 @@ const contain = {
 
 /** One-line bar; tapping it opens the picker full screen. Minimizing keeps the
  *  draft, so the user can go back and read the transcript first. */
-export function QuestionBar({ question, botId, showBot = false }: { question: OpenQuestion; botId: string; showBot?: boolean }) {
+export function QuestionBar({ question, botId }: { question: OpenQuestion; botId: string }) {
   const picker = useQuestionPicker(question, botId);
   const countdown = useQuestionCountdown(question.liveDeadline);
   const [open, setOpen] = useState(false);
@@ -249,20 +249,24 @@ export function QuestionBar({ question, botId, showBot = false }: { question: Op
   }
 
   return (
-    <div {...contain}>
+    <div {...contain} className="@container">
       <button
         type="button"
         aria-haspopup="dialog"
         onClick={() => setOpen(true)}
-        className="flex w-full items-center gap-2.5 rounded-xl border border-amber-400/25 bg-amber-500/[0.08] px-3.5 py-2.5 text-left transition-colors hover:bg-amber-500/[0.14] active:bg-amber-500/[0.18]"
+        className="flex min-h-[46px] w-full items-center gap-2.5 rounded-xl border border-amber-400/25 bg-amber-500/[0.08] px-3.5 py-2.5 text-left transition-colors hover:bg-amber-500/[0.14] active:bg-amber-500/[0.18]"
       >
-        {showBot && <BotChip name={botName} palette={palette} avatar={bot?.avatar} size="xs" variant="plain" className="shrink-0" />}
-        <span className="inline-block shrink-0 rounded-full border border-amber-400/25 bg-amber-500/12 px-1.5 py-0.5 text-caption font-semibold uppercase tracking-[0.14em] text-amber-100/90">
+        {/* The cap sits outside the chip, whose own full-width limit would win over it. */}
+        <span className="flex min-w-0 max-w-[35%] shrink-0 @xl:max-w-[45%]">
+          <BotChip name={botName} palette={palette} avatar={bot?.avatar} size="xs" variant="plain" truncateName />
+        </span>
+        {/* A narrow bar has no room for the bot, this word and the question itself. */}
+        <span className="sr-only shrink-0 rounded-full border border-amber-400/25 bg-amber-500/12 text-caption font-semibold uppercase tracking-[0.14em] text-amber-100/90 @xl:not-sr-only @xl:inline-block @xl:px-1.5 @xl:py-0.5">
           Question
         </span>
         <span className="min-w-0 flex-1 truncate text-label text-white/80">{picker.questions[0].question}</span>
         <span className="shrink-0 text-caption text-white/70 tabular-nums">
-          {countdown ? <><span className="hidden sm:inline">waiting for your answer · </span>{countdown}</> : optionCount(picker.questions)}
+          {countdown ? <><span className="hidden @xl:inline">waiting for your answer · </span>{countdown}</> : optionCount(picker.questions)}
         </span>
         <ChevronUp className="h-3.5 w-3.5 shrink-0 text-white/40" aria-hidden />
       </button>

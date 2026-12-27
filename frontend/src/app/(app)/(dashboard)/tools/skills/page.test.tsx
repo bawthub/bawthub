@@ -51,7 +51,7 @@ function key(element: Element, value: string, shiftKey = false) {
 const button = (root: ParentNode, name: string) => Array.from(root.querySelectorAll<HTMLButtonElement>("button"))
   .find((item) => item.textContent === name)!;
 
-async function mount(t: TestContext, initial = "/bots/skills?keep=yes", scenario: { catalogError?: boolean; catalogPending?: boolean; bots?: object[] } = {}) {
+async function mount(t: TestContext, initial = "/bots/skills?keep=yes", scenario: { catalogError?: boolean; catalogPending?: boolean; botsPending?: boolean; bots?: object[] } = {}) {
   useToolsOptions.setState({ pages: {} });
   const writes: { url: string; options?: RequestInit }[] = [];
   let complete: ((response: Response) => void) | null = null;
@@ -70,6 +70,7 @@ async function mount(t: TestContext, initial = "/bots/skills?keep=yes", scenario
       return Response.json({ data: catalog });
     }
     if (url.includes("/assignments")) return Response.json({ data: [] });
+    if (url.endsWith("/bots") && scenario.botsPending) return new Promise<Response>(() => {});
     if (url.endsWith("/bots")) return Response.json({ caps: { per_skill: 1000, total: 10000 }, tags_available: true, bots: scenario.bots ?? [] });
     if (url.endsWith("/tree")) return Response.json({ ref: "alpha", files: [{ path: "SKILL.md", size: 20 }, { path: "extra.md", size: 10 }],
       provenance: { source: "fixture", path: "alpha", repo: "fixture-repo", repo_path: "skills/alpha", commit: "123456789", committed_at: null } });
@@ -180,7 +181,17 @@ test("each bot's exceptions come with the one bots request", async t => {
   ] });
   try {
     assert.match(ui.row("Alpha").textContent!, /1 off/);
-    assert.match(ui.row("Beta").textContent!, /On for every bot/);
+    assert.match(ui.row("Beta").textContent!, /Same for every bot/);
+  } finally { await ui.cleanup(); }
+});
+
+test("until the bots are read, no skill is called the same for every bot and no count is shown", async t => {
+  const ui = await mount(t, undefined, { botsPending: true });
+  try {
+    assert.match(ui.row("Alpha").textContent!, /Checking bots…/);
+    const filters = ui.host.querySelector('[aria-label="Skills header"]')!.textContent!;
+    assert.match(filters, /All 3/);
+    assert.doesNotMatch(filters, /(Injected|Disabled|No exceptions) \d/);
   } finally { await ui.cleanup(); }
 });
 
@@ -248,15 +259,20 @@ test("immediate-save payload and late error survive history navigation and local
 
 for (const scenario of ["loading", "error"] as const) {
   test(`direct-link ${scenario} remains dismissible over the mounted catalog without writes`, async t => {
-    const ui = await mount(t, "/bots/skills?keep=yes&skill=alpha", {
-      catalogPending: scenario === "loading", catalogError: scenario === "error",
-    });
+    const catalog = { catalogPending: scenario === "loading", catalogError: scenario === "error" };
+    const ui = await mount(t, "/bots/skills?keep=yes&skill=alpha", catalog);
     try {
-      assert.ok(ui.list());
+      // TASK-4224: one state at a time, never "no match" beside loading or failed.
+      assert.equal(ui.list().textContent, scenario === "loading" ? "Loading skills…" : "Can't load skills: Catalog unavailableRetry");
       assert.match(ui.dialog()!.textContent!, scenario === "loading" ? /Loading skill/ : /Can't load skill: Catalog unavailable/);
       await click(button(ui.dialog()!, "Close"));
       assert.ok(ui.dialog() === null); assert.ok(ui.list());
       assert.equal(ui.router.state.location.search, "?keep=yes");
+      if (scenario === "error") {
+        catalog.catalogError = false;
+        await click(button(ui.list(), "Retry")); await settle();
+        assert.ok(ui.row("Alpha"), "Retry loads the list");
+      }
       assert.deepEqual(ui.writes, []);
     } finally { await ui.cleanup(); }
   });

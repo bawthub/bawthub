@@ -16,4 +16,6 @@ export const WATCH_INNER_SCROLL = `function watchInner(send,own){var used=false,
 
 /** For a screen's own document. A new state starts at its top, so loading says so. */
 export const SCREEN_SCRIPT = `<script>(function(){${WATCH_INNER_SCROLL}`
-  + `function send(y){parent.postMessage({type:${JSON.stringify(SCREEN_SCROLL)},y:y},"*")}watchInner(send,true);send(0)})()</script>`;
+  + `function send(y){parent.postMessage({type:${JSON.stringify(SCREEN_SCROLL)},y:y},"*")}watchInner(send,true);send(0);`
+  // A drawn screen's links lead nowhere; followed, they would replace it with an error page (TASK-4276).
+  + `document.addEventListener("click",function(e){if(e.target.closest&&e.target.closest("a[href]"))e.preventDefault()})})()</script>`;

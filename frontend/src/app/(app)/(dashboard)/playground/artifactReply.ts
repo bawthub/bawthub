@@ -30,8 +30,7 @@ export function approvalMessage(artifact: Ref, comment = ""): string {
  * The chat draft with the reference on top. A draft that already holds this
  * exact reference is left alone; any other draft is kept under it.
  */
-export function draftWithReference(draft: string, artifact: Ref): string {
-  const reference = artifactReference(artifact);
+export function draftWithReference(draft: string, reference: string): string {
   if (draft.includes(reference.trim())) return draft;
   return draft.trim() ? `${reference}${draft}` : reference;
 }

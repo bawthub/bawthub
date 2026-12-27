@@ -3,6 +3,7 @@
 import React, { useState } from "react";
 import { Camera, Image, Paperclip, Plus } from "lucide-react";
 import AnchoredPopover from "@/lib/ui/AnchoredPopover";
+import { isAppleTouchPlatform } from "../(app)/accessoryBarReserve";
 import { useHoldPress } from "./useHoldPress";
 import { COMPOSER_ICON_BUTTON, COMPOSER_ICON_BUTTON_OPEN } from "./composerRowStyles";
 
@@ -18,14 +19,18 @@ const ITEM =
 /**
  * TASK-3130: + only attaches. A tap opens Photos / Take photo / File; a hold
  * on touch or a right-click on desktop goes straight to the photo picker.
+ * TASK-4255: iOS answers any file input with its own Photo Library / Take
+ * Photo / Choose Files menu, so there + opens that one directly. A short hold opens it on
+ * release; iOS lets no file input open mid-press or after about 3/4 second.
  */
 function ComposerAttachButton({ onPickPhotos, onTakePhoto, onAttachFiles }: ComposerAttachButtonProps): React.ReactElement {
   const [open, setOpen] = useState(false);
+  const systemMenu = isAppleTouchPlatform(typeof navigator === "undefined" ? undefined : navigator);
+  const pick = (action: () => void) => { setOpen(false); action(); };
   const { ref: anchorRef, isPressing, consumeHold, handlers } = useHoldPress<HTMLButtonElement>({
     blocked: false,
-    onHold: () => { setOpen(false); onPickPhotos(); },
+    onHold: systemMenu ? undefined : () => pick(onPickPhotos),
   });
-  const pick = (action: () => void) => { setOpen(false); action(); };
 
   return (
     <>
@@ -34,12 +39,13 @@ function ComposerAttachButton({ onPickPhotos, onTakePhoto, onAttachFiles }: Comp
         type="button"
         onClick={(event) => {
           if (consumeHold(event)) return;
-          setOpen((value) => !value);
+          if (systemMenu) onAttachFiles();
+          else setOpen((value) => !value);
         }}
         onContextMenu={(event) => {
           event.preventDefault();
           if (isPressing()) return;
-          pick(onPickPhotos);
+          pick(systemMenu ? onAttachFiles : onPickPhotos);
         }}
         {...handlers}
         onMouseDown={(event) => {
@@ -48,8 +54,8 @@ function ComposerAttachButton({ onPickPhotos, onTakePhoto, onAttachFiles }: Comp
         }}
         aria-label="Attach"
         aria-haspopup="menu"
-        aria-expanded={open}
-        title="Attach · hold or right-click for photos"
+        aria-expanded={systemMenu ? undefined : open}
+        title={systemMenu ? "Attach" : "Attach · hold or right-click for photos"}
         className={`touch-none ${COMPOSER_ICON_BUTTON} ${open ? COMPOSER_ICON_BUTTON_OPEN : ""}`}
         style={{ WebkitTouchCallout: "none", WebkitUserSelect: "none" }}
       >

@@ -1,6 +1,7 @@
 import { ApiError } from "@/lib/apiClient";
 import { toolsApi, type BotCreateRequest, type BotProfileDetail } from "@/app/tools/api";
 import type { BotRecord } from "@/lib/useBots";
+import { asSentence } from "@/lib/asSentence";
 
 /** No secondary writes, compensation deletes or automatic retries. */
 export async function submitBotDraft(
@@ -16,7 +17,7 @@ export async function submitBotDraft(
 
 export function createFailureMessage(error: unknown): string {
   const message = (error instanceof Error && error.message.trim()) || "Request failed.";
-  const detail = /[.!?]$/.test(message) ? message : `${message}.`;
+  const detail = asSentence(message);
   // A 4xx is a definite refusal; only a timeout leaves the outcome open.
   if (error instanceof ApiError && error.status >= 400 && error.status < 500 && error.status !== 408) {
     return `${detail} Your draft is kept; no changes from this request were saved.`;

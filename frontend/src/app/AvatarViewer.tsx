@@ -15,7 +15,6 @@ import AvatarControlPanel from "./AvatarControlPanel";
 import SceneLighting, { type SceneSettings, DEFAULT_SCENE_SETTINGS } from "./SceneLighting";
 import { useVoiceCall } from "./VoiceCallContext";
 import { useVoiceCallControls } from "./voiceCallControls";
-import { SENT_PHASES } from "./chat/CallLiveMessage";
 import { useAppStore } from "@/lib/useAppStore";
 import { useAvatarStore, DEFAULT_AVATAR_MODEL } from "./useAvatarStore";
 import { useStopReply } from "./chat/turns/useAbortTurns";
@@ -105,6 +104,7 @@ import type { EmoteKind } from "./avatar/emotes/emoteState";
 import { writeDevicePreference } from "@/lib/devicePreference";
 import { DEVICE_PREF_KEYS } from "@/lib/prefKeys";
 import { emitAppEvent, onAppEvent } from "@/lib/appEvents";
+import { markFailureReported } from "@/lib/requestError";
 
 // ─── Error boundary for model loading failures (404, corrupt file, etc.) ─────
 
@@ -116,7 +116,10 @@ class ModelErrorBoundary extends React.Component<
     super(props);
     this.state = { hasError: false };
   }
-  static getDerivedStateFromError() {
+  static getDerivedStateFromError(error: unknown) {
+    // The page says the model couldn't be loaded. Marked here because the canvas
+    // reports the error to the window before componentDidCatch runs.
+    markFailureReported(error);
     return { hasError: true };
   }
   componentDidCatch(error: Error) {
@@ -148,7 +151,8 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
   // countdown (the chat shows these in its transcript; this page has none).
   // Review shows the server's final transcript, as the chat's live bubble does.
   const callHeardAll = useVoiceCallControls((s) => s.pendingSubmit?.text || s.liveUserText || "");
-  const callHeardSent = useVoiceCallControls((s) => SENT_PHASES.has(s.controls?.conversationPhase ?? ""));
+  // Once the reply begins, words here are said over it and not sent yet (TASK-4338).
+  const callHeardSent = useVoiceCallControls((s) => s.controls?.conversationPhase === "waiting_llm");
   const chatStream = useChatStream();
   const prefs = usePreferences();
   const selectedBot = useAppStore((s) => s.selectedBot);
@@ -250,6 +254,10 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
   const loadHeld = heldModel === modelPath;
   const modelDisplayName = availableModels.find((m) => m.path === modelPath)?.name ?? modelPath.split("/").pop() ?? modelPath;
 
+  // Set when the model can't load, so the loader stops spinning and says
+  // what's missing (TASK-3094).
+  const [loadError, setLoadError] = useState<string | null>(null);
+
   // If the stored model doesn't exist in the available models list, reset to default.
   // This handles cases where a model file was deleted but the selection persists in localStorage.
   // Wait for modelsLoaded so we don't falsely reset against the initial fallback list.
@@ -262,7 +270,7 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
       const fallback = availableModels.find((m) => m.path === DEFAULT_AVATAR_MODEL)?.path ?? availableModels[0]?.path ?? DEFAULT_AVATAR_MODEL;
       // TASK-3658: show the fallback for this load only. The synced choice stays as the user
       // picked it, so a house missing that model doesn't switch every other device too.
-      queueMicrotask(() => setModelPath(fallback));
+      queueMicrotask(() => { setLoadError(null); setModelPath(fallback); });
     }
   }, [availableModels, modelsLoaded, modelPath]);
   const [presets, setPresets] = useState<Preset[]>(FALLBACK_PRESETS);
@@ -288,9 +296,7 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
 
   // Loading state
   const [modelLoaded, setModelLoaded] = useState(false);
-  // Set when the model (and its fallback) can't load, so the loader stops
-  // spinning and says what's missing (TASK-3094). retryKey remounts the model.
-  const [loadError, setLoadError] = useState<string | null>(null);
+  // Remounts the model.
   const [retryKey, setRetryKey] = useState(0);
   const [settingsLoaded, setSettingsLoaded] = useState(false);
   const [settingsTry, setSettingsTry] = useState(0);
@@ -1259,19 +1265,12 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
             key={`${modelPath}#${retryKey}`}
             fallback={null}
             onError={() => {
-              // Model failed to load (likely 404) — fall back to default
-              console.warn(`[AvatarViewer] Model "${modelPath}" failed to load, resetting to default`);
-              const fallback = availableModels.find((m) => m.path === DEFAULT_AVATAR_MODEL)?.path ?? availableModels[0]?.path ?? DEFAULT_AVATAR_MODEL;
-              if (modelPath !== fallback) {
-                setModelPath(fallback); // this load only (TASK-3658)
-              } else {
-                const file = modelPath.split("/").pop() || modelPath;
-                setLoadError(
-                  availableModels.length === 0
-                    ? `No avatar models are installed. Add a model file (${file}) to this install's avatar assets.`
-                    : `The avatar model ${file} couldn't be loaded.`,
-                );
-              }
+              // Stay on the avatar that was picked, so Try again means that one.
+              setLoadError(
+                availableModels.length === 0
+                  ? `No avatar models are installed. Add a model file (${modelPath.split("/").pop() || modelPath}) to this install's avatar assets.`
+                  : `${modelDisplayName} couldn't be loaded.`,
+              );
             }}
           >
             <Suspense fallback={null}>
@@ -1503,7 +1502,7 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
             />
           )}
           {/* A pinned chat pane has the composer and voice engine (TASK-3272). */}
-          {!paneOwnsVoice && <div className={`pointer-events-auto pb-[env(safe-area-inset-bottom)]${pose.posing ? " hidden" : ""}`}>
+          {!paneOwnsVoice && <div data-composer-stack="" className={`pointer-events-auto pb-[env(safe-area-inset-bottom)]${pose.posing ? " hidden" : ""}`}>
             {/* The composer's answer mode needs its form here too (TASK-3306). */}
             <DockedQuestion botId={activeBot} />
             {/* Same composer voice as chat: its engine speaks the replies

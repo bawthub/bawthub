@@ -10,6 +10,7 @@ import ToolsPageShell from "../_components/ToolsPageShell";
 import { useLiveRefresh } from "@/lib/notifications/liveRefresh";
 import { Notice } from "@/lib/ui/Notice";
 import { onAppEvent } from "@/lib/appEvents";
+import { useIsAdmin } from "@/lib/useIsAdmin";
 
 type Instance = { instanceId: string; state: string; health: string | null; startedAt: string | null; restartCount: number | null };
 type Service = { id: string; project: string; service: string; instances: Instance[]; capabilities: OpsServiceCapability[] | null };
@@ -28,7 +29,8 @@ function stateLabel(instance: Instance): string {
   return instance.health ? `${instance.state} · ${instance.health}` : instance.state;
 }
 
-export function ServiceCard({ service, catalogFresh }: { service: Service; catalogFresh: boolean }) {
+/** `readOnly`: for someone who can't run its operations. */
+export function ServiceCard({ service, catalogFresh, readOnly = false }: { service: Service; catalogFresh: boolean; readOnly?: boolean }) {
   const running = service.instances.filter((instance) => instance.state === "running").length;
   return (
     <article className="min-w-0 rounded-xl border border-sky-200/[0.14] bg-slate-900/50 p-4">
@@ -51,7 +53,7 @@ export function ServiceCard({ service, catalogFresh }: { service: Service; catal
           </div>
         ))}
       </div>
-      <div className="mt-4 flex flex-wrap gap-2" aria-label={`Operations for ${service.id}`}>
+      {readOnly ? null : <div className="mt-4 flex flex-wrap gap-2" aria-label={`Operations for ${service.id}`}>
         {!catalogFresh ? <p className="text-body text-amber-200">Operations unavailable until catalog observations recover.</p>
           : service.capabilities?.length ? service.capabilities.map((capability, index) => (
             <Link key={`${capability.operation}-${JSON.stringify(capability.args)}-${index}`}
@@ -60,12 +62,13 @@ export function ServiceCard({ service, catalogFresh }: { service: Service; catal
               className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg border border-sky-300/30 bg-sky-300/[0.07] px-3 text-body font-medium text-sky-100 transition hover:bg-sky-300/[0.14] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-300"
             >{capability.action.replaceAll("_", " ")}</Link>
           )) : <p className="text-body text-white/65">No catalogued operations</p>}
-      </div>
+      </div>}
     </article>
   );
 }
 
 export default function ServiceDashboard() {
+  const isAdmin = useIsAdmin();
   const [inventory, setInventory] = useState<Inventory | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -123,18 +126,19 @@ export default function ServiceDashboard() {
   });
 
   return (
-    <ToolsPageShell header={<PageHeader title="Services" description="First-party services observed by ops. Actions open the operation catalog." />}
+    <ToolsPageShell header={<PageHeader title="Services" description={`First-party services observed by ops.${isAdmin ? " Actions open the operation catalog." : ""}`}
+      note={isAdmin ? null : "Only an admin can restart or update them."} />}
     >
       {loading ? <p role="status" className="py-8 text-body text-white/75">Loading service observations…</p> : null}
       {error ? <Notice tone="error">{error}</Notice> : null}
-      {inventory && !inventory.catalogFresh ? <Notice tone="warning" className="mb-4">
+      {inventory && !inventory.catalogFresh && isAdmin ? <Notice tone="warning" className="mb-4">
         Operation catalog unavailable. Instance observations are fresh; actions are disabled.
       </Notice> : null}
       {inventory && inventory.services.length === 0 ? <p className="rounded-xl border border-white/15 p-6 text-body text-white/75">
         No first-party services observed. Check the configured Compose projects and ops inventory.
       </p> : null}
       {inventory && inventory.services.length > 0 ? <div className="grid min-w-0 grid-cols-1 gap-3 md:grid-cols-2 2xl:grid-cols-3">
-        {inventory.services.map((service) => <ServiceCard key={service.id} service={service} catalogFresh={inventory.catalogFresh} />)}
+        {inventory.services.map((service) => <ServiceCard key={service.id} service={service} catalogFresh={inventory.catalogFresh} readOnly={!isAdmin} />)}
       </div> : null}
     </ToolsPageShell>
   );

@@ -8,10 +8,11 @@
  * the rest of the finished ones behind "Show all".
  */
 
+import type { StepStatus } from "@/lib/wire/tasks";
 import { useId, useState } from "react";
 import { ChevronDown } from "lucide-react";
 import { RichMarkdown } from "@/lib/MarkdownRenderer";
-import type { AgentStep, StepStatus } from "@/app/tasks/api";
+import type { AgentStep } from "@/app/tasks/api";
 import StepTypeIcon from "./StepTypeIcon";
 import TaskHistoryDisclosure from "./TaskHistoryDisclosure";
 

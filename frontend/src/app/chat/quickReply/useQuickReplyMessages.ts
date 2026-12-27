@@ -8,6 +8,8 @@ import { useActiveBotStream } from "../useMessageStreamState";
 import { useChatStore, type Message } from "../useChatStore";
 import { normalizeHistoryPayload } from "../history/normalize";
 import { isPrivateSession } from "../threads/privateSessions";
+import { fetchTurnLogsOnceReachable } from "../stream/recoverDroppedAgentReply";
+import { isPendingTurn, terminalTurnStatus } from "../turnLogs";
 import { composeQuickTranscript, finishedReply, startedPrompt } from "./quickTranscript";
 
 const EMPTY_MESSAGES: Message[] = [];
@@ -111,11 +113,19 @@ export function useQuickReplyMessages(slug: string, selectedUser: string) {
       committedStreamIdsRef.current.add(stream.assistantMessageId);
 
       if (stream.status === "error" && stream.error) {
-        useChatStore.getState().upsertMessage(slug, {
-          id: `error-${stream.userMessageId}`,
-          role: "assistant",
-          content: `Error: ${stream.error}`,
-          timestamp: new Date().toISOString(),
+        const params = new URLSearchParams({ bot_id: slug, limit: "10" });
+        if (selectedUser) params.set("user_id", selectedUser);
+        // The turn may have outlived its connection. Its own events, or the
+        // history read on reconnect, then bring the reply.
+        void fetchTurnLogsOnceReachable(params).then((turns) => {
+          const turn = turns?.find((row) => row.trigger_message_id === stream.userMessageId);
+          if (turn && (isPendingTurn(turn) || terminalTurnStatus(turn) === "completed")) return;
+          useChatStore.getState().upsertMessage(slug, {
+            id: `error-${stream.userMessageId}`,
+            role: "assistant",
+            content: `Error: ${stream.error}`,
+            timestamp: new Date().toISOString(),
+          });
         });
         continue;
       }
@@ -133,7 +143,7 @@ export function useQuickReplyMessages(slug: string, selectedUser: string) {
         });
       }
     }
-  }, [slug, botStreams]);
+  }, [slug, selectedUser, botStreams]);
 
   return { transcriptMessages, liveMessageIds, latestStream, isStreaming, running, failed };
 }

@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import type { AppEnv } from "../lib/env";
 import { resolveLlmUrl } from "../lib/llmUrl";
 import { boundUser } from "../lib/identity/requestUser";
+import { llmFetch } from "../lib/llmFetch";
 
 interface Dependencies {
   baseUrl: typeof resolveLlmUrl;
@@ -27,8 +28,8 @@ export function createSessionReadRoutes(deps: Dependencies = { baseUrl: resolveL
       }
       try {
         const target = messageId ? `by-message/${encodeURIComponent(messageId)}/details` : id ? `${encodeURIComponent(id)}/details` : "search";
-        const response = await deps.fetch(`${await deps.baseUrl()}/v1/sessions/${target}?${params}`, {
-          signal: AbortSignal.any([c.req.raw.signal, AbortSignal.timeout(15000)]), cache: "no-store",
+        const response = await llmFetch(c, `${await deps.baseUrl()}/v1/sessions/${target}?${params}`, {
+          timeoutMs: 15_000, fetchImpl: deps.fetch,
         });
         if (!response.ok) return c.json({ error: response.status === 404 || response.status === 410
           ? "This session is no longer available" : "Sessions unavailable; retry shortly" },

@@ -337,6 +337,13 @@ class CallWindows:
             if page.avatar and page.user_id == user_id:
                 page.send({"type": "follow", "bot_id": bot_id})
 
+    def call_changed_bot(self, page_id: str, bot_id: str) -> None:
+        """TASK-4241: the call ``page_id`` runs is another bot's now."""
+        for call in self.calls:
+            if page_id and call.holder.page_id == page_id:
+                call.bot_id = bot_id
+                self._tell_others(call, {**self._call_frame(call), "moved": True})
+
     # -- frames ------------------------------------------------------------
 
     def receive(self, page: Page, msg: Frame) -> None:

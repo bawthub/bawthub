@@ -179,6 +179,12 @@ test("a dismissed question reads skipped", async (t) => {
   assert.doesNotMatch(text(), /✓/);
 });
 
+test("a question left behind by a new chat reads not answered (TASK-4464)", async (t) => {
+  await card(t, { result: "[The user started a new chat instead of answering this form. End your turn now.]" });
+  assert.match(text(), /not answered/);
+  assert.doesNotMatch(text(), /✓/);
+});
+
 for (const [status, error, expected] of [
   ["pending", false, /No response yet/],
   ["completed", false, /No response recorded/],

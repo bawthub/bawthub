@@ -1,10 +1,12 @@
 "use client";
 
 import clsx from "clsx";
-import { Check, Loader2 } from "lucide-react";
+import { Loader2 } from "lucide-react";
 import { useEffect, useEffectEvent, useState } from "react";
 
+import { SizeChoice } from "./ContextSizeStep";
 import { checkSizes, sizeChoices, sizeLabel, trySize, withSize, type SizeCheck, type SizeOption } from "./ollamaContext";
+import { asSentence } from "@/lib/asSentence";
 
 /** Long enough to click past a model without loading it on the server. */
 const SETTLE_MS = 600;
@@ -76,7 +78,7 @@ export function OllamaContextPicker({ access, model, maximum, fallback, value, o
     if (leavesGpu) return "At this size the model runs without your GPU, so replies would be much slower. Pick a smaller size to use the GPU.";
     if (chosen === "slow" && !gpuKnown) return "The model answered much slower at this size. A smaller size will reply sooner.";
     if (chosen === "slow") return "This doesn't fit on your GPU. Part of it would move to regular memory, so replies would be much slower.";
-    if (failed) return `Couldn't check what fits: ${failed.replace(/[.\s]*$/, ".")} You can still pick a size.`;
+    if (failed) return `Couldn't check what fits: ${asSentence(failed)} You can still pick a size.`;
     if (nothingFits) return "None of the sizes we checked fit on your GPU. You can still pick one, but replies would be much slower.";
     if (withoutGpu) return "This Ollama server runs the model without a GPU, so replies are slow at any size. A smaller size uses less memory and answers sooner.";
     return "BawtHub sets this up in Ollama for you. The original model stays as it is, and almost no extra disk is used.";
@@ -88,17 +90,11 @@ export function OllamaContextPicker({ access, model, maximum, fallback, value, o
       <p className="mt-1 text-body text-white/65">How much of a conversation the model can hold at once. Bigger uses more memory.</p>
       <div role="radiogroup" aria-label="Context size" className="mt-3 grid grid-cols-[repeat(auto-fit,minmax(min(100%,14rem),1fr))] gap-2">
         {options.map((option) => {
-          const selected = option.tokens === value;
           return (
-            <button key={option.tokens} type="button" role="radio" aria-checked={selected} disabled={saving} onClick={() => onChange(option.tokens)}
-              className={clsx("flex min-h-[58px] items-center gap-2.5 rounded-xl border px-3 text-left transition focus-visible:outline-2 focus-visible:outline-cyan-300",
-                selected ? "border-cyan-300/35 bg-cyan-400/10 ring-1 ring-inset ring-cyan-300/10" : "border-white/10 bg-white/[0.03] hover:bg-white/[0.06]")}>
-              <span className="min-w-0 flex-1">
-                <span className="block text-body font-medium text-white/85">{sizeLabel(option.tokens)}{check?.recommended === option.tokens ? <span className="text-caption text-cyan-100"> · Recommended</span> : null}</span>
-                <span className={clsx("block text-caption", option.fit === "none" || option.fit === "slow" || (usesGpu && option.fit === "cpu") ? "text-amber-100" : "text-white/60")}>{detail(option, checking && option.tokens <= 256 * 1024, gpuKnown)}</span>
-              </span>
-              {selected ? <Check className="h-4 w-4 shrink-0 text-cyan-300" /> : null}
-            </button>
+            <SizeChoice key={option.tokens} selected={option.tokens === value} disabled={saving} onPick={() => onChange(option.tokens)}
+              label={<>{sizeLabel(option.tokens)}{check?.recommended === option.tokens ? <span className="text-caption text-cyan-100"> · Recommended</span> : null}</>}>
+              <span className={clsx("block text-caption", option.fit === "none" || option.fit === "slow" || (usesGpu && option.fit === "cpu") ? "text-amber-100" : "text-white/60")}>{detail(option, checking && option.tokens <= 256 * 1024, gpuKnown)}</span>
+            </SizeChoice>
           );
         })}
       </div>

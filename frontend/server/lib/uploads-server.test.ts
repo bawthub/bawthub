@@ -28,6 +28,8 @@ const fakePrisma = {
     },
   },
 };
+const announced: string[][] = [];
+mock.module("./taskWrites/announce", { namedExports: { announceTaskChange: async (ids: Set<string>) => { announced.push([...ids]); } } });
 mock.module("./prisma", { namedExports: { prisma: fakePrisma } });
 
 let persistImageBuffer: typeof import("./uploads-server").persistImageBuffer;
@@ -45,6 +47,15 @@ test("dedup URL uses the stored MIME's extension, not the re-upload's", async ()
   const second = await persistImageBuffer(png, "image/png", "a.png");
   assert.equal(second.deduped, true);
   assert.equal(second.url, first.url);
+});
+
+test("a new upload for a task tells open task pages; a repeat adds no row and says nothing", async () => {
+  rows.clear();
+  raceOnCreate = false;
+  announced.length = 0;
+  await persistImageBuffer(png, "image/png", "a.png", { taskId: "t1" });
+  await persistImageBuffer(png, "image/png", "a.png", { taskId: "t2" });
+  assert.deepEqual(announced, [["t1"]]);
 });
 
 test("P2002 race on create returns the winner's row instead of failing", async () => {

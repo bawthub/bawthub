@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { X } from "lucide-react";
-import { Button, EditorDialog } from "@/lib/ui";
+import { Button, EditorDialog, useCloseEditor } from "@/lib/ui";
 import { formatContextValue, objectProblem, storedObject, type ContextKeyMeta, type ResolvedSetting } from "../_lib/contextModel";
 
 /** Every field of an object setting, as JSON. The page shows only its everyday field. */
@@ -21,6 +21,8 @@ export default function AdvancedParametersDialog({ title, meta, setting, registr
   const [draft, setDraft] = useState(initial);
   const [problem, setProblem] = useState<string | null>(null);
 
+  const close = useCloseEditor(draft !== initial, onClose);
+
   const submit = async () => {
     if (draft === initial) return onClose();
     let next: unknown;
@@ -36,16 +38,16 @@ export default function AdvancedParametersDialog({ title, meta, setting, registr
 
   const message = problem ?? error;
   return (
-    <EditorDialog label={title} size="form" onClose={onClose} closeDisabled={busy || draft !== initial}
+    <EditorDialog label={title} size="form" onClose={close} closeDisabled={busy}
       header={<>
         <h2 className="min-w-0 flex-1 text-body font-semibold text-white">{title}</h2>
-        <button type="button" aria-label="Close" onClick={onClose} disabled={busy}
+        <button type="button" aria-label="Close" onClick={close} disabled={busy}
           className="flex h-11 w-11 items-center justify-center rounded-lg text-white/70 hover:bg-white/10 hover:text-white">
           <X className="h-4 w-4" />
         </button>
       </>}
       footer={<div className="ml-auto flex gap-2">
-        <Button variant="ghost" size="lg" onClick={onClose} disabled={busy}>Cancel</Button>
+        <Button variant="ghost" size="lg" onClick={close} disabled={busy}>Cancel</Button>
         <Button variant="primary" size="lg" onClick={() => void submit()} loading={busy}>Save</Button>
       </div>}
     >

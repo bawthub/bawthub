@@ -26,7 +26,6 @@ GPU_STT_PROVIDERS = ("moshi", "whisper")
 TTS_SERVER = http_to_ws(os.environ.get("BAWTHUB_TTS_URL", "ws://localhost:8089"))
 LLM_SERVER = os.environ.get("BAWTHUB_LLM_URL", "http://localhost:8642")
 LLM_MODEL = os.environ.get("BAWTHUB_LLM_MODEL")
-LLM_API_KEY = os.environ.get("BAWTHUB_LLM_API_KEY")
 
 # Optional override for the TTS provider registry: when set, the named
 # provider wins voice routing for IDs not in any catalog AND for "no voice
@@ -72,36 +71,32 @@ STT_LAST_WORD_SEC = 1.6
 #   required IN ADDITION to the EMA threshold (hysteresis / sustained pause).
 # - MIN_SPEECH_SEC / MIN_SPEECH_WORDS: minimum committed speech before a turn
 #   may end, so a single stray word / blip can't commit a turn on its own.
-# All are env-overridable for live tuning without a code change.
-PAUSE_THRESHOLD = float(os.environ.get("BAWTHUB_PAUSE_THRESHOLD", "0.7"))
-PAUSE_ATTACK_TIME = float(os.environ.get("BAWTHUB_PAUSE_ATTACK_TIME", "0.30"))
-PAUSE_RELEASE_TIME = float(os.environ.get("BAWTHUB_PAUSE_RELEASE_TIME", "0.08"))
-MIN_SILENCE_BEFORE_PAUSE_SEC = float(
-    os.environ.get("BAWTHUB_MIN_SILENCE_BEFORE_PAUSE_SEC", "0.8")
-)
+PAUSE_THRESHOLD = 0.7
+PAUSE_ATTACK_TIME = 0.30
+PAUSE_RELEASE_TIME = 0.08
+MIN_SILENCE_BEFORE_PAUSE_SEC = 0.8
 # TASK-2612: when the last ASR word does not end a sentence (no . ? !, or a
 # trailing ellipsis), the user is usually mid-thought. Require this longer
 # silence before ending the turn so one sentence with a pause stays one message.
-MIN_SILENCE_INCOMPLETE_SEC = float(
-    os.environ.get("BAWTHUB_MIN_SILENCE_INCOMPLETE_SEC", "2.0")
-)
+MIN_SILENCE_INCOMPLETE_SEC = 2.0
 # TASK-4142: no sentence stops on "a", "the" or "because", so after one of those
 # the caller is thinking, and the turn waits this long.
-MIN_SILENCE_UNFINISHED_SEC = float(
-    os.environ.get("BAWTHUB_MIN_SILENCE_UNFINISHED_SEC", "5.0")
-)
+MIN_SILENCE_UNFINISHED_SEC = 5.0
+# TASK-4250: the finished words are re-read and cleaned up from this long before
+# the silence is long enough to end the turn, so the caller doesn't wait for it.
+PREPARE_BEFORE_PAUSE_SEC = 0.5
 # TASK-4142: while the mic still hears the caller's voice the turn stays open,
 # even if the recognizer has written nothing, for at most this much longer.
 VOICE_WITHOUT_WORDS_MAX_SEC = 4.0
 # TASK-2963: a punctuating STT turn shorter than this many words waits
 # MIN_SILENCE_INCOMPLETE_SEC even after a full stop (a breath after "I.").
-SHORT_TURN_WORDS = int(os.environ.get("BAWTHUB_SHORT_TURN_WORDS", "3"))
+SHORT_TURN_WORDS = 3
 # TASK-2785: after the turn ends, the finished transcription waits this long on
 # screen before it is sent, so the caller can cancel or edit a bad one. The
 # client may set its own value per call (session review_seconds); 0 = off.
-REVIEW_BEFORE_SEND_SEC = float(os.environ.get("BAWTHUB_REVIEW_BEFORE_SEND_SEC", "3.0"))
-MIN_SPEECH_SEC = float(os.environ.get("BAWTHUB_MIN_SPEECH_SEC", "0.3"))
-MIN_SPEECH_WORDS = int(os.environ.get("BAWTHUB_MIN_SPEECH_WORDS", "1"))
+REVIEW_BEFORE_SEND_SEC = 3.0
+MIN_SPEECH_SEC = 0.3
+MIN_SPEECH_WORDS = 1
 
 # TASK-3030: a pause score below this during review means the caller resumed
 # talking (the same level that lets voice activity cut off a reply).

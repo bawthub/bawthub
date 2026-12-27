@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { Pencil, Trash2 } from "lucide-react";
-import { Button, Notice } from "@/lib/ui";
+import { Button, Notice, useSaveSection } from "@/lib/ui";
 import {
   WORKING_MEMORY_DELETE_COPY,
   WORKING_MEMORY_PURGE_COPY,
@@ -87,6 +87,10 @@ export function WorkingMemoryItemCard({
     close();
     if (latest.revision > item.revision) onAccept(latest);
   };
+
+  // Saved from this row; leaving the page or switching bots asks first.
+  const edits = mode === "edit" ? draftChanges(base, draft) : null;
+  useSaveSection({ dirty: !!edits && (!edits.ok || Object.keys(edits.changes).length > 0), discard: cancel });
 
   const save = async () => {
     const result = draftChanges(base, draft);
@@ -207,7 +211,7 @@ export function WorkingMemoryItemCard({
               </p>
             </Notice>
           )}
-          <WorkingMemoryItemEditor draft={draft} setDraft={setDraft} />
+          <fieldset disabled={busy} className="min-w-0"><WorkingMemoryItemEditor draft={draft} setDraft={setDraft} /></fieldset>
           <div className="flex justify-end gap-1.5">
             <Button size="sm" variant="ghost" onClick={cancel} disabled={busy}>Cancel</Button>
             <Button size="sm" variant="primary" onClick={() => void save()} loading={busy} disabled={Boolean(conflict)}>

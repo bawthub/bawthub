@@ -6,7 +6,7 @@ import { mock, test } from "node:test";
 import { Hono } from "hono";
 import type { AppEnv } from "../lib/env";
 import { setRequestUser, setSignInStatus, type RequestUserInfo } from "../lib/identity/requestUser";
-import { gateToken, gateUrl, mintPreviewNonce } from "../lib/auth/housePreviewGate";
+import { gateToken, mintPreviewNonce } from "../lib/auth/housePreviewGate";
 import { routeGuard } from "../middleware/routeGuard";
 import { housePreviewLinkRoutes, previewOrigin } from "./house-preview-link";
 
@@ -105,11 +105,6 @@ test("each house has its own gate token", () => {
   // The installer derives the same value in shell (tests/test_tenant_bootstrap.py).
   assert.equal(gateToken("a".repeat(64), "h1"), "e2ffcf9e8eed3121ffc384c11df32cb11c570e23d71d76ba16cf9f4faf8416e6");
   assert.notEqual(gateToken(TOKEN, "h1"), gateToken(TOKEN, "h2"));
-});
-
-test("the gate address template is configurable", () => {
-  assert.equal(gateUrl("h2", {}), "http://house-h2:5173");
-  assert.equal(gateUrl("h2", { BAWTHUB_HOUSE_GATE_URL: "http://tenant-house-{id}:5173/" }), "http://tenant-house-h2:5173");
 });
 
 test("without a usable preview token the helper calls no gate", async () => {

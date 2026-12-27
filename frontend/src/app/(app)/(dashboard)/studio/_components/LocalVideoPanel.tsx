@@ -21,8 +21,9 @@ interface Props {
   gpuError: unknown;
   busy: boolean;
   onRestore: () => void;
-  install: Action;
-  remove: Action;
+  /** Left out for someone who can't change models. */
+  install?: Action;
+  remove?: Action;
 }
 
 /** States where the user has to see the details to act (or know why they can't). */
@@ -86,17 +87,17 @@ export default function LocalVideoPanel(props: Props) {
               </div>
               {!model.worker_ready && <p className="mt-1 text-amber-200" role="status">GPU video worker needs installation before weights can be downloaded.</p>}
               {model.error && <p className="mt-1 text-red-200" role="alert">{model.error}</p>}
-              {(install.error || remove.error) ? (
-                <p className="mt-1 text-red-200" role="alert">{errorText(install.error || remove.error)}</p>
+              {(install?.error || remove?.error) ? (
+                <p className="mt-1 text-red-200" role="alert">{errorText(install?.error || remove?.error)}</p>
               ) : null}
-              <div className="mt-2 flex flex-wrap gap-2">
-                {!model.installed && !model.installing && (
+              <div className="mt-2 flex flex-wrap gap-2 empty:hidden">
+                {install && !model.installed && !model.installing && (
                   <button type="button" onClick={install.run} disabled={install.pending || !model.worker_ready}
                     className="min-h-11 rounded-lg border border-cyan-300/40 px-3 text-cyan-100 focus-visible:ring-2 focus-visible:ring-cyan-300 disabled:opacity-40">
                     {model.size_bytes ? "Resume download" : "Install model"}
                   </button>
                 )}
-                {!model.installing && model.size_bytes > 0 && (
+                {remove && !model.installing && model.size_bytes > 0 && (
                   <button type="button" onClick={async () => {
                     if (await confirmAction({
                       title: "Delete the Wan 2.2 checkpoint?",

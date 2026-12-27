@@ -3,14 +3,13 @@ import { installCapabilities } from "../installCapabilities";
 import { availablePages } from "@/lib/installCapabilities";
 import { NAVIGATION_CATALOG } from "@/lib/navigation/catalog";
 import {
-  DEFAULT_NAV_FAVORITE_TARGETS,
   NAV_FAVORITES_SETTING_KEY,
   parseNavigationFavoriteTargets,
 } from "@/lib/navigation/favorites";
 import { LAUNCHER_STYLES } from "@/lib/navigation/styles";
 import { currentSeenKeys } from "@/lib/navigation/unseenDefaults";
 import { sectionedMenu } from "@/lib/navigation/sections";
-import { savedMenusConverted } from "../dataChanges/savedMenus";
+import { startingMenuKept } from "../dataChanges/startingMenu";
 import { DEFAULT_MENUS, restorableSnapshot, savedMenu } from "./savedMenu";
 import { validateMenuSave } from "@/lib/navigation/validation";
 import {
@@ -83,9 +82,7 @@ export async function loadNavigationPayload(entityId: string): Promise<Navigatio
     catalog: availablePages<NavigationDestinationDefinition>(NAVIGATION_CATALOG, capabilities),
     launcherStyles: [...LAUNCHER_STYLES],
     customDestinations,
-    favorites: favoritePreference
-      ? parseNavigationFavoriteTargets(favoritePreference.value)
-      : [...DEFAULT_NAV_FAVORITE_TARGETS],
+    favorites: parseNavigationFavoriteTargets(favoritePreference?.value),
     shortcuts: mergeNavigationShortcuts(shortcutRows, entityId),
     home: savedMenu("home", menuFromRows("home", homeConfig.items), homeConfig.seenKeys),
     main: savedMenu("main", menuFromRows("main", mainConfig.items), mainConfig.seenKeys),
@@ -239,7 +236,7 @@ function seedNavigationIfEmpty(): Promise<void> {
 }
 
 async function seedNavigation() {
-  await savedMenusConverted();
+  await startingMenuKept();
   for (const entityId of seedNavigationAdminIds()) {
     await prisma.navigationAdmin.upsert({ where: { entityId }, create: { entityId }, update: {} });
   }

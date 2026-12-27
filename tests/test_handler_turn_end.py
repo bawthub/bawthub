@@ -169,6 +169,7 @@ async def test_llm_failure_finishes_turn_instead_of_raising(
     notice = next(m for m in out if isinstance(m, ora.BawtHubVoiceNotice))
     # Only a definite pre-admission 503 lets the client offer typed text back.
     assert notice.refused is isinstance(exc, httpx.HTTPStatusError)
+    assert notice.unsent_text == ("hi" if notice.refused else "")
 
 
 @pytest.mark.asyncio
@@ -279,11 +280,13 @@ async def test_failed_request_shows_one_notice_and_speaks_nothing(
     assert _notices(handler) == [handler_mod.LOST_REPLY_NOTICE]
 
 
-def _flaky_llm(fail_times: int, chunks: list[str]):
+def _flaky_llm(fail_times: int, chunks: list[str], connecting: Any = None):
     calls = {"n": 0}
 
     class FlakyLLM:
         spoken_question_id: str | None = None
+        request_sent = False
+        on_sent: Any = None
 
         def __init__(self, **_: Any) -> None:
             pass
@@ -292,6 +295,11 @@ def _flaky_llm(fail_times: int, chunks: list[str]):
             calls["n"] += 1
             if calls["n"] <= fail_times:
                 raise httpx.ConnectError("refused")
+            if connecting is not None:
+                await connecting(calls["n"])
+            self.request_sent = True
+            if self.on_sent:
+                self.on_sent()
             for chunk in chunks:
                 yield chunk
 
@@ -315,10 +323,112 @@ async def test_connect_error_twice_shows_one_notice(
     tts = FakeTTS()
     llm_cls, calls = _flaky_llm(5, ["unused"])
     handler = _handler(monkeypatch, llm_cls, FakeTTSQuest(tts))
-    await handler._generate_response_task(start_reply(handler))  # pyright: ignore[reportPrivateUsage]
+    reply = start_reply(handler)
+    await handler._generate_response_task(reply)  # pyright: ignore[reportPrivateUsage]
     assert calls["n"] == 2
+    assert reply.unsent_words == ""  # the notice has them; nothing else returns them
     assert tts.sent == []
-    assert _notices(handler) == [handler_mod.LOST_REPLY_NOTICE]
+    # TASK-4239: the words never left, so they go back to the page.
+    [notice] = [m for m in _drain(handler) if isinstance(m, ora.BawtHubVoiceNotice)]
+    assert (notice.text, notice.refused, notice.unsent_text) == (
+        handler_mod.NOT_SENT_NOTICE,
+        True,
+        "hi",
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("refusals", [0, 1])
+async def test_words_are_unsent_until_a_request_has_carried_them(
+    monkeypatch: pytest.MonkeyPatch, refusals: int
+):
+    # TASK-4239: the page and the call both keep them through a stuck connect
+    # and the wait for a retry, so a hang-up at any moment before that finds them.
+    llm_cls, _ = _flaky_llm(refusals, ["Hello."], lambda _n: look())
+    handler = _handler(monkeypatch, llm_cls, None)
+    handler.page_id = f"connecting-page-{refusals}"
+    sent_unseen = handler_mod.voice_sessions.sent_unseen
+    reply = start_reply(handler)
+    held: list[tuple[str, int, bool]] = []
+    created: list[Any] = []
+
+    async def look(_s: float = 0) -> None:
+        created.extend(m for m in _drain(handler) if isinstance(m, ora.ResponseCreated))
+        sent = sent_unseen(handler.page_id, None)
+        held.append((reply.unsent_words, len(created), sent))
+
+    monkeypatch.setattr(handler_mod.asyncio, "sleep", look)
+    await handler._generate_response_task(reply)  # pyright: ignore[reportPrivateUsage]
+    assert held[: refusals + 1] == [("hi", 0, False)] * (refusals + 1)
+    await look()
+    assert held[-1] == ("", 1, True)
+
+
+@pytest.mark.asyncio
+async def test_words_that_answered_no_form_are_unsent_again(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    # TASK-4239: unsent while the form check connects, gone while it is out, and
+    # unsent again until the message itself has gone.
+    kinds = (ora.ResponseCreated, ora.BawtHubWordsWaiting)
+    seen: list[tuple[str, list[Any]]] = []
+
+    def look() -> None:
+        events = [type(m) for m in _drain(handler) if isinstance(m, kinds)]
+        seen.append((reply.unsent_words, events))
+
+    async def form_check(*, on_sent: Any, **_k: Any) -> None:
+        look()
+        on_sent()
+        look()
+
+    async def connecting(_attempt: int) -> None:
+        look()
+
+    llm_cls, _ = _flaky_llm(0, ["Hello."], connecting)
+    handler = _handler(monkeypatch, llm_cls, None)
+    monkeypatch.setattr(handler_mod, "answer_spoken", form_check)
+    reply = start_reply(handler)
+    await handler._generate_response_task(reply)  # pyright: ignore[reportPrivateUsage]
+    look()
+    assert seen == [
+        ("hi", []),
+        ("", [ora.ResponseCreated]),
+        ("hi", [ora.BawtHubWordsWaiting]),
+        ("", [ora.ResponseCreated]),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_a_redial_while_the_form_check_connects_sends_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    llm_cls, calls = _flaky_llm(0, ["Hello."])
+    handler = _handler(monkeypatch, llm_cls, None)
+
+    async def redial(**_k: Any) -> None:
+        handler.stop_sending()
+
+    monkeypatch.setattr(handler_mod, "answer_spoken", redial)
+    await handler._generate_response_task(start_reply(handler))  # pyright: ignore[reportPrivateUsage]
+    assert calls["n"] == 0
+
+
+@pytest.mark.asyncio
+async def test_a_retry_sends_nothing_once_the_page_has_redialled(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    llm_cls, calls = _flaky_llm(1, ["Hello."])
+    handler = _handler(monkeypatch, llm_cls, None)
+    reply = start_reply(handler)
+
+    async def redial(_s: float) -> None:
+        handler.stop_sending()
+
+    monkeypatch.setattr(handler_mod.asyncio, "sleep", redial)
+    with pytest.raises(asyncio.CancelledError):
+        await handler._generate_response_task(reply)  # pyright: ignore[reportPrivateUsage]
+    assert calls["n"] == 1
 
 
 @pytest.mark.asyncio

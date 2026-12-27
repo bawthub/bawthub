@@ -3,6 +3,7 @@
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { FolderGit2, MoreHorizontal, PanelLeftClose, Search, X } from "lucide-react";
 import FileTypeIcon from "@/app/_components/FileTypeIcon";
+import { useOverlayEscape } from "@/lib/ui/useOverlayEscape";
 import {
   filterDiffEntryGroups,
   groupDiffEntries,
@@ -78,6 +79,7 @@ function MoreMenu({ items }: { items: NonNullable<DiffFileListActions["menu"]> }
   const rootRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuId = useId();
+  useOverlayEscape(open, () => { setOpen(false); triggerRef.current?.focus(); });
   useEffect(() => {
     if (!open) return;
     rootRef.current?.querySelector<HTMLElement>("[data-more-item]:not(:disabled)")?.focus();
@@ -91,12 +93,6 @@ function MoreMenu({ items }: { items: NonNullable<DiffFileListActions["menu"]> }
     <div
       ref={rootRef}
       className="relative shrink-0"
-      onKeyDown={(event) => {
-        if (event.key !== "Escape" || !open) return;
-        event.stopPropagation();
-        setOpen(false);
-        triggerRef.current?.focus();
-      }}
     >
       <button
         ref={triggerRef}
@@ -283,6 +279,7 @@ export default function DiffFileNavigator({
   const sheetRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   useFocusTrap(sheetRef, presentation === "sheet");
+  useOverlayEscape(presentation === "sheet", () => onClose?.());
 
   useEffect(() => {
     if (presentation !== "sheet") return;
@@ -330,12 +327,6 @@ export default function DiffFileNavigator({
         aria-modal="true"
         aria-labelledby="diff-file-navigator-title"
         tabIndex={-1}
-        onKeyDown={(event) => {
-          if (event.key === "Escape") {
-            event.stopPropagation();
-            onClose?.();
-          }
-        }}
         className="relative flex max-h-[min(85%,40rem)] min-h-[min(60%,24rem)] flex-col rounded-t-2xl border-t border-white/10 bg-slate-900 pb-[env(safe-area-inset-bottom)] shadow-2xl outline-none sm:mx-auto sm:w-full sm:max-w-xl"
       >
         <div className="flex min-h-11 items-center gap-2 px-3 pt-1">

@@ -1,7 +1,7 @@
 import type { OpsJob } from "@/lib/opsApi";
 import { cardOf, isAnnouncedRestartJob } from "./announcedRestart";
 import { heldMessagesDetail } from "./heldMessages";
-import { activeOpsJobs, operationLabel, operationPhase, operationSucceeded, operationTerminal } from "./liveOpsJobs";
+import { activeOpsJobs, operationLabel, operationPhase, operationSucceeded, operationTerminal, waitingForCall } from "./liveOpsJobs";
 import { isRestartOperation, restartPhrase, restartTarget } from "./restartNames";
 import { formatClock } from "@/lib/format";
 
@@ -21,9 +21,9 @@ export type OpsStripRow = {
   /** What went wrong, on a finished job that failed. */
   error: string | null;
   tone: OpsStripTone;
-  /** Why a "waiting" row isn't running: it is queued for a free slot (never
-   * dispatched yet). */
-  waitingFor: "slot" | null;
+  /** Why a "waiting" row isn't running: it is queued for a free slot, or
+   * holds until a live call ends (never dispatched yet). */
+  waitingFor: "slot" | "call" | null;
   requester: string;
   card: string | null;
   /** Repo plus the job's own args (suite, short commit, target, version). */
@@ -65,7 +65,7 @@ export function opsJobHref(job: OpsJob): string {
 
 export function opsStripRow(job: OpsJob): OpsStripRow {
   const terminal = operationTerminal(job);
-  const waitingFor = !terminal && !job.release && job.state === "queued" ? "slot" : null;
+  const waitingFor = waitingForCall(job) ? "call" : !terminal && !job.release && job.state === "queued" ? "slot" : null;
   const error = job.release ? job.release.error_text || job.release.error_code : job.error_text;
   const phase = operationPhase(job);
   // TASK-3250: the restart announces itself in plain words.

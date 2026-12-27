@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { useNotificationStore } from "@/lib/notifications/useNotificationStore";
-import { enterServerOutage, isOutageStatus, isServerOutage, notePathHealthy, resetServerOutage } from "./serverOutage";
+import { answersSoFar, enterServerOutage, isOutageStatus, isServerOutage, notePathHealthy, resetServerOutage } from "./serverOutage";
 
 test("an outage raises one notice however many requests fail, and clears itself", () => {
   resetServerOutage();
@@ -38,6 +38,31 @@ test("a failed path nothing asks for again doesn't keep the notice up", () => {
     if (had) Object.defineProperty(globalThis, "window", had); else delete (globalThis as { window?: unknown }).window;
     resetServerOutage();
   }
+});
+
+test("a failure reported after the server answered again raises no outage", () => {
+  resetServerOutage();
+  const live = () => useNotificationStore.getState().notifications.filter((n) => n.dedupeKey === "server-outage").length;
+  useNotificationStore.getState().clear();
+
+  let failedAt = answersSoFar();
+  notePathHealthy("/api/chat");
+  assert.equal(enterServerOutage("/api/bots", false, failedAt), false, "left to the caller");
+  assert.equal(isServerOutage(), false);
+  assert.equal(live(), 0);
+
+  // The web server's answer says nothing about llm-bawt; a sent message does.
+  failedAt = answersSoFar();
+  notePathHealthy("/api/tasks");
+  assert.equal(enterServerOutage("/api/bots", true, failedAt), true);
+  assert.equal(isServerOutage(), true, "llm-bawt is still down");
+  // A late report during a real outage changes nothing.
+  assert.equal(enterServerOutage("/api/late", false, failedAt), true);
+  assert.equal(live(), 1);
+  notePathHealthy("/api/chat");
+  assert.equal(isServerOutage(), false);
+  assert.equal(live(), 0);
+  resetServerOutage();
 });
 
 test("gateway and user-directory unavailability are outages; an app's own 503 error is not", () => {

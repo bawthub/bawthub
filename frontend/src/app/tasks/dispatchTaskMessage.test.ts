@@ -12,7 +12,7 @@ const botId = "dispatch-fixture";
 const bots = [{ slug: botId, agent_backend: "claude-code" }];
 const message = { id: "feedback-id", role: "user" as const, content: "Review TASK-1080", timestamp: "2026-10-13T23:45:00Z" };
 const input = {
-  botId, userId: "operator", taskId: "task-id", isAgentBot: true, userMessage: message,
+  botId, userId: "operator", isAgentBot: true, userMessage: message,
   requestMessages: [{ role: "user" as const, content: "FULL TASK INSTRUCTIONS\nScreenshot: https://example.test/image\nReview TASK-1080" }],
   forwardFullMessageList: true, augmentMemory: false,
 };
@@ -255,18 +255,11 @@ test("a recovery steer refuses a run that can't take it instead of sending fresh
   assert.equal(api.requests.length, 1);
 });
 
-test("task buttons start bots through the server, and the project plan through shared send routing", () => {
-  const read = (name: string) => readFileSync(new URL(`../(app)/(dashboard)/tasks/_components/${name}.tsx`, import.meta.url), "utf8");
+test("task buttons start bots through the server, never a chat stream of their own", () => {
   for (const name of ["ReviewPanel", "BotDispatchPanel", "PlanDispatchButton"]) {
-    assert.doesNotMatch(read(name), /dispatchTaskMessage|startStream|useChatStream/, name);
+    const source = readFileSync(new URL(`../(app)/(dashboard)/tasks/_components/${name}.tsx`, import.meta.url), "utf8");
+    assert.doesNotMatch(source, /dispatchTaskMessage|startStream|useChatStream/, name);
   }
-  assert.match(read("ProjectPlanButton"), /await dispatchTaskMessage\(chatStream, bots,/);
-  // The composer's thread send checks the active run whatever the bot's hint says (TASK-1243).
-  const senders = readFileSync(new URL("../chat/stream/useChatSenders.ts", import.meta.url), "utf8");
-  assert.match(senders, /steerTurnId,\s*canSteer: true,\s*steerFallbackCaps: hintCaps,/);
-  const composer = readFileSync(new URL("../chat/stream/useSendMessage.ts", import.meta.url), "utf8");
-  assert.match(composer, /await queueActiveTurnMessage\(/);
-  assert.doesNotMatch(composer, /fetch\("\/api\/chat\/steer"/);
 });
 
 test("stable actions resolve current streams at dispatch and report a queued receipt once", async () => {

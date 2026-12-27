@@ -151,7 +151,7 @@ export function InitiativesView({ user }: { user: string }) {
     <p className="text-caption text-white/60">What each recurring initiative is doing, from its last saved checkpoint. Refreshes with schedule changes, reconnects, and the refresh button.</p>
     {query.isPending && <p role="status">Loading initiatives…</p>}
     {query.error && <p role="alert" className="schedule-error">Cannot load initiatives: {query.error.message}</p>}
-    {query.data && !query.data.length && <p className="py-6 text-body text-white/60">No initiatives have saved a checkpoint yet.</p>}
+    {query.data && !query.error && !query.data.length && <p className="py-6 text-body text-white/60">No initiatives have saved a checkpoint yet.</p>}
     {query.data?.map((initiative) => <InitiativeCard key={initiative.taskId} initiative={initiative} />)}
   </section>;
 }

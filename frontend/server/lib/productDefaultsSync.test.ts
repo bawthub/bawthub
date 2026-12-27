@@ -13,7 +13,6 @@ test("synced keys come from the snapshot; unknown and unsaved keys do not (TASK-
   assert.equal(next.accountPreferences["chat-show-timeline"], PRODUCT_DEFAULTS.accountPreferences["chat-show-timeline"]);
   assert.equal(next.globalPreferences["tool-header-outline"], false);
   assert.deepEqual(next.menus, PRODUCT_DEFAULTS.menus);
-  assert.deepEqual(next.favorites, PRODUCT_DEFAULTS.favorites);
 });
 
 test("menus and favorites are never copied from the reference install (TASK-3985)", async () => {
@@ -21,7 +20,7 @@ test("menus and favorites are never copied from the reference install (TASK-3985
     favorites: "[]", menus: { home: { items: [{ id: "h", destinationKey: "tasks" }] } },
   } as Parameters<typeof buildProductDefaults>[0]);
   assert.deepEqual(next.menus, PRODUCT_DEFAULTS.menus);
-  assert.deepEqual(next.favorites, PRODUCT_DEFAULTS.favorites);
+  assert.ok(!("favorites" in next));
   const { readFile } = await import("node:fs/promises");
   const sql = await readFile(new URL("../../scripts/product-defaults-snapshot.sql", import.meta.url), "utf8");
   assert.doesNotMatch(sql, /NavConfig|NavMenuItem|nav_favorites/);

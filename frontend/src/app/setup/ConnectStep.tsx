@@ -66,7 +66,7 @@ const PLAN_PANELS: PanelKind[] = ["claude", "chatgpt", "chatgpt-app"];
  * Setup's first step (TASK-4077): one question a person can answer, then a
  * connection that has proved itself with a real reply.
  */
-export function ConnectStep({ answer, onAnswer, connection, onConnection, testing, onTesting }: {
+export function ConnectStep({ answer, onAnswer, connection, onConnection, testing, onTesting, onDeciding }: {
   answer: Answer | null;
   onAnswer: (next: Answer | null) => void;
   connection: ReadyConnection | null;
@@ -75,6 +75,8 @@ export function ConnectStep({ answer, onAnswer, connection, onConnection, testin
   /** A new connection is being tested. */
   testing: boolean;
   onTesting: (testing: boolean) => void;
+  /** Setup warned about a slow model and waits for the person to choose. */
+  onDeciding: (deciding: boolean) => void;
 }) {
   const [failure, setFailure] = useState<FailedConnection | null>(null);
   /** A refused sign-in needs a new one. */
@@ -119,6 +121,7 @@ export function ConnectStep({ answer, onAnswer, connection, onConnection, testin
     setFailure(null);
     setKeepFailed(false);
     onTesting(false);
+    onDeciding(false);
     if (connection) {
       hold(connection);
       onConnection(null);
@@ -165,9 +168,10 @@ export function ConnectStep({ answer, onAnswer, connection, onConnection, testin
     return result;
   };
 
-  const test = async (provider: string) => {
+  const test = async (provider: string, pick?: ModelPick) => {
     onTesting(true);
-    const result = await check(provider);
+    onDeciding(false);
+    const result = await check(provider, pick);
     if (!result) return;
     onTesting(false);
     if (result.status === "ready") {
@@ -176,6 +180,7 @@ export function ConnectStep({ answer, onAnswer, connection, onConnection, testin
       return;
     }
     setFailure(result);
+    onDeciding(result.status === "too_slow" && !!result.can_continue);
     if (result.status === "refused") setSignIn((count) => count + 1);
   };
 
@@ -203,7 +208,7 @@ export function ConnectStep({ answer, onAnswer, connection, onConnection, testin
         <div hidden={testing}>
           <Panel key={`${answer.panel}:${answer.provider ?? ""}`} answer={answer} failure={failure} signIn={signIn} onCancel={() => choose(null)}
             // A sign-in approved after "Change answer" belongs to the answer that was given up.
-            onConnected={(provider) => { if (latestAnswer.current === answer) void test(provider); }} />
+            onConnected={(provider, pick) => { if (latestAnswer.current === answer) void test(provider, pick); }} />
         </div>
       )}
       {!testing && !answer && kept && (
@@ -278,7 +283,7 @@ function Panel({ answer, signIn, failure, onConnected, onCancel }: {
   answer: Answer;
   signIn: number;
   failure: FailedConnection | null;
-  onConnected: (provider: string) => void;
+  onConnected: (provider: string, pick?: ModelPick) => void;
   onCancel: () => void;
 }) {
   const { providers } = useProviders();
@@ -299,7 +304,7 @@ function Panel({ answer, signIn, failure, onConnected, onCancel }: {
     case "chatgpt": return <ChatGptPanel key={signIn} {...props} />;
     case "chatgpt-app": return <ChatGptAppPanel key={signIn} {...props} onCancel={onCancel} />;
     case "none": return <StartPanel {...props} />;
-    case "local": return <LocalPanel {...props} provider={answer.provider} address={described(answer.provider ?? "ollama")?.endpoint_default ?? ""} />;
+    case "local": return <LocalPanel {...props} onUseAnyway={(model_id) => failure && onConnected(failure.provider_id, { model_id, accept_slow: true })} provider={answer.provider} address={described(answer.provider ?? "ollama")?.endpoint_default ?? ""} />;
     default: return <KeyPanel {...props} provider={answer.provider} help={answer.provider === "claude-setup-token" ? described(answer.provider)?.credential_help : undefined} />;
   }
 }
@@ -328,6 +333,10 @@ function Connected({ connection, onConnection, check }: {
     setTrying(null);
     if (result.status === "ready") {
       onConnection(result);
+      return;
+    }
+    if (result.status === "too_slow" || result.status === "no_room") {
+      setProblem(checkProblem(result, inUse?.name ?? "the model you had"));
       return;
     }
     setProblem({ title: `${name} didn’t answer the test message.`,
@@ -364,7 +373,7 @@ function Connected({ connection, onConnection, check }: {
                 <Loader2 className="h-4 w-4 shrink-0 animate-spin motion-reduce:animate-none" aria-hidden="true" /> Sending {trying} a test message…
               </p>
             )}
-            {problem && <ProblemBox problem={problem} />}
+            {problem && <ProblemBox problem={problem} onUseAnyway={(model_id) => void change({ model_id, accept_slow: true }, model_id)} />}
             <button type="button" disabled={trying !== null} onClick={() => setBrowsing(true)} className={`${LINK} disabled:opacity-50`}>{seeAllLabel(connection)}</button>
           </div>
         )}

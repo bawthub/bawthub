@@ -30,6 +30,13 @@ class UpdaterTest {
         assertEquals("main" to Answer.NoApp, pick(Answer.NoApp, Answer.NoApp))
     }
 
+    @Test fun `only a newer app is an update, and up to date names the phone's own version`() {
+        assertEquals(null, Updater.upToDate(offered = 61, installed = 58, installedName = "1.0.53"))
+        for (offered in listOf(58L, 35L)) {
+            assertEquals("The app is up to date (1.0.53).", Updater.upToDate(offered, installed = 58, installedName = "1.0.53"))
+        }
+    }
+
     @Test fun `a sign-in proxy's redirect means signed out`() {
         for (status in listOf(301, 302, 303, 307, 401, 403)) assertTrue(isSignedOut(status))
         for (status in listOf(200, 404, 500, 502)) assertFalse(isSignedOut(status))

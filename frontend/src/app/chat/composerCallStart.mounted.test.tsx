@@ -9,7 +9,7 @@
  * mounted through that mirror; a failed start must clear the request.
  */
 
-import "./RecallEvidence.mounted.dom";
+import "@/lib/testing/dom";
 import assert from "node:assert/strict";
 import test from "node:test";
 import React, { act, useEffect, useRef, useState } from "react";

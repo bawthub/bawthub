@@ -31,8 +31,9 @@ import { prisma } from "./prisma";
 import * as taskStore from "./taskStore";
 import { DISPATCH_ACTOR } from "./agentActivity";
 import { TaskUpdateHandler, claims } from "./taskWrites/handler";
-import type { ClaimedFrom, DispatchMode } from "./taskWrites/claims";
+import type { ClaimedFrom } from "./taskWrites/claims";
 import type { TaskStatusWrite } from "./taskWrites/status";
+import type { DispatchMode } from "@/lib/wire/tasks";
 import { resolveDispatchOrigin } from "./dispatchOrigin";
 import {
   fetchPromptTemplate,

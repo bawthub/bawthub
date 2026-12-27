@@ -77,7 +77,7 @@ class Worklet {
   sent: { type: string; frame?: Float32Array }[] = [];
   port: { postMessage(m: { type: string }): void; onmessage?: (e: { data: object }) => void } = { postMessage: (m) => { this.sent.push(m); } };
   constructor() { if (Context.failWorklet) throw new Error("Missing worklet"); Worklet.instances.push(this); }
-  connect() {}
+  connect(to: unknown) { return to; }
   disconnect() { this.disconnected = true; }
 }
 class Decoder {
@@ -265,6 +265,44 @@ test("a cut reply goes quiet, its late audio never plays, and the next reply's w
   assert.equal(spoken(), "");
   worklet.port.onmessage!({ data: { playedSamples: 48_000 + 24_000 } });
   assert.equal(spoken(), "next");
+  api.shutdownAudio();
+  await settle();
+});
+
+test("in an iPhone app with its own player, the call's voice goes to the app, and a cut reply stops there too", async (t) => {
+  const before = ["window", "document"].map((k) => [k, Object.getOwnPropertyDescriptor(globalThis, k)] as const);
+  t.after(() => { for (const [k, d] of before) if (d) Object.defineProperty(globalThis, k, d); else Reflect.deleteProperty(globalThis, k); });
+  const sent: string[] = [];
+  Object.defineProperty(globalThis, "document", { configurable: true, value: { visibilityState: "visible" } });
+  Object.defineProperty(globalThis, "window", { configurable: true, value: { btoa, Capacitor: {
+    nativePromise: async (_: string, method: string) => {
+      if (method === "info") return { platform: "ios", capabilities: ["handsFree", "systemCall", "speechOut"] };
+      sent.push(method);
+      return { ok: true };
+    },
+    addListener: () => ({ remove() {} }),
+  } } });
+  const { resetShellInfoForTests, shellInfo } = await import("@/lib/nativeShell");
+  t.after(resetShellInfoForTests);
+  await shellInfo();
+  const wires: [unknown, unknown][] = [];
+  const node = () => ({ context: {}, gain: { value: 1, setValueAtTime() {} }, delayTime: { value: 0 }, fftSize: 0, disconnect() {},
+    connect(to: unknown) { wires.push([this, to]); return to; } });
+  const proto = Context.prototype as unknown as Record<string, unknown>;
+  const { createGain } = proto;
+  Object.assign(proto, { createGain: node, createDelay: node, createMediaStreamDestination: () => ({}) });
+  t.after(() => { proto.createGain = createGain; delete proto.createDelay; delete proto.createMediaStreamDestination; });
+
+  const api = setup();
+  const first = Worklet.instances.length;
+  const processor = await api.setupAudio(true);
+  const [, tap] = Worklet.instances.slice(first);
+  const outputs = wires.filter(([from]) => from === processor.outputGain).map(([, to]) => to);
+  assert.deepEqual(outputs, [tap], "the voice reaches the app's player and not the page's output");
+  tap!.port.onmessage!({ data: { pcm: new Int16Array(1920), sound: true, epoch: 0 } });
+  assert.ok(sent.includes("speechFrame"));
+  processor.cutReply!();
+  assert.equal(sent.at(-1), "speechClear");
   api.shutdownAudio();
   await settle();
 });

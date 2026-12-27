@@ -4,6 +4,9 @@ import { useState } from "react";
 import { Copy, KeyRound, Loader2, Trash2 } from "lucide-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/lib/ui";
+import { useSaveSection } from "@/lib/ui/SaveBar";
+import { confirmAction } from "@/lib/ui/confirmAction";
+import LoadError from "../../../_components/LoadError";
 import { claudeCodeTokenCommand, createPersonalToken, listPersonalTokens, revokePersonalToken } from "@/lib/auth/authClient";
 import { formatRelativeTime } from "@/lib/dates";
 import { copyToClipboard } from "@/lib/clipboard";
@@ -24,12 +27,21 @@ export default function PersonalTokensSection() {
   const refresh = () => void queryClient.invalidateQueries({ queryKey: TOKENS_KEY });
   const create = useMutation({ mutationFn: createPersonalToken, onSuccess: () => { setName(""); setCopyStatus(""); refresh(); } });
   const revoke = useMutation({ mutationFn: revokePersonalToken, onSuccess: refresh });
+  useSaveSection({ dirty: !!name.trim(), discard: () => setName("") });
   const mcpUrl = tokens.data?.mcpUrl ?? null;
   const minted = create.data;
 
   async function copy(value: string) {
     setCopyStatus((await copyToClipboard(value)) ? "Copied." : "Couldn't copy automatically. Select and copy it.");
   }
+
+  const askRevoke = async (token: { id: string; name: string }) => {
+    if (await confirmAction({
+      title: `Revoke “${token.name}”?`,
+      description: "Whatever uses it loses access within a minute. A revoked token can't be brought back.",
+      confirmLabel: "Revoke token",
+    })) revoke.mutate(token.id);
+  };
 
   return (
     <section className="rounded-2xl border border-[var(--border-default)] bg-[var(--surface-2)] p-4 sm:p-5" aria-labelledby="personal-tokens-title">
@@ -66,7 +78,7 @@ export default function PersonalTokensSection() {
         className="mt-4 flex min-w-0 flex-wrap items-center gap-2"
         onSubmit={(e) => {
           e.preventDefault();
-          if (name.trim()) create.mutate(name.trim());
+          if (name.trim() && !create.isPending) create.mutate(name.trim());
         }}
       >
         <input
@@ -88,12 +100,12 @@ export default function PersonalTokensSection() {
           <p className="inline-flex items-center gap-2 text-body text-white/60">
             <Loader2 aria-hidden className="h-4 w-4 animate-spin" /> Loading tokens…
           </p>
-        ) : tokens.isError ? (
-          <p role="alert" className="text-body text-rose-200">{tokens.error.message}</p>
+        ) : !tokens.data ? (
+          <LoadError what="Connection tokens" load={tokens} />
         ) : tokens.data.tokens.length === 0 ? (
           <p className="text-body text-white/60">No connection tokens.</p>
         ) : (
-          <ul className="space-y-2">
+          <><LoadError what="Connection tokens" load={tokens} /><ul className="space-y-2">
             {tokens.data.tokens.map((t) => (
               <li key={t.id} className="flex items-center gap-3 rounded-xl border border-white/10 px-3 py-2">
                 <KeyRound aria-hidden className="h-4 w-4 shrink-0 text-white/60" />
@@ -103,12 +115,12 @@ export default function PersonalTokensSection() {
                     Created {formatRelativeTime(t.createdAt)} · {t.lastUsedAt ? `last used ${formatRelativeTime(t.lastUsedAt)}` : "never used"}
                   </span>
                 </span>
-                <Button variant="ghost" size="sm" aria-label={`Revoke ${t.name}`} disabled={revoke.isPending} onClick={() => revoke.mutate(t.id)}>
+                <Button variant="ghost" size="sm" className="pointer-coarse:min-h-11 pointer-coarse:min-w-11" aria-label={`Revoke ${t.name}`} disabled={revoke.isPending} onClick={() => void askRevoke(t)}>
                   <Trash2 aria-hidden className="h-4 w-4" /> Revoke
                 </Button>
               </li>
             ))}
-          </ul>
+          </ul></>
         )}
         {revoke.isError ? <p role="alert" className="text-body text-rose-200">{revoke.error.message}</p> : null}
       </div>

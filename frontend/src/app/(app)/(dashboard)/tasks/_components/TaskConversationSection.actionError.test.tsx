@@ -1,9 +1,9 @@
+import type { TaskConversationContext } from "@/lib/wire/tasks";
 import assert from "node:assert/strict";
 import test, { before, mock } from "node:test";
 import React, { act, useState } from "react";
 import { Window } from "happy-dom";
 import { MemoryRouter } from "react-router-dom";
-import type { TaskConversationContext } from "@/app/tasks/taskContext/api";
 
 const window = new Window({ url: "http://localhost/tasks/TASK-1929" });
 Object.defineProperties(globalThis, {

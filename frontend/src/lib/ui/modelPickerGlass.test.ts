@@ -8,8 +8,9 @@ import { AddModelDialog } from "@/app/models/AddModelDialog";
 import { ModelPickerModal } from "@/app/models/ModelPickerModal";
 import { ViewportOverlay } from "./ViewportOverlay";
 
-const picker = readFileSync(new URL("../../app/models/ModelPickerModal.tsx", import.meta.url), "utf8");
-const endpoints = readFileSync(new URL("../../app/models/EndpointPickerList.tsx", import.meta.url), "utf8");
+const read = (file: string) => readFileSync(new URL(`../../app/models/${file}`, import.meta.url), "utf8");
+const picker = read("ModelPickerShell.tsx") + read("ModelPickerModal.tsx") + read("MediaModelPicker.tsx");
+const endpoints = read("EndpointPickerList.tsx");
 
 test("model picker has one glass blur, no animated glass transform or blurred scrim", () => {
   assert.match(picker, /"floating-glass-surface/);

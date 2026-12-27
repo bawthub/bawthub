@@ -7,24 +7,26 @@ import { useLiveRefresh } from "@/lib/notifications/liveRefresh";
 import { notifyRequestFailure } from "@/lib/notifications/notifyRequestFailure";
 import { LocalVideoFlow, waitForSwitch, type FlowResult, type PendingHandoff } from "./_lib/localVideoFlow";
 import { useInfiniteQuery, useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { Sparkles } from "lucide-react";
+import { Sparkles, TriangleAlert } from "lucide-react";
+import { AddLibraryModelDialog } from "@/app/models/AddLibraryModelDialog";
+import { MediaModelPicker } from "@/app/models/MediaModelPicker";
+import { defaultMediaModel, hasEnded, KIND_WORDS, mediaCompany, modelsOfKind, reloadMediaModels, useMediaModels, type MediaModel } from "@/app/models/mediaModels";
+import { useIsAdmin } from "@/lib/useIsAdmin";
+import { useMediaProviders } from "@/app/models/useMediaProviders";
 import {
-  FALLBACK_MEDIA_PROVIDERS,
   mediaApi,
   type MediaGeneration,
   type MediaGenerationRequest,
-  type MediaProviderCapabilities,
-  type MediaProviderId,
 } from "./_lib/mediaApi";
 import {
-  alternateProvider,
+  alternateModel,
   buildAlternateProviderRequest,
   providerOffReason,
 } from "./_lib/providerSettings";
 import {
   addItem, galleryItems, GENERATIONS_PER_PAGE, nextOffset, removeItem, replaceItems, type GenerationPages,
 } from "./_lib/generationPages";
-import { studioScope, supportedChoice, supportedDuration, useStudioPreferences } from "./_lib/useStudioPreferences";
+import { studioScope, supportedChoice, useStudioPreferences } from "./_lib/useStudioPreferences";
 import PromptBar from "./_components/PromptBar";
 import { modeFromPath } from "./StudioSubNav";
 import GenerationCard from "./_components/GenerationCard";
@@ -34,13 +36,6 @@ import RetryButton from "../tasks/_components/RetryButton";
 import MediaLightbox from "./_components/MediaLightbox";
 import LocalVideoPanel from "./_components/LocalVideoPanel";
 import HandoffConfirmDialog from "./_components/HandoffConfirmDialog";
-
-type Mode = "image" | "video";
-
-const MODE_DEFAULTS: Record<Mode, { aspectRatio: string; resolution: string }> = {
-  image: { aspectRatio: "2:3", resolution: "1k" },
-  video: { aspectRatio: "16:9", resolution: "720p" },
-};
 
 export default function StudioPage() {
   const queryClient = useQueryClient();
@@ -57,7 +52,7 @@ export default function StudioPage() {
   const setLastMode = useStudioPreferences((state) => state.setLastMode);
   useEffect(() => { setLastMode(selectedUser, mode); }, [mode, selectedUser, setLastMode]);
   const saved = useStudioPreferences((state) => state.byScope[scope]);
-  const selectProvider = useStudioPreferences((state) => state.selectProvider);
+  const selectModel = useStudioPreferences((state) => state.selectModel);
   const setOptions = useStudioPreferences((state) => state.setOptions);
   const setDraft = useStudioPreferences((state) => state.setDraft);
   const setOriginal = useStudioPreferences((state) => state.setOriginal);
@@ -81,44 +76,43 @@ export default function StudioPage() {
   }, [submissionNotice, handoffBusy]);
   // The scope and provider Generate last re-checked and found still off.
   const [stillOff, setStillOff] = useState<string | null>(null);
+  const [modelWindow, setModelWindow] = useState<"pick" | "add" | null>(null);
   const [rerunningId, setRerunningId] = useState<string | null>(null);
 
-  const { data: providerData, refetch: refetchProviders } = useQuery({
-    queryKey: ["media-providers"],
-    queryFn: () => mediaApi.providers(),
-    // Re-read on every Studio visit, inside the app-wide freshness window
-    // too: a key added in Settings turns a provider on.
-    staleTime: 0,
-    refetchOnMount: "always",
-  });
-  const providers = useMemo(
-    () => providerData?.providers ?? FALLBACK_MEDIA_PROVIDERS,
-    [providerData?.providers],
-  );
-  // An explicit choice stays (it says why it's off); otherwise prefer one that can run.
-  const ready = (item: MediaProviderCapabilities) => item.configured !== false;
-  const provider: MediaProviderId = (
-    providers.find((item) => item.provider === saved?.provider && item.media_types.includes(mode))
-    ?? providers.find((item) => item.provider === providerData?.default_provider && item.media_types.includes(mode) && ready(item))
-    ?? providers.find((item) => item.media_types.includes(mode) && ready(item))
-    ?? providers.find((item) => item.media_types.includes(mode))
-  )?.provider ?? "grok";
+  const { data: providerData, refetch: refetchProviders } = useMediaProviders();
+  const providers = useMemo(() => providerData?.providers ?? [], [providerData?.providers]);
+  const { library } = useMediaModels();
+  const canManage = useIsAdmin();
+  const models = modelsOfKind(library, mode);
+  // Studio's own choice, else the default everyone uses. A chosen one stays, and says why it can't run.
+  const picked = models.find((item) => item.id === saved?.modelId);
+  const fallback = defaultMediaModel(library, mode);
+  const model = picked ?? fallback ?? models[0];
+  // Keep the picked model's name current, for when it is gone.
+  useEffect(() => {
+    if (picked && picked.display_name !== saved?.modelName) selectModel(scope, picked);
+  }, [picked, saved?.modelName, scope, selectModel]);
+  const ended = !!model && hasEnded(model);
+  const provider = model?.provider ?? "";
   const providerSettings = saved?.byProvider?.[provider];
   const selectedProvider = providers.find((item) => item.provider === provider);
   // TASK-3682: a provider that can't run here is off; say why instead of failing.
-  const providerOff = providerOffReason(selectedProvider, providers, mode);
-  // One tap out, right in the notice: on touch a draft hides the provider picker.
+  const providerOff = providerOffReason(selectedProvider, providers, mode, canManage);
+  // Someone removed the picked model: say which one runs instead, unless that one has a notice of its own.
+  const removedPick = library && saved?.modelId !== undefined && !picked && fallback && !ended && !providerOff
+    ? `${saved.modelName ?? "The model you picked"} was removed. Studio now uses ${fallback.display_name}, the default.` : null;
+  // One tap out, right in the notice: on touch a draft hides the model picker.
   const switchTo = providerOff
-    ? providers.find((item) => item.provider !== provider && item.media_types.includes(mode) && ready(item))
+    ? models.find((item) => item.provider !== provider && !hasEnded(item) && providers.some((other) => other.provider === item.provider && other.configured !== false))
     : undefined;
   const checkedOff = !!providerOff && stillOff === `${scope}:${provider}`;
   const localVideoOn = mode === "video" && provider === "local-video" && !providerOff;
   const aspectRatio = supportedChoice(providerSettings?.aspectRatio, selectedProvider?.aspect_ratios[mode],
-    selectedProvider?.default_aspect_ratios[mode] ?? MODE_DEFAULTS[mode].aspectRatio);
+    selectedProvider?.default_aspect_ratios[mode]);
   const resolution = supportedChoice(providerSettings?.resolution, selectedProvider?.resolutions[mode],
-    selectedProvider?.default_resolutions[mode] ?? MODE_DEFAULTS[mode].resolution);
-  const duration = supportedDuration(providerSettings?.duration, selectedProvider?.durations?.[mode],
-    selectedProvider?.default_durations?.[mode] ?? 5);
+    selectedProvider?.default_resolutions[mode]);
+  const duration = supportedChoice(providerSettings?.duration, selectedProvider?.durations?.[mode],
+    selectedProvider?.default_durations?.[mode]) ?? 5;
   const negativePrompt = providerSettings?.negativePrompt ?? "";
   const { data: localModel, error: localModelError } = useQuery({
     queryKey: ["local-video-model"],
@@ -153,16 +147,6 @@ export default function StudioPage() {
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["local-video-model"] }),
   });
 
-  const imageProviders = useMemo(
-    () => providers.filter((item) => item.media_types.includes("image")),
-    [providers],
-  );
-  const providerOptions = useMemo(
-    () => providers
-      .filter((item) => item.media_types.includes(mode))
-      .map((item) => ({ value: item.provider, label: item.label })),
-    [mode, providers],
-  );
   const aspectOptions = useMemo(
     () =>
       (selectedProvider?.aspect_ratios[mode] ?? []).map((value) => ({
@@ -198,15 +182,11 @@ export default function StudioPage() {
 
   const queryKey = useMemo(() => ["media-generations", mode] as const, [mode]);
 
-  const handleProviderChange = useCallback(
-    (nextProvider: string) => {
-      if (!providers.some((item) => item.provider === nextProvider && item.media_types.includes(mode))) return;
-      selectProvider(scope, nextProvider);
-      setSubmissionError(null);
-      setSubmissionNotice(null);
-    },
-    [mode, providers, scope, selectProvider, setSubmissionError, setSubmissionNotice],
-  );
+  const handleModelChange = useCallback((next: MediaModel | null) => {
+    selectModel(scope, next);
+    setSubmissionError(null);
+    setSubmissionNotice(null);
+  }, [scope, selectModel, setSubmissionError, setSubmissionNotice]);
   const handleAspectChange = useCallback((value: string) =>
     setOptions(scope, provider, { aspectRatio: value }), [scope, provider, setOptions]);
   const handleResolutionChange = useCallback((value: string) =>
@@ -326,9 +306,9 @@ export default function StudioPage() {
         ...(originalPrompt ? { original_prompt: originalPrompt } : {}),
         ...(selectedProvider?.negative_prompt && negativePrompt.trim()
           ? { negative_prompt: negativePrompt.trim() } : {}),
-        provider,
+        // With no models at all, the server says how to add one.
+        ...(model ? { provider: model.provider, model: model.model_id } : {}),
         media_type: mode,
-        model: selectedProvider?.default_models[mode],
         aspect_ratio: aspectRatio,
         resolution,
         source_image: sourceImage,
@@ -350,6 +330,7 @@ export default function StudioPage() {
       runLocalFlow,
       selectedUser,
       mode,
+      model,
       provider,
       selectedProvider,
       aspectRatio,
@@ -363,6 +344,12 @@ export default function StudioPage() {
     (prompt: string, sourceImage?: string, originalPrompt?: string): Promise<boolean> | boolean => {
       setSubmissionNotice(null);
       setSubmissionError(null);
+      // Without the list, the chosen model and its sizes are unknown; don't pay for another one.
+      if (!library) {
+        reloadMediaModels();
+        setSubmissionError("Your models haven't loaded yet, so nothing was sent. Checking again now. Try once more in a moment.");
+        return false;
+      }
       if (!providerOff && (provider !== "local-video" || localModel?.installed)) {
         return submit(prompt, sourceImage, originalPrompt);
       }
@@ -389,7 +376,8 @@ export default function StudioPage() {
               queryKey: ["local-video-model"], queryFn: () => mediaApi.localVideoModel(), staleTime: 0,
             });
             if (!model.installed) {
-              setSubmissionError("Install the local Wan 2.2 weights before generating video.");
+              setSubmissionError(canManage ? "Install the local Wan 2.2 weights before generating video."
+                : "The local Wan 2.2 weights aren't installed. An admin can install them here in Studio.");
               return false;
             }
           } catch {
@@ -401,19 +389,19 @@ export default function StudioPage() {
       };
       return check().finally(() => { rechecking.current = false; });
     },
-    [submit, providerOff, provider, scope, localModel?.installed, queryClient, refetchProviders, setSubmissionNotice, setSubmissionError],
+    [submit, library, canManage, providerOff, provider, scope, localModel?.installed, queryClient, refetchProviders, setSubmissionNotice, setSubmissionError, setStillOff],
   );
 
   const handleAlternateRerun = useCallback(
-    (generation: MediaGeneration, target?: MediaProviderCapabilities) => {
-      const alternate = target ?? alternateProvider(generation.provider, imageProviders);
+    (generation: MediaGeneration) => {
+      const alternate = alternateModel(generation.provider, library, providers);
       if (!alternate || createMutation.isPending) return;
-      const { request, notice } = buildAlternateProviderRequest(generation, alternate);
+      const { request, notice } = buildAlternateProviderRequest(generation, alternate.provider, alternate.model.model_id);
       setRerunningId(generation.id);
-      setSubmissionNotice(notice ?? `Running the same image with ${alternate.label}`);
+      setSubmissionNotice(notice ?? `Running the same image with ${alternate.provider.label}`);
       createMutation.mutate(request);
     },
-    [createMutation, imageProviders, setRerunningId, setSubmissionNotice],
+    [createMutation, library, providers, setRerunningId, setSubmissionNotice],
   );
 
   const handleDelete = useCallback(
@@ -444,16 +432,38 @@ export default function StudioPage() {
 
   // Everything transient lives in the composer's fixed dock, never in the
   // page flow, so status changes don't shove the gallery around.
-  const dock = (providerOff || localVideoOn || handoff || submissionNotice || submissionError) ? (
+  const noModels = !!library && !models.length;
+  const dock = (noModels || ended || removedPick || providerOff || localVideoOn || handoff || submissionNotice || submissionError) ? (
     <>
-      {providerOff && (
+      {(noModels || ended) && (
+        <div role="alert" className="flex items-center gap-3 rounded-xl border border-amber-300/25 bg-slate-900/90 px-3 py-1 text-label text-amber-100">
+          <TriangleAlert className="h-4 w-4 shrink-0 text-amber-300" />
+          <span className="min-w-0 flex-1 break-words py-1">{model ? `${mediaCompany(model.provider)} no longer offers ${model.display_name}.` : `There are no ${KIND_WORDS[mode].one} models yet.${canManage ? "" : " An admin can add one in Settings → Models."}`}</span>
+          {(model || canManage) && <button type="button" aria-haspopup="dialog" onClick={() => setModelWindow(model ? "pick" : "add")}
+            className="min-h-11 shrink-0 rounded-lg px-2 font-medium text-cyan-200 hover:bg-cyan-400/10 focus-visible:outline-2 focus-visible:outline-cyan-300">
+            {model ? "Pick another" : "Add model"}
+          </button>}
+        </div>
+      )}
+      {removedPick && (
+        <div className="rounded-xl bg-slate-900/90">
+          <Notice tone="warning" live onDismiss={() => selectModel(scope, null)}
+            action={<button type="button" aria-haspopup="dialog" onClick={() => setModelWindow("pick")}
+              className="min-h-9 rounded-lg px-2 text-label font-medium text-cyan-200 hover:bg-cyan-400/10 focus-visible:outline-2 focus-visible:outline-cyan-300 pointer-coarse:min-h-11">
+              Pick another
+            </button>}>
+            {removedPick}
+          </Notice>
+        </div>
+      )}
+      {providerOff && !ended && (
         <div role={checkedOff ? "alert" : "status"} className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border border-amber-300/25 bg-slate-900/90 px-3 py-2 text-body text-amber-100">
           <span className="min-w-0 flex-[1_1_16rem] break-words py-1">{checkedOff ? `Checked again: ${providerOff.text}` : providerOff.text}</span>
-          {switchTo && <button type="button" onClick={() => handleProviderChange(switchTo.provider)}
+          {switchTo && <button type="button" onClick={() => handleModelChange(switchTo)}
             className="inline-flex min-h-11 items-center text-cyan-200 underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-cyan-300">
-            Switch to {switchTo.label}
+            Switch to {switchTo.display_name}
           </button>}
-          {providerOff.needsKey && <Link to="/settings/models" className="inline-flex min-h-11 items-center text-cyan-200 underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-cyan-300">
+          {providerOff.needsKey && canManage && <Link to="/settings/models" className="inline-flex min-h-11 items-center text-cyan-200 underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-cyan-300">
             Open Settings → Models
           </Link>}
         </div>
@@ -464,8 +474,8 @@ export default function StudioPage() {
           gpu={gpuStatus} gpuError={gpuStatusError}
           busy={handoffBusy || !!handoff}
           onRestore={() => void runLocalFlow(() => localFlow.current.beginRestore(selectedUser), "Checking the GPU…")}
-          install={{ run: () => installModel.mutate(), pending: installModel.isPending, error: installModel.error }}
-          remove={{ run: () => removeModel.mutate(), pending: removeModel.isPending, error: removeModel.error }}
+          install={canManage ? { run: () => installModel.mutate(), pending: installModel.isPending, error: installModel.error } : undefined}
+          remove={canManage ? { run: () => removeModel.mutate(), pending: removeModel.isPending, error: removeModel.error } : undefined}
         />
       )}
       {handoff && (
@@ -517,7 +527,7 @@ export default function StudioPage() {
           </p>
           <div className="mt-4 flex items-center gap-1.5 text-caption text-cyan-100/65">
             <Sparkles className="h-3.5 w-3.5" />
-            <span>Choose a provider below</span>
+            <span>Choose a model below</span>
           </div>
         </div>
       )}
@@ -532,7 +542,7 @@ export default function StudioPage() {
         <div className="@container px-3 pb-6 sm:px-4 lg:px-6">
           <GalleryColumns>
             {generations.map((gen) => {
-              const alternate = gen.media_type === "image" ? alternateProvider(gen.provider, imageProviders) : undefined;
+              const alternate = gen.media_type === "image" ? alternateModel(gen.provider, library, providers) : undefined;
               return (
                 <GenerationCard
                   key={gen.id}
@@ -544,7 +554,7 @@ export default function StudioPage() {
                   onAskDelete={() => setConfirmDeleteId(gen.id)}
                   onConfirmDelete={() => handleDelete(gen)}
                   onCancelDelete={() => setConfirmDeleteId(null)}
-                  alternateLabel={alternate?.label}
+                  alternateLabel={alternate?.provider.label}
                   onRerun={() => handleAlternateRerun(gen)}
                   rerunDisabled={createMutation.isPending}
                   rerunning={rerunningId === gen.id}
@@ -572,25 +582,35 @@ export default function StudioPage() {
         onOriginalChange={handleOriginalChange}
         attachmentScope={`__studio-imagine__:${scope}`}
         disabled={createMutation.isPending || handoffBusy || !!handoff}
-        provider={provider}
-        providerOptions={providerOptions}
-        onProviderChange={handleProviderChange}
-        aspectRatio={aspectRatio}
+        model={model ? { name: model.display_name, provider: model.provider, ended } : null}
+        onPickModel={() => setModelWindow("pick")}
+        pickingModel={modelWindow !== null}
+        aspectRatio={aspectRatio ?? ""}
         aspectOptions={aspectOptions}
         onAspectRatioChange={handleAspectChange}
         duration={duration}
         onDurationChange={handleDurationChange}
         durationOptions={durationOptions}
-        imageInput={selectedProvider?.image_input ?? true}
+        imageInput={(selectedProvider?.image_input ?? true) && model?.image_input !== false}
         onExpand={mode === "video" ? handleExpandPrompt : undefined}
         onHeightChange={setPromptBarHeight}
         dock={dock}
         negativePrompt={negativePrompt}
         onNegativePromptChange={selectedProvider?.negative_prompt && mode === "video" ? handleNegativeChange : undefined}
-        resolution={resolution}
+        resolution={resolution ?? ""}
         resolutionOptions={resolutionOptions}
         onResolutionChange={handleResolutionChange}
       />
+
+      {modelWindow === "pick" && (
+        <MediaModelPicker kind={mode} use="studio" value={saved?.modelId ?? null}
+          onPick={handleModelChange}
+          onClose={() => setModelWindow(null)} onAddModel={canManage ? () => setModelWindow("add") : undefined} />
+      )}
+      {modelWindow === "add" && (
+        <AddLibraryModelDialog start={{ kind: mode }} onClose={() => setModelWindow(null)}
+          onMediaAdded={(added) => selectModel(studioScope(selectedUser, added.kind), added)} />
+      )}
 
       {selectedGen && (
         <MediaLightbox
@@ -604,14 +624,10 @@ export default function StudioPage() {
             setSelectedGen(null);
             handleUsePrompt(text);
           }}
-          alternateProvider={
-            selectedGen.media_type === "image"
-              ? alternateProvider(selectedGen.provider, imageProviders)
-              : undefined
-          }
+          alternateLabel={selectedGen.media_type === "image" ? alternateModel(selectedGen.provider, library, providers)?.provider.label : undefined}
           rerunning={rerunningId === selectedGen.id}
-          onRerun={(target) => {
-            handleAlternateRerun(selectedGen, target);
+          onRerun={() => {
+            handleAlternateRerun(selectedGen);
             setSelectedGen(null);
           }}
         />

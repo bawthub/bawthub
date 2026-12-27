@@ -12,13 +12,11 @@ import android.os.Environment
 import android.provider.MediaStore
 import android.util.Base64
 import android.util.Log
-import android.webkit.CookieManager
 import android.webkit.MimeTypeMap
 import android.webkit.WebView
 import android.widget.Toast
 import androidx.core.content.FileProvider
 import java.io.File
-import java.net.HttpURLConnection
 import java.net.URL
 import kotlin.concurrent.thread
 
@@ -80,12 +78,8 @@ object ImageActions {
             else java.net.URLDecoder.decode(src.substring(comma + 1), "UTF-8").toByteArray()
             return write(dir, bytes.inputStream(), type, "image")
         }
-        val conn = URL(src).openConnection() as HttpURLConnection
-        CookieManager.getInstance().getCookie(src)?.let { conn.setRequestProperty("Cookie", it) }
-        conn.connectTimeout = 15000
-        conn.readTimeout = 30000
+        val conn = PageFetch.open(src)
         try {
-            if (conn.responseCode !in 200..299) error("HTTP ${conn.responseCode}")
             val type = conn.contentType?.substringBefore(';')?.trim()?.takeIf { it.startsWith("image/") }
                 ?: "image/png"
             val base = URL(src).path.substringAfterLast('/').substringBeforeLast('.').ifEmpty { "image" }

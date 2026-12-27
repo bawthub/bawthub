@@ -1,5 +1,5 @@
 // TASK-3770: voice being off is a choice, not a failure; a real failure still reports.
-import "./chat/RecallEvidence.mounted.dom";
+import "@/lib/testing/dom";
 import assert from "node:assert/strict";
 import test, { before, mock } from "node:test";
 import React, { act } from "react";
@@ -24,9 +24,9 @@ const cases = [
   { name: "off", capability: () => Response.json({ voice: false, ops: true, nameService: true }), voices: 503, asks: false, notices: [], listed: 0, page: "off" },
   { name: "on", capability: () => Response.json({ voice: true, ops: true, nameService: true }), voices: 200, asks: true, notices: [], listed: 1, page: "shown" },
   { name: "on, backend failing", capability: () => Response.json({ voice: true, ops: true, nameService: true }), voices: 503, asks: true,
-    notices: ["Couldn't load the voice list (HTTP 503)."], listed: 0, page: "shown" },
+    notices: ["Couldn't load the voice list: HTTP 503."], listed: 0, page: "shown" },
   { name: "check failed", capability: () => new Response("", { status: 502 }), voices: 502, asks: true,
-    notices: ["Couldn't load the voice list (HTTP 502)."], listed: 0, page: "shown" },
+    notices: ["Couldn't load the voice list: HTTP 502."], listed: 0, page: "shown" },
 ] as const;
 
 for (const c of cases) {

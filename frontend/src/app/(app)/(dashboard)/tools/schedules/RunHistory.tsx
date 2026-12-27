@@ -74,7 +74,7 @@ export default function RunHistory({ user, schedule }: { user: string; schedule:
     <div className="flex items-center gap-2"><h3 className="font-semibold flex-1">Run log <span className="text-white/50 font-normal">· {query.data?.total_count ?? "…"}</span></h3><button className="schedule-button" aria-label="Refresh run log" disabled={query.isFetching} onClick={() => void query.refetch()}><RefreshCw size={15} className={query.isFetching ? "animate-spin" : ""} /></button></div>
     {query.isLoading && <p role="status">Loading run log…</p>}
     {query.error && <div role="alert" className="schedule-error">{query.error.message}</div>}
-    {query.data && !query.data.runs.length && <p className="py-4 text-body text-white/60">No runs yet. Saving does not immediately send the prompt.</p>}
+    {query.data && !query.error && !query.data.runs.length && <p className="py-4 text-body text-white/60">No runs yet. Saving does not immediately send the prompt.</p>}
     <RunLog rows={(query.data?.runs ?? []).map((run) => ({ run, schedule }))} user={user} />
     {query.data && (offset > 0 || query.data.total_count > 20) && <div className="flex flex-wrap items-center gap-3">
       <button className="schedule-button" disabled={offset === 0 || query.isFetching} onClick={() => setOffset(Math.max(0, offset - 20))}>Previous</button>

@@ -1,3 +1,4 @@
+import type { NotificationReadScope } from "@/lib/wire/notifications";
 import { onAppResync } from "@/lib/appResync";
 import type { UnreadByBot } from "@/lib/notificationSeverity";
 import { onAppEvent, type AppEventSource } from "@/lib/appEvents";
@@ -23,14 +24,6 @@ export interface FeedSnapshot<Row extends FeedRow = FeedRow> {
   unreadByBot: UnreadByBot;
   /** Server clock of the read (ms); events older than it are already in it. */
   asOf?: number;
-}
-
-export interface NotificationReadScope {
-  read_at: string;
-  all?: boolean;
-  ids?: string[];
-  bot_id?: string | null;
-  approval_request_ids?: string[];
 }
 
 export interface NotificationChangedEvent {

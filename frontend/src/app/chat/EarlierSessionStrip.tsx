@@ -1,5 +1,5 @@
 import { ArrowLeft, History, X } from "lucide-react";
-import { SessionBackLink } from "./threads/SessionBackLink";
+import { SessionBackLink } from "@/lib/SessionBackLink";
 import { SessionContextLabel } from "./threads/SessionContextLabel";
 import type { useEarlierSession } from "./threads/useEarlierSession";
 

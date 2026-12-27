@@ -58,12 +58,12 @@ test("a new version of an approved Playground item adds no entry and puts its li
   const artifactId = "pg_01JABCDEFGHJKMNPQRSTVWXYZ0";
   await replaceLookAt("test-user", [{ text: "Approve this", link: `/bots/playground?open=${artifactId}` }], "examplebot");
   await dismissLookAtArtifact("test-user", artifactId);
-  assert.deepEqual(await readActiveLookAt("test-user"), []);
+  assert.deepEqual((await readActiveLookAt("test-user")).items, []);
   const response = await app.request("/internal/notifications/playground", {
     method: "POST", headers: { "content-type": "application/json" },
     body: JSON.stringify({ artifactId, botId: "nova", userId: "test-user", title: "Nova", message: "Sunset", revision: 2 }),
   });
   assert.equal(response.status, 200);
-  assert.deepEqual((await readActiveLookAt("test-user")).map((item) => item.text), ["Approve this"]);
+  assert.deepEqual((await readActiveLookAt("test-user")).items.map((item) => item.text), ["Approve this"]);
   assert.equal(await prisma.botReplyNotification.count({ where: { turnId: `playground-${artifactId}` } }), 0);
 });

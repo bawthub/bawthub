@@ -5,6 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import patch
 
 from house_reconcile import House
@@ -12,7 +13,7 @@ from house_reconcile_host import Host, definition_hashes, run, write_changed
 
 
 class HostTests(unittest.TestCase):
-    def settings(self, root, count=0):
+    def settings(self, root, count=0) -> dict[str, Any]:
         candidate = root / "candidate.json"
         pool = root / "desired-pool.json"
         candidate.write_text('{"services":{}}\n')
@@ -341,7 +342,7 @@ class HostTests(unittest.TestCase):
     def test_frozen_inputs_recover_old_image_and_environment(self):
         with tempfile.TemporaryDirectory() as temporary:
             host, _ = self.replace_host(Path(temporary))
-            definition = {
+            definition: dict[str, Any] = {
                 "image": "${AGENT_BRIDGE_IMAGE_REF}",
                 "container_name": "${TENANT_NAME:-bawthub}-house-h1",
                 "environment": {
@@ -382,7 +383,7 @@ class HostTests(unittest.TestCase):
     def test_frozen_inputs_refuse_unrecoverable_variable(self):
         with tempfile.TemporaryDirectory() as temporary:
             host, _ = self.replace_host(Path(temporary))
-            definition = {
+            definition: dict[str, Any] = {
                 "image": "${AGENT_BRIDGE_IMAGE_REF}",
                 "mem_limit": "${HOUSE_MEMORY}",
             }
@@ -476,7 +477,11 @@ class HostTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             host, _ = self.replace_host(Path(temporary))
             held = {"houses": [{"house": "h1", "reservation": host.run_id}]}
-            for effect in ({"return_value": held}, {"side_effect": ValueError("lost")}):
+            effects: list[dict[str, Any]] = [
+                {"return_value": held},
+                {"side_effect": ValueError("lost")},
+            ]
+            for effect in effects:
                 host.journal.update(status="running", reserved=[], replacing={})
                 with patch.object(host, "runtime", **effect):
                     host.settle_failure()

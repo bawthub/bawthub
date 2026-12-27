@@ -8,10 +8,18 @@ export type WorktreeRead =
   | { kind: "text"; text: string; truncated: boolean }
   | { kind: "binary" }
   | { kind: "missing" }
+  | { kind: "refused" }
   | { kind: "unsupported" };
 
-/** Bounded regular-file read. Never follows a final symlink or opens a FIFO blocking. */
-export async function readWorktreeFile(root: string, file: string): Promise<WorktreeRead> {
+/** Whether the file at this real path (no symlinks left in it) may be read. */
+export type MayRead = (root: string, real: string) => Promise<boolean>;
+
+/**
+ * Bounded regular-file read. Never follows a final symlink or opens a FIFO
+ * blocking. `mayRead` is asked about the file that was opened, so a folder
+ * swapped underneath can't show a file it didn't allow.
+ */
+export async function readWorktreeFile(root: string, file: string, mayRead?: MayRead | null): Promise<WorktreeRead> {
   const candidate = path.resolve(root, file);
   try {
     const realFile = await realPathInside(root, candidate);
@@ -25,8 +33,14 @@ export async function readWorktreeFile(root: string, file: string): Promise<Work
     const handle = await fs.open(candidate, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
     try {
       const opened = await handle.stat();
+      const real = await realPathInside(root, candidate);
       if (!opened.isFile() || opened.ino !== before.ino || opened.dev !== before.dev
-        || !await realPathInside(root, candidate)) return { kind: "unsupported" };
+        || !real) return { kind: "unsupported" };
+      if (mayRead) {
+        const named = await fs.lstat(real);
+        if (named.ino !== opened.ino || named.dev !== opened.dev) return { kind: "unsupported" };
+        if (!await mayRead(await fs.realpath(root), real)) return { kind: "refused" };
+      }
       const buffer = Buffer.alloc(MAX_FILE_BYTES + 1);
       let size = 0;
       while (size < buffer.length) {

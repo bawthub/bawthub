@@ -14,10 +14,11 @@ let httpStatus = 200;
 let fetches: string[] = [];
 let onLookup: (() => Promise<void>) | undefined;
 let malformed = false;
+const published: string[] = [];
 before(async () => {
   mock.module("./prisma", { namedExports: { prisma: db } });
   mock.module("./llmUrl", { namedExports: { resolveLlmUrl: async () => "http://llm.test" } });
-  mock.module("./taskWrites/publish", { namedExports: { publishTaskChanged: async () => {} } });
+  mock.module("./taskWrites/publish", { namedExports: { publishTaskChanged: async (ids: Set<string>) => { published.push(...ids); } } });
   mock.method(Date, "now", () => now);
   api = await import("./taskDispatchDelivery");
   handler = await import("./taskWrites/handler");
@@ -154,7 +155,9 @@ test("a receipt from an earlier attempt does not hide the current admission", as
 
 test("a chat completion fallback is never released based on an empty delivery lookup", async () => {
   const { taskId, trigger } = await admission();
+  published.length = 0;
   await api.recordTaskDispatchChatFallback(taskId, trigger);
+  assert.deepEqual(published, [taskId], "open task pages count it");
   now += 400_000;
   assert.equal(await api.reconcileTaskDispatchDelivery(taskId), null);
   assert.equal((await current(taskId)).dispatchClaimId, trigger);
@@ -165,7 +168,9 @@ for (const status of ["QUEUED", "DISPATCHING", "DELIVERED", "FAILED", "CANCELLED
   test(`accepted but unrecorded ${status} dispatch is recovered without a second send`, async () => {
     const { taskId, trigger } = await admission();
     listed = [delivery(trigger, status)];
+    published.length = 0;
     const result = await api.reconcileTaskDispatchDelivery(taskId);
+    assert.ok(published.includes(taskId), "open task pages count the receipt");
     assert.equal(result?.deliveryId, `delivery-${trigger}`);
     assert.equal(result?.status, status === "DELIVERED" ? "delivered" :
       status === "FAILED" ? "failed" : status === "CANCELLED" ? "cancelled" : status === "DISPATCHING" ? "started" : "queued");

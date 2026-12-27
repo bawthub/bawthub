@@ -10,7 +10,6 @@ import { useToolsControls, type ToolsChoice, type ToolsPageControls } from "./to
 const TOOLBARS: Record<string, { label: string }> = {
   "/bots/skills": { label: "Skills options" },
   "/bots/prompts": { label: "Prompts options" },
-  "/bots/memory": { label: "Memory options" },
   "/voice/voices": { label: "TTS options" },
   "/bots": { label: "Bots options" },
   "/ops/services": { label: "Services options" },

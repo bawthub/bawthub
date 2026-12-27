@@ -138,6 +138,22 @@ const eslintConfig = tseslint.config(
     files: [file],
     rules: { "max-lines": ["error", { max, skipBlankLines: true, skipComments: true }] },
   })),
+  {
+    // The server strips control characters on purpose, and its tests stand in
+    // for whole libraries, where `any` costs less than a full fake type.
+    files: ["server/**/*.ts"],
+    rules: {
+      "no-control-regex": "off",
+      "@typescript-eslint/no-unused-vars": [
+        "error",
+        { argsIgnorePattern: "^_", varsIgnorePattern: "^_", ignoreRestSiblings: true },
+      ],
+    },
+  },
+  {
+    files: ["server/**/*.test.ts"],
+    rules: { "@typescript-eslint/no-explicit-any": "off" },
+  },
   domAssertConfig,
   importBoundariesConfig,
 );

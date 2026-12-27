@@ -2,7 +2,7 @@
  * TASK-4073: setup's last step. The person picks what their first bot watches
  * for them, or "Nothing yet", and when the daily report comes.
  */
-import { DEFAULT_REPORT_TIME, REPORT_TOPICS, zoneLabel } from "@/lib/topicReports";
+import { DEFAULT_REPORT_TIME, topicChoice, zoneLabel } from "@/lib/topicReports";
 import { viewerTimeZone } from "@/lib/viewerTimeZone";
 
 /** The choice as setup's create requests carry it. A null topic is "Nothing yet". */
@@ -12,14 +12,14 @@ export interface FirstJob {
   timezone: string;
 }
 
-/** The step before a choice is made: `topic` is undefined. */
+/** The step while a choice is made: `topic` is what the box says, undefined before anything is. */
 export type FirstJobDraft = Omit<FirstJob, "topic"> & { topic?: string | null };
 
 export const FIRST_JOB_STORAGE_KEY = "bawthub-setup-first-job";
-export const FIRST_JOB_BLOCKER = "Pick a topic, or choose Nothing yet.";
+export const FIRST_JOB_BLOCKER = "Type or pick a topic, or choose Nothing yet.";
 
 const isTopic = (value: unknown): value is string | null =>
-  value === null || REPORT_TOPICS.some((topic) => topic.id === value);
+  value === null || (typeof value === "string" && value.length <= 200 && !!topicChoice(value));
 
 export function isTimeZone(value: unknown): value is string {
   if (typeof value !== "string" || !value) return false;
@@ -44,7 +44,8 @@ export function cleanFirstJob(raw: unknown): FirstJobDraft {
 /** The choice once one is made. */
 export function chosenFirstJob(draft: FirstJobDraft): FirstJob | null {
   const { topic, local_time, timezone } = draft;
-  return topic === undefined ? null : { topic, local_time, timezone };
+  const choice = topic ? topicChoice(topic) : topic;
+  return choice === undefined || (choice === null && topic !== null) ? null : { topic: choice, local_time, timezone };
 }
 
 export function readFirstJob(storage: Pick<Storage, "getItem">): FirstJobDraft {

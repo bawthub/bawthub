@@ -1,5 +1,5 @@
 /** TASK-3798: a call another window runs says nothing about this window's own devices. */
-import "./RecallEvidence.mounted.dom";
+import "@/lib/testing/dom";
 import assert from "node:assert/strict";
 import { beforeEach, test } from "node:test";
 import React, { act } from "react";
@@ -23,8 +23,9 @@ const call = {
 
 const find = (id: string) => document.querySelector<HTMLElement>(`[data-testid="${id}"]`);
 
-async function mountCapsule(controls = call) {
+async function mountCapsule(controls = call, inComposer = false) {
   const host = document.createElement("div");
+  if (inComposer) host.className = "composer-glass-panel";
   document.body.appendChild(host);
   const root = createRoot(host);
   await act(async () => root.render(<QueryClientProvider client={new QueryClient()}><CallCapsule controls={controls} /></QueryClientProvider>));
@@ -50,6 +51,35 @@ test("a call this window runs shows its devices and their warning", async () => 
   assert.ok(find("call-devices"));
   assert.match(find("call-menu")!.textContent!, /Headset disconnected/);
   assert.ok(!find("call-devices-elsewhere"));
+  await done();
+});
+
+test("TASK-4130: nothing floats over words waiting for the keyword; a disconnected device still does", async () => {
+  // Its own device: an earlier test's menu already counted "gone" as seen.
+  useAudioDeviceChoice.setState({ mic: { id: "gone-too", label: "Headset" }, speaker: null });
+  useVoiceCallControls.getState().setControls(call);
+  const done = await mountCapsule(call, true);
+  const set = (s: Partial<ReturnType<typeof useVoiceCallControls.getState>>) => act(async () => useVoiceCallControls.setState(s));
+  const waiting = { text: "Buy milk.", seconds: 0, deadline: Date.now(), keyword: "over and out" };
+  await set({ pendingSubmit: waiting });
+  assert.ok(!find("call-device-notice"));
+  assert.match(find("call-time")!.title, /no mic signal/, "the amber sign still opens the menu");
+  await set({ pendingSubmit: null, liveUserText: "buy milk", sendOnKeyword: true });
+  assert.ok(!find("call-device-notice"), "from the first word");
+  // Sent: the heard words, or the payload, can outlast the send, but nothing waits.
+  await act(async () => useVoiceCallControls.getState().setControls({ ...call, conversationPhase: "waiting_llm" }));
+  assert.match(find("call-device-notice")!.textContent!, /No mic signal/, "stale words don't hide it");
+  await set({ pendingSubmit: waiting });
+  assert.match(find("call-device-notice")!.textContent!, /No mic signal/, "nor does a stale payload");
+  await set({ pendingSubmit: null });
+  await act(async () => useVoiceCallControls.getState().setControls(call));
+  assert.ok(!find("call-device-notice"));
+  await set({ liveUserText: "", sendOnKeyword: false });
+  assert.match(find("call-device-notice")!.textContent!, /No mic signal/);
+  await act(async () => useOpenMic.setState({ signal: "sound" }));
+  await set({ pendingSubmit: waiting });
+  assert.match(find("call-device-notice")!.textContent!, /Headset disconnected/);
+  await set({ pendingSubmit: null });
   await done();
 });
 

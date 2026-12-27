@@ -1,3 +1,4 @@
+import { cronText, everyInterval } from "@/lib/comingUp";
 import { viewerTimeZone } from "@/lib/viewerTimeZone";
 import { scheduleRequest, type PromptSchedule, type ScheduleTiming, type TimingKind } from "./api";
 
@@ -80,11 +81,11 @@ export async function resolveTiming(draft: TimingDraft, user: string, signal: Ab
   if (draft.kind !== "once" && draft.ends) timing.ends_at = await resolve("ends");
   return timing;
 }
+/** How often it runs, in the schedule's own time zone; a pattern with no short name shows its cron. */
 export function timingSummary(timing: ScheduleTiming): string {
   if (timing.kind === "once") return "One time";
-  if (timing.kind === "cron") return timing.cron_expression || "Calendar schedule";
-  const seconds = timing.interval_seconds ?? 0;
-  return seconds % 86400 === 0 ? `Every ${seconds / 86400} day(s)` : seconds % 3600 === 0 ? `Every ${seconds / 3600} hour(s)` : `Every ${seconds / 60} minute(s)`;
+  if (timing.kind === "interval") return timing.interval_seconds ? everyInterval(timing.interval_seconds) : "Repeats";
+  return cronText(timing.cron_expression) ?? (timing.cron_expression || "Calendar schedule");
 }
 export function exactTime(value: string | null | undefined, timezone?: string): string {
   if (!value) return "—";

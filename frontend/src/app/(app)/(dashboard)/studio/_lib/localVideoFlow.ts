@@ -1,4 +1,5 @@
 import type { LocalVideoGpuStatus, mediaApi, MediaGenerationRequest, VideoHandoffOffer } from "./mediaApi";
+import { asSentence } from "@/lib/asSentence";
 
 type Api = Pick<typeof mediaApi,
   "localVideoGpu" | "resumeLocalVideo" | "offerVideoHandoff" | "confirmVideoHandoff" | "offerVoiceRestore" | "confirmVoiceRestore" | "create">;
@@ -81,7 +82,7 @@ export class LocalVideoFlow {
       } catch (error) {
         // The switch itself succeeded; resubmitting reuses the reservation.
         const reason = error instanceof Error ? error.message : "unknown error";
-        throw new Error(`The GPU switched to video, but the render wasn't queued: ${reason}. Submit the prompt again to retry.`, { cause: error });
+        throw new Error(`The GPU switched to video, but the render wasn't queued: ${asSentence(reason)} Submit the prompt again to retry.`, { cause: error });
       }
       return { kind: "submitted" };
     });
@@ -97,7 +98,7 @@ export class LocalVideoFlow {
       return { ...status, owner: "video", phase: "idle", generation: resumed.generation, last_error: null };
     } catch (error) {
       const reason = error instanceof Error ? error.message : String(error);
-      throw new Error(`The GPU can't go back to video on its own: ${reason}. Use "Restore voice" in the GPU panel, then try again.`, { cause: error });
+      throw new Error(`The GPU can't go back to video on its own: ${asSentence(reason)} Use "Restore voice" in the GPU panel, then try again.`, { cause: error });
     }
   }
 

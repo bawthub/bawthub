@@ -6,10 +6,12 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { Loader2, Search } from "lucide-react";
 import { useCallback, useMemo, useState } from "react";
-import { Input, Select, Notice } from "@/lib/ui";
+import { Input, Select, Notice, SaveBarScope } from "@/lib/ui";
 import { ViewTabs } from "@/lib/ui/ViewTabs";
 import { useBots } from "@/lib/useBots";
+import { ADMIN_ONLY_NOTE, useIsAdmin } from "@/lib/useIsAdmin";
 import { useBotIcon } from "@/lib/bots/useBotIcon";
+import RetryButton from "../../../tasks/_components/RetryButton";
 import SectionHeader from "../_components/SectionHeader";
 import { CURATED_KEYS } from "../_lib/tuningCuratedKeys";
 import {
@@ -32,6 +34,7 @@ const settingsScope = (scope: Scope): SettingsScope =>
 
 export default function TuningSettingsPage() {
   const queryClient = useQueryClient();
+  const isAdmin = useIsAdmin();
   const { bots } = useBots();
   const botIcon = useBotIcon();
 
@@ -50,10 +53,17 @@ export default function TuningSettingsPage() {
   );
   const visible = useMemo(() => visibleSettings(settings, viewBot), [settings, viewBot]);
   const counts = useMemo(() => filterCounts(visible, viewBot), [visible, viewBot]);
-  const groups = useMemo(
-    () => groupSettings(filterSettings(visible, viewBot, filter, search)),
-    [visible, viewBot, filter, search],
-  );
+  // A row being edited stays listed whatever the search, tab or bot says, so its text isn't lost.
+  const [editing, setEditing] = useState<ReadonlySet<string>>(new Set());
+  const onEditing = useCallback((key: string, open: boolean) => setEditing((current) => {
+    const next = new Set(current);
+    if (open) next.add(key); else next.delete(key);
+    return next;
+  }), []);
+  const groups = useMemo(() => {
+    const matches = new Set(filterSettings(visible, viewBot, filter, search));
+    return groupSettings(settings.filter((s) => matches.has(s) || editing.has(s.key)));
+  }, [settings, visible, viewBot, filter, search, editing]);
 
   const botList = useMemo(() => bots.map((b) => ({ slug: b.slug, name: b.name || b.slug })), [bots]);
   const botName = useCallback((slug: string) => botList.find((b) => b.slug === slug)?.name ?? slug, [botList]);
@@ -76,10 +86,12 @@ export default function TuningSettingsPage() {
     { id: "overrides", label: viewBot ? `${botName(viewBot)}'s own` : "Bot overrides" },
   ];
   const error = settingsQuery.error ?? schemaQuery.error;
+  // A failed refresh keeps what's already on the page.
+  const missing = !settingsQuery.data || !schemaQuery.data;
 
   return (
-    <>
-      <SectionHeader title="Defaults & Tuning" description="Every runtime setting: what all bots use, and which bots set their own." />
+    <SaveBarScope>
+      <SectionHeader title="Defaults & Tuning" description={`Every runtime setting: what all bots use, and which bots set their own.${isAdmin ? "" : ` ${ADMIN_ONLY_NOTE}`}`} />
 
       <div className="space-y-3">
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
@@ -96,20 +108,23 @@ export default function TuningSettingsPage() {
         <ViewTabs
           label="Filter settings"
           idBase="tuning-filter"
-          items={pills.map((p) => ({ key: p.id, label: p.label, count: counts[p.id] }))}
+          items={pills.map((p) => ({ key: p.id, label: p.label, count: missing ? undefined : counts[p.id] }))}
           value={filter}
           onChange={setFilter}
           panel={false}
         />
 
-        {settingsQuery.isLoading || schemaQuery.isLoading ? (
+        {error ? (
+          <Notice tone="error" size="sm" action={<RetryButton label="Retry loading settings"
+            retrying={settingsQuery.isFetching || schemaQuery.isFetching}
+            onRetry={() => { for (const query of [settingsQuery, schemaQuery]) if (query.error) void query.refetch(); }} />}>
+            Can't load settings: {error instanceof Error ? error.message : "request failed"}
+          </Notice>
+        ) : null}
+        {missing && error ? null : missing ? (
           <div className="flex items-center gap-2 py-6 text-body text-[var(--text-secondary)]">
             <Loader2 className="h-4 w-4 animate-spin" /> Loading settings…
           </div>
-        ) : error ? (
-          <Notice tone="error" size="sm">
-            {error instanceof Error ? error.message : "Failed to load settings."}
-          </Notice>
         ) : groups.length === 0 ? (
           <div className="rounded-xl border border-dashed border-[var(--border-default)] px-4 py-6 text-center text-body text-[var(--text-secondary)]">
             No settings match.
@@ -120,13 +135,13 @@ export default function TuningSettingsPage() {
               <h3 className="px-1 pb-1 text-caption font-semibold uppercase tracking-wider text-[var(--text-muted)]">{g.group}</h3>
               <ul>
                 {g.settings.map((s) => (
-                  <TuningRow key={s.key} setting={s} viewBot={viewBot} botName={botName} botIcon={botIcon} bots={botList} actions={actions} />
+                  <TuningRow key={s.key} setting={s} viewBot={viewBot} botName={botName} botIcon={botIcon} bots={botList} actions={isAdmin ? actions : null} onEditing={onEditing} />
                 ))}
               </ul>
             </section>
           ))
         )}
       </div>
-    </>
+    </SaveBarScope>
   );
 }

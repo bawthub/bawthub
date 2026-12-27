@@ -56,6 +56,8 @@ function unboundUserReads(entries: typeof files): string[] {
     ["lib/opsNotifications.ts", /const rawUserId = body\.userId \?\? null;/],
     // TASK-2812: bearer-only /internal/web-push/send; llm-bawt names the push recipient (or null).
     ["routes/web-push.ts", /const userId = body\.userId \?\? null;/],
+    // TASK-4242: bearer-only /internal/web-push/can-ring; llm-bawt names the user whose devices it asks about.
+    ["routes/web-push.ts", /const user = c\.req\.query\("user"\) \?\? "";/],
     // TASK-2066: token-only Grafana hook and internal bell reader name the bell owner; no session user exists.
     ["routes/notification-history.ts", /const entityId = c\.req\.query\("user"\)\?\.trim\(\);/],
     // TASK-3335: bearer-only /internal/look-at; llm-bawt names the user whose Look at list the coordinator reads or sets.

@@ -28,7 +28,7 @@ import SearchControls from "./SearchControls";
 import SearchField, { CONTROL, SEARCH_BACKDROP, SEARCH_PANEL, trapTab } from "./SearchField";
 import SearchResults from "./SearchResults";
 import { useRowExpansion } from "./useRowExpansion";
-import { pushOverlayEscape } from "@/lib/ui/overlayStack";
+import { useOverlayEscape } from "@/lib/ui/useOverlayEscape";
 import { arrowExpansion, arrowRowKey } from "./messageExpansion";
 import type { SearchResult } from "./SearchProvider";
 import { ACCOUNT_PREF_KEYS } from "@/lib/prefKeys";
@@ -64,11 +64,10 @@ export default function Spotlight({ startQuery = "" }: {
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [help, setHelp] = useState<HelpState>("closed");
   // TASK-3047: open search covers the page, so it registers as a covering
-  // overlay (the call follower card then shows). Its own onKeyDown handles
-  // Escape first; this only catches Escape from outside the dialog.
-  const closeRef = useRef(close);
-  useEffect(() => { closeRef.current = close; });
-  useEffect(() => (isOpen ? pushOverlayEscape(window, () => closeRef.current(), { modal: true }) : undefined), [isOpen]);
+  // overlay (the call follower card then shows). Help and filters close first.
+  useOverlayEscape(isOpen, close, { modal: true });
+  useOverlayEscape(isOpen && filtersOpen, () => { setFiltersOpen(false); inputRef.current?.focus(); });
+  useOverlayEscape(isOpen && help !== "closed", () => { setHelp("closed"); inputRef.current?.focus(); });
   const [selection, setSelection] = useState<{ query: string; key: string }>();
   const panelRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -224,13 +223,6 @@ export default function Spotlight({ startQuery = "" }: {
 
   function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
     if (event.nativeEvent.isComposing) return;
-    if (event.key === "Escape") {
-      event.preventDefault(); event.stopPropagation();
-      if (help !== "closed") { setHelp("closed"); inputRef.current?.focus(); }
-      else if (filtersOpen) { setFiltersOpen(false); inputRef.current?.focus(); }
-      else close();
-      return;
-    }
     if (event.key === "Tab") { trapTab(event, panelRef.current); return; }
     // Don't steal Enter/arrow keys from filter controls, retry, copy or load more.
     const target = event.target as HTMLElement;

@@ -1,11 +1,5 @@
-/**
- * Settings › Updates view model (TASK-2532). Pure; mirrors the shape the
- * server returns from /api/system/updates.
- */
-export type UpdateChannel = "stable" | "preview";
-export type UpdateStatus = "not_checked" | "unavailable" | "no_eligible_release" | "installed_unknown" | "update_available" | "up_to_date";
-
-export type SkillBundle = { revision: string; skills: string[] };
+/** Settings › Updates view model (TASK-2532). Pure. */
+import type { SkillBundles, UpdateChannel, UpdateStatus } from "@/lib/wire/settings";
 
 export type UpdatesView = {
   channel: UpdateChannel;
@@ -18,7 +12,7 @@ export type UpdatesView = {
   autoCheck: boolean;
   feedError: string | null;
   canManage: boolean;
-  skills: { app: SkillBundle | null; bridges: { slot: string; backend: string; status: string; bundle: SkillBundle | null }[] } | null;
+  skills: SkillBundles | null;
   /** Voice calls going on now, which an update ends; sent only to who may update. */
   liveCalls?: number;
   /** The host update runner (TASK-2924); absent from servers older than it. */
@@ -153,6 +147,16 @@ export function addressPanel(view: Pick<UpdatesView, "address" | "upgrade">, pag
   const local = isThisComputer(address?.origin);
   const origin = local && pageOrigin && !isThisComputer(pageOrigin) ? pageOrigin : address?.origin ?? null;
   return { origin, thisComputerOnly: isThisComputer(origin), canRename: !!address?.canRename && !renaming, renaming, result };
+}
+
+/**
+ * The address a phone can use: https and not this computer's own, since the
+ * phone app refuses anything else. Null when there is none yet; undefined
+ * until the install's address is known.
+ */
+export function phoneAddress(view: Pick<UpdatesView, "address"> | undefined, pageOrigin: string): string | null | undefined {
+  const usable = [view?.address?.origin, pageOrigin].find((origin) => origin?.startsWith("https://") && !isThisComputer(origin));
+  return usable ?? (view ? null : undefined);
 }
 
 /** Client-side label check matching the name service's rule, for instant feedback. */

@@ -20,7 +20,8 @@ export function contextTokens(u: TokenUsage): number {
       typeof u.resident_tokens === "number" && Number.isSafeInteger(u.resident_tokens) && u.resident_tokens > 0) {
     return u.resident_tokens;
   }
-  return u.input_tokens + u.cache_read_tokens + u.cache_creation_tokens;
+  // A failed turn can report no counts at all.
+  return (u.input_tokens || 0) + (u.cache_read_tokens || 0) + (u.cache_creation_tokens || 0);
 }
 
 /** Share of the model's context window this turn filled, or null when the

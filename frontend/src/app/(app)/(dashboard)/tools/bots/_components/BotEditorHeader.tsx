@@ -4,6 +4,7 @@ import { BotAvatar } from "@/lib/bots/BotAvatar";
 import { OpsApproverBadge, useOpsApproverGrant } from "@/app/chat/OpsApproverBadge";
 import type { BotProfileDetail } from "@/app/tools/api";
 import { bubbleStyle, derivePalette, getBubbleShapeClass, type BotColorPalette } from "@/lib/botColorUtils";
+import { useOverlayEscape } from "@/lib/ui/useOverlayEscape";
 import type { PurgeReceipt } from "../_lib/purgePreview";
 import { BotPurgePreviewDialog } from "./BotPurgePreviewDialog";
 
@@ -12,8 +13,10 @@ type HeaderProfile = Pick<BotProfileDetail, "slug" | "name" | "default_model"> &
 const item = "flex min-h-11 w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-body hover:bg-white/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-300 disabled:opacity-50";
 
 /** The ⋯ menu's actions (TASK-3231). Exported so tests can render them closed-menu-free. */
-export function BotEditorMenuItems({ selectedSlug, onInspect, onReload, onRequestDelete, onRequestPurge, close }: {
+export function BotEditorMenuItems({ selectedSlug, onInspect, onReload, onRequestDelete, onRequestPurge, close, readOnly = false }: {
   selectedSlug: string;
+  /** Someone who isn't an admin can't delete a bot. */
+  readOnly?: boolean;
   onInspect: () => void;
   onReload: () => void;
   onRequestDelete: () => void;
@@ -30,13 +33,15 @@ export function BotEditorMenuItems({ selectedSlug, onInspect, onReload, onReques
       <button type="button" role="menuitem" className={`${item} text-white/85`} onClick={run(onReload)}>
         <RefreshCw className="h-4 w-4" />Reload
       </button>
-      <div role="separator" className="my-1 h-px bg-white/10" />
-      <button type="button" role="menuitem" className={`${item} text-red-200`} onClick={run(onRequestDelete)}>
-        <Trash2 className="h-4 w-4" />Delete profile only
-      </button>
-      <button type="button" role="menuitem" className={`${item} text-red-200`} disabled={!selectedSlug} onClick={run(onRequestPurge)}>
-        <Trash2 className="h-4 w-4" />Delete and purge data…
-      </button>
+      {!readOnly && <>
+        <div role="separator" className="my-1 h-px bg-white/10" />
+        <button type="button" role="menuitem" className={`${item} text-red-200`} onClick={run(onRequestDelete)}>
+          <Trash2 className="h-4 w-4" />Delete profile only
+        </button>
+        <button type="button" role="menuitem" className={`${item} text-red-200`} disabled={!selectedSlug} onClick={run(onRequestPurge)}>
+          <Trash2 className="h-4 w-4" />Delete and purge data…
+        </button>
+      </>}
     </>
   );
 }
@@ -62,7 +67,9 @@ export function BotEditorHeader({
   resolvePalette,
   tags,
   action,
+  readOnly,
 }: {
+  readOnly?: boolean;
   activeProfile: HeaderProfile | null;
   /** Resolves a saved colour (hex or preset name) to the chat palette. */
   resolvePalette?: (color: string | null | undefined) => BotColorPalette | null;
@@ -101,11 +108,10 @@ export function BotEditorHeader({
     const onDown = (event: PointerEvent) => {
       if (!menuRef.current?.contains(event.target as Node)) setMenuOpen(false);
     };
-    const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") setMenuOpen(false); };
     document.addEventListener("pointerdown", onDown);
-    document.addEventListener("keydown", onKey);
-    return () => { document.removeEventListener("pointerdown", onDown); document.removeEventListener("keydown", onKey); };
+    return () => document.removeEventListener("pointerdown", onDown);
   }, [menuOpen]);
+  useOverlayEscape(menuOpen, () => setMenuOpen(false));
 
   return (
     <div className="rounded-2xl border border-white/[0.08] bg-white/[0.03] px-3 py-2.5">
@@ -145,7 +151,7 @@ export function BotEditorHeader({
           {menuOpen && (
             <div role="menu" aria-label="Bot actions" className="absolute right-0 top-full z-30 mt-1 w-60 rounded-xl border border-white/10 bg-slate-950/95 p-1 shadow-xl backdrop-blur">
               <BotEditorMenuItems
-                selectedSlug={selectedSlug} onInspect={onInspect} onReload={onReload}
+                readOnly={readOnly} selectedSlug={selectedSlug} onInspect={onInspect} onReload={onReload}
                 onRequestDelete={onRequestDelete} onRequestPurge={() => setPurgeSlug(selectedSlug)}
                 close={() => setMenuOpen(false)}
               />

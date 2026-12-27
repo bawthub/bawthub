@@ -1,3 +1,4 @@
+import type { TaskConversationContext, TaskConversationContextSession } from "@/lib/wire/tasks";
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { ReactElement } from "react";
@@ -5,10 +6,6 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { BotRecord } from "@/lib/useBots";
 import type { BotColorPalette } from "@/lib/botColorUtils";
-import type {
-  TaskConversationContext,
-  TaskConversationContextSession,
-} from "@/app/tasks/taskContext/api";
 import { splitClosedSessions, splitSessionsForDisplay, TaskConversationView } from "./TaskConversationSection";
 
 const NULL_PALETTE: BotColorPalette | null = null;

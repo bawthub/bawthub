@@ -22,7 +22,7 @@ test("the largest context size that fits is picked, made on the server and saved
   t.mock.method(toolsApi, "getModelEndpoints", async () => ({ endpoints: [] }));
   t.mock.method(providersApi, "list", async () => []);
   const saved: unknown[] = [];
-  t.mock.method(toolsApi, "putCatalogModel", async (alias: string, body: { default_context_window: number }) => { saved.push([alias, body.default_context_window]); return {} as never; });
+  t.mock.method(toolsApi, "putCatalogModel", async (alias: string, body: { display_name: string; default_context_window: number }) => { saved.push([alias, body.display_name, body.default_context_window]); return {} as never; });
   t.mock.method(toolsApi, "putModelEndpoint", async (_model: string, _access: string, body: { upstream_model_id?: string | null; serving_config?: unknown }) => {
     saved.push([body.upstream_model_id, body.serving_config]);
     return {} as never;
@@ -32,7 +32,7 @@ test("the largest context size that fits is picked, made on the server and saved
   t.mock.method(globalThis, "fetch", async (input: unknown, init?: RequestInit) => {
     const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
     const url = String(input);
-    if (!url.includes("/ollama/context")) return reply({ models: [{ id: "big:30b", context_length: 65536, context_max: 262144 }] });
+    if (!url.includes("/ollama/context")) return reply({ models: [{ id: "big:30b", name: "big:30b", context_length: 65536, context_max: 262144 }] });
     const body = JSON.parse(String(init?.body));
     sent.push([url.endsWith("/try") ? "try" : "set", body.model, body.context_length]);
     if (url.endsWith("/try")) return reply({ loaded: true, bytes: body.context_length === 65536 ? 20e9 : 24e9, spilled: false, speed: body.context_length > 131072 ? 7 : 160 });
@@ -64,7 +64,7 @@ test("the largest context size that fits is picked, made on the server and saved
     createFails = false;
     await press("Add model"); await settle();
     assert.deepEqual(sent.at(-1), ["set", "big:30b", 131072]);
-    assert.deepEqual(saved, [["big-30b-128k", 131072], ["big:30b-128k", { context_estimated: false }]]);
+    assert.deepEqual(saved, [["big-30b-128k", "big:30b-128k", 131072], ["big:30b-128k", { context_estimated: false }]]);
   } finally { await act(async () => root.unmount()); host.remove(); }
 });
 
@@ -145,7 +145,7 @@ test("Ollama is one connection with a model list, and an unknown window is a sta
     return {} as never;
   });
   t.mock.method(globalThis, "fetch", async () => new Response(JSON.stringify({ models: [
-    { id: "guessed:8b", context_length: 32768, context_estimated: true }, { id: "known:8b", context_length: 65536 },
+    { id: "guessed:8b", name: "guessed:8b", context_length: 32768, context_estimated: true }, { id: "known:8b", name: "known:8b", context_length: 65536 },
   ] }), { status: 200, headers: { "content-type": "application/json" } }));
   const { AddModelDialog } = await import("./AddModelDialog");
   const { createRoot } = await import("react-dom/client");

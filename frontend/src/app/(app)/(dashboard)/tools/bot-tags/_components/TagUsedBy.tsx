@@ -27,9 +27,12 @@ export function TagUsedBy({
   bots,
   allBots,
   busy,
+  readOnly = false,
   onAssign,
   onRemoveOrphan,
 }: {
+  /** Just the bots, for someone who isn't an admin. */
+  readOnly?: boolean;
   tag: BotTag;
   bots: Map<string, BotRecord>;
   allBots: BotRecord[];
@@ -44,7 +47,7 @@ export function TagUsedBy({
   const uses = tag.used_by;
   const { live, retired } = splitRetired(uses);
   const protects = protectsRetainedData(tag.slug);
-  const candidates = assignableBots(allBots, uses);
+  const candidates = readOnly ? [] : assignableBots(allBots, uses);
   const nameOf = (slug: string) => bots.get(slug)?.name ?? slug;
 
   const request = (bot: string, on: boolean) => {
@@ -64,7 +67,7 @@ export function TagUsedBy({
               <span key={use.bot} className={`flex min-h-9 min-w-0 items-center gap-1.5 rounded-md border border-dashed border-white/20 px-2 py-1 text-label text-white/65 ${confirmingOrphan === use.bot ? "col-span-full flex-wrap" : ""}`}
                 title={protects ? RETAINED_PRIVACY_NOTE : "Assigned to a bot whose profile was deleted"}>
                 <span className="min-w-0 flex-1 truncate font-mono">{use.bot}</span>
-                {confirmingOrphan === use.bot ? (
+                {readOnly ? null : confirmingOrphan === use.bot ? (
                   <>
                     {protects && <span className="text-amber-200">Expose its retained history?</span>}
                     <button type="button" disabled={busy} className="text-red-300 hover:text-red-200 disabled:opacity-50"
@@ -93,10 +96,10 @@ export function TagUsedBy({
                 )}
               </Link>
               {/* 28px visible, 44px hit area via the inset pseudo-element; pinned to the cell's right edge. */}
-              <button type="button" disabled={busy} aria-label={`Remove ${tag.name} from ${nameOf(use.bot)}`}
+              {!readOnly && <button type="button" disabled={busy} aria-label={`Remove ${tag.name} from ${nameOf(use.bot)}`}
                 title={`Remove ${tag.name} from ${nameOf(use.bot)}`}
                 className="relative mr-0.5 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded text-current opacity-60 after:absolute after:-inset-2 after:content-[''] hover:bg-white/10 hover:opacity-100 disabled:opacity-30"
-                onClick={() => request(use.bot, false)}><X className="h-3.5 w-3.5" /></button>
+                onClick={() => request(use.bot, false)}><X className="h-3.5 w-3.5" /></button>}
             </span>
           );
         })}

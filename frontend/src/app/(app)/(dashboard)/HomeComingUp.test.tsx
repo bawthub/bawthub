@@ -104,7 +104,14 @@ test("a report opens its page and has no X; a missed reminder is dismissed, not 
   assert.deepEqual([...host.querySelectorAll("button")].map((b) => b.getAttribute("aria-label")), ["Dismiss: Stretch"]);
 }));
 
-test("examples can be tried and hidden", () => withPage(async ({ panel, click }) => {
+test("only a reminder that will ring looks like a call", () => withPage(async ({ host, panel }) => {
+  const call = { ...once("a", 1), ring: true } as ComingUpItem;
+  await panel({ items: [call, once("b", 2)] });
+  assert.deepEqual([...host.querySelectorAll("ol li")].map((row) => !!row.querySelector(".lucide-phone")), [true, false]);
+  assert.match(rows(host)[0]!, /Phone call today at 6:00 PM/);
+}));
+
+test("examples can be tried and hidden",() => withPage(async ({ panel, click }) => {
   const done: string[] = [];
   await panel({ examples: { onTry: (text) => done.push(text), onHide: () => done.push("hidden") } });
   await click("“Every Sunday at 6 PM, help me plan the week”");

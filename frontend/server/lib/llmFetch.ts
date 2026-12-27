@@ -5,6 +5,7 @@
  */
 import type { Context } from "hono";
 import { BACKEND_UNAVAILABLE } from "@/lib/backendUnavailable";
+import { requestUser, requestUserIsAdmin, requestUserVia } from "./identity/requestUser";
 import { resolveLlmUrl } from "./llmUrl";
 import { requestIdStore } from "./requestIdStore";
 
@@ -20,12 +21,26 @@ export type LlmFetchInit = Omit<RequestInit, "headers"> & {
   fetchImpl?: typeof fetch;
 };
 
+/**
+ * Whose window this is, for llm-bawt's web_user() and limited_to(): it keeps
+ * a person who isn't an admin to their own records and to the bots they may
+ * see. Only a signed-in person counts: a picked profile proves nothing, and a
+ * bot is not the person it acts for.
+ */
+function person(c: Context | null): Record<string, string> {
+  const user = c && requestUser(c);
+  const via = c && requestUserVia(c);
+  if (!user || (via !== "session" && via !== "proxy")) return {};
+  return { "X-BawtHub-User": user, ...(requestUserIsAdmin(c) ? { "X-BawtHub-Admin": "1" } : {}) };
+}
+
 const isRead = (method: string) => method === "GET" || method === "HEAD";
 
 /**
  * `c` is null for boot work, shared caches and other calls no single browser
- * should cancel; the request id still goes along when there is one. `path` is a llm-bawt path
- * ("/v1/…") or an already resolved URL. Reads stop when the browser leaves;
+ * should cancel, and for reads whose answer isn't one person's; the request id
+ * still goes along when there is one. With `c`, llm-bawt is told who is asking.
+ * `path` is a llm-bawt path ("/v1/…") or an already resolved URL. Reads stop when the browser leaves;
  * a write runs on, because llm-bawt may already have acted on it, and so does
  * a read made for one. The caller's own `signal` replaces that rule; null
  * means the browser never stops it.
@@ -46,7 +61,7 @@ export async function llmFetch(c: Context | null, path: string, init: LlmFetchIn
     return await fetchImpl(url, {
       cache: "no-store",
       ...rest,
-      headers: { ...headers, ...(id ? { "X-Request-ID": id } : {}) },
+      headers: { ...headers, ...person(c), ...(id ? { "X-Request-ID": id } : {}) },
       ...(signals.length ? { signal: signals.length === 1 ? signals[0] : AbortSignal.any(signals) } : {}),
     });
   } finally {

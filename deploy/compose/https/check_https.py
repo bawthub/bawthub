@@ -182,7 +182,9 @@ services:
         ctx = ssl.create_default_context(cadata=root)
         with socket.create_connection(("127.0.0.1", self.port), timeout=10) as raw:
             with ctx.wrap_socket(raw, server_hostname=name) as tls:
-                serial = tls.getpeercert()["serialNumber"]
+                cert = tls.getpeercert()
+                assert cert, "the server sent no certificate"
+                serial = str(cert["serialNumber"])
                 tls.sendall(
                     f"GET / HTTP/1.1\r\nHost: {name}:{self.port}\r\nConnection: close\r\n\r\n".encode()
                 )
@@ -384,7 +386,7 @@ services:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n")[0])
     parser.add_argument("--receipt", type=Path)
     args = parser.parse_args()
     check, ok = Check(), False

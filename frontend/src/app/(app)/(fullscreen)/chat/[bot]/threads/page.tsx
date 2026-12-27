@@ -24,7 +24,8 @@ export default function ChatThreadsIndexPage() {
   const selectedUser = useAppStore((s) => s.selectedUser);
   const scopeKey = threadScopeKey(bot, selectedUser || null);
   const threads = useThreadStore((s) => (bot ? s.threadsByBot[scopeKey] : undefined)) ?? EMPTY_THREADS;
-  const loaded = useThreadStore((s) => (bot ? !!s.loadedBots[scopeKey] : false));
+  const loading = useThreadStore((s) => !!s.loadingBots[scopeKey] || (!s.loadedBots[scopeKey] && !s.failedBots[scopeKey]));
+  const failed = useThreadStore((s) => !!s.failedBots[scopeKey]);
   const hydrateThreads = useThreadStore((s) => s.hydrateThreads);
 
   const [query, setQuery] = useState("");
@@ -82,11 +83,11 @@ export default function ChatThreadsIndexPage() {
         </div>
       </div>
 
-      {!loaded && threads.length === 0 ? (
+      {loading && threads.length === 0 ? (
         <div className="py-12 text-center text-body text-white/40">Loading…</div>
       ) : visible.length === 0 ? (
         <div className="py-12 text-center text-body text-white/40">
-          {threads.length === 0 ? "No conversations yet." : "No matches."}
+          {threads.length > 0 ? "No matches." : failed ? "Couldn't load conversations." : "No conversations yet."}
         </div>
       ) : (
         <ul className="flex flex-col gap-1">

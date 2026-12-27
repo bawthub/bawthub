@@ -1,6 +1,6 @@
 // The app's event stream dropping and coming back: it redials by itself, tells the server where it
 // left off, and asks the app to reload only when the server can't prove nothing was missed.
-import { win } from "./RecallEvidence.mounted.dom";
+import { win } from "@/lib/testing/dom";
 import assert from "node:assert/strict";
 import test, { afterEach, before, beforeEach, mock } from "node:test";
 import React, { act } from "react";
@@ -134,4 +134,16 @@ test("a stream that goes quiet while looking open is redialled", async () => {
   assert.equal(quiet.readyState, FakeEventSource.CLOSED);
   await wait(1_000);
   assert.equal(FakeEventSource.all.length, 2);
+});
+
+test("a stream that stayed up clears the outage notice on an idle page", async () => {
+  const { enterServerOutage, isServerOutage } = await import("../notifications/serverOutage");
+  const live = stream();
+  for (const fromApp of [false, true]) {
+    enterServerOutage("/api/tasks/board", fromApp);
+    assert.equal(isServerOutage(), true);
+    await act(async () => live.receive("heartbeat", {}));
+    assert.equal(isServerOutage(), false);
+  }
+  assert.deepEqual(resyncs, []);
 });

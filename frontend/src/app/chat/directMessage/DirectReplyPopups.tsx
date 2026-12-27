@@ -31,6 +31,7 @@ import { previewSnippet } from "../../(app)/botRailPreviews";
 import { useDirectReplies, type ShownDirectReply } from "./directReplies";
 import { directReplyRim } from "./directReplyRim";
 import { onAppEvent } from "@/lib/appEvents";
+import { hasOpenOverlay } from "@/lib/ui/overlayStack";
 
 /** At or below this width only the newest reply shows (the approved phone fold). */
 const PHONE_MAX = 700;
@@ -173,14 +174,15 @@ export default function DirectReplyPopups() {
     return () => window.removeEventListener("resize", place);
   }, [newest, shown.length]);
 
-  // Escape dismisses the newest reply, unless the user is typing elsewhere.
+  // Escape dismisses the newest reply, unless the user is typing elsewhere or
+  // has a menu or popup open, which closes first.
   useEffect(() => {
     if (!shown.length) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented) return;
       const active = document.activeElement;
       const inStack = !!active && !!stackRef.current?.contains(active);
-      if (!inStack && active && active !== document.body) return;
+      if (!inStack && (hasOpenOverlay(window) || (active && active !== document.body))) return;
       event.preventDefault();
       dismiss(useDirectReplies.getState().shown[0].messageId);
     };

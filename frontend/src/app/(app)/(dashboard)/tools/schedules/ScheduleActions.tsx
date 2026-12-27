@@ -4,11 +4,18 @@ import { useQueryClient } from "@tanstack/react-query";
 import { randomUuid } from "@/lib/randomUuid";
 import { isScheduleRunnable, scheduleMutation, schedulesKey, type PromptSchedule, type ScheduleRun } from "./api";
 
-export default function ScheduleActions({ schedule, user, onEdit, onDuplicate, onHistory }: { schedule: PromptSchedule; user: string; onEdit: () => void; onDuplicate: () => void; onHistory: () => void }) {
+/** The page's one notice: a newer one replaces it. */
+export interface ScheduleNotice {
+  text: string;
+  /** Shown under this schedule's buttons; at the top of the page without one. */
+  scheduleId?: string;
+  failed?: boolean;
+}
+
+export default function ScheduleActions({ schedule, user, notice, onNotice, onEdit, onDuplicate, onHistory }: { schedule: PromptSchedule; user: string; notice: ScheduleNotice | null; onNotice: (notice: ScheduleNotice | null) => void; onEdit: () => void; onDuplicate: () => void; onHistory: () => void }) {
   const client = useQueryClient();
   const [pending, setPending] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const say = (text: string, failed = false) => onNotice({ text, scheduleId: schedule.id, failed });
   const lock = useRef(false);
   const manualKey = useRef<string | null>(null);
   const runnable = isScheduleRunnable(schedule);
@@ -16,7 +23,9 @@ export default function ScheduleActions({ schedule, user, onEdit, onDuplicate, o
     if (lock.current) return;
     if (action === "run-now" && !(await confirmAction({
       title: `Run “${schedule.name}” one extra time now?`,
-      description: "This may incur model charges. It does not use up a one-time run or move the recurring times.",
+      description: schedule.ring
+        ? "This calls your phone now. The scheduled call still happens at its own time. It may incur model charges."
+        : "This may incur model charges. It does not use up a one-time run or move the recurring times.",
       confirmLabel: "Run now",
       tone: "warn",
     }))) return;
@@ -33,20 +42,20 @@ export default function ScheduleActions({ schedule, user, onEdit, onDuplicate, o
       tone: "warn",
     }))) return;
     if (lock.current) return;
-    lock.current = true; setPending(action); setError(null); setNotice(null);
+    lock.current = true; setPending(action); onNotice(null);
     try {
       const path = `/${encodeURIComponent(schedule.id)}`;
       if (action === "run-now") {
         manualKey.current ??= randomUuid();
         const occurrence = await scheduleMutation<ScheduleRun>(user, `${path}/run-now`, { idempotency_key: manualKey.current });
         manualKey.current = null;
-        setNotice(`Extra run accepted · ${occurrence.state}. Acceptance is not completion. Inspect run history for its result.`);
+        say(`Extra run accepted · ${occurrence.state}. Acceptance is not completion. Inspect run history for its result.`);
       } else {
         await scheduleMutation(user, action === "cancel" ? path : `${path}/${action}`, {}, action === "cancel" ? "DELETE" : "POST");
-        setNotice(action === "resume" ? "Resumed. Future cadence continues; paused time is not replayed." : `${action === "cancel" ? "Cancelled" : "Paused"}. Already-running work continues; history is retained.`);
+        say(action === "resume" ? "Resumed. Future cadence continues; paused time is not replayed." : `${action === "cancel" ? "Cancelled" : "Paused"}. Already-running work continues; history is retained.`);
       }
       void client.invalidateQueries({ queryKey: schedulesKey(user) });
-    } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
+    } catch (cause) { say(cause instanceof Error ? cause.message : String(cause), true); }
     finally { lock.current = false; setPending(null); }
   };
   return <div className="space-y-3">
@@ -60,7 +69,8 @@ export default function ScheduleActions({ schedule, user, onEdit, onDuplicate, o
         <button className="schedule-button schedule-danger" disabled={!!pending} onClick={() => void run("cancel")}>{pending === "cancel" ? "Cancelling…" : "Cancel schedule"}</button>
       </>}
     </div>
-    {error && <div role="alert" className="schedule-error">{error}</div>}
-    {notice && <p role="status" className="text-body text-cyan-100">{notice}</p>}
+    {notice?.scheduleId === schedule.id && (notice.failed
+      ? <div role="alert" className="schedule-error">{notice.text}</div>
+      : <p role="status" className="text-body text-cyan-100">{notice.text}</p>)}
   </div>;
 }

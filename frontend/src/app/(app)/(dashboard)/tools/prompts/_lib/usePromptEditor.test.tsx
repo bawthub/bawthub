@@ -6,7 +6,7 @@ import type { PromptEditorScope } from "./usePromptEditor";
 import type { PromptRecord } from "@/app/tools/api";
 
 let agree = true;
-mock.module("@/lib/ui/confirmAction", { namedExports: { confirmAction: async () => agree } });
+mock.module("@/lib/ui/confirmAction", { namedExports: { confirmAction: async () => agree, mayDiscard: async (dirty: boolean) => !dirty || agree } });
 let usePromptEditor: typeof import("./usePromptEditor").usePromptEditor;
 before(async () => { ({ usePromptEditor } = await import("./usePromptEditor")); });
 
@@ -229,4 +229,42 @@ test("missing bot scope fails closed without fetching or writing another scope",
     await act(async () => { await app.state().saveDraft(); await app.state().resetOverride(); });
     assert.equal(app.requests.length, 0);
   } finally { await app.unmount(); }
+});
+
+test("TASK-4302: what's typed while a save is running stays as an unsaved edit", async () => {
+  const app = await mount({ scopeType: "bot", scopeId: "example-bot" });
+  try {
+    const answer = globalThis.fetch;
+    let finish = () => {};
+    globalThis.fetch = async (input, init) => {
+      if (init?.method === "PATCH") await new Promise<void>((resolve) => { finish = resolve; });
+      return answer(input, init);
+    };
+    const type = (body: string) => act(async () => { app.state().setEditor((draft) => draft && { ...draft, body }); });
+    await type("First {messages}");
+    let saving!: Promise<void>;
+    await act(async () => { saving = app.state().saveDraft(); });
+    await type("First and more {messages}");
+    await act(async () => { finish(); await saving; });
+    assert.equal(app.state().selectedPrompt?.body, "First {messages}");
+    assert.equal(app.state().editor?.body, "First and more {messages}");
+    assert.equal(app.state().hasUnsavedChanges, true);
+  } finally { await app.unmount(); }
+});
+
+test("TASK-4302: a prompt that didn't load can be loaded again", async () => {
+  const app = await mount({ scopeType: "bot", scopeId: "example-bot" }, { ...prompt });
+  await app.unmount();
+  let failing = true;
+  const answer = globalThis.fetch;
+  const retried = await mount({ scopeType: "bot", scopeId: "example-bot" });
+  try {
+    globalThis.fetch = async (input, init) => failing ? Response.json({ detail: "database is down" }, { status: 500 }) : answer(input, init);
+    await act(async () => { retried.state().retryDetail(); });
+    assert.match(retried.state().detailError ?? "", /database is down/);
+    failing = false;
+    await act(async () => { retried.state().retryDetail(); });
+    assert.equal(retried.state().detailError, null);
+    assert.equal(retried.state().editor?.body, prompt.body);
+  } finally { await retried.unmount(); }
 });

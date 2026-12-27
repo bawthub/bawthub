@@ -7,6 +7,7 @@
  *   POST   /api/tasks/releases/:ref/tasks       {tasks: [{task, components}]}  tag cards
  *   DELETE /api/tasks/releases/:ref/tasks/:task untag one card
  *   POST   /api/tasks/releases/:ref/ship        {releasedAt?, versions, tasks?, next?: {name, targetAt?}}
+ *   POST   /api/tasks/releases/:ref/pick        {shipping: [TASK-N], later: [TASK-N], pickedAt?, next?: {name, targetAt?}}  its code is picked
  *   GET    /api/tasks/releases/settings         {recordUpdates}
  *   PUT    /api/tasks/releases/settings         {recordUpdates}  record each BawtHub version here when it starts (off by default)
  *   GET    /api/tasks/tasks/:task/releases      the releases one card is tagged with
@@ -17,11 +18,11 @@ import { Hono, type Context } from "hono";
 import type { AppEnv } from "../lib/env";
 import * as releases from "../lib/releases";
 import type * as store from "../lib/releases";
-import { readRecordUpdates, writeRecordUpdates } from "../lib/releaseBoot";
+import { nextReleaseName, readRecordUpdates, releaseName, writeRecordUpdates } from "../lib/releaseBoot";
 import { publishTaskChanged } from "../lib/taskWrites/publish";
 import { ReleaseInputError, parseName, parseTaskTags, parseTime, parseVersions } from "../lib/releases";
 
-type Store = Pick<typeof store, "listReleases" | "createRelease" | "updateRelease" | "deleteRelease" | "tagTasks" | "untagTask" | "shipRelease" | "releasesForTask"> & { readRecordUpdates: () => Promise<boolean>; writeRecordUpdates: (on: boolean) => Promise<void> };
+type Store = Pick<typeof store, "listReleases" | "createRelease" | "updateRelease" | "deleteRelease" | "tagTasks" | "untagTask" | "shipRelease" | "pickRelease" | "releasesForTask"> & { readRecordUpdates: () => Promise<boolean>; writeRecordUpdates: (on: boolean) => Promise<void> };
 
 async function body(c: Context<AppEnv>): Promise<Record<string, unknown>> {
   const b: unknown = await c.req.json().catch(() => null);
@@ -45,6 +46,13 @@ function announce(...views: Array<store.ReleaseView | null | undefined>): void {
   const ids = new Set<string>();
   for (const v of views) if (v) { ids.add(releaseEventId(v.id)); for (const t of v.tasks ?? []) ids.add(t.shortId); }
   void publishTaskChanged(ids);
+}
+
+function parseNext(v: unknown): store.PickInput["next"] | null {
+  if (v === undefined || v === null) return null;
+  if (typeof v !== "object" || Array.isArray(v)) throw new ReleaseInputError("next must be {name, targetAt?}");
+  const n = v as Record<string, unknown>;
+  return { name: parseName(n.name), targetAt: parseTime(n.targetAt, "next.targetAt") };
 }
 
 export function createReleaseRoutes(deps: Store = { ...releases, readRecordUpdates: () => readRecordUpdates(), writeRecordUpdates: (on) => writeRecordUpdates(on) }, notify: typeof announce = announce) {
@@ -117,17 +125,28 @@ export function createReleaseRoutes(deps: Store = { ...releases, readRecordUpdat
   r.post("/api/tasks/releases/:ref/ship", async (c) => {
     try {
       const b = await body(c);
-      let next: store.ShipInput["next"] = null;
-      if (b.next !== undefined && b.next !== null) {
-        if (typeof b.next !== "object" || Array.isArray(b.next)) throw new ReleaseInputError("next must be {name, targetAt?}");
-        const n = b.next as Record<string, unknown>;
-        next = { name: parseName(n.name), targetAt: parseTime(n.targetAt, "next.targetAt") };
-      }
       const out = await deps.shipRelease(c.req.param("ref"), {
         releasedAt: parseTime(b.releasedAt, "releasedAt") ?? new Date(),
-        versions: parseVersions(b.versions), tasks: parseTaskTags(b.tasks), next,
+        versions: parseVersions(b.versions), tasks: parseTaskTags(b.tasks), next: parseNext(b.next),
       });
       notify(out.shipped, out.next);
+      return c.json(out);
+    } catch (e) { return fail(c, e); }
+  });
+
+  r.post("/api/tasks/releases/:ref/pick", async (c) => {
+    try {
+      const b = await body(c);
+      const ref = parseName(c.req.param("ref"));
+      if (!Array.isArray(b.shipping) || !Array.isArray(b.later)) throw new ReleaseInputError("shipping and later must be arrays of TASK-N ids");
+      const cards = (v: unknown) => parseTaskTags(v).map((t) => t.task);
+      const version = releaseName(ref);
+      const next = parseNext(b.next) ?? (version ? { name: nextReleaseName(version), targetAt: null } : null);
+      if (!next) throw new ReleaseInputError("next is required when the release isn't named like v0.1.139");
+      const out = await deps.pickRelease(ref, {
+        pickedAt: parseTime(b.pickedAt, "pickedAt") ?? new Date(), shipping: cards(b.shipping), later: cards(b.later), next,
+      });
+      notify(out.picked, out.next);
       return c.json(out);
     } catch (e) { return fail(c, e); }
   });

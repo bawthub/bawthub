@@ -36,7 +36,20 @@ const SESSION_TTL_S = 30 * 24 * 60 * 60;
 const SESSION_UPDATE_AGE_S = 24 * 60 * 60;
 export const OAUTH_CONSENT_PATH = "/oauth/consent";
 export const OAUTH_LOGIN_PATH = "/login";
-export const MCP_SCOPES = ["openid", "profile", "offline_access", "mcp"] as const;
+const BASE_SCOPES = ["openid", "profile", "offline_access"] as const;
+export const MCP_SCOPES = [...BASE_SCOPES, "mcp"] as const;
+/** TASK-4247: the voice tools' own scope, so a voice client can't be widened to `mcp`. */
+export const VOICE_SCOPES = [...BASE_SCOPES, "voice"] as const;
+const CLIENT_SCOPES = [...MCP_SCOPES, "voice"] as const;
+
+/**
+ * The small tool set for outside voice assistants, served by llm-bawt beside
+ * each full MCP URL (mcp_oauth.py `voice_resource`): /mcp → /voice/mcp.
+ */
+export function voiceResource(resource: string): string {
+  const url = new URL(resource);
+  return `${url.origin}/voice${url.pathname.replace(/\/$/, "")}`;
+}
 
 export interface AuthInstanceConfig {
   baseURL: string;
@@ -87,19 +100,24 @@ export function passkeyOptions(origin: string, scope?: PasskeyScope, accepted?: 
  * PKCE clients), a BawtHub consent page, and opaque access tokens that the
  * MCP server validates at /oauth2/introspect. Tables map to AuthOAuth*.
  */
-export function oauthProviderOptions(resources: string[]) {
+export function oauthProviderOptions(mcpResources: string[]) {
+  const voice = mcpResources.map(voiceResource);
+  const resources = [...mcpResources, ...voice];
   return {
     loginPage: OAUTH_LOGIN_PATH,
     consentPage: OAUTH_CONSENT_PATH,
     disableJwtPlugin: true,
-    scopes: [...MCP_SCOPES],
+    scopes: [...CLIENT_SCOPES],
     // Explicit allowedScopes: the plugin seeds null ("inherit") otherwise,
     // and Prisma rejects null for a list column.
-    resources: resources.map((identifier) => ({ identifier, allowedScopes: [...MCP_SCOPES] })),
+    resources: [
+      ...mcpResources.map((identifier) => ({ identifier, allowedScopes: [...MCP_SCOPES] })),
+      ...voice.map((identifier) => ({ identifier, allowedScopes: [...VOICE_SCOPES] })),
+    ],
     allowDynamicClientRegistration: true,
     allowUnauthenticatedClientRegistration: true,
-    clientRegistrationDefaultScopes: [...MCP_SCOPES],
-    clientRegistrationAllowedScopes: [...MCP_SCOPES],
+    clientRegistrationDefaultScopes: [...CLIENT_SCOPES],
+    clientRegistrationAllowedScopes: [...CLIENT_SCOPES],
     clientRegistrationDefaultResources: resources,
     clientRegistrationAllowedResources: resources,
     clientRegistrationRequirePKCE: true,

@@ -15,10 +15,11 @@ test("tenant name is its own project, not a literal first-party project", () => 
   assert.deepEqual([...opsServiceProjects({ TENANT_NAME: "chosen", COMPOSE_PROJECT_NAME: "ignored" })], ["chosen"]);
 });
 
-test("configured project list overrides defaults and rejects invalid or empty values", () => {
+test("configured project list overrides defaults and rejects invalid values", () => {
   assert.deepEqual([...opsServiceProjects({ BAWTHUB_DOCKER_PROJECTS: " own , runtime-other,own " })], ["own", "runtime-other"]);
-  for (const value of ["", "bawthub,", "bawthub,,other", "other.project", "../bawthub", "Bad"]) {
+  for (const value of [" ", "bawthub,", "bawthub,,other", "other.project", "../bawthub", "Bad"]) {
     assert.throws(() => opsServiceProjects({ BAWTHUB_DOCKER_PROJECTS: value }), /BAWTHUB_DOCKER_PROJECTS/);
   }
+  assert.deepEqual(opsServiceProjects({ BAWTHUB_DOCKER_PROJECTS: "" }), opsServiceProjects({}));
   assert.throws(() => opsServiceProjects({ TENANT_NAME: "bad name" }), /Compose project name/);
 });

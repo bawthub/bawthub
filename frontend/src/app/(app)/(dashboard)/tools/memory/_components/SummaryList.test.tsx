@@ -49,7 +49,7 @@ async function mount() {
   const root = createRoot(host as unknown as Element);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const show = (bot: string) => act(async () => root.render(
-    <QueryClientProvider client={client}><MemoryRouter><SummaryList key={bot} botId={bot} /></MemoryRouter></QueryClientProvider>));
+    <QueryClientProvider client={client}><MemoryRouter><SummaryList key={bot} botId={bot} botName="Helper" /></MemoryRouter></QueryClientProvider>));
   cleanup = async () => { await act(async () => root.unmount()); client.clear(); host.remove(); };
   const press = async (label: string) => {
     const button = [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === label);

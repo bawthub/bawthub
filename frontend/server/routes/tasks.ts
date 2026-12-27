@@ -27,12 +27,13 @@ import { Hono, type Context } from "hono";
 import { Prisma } from "@prisma/client";
 import { prisma } from "../lib/prisma";
 import { resolveLlmUrl } from "../lib/llmUrl";
-import { activityRow, resolveActor } from "../lib/agentActivity";
+import { resolveActor } from "../lib/agentActivity";
 import { verifiedServiceCaller } from "../lib/identity/serviceCaller";
 import { boundUser } from "../lib/identity/requestUser";
 import * as taskStore from "../lib/taskStore";
 import { mergeReorder } from "../lib/taskReorder";
-import { readGridRows } from "../lib/taskGridRows";
+import { readGridJson } from "../lib/taskGridRows";
+import { readBoardRows } from "../lib/taskBoardRows";
 import { readClock } from "../lib/taskWrites/taskChange";
 import { TaskUpdateHandler, claims } from "../lib/taskWrites/handler";
 import { publishProjectChanged } from "../lib/taskWrites/publish";
@@ -52,13 +53,14 @@ import {
 } from "../lib/taskPromptTemplate";
 import { dispatchTaskToLlmBawt, previewDispatchPrompt } from "../lib/taskDispatchService";
 import { settlePendingHandoff, withdrawStaleDelivery } from "../lib/taskHandoff";
-import type { DispatchMode } from "../lib/taskWrites/claims";
+import { DISPATCH_MODES, type DispatchMode } from "@/lib/wire/tasks";
 import { recordQueuedTaskDispatch } from "../lib/taskDispatchDelivery";
 import { boardQueryOf, buildBoardView, buildFinishedView, finishedCursorOf } from "../lib/taskBoardView";
 import { formatTaskAttachments } from "@/lib/taskAttachmentUrls";
 import { completeTaskRegeneration, parseTaskPlan, TaskRegenerationError } from "../lib/taskRegeneration";
 import { OUTCOME_FIELD_RULE } from "@/lib/taskOutcome";
 import type { AppEnv } from "../lib/env";
+import { parseProjectFields } from "../lib/taskFields";
 import { registerTaskRecordRoutes } from "./task-records";
 import { registerTaskFocusRoutes } from "./task-focus";
 import { registerTaskArchiveRoutes } from "./task-archive";
@@ -88,7 +90,7 @@ registerTaskHomeRoutes(taskRoutes);
 /** The mode and note of a dispatch body, or what is wrong with them. */
 function dispatchRequest(body: Record<string, unknown>): { mode: DispatchMode; note?: string } | { error: string } {
   const mode = body.mode === undefined ? "execute" : body.mode;
-  if (!claims.DISPATCH_MODES.includes(mode as DispatchMode)) return { error: `mode must be one of ${claims.DISPATCH_MODES.join(", ")}` };
+  if (!DISPATCH_MODES.includes(mode as DispatchMode)) return { error: `mode must be one of ${DISPATCH_MODES.join(", ")}` };
   if (body.note !== undefined && typeof body.note !== "string") return { error: "note must be text" };
   const note = (body.note as string | undefined)?.trim() || undefined;
   if (mode === "review" && !note) return { error: "A review needs a note with the feedback" };
@@ -321,9 +323,8 @@ taskRoutes.post("/api/tasks/tasks/:id/activity", async (c) => {
   if (JSON.stringify(meta).length > CHAIN_ACTIVITY_META_BYTES) return c.json({ error: "meta is too large" }, 400);
   const task = await taskStore.getTaskDeleteState(c.req.param("id"));
   if (!task || task.status === "DELETED") return c.json({ error: "Task not found" }, 404);
-  await prisma.agentActivity.create({
-    data: activityRow({ type, actorType: "system", actorId: "task-chain", taskId: task.id, projectId: task.projectId, meta }),
-  });
+  await TaskUpdateHandler.run({ actorType: "system", actorId: "task-chain" }, (ctx) =>
+    ctx.record({ type, taskId: task.id, projectId: task.projectId, meta }));
   return c.json({ ok: true }, 201);
 });
 
@@ -392,9 +393,9 @@ taskRoutes.get("/api/tasks/projects", async (c) => {
 });
 
 taskRoutes.post("/api/tasks/projects", async (c) => {
-  const body = await c.req.json();
-  const { name, description, contextPrompt, color, icon, agentBotId } = body;
-  if (!name) return c.json({ error: "name is required" }, 400);
+  const fields = parseProjectFields(await c.req.json(), "create");
+  if (!fields.ok) return c.json({ error: fields.error }, 400);
+  const { name = "", description, contextPrompt, color, icon, agentBotId } = fields.value;
   const project = await prisma.agentProject.create({
     data: {
       name, description: description ?? null, contextPrompt: contextPrompt ?? "",
@@ -418,19 +419,10 @@ taskRoutes.get("/api/tasks/projects/:id", async (c) => {
 
 taskRoutes.patch("/api/tasks/projects/:id", async (c) => {
   const id = c.req.param("id");
-  const body = await c.req.json();
-  const { name, description, contextPrompt, color, icon, agentBotId } = body;
-  const project = await prisma.agentProject.update({
-    where: { id },
-    data: {
-      ...(name !== undefined && { name }),
-      ...(description !== undefined && { description }),
-      ...(contextPrompt !== undefined && { contextPrompt }),
-      ...(color !== undefined && { color }),
-      ...(icon !== undefined && { icon }),
-      ...(agentBotId !== undefined && { agentBotId }),
-    },
-  });
+  const fields = parseProjectFields(await c.req.json(), "edit");
+  if (!fields.ok) return c.json({ error: fields.error }, 400);
+  // Prisma leaves a column alone when its value is undefined.
+  const project = await prisma.agentProject.update({ where: { id }, data: fields.value });
   void publishProjectChanged(new Set([project.id]));
   return c.json(project);
 });
@@ -466,8 +458,8 @@ taskRoutes.get("/api/tasks/grid", async (c) => {
   // Stamped before the read: a task_changed event stamped later may hold a
   // newer row than this snapshot, and the client then keeps the event's.
   const at = await readClock();
-  const tasks = await readGridRows(prisma, { includeDeleted });
-  return c.json({ tasks, total: tasks.length, at });
+  const { tasks, total } = await readGridJson(prisma, { includeDeleted });
+  return c.body(`{"tasks":${tasks},"total":${total},"at":${at}}`, 200, { "Content-Type": "application/json" });
 });
 
 // TASK-1346: grid rows carry only excerpts of description/response, so All
@@ -490,11 +482,13 @@ taskRoutes.get("/api/tasks/board", async (c) => {
     // TASK-3929: everything finished in the window, grouped by bot, paged by cursor.
     const cursor = finishedCursorOf(c.req.query("cursor"));
     if (cursor && "error" in cursor) return c.json(cursor, 400);
-    const finished = buildFinishedView(await readGridRows(prisma), parsed.scope, Date.now(), parsed.limit, cursor);
+    const now = cursor?.nowMs ?? Date.now();
+    const finished = buildFinishedView(await readBoardRows(prisma, parsed.scope, now, "finished"), parsed.scope, now, parsed.limit, cursor);
     return "error" in finished ? c.json(finished, 409) : c.json(finished);
   }
-  const tasks = await readGridRows(prisma);
-  return c.json(buildBoardView(tasks, parsed.scope, Date.now(), parsed.limit, parsed.rows));
+  const now = Date.now();
+  const tasks = await readBoardRows(prisma, parsed.scope, now, parsed.rows);
+  return c.json(buildBoardView(tasks, parsed.scope, now, parsed.limit, parsed.rows));
 });
 
 taskRoutes.get("/api/tasks/activity", async (c) => {

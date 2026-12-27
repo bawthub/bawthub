@@ -147,7 +147,7 @@ _VOICE_LIST_TTL_SEC = 24 * 60 * 60
 # re-probes every few seconds on any health read (the system-health timer
 # alone is once a minute), which drained a free-tier quota with no speech at
 # all. Reuse a probe result for hours per key+region instead.
-_PROBE_TTL_SEC = float(os.environ.get("BAWTHUB_AZURE_PROBE_TTL_SEC", str(6 * 60 * 60)))
+_PROBE_TTL_SEC = 6 * 60 * 60
 _FAILED_PROBE_TTL_SEC = 15 * 60
 
 # Module-level cache so all sessions across the process share the result —
@@ -520,9 +520,14 @@ class AzureTTSProvider(BaseTTSProvider):
                         headers={"Ocp-Apim-Subscription-Key": self.speech_key},
                     )
                     if r.status_code != 200:
+                        # Azure answers a bare 401 here for a used-up quota too;
+                        # only the token probe says which it is.
                         logger.warning(
-                            "Azure voices/list returned %d: %s",
+                            "Azure voices/list returned %d%s: %s",
                             r.status_code,
+                            " (key refused, or the plan's calls are used up)"
+                            if r.status_code == 401
+                            else "",
                             r.text[:200],
                         )
                         return None

@@ -500,19 +500,19 @@ function AssistantTurnImpl({
       <div data-assistant-turn className="w-full max-w-[96%] flex flex-col gap-[5px]">
         {hasHead && (
           // One author header per turn, above everything the turn owns.
-          <GutterRow showAvatar author={author} isSelf={isSelf} palette={palette} align="center">
+          <GutterRow kind="author" showAvatar author={author} isSelf={isSelf} palette={palette} align="center">
             <MessageAuthorHeader
               author={author}
               palette={palette}
               showCompactAvatar={!!palette}
-              className="floating-glass-surface chat-author-tab w-fit justify-start rounded-full border px-2 py-0.5 uppercase"
+              className="floating-glass-surface chat-author-tab relative z-20 w-fit justify-start rounded-full border px-2 py-0.5 uppercase"
             />
           </GutterRow>
         )}
         {blocks.map((block) => block.standalone ? (
           <React.Fragment key={block.key}>{block.rows[0].node}</React.Fragment>
         ) : (
-          <GutterRow key={block.key} showAvatar={false} author={author} isSelf={isSelf} palette={palette}>
+          <GutterRow key={block.key} kind={block.rail ? "work" : "bubble"} showAvatar={false} author={author} isSelf={isSelf} palette={palette}>
             {block.rail ? (
               // mt-0.5 adds 2px to the 5px turn gap above the tools; mb-2.5 gives the
               // reply bubble below a real gap (TASK-3219), close to message spacing.

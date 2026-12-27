@@ -15,6 +15,7 @@ import { BotAvatar, OPS_APPROVER_LABEL, botAvatarColorAlpha as hexAlpha } from "
 import { useChatStreamActions } from "../chat/stream/ChatStreamContext";
 import { useStreamingBotIds } from "../chat/stream/useStreamingBotIds";
 import { useActiveBotStream } from "../chat/useMessageStreamState";
+import { useRunningTurnsKnown } from "@/lib/runningTurnsKnown";
 import { useChatStore } from "../chat/useChatStore";
 import { useFailedTurnBots } from "../chat/turns/failedTurnBots";
 import { reportStopOutcome, requestTurnStop, selectBotStopping, useStopRequests } from "../chat/turns/stopTurn";
@@ -35,13 +36,14 @@ import ThreadSwitcher from "../chat/ThreadSwitcher";
 import { useIsWide, useSplitLayout, useSplitView } from "../chat/useSplitView";
 import { assignMain } from "../chat/splitPanes";
 import { useAvatarChatSide } from "../chat/workspaceChatPane";
-import { isAvatarRoute, useAvatarPane } from "../avatar/avatarPane";
+import { isAvatarRoute, switchPinBesideAvatar } from "../avatar/avatarPane";
 import { usePreferences } from "@/lib/preferences";
 import { BOT_ORDER_KEY, sortBySavedOrder, useBotOrder } from "@/lib/botOrder";
 import { runAppAction } from "../appActions/appActionStore";
 import { nextActiveBot, setBotCycleHandler } from "../appActions/botCycle";
 import { BotActivityAvatar } from "../_components/BotActivityAvatar";
 import { placeBesideAnchor, type PlacementAnchor } from "@/lib/ui/placeBesideAnchor";
+import { useOverlayEscape } from "@/lib/ui/useOverlayEscape";
 import { shouldDismissOnScroll } from "./botCardDismiss";
 import { QuickBotChat } from "../chat/quickReply/QuickBotChat";
 import { botActionsReceiver, type BotActionsRequest } from "./botActionsRequest";
@@ -49,6 +51,7 @@ import { BotActionTaskRows } from "./BotActionTaskRows";
 import { ACCOUNT_PREF_KEYS, DEVICE_PREF_KEYS } from "@/lib/prefKeys";
 import { readDevicePreference, switchFormat, writeDevicePreference } from "@/lib/devicePreference";
 import { onAppEvent } from "@/lib/appEvents";
+import { readVisibleViewport } from "@/lib/ui/visibleViewport";
 
 // Vertical distance from the tooltip's top edge to the CENTER of the Left|Right
 // pane-control row (py-2 card pad + p-0.5 wrapper + half the button height).
@@ -143,7 +146,6 @@ export default function FloatingBotList({ actionsOnly: headless = false, visible
   // active the manual Left/Right controls are superseded and shown disabled.
   const pinnedBot = useSplitView((s) => s.pinnedBot);
   const togglePinned = useSplitView((s) => s.togglePinned);
-  const setPinnedBot = useSplitView((s) => s.setPinnedBot);
 
   const [expanded, setExpanded] = useState(false);
   const [mounted, setMounted] = useState(false);
@@ -203,7 +205,8 @@ export default function FloatingBotList({ actionsOnly: headless = false, visible
       // offsetHeight ignores the panel's scale transition, so this stays exact mid-animation.
       const trailing = Math.max(0, root.offsetHeight - panel.offsetHeight);
       const safeBottom = safeBottomProbeRef.current?.offsetHeight ?? 0;
-      const viewportBottom = (vv ? vv.offsetTop + vv.height : window.innerHeight) - safeBottom;
+      const visible = readVisibleViewport();
+      const viewportBottom = (visible ? visible.offsetTop + visible.height : window.innerHeight) - safeBottom;
       const rects = (selector: string) =>
         Array.from(document.querySelectorAll<HTMLElement>(selector), untransformedRect);
       const limit = botRailLimitBottom(railTop, rects(SCROLL_CONTROLS_SELECTOR), rects(BOTTOM_STACK_SELECTOR), viewportBottom, railRect);
@@ -381,13 +384,10 @@ export default function FloatingBotList({ actionsOnly: headless = false, visible
       setSelectedBot(slug);
       setQuickChat(null);
       if (!keepSplit) clearExtraPanes();
-      // TASK-3272: beside the avatar the pinned chat is the conversation, so a
-      // bot click switches the pin; the avatar follows it via the URL.
-      // A pin that stepped aside there (TASK-3927) is left alone.
-      if (desktopWide && pinnedBot && pathname?.startsWith("/avatar") && !useAvatarPane.getState().aside) setPinnedBot(slug);
+      if (isAvatarRoute(pathname)) switchPinBesideAvatar(slug);
       navigate(slug as BotSlug);
     },
-    [markBotRead, navigate, setSelectedBot, clearExtraPanes, desktopWide, pinnedBot, pathname, setPinnedBot],
+    [markBotRead, navigate, setSelectedBot, clearExtraPanes, pathname],
   );
   const handleBotClick = useCallback((slug: string) => navigateToBot(slug), [navigateToBot]);
 
@@ -998,8 +998,12 @@ function FloatingBotItem({
   const pointerIdRef = useRef<number | null>(null);
   const pointerStartYRef = useRef(0);
 
+  // The device's main pointer until this avatar is pressed, then what pressed it:
+  // some touch phones (Samsung Fold) report a mouse as their main pointer.
   const isTouchDevice = useRef(false);
-  const statusLabel = isStreaming ? "working" : hasFailed ? "last turn failed" : hasUnread ? "new reply" : "idle";
+  const runningTurnsKnown = useRunningTurnsKnown((s) => s.known);
+  const statusLabel = isStreaming ? "working" : hasFailed ? "last turn failed" : hasUnread ? "new reply"
+    : runningTurnsKnown ? "idle" : "checking…";
   const opsApprover = isOpsApprover(bot);
   const accessibleLabel = `${bot.name} — ${statusLabel}${opsApprover ? `, ${OPS_APPROVER_LABEL.toLowerCase()}` : ""}${isSelected ? ", selected" : ""}`;
 
@@ -1149,7 +1153,7 @@ function FloatingBotItem({
   }, [externalAnchor, updatePosition]);
 
   // Touch devices: dismiss the tooltip on a tap anywhere outside it.
-  // (Mouse devices use the outside-click/Escape/scroll effect below.)
+  // (Mouse devices use the outside-click/scroll effect below.)
   useEffect(() => {
     if (!showTooltip || !isTouchDevice.current) return;
     const handler = (e: PointerEvent) => {
@@ -1180,14 +1184,6 @@ function FloatingBotItem({
       if (!externalAnchor && btnRef.current?.contains(target)) return;
       setShowTooltip(false);
     };
-    const dismissEscape = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || (anchoredCard && event.defaultPrevented)) return;
-      if (anchoredCard) event.preventDefault(); // keep the parent fullscreen map open
-      if (anchoredCard && tooltipRef.current?.contains(document.activeElement)) {
-        anchoredCard.trigger.focus({ preventScroll: true });
-      }
-      setShowTooltip(false);
-    };
     // TASK-3008: only a scroll that moves the card's anchor closes it. Live
     // updates auto-scroll the chat transcript beside the rail; closing on
     // every scroll shut the card whenever a tool line arrived.
@@ -1196,16 +1192,23 @@ function FloatingBotItem({
     };
     const dismissResize = () => setShowTooltip(false);
     document.addEventListener("pointerdown", dismissOutside, true);
-    document.addEventListener("keydown", dismissEscape);
     window.addEventListener("scroll", dismissScroll, true);
     if (anchoredCard) window.addEventListener("resize", dismissResize);
     return () => {
       document.removeEventListener("pointerdown", dismissOutside, true);
-      document.removeEventListener("keydown", dismissEscape);
       window.removeEventListener("scroll", dismissScroll, true);
       window.removeEventListener("resize", dismissResize);
     };
   }, [showTooltip, externalAnchor, anchoredCard, cardAnchor]);
+
+  useOverlayEscape(cardVisible, () => {
+    // Focus goes back to what opened the card only if it was in the card.
+    if (tooltipRef.current?.contains(document.activeElement)) {
+      (anchoredCard ? anchoredCard.trigger : externalAnchor ? null : btnRef.current)?.focus({ preventScroll: true });
+    }
+    hover.cancel();
+    setShowTooltip(false);
+  });
 
   return (
     <div
@@ -1222,6 +1225,7 @@ function FloatingBotItem({
         ref={btnRef}
         type="button"
         onPointerDown={(e) => {
+          isTouchDevice.current = e.pointerType !== "mouse";
           if (e.button !== 0) return;
           pointerIdRef.current = e.pointerId;
           pointerStartYRef.current = e.clientY;
@@ -1352,13 +1356,6 @@ function FloatingBotItem({
             ref={tooltipRef}
             data-bot-action-card={bot.slug}
             className="fixed z-popup max-h-[calc(100dvh-16px)] w-[260px] max-w-[calc(100vw-16px)] overflow-y-auto overscroll-contain rounded-lg border border-white/15 bg-slate-950/95 px-3 py-2 shadow-xl backdrop-blur animate-fade-in"
-            onKeyDown={(event) => {
-              if (event.key !== "Escape" || externalAnchor) return;
-              event.preventDefault();
-              hover.cancel();
-              setShowTooltip(false);
-              btnRef.current?.focus({ preventScroll: true });
-            }}
             style={{
               left: tooltipPos.x,
               top: tooltipPos.y,
@@ -1447,7 +1444,7 @@ function FloatingBotItem({
                 ) : null}
                 <CatalogBotTagChips bot={bot} />
                 <p className="mt-0.5 text-caption text-white/55 whitespace-nowrap">
-                  {isStreaming ? "Working" : hasFailed ? <span className="text-red-400">Last turn failed</span> : hasUnread ? "New reply" : "Idle"}
+                  <span className={`inline-block first-letter:uppercase ${!isStreaming && hasFailed ? "text-red-400" : ""}`}>{statusLabel}</span>
                 </p>
                 {/* Last turn context — the last user prompt + the bot's reply. */}
                 <div className="mt-1.5 space-y-1">

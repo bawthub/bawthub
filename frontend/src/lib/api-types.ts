@@ -21,34 +21,104 @@ export interface SummariesResponse {
 }
 
 /** Something a chat bot remembers about the user (llm-bawt /v1/memory/companion/moments). */
-export type CompanionMomentStatus = "active" | "muted";
+export type CompanionMomentStatus = "active" | "muted" | "retired";
+export type CompanionMomentKind = "life" | "promise" | "style" | "joke" | "milestone";
+
+/** A wording that was replaced, and when and by whom. */
+export interface CompanionMomentVersion {
+  what: string;
+  until: string;
+  by: "bot" | "user";
+  /** When the user first said it, if this wording had its own date. */
+  told_at?: string | null;
+}
 
 export interface CompanionMoment {
   id: string;
+  user_id: string;
   what: string;
+  kind: CompanionMomentKind | null;
   told_at: string;
   significance: number;
+  /** A plain date: when the bot may bring it up. */
   follow_up_after: string | null;
   status: CompanionMomentStatus;
+  user_edited: boolean;
+  /** Oldest first. */
+  old_versions: CompanionMomentVersion[];
+  source_count: number;
+  retired_by: "bot" | "user" | null;
+  retired_why: string | null;
+  retired_at: string | null;
+}
+
+export interface CompanionMemoryUpdate {
+  id: string;
+  /** The night it belongs to, a plain date. */
+  day: string;
+  status: "done" | "waiting" | "refused" | "claimed";
+  at: string;
+  added: string[];
+  revised: string[];
+  retired: string[];
+  /** Updates from one run share it. */
+  run_id: string | null;
+  messages_read: number;
+  /** The user turned its changes down. */
+  discarded: boolean;
+}
+
+/** What a refused update would have done; nothing is changed until the user applies it. */
+export interface CompanionHeldUpdate {
+  touched: number;
+  of: number;
+  revise: { id: string; before: string; what: string }[];
+  drop: { id: string; before: string; why: string }[];
+  add: { what: string }[];
+}
+
+export interface CompanionMemoryProblem {
+  update_id: string;
+  kind: "refused" | "failed";
+  detail: string;
+  since: string;
+  /** When it will be tried again. */
+  retry_at: string | null;
+  tried_at: string | null;
+  nights: number;
+  held: CompanionHeldUpdate | null;
+}
+
+export interface CompanionMemoryStatus {
+  on: boolean;
+  can_update: boolean;
+  cannot_update_reason: string | null;
+  updating: boolean;
+  last_saved_at: string | null;
+  off_since: string | null;
+  waiting: { messages: number; from_you: number };
+  /** Set until a new bot has talked enough for its first update. */
+  first_update: { day: number; days: number } | null;
+  /** The memories every chat starts with. */
+  in_mind: string[];
+  problem: CompanionMemoryProblem | null;
+  /** Newest first. */
+  updates: CompanionMemoryUpdate[];
 }
 
 export interface CompanionMomentsResponse {
   bot_id: string;
+  status: CompanionMemoryStatus;
   moments: CompanionMoment[];
+  retired: CompanionMoment[];
 }
 
-export interface MemoryStatBlock {
-  total_count: number;
-  forgotten_count?: number;
-  oldest_timestamp?: string | null;
-  newest_timestamp?: string | null;
-  avg_importance?: number;
-  storage_size_bytes?: number;
-}
-
-export interface MemoryStatsResponse {
-  bot_id: string;
-  messages: MemoryStatBlock;
+export interface CompanionSourceMessage {
+  id: string;
+  role: string;
+  content: string;
+  timestamp: string | number;
+  session_id: string | null;
 }
 
 export interface SummarizePreviewSession {
@@ -214,6 +284,8 @@ export interface ModelEndpoint {
   eligibility?: RouteEligibility;
   /** Harness a bot of the requested `agent_backend` saves with on this route. */
   harness?: string | null;
+  /** Thinking levels the requested runtime can send this model, lightest first ("none" = off). */
+  reasoning_efforts?: string[] | null;
 }
 
 /**
@@ -576,8 +648,7 @@ export interface BotProfileDetail {
   agent_backend?: string | null;
   agent_backend_config?: {
     session_key?: string;
-    timeout_seconds?: number;
-    effort?: "low" | "medium" | "high" | "xhigh" | "max";
+    effort?: "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
     [key: string]: unknown;
   } | null;
   /** Per runtime ("chat" or an agent backend); absent on older servers. Read-only. */

@@ -10,6 +10,7 @@ import {
   type CloningStatus, type TokenResult,
 } from "./cloningApi";
 import { formatDownloadBytes } from "@/lib/format";
+import { asSentence } from "@/lib/asSentence";
 
 const link = "inline-flex items-center gap-1 underline decoration-white/40 underline-offset-2 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-300";
 
@@ -125,7 +126,7 @@ function CloningProgress({ status }: { status: CloningStatus }) {
   if (download.state === "error") {
     return (
       <p role="alert" className="text-body text-rose-200">
-        The voice-cloning model couldn&apos;t download{download.error ? `: ${download.error.replace(/\.$/, "")}.` : "."} Paste the token again to retry.
+        The voice-cloning model couldn&apos;t download{download.error ? `: ${asSentence(download.error)}` : "."} Paste the token again to retry.
       </p>
     );
   }

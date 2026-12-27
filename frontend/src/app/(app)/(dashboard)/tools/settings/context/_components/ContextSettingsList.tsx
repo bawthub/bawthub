@@ -64,6 +64,7 @@ export default function ContextSettingsList({
   scope,
   schema,
   resolved,
+  readOnly: viewOnly = false,
   onSaved,
   hideKeys,
   botName,
@@ -73,6 +74,8 @@ export default function ContextSettingsList({
   scope: ContextScope;
   schema: Record<string, SchemaEntry>;
   resolved: Map<string, ResolvedSetting>;
+  /** For someone who isn't an admin: the same values, with nothing to change. */
+  readOnly?: boolean;
   /** The saved setting itself shows at once; pass this to re-read what a bot resolves from it. */
   onSaved?: () => unknown;
   /** Keys edited elsewhere on the host page; their rows (and emptied groups) are omitted. */
@@ -104,9 +107,10 @@ export default function ContextSettingsList({
     const value = rowValue(meta, res, entry?.default);
     const defaultValue = rowValue(meta, { value: entry?.default, source: "code_default" }, undefined);
     const label = contextSettingLabel(meta, entry?.label);
-    const readOnly = isBot && !meta.botOverridable;
+    const managedGlobally = isBot && !meta.botOverridable;
+    const readOnly = viewOnly || managedGlobally;
     // Bots don't read global-only settings from their own scope, so "not used" would be wrong there.
-    const inert = !readOnly && res?.consumed === false;
+    const inert = !managedGlobally && res?.consumed === false;
     const kind = meta.field ? (isSetGlobally(meta, res) ? "global" : "default") : sourceKind(res?.source);
     const control: ContextControlKind = readOnly ? "static"
       : meta.widget === "bool" ? "switch" : meta.widget === "enum" ? "select" : isBot ? "inline" : "number";
@@ -119,14 +123,14 @@ export default function ContextSettingsList({
         botName={botName}
         label={label}
         help={meta.help ?? entry?.help}
-        hint={`${sourceLabel(kind, botName)} · Default: ${formatContextValue(defaultValue)}${readOnly ? " · Managed in Settings → Context, not on this bot" : ""}`}
+        hint={`${sourceLabel(kind, botName)} · Default: ${formatContextValue(defaultValue)}${managedGlobally ? " · Managed in Settings → Context, not on this bot" : ""}`}
         busy={busyKey === meta.key}
         inert={inert}
-        resettable={isBot}
+        resettable={isBot && !viewOnly}
         onReset={!readOnly && isOverride(res?.source) ? () => void reset(meta.key) : undefined}
         resetDisabled={busyKey !== null}
       >
-        {readOnly ? <ManagedValue value={formatContextValue(value)} unit={meta.unit} /> : (
+        {readOnly ? <ManagedValue value={formatContextValue(value)} unit={meta.unit} locked={managedGlobally} /> : (
           <ContextSettingEditor
             key={`${isBot ? scope.slug : "global"}:${meta.key}`}
             meta={meta}
@@ -142,7 +146,7 @@ export default function ContextSettingsList({
   };
 
   const renderGroup = (group: ContextGroup & { number: number }) => {
-    const advancedMeta = isBot ? undefined : group.keys.find((meta) => meta.field);
+    const advancedMeta = isBot || viewOnly ? undefined : group.keys.find((meta) => meta.field);
     const contextWindow = Number(resolved.get("model_context_window_default")?.value);
     const reserve = Number(resolved.get("request_output_reserve")?.value);
     const showBudget = !isBot && group.id === "budget" && Number.isFinite(contextWindow) && Number.isFinite(reserve);

@@ -9,7 +9,12 @@
  * IndexedDB, so a page reload (a release reloads every open page) or a reopened
  * tab still sends each one once. An open chat re-sends its own bot's messages;
  * for a closed one HeldSendHost does, from any page (TASK-4198).
+ *
+ * The app's return is announced by `app:resync`, but an outage the event stream
+ * never noticed brings none, so waiting messages are also retried, slower and
+ * slower, until they go (TASK-4239).
  */
+import { UNREACHABLE } from "@/lib/apiClient";
 import { idbStore } from "@/lib/idbStore";
 import type { MessageAttachment } from "../useChatStore";
 import { onAppResync } from "@/lib/appResync";
@@ -17,11 +22,11 @@ import { SteerRequestError } from "./steerRequest";
 import { sessionDetailsUrl } from "../threads/sessionDetailsApi";
 import { AppUnreachableError, SendUnconfirmedError } from "./streamFailure";
 
-const UNREACHABLE = /^Could not verify the active turn: turn-state lookup failed: (HTTP 50[234]|(?!HTTP ).+)$/;
+const LOOKUP_UNREACHABLE = /^Could not verify the active turn: turn-state lookup failed: (HTTP 50[234]|(?!HTTP ).+)$/;
 
 /** True when a steer-path send failed only because the app was unreachable before delivery. */
 export function failedBeforeAppReached(error: unknown): boolean {
-  return error instanceof SteerRequestError && error.stage === "lookup" && UNREACHABLE.test(error.message);
+  return error instanceof SteerRequestError && error.stage === "lookup" && LOOKUP_UNREACHABLE.test(error.message);
 }
 
 /**
@@ -38,12 +43,22 @@ export function chatPostUnconfirmed(error: unknown): boolean {
   return error instanceof SendUnconfirmedError;
 }
 
+/**
+ * TASK-4239: whether a send that got no answer arrived, for one that can't be
+ * held; null when the server can't be asked. An offline browser is not waited for.
+ */
+export async function unansweredSendArrived(message: SentMessage): Promise<boolean | null> {
+  if (typeof navigator !== "undefined" && navigator.onLine === false) return null;
+  await new Promise((resolve) => setTimeout(resolve, current().checkDelayMs));
+  return current().arrived(message);
+}
+
 /** Whether the server has the message, or null when it could not be asked. */
-async function messageArrived(entry: HeldSend): Promise<boolean | null> {
+async function messageArrived(entry: SentMessage): Promise<boolean | null> {
   try {
     const response = await fetch(sessionDetailsUrl({
       messageId: entry.messageId, botId: entry.botId, userId: entry.userId, limit: 1,
-    }), { cache: "no-store" });
+    }), { cache: "no-store", signal: AbortSignal.timeout(10_000) });
     return response.ok ? true : response.status === 404 ? false : null;
   } catch { return null; }
 }
@@ -52,7 +67,7 @@ async function messageArrived(entry: HeldSend): Promise<boolean | null> {
 export function uploadsFailedBeforeAppReached(errors: ReadonlyArray<{ error: string }>): boolean {
   return errors.length > 0 && errors.every(({ error }) =>
     error === "app_unreachable" || /^Chat upload failed \(50[24]\)$/.test(error)
-    || /Failed to fetch|Load failed|NetworkError/.test(error));
+    || error === UNREACHABLE);
 }
 
 /** A held message's retry found the app still down; it stays first in line. */
@@ -80,6 +95,8 @@ export const HELD_SEND_NOTICE = "The server is restarting. Your message waits he
 export const UNCONFIRMED_SEND_NOTICE = "Can't reach the server. Your message waits here and is sent when the connection is back.";
 /** Time for a message that did arrive to be saved before it is looked up. */
 const UNCONFIRMED_CHECK_DELAY_MS = 3000;
+/** The wait before the nth retry of a waiting message: 3 s, doubling to 30 s. */
+const retryDelay = (attempt: number) => Math.min(30_000, 3000 * 2 ** attempt);
 
 export interface HeldSend {
   messageId: string;
@@ -99,6 +116,9 @@ export interface HeldSend {
   /** Refused while its chat was closed: only the open chat tries it again. */
   needsChat?: boolean;
 }
+
+/** What the server is asked about: is this message there? */
+type SentMessage = Pick<HeldSend, "messageId" | "userId" | "botId">;
 
 /** Re-sends one held message; throws {@link AppStillDownError} while the app is
  * down and {@link HeldSendUnconfirmedError} when the send got no answer. */
@@ -128,8 +148,10 @@ interface Deps {
   listen: typeof onAppResync;
   /** Resolves true when the page is reloading onto a new build: don't send now. */
   reloading: () => Promise<boolean>;
-  arrived: (entry: HeldSend) => Promise<boolean | null>;
+  arrived: (entry: SentMessage) => Promise<boolean | null>;
   checkDelayMs: number;
+  /** Milliseconds before retry number `attempt`; null never retries by itself. */
+  retryDelay: (attempt: number) => number | null;
   /** Run `work` holding a lock shared by every open page, queued behind any
    * page holding it. The browser frees it when a page dies. */
   withLock: <T>(name: string, work: () => Promise<T>) => Promise<T | null>;
@@ -144,6 +166,8 @@ const senderFor = (botId: string) => senders.get(botId) ?? standIns.get(botId);
 const watchers = new Set<() => void>();
 const changed = () => { for (const notifyWatcher of watchers) notifyWatcher(); };
 const draining = new Set<string>();
+/** The next retry of each bot's waiting messages, and how many came before it. */
+const retries = new Map<string, { attempt: number; timer: ReturnType<typeof setTimeout> | null }>();
 let loaded: Promise<void> | null = null;
 let unsubscribe: (() => void) | null = null;
 let deps: Deps | null = null;
@@ -155,6 +179,7 @@ function current(): Deps {
     reloading: async () => (await import("@/app/useVersionGate")).checkForNewBuild(),
     arrived: messageArrived,
     checkDelayMs: UNCONFIRMED_CHECK_DELAY_MS,
+    retryDelay,
     withLock: browserLock,
   };
   return deps;
@@ -212,9 +237,39 @@ export async function holdSend(entry: HeldSend): Promise<void> {
   listenForApp();
   await persist((store) => store.put(entry));
   changed(); // a stand-in may send it at once, and looks for the saved row
-  // One lost request with the event stream still up brings no resync: try once
-  // by ourselves. In a real outage this changes nothing and the resync does it.
+  // One lost request with the event stream still up brings no resync: look for
+  // it now. A message the app refused as down waits for the first retry.
   if (entry.inflight) void drain(entry.botId);
+  else scheduleRetry(entry.botId);
+}
+
+/** Try `botId`'s waiting messages again after a while. One timer per bot. */
+function scheduleRetry(botId: string): void {
+  const retry = retries.get(botId) ?? { attempt: 0, timer: null };
+  if (retry.timer) return;
+  const delay = current().retryDelay(retry.attempt);
+  if (delay === null) return;
+  retry.attempt++;
+  retry.timer = setTimeout(() => {
+    retry.timer = null;
+    void retryWaiting(botId);
+  }, delay);
+  retries.set(botId, retry);
+}
+
+function stopRetrying(botId: string): void {
+  const timer = retries.get(botId)?.timer;
+  if (timer) clearTimeout(timer);
+  retries.delete(botId);
+}
+
+/** A failed send repaints its bubble, so ask first whether the app is back. */
+async function retryWaiting(botId: string): Promise<void> {
+  const sender = senderFor(botId);
+  const next = sender && held.find((row) => row.botId === botId && row.userId === sender.userId);
+  if (!next) return stopRetrying(botId); // the next sender to register starts over
+  if (await current().arrived(next) === null) scheduleRetry(botId);
+  else await drain(botId);
 }
 
 /**
@@ -343,8 +398,9 @@ async function drain(botId: string): Promise<void> {
       }).catch((error: unknown) => { console.error("[ChatUI] held send not claimed", error); return null; });
       if (!claim) return;
       const { next, outcome } = claim;
-      if (outcome === "down") { stillDown = true; return; } // waits for the next resync
+      if (outcome === "down") { stillDown = true; return; } // waits for the next resync or retry
       if (outcome === "changed" || outcome === "refused") return; // left for its chat, below if it is open now
+      stopRetrying(botId); // it goes through again: the next outage starts over
       drop(next);
       // A chat reopened mid-send may have repainted its notice: clear it.
       if (outcome === "gone" || outcome === "sent") (senderFor(botId) ?? sender).clearHeld(next);
@@ -355,7 +411,8 @@ async function drain(botId: string): Promise<void> {
     // The chat was opened, closed or switched mid-drain: the new sender's own
     // drain returned early (or never ran), so hand the rest to it once.
     const now = senderFor(botId);
-    if (!stillDown && now && now !== sender) void drain(botId);
+    if (stillDown) scheduleRetry(botId);
+    else if (now && now !== sender) void drain(botId);
   }
 }
 
@@ -370,8 +427,9 @@ export function resetHeldSendsForTest(next: Partial<Deps> & { store: HeldStore }
   standIns.clear();
   watchers.clear();
   draining.clear();
+  for (const botId of [...retries.keys()]) stopRetrying(botId);
   unsubscribe?.();
   unsubscribe = null;
   loaded = null;
-  deps = { listen: onAppResync, reloading: async () => false, arrived: async () => null, checkDelayMs: 0, withLock: (_name, work) => work(), ...next };
+  deps = { listen: onAppResync, reloading: async () => false, arrived: async () => null, checkDelayMs: 0, retryDelay: () => null, withLock: (_name, work) => work(), ...next };
 }

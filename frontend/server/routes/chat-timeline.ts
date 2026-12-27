@@ -45,7 +45,7 @@ export function createChatTimelineRoutes(deps: TimelineRouteDependencies = {
       return c.json({ error: "Invalid timeline scope" }, 400);
     }
     try {
-      return c.json(await deps.compose(userId, bot, session, tz, mode, from, to, undefined, olderMonth, { fromTime, toTime }, page));
+      return c.json(await deps.compose(userId, bot, session, tz, mode, from, to, { request: c }, olderMonth, { fromTime, toTime }, page));
     } catch (error) {
       if (error instanceof TimelineInputError) return c.json({ error: error.message }, 400);
       if (error instanceof RangeError) return c.json({ error: error.message }, 413);
@@ -69,7 +69,7 @@ export function createChatTimelineRoutes(deps: TimelineRouteDependencies = {
     }
     if (!bot || !date || !DAY.test(date)) return c.json({ error: "Invalid timeline detail scope" }, 400);
     try {
-      return c.json(await deps.detail(userId, bot, session, tz, date, undefined, bounds));
+      return c.json(await deps.detail(userId, bot, session, tz, date, { request: c }, bounds));
     } catch (error) {
       if (error instanceof TimelineInputError) return c.json({ error: error.message }, 400);
       console.error("Timeline detail failed:", error);

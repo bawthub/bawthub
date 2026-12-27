@@ -52,7 +52,7 @@ function RecipientMenu({
   }, [activeIdx]);
 
   return (
-    <div className="absolute bottom-full left-0 mb-2 z-40 w-[18rem] max-w-[calc(100vw-1.5rem)] max-h-[min(24rem,calc(100dvh-6rem))] overflow-y-auto overscroll-contain scrollbar-hide rounded-2xl border border-white/15 bg-slate-900/95 backdrop-blur-md shadow-xl p-1">
+    <div data-composer-menu="" className="absolute bottom-full left-0 mb-2 z-40 w-[18rem] max-w-[calc(100vw-1.5rem)] max-h-[min(24rem,calc(var(--shell-height,100dvh)-6rem))] overflow-y-auto overscroll-contain scrollbar-hide rounded-2xl border border-white/15 bg-slate-900/95 backdrop-blur-md shadow-xl p-1">
       <div className="flex items-center gap-1.5 px-2.5 pt-1.5 pb-1 text-caption font-semibold uppercase tracking-wider text-white/40">
         <Send className="w-3 h-3" aria-hidden="true" />
         {chosenCount ? `Add bot ${chosenCount + 1}` : "Message a bot"}

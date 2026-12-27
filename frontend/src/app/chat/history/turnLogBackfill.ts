@@ -19,6 +19,7 @@ import { HISTORY_INITIAL_MAX_MESSAGES, TURN_LOG_FALLBACK_LIMIT } from "./constan
 import { isStoppedTurn } from "../turns/settleTurn";
 import { addStoppedThoughtRows, type FetchTurnReasoning } from "./stoppedThoughtRows";
 import { missingTurnLogs } from "./missingTurnLogs";
+import { normalizePersistedUsage } from "./normalize";
 import { toEpochSeconds } from "@/lib/dates";
 
 export interface TurnLogBackfillArgs {
@@ -99,7 +100,7 @@ export async function backfillFromTurnLogs(
           turn.ended_at && turn.changed_files && turn.changed_files.files.length > 0
             ? turn.changed_files : null;
         const info: TurnInfo = {
-          usage: turn.token_usage ?? null,
+          usage: normalizePersistedUsage(turn.token_usage),
           model: turn.model ?? null,
           changedFiles,
           completedAt: turn.ended_at ?? null,

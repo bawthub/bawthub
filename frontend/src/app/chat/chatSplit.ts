@@ -7,7 +7,7 @@ import { useBotRouteState } from "../(app)/(fullscreen)/_botShell/useBotRouteSta
 import { useMultiResize } from "./useMultiResize";
 import { useSplitLayout, useSplitView } from "./useSplitView";
 import { resolvePanes } from "./splitPanes";
-import { isChatSurface } from "./workspaceRoutes";
+import { isChatSurface } from "@/lib/workspaceRoutes";
 
 /** The chat routes' split: which panes are on screen and how big each is. */
 export function useChatSplitState(pathname: string) {

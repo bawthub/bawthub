@@ -1,6 +1,8 @@
 "use client";
 
-import { Ban, Cpu, Monitor, RectangleHorizontal, Timer } from "lucide-react";
+import { Ban, ChevronRight, Cpu, Monitor, RectangleHorizontal, Timer } from "lucide-react";
+import { mediaBucket } from "@/app/models/mediaModels";
+import { ProviderIcon } from "@/app/models/modelProviders";
 import { SettingsSegmentRow, type SegmentOption } from "@/lib/ui";
 
 export type Mode = "image" | "video";
@@ -55,11 +57,18 @@ const toSegment = (o: PromptBarOption): SegmentOption => ({ value: o.value, labe
 const labelOf = (options: PromptBarOption[], value: string) =>
   options.find((o) => o.value === value)?.label ?? value;
 
+export interface PromptModel {
+  name: string;
+  provider: string;
+  /** The provider has switched it off. */
+  ended?: boolean;
+}
+
 export interface PromptSettingsValues {
   mode: Mode;
-  provider: string;
-  providerOptions: PromptBarOption[];
-  onProviderChange: (provider: string) => void;
+  /** Null until the model library has loaded, or when it has none of this kind. */
+  model: PromptModel | null;
+  onPickModel: () => void;
   resolution: string;
   resolutionOptions: PromptBarOption[];
   onResolutionChange: (resolution: string) => void;
@@ -74,13 +83,13 @@ export interface PromptSettingsValues {
   disabled?: boolean;
 }
 
-/** One-line recap of the active settings, e.g. "Grok · 720p · 5s · 16:9" (mode is in the sub-nav). */
+/** One-line recap of the active settings, e.g. "Grok Imagine Video · 720p · 5s · 16:9" (mode is in the sub-nav). */
 export function settingsSummary(s: PromptSettingsValues): string {
   const parts = [
-    s.providerOptions.length > 0 ? labelOf(s.providerOptions, s.provider) : null,
-    labelOf(s.resolutionOptions, s.resolution),
+    s.model?.name,
+    s.resolutionOptions.length > 0 ? labelOf(s.resolutionOptions, s.resolution) : null,
     s.mode === "video" ? labelOf(s.durationOptions, String(s.duration)) : null,
-    labelOf(s.aspectOptions, s.aspectRatio),
+    s.aspectOptions.length > 0 ? labelOf(s.aspectOptions, s.aspectRatio) : null,
   ];
   return parts.filter(Boolean).join(" · ");
 }
@@ -89,10 +98,17 @@ export function settingsSummary(s: PromptSettingsValues): string {
 export default function PromptSettings(s: PromptSettingsValues) {
   return (
     <div>
-      {s.providerOptions.length > 0 && (
-        <SettingsSegmentRow icon={Cpu} label="Model" options={s.providerOptions.map(toSegment)} value={s.provider} onChange={s.onProviderChange} disabled={s.disabled} />
-      )}
-      <SettingsSegmentRow icon={Monitor} label="Resolution" options={s.resolutionOptions.map(toSegment)} value={s.resolution} onChange={s.onResolutionChange} disabled={s.disabled} />
+      <button type="button" onClick={s.onPickModel} disabled={s.disabled} aria-haspopup="dialog"
+        className="flex min-h-9 w-full items-center gap-2 px-3 py-1 text-left hover:bg-white/[0.04] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-cyan-300 disabled:opacity-50 pointer-coarse:min-h-11">
+        <Cpu className="h-3.5 w-3.5 flex-shrink-0 text-white/75" />
+        <span className="text-caption text-white/80">Model</span>
+        <span className={`ml-auto inline-flex min-w-0 items-center gap-1.5 text-body ${s.model?.ended ? "text-amber-200/80" : "text-white/75"}`}>
+          {s.model && <ProviderIcon provider={mediaBucket(s.model.provider)} size={14} />}
+          <span className="min-w-0 truncate">{s.model?.name ?? "Choose a model"}</span>
+          <ChevronRight className="h-3.5 w-3.5 shrink-0 text-white/40" />
+        </span>
+      </button>
+      {s.resolutionOptions.length > 0 && <SettingsSegmentRow icon={Monitor} label="Resolution" options={s.resolutionOptions.map(toSegment)} value={s.resolution} onChange={s.onResolutionChange} disabled={s.disabled} />}
       {s.mode === "video" && (
         <SettingsSegmentRow
           icon={Timer}
@@ -103,7 +119,7 @@ export default function PromptSettings(s: PromptSettingsValues) {
           disabled={s.disabled}
         />
       )}
-      <SettingsSegmentRow icon={RectangleHorizontal} label="Aspect" options={s.aspectOptions.map(toSegment)} value={s.aspectRatio} onChange={s.onAspectRatioChange} disabled={s.disabled} />
+      {s.aspectOptions.length > 0 && <SettingsSegmentRow icon={RectangleHorizontal} label="Aspect" options={s.aspectOptions.map(toSegment)} value={s.aspectRatio} onChange={s.onAspectRatioChange} disabled={s.disabled} />}
       {s.onNegativePromptChange && (
         <label className="flex min-h-9 items-center gap-2 border-t border-white/5 px-3 py-1.5">
           <Ban className="h-3.5 w-3.5 flex-shrink-0 text-white/75" />

@@ -1,4 +1,5 @@
 import type { BotProfileDetail, BotProfilePatch } from "@/app/tools/api";
+import { UNSET_BOT_COLOR } from "@/lib/botColorUtils";
 import { changedTags } from "@/lib/botTags";
 import { modelOptional, supportsQuotaFallback } from "./modelRule";
 import type { BotEditorForm } from "./types";
@@ -42,7 +43,7 @@ export function profilePayload(
     ...(!current ? {
       name: form.name.trim(),
       description: form.description.trim(),
-      color: form.color.trim().toLowerCase() || "magenta",
+      color: form.color.trim().toLowerCase() || UNSET_BOT_COLOR,
       avatar: form.avatar.trim() || null,
     } : {}),
     ...settings,
@@ -102,8 +103,6 @@ function backendConfigEdit(
   // Claude Code's session_key is bridge-managed (SDK session UUID), while
   // Codex's is editable. Never overwrite a Claude Code session key here.
   if (!claudeCode) edit("agent_session_key", "session_key", form.agent_session_key.trim() || undefined);
-  const timeout = form.agent_timeout.trim();
-  edit("agent_timeout", "timeout_seconds", timeout ? Number(timeout) : undefined);
   if (claudeCode) {
     edit("agent_effort", "effort", form.agent_effort.trim().toLowerCase() || undefined);
     const maxTurns = Number(form.agent_max_turns.trim());

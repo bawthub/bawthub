@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { useNotificationStore } from "@/lib/notifications/useNotificationStore";
-import { useAvatarStore } from "./useAvatarStore";
+import { DEFAULT_AVATAR_MODEL, useAvatarStore } from "./useAvatarStore";
 
 // TASK-3817: an install without animation files must not be asked for any.
 test("only clips the server lists are ever offered", async (t) => {
@@ -23,6 +23,19 @@ test("only clips the server lists are ever offered", async (t) => {
   assert.deepEqual(useAvatarStore.getState().animationClips.map((c) => c.name), ["Idle", "Bow"]);
 });
 
+test("a failed animation read is not an empty list, and the next good one clears it", async (t) => {
+  useAvatarStore.setState({ animationsLoaded: false, animationClips: [] });
+  let ok = false;
+  t.mock.method(globalThis, "fetch", async () => ok ? Response.json([]) : new Response("", { status: 503 }));
+  await useAvatarStore.getState().fetchAnimations();
+  assert.equal(useAvatarStore.getState().animationsFailed, true);
+  assert.equal(useAvatarStore.getState().animationsLoaded, false);
+  ok = true;
+  await useAvatarStore.getState().fetchAnimations();
+  assert.equal(useAvatarStore.getState().animationsFailed, false);
+  assert.equal(useAvatarStore.getState().animationsLoaded, true);
+});
+
 test("a forced look finds an avatar added after the list loaded; a refused rename keeps the name", async (t) => {
   let models = [{ name: "One", path: "/models/one.vrm", hasPhoto: false }];
   let calls = 0;
@@ -42,4 +55,11 @@ test("a forced look finds an avatar added after the list loaded; a refused renam
   assert.equal(await store.renameModel("/models/one.vrm", "???"), null);
   assert.equal(useAvatarStore.getState().availableModels[0].name, "One");
   assert.equal(useNotificationStore.getState().notifications[0]?.message, "Invalid name");
+});
+
+test("deleting the only avatar leaves the default one listed", async (t) => {
+  t.mock.method(globalThis, "fetch", async () => Response.json({}));
+  useAvatarStore.setState({ availableModels: [{ name: "Only", path: "/models/only.vrm", hasPhoto: false }] });
+  assert.equal(await useAvatarStore.getState().deleteModel("/models/only.vrm"), true);
+  assert.deepEqual(useAvatarStore.getState().availableModels.map((m) => m.path), [DEFAULT_AVATAR_MODEL]);
 });

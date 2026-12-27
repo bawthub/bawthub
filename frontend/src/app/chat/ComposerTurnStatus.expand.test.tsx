@@ -3,6 +3,7 @@ import { createRequire } from "node:module";
 import test, { before } from "node:test";
 import React, { act } from "react";
 import { Window } from "happy-dom";
+import { pushOverlayEscape } from "@/lib/ui/overlayStack";
 
 const win = new Window({ url: "http://localhost/chat" });
 Object.defineProperties(globalThis, {
@@ -52,12 +53,13 @@ test("TASK-3866: the status pill opens to the live full text and closes on press
   await fire(document.body, new win.Event("pointerdown", { bubbles: true }));
   assert.equal(expanded(), "false");
 
+  let underClosed = 0;
+  const popUnder = pushOverlayEscape(win as unknown as EventTarget, () => { underClosed++; });
   await press();
-  let leaked = 0;
-  win.addEventListener("keydown", () => { leaked++; });
-  await fire(document.body, new win.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  await fire(document.body, new win.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
   assert.equal(expanded(), "false");
-  assert.equal(leaked, 0, "Escape only closes the pill");
+  assert.equal(underClosed, 0, "Escape only closes the pill");
+  popUnder();
 
   const down = new win.MouseEvent("mousedown", { bubbles: true, cancelable: true });
   await fire(button(), down);

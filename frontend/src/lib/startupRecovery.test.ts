@@ -105,15 +105,6 @@ test("normal route loading is compact and keeps technical metadata inside diagno
   } finally { fixture.close(); }
 });
 
-test("recovery styles inherit product theme and keep quiet loading free of diagnostic chrome", () => {
-  const css = html.match(/<style id="recovery-styles">([\s\S]*?)<\/style>/)?.[1] ?? "";
-  assert.match(css, /var\(--font-ui/);
-  assert.match(css, /var\(--surface-solid/);
-  assert.match(css, /var\(--border-default/);
-  assert.match(css, /quiet"] \[data-recovery-controls\]/);
-  assert.doesNotMatch(css, /animation\s*:/);
-});
-
 test("partial-chat recovery has one short status and a local return action, with escapes disclosed", () => {
   const fixture = boot("/chat/sample-bot/threads");
   try {
@@ -163,6 +154,15 @@ test("contextual failure keeps retry and sanitized diagnostics without promoting
     assert.doesNotMatch(host.querySelector("textarea")?.value ?? "", /sample-bot|secret-/);
     panel.dispose();
   } finally { fixture.close(); }
+});
+
+test("every page's address survives into the report", () => {
+  const routes = readFileSync(new URL("../routes.tsx", import.meta.url), "utf8");
+  const paths = [...routes.matchAll(/\bpath: "([^"]+)"/g)].map((match) => match[1]);
+  const names = new Set(paths.flatMap((path) => path.split("/")).filter((part) => /^[a-z]/.test(part)));
+  assert.ok(names.size > 50);
+  const allowed = new RegExp(html.match(/allowedSegments = \/(.+)\/;/)![1]);
+  assert.deepEqual([...names].filter((name) => !allowed.test(name)), [], "add these to allowedSegments in index.html");
 });
 
 test("a hung module honestly escalates and stops its finite UI clock without reloading", () => {

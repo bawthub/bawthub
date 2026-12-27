@@ -184,6 +184,34 @@ test("the page's refreshed status gives a recovered server's voices their Play b
   client.clear();
 });
 
+test("the browse-the-rest tip shows only while that provider's other voices can be browsed", async () => {
+  store.azure = [{ id: "cloud", name: "Cloud", enabled: true, config: {} }];
+  store.grok = [{ id: "eve", name: "Eve", enabled: true, config: {} }];
+  const { default: VoiceBrowser } = await import("./VoiceBrowser");
+  const { createRoot } = await import("react-dom/client");
+  for (const healthy of [false, true]) {
+    status = ["azure", "grok"].map((name) => ({ name, configured: true, healthy }));
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const root = createRoot(host as unknown as HTMLElement);
+    await act(async () => {
+      root.render(
+        <QueryClientProvider client={client}>
+          <MemoryRouter><VoiceBrowser backendServerUrl="http://voice.test" onAdded={async () => {}} /></MemoryRouter>
+        </QueryClientProvider>);
+    });
+    await settle();
+    for (const p of ["azure", "grok"]) {
+      const text = host.querySelector(`[data-voice-provider="${p}"]`)?.textContent ?? "";
+      assert.match(text, /Added/);
+      assert.equal(text.includes("You can browse the rest here anytime"), healthy, `${p} healthy=${healthy}`);
+    }
+    await act(async () => { root.unmount(); });
+    client.clear();
+  }
+});
+
 test("a saved voice no catalog lists reads the preview line, and says on its row why it couldn't", async () => {
   store.azure = [{ id: "cloud", name: "Cloud", enabled: true, config: {} }];
   status = [{ name: "azure", configured: true, healthy: true }];

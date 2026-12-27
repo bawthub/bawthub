@@ -106,6 +106,20 @@ test("delete publishes the project's id after the run commits", async () => {
   assert.deepEqual(published, [["p1"]]);
 });
 
+test("a project field of the wrong kind is refused before the write", async () => {
+  for (const [body, pattern] of [
+    [{ name: 7 }, /^name must be/], [{ name: " " }, /^name must be/], [{ name: "A", color: 3 }, /^color must be text/],
+    [{ name: "A", contextPrompt: [] }, /^contextPrompt must be text/], [[], /JSON object/],
+  ] as const) {
+    for (const [method, path] of [["POST", ""], ["PATCH", "/p1"]] as const) {
+      const response = await request(method, path, body);
+      assert.equal(response.status, 400);
+      assert.match((await response.json() as { error: string }).error, pattern);
+    }
+  }
+  assert.deepEqual(events, []);
+});
+
 test("a rejected or failed write publishes nothing", async () => {
   assert.equal((await request("POST", "", {})).status, 400, "name is required");
   failWrite = true;

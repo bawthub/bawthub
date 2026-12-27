@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { type ProjectTask, type ProjectWithTasks } from "./projectsView";
 import { PopupPortal } from "@/lib/ui/ViewportOverlay";
 import { pushOverlayEscape } from "@/lib/ui/overlayStack";
+import { useTaskLoad } from "../_components/TaskLoad";
 
 export interface TaskSendMenuState {
   task: ProjectTask;
@@ -28,6 +29,12 @@ export function TaskSendMenu({ menu, openProject, onMove, onClose }: {
       window.removeEventListener("resize", onClose);
     };
   }, [onClose]);
+
+  // The open row does the reading; a menu already up closes if its task turns out to be gone.
+  const { missing } = useTaskLoad(menu.task.id, false);
+  useEffect(() => {
+    if (missing) onClose();
+  }, [missing, onClose]);
 
   const send = () => {
     if (openProject && menu.task.projectId !== openProject.id) onMove(menu.task.id, openProject.id);

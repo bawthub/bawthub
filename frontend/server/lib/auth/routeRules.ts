@@ -248,6 +248,7 @@ export const HUB_RULES = new RuleTable()
     "DELETE /api/tasks/releases/:ref",
     "POST /api/tasks/releases/:ref/tasks",
     "DELETE /api/tasks/releases/:ref/tasks/:task",
+    "POST /api/tasks/releases/:ref/pick",
     "POST /api/tasks/releases/:ref/ship")
   .add(SERVICE_ONLY,
     "POST /api/tasks/tasks/:id/activity",
@@ -391,6 +392,7 @@ export const HUB_RULES = new RuleTable()
     "GET /api/system/freeze",
     "GET /api/system/bot-grants",
     "GET /api/computer-access",
+    "GET /api/admin-access",
     "GET /api/system/capabilities",
     "GET /api/system/updates")
   // Overriding someone else's freeze also needs an admin (routes/system-freeze.ts).
@@ -514,6 +516,7 @@ export const LLM_RULES = new RuleTable()
     "POST /v1/message-routing/preview",
     "POST /v1/message-routing/route",
     "POST /v1/llm/complete",
+    "POST /v1/bots/prompt/write",
     "POST /v1/tasks",
     "POST /v1/task-retros/read",
     "POST /v1/turn-changed-files/commit-requested",
@@ -550,22 +553,29 @@ export const LLM_RULES = new RuleTable()
     "DELETE /v1/history/:id",
     // TASK-3893: undo the cut on a spoken reply; llm-bawt limits it to that user's reply.
     "POST /v1/history/:id/keep-full",
+    // TASK-4313: no user_id to bind; llm-bawt limits it by X-BawtHub-User.
+    "DELETE /v1/history/summary/:id",
     "POST /v1/memory/forget",
     "POST /v1/memory/restore",
     "PATCH /v1/memory/companion/moments/:id",
     "DELETE /v1/memory/companion/moments/:id",
     "POST /v1/memory/companion/moments/:id/restore",
-    "POST /v1/memory/companion/update")
+    "POST /v1/memory/companion/moments/:id/revert",
+    "DELETE /v1/memory/companion/moments/:id/forever",
+    "POST /v1/memory/companion/update",
+    "POST /v1/memory/companion/update/:id/apply",
+    "POST /v1/memory/companion/update/:id/discard")
   .add(PERSON_BEARER,
     "POST /v1/chat/approvals/:id/resolve",
     "POST /v1/guidance/proposals/:id/decide")
 
   // ── Installation-wide changes ──
   .add(ADMIN_BEARER,
-    // Summary mutations have no user selector.
+    // Summarizing covers everyone's chats with the bot.
     "POST /v1/history/summarize",
     "POST /v1/history/summarize/rebuild",
-    "DELETE /v1/history/summary/:id",
+    // Whether a bot keeps memories at all, for everyone who talks to it.
+    "PUT /v1/memory/companion/switch",
     // TASK-3469: permanent turn wipe has no user selector.
     "POST /v1/turn-logs/:id/wipe",
     "POST /v1/tool-approval-policies",
@@ -603,6 +613,14 @@ export const LLM_RULES = new RuleTable()
     // TASK-3744: trying and setting a model's context size there.
     "POST /v1/models/ollama/context",
     "POST /v1/models/ollama/context/try",
+    // TASK-4127: the picture and video model library. Reading it stays open to
+    // every user (Studio needs it); listing a provider's models, trying one and
+    // changing the library use the installation's provider keys.
+    "GET /v1/media/models/available",
+    "POST /v1/media/models",
+    "POST /v1/media/models/test",
+    "PATCH /v1/media/models/:id",
+    "DELETE /v1/media/models/:id",
     "PUT /v1/integrations/:id/workspace",
     "PUT /v1/integrations/:id/credentials",
     "PUT /v1/integrations/:id/client",

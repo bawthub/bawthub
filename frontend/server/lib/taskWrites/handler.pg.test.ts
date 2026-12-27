@@ -39,14 +39,7 @@ after(async () => {
 beforeEach(async () => {
   if (skip) return;
   published.length = 0;
-  await raw!.query(`DROP TRIGGER IF EXISTS fail_receipt ON "AgentActivity"`);
 });
-
-async function injectReceiptFailure(table: "AgentActivity", when = "true") {
-  await raw!.query(`CREATE OR REPLACE FUNCTION fail_receipt() RETURNS trigger LANGUAGE plpgsql AS
-    $$ BEGIN RAISE EXCEPTION 'injected receipt failure'; END $$`);
-  await raw!.query(`CREATE TRIGGER fail_receipt BEFORE INSERT ON "${table}" FOR EACH ROW WHEN (${when}) EXECUTE FUNCTION fail_receipt()`);
-}
 
 /** Resolve once some session in this database waits on a lock (or fail after 10s). */
 async function untilLockWait() {

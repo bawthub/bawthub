@@ -1,5 +1,6 @@
 package com.bawthub.app
 
+import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.media.AudioAttributes
@@ -9,15 +10,20 @@ import android.net.Uri
 import android.util.Base64
 import android.webkit.WebView
 import android.webkit.RenderProcessGoneDetail
+import android.widget.Toast
 import androidx.core.content.pm.ShortcutManagerCompat
 import com.getcapacitor.JSArray
 import com.getcapacitor.JSObject
+import com.getcapacitor.PermissionState
 import com.getcapacitor.Plugin
 import com.getcapacitor.PluginCall
 import com.getcapacitor.PluginMethod
 import com.getcapacitor.WebViewListener
 import com.getcapacitor.annotation.CapacitorPlugin
+import com.getcapacitor.annotation.Permission
+import com.getcapacitor.annotation.PermissionCallback
 import org.json.JSONObject
+import kotlin.concurrent.thread
 
 /**
  * The one bridge between the web app and the phone. The contract is additive:
@@ -25,13 +31,17 @@ import org.json.JSONObject
  * `info().capabilities` and falls back to browser behavior for anything missing.
  * See mobile/README.md for the contract.
  */
-@CapacitorPlugin(name = "BawtHubShell")
+@CapacitorPlugin(
+    name = "BawtHubShell",
+    permissions = [Permission(alias = ShellPlugin.NOTIFICATIONS, strings = [Manifest.permission.POST_NOTIFICATIONS])],
+)
 class ShellPlugin : Plugin() {
     companion object {
         const val SHELL_API = 1
         /** Uploaded files (chat images and attachments) on the server. */
         private const val UPLOADS_PATH = "/api/chat/uploads/"
-        val CAPABILITIES = listOf("call", "audioFocus", "assist", "autoplay", "signIn", "share", "servers", "dictate", "playbackLock", "soundMode", "haptic", "callStatus", "handsFree", "fullscreen", "startRoute")
+        val CAPABILITIES = listOf("call", "audioFocus", "assist", "autoplay", "signIn", "share", "servers", "dictate", "playbackLock", "soundMode", "haptic", "callStatus", "handsFree", "fullscreen", "startRoute", "push", "download", "ring")
+        const val NOTIFICATIONS = "notifications"
 
         /** An OS entry (assistant button) that arrived before the web app was listening. */
         @Volatile var pendingAction: String? = null
@@ -39,20 +49,48 @@ class ShellPlugin : Plugin() {
         @Volatile var instance: ShellPlugin? = null
         /** The bot for a pending "assist" action (the sheet's call button). */
         @Volatile var pendingBot: String? = null
-        /** When the pending action arrived (elapsedRealtime). */
-        @Volatile var pendingAt: Long = 0L
+        /** The page for a pending "open" action (a tapped notification). */
+        @Volatile var pendingUrl: String? = null
+        /** Until when the pending action may be taken (elapsedRealtime). */
+        @Volatile private var pendingUntil: Long = 0L
         /**
          * TASK-3100: a pending action is for the page that is loading right now.
          * One left behind (no page took it) started a call with the assistant
          * bot by itself much later, when a background reload ran takePendingAction.
          */
-        const val PENDING_ACTION_TTL_MS = 20_000L
+        private const val PENDING_ACTION_TTL_MS = 20_000L
+        /** An answered ring outlasts a slow cold start. */
+        const val ANSWER_TTL_MS = 60_000L
 
-        fun deliverAction(action: String, bot: String? = null) {
-            if (instance?.emitAction(action, bot) == true) return
+        fun deliverAction(action: String, bot: String? = null, url: String? = null, ttlMs: Long = PENDING_ACTION_TTL_MS) {
+            if (instance?.emitAction(action, bot, url) == true) return
             pendingAction = action
             pendingBot = bot
-            pendingAt = android.os.SystemClock.elapsedRealtime()
+            pendingUrl = url
+            pendingUntil = android.os.SystemClock.elapsedRealtime() + ttlMs
+        }
+
+        /**
+         * TASK-2997: a call belongs to the page that started it. A reload or new
+         * page loses that page's call, so hang up instead of leaving Android in a
+         * call nobody controls: it kept the phone on call audio, and the next
+         * call couldn't start its own, so its speaker button got no routes.
+         * MainActivity hands this to Capacitor's bridge builder: a listener added
+         * in [load] is dropped, because the finished bridge gets the builder's list.
+         */
+        val hangUpWithPage = object : WebViewListener() {
+            override fun onPageStarted(webView: WebView) {
+                if (CallController.isActive) CallController.end("page-reload")
+            }
+
+            // TASK-3461: when the page's renderer dies, its call has no owner
+            // left either. Hang up so Android isn't stuck in a call that
+            // swallows the mic for later dictation. Return false: the crash
+            // handling stays as it was.
+            override fun onRenderProcessGone(webView: WebView, detail: RenderProcessGoneDetail): Boolean {
+                if (CallController.isActive) CallController.end("renderer-gone")
+                return false
+            }
         }
 
         /**
@@ -105,10 +143,61 @@ class ShellPlugin : Plugin() {
         call.resolve()
     }
 
-    fun emitAction(action: String, bot: String? = null): Boolean {
+    fun emitAction(action: String, bot: String? = null, url: String? = null): Boolean {
         if (!hasListeners("action")) return false
-        notifyListeners("action", JSObject().put("action", action).put("bot", bot))
+        notifyListeners("action", JSObject().put("action", action).put("bot", bot).put("url", url))
         return true
+    }
+
+    /**
+     * TASK-4260: this phone's notifications from the page's server:
+     * `{ permission: "granted" | "denied" | "prompt", endpoint?, keys? }`. Never asks.
+     */
+    @PluginMethod
+    fun pushState(call: PluginCall) {
+        val server = Servers.current(context).url
+        Push.renew(context, server)
+        call.resolve(pushAnswer(Push.device(context, server)))
+    }
+
+    fun emitPushChanged() = notifyListeners("pushChanged", JSObject())
+
+    /** Asks permission if needed, then registers this phone under the server's key: `{ vapid }`. */
+    @PluginMethod
+    fun pushEnable(call: PluginCall) {
+        if (call.getString("vapid").isNullOrBlank()) return call.reject("vapid is required")
+        if (Push.allowed(context) == null) requestPermissionForAlias(NOTIFICATIONS, call, "pushAsked")
+        else pushRegister(call)
+    }
+
+    @PermissionCallback
+    private fun pushAsked(call: PluginCall) = pushRegister(call)
+
+    private fun pushRegister(call: PluginCall) {
+        if (Push.allowed(context) != true) return call.resolve(JSObject().put("permission", "denied"))
+        val vapid = call.getString("vapid") ?: return call.reject("vapid is required")
+        Push.enable(context, Servers.current(context).url, vapid) { call.resolve(pushAnswer(it)) }
+    }
+
+    /** Stops this server's notifications on this phone. */
+    @PluginMethod
+    fun pushDisable(call: PluginCall) {
+        Push.disable(context, Servers.current(context).url)
+        call.resolve()
+    }
+
+    private fun pushAnswer(device: Push.Device?): JSObject {
+        val permission = when (Push.allowed(context)) {
+            true -> "granted"
+            false -> "denied"
+            null -> if (getPermissionState(NOTIFICATIONS) == PermissionState.DENIED) "denied" else "prompt"
+        }
+        val out = JSObject().put("permission", permission)
+        if (device != null) {
+            out.put("endpoint", device.endpoint)
+                .put("keys", JSObject().put("p256dh", device.p256dh).put("auth", device.auth))
+        }
+        return out
     }
 
     private var focusRequest: AudioFocusRequest? = null
@@ -117,24 +206,6 @@ class ShellPlugin : Plugin() {
         instance = this
         CallController.emit = { name, data -> notifyListeners(name, toJs(data)) }
         stopSoundWatch = SoundMode.watch(context) { notifyListeners("soundMode", toJs(it)) }
-        // TASK-2997: a call belongs to the page that started it. A reload or new
-        // page loses that page's call, so hang up instead of leaving Android in a
-        // call nobody controls: it kept the phone on call audio, and the next
-        // call couldn't start its own, so its speaker button got no routes.
-        bridge.addWebViewListener(object : WebViewListener() {
-            override fun onPageStarted(webView: WebView) {
-                if (CallController.isActive) CallController.end("page-reload")
-            }
-
-            // TASK-3461: when the page's renderer dies, its call has no owner
-            // left either. Hang up so Android isn't stuck in a call that
-            // swallows the mic for later dictation. Return false: the crash
-            // handling stays as it was.
-            override fun onRenderProcessGone(webView: WebView, detail: RenderProcessGoneDetail): Boolean {
-                if (CallController.isActive) CallController.end("renderer-gone")
-                return false
-            }
-        })
     }
 
     private var stopSoundWatch: (() -> Unit)? = null
@@ -320,6 +391,36 @@ class ShellPlugin : Plugin() {
         )
     }
 
+    /** TASK-4262: `{ name, type?, url }` or `{ name, type?, data }` into the phone's Downloads. */
+    @PluginMethod
+    fun download(call: PluginCall) {
+        val m = main ?: return call.reject("Only the main app downloads")
+        val url = call.getString("url")
+        val data = call.getString("data")
+        val name = Downloads.safeName(call.getString("name"))
+        val type = call.getString("type")
+        val server = m.serverUri().toString()
+        if (data == null && (url == null || !Downloads.sameServer(url, server))) {
+            return call.reject("Not a file of this server")
+        }
+        fun say(text: String, length: Int = Toast.LENGTH_SHORT) = m.runOnUiThread { Toast.makeText(m, text, length).show() }
+        if (!Downloads.allowed(m)) {
+            say("Allow storage for BawtHub in the prompt or in Settings, then tap Download again.", Toast.LENGTH_LONG)
+            return call.resolve()
+        }
+        if (data == null) say("Downloading $name…")
+        thread(name = "bawthub-download") {
+            try {
+                val noticed = if (data != null) Downloads.save(context, Base64.decode(data, Base64.DEFAULT).inputStream(), name, type)
+                else Downloads.fetch(context, url!!, server, name, type)
+                if (data != null || !noticed) say("Saved to Downloads")
+                call.resolve()
+            } catch (e: Exception) {
+                call.reject(e.message ?: "Could not save the file", e)
+            }
+        }
+    }
+
     @PluginMethod
     fun startCall(call: PluginCall) {
         val label = call.getString("label")?.takeIf { it.isNotBlank() } ?: "BawtHub"
@@ -340,11 +441,12 @@ class ShellPlugin : Plugin() {
         call.resolve()
     }
 
-    /** TASK-3049: `{ status: "Listening" | "Talking" | "Muted", muted }` for the ongoing-call notification. */
+    /** TASK-3049: `{ status: "Listening" | "Talking" | "Muted", muted, label? }` for the ongoing-call notification; `label` is the bot now on the call. */
     @PluginMethod
     fun callStatus(call: PluginCall) {
         val status = call.getString("status")?.takeIf { it.isNotBlank() }?.take(40) ?: "Listening"
-        CallService.update(context, status, call.getBoolean("muted", false) == true)
+        val bot = call.getString("label")?.takeIf { it.isNotBlank() }
+        CallService.update(context, status, call.getBoolean("muted", false) == true, bot)
         call.resolve()
     }
 
@@ -413,31 +515,53 @@ class ShellPlugin : Plugin() {
         }
     }
 
-    /** TASK-3057: the general app's setup page sets its server address, then reloads onto it. */
+    /**
+     * TASK-3057: the general app's setup page sets its server address, then
+     * reloads onto it. A site that isn't BawtHub is refused with the code
+     * `notBawtHub`, unless `force` says the person wants it anyway.
+     */
     @PluginMethod
     fun enterServer(call: PluginCall) {
         val m = main ?: return call.reject("Only the main app sets its server")
         val address = call.getString("address") ?: return call.reject("address required")
-        if (!Servers.enter(context, address)) return call.reject("Enter the https address you open BawtHub at")
-        call.resolve()
-        m.runOnUiThread { m.recreate() }
+        val origin = Servers.origin(address)?.takeIf { Servers.general(context) }
+            ?: return call.reject("Enter the https address you open BawtHub at")
+        thread(name = "bawthub-enter-server") {
+            if (call.getBoolean("force") != true && !Servers.mayBeBawtHub(origin)) {
+                return@thread call.reject(
+                    "This site doesn't look like BawtHub. Check the address. Tap Connect again only if you want the app to open this site every time.",
+                    "notBawtHub",
+                )
+            }
+            Servers.enter(context, origin)
+            call.resolve()
+            m.runOnUiThread { m.recreate() }
+        }
     }
 
-    /** Whether this is the general app (it asks for its server) and the address it has. */
+    /**
+     * For the bundled page: whether this is the general app (it asks for its
+     * server), the address it has, and why a sign-in just ended without one.
+     */
     @PluginMethod
     fun setupInfo(call: PluginCall) {
-        call.resolve(JSObject().put("general", Servers.general(context)).put("current", Servers.current(context).url))
+        call.resolve(
+            JSObject().put("general", Servers.general(context)).put("current", Servers.current(context).url)
+                .put("signIn", main?.signIn?.problem),
+        )
     }
 
     /** Returns and clears an OS entry action that arrived before the web app loaded. */
     @PluginMethod
     fun takePendingAction(call: PluginCall) {
-        val fresh = android.os.SystemClock.elapsedRealtime() - pendingAt <= PENDING_ACTION_TTL_MS
+        val fresh = android.os.SystemClock.elapsedRealtime() <= pendingUntil
         val action = pendingAction?.takeIf { fresh }
         val bot = pendingBot?.takeIf { fresh }
+        val url = pendingUrl?.takeIf { fresh }
         pendingAction = null
         pendingBot = null
-        call.resolve(JSObject().put("action", action).put("bot", bot))
+        pendingUrl = null
+        call.resolve(JSObject().put("action", action).put("bot", bot).put("url", url))
     }
 
     /**

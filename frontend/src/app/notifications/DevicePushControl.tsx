@@ -100,7 +100,7 @@ export default function DevicePushControl({ onNavigate }: { onNavigate: () => vo
         <p className="mt-1 text-caption text-white/60">On iPhone, add BawtHub to your Home Screen first (Share, then Add to Home Screen), open it from there, and enable notifications here.</p>
       )}
       {state === "app-blocked" && (
-        <p className="mt-1 text-caption text-white/60">Notifications are off for BawtHub. Turn them on in the iPhone&apos;s Settings › Notifications › BawtHub, then reopen this menu.</p>
+        <p className="mt-1 text-caption text-white/60">Notifications are off for BawtHub. Allow them for BawtHub in the phone&apos;s notification settings, then reopen this menu.</p>
       )}
       {state === "app-needs-key" && (device.owner ? (
         <>

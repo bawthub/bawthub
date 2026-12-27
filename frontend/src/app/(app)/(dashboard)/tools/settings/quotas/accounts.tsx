@@ -6,7 +6,7 @@ import { useState } from "react";
 import ClaudeUsageReconnect from "@/app/chat/ClaudeUsageReconnect";
 import { DeviceOauthFlow, HealthLine } from "@/app/providers/ProviderConnections";
 import { formatTimeUntil as formatRenewal, isClaudeAccountId, type ProviderDescriptor, type ProviderHealthEntry } from "@/app/providers/useProviders";
-import type { ProviderUsage, UsageLimit } from "@/app/chat/useUsage";
+import { reportsOwnBalance, type ProviderUsage, type UsageLimit } from "@/app/chat/useUsage";
 import { bannerQuotas, formatUsd, uncountedTurns, uncountedTurnsNote } from "@/app/chat/usage/providerQuota";
 import BalanceCostNotice from "@/app/chat/usage/BalanceCostNotice";
 import { useQuotaWarningAcknowledgment } from "@/app/chat/usage/quotaWarningDismissals";
@@ -14,6 +14,7 @@ import ProviderBalanceControl from "@/app/providers/ProviderBalanceControl";
 import { formatDuration } from "@/lib/dates";
 import { Bar, ColumnLabels, dialogAccentButton, dialogButton, Pairs, ReportRow, RowChevron, Sheet, SheetNote, type Pair } from "./usageParts";
 import { Notice } from "@/lib/ui/Notice";
+import { useIsAdmin } from "@/lib/useIsAdmin";
 
 /** usage-provider id → connect-adapter id (for credential health lookup). */
 export const USAGE_TO_ADAPTER: Record<string, string> = {
@@ -78,16 +79,17 @@ const needsReconnect = (health?: ProviderHealthEntry) =>
   (health?.state === "broken" || health?.state === "warning") && health.critical !== false;
 
 /** What is wrong with an account, in one line for its row; null when healthy. */
-export function accountIssue(account: Account): { text: string; tone: "warning" | "error" } | null {
+export function accountIssue(account: Account, canReconnect = true): { text: string; tone: "warning" | "error" } | null {
   if (!isConnected(account)) return null;
   const { provider, health } = account;
   const headline = headlineLimit(provider);
   const hasValue = headline != null || provider.balance != null;
   const status = STATUS_TEXT[provider.status];
   if (status) return { tone: status.tone, text: hasValue ? `${status.text} · Last known value` : status.text };
+  const next = canReconnect ? " · Open to reconnect" : "";
   if (needsReconnect(health)) return health!.state === "broken"
-    ? { tone: "error", text: "Sign-in needs attention · Open to reconnect" }
-    : { tone: "warning", text: "Sign-in expiring · Open to reconnect" };
+    ? { tone: "error", text: `Sign-in needs attention${next}` }
+    : { tone: "warning", text: `Sign-in expiring${next}` };
   const other = provider.limits.find((limit) => limit !== headline && (limit.used_pct ?? 0) >= 80);
   return other ? { tone: "warning", text: `${other.label}: ${Math.round(other.used_pct!)}% used` } : null;
 }
@@ -95,7 +97,7 @@ export function accountIssue(account: Account): { text: string; tone: "warning" 
 const SUBSCRIPTION_COLUMNS = "grid-cols-[minmax(0,1.32fr)_minmax(0,1fr)_3.5rem_1rem] @[28rem]:grid-cols-[minmax(0,1.42fr)_minmax(0,1fr)_4.5rem_1rem]";
 const CREDIT_COLUMNS = "grid-cols-[minmax(0,1fr)_4.75rem_5.5rem_1rem] @[28rem]:grid-cols-[minmax(0,1fr)_7rem_7rem_1rem]";
 
-export function AccountRow({ account, showLimitLabel = false, onOpen }: { account: Account; showLimitLabel?: boolean; onOpen: () => void }) {
+export function AccountRow({ account, showLimitLabel = false, readOnly = false, onOpen }: { account: Account; showLimitLabel?: boolean; readOnly?: boolean; onOpen: () => void }) {
   const { provider } = account;
   const acknowledgment = useQuotaWarningAcknowledgment(provider);
   const connected = isConnected(account);
@@ -103,7 +105,7 @@ export function AccountRow({ account, showLimitLabel = false, onOpen }: { accoun
   const limit = credit ? null : headlineLimit(provider);
   const balance = credit ? provider.balance : null;
   const note = balance && !acknowledgment.acknowledged ? uncountedTurnsNote(balance) : null;
-  const problem = accountIssue(account);
+  const problem = accountIssue(account, !readOnly);
   // A caveat about the estimate, not a problem: worded, but the row is not tinted.
   const issue = problem ?? (note ? { tone: "warning" as const, text: `${note} · Real credit may be lower` } : null);
   const left = balance ? `${uncountedTurns(balance) > 0 ? "≈ " : ""}${formatUsd(balance.remaining_usd)}` : null;
@@ -147,14 +149,19 @@ export function AccountRow({ account, showLimitLabel = false, onOpen }: { accoun
 }
 
 /** Subscriptions beside API credit; one row per account. */
-export function AccountLists({ accounts, onOpen }: { accounts: Account[]; onOpen: (provider: string) => void }) {
+export function AccountLists({ accounts, readOnly = false, onOpen }: {
+  accounts: Account[];
+  /** For someone who can't reconnect an account. */
+  readOnly?: boolean;
+  onOpen: (provider: string) => void;
+}) {
   const credit = accounts.filter(isApiCredit);
   const subscriptions = accounts.filter((account) => !isApiCredit(account));
   // One shared window is named once in the header; mixed windows are named per row.
   const windows = new Set(subscriptions.map(({ provider }) => headlineLimit(provider)?.label).filter(Boolean));
   const shared = windows.size === 1 ? [...windows][0] : null;
   const row = (account: Account) => (
-    <AccountRow key={account.provider.provider} account={account} showLimitLabel={!shared} onOpen={() => onOpen(account.provider.provider)} />
+    <AccountRow key={account.provider.provider} account={account} showLimitLabel={!shared} readOnly={readOnly} onOpen={() => onOpen(account.provider.provider)} />
   );
   return (
     <div className="grid items-start gap-3 @[58rem]:grid-cols-[minmax(0,1.08fr)_minmax(0,1fr)] @[58rem]:gap-4">
@@ -194,6 +201,7 @@ export function AccountDetails({ account, onReconnected, onBalanceSaved, onVisib
   editBalance?: boolean;
 }) {
   const { provider, health, descriptor } = account;
+  const isAdmin = useIsAdmin();
   const acknowledgment = useQuotaWarningAcknowledgment(provider);
   const [deviceFlow, setDeviceFlow] = useState(false);
   const [editing, setEditing] = useState(editBalance);
@@ -208,7 +216,8 @@ export function AccountDetails({ account, onReconnected, onBalanceSaved, onVisib
   // Provider-reported credit has a refresh button here, not a form; an account
   // with no balance yet has nothing else to show, so its form is already open.
   const manual = !!balance && balance.source !== "provider_reported" && provider.manual_balance_supported !== false;
-  const showBalanceControl = credit && connected && (!manual || editing);
+  // Anyone may refresh reported credit; the form would only repeat the admin note below.
+  const showBalanceControl = credit && connected && (!manual || editing) && (isAdmin || reportsOwnBalance(provider));
   const quiet = descriptor?.connection.auth_method === "api_key";
   const renews = health?.state === "ok" && !quiet ? formatRenewal(health.expires_at) : null;
   const renewed = health?.state === "ok" && !quiet && health.last_refresh_at
@@ -263,7 +272,7 @@ export function AccountDetails({ account, onReconnected, onBalanceSaved, onVisib
       {credit && signIn.length > 0 && <Pairs title="Sign-in" rows={signIn} />}
 
       {showBalanceControl && <ProviderBalanceControl provider={provider} anchorId={`balance-${provider.provider}`} onSaved={onBalanceSaved} focusOnMount={editing} />}
-      {claudeReconnect && <ClaudeUsageReconnect providerId={provider.provider} onReconnected={onReconnected} />}
+      {isAdmin && claudeReconnect && <ClaudeUsageReconnect providerId={provider.provider} onReconnected={onReconnected} />}
       {deviceReconnect && deviceFlow && descriptor && (
         <DeviceOauthFlow providerId={descriptor.id}
           onDone={() => {
@@ -277,14 +286,16 @@ export function AccountDetails({ account, onReconnected, onBalanceSaved, onVisib
       <p className="text-caption text-white/65">
         {[provider.backend, provider.cached && "Cached", provider.fetched_at && `Fetched ${formatTimeAgo(provider.fetched_at)}`].filter(Boolean).join(" · ")}
       </p>
-      <div className="flex flex-wrap justify-end gap-2">
+      {!isAdmin ? <p className="text-body text-white/60">
+        {claudeReconnect || needsReconnect(health) || provider.status === "unauthorized" || provider.status === "stale" ? "Only an admin can reconnect this account." : "Only an admin can change this account."}
+      </p> : <div className="flex flex-wrap justify-end gap-2">
         <button type="button" onClick={onVisibility} disabled={updating} className={dialogButton}
           title={hidden ? undefined : "Hides this account from usage screens; its models stay available"}>
           {hidden ? "Show in Usage" : "Hide from Usage"}
         </button>
         {deviceReconnect && !deviceFlow && <button type="button" onClick={() => setDeviceFlow(true)} className={dialogAccentButton}>Reconnect</button>}
         {credit && connected && manual && !editing && <button type="button" onClick={() => setEditing(true)} className={dialogAccentButton}>Enter balance</button>}
-      </div>
+      </div>}
     </>
   );
 }

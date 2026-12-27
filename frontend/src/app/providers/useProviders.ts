@@ -1,6 +1,6 @@
 "use client";
 
-import { requestJson } from "@/lib/apiClient";
+import { failureText, requestJson } from "@/lib/apiClient";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useSystemHealth } from "@/app/system/useSystemHealth";
@@ -340,7 +340,7 @@ export function useProviders() {
     try {
       setProviders(await providersApi.list());
     } catch (e) {
-      setError(e instanceof Error ? e.message : "failed to load providers");
+      setError(failureText(e) ?? "failed to load providers");
     } finally {
       setLoading(false);
     }

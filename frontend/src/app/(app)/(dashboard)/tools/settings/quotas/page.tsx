@@ -1,13 +1,15 @@
 "use client";
 
+import { failureInWords } from "@/lib/requestError";
 import clsx from "clsx";
 import { useQueryClient } from "@tanstack/react-query";
 import { CalendarDays, Loader2, RefreshCw } from "lucide-react";
-import { Suspense, useCallback, useEffect, useState } from "react";
+import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { useProviderHealth, useProviders } from "@/app/providers/useProviders";
 import { useInactiveUsageProviders } from "@/app/providers/useInactiveUsageProviders";
 import type { ProviderUsage } from "@/app/chat/useUsage";
-import { mergeProviderBalance, mergeRecentBalanceUpdates } from "@/app/chat/usage/balanceEvents";
+import { mergeProviderBalance, mergePushedReport, mergeRecentBalanceUpdates, pushedReport, type ProviderUsagePush } from "@/app/chat/usage/balanceEvents";
+import { useLiveRefresh } from "@/lib/notifications/liveRefresh";
 import { Select } from "@/lib/ui/Select";
 import { AccountDetails, accountIssue, AccountLists, USAGE_TO_ADAPTER, type Account } from "./accounts";
 import { ToolWastePanel, toolRangeText } from "./ToolWastePanel";
@@ -15,6 +17,8 @@ import { helperRangeText, UtilityUsagePanel } from "./UtilityUsagePanel";
 import { DetailDialog, dialogAccentButton, dialogButton } from "./usageParts";
 import { Notice } from "@/lib/ui/Notice";
 import { emitAppEvent, onAppEvent } from "@/lib/appEvents";
+import { useIsAdmin } from "@/lib/useIsAdmin";
+import { asSentence } from "@/lib/asSentence";
 
 interface AllUsage {
   fetched_at: number;
@@ -22,6 +26,8 @@ interface AllUsage {
 }
 
 const RANGE_DAYS = [1, 7, 30] as const;
+/** Query keys of the breakdown panels, so Refresh covers the whole page. */
+const USAGE_BREAKDOWN_KEYS = ["utility-usage", "tool-waste"] as const;
 
 /** Provider id from a `#balance-<provider>` link (chat links here to set one). */
 function linkedBalance(): string | null {
@@ -90,6 +96,7 @@ function QuotasPage() {
   const [linked, setLinked] = useState(linkedBalance);
   const [opened, setOpened] = useState<string | null>(null);
   const [showHidden, setShowHidden] = useState(false);
+  const isAdmin = useIsAdmin();
   const { inactive, error: inactiveError, setInactive } = useInactiveUsageProviders();
 
   const updateVisibility = async (provider: string, value: boolean) => {
@@ -104,7 +111,13 @@ function QuotasPage() {
     }
   };
 
+  // Reads can overlap (Refresh, a saved balance, a reconnect): the last one started wins.
+  const latestLoad = useRef(0);
+  // Reports pushed while that read runs: its answer may be older than they are.
+  const pushedMeanwhile = useRef<ProviderUsage[] | null>(null);
   const load = useCallback(async (force: boolean) => {
+    const id = ++latestLoad.current;
+    pushedMeanwhile.current = [];
     setLoading(true);
     setError(null);
     try {
@@ -113,17 +126,28 @@ function QuotasPage() {
       const qs = q.toString();
       const url = `/api/chat/proxy/v1/usage${qs ? `?${qs}` : ""}`;
       const res = await fetch(url, { cache: "no-store" });
-      if (!res.ok) throw new Error(`Usage request failed (${res.status})`);
+      if (!res.ok) throw failureInWords(res, new Error(`Usage request failed (${res.status})`));
       const json = (await res.json()) as AllUsage;
-      setData({ ...json, providers: json.providers.map(mergeRecentBalanceUpdates) });
+      if (id === latestLoad.current) setData({ ...json, providers: json.providers.map((report) =>
+        mergeRecentBalanceUpdates((pushedMeanwhile.current ?? []).reduce(mergePushedReport, report))) });
       return true;
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Failed to fetch usage data");
+      if (id === latestLoad.current) setError(e instanceof Error ? e.message : "Failed to fetch usage data");
       return false;
     } finally {
-      setLoading(false);
+      if (id === latestLoad.current) {
+        pushedMeanwhile.current = null;
+        setLoading(false);
+      }
     }
   }, []);
+  // Usage pushed while the app was asleep or offline is not replayed: read it again.
+  useLiveRefresh(() => { void load(false); }, {});
+
+  const refreshAll = () => {
+    void load(true);
+    for (const key of USAGE_BREAKDOWN_KEYS) void queryClient.invalidateQueries({ queryKey: [key] });
+  };
 
   useEffect(() => {
     const t = setTimeout(() => void load(false), 0);
@@ -136,10 +160,20 @@ function QuotasPage() {
         ...current, providers: current.providers.map((report) => mergeProviderBalance(report, update)),
       } : current);
     });
+    // Subscription windows the server just read for a turn, as the chat shows them.
+    const offUsage = onAppEvent("app:provider-usage", (push) => {
+      const report = pushedReport(push as ProviderUsagePush | null | undefined);
+      if (!report) return;
+      pushedMeanwhile.current?.push(report);
+      setData((current) => current ? {
+        ...current, providers: current.providers.map((old) => mergeRecentBalanceUpdates(mergePushedReport(old, report))),
+      } : current);
+    });
     const onSaved = () => void load(true);
     const offSaved = onAppEvent("app:provider-balance-saved", onSaved);
     return () => {
       offBalance();
+      offUsage();
       offSaved();
     };
   }, [load]);
@@ -201,7 +235,7 @@ function QuotasPage() {
               Hidden ({hiddenAccounts.length})
             </button>
           )}
-          <button type="button" onClick={() => void load(true)} disabled={loading} className={headerButton}>
+          <button type="button" onClick={refreshAll} disabled={loading} className={headerButton}>
             <RefreshCw className={clsx("h-4 w-4", loading && "motion-safe:animate-spin")} aria-hidden="true" />
             Refresh
           </button>
@@ -219,7 +253,7 @@ function QuotasPage() {
         <Notice tone="error" className="mb-3" action={<button type="button" onClick={() => void load(false)}
             className="min-h-9 rounded-lg px-2 text-caption font-medium underline underline-offset-2 hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-cyan-300 pointer-coarse:min-h-11">
             Try again
-          </button>}>{error}.{data ? " Showing the last loaded values." : ""}</Notice>
+          </button>}>{asSentence(error)}{data ? " Showing the last loaded values." : ""}</Notice>
       )}
 
       {(visibilityError || inactiveError) && (
@@ -230,7 +264,7 @@ function QuotasPage() {
 
       {data && (accounts.length === 0
         ? <p className="rounded-xl border border-white/10 px-4 py-6 text-center text-body text-white/65">No accounts connected</p>
-        : <AccountLists accounts={visible} onOpen={setOpened} />)}
+        : <AccountLists accounts={visible} readOnly={!isAdmin} onOpen={setOpened} />)}
 
       <UsageBreakdown />
 
@@ -257,14 +291,14 @@ function QuotasPage() {
 
       {showHidden && hiddenAccounts.length > 0 && (
         <DetailDialog title="Hidden accounts" onClose={() => setShowHidden(false)}>
-          <p>Hidden from usage screens only. Their models and sign-ins stay available.</p>
+          <p>Hidden from usage screens only. Their models and sign-ins stay available.{isAdmin ? "" : " Only an admin can show them again."}</p>
           {visibilityError && <p role="alert" className="text-red-300">{visibilityError}</p>}
           <ul>
             {hiddenAccounts.map(({ provider }) => (
               <li key={provider.provider} className="flex min-h-14 items-center justify-between gap-3 border-b border-white/[0.07]">
                 <span className="min-w-0 break-words text-white">{provider.display_name}</span>
-                <button type="button" disabled={updatingProvider !== null} aria-label={`Show ${provider.display_name}`}
-                  onClick={() => void updateVisibility(provider.provider, false)} className={dialogButton}>Show</button>
+                {isAdmin && <button type="button" disabled={updatingProvider !== null} aria-label={`Show ${provider.display_name}`}
+                  onClick={() => void updateVisibility(provider.provider, false)} className={dialogButton}>Show</button>}
               </li>
             ))}
           </ul>

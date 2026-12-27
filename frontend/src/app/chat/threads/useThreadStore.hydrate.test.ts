@@ -24,6 +24,26 @@ test("hydrateThreads fetches once per scope unless forced", async () => {
   }
 });
 
+// TASK-4224: a failed read is told apart from "no conversations", and a good one clears it.
+test("hydrateThreads records a failed read until one succeeds", async (t) => {
+  let answer: () => Response = () => new Response("", { status: 503 });
+  t.mock.method(globalThis, "fetch", async () => answer());
+  const key = "failing-bot::sample-user";
+  const { hydrateThreads } = useThreadStore.getState();
+  const flags = () => {
+    const s = useThreadStore.getState();
+    return [s.loadingBots[key], s.loadedBots[key] ?? false, s.failedBots[key]];
+  };
+  await hydrateThreads("failing-bot", "sample-user");
+  assert.deepEqual(flags(), [false, false, true]);
+  answer = () => { throw new Error("offline"); };
+  await hydrateThreads("failing-bot", "sample-user");
+  assert.deepEqual(flags(), [false, false, true]);
+  answer = () => Response.json({ sessions: [] });
+  await hydrateThreads("failing-bot", "sample-user");
+  assert.deepEqual(flags(), [false, true, false]);
+});
+
 // TASK-3174: session_updated stream events keep the cached list current.
 test("applySessionUpdate replaces, retitles and removes held threads", () => {
   const row = (id: string, title: string | null) => ({

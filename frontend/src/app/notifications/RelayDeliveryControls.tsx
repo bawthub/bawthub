@@ -57,7 +57,9 @@ export function RelayDeliveryControls({ relay, actionable }: {
         {relay.phase === "sent" && relay.deliveryMode === "steer"
           ? "Added to the active turn · reply still in progress"
           : relay.phase === "sent" && relay.deliveryMode === "turn"
-            ? "Delivered · bot’s turn completed" : STATUS_COPY[relay.phase]}
+            ? "Delivered · bot’s turn completed"
+            : relay.phase === "failed" && relay.failedAfterStart
+              ? "Delivered, but the bot’s turn failed · automatic retries stopped" : STATUS_COPY[relay.phase]}
       </p>
       {relay.reason && <p className="mt-1 break-words text-body leading-relaxed text-white/75">Reason: {relay.reason}</p>}
       {relay.phase === "queued" && relay.attemptCount !== undefined && relay.attemptCount > 1 &&

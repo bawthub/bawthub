@@ -560,12 +560,58 @@ if ((In-Distro ($setup -replace "`r", '')) -ne 0) { Stop-Install 'Could not set 
 Say 'adding the startup task...'
 Set-StartupTask
 
+# >>> linux-startup
+# wsl.exe sometimes never returns while Linux starts, so every call in this step
+# has a time limit (seconds).
+$TryLimit = 30         # one wsl.exe call
+$FirstWait = 120       # no answer for this long: restart the Linux system
+$SecondWait = 300      # no answer for this long after that: give up
+$BootLimit = 600       # answering but still starting: carry on, as Docker may be up already
+# Its exit code, or -1 when it had to be stopped.
+function Invoke-WslLimited([string]$Arguments) {
+  $info = New-Object Diagnostics.ProcessStartInfo 'wsl.exe', $Arguments
+  $info.UseShellExecute = $false
+  $info.CreateNoWindow = $true
+  $process = [Diagnostics.Process]::Start($info)
+  if ($process.WaitForExit($TryLimit * 1000)) { return $process.ExitCode }
+  # With its children: Windows' own wsl.exe only starts the real one.
+  $ErrorActionPreference = 'Continue'
+  & taskkill.exe /T /F /PID $process.Id 2>$null | Out-Null
+  return -1
+}
 # Restart the Linux system under the task, so systemd (and Docker) come up.
-Invoke-Wsl @('--terminate', $Distro) | Out-Null
-Stop-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
-Start-ScheduledTask -TaskName $TaskName
-$up = $false
-for ($n = 0; $n -lt 30 -and -not $up; $n++) { Start-Sleep 2; $up = (In-Distro 'systemctl is-system-running --wait >/dev/null 2>&1; true') -eq 0 }
+# Only BawtHub's own: wsl --shutdown would stop your other Linux systems too.
+function Restart-Distro {
+  Invoke-WslLimited "--terminate $Distro" | Out-Null
+  Stop-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
+  Start-ScheduledTask -TaskName $TaskName
+}
+# False when Linux gave no answer for that many seconds. "Still starting" is an
+# answer (exit 3), so a slow first boot is waited for, not restarted.
+function Wait-Distro([int]$Seconds) {
+  $boot = [Diagnostics.Stopwatch]::StartNew()
+  $silent = [Diagnostics.Stopwatch]::StartNew()
+  while ($silent.Elapsed.TotalSeconds -lt $Seconds) {
+    Start-Sleep 2
+    $code = Invoke-WslLimited "-d $Distro -u root -e sh -c `"systemctl is-system-running 2>/dev/null | grep -qx -e initializing -e starting && exit 3; exit 0`""
+    if ($code -eq 0) { return $true }
+    if ($code -eq 3) {
+      if ($boot.Elapsed.TotalSeconds -ge $BootLimit) { return $true }
+      $silent.Restart()
+    }
+  }
+  return $false
+}
+Say 'starting the Linux system...'
+Restart-Distro
+$up = Wait-Distro $FirstWait
+if (-not $up) {
+  Say 'the Linux system is not answering. Restarting it and trying once more; this can take 5 minutes...'
+  Restart-Distro
+  $up = Wait-Distro $SecondWait
+}
+if (-not $up) { Stop-Install 'BawtHub''s Linux system started but is not answering. Restart this PC; that usually clears it.' }
+# <<< linux-startup
 
 # ── 8. Docker Engine and GPU ────────────────────────────────────────────────
 # Third-party output (apt, Docker, NVIDIA) goes to a log, not the console: their

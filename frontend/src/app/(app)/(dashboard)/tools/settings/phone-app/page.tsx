@@ -1,10 +1,15 @@
 "use client";
 
+import { failureInWords } from "@/lib/requestError";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useLocation } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Download, Loader2, Smartphone } from "lucide-react";
+import LoadError from "../../_components/LoadError";
+import PhoneAccessSetup from "../_components/PhoneAccessSetup";
 import SectionHeader from "../_components/SectionHeader";
+import { phoneAddress } from "../updates/updatesView";
+import { useUpdatesView } from "../updates/useUpdatesView";
 import { useBotIcon } from "@/lib/bots/useBotIcon";
 import { notify } from "@/lib/notifications/notify";
 import { Select } from "@/lib/ui";
@@ -34,7 +39,7 @@ interface AppBuild {
 
 async function fetchBuild(): Promise<AppBuild> {
   const res = await fetch("/api/shell/app", { credentials: "same-origin" });
-  if (!res.ok) throw new Error("Couldn't check the phone app.");
+  if (!res.ok) throw failureInWords(res, new Error("Couldn't check the phone app."));
   return (await res.json()) as AppBuild;
 }
 
@@ -53,7 +58,24 @@ function Card({ id, title, children }: { id?: string; title: string; children: R
   );
 }
 
-function DownloadCard({ build, shell }: { build: AppBuild | undefined; shell: ShellInfo | null }) {
+/** What comes before the download when a phone can't open this install yet. */
+function PhoneAddressNeeded() {
+  return (
+    <div className="flex flex-col gap-2">
+      <p className="text-body text-amber-200">Your phone can&apos;t open this BawtHub yet.</p>
+      <p className="text-caption text-white/60">
+        The phone app needs a secure address that starts with https://, and this install doesn&apos;t have one. Set up the
+        free one first. The next steps show here once it&apos;s ready.
+      </p>
+      <PhoneAccessSetup />
+    </div>
+  );
+}
+
+/** `address` is the one a phone can open; without it there is nothing to tell the phone yet. */
+export function DownloadCard({ build, shell, address }: {
+  build: AppBuild | undefined; shell: ShellInfo | null; address?: string | null;
+}) {
   if (!build) return <p className="text-caption text-white/50">Checking…</p>;
   if (!build.available) {
     return (
@@ -66,7 +88,9 @@ function DownloadCard({ build, shell }: { build: AppBuild | undefined; shell: Sh
       </p>
     );
   }
-  const current = shell && shell.appVersion === build.versionName;
+  // The app reports only its version name. Below 0: the phone's is older, so there is an update.
+  const versus = shell ? shell.appVersion.localeCompare(build.versionName ?? "", undefined, { numeric: true }) : -1;
+  const current = versus >= 0;
   return (
     <div className="flex flex-col gap-2">
       <p className="text-caption text-white/70">
@@ -76,7 +100,9 @@ function DownloadCard({ build, shell }: { build: AppBuild | undefined; shell: Sh
       </p>
       {shell && (
         <p className={current ? "text-caption text-emerald-300" : "text-caption text-amber-300"}>
-          {current ? "You're on this version." : `This phone has version ${shell.appVersion}. Download to update.`}
+          {versus === 0
+            ? "You're on this version."
+            : `This phone has version ${shell.appVersion}${current ? ", which is newer." : ". Download to update."}`}
         </p>
       )}
       {!current && (
@@ -88,11 +114,12 @@ function DownloadCard({ build, shell }: { build: AppBuild | undefined; shell: Sh
           <Download className="h-4 w-4" /> Download for Android
         </a>
       )}
-      {!shell && (
+      {!shell && address && (
         <p className="text-caption text-white/55">
-          Open this page on the phone and tap Download. Android asks once to allow installs from your browser; then
-          open the downloaded file. Updates install the same way over the old version. If the app asks for a
-          server address, enter <span className="font-mono text-white/80">{window.location.origin}</span>.
+          On the same Wi-Fi, open <span className="font-mono text-white/80 [overflow-wrap:anywhere]">{address}</span> in your
+          phone&apos;s browser and sign in. That&apos;s all an iPhone needs. On Android, go to Settings › Phone app in BawtHub
+          and tap Download for Android. Android asks once to allow installs from your browser; then open the downloaded
+          file. Updates install the same way over the old version. If the app asks for a server address, enter the same one.
         </p>
       )}
     </div>
@@ -273,6 +300,9 @@ export default function PhoneAppSettingsPage() {
   // The download is the Android app.
   const build = useQuery({ queryKey: ["shell-app-build"], queryFn: fetchBuild, enabled: shell !== undefined && !iphone });
   const applePush = useQuery({ queryKey: ["apple-push"], queryFn: () => requestApi<ApplePushView>(APPLE_PUSH_API), retry: false });
+  const updates = useUpdatesView();
+  // Inside the app the phone has its address already.
+  const address = shell ? null : phoneAddress(updates.data, window.location.origin);
   const [servers, setServers] = useState<ShellServers | null>(null);
   useEffect(() => {
     let live = true;
@@ -310,7 +340,15 @@ export default function PhoneAppSettingsPage() {
           <Smartphone className="mt-0.5 h-5 w-5 shrink-0 text-white/50" />
           {iphone
             ? <p className="text-caption text-white/70">Version {shell.appVersion}</p>
-            : <DownloadCard build={build.data} shell={shell} />}
+            : (
+              <div className="flex min-w-0 flex-1 flex-col gap-4">
+                {/* The app can't use this install until it has an address, so its download waits for one. */}
+                {shell || address ? <DownloadCard build={build.data} shell={shell} address={address} />
+                  : address === null ? <PhoneAddressNeeded />
+                  : updates.error ? <LoadError what="This install's address" load={updates} />
+                  : <p className="text-caption text-white/50">Checking address…</p>}
+              </div>
+            )}
         </div>
       </Card>
       <Card title={iphone ? "Action button and Siri" : "Assistant button"}>

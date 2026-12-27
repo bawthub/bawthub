@@ -20,7 +20,7 @@ async function missingOrFailed(src: string): Promise<"none" | "failed"> {
 }
 
 /** The photo a bot makes selfies from (TASK-4121). It saves at once, apart from the page's save bar. */
-export function PortraitEditor({ slug }: { slug: string }) {
+export function PortraitEditor({ slug, readOnly = false }: { slug: string; /** Just the photo, when there is one. */ readOnly?: boolean }) {
   const input = useRef<HTMLInputElement>(null);
   const [version, setVersion] = useState(0);
   const [seen, setSeen] = useState<{ src: string; state: "set" | "none" | "failed" } | null>(null);
@@ -56,7 +56,7 @@ export function PortraitEditor({ slug }: { slug: string }) {
   };
 
   return (
-    <div className="space-y-2" data-bot-portrait>
+    <div className="space-y-2" data-bot-portrait hidden={readOnly && (state === "checking" || state === "none")}>
       <p className="text-body text-white/85">Portrait</p>
       <div className="flex flex-wrap items-center gap-3">
         <div className="h-16 w-16 shrink-0 overflow-hidden rounded-lg bg-black/30">
@@ -74,19 +74,19 @@ export function PortraitEditor({ slug }: { slug: string }) {
             {busy ? "Saving…" : label}
           </p>
           <p className="text-caption text-white/45">
-            The bot makes selfies from this photo. That needs an image provider, which gets the photo each time. Front-facing works best, up to 15 MB.
+            The bot makes selfies from this photo.{!readOnly && " That needs an image provider, which gets the photo each time. Front-facing works best, up to 15 MB."}
           </p>
         </div>
         <div className="flex gap-2">
-          <input ref={input} type="file" accept="image/jpeg,image/png,image/gif,image/webp" aria-label="Portrait photo" className="hidden" onChange={upload} />
+          {!readOnly && <input ref={input} type="file" accept="image/jpeg,image/png,image/gif,image/webp" aria-label="Portrait photo" className="hidden" onChange={upload} />}
           {state === "failed" ? (
             <Button className="min-h-11" variant="secondary" disabled={busy} onClick={() => setVersion((v) => v + 1)}>Try again</Button>
-          ) : (
+          ) : readOnly ? null : (
             <Button className="min-h-11" variant="secondary" disabled={busy || state === "checking"} onClick={() => input.current?.click()}>
               {hasPortrait ? "Replace" : "Upload"}
             </Button>
           )}
-          {hasPortrait ? (
+          {hasPortrait && !readOnly ? (
             <Button className="min-h-11" variant="danger" disabled={busy} onClick={() => void run(() => send(slug, { method: "DELETE" }))}>Remove</Button>
           ) : null}
         </div>

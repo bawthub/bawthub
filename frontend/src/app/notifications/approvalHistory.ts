@@ -24,13 +24,19 @@ const DECISIONS: Record<string, string> = {
   superseded: "Superseded",
 };
 
+/** Whether the bot that asked took its request back (llm-bawt records it as `requester:<bot>`). */
+export function withdrawnByRequester(resolvedBy: string | null | undefined): boolean {
+  return !!resolvedBy?.startsWith("requester:");
+}
+
 /** Match both identities. An absent row (including a truncated/failed snapshot)
  * is unknown, never evidence that a request was resolved. */
 export function approvalHistoryEntry(item: ApprovalNotice, rows: readonly ApprovalHistoryRow[]) {
   const requestId = typeof item.metadata?.requestId === "string" ? item.metadata.requestId : "";
   const row = requestId ? rows.find((r) => r.id === requestId && r.bot_id === item.botId) : undefined;
   const pending = row?.status === "pending";
-  const decision = row?.status ? DECISIONS[row.status] : undefined;
+  const withdrawn = withdrawnByRequester(row?.resolved_by);
+  const decision = withdrawn ? "Withdrawn" : row?.status ? DECISIONS[row.status] : undefined;
   const status = pending ? "Pending · check request" : decision || "Status unavailable";
   const context = row ? approvalRowText({
     toolName: row.tool_name ?? "",
@@ -46,15 +52,17 @@ export function approvalHistoryEntry(item: ApprovalNotice, rows: readonly Approv
     resolved: Boolean(decision),
     context: context || item.body || item.title.replace(/^Approval needed:\s*/i, ""),
     resolvedAt: row?.resolved_at || null,
-    resolver: row?.resolved_by_bot || row?.resolved_by || null,
+    resolution: withdrawn ? "Taken back by the bot that asked"
+      : row?.resolved_by_bot || row?.resolved_by ? `Decided by ${row.resolved_by_bot || row.resolved_by}` : null,
   };
 }
 
 /** A bounded read of canonical rows, not a claim of complete pending coverage.
  * It never mutates the pending store or offers decisions based on absence. */
-export async function loadApprovalHistory(userId: string): Promise<ApprovalHistoryRow[]> {
+export async function loadApprovalHistory(userId: string, botId?: string): Promise<ApprovalHistoryRow[]> {
   const params = new URLSearchParams({ status: "all", limit: "200" });
   if (userId) params.set("userId", userId);
+  if (botId) params.set("botId", botId);
   const response = await fetch(`/api/chat/approvals?${params}`, { cache: "no-store" });
   if (!response.ok) throw new Error("Failed to load approval history");
   const payload = await response.json() as { requests?: ApprovalHistoryRow[] };

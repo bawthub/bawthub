@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { comingUpWhen, parseComingUpChanged, sortComingUp, type ComingUpItem, type ReminderItem } from "./comingUp";
+import { comingUpWhen, cronText, parseComingUpChanged, sortComingUp, type ComingUpItem, type ReminderItem } from "./comingUp";
 
 const DENVER = "America/Denver";
 const NOW = Date.parse("2026-12-24T22:00:00Z"); // Thursday, 3 PM in Denver
@@ -18,18 +18,35 @@ test("a reminder's day and time are the viewer's own", () => {
   assert.equal(once("2027-01-15T16:00:00Z"), "Fri, Jan 15, 2027 at 9:00 AM");
 });
 
+test("a reminder that will ring says so", () => {
+  assert.equal(comingUpWhen(reminder({ ring: true }), DENVER, NOW), "Phone call today at 6:00 PM");
+  assert.equal(comingUpWhen(reminder({ ring: false }), DENVER, NOW), "Today at 6:00 PM");
+});
+
 test("a repeating one says how often", () => {
   const sunday = "2026-12-28T01:00:00Z"; // Sunday, 6 PM in Denver; Monday in Tokyo
   assert.equal(repeat({ cron: "0 18 * * 0", at: sunday }), "Every Sunday at 6:00 PM");
   assert.equal(repeat({ cron: "0 18 * * SUN", at: sunday }, "Asia/Tokyo"), "Every Monday at 10:00 AM");
   assert.equal(repeat({ cron: "0 18 * * *" }), "Every day at 6:00 PM");
   assert.equal(repeat({ cron: "0 18 * * 1-5" }), "Every weekday at 6:00 PM");
+  // Thursday, 6 PM in Denver.
+  assert.equal(repeat({ cron: "0 18 * * 1,4" }), "Mondays and Thursdays at 6:00 PM");
+  assert.equal(repeat({ cron: "0 18 * * 1,4" }, "Asia/Tokyo"), "Repeats, next today at 10:00 AM");
+  assert.equal(repeat({ cron: "0 18 * * 1,5" }), "Repeats, next today at 6:00 PM");
   assert.equal(repeat({ cron: "0 18 1 * *" }), "Repeats, next today at 6:00 PM");
   assert.equal(repeat({ cron: "*/5 * * * *" }), "Repeats, next today at 6:00 PM");
   assert.equal(repeat({ interval_seconds: 86_400 }), "Every day at 6:00 PM");
   assert.equal(repeat({ interval_seconds: 3600 }), "Every hour, next today at 6:00 PM");
   assert.equal(repeat({ interval_seconds: 7200 }), "Every 2 hours, next today at 6:00 PM");
   assert.equal(repeat({ interval_seconds: 3 * 86_400 }), "Every 3 days, next today at 6:00 PM");
+});
+
+test("a range that ends where it starts is every day, as the scheduler runs it", () => {
+  assert.equal(cronText("0 9 * * 1"), "Every Monday at 9:00 AM");
+  for (const days of ["1-1", "MON-MON", "7-7", "0-0", "0-7", "1-1,3"]) {
+    assert.equal(cronText(`0 9 * * ${days}`), "Every day at 9:00 AM", days);
+  }
+  assert.equal(repeat({ cron: "0 18 * * 4-4" }), "Every day at 6:00 PM");
 });
 
 test("a report keeps its set time, and a missed reminder says why", () => {

@@ -12,6 +12,7 @@
  * repeated checks never add a second entry. Nothing is ever installed from
  * here: Settings → Updates shows the supported update command.
  */
+import type { UpdateChannel, UpdateStatus } from "@/lib/wire/settings";
 import { prisma } from "../prisma";
 import { releaseInfo } from "../releaseInfo";
 import { defaultNotificationRecipients } from "../notificationRecipients";
@@ -19,7 +20,7 @@ import { publishNotificationRows } from "../notificationEvents";
 import { llmFetch } from "../llmFetch";
 import {
   RELEASE_FEED_URL, compareUpdate, isUpdateChannel, newestPerChannel, updateNotificationTurnId,
-  type FeedRelease, type NewestReleases, type UpdateChannel, type UpdateStatus,
+  type FeedRelease, type NewestReleases,
 } from "./releaseFeed";
 
 export const UPDATE_SETTINGS_ENTITY = "_global";

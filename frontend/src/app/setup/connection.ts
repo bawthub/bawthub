@@ -25,15 +25,20 @@ export interface ReadyConnection {
 }
 
 export interface FailedConnection {
-  status: "no_credit" | "refused" | "no_answer" | "no_models";
+  status: "no_credit" | "refused" | "no_answer" | "no_models" | "too_slow" | "no_room";
   provider_id: string;
   detail: string | null;
+  /** The model that was too slow or too big. */
+  model_id?: string;
+  /** too_slow: about how long the first answer takes, and whether it would still arrive. */
+  minutes?: number;
+  can_continue?: boolean;
 }
 
 export type ConnectionResult = ReadyConnection | FailedConnection;
 
 /** A model from the short list, or any endpoint added from the full one. */
-export type ModelPick = { model_id: string } | { endpoint_id: number };
+export type ModelPick = { model_id: string; /** Told it's slow, and wants it. */ accept_slow?: boolean } | { endpoint_id: number };
 
 const PATH = "/api/chat/proxy/v1/setup/connection";
 /** The check whose outcome this tab hasn't heard yet. Session storage outlives a reload but isn't shared, so another tab can't give up this one's check. */

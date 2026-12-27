@@ -16,6 +16,7 @@ import { HtmlSandboxFrame } from "./HtmlSandboxFrame";
 import { HTML_CARD_MAX_BYTES, utf8ByteLength, type CardAppStyles, type CardStyles } from "./document";
 import { getAppStyles } from "./appStyles";
 import { HTML_CARD_OVERLAY_ATTR } from "./overlay";
+import { useBackClosesViewer } from "@/lib/navigationGuard";
 import { pushOverlayEscape } from "@/lib/ui/overlayStack";
 import { copyToClipboard } from "../clipboard";
 
@@ -186,6 +187,7 @@ export function HtmlCard({ source, title, presentation, readiness, styles = null
   // card knows the composer underneath is covered.
   const fullscreenShown = fullscreen && canRender;
   useEffect(() => (fullscreenShown ? pushOverlayEscape(window, () => setFullscreen(false), { modal: true }) : undefined), [fullscreenShown]);
+  useBackClosesViewer(fullscreenShown);
 
   const mode = running ? "run" : "inert";
   const status = readiness === "receiving"

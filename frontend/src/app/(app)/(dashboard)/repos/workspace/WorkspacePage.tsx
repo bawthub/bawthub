@@ -55,7 +55,7 @@ export default function WorkspacePage({ work, model, fingerprint, userId, live, 
   userId: string;
   live: boolean;
   backHref: string;
-  onAdd: () => void;
+  onAdd?: () => void;
   onRefresh: () => void;
   refreshing: boolean;
 }) {
@@ -183,7 +183,8 @@ export default function WorkspacePage({ work, model, fingerprint, userId, live, 
     setActiveKey(fileKey);
     requestJump(fileKey);
     // A drag-scrub is one history entry: push on its first file, replace after.
-    navigateQuery(queryForSelection(query, file), scrub ? !scrub.first : false);
+    // On a phone the file opens over the list, so choosing it is no step of its own.
+    navigateQuery(queryForSelection(query, file), scrub ? !scrub.first : layout === "mobile");
     if (layout === "mobile" && !scrub) setMobileDiffOpen(true);
   }
 
@@ -206,7 +207,7 @@ export default function WorkspacePage({ work, model, fingerprint, userId, live, 
   useToolsPageControls("/repos", {
     choices,
     actions: [
-      { label: "Add repository", Icon: Plus, onClick: onAdd },
+      ...(onAdd ? [{ label: "Add repository", Icon: Plus, onClick: onAdd }] : []),
       { label: "Refresh", Icon: RefreshCw, onClick: onRefresh, busy: refreshing },
     ],
   });

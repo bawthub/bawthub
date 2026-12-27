@@ -18,7 +18,8 @@ import {
   checkName, readNameService, readUpdateRunner, requestRename, requestUpgrade, UpgradeRefused,
 } from "../lib/updates/updateRunner";
 import { liveCallCount } from "./voice-proxy";
-import { parseSkillBundles, type SkillBundles } from "../lib/updates/skillBundles";
+import { parseSkillBundles } from "../lib/updates/skillBundles";
+import type { SkillBundles } from "@/lib/wire/settings";
 
 export const updatesRoutes = new Hono<AppEnv>();
 

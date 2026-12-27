@@ -26,6 +26,8 @@
  * offscreen is still "displaying" its last-selected thread until unmount.
  */
 
+import { useEffect, useId } from "react";
+import { registerFocusSurface } from "../stream/focusRegistry";
 import { isLiteMode } from "../stream/liteMode";
 import { isPrivateSession, threadShowsSession } from "./privateSessions";
 
@@ -98,6 +100,28 @@ export function forEachDisplayedThread(
   visitor: (botId: string, sessionId: string | null) => void,
 ): void {
   for (const botId of [...currentByBot.keys()]) visitor(botId, getCurrentDisplayedThread(botId));
+}
+
+/**
+ * TASK-709: publish the currently-displayed (bot, session) to the shared
+ * module map so SSE handlers running outside React can gate turn_start /
+ * turn_complete adoption against what's actually on screen. ChatUI owns the
+ * (bot, session) derivation and passes it in; this hook only publishes it.
+ *
+ * TASK-3497: each pane publishes under its own owner id and its cleanup
+ * removes only its own claim, so a closed or switched pane stops counting
+ * as on screen. The pane also holds its bot in the lite-mode focus set.
+ */
+export function usePublishDisplayedThread(bot: string | null | undefined, thread: string | null | undefined): void {
+  const ownerId = useId();
+  useEffect(() => {
+    if (!bot) return;
+    return registerFocusSurface(ownerId, bot);
+  }, [ownerId, bot]);
+  useEffect(() => {
+    setCurrentDisplayedThread(bot ?? null, thread ?? null, ownerId);
+  }, [bot, thread, ownerId]);
+  useEffect(() => () => clearDisplayedThread(bot ?? null, ownerId), [bot, ownerId]);
 }
 
 /** Test-only: reset shared state between test cases. */

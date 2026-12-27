@@ -2,19 +2,23 @@
 
 import asyncio
 import itertools
+import re
 import time
 from collections.abc import Iterator
 from typing import Any
 
 import pytest
 
+from bawthub.tts import chat_tts_driver as driver
 from bawthub.tts import chat_turn, speaker_choice
 from bawthub.tts.call_turns import (
     mark_call_turn,
     note_chat_moved_on,
     release_from_call,
 )
+from bawthub.tts.held_turns import skip_heard
 from bawthub.voice_sessions import voice_sessions
+from tests import test_chat_tts_pending_turns as event_stream
 from tests.test_chat_tts_recovery import (
     Session,
     context,
@@ -368,3 +372,97 @@ def test_pages_hear_about_a_call_ending() -> None:
     stop()
     asyncio.run(one_call("end-listener"))
     assert heard == [1]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("finishes", ["before the drop", "in the gap", "after"])
+async def test_a_reply_cut_by_a_dropped_line_goes_on_after_the_words_heard(
+    chat: Chat, finishes: str
+) -> None:
+    # TASK-4301. The voice was given raw markdown; the turn has clean speech.
+    said = "First, **see** [the guide](http://x.y) and"
+    whole = "First, see the guide and wait. Then call me."
+    began = time.time()
+    done = [chat.text(whole[30:], 30), chat.complete(whole)]
+    chat.dial()
+    await chat.send(chat.start(), chat.text(whole[:30], 0))
+    if finishes == "before the drop":
+        await chat.send(*done)
+    await chat.hang_up()
+    if finishes == "in the gap":
+        await chat.send(*done)
+    assert chat.spoken == []
+    chat.dial()
+    release_from_call(chat.msg, began + 1, heard_text=said)
+    await chat.changed()
+    if finishes == "after":
+        assert chat.in_call == []
+        await chat.send(*done)
+    assert chat.in_call == [(" wait. Then call me.", chat.turn)]
+    # The line drops again, two words further on.
+    await chat.hang_up()
+    chat.dial()
+    release_from_call(chat.turn, began + 1, heard_text=" wait. Then")
+    await chat.changed()
+    assert chat.in_call[1:] == [(" call me.", chat.turn)]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("call_is_back", [True, False])
+async def test_a_page_that_reconnects_after_the_call_passes_the_rest_on(
+    chat: Chat, monkeypatch: pytest.MonkeyPatch, call_is_back: bool
+) -> None:
+    # TASK-4301. No network at all: the call can be back before its page is.
+    chat.dial()
+    await chat.send(chat.start(), chat.text("One two.", 0), chat.complete("One two."))
+    if call_is_back:
+        await chat.hang_up()
+        chat.dial()
+    release_from_call(chat.msg, time.time(), heard_text="One")
+    if not call_is_back:
+        assert chat.call is not None
+        voice_sessions.disconnect(chat.call)
+        chat.call = None
+    client = vars(event_stream)["_Client"]
+    monkeypatch.setattr(client, "lines", ["event: hello", "data: {}", ""])
+    monkeypatch.setattr(driver, "client", client)
+    page = context([Session()])
+    page.bot_id, page.user_id = BOT, chat.user
+    await vars(driver)["_sse_loop"](page, voice="melina", chat_gain=1.0)
+    assert chat.in_call == ([(" two.", chat.turn)] if call_is_back else [])
+    assert page.speaking is None
+
+
+@pytest.mark.asyncio
+async def test_what_the_caller_heard_replaces_the_calls_own_guess(chat: Chat) -> None:
+    # The dead connection thought all of it was played and let go of the rest.
+    chat.dial()
+    await chat.send(chat.start(), chat.text("One two three.", 0))
+    release_from_call(chat.msg, time.time(), heard_until=time.time() + 1)
+    await chat.hang_up()
+    chat.dial()
+    release_from_call(chat.msg, time.time(), heard_text="One")
+    await chat.changed()
+    await chat.send(chat.complete("One two three. Four."))
+    assert chat.in_call == [(" two three. Four.", chat.turn)]
+
+
+@pytest.mark.parametrize(
+    ("text", "heard", "rest"),
+    [
+        ("One. Two.", "", "One. Two."),
+        ("One. Two.", "One. Two.", ""),
+        ("Eggs, milk.", "1. Eggs,", " milk."),
+        ("It's on, now.", "It's on,", " now."),
+        ("the cat and the dog", "the cat and", " the dog"),
+    ],
+)
+def test_the_rest_starts_after_the_last_word_heard(
+    text: str, heard: str, rest: str
+) -> None:
+    at, left = skip_heard(text, re.findall(r"\w+", heard.lower()))
+    assert (text[at:], left) == (rest, [])
+
+
+def test_heard_words_not_written_yet_are_kept() -> None:
+    assert skip_heard("One two.", ["one", "two", "three"]) == (8, ["three"])

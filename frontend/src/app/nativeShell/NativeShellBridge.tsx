@@ -2,7 +2,6 @@
 
 import { useEffect, useRef, useState } from "react";
 import ImageLightbox from "../chat/ImageLightbox";
-import { useNavigate } from "react-router-dom";
 import { useHomeBotOrder } from "@/app/(app)/(dashboard)/useHomeBotOrder";
 import { useLastBot } from "../useLastBot";
 import { useVoiceCallControls } from "../voiceCallControls";
@@ -15,11 +14,16 @@ import { refreshAppDevice } from "@/lib/notifications/webPush";
 import { connectCallSounds } from "./callSounds";
 import { watchSoundMode } from "./soundMode";
 import { callNotificationKey, callNotificationStatus } from "./callNotification";
+import { connectDownloads } from "./downloads";
+import { drawShareIcon } from "./shareIcon";
 import { applyShellShare, type ShellShare } from "./shellShare";
+import { useBotColors } from "@/lib/bots/useBotColors";
+import { getPalette } from "@/lib/botColorUtils";
 import { isSpeechPlaying, onSpeechPlayingChange } from "./speechActivity";
 import { readDevicePreference } from "@/lib/devicePreference";
 import { DEVICE_PREF_KEYS } from "@/lib/prefKeys";
 import { closeTopOverlay } from "@/lib/ui/overlayStack";
+import { useNavigateUncovered } from "@/lib/useNavigateUncovered";
 
 /** Bot the phone's assistant button calls; unset means the bot last used. */
 export function assistantBot(): string | null {
@@ -36,12 +40,13 @@ export function assistantBot(): string | null {
  * - A tapped notification opens its bot's chat (TASK-4005).
  * - Shares from other apps, and each bot's Direct Share entry, open that bot's
  *   chat with the shared text and files (shellShare.ts).
+ * - A download opens the iPhone's share sheet, or goes to Android's Downloads (downloads.ts).
  *
  * Renders nothing but the viewer for files the shell kept from replacing the
  * app. In a browser it only plays the call's sounds (callSounds.ts).
  */
 export default function NativeShellBridge() {
-  const navigate = useNavigate();
+  const navigate = useNavigateUncovered();
   const lastBot = useLastBot();
   const live = useRef({ navigate, lastBot });
   useEffect(() => {
@@ -52,6 +57,7 @@ export default function NativeShellBridge() {
     [],
   );
   useEffect(() => connectCallSounds(), []);
+  useEffect(() => connectDownloads(), []);
   // TASK-3096: the shell asks this on the phone's Back. True: something on top
   // (a menu, popup or viewer) closed. False: the shell goes back a page.
   useEffect(() => {
@@ -81,19 +87,30 @@ function ShellResourceViewer() {
 /**
  * Keeps the phone's Direct Share and launcher shortcuts to this install's bots
  * in Home's order (pins first, then recent activity), re-ranked as it changes,
- * and tells Android which bot was just used.
+ * and tells the phone which bot was just used. The iPhone also shows each bot's
+ * icon; Android ignores it.
  */
 function useShareTargets(lastBot: string | null) {
   // Only fetch activity inside the app shell.
   const { sortedBots: ordered } = useHomeBotOrder({ enabled: inNativeShell() });
-  const key = ordered.map((b) => `${b.slug}\u0000${b.name}`).join("\u0001");
+  const colors = useBotColors();
+  const bots = ordered.map((b) => ({
+    id: b.slug, name: b.name, picture: b.avatar_render, palette: getPalette(colors, b.display_color ?? b.color),
+  }));
+  const key = bots.map((b) => [b.id, b.name, b.picture, b.palette.hex].join("\u0000")).join("\u0001");
   useEffect(() => {
-    if (!inNativeShell() || ordered.length === 0) return;
-    void shellInfo().then((info) => {
-      if (!hasCapability(info, "share")) return;
-      void shellCall("setShareTargets", { bots: ordered.map((b) => ({ id: b.slug, name: b.name })) }).catch(() => {});
-    });
-    // The list changes with its order and names, not with each render's new array.
+    if (!inNativeShell() || bots.length === 0) return;
+    let replaced = false;
+    void (async () => {
+      if (!hasCapability(await shellInfo(), "share")) return;
+      const targets = await Promise.all(bots.map(async ({ id, name, picture, palette }) => {
+        const icon = picture ? await drawShareIcon(picture, palette) : null;
+        return icon ? { id, name, icon } : { id, name };
+      }));
+      if (!replaced) await shellCall("setShareTargets", { bots: targets });
+    })().catch(() => {});
+    return () => { replaced = true; };
+    // The list changes with its order, names and icons, not with each render's new array.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key]);
   useEffect(() => {
@@ -178,10 +195,12 @@ export function connectNativeShell(options: ShellConnectOptions = {}): () => voi
     const c = useVoiceCallControls.getState().controls;
     const muted = Boolean(c?.isMuted);
     const status = callNotificationStatus(c?.conversationPhase, muted, Boolean(c?.isPaused));
-    const key = callNotificationKey(status, muted);
+    // Another bot can take over a running call.
+    const label = c?.botLabel ?? "";
+    const key = callNotificationKey(status, muted, label);
     if (key === notificationKey) return;
     notificationKey = key;
-    void shellCall("callStatus", { status, muted }).catch(() => {});
+    void shellCall("callStatus", { status, muted, label }).catch(() => {});
   };
 
   // The native assistant sheet's call button names the bot it was talking to;
@@ -192,6 +211,8 @@ export function connectNativeShell(options: ShellConnectOptions = {}): () => voi
       useVoiceCallControls.setState({ resume: { seconds: 0, muted: true, paused: false } });
     }
     s.requestStart(d.bot || assistantBot(), source);
+    // The app opens on the bot that has the call, unless its chat is already on screen.
+    if (d.bot && !s.panes.includes(d.bot)) navigate(`/chat/${encodeURIComponent(d.bot)}`);
   };
   const open = (url: unknown) => {
     // Our own server wrote it, but Apple carried it: an app path, never an address.
@@ -299,6 +320,7 @@ export function connectNativeShell(options: ShellConnectOptions = {}): () => voi
         syncNotification();
       }
     }),
+    onShellEvent("pushChanged", () => void refreshAppDevice().catch(() => {})),
     onShellEvent("action", (d: AssistAction) => {
       if (d?.action === "assist") startAssist(d, "assist-event");
       if (d?.action === "share") takeShare();

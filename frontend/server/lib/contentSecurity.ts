@@ -17,7 +17,7 @@ export function appCspHeaders(mode: CspMode): Record<string, string> {
     "script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' blob:",
     "style-src 'self' 'unsafe-inline' https:",
     "font-src 'self' data: https:",
-    "connect-src 'self' https: wss:",
+    "connect-src 'self' https: wss: blob:",
     "object-src 'none'",
     "base-uri 'self'",
     "form-action 'self'",

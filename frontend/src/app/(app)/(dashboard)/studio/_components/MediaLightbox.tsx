@@ -3,11 +3,10 @@
 import { useState, useEffect, useCallback } from "react";
 import { createPortal } from "react-dom";
 import { X, Download, Trash2, Check, Copy, Repeat2 } from "lucide-react";
-import type {
-  MediaGeneration,
-  MediaProviderCapabilities,
-} from "../_lib/mediaApi";
+import type { MediaGeneration } from "../_lib/mediaApi";
 import { mediaApi } from "../_lib/mediaApi";
+import { useBackClosesViewer } from "@/lib/navigationGuard";
+import { useOverlayEscape } from "@/lib/ui/useOverlayEscape";
 import { deleteLabel, providerLabel } from "./GenerationCard";
 
 const MIME_EXTENSIONS: Record<string, string> = { jpeg: "jpg", quicktime: "mov", "svg+xml": "svg" };
@@ -24,9 +23,10 @@ interface MediaLightboxProps {
   onClose: () => void;
   onDelete: () => void;
   onUsePrompt?: (prompt: string) => void;
-  alternateProvider?: MediaProviderCapabilities;
+  /** Another provider that could make the same picture. */
+  alternateLabel?: string;
   rerunning?: boolean;
-  onRerun?: (provider: MediaProviderCapabilities) => void;
+  onRerun?: () => void;
 }
 
 export default function MediaLightbox({
@@ -34,7 +34,7 @@ export default function MediaLightbox({
   onClose,
   onDelete,
   onUsePrompt,
-  alternateProvider,
+  alternateLabel,
   rerunning,
   onRerun,
 }: MediaLightboxProps) {
@@ -49,14 +49,8 @@ export default function MediaLightbox({
     };
   }, []);
 
-  // Close on Escape
-  useEffect(() => {
-    const handler = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", handler);
-    return () => window.removeEventListener("keydown", handler);
-  }, [onClose]);
+  useOverlayEscape(true, onClose, { modal: true });
+  useBackClosesViewer();
 
   const handleDownload = useCallback(() => {
     const url = mediaApi.contentUrl(generation.id);
@@ -152,17 +146,17 @@ export default function MediaLightbox({
               </button>
             )}
 
-            {alternateProvider && onRerun && (
+            {alternateLabel && onRerun && (
               <button
                 type="button"
-                onClick={() => onRerun(alternateProvider)}
+                onClick={onRerun}
                 disabled={rerunning}
-                title={`Run with ${alternateProvider.label}`}
-                aria-label={`Run with ${alternateProvider.label}`}
+                title={`Run with ${alternateLabel}`}
+                aria-label={`Run with ${alternateLabel}`}
                 className="flex h-11 items-center gap-2 rounded-full border border-cyan-200/30 bg-cyan-500/20 px-3 text-body font-medium text-cyan-50 transition hover:bg-cyan-400/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300/70 disabled:cursor-not-allowed disabled:opacity-40"
               >
                 <Repeat2 className={`h-4 w-4 ${rerunning ? "animate-pulse" : ""}`} />
-                <span className="hidden sm:inline">Run with {alternateProvider.label}</span>
+                <span className="hidden sm:inline">Run with {alternateLabel}</span>
               </button>
             )}
 
@@ -179,7 +173,7 @@ export default function MediaLightbox({
           </div>
 
           {/* Delete with inline confirm */}
-          {confirmDelete ? (
+          {generation.can_delete === false ? null : confirmDelete ? (
             <div className="flex items-center gap-1.5">
               <span className="max-w-20 text-right text-caption leading-tight text-red-400">{deleteLabel(generation)}?</span>
               <button

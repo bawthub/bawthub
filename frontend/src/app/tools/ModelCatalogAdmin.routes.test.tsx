@@ -180,3 +180,41 @@ test("disconnect explains retained routes only for model accounts", () => {
   assert.match(providerDisconnectEffect({}), /routes are kept but hidden.*Reconnect/);
   assert.doesNotMatch(providerDisconnectEffect({ category: "git" }), /routes/);
 });
+
+test("someone who can't change models sees what runs where, with nothing to change", async t => {
+  const access = { id: 1, key: "test-api", vendor: "anthropic", protocol: "anthropic-messages", base_url: null, auth_mechanism: "api-key", engine_kind: null, system_prompt_overrides: {} };
+  const media = { id: 5, kind: "image", provider: "openai", model_id: "sample-image", display_name: "Sample Image", image_input: true, price_usd: null, seconds: null, shutdown_date: "2020-01-01", gone: false };
+  t.mock.method(globalThis, "fetch", async (input: unknown) => {
+    if (String(input).endsWith("/api/media/models")) return Response.json({ models: [media], defaults: { image: 5, video: null } });
+    throw new Error("offline test: unexpected request");
+  });
+  t.mock.method(toolsApi, "getCatalogModels", async () => ({ models: [model, { ...model, id: 2, key: "loose-model", display_name: "Loose model" }] }));
+  t.mock.method(toolsApi, "getModelAccessPaths", async () => ({ access_paths: [access, { ...access, id: 2, key: "test-unused" }, { ...access, id: 3, key: "test-other", vendor: "openai" }] }));
+  t.mock.method(toolsApi, "getModelEndpoints", async () => ({ endpoints: [route] }));
+  t.mock.method(toolsApi, "getAllBotProfiles", async () => ({ profiles: [{ slug: "sample-bot", name: "Sample", endpoint_id: 101, tags: [] }] }));
+  t.mock.method(providersApi, "list", async () => []);
+  window.localStorage.setItem("bawthub.models.providerExpansion", JSON.stringify({ anthropic: true }));
+  const { default: ModelCatalogAdmin } = await import("./ModelCatalogAdmin");
+  const { createRoot } = await import("react-dom/client");
+  const host = document.createElement("div"); document.body.append(host); const root = createRoot(host);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+  const show = async (canManage: boolean) => {
+    await act(async () => root.render(<QueryClientProvider client={client}><MemoryRouter><ModelCatalogAdmin canManage={canManage} /></MemoryRouter></QueryClientProvider>));
+    await settle(); await settle();
+  };
+  const buttons = () => [...host.querySelectorAll("button")].map(button => button.getAttribute("aria-label") ?? button.textContent ?? "");
+  try {
+    await show(false);
+    assert.ok(host.querySelector('section[aria-label$=" models"]'), "the provider is open");
+    assert.deepEqual(buttons().filter(name => !/Anthropic|Retry/.test(name)), [], "only opening a provider and retrying are left");
+    for (const text of [/Sample/, /Test model/, /Loose model/, /Background jobs|background jobs/, /Sample Image/, /an admin needs to pick another/]) assert.match(host.textContent!, text);
+    assert.doesNotMatch(host.textContent!, /Drag a bot|hold and drag|Add or set up a provider|System configuration|Add a provider/);
+    assert.ok(host.querySelector('[aria-roledescription="draggable"]') === null);
+    assert.ok(host.querySelector("a") === null);
+    await show(true);
+    for (const name of [/^Move Sample/, /^Add model to/, /^Manage Test model/, /^Manage Sample Image/, /^Set up Loose model/, /^Change the default model for pictures/, /Provider setup/]) {
+      assert.ok(buttons().some(label => name.test(label)), `an admin keeps ${name}`);
+    }
+    assert.match(host.textContent!, /Drag a bot[\s\S]*System configuration/);
+  } finally { await act(async () => root.unmount()); client.clear(); host.remove(); window.localStorage.clear(); }
+});

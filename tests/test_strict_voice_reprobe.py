@@ -13,6 +13,7 @@ class _Owner:
     available_voices: list = []
     connection_needed: str | None = None
     configured = True
+    paused = False
 
     def __init__(self, results: list[bool]):
         self._results = list(results)
@@ -29,6 +30,7 @@ class _Owner:
             configured=self.configured,
             healthy=self.is_available,
             voice_count=1,
+            extras={"paused": self.paused},
         )
 
     async def probe_availability(self) -> bool:
@@ -83,6 +85,11 @@ def test_unavailable_reason_says_what_the_voice_needs(
     owner = _Owner([])
     reg = _registry(owner, monkeypatch)
     assert reg.unavailable_reason("blend-x") == "Fakeowner isn't reachable right now"
+    owner.paused = True
+    assert (
+        reg.unavailable_reason("blend-x")
+        == "Your Fakeowner plan is out of calls right now"
+    )
     owner.configured = False
     assert reg.unavailable_reason("blend-x") == "This voice needs Fakeowner connected"
     owner.connection_needed = "a Moshi voice server"

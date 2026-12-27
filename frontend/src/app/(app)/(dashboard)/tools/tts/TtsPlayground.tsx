@@ -1,5 +1,6 @@
 "use client";
 
+import { failureInWords } from "@/lib/requestError";
 import { apiError } from "@/lib/apiClient";
 import {
   AudioLines,
@@ -127,7 +128,7 @@ export default function TtsPlayground({
         `${backendServerUrl}/v1/tts/voices?all=true&only_available=true`,
         { cache: "no-store" },
       );
-      if (!response.ok) throw new Error(`Voice catalog failed (${response.status})`);
+      if (!response.ok) throw failureInWords(response, new Error(`Voice catalog failed (${response.status})`));
       const payload = await response.json() as { voices?: CatalogVoice[]; catalog_errors?: Record<string, string> };
       const failed = Object.entries(payload.catalog_errors ?? {});
       if (failed.length) setCatalogWarning(`Partial voice catalog: ${failed.map(([provider, detail]) => `${provider}: ${detail}`).join("; ")}`);

@@ -5,7 +5,7 @@ import type { AppEnv } from "../lib/env";
 import { setRequestUser } from "../lib/identity/requestUser";
 import type { BotInfo } from "../lib/botInfo";
 
-// TASK-1329: manual dispatch refuses inactive and unknown bots before it reads or claims the task.
+// TASK-1329: manual dispatch refuses inactive and unknown bots before it reads the task.
 const roster = new Map<string, BotInfo>([
   ["byte", { slug: "byte", tags: [], agent_backend: "claude-code" }],
   ["dormant", { slug: "dormant", tags: ["coder", "inactive"] }],
@@ -13,7 +13,6 @@ const roster = new Map<string, BotInfo>([
 ]);
 const lookups: Array<{ slug: string; fresh?: boolean }> = [];
 const taskReads: string[] = [];
-const claims: string[] = [];
 let app: Hono<AppEnv>;
 
 before(async () => {
@@ -45,13 +44,9 @@ before(async () => {
   mock.module("../lib/taskStore", {
     namedExports: {
       ...realTaskStore,
-      onAfterTaskWrite: () => () => {},
       getTaskById: async (id: string) => {
         taskReads.push(id);
         return null;
-      },
-      claimTaskForDispatch: async (id: string) => {
-        claims.push(id);
       },
     },
   });
@@ -70,14 +65,14 @@ const dispatch = (botId: string) => app.request("/api/tasks/tasks/t1/dispatch", 
   body: JSON.stringify({ botId }),
 });
 
-test("inactive, unreadable and unknown bots are refused before the task is read or claimed", async () => {
+test("inactive, unreadable and unknown bots are refused before the task is read", async () => {
   for (const botId of ["dormant", "blind", "ghost"]) {
     const res = await dispatch(botId);
     assert.equal(res.status, 400, botId);
     assert.equal((await res.json() as { code?: string }).code, "bot_inactive", botId);
   }
+  // Nothing is claimed without the read (task-dispatch.pg.test.ts holds the claims themselves).
   assert.deepEqual(taskReads, []);
-  assert.deepEqual(claims, []);
   assert.ok(lookups.every((lookup) => lookup.fresh === true), "eligibility reads bypass the bot-info cache");
 });
 
@@ -85,5 +80,4 @@ test("an active bot passes the gate and reaches the task read", async () => {
   const res = await dispatch("byte");
   assert.equal(res.status, 404);
   assert.deepEqual(taskReads, ["t1"]);
-  assert.deepEqual(claims, []);
 });

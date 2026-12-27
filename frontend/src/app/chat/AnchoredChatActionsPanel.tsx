@@ -2,6 +2,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
+import { readVisibleViewport } from "@/lib/ui/visibleViewport";
 
 type MenuPosition = { left: number; bottom: number; width: number; maxHeight: number };
 type Viewport = { left: number; top: number; width: number; height: number; layoutHeight: number };
@@ -157,12 +158,13 @@ export default function AnchoredChatActionsPanel({ triggerRef, children, maxColu
     const trigger = triggerRef.current;
     if (!trigger) return;
     const vp = window.visualViewport;
+    const visible = readVisibleViewport();
     const rect = trigger.getBoundingClientRect();
     const viewport = {
       left: vp?.offsetLeft ?? 0,
-      top: vp?.offsetTop ?? 0,
+      top: visible?.offsetTop ?? 0,
       width: vp?.width ?? window.innerWidth,
-      height: vp?.height ?? window.innerHeight,
+      height: visible?.height ?? window.innerHeight,
       layoutHeight: window.innerHeight,
     };
     if (quick) {

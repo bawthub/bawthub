@@ -35,6 +35,8 @@ export interface NotificationRelay {
   deliveryMode?: string;
   replyMode?: "async" | "waited";
   retryable?: boolean;
+  /** phase "failed": the target had the message; its turn failed. */
+  failedAfterStart?: boolean;
 }
 
 export interface NotifyOptions {
@@ -102,6 +104,11 @@ export const DEFAULT_DURATION_MS: Record<NotificationTone, number> = {
   warning: 8000,
   error: 10000,
 };
+/** A notice with a button stays long enough to read it and reach the button. */
+const ACTION_DURATION_MS = 10000;
+const defaultDuration = (tone: NotificationTone, action?: NotificationAction): number => (
+  action ? Math.max(ACTION_DURATION_MS, DEFAULT_DURATION_MS[tone]) : DEFAULT_DURATION_MS[tone]
+);
 export const MAX_NOTIFICATION_HISTORY = 200;
 const MAX_STACK = 5;
 /** TASK-3886: how long new bot pills stay off the menu bar after a swipe cleared them. */
@@ -120,12 +127,13 @@ const isOpsFallback = (event: Notification): boolean => !event.serverEventId && 
 
 function systemEventNotification(event: SystemEventReceipt): Notification {
   const createdAt = Date.parse(event.created_at);
+  const action = event.action_href ? { label: "Details", href: event.action_href } : undefined;
   return {
     id: `sys-${event.id}`,
     message: event.summary,
     tone: event.tone,
-    durationMs: DEFAULT_DURATION_MS[event.tone],
-    action: event.action_href ? { label: "Details", href: event.action_href } : undefined,
+    durationMs: defaultDuration(event.tone, action),
+    action,
     source: event.source,
     createdAt: Number.isFinite(createdAt) ? createdAt : Date.now(),
     count: 1,
@@ -274,12 +282,14 @@ export const useNotificationStore = create<NotificationStore>((set, get) => ({
 
   notify: (message, opts = {}) => {
     const tone = opts.tone ?? "info";
-    const durationMs = opts.durationMs === undefined ? DEFAULT_DURATION_MS[tone] : opts.durationMs;
     const existing = opts.dedupeKey
       ? get().notifications.find((n) => n.dedupeKey === opts.dedupeKey)
         // A repeat continues its Events row; an expired lifecycle pill starts fresh.
         ?? (!opts.replace || opts.historyOnly ? get().history.findLast((n) => n.dedupeKey === opts.dedupeKey) : undefined)
       : undefined;
+    // A lifecycle replacement owns its entire action surface: a Cancel
+    // button from the queued state must not survive a terminal update.
+    const action = opts.replace ? opts.action : opts.action ?? existing?.action;
     const notification: Notification = {
       ...existing,
       id: existing?.id ?? nextId(),
@@ -287,10 +297,8 @@ export const useNotificationStore = create<NotificationStore>((set, get) => ({
       title: opts.title ?? existing?.title,
       relay: opts.replace ? opts.relay : opts.relay ?? existing?.relay,
       tone,
-      durationMs,
-      // A lifecycle replacement owns its entire action surface: a Cancel
-      // button from the queued state must not survive a terminal update.
-      action: opts.replace ? opts.action : opts.action ?? existing?.action,
+      durationMs: opts.durationMs === undefined ? defaultDuration(tone, action) : opts.durationMs,
+      action,
       dedupeKey: opts.dedupeKey,
       source: opts.source ?? existing?.source,
       persist: opts.persist ?? existing?.persist,

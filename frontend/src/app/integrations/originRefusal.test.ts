@@ -6,7 +6,7 @@ import { integrationError, integrationsApi } from "./api";
 import { nextcloudApi } from "./nextcloudApi";
 
 // TASK-1563 review S1: each client turns the proxy's origin refusal into its
-// explanation, not "check backend availability".
+// explanation, not "BawtHub didn't get an answer".
 const tenant = "http://192.0.2.10:3100";
 const proxy = new Hono();
 proxy.all("*", (c) => proxyIntegration(c, new URL(`http://app:8642${new URL(c.req.url).pathname}`)));

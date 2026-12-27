@@ -15,13 +15,14 @@ from __future__ import annotations
 
 import asyncio
 import os
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlsplit
 
 import httpx
 
-from bawthub.constants import LLM_API_KEY, LLM_SERVER
+from bawthub.constants import LLM_SERVER
 
 HEADER_NAME = "X-LLM-Bawt-Key"
 FILE_ENV = "LLM_BAWT_API_KEY_FILE"
@@ -90,6 +91,16 @@ def sync_client(timeout: float, **kwargs: Any) -> httpx.Client:
     )
 
 
+def sent_trace(on_sent: Callable[[], None]) -> dict[str, Any]:
+    """httpx ``extensions`` that call ``on_sent`` once a request is fully out."""
+
+    async def trace(event: str, _info: dict[str, Any]) -> None:
+        if event.endswith("send_request_body.complete"):
+            on_sent()
+
+    return {"trace": trace}
+
+
 async def request_json(
     method: str, path: str, *, deadline: float, **kwargs: Any
 ) -> Any:
@@ -111,7 +122,7 @@ class LLMEndpoint:
     """Where a call's chat completions go."""
 
     base_url: str = f"{LLM_SERVER}/v1"
-    api_key: str | None = LLM_API_KEY
+    api_key: str | None = None
 
     def url(self, path: str) -> str:
         return f"{self.base_url.rstrip('/')}{path}"

@@ -1,5 +1,6 @@
 "use client";
 
+import { failureInWords } from "@/lib/requestError";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { formatUsd } from "@/app/chat/usage/providerQuota";
@@ -81,7 +82,7 @@ export const helperRangeText = (days: number) => days === 1 ? "Today · UTC" : `
 
 async function fetchUtilityUsage(days: number): Promise<UtilityUsageRow[]> {
   const res = await fetch(`/api/chat/proxy/v1/usage/utility?days=${days}`, { cache: "no-store" });
-  if (!res.ok) throw new Error(`Helper usage request failed (${res.status})`);
+  if (!res.ok) throw failureInWords(res, new Error(`Helper usage request failed (${res.status})`));
   const json = (await res.json()) as { rows?: UtilityUsageRow[] };
   return json.rows ?? [];
 }

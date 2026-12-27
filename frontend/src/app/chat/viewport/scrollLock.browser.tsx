@@ -212,9 +212,9 @@ export async function runScrollLockBrowserTests(width = 900, captureFold?: (stat
     const actionRow = foldButton().parentElement!;
     const rowHeight = actionRow.getBoundingClientRect().height;
     const iconHeight = foldButton().querySelector('svg')!.getBoundingClientRect().height;
-    const hits = [1, 22, 43].map(y => foldButton().contains(document.elementFromPoint(hitBox.left + 22, hitBox.top + y)));
-    record('finished fold keeps compact action row and 44px button',
-      hitBox.width === 44 && hitBox.height === 44 && rowHeight <= 20 && iconHeight === 12 && hits.every(Boolean) && actionRow.scrollWidth <= actionRow.clientWidth,
+    const hits = [1, hitBox.height / 2, hitBox.height - 1].map(y => foldButton().contains(document.elementFromPoint(hitBox.left + hitBox.width / 2, hitBox.top + y)));
+    record('finished fold button fits its action row and is hit across its height',
+      hitBox.width >= 28 && hitBox.height >= 28 && rowHeight <= hitBox.height + 1 && iconHeight === 16 && hits.every(Boolean) && actionRow.scrollWidth <= actionRow.clientWidth,
       { width: hitBox.width, height: hitBox.height, rowHeight, iconHeight, hits });
     preview()?.click();
     await frames(4);

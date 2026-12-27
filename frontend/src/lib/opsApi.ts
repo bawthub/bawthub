@@ -142,6 +142,8 @@ export type OpsJob = {
   finished_at: string | null;
   terminal: boolean;
   last_reconcile_at?: string | null;
+  /** What the job last reported; while it is queued, why it waits (`live_call`: a call must end first). */
+  progress?: { state?: string; reason?: string; detail?: string } | null;
   /** TASK-1233: quiesce status + member roster; null for ordinary jobs. */
   quiesce?: JobQuiesce | null;
   /** `task`: the card (`TASK-N`) the submitting turn was working on, resolved server-side. */

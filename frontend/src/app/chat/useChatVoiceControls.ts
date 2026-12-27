@@ -124,6 +124,8 @@ export interface ChatVoiceControls {
   /** Catalog from /v1/tts/voices across all configured providers. */
   voices: MultiProviderVoice[];
   voicesLoading: boolean;
+  /** The catalog couldn't be read and none is cached. */
+  voicesFailed: boolean;
   /** Voice identity is unresolved until the saved override and bot record load. */
   voiceLoading: boolean;
   /** This bot's override voiceId, or null when following the bot default. */
@@ -159,6 +161,7 @@ export function useVoiceCatalog(backendServerUrl: string | null) {
   });
   const voices = voiceCatalog.data ?? NO_CATALOG;
   const voicesLoading = !!backendServerUrl && voiceCatalog.isPending;
+  const voicesFailed = voiceCatalog.isError && !voiceCatalog.data;
 
   /** Refetch after a voice is added or renamed; update all mounted consumers. */
   const reloadVoices = useCallback(async () => {
@@ -169,7 +172,7 @@ export function useVoiceCatalog(backendServerUrl: string | null) {
     return list;
   }, [fetchVoices, queryClient, backendServerUrl]);
 
-  return { voices, voicesLoading, reloadVoices };
+  return { voices, voicesLoading, voicesFailed, reloadVoices };
 }
 
 /** Drop these voices from every bot's chat pick (they were removed). */
@@ -197,7 +200,7 @@ export function useChatVoiceControls(
     NO_OVERRIDES,
   );
   const queryClient = useQueryClient();
-  const { voices, voicesLoading, reloadVoices } = useVoiceCatalog(backendServerUrl);
+  const { voices, voicesLoading, voicesFailed, reloadVoices } = useVoiceCatalog(backendServerUrl);
 
   /* ── Provider-aware availability ──────────────────────────────────── */
   // TASK-3208: provider health rides the pushed system-health verdict (the
@@ -256,6 +259,7 @@ export function useChatVoiceControls(
     voiceUnavailableReason,
     voices,
     voicesLoading,
+    voicesFailed,
     voiceLoading,
     overrideVoiceId,
     effectiveVoiceId,

@@ -24,7 +24,7 @@ test("delete uses the existing owner-scoped proxy and propagates errors", async 
   try {
     globalThis.fetch = async (url, options) => {
       assert.equal(url,"/api/chat/uploads?id=ma_test"); assert.equal(options?.method,"DELETE");
-      assert.deepEqual([...new Headers(options?.headers)],[["x-entity-hint","operator"]]);
+      assert.deepEqual([...new Headers(options?.headers)],[["x-bawthub-background","shown"],["x-entity-hint","operator"]]);
       return new Response(JSON.stringify({detail:"Storage unavailable"}),{status:503});
     };
     await assert.rejects(deleteMedia(asset,"operator"),/Storage unavailable/);

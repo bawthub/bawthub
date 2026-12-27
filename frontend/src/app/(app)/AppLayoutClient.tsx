@@ -24,6 +24,7 @@ import PerformanceOverlay from "../PerformanceOverlay";
 import ClientConsoleBoot from "../ClientConsoleBoot";
 import { shellViewportNote } from "../callAudioDiagnostics";
 import IdleAnimationPause from "../IdleAnimationPause";
+import SolidNavWhileTurning from "../SolidNavWhileTurning";
 import DebugLogPanel from "../DebugLogPanel";
 import { SpotlightProvider } from "../spotlight/SpotlightContext";
 import SpotlightHost from "../spotlight/SpotlightHost";
@@ -37,15 +38,18 @@ import AutopilotNavigator from "../chat/AutopilotNavigator";
 import WorkspaceSplitLayout from "../chat/WorkspaceSplitLayout";
 import ArtifactPopupHost from "../chat/ArtifactPopupHost";
 import { DESKTOP_AVATAR } from "@/lib/desktopMode";
+import { useChatFollowsCall } from "../useChatFollowsCall";
 import { settleStartRequestInCall, useVoiceCallControls } from "../voiceCallControls";
 import { useFocusSurface } from "../chat/stream/focusRegistry";
 import {
   accessoryBarReserve,
   isAppleTouchPlatform,
-  isEditableElement,
   reportedKeyboardInset,
   softKeyboardEvidence,
 } from "./accessoryBarReserve";
+import { installKeyboardFocusRelease } from "@/lib/ui/keyboardFocusRelease";
+import { revealField } from "@/lib/ui/revealField";
+import { isEditableElement, readVisibleViewport } from "@/lib/ui/visibleViewport";
 
 // Lazy-load heavy components — they aren't needed for initial page render.
 // The call host renders no UI, so while its code loads nothing shows: without
@@ -60,6 +64,9 @@ const CallFollowerCard = dynamic(
 /** iOS keyboard/accessory transitions animate for ~250-500ms. */
 const VIEWPORT_SETTLE_DELAYS_MS = [100, 300, 600] as const;
 
+/** Below this much room Quick reply also goes to one row (QuickBotChat.tsx). */
+const TYPING_SHORT_PX = 260;
+
 /**
  * Inner shell — sits inside VoiceCallProvider so it can read isInCall and
  * mount the call engine host only while a call is requested or active.
@@ -68,6 +75,7 @@ function AppShell({ children }: { children: React.ReactNode }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const pathname = usePathname();
   const { isInCall, callIsHere } = useVoiceCall();
+  useChatFollowsCall();
 
   // The call engine (WebSocket, audio, timers) mounts only during a call; a
   // call requested from the chat composer mounts it before the call starts.
@@ -77,6 +85,7 @@ function AppShell({ children }: { children: React.ReactNode }) {
   const shouldMountCallHost = callIsHere || callStartRequested;
   useEffect(() => settleStartRequestInCall(callIsHere), [callIsHere, callStartRequested]);
   useEffect(() => preloadWhenIdle(), []);
+  useEffect(() => installKeyboardFocusRelease(), []);
 
   // Hand off before paint and stop the static recovery clock as navigation commits.
   useUsablePage();
@@ -108,11 +117,27 @@ function AppShell({ children }: { children: React.ReactNode }) {
       ? window.matchMedia("(hover: none) and (pointer: coarse)")
       : null;
     const appleTouch = isAppleTouchPlatform(typeof navigator === "undefined" ? undefined : navigator);
-    const hasSoftKeyboard = () => softKeyboardEvidence({
-      baselineInnerHeight: unfocusedInnerHeight,
-      innerHeight: window.innerHeight,
-      reportedInset: reportedKeyboardInset(window.innerHeight, vv),
-    });
+    const phoneOrTablet = () => appleTouch && touchOnly?.matches === true;
+    /** The field last scrolled into view, so scrolling away from it is left alone. */
+    let revealed: Element | null = null;
+    let shownWidth = window.innerWidth;
+    let revealAgain: ReturnType<typeof setTimeout> | undefined;
+    /** How far down that field was tapped; null once it has been typed in. */
+    let tapped: { field: EventTarget | null; at: number | null } | null = null;
+    const noteTap = (event: PointerEvent) => {
+      const field = event.target as Element;
+      if (isEditableElement(field)) tapped = { field, at: event.clientY - field.getBoundingClientRect().top };
+    };
+    const noteTyping = (event: Event) => { tapped = { field: event.target, at: null }; };
+    const reveal = (field: Element) => revealField(field, el, tapped?.field === field ? tapped.at : 0);
+    const measure = () => {
+      const { height, offsetTop, innerHeight } = readVisibleViewport()!;
+      return { height, offsetTop, innerHeight, inset: reportedKeyboardInset(innerHeight, { height, offsetTop }) };
+    };
+    const hasSoftKeyboard = () => {
+      const { innerHeight, inset } = measure();
+      return softKeyboardEvidence({ baselineInnerHeight: unfocusedInnerHeight, innerHeight, reportedInset: inset });
+    };
     const observeSoftKeyboard = (): boolean => {
       if (hasSoftKeyboard()) {
         softKeyboardSeen = true;
@@ -139,20 +164,26 @@ function AppShell({ children }: { children: React.ReactNode }) {
       } else {
         observeSoftKeyboard();
       }
+      const visible = measure();
       const reserve = accessoryBarReserve({
         armed: accessoryArmed,
         editableFocused,
         touchOnly: touchOnly?.matches === true,
         appleTouch,
-        reportedInset: reportedKeyboardInset(window.innerHeight, vv),
+        reportedInset: visible.inset,
       });
-      const height = `${Math.round(vv.height - reserve)}px`;
-      const top = `${Math.round(vv.offsetTop)}px`;
+      const height = `${Math.round(visible.height - reserve)}px`;
+      const top = `${Math.round(visible.offsetTop)}px`;
+      // Turning an iPhone can report the new height before the new width.
+      const moved = el.style.height !== height || el.style.top !== top || shownWidth !== window.innerWidth;
+      shownWidth = window.innerWidth;
       if (el.style.height !== height) {
         el.style.height = height;
+        // The lists that open above the chat box fit inside this.
+        el.style.setProperty("--shell-height", height);
         // TASK-3248: record each real shell resize (not every animation
         // frame) so a page left shorter than the screen explains itself.
-        const h = Math.round(vv.height - reserve);
+        const h = Math.round(visible.height - reserve);
         if (Math.abs(h - lastLoggedHeight) >= 40) {
           lastLoggedHeight = h;
           shellViewportNote({
@@ -168,6 +199,36 @@ function AppShell({ children }: { children: React.ReactNode }) {
         }
       }
       if (el.style.top !== top) el.style.top = top;
+      // TASK-4255: an iPhone held sideways keeps about 110px above its keyboard.
+      // While something is written there the bars fold away. "chat" also makes
+      // the composer one row; "page" is a field on any other page and "popup" one
+      // in a dialog, which then scrolls as a whole (globals.css).
+      const field = editableFocused && phoneOrTablet() ? document.activeElement : null;
+      const place = !field ? false
+        : field.matches("[data-chat-composer]") ? "chat"
+        : field.closest("[data-popup-panel]") ? "popup"
+        : el.contains(field) && !field.closest(".chat-history-pane, [data-typing-fold]") && "page";
+      const short = visible.height - reserve < TYPING_SHORT_PX && place;
+      const refolded = (document.documentElement.dataset.typingShort ?? false) !== short;
+      if (short) document.documentElement.dataset.typingShort = short;
+      else delete document.documentElement.dataset.typingShort;
+      if (!field) {
+        // Unfolding gives a page or dialog another layout; keep the field's place.
+        if (refolded && revealed?.isConnected) reveal(revealed);
+        revealed = null;
+      } else if (!field.closest(".chat-history-pane") && (moved || refolded || revealed !== field)) {
+        revealed = field;
+        reveal(field);
+        // iOS lays a dialog out a moment after it reports the size.
+        clearTimeout(revealAgain);
+        revealAgain = setTimeout(() => { if (document.activeElement === field) reveal(field); }, VIEWPORT_SETTLE_DELAYS_MS[0]);
+      }
+      // Buttons floating over the page would cover the field (globals.css).
+      document.documentElement.toggleAttribute("data-soft-keyboard",
+        editableFocused && softKeyboardSeen && phoneOrTablet());
+      // The page itself never scrolls, except when iOS moves it for a keyboard
+      // it has misjudged (visibleViewport.ts); that took the top bar off screen.
+      if (visible.offsetTop === 0 && vv.offsetTop > 0) window.scrollTo(0, 0);
     };
     const scheduleUpdate = () => {
       if (!frame) frame = requestAnimationFrame(update);
@@ -200,6 +261,8 @@ function AppShell({ children }: { children: React.ReactNode }) {
     vv.addEventListener("resize", scheduleUpdate);
     vv.addEventListener("scroll", scheduleUpdate);
     window.addEventListener("resize", scheduleUpdate);
+    document.addEventListener("pointerdown", noteTap, true);
+    document.addEventListener("input", noteTyping, true);
     document.addEventListener("focusin", scheduleSettle);
     document.addEventListener("focusout", scheduleSettle);
 
@@ -207,11 +270,16 @@ function AppShell({ children }: { children: React.ReactNode }) {
       vv.removeEventListener("resize", scheduleUpdate);
       vv.removeEventListener("scroll", scheduleUpdate);
       window.removeEventListener("resize", scheduleUpdate);
+      document.removeEventListener("pointerdown", noteTap, true);
+      document.removeEventListener("input", noteTyping, true);
       document.removeEventListener("focusin", scheduleSettle);
       document.removeEventListener("focusout", scheduleSettle);
       for (const timer of settleTimers) clearTimeout(timer);
       settleTimers.clear();
+      clearTimeout(revealAgain);
       if (frame) cancelAnimationFrame(frame);
+      delete document.documentElement.dataset.typingShort;
+      document.documentElement.removeAttribute("data-soft-keyboard");
     };
   }, []);
 
@@ -219,6 +287,7 @@ function AppShell({ children }: { children: React.ReactNode }) {
     <>
       <ClientConsoleBoot />
       <IdleAnimationPause />
+      <SolidNavWhileTurning />
       <AppEventStream />
       <NativeShellBridge />
       <CallWindows />

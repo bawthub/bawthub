@@ -349,9 +349,9 @@ chatRoutes.post("/api/chat", async (c) => {
       },
     });
   } catch (error) {
-    console.error("Chat API error:", error);
     // TASK-3316: nothing reached llm-bawt, so the browser holds and re-sends it.
-    if (failedToConnect(error)) return c.json({ error: APP_UNREACHABLE }, 503);
+    if (failedToConnect(error)) return llmUnavailable(c, error, { error: APP_UNREACHABLE });
+    console.error("Chat API error:", error);
     return c.json({ error: "Failed to process chat request" }, 500);
   }
 });

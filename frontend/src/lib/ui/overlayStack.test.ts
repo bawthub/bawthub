@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
-import { closeTopOverlay, consumeSelectEscape, pushOverlayEscape } from "./overlayStack";
+import { closeTopOverlay, hasOpenOverlay, pushOverlayEscape } from "./overlayStack";
 
 function key(target: EventTarget, name: string): Event {
   const event = Object.assign(new Event("keydown", { cancelable: true }), { key: name });
@@ -49,21 +49,22 @@ test("Escape already handled by a control leaves the overlay open", () => {
   pop();
 });
 
-test("a Select inside an overlay: open consumes Escape, closed lets the overlay close", () => {
+test("an Escape that cancels text composition closes nothing", () => {
   const target = new EventTarget();
   const closed: string[] = [];
-  let selectOpen = true;
-  // The focused Select's keydown handler runs before the overlay's bubble listener.
-  target.addEventListener("keydown", (event) => {
-    if ((event as KeyboardEvent).key === "Escape" && consumeSelectEscape(event, selectOpen)) selectOpen = false;
-  });
   const pop = pushOverlayEscape(target, () => closed.push("overlay"));
-  key(target, "Escape");
-  assert.deepEqual(closed, [], "first Escape only closes the open dropdown");
-  assert.equal(selectOpen, false);
-  key(target, "Escape");
-  assert.deepEqual(closed, ["overlay"], "second Escape with the Select closed but focused closes the overlay");
+  target.dispatchEvent(Object.assign(new Event("keydown", { cancelable: true }), { key: "Escape", isComposing: true }));
+  assert.deepEqual(closed, []);
   pop();
+});
+
+test("hasOpenOverlay answers for its own window only", () => {
+  const page = new EventTarget(), pip = new EventTarget();
+  const pop = pushOverlayEscape(page, () => {});
+  assert.equal(hasOpenOverlay(page), true);
+  assert.equal(hasOpenOverlay(pip), false);
+  pop();
+  assert.equal(hasOpenOverlay(page), false);
 });
 
 test("covering overlays are counted and announced; each window gets its own Escape listener", async () => {

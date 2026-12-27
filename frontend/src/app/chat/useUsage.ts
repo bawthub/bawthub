@@ -56,6 +56,8 @@ export interface ProviderUsage {
   limits: UsageLimit[];
   spend?: UsageSpend | null;
   balance?: UsageBalance | null;
+  /** Server time that orders this balance, or its absence, against other changes (fractional unix seconds). */
+  balance_updated_at?: number | null;
   balance_supported?: boolean;
   /** A native provider credit may be readable but cannot be manually anchored. */
   manual_balance_supported?: boolean;
@@ -63,6 +65,17 @@ export interface ProviderUsage {
 
 export function canSetManualBalance(report: ProviderUsage): boolean {
   return report.balance_supported === true && report.manual_balance_supported === true;
+}
+
+/** The provider tells us its credit itself, so there is nothing to enter, only to refresh. */
+export function reportsOwnBalance(report: ProviderUsage): boolean {
+  return report.balance?.source === "provider_reported" ||
+    (report.balance_supported === true && report.manual_balance_supported === false);
+}
+
+/** The server leaves an account's credit out for someone who isn't an admin. For an admin a missing one is a failure, or not entered yet. */
+export function balanceWithheld(report: ProviderUsage, isAdmin: boolean): boolean {
+  return !isAdmin && report.status === "ok" && !report.error && !report.balance;
 }
 
 /** Streaming first (TASK-3179): a report is read once, then kept current by

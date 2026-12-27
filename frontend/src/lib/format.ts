@@ -25,6 +25,7 @@ export function formatTokens(tokens: number, { k = 1, m = 2, whole = Infinity } 
     const text = value.toFixed(digits);
     return Number(text) >= whole ? value.toFixed(0) : text;
   };
+  if (!Number.isFinite(tokens)) return "—";
   if (tokens < 1000) return String(Math.round(tokens));
   const thousands = scale(tokens / 1000, k);
   return Number(thousands) < 1000 ? `${thousands}k` : `${scale(tokens / 1_000_000, m)}M`;

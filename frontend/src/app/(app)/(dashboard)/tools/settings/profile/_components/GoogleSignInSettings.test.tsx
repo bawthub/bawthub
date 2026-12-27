@@ -5,6 +5,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Window } from "happy-dom";
 import type { Root } from "react-dom/client";
 import type { OidcSettings, OidcSettingsView } from "@/lib/auth/oidcSettings";
+import { ConfirmHost } from "@/lib/ui/confirmAction";
 
 const win = new Window({ url: "https://hub.example.com/ops/system" });
 Object.defineProperties(globalThis, {
@@ -43,7 +44,7 @@ async function render(view: OidcSettingsView) {
   client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
   client.setQueryData(["auth", "oidc-settings"], view);
   root = createRoot(document.body.appendChild(document.createElement("div")));
-  await act(async () => root!.render(<QueryClientProvider client={client!}><GoogleSignInSettings /></QueryClientProvider>));
+  await act(async () => root!.render(<QueryClientProvider client={client!}><GoogleSignInSettings /><ConfirmHost /></QueryClientProvider>));
 }
 function button(text: string) {
   const item = [...document.querySelectorAll("button")].find((b) => b.textContent === text);
@@ -77,6 +78,7 @@ test("admin sees exact setup guide and a single portaled editor with blank secre
   assert.equal(button("Save Google settings").disabled, true);
   assert.equal(document.querySelectorAll("#google-client-secret").length, 1);
   await act(async () => button("Cancel").click());
+  await act(async () => button("Discard").click());
   assert.ok(document.querySelector('[role="dialog"]') === null);
 });
 

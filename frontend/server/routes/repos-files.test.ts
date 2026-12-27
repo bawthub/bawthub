@@ -1,13 +1,33 @@
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, rm, symlink, writeFile } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { mkdtemp, mkdir, rename, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { readWorktreeFile } from "../lib/readRepoFile";
 import test, { after, before } from "node:test";
+import { Hono } from "hono";
+import type { AppEnv } from "../lib/env";
+import { setRequestUser, setSignInStatus } from "../lib/identity/requestUser";
 import { createRepoFileRoutes, DIRECTORY_PAGE_SIZE } from "./repos-files";
 
 let root: string;
 let sibling: string;
-let app: ReturnType<typeof createRepoFileRoutes>;
+let app: Hono<AppEnv>;
+let member: Hono<AppEnv>;
+
+/** The routes as an admin, or someone who isn't one, reaches them. */
+function signedIn(role: "admin" | "user") {
+  const signed = new Hono<AppEnv>();
+  signed.use("*", async (c, next) => {
+    setSignInStatus(c, "user");
+    setRequestUser(c, { id: "alice", email: null, via: "session", role });
+    await next();
+  });
+  signed.route("/", createRepoFileRoutes(root, async (id) => id === "inside" ? { abs: path.join(root, "unregistered") }
+    : id === "project" ? { abs: path.join(root, "project") } : { abs: os.tmpdir() }));
+  return signed;
+}
+
 before(async () => {
   root = await mkdtemp(path.join(os.tmpdir(), "repo-files-"));
   sibling = `${root}-sibling`;
@@ -23,7 +43,17 @@ before(async () => {
   await symlink("unregistered/clean.txt", path.join(root, "internal-link"));
   await symlink(sibling, path.join(root, "escape"));
   await symlink("loop", path.join(root, "loop"));
-  app = createRepoFileRoutes(root, async (id) => id === "inside" ? { abs: path.join(root, "unregistered") } : { abs: os.tmpdir() });
+  const project = path.join(root, "project");
+  await mkdir(path.join(project, "sub"), { recursive: true });
+  execFileSync("git", ["init", "--quiet", project]);
+  await writeFile(path.join(project, ".gitignore"), ".env\n");
+  await writeFile(path.join(project, ".env"), "PASSWORD=sample\n");
+  await writeFile(path.join(project, "sub", "code[1].ts"), "tracked\n");
+  await writeFile(path.join(project, "sub", "code1.ts"), "loose\n");
+  execFileSync("git", ["--literal-pathspecs", "add", ".gitignore", "sub/code[1].ts"], { cwd: project });
+  await symlink(".git", path.join(project, "git-link"));
+  app = signedIn("admin");
+  member = signedIn("user");
 });
 after(async () => {
   await rm(root, { recursive: true, force: true });
@@ -95,4 +125,43 @@ test("directory responses are bounded, lazy and explicitly paginated", async () 
   assert.equal(second.nextOffset, null);
   assert.equal(new Set([...first.entries, ...second.entries].map((e: { path: string }) => e.path)).size, DIRECTORY_PAGE_SIZE + 2);
   assert.equal((await app.request(`${url("tree")}&offset=100001`)).status, 400);
+});
+
+test("someone who isn't an admin opens only files Git tracks", async () => {
+  const tracked = await member.request(url("content", "project/sub/code[1].ts"));
+  assert.equal((await json<FileBody>(tracked)).text, "tracked\n");
+  assert.equal((await member.request("/api/repos/project/file?file=.gitignore")).status, 200);
+  const closed = ["project/.env", "project/sub/code1.ts", "project/.git/config", "project/git-link/config", "unregistered/clean.txt", ".ignored"];
+  for (const file of closed) {
+    const refused = await member.request(url("content", file));
+    assert.equal(refused.status, 403, file);
+    const body = await json<{ error: string; text?: string }>(refused);
+    assert.match(body.error, /^Only an admin can open this file/);
+    assert.ok(!("text" in body), file);
+    assert.equal((await app.request(url("content", file))).status, 200, file);
+  }
+  for (const file of [".env", ".git/config"]) {
+    assert.equal((await member.request(`/api/repos/project/file?file=${file}`)).status, 403, file);
+  }
+  assert.equal((await member.request(url("content", "project/missing"))).status, 404);
+  assert.equal((await member.request(url("tree", "project"))).status, 200);
+});
+
+test("the check is about the file that was opened, even if its folder is swapped", async () => {
+  const dir = path.join(root, "swap");
+  await mkdir(path.join(dir, "secret"), { recursive: true });
+  await mkdir(path.join(dir, "plain"));
+  await writeFile(path.join(dir, "secret", "a"), "secret\n");
+  await writeFile(path.join(dir, "plain", "a"), "plain\n");
+  await symlink("secret", path.join(dir, "link"));
+  const asked: string[] = [];
+  const read = await readWorktreeFile(root, "swap/link/a", async (_, real) => {
+    asked.push(path.basename(path.dirname(real)));
+    await symlink("plain", path.join(dir, "next"));
+    await rename(path.join(dir, "next"), path.join(dir, "link"));
+    return true;
+  });
+  assert.deepEqual(asked, ["secret"]);
+  assert.deepEqual(read, { kind: "text", text: "secret\n", truncated: false });
+  assert.deepEqual(await readWorktreeFile(root, "swap/link/a", async () => false), { kind: "refused" });
 });

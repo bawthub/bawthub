@@ -39,13 +39,16 @@ object DeepLink {
     private const val SEG = "[A-Za-z0-9_~-][A-Za-z0-9._~-]*"
     private val PAGE = Regex("^/(chat/$SEG(/$SEG)?|avatar/$SEG)/?$")
 
+    /** Whether a link from another app may open [path]. */
+    fun allows(path: String): Boolean = PAGE.matches(path) && ".." !in path
+
     /**
      * [server]'s origin plus a bot's chat or avatar [path]; null for any other page.
      * Opened with `remember=0` (the bot isn't saved as the user's last bot), so a
      * link from another app can't change the user's settings; any query is dropped.
      */
     fun url(server: Uri, path: String): String? {
-        if (!PAGE.matches(path) || path.contains("..")) return null
+        if (!allows(path)) return null
         return "${server.scheme}://${server.encodedAuthority}$path?remember=0"
     }
 

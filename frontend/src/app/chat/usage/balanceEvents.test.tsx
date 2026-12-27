@@ -12,6 +12,7 @@ import { dispatchUnifiedEvent } from "../useUnifiedEventStream";
 import { handleProviderBalanceEvent } from "./useProviderBalanceEvents";
 import { applyBalanceUpdate, forgetRecentBalanceUpdate, applyPushedUsage, mergeProviderBalance, mergeRecentBalanceUpdates, validBalanceUpdate, type BalanceUpdate } from "./balanceEvents";
 import { onAppEvent } from "@/lib/appEvents";
+import { useAppStore } from "@/lib/useAppStore";
 
 Object.defineProperty(globalThis, "window", { value: new EventTarget(), configurable: true });
 
@@ -146,6 +147,33 @@ test("a balance fetch error reports unavailable instead of telling users to set 
   }
 });
 
+for (const manual of [false, true]) {
+  test(`TASK-4458: credit the server leaves out for a member is no failure (entered by hand: ${manual})`, () => {
+    const client = new QueryClient();
+    const details = () => renderToStaticMarkup(createElement(QueryClientProvider, { client },
+      createElement(ProviderUsageDetails, {
+        selectedBot: "bot", model: `model@${path}`, accessPath: path, withIcon: true,
+      })));
+    const signedInAs = (isAdmin: boolean) =>
+      client.setQueryData(["admin-access", useAppStore.getInitialState().selectedUser], { isAdmin });
+    client.setQueryData(usageQueryOptions("bot", null, path).queryKey, {
+      ...report(40, 200), balance: null, spend: null, manual_balance_supported: manual,
+    });
+    try {
+      signedInAs(false);
+      assert.doesNotMatch(chip(client), /unavailable|·<\/span><\/button>/);
+      assert.match(details(), /Only an admin can see this balance/);
+      assert.doesNotMatch(details(), /Refresh balance|Manage balance|type="number"/);
+      signedInAs(true);
+      assert.doesNotMatch(details(), /Only an admin/);
+      assert.match(details(), /Manage balance/);
+      if (!manual) assert.match(chip(client), /API: unavailable/, "an admin still sees a real failure");
+    } finally {
+      client.clear();
+    }
+  });
+}
+
 test("TASK-3179: a refresh update never fetches; the server's push carries the credit", async (t) => {
   const client = new QueryClient();
   const key = usageQueryOptions("bot", null, path).queryKey;
@@ -179,6 +207,35 @@ test("TASK-3179: an older push never replaces a newer turn_complete balance", ()
   } finally {
     forgetRecentBalanceUpdate(provider);
     client.clear();
+  }
+});
+
+test("a clear and a save in the same second end on the later one in every cached view, whatever order the pushes land in", () => {
+  const cleared = { ...report(0, 200), balance: null, balance_updated_at: 200.1 };
+  const saved = { ...report(80, 200), balance: { ...report(80).balance!, as_of: 200, updated_at: 200.4 }, balance_updated_at: 200.4 };
+  const clearedLast = { ...cleared, balance_updated_at: 200.7 };
+  // `seeded`: the view read the newer balance itself, so no push or save was seen here.
+  for (const [newer, older, shows, seeded] of [
+    [saved, cleared, 80, false], [saved, cleared, 80, true], [clearedLast, saved, undefined, false], [clearedLast, saved, undefined, true],
+  ] as const) {
+    const client = new QueryClient();
+    const botKey = usageQueryOptions("bot", null, path).queryKey;
+    const pathKey = usageQueryOptions(null, null, path).queryKey;
+    const push = (sent: ProviderUsage) => applyPushedUsage(client, { access_path_key: path, report: sent });
+    try {
+      client.setQueryData(botKey, seeded ? newer : report(40, 100));
+      if (seeded) client.setQueryData(pathKey, newer);
+      else push(newer);
+      push(older);
+      for (const key of [botKey, pathKey]) assert.equal(client.getQueryData<ProviderUsage>(key)?.balance?.remaining_usd, shows);
+      if (seeded) continue;
+      client.removeQueries({ queryKey: pathKey });
+      push(older);
+      assert.equal(client.getQueryData<ProviderUsage>(pathKey)?.balance?.remaining_usd, shows, "a view that starts from the late push");
+    } finally {
+      forgetRecentBalanceUpdate(provider);
+      client.clear();
+    }
   }
 });
 

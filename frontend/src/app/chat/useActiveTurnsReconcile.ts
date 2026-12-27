@@ -7,6 +7,7 @@ import { handleTurnStart } from "./commitServerOriginatedTurn";
 import { recoverMissedTurnCompletions } from "./turns/recoverMissedTurnCompletions";
 import { fetchRunningTurns, type RunningTurnRow } from "./turnLogs";
 import { trackRunningTurns } from "./turns/liveTurns";
+import { useRunningTurnsKnown } from "@/lib/runningTurnsKnown";
 import { handleUpstreamStatus } from "./unifiedUpstreamStatusHandler";
 import { getLiveUpstreamStatuses, type LiveUpstreamStatus } from "./status/liveUpstreamStatus";
 import type { TurnStartEvent } from "./unifiedEventTypes";
@@ -55,6 +56,7 @@ export function useActiveTurnsReconcile({
         const read = await readRunningTurns();
         if (!read || cancelled) return;
         trackRunningTurns(read.turns);
+        useRunningTurnsKnown.setState({ known: true });
         onServerActiveBots(new Set(read.turns.map((turn) => turn.bot_id)), read.requestedAt);
         // TASK-709: a displayed thread also needs the missed turn_start itself
         // (prompt, usage, phase), or its reply stays inert until the turn ends.

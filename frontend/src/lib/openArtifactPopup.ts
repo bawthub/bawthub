@@ -34,7 +34,7 @@ export function openArtifactPopup(id: string, from: Element | null = null): bool
 const PANES = "[data-chat-pane], .workspace-chat-pane, .workspace-route-pane";
 const PINNED = "data-lead-pane";
 
-function inPinnedChat(from: Element | null): boolean {
+export function inPinnedChat(from: Element | null): boolean {
   return from?.closest(PANES)?.hasAttribute(PINNED) ?? false;
 }
 

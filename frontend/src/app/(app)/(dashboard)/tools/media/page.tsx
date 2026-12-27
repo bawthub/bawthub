@@ -2,12 +2,15 @@
 
 import { useDeferredValue, useEffect, useRef, useState } from "react";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ChevronLeft, ChevronRight, Copy, Download, File, RefreshCw, Trash2, Upload } from "lucide-react";
+import { Check, ChevronLeft, ChevronRight, Copy, Download, File, RefreshCw, Trash2, Upload } from "lucide-react";
 import { useToolsPageControls } from "@/app/tools/toolsPageControls";
 import { useAppStore } from "@/lib/useAppStore";
 import { copyToClipboard } from "@/lib/clipboard";
 import { useMediaCaption } from "@/lib/mediaCaptions";
+import { useBackClosesViewer } from "@/lib/navigationGuard";
 import { Button } from "@/lib/ui/Button";
+import { Notice } from "@/lib/ui/Notice";
+import RetryButton from "../../tasks/_components/RetryButton";
 import { addPictures, PICTURE_TYPES, uploadSummary } from "./addPictures";
 import MediaDialog from "./MediaDialog";
 import { PAGE_SCROLL_LIST_PROPS, STICKY_ROW_TOP } from "../../repos/pageScroll";
@@ -72,12 +75,17 @@ export default function MediaPage() {
   const pickDates = (next: Partial<typeof dates>) => { setDates((d) => ({ ...d, ...next })); setFilters((f) => ({ ...f, offset: 0 })); };
   const [view, setView] = useState<"grid" | "list">("grid");
   const [preview, setPreview] = useState<MediaAsset | null>(null);
-  /** Set while the viewer steps onto another page: which end of it to land on. */
-  const [pendingEdge, setPendingEdge] = useState<"first" | "last" | null>(null);
+  /** Set while the viewer steps onto another page: which end of it to land on, and the page it left. */
+  const [pending, setPending] = useState<{ edge: "first" | "last"; from: number } | null>(null);
+  const [stepFailed, setStepFailed] = useState(false);
+  const [copyResult, setCopyResult] = useState<{ id: string; ok: boolean } | null>(null);
+  /** The copy answer for the file that is open now, never another one's. */
+  const viewerCopy = copyResult && copyResult.id === preview?.asset_id ? (copyResult.ok ? "copied" : "failed") : null;
+  const openId = useRef<string | undefined>(undefined);
+  useEffect(() => { openId.current = preview?.asset_id; }, [preview]);
   const [deleting, setDeleting] = useState<MediaAsset | null>(null);
   const [busy, setBusy] = useState(false);
   const [deleteError, setDeleteError] = useState("");
-  const [notice, setNotice] = useState("");
   const picker = useRef<HTMLInputElement>(null);
   const [uploading, setUploading] = useState("");
   const [uploaded, setUploaded] = useState<{ summary: string; errors: string[] } | null>(null);
@@ -113,7 +121,7 @@ export default function MediaPage() {
     // This window's own delete reports itself (`remove`).
     if (change.change !== "removed" || (busy && deleting?.asset_id === id)) return;
     if (preview?.asset_id !== id && deleting?.asset_id !== id) return;
-    if (preview?.asset_id === id) { setPreview(null); setPendingEdge(null); }
+    if (preview?.asset_id === id) { setPreview(null); setPending(null); }
     if (deleting?.asset_id === id) setDeleting(null);
     notify.info(`${change.item.filename || id} was deleted`); // seen however far down the page is
   }));
@@ -133,22 +141,34 @@ export default function MediaPage() {
   const items = data?.items ?? [];
   const previewIndex = preview ? items.findIndex((item) => item.asset_id === preview.asset_id) : -1;
   const absoluteIndex = previewIndex >= 0 ? filters.offset + previewIndex : -1;
-  const canPrev = absoluteIndex > 0 && !pendingEdge;
-  const canNext = absoluteIndex >= 0 && absoluteIndex < (data?.total ?? 0) - 1 && !pendingEdge;
+  const canPrev = absoluteIndex > 0 && !pending;
+  const canNext = absoluteIndex >= 0 && absoluteIndex < (data?.total ?? 0) - 1 && !pending;
   const step = (delta: 1 | -1) => {
     if (delta < 0 ? !canPrev : !canNext) return;
+    setStepFailed(false); setCopyResult(null);
     const target = previewIndex + delta;
     if (target >= 0 && target < items.length) { setPreview(items[target]); return; }
-    setPendingEdge(delta > 0 ? "first" : "last");
+    setPending({ edge: delta > 0 ? "first" : "last", from: filters.offset });
     setFilters((f) => ({ ...f, offset: delta > 0 ? f.offset + items.length : Math.max(0, f.offset - PAGE_SIZE) }));
   };
   // The new page arrived: land on its first/last item (state adjusted during render),
   // or beside the open one when added or deleted files shifted it onto this page too.
-  if (pendingEdge && !query.isPlaceholderData && data?.items.length) {
-    const beside = previewIndex >= 0 ? data.items[previewIndex + (pendingEdge === "first" ? 1 : -1)] : undefined;
-    setPreview(beside ?? (pendingEdge === "first" ? data.items[0] : data.items[data.items.length - 1]));
-    setPendingEdge(null);
+  if (pending && !query.isPlaceholderData && data?.items.length) {
+    const beside = previewIndex >= 0 ? data.items[previewIndex + (pending.edge === "first" ? 1 : -1)] : undefined;
+    setPreview(beside ?? (pending.edge === "first" ? data.items[0] : data.items[data.items.length - 1]));
+    setPending(null);
+  } else if (pending && query.isError && !query.isFetching) {
+    // It didn't arrive: back to the page the open picture is on, where Next or Previous tries again.
+    setFilters({ ...filters, offset: pending.from });
+    setPending(null);
+    setStepFailed(true);
+  } else if (pending && emptied) {
+    // Nothing there any more (files were deleted): stay on the open picture; its page rereads the count.
+    setFilters({ ...filters, offset: pending.from });
+    setPending(null);
   }
+  const show = (asset: MediaAsset | null) => { setPreview(asset); setPending(null); setStepFailed(false); setCopyResult(null); };
+  useBackClosesViewer(Boolean(preview));
   const open = Boolean(preview) && !deleting;
   useEffect(() => {
     if (!open) return;
@@ -165,11 +185,20 @@ export default function MediaPage() {
   const swipeStart = useRef<{ x: number; y: number } | null>(null);
   const copy = async (asset: MediaAsset) => {
     const ok = await copyToClipboard(shareUrl(asset, window.location.origin));
-    setNotice(ok ? `Link copied: ${asset.filename || asset.asset_id}` : "Clipboard unavailable. Open the preview and select the link.");
+    // Notifications sit under an open file on a wide screen, so there its own button answers.
+    // The copy can finish after another file was opened: then a notification names the one it was for.
+    if (openId.current === asset.asset_id) { setCopyResult({ id: asset.asset_id, ok }); return; }
+    if (ok) notify.success(`Link copied: ${asset.filename || asset.asset_id}`);
+    else notify.error("Couldn't copy the link. Open the file and select its link instead.");
   };
+  useEffect(() => {
+    if (!copyResult?.ok) return;
+    const timer = setTimeout(() => setCopyResult(null), 2000);
+    return () => clearTimeout(timer);
+  }, [copyResult]);
   const upload = async (files: File[]) => {
     if (!files.length || uploading) return;
-    setNotice(""); setUploaded(null);
+    setUploaded(null);
     const { added, errors } = await addPictures(files, user, (number, file) =>
       setUploading(files.length > 1 ? `Uploading ${number} of ${files.length}: ${file.name}` : `Uploading ${file.name}`));
     if (added) {
@@ -186,16 +215,16 @@ export default function MediaPage() {
     setBusy(true); setDeleteError("");
     try {
       await deleteMedia(deleting, user);
-      if (preview?.asset_id === deleting.asset_id) setPreview(null);
-      setNotice(`Deleted ${deleting.filename || deleting.asset_id}`);
+      if (preview?.asset_id === deleting.asset_id) show(null);
+      notify.success(`Deleted ${deleting.filename || deleting.asset_id}`);
       setDeleting(null);
       await client.invalidateQueries({ queryKey: ["media-library"] });
     } catch (error) { setDeleteError(error instanceof Error ? error.message : "Delete failed"); }
     finally { setBusy(false); }
   };
   const actions = (asset: MediaAsset) => <>
-    <button type="button" className={control} aria-label={`Copy link for ${asset.filename || asset.asset_id}`} title="Copy share link" onClick={() => void copy(asset)}><Copy size={14} /></button>
-    <a className={control} href={`${assetUrl(asset)}?download=1`} aria-label={`Download ${asset.filename || asset.asset_id}`} title="Download"><Download size={14} /></a>
+    <button type="button" className={control} aria-label={`Copy link for ${asset.filename || asset.asset_id}`} title="Copy share link" onClick={() => void copy(asset)}>{preview?.asset_id === asset.asset_id && viewerCopy === "copied" ? <Check size={14} className="text-emerald-300" /> : <Copy size={14} />}</button>
+    <a className={control} href={`${assetUrl(asset)}?download=1`} download={asset.filename || ""} aria-label={`Download ${asset.filename || asset.asset_id}`} title="Download"><Download size={14} /></a>
     <button type="button" className={`${control} text-rose-300`} disabled={!canDelete(asset, user)}
       aria-label={`Delete ${asset.filename || asset.asset_id}`} title={canDelete(asset, user) ? "Delete asset" : `Owned by ${asset.owner_user_id || "another user"}`}
       onClick={() => askDelete(asset)}><Trash2 size={14} /></button>
@@ -241,10 +270,9 @@ export default function MediaPage() {
       </div>
       <button type="button" onClick={() => setUploaded(null)} className={control}>Dismiss</button>
     </div>}
-    {notice && <div role="status" className="flex items-center gap-2 text-caption text-sky-200"><span className="min-w-0 flex-1 break-words">{notice}</span><button onClick={() => setNotice("")} className={control}>Dismiss</button></div>}
-    {query.isError && <p role="alert" className="text-body text-rose-300">{query.error.message}</p>}
+    {query.isError && <Notice tone="error" title="Couldn't load your media" action={<RetryButton onRetry={() => void query.refetch()} retrying={query.isFetching} />}>{query.error.message}</Notice>}
     {query.isPending && <p role="status" className="py-6 text-body text-white/60">Loading media…</p>}
-    {data?.items.length === 0 && <p className="py-6 text-body text-white/60">No media matches these filters.</p>}
+    {!query.isError && data?.items.length === 0 && <p className="py-6 text-body text-white/60">No media matches these filters.</p>}
     <div {...PAGE_SCROLL_LIST_PROPS}>
     {/* No height of its own, so it never moves the list; sticky under the menu, so it shows however far down the page is. */}
     <div role="status" className={`sticky ${STICKY_ROW_TOP} z-10 flex h-0 justify-center`}>
@@ -254,7 +282,7 @@ export default function MediaPage() {
     </div>
     <div className={view === "grid" ? "grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5 xl:grid-cols-6" : "divide-y divide-white/10 rounded-lg border border-white/10"}>
       {data?.items.map((asset) => <article key={asset.asset_id} className={view === "grid" ? "min-w-0 overflow-hidden rounded-lg border border-white/10 bg-slate-900/40" : "flex min-w-0 items-center gap-2 px-1.5 py-1"}>
-        <AssetEntry asset={asset} view={view} onOpen={() => setPreview(asset)} />
+        <AssetEntry asset={asset} view={view} onOpen={() => show(asset)} />
         <div className={view === "grid" ? "flex justify-end gap-1 p-1" : "flex shrink-0 gap-1"}>{actions(asset)}</div>
       </article>)}
     </div>
@@ -264,7 +292,7 @@ export default function MediaPage() {
       <span>{data.total ? `${filters.offset + 1}–${filters.offset + data.items.length} / ${data.total}` : "0 assets"}</span>
       <button className={control} disabled={filters.offset + data.items.length >= data.total || query.isFetching} onClick={() => setFilters({ ...filters, offset: filters.offset + data.items.length })}>Next</button>
     </footer>}
-    {preview && !deleting && <MediaDialog title={preview.filename || preview.asset_id} onClose={() => { setPreview(null); setPendingEdge(null); }}>
+    {preview && !deleting && <MediaDialog title={preview.filename || preview.asset_id} onClose={() => show(null)}>
       <div className="space-y-3 p-3">
         <div className="relative"
           onTouchStart={(event) => { const t = event.touches[0]; swipeStart.current = { x: t.clientX, y: t.clientY }; }}
@@ -283,9 +311,10 @@ export default function MediaPage() {
         <Description asset={preview} />
         {data && data.total > 1 && <div className="flex items-center justify-between gap-2 text-caption text-white/60">
           <button type="button" className={control} disabled={!canPrev} onClick={() => step(-1)} aria-label="Previous item"><ChevronLeft size={16} />Previous</button>
-          <span>{pendingEdge ? "Loading…" : absoluteIndex >= 0 ? `${absoluteIndex + 1} / ${data.total}` : ""}</span>
+          <span>{pending ? "Loading…" : absoluteIndex >= 0 ? `${absoluteIndex + 1} / ${data.total}` : ""}</span>
           <button type="button" className={control} disabled={!canNext} onClick={() => step(1)} aria-label="Next item">Next<ChevronRight size={16} /></button>
         </div>}
+        {stepFailed && <p role="alert" className="text-caption text-rose-300">Couldn&apos;t load more. Try again.</p>}
         <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-caption text-white/65">
           <dt>Type / size</dt><dd>{preview.mime_type} · {formatBytes(preview.size_bytes)}</dd>
           <dt>Created</dt><dd>{new Date(preview.created_at).toLocaleString()}</dd>
@@ -294,7 +323,11 @@ export default function MediaPage() {
           {preview.storage_key && !inLibrary(preview) && <><dt>Named slot</dt><dd className="break-all">{preview.storage_key}</dd></>}
         </dl>
         <input readOnly aria-label="Share link" value={shareUrl(preview, window.location.origin)} onFocus={(event) => event.target.select()} className={`${field} w-full text-caption`} />
-        <div className="flex justify-end gap-2">{actions(preview)}</div>
+        <div className="flex items-center justify-end gap-2">
+          <p role="status" className={`min-w-0 flex-1 text-caption ${viewerCopy === "failed" ? "text-rose-300" : "text-emerald-300"}`}>
+            {viewerCopy === "copied" ? "Link copied" : viewerCopy === "failed" ? "Couldn't copy. Select the link above instead." : ""}</p>
+          {actions(preview)}
+        </div>
       </div>
     </MediaDialog>}
     {deleting && <MediaDialog title="Delete media?" onClose={() => { if (!busy) setDeleting(null); }}>
